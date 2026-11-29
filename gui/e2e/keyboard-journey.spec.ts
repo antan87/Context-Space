@@ -129,6 +129,13 @@ test.describe('keyboard-only primary journey', () => {
 
     // Check the checkpoint where work is shown; its proof must update.
     await activate(page, page.locator('#board-overview button.board-area').filter({ hasText: 'Cache invoice lookups' }));
+    // AS1: the check is in "Why this Area exists", an entry of the Area's story: Tab reaches the list, the arrow keys the entry
+    const story = page.locator('#board-area [data-area-story]');
+    await tabTo(page, story.locator('[data-story-entry][tabindex="0"]').first());
+    const why = story.locator('[data-story-entry="row:why"]');
+    for (let presses = 0; presses < 12 && !(await why.evaluate((element) => element === document.activeElement)); presses += 1) await page.keyboard.press('ArrowUp');
+    await expectVisibleFocus(why);
+    await page.keyboard.press('Enter');
     await activate(page, page.getByTestId('run-check-cache-invoice-lookups'));
     await expect(page.locator('#board-area')).toContainText('Check passed on abc1234');
 

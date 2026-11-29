@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures';
+import { showStoryCard } from './boardHelpers';
 import {
   boardFile,
   boardFileCard,
@@ -138,7 +139,8 @@ test.describe('Board Reader Fullscreen & Sequential Navigation', () => {
     await setupReaderNavBoard(page);
 
     // 1. Open a picture card in the reader
-    const picCard = board(page).locator('#board-area .react-flow__node-file').filter({ hasText: 'Overview Screenshot' });
+    const picCard = board(page).locator('#board-area :is(.react-flow__node-file, [data-node-type="file"])').filter({ hasText: 'Overview Screenshot' });
+    await showStoryCard(page, picCard); // AS1: shown with the entry of the Area's story that holds it
     await picCard.getByRole('button', { name: 'Open Overview Screenshot' }).click();
 
     await expect(reader(page)).toBeVisible();
@@ -182,7 +184,8 @@ test.describe('Board Reader Fullscreen & Sequential Navigation', () => {
     await setupReaderNavBoard(page);
 
     // 1. Open the first item (Feature Brief document)
-    const docCard = board(page).locator('#board-area .react-flow__node-document').filter({ hasText: 'Feature Brief' });
+    const docCard = board(page).locator('#board-area :is(.react-flow__node-document, [data-node-type="document"])').filter({ hasText: 'Feature Brief' });
+    await showStoryCard(page, docCard); // AS1: shown with the entry of the Area's story that holds it
     await docCard.getByRole('button', { name: 'Open Feature Brief' }).click();
 
     await expect(reader(page)).toBeVisible();
@@ -230,7 +233,8 @@ test.describe('Board Reader Fullscreen & Sequential Navigation', () => {
     await setupReaderNavBoard(page);
 
     // Open picture card in split view
-    const picCard = board(page).locator('#board-area .react-flow__node-file').filter({ hasText: 'Overview Screenshot' });
+    const picCard = board(page).locator('#board-area :is(.react-flow__node-file, [data-node-type="file"])').filter({ hasText: 'Overview Screenshot' });
+    await showStoryCard(page, picCard); // AS1: shown with the entry of the Area's story that holds it
     await picCard.getByRole('button', { name: 'Open Overview Screenshot' }).click();
     await expect(reader(page)).toBeVisible();
 
@@ -271,11 +275,13 @@ test.describe('Board Reader Fullscreen & Sequential Navigation', () => {
       await rowControl.first().click();
     }
 
+    // AS1: the picture is shown with the entry of the story that holds it
+    await showStoryCard(page, board(page).locator('#board-area :is(.react-flow__node-file, [data-node-type="file"])').filter({ hasText: 'Overview Screenshot' }));
     // 2. Open the picture directly from a link or target (using onOpenFile / openLinked)
     // The reader opens the picture
     await page.evaluate(() => {
       // Trigger opening the picture via window navigation event or custom dispatch
-      const openBtn = document.querySelector<HTMLButtonElement>('[data-card-main], button[aria-label*="Overview Screenshot"]');
+      const openBtn = document.querySelector<HTMLButtonElement>('button[aria-label*="Overview Screenshot"]') ?? document.querySelector<HTMLButtonElement>('[data-card-main]');
       openBtn?.click();
     });
 
@@ -283,7 +289,7 @@ test.describe('Board Reader Fullscreen & Sequential Navigation', () => {
     await expect(reader(page).getByRole('heading', { name: 'Overview Screenshot', level: 2 })).toBeVisible();
 
     // 3. Verify that the card's row on the board is unfolded and the card node is active and highlighted
-    const activeCard = board(page).locator('#board-area .react-flow__node-file').filter({ hasText: 'Overview Screenshot' });
+    const activeCard = board(page).locator('#board-area :is(.react-flow__node-file, [data-node-type="file"])').filter({ hasText: 'Overview Screenshot' });
     await expect(activeCard).toBeVisible();
     await expect(activeCard).toHaveAttribute('data-highlighted', 'true');
 
@@ -294,7 +300,7 @@ test.describe('Board Reader Fullscreen & Sequential Navigation', () => {
     // 5. On return to the board: all pictures in the row remain visible and the clicked card remains highlighted
     await expect(activeCard).toBeVisible();
     await expect(activeCard).toHaveAttribute('data-highlighted', 'true');
-    const siblingPic = board(page).locator('#board-area .react-flow__node-file').filter({ hasText: 'Detail Screenshot' });
+    const siblingPic = board(page).locator('#board-area :is(.react-flow__node-file, [data-node-type="file"])').filter({ hasText: 'Detail Screenshot' });
     await expect(siblingPic).toBeVisible();
   });
 });

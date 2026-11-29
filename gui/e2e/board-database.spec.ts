@@ -19,6 +19,7 @@ import * as path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { test, expect } from './fixtures.js';
+import { showStoryCard, showStoryEntry, showWaiting } from './boardHelpers.js';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const CLI = path.join(REPO, 'dist', 'index.js');
@@ -353,10 +354,12 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
     await openBoard(page, id, root);
     await stepInto(page, /Reports export to CSV/);
 
+    await showStoryEntry(page, `row:step:${step.key}`); // AS1: the step is shown large, with its tick box
     await page.locator(`[data-testid="step-checkbox-${step.key}"]`).click();
     await expect.poll(async () => (await api(id, 'plan')).checkpoints[1].steps.find((s: any) => s.key === step.key).done).toBe(true);
     await expect.poll(() => fs.readFileSync(path.join(root, 'PLAN.md'), 'utf8')).toContain(`- [x] Background job queue for large exports <!-- ${step.key} -->`);
 
+    await showWaiting(page); // AS1: a decision is an entry of the story
     const frame = page.locator('#board-area').getByRole('article', { name: 'Waits for you' });
     await frame.getByRole('button', { name: 'UTC', exact: true }).click();
     await expect(page.locator('#board-area').getByRole('article', { name: 'Waits for you' })).toHaveCount(0);
@@ -381,6 +384,7 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
 
     const card = page.locator('#board-area').getByRole('article', { name: 'Queue sizing' });
     await expect(card).toBeVisible();
+    await showStoryCard(page, card); // AS1: the note is shown with the entry that holds it now
     await card.dblclick();
     dialog = page.getByRole('dialog');
     await expect(dialog.getByRole('heading', { name: 'Edit note' })).toBeVisible();
@@ -402,6 +406,8 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
     await stepInto(page, /Reports export to CSV/);
 
     const card = page.locator('#board-area').getByRole('article', { name: 'Export leaks memory' });
+    await showStoryCard(page, card); // AS1: the note is shown with the entry of the story that holds it
+    await showStoryCard(page, card); // AS1: the note is shown with the entry that holds it now
     await card.dblclick();
     const dialog = page.getByRole('dialog');
     const body = dialog.getByPlaceholder('Write Markdown, lists, notes, or links...');
@@ -436,6 +442,8 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
 
     // Part 1: user edits ONLY body; AI pins note and clears step -> "Save yours over theirs" keeps AI pin & cleared step
     const card = page.locator('#board-area').getByRole('article', { name: 'Export leaks memory' });
+    await showStoryCard(page, card); // AS1: the note is shown with the entry of the story that holds it
+    await showStoryCard(page, card); // AS1: the note is shown with the entry that holds it now
     await card.dblclick();
     const dialog = page.getByRole('dialog');
     const body = dialog.getByPlaceholder('Write Markdown, lists, notes, or links...');
@@ -453,6 +461,7 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
     expect(afterSaveOver.step).toBeUndefined();
 
     // Part 1b: reverting an edit back to initial text during a 409 and clicking "Save yours over theirs" still saves over AI's rewrite (never silently closes)
+    await showStoryCard(page, card); // AS1: the note is shown with the entry that holds it now
     await card.dblclick();
     await expect(dialog).toBeVisible();
     await body.fill('Body edit that keeps AI pin + temp');
@@ -466,6 +475,7 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
     expect(afterRevertSaveOver).toMatchObject({ body: 'Body edit that keeps AI pin', pinned: false, rev: 5 });
 
     // Part 2: "Load their version" loads AI's pinned/area/step so saving after appending does not revert them
+    await showStoryCard(page, card); // AS1: the note is shown with the entry that holds it now
     await card.dblclick();
     await expect(dialog).toBeVisible();
     await body.fill('User draft before load theirs');
@@ -501,6 +511,8 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
 
     // Part 1: AI deletes the note's step while dialog is open -> conflict -> "Save yours over theirs" succeeds (no 400 trap)
     const card = page.locator('#board-area').getByRole('article', { name: 'Export leaks memory' });
+    await showStoryCard(page, card); // AS1: the note is shown with the entry of the story that holds it
+    await showStoryCard(page, card); // AS1: the note is shown with the entry that holds it now
     await card.dblclick();
     const dialog = page.getByRole('dialog');
     const body = dialog.getByPlaceholder('Write Markdown, lists, notes, or links...');
@@ -517,6 +529,7 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
     expect(afterDeletedStep.step).toBeUndefined();
 
     // Part 2: User explicitly picks a step, AI deletes THAT step before Save -> plain error, dialog stays open with typed text, user can clear step and save
+    await showStoryCard(page, card); // AS1: the note is shown with the entry that holds it now
     await card.dblclick();
     await expect(dialog).toBeVisible();
     await body.fill('Text typed while targeting step 2');
@@ -547,6 +560,8 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
     await stepInto(page, /Reports export to CSV/);
 
     const card = page.locator('#board-area').getByRole('article', { name: 'Export leaks memory' });
+    await showStoryCard(page, card); // AS1: the note is shown with the entry of the story that holds it
+    await showStoryCard(page, card); // AS1: the note is shown with the entry that holds it now
     await card.dblclick();
     const dialog = page.getByRole('dialog');
     const body = dialog.getByPlaceholder('Write Markdown, lists, notes, or links...');
@@ -570,6 +585,7 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
     await page.locator('#board-area').getByRole('button', { name: /Board/ }).first().click();
     await stepInto(page, /Docs/);
     const docsCard = page.locator('#board-area').getByRole('article', { name: 'Export leaks memory' });
+    await showStoryCard(page, docsCard); // AS1: the note is shown with the entry that holds it now
     await docsCard.dblclick();
     await expect(dialog).toBeVisible();
     await body.fill('ABANDONED DRAFT');
@@ -581,6 +597,7 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
     await expect(docsCard).toContainText('AI latest text seen after cancel');
 
     // Part 3: AI deletes the checkpoint the note belongs to (moving it to plan:own) -> conflict stays open, Save yours over theirs succeeds (no 400 trap)
+    await showStoryCard(page, docsCard); // AS1: the note is shown with the entry that holds it now
     await docsCard.dblclick();
     await expect(dialog).toBeVisible();
     await expect(body).toHaveValue('AI latest text seen after cancel');
@@ -606,6 +623,8 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
     await stepInto(page, /Reports export to CSV/);
 
     const card = page.locator('#board-area').getByRole('article', { name: 'Export leaks memory' });
+    await showStoryCard(page, card); // AS1: the note is shown with the entry of the story that holds it
+    await showStoryCard(page, card); // AS1: the note is shown with the entry that holds it now
     await card.dblclick();
     const dialog = page.getByRole('dialog');
     const body = dialog.getByPlaceholder('Write Markdown, lists, notes, or links...');
@@ -661,6 +680,8 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
     await stepInto(page, /Reports export to CSV/);
 
     const card = page.locator('#board-area').getByRole('article', { name: 'Export leaks memory' });
+    await showStoryCard(page, card); // AS1: the note is shown with the entry of the story that holds it
+    await showStoryCard(page, card); // AS1: the note is shown with the entry that holds it now
     await card.dblclick();
     const dialog = page.getByRole('dialog');
     const title = dialog.getByPlaceholder('Note title...');
@@ -714,6 +735,8 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
     await stepInto(page, /Reports export to CSV/);
 
     const card = page.locator('#board-area').getByRole('article', { name: 'Export leaks memory' });
+    await showStoryCard(page, card); // AS1: the note is shown with the entry of the story that holds it
+    await showStoryCard(page, card); // AS1: the note is shown with the entry that holds it now
     await card.dblclick();
     const dialog = page.getByRole('dialog');
     const areaSelect = dialog.getByLabel('Area');
@@ -757,6 +780,8 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
     await stepInto(page, /Reports export to CSV/);
 
     const card = page.locator('#board-area').getByRole('article', { name: 'Export leaks memory' });
+    await showStoryCard(page, card); // AS1: the note is shown with the entry of the story that holds it
+    await showStoryCard(page, card); // AS1: the note is shown with the entry that holds it now
     await card.dblclick();
     const dialog = page.getByRole('dialog');
     const title = dialog.getByPlaceholder('Note title...');
@@ -800,6 +825,8 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
     await stepInto(page, /Reports export to CSV/);
 
     const card = page.locator('#board-area').getByRole('article', { name: 'Export leaks memory' });
+    await showStoryCard(page, card); // AS1: the note is shown with the entry of the story that holds it
+    await showStoryCard(page, card); // AS1: the note is shown with the entry that holds it now
     await card.dblclick();
     const dialog = page.getByRole('dialog');
     const body = dialog.getByPlaceholder('Write Markdown, lists, notes, or links...');
@@ -855,6 +882,8 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
 
     // Part 1: AI removes step2 and assigns step1 -> 409 -> Save over -> 400 -> clear step -> Save sends step: null (never silently closes keeping step1)
     const card = page.locator('#board-area').getByRole('article', { name: 'Export leaks memory' });
+    await showStoryCard(page, card); // AS1: the note is shown with the entry of the story that holds it
+    await showStoryCard(page, card); // AS1: the note is shown with the entry that holds it now
     await card.dblclick();
     const dialog = page.getByRole('dialog');
     const stepSelect = dialog.getByLabel(/^Step/);
@@ -894,6 +923,7 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
     expect(after1).toMatchObject({ rev: 4, updatedBy: 'user' });
 
     // Part 2: AI removes step0 and edits only body (leaving step null) -> 409 -> Save over -> 400 -> clear step -> says nothing differs, stays open (never silently closes)
+    await showStoryCard(page, card); // AS1: the note is shown with the entry that holds it now
     await card.dblclick();
     await expect(dialog).toBeVisible();
     await expect(stepSelect).toHaveValue('');
@@ -968,6 +998,7 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
     await openBoard(page, id, root);
     const holdNextSave = await watchBoardSaves(page, id);
     await stepInto(page, /Reports export to CSV/);
+    await showStoryCard(page, page.locator('#board-area').getByRole('article', { name: note.title })); // AS1: shown with its entry of the story
     await page.locator('#board-area').getByRole('article', { name: note.title }).dblclick();
 
     const dialog = page.getByRole('dialog');
@@ -1011,6 +1042,7 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
     await stepInto(page, /Reports export to CSV/);
 
     const area = page.locator('#board-area');
+    await showStoryCard(page, area.getByRole('article', { name: note.title })); // AS1: shown with its entry of the story
     await area.getByRole('article', { name: note.title }).dblclick();
     const dialog = page.getByRole('dialog');
     await dialog.getByPlaceholder('Note title...').fill('Saved while pinning');
@@ -1022,13 +1054,15 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
       await expect(dialog).toHaveCount(0);
 
       const other = area.getByRole('article', { name: 'Pin this note' });
+      await showStoryCard(page, other); // AS1: the other note is with what is tied to no step
       await other.getByRole('button', { name: 'Actions for Pin this note' }).click({ force: true });
       await page.getByRole('menuitem', { name: 'Pin note' }).click();
       const pinned = other.getByText('Pinned.', { exact: true });
       await expect(pinned).toBeAttached();
       await save.settle();
-      await expect(area.getByRole('article', { name: 'Saved while pinning' })).toBeVisible();
       await expect(pinned).toBeAttached();
+      await showStoryCard(page, area.getByRole('article', { name: 'Saved while pinning' })); // AS1: the edited note is on its step
+      await expect(area.getByRole('article', { name: 'Saved while pinning' })).toBeVisible();
     } finally {
       save.release();
     }
@@ -1057,6 +1091,7 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
     const conflict = dialog.getByTestId('note-conflict');
 
     // Part 1: Note A save settles with 409 after user closes A and opens Note B -> B shows nothing of A's conflict
+    await showStoryCard(page, cardA); // AS1: the note is shown with the entry that holds it now
     await cardA.dblclick();
     await expect(dialog).toBeVisible();
     await body.fill('In-flight edit on Note A');
@@ -1070,6 +1105,7 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
       await dialog.getByRole('button', { name: 'Cancel' }).click();
       await expect(dialog).toHaveCount(0);
 
+      await showStoryCard(page, cardB); // AS1: the note is shown with the entry that holds it now
       await cardB.dblclick();
       await expect(dialog).toBeVisible();
       await expect(title).toHaveValue('Second note');
@@ -1092,6 +1128,7 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
     expect((await api(id, 'board')).cards.find((c: any) => c.id === noteB.id)).toMatchObject({ body: 'Typing in Note B' });
 
     // Part 2: Note A save settles with 200 success after user closes A and opens Note B -> B is not closed
+    await showStoryCard(page, cardA); // AS1: the note is shown with the entry that holds it now
     await cardA.dblclick();
     await expect(dialog).toBeVisible();
     await expect(body).toHaveValue('AI changed Note A before save');
@@ -1105,6 +1142,7 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
       await dialog.getByRole('button', { name: 'Cancel' }).click();
       await expect(dialog).toHaveCount(0);
 
+      await showStoryCard(page, cardB); // AS1: the note is shown with the entry that holds it now
       await cardB.dblclick();
       await expect(dialog).toBeVisible();
       await expect(title).toHaveValue('Second note');
@@ -1141,6 +1179,8 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
     await stepInto(page, /Reports export to CSV/);
 
     const card = page.locator('#board-area').getByRole('article', { name: 'Export leaks memory' });
+    await showStoryCard(page, card); // AS1: the note is shown with the entry of the story that holds it
+    await showStoryCard(page, card); // AS1: the note is shown with the entry that holds it now
     await card.dblclick();
     const dialog = page.getByRole('dialog');
     const title = dialog.getByPlaceholder('Note title...');
@@ -1206,6 +1246,8 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
     await stepInto(page, /Reports export to CSV/);
 
     const card = page.locator('#board-area').getByRole('article', { name: 'Export leaks memory' });
+    await showStoryCard(page, card); // AS1: the note is shown with the entry of the story that holds it
+    await showStoryCard(page, card); // AS1: the note is shown with the entry that holds it now
     await card.dblclick();
     const dialog = page.getByRole('dialog');
     const body = dialog.getByPlaceholder('Write Markdown, lists, notes, or links...');

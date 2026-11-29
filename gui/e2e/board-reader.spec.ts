@@ -25,6 +25,8 @@ import {
   reveal,
   revealAll,
   frames,
+  showStoryCard,
+  storyList,
 } from "./boardHelpers";
 
 test.use({ workspacesData: [[workspace], { option: true }], viewport: { width: 1280, height: 800 } });
@@ -59,6 +61,8 @@ test.describe('Board, reader', () => {
   const readerTitle = (page: Page, name: string) => reader(page).getByRole('heading', { name, level: 2, exact: true });
   const card = (page: Page, title: string) => board(page).getByRole('article', { name: title, exact: true });
   const opener = (page: Page, title: string) => card(page, title).getByRole('button', { name: `Open ${title}`, exact: true });
+  /** AS1: the card is shown with the entry of the Area's story that holds it, as a person looks for it, then its title button. */
+  const openerShown = async (page: Page, title: string) => { await showStoryCard(page, card(page, title)); return opener(page, title); };
   /** The reader's header has two buttons: the menu of what can be done with what is open, and Close. The menu is drawn outside the reader (in a portal), so its items are found on the page. */
   const moreButton = (page: Page) => reader(page).getByRole('button', { name: 'More actions', exact: true });
   const closeButton = (page: Page) => reader(page).getByRole('button', { name: 'Close', exact: true });
@@ -184,7 +188,7 @@ test.describe('Board, reader', () => {
     const asked = await openBoard(page, FILE_CARDS);
     const sources = await routeSources(page);
     await expect(reader(page)).toHaveCount(0);
-    await opener(page, 'Export requirements').click();
+    await (await openerShown(page, 'Export requirements')).click();
     await expect(reader(page)).toBeVisible();
     await expect(readerTitle(page, 'Export requirements')).toBeVisible();
     await expect(reader(page).getByRole('heading', { name: 'Customers export reports', level: 1 })).toBeVisible();
@@ -196,12 +200,12 @@ test.describe('Board, reader', () => {
     await expect(menuItem(page, 'Download')).toHaveCount(0);
     await page.keyboard.press('Escape');
     // It is on the right, about 45% of the section and not under 360 px; the canvas is still there, on its left.
-    const [section, panel, canvas] = await Promise.all([board(page).locator('#board-area').boundingBox(), reader(page).boundingBox(), board(page).locator('#board-area .react-flow').boundingBox()]);
+    const [section, panel, canvas] = await Promise.all([board(page).locator('#board-area').boundingBox(), reader(page).boundingBox(), board(page).locator('#board-area [data-area-story]').boundingBox()]);
     expect(Math.abs(panel!.width - section!.width * 0.45)).toBeLessThanOrEqual(2);
     expect(panel!.width).toBeGreaterThanOrEqual(360);
     expect(Math.abs(panel!.x + panel!.width - (section!.x + section!.width))).toBeLessThanOrEqual(1);
     expect(canvas!.x + canvas!.width).toBeLessThanOrEqual(panel!.x + 1);
-    await expect(board(page).getByRole('article', { name: 'Waits for you' })).toBeVisible();
+    // (AS1: a waiting decision is an entry of the story of its own, so it is not beside every card any more)
     // Inside an Area the view is fixed: no zoom controls and no map
     await expect(board(page).locator('#board-area').getByRole('button', { name: 'Zoom in' })).toHaveCount(0);
     await expect(board(page).locator('#board-area .react-flow__minimap')).toHaveCount(0);
@@ -209,7 +213,7 @@ test.describe('Board, reader', () => {
 
   test('opens a file card in the reader, and another card replaces what it shows', async ({ page }) => {
     const asked = await openBoard(page, FILE_CARDS);
-    await opener(page, 'The CSV spec').click();
+    await (await openerShown(page, 'The CSV spec')).click();
     await expect(readerTitle(page, 'The CSV spec')).toBeVisible();
     await expect(reader(page).getByRole('heading', { name: 'The CSV spec', level: 1 })).toBeVisible();
     // A file of the workspace can be downloaded; it is read by the documents panel's preview request.
@@ -218,7 +222,7 @@ test.describe('Board, reader', () => {
     await page.keyboard.press('Escape');
     await expect(page).toHaveURL(/#\/workspaces\/demo\/board$/);
     // The second card may be out of sight beside the reader: the keyboard brings it into view.
-    await opener(page, 'Overview page').focus();
+    await (await openerShown(page, 'Overview page')).focus();
     await page.keyboard.press('Enter');
     await expect(readerTitle(page, 'Overview page')).toBeVisible();
     await expect(readerTitle(page, 'The CSV spec')).toHaveCount(0);
@@ -233,7 +237,7 @@ test.describe('Board, reader', () => {
     // The card shows the start of it, and has no Read all: the end is read in the reader
     await expect(card.getByRole('button', { name: /Read all/ })).toHaveCount(0);
     await expect(card.getByRole('link', { name: 'the overview' })).toHaveAttribute('tabindex', '-1');
-    await opener(page, 'Spec with notes').click();
+    await (await openerShown(page, 'Spec with notes')).click();
     const note = reader(page).locator('footer');
     // Closed it is one quiet row; More opens the cut end
     expect((await note.boundingBox())!.height).toBeLessThanOrEqual(36);
@@ -259,7 +263,7 @@ test.describe('Board, reader', () => {
       boardFileCard(6, 'docs/code.md', { title: 'Code first', at: '2026-01-02T10:00:00.000Z', updatedAt: '2026-01-02T10:00:00.000Z', description: '```\nconst first = 1;\nconst second = 2;\n```\nafter the code' }),
       boardFileCard(7, 'docs/table.md', { title: 'Table first', at: '2026-01-01T10:00:00.000Z', updatedAt: '2026-01-01T10:00:00.000Z', description: '| A | B |\n| - | - |\n| one | two |\n| three | four |\n\nafter the table' }),
     ]);
-    await opener(page, 'Spec with notes').click();
+    await (await openerShown(page, 'Spec with notes')).click();
     const note = reader(page).locator('footer');
     await expect(note.getByRole('button', { name: 'More' })).toBeVisible();
     // Closed, Tab never lands on a link in the hidden part
@@ -288,7 +292,7 @@ test.describe('Board, reader', () => {
     // A code block or a table first is still one closed line, and More shows the rest
     for (const [title, rest] of [['Code first', 'after the code'], ['Table first', 'after the table']] as const) {
       await page.keyboard.press('Escape');
-      await opener(page, title).click();
+      await (await openerShown(page, title)).click();
       expect(await closedHeight()).toBeLessThanOrEqual(36);
       await expect(reader(page).locator('footer').getByRole('button', { name: 'More' })).toBeVisible();
       await reader(page).locator('footer').getByRole('button', { name: 'More' }).click();
@@ -300,7 +304,7 @@ test.describe('Board, reader', () => {
     // In a narrow pane the note keeps most of the reader's width
     await page.keyboard.press('Escape');
     await page.setViewportSize({ width: 480, height: 900 });
-    await opener(page, 'Spec with notes').click();
+    await (await openerShown(page, 'Spec with notes')).click();
     const widths = await reader(page).evaluate((el) => ({ reader: el.getBoundingClientRect().width, note: el.querySelector('#board-reader-note')!.getBoundingClientRect().width }));
     expect(widths.note).toBeGreaterThanOrEqual(widths.reader * 0.6);
     // Opened, the second row (Less and the byline) is whole inside the reader, and Less closes the note
@@ -319,7 +323,7 @@ test.describe('Board, reader', () => {
 
   test('lets the keyboard reach the links of a note that fits on one line', async ({ page }) => {
     await openBoard(page, [boardFileCard(5, 'docs/spec.md', { title: 'Short note', description: 'See [the overview](overview.html).' })]);
-    await opener(page, 'Short note').click();
+    await (await openerShown(page, 'Short note')).click();
     const footer = reader(page).locator('footer');
     await expect(footer.getByRole('button', { name: 'More' })).toHaveCount(0);
     const link = footer.getByRole('link', { name: 'the overview' });
@@ -333,7 +337,7 @@ test.describe('Board, reader', () => {
 
   test('keeps a page\'s HTML out of the board: it is drawn in the sandboxed frame', async ({ page }) => {
     await openBoard(page, FILE_CARDS);
-    await opener(page, 'Overview page').click();
+    await (await openerShown(page, 'Overview page')).click();
     const frame = reader(page).locator('iframe[title="Preview of overview.html"]');
     await expect(frame).toBeVisible();
     // Its scripts run by default, and the frame never shares the app's origin.
@@ -347,10 +351,10 @@ test.describe('Board, reader', () => {
   test('marks the card that is open in the reader, and only that one', async ({ page }) => {
     await openBoard(page, FILE_CARDS);
     await expect(board(page).locator('[aria-current="true"]')).toHaveCount(0);
-    await opener(page, 'The CSV spec').click();
+    await (await openerShown(page, 'The CSV spec')).click();
     await expect(card(page, 'The CSV spec')).toHaveAttribute('aria-current', 'true');
     await expect(card(page, 'The CSV spec')).toHaveClass(/ring-2/);
-    await opener(page, 'Overview page').focus();
+    await (await openerShown(page, 'Overview page')).focus();
     await page.keyboard.press('Enter');
     await expect(card(page, 'Overview page')).toHaveAttribute('aria-current', 'true');
     await expect(card(page, 'The CSV spec')).not.toHaveAttribute('aria-current', /.*/);
@@ -360,6 +364,7 @@ test.describe('Board, reader', () => {
 
   test('opens a document that is a link on the web, and leaves one that is neither a file nor a link alone', async ({ page }) => {
     await openBoard(page);
+    await showStoryCard(page, card(page, 'Pricing sheet')); // AS1: the source documents are with what is tied to no step
     const link = card(page, 'Pricing sheet').getByRole('link', { name: 'Open Pricing sheet (opens outside the app)' });
     await expect(link).toHaveAttribute('href', 'https://example.com/pricing');
     await expect(link).toHaveAttribute('target', '_blank');
@@ -371,7 +376,7 @@ test.describe('Board, reader', () => {
 
   test('takes the keyboard in when it opens, and gives it back to the card\'s button when Escape or Close closes it', async ({ page }) => {
     await openBoard(page, FILE_CARDS);
-    const button = opener(page, 'The CSV spec');
+    const button = await openerShown(page, 'The CSV spec');
     await button.focus();
     await page.keyboard.press('Enter');
     await expect(readerTitle(page, 'The CSV spec')).toBeFocused();
@@ -386,7 +391,8 @@ test.describe('Board, reader', () => {
     await expect(button).toBeFocused();
     // Escape works from the board too, and from a button of the reader.
     await button.click();
-    await board(page).locator('#board-area .react-flow').focus();
+    // AS1: the board is the story here: its list
+    await board(page).locator('#board-area [data-story-step] > header > h2').focus();
     await page.keyboard.press('Escape');
     await expect(reader(page)).toHaveCount(0);
     await button.click();
@@ -399,7 +405,7 @@ test.describe('Board, reader', () => {
   test('leaves Escape to a dialog that is open over the board', async ({ page }) => {
     const body = Array.from({ length: 30 }, (_, index) => `Line ${index + 1} of a long note.`).join('\n');
     await openBoard(page, [FILE_CARDS[0], boardNote(3, { title: 'A long note', body })], { [boardId(1)]: FILE_PLACES[boardId(1)], [boardId(3)]: { x: 1100, y: 240 } });
-    await opener(page, 'The CSV spec').click();
+    await (await openerShown(page, 'The CSV spec')).click();
     // Opening focus finishes before this test deliberately moves the keyboard back to the board.
     await expect(readerTitle(page, 'The CSV spec')).toBeFocused();
     const readNote = board(page).getByRole('button', { name: 'Read A long note' });
@@ -421,7 +427,7 @@ test.describe('Board, reader', () => {
     await expect(board(page).getByRole('button', { name: 'Board ›' })).toBeVisible();
 
     // 2. Open BoardReader
-    await opener(page, 'The CSV spec').click();
+    await (await openerShown(page, 'The CSV spec')).click();
     // Opening focus finishes before this test deliberately moves the keyboard back to the board.
     await expect(readerTitle(page, 'The CSV spec')).toBeFocused();
     await expect(reader(page)).toBeVisible();
@@ -453,7 +459,7 @@ test.describe('Board, reader', () => {
 
   test('keeps the document in the Board reader without the obsolete Docs action', async ({ page }) => {
     const asked = await openBoard(page, FILE_CARDS, FILE_PLACES, 'default');
-    await opener(page, 'Overview page').click();
+    await (await openerShown(page, 'Overview page')).click();
     await expect(readerTitle(page, 'Overview page')).toBeVisible();
     await openMenu(page);
     await expect(menuItem(page, 'Open in Docs')).toHaveCount(0);
@@ -471,7 +477,7 @@ test.describe('Board, reader', () => {
     await page.route('**/api/workspace/demo/documents/preview?*', (route) => (there
       ? route.fulfill({ json: { name: 'docs/gone.md', size: 12, modifiedAt: MODIFIED, ...markdown('# Back again') } })
       : route.fulfill({ status: 404, json: { error: 'No such document.' } })));
-    await opener(page, 'A file that is gone').click();
+    await (await openerShown(page, 'A file that is gone')).click();
     await expect(reader(page).getByRole('alert')).toContainText('No such document.');
     there = true;
     await reader(page).getByRole('button', { name: 'Retry preview' }).click();
@@ -481,7 +487,7 @@ test.describe('Board, reader', () => {
 
   test('follows a link in the document to another file of the workspace, in the same reader', async ({ page }) => {
     const asked = await openBoard(page);
-    await opener(page, 'Export requirements').click();
+    await (await openerShown(page, 'Export requirements')).click();
     await reader(page).getByRole('link', { name: 'the design' }).click();
     await expect(readerTitle(page, 'design.md')).toBeVisible();
     // The source document came from the work route; the file it links to is a plain file of the workspace.
@@ -501,12 +507,12 @@ test.describe('Board, reader', () => {
     await page.setViewportSize({ width: 820, height: 900 });
     await openBoard(page, FILE_CARDS);
     // On a small screen the row is too narrow for both cards: the second is behind "+N more"; the card comes first, newest first.
-    const button = opener(page, 'The CSV spec');
+    const button = await openerShown(page, 'The CSV spec');
     await reveal(page, card(page, 'The CSV spec'));
     await button.focus();
     await page.keyboard.press('Enter');
     await expect(readerTitle(page, 'The CSV spec')).toBeVisible();
-    const [body, panel] = await Promise.all([board(page).locator('#board-area .react-flow').boundingBox(), reader(page).boundingBox()]);
+    const [body, panel] = await Promise.all([board(page).locator('#board-area [data-area-story]').boundingBox(), reader(page).boundingBox()]);
     expect(Math.abs(panel!.width - body!.width)).toBeLessThanOrEqual(1);
     expect(Math.abs(panel!.x - body!.x)).toBeLessThanOrEqual(1);
     // The canvas waits under it, out of the keyboard's reach.
@@ -518,24 +524,20 @@ test.describe('Board, reader', () => {
     await expect(card(page, 'The CSV spec')).toBeInViewport();
   });
 
-  test('keeps the view fixed when the reader docks: the rows are laid out again for the canvas it leaves, and the opened card stays whole beside it', async ({ page }) => {
+  test('lays the story out again for the room the reader leaves when it docks, and the opened card stays whole beside it', async ({ page }) => {
     await openBoard(page, [boardFileCard(1, 'docs/spec.md', { title: 'The CSV spec' })], {});
-    const view = await transformOf(page);
-    expect(view.scale).toBeCloseTo(0.9, 5);
-    const flow = board(page).locator('#board-area .react-flow');
+    // AS1: the story is a page, not a canvas with a zoom: what is checked is that it gives way and the card stays whole and in it
+    const flow = board(page).locator('#board-area [data-area-story]');
     const wide = (await flow.boundingBox())!;
-    await opener(page, 'The CSV spec').click();
+    await (await openerShown(page, 'The CSV spec')).click();
     await expect(readerTitle(page, 'The CSV spec')).toBeVisible();
     const free = (await reader(page).boundingBox())!;
     await expect.poll(async () => { const box = (await card(page, 'The CSV spec').boundingBox())!; return box.x + box.width <= free.x; }).toBe(true);
     await expect.poll(async () => (await flow.boundingBox())!.width).toBeLessThan(wide.width);
-    await viewAtRest(page);
-    expect(await transformOf(page)).toEqual(view);
     await expect.poll(() => isWithin(card(page, 'The CSV spec'), flow)).toBe(true);
-    // Closing gives the canvas back, and the view is where it was
+    // Closing gives the room back
     await reader(page).getByRole('button', { name: 'Close' }).click();
-    await viewAtRest(page);
-    expect(await transformOf(page)).toEqual(view);
+    await expect.poll(async () => (await flow.boundingBox())!.width).toBe(wide.width);
   });
 
   test('is not the user taking the view: it still follows a part that arrives after the reader opened and closed', async ({ page }) => {
@@ -547,39 +549,37 @@ test.describe('Board, reader', () => {
     await stepIntoArea(page, /Reports export to CSV/, { allowLoading: true });
     const canvas = board(page);
     await expect(canvas.getByRole('status').filter({ hasText: 'Still loading' })).toContainText('Still loading: commits');
-    await expect.poll(() => isWithin(card(page, 'The CSV spec'), canvas.locator('#board-area .react-flow'))).toBe(true);
-    await opener(page, 'The CSV spec').click();
+    await expect.poll(() => isWithin(card(page, 'The CSV spec'), canvas.locator('#board-area [data-area-story]'))).toBe(true);
+    await (await openerShown(page, 'The CSV spec')).click();
     await expect(readerTitle(page, 'The CSV spec')).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(reader(page)).toHaveCount(0);
     await expect(canvas.getByRole('status').filter({ hasText: 'Still loading' })).toContainText('Still loading: commits');
     release();
+    // AS1: the commit that arrives late names no step: it is with what is tied to no step
+    await showStoryCard(page, canvas.getByRole('article', { name: 'a91f2e0' }));
     await expect(canvas.getByRole('article', { name: 'a91f2e0' })).toBeAttached();
-    await expect.poll(() => isWithin(canvas.getByRole('article', { name: 'a91f2e0' }), canvas.locator('#board-area .react-flow'))).toBe(true);
+    await expect.poll(() => isWithin(canvas.getByRole('article', { name: 'a91f2e0' }), canvas.locator('#board-area [data-area-story]'))).toBe(true);
   });
 
-  test('cannot be panned by a drag on the empty canvas, so a link in the reader opening another file leaves the view where it is', async ({ page }) => {
+  test('a link in the reader opening another file leaves the story where it is: the same step, scrolled the same', async ({ page }) => {
     await openBoard(page);
-    await opener(page, 'Export requirements').click();
+    await (await openerShown(page, 'Export requirements')).click();
     await expect(reader(page).getByRole('heading', { name: 'Customers export reports', level: 1 })).toBeVisible();
-    const before = await transformOf(page);
-    const area = (await board(page).locator('#board-area .react-flow').boundingBox())!;
-    await page.mouse.move(area.x + 60, area.y + area.height - 30);
-    await page.mouse.down();
-    await page.mouse.move(area.x + 60, area.y - 20, { steps: 8 });
-    await page.mouse.up();
-    await page.mouse.wheel(0, 300);
-    await viewAtRest(page);
-    expect(await transformOf(page)).toEqual(before);
+    // AS1: the story has no canvas to pan; what holds still is the step it shows and its scroll
+    const shown = await board(page).locator('#board-area [data-story-step]').getAttribute('data-story-step');
+    const scroll = () => board(page).locator('#board-area [data-story-view]').evaluate((el) => el.scrollTop);
+    const before = await scroll();
     await reader(page).getByRole('link', { name: 'the design' }).click();
     await expect(readerTitle(page, 'design.md')).toBeVisible();
     await frames(page, 12);
-    expect(await transformOf(page)).toEqual(before);
+    await expect(board(page).locator('#board-area [data-story-step]')).toHaveAttribute('data-story-step', shown!);
+    expect(await scroll()).toBe(before);
   });
 
   test('moves the keyboard to the reader when the window narrows until it covers the canvas, and Escape still closes it', async ({ page }) => {
     await openBoard(page, [FILE_CARDS[0]!]);
-    const button = opener(page, 'The CSV spec');
+    const button = await openerShown(page, 'The CSV spec');
     await reveal(page, card(page, 'The CSV spec'));
     await button.click();
     await expect(readerTitle(page, 'The CSV spec')).toBeVisible();
@@ -599,7 +599,7 @@ test.describe('Board, reader', () => {
 
   test('leaves the keyboard where it is when the canvas comes to be covered while it is outside the board', async ({ page }) => {
     await openBoard(page, FILE_CARDS);
-    await opener(page, 'The CSV spec').click();
+    await (await openerShown(page, 'The CSV spec')).click();
     await expect(readerTitle(page, 'The CSV spec')).toBeVisible();
     // The sidebar's field goes when the window narrows; the workspace header stays.
     const field = page.getByRole('button', { name: /^Copy branch name/ });
@@ -614,7 +614,7 @@ test.describe('Board, reader', () => {
 
   test('does not take the keyboard from the reader when the canvas comes to be covered while it is on one of its buttons', async ({ page }) => {
     await openBoard(page, FILE_CARDS);
-    await opener(page, 'The CSV spec').click();
+    await (await openerShown(page, 'The CSV spec')).click();
     const docs = moreButton(page);
     await docs.focus();
     await page.setViewportSize({ width: 820, height: 900 });
@@ -624,7 +624,7 @@ test.describe('Board, reader', () => {
 
   test('closes with Escape when the keyboard has dropped to the page itself', async ({ page }) => {
     await openBoard(page, FILE_CARDS);
-    const button = opener(page, 'The CSV spec');
+    const button = await openerShown(page, 'The CSV spec');
     await reveal(page, card(page, 'The CSV spec'));
     await button.click();
     await expect(readerTitle(page, 'The CSV spec')).toBeVisible();
@@ -636,7 +636,7 @@ test.describe('Board, reader', () => {
 
   test('does not close the reader behind another section when Escape is pressed there', async ({ page }) => {
     await openBoard(page, FILE_CARDS);
-    await opener(page, 'The CSV spec').click();
+    await (await openerShown(page, 'The CSV spec')).click();
     await expect(readerTitle(page, 'The CSV spec')).toBeVisible();
     await workspaceNav(page).getByRole('link', { name: 'Overview' }).click();
     await expect(board(page)).toBeHidden();
@@ -669,11 +669,11 @@ test.describe('Board, reader', () => {
       await openBoard(page, FILE_CARDS, FILE_PLACES, 'default');
       await expect(reader(page)).toHaveCount(0);
       const view = await transformOf(page);
-      await opener(page, 'The CSV spec').click();
+      await (await openerShown(page, 'The CSV spec')).click();
       await expect(readerTitle(page, 'The CSV spec')).toBeVisible();
       await expect(reader(page).getByRole('heading', { name: 'The CSV spec', level: 1 })).toBeVisible();
       await expect(moreButton(page)).toBeVisible();
-      const [area, win, canvas] = await Promise.all([behind(page).boundingBox(), reader(page).boundingBox(), board(page).locator('#board-area .react-flow').boundingBox()]);
+      const [area, win, canvas] = await Promise.all([behind(page).boundingBox(), reader(page).boundingBox(), board(page).locator('#board-area [data-area-story]').boundingBox()]);
       expect(Math.abs(win!.width / area!.width - 0.92)).toBeLessThan(0.005);
       expect(Math.abs(win!.height / area!.height - 0.88)).toBeLessThan(0.005);
       // Centred, and the dimmed board shows on every side of it.
@@ -684,7 +684,7 @@ test.describe('Board, reader', () => {
       expect(canvas!.x + canvas!.width - (win!.x + win!.width)).toBeGreaterThan(40);
       expect(canvas!.y + canvas!.height - (win!.y + win!.height)).toBeGreaterThan(20);
       // The board is still drawn under the dimming, where it was: the view did not move, and the card that was opened is marked.
-      await expect(board(page).getByRole('article', { name: 'Waits for you' })).toBeVisible();
+      // (AS1: a waiting decision is an entry of the story of its own, so it is not under every card any more)
       await expect(card(page, 'The CSV spec')).toHaveAttribute('aria-current', 'true');
       expect(await transformOf(page)).toEqual(view);
       // A press beside the window lands on the dimmed board and not on the canvas under it, which waits out of the keyboard's reach.
@@ -701,14 +701,14 @@ test.describe('Board, reader', () => {
       await page.keyboard.press('Escape');
       await expect(reader(page)).toHaveCount(0);
       await expect(board(page).getByRole('article', { name: 'Links' }).getByRole('link', { name: 'the spec' })).toBeFocused();
-      await opener(page, 'Export requirements').click();
+      await (await openerShown(page, 'Export requirements')).click();
       await expect(reader(page).getByRole('heading', { name: 'Customers export reports', level: 1 })).toBeVisible();
       expect(Math.abs((await reader(page).boundingBox())!.width / (await behind(page).boundingBox())!.width - 0.92)).toBeLessThan(0.005);
     });
 
     test('closes with Escape, with Close and with a click on the board behind it, and gives the keyboard back to the card', async ({ page }) => {
       await openBoard(page, FILE_CARDS, FILE_PLACES, 'default');
-      const button = opener(page, 'The CSV spec');
+      const button = await openerShown(page, 'The CSV spec');
       // Escape.
       await button.focus();
       await page.keyboard.press('Enter');
@@ -740,7 +740,7 @@ test.describe('Board, reader', () => {
 
     test('stays open for a press or a drag in the window, even one that ends on the board behind it', async ({ page }) => {
       await openBoard(page, FILE_CARDS, FILE_PLACES, 'default');
-      await opener(page, 'The CSV spec').click();
+      await (await openerShown(page, 'The CSV spec')).click();
       const heading = reader(page).getByRole('heading', { name: 'The CSV spec', level: 1 });
       await heading.click();
       await expect(reader(page)).toBeVisible();
@@ -756,7 +756,7 @@ test.describe('Board, reader', () => {
 
     test('stays open for a press that begins on the board behind the window and ends in it', async ({ page }) => {
       await openBoard(page, FILE_CARDS, FILE_PLACES, 'default');
-      await opener(page, 'The CSV spec').click();
+      await (await openerShown(page, 'The CSV spec')).click();
       await expect(readerTitle(page, 'The CSV spec')).toBeVisible();
       const [area, text] = await Promise.all([behind(page).boundingBox(), reader(page).getByRole('heading', { name: 'The CSV spec', level: 1 }).boundingBox()]);
       await page.mouse.move(area!.x + 8, area!.y + 8);
@@ -795,7 +795,7 @@ test.describe('Board, reader', () => {
     test('takes the whole height of the window for a page, which scrolls by itself: nothing scrolls twice', async ({ page }) => {
       await page.setViewportSize({ width: 1440, height: 1200 });
       await openBoard(page, [boardFileCard(3, 'wide.html', { title: 'Wide page' }), FILE_CARDS[0]], { [boardId(3)]: { x: 800, y: 240 }, [boardId(1)]: { x: 1100, y: 240 } }, 'default');
-      await opener(page, 'Wide page').click();
+      await (await openerShown(page, 'Wide page')).click();
       const frame = reader(page).locator('iframe[title="Preview of wide.html"]');
       await expect(frame).toBeVisible();
       const holder = frame.locator('xpath=..');
@@ -808,7 +808,7 @@ test.describe('Board, reader', () => {
       expect((await frame.boundingBox())!.height).toBeGreaterThan(700);
       // A document that is not a page still scrolls in the body.
       await closeButton(page).click();
-      await opener(page, 'The CSV spec').click();
+      await (await openerShown(page, 'The CSV spec')).click();
       await expect(reader(page).getByRole('heading', { name: 'The CSV spec', level: 1 })).toBeVisible();
       expect(await reader(page).getByRole('heading', { name: 'The CSV spec', level: 1 }).evaluate((element) => {
         let holder = element.parentElement;
@@ -820,7 +820,7 @@ test.describe('Board, reader', () => {
     test('docks beside the board with "Show beside the board", comes back with "Show large", and remembers the choice after a reload', async ({ page }) => {
       await openBoard(page, FILE_CARDS, FILE_PLACES, 'default');
       expect(await storedLayout(page)).toBeNull();
-      await opener(page, 'The CSV spec').click();
+      await (await openerShown(page, 'The CSV spec')).click();
       await expectMenuItem(page, 'Show large', false);
       await chooseFromMenu(page, 'Show beside the board');
       // Beside the canvas, as before: about 45% of the section on its right, the canvas free again, and Close where it was.
@@ -836,7 +836,7 @@ test.describe('Board, reader', () => {
       // Kept for the next visit.
       await page.reload();
       await stepIntoArea(page, /Reports export to CSV/);
-      await opener(page, 'The CSV spec').click();
+      await (await openerShown(page, 'The CSV spec')).click();
       await expectMenuItem(page, 'Show large', true);
       expect(Math.abs((await reader(page).boundingBox())!.width - (await board(page).locator('#board-area').boundingBox())!.width * 0.45)).toBeLessThanOrEqual(2);
       // And back to the window, kept the same way.
@@ -847,13 +847,13 @@ test.describe('Board, reader', () => {
       expect(await storedLayout(page)).toBe('large');
       await page.reload();
       await stepIntoArea(page, /Reports export to CSV/);
-      await opener(page, 'The CSV spec').click();
+      await (await openerShown(page, 'The CSV spec')).click();
       await expect(closeButton(page)).toBeVisible();
     });
 
     test('keeps what is open, and where the keyboard is, when it changes between the window and the dock', async ({ page }) => {
       await openBoard(page, FILE_CARDS, FILE_PLACES, 'default');
-      const button = opener(page, 'The CSV spec');
+      const button = await openerShown(page, 'The CSV spec');
       await button.click();
       await expect(readerTitle(page, 'The CSV spec')).toBeVisible();
       await chooseFromMenu(page, 'Show beside the board');
@@ -868,7 +868,7 @@ test.describe('Board, reader', () => {
 
     test('lays the rows out again for the canvas the dock leaves, without moving the view', async ({ page }) => {
       await openBoard(page, [boardFileCard(1, 'docs/spec.md', { title: 'The CSV spec' })], {}, 'default');
-      await opener(page, 'The CSV spec').click();
+      await (await openerShown(page, 'The CSV spec')).click();
       await expect(readerTitle(page, 'The CSV spec')).toBeVisible();
       const view = await transformOf(page);
       await chooseFromMenu(page, 'Show beside the board');
@@ -881,7 +881,7 @@ test.describe('Board, reader', () => {
     test('offers no dock where the section is too narrow for both, and the window still fits', async ({ page }) => {
       await page.setViewportSize({ width: 820, height: 900 });
       await openBoard(page, FILE_CARDS, FILE_PLACES, 'default');
-      const button = opener(page, 'The CSV spec');
+      const button = await openerShown(page, 'The CSV spec');
       await reveal(page, card(page, 'The CSV spec'));
       await button.focus();
       await page.keyboard.press('Enter');
@@ -897,7 +897,7 @@ test.describe('Board, reader', () => {
     test('fits an HTML page that is wider than the window to its width, and again when the window changes size', async ({ page }) => {
       await page.setViewportSize({ width: 1280, height: 800 });
       await openBoard(page, [boardFileCard(3, 'wide.html', { title: 'Wide page' })], { [boardId(3)]: { x: 800, y: 240 } }, 'default');
-      await opener(page, 'Wide page').click();
+      await (await openerShown(page, 'Wide page')).click();
       const frameBox = reader(page).locator('iframe[title="Preview of wide.html"]');
       await expect(frameBox).toBeVisible();
       const frame = await pageFrame(page, 'wide.html');
@@ -923,7 +923,7 @@ test.describe('Board, reader', () => {
 
     test('leaves a page that fits as it is', async ({ page }) => {
       await openBoard(page, [FILE_CARDS[1]], { [boardId(2)]: { x: 1100, y: 240 } }, 'default');
-      await opener(page, 'Overview page').click();
+      await (await openerShown(page, 'Overview page')).click();
       await expect(page.frameLocator('iframe[title="Preview of overview.html"]').getByRole('heading', { name: 'The overview page' })).toBeVisible();
       await frames(page, 8);
       expect((await fit(await pageFrame(page, 'overview.html'))).zoom).toBe(1);
@@ -932,7 +932,7 @@ test.describe('Board, reader', () => {
     test('fits a picture to the window', async ({ page }) => {
       await routeWidePicture(page);
       await openBoard(page, [boardFileCard(3, 'wide.svg', { title: 'Wide picture' })], { [boardId(3)]: { x: 800, y: 240 } }, 'default');
-      await opener(page, 'Wide picture').click();
+      await (await openerShown(page, 'Wide picture')).click();
       const picture = reader(page).getByRole('img', { name: 'wide.svg' });
       await expect(picture).toBeVisible();
       await expect.poll(async () => (await picture.evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth))).toBe(2400);
@@ -949,7 +949,7 @@ test.describe('Board, reader', () => {
 
     test('runs the scripts of an HTML page, in a frame apart from the app, with no switch and no warning about it', async ({ page }) => {
       await openBoard(page, [boardFileCard(3, 'styled.html', { title: 'Styled page' }), FILE_CARDS[1]], { [boardId(3)]: { x: 800, y: 240 }, [boardId(2)]: { x: 1100, y: 240 } }, 'default');
-      await opener(page, 'Styled page').click();
+      await (await openerShown(page, 'Styled page')).click();
       const frame = reader(page).locator('iframe[title="Preview of styled.html"]');
       await expect(frame).toBeVisible();
       // The script of the internet is in the page, and the frame is still an opaque origin.
@@ -961,14 +961,14 @@ test.describe('Board, reader', () => {
       for (const name of ['Stop scripts', 'Run scripts']) await expect(menuItem(page, name)).toHaveCount(0);
       await page.keyboard.press('Escape');
       await closeButton(page).click();
-      await opener(page, 'Overview page').click();
+      await (await openerShown(page, 'Overview page')).click();
       await expect(reader(page).locator('iframe[title="Preview of overview.html"]')).toHaveAttribute('sandbox', /allow-scripts/);
       await expectNoScriptWords(page);
     });
 
     test('has one quiet header line with title, path, navigation, Ask in CLI, full screen, menu and Close', async ({ page }) => {
       await openBoard(page, FILE_CARDS, FILE_PLACES, 'default');
-      await opener(page, 'The CSV spec').click();
+      await (await openerShown(page, 'The CSV spec')).click();
       await expect(readerTitle(page, 'The CSV spec')).toBeVisible();
       const header = reader(page).locator('header');
       await expect(header.getByRole('button', { name: 'More actions' })).toBeVisible();
@@ -1043,7 +1043,7 @@ test.describe('Board, reader', () => {
 
     test('opens the menu with Space on the More actions button', async ({ page }) => {
       await openBoard(page, FILE_CARDS, FILE_PLACES, 'default');
-      await opener(page, 'Overview page').click();
+      await (await openerShown(page, 'Overview page')).click();
       await expect(reader(page).locator('iframe[title="Preview of overview.html"]')).toBeVisible();
       await moreButton(page).focus();
       await page.keyboard.press('Space');
@@ -1058,7 +1058,7 @@ test.describe('Board, reader', () => {
       });
       await routeWidePicture(page);
       await openBoard(page, [FILE_CARDS[0], boardFileCard(3, 'wide.svg', { title: 'Wide picture' })], { [boardId(1)]: { x: 800, y: 240 }, [boardId(3)]: { x: 1100, y: 240 } }, 'default');
-      await opener(page, 'The CSV spec').click();
+      await (await openerShown(page, 'The CSV spec')).click();
       await expect(reader(page).getByRole('heading', { name: 'The CSV spec', level: 1 })).toBeVisible();
       await chooseFromMenu(page, 'View source');
       await expect(reader(page).locator('pre')).toContainText('# The CSV spec');
@@ -1073,7 +1073,7 @@ test.describe('Board, reader', () => {
       await expect(download).toHaveAttribute('download', 'spec.md');
       await page.keyboard.press('Escape');
       await closeButton(page).click();
-      await opener(page, 'Wide picture').click();
+      await (await openerShown(page, 'Wide picture')).click();
       await expect(reader(page).getByRole('img', { name: 'wide.svg' })).toBeVisible();
       await openMenu(page);
       await expect(menuItem(page, 'View source')).toHaveCount(0);
@@ -1087,7 +1087,7 @@ test.describe('Board, reader', () => {
       await page.addInitScript(() => { window.localStorage.setItem('contextspace_board_nav_open_v1', 'open'); });
       await page.reload();
       await stepIntoArea(page, /Reports export to CSV/);
-      const button = opener(page, 'The CSV spec');
+      const button = await openerShown(page, 'The CSV spec');
       const nav = page.getByRole('navigation', { name: 'Board index' });
       await expect(nav).toBeVisible();
       for (const where of ['dimmed board', 'Board index', 'Area header']) {
@@ -1107,7 +1107,7 @@ test.describe('Board, reader', () => {
 
     test('does not close for a menu that is dismissed by a press outside it, nor for a drag that starts in the window and ends outside it', async ({ page }) => {
       await openBoard(page, FILE_CARDS, FILE_PLACES, 'default');
-      await opener(page, 'The CSV spec').click();
+      await (await openerShown(page, 'The CSV spec')).click();
       await expect(readerTitle(page, 'The CSV spec')).toBeVisible();
       await openMenu(page);
       await expect(page.getByRole('menu')).toBeVisible();
@@ -1129,7 +1129,7 @@ test.describe('Board, reader', () => {
     test('shows no "Stop scripts", "Raw text" or warning anywhere in the reader, for a page, a note or a picture', async ({ page }) => {
       await openBoard(page, [boardFileCard(3, 'styled.html', { title: 'Styled page' }), FILE_CARDS[0]], { [boardId(3)]: { x: 800, y: 240 }, [boardId(1)]: { x: 1100, y: 240 } }, 'default');
       for (const title of ['Styled page', 'The CSV spec']) {
-        await opener(page, title).click();
+        await (await openerShown(page, title)).click();
         await expect(readerTitle(page, title)).toBeVisible();
         await expectNoScriptWords(page);
         await closeButton(page).click();
@@ -1141,7 +1141,7 @@ test.describe('Board, reader', () => {
     test('where it covers the canvas (1100x700), a press on the Area header or on the index rail closes it, and the keyboard goes back to the card', async ({ page }) => {
       await page.setViewportSize({ width: 1100, height: 700 });
       await openBoard(page, FILE_CARDS, FILE_PLACES, 'side');
-      const button = opener(page, 'The CSV spec');
+      const button = await openerShown(page, 'The CSV spec');
       // The index is the 40 px rail here: a press on the empty part of it, below its toggle.
       const rail = page.getByRole('button', { name: /^Board index/ }).locator('xpath=..');
       for (const where of ['Area header', 'Index rail']) {
@@ -1158,26 +1158,26 @@ test.describe('Board, reader', () => {
 
     test('closes with a press on empty board space, and opens another card with a press on that card', async ({ page }) => {
       await openBoard(page, FILE_CARDS, FILE_PLACES);
-      await opener(page, 'The CSV spec').click();
+      await (await openerShown(page, 'The CSV spec')).click();
       await expect(readerTitle(page, 'The CSV spec')).toBeVisible();
       // A press on another card opens that one, and does not close the reader.
-      await opener(page, 'Overview page').focus();
+      await (await openerShown(page, 'Overview page')).focus();
       await card(page, 'Overview page').click({ position: { x: 20, y: 12 } });
       await expect(readerTitle(page, 'Overview page')).toBeVisible();
       await expect(reader(page)).toHaveCount(1);
       // A press on empty space of the board closes it, and the keyboard goes back to the card.
-      const canvas = (await board(page).locator('#board-area .react-flow').boundingBox())!;
+      const canvas = (await board(page).locator('#board-area [data-area-story]').boundingBox())!;
       await page.mouse.click(canvas.x + 6, canvas.y + canvas.height - 6);
       await expect(reader(page)).toHaveCount(0);
       await expect(opener(page, 'Overview page')).toBeFocused();
     });
 
     // The reader beside the board: what it closes with, what stays marked, and nothing left dim
-    const opacityOf = (locator: Locator) => locator.evaluate((el) => Number(getComputedStyle(el.closest('.react-flow__node')!).opacity));
+    const opacityOf = (locator: Locator) => locator.evaluate((el) => Number(getComputedStyle(el.closest('.react-flow__node, [data-board-node]')!).opacity));
     const dimmed = (page: Page) => page.evaluate(() => ({
       flow: document.querySelectorAll('#board-area .board-flow[data-thread-active]').length,
       selected: document.querySelectorAll('#board-area [data-thread-selected], #board-area [data-reader-open]').length,
-      dim: Array.from(document.querySelectorAll('#board-area .react-flow__node-note, #board-area .react-flow__node-file, #board-area .react-flow__node-step')).filter((el) => Number(getComputedStyle(el).opacity) < 0.9).length,
+      dim: Array.from(document.querySelectorAll('#board-area :is(.react-flow__node-note, [data-node-type="note"]), #board-area :is(.react-flow__node-file, [data-node-type="file"]), #board-area .react-flow__node-step')).filter((el) => Number(getComputedStyle(el).opacity) < 0.9).length,
     }));
 
     test('pressing the open card again closes it, the board is not dimmed while it is open, the open card stays marked, and nothing is left dim or selected', async ({ page }) => {
@@ -1189,12 +1189,12 @@ test.describe('Board, reader', () => {
         // readable: the other card is at full strength, and the open one is marked
         expect(await opacityOf(card(page, 'Overview page')), how).toBe(1);
         expect((await dimmed(page)).dim, how).toBe(0);
-        await expect(board(page).locator('#board-area .react-flow__node[data-reader-open="true"]')).toHaveCount(1);
-        await expect(board(page).locator('#board-area .react-flow__node[data-reader-open="true"]')).toContainText('The CSV spec');
+        await expect(board(page).locator('#board-area [data-board-node][data-reader-open="true"]')).toHaveCount(1);
+        await expect(board(page).locator('#board-area [data-board-node][data-reader-open="true"]')).toContainText('The CSV spec');
         if (how === 'the open card again') await card(page, 'The CSV spec').click({ position: { x: 20, y: 12 } });
         else if (how === 'the Close button') await closeButton(page).click();
         else if (how === 'Escape') await page.keyboard.press('Escape');
-        else { const canvas = (await board(page).locator('#board-area .react-flow').boundingBox())!; await page.mouse.click(canvas.x + 6, canvas.y + canvas.height - 6); }
+        else { const canvas = (await board(page).locator('#board-area [data-area-story]').boundingBox())!; await page.mouse.click(canvas.x + 6, canvas.y + canvas.height - 6); }
         await expect(reader(page), how).toHaveCount(0);
         await frames(page, 20);
         expect(await dimmed(page), how).toEqual({ flow: 0, selected: 0, dim: 0 });
@@ -1205,23 +1205,25 @@ test.describe('Board, reader', () => {
       }
     });
 
-    test('a press on a row header closes it and still toggles the row; another card switches it', async ({ page }) => {
+    test('a press on an entry of the story closes it and keeps that entry', async ({ page }) => {
       await openBoard(page, FILE_CARDS, FILE_PLACES);
-      await opener(page, 'The CSV spec').click();
+      await (await openerShown(page, 'The CSV spec')).click();
       await expect(readerTitle(page, 'The CSV spec')).toBeVisible();
-      const control = board(page).locator('#board-area [data-row-control]:not([data-row-control="row:waiting"])').first();
-      const was = await control.getAttribute('aria-expanded');
-      await control.click();
+      // AS1: the story's list stands where the row headers were
+      await storyList(page);
+      const entry = board(page).locator('#board-area [data-story-entry]').first();
+      const id = (await entry.getAttribute('data-story-entry'))!;
+      await entry.click();
       await expect(reader(page)).toHaveCount(0);
-      await expect(control).toHaveAttribute('aria-expanded', was === 'true' ? 'false' : 'true');
-      await expect(control).toBeFocused();
+      await expect(entry).toHaveAttribute('aria-selected', 'true');
+      await expect(board(page).locator(`#board-area [data-story-step="${id}"]`)).toBeVisible();
       expect((await dimmed(page)).dim).toBe(0);
     });
 
     test('[ moves the reader to the previous card each time, the sidebar does not take it, and Escape then closes the reader', async ({ page }) => {
       await openBoard(page, FILE_CARDS, FILE_PLACES);
       const position = async () => Number((await reader(page).getByLabel(/^Item \d+ of \d+$/).getAttribute('aria-label'))!.match(/Item (\d+)/)![1]);
-      await opener(page, 'Export requirements').click();
+      await (await openerShown(page, 'Export requirements')).click();
       await expect(readerTitle(page, 'Export requirements')).toBeVisible();
       await page.keyboard.press(']');
       await expect.poll(position).toBe(2);

@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures';
+import { showStoryEntry, storyList } from './boardHelpers';
 import { boardFile, checkpoint, planFile, whatsNew } from './planData';
 import type { CommitDetail } from '../src/features/board/commitContext';
 
@@ -83,7 +84,17 @@ async function setup(page: Page, steps?: string[], newsOnly?: string[]) {
 }
 
 const board = (page: Page) => page.getByRole('region', { name: 'Board', exact: true });
-const commitCard = (page: Page) => board(page).locator('#board-area .react-flow__node-commit').filter({ hasText: detail.subject });
+const commitCard = (page: Page) => board(page).locator('#board-area [data-node-type="commit"]').filter({ hasText: detail.subject });
+/** AS1: how many times `target` is drawn in the whole story of the Area: each entry of the list is shown in turn. */
+async function countInStory(page: Page, target: ReturnType<typeof commitCard>) {
+  await storyList(page);
+  const earlier = board(page).getByTestId('story-done-earlier');
+  if ((await earlier.count()) && (await earlier.getAttribute('aria-expanded')) === 'false') await earlier.click();
+  const ids = await board(page).locator('#board-area [data-story-entry]').evaluateAll((els) => els.map((el) => el.getAttribute('data-story-entry')!));
+  let count = 0;
+  for (const id of ids) { await showStoryEntry(page, id); count += await target.count(); }
+  return count;
+}
 async function stepIntoArea(page: Page, name: RegExp) {
   await board(page).locator('.board-overview-plane button.board-area').filter({ hasText: name }).click();
   await expect(board(page).getByRole('button', { name: 'Board ›' })).toBeVisible();
@@ -93,7 +104,11 @@ test.describe('a commit that names its plan step', () => {
   test('sits in the Area of that step, and its reader names the step', async ({ page }) => {
     await setup(page, [SHIP.deploy]);
     await stepIntoArea(page, /Ship it to customers/);
+    // AS1: on the step it names, shown large in the story
+    await showStoryEntry(page, `row:step:${SHIP.deploy}`);
     await expect(commitCard(page)).toHaveCount(1);
+    expect(await countInStory(page, commitCard(page))).toBe(1);
+    await showStoryEntry(page, `row:step:${SHIP.deploy}`);
     await commitCard(page).locator('article').click({ position: { x: 12, y: 12 } });
     const header = page.getByRole('region', { name: 'Review', exact: true }).getByTestId('commit-header');
     await expect(header.getByTestId('commit-steps')).toContainText('Deploy the export to production');
@@ -103,24 +118,28 @@ test.describe('a commit that names its plan step', () => {
   test('is not in the current Area when it names a step elsewhere', async ({ page }) => {
     await setup(page, [SHIP.deploy]);
     await stepIntoArea(page, /Reports export to CSV/);
-    await expect(commitCard(page)).toHaveCount(0);
+    expect(await countInStory(page, commitCard(page))).toBe(0);
   });
 
   test('without a trailer stays in the current Area, as before', async ({ page }) => {
     await setup(page);
     await stepIntoArea(page, /Reports export to CSV/);
+    // AS1: with what is tied to no step
+    await showStoryEntry(page, 'lane:board');
     await expect(commitCard(page)).toHaveCount(1);
+    expect(await countInStory(page, commitCard(page))).toBe(1);
   });
 
   test('without a trailer is not in the Area of a later checkpoint', async ({ page }) => {
     await setup(page);
     await stepIntoArea(page, /Ship it to customers/);
-    await expect(commitCard(page)).toHaveCount(0);
+    expect(await countInStory(page, commitCard(page))).toBe(0);
   });
 
   test('a commit only the news lists is in its step\'s Area on first draw', async ({ page }) => {
     await setup(page, undefined, [SHIP.deploy]);
     await stepIntoArea(page, /Ship it to customers/);
-    await expect(board(page).locator('#board-area .react-flow__node-commit').filter({ hasText: 'Old deploy fix' })).toHaveCount(1);
+    await showStoryEntry(page, `row:step:${SHIP.deploy}`); // AS1: on the step it names
+    await expect(board(page).locator('#board-area [data-node-type="commit"]').filter({ hasText: 'Old deploy fix' })).toHaveCount(1);
   });
 });

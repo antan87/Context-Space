@@ -88,7 +88,8 @@
 @keyframes board-fresh-still { from { opacity: 1; } to { opacity: 0; } }
 
 /* A node jumped to from the Board index pulses a highlight ring so it is immediately spotted. */
-.board-flow .react-flow__node[data-highlighted="true"] > :is(article, button, div, p) {
+.board-flow .react-flow__node[data-highlighted="true"] > :is(article, button, div, p),
+[data-area-story] [data-board-node][data-highlighted="true"] > :is(article, button, div, p) {
   outline: 2px solid var(--primary);
   outline-offset: 3px;
   animation: board-node-highlight 2.2s ease-out forwards;
@@ -99,7 +100,8 @@
   100% { outline-color: transparent; box-shadow: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .board-flow .react-flow__node[data-highlighted="true"] > :is(article, button, div, p) {
+  .board-flow .react-flow__node[data-highlighted="true"] > :is(article, button, div, p),
+  [data-area-story] [data-board-node][data-highlighted="true"] > :is(article, button, div, p) {
     animation: none;
     outline: 2px solid var(--primary);
     outline-offset: 3px;
@@ -107,7 +109,8 @@
 }
 
 /* The card the reader shows is marked while the reader is open, and the rest of the board stays as it is */
-.board-flow .react-flow__node[data-reader-open="true"] > :is(article, button, div) {
+.board-flow .react-flow__node[data-reader-open="true"] > :is(article, button, div),
+[data-area-story] [data-board-node][data-reader-open="true"] > :is(article, button, div) {
   outline: 2px solid var(--primary);
   outline-offset: 3px;
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 35%, transparent);
@@ -233,3 +236,7 @@ body:has([data-board-reader-fullscreen]) [data-slot="menu-positioner"] {
 .board-text-compact :has(> pre) { margin-block: 0; }
 .board-text-compact pre { margin-block: 0; padding-block: 0; line-height: 17px; }
 .board-text-compact pre :is(code, span) { line-height: 17px; }
+
+/* The story of an Area (AreaStoryPanel): the small headings over what a step holds */
+.story-h3 { margin: 0 0 8px; display: flex; align-items: baseline; gap: 8px; font-size: 12px; line-height: 16px; font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase; color: var(--muted-foreground); }
+.story-h3 > span { text-transform: none; letter-spacing: 0; font-weight: 400; }

@@ -109,6 +109,22 @@ describe('a PLAN.md saved with CRLF line endings', () => {
   });
 });
 
+describe('a PLAN.md whose steps have lines under them', () => {
+  it('round-trips identical and maps every item, with the lines kept under their steps', async () => {
+    await fullWorkspace();
+    const withLines = PLAN
+      .replace('  - [ ] Add the Export button\n', '  - [ ] Add the Export button\n    From you, 26 Nov: "top right, **please**"\n\n    - and in the menu\n\n    ```ts\n      const csv = parse(input);\n    ```\n')
+      .replace('- [ ] Tidy the old export script\n', '- [ ] Tidy the old export script\n  It still runs every night.\n');
+    await write('PLAN.md', withLines);
+    const out = path.join(scratch, 'out');
+    const report = await rehearseMigration(root, { out });
+    expect(report.keyProblems).toEqual([]);
+    expect(report.plan).toMatchObject({ source: 'file', items: 7 });
+    expect(report.roundTrip.identical).toBe(true);
+    expect(await fs.readFile(path.join(out, 'PLAN.md'), 'utf8')).toContain('    From you, 26 Nov: "top right, **please**"');
+  });
+});
+
 describe('the rehearsal on a full workspace', () => {
   it('counts every kind of data and remaps every reference it can', async () => {
     await fullWorkspace();

@@ -338,6 +338,8 @@ describe('affected e2e specs', () => {
     // (NoteCard.tsx and FileCard.tsx are the cards themselves: they draw the frame and parts, as DS3 moved them out of BoardNodes.tsx; DS5a's rows/RowHead.tsx and rows/RowControls.tsx draw Anchors, brickPress and the card constants the same way.)
     expect(findCardPartsImporters('gui/src').sort()).toEqual([
       'gui/src/design/index.ts',
+      // AS1: an Area's story turns the cards' ReactFlow handles off (AnchorsContext); it is a central Board file (all of e2e/board)
+      'gui/src/features/board/AreaStoryPanel.tsx',
       'gui/src/features/board/BoardNodes.tsx',
       'gui/src/features/board/cards/FileCard.tsx',
       'gui/src/features/board/cards/NoteCard.tsx',
@@ -396,6 +398,8 @@ describe('affected e2e specs', () => {
     // Through the BoardNodes barrel, which hands out BoardNote and BoardFile: every importer (tests included) is on a list, so a
     // new one is added on purpose, and adding it is the moment to reconsider the rows above.
     expect(findBoardNodesImporters('gui/src')).toEqual([
+      // AS1: an Area's story draws the same cards; the Note, File and StepCheck rows list the story's spec
+      'gui/src/features/board/AreaStoryPanel.tsx',
       'gui/src/features/board/BoardCheckpoint.test.tsx',
       'gui/src/features/board/BoardSection.tsx',
       // The golden test and the design page draw their cards from the shared fixtures, which are the importer now.
@@ -457,7 +461,6 @@ describe('affected e2e specs', () => {
     const both = ['RowHead', 'RowControls'];
     expect(findRowFileImporters('gui/src', both)).toEqual([
       'gui/src/features/board/BoardNodes.tsx',
-      'gui/src/features/board/rows/RowHead.test.tsx',
     ]);
     // What the scanner sees, in any spelling
     for (const source of [
@@ -530,6 +533,7 @@ describe('affected e2e specs', () => {
     expect(findDesignPieceUsers('gui/src', ['Mark']).sort()).toEqual(['gui/src/design/index.ts', 'gui/src/features/board/cards/cardParts.tsx', 'gui/src/pages/DesignPieces.tsx']);
     expect(findDesignPieceUsers('gui/src', ['FreshDot']).sort()).toEqual([
       'gui/src/design/index.ts',
+      'gui/src/features/board/AreaStoryPanel.tsx',
       'gui/src/features/board/BoardNodes.tsx',
       'gui/src/features/board/cards/cardParts.tsx',
       'gui/src/pages/DesignPieces.tsx',
@@ -569,10 +573,11 @@ describe('affected e2e specs', () => {
     expect(getAffectedSpecs(['gui/src/design/index.ts'])).toEqual(['e2e']);
     // The rows are safe only while nothing outside the Board's row files and the Checkpoint card draws them
     const users = (names: readonly string[], files: readonly string[]) => sourceFiles('gui/src').filter((file) => usesDesignPieces(readFileSync(file, 'utf8'), names, files)).sort();
+    // AS1: the step rows' boxes are gone with the rows; a step's box is in the Area's story (its spec is on the StepCheck row)
     expect(users(['StepCheck'], ['StepCheck'])).toEqual([
       'gui/src/design/index.ts',
+      'gui/src/features/board/AreaStoryPanel.tsx',
       'gui/src/features/board/BoardNodes.tsx',
-      'gui/src/features/board/rows/RowHead.tsx',
       'gui/src/pages/DesignPieces.tsx',
     ]);
     expect(users(['rowSurface', 'foldSurface'], ['RowSurface'])).toEqual([

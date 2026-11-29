@@ -354,10 +354,11 @@ test.describe('Slice W2: Focus card clipping & tier acceptance', () => {
     await expect(page.locator('#board-area')).toBeVisible();
 
     // Verify it landed on step 2, highlighted and focused
-    const step2InArea = page.locator('#board-area .react-flow__node[data-id="row:more-steps:step:second-step-focus-2"]');
+    // AS1: the step is kept in the Area's story and shown large; its heading is lit and has the keyboard (it was a tile in the row of open steps)
+    const step2InArea = page.locator('#board-area [data-board-node][data-id="row:step:second-step-focus-2"]');
     await expect(step2InArea).toBeVisible();
     await expect(step2InArea).toHaveAttribute('data-highlighted', 'true');
-    await expect(step2InArea.getByRole('button', { name: /Second step/ })).toBeFocused();
+    await expect(step2InArea).toBeFocused();
 
     // 4. Step back to board
     await page.getByRole('button', { name: 'Board ›' }).click();
@@ -369,10 +370,11 @@ test.describe('Slice W2: Focus card clipping & tier acceptance', () => {
     await atRest(page);
     await expect(page.locator('#board-area')).toBeVisible();
 
-    const step3InArea = page.locator('#board-area .react-flow__node[data-id="row:more-steps:step:third-step-focus-3"]');
+    // AS1: the step is kept in the story and shown large; its heading is lit and has the keyboard
+    const step3InArea = page.locator('#board-area [data-board-node][data-id="row:step:third-step-focus-3"]');
     await expect(step3InArea).toBeVisible();
     await expect(step3InArea).toHaveAttribute('data-highlighted', 'true');
-    await expect(step3InArea.getByRole('button', { name: /Third step/ })).toBeFocused();
+    await expect(step3InArea).toBeFocused();
   });
 
   test('Escape out of an Area in the fold opens the fold and lands focus on that Area, never on Show fewer', async ({ page }) => {

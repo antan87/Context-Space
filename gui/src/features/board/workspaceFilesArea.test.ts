@@ -15,7 +15,8 @@ import {
 } from './workspaceFilesArea.js';
 import { buildBoardAreas, partitionOverviewTiers } from './boardAreas.js';
 import { areaCountItems, resolveCountTarget } from './boardCountNav.js';
-import { areaBoardLayout, areaLayout, areaPlace, areaRows, areaStage } from './boardRows.js';
+import { areaBoardLayout, areaLayout, areaRows, areaStage } from './boardRows.js';
+import { areaStory, storyPlace } from './areaStory.js';
 import { buildBoardNav } from './boardNav.js';
 import { collectAreaReaderTargets } from './boardReaderLayout.js';
 import { isCardId, type BoardCard, type BoardFile } from './boardData.js';
@@ -448,11 +449,13 @@ describe('WF2 step-named files on step rows, Area counts/miniatures, and exclusi
     expect(areaCountItems(cp1.data).map((c) => c.label)).toEqual(['2 pictures', '5 files', '1 document']);
     expect(resolveCountTarget(cp1, 'pictures').stepKey).toBe('s1');
 
-    // Step rows: s1, s2, and s3 (only named file, no real card) are all visible step rows; s4 is in row:done.
-    const rows = areaRows(cp1, { now, size: { width: 1200, height: 900 } });
-    expect(rows.map((r) => r.id)).toEqual(['row:step:s1', 'row:step:s2', 'row:step:s3', 'lane:documents', 'row:done']);
+    // The story: s1, s2 and s3 (only named file, no real card) each hold their files; the done step holds its own; the brief is tied to no step.
+    const story = areaStory(cp1, { now });
+    const entry = (id: string) => story.entries.find((e) => e.id === id)!;
+    expect(story.entries.filter((e) => e.kind === 'step').map((e) => e.id).sort()).toEqual(['row:step:s1', 'row:step:s2', 'row:step:s3', 'row:step:s4']);
+    expect(entry('lane:board').sections!.map((section) => section.id)).toEqual(['lane:documents']);
 
-    const s1Items = rows[0]!.items;
+    const s1Items = entry('row:step:s1').items;
     expect(s1Items.map((i) => (i.data as { path?: string }).path)).toEqual([
       'design/packets/spec.md',
       'pages/demo.html',
@@ -464,7 +467,7 @@ describe('WF2 step-named files on step rows, Area counts/miniatures, and exclusi
     }
 
     // s2 has real-on-s2.md once (real card wins), plus step-named a.png and real-on-s3.md.
-    const s2Items = rows[1]!.items;
+    const s2Items = entry('row:step:s2').items;
     expect(s2Items.map((i) => (i.data as { path?: string }).path)).toEqual([
       'docs/real-on-s2.md',
       'board-pictures/a.png',
@@ -473,11 +476,9 @@ describe('WF2 step-named files on step rows, Area counts/miniatures, and exclusi
     expect(s2Items[0]!.id).toBe('11111111-1111-4111-8111-111111111111');
     expect(isCardId(s2Items[0]!.id)).toBe(true);
 
-    // Done step stays folded in row:done; opening row:done shows done.png.
-    const closedNodes = areaBoardLayout(cp1, { now, size: { width: 1200, height: 900 } });
-    expect(closedNodes.find((n) => n.id === 'row:done')?.type).toBe('fold');
-    const openedDone = areaLayout(cp1, { now, size: { width: 1200, height: 900 }, openRow: 'row:done' });
-    expect(openedDone.nodes.some((n) => n.type === 'file' && (n.data as { path?: string }).path === 'board-pictures/done.png')).toBe(true);
+    // The done step holds done.png, shown when the step is.
+    expect(entry('row:step:s4').done).toBe(true);
+    expect(entry('row:step:s4').items.some((n) => n.type === 'file' && (n.data as { path?: string }).path === 'board-pictures/done.png')).toBe(true);
 
     // Reader targets include step-named files for [ / ] navigation.
     const targets = collectAreaReaderTargets(cp1);
@@ -517,14 +518,12 @@ describe('WF2 step-named files on step rows, Area counts/miniatures, and exclusi
       workspaceFiles: files,
       now,
     });
-    const stage = areaStage({ width: 500, height: 616 });
-    const nodes = areaBoardLayout(cp1!, { now, size: { width: 500, height: 616 } });
-    const nowNode = nodes.find((n) => n.id === 'row:step:s1');
-    expect(nowNode).toBeDefined();
-    expect(nowNode!.position.y).toBe(0);
-    for (const n of nodes) {
-      expect(n.position.y + (n.height ?? 0)).toBeLessThanOrEqual(stage.height);
-    }
+    // The story arrives on the Now step, which shows its own picture; the other steps are entries of the list
+    const story = areaStory(cp1!, { now });
+    expect(story.arrival).toBe('row:step:s1');
+    expect(story.groups[0]!.id).toBe('now');
+    expect(story.entries.find((e) => e.id === 'row:step:s1')!.items.map((i) => (i.data as { path?: string }).path)).toEqual(['board-pictures/shot-1.png']);
+    expect(story.entries.filter((e) => e.kind === 'step')).toHaveLength(12);
   });
 
   it('extracts backticked, plain, and markdown-linked relative paths while ignoring URLs, case mismatches, and unknown files', () => {
@@ -616,11 +615,10 @@ describe('WF2 step-named files on step rows, Area counts/miniatures, and exclusi
       cardId: openId,
     });
 
-    // areaPlace locates the done step-named file inside row:done so opening/navigation expands row:done.
-    expect(areaPlace(cp1!, { now, size: { width: 1200, height: 900 } }, picTarget.cardId!)).toEqual({
-      row: 'row:done',
-      page: 0,
-    });
+    // The story places the done step-named file on its done step, so a jump keeps that step and shows it.
+    const story = areaStory(cp1!, { now });
+    expect(storyPlace(story, picTarget.cardId!, cp1!.id)).toBe('row:step:s-done');
+    expect(storyPlace(story, docTarget.rowId!, cp1!.id)).toBe('row:step:s-open');
   });
 
   it('never treats root PLAN.md as step-named, keeping it first in Workspace files and out of step rows', () => {
@@ -683,9 +681,10 @@ describe('WF2 step-named files on step rows, Area counts/miniatures, and exclusi
     expect(cp1.stepFiles?.s2).toBeUndefined();
     expect(cp1.stepFiles?.s3).toBeUndefined();
 
-    // s2 only mentions PLAN.md, so it stays folded in row:more-steps instead of creating row:step:s2.
-    const rows = areaRows(cp1, { now, size: { width: 1200, height: 900 } });
-    expect(rows.map((r) => r.id)).toEqual(['row:step:s1', 'row:more-steps', 'row:done']);
+    // s2 only mentions PLAN.md, so it holds nothing.
+    const story = areaStory(cp1, { now });
+    expect(story.entries.find((e) => e.id === 'row:step:s1')!.items.map((i) => (i.data as { path?: string }).path)).toEqual(['board-pictures/a.png']);
+    expect(story.entries.find((e) => e.id === 'row:step:s2')!.items).toEqual([]);
     expect(cp1.allMemberNodeIds.some((id) => id.endsWith(':PLAN.md'))).toBe(false);
   });
 
@@ -757,8 +756,8 @@ describe('WF2 step-named files on step rows, Area counts/miniatures, and exclusi
       text: 'Workspace root',
     });
 
-    const stepCard = areaRows(cpDocs, { now, size: { width: 1200, height: 900 } })
-      .flatMap((r) => r.items)
+    const stepCard = areaStory(cpDocs, { now }).entries
+      .flatMap((e) => e.items)
       .find((item) => item.id === 'wsfile:step:dc2:board-pictures/dc2-conflict-1440-board-dark.png');
     expect(stepCard?.data).toMatchObject({
       title: 'dc2-conflict-1440-board-dark',

@@ -1,4 +1,4 @@
-import { useContext, useLayoutEffect, useMemo, useState, type MouseEvent, type ReactNode, type Ref } from 'react';
+import { createContext, useContext, useLayoutEffect, useMemo, useState, type MouseEvent, type ReactNode, type Ref } from 'react';
 import { Handle, Position } from '@xyflow/react';
 import { Pin, Terminal } from 'lucide-react';
 
@@ -15,7 +15,12 @@ const SIDES = [[Position.Top, 'top'], [Position.Right, 'right'], [Position.Botto
  * Where a line to this node can end: one invisible point on each side, so a line leaves and enters by the sides that
  * face each other. They are the line's anchors and nothing else: nothing can be connected by hand.
  */
+/** Whether the cards are drawn on a canvas, which their anchors (the ends of the lines) belong to. The story of an Area draws them on a page. */
+// eslint-disable-next-line react-refresh/only-export-components -- the context the cards share, not a component
+export const AnchorsContext = createContext(true);
+
 export function Anchors() {
+  if (!useContext(AnchorsContext)) return null;
   return <>{SIDES.map(([position, id]) => <Handle key={id} id={id} type="source" position={position} isConnectable={false} className="board-handle" />)}</>;
 }
 
@@ -122,7 +127,7 @@ function ensurePointerTracker() {
       if (!pointerState.dragged && selectedNow === pointerState.beforeText) {
         // A stale selection is only cleared on the Board's own cards: a click elsewhere in the app keeps its selection
         const target = event.target;
-        if (target instanceof Element && target.closest('.react-flow__node')) selection?.removeAllRanges?.();
+        if (target instanceof Element && target.closest('.react-flow__node, [data-board-node]')) selection?.removeAllRanges?.();
         return;
       }
       clickDragState = {

@@ -24,6 +24,7 @@ import {
   type OverviewNode,
 } from './boardAreas.js';
 import { READABLE_ZOOM } from './boardRows.js';
+import { areaStory } from './areaStory.js';
 import type { BoardCard, BoardLink, BoardView } from './boardData.js';
 
 describe('boardAreas', () => {
@@ -826,20 +827,18 @@ describe('boardAreas', () => {
   });
 
   describe('areaBoardLayout', () => {
-    it('produces deterministic coordinates and keeps the waiting frame fixed', () => {
+    it('tells the same story every time, with what waits for you as entries of their own', () => {
       const areas = buildBoardAreas({
         plan: samplePlan,
         documents: [sampleDoc('d1', 'Doc 1', 'csv')],
         board: { cards: [sampleCard('c1', 'Card 1', 'checkpoint:csv')], positions: {}, links: [] },
       });
       const csvArea = areas.find((a) => a.id === 'checkpoint:csv')!;
-      const nodes1 = areaBoardLayout(csvArea);
-      expect(nodes1).toEqual(areaBoardLayout(csvArea));
-      const frameNode = nodes1.find((n) => n.id === 'checkpoint:csv');
-      expect(frameNode?.type).toBe('checkpoint');
-      expect((frameNode as any).data.collapsible).toBe(false);
-      expect((frameNode as any).data.waitingOnly).toBe(true);
-      expect(nodes1.every((n) => n.parentId === undefined)).toBe(true);
+      const story = areaStory(csvArea, { now: Date.parse('2026-11-01T00:00:00Z') });
+      expect(story).toEqual(areaStory(csvArea, { now: Date.parse('2026-11-01T00:00:00Z') }));
+      const waiting = story.groups.find((group) => group.id === 'waiting');
+      expect(waiting?.entries.length).toBe(csvArea.data.waitingCount);
+      expect(waiting?.entries.every((entry) => entry.kind === 'decision' && entry.decision)).toBe(true);
     });
 
     it('accurately sets waitingKeys when decision 0 is answered and decision 1 is waiting', () => {
@@ -867,12 +866,10 @@ describe('boardAreas', () => {
       expect(cpArea.data.waitingCount).toBe(1);
       expect(cpArea.planItems?.waitingKeys).toEqual(['d1']);
 
-      const nodes = areaBoardLayout(cpArea);
-      const frameNode = nodes.find((n) => n.id === 'checkpoint:cp1');
-      expect(frameNode).toBeDefined();
-      expect(frameNode?.data.waiting).toHaveLength(1);
-      expect(frameNode?.data.waiting[0]?.key).toBe('d1');
-      expect(frameNode?.data.waiting[0]?.question).toBe('Waiting question?');
+      const waiting = areaStory(cpArea).entries.filter((entry) => entry.kind === 'decision');
+      expect(waiting).toHaveLength(1);
+      expect(waiting[0]?.decision?.key).toBe('d1');
+      expect(waiting[0]?.decision?.question).toBe('Waiting question?');
     });
 
     it('routes items transitively via item-to-item links and resolves short commit SHAs', () => {

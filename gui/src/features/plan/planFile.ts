@@ -23,6 +23,8 @@ export interface PlanFileStep {
   done: boolean;
   /** The key of the step it is nested under: that step is a heading for it. */
   parent?: string;
+  /** The other lines under it (often the person's own words), as Markdown. */
+  detail?: string;
 }
 
 export interface PlanFileDecision {

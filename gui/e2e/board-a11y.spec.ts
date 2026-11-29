@@ -20,6 +20,7 @@ import {
   board,
   stepIntoArea,
   revealAll,
+  showStoryEntry,
 } from "./boardHelpers";
 
 test.use({ workspacesData: [[workspace], { option: true }], viewport: { width: 1280, height: 800 } });
@@ -74,7 +75,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await revealAll(page);
       await expect(canvas.getByRole('article', { name: 'Export flow' }).getByRole('img', { name: 'Export flow' })).toBeAttached();
       await expect(canvas.getByRole('button', { name: 'Read Export leaks memory' })).toBeVisible();
-      await expect(canvas.locator('#board-area .react-flow__edge')).toHaveCount(2);
+      // AS1: an Area of the plan is a story, which draws no lines between its cards
       await expectNoSeriousViolations(page, '[aria-label="Board"]');
 
       await canvas.locator('#board-area').getByRole('button', { name: 'Archived (2)' }).click();
@@ -113,6 +114,8 @@ for (const colorScheme of ['light', 'dark'] as const) {
       const canvas = board(page);
       await expect(canvas.getByRole('article', { name: 'Links' }).getByRole('link', { name: 'the CSV spec' })).toBeVisible();
       await expectNoSeriousViolations(page, '[aria-label="Board"]');
+      // AS1: the source documents are with what is tied to no step
+      await showStoryEntry(page, 'lane:board');
       await canvas.getByRole('button', { name: 'Open Export requirements' }).click();
       const reader = canvas.getByRole('region', { name: 'Reader', exact: true });
       await expect(reader.getByRole('heading', { name: 'Customers export reports', level: 1 })).toBeVisible();

@@ -7,6 +7,7 @@ import type { Locator, Page } from '@playwright/test';
 import { test, expect } from './fixtures';
 import { ANSWER_HOLD_OFF_MS } from '../src/features/board/answerHoldOff.ts';
 import { boardFile, boardFileCard, boardLink, boardNote, decision, planFile, whatsNew } from './planData';
+import { showStoryEntry, storyList } from './boardHelpers';
 
 const workspace = {
   id: 'demo', branchName: 'demo', name: 'A Board tab', description: 'The board', repos: [], assistants: [], workspacePath: '/tmp/demo', createdAt: '2026-10-01T00:00:00Z',
@@ -156,11 +157,19 @@ async function stepIn(page: Page, split: boolean, openFold = true) {
   await page.locator('#board-overview button.board-area').filter({ hasText: AREA }).click();
   await expect(page.locator('#board-area')).toBeVisible();
   const frame = page.getByRole('article', { name: 'Waits for you' });
-  // On a canvas too small for the cards the decisions are one line, which opens them
-  if (openFold && !(await frame.isVisible().catch(() => false))) await page.locator('#board-area').getByRole('button', { name: /Waits for you/ }).click();
+  // AS1: the Area is a story; a waiting decision shows when its entry is kept, as a person presses it in the list
+  if (openFold && !(await frame.isVisible().catch(() => false))) await showFirstDecision(page);
   await expect(frame).toBeVisible();
   // the Area's rows are laid out for the canvas as it is, a frame or two after it opens
   await settled(page, '#board-area');
+}
+
+/** Keeps the first waiting decision of the story, as a person does: back to the list on a narrow Board, then a press on its entry. */
+async function showFirstDecision(page: Page) {
+  const story = page.locator('[data-area-story]');
+  const back = story.locator('[data-story-back]');
+  if (await back.isVisible()) await back.click();
+  await story.locator('[data-story-entry^="decision:"]').first().click();
 }
 
 /** What overflows inside `box`: elements that scroll, and the ones whose content is wider or taller than they are. */
@@ -283,42 +292,21 @@ for (const size of SIZES) {
       await expect(card.getByRole('button', { name: label })).toBeFocused();
     });
 
-    test('names a step to work on in Now, with no markup, and shows at least one line of cards', async ({ page }) => {
+    test('names a step to work on in Now, with no markup, and shows its cards', async ({ page }) => {
       await routeBoard(page, TWO());
       await stepIn(page, size.split);
-      const now = page.locator('#board-area button[aria-label^="Now:"]');
-      await expect(now).toHaveCount(1);
-      const label = (await now.getAttribute('aria-label'))!;
-      expect(label).toContain('C1 bug, tracked: with a fold open, Escape within about 250 ms');
-      expect(label).not.toContain('Audit');
-      expect(label).not.toMatch(/\*\*|`/);
+      // AS1: Now is an entry of the story's list (it was the header of a row), and the step shows its cards when kept
       const area = page.locator('#board-area');
+      const now = area.locator('[data-story-entry="row:step:c1-bug"]');
+      await storyList(page);
+      await expect(area.getByRole('group', { name: /^Now/ })).toContainText('C1 bug, tracked: with a fold open, Escape within about 250 ms');
+      await expect(now).not.toContainText('Audit');
+      expect(await now.innerText()).not.toMatch(/\*\*|`/);
       expect(await area.evaluate((root) => Array.from(root.querySelectorAll('*')).flatMap((el) => [el.textContent, el.getAttribute('aria-label'), el.getAttribute('title')]).filter((text) => text && /\*\*/.test(text)).map((text) => text!.slice(0, 120)))).toEqual([]);
-      expect(await area.locator('.react-flow__node-note, .react-flow__node-file').count()).toBeGreaterThan(0);
+      await showStoryEntry(page, 'row:step:c1-bug');
+      expect(await area.locator('[data-story-step] [data-board-node] article').count()).toBeGreaterThan(0);
     });
 
-    test('draws no line at rest, and the lines of a card when the pointer or the keyboard is on it', async ({ page }) => {
-      await routeBoard(page, TWO());
-      await stepIn(page, size.split);
-      const edges = page.locator('#board-area .react-flow__edge');
-      expect(await edges.count()).toBeGreaterThan(0);
-      const opacities = () => edges.evaluateAll((all) => all.map((el) => getComputedStyle(el).opacity));
-      await page.mouse.move(2, 2);
-      await expect.poll(async () => (await opacities()).every((value) => value === '0')).toBe(true);
-      // the pointer on the first card lights its lines
-      const first = page.locator('#board-area .react-flow__node[data-id="' + boardNote(1).id + '"]');
-      await first.hover();
-      await expect.poll(async () => (await opacities()).some((value) => value === '1')).toBe(true);
-      await page.mouse.move(2, 2);
-      await expect.poll(async () => (await opacities()).every((value) => value === '0')).toBe(true);
-      // and so does the keyboard
-      await first.getByRole('button').first().focus();
-      await expect.poll(async () => (await opacities()).some((value) => value === '1')).toBe(true);
-      await page.locator('#board-area').getByRole('button', { name: /^Now:/ }).focus();
-      await expect.poll(async () => (await opacities()).every((value) => value === '0')).toBe(true);
-      // the lines stay in the accessibility tree
-      expect(await edges.evaluateAll((all) => all.every((el) => getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden'))).toBe(true);
-    });
   });
 }
 
@@ -328,12 +316,12 @@ test.describe('cards always show, with two waiting decisions', () => {
       await page.setViewportSize({ width, height });
       await routeBoard(page, TWO());
       await stepIn(page, true);
-      const drawn = await page.locator('#board-area .react-flow__node-note, #board-area .react-flow__node-file').count();
-      expect(drawn).toBeGreaterThan(0);
-      // the waiting decisions are cards, or their one line, which still says what the question is
-      const frame = page.locator('#board-area').getByRole('article', { name: 'Waits for you' });
-      if (await frame.count()) await expect(frame).toContainText('Code, Docs');
-      else await expect(page.locator('#board-area').getByRole('button', { name: /Waits for you/ })).toContainText('Code, Docs and Services');
+      // AS1: the waiting decision is a card of its own entry, and the Now step shows its cards when kept
+      await expect(page.locator('#board-area').getByRole('article', { name: 'Waits for you' })).toContainText('Code, Docs');
+      await storyList(page);
+      await expect(page.locator('#board-area [data-story-entry^="decision:"]').first()).toContainText('Code, Docs and Services');
+      await showStoryEntry(page, 'row:step:c1-bug');
+      expect(await page.locator('#board-area [data-story-step] [data-board-node] article').count()).toBeGreaterThan(0);
     });
   }
 });
@@ -480,7 +468,8 @@ test.describe('a decision answered from the dialog', () => {
     await expect(cardOf(/^decision-card-which/).getByRole('group', { name: 'Suggested answers' }).getByRole('button').first()).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(page.getByRole('article', { name: 'Waits for you' })).toHaveCount(0);
-    await expect.poll(() => page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.tagName ?? 'none')).toMatch(/^Now:/);
+    // AS1: with no decision left, the story shows its arrival step and the keyboard is on its heading (it was the Now row)
+    await expect.poll(() => page.evaluate(() => (document.activeElement?.closest('[data-story-step]') ? document.activeElement.tagName : document.activeElement?.tagName ?? 'none'))).toBe('H2');
   });
 });
 
@@ -651,7 +640,8 @@ test.describe('the answer line', () => {
         for (const button of await card.getByRole('group', { name: 'Suggested answers' }).getByRole('button').all()) {
           const box = (await button.boundingBox())!;
           expect(box.x + box.width, `${name} at ${width}: "${await button.innerText()}" ends before the ghost button starts`).toBeLessThanOrEqual(ghost.x);
-          expect(box.height).toBeLessThanOrEqual(26);
+          // 26 px at the canvas's 0.9 zoom; the story draws the same card at full size
+          expect(box.height).toBeLessThanOrEqual(26 / 0.9);
         }
         // The clip and every whole rendered button end before the ghost button.
         if (group) expect(group.x + group.width, `${name} at ${width}: the buttons' clip`).toBeLessThanOrEqual(ghost.x);
@@ -678,7 +668,7 @@ test.describe('the answer line', () => {
         const rect = button.getBoundingClientRect();
         return { right: rect.right, height: rect.height };
       }));
-      return boxes.every((box) => box.right <= ghost.x && box.height <= 26);
+      return boxes.every((box) => box.right <= ghost.x && box.height <= 26 / 0.9);
     }, { message: 'wide-font emoji must fit whole' }).toBe(true);
     await expect(inline.getByRole('button', { name: emoji, exact: true })).toHaveCount(0);
     await expect(card.getByTestId('decision-more-answers')).toHaveText('All answers…');
@@ -720,133 +710,43 @@ test.describe('the answer line', () => {
 
 test.describe('the waiting frame with a check', () => {
   for (const size of SIZES) {
-    test(`is as tall as what it draws, at ${size.name}: the question, the answers, the footer and the border`, async ({ page }) => {
+    test(`is as tall as what it draws, at ${size.name}: the check, its footer and the border, in why the Area exists`, async ({ page }) => {
       await page.setViewportSize({ width: size.width, height: size.height });
       await routeBoard(page, TWO().slice(0, 1), { check: 'npm test' });
       await stepIn(page, size.split);
-      const frame = page.getByRole('article', { name: 'Waits for you' });
+      // AS1: the check is shown with why the Area exists; a decision is an entry of its own
+      await showStoryEntry(page, 'row:why');
+      const frame = page.getByRole('article', { name: 'Check' });
       expect(await overflowing(frame)).toEqual([]);
       const footer = frame.locator('footer');
       await expect(footer).toContainText('Run check');
-      const node = (await page.locator('#board-area .react-flow__node-checkpoint').first().boundingBox())!;
+      const node = (await page.locator(`#board-area [data-board-node][data-id="${AREA_ID}"]`).first().boundingBox())!;
       const box = (await frame.boundingBox())!;
       const foot = (await footer.boundingBox())!;
-      // the node is the height the layout computed; the frame fills it, and the footer, with its bottom border, is inside it
+      // the node is the height the story computed; the frame fills it, and the footer, with its bottom border, is inside it
       expect(Math.abs(box.height - node.height)).toBeLessThanOrEqual(1);
       expect(foot.y + foot.height).toBeLessThanOrEqual(box.y + box.height + 0.5);
       expect(await frame.evaluate((el) => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
-      // the card ends above the footer
-      const card = (await frame.getByTestId(/^decision-card-/).boundingBox())!;
-      expect(card.y + card.height).toBeLessThanOrEqual(foot.y + 0.5);
     });
   }
 });
 
-test.describe('the Now row', () => {
-  test('keeps its dot round, says no "Nothing on this step yet", and shows the heading above it only where it has room', async ({ page }) => {
-    await page.setViewportSize({ width: 420, height: 800 });
-    await routeBoard(page, TWO(), { onNow: false });
-    await stepIn(page, false);
-    const area = page.locator('#board-area');
-    await expect(area).not.toContainText('Nothing on this step yet');
-    const dot = (await area.locator('.board-now-dot').boundingBox())!;
-    expect(dot.width).toBeGreaterThanOrEqual(7);
-    expect(dot.height).toBeGreaterThanOrEqual(7);
-    // even with a long error beside it the dot stays round
-    await page.route('**/api/workspace/demo/plan/steps/*/tick', (route) => route.fulfill({ status: 409, json: { error: 'Conflict: the plan was changed in another session by somebody else a moment ago.' } }));
-    await area.getByTestId('step-checkbox-c1-bug').click();
-    await expect(area.locator('button[aria-label^="Now"], .react-flow__node').getByRole('alert').first()).toBeVisible();
-    const withError = (await area.locator('.board-now-dot').boundingBox())!;
-    expect(withError.width).toBeGreaterThanOrEqual(7);
-    // 420 px: the heading is not drawn at all, not cut to a few letters
-    const nowNode = area.locator('.react-flow__node').filter({ has: page.getByTestId('step-trigger-c1-bug') });
-    await expect(nowNode).toHaveCount(1);
-    await expect(nowNode.getByText('Slice C: Split mode')).toBeHidden();
-    await expect(nowNode).toContainText('C1 bug, tracked');
-    // an empty Now has no row to open: its one button, named "Now: …", opens the whole step
-    await expect(area.locator('button[aria-label^="Now:"]')).toHaveCount(1);
-    await area.locator('button[aria-label^="Now:"]').click();
-    const dialog = page.getByTestId('step-detail-dialog');
-    await expect(dialog).toContainText('with a fold open, Escape within about 250 ms of a far jump leaves the overview at a smaller zoom');
-    await page.keyboard.press('Escape');
-    await expect(area.getByTestId('step-trigger-c1-bug')).toBeFocused();
-  });
+test.describe('a heading step', () => {
 
-  test('on a wide board the heading stands above the step, set apart and whole', async ({ page }) => {
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await routeBoard(page, TWO(), { onNow: false });
-    await stepIn(page, false);
-    const area = page.locator('#board-area');
-    const nowNode = area.locator('.react-flow__node').filter({ has: page.getByTestId('step-trigger-c1-bug') });
-    const nowWidth = (await nowNode.boundingBox())!.width;
-    expect(nowWidth).toBeGreaterThan(560);
-    await expect(nowNode.getByText('Slice C: Split mode Level 0 density & mini-board')).toBeVisible();
-    await expect(nowNode.getByText('Slice C: Split mode Level 0 density & mini-board')).not.toContainText('…');
-  });
 
-  test('a press on its first line opens the row, and on its words opens the whole step', async ({ page }) => {
-    await routeBoard(page, TWO());
-    await stepIn(page, true);
-    const area = page.locator('#board-area');
-    const toggle = area.locator('button[aria-label^="Now:"]');
-    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    await toggle.click();
-    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    await toggle.click();
-    await area.getByTestId('step-trigger-c1-bug').click();
-    await expect(page.getByTestId('step-detail-dialog')).toBeVisible();
-    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  });
 
   test('no step shows a trailing colon of its heading, in the list of more open steps or anywhere', async ({ page }) => {
     await routeBoard(page, TWO());
     await stepIn(page, true);
     const area = page.locator('#board-area');
-    await area.getByRole('button', { name: /more open steps/ }).click();
+    // AS1: the steps are entries of the story's list, Later among them
+    await storyList(page);
     const tile = area.getByText('End-User Tester Audit & Co-Working Polish');
     await expect(tile.first()).toBeVisible();
     expect(await area.evaluate((root) => Array.from(root.querySelectorAll('*')).filter((el) => /Co-Working Polish\s*:\s*$/.test(el.textContent ?? '')).map((el) => el.textContent))).toEqual([]);
   });
 });
 
-test.describe('the lines', () => {
-  test('are lit by hover and focus while a thread is active, and one line stands for several links to the same place', async ({ page }) => {
-    await routeBoard(page, TWO());
-    await stepIn(page, true);
-    const flow = page.locator('#board-area .board-flow-rows');
-    const edges = page.locator('#board-area .react-flow__edge');
-    const opacities = () => edges.evaluateAll((all) => all.map((el) => getComputedStyle(el).opacity));
-    const first = page.locator('#board-area .react-flow__node[data-id="' + boardNote(1).id + '"]');
-    await page.mouse.move(2, 2);
-    await expect.poll(async () => (await opacities()).every((value) => value === '0')).toBe(true);
-    // a thread is active (as when a card has been pressed): the lines of the card under the pointer are lit all the same. The attribute is set and read in
-    // one call, so that the board's own bookkeeping of the thread does not matter.
-    const lit = () => flow.evaluate(async (el) => {
-      el.setAttribute('data-thread-active', 'true');
-      // the lines fade over 220 ms: what they are is read when that has passed
-      await new Promise((resolve) => setTimeout(resolve, 450));
-      const lines = Array.from(el.querySelectorAll('.react-flow__edge[data-lit]'));
-      const seen = { lit: lines.length, visible: lines.filter((line) => getComputedStyle(line).opacity === '1').length };
-      el.removeAttribute('data-thread-active');
-      return seen;
-    });
-    await first.hover();
-    await expect.poll(async () => (await opacities()).some((value) => value === '1')).toBe(true);
-    const hovered = await lit();
-    expect(hovered.lit).toBeGreaterThan(0);
-    expect(hovered.visible).toBe(hovered.lit);
-    // and the keyboard: the same
-    await page.mouse.move(2, 2);
-    await first.getByRole('button').first().focus();
-    await expect.poll(async () => (await opacities()).some((value) => value === '1')).toBe(true);
-    const focused = await lit();
-    expect(focused.lit).toBeGreaterThan(0);
-    expect(focused.visible).toBe(focused.lit);
-    // no two lines are drawn on top of each other
-    const labels = await edges.evaluateAll((all) => all.map((el) => el.getAttribute('aria-label') ?? ''));
-    expect(new Set(labels).size).toBe(labels.length);
-  });
-});
 
 const FIVE = () => ['Which **time zone** should export timestamps use?', 'Should the **old screens** return?', 'Who **reviews** the change?', 'When is the **release**?', 'Is the **name** final?']
   .map((question) => decision(question, { suggested: ['First answer', 'Second answer'] }));
@@ -1030,7 +930,8 @@ test.describe('the Area header buttons that add', () => {
 
 test.describe('when the plan changes under the keyboard', () => {
   // Where the notice goes: in the header when the frame has no pager, or room beside it; on a line of its own under the header when the frame is paged and narrow.
-  for (const [name, split, width, paged, place] of [['at 1280 in Split', true, 1280, false, 'header'], ['at 1100 in Split', true, 1100, false, 'header'], ['in the 420 pane', false, 420, true, 'own line']] as const) {
+  for (const [name, split, width, paged, place] of [['at 1280 in Split', true, 1280, false, 'header'], ['at 1100 in Split', true, 1100, false, 'header'], ['in the 420 pane', false, 420, false, 'header']] as const) {
+  // AS1: a decision is an entry of its own in the story, so its frame is never paged: the notice is in the header at every width
   test(`a question edited in the plan while its dialog is open says so, and the keyboard is not lost to the page, and the notice is ${place === 'header' ? 'in the header' : 'on a line of its own under the header'} ${name}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 700 });
     const tracker = await routeBoard(page, TWO());
@@ -1075,88 +976,7 @@ test.describe('when the plan changes under the keyboard', () => {
   });
   }
 
-  for (const [name, width, height, make] of [['in the 420 pane with 5 decisions', 420, 700, FIVE], ['at 360 wide with 2 decisions', 360, 700, TWO], ['at 360x600 on a page of one card', 360, 600, TWO]] as const) {
-  test(`a paged frame keeps its notice off the pager, and "not sent" stays visible, with the answers whole inside their cards ${name}`, async ({ page }) => {
-    await page.setViewportSize({ width, height });
-    const tracker = await routeBoard(page, make());
-    await stepIn(page, false);
-    const frame = page.getByRole('article', { name: 'Waits for you' });
-    const more = frame.getByRole('button', { name: /^Show \d+ more decisions waiting for you/ });
-    if (await more.count()) await more.click();
-    const pager = page.getByRole('navigation', { name: /^Pages of / });
-    await expect(pager).toBeVisible();
-    const opener = frame.getByTestId(/^decision-card-/).filter({ has: page.getByTestId('decision-more-answers') }).last();
-    const openedIndex = (await frame.getByTestId(/^decision-card-/).evaluateAll((all, key) => all.findIndex((el) => el.getAttribute('data-testid') === key), await opener.getAttribute('data-testid')));
-    await opener.getByTestId('decision-more-answers').click();
-    await page.getByTestId('decision-dialog').getByPlaceholder('Your answer').fill('Some words I typed');
-    const changed = make();
-    changed[openedIndex] = decision('Which **time zone** should export files use?', { suggested: ['UTC', 'Local time (browser)', 'Account setting'] });
-    tracker.setDecisions(changed);
-    await page.waitForTimeout(5200);
-    const reads = tracker.control.getCount;
-    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
-    await expect.poll(() => tracker.control.getCount).toBeGreaterThan(reads);
-    const notice = frame.getByRole('status');
-    await expect(notice).toContainText('answer not sent');
-    await expect(pager).toBeVisible();
-    const boxes = { notice: (await notice.boundingBox())!, pager: (await pager.boundingBox())! };
-    const apart = boxes.notice.x + boxes.notice.width <= boxes.pager.x + 0.5 || boxes.pager.x + boxes.pager.width <= boxes.notice.x + 0.5 || boxes.notice.y + boxes.notice.height <= boxes.pager.y + 0.5 || boxes.pager.y + boxes.pager.height <= boxes.notice.y + 0.5;
-    expect(apart, `the notice ${JSON.stringify(boxes.notice)} does not overlap the pager ${JSON.stringify(boxes.pager)}`).toBe(true);
-    const shown = await notice.evaluate((el) => { const r = el.getBoundingClientRect(); const f = el.closest('article')!.getBoundingClientRect(); return { whole: el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1, inFrame: r.left >= f.left - 0.5 && r.right <= f.right + 0.5 && r.bottom <= f.bottom + 0.5 }; });
-    expect(shown).toEqual({ whole: true, inFrame: true });
-    await expect(frame.getByTestId(/^decision-card-/).first()).toBeVisible();
-    // every answer button sits whole inside its card, under the notice line, with room below it
-    const gaps = await frame.evaluate((el) => {
-      const f = el.getBoundingClientRect();
-      return Array.from(el.querySelectorAll('[data-testid^="decision-card-"]')).flatMap((card) => {
-        const c = card.getBoundingClientRect();
-        return Array.from(card.querySelectorAll('button')).filter((b) => b.getBoundingClientRect().height > 0).map((b) => { const r = b.getBoundingClientRect(); return { belowCardTop: r.top - c.top, aboveCardBottom: c.bottom - r.bottom, aboveFrameBottom: f.bottom - r.bottom }; });
-      });
-    });
-    expect(gaps.length, 'the card has answer buttons').toBeGreaterThan(0);
-    for (const gap of gaps) {
-      expect(gap.belowCardTop, `an answer button starts inside its card: ${JSON.stringify(gap)}`).toBeGreaterThanOrEqual(0);
-      expect(gap.aboveCardBottom, `an answer button ends inside its card, with a little room: ${JSON.stringify(gap)}`).toBeGreaterThanOrEqual(3);
-      expect(gap.aboveFrameBottom, `an answer button ends inside the frame: ${JSON.stringify(gap)}`).toBeGreaterThanOrEqual(3);
-    }
-  });
-  }
 
-  test('a paged frame 540 px or wider keeps the notice in the header, beside the pager and not under it', async ({ page }) => {
-    await page.setViewportSize({ width: 1440, height: 600 });
-    const tracker = await routeBoard(page, FIVE());
-    await stepIn(page, false);
-    const frame = page.getByRole('article', { name: 'Waits for you' });
-    const more = frame.getByRole('button', { name: /^Show \d+ more decisions waiting for you/ });
-    if (await more.count()) await more.click();
-    const pager = page.getByRole('navigation', { name: /^Pages of / });
-    await expect(pager).toBeVisible();
-    expect((await frame.boundingBox())!.width, 'the frame is 540 px or wider').toBeGreaterThanOrEqual(540);
-    const opener = frame.getByTestId(/^decision-card-/).filter({ has: page.getByTestId('decision-more-answers') }).last();
-    const openedIndex = (await frame.getByTestId(/^decision-card-/).evaluateAll((all, key) => all.findIndex((el) => el.getAttribute('data-testid') === key), await opener.getAttribute('data-testid')));
-    await opener.getByTestId('decision-more-answers').click();
-    await page.getByTestId('decision-dialog').getByPlaceholder('Your answer').fill('Some words I typed');
-    const changed = FIVE();
-    changed[openedIndex] = decision('Which **time zone** should export files use?', { suggested: ['UTC', 'Local time (browser)', 'Account setting'] });
-    tracker.setDecisions(changed);
-    await page.waitForTimeout(5200);
-    const reads = tracker.control.getCount;
-    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
-    await expect.poll(() => tracker.control.getCount).toBeGreaterThan(reads);
-    const notice = frame.getByRole('status');
-    await expect(notice).toContainText('answer not sent');
-    await expect(pager).toBeVisible();
-    const where = await frame.evaluate((el) => {
-      const header = el.querySelector('header')!.getBoundingClientRect();
-      const n = el.querySelector('[role="status"]')!.getBoundingClientRect();
-      const p = el.querySelector('nav[aria-label^="Pages of"]')?.getBoundingClientRect() ?? Array.from(document.querySelectorAll('nav')).find((x) => /^Pages of/.test(x.getAttribute('aria-label') ?? ''))!.getBoundingClientRect();
-      return { inHeader: n.top >= header.top - 0.5 && n.bottom <= header.bottom + 0.5 && n.right <= header.right + 0.5, noticeRight: n.right, pagerLeft: p.left, pagerTop: p.top, pagerBottom: p.bottom, noticeTop: n.top, noticeBottom: n.bottom };
-    });
-    expect(where.inHeader, `the notice is in the header ${JSON.stringify(where)}`).toBe(true);
-    const sideBySide = where.noticeRight <= where.pagerLeft + 0.5 || where.noticeBottom <= where.pagerTop + 0.5 || where.pagerBottom <= where.noticeTop + 0.5;
-    expect(sideBySide, `the notice does not touch the pager ${JSON.stringify(where)}`).toBe(true);
-    expect(await notice.evaluate((el) => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1)).toBe(true);
-  });
 
   test('after the last decision is answered with an empty Now row, the keyboard is on the Now row\'s step', async ({ page }) => {
     await routeBoard(page, [TWO()[1]!], { onNow: false });
@@ -1165,7 +985,8 @@ test.describe('when the plan changes under the keyboard', () => {
     await frame.getByTestId(/^decision-card-/).getByRole('group', { name: 'Suggested answers' }).getByRole('button').first().focus();
     await page.keyboard.press('Enter');
     await expect(frame).toHaveCount(0);
-    await expect.poll(() => page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.tagName ?? 'none')).toMatch(/^Now:/);
+    // AS1: with no decision left, the story shows its arrival step and the keyboard is on its heading (it was the Now row's step)
+    await expect.poll(() => page.evaluate(() => (document.activeElement?.closest('[data-story-step]') ? document.activeElement.tagName : document.activeElement?.tagName ?? 'none'))).toBe('H2');
   });
 
   test('a plan read that was begun before an answer in the dialog was saved cannot bring the answered decision back', async ({ page }) => {
@@ -1191,95 +1012,29 @@ test.describe('when the plan changes under the keyboard', () => {
 });
 
 for (const size of [{ name: '1280x800', width: 1280, height: 800 }, { name: '1100x700', width: 1100, height: 700 }]) {
-  test.describe(`the row that is not tied to a step has Media and Notes tabs, ${size.name} Split`, () => {
+  test.describe(`what is tied to no step, ${size.name} Split`, () => {
     test.use({ viewport: { width: size.width, height: size.height } });
-    const looseNodes = (page: Page) => page.locator('#board-area .react-flow__node-note, #board-area .react-flow__node-file');
+    const looseNodes = (page: Page) => page.locator('#board-area [data-story-step] [data-board-node]');
 
-    test('shows the tabs with their counts on the header line, only that kind after a press, and moves with the arrow keys without panning the board', async ({ page }) => {
+    test('an index jump to a note while another step shows keeps what is tied to no step and highlights the note', async ({ page }) => {
       await routeBoard(page, TWO(), { loose: true });
       await stepIn(page, true);
       const area = page.locator('#board-area');
-      const tabs = area.getByRole('tablist', { name: 'Kinds of cards' });
-      await expect(tabs).toBeVisible();
-      const media = tabs.getByRole('tab', { name: /^Media\s*38$/ });
-      const notes = tabs.getByRole('tab', { name: /^Notes\s*3$/ });
-      await expect(media).toBeVisible();
-      await expect(notes).toBeVisible();
-      // the newest card is a note: that tab shows first
-      await expect(notes).toHaveAttribute('aria-selected', 'true');
-      // the tabs share the header line of their row, are at least 24 px, and the summary is gone
-      const header = area.locator('.react-flow__node[data-id="lane:board"]');
-      const headBox = (await header.boundingBox())!;
-      for (const tab of [media, notes]) {
-        const box = (await tab.boundingBox())!;
-        expect(box.height).toBeGreaterThanOrEqual(24);
-        expect(box.y).toBeGreaterThanOrEqual(headBox.y - 1);
-        expect(box.y + box.height).toBeLessThanOrEqual(headBox.y + headBox.height + 1);
-      }
-      await expect(header).not.toContainText('41 cards');
-      await expect(looseNodes(page).filter({ hasText: /Loose note/ })).not.toHaveCount(0);
-      await expect(looseNodes(page).filter({ hasText: /Media \d/ })).toHaveCount(0);
-      await media.click();
-      await expect(media).toHaveAttribute('aria-selected', 'true');
-      await settled(page, '#board-area');
-      await expect(looseNodes(page).filter({ hasText: /Media \d/ }).first()).toBeVisible();
-      await expect(looseNodes(page).filter({ hasText: /Loose note/ })).toHaveCount(0);
-      // "+N more" counts the media alone, and lines up on the header line beside the tabs without overlapping them
-      const more = area.getByRole('button', { name: /^Show \d+ more for Not tied to a step/ });
-      await expect(more).toBeVisible();
-      const moreBox = (await more.boundingBox())!;
-      const mediaBox = (await media.boundingBox())!;
-      const notesBox = (await notes.boundingBox())!;
-      expect(notesBox.x + notesBox.width).toBeLessThanOrEqual(moreBox.x + 1);
-      expect(mediaBox.x + mediaBox.width).toBeLessThanOrEqual(notesBox.x + 1);
-      const shown = await looseNodes(page).count();
-      expect(Number((await more.textContent())!.match(/\d+/)![0])).toBe(38 - shown);
-      // Left and Right move and select; the board does not pan
-      const viewport = () => page.locator('#board-area .react-flow__viewport').evaluate((el) => getComputedStyle(el).transform);
-      const before = await viewport();
-      await media.focus();
-      await page.keyboard.press('ArrowRight');
-      await expect(notes).toHaveAttribute('aria-selected', 'true');
-      await expect(notes).toBeFocused();
-      await page.keyboard.press('ArrowLeft');
-      await expect(media).toHaveAttribute('aria-selected', 'true');
-      await expect(media).toBeFocused();
-      await page.waitForTimeout(300);
-      expect(await viewport()).toBe(before);
-      // one tab stop: the tab that is not selected is out of the tab order
-      await expect(notes).toHaveAttribute('tabindex', '-1');
-      // the header's toggle still opens the row, and a tab keeps it open and goes back to page 1
-      await area.getByRole('button', { name: /^Not tied to a step/ }).click();
-      await expect(area.getByRole('button', { name: /^Not tied to a step/ })).toHaveAttribute('aria-expanded', 'true');
-      await notes.click();
-      await expect(area.getByRole('button', { name: /^Not tied to a step/ })).toHaveAttribute('aria-expanded', 'true');
-      await expect(media).toHaveAttribute('aria-selected', 'false');
-      await settled(page, '#board-area');
-      // a small canvas may page the three notes, but only notes are shown
-      await expect(looseNodes(page).filter({ hasText: /Loose note/ }).first()).toBeVisible();
-      await expect(looseNodes(page).filter({ hasText: /Media \d/ })).toHaveCount(0);
-    });
-
-    test('an index jump to a note while on Media switches the tab and highlights the note', async ({ page }) => {
-      await routeBoard(page, TWO(), { loose: true });
-      await stepIn(page, true);
-      const area = page.locator('#board-area');
-      await area.getByRole('tab', { name: /^Media/ }).click();
-      await expect(area.getByRole('tab', { name: /^Media/ })).toHaveAttribute('aria-selected', 'true');
-      await settled(page, '#board-area');
+      // AS1: a decision is shown (stepIn keeps it); the note is in "Not tied to a step", which is not shown
       await expect(looseNodes(page).filter({ hasText: /Loose note 1/ })).toHaveCount(0);
       const nav = page.getByRole('navigation', { name: 'Board index' });
       if (!(await nav.isVisible().catch(() => false))) await page.getByRole('button', { name: /^Board index/ }).click();
       await nav.locator('li').filter({ hasText: 'Loose note 1' }).locator('button').first().click();
-      await expect(area.getByRole('tab', { name: /^Notes/ })).toHaveAttribute('aria-selected', 'true');
-      await expect(area.locator('.react-flow__node[data-highlighted="true"]')).toContainText('Loose note 1');
+      await expect(area.locator('[data-board-node][data-highlighted="true"]')).toContainText('Loose note 1');
+      await storyList(page);
+      await expect(area.locator('[data-story-entry="lane:board"]')).toHaveAttribute('aria-selected', 'true');
     });
   });
 }
 
-test.describe('a note that was added always shows, and the tab that shows holds still', () => {
+test.describe('a note that was added always shows', () => {
   const AREA2 = 'A second Area';
-  const added = (page: Page, title: string) => page.locator('#board-area .react-flow__node[data-highlighted="true"]').filter({ hasText: title });
+  const added = (page: Page, title: string) => page.locator('#board-area :is(.react-flow__node, [data-board-node])[data-highlighted="true"]').filter({ hasText: title });
   async function addNote(page: Page, title: string, area: string, step?: string) {
     await page.getByRole('button', { name: /^(Add a note|\+?\s*Note)$/ }).first().click();
     const dialog = page.getByRole('dialog');
@@ -1290,96 +1045,62 @@ test.describe('a note that was added always shows, and the tab that shows holds 
     await expect(dialog).toHaveCount(0);
   }
 
-  test('from the overview, from another Area and from the Media tab, the board goes to the note and lights it up, even when the card arrives late', async ({ page }) => {
+  test('from the overview, from another Area and from another entry of the same Area, the board goes to the note and lights it up, even when the card arrives late', async ({ page }) => {
     const tracker = await routeBoard(page, TWO(), { loose: true, second: true });
     tracker.live.changesAfter = 300;
     await page.goto('/#/workspaces/demo/board');
     await page.getByTestId('view-mode-split').click().catch(() => undefined);
     await settled(page, '#board-overview');
-    // 1. from the overview: it steps into the Area, to the Notes tab, and lights the note
+    // 1. from the overview: it steps into the Area, keeps what is tied to no step (AS1: it was the Notes tab), and lights the note
     await expect(page.locator('#board-area')).toHaveCount(0);
     await addNote(page, 'Added from the overview', AREA);
     await expect(page.locator('#board-area')).toBeVisible();
     await expect(added(page, 'Added from the overview')).toBeVisible();
-    await expect(page.locator('#board-area').getByRole('tab', { name: /^Notes/ })).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('#board-area [data-story-step="lane:board"]')).toBeVisible();
     // 2. from another Area: it steps across
     await page.locator('#board-area').getByRole('button', { name: /^Board ›/ }).click();
     await settled(page, '#board-overview');
     await page.locator('#board-overview button.board-area').filter({ hasText: AREA2 }).click();
     await expect(page.locator('#board-area')).toContainText('Do the first thing of the second Area');
-    await expect(page.locator('#board-area').getByRole('tab', { name: /^Notes/ })).toHaveCount(0);
     await addNote(page, 'Added from the other Area', AREA);
-    await expect(page.locator('#board-area').getByRole('tab', { name: /^Notes/ })).toBeVisible();
+    await expect(page.locator('#board-area')).toContainText(AREA);
     await expect(added(page, 'Added from the other Area')).toBeVisible();
-    // 3. from the Media tab of the same Area: the tab turns to Notes
-    await page.locator('#board-area').getByRole('tab', { name: /^Media/ }).click();
-    await settled(page, '#board-area');
-    await expect(page.locator('#board-area .react-flow__node-note')).toHaveCount(0);
-    await addNote(page, 'Added from the Media tab', AREA);
-    await expect(page.locator('#board-area').getByRole('tab', { name: /^Notes/ })).toHaveAttribute('aria-selected', 'true');
-    await expect(added(page, 'Added from the Media tab')).toBeVisible();
+    // 3. from another entry of the same Area (AS1: it was the Media tab): the story turns to the note's entry
+    await showStoryEntry(page, 'row:step:c1-bug');
+    await expect(page.locator('#board-area [data-story-step] [data-board-node]').filter({ hasText: 'Added from the other Area' })).toHaveCount(0);
+    await addNote(page, 'Added from another entry', AREA);
+    await expect(page.locator('#board-area [data-story-step="lane:board"]')).toBeVisible();
+    await expect(added(page, 'Added from another entry')).toBeVisible();
     // the keyboard is on the note, not lost on the page
-    await expect(page.locator('#board-area .react-flow__node').filter({ hasText: 'Added from the Media tab' }).locator(':focus')).toHaveCount(1);
+    await expect(page.locator('#board-area [data-board-node]').filter({ hasText: 'Added from another entry' }).locator(':focus')).toHaveCount(1);
   });
 
-  test('a note added to a step shows on that step\'s row', async ({ page }) => {
+  test('a note added to a step shows on that step', async ({ page }) => {
     await routeBoard(page, TWO(), { loose: true });
     await stepIn(page, true);
     await addNote(page, 'Added to a step', AREA, 'c1-bug');
     await expect(added(page, 'Added to a step')).toBeVisible();
   });
 
-  test('the tab that shows holds still when a picture arrives live', async ({ page }) => {
-    const tracker = await routeBoard(page, TWO(), { loose: true });
-    await stepIn(page, true);
-    const area = page.locator('#board-area');
-    await expect(area.getByRole('tab', { name: /^Notes/ })).toHaveAttribute('aria-selected', 'true');
-    tracker.live.cards = [boardFileCard(400, 'new.png', { area: AREA_ID, step: undefined, title: 'A new AI picture', at: new Date().toISOString() }), ...tracker.live.cards];
-    await page.evaluate(() => { window.dispatchEvent(new Event('focus')); document.dispatchEvent(new Event('visibilitychange')); });
-    await expect(area.getByRole('tab', { name: /^Media\s*39$/ })).toBeVisible({ timeout: 15_000 });
-    await expect(area.getByRole('tab', { name: /^Notes/ })).toHaveAttribute('aria-selected', 'true');
-    await expect(area.locator('.react-flow__node-note').first()).toBeVisible();
-  });
 
-  test('a line runs from a note to a picture on the other tab, to the row header, on hover and when its thread is followed', async ({ page }) => {
-    // 32 px taller than the laptop window: the Now line takes that much of the pane, and this is about what fits below it
-    await page.setViewportSize({ width: 1280, height: 832 });
-    await routeBoard(page, TWO(), { loose: true, linked: true });
-    await stepIn(page, true);
-    const area = page.locator('#board-area');
-    await expect(area.getByRole('tab', { name: /^Notes/ })).toHaveAttribute('aria-selected', 'true');
-    const note = area.locator(`.react-flow__node[data-id="${boardNote(200).id}"]`);
-    await note.hover();
-    await expect(area.locator('.react-flow__edge[data-lit]')).toHaveCount(1);
-    await expect(area.locator('.react-flow__edge[data-lit]')).toHaveAttribute('aria-label', /Not tied to a step/);
-    await page.mouse.move(5, 5);
-    await note.click({ position: { x: 20, y: 12 } });
-    await expect(area.locator('.react-flow__edge[data-thread="active"]')).toHaveCount(1);
-  });
 });
 
-test.describe('the reader closes on a row paged off the first page, and a note or a tab never leaves the board dark', () => {
+test.describe('the reader walked through many cards and closed', () => {
   test.use({ viewport: { width: 1500, height: 840 } });
-  const dimmed = (page: Page) => page.evaluate(() => ({
-    thread: document.querySelectorAll('#board-area .board-flow[data-thread-active]').length,
-    dim: Array.from(document.querySelectorAll('#board-area .react-flow__node-note, #board-area .react-flow__node-file, #board-area .react-flow__node-step')).filter((el) => Number(getComputedStyle(el).opacity) < 0.9).length,
-  }));
-  const drawn = (page: Page, title: string) => page.locator('#board-area .react-flow__node').filter({ hasText: title });
+  const drawn = (page: Page, title: string) => page.locator('#board-area [data-board-node]').filter({ has: page.getByRole('button', { name: `Open ${title}`, exact: true }) });
   const frames = (page: Page, n = 12) => page.evaluate((count) => new Promise<void>((resolve) => { let left = count; const tick = () => { if (--left <= 0) resolve(); else requestAnimationFrame(tick); }; requestAnimationFrame(tick); }), n);
 
   for (const [steps, how] of [[12, 'Escape'], [9, 'the Close button']] as const) {
-    test(`a row opened at a late page, the reader walked ${steps} cards back and closed by ${how}: the card last read is drawn and holds the keyboard`, async ({ page }) => {
+    test(`the reader walked ${steps} cards on and closed by ${how}: the card last read is drawn and holds the keyboard`, async ({ page }) => {
       await page.addInitScript(() => { try { localStorage.setItem('contextspace_board_reader_layout_v1', 'side'); } catch { /* no storage */ } });
       await routeBoard(page, TWO(), { loose: true });
       await stepIn(page, false);
       const area = page.locator('#board-area');
-      await area.getByRole('tab', { name: /^Media/ }).click();
+      // AS1: the pictures tied to no step are tiles of that entry (they were a row in pages)
+      await showStoryEntry(page, 'lane:board');
       await settled(page, '#board-area');
-      await area.locator('.react-flow__node-more button').first().click();
-      await settled(page, '#board-area');
-      for (let i = 0; i < 3; i += 1) { await area.getByRole('button', { name: 'Older cards' }).click(); await frames(page, 6); }
-      await settled(page, '#board-area');
-      await area.locator('.react-flow__node-file').first().click({ position: { x: 30, y: 20 } });
+      // the oldest tile (the reader walks from the oldest on, as it did from a late page)
+      await area.getByRole('region', { name: 'Pictures' }).locator('[data-board-node]').last().getByRole('button', { name: /^Open / }).click();
       const reader = page.locator('[data-board-reader]');
       await expect(reader).toBeVisible();
       await settled(page, '#board-area');
@@ -1388,7 +1109,8 @@ test.describe('the reader closes on a row paged off the first page, and a note o
       const first = await position();
       for (let i = 0; i < steps; i += 1) { await page.keyboard.press(']'); await frames(page, 4); }
       await expect.poll(position).toBe(first + steps);
-      const last = `m${(await reader.textContent())!.match(/Media (\d+)/)![1]}.png`;
+      // AS1: a picture tile says its title (the canvas card said its file)
+      const last = `Media ${(await reader.textContent())!.match(/Media (\d+)/)![1]}`;
       if (how === 'Escape') await page.keyboard.press('Escape');
       else await reader.getByRole('button', { name: /^Close/ }).first().click();
       await expect(reader).toHaveCount(0);
@@ -1398,54 +1120,5 @@ test.describe('the reader closes on a row paged off the first page, and a note o
     });
   }
 
-  test('a note that was added lights up alone: nothing is dim, and a press on a tab leaves nothing dim either', async ({ page }) => {
-    await routeBoard(page, TWO(), { loose: true });
-    await stepIn(page, false);
-    const area = page.locator('#board-area');
-    await page.getByRole('button', { name: /^(Add a note|\+?\s*Note)$/ }).first().click();
-    const dialog = page.getByRole('dialog');
-    await dialog.getByPlaceholder('Note title...').fill('A lit note');
-    await dialog.getByLabel('Area').selectOption({ label: AREA });
-    await dialog.getByRole('button', { name: 'Add note' }).click();
-    await expect(dialog).toHaveCount(0);
-    await expect(area.locator('.react-flow__node[data-highlighted="true"]')).toContainText('A lit note');
-    await frames(page, 20);
-    expect(await dimmed(page)).toEqual({ thread: 0, dim: 0 });
-    // a thread selected with no reader open (the note is linked to nothing, so the tab press holds none of its chain and ends it), then a press on a tab, a row control, "+N more" and the pager
-    await area.locator('.react-flow__node-note').nth(1).click({ position: { x: 20, y: 12 } });
-    await expect(area.locator('.board-flow[data-thread-active]')).toHaveCount(1);
-    await area.getByRole('tab', { name: /^Media/ }).click();
-    await settled(page, '#board-area');
-    expect(await dimmed(page)).toEqual({ thread: 0, dim: 0 });
-    await area.locator('.react-flow__node-file').first().click({ position: { x: 30, y: 20 } });
-    await page.keyboard.press('Escape');
-    await area.locator('.react-flow__node-more button').first().click();
-    await settled(page, '#board-area');
-    expect(await dimmed(page)).toEqual({ thread: 0, dim: 0 });
-  });
 
-  test('a note linked to a picture on the other tab: the thread stays through the tab and "+N more" until the picture shows lit', async ({ page }) => {
-    await routeBoard(page, TWO(), { loose: true, linked: 37 });
-    await stepIn(page, false);
-    const area = page.locator('#board-area');
-    await area.locator(`.react-flow__node[data-id="${boardNote(200).id}"]`).click({ position: { x: 20, y: 12 } });
-    await expect(area.locator('.board-flow[data-thread-active]')).toHaveCount(1);
-    await area.getByRole('tab', { name: /^Media/ }).click();
-    await settled(page, '#board-area');
-    await frames(page, 10);
-    await expect(area.locator('.board-flow[data-thread-active]'), 'the thread stays on the tab that holds its picture').toHaveCount(1);
-    const picture = area.locator('.react-flow__node[data-id="' + boardFileCard(137, 'm37.png').id + '"]');
-    await expect(picture).toHaveCount(0);
-    await expect(area.locator('.react-flow__node-more[data-thread="active"]'), '"+N more" that holds it is lit').toHaveCount(1);
-    await area.locator('.react-flow__node-more button').first().click();
-    await settled(page, '#board-area');
-    for (let i = 0; i < 20 && (await picture.count()) === 0; i += 1) {
-      await expect(area.locator('.board-flow[data-thread-active]'), 'the thread stays while the pager is followed').toHaveCount(1);
-      await expect(area.locator('.react-flow__node-pager[data-thread="active"]'), 'the pager that holds it is lit').toHaveCount(1);
-      await area.getByRole('button', { name: 'Older cards' }).click();
-      await settled(page, '#board-area');
-    }
-    await expect(picture).toHaveAttribute('data-thread', 'active');
-    await expect(area.locator('.board-flow[data-thread-active]')).toHaveCount(1);
-  });
 });

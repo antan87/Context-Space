@@ -273,7 +273,7 @@ const READABLE_SPECS = ['e2e/board-overview-split.spec.ts', DESIGN_PAGE_SPEC];
  * The shared pieces of every Board card (DS2b): `cards/cardParts.tsx` (Anchors, the press of a compact card, the cut text,
  * Read all, the byline and the mark) and `design/CardFrame.tsx` (the card's article and its states). Every card kind draws
  * them, and a hand-picked list missed real specs (reader-nav, reader-back, terminal-coworking, commit-notes), so a change
- * runs all of e2e/board plus the whole-page accessibility scan outside it. Not all of e2e: only BoardNodes.tsx imports
+ * runs all of e2e/board plus the whole-page accessibility scan outside it. Not all of e2e: only BoardNodes.tsx (and, for AnchorsContext, the Board's AreaStoryPanel.tsx) imports
  * them (a unit test checks that, also through design/index), and design/index.ts, which exports CardFrame, is APP_WIDE.
  */
 const CARD_PARTS_SPECS = ['e2e/board', 'e2e/accessibility.spec.ts', DESIGN_PAGE_SPEC];
@@ -319,6 +319,10 @@ const NOTE_CARD_SPECS = [
   'e2e/board-live.spec.ts',
   'e2e/board-terminal-coworking.spec.ts',
   'e2e/board-index.spec.ts',
+  // AS1: an Area's story draws note cards outside React Flow (no wrapper is left when the card draws nothing), and these show and edit
+  // notes there. Added by grep, not by a new break-it audit, so the row may run more than it needs to.
+  'e2e/board-area-story.spec.ts',
+  'e2e/board-database.spec.ts',
   DESIGN_PAGE_SPEC,
 ];
 
@@ -345,6 +349,8 @@ const FILE_CARD_SPECS = [
   'e2e/board-questions.spec.ts',
   'e2e/board-review-page.spec.ts',
   'e2e/board-index.spec.ts',
+  // AS1: the picture tiles of a step in an Area's story (`details` mode). Added by grep, not by a new break-it audit.
+  'e2e/board-area-story.spec.ts',
   DESIGN_PAGE_SPEC,
 ];
 
@@ -419,6 +425,10 @@ const ROW_CONTROL_SPECS = [
  * they stay out. board-a11y and accessibility are added by hand: the box is a named control on every step row, and both scan the whole page.
  */
 const STEP_CHECK_SPECS = [
+  // AS1: the box of the step shown large in an Area's story (the step rows are gone); the story's spec and the database spec tick it.
+  // Added by grep, not by a new break-it audit.
+  'e2e/board-area-story.spec.ts',
+  'e2e/board-database.spec.ts',
   'e2e/board-step-ticking.spec.ts',
   'e2e/board-area-view.spec.ts',
   'e2e/board-area.spec.ts',
@@ -846,14 +856,14 @@ const FOLDER_ROWS = [
     path: 'gui/src/design/StepCheck.tsx',
     bareNames: ['StepCheck', 'StepCheck.tsx'],
     specs: STEP_CHECK_SPECS,
-    safety: 'The step checkbox of the Checkpoint card and the Area step rows; only BoardNodes.tsx and rows/RowHead.tsx import it (design/index.ts, which exports it, is APP_WIDE); the specs listed each failed when the box drew nothing or never ticked; verified by pieces.test.tsx, the golden markup, RowHead.test.tsx and those specs.',
+    safety: 'The step checkbox of the Checkpoint card and of the step shown in the story of an Area; only BoardNodes.tsx and AreaStoryPanel.tsx import it (design/index.ts, which exports it, is APP_WIDE); the specs listed each failed when the box drew nothing or never ticked; verified by pieces.test.tsx, the golden markup and those specs.',
   },
   {
     folder: 'src/design/RowSurface',
     path: 'gui/src/design/RowSurface.tsx',
     bareNames: ['RowSurface', 'RowSurface.tsx'],
     specs: ROW_SURFACE_SPECS,
-    safety: 'The Now / Next up step surface and the folded row; only rows/RowHead.tsx and rows/RowControls.tsx import it (design/index.ts, which exports it, is APP_WIDE); verified by pieces.test.tsx, the golden markup, RowHead.test.tsx and the specs listed.',
+    safety: 'The Now / Next up step surface and the folded row; only rows/RowHead.tsx and rows/RowControls.tsx import it (design/index.ts, which exports it, is APP_WIDE); verified by pieces.test.tsx, the golden markup and the specs listed.',
   },
   // The Composer (DS6)
   {
@@ -927,7 +937,7 @@ const FOLDER_ROWS = [
     path: 'gui/src/features/board/rows/RowHead.tsx',
     bareNames: ['RowHead', 'RowHead.tsx'],
     specs: ROW_HEAD_SPECS,
-    safety: 'Only BoardNodes.tsx imports it (BoardSection reaches it through BoardNodes, as the "step" node); the specs listed each failed when the header drew nothing, and grep for the step checkbox, "Next up", the tabs, the dialog and [data-row-control] added reader-nav; verified by rows/RowHead.test.tsx, the golden markup and those specs.',
+    safety: 'Only BoardNodes.tsx imports it (BoardSection reaches it through BoardNodes, as the "step" node); the specs listed each failed when the header drew nothing, and grep for the step checkbox, "Next up", the tabs, the dialog and [data-row-control] added reader-nav; verified by the golden markup and those specs.',
   },
   {
     folder: 'src/features/board/rows/RowControls',

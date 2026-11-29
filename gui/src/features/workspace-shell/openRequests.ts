@@ -115,7 +115,7 @@ export function describeOpener(element: HTMLElement | null): OpenerTarget | null
     return { kind: 'reader', scope: readerDoc, inNote, tag, href, text, ariaLabel, occurrence: Math.max(0, candidates.indexOf(element)) };
   }
 
-  const node = element.closest<HTMLElement>('.react-flow__node[data-id]');
+  const node = element.closest<HTMLElement>('.react-flow__node[data-id], [data-board-node][data-id]');
   if (node) {
     const nodeId = node.getAttribute('data-id') ?? '';
     const candidates = Array.from(node.querySelectorAll<HTMLElement>(tag)).filter(
@@ -155,7 +155,7 @@ export function findOpenerTarget(target: OpenerTarget | null | undefined, doc: P
   }
 
   if (target.kind === 'node') {
-    const node = Array.from(doc.querySelectorAll<HTMLElement>('.react-flow__node[data-id]'))
+    const node = Array.from(doc.querySelectorAll<HTMLElement>('.react-flow__node[data-id], [data-board-node][data-id]'))
       .find((el) => el.getAttribute('data-id') === target.scope && !el.closest('[inert], [hidden]'));
     if (!node) return null;
     const matches = Array.from(node.querySelectorAll<HTMLElement>(target.tag))
@@ -186,7 +186,7 @@ function openerStillMatches(opener: HTMLElement, target: OpenerTarget | null | u
     return matchesSignature(opener, target.tag, target.href, target.text, target.ariaLabel);
   }
   if (target.kind === 'node') {
-    const node = opener.closest<HTMLElement>('.react-flow__node[data-id]');
+    const node = opener.closest<HTMLElement>('.react-flow__node[data-id], [data-board-node][data-id]');
     if (!node || node.getAttribute('data-id') !== target.scope) return false;
     return matchesSignature(opener, target.tag, target.href, target.text, target.ariaLabel);
   }

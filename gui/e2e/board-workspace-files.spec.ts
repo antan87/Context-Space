@@ -15,6 +15,8 @@ import {
   stepIntoArea,
   viewAtRest,
   workspace,
+  showStoryCard,
+  showStoryEntry,
 } from './boardHelpers';
 import { boardFile, boardFileCard, checkpoint, planFile, whatsNew } from './planData';
 
@@ -233,7 +235,7 @@ test('places Workspace files after plan Areas, deduplicates real file cards, ste
 
   await page.keyboard.press(']');
   await expect(page.locator('img[alt="shots/pic-12.png"]')).toBeVisible();
-  await expect(board(page).locator('#board-area .react-flow__node[data-id="wsfile:shots/pic-12.png"] article')).toHaveAttribute('aria-current', 'true');
+  await expect(board(page).locator('#board-area :is(.react-flow__node, [data-board-node])[data-id="wsfile:shots/pic-12.png"] article')).toHaveAttribute('aria-current', 'true');
 
   // Escape closes reader back to Area, and Escape again returns to overview.
   await page.keyboard.press('Escape');
@@ -300,7 +302,7 @@ test('refetches on open, window focus, and news document changes — not on Boar
     { path: 'shots/focus-shot.png', modifiedAt: isoHoursAgo(0.1), size: 140 },
   ];
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await expect(board(page).locator('#board-area .react-flow__node[data-id="wsfile:shots/focus-shot.png"]')).toBeVisible();
+  await expect(board(page).locator('#board-area :is(.react-flow__node, [data-board-node])[data-id="wsfile:shots/focus-shot.png"]')).toBeVisible();
   expect(fileRequests).toBe(initialFileRequests + 1);
   await expect(input).toHaveValue('keep this typed value');
 
@@ -314,7 +316,7 @@ test('refetches on open, window focus, and news document changes — not on Boar
     documents: { items: [{ name: 'PLAN.md', kind: 'plan', change: 'changed' }], more: 0 },
   });
   nextSseEvent = 'plan';
-  await expect(board(page).locator('#board-area .react-flow__node[data-id="wsfile:PLAN.md"]')).toBeVisible();
+  await expect(board(page).locator('#board-area :is(.react-flow__node, [data-board-node])[data-id="wsfile:PLAN.md"]')).toBeVisible();
   expect(fileRequests).toBe(initialFileRequests + 2);
   await expect(input).toHaveValue('keep this typed value');
 });
@@ -401,7 +403,7 @@ test('shows compact docs (PLAN.md first), open pages & real picture thumbnails o
   await expect.poll(() => newestPicImg.evaluate((img) => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
 
   // Clicking "+N earlier" on Documents opens the Documents row and reveals earlier documents.
-  const docsMore = board(page).locator('#board-area .react-flow__node[data-id="row:ws:documents:more"] button');
+  const docsMore = board(page).locator('#board-area :is(.react-flow__node, [data-board-node])[data-id="row:ws:documents:more"] button');
   await expect(docsMore).toContainText(/earlier/);
   await docsMore.click();
   await expect(board(page).locator('#board-area .react-flow__node-pager')).toBeVisible();
@@ -541,31 +543,32 @@ test('places step-named files on open and done step rows, removes them and assig
   await stepIntoArea(page, /Step files checkpoint/);
 
   // s1 shows its 3 step-named files; s2 shows step-shot.png + real card for notes.txt (no duplicate wsfile); s3 is a visible step row; row:done stays folded.
-  await expect(node(page, 'wsfile:step:s1:design/packets/spec.md')).toBeVisible();
-  await expect(node(page, 'wsfile:step:s1:pages/step-page.html')).toBeVisible();
-  await expect(node(page, 'wsfile:step:s1:board-pictures/step-shot.png')).toBeVisible();
+  await showStoryCard(page, node(page, 'wsfile:step:s1:design/packets/spec.md')); // AS1: shown with its step
+  await showStoryCard(page, node(page, 'wsfile:step:s1:pages/step-page.html')); // AS1: shown with its step
+  await showStoryCard(page, node(page, 'wsfile:step:s1:board-pictures/step-shot.png')); // AS1: shown with its step
 
-  await expect(node(page, 'wsfile:step:s2:board-pictures/step-shot.png')).toBeVisible();
+  await showStoryCard(page, node(page, 'wsfile:step:s2:board-pictures/step-shot.png')); // AS1: shown with its step
   await expect(board(page).locator('#board-area [data-id="wsfile:step:s2:docs/notes.txt"]')).toHaveCount(0);
+  await showStoryEntry(page, 'row:step:s2');
   await expect(board(page).locator('#board-area').getByText('Real notes card')).toBeVisible();
 
-  await expect(node(page, 'row:step:s3')).toBeVisible();
-  await expect(node(page, 'wsfile:step:s3:docs/only-named.md')).toBeVisible();
+  await showStoryEntry(page, 'row:step:s3'); // AS1: the step is an entry of the story
+  await showStoryCard(page, node(page, 'wsfile:step:s3:docs/only-named.md')); // AS1: shown with its step
 
   // Mentioning PLAN.md never places PLAN.md on a step row and does not give s5 its own step row.
   await expect(board(page).locator('#board-area [data-id^="wsfile:step:"][data-id$=":PLAN.md"]')).toHaveCount(0);
   await expect(board(page).locator('#board-area [data-id="row:step:s5"]')).toHaveCount(0);
 
-  // Done step stays folded in row:done; opening row:done shows its step-named files.
-  const doneRow = node(page, 'row:done');
-  await expect(doneRow).toBeVisible();
+  // The done step holds its step-named files, shown with it (AS1: it was the row of done steps).
+  await showStoryEntry(page, 'row:step:s3');
   await expect(board(page).locator('#board-area [data-id="wsfile:step:s4:board-pictures/done-shot.png"]')).toHaveCount(0);
-  await doneRow.locator('button[data-row-control="row:done"]').click();
-  await expect(node(page, 'wsfile:step:s4:board-pictures/done-shot.png')).toBeVisible();
-  await expect(node(page, 'wsfile:step:s4:pages/done-page.html')).toBeVisible();
+  await showStoryEntry(page, 'row:step:s4');
+  await showStoryCard(page, node(page, 'wsfile:step:s4:board-pictures/done-shot.png')); // AS1: shown with its step
+  await showStoryCard(page, node(page, 'wsfile:step:s4:pages/done-page.html')); // AS1: shown with its step
 
   // Generated step-named items are read-only (not draggable, no Edit/Archive/Pin).
   const s1Pic = node(page, 'wsfile:step:s1:board-pictures/step-shot.png');
+  await showStoryCard(page, s1Pic);
   await expect(s1Pic).not.toHaveClass(/react-flow__node-draggable/);
   await expect(s1Pic.getByRole('button', { name: /Actions|Edit|Archive|Pin/i })).toHaveCount(0);
 
@@ -684,7 +687,7 @@ test('excludes assigned document when no step names it, opens step picture from 
     ],
   });
   nextEvent = 'plan';
-  await expect(board(page).locator('#board-area .react-flow__node[data-id="row:step:s1"]')).toContainText('(refreshed)');
+  await expect(board(page).locator('#board-area :is([data-story-entry="row:step:s1"], [data-story-step="row:step:s1"])').first()).toContainText('(refreshed)');
   await expect(page.locator('img[alt="board-pictures/overview-pic.png"]')).toBeVisible();
 });
 
@@ -840,7 +843,7 @@ test('PX1: step picture navigation walks that step’s pictures only in order an
   // Live plan refresh keeps reader scoped to s1's 3 pictures at 2 / 3.
   refreshed = true;
   nextEvent = 'plan';
-  await expect(board(page).locator('#board-area .react-flow__node[data-id="row:step:s1"]')).toContainText('First step refreshed');
+  await expect(board(page).locator('#board-area :is([data-story-entry="row:step:s1"], [data-story-step="row:step:s1"])').first()).toContainText('First step refreshed');
   await expect(reader.getByText('2 / 3')).toBeVisible();
   await expect(reader.getByRole('heading', { name: 's1-second', level: 2, exact: true })).toBeVisible();
 
@@ -916,12 +919,14 @@ test('PX1: duplicate picture path across two steps and two checkpoints opens and
 
   // Inside Alpha Checkpoint, clicking shared in Step two opens s2, highlights s2, and walks s2-only.
   await stepIntoArea(page, /Alpha Checkpoint/);
-  const s1Shared = board(page).locator('#board-area .react-flow__node[data-id="wsfile:step:s1:board-pictures/shared.png"]');
-  const s2Shared = board(page).locator('#board-area .react-flow__node[data-id="wsfile:step:s2:board-pictures/shared.png"]');
+  const s1Shared = board(page).locator('#board-area :is(.react-flow__node, [data-board-node])[data-id="wsfile:step:s1:board-pictures/shared.png"]');
+  const s2Shared = board(page).locator('#board-area :is(.react-flow__node, [data-board-node])[data-id="wsfile:step:s2:board-pictures/shared.png"]');
+  await showStoryCard(page, s2Shared); // AS1: the story shows one step: Step two
   await s2Shared.getByRole('button', { name: 'Open shared' }).click();
 
   await expect(s2Shared.locator('article')).toHaveAttribute('aria-current', 'true');
-  await expect(s1Shared.locator('article')).not.toHaveAttribute('aria-current', 'true');
+  // AS1: the story shows Step two alone, so Step one's copy is not drawn at all, and nothing of it is marked
+  await expect(s1Shared.locator('article[aria-current="true"]')).toHaveCount(0);
   await expect(reader.locator('footer')).toContainText('In step: Step two:');
   await expect(reader.getByText('1 / 2')).toBeVisible();
 
@@ -1084,7 +1089,9 @@ test('PX1 regression: svg step picture stays step-scoped, while commit picture t
   await expect(reader).toHaveCount(0);
 
   // 2. Clicking the commit picture thumbnail walks the full Area list (including Design spec: 2 / 3), not step-only.
-  await board(page).locator('#board-area .react-flow__node-commit').getByRole('button', { name: 'View picture: one.png', exact: true }).click();
+  const commitPicture = board(page).locator('#board-area [data-board-node]').getByRole('button', { name: 'View picture: one.png', exact: true });
+  await showStoryCard(page, commitPicture); // AS1: the commit is on its step or with what is tied to no step
+  await commitPicture.click();
   await expect(reader.getByRole('heading', { name: 'one', level: 2, exact: true })).toBeVisible();
   await expect(reader.getByText('2 / 3')).toBeVisible();
   await page.keyboard.press('[');
@@ -1153,6 +1160,7 @@ test('PX1 regression: Back restores focus once across layout toggles, and clicki
 
   // 1. After Back restores focus to pic button, toggling to "Show beside the board" does not re-steal focus to pic button.
   await stepIntoArea(page, /Reader Regression/);
+  await showStoryCard(page, node(page, 'document:guide-doc')); // AS1: the documents are with what is tied to no step
   await node(page, 'document:guide-doc').getByRole('button', { name: 'Open Guide doc' }).click();
   const reader = board(page).locator('[data-board-reader]');
   const picBtn = reader.getByRole('button', { name: 'Architecture diagram', exact: true });
@@ -1497,18 +1505,21 @@ test('PX1 fix1: mixed step (2 cards + 1 step file) opens leftmost card at 1 / 3 
   await page.goto('/#/workspaces/demo/board');
   await stepIntoArea(page, /Mixed Checkpoint/);
 
-  const rowOrder = await board(page).locator('#board-area .react-flow__node-file').evaluateAll((nodes) =>
+  // AS1: the step's pictures are tiles of its large view, in reading order (they were a row of cards)
+  await showStoryCard(page, board(page).locator('#board-area [data-board-node]').filter({ hasText: 'Pinned card' }).first());
+  const rowOrder = await board(page).locator('#board-area [data-story-step] [data-board-node]:has(article)').evaluateAll((nodes) =>
     nodes
       .map((el) => ({
         id: el.getAttribute('data-id') ?? '',
         left: Math.round(el.getBoundingClientRect().left),
+        top: Math.round(el.getBoundingClientRect().top),
         title: el.querySelector('h2')?.textContent?.trim() ?? '',
       }))
-      .sort((a, b) => a.left - b.left),
+      .sort((a, b) => a.top - b.top || a.left - b.left),
   );
   expect(rowOrder.map((entry) => entry.title)).toEqual(['Pinned card', 'Older card', 'step-file']);
 
-  await board(page).locator(`#board-area .react-flow__node[data-id="${rowOrder[0]!.id}"] button[data-card-main]`).click();
+  await board(page).locator(`#board-area :is(.react-flow__node, [data-board-node])[data-id="${rowOrder[0]!.id}"] button[data-card-main]`).click();
   const reader = board(page).locator('[data-board-reader]');
   await expect(reader.getByRole('heading', { name: 'Pinned card', level: 2, exact: true })).toBeVisible();
   await expect(reader.getByText('1 / 3')).toBeVisible();

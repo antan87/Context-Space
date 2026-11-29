@@ -6,6 +6,7 @@
  */
 
 import { bylineText, parseCommitNodeId, type ReaderTarget } from './boardActions.js';
+import { decisionEntryId } from './areaStory.js';
 import { areaFocusWord, stepsText, waitingText, type BoardArea, type Size } from './boardAreas.js';
 import { formatWorkspaceFileCounts } from './workspaceFilesArea.js';
 import { answerCountWords, QUESTIONS_GROUP } from './questionsArea.js';
@@ -239,7 +240,7 @@ export function buildBoardNav(areas: BoardArea[], options: BuildBoardNavOptions)
           category: 'waiting',
           areaId: area.id,
           areaTitle: area.data.title,
-          nodeId: area.id,
+          nodeId: decisionEntryId(decision.key),
           title: decision.question,
           subtitle: mode === 'category' ? area.data.title : 'Waits for your answer',
           badge: { text: 'Waiting', variant: 'warning' },

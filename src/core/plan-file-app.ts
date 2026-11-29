@@ -5,7 +5,7 @@
  * changed lately. Every change re-reads the file and touches only its own lines (core/plan-file-store).
  */
 
-import { PLAN_FILE, PlanFileError, addToPlan, answerDecision, openDecisions, planText, setDone, type NewDecision, type PlanDecision } from './plan-file.js';
+import { PLAN_FILE, PlanFileError, addToPlan, answerDecision, openDecisions, planText, setDone, type NewDecision, type PlanDecision, type PlanStep } from './plan-file.js';
 import { changePlanFile, clearPlanNow, readPlanChanges, readPlanChecks, readPlanFile, readPlanNow, runPlanCheck, setPlanNow, type PlanFileRead, type PlanNow } from './plan-file-store.js';
 import type { PlanEvidence } from '../types.js';
 
@@ -16,6 +16,13 @@ const decisionView = (decision: PlanDecision) => ({
   ...(decision.ifNoAnswer ? { ifNoAnswer: decision.ifNoAnswer } : {}),
   ...(decision.detail ? { detail: decision.detail } : {}),
   ...(decision.checkpoint ? { checkpoint: decision.checkpoint } : {}),
+});
+
+/** A step as the app shows it: its words, its tick, the step it is nested under, and the lines under it. */
+const stepView = (step: PlanStep) => ({
+  key: step.key, text: step.text, done: step.done,
+  ...(step.parent ? { parent: step.parent } : {}),
+  ...(step.detail ? { detail: step.detail } : {}),
 });
 
 export function planViewOf(read: PlanFileRead, checks: Record<string, PlanEvidence>, changes: Awaited<ReturnType<typeof readPlanChanges>>, now: PlanNow | null) {
@@ -35,10 +42,10 @@ export function planViewOf(read: PlanFileRead, checks: Record<string, PlanEviden
       ...(checks[checkpoint.key] ? { proof: checks[checkpoint.key] } : {}),
       ...(checkpoint.outcome ? { outcome: checkpoint.outcome } : {}),
       ...(checkpoint.detail ? { detail: checkpoint.detail } : {}),
-      steps: checkpoint.steps.map((step) => ({ key: step.key, text: step.text, done: step.done, ...(step.parent ? { parent: step.parent } : {}) })),
+      steps: checkpoint.steps.map(stepView),
       decisions: checkpoint.decisions.map(decisionView),
     })),
-    steps: plan.steps.map((step) => ({ key: step.key, text: step.text, done: step.done, ...(step.parent ? { parent: step.parent } : {}) })),
+    steps: plan.steps.map(stepView),
     decisions: plan.decisions.map(decisionView),
     /** The decisions that wait for the user's answer. */
     waiting: openDecisions(plan).map((decision) => decision.key),

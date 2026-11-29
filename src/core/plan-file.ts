@@ -42,6 +42,8 @@ export interface PlanStep extends PlanLine {
   text: string;
   /** The key of the step this one is nested under, when it is indented below another step: that one is a heading for it. */
   parent?: string;
+  /** The other lines under it (often the person's own words), for the app to show whole. Only read: no writer uses it. */
+  detail?: string;
 }
 
 export interface PlanDecision extends PlanLine {
@@ -109,6 +111,7 @@ export function parsePlanFile(text: string): PlanFile {
   };
 
   let fence: string | null = null;
+  let fenceIndent = 0;
   let inCheckpoints = false;
   let checkpointsLevel = 0;
   let checkpointIndent: number | null = null;
@@ -125,13 +128,20 @@ export function parsePlanFile(text: string): PlanFile {
     const fenceMark = FENCE.exec(line)?.[1];
     if (fence) {
       if (fenceMark === fence) fence = null;
-      if (open) open.item.end = index;
+      if (open) {
+        open.item.end = index;
+        keep(open.item, line.replace(/^[ \t]*/, (indent) => indent.slice(fenceIndent)).replace(/\r$/, ''));
+      }
       return;
     }
     if (fenceMark) {
       fence = fenceMark;
-      if (open && indentOf(/^\s*/.exec(line)![0]) > open.indent) { open.item.end = index; return; }
-      close();
+      const indent = /^\s*/.exec(line)![0];
+      if (open && indentOf(indent) > open.indent) {
+        fenceIndent = indent.length;
+        open.item.end = index;
+        keep(open.item, line.slice(fenceIndent).replace(/\r$/, ''));
+      } else close();
       return;
     }
 
@@ -192,7 +202,11 @@ export function parsePlanFile(text: string): PlanFile {
 
     if (!open) return;
     const lead = indentOf(/^\s*/.exec(line)![0]);
-    if (!line.trim()) { keep(open.item, ''); return; }
+    if (!line.trim()) {
+      // Collapse blank lines in prose only. Blank lines inside code belong to the example.
+      if (details.get(open.item)?.at(-1) !== '') keep(open.item, '');
+      return;
+    }
     if (lead <= open.indent) {
       // A line at the item's own level ends it; under a checkpoint, it is still the checkpoint's text.
       if (checkpoint && inCheckpoints && checkpointIndent !== null && lead > checkpointIndent) open = { item: checkpoint, indent: checkpointIndent };
@@ -213,8 +227,8 @@ export function parsePlanFile(text: string): PlanFile {
     else keep(item, content);
   });
   for (const [item, kept] of details) {
-    const detail = kept.join('\n').replace(/\n{3,}/g, '\n\n').trim();
-    if (detail && ('steps' in item || 'question' in item)) (item as PlanCheckpoint | PlanDecision).detail = detail;
+    const detail = kept.join('\n').trim();
+    if (detail) (item as PlanCheckpoint | PlanDecision | PlanStep).detail = detail;
   }
   return plan;
 }

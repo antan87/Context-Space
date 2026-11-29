@@ -206,6 +206,8 @@ export type FileCardData = CardData & {
   folder?: string;
   /** Human-readable modification age (e.g. "2 h ago") for read-only workspace file cards. */
   age?: string;
+  /** A picture put on the board, drawn as a large tile in an Area's story: its tile also says its description and its byline. */
+  details?: boolean;
 };
 
 export type LaneNode = Node<LaneData, 'lane'>;
@@ -222,24 +224,15 @@ export type AnswerNode = Node<AnswerCardData, 'answer'>;
 export type RowHeadData = {
   rowId: string;
   title: string;
-  /** The step's text (up to two lines), when the row is a plan step. */
-  text?: string;
   caption?: string;
-  /** `current`: the open step the work is on. `next`: the first open step of an Area that is not the current one. `done`: a finished step. `open`: an open step. `plain`: a row that is not a step. */
-  state: 'current' | 'next' | 'open' | 'done' | 'plain';
+  /** `plain`: every row is a row of things (the steps of the plan are read as a story, `areaStory.ts`). */
+  state: 'plain';
   expanded: boolean;
   /** What the row holds, in words ("10 cards"), and whether it holds nothing. */
   summary: string;
   empty: boolean;
-  /** The header of the current step (or the next one): it says all it can of the step, in up to two lines. */
+  /** Always false: kept so the Design page draws a header as the Board does. */
   prominent: boolean;
-  /** A tile that only tells (a finished step inside the opened done row), not a button. */
-  static?: boolean;
-  /** Key of the plan step if this row represents a plan step. */
-  stepKey?: string;
-  rev?: number;
-  /** The heading the step is nested under, as it is written (inline Markdown), shown quietly beside "Now". */
-  heading?: string;
   /** The row of cards tied to no step, when it holds both kinds: the tab that shows and what each tab holds. The summary is then empty. */
   tabs?: { active: 'media' | 'notes'; media: number; notes: number };
   /** The things of the other tab, which are not drawn: a line to one of them goes to this header, unless the row's "+N more" or pager holds them. */

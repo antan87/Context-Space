@@ -1,5 +1,5 @@
 import { Diagram } from '../../components/Diagram.js';
-import { Fragment, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type MouseEvent, type MutableRefObject, type ReactNode } from 'react';
+import { createContext, Fragment, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type MouseEvent, type MutableRefObject, type ReactNode } from 'react';
 import { type NodeProps } from '@xyflow/react';
 import { Check, ChevronDown, ChevronRight, ChevronUp, CircleCheck, Circle, CircleHelp, ExternalLink, FileText, GitCommitHorizontal, GitCompare, PanelRightOpen, Plus, ShieldCheck, StickyNote, TriangleAlert } from 'lucide-react';
 
@@ -366,7 +366,7 @@ function CompactDecisionCard(props: WaitingDecisionCardProps) {
   // accident: an answer needs a press of its own. The question is read first by a screen reader, and Tab reaches the answers from it.
   const allAnswers = fit.hidden > 0;
   const [again, setAgain] = useState(false);
-  // The decision's key is its question, so a question edited in the plan is another card: this one goes, and its dialog with it. Say so.
+  // When the question changes, the card and its dialog go. Report the loss of an unsent answer.
   const openNow = useRef(false);
   useEffect(() => { openNow.current = open; }, [open]);
   const onLost = props.onLost;
@@ -618,10 +618,26 @@ function CheckpointCheckFooter({ data, cpKey }: { data: CheckpointData; cpKey: s
   );
 }
 
-/**
- * The decisions that wait for you, inside an Area: "Waits for you" and the first decisions, and a button that opens the rest (and, when
- * they are open, closes them again). The Area's own name is in the header above, and is not said again here.
- */
+function useDecisionNotice() {
+  const [lost, setLost] = useState(0);
+  const onLost = useCallback(() => setLost((count) => count + 1), []);
+  useEffect(() => {
+    if (!lost) return;
+    const timer = window.setTimeout(() => setLost(0), 8000);
+    return () => window.clearTimeout(timer);
+  }, [lost]);
+  return { lost, onLost };
+}
+
+const DecisionNoticeContext = createContext<ReturnType<typeof useDecisionNotice> | null>(null);
+
+/** Keep the notice when a live question edit replaces the story entry and its waiting frame. */
+export function DecisionNoticeScope({ children }: { children: ReactNode }) {
+  const notice = useDecisionNotice();
+  return <DecisionNoticeContext value={notice}>{children}</DecisionNoticeContext>;
+}
+
+/** The waiting decisions in an Area, with paging controls when there are more. */
 function WaitingFrame({ id, data, border, titleId, width }: { id?: string; data: CheckpointData; border: string; titleId: string; width?: number }) {
   const actions = useContext(BoardActionsContext);
   const fallbackMutation = useAnswerDecision(actions?.workspaceId ?? '');
@@ -637,31 +653,29 @@ function WaitingFrame({ id, data, border, titleId, width }: { id?: string; data:
   };
 
   const frame = useRef<HTMLElement>(null);
-  const [lost, setLost] = useState(false);
-  const onLost = useCallback(() => {
-    setLost(true);
+  const localNotice = useDecisionNotice();
+  const { lost, onLost } = useContext(DecisionNoticeContext) ?? localNotice;
+  useEffect(() => {
+    if (!lost) return;
     let frames = 0;
+    let request: number;
     const attempt = () => {
       const active = document.activeElement;
       if (active && active !== document.body && active.isConnected && !document.querySelector('[data-testid="decision-dialog"]')) return;
       frames += 1;
       const target = frame.current?.querySelector<HTMLElement>('[data-testid^="decision-card-"]') ?? frame.current;
       if (target?.isConnected) target.focus({ preventScroll: true });
-      else if (frames < 20) requestAnimationFrame(attempt);
+      else if (frames < 20) request = requestAnimationFrame(attempt);
     };
-    requestAnimationFrame(() => requestAnimationFrame(attempt));
-  }, []);
-  useEffect(() => {
-    if (!lost) return;
-    const timer = window.setTimeout(() => setLost(false), 8000);
-    return () => window.clearTimeout(timer);
+    request = requestAnimationFrame(() => { request = requestAnimationFrame(attempt); });
+    return () => cancelAnimationFrame(request);
   }, [lost]);
 
   const expanded = data.waitingExpanded === true;
   // A paged frame has its pager on the header line, at the right: the header keeps that room, and a notice that does not fit in what is left goes on a line of its own.
   const paged = expanded && data.moreWaiting > 0;
   const pagerRoom = paged ? ROW_SIZE.pager + ROW_SIZE.gap + 4 : 0;
-  const noticeApart = lost && paged && (width ?? ROW_SIZE.decisionWidth) < 540;
+  const noticeApart = lost > 0 && paged && (width ?? ROW_SIZE.decisionWidth) < 540;
   const notice = <p role="status" title="The question changed in the plan; your answer was not sent." className={cn('min-w-0 break-words text-[13.5px] leading-[14px] text-muted-foreground', noticeApart ? 'shrink-0 px-3 pb-0.5' : 'ml-1 flex-1')}>Question changed; answer not sent</p>;
   const cpKey = data.checkpointKey ?? (id ? id.replace(/^area:checkpoint:|^checkpoint:/, '') : undefined);
 
@@ -679,7 +693,7 @@ function WaitingFrame({ id, data, border, titleId, width }: { id?: string; data:
           <h2 id={titleId} className="shrink-0 whitespace-nowrap text-[13px] font-semibold leading-5 text-foreground">Check</h2>
         </>
       )}
-      {lost && !noticeApart && notice}
+      {lost > 0 && !noticeApart && notice}
     </header>
     {noticeApart && notice}
     {data.waiting.length > 0 && (
@@ -1116,7 +1130,7 @@ export function BoardCommit({ id, data }: NodeProps<CommitNode>) {
               />
             </button>
           ))}
-          <span className="truncate font-mono text-[11px] text-muted-foreground">
+          <span className="truncate font-mono text-[12px] text-muted-foreground">
             {data.pictures.length} {data.pictures.length === 1 ? 'pic' : 'pics'}
           </span>
         </div>

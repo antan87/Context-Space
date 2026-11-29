@@ -1,6 +1,6 @@
 import { test, expect } from './fixtures';
-import { board, canvasBox, PICTURE, routeCards, routeWork, stepIntoArea, viewAtRest, workspace } from './boardHelpers';
-import { boardFile, boardFileCard, boardId, checkpoint, planFile } from './planData';
+import { board, PICTURE, routeCards, routeWork, stepIntoArea, viewAtRest, workspace } from './boardHelpers';
+import { boardFile, boardFileCard, checkpoint, planFile } from './planData';
 
 // DB4b: a picture linked to a plan item by id (a card with `step`, no `area`) sits under that step, in that step's Area.
 test.use({ workspacesData: [[workspace], { option: true }], viewport: { width: 1280, height: 800 } });
@@ -38,11 +38,9 @@ test('a picture linked to a step by id sits under that step in its Area and open
   await stepIntoArea(page, /Ship it to customers/);
   const pic = board(page).locator('#board-area').getByRole('button', { name: 'Open db4b-linked-shot.png' });
   await expect(pic).toHaveCount(1);
-  // Inside the step's own row: directly under its head, not in "Not tied to a step".
-  const [head, placed] = await Promise.all([canvasBox(page, 'row:step:s3dpl0'), canvasBox(page, boardId(1))]);
-  expect(placed.y).toBeGreaterThanOrEqual(head.y + head.height - 1);
-  expect(placed.y - (head.y + head.height)).toBeLessThan(40);
-  await expect(board(page).locator('#board-area').getByText('Not tied to a step')).toHaveCount(0);
+  // On its step, shown large in the Area's story, not in "Not tied to a step" (AS1: it was the step's row)
+  await expect(board(page).locator('#board-area [data-story-step="row:step:s3dpl0"]').getByRole('button', { name: 'Open db4b-linked-shot.png' })).toBeVisible();
+  await expect(board(page).locator('#board-area [data-story-entry="lane:board"]')).toHaveCount(0);
   await pic.click();
   const reader = board(page).locator('[data-board-reader]');
   await expect(reader.locator('footer')).toContainText('In step: Deploy the export to production');

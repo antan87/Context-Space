@@ -96,7 +96,7 @@ export function BoardFile({ id, data }: NodeProps<FileNode>) {
     return (
       <article
         aria-labelledby={titleId}
-        aria-describedby={data.age ? markId : undefined}
+        aria-describedby={data.age || data.details ? markId : undefined}
         aria-current={reading ? 'true' : undefined}
         onClick={actions ? (event) => brickPress(event, (card) => firstControl(card, '[data-card-main]')) : undefined}
         className={cn(
@@ -107,7 +107,9 @@ export function BoardFile({ id, data }: NodeProps<FileNode>) {
         )}
       >
         <Anchors />
-        <div className="min-h-0 flex-1 w-full overflow-hidden border-b border-border/60 bg-black/40">
+        {data.fresh && <span key={data.updatedAt} aria-hidden="true" className="board-fresh" />}
+        {/* In a step of an Area's story (details) the picture is 16:10 and the tile is as tall as what it says; elsewhere it fills the tile */}
+        <div className={cn(data.details ? 'aspect-[16/10] shrink-0' : 'min-h-0 flex-1', 'w-full overflow-hidden border-b border-border/60 bg-black/40')}>
           {picture
             ? <img
               src={pictureSrc(actions, data.path)}
@@ -133,7 +135,7 @@ export function BoardFile({ id, data }: NodeProps<FileNode>) {
                 aria-label={`Open ${data.title}`}
                 onClick={(event) => {
                   if (hasDragSelection(event.currentTarget, event)) return;
-                  actions.openInReader({ path: data.path, title: data.title, card: id, ...(data.step ? { stepKey: data.step } : {}), ...(data.text ? { text: data.text } : {}) }, event.currentTarget);
+                  actions.openInReader({ path: data.path, title: data.title, card: id, ...(data.step ? { stepKey: data.step } : {}), ...(data.text ? { text: data.text } : {}), ...(data.details ? { byline: bylineText(data) } : {}) }, event.currentTarget);
                 }}
               >{title}</button>
               : title}
@@ -143,7 +145,9 @@ export function BoardFile({ id, data }: NodeProps<FileNode>) {
               {data.age}
             </span>
           )}
+          {data.details && !data.age && <CardMark data={data} markId={markId} />}
         </div>
+        {data.details && data.text && <p className="nodrag select-text line-clamp-2 mb-2 shrink-0 break-words px-2.5 text-[13px] leading-[17px] text-foreground">{data.text}</p>}
         <AskCompact card={{ kind: 'file', id: boardCardId(id), title: data.title, path: data.path }} label={data.title || data.path} className="right-1.5 top-1.5" />
       </article>
     );
@@ -160,7 +164,7 @@ export function BoardFile({ id, data }: NodeProps<FileNode>) {
               src={pictureSrc(actions, data.path)} alt={imageAlt({ title: data.title, description: data.text, path: data.path })}
               loading="lazy" decoding="async" draggable={false} onError={() => setBrokenPath(data.path)} className="size-full object-cover"
             />
-            : <div className="flex size-full flex-col items-center justify-center gap-0.5 px-1 text-center">
+            : <div className="flex size-full flex-col items-center justify-center gap-0.5 bg-muted px-1 text-center text-foreground">
               <Icon aria-hidden="true" className="size-6 text-muted-foreground" />
               <span className="text-[12.5px] font-medium leading-4">{FILE_LABEL[data.fileType]}</span>
               <span className="sr-only">{data.path}</span>

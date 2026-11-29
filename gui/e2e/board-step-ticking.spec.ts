@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures';
+import { showStoryEntry } from './boardHelpers';
 import { checkpoint, planFile, step, whatsNew, boardNote } from './planData';
 import type { PlanFileView } from '../src/features/plan/planFile.ts';
 
@@ -185,8 +186,8 @@ test.describe('Board Interactive Step Ticking (Milestone 1, Slice 1.2)', () => {
     const stepped = page.locator('#board-area');
     await expect(stepped).toBeVisible();
 
-    // The open step row is present
-    const stepRow = stepped.locator('[data-row-control="row:step:write-the-csv-writer"]');
+    // The open step is in the story's list (AS1: it was a row), and shown large as Next up
+    const stepRow = stepped.locator('[data-story-entry="row:step:write-the-csv-writer"]');
     await expect(stepRow).toBeVisible();
 
     // The interactive checkbox on the step row
@@ -204,13 +205,9 @@ test.describe('Board Interactive Step Ticking (Milestone 1, Slice 1.2)', () => {
       done: true,
     });
 
-    // The ticked step moves into the 'Done' fold
-    const doneFold = stepped.locator('[data-row-control="row:done"]');
-    await expect(doneFold).toBeVisible();
-    await expect(doneFold).toContainText('1 done step');
-
-    // The open step row is no longer prominent
-    await expect(stepped.locator('[data-row-control="row:step:write-the-csv-writer"]')).toHaveCount(0);
+    // AS1: the ticked step moves to "Just finished" (it was the 'Done' fold), and is no longer next up
+    await expect(stepped.getByRole('group', { name: /^Just finished/ })).toContainText('Write the CSV writer');
+    await expect(stepped.getByRole('group', { name: /^Next up/ })).not.toContainText('Write the CSV writer');
   });
 
   test('unticking a step from inside the Done steps fold moves it back to open steps', async ({ page }) => {
@@ -236,14 +233,8 @@ test.describe('Board Interactive Step Ticking (Milestone 1, Slice 1.2)', () => {
     const stepped = page.locator('#board-area');
     await expect(stepped).toBeVisible();
 
-    // The done row is initially present in the area
-    const doneRow = stepped.locator('[data-row-control="row:done"]');
-    await expect(doneRow).toBeVisible();
-
-    // Open the done row to view finished steps
-    await doneRow.click();
-
-    // The finished step tile inside the opened done row has a checked checkbox
+    // AS1: the finished step is an entry of the story ("Just finished"); shown large, it has a checked tick box
+    await showStoryEntry(page, 'row:step:write-the-csv-writer');
     const staticStepCheckbox = stepped.locator('[data-testid="step-checkbox-write-the-csv-writer"]');
     await expect(staticStepCheckbox).toBeVisible();
     await expect(staticStepCheckbox).toHaveAttribute('aria-checked', 'true');
@@ -258,8 +249,9 @@ test.describe('Board Interactive Step Ticking (Milestone 1, Slice 1.2)', () => {
       done: false,
     });
 
-    // Step moves out of Done and back to open step rows
-    await expect(stepped.locator('[data-row-control="row:step:write-the-csv-writer"]')).toBeVisible();
+    // Step moves out of the done steps and back to the open ones
+    await expect(stepped.getByRole('group', { name: /^(Next up|Later)/ }).first()).toContainText('Write the CSV writer');
+    await expect(stepped.getByRole('group', { name: /^Just finished/ })).toHaveCount(0);
   });
 
   test('ticking a step updates progress bar on overview checkpoint card', async ({ page }) => {
@@ -310,6 +302,8 @@ test.describe('Board Interactive Step Ticking (Milestone 1, Slice 1.2)', () => {
     const stepped = page.locator('#board-area');
     await expect(stepped).toBeVisible();
 
+    // AS1: the check is shown with why the Area exists
+    await showStoryEntry(page, 'row:why');
     // Verify check button is visible with initial status
     const runCheckBtn = stepped.locator('[data-testid="run-check-reports-export-to-csv"]');
     await expect(runCheckBtn).toBeVisible();
@@ -346,8 +340,8 @@ test.describe('Board Interactive Step Ticking (Milestone 1, Slice 1.2)', () => {
     // Error alert is displayed to user
     await expect(stepped.getByRole('alert')).toContainText('Failed to update step: database locked.');
 
-    // Row control remains available without crashing the board
-    const stepRow = stepped.locator('[data-row-control="row:step:write-the-csv-writer"]');
+    // The step's entry remains available without crashing the board (AS1: it was a row control)
+    const stepRow = stepped.locator('[data-story-entry="row:step:write-the-csv-writer"]');
     await expect(stepRow).toBeVisible();
   });
 
@@ -359,6 +353,7 @@ test.describe('Board Interactive Step Ticking (Milestone 1, Slice 1.2)', () => {
     await areaBtn.click();
 
     const stepped = page.locator('#board-area');
+    await showStoryEntry(page, 'row:why'); // AS1: the check is shown with why the Area exists
     const runCheckBtn = stepped.locator('[data-testid="run-check-reports-export-to-csv"]');
     await expect(runCheckBtn).toBeVisible();
 
@@ -369,7 +364,7 @@ test.describe('Board Interactive Step Ticking (Milestone 1, Slice 1.2)', () => {
     await expect(stepped.getByRole('alert')).toContainText('Check execution failed: process timed out.');
   });
 
-  test('clicking a static step card opens full-text dialog, shows status, and does not activate thread selection', async ({ page }) => {
+  test('a done step shown large says its whole text and its state, with no dialog to open and no thread', async ({ page }) => {
     const initialPlan = planFile({
       title: 'Reports CSV export',
       checkpoints: [
@@ -385,68 +380,21 @@ test.describe('Board Interactive Step Ticking (Milestone 1, Slice 1.2)', () => {
 
     await routeBoard(page, { initialPlan });
     await page.goto('/#/workspaces/demo/board');
-
-    // Step into area
     const areaBtn = page.locator('#board-overview button.board-area').filter({ hasText: 'Reports export to CSV' });
     await areaBtn.click();
     const stepped = page.locator('#board-area');
     await expect(stepped).toBeVisible();
 
-    // Open the done fold
-    const doneRow = stepped.locator('[data-row-control="row:done"]');
-    await doneRow.click();
-
-    // Step trigger button is visible inside the opened row
-    const stepTrigger = stepped.locator('[data-testid="step-trigger-write-the-csv-writer-with-streaming-support-and-high-performance-chunking"]');
-    await expect(stepTrigger).toBeVisible();
-
-    // Clicking anywhere on the card tile (even on its padding/edge) opens the dialog via brickPress
-    const card = stepTrigger.locator('xpath=..');
-    await card.click({ position: { x: 6, y: 6 } });
-
-    // Step detail dialog is open
-    const dialog = page.locator('[data-testid="step-detail-dialog"]');
-    await expect(dialog).toBeVisible();
-
-    // Displays untruncated full title inside the scrollable panel
-    await expect(dialog).toContainText('Write the CSV writer with streaming support and high-performance chunking');
-
-    // Displays status badge ("Done")
-    await expect(dialog.getByText('Done', { exact: true })).toBeVisible();
-
-    // Verify clicking did NOT trigger thread selection on the board canvas
-    const flowContainer = page.locator('#board-area-flow');
-    await expect(flowContainer).not.toHaveAttribute('data-thread-active', 'true');
-
-    // Close via footer Close button
-    const closeBtn = dialog.locator('[data-testid="step-dialog-close"]');
-    await closeBtn.click();
-    await expect(dialog).not.toBeVisible();
-
-    // Reopen and close via top-right 'X' close button, verifying focus returns to trigger
-    await stepTrigger.click();
-    await expect(dialog).toBeVisible();
-    const xCloseBtn = dialog.locator('button[aria-label="Close"]');
-    await xCloseBtn.click();
-    await expect(dialog).not.toBeVisible();
-    await expect(stepTrigger).toBeFocused();
-
-    // Reopen and close via backdrop click
-    await stepTrigger.click();
-    await expect(dialog).toBeVisible();
-    const backdrop = page.locator('[data-slot="dialog-backdrop"]');
-    await backdrop.click({ position: { x: 10, y: 10 }, force: true });
-    await expect(dialog).not.toBeVisible();
-
-    // Trigger can be reopened and closed via Escape
-    await stepTrigger.click();
-    await expect(dialog).toBeVisible();
-    await page.keyboard.press('Escape');
-    await expect(dialog).not.toBeVisible();
-    await expect(stepTrigger).toBeFocused();
+    // AS1: the step dialog is gone; the step is shown large instead, whole, with its state
+    await showStoryEntry(page, 'row:step:write-the-csv-writer-with-streaming-support-and-high-performance-chunking');
+    const view = stepped.locator('[data-story-step="row:step:write-the-csv-writer-with-streaming-support-and-high-performance-chunking"]');
+    await expect(view.locator('header > h2')).toHaveText('Write the CSV writer with streaming support and high-performance chunking');
+    await expect(view.getByText('Done', { exact: true })).toBeVisible();
+    await expect(page.locator('[data-testid="step-detail-dialog"]')).toHaveCount(0);
+    await expect(stepped.locator('.board-flow[data-thread-active="true"]')).toHaveCount(0);
   });
 
-  test('step dialog renders rich markdown and clicking checkbox toggles without opening dialog', async ({ page }) => {
+  test('a step shown large renders its line as rich markdown, and its tick box toggles it', async ({ page }) => {
     const initialPlan = planFile({
       title: 'Reports CSV export',
       checkpoints: [
@@ -467,34 +415,22 @@ test.describe('Board Interactive Step Ticking (Milestone 1, Slice 1.2)', () => {
     const stepped = page.locator('#board-area');
     await expect(stepped).toBeVisible();
 
-    const doneRow = stepped.locator('[data-row-control="row:done"]');
-    await doneRow.click();
-
-    const stepTrigger = stepped.locator('[data-testid^="step-trigger-create-parser-ts"]');
-    await expect(stepTrigger).toBeVisible();
-
-    // Clicking the step trigger opens the dialog with markdown formatting
-    await stepTrigger.click();
-    const dialog = page.locator('[data-testid="step-detail-dialog"]');
-    await expect(dialog).toBeVisible();
-    await expect(dialog.locator('code')).toContainText('parser.ts');
-    await expect(dialog.locator('strong')).toContainText('high throughput');
-    const link = dialog.locator('a');
+    // AS1: the step's own line is in the large view (it was in the step dialog), with its formatting and links
+    const key = (await stepped.locator('[data-story-entry^="row:step:create-parser-ts"]').getAttribute('data-story-entry'))!;
+    await showStoryEntry(page, key);
+    const plan = stepped.getByRole('region', { name: 'In the plan' });
+    await expect(plan.locator('code')).toContainText('parser.ts');
+    await expect(plan.locator('strong')).toContainText('high throughput');
+    const link = plan.locator('a');
     await expect(link).toContainText('specs');
-    await expect(link).toHaveAttribute('href', 'https://example.com');
+    await expect(link).toHaveAttribute('href', /^https:\/\/example\.com\/?$/); // as the reader renders a link
 
-    // Close the dialog
-    await page.keyboard.press('Escape');
-    await expect(dialog).not.toBeVisible();
-
-    // Clicking the checkbox on the card toggles the step WITHOUT opening the dialog
     const checkbox = stepped.locator('[data-testid^="step-checkbox-create-parser-ts"]');
     await checkbox.click();
-    await expect(dialog).not.toBeVisible();
     await expect.poll(() => tracker.getTicks().length).toBe(1);
   });
 
-  test('keyboard access opens dialog via Enter and toggles step inside dialog', async ({ page }) => {
+  test('the keyboard keeps a step with Enter and toggles it with its tick box', async ({ page }) => {
     const initialPlan = planFile({
       title: 'Reports CSV export',
       checkpoints: [
@@ -515,22 +451,17 @@ test.describe('Board Interactive Step Ticking (Milestone 1, Slice 1.2)', () => {
     const stepped = page.locator('#board-area');
     await expect(stepped).toBeVisible();
 
-    const doneRow = stepped.locator('[data-row-control="row:done"]');
-    await doneRow.click();
-
-    const stepTrigger = stepped.locator('[data-testid="step-trigger-write-the-csv-writer-with-streaming-support-and-high-performance-chunking"]');
-    await stepTrigger.focus();
+    // AS1: the entry is reached with the keyboard and Enter keeps it; the tick box of the step shown large toggles it (it was in the step dialog)
+    const key = 'row:step:write-the-csv-writer-with-streaming-support-and-high-performance-chunking';
+    const entry = stepped.locator(`[data-story-entry="${key}"]`);
+    if (!(await entry.isVisible())) await showStoryEntry(page, key);
+    await entry.focus();
     await page.keyboard.press('Enter');
+    const toggle = stepped.locator('[data-testid="step-checkbox-write-the-csv-writer-with-streaming-support-and-high-performance-chunking"]');
+    await expect(toggle).toHaveAttribute('aria-checked', 'true');
+    await toggle.focus();
+    await page.keyboard.press('Space');
 
-    const dialog = page.locator('[data-testid="step-detail-dialog"]');
-    await expect(dialog).toBeVisible();
-
-    // Toggle from inside the dialog
-    const toggleBtn = dialog.locator('[data-testid="step-dialog-toggle"]');
-    await expect(toggleBtn).toContainText('Mark as open');
-    await toggleBtn.click();
-
-    // Verify tick was sent to backend
     await expect.poll(() => tracker.getTicks().length).toBe(1);
     expect(tracker.getTicks()[0]).toMatchObject({
       key: 'write-the-csv-writer-with-streaming-support-and-high-performance-chunking',

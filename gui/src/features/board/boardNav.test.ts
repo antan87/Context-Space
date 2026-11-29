@@ -3,6 +3,7 @@ import type { WorkDocument } from '../../types.js';
 import type { PlanFileView } from '../plan/planFile.js';
 import type { WhatsNewView } from '../plan/whatsNew.js';
 import { areaBoardLayout, areaPlace, areaRowOf, buildBoardAreas, type BoardArea } from './boardAreas.js';
+import { areaStory, isStoryArea, storyDrawn, storyPlace } from './areaStory.js';
 import type { BoardCard, BoardView } from './boardData.js';
 import {
   buildBoardNav,
@@ -267,10 +268,10 @@ describe('buildBoardNav', () => {
       ]);
     });
 
-    it('aligns nodeId for waiting decisions with area frame id', () => {
+    it('aligns nodeId for waiting decisions with the decision entry', () => {
       const sections = buildBoardNav(sampleAreas, { mode: 'category' });
       const waitingSection = sections.find((s) => s.id === 'category:waiting');
-      expect(waitingSection?.items[0].nodeId).toBe('checkpoint:export-csv');
+      expect(waitingSection?.items[0].nodeId).toBe('decision:timezone');
       expect(waitingSection?.items[0].title).toBe('Which time zone should export timestamps use?');
       expect(waitingSection?.items[0].badge?.variant).toBe('warning');
     });
@@ -588,7 +589,11 @@ describe('with the areas the Board builds', () => {
       const size = { width: 1440, height: 900 };
       const byId = new Map(areas.map((area) => [area.id, area]));
       // A node is found when it is drawn, or once the row that holds it is opened
-      const drawn = new Map(areas.map((area) => [area.id, {
+      // An Area of the plan is a story: a node is found in the step (or entry) that holds it, as the large view draws it
+      const drawn = new Map(areas.map((area) => [area.id, isStoryArea(area) ? {
+        closed: (id: string) => { const story = areaStory(area, { news }); return storyDrawn(story, storyPlace(story, id, area.id), area.id); },
+        open: () => new Set<string>(),
+      } : {
         closed: (id: string) => new Set(areaBoardLayout(area, { news, size, ...(areaPlace(area, { news }, id)?.tab ? { tab: areaPlace(area, { news }, id)!.tab } : {}) }).map((node) => node.id)),
         open: (id: string) => {
           const row = areaRowOf(area, { news }, id);

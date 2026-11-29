@@ -1,4 +1,4 @@
-import { routeWorkspaceDocumentReferences } from './boardHelpers';
+import { routeWorkspaceDocumentReferences, showStoryCard } from './boardHelpers';
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures';
 import { boardFile, boardFileCard, checkpoint, planFile, step, whatsNew } from './planData';
@@ -105,6 +105,7 @@ async function open(page: Page, mode: 'board' | 'split', layout: 'large' | 'side
   await expect(page.getByTestId(`view-mode-${mode}`)).toHaveAttribute('aria-pressed', 'true');
   await page.locator('.board-overview-plane button.board-area').first().click();
   await expect(page.getByRole('button', { name: 'Board ›', exact: true })).toBeVisible();
+  await showStoryCard(page, originButton(page)); // AS1: the card is shown with the entry of the Area's story that holds it
   await expect(originButton(page)).toBeVisible();
 }
 const openCommitAndPicture = async (page: Page) => {
@@ -191,7 +192,8 @@ for (const size of [{ width: 1280, height: 800, mode: 'split' as const }, { widt
         const stepOut = page.getByRole('button', { name: 'Board ›', exact: true });
         await expect.poll(async () => (await originButton(page).isVisible()) || !(await stepOut.isVisible())).toBe(true);
         if (!(await originButton(page).isVisible())) {
-          await areaButton.click();
+          if (!(await stepOut.isVisible())) await areaButton.click();
+          await showStoryCard(page, originButton(page)); // AS1: shown with the entry of the story that holds it (the press may have kept another entry)
           await expect(originButton(page)).toBeVisible();
         }
         await originButton(page).click();

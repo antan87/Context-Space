@@ -108,7 +108,8 @@ export async function routePictures(page: Page) {
 
 export const workspaceNav = (page: Page) => page.getByRole('navigation', { name: 'Workspace' });
 export const board = (page: Page) => page.getByRole('region', { name: 'Board', exact: true });
-export const node = (page: Page, id: string) => board(page).locator(`.react-flow:not([inert] *) .react-flow__node[data-id="${id}"]`);
+/** A node of the Board by its id: on a canvas, or a card (or heading) on the page of an Area's story. */
+export const node = (page: Page, id: string) => board(page).locator(`.react-flow:not([inert] *) .react-flow__node[data-id="${id}"], [data-area-story]:not([inert] *) [data-board-node][data-id="${id}"]`);
 
 export async function stepIntoArea(page: Page, name: string | RegExp = /Reports export to CSV/, options: { allowLoading?: boolean } = {}) {
   await viewAtRest(page, options);
@@ -123,6 +124,56 @@ export async function stepIntoArea(page: Page, name: string | RegExp = /Reports 
   await areaBtn.click();
   await expect(board(page).getByRole('button', { name: 'Board ›' })).toBeVisible();
   await viewAtRest(page, options);
+}
+/**
+ * Shows the first waiting decision of an Area's story (AS1), as a person does: its entry in the list is pressed (back to the list first on a
+ * narrow Board). Nothing is pressed when a decision is shown already. The Area must be open.
+ */
+export async function showWaiting(page: Page) {
+  const story = page.locator('#board-area [data-area-story]');
+  await expect(story).toBeVisible();
+  if (await page.locator('#board-area').getByRole('article', { name: 'Waits for you' }).isVisible()) return;
+  const back = story.locator('[data-story-back]');
+  if (await back.isVisible()) await back.click();
+  await story.locator('[data-story-entry^="decision:"]').first().click();
+}
+/**
+ * Shows the entry of an Area's story (AS1) that holds `card`, the way a person looks for it: each entry of the list is pressed in turn (the steps
+ * done earlier opened) until the card shows. Nothing is pressed when it shows already.
+ */
+export async function showStoryCard(page: Page, card: Locator) {
+  if (await card.isVisible()) return;
+  const story = board(page).locator('[data-area-story]');
+  await storyList(page);
+  const earlier = story.getByTestId('story-done-earlier');
+  if ((await earlier.count()) && (await earlier.getAttribute('aria-expanded')) === 'false') await earlier.click();
+  const ids = await story.locator('[data-story-entry]').evaluateAll((els) => els.map((el) => el.getAttribute('data-story-entry')!));
+  for (const id of ids) {
+    await showStoryEntry(page, id);
+    if (await card.isVisible()) return;
+  }
+  await expect(card, 'the card is in no entry of the story').toBeVisible();
+}
+/** Shows the list of an Area's story (AS1): on a narrow Board a step shown alone gives way to it ("← All steps"). */
+export async function storyList(page: Page) {
+  const story = board(page).locator('[data-area-story]');
+  const back = story.locator('[data-story-back]');
+  if (await back.isVisible()) await back.click();
+  await expect(story.getByRole('navigation', { name: 'Steps of this Area' })).toBeVisible();
+}
+/**
+ * Shows one entry of an Area's story (AS1) the way a person does: back to the list first on a narrow Board, the steps done earlier
+ * opened when the entry is folded among them, then a press on the entry. `id` is `row:step:<key>`, `lane:board`, `decision:<key>` or `row:why`.
+ */
+export async function showStoryEntry(page: Page, id: string) {
+  const story = board(page).locator('[data-area-story]');
+  const back = story.locator('[data-story-back]');
+  if (await back.isVisible()) await back.click();
+  const entry = story.locator(`[data-story-entry="${id}"]`);
+  const earlier = story.getByTestId('story-done-earlier');
+  if (!(await entry.isVisible()) && (await earlier.count()) && (await earlier.getAttribute('aria-expanded')) === 'false') await earlier.click();
+  await entry.click();
+  await expect(story.locator(`[data-story-step="${id}"]`)).toBeVisible();
 }
 /** Where a node stands on the canvas (not on the screen): its own place, or its lane's for a card in one. */
 export const canvasPosition = (page: Page, id: string) => node(page, id).evaluate((element) => {
@@ -175,6 +226,15 @@ export async function viewAtRest(page: Page, options: { allowLoading?: boolean }
  * row opens. A card that is on show already is left alone.
  */
 export async function reveal(page: Page, target: Locator) {
+  // AS1: an Area of the plan is a story: the card is shown with the entry that holds it
+  if (await board(page).locator('#board-area [data-area-story]').count()) {
+    await expect.poll(async () => {
+      if (await target.isVisible()) return true;
+      await showStoryCard(page, target).catch(() => undefined);
+      return target.isVisible();
+    }, { timeout: 15_000 }).toBe(true);
+    return;
+  }
   const more = board(page).locator('#board-area').locator('.react-flow__node-more button, .react-flow__node-fold button');
   // Which row holds the card is not known, and it may not have arrived yet: each row that has more than fits is opened in turn, and closed again when the card is not in it
   await expect.poll(async () => {
@@ -217,7 +277,7 @@ export const nodesAtRest = async (page: Page) => {
   // A slide starts about 100 ms after a click or a resize: still for 8 frames in a row, so this cannot pass before it begins.
   await page.waitForFunction(() => {
     const w = window as unknown as { __nodesStill?: number };
-    const nodes = Array.from(document.querySelectorAll('#board-area .react-flow__node'));
+    const nodes = Array.from(document.querySelectorAll('#board-area .react-flow__node, #board-area [data-board-node]'));
     const still = nodes.length > 0 && nodes.every((node) => node.getAnimations().length === 0);
     w.__nodesStill = still ? (w.__nodesStill ?? 0) + 1 : 0;
     return w.__nodesStill >= 8;
@@ -319,6 +379,7 @@ export async function liveBoard(page: Page, state: { released: boolean }, events
   }
   await expect(page).toHaveURL(/#\/workspaces\/demo\/board$/);
   await stepIntoArea(page);
+  await reveal(page, board(page).getByRole('article', { name: 'Already there' })); // AS1: shown with the entry of the story that holds it
   await expect(board(page).getByRole('article', { name: 'Already there' })).toBeVisible();
   return () => { state.released = true; isReleased = true; open(); };
 }

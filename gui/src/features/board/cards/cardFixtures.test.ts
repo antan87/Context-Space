@@ -8,7 +8,7 @@ import { BASE_KEYS, baseFixtures, cardFixtures, FIXED_NOW, FIXTURE_ACTIONS, FIXT
  * what they render; these pin the fixtures themselves, so a change to one is a change in the open.
  */
 describe('card fixtures', () => {
-  it('has the golden test\'s 44 cards, in its order', () => {
+  it('has the golden test\'s 41 cards, in its order', () => {
     expect(BASE_KEYS).toEqual([
       'area.default', 'areaRow.default', 'areaMini.checkpointMini', 'areaMini.questionsMini', 'areaMini.newsMini', 'areaMini.filesMini',
       'area.doneArea', 'area.planArea', 'areaFold.collapsed', 'areaFold.expanded',
@@ -18,14 +18,15 @@ describe('card fixtures', () => {
       'note.full', 'note.compact', 'note.archived',
       'file.fullImage', 'file.fullDoc', 'file.compactPicture', 'file.compactDocumentRow', 'file.compactGeneric',
       'answer.text', 'answer.codeMatches', 'answer.codeChanged', 'answer.picture', 'answer.pictureMissing', 'answer.diagram',
-      'step.prominent', 'step.regular', 'step.staticDone', 'step.tabbed', 'fold.default', 'more.default', 'pager.default',
+      'step.tabbed', 'fold.default', 'more.default', 'pager.default',
     ]);
   });
 
   it('still makes the same nodes: the data, the sizes and the reading id of every golden card', () => {
     const nodes = baseFixtures(FIXED_NOW).map((fixture) => [fixture.key, fixture.kind, fixture.props.id, fixture.props.type, fixture.props.data, fixture.props.width, fixture.props.height, fixture.reading]);
     // The hash of the nodes as the golden test wrote them inline before they moved here. Change it only with the snapshots.
-    expect(createHash('sha256').update(JSON.stringify(nodes)).digest('hex')).toBe('23b7053fff6b56e7d1b986f5e319c9cf1131d70036d941c195a5800de7a9d2a6');
+    // AS1: the three step headers left (the steps are read as a story); this is the old hash of the other 41, unchanged.
+    expect(createHash('sha256').update(JSON.stringify(nodes)).digest('hex')).toBe('c2d17038392c9b443ab35dd7fe99bf34a7cf4571319696cbbd90c0c1ebf3ebd7');
   });
 
   it('dates every fixture from the clock it is given: the golden test\'s fixed one gives its old times', () => {

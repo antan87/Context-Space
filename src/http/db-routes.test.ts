@@ -159,6 +159,26 @@ afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true });
 });
 
+describe('the lines under a step', () => {
+  it('reach the app from the database: an AI writes them, the plan read sends them as the step\'s detail, and a step without lines has none', async () => {
+    const plan = await getPlan();
+    const step = itemOf(plan, 'Add the Export button');
+    expect(step).not.toHaveProperty('detail');
+    await aiApplies([{ op: 'detail', id: step.key, rev: step.rev, text: 'From you, 26 Nov: "top right, **please**"\n- and in the menu' }]);
+    const after = await getPlan();
+    expect(itemOf(after, 'Add the Export button').detail).toBe('From you, 26 Nov: "top right, **please**"\n- and in the menu');
+    expect(itemOf(after, 'Write the CSV writer')).not.toHaveProperty('detail');
+    expect(itemOf(after, 'Tidy the old export script')).not.toHaveProperty('detail');
+  });
+
+  it('sends a fenced code block whole in the detail of a database step', async () => {
+    const step = itemOf(await getPlan(), 'Add the Export button');
+    const text = 'Keep this example:\n```ts\n  const csv = parse(input);\n```\nThen stream it.';
+    await aiApplies([{ op: 'detail', id: step.key, rev: step.rev, text }]);
+    expect(itemOf(await getPlan(), 'Add the Export button').detail).toBe(text);
+  });
+});
+
 describe('a change made since the person read it is refused, never written over', () => {
   it('the note-loss proof: an AI edits a note while the person edits it; the save is refused with the note as it is now, and the AI words stay', async () => {
     const board = await getBoard();

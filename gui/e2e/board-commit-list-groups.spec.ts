@@ -2,7 +2,7 @@ import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures';
 import { boardFile, checkpoint, planFile, step, whatsNew } from './planData';
-import { minutesAgo, workspace } from './boardHelpers';
+import { minutesAgo, showStoryCard, showStoryEntry, workspace } from './boardHelpers';
 import type { CommitDetail } from '../src/features/board/commitContext';
 
 test.use({
@@ -423,10 +423,7 @@ test('reopening the same Board commit card expands its collapsed PR group so the
   await page.locator('.board-overview-plane button.board-area').first().click();
   const area = page.locator('#board-area');
   await expect(area).toBeVisible();
-  const fold = area.locator('button[data-row-control^="lane:commits"]').first();
-  if (await fold.getAttribute('aria-expanded') === 'false') {
-    await fold.click();
-  }
+  await showStoryEntry(page, 'lane:board'); // AS1: the commits that name no step are with what is tied to no step
   const commitCardBtn = area.getByRole('button', { name: 'Open Add commit notes storage' });
   await commitCardBtn.click();
   await expect(win(page)).toBeVisible();
@@ -706,10 +703,7 @@ test('keeps -> base visible and distinguishes long same-prefix PR titles in 248p
   await page.locator('.board-overview-plane button.board-area').first().click();
   const area = page.locator('#board-area');
   await expect(area).toBeVisible();
-  const fold = area.locator('button[data-row-control^="lane:commits"]').first();
-  if (await fold.getAttribute('aria-expanded') === 'false') {
-    await fold.click();
-  }
+  await showStoryCard(page, area.getByRole('button', { name: 'Open Older commit from news outside 3-day window' })); // AS1: shown with the entry of the story that holds it
   await area.getByRole('button', { name: 'Open Older commit from news outside 3-day window' }).click();
   await expect(win(page)).toBeVisible();
 

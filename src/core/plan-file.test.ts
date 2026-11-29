@@ -83,6 +83,18 @@ describe('reading PLAN.md', () => {
     expect(plan.steps.map((step) => `${step.done}:${step.text}`)).toEqual(['false:One', 'true:Two', 'true:Three']);
   });
 
+  it('keeps the lines under a step as its detail, for the app to show whole, and leaves a step without lines without one', () => {
+    const text = PLAN.replace('  - [ ] Add the Export button\n', '  - [ ] Add the Export button\n    From you, 26 Nov: "the button goes **top right**"\n\n    - the menu keeps it too\n');
+    const plan = parsePlanFile(text);
+    const [, csv] = plan.checkpoints;
+    expect(csv!.steps.find((step) => step.key === 'add-the-export-button')!.detail).toBe('From you, 26 Nov: "the button goes **top right**"\n\n- the menu keeps it too');
+    expect(csv!.steps.find((step) => step.key === 'write-the-csv-writer')).not.toHaveProperty('detail');
+    expect(csv!.detail).toBe('Customers asked for this in the September survey.');
+    // A nested checkbox is a step of its own, not a line of the step above it
+    const nested = parsePlanFile('- [ ] Heading\n  Why it exists.\n  - [ ] Child\n    Child line.\n');
+    expect(nested.steps.map((step) => [step.text, step.detail])).toEqual([['Heading', 'Why it exists.'], ['Child', 'Child line.']]);
+  });
+
   it('ends the checkpoints at the next heading of the same level, and keeps keys unique', () => {
     const plan = parsePlanFile('## Milestones\n\n- [ ] Ship\n  - [ ] Ship\n\n## Later\n\n- [ ] Ship\n');
     expect(plan.checkpoints.map((checkpoint) => checkpoint.key)).toEqual(['ship']);

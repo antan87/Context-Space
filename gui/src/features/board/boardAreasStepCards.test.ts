@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { PlanFileView } from '../plan/planFile.js';
 import { buildBoardAreas } from './boardAreas.js';
-import { areaRows } from './boardRows.js';
+import { areaStory } from './areaStory.js';
 import type { BoardCard } from './boardData.js';
 
 // DB4b: a file card linked to a plan item by id sits in that item's Area.
@@ -28,13 +28,13 @@ const where = (cards: BoardCard[], id: string, p: PlanFileView = plan, extra: Re
     .find((a) => a.cards.some((c) => c.id === id))?.id;
 
 describe('a file card linked to a plan item by id', () => {
-  it('with a step and no area sits in the step\'s Area, in that step\'s row', () => {
+  it('with a step and no area sits in the step\'s Area, on that step in its story', () => {
     expect(where([card('pic', { step: 's22222' })], 'pic')).toBe('checkpoint:cpbbbb');
     const area = buildBoardAreas({ plan, board: { revision: 1, positions: {}, links: [], cards: [card('pic', { step: 's22222' })] } }).find((a) => a.id === 'checkpoint:cpbbbb')!;
-    const rows = areaRows(area, { now: Date.now(), size: { width: 1200, height: 900 } });
-    const stepRow = rows.find((r) => r.id === 'row:step:s22222')!;
-    expect(stepRow.items.map((i) => i.id)).toContain('pic');
-    expect(rows.find((r) => r.id === 'lane:board')).toBeUndefined();
+    const story = areaStory(area, { now: Date.now() });
+    const step = story.entries.find((entry) => entry.id === 'row:step:s22222')!;
+    expect(step.items.map((i) => i.id)).toContain('pic');
+    expect(story.entries.find((entry) => entry.id === 'lane:board')).toBeUndefined();
   });
 
   // On files, the MCP tool stores a hint step on a card it places by Board link, so there the step must not win.

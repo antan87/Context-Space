@@ -29,6 +29,12 @@ describe('askText', () => {
     expect(askText({ kind: 'question', question: 'Which **time zone** for `export`?', checkpoint: 'Reports' })).toBe("About the plan question \"Which time zone for 'export'?\" (Reports): ");
     expect(askText({ kind: 'question', question: '  ' })).toBe('About the plan question: ');
   });
+  it('names a plan step by its title, its Area and its id, so the CLI can read it whole', () => {
+    expect(askText({ kind: 'step', id: 's7k2qv', title: 'DB4b: a **picture** linked to its step', checkpoint: 'The board\'s data' }))
+      .toBe('About the plan step "DB4b: a picture linked to its step" in The board\'s data (s7k2qv; ctxspace plan s7k2qv shows it): ');
+    expect(askText({ kind: 'step', title: 'Tidy up' })).toBe('About the plan step "Tidy up": ');
+  });
+
   it('cuts a long title with an ellipsis, never a path', () => {
     const long = 'x'.repeat(300);
     const note = askText({ kind: 'note', id: 'n', title: long });

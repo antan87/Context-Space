@@ -39,9 +39,9 @@ export interface CodeWindowProps {
   onClose: () => void;
 }
 
-/** The main button of the drawn card of a commit, when it is on screen and can take the keyboard. */
+/** The main button of the drawn card of a commit (on a canvas, or in an Area's story), when it is on screen and can take the keyboard. */
 function findCommitCard(commit: CommitRef): HTMLElement | null {
-  for (const node of document.querySelectorAll<HTMLElement>('.react-flow__node-commit[data-id]')) {
+  for (const node of document.querySelectorAll<HTMLElement>('.react-flow__node-commit[data-id], [data-board-node][data-node-type="commit"][data-id]')) {
     const parsed = parseCommitNodeId(node.getAttribute('data-id') ?? '');
     if (!parsed || !sameCommit(parsed, commit) || node.closest('[inert], [hidden]')) continue;
     const button = node.querySelector<HTMLElement>('[data-card-main]');
@@ -99,7 +99,7 @@ export default function CodeWindow({ workspaceFile, commitOpen, fileRequestId, a
     const opened = resolveCodeWindowOpener(opener, openerTarget);
     // The keyboard returns to the control that opened Review (a card's note marker) while it is still on the card of the commit Review shows
     const openedOnShown = Boolean(shown && opened && opened.isConnected && (() => {
-      const parsed = parseCommitNodeId(opened.closest('.react-flow__node-commit[data-id]')?.getAttribute('data-id') ?? '');
+      const parsed = parseCommitNodeId(opened.closest('.react-flow__node-commit[data-id], [data-board-node][data-node-type="commit"][data-id]')?.getAttribute('data-id') ?? '');
       return parsed ? sameCommit(parsed, shown) : false;
     })());
     const target = openedOnShown ? opened : (shownCard ?? opened);

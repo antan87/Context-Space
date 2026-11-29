@@ -46,6 +46,7 @@ import {
   stepsText,
   waitingText,
   type AreaCountKind,
+  type BoardArea as AreaModel,
   type LooseTab,
   type OverviewNode,
 } from './boardAreas.js';
@@ -77,6 +78,8 @@ import { commitOpenFor } from './commitSequence.js';
 import { CommitNotesContext, commitNotesOf, requestNotesView } from './commitNotes.js';
 import { collectAreaReaderTargets, findReaderTargetIndex, isSameReaderTarget, pictureFallback, useReaderLayout, type ReaderLayout } from './boardReaderLayout.js';
 import { BoardSidebar } from './BoardSidebar.js';
+import { AreaStoryPanel } from './AreaStoryPanel.js';
+import { areaStory, isStoryArea, keptEntry, storyDrawn, storyPlace } from './areaStory.js';
 import { PlanDraftNotice } from './PlanDraftNotice.js';
 import { BoardNowLine } from './BoardNowLine.js';
 import { AssignmentCard } from './AssignmentCard.js';
@@ -114,6 +117,12 @@ const AREA_NODE_TYPES: NodeTypes = {
 };
 
 const PAN_STEP = 96;
+/** A node of the Board: one on a canvas, or a card on the page of an Area's story (`AreaStory`), which carries the same id. */
+const BOARD_NODE = '.react-flow__node, [data-board-node]';
+const nodeById = (id: string) => {
+  const quoted = id.replace(/["\\]/g, '\\$&');
+  return `.react-flow__node[data-id="${quoted}"], [data-board-node][data-id="${quoted}"]`;
+};
 /** How many frames a jump from the Board index waits for the card to be drawn in its Area, before it gives up. */
 const JUMP_FRAMES = 30;
 /** How long a move of the view takes, in ms: none for those who ask for less motion. */
@@ -412,7 +421,7 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
       return;
     }
     opener.current = from ?? pressedLink.current;
-    const node = opener.current?.closest('.react-flow__node')?.getAttribute('data-id');
+    const node = opener.current?.closest(BOARD_NODE)?.getAttribute('data-id');
     const label = opener.current?.getAttribute('aria-label') ?? (opener.current instanceof HTMLAnchorElement ? opener.current.textContent?.trim() : null);
     openerWas.current = node && label ? { node, label } : null;
     requests.current += 1;
@@ -672,7 +681,7 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
     const active = (originEl && originEl.isConnected)
       ? originEl
       : (document.activeElement instanceof HTMLElement ? document.activeElement : null);
-    const nodeEl = active?.closest<HTMLElement>('.react-flow__node');
+    const nodeEl = active?.closest<HTMLElement>(BOARD_NODE);
     const rawTestId = active?.dataset?.testid ?? active?.closest<HTMLElement>('[data-testid]:not(.react-flow__node):not([data-testid^="rf__"])')?.dataset?.testid;
     const testId = rawTestId?.startsWith('rf__') ? undefined : rawTestId;
     const navItem = active?.dataset?.navItem ?? active?.closest<HTMLElement>('[data-nav-item]')?.dataset?.navItem;
@@ -985,19 +994,8 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
       if (stepped?.phase === 'open' && stepped.areaId !== targetArea.id) {
         recordBoardJump(stageContainer, targetArea.id);
       }
-      const rows = areaRows(targetArea, { news: newsView, size: stageSize });
-      let targetNodeId = `row:step:${step.key}`;
-      for (const row of rows) {
-        if (row.id === `row:step:${step.key}`) {
-          targetNodeId = `row:step:${step.key}`;
-          break;
-        }
-        if (row.groups?.some((g) => g.key === step.key)) {
-          targetNodeId = `${row.id}:step:${step.key}`;
-          break;
-        }
-      }
-      jumpToItem({ areaId: targetArea.id, nodeId: targetNodeId }, false, true);
+      // A step is an entry of the Area's story, named as the rows named it
+      jumpToItem({ areaId: targetArea.id, nodeId: `row:step:${step.key}` }, false, true);
     } else {
       const planFile = step.planPath || planView?.file || 'PLAN.md';
       show({ path: planFile, title: fileTitle(planFile) }, null);
@@ -1151,12 +1149,12 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
   const lastReadCard = useRef<string | null>(null);
   /** A card's own control: the one the keyboard goes to */
   const findCardControl = useCallback((cardId: string) => {
-    const nodeEl = Array.from(areaCanvasContainer?.querySelectorAll<HTMLElement>('.react-flow__node') ?? []).find((el) => el.dataset.id === cardId);
+    const nodeEl = Array.from(areaCanvasContainer?.querySelectorAll<HTMLElement>(BOARD_NODE) ?? []).find((el) => el.dataset.id === cardId);
     return nodeEl ? (firstControl(nodeEl, 'button') ?? firstControl(nodeEl)) : null;
   }, [areaCanvasContainer]);
   const findOpener = useCallback((was: { node: string; label: string }) => {
     const container = stepped ? areaCanvasContainer : stageContainer;
-    const nodeEl = Array.from(container?.querySelectorAll<HTMLElement>('.react-flow__node') ?? [])
+    const nodeEl = Array.from(container?.querySelectorAll<HTMLElement>(BOARD_NODE) ?? [])
       .find((el) => el.dataset.id === was.node);
     if (!nodeEl) return null;
     return nodeEl.querySelector<HTMLElement>(`[aria-label="${was.label.replace(/["\\]/g, '\\$&')}"]`)
@@ -1299,21 +1297,51 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
 
   // The rows are laid out for the canvas as it is: what the reader docked beside it leaves
   const areaReady = areaCanvasSize.width > 0 && areaCanvasSize.height > 0;
+  // An Area of the plan is read as a story (AreaStory): its steps as a list and one step large, in place of the rows
+  const story = useMemo(
+    () => (activeArea && isStoryArea(activeArea) ? areaStory(activeArea, { changes: planView?.changes, news: boardNewsView }) : null),
+    [activeArea, planView?.changes, boardNewsView],
+  );
+  // The arrival choice is made once per opening. A live refresh can update that entry or remove it, but cannot choose another for it.
+  const [storyChoice, setStoryChoice] = useState<{ areaId: string; requested: string | null; entry: string | null } | null>(null);
+  const sameStory = storyChoice !== null && storyChoice.areaId === activeArea?.id;
+  const previous = sameStory && storyChoice.requested === openRow ? storyChoice.entry : null;
+  const storyEntry = story ? keptEntry(story, openRow, previous) : null;
+  if (story && activeArea) {
+    if (!sameStory || storyChoice.requested !== openRow || storyChoice.entry !== storyEntry) {
+      setStoryChoice({ areaId: activeArea.id, requested: openRow, entry: storyEntry });
+    }
+  } else if (storyChoice) setStoryChoice(null);
+  const storyRef = useRef(story);
+  useLayoutEffect(() => { storyRef.current = story; }, [story]);
   const areaDrawn = useMemo(() => {
-    if (!activeArea || !areaReady) return { nodes: [] as BoardNode[], open: null };
+    if (!activeArea || !areaReady || isStoryArea(activeArea)) return { nodes: [] as BoardNode[], open: null };
     const { nodes, open } = areaLayout(activeArea, { news: boardNewsView, size: areaCanvasSize, openRow, page: openPage, ...(looseTab ? { tab: looseTab } : {}) });
     return { nodes: nodes.map((node) => (node.width !== undefined && node.height !== undefined ? { ...node, measured: { width: node.width, height: node.height } } : node) as BoardNode[][number]), open };
   }, [activeArea, areaReady, boardNewsView, areaCanvasSize, openRow, openPage, looseTab]);
   const areaNodes = areaDrawn.nodes;
   const areaOpen = areaDrawn.open;
-  const rowIds = useMemo(() => (activeArea && areaReady ? areaRowIds(activeArea, { news: boardNewsView, size: areaCanvasSize }) : []), [activeArea, areaReady, boardNewsView, areaCanvasSize]);
+  const rowIds = useMemo(() => (story ? story.entries.map((entry) => entry.id) : activeArea && areaReady ? areaRowIds(activeArea, { news: boardNewsView, size: areaCanvasSize }) : []), [story, activeArea, areaReady, boardNewsView, areaCanvasSize]);
+  /** Whether a node is drawn now: on the canvas, or in the step the story shows. */
+  const storyShown = useMemo(() => (story ? storyDrawn(story, storyEntry, activeArea?.id) : null), [story, storyEntry, activeArea?.id]);
+  const isDrawn = useCallback((id: string) => (storyShown ? storyShown.has(id) : areaNodes.some((areaNode) => areaNode.id === id)), [storyShown, areaNodes]);
+  /** Where a node is in an Area: the row and page that draw it, or in a story the entry that holds it. */
+  const placeOf = useCallback((area: AreaModel, nodeId: string, size: { width: number; height: number }) => {
+    if (!isStoryArea(area)) return areaPlace(area, { news: boardNewsView, size }, nodeId);
+    const told = area.id === activeArea?.id && storyRef.current ? storyRef.current : areaStory(area, { changes: planView?.changes, news: boardNewsView });
+    const entry = storyPlace(told, nodeId, area.id);
+    return entry ? { row: entry, page: 0 } : null;
+  }, [boardNewsView, activeArea?.id, planView?.changes]);
 
   // A row that is no longer there (a live change took its things away), or a page past the end, is let go at once, so Escape works on the first press
   useEffect(() => {
     if (!openState || openState.areaId !== steppedAreaId || !areaReady || !activeArea) return;
-    if (!rowIds.includes(openState.rowId)) setOpenState(null);
-    else if (areaOpen && areaOpen.page !== openState.page) setOpenState({ ...openState, page: areaOpen.page });
-  }, [openState, steppedAreaId, areaReady, activeArea, rowIds, areaOpen]);
+    if (!rowIds.includes(openState.rowId)) {
+      // Keep the story's replacement when releasing a request whose entry has disappeared.
+      if (story) setStoryChoice({ areaId: activeArea.id, requested: null, entry: storyEntry });
+      setOpenState(null);
+    } else if (areaOpen && areaOpen.page !== openState.page) setOpenState({ ...openState, page: areaOpen.page });
+  }, [openState, steppedAreaId, areaReady, activeArea, rowIds, areaOpen, story, storyEntry]);
 
   const areaEdges = useMemo(() => oneLinePerPair(boardEdges(areaNodes, board?.links ?? [])), [areaNodes, board]);
   // Inside an Area a line is drawn only for a card the pointer is on or the keyboard is in (`data-lit`, see features/board/board.css). This sets the attribute on the
@@ -1352,8 +1380,8 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
     let target: HTMLElement | null = null;
 
     if (focus.countKind && focus.nodeId) {
-      const nodeEl = container.querySelector<HTMLElement>(`.react-flow__node[data-id="${focus.nodeId}"]`)
-        ?? document.querySelector<HTMLElement>(`.react-flow__node[data-id="${focus.nodeId}"]`);
+      const nodeEl = container.querySelector<HTMLElement>(nodeById(focus.nodeId))
+        ?? document.querySelector<HTMLElement>(nodeById(focus.nodeId));
       if (nodeEl) {
         target = nodeEl.querySelector<HTMLElement>(`button[data-count-kind="${focus.countKind}"]`);
       }
@@ -1374,8 +1402,8 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
     }
 
     if (!target && focus.nodeId) {
-      const nodeEl = container.querySelector<HTMLElement>(`.react-flow__node[data-id="${focus.nodeId}"]`)
-        ?? document.querySelector<HTMLElement>(`.react-flow__node[data-id="${focus.nodeId}"]`);
+      const nodeEl = container.querySelector<HTMLElement>(nodeById(focus.nodeId))
+        ?? document.querySelector<HTMLElement>(nodeById(focus.nodeId));
       if (nodeEl) {
         if (focus.ariaLabel) {
           target = nodeEl.querySelector<HTMLElement>(`[aria-label="${focus.ariaLabel.replace(/["\\]/g, '\\$&')}"]`)
@@ -1457,8 +1485,8 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
         frame = requestAnimationFrame(check);
       } else {
         if (currentFocus.nodeId) {
-          const nodeEl = container?.querySelector<HTMLElement>(`.react-flow__node[data-id="${currentFocus.nodeId}"]`)
-            ?? document.querySelector<HTMLElement>(`.react-flow__node[data-id="${currentFocus.nodeId}"]`);
+          const nodeEl = container?.querySelector<HTMLElement>(nodeById(currentFocus.nodeId))
+            ?? document.querySelector<HTMLElement>(nodeById(currentFocus.nodeId));
           if (nodeEl) {
             const fallback = firstControl(nodeEl, 'button') ?? firstControl(nodeEl);
             if (fallback) fallback.focus({ preventScroll: true });
@@ -1514,16 +1542,16 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
       focusing.current = false;
     }
     // The canvas has its whole size again and the card is on another page of the row, or in a row that is folded: its row is opened at its page
-    if (!target && retry.placedFor !== areaSizeKey && activeArea && areaReady && !areaNodes.some((areaNode) => areaNode.id === (retry.card ?? retry.was.node))) {
+    if (!target && retry.placedFor !== areaSizeKey && activeArea && areaReady && !isDrawn(retry.card ?? retry.was.node)) {
       retry.placedFor = areaSizeKey;
-      const place = areaPlace(activeArea, { news: boardNewsView, size: areaCanvasSize }, retry.card ?? retry.was.node);
+      const place = placeOf(activeArea, retry.card ?? retry.was.node, areaCanvasSize);
       if (place) showPlace(activeArea.id, place);
     }
     // The rows may be laid out again a frame or two after the reader closed, so the keyboard is looked after for a few frames
     if (Date.now() > retry.until) { openerRetry.current = null; return; }
     const frame = requestAnimationFrame(() => setOpenerTick((tick) => (tick + 1) % 1000));
     return () => cancelAnimationFrame(frame);
-  }, [openerTick, areaNodes, findOpener, activeArea, areaReady, boardNewsView, areaCanvasSize, areaSizeKey, showPlace, findCardControl]);
+  }, [openerTick, areaNodes, findOpener, activeArea, areaReady, areaCanvasSize, areaSizeKey, showPlace, findCardControl, isDrawn, placeOf]);
 
   const activeReaderCardId = useMemo(() => {
     // The card lit is the one the trail started from, not the file followed from it
@@ -1554,10 +1582,10 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
     const changed = lastAreaSize.current !== areaSizeKey;
     lastAreaSize.current = areaSizeKey;
     const card = activeReaderCardId;
-    if (!changed || !card || !activeArea || !areaReady || areaNodes.some((areaNode) => areaNode.id === card)) return;
-    const place = areaPlace(activeArea, { news: boardNewsView, size: areaCanvasSize }, card);
+    if (!changed || !card || !activeArea || !areaReady || isDrawn(card)) return;
+    const place = placeOf(activeArea, card, areaCanvasSize);
     if (place) showPlace(activeArea.id, place);
-  }, [areaSizeKey, activeReaderCardId, activeArea, areaReady, areaNodes, boardNewsView, areaCanvasSize, showPlace]);
+  }, [areaSizeKey, activeReaderCardId, activeArea, areaReady, areaCanvasSize, showPlace, isDrawn, placeOf]);
 
   // Opening or closing a row: the control that was pressed is swapped for another node, so the keyboard is put on the row's control again
   const rowFocus = useRef<{ rowId: string; pressed: HTMLElement | null } | null>(null);
@@ -1633,7 +1661,7 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
   }, [highlightedNode]);
 
   useLayoutEffect(() => {
-    const nodes = areaCanvasContainer?.querySelectorAll<HTMLElement>('.react-flow__node') ?? [];
+    const nodes = areaCanvasContainer?.querySelectorAll<HTMLElement>(BOARD_NODE) ?? [];
     for (const el of Array.from(nodes)) {
       if (highlightedNode && el.dataset.id === highlightedNode.id) {
         el.setAttribute('data-highlighted', 'true');
@@ -1649,9 +1677,14 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
     if (!reader || !activeReaderCardId || !activeArea || !areaReady) return;
 
     setHighlightedNode({ id: activeReaderCardId, request: ++jumpSeq.current });
+    // A story is a page that scrolls: the card the reader shows is kept in view, also when the reader docks beside it and the step is laid out again
+    if (storyRef.current) {
+      const id = activeReaderCardId;
+      requestAnimationFrame(() => areaCanvasContainer?.querySelector<HTMLElement>(nodeById(id))?.scrollIntoView({ block: 'nearest' }));
+    }
 
-    const place = areaPlace(activeArea, { news: boardNewsView, size: areaCanvasSize }, activeReaderCardId);
-    if (place?.tab) chooseTab(activeArea.id, place.tab);
+    const place = placeOf(activeArea, activeReaderCardId, areaCanvasSize);
+    if (place && 'tab' in place && place.tab) chooseTab(activeArea.id, place.tab);
     if (place?.row) {
       const targetRow = place.row;
       const targetPage = place.page;
@@ -1662,7 +1695,7 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
         return { areaId: activeArea.id, rowId: targetRow, page: targetPage };
       });
     }
-  }, [reader, activeReaderCardId, activeArea, areaReady, boardNewsView, areaCanvasSize, chooseTab]);
+  }, [reader, activeReaderCardId, activeArea, areaReady, areaCanvasSize, chooseTab, placeOf, areaCanvasContainer]);
 
   const threadChain = useMemo(() => {
     if (!threadSelectedId) return null;
@@ -1695,7 +1728,7 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
         flowEl.removeAttribute('data-thread-active');
       }
     }
-    const nodes = container.querySelectorAll<HTMLElement>('.react-flow__node');
+    const nodes = container.querySelectorAll<HTMLElement>(BOARD_NODE);
     for (const el of Array.from(nodes)) {
       const id = el.dataset.id;
       if (reader && id && id === activeReaderCardId) el.setAttribute('data-reader-open', 'true');
@@ -1756,7 +1789,7 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
       stepped?.phase !== 'open' ||
       activeAreaId !== pendingJump.areaId ||
       !areaReady ||
-      !areaInstance
+      (!areaInstance && !story)
     ) {
       return;
     }
@@ -1770,21 +1803,24 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
       return false;
     };
 
-    const nodeEl = Array.from(
-      areaCanvasContainer?.querySelectorAll<HTMLElement>('.react-flow__node') ?? [],
+    // A question seen in a peek still needs to be kept before its index jump lands.
+    const keepQuestion = story && pendingJump.nodeId.startsWith('decision:') && pendingJump.nodeId !== openRef.current.rowId;
+    const nodeEl = keepQuestion ? undefined : Array.from(
+      areaCanvasContainer?.querySelectorAll<HTMLElement>(BOARD_NODE) ?? [],
     ).find((el) => matchesTarget(el.dataset.id, pendingJump.nodeId));
 
     if (!nodeEl) {
       // The cards of an Area that was just chosen are drawn a frame or two later (and the old Area's are on the screen until then):
       // look again each frame for a while, and give up at once on a card that this Area does not have
-      const drawn = areaNodes.some((areaNode) => matchesTarget(areaNode.id, pendingJump.nodeId));
-      const place = drawn || !activeArea ? null : areaPlace(activeArea, { news: boardNewsView, size: areaCanvasSize }, pendingJump.nodeId);
+      // A story draws what it keeps only when it shows its step (on a narrow Board it may show its list): the entry is kept, and shown
+      const drawn = storyShown ? false : areaNodes.some((areaNode) => matchesTarget(areaNode.id, pendingJump.nodeId));
+      const place = drawn || !activeArea ? null : placeOf(activeArea, pendingJump.nodeId, areaCanvasSize);
       if (!drawn && (!place || jumpFrames.current >= JUMP_FRAMES)) {
         clearJump();
         backButtonRef.current?.focus({ preventScroll: true });
         return;
       }
-      if (place?.tab) chooseTab(pendingJump.areaId, place.tab);
+      if (place && 'tab' in place && place.tab) chooseTab(pendingJump.areaId, place.tab);
       if (place && (place.row !== openRef.current.rowId || (place.row !== null && place.page !== openRef.current.page))) {
         openRef.current = { rowId: place.row, page: place.page };
         setOpenState(place.row ? { areaId: pendingJump.areaId, rowId: place.row, page: place.page } : null);
@@ -1808,9 +1844,12 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
     // Trigger node highlight
     setHighlightedNode({ id: actualId, request: jump.request });
 
-    // Select thread (the add of a note only lights the note: a selected thread dims everything else)
-    setThreadSelectedId(jump.lightOnly ? null : actualId);
+    // Select thread (the add of a note only lights the note: a selected thread dims everything else). A story draws no threads, so a
+    // jump into one only lights the card: else the first Escape would be spent clearing a thread nobody can see (AS1 fix 1, B2)
+    setThreadSelectedId(jump.lightOnly || story ? null : actualId);
 
+    // A story is a page that scrolls (a canvas never does): the card is brought into view first
+    if (story) nodeEl.scrollIntoView({ block: 'nearest' });
     // The cards are not stops of their own (nothing is moved here), so the keyboard goes to the card's first control, or to the card itself
     const inner = firstControl(nodeEl);
     if (!inner && nodeEl.tabIndex < 0) nodeEl.tabIndex = -1;
@@ -1834,10 +1873,12 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
     areaCanvasSize,
     areaCanvasContainer,
     areaNodes,
-    boardNewsView,
     jumpTick,
     openInReader,
     clearJump,
+    story,
+    storyShown,
+    placeOf,
   ]);
 
   // Narrow sidebar Escape handling
@@ -1872,7 +1913,7 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
       if (!(target instanceof Element) || target.closest('[data-board-reader]')) return 'no';
       if (stepped) {
         if (!target.closest('#board-area')) return 'close';
-        const nodeEl = target.closest('.react-flow__node');
+        const nodeEl = target.closest(BOARD_NODE);
         if (!nodeEl) return 'close';
         if (/react-flow__node-(fold|more|pager|step)(\s|$)/.test(nodeEl.getAttribute('class') ?? '')) return 'close';
         if (activeReaderCardId !== null && nodeEl.getAttribute('data-id') === activeReaderCardId) return 'same';
@@ -1990,7 +2031,13 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
         setThreadSelectedId(null);
         return;
       }
-      if (openRef.current.rowId) {
+      // On a narrow Board the story shows one step alone: Escape goes back to its list first
+      const storyBack = storyRef.current ? areaCanvasContainer?.querySelector<HTMLButtonElement>('[data-story-back]') : null;
+      if (storyBack) {
+        storyBack.click();
+        return;
+      }
+      if (openRef.current.rowId && !storyRef.current) {
         const row = openRef.current.rowId;
         keepFocusOn(row);
         openRef.current = { rowId: null, page: 0 };
@@ -2013,7 +2060,7 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [stepped, reader, active, stepOut, goBackOnBoard, navDock.overlays, narrowNavOpen, keepFocusOn, threadSelectedId]);
+  }, [stepped, reader, active, stepOut, goBackOnBoard, navDock.overlays, narrowNavOpen, keepFocusOn, threadSelectedId, areaCanvasContainer]);
 
   // The way back by Escape belongs to the Area it was opened for
   useEffect(() => {
@@ -2300,20 +2347,7 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
     openArea: stepInto,
     openStep: (areaId: string, stepKey: string, buttonEl?: HTMLElement | null) => {
       recordBoardJump(buttonEl ?? (document.activeElement as HTMLElement), areaId);
-      const area = areas.find((a) => a.id === areaId);
-      const rows = area ? areaRows(area, { news: newsView, size: stageSize }) : [];
-      let targetNodeId = `row:step:${stepKey}`;
-      for (const row of rows) {
-        if (row.id === `row:step:${stepKey}`) {
-          targetNodeId = `row:step:${stepKey}`;
-          break;
-        }
-        if (row.groups?.some((g) => g.key === stepKey)) {
-          targetNodeId = `${row.id}:step:${stepKey}`;
-          break;
-        }
-      }
-      jumpToItem({ areaId, nodeId: targetNodeId }, false, true);
+      jumpToItem({ areaId, nodeId: `row:step:${stepKey}` }, false, true);
     },
     openCount: (areaId: string, kind: AreaCountKind, buttonEl?: HTMLElement | null) => {
       recordBoardJump(buttonEl ?? (document.activeElement as HTMLElement), areaId);
@@ -2344,36 +2378,26 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
       }
       let targetPage = target.page ?? 0;
       if (target.cardId) {
-        const place = areaPlace(area, { news: newsView, size: stageSize }, target.cardId);
+        const place = placeOf(area, target.cardId, stageSize);
         if (place) {
           if (place.row) target.rowId = place.row;
-          if (place.tab) {
+          if ('tab' in place && place.tab) {
             target.tab = place.tab;
             chooseTab(areaId, place.tab);
           }
           targetPage = place.page;
         }
       }
-      if (target.rowId) {
-        openRef.current = { rowId: target.rowId, page: targetPage };
-        setOpenState({ areaId, rowId: target.rowId, page: targetPage });
+      // In a story the row is the entry that holds it
+      const rowId = target.rowId && isStoryArea(area) ? (placeOf(area, target.rowId, stageSize)?.row ?? null) : target.rowId;
+      if (rowId) {
+        openRef.current = { rowId, page: targetPage };
+        setOpenState({ areaId, rowId, page: targetPage });
       }
       if (target.cardId) {
         jumpToItem({ areaId, nodeId: target.cardId }, false, true);
       } else if (target.stepKey) {
-        const rows = areaRows(area, { news: newsView, size: stageSize });
-        let targetNodeId = `row:step:${target.stepKey}`;
-        for (const row of rows) {
-          if (row.id === `row:step:${target.stepKey}`) {
-            targetNodeId = `row:step:${target.stepKey}`;
-            break;
-          }
-          if (row.groups?.some((g) => g.key === target.stepKey)) {
-            targetNodeId = `${row.id}:step:${target.stepKey}`;
-            break;
-          }
-        }
-        jumpToItem({ areaId, nodeId: targetNodeId }, false, true);
+        jumpToItem({ areaId, nodeId: `row:step:${target.stepKey}` }, false, true);
       } else if (target.rowId === 'row:waiting') {
         jumpToItem({ areaId, nodeId: 'row:waiting' }, false, true);
       }
@@ -2398,7 +2422,7 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
     deleteNote,
     availableAreas,
     askInCLI,
-  }), [workspaceId, workspacePath, readOnly, stepInto, jumpToItem, clearJump, openInReader, chooseTab, setOpenState, stageContainer, answerDecision, planView?.dbId, setThreadSelectedId, decisionErrors, toggleStep, setNow, nowKeys, nowKey, runCheck, busyStepKeys, stepErrors, addNote, editNote, updateNote, deleteNote, availableAreas, askInCLI, areas, newsView, stageSize, recordBoardJump]);
+  }), [workspaceId, workspacePath, readOnly, stepInto, jumpToItem, clearJump, openInReader, chooseTab, setOpenState, stageContainer, answerDecision, planView?.dbId, setThreadSelectedId, decisionErrors, toggleStep, setNow, nowKeys, nowKey, runCheck, busyStepKeys, stepErrors, addNote, editNote, updateNote, deleteNote, availableAreas, askInCLI, areas, stageSize, recordBoardJump, placeOf]);
 
   // A copied code block opens the real file in the Code window, at the lines it is now; the keyboard goes back to the card.
   const openCode = useCallback<NonNullable<BoardActions['openCode']>>((target, from) => {
@@ -2407,6 +2431,7 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
     else openCodeWindow(workspaceId, { opener: from, area, workspaceFile: { workspaceId, file: target.file, ...(target.line ? { line: target.line } : {}) } });
   }, [workspaceId]);
 
+  const isStory = story !== null;
   const areaActions = useMemo<BoardActions>(() => ({
     workspaceId,
     workspacePath,
@@ -2420,7 +2445,10 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
     setRowPage,
     setRowTab,
     selectThread: (id) => setThreadSelectedId((curr) => (curr === id ? null : id)),
-    answerDecision,
+    // Keep the question in view until its answer saves, so a failed save leaves its controls and error in place.
+    answerDecision: isStory
+      ? (key, answer, expected, options) => answerDecision(key, answer, expected, { ...options, optimistic: false })
+      : answerDecision,
     planDbId: planView?.dbId,
     decisionErrors,
     toggleStep,
@@ -2436,7 +2464,7 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
     deleteNote,
     availableAreas,
     askInCLI,
-  }), [workspaceId, workspacePath, readOnly, activeArea?.data.title, openInReader, openCode, toggleRow, setRowPage, setRowTab, answerDecision, planView?.dbId, setThreadSelectedId, decisionErrors, toggleStep, setNow, nowKeys, nowKey, runCheck, busyStepKeys, stepErrors, addNote, editNote, updateNote, deleteNote, availableAreas, askInCLI]);
+  }), [workspaceId, workspacePath, readOnly, activeArea?.data.title, openInReader, openCode, toggleRow, setRowPage, setRowTab, answerDecision, planView?.dbId, setThreadSelectedId, decisionErrors, toggleStep, setNow, nowKeys, nowKey, runCheck, busyStepKeys, stepErrors, addNote, editNote, updateNote, deleteNote, availableAreas, askInCLI, isStory]);
 
   const backdropPress = useRef({ down: false, up: false });
 
@@ -2808,7 +2836,7 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
                   <span className="sr-only shrink-0 @[26rem]:not-sr-only"><Badge variant="success">Done</Badge></span>
                 )}
                 {activeArea.data.kind === 'plan' && <span className="sr-only shrink-0 @[26rem]:not-sr-only"><Badge variant="outline">Plan</Badge></span>}
-                {activeArea.data.waitingCount > 0 && !areaNodes.some((areaNode) => areaNode.id === activeArea.id) && (
+                {activeArea.data.waitingCount > 0 && !story && !areaNodes.some((areaNode) => areaNode.id === activeArea.id) && (
                   <span className="sr-only shrink-0 @[26rem]:not-sr-only"><Badge variant="warning">{waitingText(activeArea.data.waitingCount)}</Badge></span>
                 )}
                 {activeArea.data.kind !== 'work' && (
@@ -2968,13 +2996,27 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
                   <div
                     ref={setAreaCanvasContainer}
                     className="absolute inset-0"
-                    onFocus={(event) => lightAreaEdges({ focused: (event.target as HTMLElement).closest<HTMLElement>('.react-flow__node')?.dataset.id ?? null })}
+                    onFocus={(event) => lightAreaEdges({ focused: (event.target as HTMLElement).closest<HTMLElement>(BOARD_NODE)?.dataset.id ?? null })}
                     onBlur={() => lightAreaEdges({ focused: null })}
                   >
                     <BoardActionsContext value={areaActions}>
                       <BoardReadingContext value={reader?.trail.origin.card ?? null}>
                        <CommitNotesContext value={commitNotes}>
-                        <ReactFlow
+                        {story ? <AreaStoryPanel
+                          // One story per Area: the fold of the steps done earlier, the narrow list-or-step and the peek start afresh in the
+                          // next Area, and stay through a refetch of the same one (AS1 fix 1, C2)
+                          key={activeArea.id}
+                          area={activeArea}
+                          story={story}
+                          kept={openRow}
+                          keptId={storyEntry}
+                          reveal={pendingJump && pendingJump.areaId === activeArea.id ? pendingJump.request : null}
+                          width={areaCanvasSize.width}
+                          onKeep={(entryId) => {
+                            openRef.current = { rowId: entryId, page: 0 };
+                            setOpenState({ areaId: activeArea.id, rowId: entryId, page: 0 });
+                          }}
+                        /> : <ReactFlow
                           id="board-area-flow"
                           className="board-flow board-flow-rows"
                           proOptions={{ hideAttribution: true }}
@@ -3024,7 +3066,7 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
                           attributionPosition="bottom-center"
                         >
                           <Background variant={BackgroundVariant.Dots} gap={20} size={1.5} />
-                        </ReactFlow>
+                        </ReactFlow>}
                        </CommitNotesContext>
                       </BoardReadingContext>
                     </BoardActionsContext>

@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures';
+import { showStoryCard } from './boardHelpers';
 import { boardFile, boardFileCard, boardNote, checkpoint, decision, planFile, step, whatsNew } from './planData';
 
 const workspace = {
@@ -275,14 +276,14 @@ test.describe('Slice I1: Everything you see on the board can be pressed', () => 
 
     // The note: a press on its plain text (not on a button) reads the whole note
     const note = area.locator('article').filter({ hasText: 'Long press note' });
+    await showStoryCard(page, note); // AS1: tied to no step: shown with that entry of the Area's story
     await expect(note).toBeVisible();
     await note.locator('.board-text-compact').click();
     await expect(page.getByRole('dialog', { name: 'Long press note', exact: true })).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);
 
-    // The file: it is on the Media tab; a press on its plain words opens it in the reader
-    await page.getByRole('tab', { name: /Media/i }).click();
+    // The file: it is with the note, tied to no step (AS1: it was on the Media tab); a press on its plain words opens it in the reader
     const file = area.locator('article').filter({ hasText: 'Press me CSV' });
     await expect(file).toBeVisible();
     await file.getByText('The plain words of a file card.').click();
@@ -328,7 +329,8 @@ test.describe('Slice I1: Everything you see on the board can be pressed', () => 
         if (mode.split) {
           await expect(thumbButtons).toHaveCount(0);
           await heroNode.getByRole('button', { name: /^Show the \d+ pictures$/ }).click();
-          await expect(page.getByRole('tab', { name: /Media/i })).toHaveAttribute('aria-selected', 'true');
+          // AS1: the pictures tied to no step are an entry of the story, which is kept (it was the Media tab)
+          await expect(page.locator('#board-area [data-story-step="lane:board"]')).toBeVisible();
           return;
         }
         await expect(thumbButtons.first()).toBeVisible();
@@ -370,27 +372,23 @@ test.describe('Slice I1: Everything you see on the board can be pressed', () => 
         const picturesBtn = heroNode.getByRole('button', { name: 'Show the 38 pictures' });
         await expect(picturesBtn).toBeVisible();
         await picturesBtn.click();
-        const mediaTab = page.getByRole('tab', { name: /Media/i });
-        await expect(mediaTab).toBeVisible();
-        await expect(mediaTab).toHaveAttribute('aria-selected', 'true');
+        // AS1: the entry tied to no step is kept (it was the Media tab)
+        await expect(page.locator('#board-area [data-story-step="lane:board"]')).toBeVisible();
         await stepOutToOverview();
 
         // 2. "2 notes" steps into Area with Notes tab active
         const notesBtn = heroNode.getByRole('button', { name: 'Show the 2 notes' });
         await expect(notesBtn).toBeVisible();
         await notesBtn.click();
-        const notesTab = page.getByRole('tab', { name: /Notes/i });
-        await expect(notesTab).toBeVisible();
-        await expect(notesTab).toHaveAttribute('aria-selected', 'true');
+        // AS1: the entry that holds the notes is kept (it was the Notes tab)
+        await expect(page.locator('#board-area [data-story-step] [data-node-type="note"]').first()).toBeVisible();
         await stepOutToOverview();
 
         // 3. "3 files" steps into Area on loose board Media tab on the page where files live
         const filesBtn = heroNode.getByRole('button', { name: 'Show the 3 files' });
         await expect(filesBtn).toBeVisible();
         await filesBtn.click();
-        const mediaTabForFiles = page.getByRole('tab', { name: /Media/i });
-        await expect(mediaTabForFiles).toBeVisible();
-        await expect(mediaTabForFiles).toHaveAttribute('aria-selected', 'true');
+        await expect(page.locator('#board-area [data-story-step="lane:board"]')).toBeVisible(); // AS1: it was the Media tab
         // File card is visible on its page
         await expect(page.locator('#board-area').getByText('Sample CSV 1')).toBeVisible();
         await stepOutToOverview();
@@ -399,7 +397,7 @@ test.describe('Slice I1: Everything you see on the board can be pressed', () => 
         const docsBtn = heroNode.getByRole('button', { name: 'Show the 3 documents' });
         await expect(docsBtn).toBeVisible();
         await docsBtn.click();
-        const docsRow = page.locator('#board-area .react-flow__node[data-id="lane:documents"]');
+        const docsRow = page.locator('#board-area :is(.react-flow__node, [data-board-node])[data-id="lane:documents"]');
         await expect(docsRow).toBeVisible();
         await stepOutToOverview();
 
@@ -407,7 +405,7 @@ test.describe('Slice I1: Everything you see on the board can be pressed', () => 
         const commitsBtn = heroNode.getByRole('button', { name: 'Show the 3 commits' });
         await expect(commitsBtn).toBeVisible();
         await commitsBtn.click();
-        const commitsRow = page.locator('#board-area .react-flow__node[data-id^="lane:commits"]');
+        const commitsRow = page.locator('#board-area :is(.react-flow__node, [data-board-node])[data-id^="lane:commits"]');
         await expect(commitsRow).toBeVisible();
         await stepOutToOverview();
 
@@ -415,7 +413,7 @@ test.describe('Slice I1: Everything you see on the board can be pressed', () => 
         const updateBtn = heroNode.getByRole('button', { name: 'Show the 1 update' });
         await expect(updateBtn).toBeVisible();
         await updateBtn.click();
-        const updatedStepRow = page.locator('#board-area .react-flow__node[data-id*="background-job-queue-for-large-exports"]');
+        const updatedStepRow = page.locator('#board-area :is(.react-flow__node, [data-board-node])[data-id*="background-job-queue-for-large-exports"]');
         await expect(updatedStepRow).toBeVisible();
         await stepOutToOverview();
       });
@@ -504,9 +502,7 @@ test.describe('Slice I1: Everything you see on the board can be pressed', () => 
         const secondAreaBoard = page.locator('#board-area');
         await expect(secondAreaBoard).toBeVisible();
         await expect(secondAreaBoard.getByRole('heading', { name: 'Second area', exact: true })).toBeVisible();
-        const mediaTab = page.getByRole('tab', { name: /Media/i });
-        await expect(mediaTab).toBeVisible();
-        await expect(mediaTab).toHaveAttribute('aria-selected', 'true');
+        await expect(page.locator('#board-area [data-story-step="lane:board"]')).toBeVisible(); // AS1: it was the Media tab
         await expect(secondAreaBoard.getByRole('button', { name: 'Open Second Area Picture' })).toBeVisible();
       });
 

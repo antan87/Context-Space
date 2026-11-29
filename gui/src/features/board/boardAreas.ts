@@ -227,6 +227,9 @@ export interface BoardArea {
   checkpointKey?: string;
   check?: string | null;
   proof?: PlanProof;
+  /** A checkpoint's own lines (why it exists) and its outcome, as the plan has them. */
+  detail?: string;
+  outcome?: string;
   data: AreaData;
   planItems?: { steps: PlanFileStep[]; decisions: PlanFileDecision[]; waitingKeys?: string[]; check?: string | null; proof?: PlanProof };
   documents: WorkDocument[];
@@ -327,6 +330,8 @@ export function buildBoardAreas({
     checkpointKey?: string;
     check?: string | null;
     proof?: PlanProof;
+    detail?: string;
+    outcome?: string;
     planItems?: { steps: PlanFileStep[]; decisions: PlanFileDecision[]; waitingKeys?: string[]; check?: string | null; proof?: PlanProof };
   };
 
@@ -355,6 +360,8 @@ export function buildBoardAreas({
       checkpointKey: cp.key,
       check: cp.check,
       proof: cp.proof,
+      ...(cp.detail ? { detail: cp.detail } : {}),
+      ...(cp.outcome ? { outcome: cp.outcome } : {}),
       planItems: { steps: cp.steps ?? [], decisions: cp.decisions ?? [], waitingKeys: areaWaitingKeys, check: cp.check, proof: cp.proof },
     });
   }
@@ -1006,6 +1013,8 @@ export function buildBoardAreas({
       checkpointKey: draft.checkpointKey,
       check: draft.check,
       proof: draft.proof,
+      ...(draft.detail ? { detail: draft.detail } : {}),
+      ...(draft.outcome ? { outcome: draft.outcome } : {}),
       data,
       planItems: draft.planItems,
       documents: p.documents,
@@ -2220,5 +2229,5 @@ export function overviewEdges(areas: BoardArea[], nodes: OverviewNode[], links: 
   return edges;
 }
 
-export { READABLE_ZOOM, ROW_SIZE, WAITING_ROW, areaBoardLayout, areaLayout, areaOpenInfo, areaPlace, areaRowIds, areaRowOf, areaRows, areaStage, areaView } from './boardRows.js';
+export { READABLE_ZOOM, ROW_SIZE, areaBoardLayout, areaLayout, areaOpenInfo, areaPlace, areaRowIds, areaRowOf, areaRows, areaStage, areaView } from './boardRows.js';
 export type { AreaBoardLayoutOptions, AreaRow, AreaStage, LooseTab } from './boardRows.js';

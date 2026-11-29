@@ -1,4 +1,5 @@
 import { test, expect, type Page } from './fixtures';
+import { showStoryCard } from './boardHelpers';
 import { boardFile, boardFileCard, boardNote, checkpoint, planFile, step, whatsNew } from './planData';
 
 /**
@@ -645,6 +646,7 @@ test('fix2 a late document-link lookup does not replace the item chosen with ]',
     await page.getByTestId('view-mode-split').click();
     await page.locator('.board-overview-plane button.board-area').first().click();
     const originButton = board.locator('#board-area').getByRole('button', { name: 'Open Write the CSV writer', exact: true });
+    await showStoryCard(page, originButton); // AS1: shown with the entry of the Area's story that holds it
     await expect(originButton).toBeVisible();
     await originButton.click();
     await expect(title('Write the CSV writer')).toBeVisible();
