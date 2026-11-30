@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest';
 import type { PlanFileChange, PlanFileView } from '../plan/planFile.js';
 import type { WhatsNewView } from '../plan/whatsNew.js';
 import { buildBoardAreas, type BoardArea } from './boardAreas.js';
+import { groupPictures, madeInStep, leftoverHeading } from './areaStoryArtifacts.js';
 import { buildBoardNav } from './boardNav.js';
+import { cardPlan, type CommitData, type LaneCard } from './boardLayout.js';
 import type { BoardCard } from './boardData.js';
 import { LOOSE_ENTRY, WHY_ENTRY, areaStory, decisionEntryId, headingKeys, isStoryArea, keptEntry, stepEntryId, stepLabel, storyColumns, storyDrawn, storyHeading, storyPlace } from './areaStory.js';
 
@@ -115,7 +117,7 @@ describe('the story of an Area', () => {
     const step = story.entries.find((entry) => entry.id === 'row:step:sopen1')!;
     expect(step.items.map((item) => item.id)).toEqual(expect.arrayContaining(['pic1', 'pic7', 'n1']));
     expect(step.items.filter((item) => (item.data as { group?: string }).group === 'pictures')).toHaveLength(7);
-    expect(step.meta).toBe('7 pictures · 1 note');
+    expect(step.meta).toBe('7 things shown · 7 pictures · 1 note');
     expect(step.detail).toContain('"i always dont understand where pictures');
     expect(story.entries.some((entry) => entry.id === LOOSE_ENTRY)).toBe(false);
   });
@@ -232,13 +234,13 @@ describe('storyHeading: the large heading of a step, short, from real step texts
   const heading = storyHeading;
 
   it('cuts at the first aside: DB-new and "What belongs to what"', () => {
-    expect(heading(DB_NEW)).toEqual({ text: 'DB-new: a new workspace starts on the database', cut: true });
+    expect(heading(DB_NEW)).toEqual({ text: 'A new workspace starts on the database', cut: true });
     expect(heading(WHAT_BELONGS)).toEqual({ text: 'What belongs to what', cut: true });
   });
   it('cuts at a ": " after a lead of a few words, never after a one-word code', () => {
     expect(heading(DC2B)).toEqual({ text: 'DC2b on the Board too', cut: true });
     expect(heading(DC2B_READING)).toEqual({ text: 'DC2b, reading a document', cut: true });
-    expect(heading(DB_NEW).text.startsWith('DB-new: a new')).toBe(true);
+    expect(stepLabel(DB_NEW).label).toBe('DB-new');
   });
   it('cuts at the end of the first sentence', () => {
     expect(heading(W3)).toEqual({ text: 'W3 With many questions at once the first screen stays honest', cut: true });
@@ -303,4 +305,226 @@ it('keeps the arrival step when Now changes and keeps its replacement after dele
   const replacement = keptEntry(areaStory(areaOf({ plan: deleted })), null, selected);
   expect(replacement).toBe(stepEntryId('sopen2'));
   expect(keptEntry(first, null, replacement)).toBe(replacement);
+});
+
+
+const pictureItem = (path: string, title = path, description?: string, id = path): LaneCard =>
+  cardPlan({ ...picture(1), id, title, path, description }, Date.parse(AT));
+
+describe('step picture tiles', () => {
+  it('groups real names by folder and remaining tokens, with size tokens anywhere', () => {
+    const items = [
+      'n2-1100-split-dark.png', 'n2-1280-board-light.png',
+      'area-view-1280-dark.png', 'area-view-1280-light.png',
+      'as-card-pane-420-light.png', 'as-card-1280x800-split-dark.png',
+      'cm-commits-pane-420-dark.png', 'd1-1100-split-light-long.png', 'ft1-1440-board-light.png',
+      'other/as-card-420-pane-dark.png',
+    ].map((file) => pictureItem(file));
+    const tiles = groupPictures(items);
+    expect(tiles.map((tile) => tile.variants.map((variant) => variant.label))).toEqual([
+      ['1100 Split · dark', '1280 Board · light'], ['1280 · dark', '1280 · light'],
+      ['420 pane · light', '1280×800 Split · dark'], ['420 pane · dark'], ['1100 Split · light'], ['1440 Board · light'], ['420 pane · dark'],
+    ]);
+    expect(tiles.slice(0, 5).map((tile) => tile.title)).toEqual(['Picture', 'Area view', 'As card', 'Cm commits', 'Long']);
+  });
+
+  it('uses a place in a code-only heading only when all variants share it', () => {
+    const tiles = groupPictures([
+      'dc1-pane-420-dark.png', 'dc1-split-1100-dark.png', 'dc1-split-1280-dark.png',
+      'ft1-420-pane-dark.png', 'ft1-420-pane-light.png',
+    ].map((file) => pictureItem(`board-pictures/${file}`)), 'DC1');
+    expect(tiles.map((tile) => [tile.title, tile.variants.map((variant) => variant.label)])).toEqual([
+      ['Picture', ['420 pane · dark', '1100 Split · dark', '1280 Split · dark']],
+      ['Picture · 420 pane', ['420 pane · dark', '420 pane · light']],
+    ]);
+  });
+
+  it('keeps extras, odd names, singleton labels, and original ids for duplicate paths', () => {
+    const tiles = groupPictures([
+      pictureItem('dc2-editing-1440-board-light.png'),
+      pictureItem('dc2-editing-1280-split-dark-step.png'),
+      pictureItem('dc2-editing-1100-split-light-long.png'),
+      pictureItem('odd_notes.png'),
+      pictureItem('odd_notes.jpg'),
+      pictureItem('./dc2-editing-1440-board-light.png', undefined, undefined, 'alias'),
+    ]);
+    expect(tiles.map((tile) => tile.title)).toEqual(['Editing', 'Editing step', 'Editing long', 'Odd notes', 'Odd notes']);
+    expect(tiles[0]!.variants[0]).toMatchObject({ ids: ['dc2-editing-1440-board-light.png', 'alias'], label: '1440 Board · light' });
+    expect(tiles.at(-1)!.variants[0]!.label).toBeUndefined();
+  });
+
+  it('chooses a written title before any description, then a description lead before the filename', () => {
+    const items = [
+      pictureItem('dc2-editing-1440-board-light.png', 'dc2-editing-1440-board-light.png', 'Editing in place: save with Ctrl+S'),
+      pictureItem('dc2-editing-1280-split-dark.png', 'Write and preview'),
+      pictureItem('dc2-conflict-1100-split-light.png', undefined, 'In step: edit documents'),
+      pictureItem('dbnew-new-workspace-1280-split-dark.png', 'dbnew-new-workspace-1280-split-dark', '**A brand-new workspace**, made through the app: it uses the database.'),
+    ];
+    expect(groupPictures(items).map((tile) => tile.title)).toEqual(['Write and preview', 'Conflict', 'A brand-new workspace, made through the app']);
+  });
+
+  it('uses the subject of the real AS1 descriptions instead of their size', () => {
+    const tiles = groupPictures([
+      pictureItem('board-pictures/as1-docs-1100-split-dark-step.png', undefined, "At 1100 Split, dark: DC2b alone, with Work on this now, Ask about this and the user's quote in full"),
+      pictureItem('board-pictures/as1-db-1280-split-light-step.png', undefined, 'At 1280 Split, light: one step alone with "All steps" above it, its words, document and commit on the first screen'),
+      pictureItem('board-pictures/as1-db-1440-board-dark.png', undefined, 'An Area as a story at 1440 Board, dark: the steps in groups on the left, DB-new large on the right with its whole words, its picture and documents'),
+    ], 'AS1');
+    expect(tiles.map((tile) => tile.title)).toEqual(['DC2b alone', 'One step alone with "All steps" above it', 'An Area as a story']);
+  });
+
+  it('keeps the subjects of the real DB4b titles and descriptions across sizes', () => {
+    const board = pictureItem('board-pictures/db4b-area-1440-board-dark.png', undefined, 'The DB4 Area at 1440 Board dark');
+    const split = pictureItem('board-pictures/db4b-area-1280-split-light.png', undefined, 'The picture under its step in the DB4 Area (1280 Split light)');
+    const reader = pictureItem('board-pictures/db4b-reader-1100-split-dark.png', undefined, 'Opened: the picture with "In step: …" (1100 Split dark)');
+    expect(groupPictures([board, split, reader], 'DB4b').map((tile) => tile.title)).toEqual(['The DB4 Area', 'The picture with "In step: …"']);
+    expect(groupPictures([split], 'DB4b')[0]?.title).toBe('The picture under its step in the DB4 Area');
+    expect(groupPictures([
+      pictureItem('db4b-area-1440-board-dark.png', 'The DB4 Area at 1440 Board dark'),
+      pictureItem('db4b-overview-1440-board-dark.png', 'The overview, dark'),
+      pictureItem('db4b-outline-1440-board-dark.png', 'At 1440 Board, dark'),
+      pictureItem('db4b-actions-1440-board-dark.png', undefined, 'In Board: you can open any document from the list and return to the same step with Escape'),
+      pictureItem('db4b-note-1440-board-dark.png', 'At 1440 Board: the note popup'),
+    ], 'DB4b').map((tile) => tile.title)).toEqual(['The DB4 Area', 'The overview', 'Outline', 'You can open any document from the list and return to the…', 'The note popup']);
+  });
+
+  it('keeps repeated size tokens in the identities of the PX1 and live pictures', () => {
+    const tiles = groupPictures([
+      'px1-doc-picture-opened-1440-board-dark.png',
+      'px1-board-doc-picture-opened-1440-board-dark.png',
+      'live-board-full-mode.png', 'live-terminal-full-mode.png',
+      'dc2-1440-1280-dark-light.png',
+    ].map((path) => pictureItem(path)));
+    expect(tiles.map((tile) => [tile.title, tile.variants.map((variant) => variant.label)])).toEqual([
+      ['Doc picture opened', ['1440 Board · dark']],
+      ['Doc picture opened board', ['1440 Board · dark']],
+      ['Live full mode', ['Board']], ['Live full mode', ['Terminal']],
+      ['1280 light', ['1440 · dark']],
+    ]);
+  });
+
+  it('separates different files that would otherwise have identical chips and keeps aliases together', () => {
+    const first = 'dc2-editor-1440-board-dark.png';
+    const second = 'dc2-1440-board-dark-editor.png';
+    const third = 'dc2-editor-1280-split-light.png';
+    const tiles = groupPictures([pictureItem(first), pictureItem(second), pictureItem(third), pictureItem(second, undefined, undefined, 'alias')]);
+    expect(tiles.map((tile) => tile.variants.map(({ path, label, ids }) => [path, label, ids]))).toEqual([
+      [[first, '1440 Board · dark', [first]], [third, '1280 Split · light', [third]]],
+      [[second, '1440 Board · dark', [second, 'alias']]],
+    ]);
+    expect(new Set(tiles.map((tile) => tile.key)).size).toBe(2);
+  });
+
+  it('strips the step label and leading slice codes before humanizing the identity', () => {
+    expect(groupPictures([
+      pictureItem('dbai-connected-1440-board-dark.png'),
+      pictureItem('db-ai-app-1440-board-dark.png'),
+      pictureItem('db4b-dc1-1280-split-dark.png'),
+      pictureItem('n2-1440-board-dark.png'),
+      pictureItem('ft1-420-pane-dark.png'),
+      pictureItem('p1-1280-dark.png'),
+      pictureItem('ux1-light.png'),
+      pictureItem('part29a-reader-1440-board-dark.png'),
+    ], 'DB-AI-app').map((tile) => tile.title)).toEqual([
+      'Connected', 'Picture · 1440 Board', 'Picture · 1280 Split', 'Picture · 1440 Board',
+      'Picture · 420 pane', 'Picture · 1280', 'Picture', 'Reader',
+    ]);
+    expect(groupPictures([pictureItem('rm-knowledge-link-1440-board-light.png')], 'RM')[0]?.title).toBe('Knowledge link');
+  });
+});
+
+describe('what a step made', () => {
+  const packet = 'design/packets/dbnew.md';
+  const evidence = 'design/evidence/dbnew';
+  const paths = [packet, `${evidence}/README.md`, `${evidence}/review10.md`, `${evidence}/review2.md`, `${evidence}/review1.md`,
+    `${evidence}/review3-prompt.md`, `${evidence}/nested/review4.md`, 'design/mocks/db.html', 'design/plans/fine-tuning.md'];
+  const files = paths.map((path) => ({ path, modifiedAt: AT, size: 200 }));
+  const markdown = '## DB-new leftovers (28 Nov)\n- Keep the old workspaces on files';
+
+  it('combines all sources, preferring linked cards and folding only review results in numerical order', () => {
+    const input = plan();
+    const named = input.checkpoints[0]!.steps.find((step) => step.key === 'sopen1')!;
+    named.text = `DB-new: Create a workspace. [details](${evidence}/README.md) Packet: \`${packet}\`.`;
+    const linked = [
+      { ...pictureItem('design/mocks/db.html', 'Workspace mock', undefined, 'mock'), data: { ...pictureItem('design/mocks/db.html', 'Workspace mock').data, step: named.key } },
+    ];
+    const commits = news([{ sha: 'abc7890', at: AT, steps: [named.key] }]);
+    const area = buildBoardAreas({ plan: input, news: commits, workspaceFiles: files,
+      board: { revision: 1, positions: {}, links: [], cards: [{ ...picture(1, named.key), path: packet, title: 'Build the workspace', id: 'linked-packet' }] } })
+      .find((candidate) => candidate.id === 'checkpoint:cpdb')!;
+    const entry = areaStory(area).entries.find((candidate) => candidate.stepKey === named.key)!;
+    const rows = madeInStep({ ...entry, items: [...entry.items, ...linked] }, files, markdown);
+    expect(rows.map((row) => [row.kind, row.name])).toEqual([
+      ['Commit', 'abc7890 feat: abc7890'], ['Packet', 'Build the workspace'], ['Evidence', 'README.md'],
+      ['Reviews', 'Reviews'], ['Mock', 'Workspace mock'], ['Left for later', 'DB-new leftovers'],
+    ]);
+    expect(rows.find((row) => row.kind === 'Packet')?.targets[0]?.target.card).toBe('linked-packet');
+    expect(rows.find((row) => row.kind === 'Reviews')?.targets.map(({ target }) => target.path)).toEqual([
+      `${evidence}/review1.md`, `${evidence}/review2.md`, `${evidence}/review10.md`,
+    ]);
+    expect(rows.at(-1)?.targets[0]?.target.heading).toBe('DB-new leftovers (28 Nov)');
+  });
+
+  it('finds the README from another evidence link and retains aliases without repeating files or commits', () => {
+    const base = areaStory(areaOf({ news: news([{ sha: 'abc7890', at: AT, steps: ['sopen1'] }]) })).entries.find((entry) => entry.stepKey === 'sopen1')!;
+    const commit = base.items[0]!;
+    const pictured = 'board-pictures/dc2-preview-1280-split-dark.png';
+    const commitOnly = 'board-pictures/review-summary.png';
+    const withPreview = { ...commit, data: { ...(commit.data as CommitData), pictures: [{ path: pictured }, { path: commitOnly }] } };
+    const items = [
+      pictureItem(pictured),
+      pictureItem(`${evidence}/review2.md`, 'Review notes', undefined, 'review'),
+      pictureItem(packet, 'Build packet', undefined, 'packet'),
+      pictureItem(`./${packet}`, undefined, undefined, 'packet-alias'),
+      withPreview, { ...withPreview, id: `${commit.id}#2` },
+    ];
+    const rows = madeInStep({ ...base, text: `[details](${evidence}/review2.md)`, items }, files);
+    expect(rows.map((row) => row.kind)).toEqual(['Commit', 'Packet', 'Evidence', 'Reviews']);
+    expect(rows[0]?.targets[0]?.ids).toEqual([commit.id, `${commit.id}#2`]);
+    expect(rows[0]?.pictures).toEqual([{ path: commitOnly }]);
+    expect(rows[1]?.targets[0]?.ids).toEqual(['packet', 'packet-alias']);
+    expect(rows[3]?.targets[1]?.ids).toContain('review');
+  });
+
+  it('does not claim a linked older picture’s evidence or reviews', () => {
+    const old = 'design/evidence/as1-area-story-step-list-2026-11-29';
+    const base = areaStory(areaOf()).entries.find((entry) => entry.stepKey === 'sopen1')!;
+    const reference = `${old}/pictures/as1-db-1440-board-dark.png`;
+    const files = [`${old}/README.md`, `${old}/review1.md`, `${old}/review2.md`].map((path) => ({ path, modifiedAt: AT, size: 1 }));
+    expect(madeInStep({ ...base, text: `AS2: tiles. Before: [details](${reference})`, items: [pictureItem(reference)] }, files)).toEqual([]);
+  });
+
+  it('keeps each date together in the Made row metadata', () => {
+    const base = areaStory(areaOf()).entries.find((entry) => entry.stepKey === 'sopen1')!;
+    const readme = `${evidence}/README.md`;
+    const rows = madeInStep({ ...base, items: [pictureItem(readme)] }, [{ path: readme, modifiedAt: '2026-11-28T12:00:00Z' }], '## DB4b leftovers (28 Nov 2026)');
+    expect(rows.map((row) => row.meta)).toEqual([`${evidence} · 28\u00a0Nov`, 'design/plans · 28\u00a0Nov\u00a02026']);
+  });
+
+  it('requires an exact leftovers heading outside fences and a successful read', () => {
+    expect(leftoverHeading('DB', markdown)).toBeUndefined();
+    expect(leftoverHeading('DB-new', '~~~md\n' + markdown + '\n~~~')).toBeUndefined();
+    expect(leftoverHeading('DB-new', '\n- DB-new leftovers (28 Nov)')).toBeUndefined();
+    expect(leftoverHeading('DB-new', undefined)).toBeUndefined();
+    expect(leftoverHeading('DB-new', markdown)).toEqual({ title: 'DB-new leftovers (28 Nov)', date: '28 Nov' });
+  });
+
+  it('matches a loaded commit only by an unambiguous short or full SHA on the step line, with trailers taking priority', () => {
+    const input = plan();
+    const [first, second, third, fourth, fifth] = input.checkpoints[0]!.steps;
+    first!.text = 'DC2: Add documents (`63491df`, pushed, 26 Nov)';
+    second!.text = 'DC1: Preview (`ace123400`, pushed)';
+    third!.text = 'DC3: Publish (`badcafe`, pushed)';
+    fourth!.text += ' (`aabbccd`, pushed)';
+    fifth!.detail = 'Built `beef000`';
+    const commits = news([
+      { sha: '63491df', at: AT }, { sha: 'ace1234', at: AT },
+      { sha: 'badcafe1', at: AT }, { sha: 'badcafe2', at: AT },
+      { sha: 'aabbccd', at: AT, steps: [fifth!.key] }, { sha: 'beef000', at: AT },
+    ]);
+    const story = areaStory(areaOf({ plan: input, news: commits }));
+    expect(story.entries.filter((entry) => entry.kind === 'step' && entry.sha).map((entry) => [entry.stepKey, entry.sha]).sort())
+      .toEqual([[first!.key, '63491df'], [fifth!.key, 'aabbccd']]);
+    const dc2 = story.entries.find((entry) => entry.stepKey === first!.key)!;
+    expect(madeInStep(dc2, [])[0]?.meta).toBe('NexusFlow · pushed 26\u00a0Nov');
+  });
 });

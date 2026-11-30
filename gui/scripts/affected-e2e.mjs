@@ -273,8 +273,8 @@ const READABLE_SPECS = ['e2e/board-overview-split.spec.ts', DESIGN_PAGE_SPEC];
  * The shared pieces of every Board card (DS2b): `cards/cardParts.tsx` (Anchors, the press of a compact card, the cut text,
  * Read all, the byline and the mark) and `design/CardFrame.tsx` (the card's article and its states). Every card kind draws
  * them, and a hand-picked list missed real specs (reader-nav, reader-back, terminal-coworking, commit-notes), so a change
- * runs all of e2e/board plus the whole-page accessibility scan outside it. Not all of e2e: only BoardNodes.tsx (and, for AnchorsContext, the Board's AreaStoryPanel.tsx) imports
- * them (a unit test checks that, also through design/index), and design/index.ts, which exports CardFrame, is APP_WIDE.
+ * runs all of e2e/board plus the whole-page accessibility scan outside it. A unit test checks the importers, including the
+ * Area's story and the design page. design/index.ts, which exports CardFrame, is APP_WIDE.
  */
 const CARD_PARTS_SPECS = ['e2e/board', 'e2e/accessibility.spec.ts', DESIGN_PAGE_SPEC];
 
@@ -448,6 +448,7 @@ const STEP_CHECK_SPECS = [
  * overview's own), decisions ("Now answer"), terminal-coworking ("Now" is not a row there).
  */
 const ROW_SURFACE_SPECS = [
+  'e2e/board-area-story.spec.ts', // AS2 uses foldSurface for the Made in this step rows.
   'e2e/board-area.spec.ts',
   'e2e/board-area-view.spec.ts',
   'e2e/board-now-line.spec.ts',

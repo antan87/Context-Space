@@ -1020,7 +1020,7 @@ export function BoardDocument({ id, data }: NodeProps<DocumentNode>) {
  * "1 note" on a commit card: the notes an AI left on that commit. Its own button (the card is not one), it opens Review on the commit with
  * the notes in view. Nothing is drawn for a commit without notes.
  */
-function CommitNoteMarker({ id, subject, commit }: { id: string; subject: string; commit: { repo: string; sha: string } | null }) {
+export function CommitNoteMarker({ id, subject, commit }: { id: string; subject: string; commit: { repo: string; sha: string } | null }) {
   const notes = useContext(CommitNotesContext);
   const actions = useContext(BoardActionsContext);
   if (!commit) return null;

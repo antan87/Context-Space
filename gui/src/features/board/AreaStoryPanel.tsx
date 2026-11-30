@@ -19,6 +19,9 @@ import { cn } from '../../lib/utils.js';
 import { askCard } from './askText.js';
 import { BoardActionsContext, cardLinks } from './boardActions.js';
 import type { BoardArea } from './boardAreas.js';
+import type { WorkspaceFileEntry } from './boardData.js';
+import { isMadeFile } from './areaStoryArtifacts.js';
+import { MadeInStep, StoryPictures } from './StoryArtifacts.js';
 import type { CheckpointData, LaneCard } from './boardLayout.js';
 import { waitingHeight } from './boardRows.js';
 import { BoardCheckpoint, BoardCommit, BoardDocument, BoardFile, BoardNote, BoardPlaceholder, BoardUncommitted, DecisionNoticeScope } from './BoardNodes.js';
@@ -74,8 +77,8 @@ function Things({ items, headingLevel = 3 }: { items: LaneCard[]; headingLevel?:
         {rows.map((item) => <StoryCard key={item.id} item={item} />)}
       </div>
     </section>}
-    {cards.length > 0 && <section aria-label="Notes, files and commits" className="mt-5">
-      <H className="story-h3">{cardsHeading(cards)} <span>{cards.length}</span></H>
+    {cards.length > 0 && <section aria-label={headingLevel === 3 ? cardsHeading(cards, true) : "Notes, files and commits"} className="mt-5">
+      <H className="story-h3">{cardsHeading(cards, headingLevel === 3)} <span>{cards.length}</span></H>
       <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))' }}>
         {cards.map((item) => <StoryCard key={item.id} item={item} />)}
       </div>
@@ -83,11 +86,11 @@ function Things({ items, headingLevel = 3 }: { items: LaneCard[]; headingLevel?:
   </>;
 }
 
-function cardsHeading(cards: LaneCard[]): string {
+function cardsHeading(cards: LaneCard[], step: boolean): string {
   const kinds = new Set(cards.map((item) => item.type));
   if (kinds.size === 1 && kinds.has('commit')) return 'Commits';
   if (kinds.size === 1 && kinds.has('note')) return 'Notes';
-  return 'Notes, files and commits';
+  return step ? kinds.has('note') ? 'Notes and files' : 'Other files' : 'Notes, files and commits';
 }
 
 /** The lines under a step (often the person's own words), whole, as the reader shows Markdown. */
@@ -130,8 +133,11 @@ function DecisionFrame({ area, entry, width, check }: { area: BoardArea; entry?:
 }
 
 /** The step (or decision, or what is tied to no step) shown large: its words, its state, what it holds and its lines, whole. */
-function StoryStep({ area, entry, width, peeking, back, stepSectionRef }: {
+function StoryStep({ area, entry, width, peeking, back, stepSectionRef, files, choices, choose }: {
   area: BoardArea; entry: StoryEntry; width: number; peeking: boolean; back?: ReactNode;
+  files: readonly WorkspaceFileEntry[];
+  choices: Record<string, string>;
+  choose: (key: string, path: string) => void;
   stepSectionRef: (element: HTMLElement | null) => void | (() => void);
 }) {
   const actions = useContext(BoardActionsContext);
@@ -202,8 +208,9 @@ function StoryStep({ area, entry, width, peeking, back, stepSectionRef }: {
     {entry.kind === 'step' && <>
       {/* What the step is, right under its meta line and before its pictures, documents and commits (AS1 fix 1, C1) */}
       {words}
-      <Things items={entry.items} />
-      {entry.items.length === 0 && !planText && <p className="mt-5 text-[13px] text-muted-foreground">Nothing is linked to this step yet.</p>}
+      <StoryPictures tiles={entry.pictures ?? []} choices={choices} onChoose={choose} />
+      <MadeInStep entry={entry} files={files} showEmpty={entry.items.length === 0 && !planText} />
+      <Things items={entry.items.filter((item) => item.type !== 'commit' && !isPictureItem(item) && !isMadeFile(item))} />
     </>}
     {entry.kind === 'loose' && (entry.sections ?? []).map((section) => <LooseSection key={section.id} section={section} />)}
   </section>;
@@ -298,9 +305,11 @@ export interface AreaStoryPanelProps {
   width: number;
   /** A jump into the story that is under way (its request number): the step kept is shown, also on a narrow Board showing its list. */
   reveal?: number | null;
+  targetCard: string | null;
+  files: readonly WorkspaceFileEntry[];
 }
 
-export function AreaStoryPanel({ area, story, kept, keptId, onKeep, width, reveal }: AreaStoryPanelProps) {
+export function AreaStoryPanel({ area, story, kept, keptId, onKeep, width, reveal, targetCard, files }: AreaStoryPanelProps) {
   const listId = useId();
   const [peek, setPeek] = useState<string | null>(null);
   const [earlierOpen, setEarlierOpen] = useState(false);
@@ -311,6 +320,17 @@ export function AreaStoryPanel({ area, story, kept, keptId, onKeep, width, revea
   if (peek !== null && !peekEntry) setPeek(null);
   const shownId = peekEntry?.id ?? keptId;
   const shown = story.entries.find((entry) => entry.id === shownId) ?? null;
+  const [selection, setSelection] = useState<{ step: string | null; target: string | null; paths: Record<string, string> }>({
+    step: null, target: null, paths: {},
+  });
+  const choices = selection.step === shownId ? selection.paths : {};
+  // A jump or a Reader move can name a variant whose chip was not picked. Refetches do not change the choice.
+  if (selection.step !== shownId || selection.target !== targetCard) {
+    const tile = targetCard ? shown?.pictures?.find((item) => item.variants.some((variant) => variant.ids.includes(targetCard))) : undefined;
+    const variant = targetCard && tile?.variants.find((item) => item.ids.includes(targetCard));
+    setSelection({ step: shownId, target: targetCard, paths: tile && variant ? { ...choices, [tile.key]: variant.path } : choices });
+  }
+  const choose = (key: string, path: string) => setSelection((current) => ({ ...current, paths: { ...current.paths, [key]: path } }));
   // File keys change with the question. Database keys stay fixed, so include the text in the view key.
   const viewKey = shown?.decision ? JSON.stringify([shown.id, shown.decision.question]) : shownId;
   const buttons = useRef(new Map<string, HTMLButtonElement>());
@@ -413,7 +433,7 @@ export function AreaStoryPanel({ area, story, kept, keptId, onKeep, width, revea
   const back = narrow ? <Button data-story-back size="xs" variant="ghost" className="mb-2 -ml-1 gap-1 text-[12.5px] text-primary" onClick={backToList}><ChevronLeft aria-hidden="true" className="size-3.5" />All steps</Button> : null;
   const earlier = story.groups.find((group) => group.id === 'earlier');
   const shownStep = shown
-    ? <StoryStep key={viewKey} stepSectionRef={stepSectionRef} area={area} entry={shown} width={Math.max(0, (narrow ? width - 24 : width - STORY_LIST_WIDTH - 48))} peeking={shown.id !== keptId} back={back} />
+    ? <StoryStep key={viewKey} stepSectionRef={stepSectionRef} area={area} entry={shown} width={Math.max(0, (narrow ? width - 24 : width - STORY_LIST_WIDTH - 48))} peeking={shown.id !== keptId} back={back} files={files} choices={choices} choose={choose} />
     : <div className="p-6 text-[13px] text-muted-foreground">
       {back}
       <h2 tabIndex={-1}>Nothing in this Area yet.</h2>

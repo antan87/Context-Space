@@ -319,7 +319,7 @@ describe('affected e2e specs', () => {
     expect(getAffectedSpecs(['gui/src/features/other/BoardSection.tsx'])).toEqual(['e2e']);
   });
 
-  it('maps the shared card parts (DS2b) to all of e2e/board and the page scan, and only BoardNodes imports them', () => {
+  it('maps the shared card parts (DS2b) to all of e2e/board and the page scan, and checks their importers', () => {
     const rowOf = (path: string) => FOLDER_SPECS.find((entry) => entry.path === path);
     const cardFrame = rowOf('gui/src/design/CardFrame.tsx');
     const cardParts = rowOf('gui/src/features/board/cards/cardParts.tsx');
@@ -341,6 +341,7 @@ describe('affected e2e specs', () => {
       // AS1: an Area's story turns the cards' ReactFlow handles off (AnchorsContext); it is a central Board file (all of e2e/board)
       'gui/src/features/board/AreaStoryPanel.tsx',
       'gui/src/features/board/BoardNodes.tsx',
+      'gui/src/features/board/StoryArtifacts.tsx',
       'gui/src/features/board/cards/FileCard.tsx',
       'gui/src/features/board/cards/NoteCard.tsx',
       'gui/src/features/board/rows/RowControls.tsx',
@@ -395,13 +396,13 @@ describe('affected e2e specs', () => {
     expect(importsCardFile('import "./cards/NoteCard.js";', both)).toBe(true);
     expect(importsCardFile("const card = import('./cards/FileCard.js');", both)).toBe(true);
     expect(importsCardFile("import { BoardNote } from './BoardNodes.js';", both)).toBe(false);
-    // Through the BoardNodes barrel, which hands out BoardNote and BoardFile: every importer (tests included) is on a list, so a
-    // new one is added on purpose, and adding it is the moment to reconsider the rows above.
+    // Check every BoardNodes importer (tests included) when reviewing coverage for what the barrel exports.
     expect(findBoardNodesImporters('gui/src')).toEqual([
       // AS1: an Area's story draws the same cards; the Note, File and StepCheck rows list the story's spec
       'gui/src/features/board/AreaStoryPanel.tsx',
       'gui/src/features/board/BoardCheckpoint.test.tsx',
       'gui/src/features/board/BoardSection.tsx',
+      'gui/src/features/board/StoryArtifacts.tsx', // CommitNoteMarker for the Made in this step rows
       // The golden test and the design page draw their cards from the shared fixtures, which are the importer now.
       'gui/src/features/board/cards/cardFixtures.ts',
       'gui/src/features/board/cards/freshDotPin.test.tsx',
@@ -535,6 +536,7 @@ describe('affected e2e specs', () => {
       'gui/src/design/index.ts',
       'gui/src/features/board/AreaStoryPanel.tsx',
       'gui/src/features/board/BoardNodes.tsx',
+      'gui/src/features/board/StoryArtifacts.tsx',
       'gui/src/features/board/cards/cardParts.tsx',
       'gui/src/pages/DesignPieces.tsx',
     ]);
@@ -562,7 +564,7 @@ describe('affected e2e specs', () => {
     for (const piece of ROW_PIECE_FILES) {
       const row = rowOf(`gui/src/design/${piece}.tsx`);
       expect(row, piece).toBeDefined();
-      expect(row!.specs, piece).toEqual(expect.arrayContaining(['e2e/board-step-ticking.spec.ts', 'e2e/board-area.spec.ts', 'e2e/board-a11y.spec.ts', 'e2e/accessibility.spec.ts']));
+      expect(row!.specs, piece).toEqual(expect.arrayContaining(['e2e/board-area-story.spec.ts', 'e2e/board-step-ticking.spec.ts', 'e2e/board-area.spec.ts', 'e2e/board-a11y.spec.ts', 'e2e/accessibility.spec.ts']));
       expect(getAffectedSpecs([row!.path]), piece).toEqual(row!.specs);
       // Not the whole app: that is only for design/index.ts
       expect(getAffectedSpecs([row!.path]), piece).not.toEqual(['e2e']);
@@ -571,7 +573,7 @@ describe('affected e2e specs', () => {
       expect(row!.specs, piece).toContain('e2e/design-page.spec.ts');
     }
     expect(getAffectedSpecs(['gui/src/design/index.ts'])).toEqual(['e2e']);
-    // The rows are safe only while nothing outside the Board's row files and the Checkpoint card draws them
+    // Check each importer when reviewing coverage for the Board's step controls and row surfaces.
     const users = (names: readonly string[], files: readonly string[]) => sourceFiles('gui/src').filter((file) => usesDesignPieces(readFileSync(file, 'utf8'), names, files)).sort();
     // AS1: the step rows' boxes are gone with the rows; a step's box is in the Area's story (its spec is on the StepCheck row)
     expect(users(['StepCheck'], ['StepCheck'])).toEqual([
@@ -582,6 +584,7 @@ describe('affected e2e specs', () => {
     ]);
     expect(users(['rowSurface', 'foldSurface'], ['RowSurface'])).toEqual([
       'gui/src/design/index.ts',
+      'gui/src/features/board/StoryArtifacts.tsx',
       'gui/src/features/board/rows/RowControls.tsx',
       'gui/src/features/board/rows/RowHead.tsx',
       'gui/src/features/changes/CommitsView.tsx',

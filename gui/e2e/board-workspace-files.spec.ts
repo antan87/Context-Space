@@ -18,7 +18,7 @@ import {
   showStoryCard,
   showStoryEntry,
 } from './boardHelpers';
-import { boardFile, boardFileCard, checkpoint, planFile, whatsNew } from './planData';
+import { boardFile, boardFileCard, boardLink, checkpoint, planFile, whatsNew } from './planData';
 
 test.use({ workspacesData: [[workspace], { option: true }], viewport: { width: 1280, height: 800 } });
 
@@ -573,7 +573,7 @@ test('places step-named files on open and done step rows, removes them and assig
   await expect(s1Pic.getByRole('button', { name: /Actions|Edit|Archive|Pin/i })).toHaveCount(0);
 
   // Open picture from s1 in reader (scoped to s1's pictures), then open s1's HTML page and navigate with [ / Escape.
-  await s1Pic.getByRole('button', { name: 'Open step-shot' }).click();
+  await s1Pic.getByRole('button', { name: 'Open Step shot' }).click();
   await expect(page.locator('img[alt="board-pictures/step-shot.png"]')).toBeVisible();
   await page.keyboard.press('[');
   await expect(page.locator('img[alt="board-pictures/step-shot.png"]')).toBeVisible();
@@ -664,7 +664,7 @@ test('excludes assigned document when no step names it, opens step picture from 
   await expect(picNode).toBeVisible();
 
   // Open picture in reader; a plan refresh keeps the reader open.
-  await picNode.getByRole('button', { name: 'Open overview-pic' }).click();
+  await picNode.getByRole('button', { name: 'Open Overview pic' }).click();
   await expect(page.locator('img[alt="board-pictures/overview-pic.png"]')).toBeVisible();
 
   planData = planFile({
@@ -834,7 +834,7 @@ test('PX1: step picture navigation walks that step’s pictures only in order an
   await page.goto('/#/workspaces/demo/board');
   await stepIntoArea(page, /Step Pictures/);
 
-  await node(page, 'wsfile:step:s1:board-pictures/s1-second.png').getByRole('button', { name: 'Open s1-second' }).click();
+  await node(page, 'wsfile:step:s1:board-pictures/s1-second.png').getByRole('button', { name: 'Open Second' }).click();
   const reader = board(page).locator('[data-board-reader]');
   await expect(reader.getByRole('heading', { name: 's1-second', level: 2, exact: true })).toBeVisible();
   await expect(reader.getByText('2 / 3')).toBeVisible();
@@ -922,7 +922,7 @@ test('PX1: duplicate picture path across two steps and two checkpoints opens and
   const s1Shared = board(page).locator('#board-area :is(.react-flow__node, [data-board-node])[data-id="wsfile:step:s1:board-pictures/shared.png"]');
   const s2Shared = board(page).locator('#board-area :is(.react-flow__node, [data-board-node])[data-id="wsfile:step:s2:board-pictures/shared.png"]');
   await showStoryCard(page, s2Shared); // AS1: the story shows one step: Step two
-  await s2Shared.getByRole('button', { name: 'Open shared' }).click();
+  await s2Shared.getByRole('button', { name: 'Open Shared' }).click();
 
   await expect(s2Shared.locator('article')).toHaveAttribute('aria-current', 'true');
   // AS1: the story shows Step two alone, so Step one's copy is not drawn at all, and nothing of it is marked
@@ -1018,6 +1018,7 @@ test('PX1: Markdown picture in a Board reader document opens in reader and Back 
 test('PX1 regression: svg step picture stays step-scoped, while commit picture thumbnail walks the full Area list', async ({ page }) => {
   const sha = 'abc1234def5678901234567890abcdef12345678';
   const commitList = [{ repo: 'app', more: 0, commits: [{ sha, author: 'Anna', subject: 'Add svg shot', at: minutesAgo(3) }] }];
+  const attachment = boardFileCard(1, 'board-pictures/one.png', { title: 'one.png', step: 's1', area: 'checkpoint:media-checkpoint' });
   await routeWorkspaceDocumentReferences(
     page,
     () => ['design.md', 'board-pictures/one.png', 'board-pictures/two.svg'],
@@ -1039,7 +1040,7 @@ test('PX1 regression: svg step picture stays step-scoped, while commit picture t
               {
                 key: 's1',
                 line: 4,
-                text: 'Capture screenshots (`abc1234`, 26 Nov) Pictures: `board-pictures/one.png`, `board-pictures/two.svg`',
+                text: 'Capture screenshots Pictures: `board-pictures/one.png`, `board-pictures/two.svg`',
                 done: false,
                 kind: 'step',
                 indent: 0,
@@ -1057,7 +1058,7 @@ test('PX1 regression: svg step picture stays step-scoped, while commit picture t
       scope: { checkpoints: ['media-checkpoint'] },
     }),
   ]);
-  await routeCards(page, boardFile({ cards: [] }));
+  await routeCards(page, boardFile({ cards: [attachment], links: [boardLink(1, `commit:app:${sha}`, attachment.id)] }));
   await page.route('**/api/workspace/demo/files', (route) =>
     route.fulfill({
       json: {
@@ -1077,7 +1078,7 @@ test('PX1 regression: svg step picture stays step-scoped, while commit picture t
   await stepIntoArea(page, /Media Checkpoint/);
 
   // 1. Clicking an .svg step picture scopes [ / ] to that step's 2 pictures (skipping Design spec).
-  await node(page, 'wsfile:step:s1:board-pictures/two.svg').getByRole('button', { name: 'Open two' }).click();
+  await node(page, 'wsfile:step:s1:board-pictures/two.svg').getByRole('button', { name: 'Open Two' }).click();
   const reader = board(page).locator('[data-board-reader]');
   await expect(reader.getByRole('heading', { name: 'two', level: 2, exact: true })).toBeVisible();
   await expect(reader.locator('footer')).toContainText('In step: Capture screenshots');
@@ -1507,17 +1508,17 @@ test('PX1 fix1: mixed step (2 cards + 1 step file) opens leftmost card at 1 / 3 
 
   // AS1: the step's pictures are tiles of its large view, in reading order (they were a row of cards)
   await showStoryCard(page, board(page).locator('#board-area [data-board-node]').filter({ hasText: 'Pinned card' }).first());
-  const rowOrder = await board(page).locator('#board-area [data-story-step] [data-board-node]:has(article)').evaluateAll((nodes) =>
+  const rowOrder = await board(page).locator('#board-area [aria-label="What it looks like"] [data-board-node]:has(article)').evaluateAll((nodes) =>
     nodes
       .map((el) => ({
         id: el.getAttribute('data-id') ?? '',
         left: Math.round(el.getBoundingClientRect().left),
         top: Math.round(el.getBoundingClientRect().top),
-        title: el.querySelector('h2')?.textContent?.trim() ?? '',
+        title: el.querySelector('h4')?.textContent?.trim() ?? '',
       }))
       .sort((a, b) => a.top - b.top || a.left - b.left),
   );
-  expect(rowOrder.map((entry) => entry.title)).toEqual(['Pinned card', 'Older card', 'step-file']);
+  expect(rowOrder.map((entry) => entry.title)).toEqual(['Pinned card', 'Older card', 'Step file']);
 
   await board(page).locator(`#board-area :is(.react-flow__node, [data-board-node])[data-id="${rowOrder[0]!.id}"] button[data-card-main]`).click();
   const reader = board(page).locator('[data-board-reader]');

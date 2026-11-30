@@ -1,7 +1,8 @@
 import type { Page } from '@playwright/test';
+import type { CommitDetail } from '../src/features/board/commitContext';
 import { test, expect } from './fixtures';
 import { board, node, PICTURE, stepIntoArea } from './boardHelpers';
-import { boardFile, checkpoint, decision, planFile, whatsNew } from './planData';
+import { boardFile, boardLink, checkpoint, decision, planFile, whatsNew } from './planData';
 
 /**
  * AS1: an Area of the plan reads as a story. On the left its steps as a list (why it exists, what waits, just finished, next up,
@@ -78,7 +79,7 @@ const pictures = Array.from({ length: 7 }, (_, i) => ({
 const loose = { id: '00000000-0000-4000-8000-000000000201', kind: 'note', title: 'Idea for later', body: 'A note tied to no step.', pinned: false, archived: false, by: 'user', at: ago(600), updatedBy: 'user', updatedAt: ago(600), area: 'checkpoint:cdbarea' };
 const secondNote = { ...loose, id: '00000000-0000-4000-8000-000000000202', title: 'Frame colours', body: 'A note in the second Area.', area: 'checkpoint:csecond' };
 
-async function setup(page: Page, size: { width: number; height: number }, split = false, readPlan = plan) {
+async function setup(page: Page, size: { width: number; height: number }, split = false, readPlan = plan, extraRoutes?: () => Promise<void>) {
   await page.setViewportSize(size);
   await page.addInitScript((splitMode) => {
     try {
@@ -111,8 +112,11 @@ async function setup(page: Page, size: { width: number; height: number }, split 
     if (method === 'GET' || method === 'HEAD' || new URL(route.request().url()).pathname.startsWith('/api/terminals/')) return route.fallback();
     return route.fulfill({ status: 500, json: { error: 'writes are refused in this spec' } });
   });
+  await extraRoutes?.();
   await page.goto('/#/workspaces/demo/board');
-  await page.getByTestId(split ? 'view-mode-split' : 'view-mode-board').click();
+  const mode = page.getByTestId(split ? 'view-mode-split' : 'view-mode-board');
+  if (split && await mode.isDisabled()) await page.getByRole('button', { name: /^Collapse/ }).click();
+  await mode.click();
   await stepIntoArea(page, /lives in a database/);
 }
 
@@ -141,7 +145,7 @@ for (const size of SIZES) {
       const finished = entry(page, step(S.db4b));
       await expect(finished).toContainText('DB4b');
       await expect(finished).toContainText(DB4B_TITLE);
-      await expect(finished).toContainText(/7 pictures · 1 commit · done \d+ \w{3}/);
+      await expect(finished).toContainText(/7 things shown · 7 pictures · 1 commit · done \d+ \w{3}/);
       await expect(finished.locator('img')).toHaveCount(4);
       const lines = await finished.locator('.line-clamp-3').evaluate((el) => Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)));
       expect(lines).toBeLessThanOrEqual(3);
@@ -164,13 +168,13 @@ for (const size of SIZES) {
       await expect(view.getByRole('region', { name: 'In the plan' })).toContainText(QUOTE);
       await expect(view.getByRole('region', { name: 'In the plan' }).locator('li')).toHaveCount(2);
       // Seven pictures as large tiles: about 3 across at 1440
-      const tiles = view.getByRole('region', { name: 'Pictures' }).locator('[data-board-node]');
+      const tiles = view.getByRole('region', { name: 'What it looks like' }).locator('[data-board-node]');
       await expect(tiles).toHaveCount(7);
       const boxes = await tiles.evaluateAll((els) => els.map((el) => el.getBoundingClientRect()).map((r) => ({ top: Math.round(r.top), width: r.width })));
       const firstRow = boxes.filter((box) => box.top === boxes[0]!.top).length;
       if (size.name.startsWith('1440')) expect(firstRow).toBe(3);
       expect(Math.min(...boxes.map((box) => box.width))).toBeGreaterThanOrEqual(200);
-      await expect(view.getByRole('region', { name: 'Notes, files and commits' })).toContainText('c0ffee1');
+      await expect(view.getByRole('region', { name: 'Made in this step' })).toContainText('c0ffee1');
       // A picture opens in the reader, with the pictures of its step
       await tiles.first().getByRole('button', { name: /^Open / }).click();
       const reader = board(page).locator('[data-board-reader]');
@@ -338,7 +342,7 @@ test.describe('AS1 fix 1', () => {
     const words = view.getByRole('region', { name: 'In the plan' });
     await expect(words).toContainText('a file card needs no title, and AGENTS.md tells the AIs to link files');
     await expect(words).toContainText(QUOTE);
-    const [wordsBox, picturesBox] = await Promise.all([words.boundingBox(), view.getByRole('region', { name: 'Pictures' }).boundingBox()]);
+    const [wordsBox, picturesBox] = await Promise.all([words.boundingBox(), view.getByRole('region', { name: 'What it looks like' }).boundingBox()]);
     expect(wordsBox!.y + wordsBox!.height).toBeLessThanOrEqual(picturesBox!.y);
     // The list keeps the whole title
     await expect(entry(page, step(S.db4b))).toContainText(DB4B_TITLE);
@@ -448,10 +452,10 @@ test.describe('AS1 fix 2', () => {
       files: [{ path: PLAN_PICTURE, modifiedAt: ago(60), size: PICTURE.length }], truncated: false, errors: [],
     } }));
     await setup(page, wide, false, () => current);
-    const tiles = story(page).locator('[data-story-step]').getByRole('region', { name: 'Pictures' }).locator('[data-board-node]');
+    const tiles = story(page).locator('[data-story-step]').getByRole('region', { name: 'What it looks like' }).locator('[data-board-node]');
     await expect(tiles).toHaveCount(8);
-    const cards = tiles.filter({ has: page.getByRole('button', { name: /^Open db4b-area-/ }) });
-    const planPath = tiles.filter({ has: page.getByRole('button', { name: 'Open plan-example' }) });
+    const cards = tiles.filter({ has: page.getByRole('button', { name: /^Open Area \d/ }) });
+    const planPath = tiles.filter({ has: page.getByRole('button', { name: 'Open Plan example' }) });
     await expect(cards).toHaveCount(7);
     await expect(planPath).toHaveCount(1);
     for (const tile of await tiles.all()) {
@@ -465,7 +469,193 @@ test.describe('AS1 fix 2', () => {
       return rect.width / rect.height;
     }));
     for (const ratio of ratios) expect(ratio).toBeCloseTo(1.6, 1);
-    const outer = (await planPath.boundingBox())!;
+    const outer = (await planPath.locator('button[data-card-main]').boundingBox())!;
     expect(outer.width / outer.height).toBeCloseTo(1.6, 1);
   });
+});
+
+// AS2 uses a separate fixture so the AS1 coverage keeps its original inputs.
+for (const size of [SIZES[0], SIZES[1], { ...SIZES[2], name: '1100x800 Split', split: true }]) {
+  test(`AS2 groups variants and opens each artifact at ${size.name}`, async ({ page }) => {
+    const packet = 'design/packets/db4b-link-files.md';
+    const evidence = 'design/evidence/db4b-link-files-2026-11-28';
+    const fine = 'design/plans/fine-tuning.md';
+    const names = [
+      'db4b-editing-1440-board-dark.png', 'db4b-editing-1280-split-light.png', 'db4b-editing-pane-420-dark.png',
+      'db4b-docs-header-1440-board-dark.png', 'db4b-docs-header-420-pane-light.png',
+      'db4b-conflict-1100-split-dark.png', 'db4b-conflict-1440-board-light.png',
+      'db4b-preview-1100-split-light.png', 'db4b-preview-1440-board-dark.png',
+      'db4b-upload-1440-board-dark.png', 'hand_drawn_notes.png',
+    ];
+    const momentCards = names.map((name, i) => ({ ...pictures[0]!,
+      id: `00000000-0000-4000-8000-0000000003${String(i).padStart(2, '0')}`,
+      path: `board-pictures/${name}`, title: i === 2 ? 'Editing in place' : name,
+      pinned: i === 0, at: ago(i === 2 ? 0.1 : 60 + i), updatedAt: ago(i === 2 ? 0.1 : 60 + i),
+    }));
+    const files = [packet, `${evidence}/README.md`, `${evidence}/review1.md`, `${evidence}/review2.md`, `${evidence}/review3.md`, fine];
+    const filesModifiedAt = ago(60);
+    let fineReads = 0;
+    const current = plan();
+    current.checkpoints[0]!.steps.find((part) => part.key === S.db4b)!.text +=
+      ` (\`${SHA.slice(0, 7)}\`, pushed, 28 Nov) [details](${evidence}/README.md). Packet: \`${packet}\`. Pictures: \`${momentCards[0]!.path}\`.`;
+    await page.clock.install();
+    let planReads = 0;
+    await setup(page, size, size.split, () => ({ ...current, revision: current.revision + ++planReads }), async () => {
+      await page.route('**/api/workspace/demo/board', (route) => route.fulfill({ json: boardFile({ cards: momentCards }) }));
+      // The commit is already seen, but the latest variant is still fresh.
+      await page.route('**/api/workspace/demo/news', (route) => route.fulfill({ json: whatsNew() }));
+      await page.route('**/api/workspace/demo/files', (route) => route.fulfill({ json: { files: [...files, momentCards[0]!.path].map((path) => ({ path, modifiedAt: filesModifiedAt, size: 200 })) } }));
+      await page.route('**/api/workspace/demo/documents/preview?*', (route) => {
+        const name = new URL(route.request().url()).searchParams.get('name') ?? '';
+        if (!files.includes(name)) return route.fallback();
+        if (name === fine) fineReads += 1;
+        return route.fulfill({ json: { name, kind: 'markdown', content: name === fine
+          ? '# Fine tuning\n\n## DB4b leftovers (28 Nov)\n\nTidy the file chooser soon.' : `# Reading ${name}` } });
+      });
+      await page.route(`**/api/workspace/demo/commits/NexusFlow/${SHA}`, (route) => route.fulfill({ json: {
+        repo: 'NexusFlow', sha: SHA, shortSha: SHA.slice(0, 7), author: 'Claude',
+        subject: 'feat(board): a file card names its step (DB4b)', body: 'Keep the file at the step that made it.',
+        at: ago(40), parents: [], files: [], moreFiles: 0, additions: 0, deletions: 0, pushed: true, forge: null, webUrl: null,
+      } satisfies CommitDetail }));
+    });
+    const finish = entry(page, step(S.db4b));
+    await expect(finish).toContainText('6 things shown · 11 pictures');
+    await expect(finish).toContainText('1 new');
+    await finish.click();
+    const view = story(page).locator('[data-story-step]');
+    const words = view.getByRole('region', { name: 'In the plan' });
+    for (const original of ['Packet:', 'Pictures:', 'details', SHA.slice(0, 7)]) await expect(words).toContainText(original);
+    const moments = view.getByRole('region', { name: 'What it looks like' });
+    await expect(moments.getByRole('heading', { level: 3 })).toHaveText(/What it looks like.*6 things shown · 11 pictures/);
+    await expect(moments.getByRole('heading', { level: 4 })).toHaveText(['Editing in place', 'Docs header', 'Conflict', 'Preview', 'Upload', 'Hand drawn notes']);
+    const editing = moments.locator('article').filter({ has: page.getByRole('heading', { name: 'Editing in place' }) });
+    await expect(editing.getByText('New since you looked', { exact: true })).toHaveCount(1);
+    const main = editing.getByRole('button', { name: 'Open Editing in place', exact: true });
+    const chip = editing.getByRole('button', { name: '1280 Split · light' });
+    await chip.click();
+    await expect(chip).toHaveAttribute('aria-pressed', 'true');
+    await expect(main).toHaveAccessibleDescription(names[1]!);
+    await expect(main.locator('img')).toHaveAttribute('src', new RegExp(names[1]!));
+    const previousReads = planReads;
+    await page.clock.fastForward(31_000);
+    await expect.poll(() => planReads, { timeout: 12_000 }).toBeGreaterThan(previousReads);
+    await expect(chip).toHaveAttribute('aria-pressed', 'true');
+    await main.focus();
+    await page.keyboard.press('Enter');
+    const reader = board(page).locator('[data-board-reader]');
+    await expect(reader).toContainText(names[1]!);
+    await expect(reader).toContainText('3 / 11');
+    await page.keyboard.press(']');
+    await expect(reader).toContainText('4 / 11');
+    await page.keyboard.press('Escape');
+    await expect(reader).toHaveCount(0);
+    await expect(moments.getByRole('button', { name: 'Open Docs header' })).toBeFocused();
+    const made = view.getByRole('region', { name: 'Made in this step' });
+    await expect(made.locator('article')).toHaveCount(5);
+    await expect(view.getByRole('region', { name: 'Documents', exact: true })).toHaveCount(0);
+    await expect(view.getByRole('region', { name: 'Notes, files and commits' })).toHaveCount(0);
+    const reviewRow = made.locator('article').filter({ hasText: 'Reviews' });
+    await expect(reviewRow.getByRole('button', { name: /^Open review \d$/ })).toHaveText(['1', '2', '3']);
+    const reviews = reviewRow.getByRole('group', { name: 'Reviews', exact: true });
+    await expect(reviews).toHaveText('1 · 2 · 3');
+    await expect(made.getByText('3 reviews', { exact: true })).toHaveCount(0);
+    expect(fineReads).toBe(1);
+    for (const [name, path] of [
+      ['db4b-link-files.md', packet], ['README.md', files[1]!], ['Reviews', files[2]!], ['Open review 1', files[2]!],
+      ['Open review 2', files[3]!], ['Open review 3', files[4]!], ['DB4b leftovers', fine],
+    ]) {
+      const opener = made.getByRole('button', { name: name.startsWith('Open ') ? name : `Open ${name}`, exact: true });
+      await opener.click();
+      await expect(reader).toContainText(path);
+      if (path === fine) await expect(reader.getByRole('heading', { name: 'DB4b leftovers (28 Nov)' })).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(reader).toHaveCount(0);
+      await expect(opener).toBeFocused();
+    }
+    await made.getByRole('button', { name: /Open feat\(board\)/ }).click();
+    await expect(page.getByRole('region', { name: 'Review', exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+    const fineReadsBeforeStepSwitch = fineReads;
+    if (size.columns === 1) await story(page).getByRole('button', { name: 'All steps' }).click();
+    await entry(page, step(S.db4c)).click();
+    await expect(shownHeading(page)).toContainText('DB4c');
+    if (size.columns === 1) await story(page).getByRole('button', { name: 'All steps' }).click();
+    await entry(page, step(S.db4b)).click();
+    await expect(editing.getByRole('button', { name: '1440 Board · dark' })).toHaveAttribute('aria-pressed', 'true');
+    expect(fineReads).toBe(fineReadsBeforeStepSwitch);
+    if (size.columns === 2) {
+      await page.getByRole('button', { name: /^Board index/ }).click();
+      const index = page.getByRole('navigation', { name: 'Board index' });
+      await index.getByRole('button', { name: 'Read Editing in place in reader', exact: true }).click();
+      await expect(reader).toContainText(names[2]!);
+      // Index opens the Area's Reader sequence. Tile presses are step-scoped above.
+      await expect(reader).toContainText('/ 13');
+      await expect(editing.locator('..')).toHaveAttribute('data-highlighted', 'true');
+      await page.keyboard.press('Escape');
+      await expect(main).toBeFocused();
+      await expect(editing.getByRole('button', { name: '420 pane · dark' })).toHaveAttribute('aria-pressed', 'true');
+    }
+  });
+}
+
+for (const readerOpen of [false, true]) {
+  test(`Fix round 1: ${readerOpen ? 'an open leftovers Reader polls the document' : 'the leftovers row refreshes once when the file changes'}`, async ({ page }) => {
+    const fine = 'design/plans/fine-tuning.md';
+    const heading = 'DB4b leftovers';
+    let modifiedAt = '2026-11-28T10:00:00Z';
+    let content = readerOpen ? `## ${heading}\n\nBefore the edit.` : '# Fine tuning';
+    let reads = 0;
+    await page.clock.install();
+    await setup(page, SIZES[0], false, plan, async () => {
+      await page.route('**/api/workspace/demo/files', (route) => route.fulfill({ json: { files: [{ path: fine, modifiedAt }] } }));
+      await page.route('**/api/workspace/demo/documents/preview?*', (route) => {
+        if (new URL(route.request().url()).searchParams.get('name') !== fine) return route.fallback();
+        reads++;
+        return route.fulfill({ json: { name: fine, kind: 'markdown', content } });
+      });
+    });
+    const row = story(page).getByRole('button', { name: `Open ${heading}`, exact: true });
+    await expect.poll(() => reads).toBe(1);
+    if (readerOpen) {
+      await row.click();
+      const reader = page.locator('[data-board-reader]');
+      await expect(reader.getByText('Before the edit.')).toBeVisible();
+      const initialReads = reads;
+      content = `## ${heading}\n\nAfter the edit.`;
+      await page.clock.fastForward(6_000);
+      await expect(reader.getByText('After the edit.')).toBeVisible();
+      expect(reads).toBeGreaterThan(initialReads);
+    } else {
+      await expect(row).toHaveCount(0);
+      modifiedAt = '2026-11-28T10:01:00Z';
+      content = `## ${heading}\n\nAdded while the Board was open.`;
+      const refreshFiles = () => Promise.all([
+        page.waitForResponse((response) => response.url().endsWith('/api/workspace/demo/files')),
+        page.evaluate(() => window.dispatchEvent(new Event('focus'))),
+      ]);
+      await refreshFiles();
+      await expect(row).toBeVisible();
+      await refreshFiles();
+      expect(reads).toBe(2);
+    }
+  });
+}
+
+test('Fix round 1: a failed commit picture does not display a broken image', async ({ page }) => {
+  const path = 'board-pictures/missing-commit.png';
+  const attached = { ...pictures[0]!, path, title: 'Missing commit picture', step: undefined, area: 'checkpoint:csecond' };
+  await setup(page, SIZES[0], false, plan, async () => {
+    await page.route('**/api/workspace/demo/board', (route) => route.fulfill({ json: boardFile({
+      cards: [attached], links: [boardLink(1, `commit:NexusFlow:${SHA}`, attached.id)],
+    }) }));
+    await page.route('**/api/workspace/demo/documents/file?*', (route) => {
+      if (new URL(route.request().url()).searchParams.get('name') !== path) return route.fallback();
+      return route.fulfill({ status: 404, body: 'No picture' });
+    });
+  });
+  const thumbnail = story(page).getByRole('region', { name: 'Made in this step' }).getByRole('button', { name: 'View picture: Missing commit picture' });
+  await thumbnail.scrollIntoViewIfNeeded();
+  const image = thumbnail.locator('img');
+  await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth === 0)).toBe(true);
+  await expect(image).toBeHidden();
 });

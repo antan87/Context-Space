@@ -1,5 +1,5 @@
 import { test, expect } from './fixtures';
-import { board, PICTURE, routeCards, routeWork, stepIntoArea, viewAtRest, workspace } from './boardHelpers';
+import { board, node, PICTURE, routeCards, routeWork, stepIntoArea, viewAtRest, workspace } from './boardHelpers';
 import { boardFile, boardFileCard, checkpoint, planFile } from './planData';
 
 // DB4b: a picture linked to a plan item by id (a card with `step`, no `area`) sits under that step, in that step's Area.
@@ -31,15 +31,15 @@ test('a picture linked to a step by id sits under that step in its Area and open
 
   // Not in the first open Area.
   await stepIntoArea(page, /Reports export to CSV/);
-  await expect(board(page).locator('#board-area').getByRole('button', { name: 'Open db4b-linked-shot.png' })).toHaveCount(0);
+  await expect(node(page, boardFileCard(1, PIC).id)).toHaveCount(0);
   await board(page).getByRole('button', { name: 'Board ›' }).click();
 
   // In the Area of its step, under that step.
   await stepIntoArea(page, /Ship it to customers/);
-  const pic = board(page).locator('#board-area').getByRole('button', { name: 'Open db4b-linked-shot.png' });
+  const pic = board(page).locator('#board-area').getByRole('button', { name: 'Open Linked shot' });
   await expect(pic).toHaveCount(1);
   // On its step, shown large in the Area's story, not in "Not tied to a step" (AS1: it was the step's row)
-  await expect(board(page).locator('#board-area [data-story-step="row:step:s3dpl0"]').getByRole('button', { name: 'Open db4b-linked-shot.png' })).toBeVisible();
+  await expect(board(page).locator('#board-area [data-story-step="row:step:s3dpl0"]').getByRole('button', { name: 'Open Linked shot' })).toBeVisible();
   await expect(board(page).locator('#board-area [data-story-entry="lane:board"]')).toHaveCount(0);
   await pic.click();
   const reader = board(page).locator('[data-board-reader]');

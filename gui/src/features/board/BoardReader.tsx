@@ -21,8 +21,7 @@ import {
 } from 'lucide-react';
 
 import type { MarkdownDocumentLinks } from '../../components/ChatMarkdown.js';
-import { Button } from '../../components/ui/button.js';
-import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from '../../components/ui/menu.js';
+import { Button, Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from '../../design/index.js';
 import { safeCopyToClipboard, copyPictureToClipboard } from '../../lib/clipboard.js';
 import { apiFetch } from '../../lib/api/client.js';
 import { cn } from '../../lib/utils.js';
@@ -149,6 +148,7 @@ export function BoardReader({
       return { name: path, kind: 'markdown', content: read.content };
     },
     enabled: active && !isHtml && !isKnowledge,
+    staleTime: 0,
     refetchInterval: active ? 5000 : false,
     retry: false,
   });

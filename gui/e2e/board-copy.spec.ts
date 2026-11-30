@@ -216,7 +216,7 @@ test('drag-selecting card and row text selects and Ctrl+C copies while single cl
 
   // Pressable FileCard: drag-select selects without opening, single-click opens reader
   const fileCard = card(page, 'CSV format specification');
-  const fileTitle = fileCard.locator('h2 span[title="CSV format specification"]');
+  const fileTitle = fileCard.getByText('CSV format specification', { exact: true });
   const selectedFileTitle = await dragSelectLocatorText(page, fileTitle);
   expect(selectedFileTitle).toContain('CSV format');
   await expect(reader(page)).toHaveCount(0);
@@ -387,7 +387,8 @@ test('keyboard activation, cross-edge drag-select, note selection without thread
   // 2. Cross-edge drag-select starting inside FileCard title and ending past button edge does not open Reader
   const fileCard = card(page, 'CSV format specification');
   const fileBtn = fileCard.getByRole('button', { name: 'Open CSV format specification', exact: true });
-  const fileTitleBox = await fileCard.locator('h2 span[title="CSV format specification"]').boundingBox();
+  const fileTitle = fileCard.getByText('CSV format specification', { exact: true });
+  const fileTitleBox = await fileTitle.boundingBox();
   const cardBox = await fileCard.boundingBox();
   expect(fileTitleBox && cardBox).toBeTruthy();
   await page.mouse.move(fileTitleBox!.x + 4, fileTitleBox!.y + fileTitleBox!.height / 2);
@@ -400,7 +401,7 @@ test('keyboard activation, cross-edge drag-select, note selection without thread
   // Step 2 left the title selected. On macOS a press on selected text starts dragging that text instead of a new
   // selection, so start from no selection.
   await page.evaluate(() => window.getSelection()?.removeAllRanges());
-  const selectedFile = await dragSelectLocatorText(page, fileCard.locator('h2 span[title="CSV format specification"]'));
+  const selectedFile = await dragSelectLocatorText(page, fileTitle);
   expect(selectedFile).toContain('CSV format');
   await fileBtn.focus();
   await page.keyboard.press('Enter');

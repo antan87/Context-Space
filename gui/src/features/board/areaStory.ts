@@ -19,6 +19,7 @@ import { compact, ITEM_HEIGHT, uncommittedItem, workspaceFileHeight } from './bo
 import { isPicturePath } from './boardLayout.js';
 import { stepWorkspaceFileNodeId, workspaceFileToLaneCard } from './workspaceFilesArea.js';
 import { filesChangedText } from '../changes/changeSummary.js';
+import { groupPictures, lineShas, matchesLineSha, pictureCounts, type PictureTile } from './areaStoryArtifacts.js';
 
 export type StoryGroupId = 'why' | 'waiting' | 'now' | 'finished' | 'next' | 'later' | 'earlier' | 'loose';
 export type StoryState = 'why' | 'waiting' | 'current' | 'next' | 'open' | 'done' | 'loose';
@@ -52,6 +53,7 @@ export interface StoryEntry {
   decision?: BoardDecision;
   /** Everything it holds, in the order it is shown. */
   items: LaneCard[];
+  pictures?: PictureTile[];
   /** Only the entry tied to no step: what it holds, part by part. */
   sections?: StorySection[];
   /** One quiet line: what it holds and when it was done. */
@@ -107,7 +109,7 @@ export function headingKeys(steps: ReadonlyArray<PlanFileStep>): Set<string> {
   return headings;
 }
 
-const LABEL = /^([A-Z][A-Za-z]{0,3}\d+[a-z]?\d?):\s+/;
+const LABEL = /^(DB-new|[A-Z][A-Za-z]{0,3}\d+[a-z]?\d?):\s+/;
 
 /** A step's short code (`DC2`, `DB4b`) and its title without it: the whole short title, never cut (the list wraps it to 3 lines). */
 export function stepLabel(text: string): { label?: string; title: string } {
@@ -183,7 +185,7 @@ export const dayText = (at: number) => DAY.format(new Date(at));
 const sameDay = (a: number, b: number) => new Date(a).toDateString() === new Date(b).toDateString();
 
 /** What a list of things holds, in words: "4 pictures · 2 documents · 1 note · 1 commit". */
-export function holdsText(items: ReadonlyArray<LaneCard>): string[] {
+export function holdsText(items: ReadonlyArray<LaneCard>, tiles?: readonly PictureTile[]): string[] {
   let pictures = 0; let documents = 0; let notes = 0; let commits = 0; let pending = 0;
   for (const item of items) {
     const data = item.data as { group?: string; fileType?: string; path?: string };
@@ -195,7 +197,7 @@ export function holdsText(items: ReadonlyArray<LaneCard>): string[] {
     else if (item.type === 'uncommitted') pending += 1;
   }
   return [
-    pictures ? plural(pictures, 'picture', 'pictures') : '',
+    pictures ? tiles ? pictureCounts(tiles) : plural(pictures, 'picture', 'pictures') : '',
     documents ? plural(documents, 'document', 'documents') : '',
     notes ? plural(notes, 'note', 'notes') : '',
     commits ? plural(commits, 'commit', 'commits') : '',
@@ -210,6 +212,8 @@ export const isPictureItem = (item: LaneCard) => {
 };
 /** Whether a thing is drawn as a one-line document row. */
 export const isDocumentRow = (item: LaneCard) => item.type === 'file' && ['documents', 'pages'].includes((item.data as { group?: string }).group ?? '');
+
+const commitKey = (repo: string, sha: string) => JSON.stringify([repo, sha.toLowerCase()]);
 
 const isFreshItem = (item: LaneCard) => Boolean((item.data as { fresh?: boolean }).fresh);
 
@@ -244,6 +248,20 @@ export function areaStory(area: BoardArea, options: AreaStoryOptions = {}): Area
     return item;
   };
 
+  // Old completion lines named the commit directly. A short SHA must identify just one loaded commit.
+  const loadedRepos = options.news?.commits ?? area.repos.map((repo) => ({ ...repo.repo, commits: repo.commits }));
+  const stepByCommit = new Map<string, Set<string>>();
+  for (const step of steps) {
+    for (const token of lineShas(step.text)) {
+      const matches = new Set(loadedRepos.flatMap((repo) => repo.commits
+        .filter((commit) => matchesLineSha(commit.sha, token)).map((commit) => commitKey(repo.repo, commit.sha))));
+      if (matches.size !== 1) continue;
+      const match = [...matches][0]!;
+      const owners = stepByCommit.get(match) ?? new Set<string>();
+      owners.add(step.key);
+      stepByCommit.set(match, owners);
+    }
+  }
   // The commits: each one naming a step of this Area (`Plan-Step:`) is that step's, the others are the repository's
   const stepCommits = new Map<string, Array<{ item: LaneCard; at: number; sha: string }>>();
   const repoSections: StorySection[] = [];
@@ -256,7 +274,9 @@ export function areaStory(area: BoardArea, options: AreaStoryOptions = {}): Area
       const item = repo.cards[index];
       if (!item) return;
       const shown = compact(item);
-      const key = (commit.steps ?? []).find((id) => stepKeys.has(id));
+      const owners = stepByCommit.get(commitKey(repo.repo.repo, commit.sha));
+      const key = commit.steps?.length ? commit.steps.find((id) => stepKeys.has(id))
+        : owners?.size === 1 ? [...owners][0] : undefined;
       if (key) stepCommits.set(key, [...(stepCommits.get(key) ?? []), { item: shown, at: Date.parse(commit.at) || 0, sha: commit.sha.slice(0, 7) }]);
       else rest.push(shown);
     });
@@ -300,15 +320,17 @@ export function areaStory(area: BoardArea, options: AreaStoryOptions = {}): Area
     }));
     const commits = [...(stepCommits.get(step.key) ?? [])].sort((a, b) => b.at - a.at);
     const items = [...cards, ...files, ...commits.map((entry) => entry.item)];
+    const { label, title } = stepLabel(step.text);
+    const pictureLabel = label ?? /^([A-Z]{2,}(?:-[A-Za-z]+)*):\s/.exec(title)?.[1];
+    const pictures = groupPictures(items.filter(isPictureItem), pictureLabel);
     const tickAt = ticked.get(step.key);
     const commitAt = commits[0]?.at;
     const doneAt = step.done ? Math.max(tickAt ?? 0, commitAt ?? 0) || undefined : undefined;
     const fresh = items.filter(isFreshItem).length + (area.data.freshStepKey === step.key ? 1 : 0);
     const heading = step.parent ? steps.find((entry) => entry.key === step.parent) : undefined;
-    const { label, title } = stepLabel(step.text);
     const short = storyHeading(step.text);
     return {
-      id: stepEntryId(step.key), group, kind: 'step', state, title, text: step.text, stepKey: step.key, done: step.done, items,
+      id: stepEntryId(step.key), group, kind: 'step', state, title, text: step.text, stepKey: step.key, done: step.done, items, pictures,
       ...(short.cut ? { headline: short.text } : {}),
       ...(label ? { label } : {}),
       ...(step.detail ? { detail: step.detail } : {}),
@@ -316,7 +338,7 @@ export function areaStory(area: BoardArea, options: AreaStoryOptions = {}): Area
       ...(step.rev !== undefined ? { rev: step.rev } : {}),
       ...(doneAt ? { doneAt } : {}),
       ...(commits[0] ? { sha: commits[0].sha } : {}),
-      meta: [...holdsText(items), doneAt ? `done ${dayText(doneAt)}` : ''].filter(Boolean).join(' · '),
+      meta: [...holdsText(items, pictures), doneAt ? `done ${dayText(doneAt)}` : ''].filter(Boolean).join(' · '),
       fresh,
     };
   };

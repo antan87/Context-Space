@@ -121,7 +121,7 @@ const PAN_STEP = 96;
 const BOARD_NODE = '.react-flow__node, [data-board-node]';
 const nodeById = (id: string) => {
   const quoted = id.replace(/["\\]/g, '\\$&');
-  return `.react-flow__node[data-id="${quoted}"], [data-board-node][data-id="${quoted}"]`;
+  return `.react-flow__node[data-id="${quoted}"], [data-board-node][data-id="${quoted}"], [data-board-node][data-story-aliases~="${encodeURIComponent(id)}"]`;
 };
 /** How many frames a jump from the Board index waits for the card to be drawn in its Area, before it gives up. */
 const JUMP_FRAMES = 30;
@@ -421,7 +421,8 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
       return;
     }
     opener.current = from ?? pressedLink.current;
-    const node = opener.current?.closest(BOARD_NODE)?.getAttribute('data-id');
+    const openerNode = opener.current?.closest(BOARD_NODE);
+    const node = target.card && openerNode?.matches(nodeById(target.card)) ? target.card : openerNode?.getAttribute('data-id');
     const label = opener.current?.getAttribute('aria-label') ?? (opener.current instanceof HTMLAnchorElement ? opener.current.textContent?.trim() : null);
     openerWas.current = node && label ? { node, label } : null;
     requests.current += 1;
@@ -1149,13 +1150,12 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
   const lastReadCard = useRef<string | null>(null);
   /** A card's own control: the one the keyboard goes to */
   const findCardControl = useCallback((cardId: string) => {
-    const nodeEl = Array.from(areaCanvasContainer?.querySelectorAll<HTMLElement>(BOARD_NODE) ?? []).find((el) => el.dataset.id === cardId);
+    const nodeEl = areaCanvasContainer?.querySelector<HTMLElement>(nodeById(cardId));
     return nodeEl ? (firstControl(nodeEl, 'button') ?? firstControl(nodeEl)) : null;
   }, [areaCanvasContainer]);
   const findOpener = useCallback((was: { node: string; label: string }) => {
     const container = stepped ? areaCanvasContainer : stageContainer;
-    const nodeEl = Array.from(container?.querySelectorAll<HTMLElement>(BOARD_NODE) ?? [])
-      .find((el) => el.dataset.id === was.node);
+    const nodeEl = container?.querySelector<HTMLElement>(nodeById(was.node));
     if (!nodeEl) return null;
     return nodeEl.querySelector<HTMLElement>(`[aria-label="${was.label.replace(/["\\]/g, '\\$&')}"]`)
       ?? Array.from(nodeEl.querySelectorAll<HTMLAnchorElement>('a')).find((a) => a.textContent?.trim() === was.label)
@@ -1663,13 +1663,13 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
   useLayoutEffect(() => {
     const nodes = areaCanvasContainer?.querySelectorAll<HTMLElement>(BOARD_NODE) ?? [];
     for (const el of Array.from(nodes)) {
-      if (highlightedNode && el.dataset.id === highlightedNode.id) {
+      if (highlightedNode && el.matches(nodeById(highlightedNode.id))) {
         el.setAttribute('data-highlighted', 'true');
       } else if (el.hasAttribute('data-highlighted')) {
         el.removeAttribute('data-highlighted');
       }
     }
-  }, [highlightedNode, areaCanvasContainer, areaNodes]);
+  }, [highlightedNode, areaCanvasContainer, areaNodes, storyEntry]);
 
   // Whenever the reader shows or navigates to a card or picture, ensure its containing row on the canvas
   // is unfolded at the right page so all items/pictures in that row are visible, and highlight the card.
@@ -1731,7 +1731,7 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
     const nodes = container.querySelectorAll<HTMLElement>(BOARD_NODE);
     for (const el of Array.from(nodes)) {
       const id = el.dataset.id;
-      if (reader && id && id === activeReaderCardId) el.setAttribute('data-reader-open', 'true');
+      if (reader && activeReaderCardId && el.matches(nodeById(activeReaderCardId))) el.setAttribute('data-reader-open', 'true');
       else el.removeAttribute('data-reader-open');
       if (!threadSelectedId || !threadChain || reader) {
         el.removeAttribute('data-thread');
@@ -1805,7 +1805,7 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
 
     // A question seen in a peek still needs to be kept before its index jump lands.
     const keepQuestion = story && pendingJump.nodeId.startsWith('decision:') && pendingJump.nodeId !== openRef.current.rowId;
-    const nodeEl = keepQuestion ? undefined : Array.from(
+    const nodeEl = keepQuestion ? undefined : areaCanvasContainer?.querySelector<HTMLElement>(nodeById(pendingJump.nodeId)) ?? Array.from(
       areaCanvasContainer?.querySelectorAll<HTMLElement>(BOARD_NODE) ?? [],
     ).find((el) => matchesTarget(el.dataset.id, pendingJump.nodeId));
 
@@ -1916,7 +1916,7 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
         const nodeEl = target.closest(BOARD_NODE);
         if (!nodeEl) return 'close';
         if (/react-flow__node-(fold|more|pager|step)(\s|$)/.test(nodeEl.getAttribute('class') ?? '')) return 'close';
-        if (activeReaderCardId !== null && nodeEl.getAttribute('data-id') === activeReaderCardId) return 'same';
+        if (activeReaderCardId !== null && nodeEl.matches(nodeById(activeReaderCardId)) && !target.closest('[data-story-variant]')) return 'same';
         return layout === 'large' || currentCovers ? 'close' : 'no';
       }
       // Level 0 overview (!stepped):
@@ -3011,6 +3011,8 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
                           kept={openRow}
                           keptId={storyEntry}
                           reveal={pendingJump && pendingJump.areaId === activeArea.id ? pendingJump.request : null}
+                          targetCard={pendingJump?.areaId === activeArea.id ? pendingJump.nodeId : activeReaderCardId}
+                          files={workspaceFiles ?? []}
                           width={areaCanvasSize.width}
                           onKeep={(entryId) => {
                             openRef.current = { rowId: entryId, page: 0 };

@@ -109,7 +109,7 @@ test.describe('a commit that names its plan step', () => {
     await expect(commitCard(page)).toHaveCount(1);
     expect(await countInStory(page, commitCard(page))).toBe(1);
     await showStoryEntry(page, `row:step:${SHIP.deploy}`);
-    await commitCard(page).locator('article').click({ position: { x: 12, y: 12 } });
+    await commitCard(page).getByRole('button', { name: 'Open ' + detail.subject, exact: true }).click();
     const header = page.getByRole('region', { name: 'Review', exact: true }).getByTestId('commit-header');
     await expect(header.getByTestId('commit-steps')).toContainText('Deploy the export to production');
     await expect(header.getByTestId('commit-steps')).toContainText('Ship it to customers');

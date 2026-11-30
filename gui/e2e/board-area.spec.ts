@@ -104,14 +104,17 @@ test.describe('Board cards', () => {
     await stepIntoArea(page);
     const canvas = board(page);
     const flow = canvas.getByRole('article', { name: 'Export flow' });
-    await expect(flow).toContainText('How a report becomes a CSV file.');
-    await expect(flow).toContainText('by claude');
     // The title names the picture; when the title is only the file's name, the description does.
     const picture = flow.getByRole('img', { name: 'Export flow' });
     await expect(picture).toHaveAttribute('src', /\/api\/workspace\/demo\/documents\/file\?name=docs%2Fexport%20flow\.png$/);
     await expect.poll(() => picture.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
-    await expect(canvas.getByRole('article', { name: 'screen.JPG' }).getByRole('img', { name: 'The export button, in its new place.' })).toBeAttached();
+    await expect(canvas.getByRole('article', { name: 'The export button, in its new place.' }).getByRole('img', { name: 'The export button, in its new place.' })).toBeAttached();
     expect(requested).toContain('docs/export flow.png');
+    // The tile shows what the picture is called. Full card details are available on opening it.
+    await flow.getByRole('button', { name: 'Open Export flow' }).click();
+    const about = canvas.locator('[data-board-reader] footer[aria-label="About this card"]');
+    await expect(about).toContainText('How a report becomes a CSV file.');
+    await expect(about).toContainText('by claude');
   });
 
   test('shows a kind of file, not a picture, for pages, PDFs, Markdown and the rest, and falls back to it for a picture that will not load', async ({ page }) => {
@@ -128,13 +131,22 @@ test.describe('Board cards', () => {
     await stepIntoArea(page);
     const canvas = board(page);
     await revealAll(page);
-    for (const [title, kind, path] of [['Overview page', 'HTML page', 'docs/overview.html'], ['The spec', 'PDF', 'docs/spec.pdf'], ['Notes in Markdown', 'Markdown', 'docs/notes.md'], ['The deck', 'File', 'docs/deck.pptx']]) {
-      const card = canvas.getByRole('article', { name: title });
-      await expect(card).toContainText(kind);
-      await expect(card).toContainText(path);
-      await expect(card.getByRole('img')).toHaveCount(0);
-      await expect(card.getByRole('button', { name: `Open ${title}` })).toBeVisible();
+    const made = canvas.getByRole('region', { name: 'Made in this step' });
+    for (const [title, path] of [['Overview page', 'docs/overview.html'], ['The spec', 'docs/spec.pdf'], ['Notes in Markdown', 'docs/notes.md']]) {
+      const row = made.getByRole('article', { name: title });
+      await expect(row).toContainText('Document');
+      await expect(row.getByRole('img')).toHaveCount(0);
+      await row.getByRole('button', { name: `Open ${title}` }).click();
+      const reader = canvas.locator('[data-board-reader]');
+      await expect(reader.getByText(path, { exact: true }).first()).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(reader).toHaveCount(0);
     }
+    const deck = canvas.getByRole('region', { name: 'Other files' }).getByRole('article', { name: 'The deck' });
+    await expect(deck).toContainText('File');
+    await expect(deck).toContainText('docs/deck.pptx');
+    await expect(deck.getByRole('img')).toHaveCount(0);
+    await expect(deck.getByRole('button', { name: 'Open The deck' })).toBeVisible();
     // The picture is tried, fails, and the card still says what the file is.
     const gone = canvas.getByRole('article', { name: 'A picture that is gone' });
     await expect(gone).toContainText('Picture');

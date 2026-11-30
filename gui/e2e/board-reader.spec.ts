@@ -234,9 +234,9 @@ test.describe('Board, reader', () => {
     const description = [...Array.from({ length: 6 }, (_, index) => `Line ${index + 1} of what the file is.`), 'END-OF-TEXT, see [the overview](overview.html).'].join('\n');
     await openBoard(page, [boardFileCard(5, 'docs/spec.md', { title: 'Spec with notes', description })]);
     const card = board(page).getByRole('article', { name: 'Spec with notes' });
-    // The card shows the start of it, and has no Read all: the end is read in the reader
+    // The document row opens the Reader where the complete note and its link can be read.
     await expect(card.getByRole('button', { name: /Read all/ })).toHaveCount(0);
-    await expect(card.getByRole('link', { name: 'the overview' })).toHaveAttribute('tabindex', '-1');
+    await expect(card.getByRole('link', { name: 'the overview' })).toHaveCount(0);
     await (await openerShown(page, 'Spec with notes')).click();
     const note = reader(page).locator('footer');
     // Closed it is one quiet row; More opens the cut end
@@ -1275,9 +1275,11 @@ test.describe('Board, reader', () => {
       expect(await canvasPosition(page, boardId(1))).toEqual(place);
       expect(await transformOf(page)).toEqual(view);
       await expect(reader(page)).toHaveCount(0);
-      // The link on a file card's description works the same way.
-      await expect(card(page, 'The design').getByRole('link', { name: /the queue design/ })).toHaveAttribute('href', 'https://example.com/queue');
-      await expect(card(page, 'The design').locator('strong')).toHaveText('bold');
+      // The document's description keeps its link and formatting in the Reader.
+      await (await openerShown(page, 'The design')).click();
+      const fileNote = reader(page).locator('footer');
+      await expect(fileNote.getByRole('link', { name: /the queue design/ })).toHaveAttribute('href', 'https://example.com/queue');
+      await expect(fileNote.locator('strong')).toHaveText('bold');
     });
 
     test('does not drag the card when a link is pressed and the pointer moves a little', async ({ page }) => {
