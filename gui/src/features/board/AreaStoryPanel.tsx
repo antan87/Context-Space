@@ -243,9 +243,9 @@ function StatusMark({ entry }: { entry: StoryEntry }) {
 const stateWords: Record<StoryEntry['state'], string> = { why: '', waiting: 'Waits for you: ', current: 'Now: ', next: 'Next up: ', open: '', done: 'Done: ', loose: '' };
 
 /** One entry of the list: its state, its whole short title (up to 3 lines) and one quiet line of what it holds. */
-function EntryButton({ entry, kept, shown, focusable, onKeep, onPeek, onFocusEntry, register }: {
+function EntryButton({ entry, kept, shown, focusable, onKeep, canPeek, onPeek, onFocusEntry, register }: {
   entry: StoryEntry; kept: boolean; shown: boolean; focusable: boolean;
-  onKeep: (id: string) => void; onPeek: (id: string | null) => void; onFocusEntry: (id: string) => void;
+  onKeep: (id: string) => void; canPeek: () => boolean; onPeek: (id: string) => void; onFocusEntry: (id: string) => void;
   register: (id: string, element: HTMLButtonElement | null) => void;
 }) {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -260,7 +260,10 @@ function EntryButton({ entry, kept, shown, focusable, onKeep, onPeek, onFocusEnt
     tabIndex={focusable ? 0 : -1}
     onClick={() => onKeep(entry.id)}
     onFocus={() => onFocusEntry(entry.id)}
-    onMouseEnter={() => { if (timer.current) clearTimeout(timer.current); timer.current = setTimeout(() => onPeek(entry.id), PEEK_MS); }}
+    onMouseEnter={() => {
+      if (timer.current) clearTimeout(timer.current);
+      if (canPeek()) timer.current = setTimeout(() => { if (canPeek()) onPeek(entry.id); }, PEEK_MS);
+    }}
     onMouseLeave={() => { if (timer.current) clearTimeout(timer.current); }}
     className={cn(
       'grid w-full grid-cols-[22px_minmax(0,1fr)] gap-x-2 gap-y-0.5 rounded-lg border border-transparent p-2 text-left outline-none transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring',
@@ -337,20 +340,21 @@ export function AreaStoryPanel({ area, story, kept, keptId, onKeep, width, revea
   const register = useCallback((id: string, element: HTMLButtonElement | null) => {
     if (element) buttons.current.set(id, element); else buttons.current.delete(id);
   }, []);
+  const storyRef = useRef<HTMLDivElement>(null);
   const stepRef = useRef<HTMLDivElement>(null);
   const detachedWithFocus = useRef(false);
   const stepSectionRef = useCallback((element: HTMLElement | null) => {
     if (!element) return;
     // React detaches the ref before removing the controls from the DOM.
     return () => {
-      if (element.contains(document.activeElement)) detachedWithFocus.current = true;
+      const active = document.activeElement;
+      // An answer in flight owns focus for this whole question view.
+      if (!element.hasAttribute('data-answer-focus') && element.contains(active)) detachedWithFocus.current = true;
     };
   }, []);
-  // No peek while the keyboard is on the step shown (its tick box, Now or Ask): a press there must act on the step the person focused,
-  // and the view under it must not turn into another step (AS1 fix 1, B1)
-  const peekAt = useCallback((id: string | null) => {
-    if (id !== null && stepRef.current?.contains(document.activeElement)) return;
-    setPeek(id);
+  // Keep the shown step while it holds focus or an answer is saving.
+  const canPeek = useCallback(() => {
+    return !stepRef.current?.contains(document.activeElement) && !storyRef.current?.hasAttribute('data-saving-answers');
   }, []);
 
   // A step kept from outside (a jump, Back) is shown alone on a narrow Board, so what was jumped to is there
@@ -423,7 +427,7 @@ export function AreaStoryPanel({ area, story, kept, keptId, onKeep, width, revea
           <span>{group.title}</span><span className="tabular-nums">{group.entries.length}</span>
         </div>}
         {group.entries.map((entry) => <EntryButton key={entry.id} entry={entry} kept={entry.id === keptId} shown={entry.id === shownId}
-          focusable={entry.id === keptId} onKeep={keep} onPeek={peekAt} onFocusEntry={(id) => { if (id !== keptId) setPeek(id); }} register={register} />)}
+          focusable={entry.id === keptId} onKeep={keep} canPeek={canPeek} onPeek={setPeek} onFocusEntry={(id) => { if (id !== keptId) setPeek(id); }} register={register} />)}
       </div>;
     })}
   </div>;
@@ -436,12 +440,12 @@ export function AreaStoryPanel({ area, story, kept, keptId, onKeep, width, revea
     ? <StoryStep key={viewKey} stepSectionRef={stepSectionRef} area={area} entry={shown} width={Math.max(0, (narrow ? width - 24 : width - STORY_LIST_WIDTH - 48))} peeking={shown.id !== keptId} back={back} files={files} choices={choices} choose={choose} />
     : <div className="p-6 text-[13px] text-muted-foreground">
       {back}
-      <h2 tabIndex={-1}>Nothing in this Area yet.</h2>
+      <h2 tabIndex={-1} data-row-fallback>Nothing in this Area yet.</h2>
       <p>Add a step or a note from the header.</p>
     </div>;
 
   return <AnchorsContext value={false}>
-    <div data-area-story data-columns={narrow ? 1 : 2} className={cn('absolute inset-0 grid min-h-0 bg-background', narrow ? 'grid-cols-1' : 'grid-cols-[320px_minmax(0,1fr)]')}>
+    <div ref={storyRef} data-area-story data-columns={narrow ? 1 : 2} className={cn('absolute inset-0 grid min-h-0 bg-background', narrow ? 'grid-cols-1' : 'grid-cols-[320px_minmax(0,1fr)]')}>
       {showList && <nav aria-label="Steps of this Area" className={cn('min-h-0 overflow-y-auto px-2 pb-6 pt-1', !narrow && 'border-r border-border/60')}
         onMouseLeave={() => setPeek(null)}
         onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setPeek(null); }}>

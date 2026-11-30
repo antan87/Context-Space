@@ -137,12 +137,54 @@ interface WaitingDecisionCardProps {
   checkpoint?: string;
 }
 
-/**
- * The keyboard after an answer: the decision it was on has left the board (or was put back, after a failure), and focus would fall to the page.
- * It goes to the card of the decision that follows, else of the first one that waits, else to the Now row's step or the row after the waiting card. The
- * layout is drawn again a frame or two after the plan changes, so this looks for a few frames; if the keyboard has been put somewhere else
- * meanwhile, it is left there.
- */
+/** A story answer hands focus to the replacement view when its question leaves. */
+function claimStoryAnswerFocus(question: HTMLElement, story: HTMLElement, dialog: Element | null) {
+  question.dataset.answerFocus = '';
+  const listeners = new AbortController();
+  let abandoned = false;
+  const observer = new MutationObserver(() => restore(true));
+  const stop = () => {
+    listeners.abort();
+    observer.disconnect();
+  };
+  const abandonOutside = (event: Event) => {
+    const target = event.target;
+    if (target instanceof Node && !question.contains(target) && !dialog?.contains(target)) {
+      abandoned = true;
+      stop();
+    }
+  };
+  const capture = { capture: true, signal: listeners.signal };
+  document.addEventListener('focusin', abandonOutside, capture);
+  document.addEventListener('pointerdown', abandonOutside, capture);
+
+  function restore(nextCard: boolean) {
+    if (abandoned || question.isConnected) return;
+    stop();
+    const active = document.activeElement;
+    if (!story.isConnected || (active !== document.body && !question.contains(active) && !dialog?.contains(active))) return;
+    const target = (nextCard ? story.querySelector<HTMLElement>('[data-testid^="decision-card-"]') : null)
+      ?? story.querySelector<HTMLElement>('[data-row-fallback]');
+    target?.focus({ preventScroll: true });
+  }
+
+  return {
+    abandoned: () => abandoned,
+    saved() {
+      if (abandoned) return;
+      // Observe the commit even if it removes the whole story.
+      if (question.isConnected) observer.observe(document.body, { childList: true, subtree: true });
+      else restore(false); // A live change has already replaced the question.
+    },
+    failed() {
+      delete question.dataset.answerFocus;
+      if (question.isConnected) stop();
+      else restore(false);
+    },
+  };
+}
+
+/** On the canvas the next card or Now row may need a few frames to draw. */
 function focusAfterAnswer(card: HTMLElement, nextTestId: string | null, ownKey: string | null) {
   const area = card.closest('#board-area') ?? document;
   let frames = 0;
@@ -151,8 +193,9 @@ function focusAfterAnswer(card: HTMLElement, nextTestId: string | null, ownKey: 
     return !active || active === document.body || !active.isConnected || document.querySelector('[data-testid="decision-dialog"]')?.contains(active) === true;
   };
   const attempt = () => {
-    if (!lost()) return;
+    if (!area.isConnected) return;
     frames += 1;
+    if (!lost()) return;
     const cards = Array.from(area.querySelectorAll<HTMLElement>('[data-testid^="decision-card-"]'));
     const target = (ownKey && cards.find((entry) => entry.dataset.testid === `decision-card-${ownKey}`))
       || (nextTestId && cards.find((entry) => entry.dataset.testid === nextTestId))
@@ -218,7 +261,7 @@ function useScrolls<T extends HTMLElement>(): [(el: T | null) => void, boolean, 
 }
 
 /** What answering a decision takes: its suggested answers, a free answer, and whether the last try failed. */
-function useDecisionAnswer({ decision, onAnswer }: WaitingDecisionCardProps) {
+function useDecisionAnswer({ decision, onAnswer, onLost }: WaitingDecisionCardProps) {
   const actions = useContext(BoardActionsContext);
   const [customAnswer, setCustomAnswer] = useState('');
   const [saving, setSaving] = useState(false);
@@ -238,11 +281,8 @@ function useDecisionAnswer({ decision, onAnswer }: WaitingDecisionCardProps) {
     return suggestedAnswers(decision.detail);
   }, [decision.suggested, decision.detail]);
 
-  /**
-   * `fromDialog`: the answer is not optimistic (the decision stays until the server has said yes), so a failure keeps the dialog open with
-   * the typed words and the keyboard where it was. A press on the card is optimistic: the decision leaves the board at once.
-   */
-  const refocus = useRef<HTMLElement | null>(null);
+  // Dialog and story answers wait for confirmation. Canvas answers pressed directly on the card are optimistic.
+  const refocus = useRef<(() => void) | null>(null);
   const sent = useRef(false);
   const dialogDecision = useRef<{ question: string; rev?: number; dbId?: string } | null>(null);
   const captureDialog = () => { dialogDecision.current = { question: decision.question, rev: decision.rev, dbId: actions?.planDbId }; };
@@ -250,9 +290,16 @@ function useDecisionAnswer({ decision, onAnswer }: WaitingDecisionCardProps) {
     const text = answer.trim();
     if (!text || saving) return;
     const active = document.activeElement as HTMLElement | null;
-    const hadFocus = Boolean(card && (card.contains(active) || document.querySelector('[data-testid="decision-dialog"]')?.contains(active)));
+    const dialog = active?.closest('[data-testid="decision-dialog"]') ?? null;
+    const question = card?.closest<HTMLElement>('[data-story-step]');
+    const focusedCard = card && ((question ?? card).contains(active) || dialog) ? card : null;
+    const story = question?.closest<HTMLElement>('[data-area-story]');
+    const storyFocus = focusedCard && question && story ? claimStoryAnswerFocus(question, story, dialog) : null;
+    if (story) story.dataset.savingAnswers = String(Number(story.dataset.savingAnswers ?? 0) + 1);
     const next = card?.nextElementSibling?.getAttribute('data-testid') ?? null;
-    if (fromDialog) refocus.current = active;
+    if (fromDialog) refocus.current = () => {
+      if (active?.isConnected && !storyFocus?.abandoned()) active.focus({ preventScroll: true });
+    };
     if (card) lastAnswerOnFrame.set(frameOf(card), performance.now());
     setSaving(true);
     sent.current = true;
@@ -268,22 +315,39 @@ function useDecisionAnswer({ decision, onAnswer }: WaitingDecisionCardProps) {
       };
       const ok = await onAnswer(decision.key, text, observed.question, fromDialog || observed.rev !== undefined ? options : undefined);
       if (!ok) { setError('Could not save answer.'); sent.current = false; }
-      if (ok && hadFocus) focusAfterAnswer(card!, next, null);
+      if (ok && storyFocus) storyFocus.saved();
+      else if (ok && focusedCard) focusAfterAnswer(focusedCard, next, null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save answer.');
       sent.current = false;
-      if (hadFocus && !fromDialog) focusAfterAnswer(card!, null, decision.key);
+      if (focusedCard && !fromDialog) {
+        if (!storyFocus) focusAfterAnswer(focusedCard, null, decision.key);
+        else refocus.current = () => {
+          if (focusedCard.isConnected && !storyFocus.abandoned() && document.activeElement === document.body) {
+            focusedCard.focus({ preventScroll: true });
+          }
+        };
+      }
     } finally {
+      if (story) {
+        const remaining = Number(story.dataset.savingAnswers) - 1;
+        if (remaining > 0) story.dataset.savingAnswers = String(remaining);
+        else delete story.dataset.savingAnswers;
+      }
+      if (!sent.current) {
+        storyFocus?.failed();
+        if (question && !question.isConnected && !storyFocus?.abandoned()) onLost?.();
+      }
       setSaving(false);
     }
   };
   // The keyboard stays on what it was on in the dialog while it saves and when the answer fails (the buttons are off for a moment)
   useEffect(() => {
     if (saving || !refocus.current) return;
-    const element = refocus.current;
+    const restore = refocus.current;
     refocus.current = null;
-    if (element.isConnected) element.focus({ preventScroll: true });
-  }, [saving]);
+    restore();
+  }, [saving, displayError]);
 
   return { actions, options, sent, customAnswer, setCustomAnswer, saving, displayError, dismissError: () => { setDismissed(failure); setError(null); }, submitAnswer, captureDialog };
 }

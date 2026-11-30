@@ -473,6 +473,105 @@ test.describe('a decision answered from the dialog', () => {
   });
 });
 
+test.describe('focus while an Area answer saves', () => {
+  async function startAnswer(page: Page, { split = true, reject = false } = {}) {
+    const tracker = await routeBoard(page, TWO());
+    const { promise: requested, resolve: requestSeen } = Promise.withResolvers<void>();
+    const { promise: held, resolve: release } = Promise.withResolvers<void>();
+    await page.route('**/api/workspace/demo/plan/decisions/*/answer', async (route) => {
+      requestSeen();
+      await held;
+      if (reject) return route.fulfill({ status: 409, json: { error: 'Conflict: the plan was changed in another session.' } });
+      return route.fallback();
+    }, { times: 1 });
+    await stepIn(page, split);
+    const first = page.getByTestId(/^decision-card-code-docs/).getByRole('group', { name: 'Suggested answers' }).getByRole('button').first();
+    const next = page.getByTestId(/^decision-card-which/);
+    await first.focus();
+    await page.keyboard.press('Enter');
+    await requested;
+    return { tracker, release, next };
+  }
+
+  test('hovering another step during an answer keeps the handoff on the next question', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.clock.install();
+    const { tracker, release, next } = await startAnswer(page, { split: false });
+    const shown = page.locator('[data-story-step]');
+    const question = await shown.getAttribute('data-story-step');
+    let shownWhileSaving: string | null;
+    try {
+      await expect(page.locator('body')).toBeFocused();
+      await page.locator('[data-area-story][data-columns="2"] [data-story-entry="row:step:c1-bug"]').hover();
+      await page.clock.runFor(250);
+      shownWhileSaving = await shown.getAttribute('data-story-step');
+    } finally {
+      release();
+    }
+    await expect(page.locator(':focus')).toHaveAttribute('data-testid', /^decision-card-which/);
+    await expect(next).toBeFocused();
+    expect(shownWhileSaving).toBe(question);
+    await expect(shown).toHaveAttribute('data-story-step', /^decision:which/);
+    expect(tracker.answers).toHaveLength(1);
+  });
+
+  test('a rejected answer returns focus to the heading after a live question edit', async ({ page }) => {
+    await page.clock.install();
+    const { tracker, release } = await startAnswer(page, { reject: true });
+    const changed = 'Should we bring Code and Docs back?';
+    const heading = page.getByRole('heading', { name: changed, exact: true });
+    try {
+      const ask = page.getByRole('button', { name: 'Ask about this', exact: true });
+      await ask.focus();
+      await expect(ask).toBeFocused();
+      tracker.setDecisions([decision(changed, { suggested: ['Yes', 'No'] }), TWO()[1]!]);
+      await page.clock.fastForward(31_000);
+      await expect(heading).toBeVisible();
+      await expect(page.getByTestId(/^decision-card-code-docs/)).toHaveCount(0);
+    } finally {
+      release();
+    }
+    await expect(heading).toBeFocused();
+    await expect(page.getByRole('article', { name: 'Waits for you' }).getByRole('status')).toContainText('answer not sent');
+  });
+
+  test('focus on Ask about this follows the saved answer to the next question card', async ({ page }) => {
+    const { tracker, release, next } = await startAnswer(page);
+    try {
+      const ask = page.getByRole('button', { name: 'Ask about this', exact: true });
+      await ask.focus();
+      await expect(ask).toBeFocused();
+    } finally {
+      release();
+    }
+    await expect(next).toBeFocused();
+    expect(tracker.answers).toHaveLength(1);
+  });
+
+  for (const moveFocus of [true, false]) {
+    test(moveFocus ? 'focus elsewhere followed by a press on question text abandons the handoff' : 'a press outside the question without moving focus abandons the handoff', async ({ page }) => {
+      const { tracker, release, next } = await startAnswer(page);
+      const body = page.locator('body');
+      try {
+        if (moveFocus) {
+          const board = page.getByRole('button', { name: 'Board ›', exact: true });
+          await board.focus();
+          await expect(board).toBeFocused();
+        }
+        await page.getByRole('heading', { name: moveFocus ? 'Why it is asked' : AREA, exact: true }).click();
+        await expect(body).toBeFocused();
+      } finally {
+        release();
+      }
+      await expect(next).toBeVisible();
+      // Let the replacement paint before checking for a late handoff.
+      await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      await expect(body).toBeFocused();
+      expect(tracker.answers).toHaveLength(1);
+    });
+  }
+});
+
 const LONG_DETAIL = [
   '# Background summary',
   '',
