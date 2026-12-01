@@ -1,7 +1,12 @@
+import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from './fixtures';
 import type { Locator, Page } from '@playwright/test';
 import { frame, PING, PICTURE, STREAM_HEAD, terminal } from './boardHelpers';
 import { checkpoint, planFile, step } from './planData';
+
+const readerOf = (docs: Locator) => docs.locator('[data-documents-reader]');
+const navRail = (docs: Locator) => docs.locator('[data-documents-nav-rail]');
+const navFile = (docs: Locator, path: string) => navRail(docs).locator(`button[data-doc-nav-path="${path}"]`);
 
 const OLD = {
   id: 'old',
@@ -229,6 +234,22 @@ async function mockCatalogAndPreviews(page: Page, wsId = 'demo', getCatalog = ()
   );
 }
 
+async function expectPlaceholderFits(search: Locator) {
+  await expect.poll(() => search.evaluate((el) => {
+    const input = el as HTMLInputElement;
+    const style = getComputedStyle(input);
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    const padLeft = parseFloat(style.paddingLeft) || 0;
+    const padRight = parseFloat(style.paddingRight) || 0;
+    const available = input.clientWidth - padLeft - padRight;
+    if (!ctx) return input.scrollWidth <= input.clientWidth + 1;
+    ctx.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    const textWidth = ctx.measureText(input.placeholder).width;
+    return textWidth <= available + 1 && input.scrollWidth <= input.clientWidth + 1;
+  })).toBe(true);
+}
+
 async function assertReadableAndPressable(region: Locator) {
   const issues = await region.evaluate((root) => {
     const smallText: string[] = [];
@@ -320,20 +341,7 @@ test.describe('Documents page', () => {
 
     const search = docs.getByPlaceholder('Find a document by title, words or path');
     await expect(search).toBeVisible();
-    const searchFits = await search.evaluate((el) => {
-      const input = el as HTMLInputElement;
-      const style = getComputedStyle(input);
-      const canvas = document.createElement('canvas');
-      const ctx = canvas.getContext('2d');
-      const padLeft = parseFloat(style.paddingLeft) || 0;
-      const padRight = parseFloat(style.paddingRight) || 0;
-      const available = input.clientWidth - padLeft - padRight;
-      if (!ctx) return input.scrollWidth <= input.clientWidth + 1;
-      ctx.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
-      const textWidth = ctx.measureText(input.placeholder).width;
-      return textWidth <= available + 1 && input.scrollWidth <= input.clientWidth + 1;
-    });
-    expect(searchFits).toBe(true);
+    await expectPlaceholderFits(search);
 
     // Search inside a subfolder, then click a breadcrumb -> exits search and navigates cleanly
     await docs.getByRole('button', { name: /^design\b/ }).click();
@@ -348,8 +356,6 @@ test.describe('Documents page', () => {
     // Open PLAN.md in reader, follow internal Markdown link, and Escape returns focus to original opener
     const planCard = docs.locator('button[data-doc-path="PLAN.md"]').last();
     await planCard.click();
-    const openBtn = docs.locator('aside').getByRole('button', { name: 'Open in reader', exact: true });
-    await openBtn.click();
 
     const reader = docs.locator('[data-documents-reader]');
     await expect(reader).toBeVisible();
@@ -369,42 +375,66 @@ test.describe('Documents page', () => {
 
     await page.keyboard.press('Escape');
     await expect(reader).toHaveCount(0);
-    await expect(openBtn).toBeFocused();
+    await expect(planCard).toBeFocused();
   });
 
-  test('Ask in CLI keeps Documents open beside chat and prefills the active AI session', async ({ page }) => {
-    const sent: string[] = [];
-    const claudeTerm = { ...terminal, target: 'claude', label: 'claude' };
-    await page.addInitScript(() => {
-      localStorage.setItem('contextspace_chat_layout_v1', JSON.stringify({ hidden: true, percent: 48 }));
-    });
-    await page.route('**/api/terminals/bootstrap', (route) => route.fulfill({ json: { token: 'test-token', expiresAt: Date.now() + 300_000 } }));
-    await page.route('**/api/terminals/running', (route) => route.fulfill({ json: { terminals: [claudeTerm] } }));
-    await page.route('**/api/terminals/demo/status', (route) => route.fulfill({
-      json: { available: true, sessions: [claudeTerm], targets: [{ id: 'claude', name: 'Claude', available: true, reason: null }] },
-    }));
-    await page.routeWebSocket('**/ws/terminal', (socket) => {
-      socket.onMessage((msg) => {
-        const parsed = JSON.parse(String(msg));
-        if (parsed.type === 'attach') {
-          socket.send(JSON.stringify({ type: 'ready', terminal: claudeTerm, truncated: false }));
-          socket.send(JSON.stringify({ type: 'replayed' }));
-        } else if (parsed.type === 'input' && typeof parsed.data === 'string') {
-          sent.push(parsed.data);
-        }
+  for (const expanded of [false, true]) {
+    test(`Ask in CLI shows and prefills chat from the ${expanded ? 'expanded editor' : 'inline reader'}`, async ({ page }) => {
+      const sent: string[] = [];
+      const claudeTerm = { ...terminal, target: 'claude', label: 'claude' };
+      await page.addInitScript(() => {
+        localStorage.setItem('contextspace_chat_layout_v1', JSON.stringify({ hidden: true, percent: 48 }));
       });
+      await page.route('**/api/terminals/bootstrap', (route) => route.fulfill({ json: { token: 'test-token', expiresAt: Date.now() + 300_000 } }));
+      await page.route('**/api/terminals/running', (route) => route.fulfill({ json: { terminals: [claudeTerm] } }));
+      await page.route('**/api/terminals/demo/status', (route) => route.fulfill({
+        json: { available: true, sessions: [claudeTerm], targets: [{ id: 'claude', name: 'Claude', available: true, reason: null }] },
+      }));
+      await page.routeWebSocket('**/ws/terminal', (socket) => {
+        socket.onMessage((msg) => {
+          const parsed = JSON.parse(String(msg));
+          if (parsed.type === 'attach') {
+            socket.send(JSON.stringify({ type: 'ready', terminal: claudeTerm, truncated: false }));
+            socket.send(JSON.stringify({ type: 'replayed' }));
+          } else if (parsed.type === 'input' && typeof parsed.data === 'string') {
+            sent.push(parsed.data);
+          }
+        });
+      });
+      if (expanded) await createMutableDocsStore().install(page);
+      else await mockCatalogAndPreviews(page);
+      await page.goto('/#/workspaces/demo/documents');
+
+      const docs = docsRegion(page);
+      const reader = readerOf(docs);
+      const overlay = page.getByTestId('document-viewer-expanded');
+      const title = expanded ? 'draft-ask.md' : 'PLAN.md';
+      const draft = '# In progress beside chat';
+      if (expanded) {
+        await docs.getByTestId('new-document-button').click();
+        const create = page.getByRole('dialog', { name: 'New document' });
+        await create.getByLabel('File name').fill(title);
+        await create.getByRole('button', { name: 'Create & edit' }).click();
+        await reader.getByRole('button', { name: 'Expand document' }).click();
+        await overlay.getByTestId('document-editor').locator('textarea').fill(draft);
+        await overlay.getByRole('button', { name: 'Ask in CLI' }).click();
+      } else {
+        await docs.locator('button[data-doc-path="PLAN.md"]').last().click();
+        await reader.getByRole('button', { name: 'Ask in CLI' }).click();
+      }
+
+      await expect(page).toHaveURL(/#\/workspaces\/demo\/documents$/);
+      const chat = page.getByRole('region', { name: 'CLI Chat', exact: true });
+      await expect(chat).toBeVisible();
+      await expect.poll(() => sent.join('')).toContain(`About ${title}`);
+      await expect(overlay).toHaveCount(0);
+      await expect(reader).toBeVisible();
+      if (expanded) {
+        await expect(reader.getByTestId('document-editor').locator('textarea')).toHaveValue(draft);
+        await expect(chat.locator('.xterm-helper-textarea')).toBeFocused();
+      }
     });
-    await mockCatalogAndPreviews(page);
-    await page.goto('/#/workspaces/demo/documents');
-
-    const docs = docsRegion(page);
-    await docs.locator('button[data-doc-path="PLAN.md"]').last().click();
-    await docs.locator('aside').getByRole('button', { name: 'Ask in CLI' }).click();
-
-    await expect(page).toHaveURL(/#\/workspaces\/demo\/documents$/);
-    await expect(page.getByRole('region', { name: 'CLI Chat', exact: true })).toBeVisible();
-    await expect.poll(() => sent.join('')).toContain('About PLAN.md');
-  });
+  }
 
   test('steps into folders, loads 16:9 pictures, and navigates back via breadcrumbs', async ({ page }) => {
     await mockCatalogAndPreviews(page);
@@ -426,33 +456,177 @@ test.describe('Documents page', () => {
     await expect(crumbs.getByRole('button', { name: 'All folders' })).toHaveAttribute('aria-current', 'page');
   });
 
-  test('selects doc for side preview at 1440x900, opens reader, and Escape returns focus to opener', async ({ page }) => {
+  test('opens documents in one click with full-width cards and persistent navigation', async ({ page }) => {
     await mockCatalogAndPreviews(page);
     await page.goto('/#/workspaces/demo/documents');
     const docs = docsRegion(page);
-
+    const list = docs.locator('section[aria-label="Documents list"]');
     const planCard = docs.locator('button[data-doc-path="PLAN.md"]').last();
+    await expect(planCard).toBeVisible();
+    await expect(readerOf(docs)).toHaveCount(0);
+    await expect(navRail(docs)).toHaveCount(0);
+    const [pageBox, listBox] = await Promise.all([docs.boundingBox(), list.boundingBox()]);
+    expect(listBox!.width).toBeGreaterThan(pageBox!.width - 4);
+
     await planCard.click();
-    await expect(planCard).toHaveAttribute('aria-pressed', 'true');
+    const reader = readerOf(docs);
+    const rail = navRail(docs);
+    await expect(reader.getByRole('heading', { name: 'Live preview for PLAN.md', exact: true })).toBeVisible();
+    await expect(reader.getByRole('button', { name: 'Ask in CLI' })).toBeVisible();
+    await expect(rail).toBeVisible();
+    await expect(navFile(docs, 'PLAN.md')).toHaveAttribute('aria-current', 'page');
+    await expect(reader.getByRole('button', { name: 'Open in reader' })).toHaveCount(0);
+    const [readerBox, railBox, bodyBox] = await Promise.all([
+      reader.boundingBox(), rail.boundingBox(), reader.locator('[data-document-scroll]').boundingBox(),
+    ]);
+    expect(railBox!.width).toBeGreaterThanOrEqual(250);
+    expect(bodyBox!.width).toBeGreaterThan(readerBox!.width * 0.7);
+    expect(bodyBox!.x).toBeGreaterThanOrEqual(railBox!.x + railBox!.width - 1);
 
-    const previewPane = docs.locator('aside');
-    await expect(previewPane).toBeVisible();
-    await expect(previewPane).toContainText('Live preview for PLAN.md');
-    await expect(previewPane.getByRole('button', { name: 'Ask in CLI' })).toBeVisible();
+    await navFile(docs, 'AGENTS.md').click();
+    await expect(reader.getByRole('heading', { name: 'Live preview for AGENTS.md', exact: true })).toBeVisible();
+    await expect(navFile(docs, 'AGENTS.md')).toHaveAttribute('aria-current', 'page');
+    await expect(navFile(docs, 'PLAN.md')).not.toHaveAttribute('aria-current', 'page');
 
-    const openBtn = previewPane.getByRole('button', { name: 'Open in reader', exact: true });
-    await openBtn.click();
+    await rail.getByRole('button', { name: 'Hide document navigation' }).click();
+    await expect(rail).toBeHidden();
+    const showRail = reader.getByRole('button', { name: 'Show document navigation' });
+    await expect(showRail).toBeFocused();
+    await showRail.click();
+    await expect(rail).toBeVisible();
+    await expect(rail.getByRole('button', { name: 'Hide document navigation' })).toBeFocused();
+    await expect(reader.getByRole('heading', { name: 'Live preview for AGENTS.md', exact: true })).toBeVisible();
 
-    const reader = docs.locator('[data-documents-reader]');
-    await expect(reader).toBeVisible();
-    await expect(reader).toContainText('Live preview for PLAN.md');
-    await expect(reader.getByRole('button', { name: 'Close document' })).toBeFocused();
-
-    await page.keyboard.press('Escape');
+    await rail.getByRole('button', { name: 'Close document' }).click();
     await expect(reader).toHaveCount(0);
-    await expect(openBtn).toBeFocused();
-
+    await expect(planCard).toBeFocused();
     await assertReadableAndPressable(docs);
+
+    // Search result, Changed lately, and picture cards all use the same direct route.
+    const search = docs.getByRole('searchbox');
+    await search.fill('SQLite');
+    await docs.locator('button[data-doc-path="design/plans/workspace-db.md"]').click();
+    await expect(rail).toContainText('Search results');
+    await expect(reader.getByRole('heading', { name: 'Live preview for design/plans/workspace-db.md', exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(search).toHaveValue('SQLite');
+    await docs.getByRole('button', { name: 'Clear search', exact: true }).click();
+    await docs.locator('button[data-doc-path="PLAN.md"]').first().click();
+    await expect(reader.getByRole('heading', { name: 'Live preview for PLAN.md', exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await docs.getByRole('button', { name: /^board-pictures/ }).click();
+    const picture = docs.locator('button[data-doc-path="board-pictures/root-1440.png"]');
+    await picture.click();
+    await expect(reader.getByRole('img', { name: 'board-pictures/root-1440.png' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(picture).toBeFocused();
+  });
+
+  test('header Search while reading with the Wide rail collapsed opens the matching grid and keeps focus', async ({ page }) => {
+    await mockCatalogAndPreviews(page);
+    await page.goto('/#/workspaces/demo/documents');
+    const docs = docsRegion(page);
+    const reader = readerOf(docs);
+    await docs.locator('button[data-doc-path="PLAN.md"]').last().click();
+    await expect(reader.getByRole('heading', { name: 'Live preview for PLAN.md' })).toBeVisible();
+    const rail = navRail(docs);
+    await expect(rail).toBeVisible();
+    await rail.getByRole('button', { name: 'Hide document navigation' }).click();
+    await expect(rail).toHaveCount(0);
+
+    const search = docs.getByRole('searchbox');
+    await search.pressSequentially('S');
+    await expect(reader).toHaveCount(0);
+    await expect(search).toBeFocused();
+    await page.keyboard.type('QLite');
+    await expect(search).toHaveValue('SQLite');
+    const list = docs.getByRole('region', { name: 'Documents list' });
+    await expect(list.getByRole('heading', { name: 'Found 1', exact: true })).toBeVisible();
+    await expect(list.locator('button[data-doc-path="design/plans/workspace-db.md"]')).toBeVisible();
+    await expect(search).toBeFocused();
+  });
+
+  test('header Search while reading with the Wide rail visible lists only matches and shows when there are none', async ({ page }) => {
+    await mockCatalogAndPreviews(page);
+    await page.goto('/#/workspaces/demo/documents');
+    const docs = docsRegion(page);
+    const reader = readerOf(docs);
+    await docs.locator('button[data-doc-path="AGENTS.md"]').last().click();
+    await expect(reader.getByRole('heading', { name: 'Live preview for AGENTS.md' })).toBeVisible();
+    const rail = navRail(docs);
+    await expect(rail).toBeVisible();
+    await expect(navFile(docs, 'AGENTS.md')).toBeVisible();
+
+    const search = docs.getByRole('searchbox');
+    await search.fill('zzzznotfound');
+    await expect(rail.getByText('Search results', { exact: true })).toBeVisible();
+    await expect(navFile(docs, 'AGENTS.md')).toHaveCount(0);
+    await expect(rail.getByText('No matching documents', { exact: true })).toBeVisible();
+    await expect(reader.getByRole('heading', { name: 'Live preview for AGENTS.md' })).toBeVisible();
+
+    await search.fill('SQLite');
+    await expect(rail.locator('[data-doc-nav-path]')).toHaveCount(1);
+    await expect(navFile(docs, 'design/plans/workspace-db.md')).toBeVisible();
+    await expect(rail.getByText('No matching documents', { exact: true })).toHaveCount(0);
+  });
+
+  for (const theme of ['light', 'dark'] as const) {
+    test(`Documents cards and reader navigation meet Axe checks in ${theme}`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme: theme });
+      await mockCatalogAndPreviews(page);
+      await page.goto('/#/workspaces/demo/documents');
+      const docs = docsRegion(page);
+      const card = docs.locator('button[data-doc-path="PLAN.md"]').last();
+      await expect(card).toBeVisible();
+      const check = () => new AxeBuilder({ page }).include('[data-documents-page]')
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+      expect((await check()).violations).toEqual([]);
+
+      await card.click();
+      await expect(navRail(docs)).toBeVisible();
+      await expect(readerOf(docs).getByRole('heading', { name: 'Live preview for PLAN.md', exact: true })).toBeVisible();
+      expect((await check()).violations).toEqual([]);
+    });
+  }
+
+  test('ordinary pictures, PDFs and Office formats show no read-only notice and Office files offer Download directly', async ({ page }) => {
+    const ordinary = [
+      { path: 'example.png', kind: 'image' },
+      { path: 'example.pdf', kind: 'pdf' },
+      { path: 'example.docx', kind: 'download' },
+      { path: 'example.pptx', kind: 'download' },
+    ];
+    await mockCatalogAndPreviews(page, 'demo', () => buildSampleCatalog({
+      extraItems: ordinary.map(item => ({
+        ...item,
+        name: item.path,
+        folder: '',
+        title: item.path,
+        size: 100,
+        modifiedAt: hoursAgo(1),
+        editable: false,
+        readOnlyReason: 'Only text, markdown, and HTML documents can be edited directly.',
+      })),
+    }));
+    await page.goto('/#/workspaces/demo/documents');
+    const docs = docsRegion(page);
+    const reader = readerOf(docs);
+    for (const item of ordinary) {
+      await docs.locator(`button[data-doc-path="${item.path}"]`).click();
+      await expect(reader).toBeVisible();
+      if (item.kind === 'image') {
+        await expect(reader.getByRole('img', { name: item.path })).toBeVisible();
+      } else if (item.kind === 'pdf') {
+        await expect(reader.locator('iframe')).toBeVisible();
+      } else {
+        const download = reader.getByRole('link', { name: 'Download', exact: true });
+        await expect(download).toBeVisible();
+        await expect(download).toHaveAttribute('download', item.path);
+      }
+      await expect(reader.getByTestId('reader-readonly-reason')).toHaveCount(0);
+      await page.keyboard.press('Escape');
+      await expect(reader).toHaveCount(0);
+    }
   });
 
   test('searches across folders, refreshes via SSE files event without window focus, and skips fetches while hidden', async ({ page }) => {
@@ -577,7 +751,7 @@ test.describe('Documents page', () => {
 
     // Open reader first so Escape would close it if the hidden page still listened
     await docs.locator('button[data-doc-path="PLAN.md"]').last().click();
-    await docs.getByTestId('open-in-reader').click();
+
     await expect(docs.locator('[data-documents-reader]')).toBeVisible();
 
     await workspaceNav(page).getByRole('link', { name: 'Board', exact: true }).click();
@@ -627,9 +801,8 @@ test.describe('Documents page', () => {
     await expect(docs).toBeVisible();
 
     // Expand PLAN.md in reader -> switch to Board via Ctrl+1
-    await docs.locator('button[data-doc-path="PLAN.md"]').last().click();
-    const openBtn = docs.locator('aside').getByRole('button', { name: 'Open in reader', exact: true });
-    await openBtn.click();
+    const planCard = docs.locator('button[data-doc-path="PLAN.md"]').last();
+    await planCard.click();
     const reader = docs.locator('[data-documents-reader]');
     await reader.getByRole('button', { name: 'Expand document' }).click();
 
@@ -656,7 +829,7 @@ test.describe('Documents page', () => {
     await expect(expanded).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(reader).toHaveCount(0);
-    await expect(openBtn).toBeFocused();
+    await expect(planCard).toBeFocused();
 
     // Navigate Overview -> Docs, expand a picture by clicking it inside the reader, then browser Back
     await workspaceNav(page).getByRole('link', { name: 'Overview', exact: true }).click();
@@ -664,7 +837,6 @@ test.describe('Documents page', () => {
     await docsLink.click();
     await docs.getByRole('button', { name: /^board-pictures\b/ }).click();
     await docs.locator('button[data-doc-path="board-pictures/root-1440.png"]').click();
-    await openBtn.click();
     await reader.getByRole('button', { name: 'View full screen' }).click();
     await expect(expanded).toBeVisible();
     expect(await page.evaluate(() => document.body.style.overflow)).toBe('hidden');
@@ -712,7 +884,7 @@ test.describe('Documents page', () => {
     const docs = docsRegion(page);
 
     await docs.locator('button[data-doc-path="design/mocks/documents.html"]').last().click();
-    await docs.locator('aside').getByRole('button', { name: 'Open in reader', exact: true }).click();
+
     const reader = docs.locator('[data-documents-reader]');
     await expect(reader).toBeVisible();
 
@@ -746,7 +918,7 @@ test.describe('Documents page', () => {
     const docs = docsRegion(page);
 
     await docs.locator('button[data-doc-path="PLAN.md"]').last().click();
-    await docs.locator('aside').getByRole('button', { name: 'Open in reader', exact: true }).click();
+
     const reader = docs.locator('[data-documents-reader]');
     await expect(reader).toBeVisible();
 
@@ -755,7 +927,7 @@ test.describe('Documents page', () => {
     await expect(reader).toContainText('Live preview for design/plans/workspace-db.md');
 
     await page.setViewportSize({ width: 800, height: 800 });
-    await expect(docs.locator('aside')).toBeHidden();
+    await expect(navRail(docs)).toBeHidden();
 
     await page.keyboard.press('Escape');
     await expect(reader).toHaveCount(0);
@@ -786,9 +958,9 @@ test.describe('Documents page', () => {
     const docs = docsRegion(page);
     await expect(docs).toBeVisible();
     await docs.locator('button[data-doc-path="PLAN.md"]').last().click();
-    const previewPane = docs.locator('aside');
+    const previewPane = readerOf(docs);
     await expect(previewPane).toContainText('Live preview for PLAN.md');
-    await expect(previewPane.getByRole('button', { name: 'Open in reader' })).toBeVisible();
+    await expect(previewPane.getByRole('button', { name: 'Edit document' })).toHaveCount(0);
     await expect(previewPane.getByRole('button', { name: 'Ask in CLI' })).toHaveCount(0);
   });
 });
@@ -822,7 +994,8 @@ test.describe('Documents page in 1100x700 Split mode', () => {
     const chat = page.getByRole('region', { name: 'CLI Chat', exact: true });
     await expect(docs).toBeVisible();
     await expect(chat).toBeVisible();
-    await expect(docs.locator('aside')).toBeHidden();
+    await expect(navRail(docs)).toBeHidden();
+    await expectPlaceholderFits(docs.getByRole('searchbox'));
 
     const overflow = await docs.evaluate((el) => el.scrollWidth > el.clientWidth + 1);
     expect(overflow).toBe(false);
@@ -832,6 +1005,11 @@ test.describe('Documents page in 1100x700 Split mode', () => {
 
     const reader = docs.locator('[data-documents-reader]');
     await expect(reader).toBeVisible();
+    await reader.getByRole('button', { name: 'Browse documents in folder' }).click();
+    const navigation = page.getByRole('dialog', { name: 'Workspace documents' });
+    await expect(navigation).toBeVisible();
+    await navigation.getByRole('button', { name: /Workspace agent guide/ }).click();
+    await expect(reader.getByRole('heading', { name: 'Live preview for AGENTS.md', exact: true })).toBeVisible();
     const [readerBox, chatBox] = await Promise.all([reader.boundingBox(), chat.boundingBox()]);
     expect(readerBox!.x + readerBox!.width).toBeLessThanOrEqual(chatBox!.x + 1);
 
@@ -841,13 +1019,195 @@ test.describe('Documents page in 1100x700 Split mode', () => {
 
     await assertReadableAndPressable(docs);
   });
+
+  test('goes to the original folder by choosing it in a narrow reader after following a link outside it', async ({ page }) => {
+    await page.setViewportSize({ width: 800, height: 800 });
+    const store = createMutableDocsStore({
+      extraDocs: [{ path: 'design/current.md', kind: 'markdown', content: '# Current file\n\n[Read root](../PLAN.md)',
+        revision: 'current-1', modifiedAt: hoursAgo(1), editable: true }],
+    });
+    await store.install(page);
+    await page.goto('/#/workspaces/demo/documents');
+    const docs = docsRegion(page);
+    await docs.getByRole('button', { name: /^design\b/ }).click();
+    await docs.locator('[data-doc-path="design/current.md"]').click();
+    const reader = readerOf(docs);
+    await reader.getByRole('link', { name: 'Read root' }).click();
+    await expect(reader.getByRole('heading', { name: 'New canvas interaction', exact: true })).toBeVisible();
+    const navigator = reader.getByRole('button', { name: 'Browse documents in folder' });
+    await navigator.click();
+    const folders = page.getByRole('dialog', { name: 'Workspace documents' });
+    await expect(folders).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(folders).toHaveCount(0);
+    await expect(navigator).toBeFocused();
+    await expect(reader).toBeVisible();
+
+    await navigator.press('Enter');
+    const design = folders.getByRole('button', { name: 'design', exact: true });
+    await design.focus();
+    await design.press('Enter');
+    await expect(folders).toHaveCount(0);
+    await expect(reader).toHaveCount(0);
+    await expect(docs.getByRole('navigation', { name: 'Breadcrumbs' }).getByRole('button', { name: 'design' })).toHaveAttribute('aria-current', 'page');
+    await expect(docs.locator('section[aria-label="Documents list"]').getByRole('button').first()).toBeFocused();
+  });
+
 });
+
+for (const size of [{ width: 1100, height: 700 }, { width: 1280, height: 800 }]) {
+  test.describe(`Formatted Documents in Split at ${size.width}`, () => {
+    test.use({ workspacesData: [[DEMO], { option: true }], sidebarDocked: false, viewport: size });
+
+    test('wraps prose table cells and scrolls wide tables with intact tokens', async ({ page }) => {
+      await page.addInitScript(() => {
+        localStorage.setItem('contextspace_chat_layout_v1', JSON.stringify({ hidden: false, percent: 48 }));
+      });
+      const sentence = 'Read the report and compare the results before writing a summary for the next person.';
+      const token = '/workspaces/' + 'LongRepositoryName'.repeat(12) + '/guide.md';
+      const content = [
+        '# Repository guide', '',
+        '| Step | Who | How |',
+        '| --- | --- | --- |',
+        `| Review | The person running the checks | ${sentence} |`,
+        '',
+        '| Repository | Path |',
+        '| --- | --- |',
+        `| NexusFlow | \`${token}\` |`,
+        '',
+        'The paragraph after both tables should stay inside the reading column and wrap at the normal width.',
+      ].join('\n');
+      await mockCatalogAndPreviews(page);
+      await page.route('**/api/workspace/demo/documents/preview?*', route => route.fulfill({
+        json: { name: 'PLAN.md', kind: 'markdown', size: content.length, modifiedAt: hoursAgo(1), content },
+      }));
+      await page.goto('/#/workspaces/demo/documents');
+      const docs = docsRegion(page);
+      await expect(page.getByRole('region', { name: 'CLI Chat', exact: true })).toBeVisible();
+      await docs.locator('button[data-doc-path="PLAN.md"]').last().click();
+
+      const reader = readerOf(docs);
+      const prose = reader.locator('[data-markdown-table-scroll]').filter({ hasText: sentence });
+      const wide = reader.locator('[data-markdown-table-scroll]').filter({ hasText: token });
+      const lineCount = (el: Element) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return range.getClientRects().length;
+      };
+      await expect(prose).toBeVisible();
+      expect(await prose.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      expect(await prose.getByRole('cell', { name: sentence }).evaluate(lineCount)).toBeGreaterThan(1);
+
+      await expect(wide).toBeVisible();
+      expect(await wide.evaluate(el => el.scrollWidth - el.clientWidth)).toBeGreaterThan(40);
+      expect(await wide.locator('code').evaluate(lineCount)).toBe(1);
+      const paragraph = reader.getByText(/^The paragraph after both tables/);
+      const [paragraphBox, proseBox] = await Promise.all([paragraph.boundingBox(), prose.boundingBox()]);
+      expect(paragraphBox!.width).toBeCloseTo(proseBox!.width, 0);
+      expect(await reader.locator('[data-document-scroll]').evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    });
+
+    test('keeps comments in source and scrolls the table without widening the document', async ({ page }) => {
+      await page.addInitScript(() => {
+        localStorage.setItem('contextspace_chat_layout_v1', JSON.stringify({ hidden: false, percent: 48 }));
+      });
+      const columns = Array.from({ length: 10 }, (_, index) => `Workspace repository ${index + 1}`);
+      const content = [
+        '# Repository guide', '', '<!-- hidden start', 'still hidden -->',
+        '', 'Read the ordinary body before the table. <!-- inline hidden --> The text after it stays visible.',
+        '', `| ${columns.join(' | ')} |`, `| ${columns.map(() => '---').join(' | ')} |`,
+        `| ${columns.map((_, index) => `/long/workspace/project/repository-${index}`).join(' | ')} |`,
+        '', 'Paragraph after the table that should stay inside the reader and wrap normally at this pane width.',
+        '', '`<!-- inline code stays -->`', '', '```html', '<!-- fenced code stays -->', '```',
+      ].join('\n');
+      await mockCatalogAndPreviews(page);
+      await page.route('**/api/workspace/demo/documents/preview?*', route => route.fulfill({
+        json: { name: 'PLAN.md', kind: 'markdown', size: content.length, modifiedAt: hoursAgo(1), content },
+      }));
+
+      await page.goto('/#/workspaces/demo/documents');
+      const docs = docsRegion(page);
+      await expect(page.getByRole('region', { name: 'CLI Chat', exact: true })).toBeVisible();
+      await expectPlaceholderFits(docs.getByRole('searchbox'));
+      await docs.locator('button[data-doc-path="PLAN.md"]').last().click();
+      const reader = readerOf(docs);
+      await expect(reader.getByRole('heading', { name: 'Repository guide' })).toBeVisible();
+      await expect(reader.getByText(/hidden start|still hidden|inline hidden/)).toHaveCount(0);
+      await expect(reader.getByText('<!-- inline code stays -->', { exact: true })).toBeVisible();
+      await expect(reader.getByText('<!-- fenced code stays -->', { exact: true })).toBeVisible();
+      const table = reader.getByRole('region', { name: 'Markdown table' });
+      await expect(table.getByRole('columnheader', { name: columns[0], exact: true })).toBeVisible();
+      expect(await table.evaluate(el => el.scrollWidth > el.clientWidth + 40)).toBe(true);
+      await table.focus();
+      await page.keyboard.press('ArrowRight');
+      await expect.poll(() => table.evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
+      expect(await reader.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      const para = reader.getByText(/^Paragraph after the table/);
+      const [paraBox, readerBox] = await Promise.all([para.boundingBox(), reader.boundingBox()]);
+      expect(paraBox!.x + paraBox!.width).toBeLessThanOrEqual(readerBox!.x + readerBox!.width);
+
+      await reader.getByRole('button', { name: 'More document actions' }).click();
+      await page.getByRole('menuitem', { name: 'View source' }).click();
+      await expect(reader.getByText(/hidden start/)).toBeVisible();
+    });
+  });
+}
 
 test.describe('Documents page Split-mode keyboard coordination with CLI Chat', () => {
   test.use({
     workspacesData: [[DEMO], { option: true }],
     sidebarDocked: false,
     viewport: { width: 1280, height: 800 },
+  });
+
+  test('header Search while reading in Split opens the matching grid and keeps focus', async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem('contextspace_chat_layout_v1', JSON.stringify({ hidden: false, percent: 48 }));
+    });
+    await mockCatalogAndPreviews(page);
+    await page.goto('/#/workspaces/demo/documents');
+    const docs = docsRegion(page);
+    const reader = readerOf(docs);
+    await expect(page.getByRole('region', { name: 'CLI Chat', exact: true })).toBeVisible();
+    await docs.locator('button[data-doc-path="PLAN.md"]').last().click();
+    await expect(reader.getByRole('heading', { name: 'Live preview for PLAN.md' })).toBeVisible();
+    await expect(navRail(docs)).toHaveCount(1);
+    await expect(navRail(docs)).toBeHidden();
+
+    const search = docs.getByRole('searchbox');
+    await search.pressSequentially('S');
+    await expect(reader).toHaveCount(0);
+    await expect(search).toBeFocused();
+    await page.keyboard.type('QLite');
+    await expect(search).toHaveValue('SQLite');
+    const list = docs.getByRole('region', { name: 'Documents list' });
+    await expect(list.getByRole('heading', { name: 'Found 1', exact: true })).toBeVisible();
+    await expect(list.locator('button[data-doc-path="design/plans/workspace-db.md"]')).toBeVisible();
+    await expect(search).toBeFocused();
+  });
+
+  test('header Search in Split preserves the editor and unsaved draft', async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem('contextspace_chat_layout_v1', JSON.stringify({ hidden: false, percent: 48 }));
+    });
+    await createMutableDocsStore().install(page);
+    await page.goto('/#/workspaces/demo/documents');
+    const docs = docsRegion(page);
+    const reader = readerOf(docs);
+    await expect(page.getByRole('region', { name: 'CLI Chat', exact: true })).toBeVisible();
+    await docs.locator('button[data-doc-path="PLAN.md"]').last().click();
+    await expect(navRail(docs)).toBeHidden();
+    await reader.getByRole('button', { name: 'Edit document' }).click();
+    const draft = reader.getByTestId('document-editor').locator('textarea');
+    await draft.fill('# Unsaved search regression draft');
+
+    const search = docs.getByRole('searchbox');
+    await search.pressSequentially('SQLite');
+    await expect(search).toHaveValue('SQLite');
+    await expect(search).toBeFocused();
+    await expect(reader).toBeVisible();
+    await expect(draft).toHaveValue('# Unsaved search regression draft');
+    await expect(page.getByRole('alertdialog')).toHaveCount(0);
   });
 
   for (const entry of ['direct', 'via-overview'] as const) {
@@ -931,14 +1291,25 @@ test.describe('Documents page Split-mode keyboard coordination with CLI Chat', (
       await expect(resumeSearch).not.toBeFocused();
       await expect(docsSearch).not.toBeFocused();
 
+      const refresh = resumeSection.getByRole('button', { name: 'Refresh saved sessions' });
+      await refresh.focus();
+      await page.keyboard.press('/');
+      await expect(resumeSearch).toBeFocused();
+      await expect(resumeSearch).toHaveValue('claude');
+      await expect(reader).toBeVisible();
+
+      // Escape clears the chat filter even when the keyboard is on a different chat control.
+      await refresh.focus();
+      await page.keyboard.press('Escape');
+      await expect(resumeSearch).toHaveValue('');
+      await expect(refresh).toBeFocused();
+      await expect(reader).toBeVisible();
+
+      await resumeSearch.fill('claude');
+      await reader.getByRole('button', { name: 'Close document' }).focus();
       await page.keyboard.press('Escape');
       await expect(reader).toHaveCount(0);
       await expect(resumeSearch).toHaveValue('claude');
-
-      // Focusing inside ResumeSessions when no reader/overlay is open still lets Escape clear its own search
-      await resumeSection.getByRole('button', { name: 'Refresh saved sessions' }).focus();
-      await page.keyboard.press('Escape');
-      await expect(resumeSearch).toHaveValue('');
     });
   }
 });
@@ -955,7 +1326,7 @@ test.describe('Documents page in 420px narrow pane', () => {
     await page.goto('/#/workspaces/demo/documents');
     const docs = docsRegion(page);
     await expect(docs).toBeVisible();
-    await expect(docs.locator('aside')).toBeHidden();
+    await expect(navRail(docs)).toBeHidden();
 
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
     expect(overflow).toBe(false);
@@ -986,6 +1357,7 @@ interface MutableDocRecord {
   modifiedAt: string;
   editable: boolean;
   readOnlyReason?: string;
+  evidence?: boolean;
 }
 
 function parseMultipartUpload(contentType: string, raw: Buffer) {
@@ -1112,7 +1484,7 @@ function createMutableDocsStore(options: { sqlitePlan?: boolean; extraDocs?: Mut
         modifiedAt: doc.modifiedAt,
         title: toTitle(doc.path, doc.content),
         excerpt: doc.kind === 'image' ? '' : doc.content.replace(/^#+\s*/gm, '').trim().slice(0, 120),
-        evidence: false,
+        evidence: doc.evidence ?? false,
         editable: doc.editable,
         ...(doc.readOnlyReason ? { readOnlyReason: doc.readOnlyReason } : {}),
       };
@@ -1380,7 +1752,7 @@ test.describe('Documents page authoring and editing (DC2)', () => {
     await expect(dialog).toHaveCount(0);
 
     // Immediately opens in edit mode with focus inside editor textarea
-    const editor = docs.locator('aside').getByTestId('document-editor');
+    const editor = readerOf(docs).getByTestId('document-editor');
     await expect(editor).toBeVisible();
     const textarea = editor.locator('textarea');
     await expect(textarea).toBeFocused();
@@ -1395,15 +1767,15 @@ test.describe('Documents page authoring and editing (DC2)', () => {
     await editor.getByRole('tab', { name: 'Write', exact: true }).click();
     await textarea.focus();
     await page.keyboard.press('Control+s');
-    await expect(docs.locator('aside').getByTestId('document-editor')).toHaveCount(0);
-    await expect(docs.locator('aside').getByRole('heading', { name: 'Release Checklist', level: 1 })).toBeVisible();
+    await expect(readerOf(docs).getByTestId('document-editor')).toHaveCount(0);
+    await expect(readerOf(docs).getByRole('heading', { name: 'Release Checklist', level: 1 })).toBeVisible();
 
     // Reload preserves created + saved document from store
     await page.reload();
     const docsAfter = docsRegion(page);
     await expect(docsAfter.locator('button[data-doc-path="notes.md"]').first()).toBeVisible();
     await docsAfter.locator('button[data-doc-path="notes.md"]').last().click();
-    await expect(docsAfter.locator('aside')).toContainText('Release Checklist');
+    await expect(readerOf(docsAfter)).toContainText('Release Checklist');
   });
 
   test('creates a new folder (visible while empty), creates a doc inside it, edits & moves in Reader', async ({ page }) => {
@@ -1431,16 +1803,12 @@ test.describe('Documents page authoring and editing (DC2)', () => {
     await docDialog.getByLabel('File name').fill('brief');
     await docDialog.getByRole('button', { name: 'Create & edit', exact: true }).click();
 
-    const sideTextarea = docs.locator('aside').getByTestId('document-editor').locator('textarea');
-    await expect(sideTextarea).toBeVisible();
-    await sideTextarea.fill('# Draft Brief\n\nInitial draft.');
-    // Promote unsaved side edit straight into Reader via Open in reader
-    await docs.locator('aside').getByTestId('open-in-reader').click();
-
-    const reader = docs.locator('[data-documents-reader]');
+    const reader = readerOf(docs);
     await expect(reader).toBeVisible();
+    await expect(navRail(docs)).toBeVisible();
     const readerTextarea = reader.getByTestId('document-editor').locator('textarea');
-    await expect(readerTextarea).toHaveValue('# Draft Brief\n\nInitial draft.');
+    await expect(readerTextarea).toBeFocused();
+    await readerTextarea.fill('# Draft Brief\n\nInitial draft.');
     await readerTextarea.fill('# Final Brief\n\nSaved from Reader.');
     await reader.getByRole('button', { name: 'Save document', exact: true }).click();
     await expect(reader.getByTestId('document-editor')).toHaveCount(0);
@@ -1458,7 +1826,7 @@ test.describe('Documents page authoring and editing (DC2)', () => {
     await expect(docs.locator('button[data-doc-path="specs/final-brief.md"]').first()).toBeVisible();
   });
 
-  test('guards dirty edits against Escape, card switch, Close document, and preserves draft across tab switches', async ({ page }) => {
+  test('guards dirty edits against Escape, sibling and folder switch, Close document, and preserves draft across tab switches', async ({ page }) => {
     const store = createMutableDocsStore();
     await store.install(page);
     await page.goto('/#/workspaces/demo/documents');
@@ -1467,37 +1835,48 @@ test.describe('Documents page authoring and editing (DC2)', () => {
     const search = docs.getByPlaceholder('Find a document by title, words or path');
     await search.fill('PLAN');
     await docs.locator('button[data-doc-path="PLAN.md"]').last().click();
-    await docs.getByTestId('side-edit-button').click();
-    const sideTextarea = docs.locator('aside').getByTestId('document-editor').locator('textarea');
-    await sideTextarea.fill('# Unsaved side edits');
+    await readerOf(docs).getByRole('button', { name: 'Edit document' }).click();
+    const textarea = readerOf(docs).getByTestId('document-editor').locator('textarea');
+    await textarea.fill('# Unsaved edits');
 
     // Clearing the search filter while editing must NOT prompt to discard edits or lose typed text
     await docs.getByRole('button', { name: 'Clear search', exact: true }).click();
     await expect(search).toHaveValue('');
     await expect(page.getByRole('alertdialog')).toHaveCount(0);
-    await expect(sideTextarea).toHaveValue('# Unsaved side edits');
+    await expect(textarea).toHaveValue('# Unsaved edits');
 
-    // Escape in dirty side editor opens confirmation AlertDialog; Keep editing preserves edits and restores focus
-    await sideTextarea.press('Escape');
-    const sideAlert = page.getByRole('alertdialog');
-    await expect(sideAlert).toContainText('Unsaved changes');
-    await sideAlert.getByRole('button', { name: 'Keep editing' }).click();
-    await expect(sideTextarea).toHaveValue('# Unsaved side edits');
-    await expect(sideTextarea).toBeFocused();
+    // Escape in the dirty editor opens confirmation AlertDialog; Keep editing preserves edits and restores focus
+    await textarea.press('Escape');
+    const alert = page.getByRole('alertdialog');
+    await expect(alert).toContainText('Unsaved changes');
+    await alert.getByRole('button', { name: 'Keep editing' }).click();
+    await expect(textarea).toHaveValue('# Unsaved edits');
+    await expect(textarea).toBeFocused();
 
     // Clicking another doc opens confirmation AlertDialog; Discard changes switches cleanly
-    await docs.locator('button[data-doc-path="AGENTS.md"]').last().click();
+    await navFile(docs, 'AGENTS.md').click();
     await expect(page.getByRole('alertdialog')).toContainText('Unsaved changes');
     await page.getByRole('alertdialog').getByRole('button', { name: 'Discard changes' }).click();
-    await expect(docs.locator('aside')).toContainText('AGENTS.md');
+    await expect(readerOf(docs)).toContainText('AGENTS.md');
 
-    // Reader dirty guard + tab switch preservation
-    await docs.locator('button[data-doc-path="PLAN.md"]').last().click();
-    await docs.locator('aside').getByTestId('open-in-reader').click();
+    // The guard also protects subfolder and creation actions.
+    await navFile(docs, 'PLAN.md').click();
+
     const reader = docs.locator('[data-documents-reader]');
     await reader.getByRole('button', { name: 'Edit document' }).click();
     const readerTextarea = reader.getByTestId('document-editor').locator('textarea');
     await readerTextarea.fill('# Unsaved reader draft');
+    for (const action of [
+      navRail(docs).getByRole('button', { name: 'design', exact: true }),
+      docs.getByTestId('new-document-button'),
+      docs.getByTestId('new-folder-button'),
+    ]) {
+      await action.click();
+      await expect(page.getByRole('alertdialog')).toContainText('Unsaved changes');
+      await page.getByRole('alertdialog').getByRole('button', { name: 'Keep editing' }).click();
+      await expect(readerTextarea).toHaveValue('# Unsaved reader draft');
+      await expect(readerTextarea).toBeFocused();
+    }
 
     // Switch to Board tab and return -> draft & editing mode are preserved!
     await workspaceNav(page).getByRole('link', { name: 'Board', exact: true }).click();
@@ -1547,8 +1926,8 @@ test.describe('Documents page authoring and editing (DC2)', () => {
 
     const docs = docsRegion(page);
     await docs.locator('button[data-doc-path="PLAN.md"]').last().click();
-    await docs.getByTestId('side-edit-button').click();
-    const editor = docs.locator('aside').getByTestId('document-editor');
+    await readerOf(docs).getByRole('button', { name: 'Edit document' }).click();
+    const editor = readerOf(docs).getByTestId('document-editor');
     const textarea = editor.locator('textarea');
     await textarea.fill('# My Local Edits');
 
@@ -1559,7 +1938,7 @@ test.describe('Documents page authoring and editing (DC2)', () => {
     await expect(textarea).toHaveValue('# My Local Edits');
 
     // Clicking Save gets 409 CONFLICT -> preserves typed draft and offers recovery buttons in an inline row
-    await editor.getByRole('button', { name: 'Save', exact: true }).click();
+    await readerOf(docs).getByRole('button', { name: 'Save document', exact: true }).click();
     const conflictBar = editor.getByTestId('document-conflict-bar');
     await expect(conflictBar).toBeVisible();
     await expect(textarea).toHaveValue('# My Local Edits');
@@ -1584,14 +1963,14 @@ test.describe('Documents page authoring and editing (DC2)', () => {
 
     // Save as copy writes PLAN-copy.md with typed draft intact
     await copyBtn.click();
-    await expect(docs.locator('aside')).toContainText('PLAN-copy.md');
-    await expect(docs.locator('aside')).toContainText('My Local Edits');
+    await expect(readerOf(docs)).toContainText('PLAN-copy.md');
+    await expect(readerOf(docs)).toContainText('My Local Edits');
     expect(store.docs.get('PLAN-copy.md')?.content).toBe('# My Local Edits');
     expect(store.docs.get('PLAN.md')?.content).toBe('# External V2.5 on disk');
 
-    // Trigger conflict again on PLAN.md in Reader and verify Load latest + Overwrite with mine
-    await docs.locator('button[data-doc-path="PLAN.md"]').last().click();
-    await docs.locator('aside').getByTestId('open-in-reader').click();
+    // Switch back to the original for Load latest and Overwrite with mine.
+    await navFile(docs, 'PLAN.md').click();
+
     const reader = docs.locator('[data-documents-reader]');
     await reader.getByRole('button', { name: 'Edit document' }).click();
     const readerTextarea = reader.getByTestId('document-editor').locator('textarea');
@@ -1667,7 +2046,7 @@ test.describe('Documents page authoring and editing (DC2)', () => {
     expect(store.docs.get('PLAN-2.md')?.content).toBe('# Copy of PLAN');
   });
 
-  test('typing in the side editor during an upload keeps the text', async ({ page }) => {
+  test('typing in the editor during an upload keeps the text', async ({ page }) => {
     const store = createMutableDocsStore();
     await store.install(page);
     await page.route('**/documents/upload', async (route) => {
@@ -1678,19 +2057,20 @@ test.describe('Documents page authoring and editing (DC2)', () => {
 
     const docs = docsRegion(page);
     await docs.locator('button[data-doc-path="PLAN.md"]').last().click();
-    await docs.getByTestId('side-edit-button').click();
-    const sideTextarea = docs.locator('aside').getByTestId('document-editor').locator('textarea');
-    await expect(sideTextarea).toBeVisible();
+    await readerOf(docs).getByRole('button', { name: 'Edit document' }).click();
+    const textarea = readerOf(docs).getByTestId('document-editor').locator('textarea');
+    await expect(textarea).toBeVisible();
 
     await docs.locator('input[type="file"]').setInputFiles([
       { name: 'during-edit.md', mimeType: 'text/markdown', buffer: Buffer.from('# During edit') },
     ]);
-    await sideTextarea.fill('# TYPED WHILE UPLOADING');
+    await textarea.fill('# TYPED WHILE UPLOADING');
 
-    await expect(docs.locator('button[data-doc-path="during-edit.md"]').first()).toBeVisible();
     await expect(docs.getByTestId('upload-document-button')).toBeEnabled();
-    await expect(sideTextarea).toBeVisible();
-    await expect(sideTextarea).toHaveValue('# TYPED WHILE UPLOADING');
+    expect(store.docs.has('during-edit.md')).toBe(true);
+    await expect(navFile(docs, 'during-edit.md')).toBeVisible();
+    await expect(textarea).toBeVisible();
+    await expect(textarea).toHaveValue('# TYPED WHILE UPLOADING');
   });
 
   test('starting an edit during an upload keeps the editor on screen', async ({ page }) => {
@@ -1707,14 +2087,15 @@ test.describe('Documents page authoring and editing (DC2)', () => {
     await docs.locator('input[type="file"]').setInputFiles([
       { name: 'during-edit-b.md', mimeType: 'text/markdown', buffer: Buffer.from('# During edit b') },
     ]);
-    await docs.getByTestId('side-edit-button').click();
-    const sideTextarea = docs.locator('aside').getByTestId('document-editor').locator('textarea');
-    await sideTextarea.fill('# STARTED WHILE UPLOADING');
+    await readerOf(docs).getByRole('button', { name: 'Edit document' }).click();
+    const textarea = readerOf(docs).getByTestId('document-editor').locator('textarea');
+    await textarea.fill('# STARTED WHILE UPLOADING');
 
-    await expect(docs.locator('button[data-doc-path="during-edit-b.md"]').first()).toBeVisible();
     await expect(docs.getByTestId('upload-document-button')).toBeEnabled();
-    await expect(sideTextarea).toBeVisible();
-    await expect(sideTextarea).toHaveValue('# STARTED WHILE UPLOADING');
+    expect(store.docs.has('during-edit-b.md')).toBe(true);
+    await expect(navFile(docs, 'during-edit-b.md')).toBeVisible();
+    await expect(textarea).toBeVisible();
+    await expect(textarea).toHaveValue('# STARTED WHILE UPLOADING');
   });
 
   test('disables editing with quiet reasons on AGENTS.md and SQLite PLAN.md, and hides write controls when archived', async ({ page }) => {
@@ -1724,13 +2105,11 @@ test.describe('Documents page authoring and editing (DC2)', () => {
 
     const docs = docsRegion(page);
     await docs.locator('button[data-doc-path="AGENTS.md"]').last().click();
-    await expect(docs.locator('aside').getByTestId('side-edit-button')).toHaveCount(0);
-    await expect(docs.locator('aside').getByTestId('doc-readonly-reason')).toContainText('Generated by ContextSpace — refreshed automatically.');
+    await expect(readerOf(docs).getByRole('button', { name: 'Edit document' })).toHaveCount(0);
+    await expect(readerOf(docs).getByTestId('reader-readonly-reason')).toContainText('Generated by ContextSpace — refreshed automatically.');
 
-    await docs.locator('button[data-doc-path="PLAN.md"]').last().click();
-    await expect(docs.locator('aside').getByTestId('side-edit-button')).toHaveCount(0);
-    await expect(docs.locator('aside').getByTestId('doc-readonly-reason')).toContainText('Managed on the Board database — edit steps on the Board.');
-    await docs.locator('aside').getByTestId('open-in-reader').click();
+    await navFile(docs, 'PLAN.md').click();
+
     const reader = docs.locator('[data-documents-reader]');
     await expect(reader.getByRole('button', { name: 'Edit document' })).toHaveCount(0);
     await expect(reader.getByTestId('reader-readonly-reason')).toContainText('Managed on the Board database — edit steps on the Board.');
@@ -1743,7 +2122,7 @@ test.describe('Documents page authoring and editing (DC2)', () => {
     await expect(oldDocs.getByTestId('upload-document-button')).toHaveCount(0);
     await expect(oldDocs.getByTestId('new-folder-button')).toHaveCount(0);
     await oldDocs.locator('button[data-doc-path="design/plans/workspace-db.md"]').last().click();
-    await expect(oldDocs.locator('aside').getByTestId('side-edit-button')).toHaveCount(0);
+    await expect(readerOf(oldDocs).getByRole('button', { name: 'Edit document' })).toHaveCount(0);
   });
 });
 
@@ -1864,7 +2243,7 @@ test.describe('Documents page DC2 fix1 regressions', () => {
     viewport: { width: 1440, height: 900 },
   });
 
-  test('fix1-1: preserves unsaved side-pane and Reader drafts across X close-panel, Ctrl+3 Terminal, and active Docs rail toggle, scoped per workspace', async ({ page }) => {
+  test('fix1-1: preserves unsaved reader drafts across X close-panel, Ctrl+3 Terminal, and active Docs rail toggle, scoped per workspace', async ({ page }) => {
     await page.addInitScript(() => {
       if (!sessionStorage.getItem('dc2-fix1-1-seeded')) {
         localStorage.setItem('contextspace_chat_layout_v1', JSON.stringify({ hidden: true, percent: 48 }));
@@ -1889,11 +2268,11 @@ test.describe('Documents page DC2 fix1 regressions', () => {
     await page.goto('/#/workspaces/demo/documents');
     const docs = docsRegion(page);
 
-    // 1. Side pane: edit PLAN.md, close panel with X, return via Docs rail -> draft intact
+    // Edit PLAN.md, close panel with X, return via Docs rail -> draft intact
     await docs.locator('button[data-doc-path="PLAN.md"]').last().click();
-    await docs.getByTestId('side-edit-button').click();
-    const sideTextarea = docs.locator('aside').getByTestId('document-editor').locator('textarea');
-    await sideTextarea.fill('# CRITICAL UNSAVED WORK 999');
+    await readerOf(docs).getByRole('button', { name: 'Edit document' }).click();
+    const textarea = readerOf(docs).getByTestId('document-editor').locator('textarea');
+    await textarea.fill('# CRITICAL UNSAVED WORK 999');
 
     await docs.getByRole('button', { name: 'Close this panel and give the chat the whole screen' }).click();
     await expect(page).toHaveURL(/#\/workspaces\/demo\/chat$/);
@@ -1902,19 +2281,19 @@ test.describe('Documents page DC2 fix1 regressions', () => {
     // Clicking Docs in another workspace must NOT leak demo's draft into beta
     await page.goto('/#/workspaces/beta/documents');
     const betaDocs = docsRegion(page);
-    await expect(betaDocs.locator('aside').getByTestId('document-editor')).toHaveCount(0);
+    await expect(readerOf(betaDocs).getByTestId('document-editor')).toHaveCount(0);
 
-    // Returning to demo Docs restores the exact side-pane draft
+    // Returning to demo Docs restores the exact draft
     await page.goto('/#/workspaces/demo/documents');
-    await expect(docs.locator('aside').getByTestId('document-editor').locator('textarea')).toHaveValue('# CRITICAL UNSAVED WORK 999');
+    await expect(readerOf(docs).getByTestId('document-editor').locator('textarea')).toHaveValue('# CRITICAL UNSAVED WORK 999');
 
-    // Discard side edit before testing Reader draft
-    await docs.locator('aside').getByRole('button', { name: 'Cancel', exact: true }).click();
+    // Start a fresh edit before testing Ctrl+3
+    await readerOf(docs).getByRole('button', { name: 'Cancel', exact: true }).click();
     await page.getByRole('alertdialog').getByRole('button', { name: 'Discard changes' }).click();
-    await expect(docs.locator('aside').getByTestId('document-editor')).toHaveCount(0);
+    await expect(readerOf(docs).getByTestId('document-editor')).toHaveCount(0);
 
-    // 2. Reader: open PLAN.md in Reader, edit, press Ctrl+3 (Terminal), return via Docs rail -> draft intact
-    await docs.locator('aside').getByTestId('open-in-reader').click();
+    // Edit PLAN.md and press Ctrl+3 (Terminal), return via Docs rail -> draft intact
+
     const reader = docs.locator('[data-documents-reader]');
     await reader.getByRole('button', { name: 'Edit document' }).click();
     const readerTextarea = reader.getByTestId('document-editor').locator('textarea');
@@ -1929,7 +2308,109 @@ test.describe('Documents page DC2 fix1 regressions', () => {
     await expect(reader.getByTestId('document-editor').locator('textarea')).toHaveValue('# CRITICAL READER DRAFT 888');
   });
 
-  test('fix1-2: automatically promotes active side-pane edit session to Reader when entering Split (< 56rem) and leaves CLI Chat uncovered', async ({ page }) => {
+  test('returning after Terminal restores a draft and its nested evidence search and opener', async ({ page }) => {
+    const path = 'design/evidence/archive/rare-report.md';
+    const store = createMutableDocsStore({
+      extraDocs: [{ path, kind: 'markdown', content: '# Rare report', revision: 'rare-1',
+        modifiedAt: hoursAgo(1), editable: true, evidence: true }],
+    });
+    await store.install(page);
+    await page.goto('/#/workspaces/demo/documents');
+    const docs = docsRegion(page);
+    await docs.getByRole('button', { name: /^design\b/ }).click();
+    const search = docs.getByRole('searchbox');
+    await search.fill('rare report');
+    await expect(docs.getByText('No matching documents')).toBeVisible();
+    await docs.getByRole('button', { name: 'Include evidence' }).click();
+    const card = docs.locator(`[data-doc-path="${path}"]`);
+    await card.click();
+    const reader = readerOf(docs);
+    await reader.getByRole('button', { name: 'Edit document' }).click();
+    const draft = reader.getByTestId('document-editor').locator('textarea');
+    await draft.fill('# Draft kept through Terminal');
+
+    await page.keyboard.press('Control+3');
+    await expect(page).toHaveURL(/#\/workspaces\/demo\/chat$/);
+    await expect(docs).toHaveCount(0);
+    await workspaceNav(page).getByRole('link', { name: 'Docs', exact: true }).click();
+    await expect(draft).toHaveValue('# Draft kept through Terminal');
+    await expect(search).toHaveValue('rare report');
+    await expect(navRail(docs)).toContainText('Search results');
+
+    await reader.getByRole('button', { name: 'Close document' }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Discard changes' }).click();
+    await expect(reader).toHaveCount(0);
+    await expect(search).toHaveValue('rare report');
+    await expect(docs.getByRole('button', { name: 'Hide evidence' })).toBeVisible();
+    await expect(docs.getByRole('navigation', { name: 'Breadcrumbs' }).getByRole('button', { name: 'design' })).toBeVisible();
+    await expect(card).toBeFocused();
+  });
+
+  for (const section of ['Changed lately', 'Documents & pages'] as const) {
+    test(`Back after a Documents unmount focuses the card opened in ${section}`, async ({ page }) => {
+      await createMutableDocsStore().install(page);
+      await page.goto('/#/workspaces/demo/documents');
+      const docs = docsRegion(page);
+      const cards = docs.locator('button[data-doc-path="PLAN.md"]');
+      await expect(cards).toHaveCount(2);
+      const opener = docs.getByRole('heading', { name: section }).locator('xpath=..').locator('button[data-doc-path="PLAN.md"]');
+
+      await opener.click();
+      const reader = readerOf(docs);
+      await reader.getByRole('button', { name: 'Edit document' }).click();
+      const draft = reader.getByTestId('document-editor').locator('textarea');
+      await draft.fill('# Draft from a duplicate card');
+      await page.keyboard.press('Control+3');
+      await expect(docs).toHaveCount(0);
+      await workspaceNav(page).getByRole('link', { name: 'Docs', exact: true }).click();
+      await expect(draft).toHaveValue('# Draft from a duplicate card');
+
+      await reader.getByRole('button', { name: 'Close document' }).click();
+      await page.getByRole('alertdialog').getByRole('button', { name: 'Discard changes' }).click();
+      await expect(reader).toHaveCount(0);
+      await expect(opener).toBeFocused();
+      await expect(opener).toBeInViewport({ ratio: 0.9 });
+    });
+  }
+
+  test('Back after a Documents unmount brings a below-fold card into view before focusing it', async ({ page }) => {
+    const path = 'design/plans/below-fold.md';
+    const store = createMutableDocsStore({
+      extraDocs: [
+        ...Array.from({ length: 60 }, (_, index): MutableDocRecord => ({
+          path: `design/plans/note-${index}.md`, kind: 'markdown', content: `# Note ${index}`, revision: `note-${index}`,
+          modifiedAt: hoursAgo(1), editable: true,
+        })),
+        { path, kind: 'markdown', content: '# Below the fold', revision: 'below-1', modifiedAt: hoursAgo(24), editable: true },
+      ],
+    });
+    await store.install(page);
+    await page.goto('/#/workspaces/demo/documents');
+    const docs = docsRegion(page);
+    await docs.getByRole('button', { name: /^design\b/ }).click();
+    await docs.getByRole('button', { name: /^plans\b/ }).click();
+    const opener = docs.locator(`button[data-doc-path="${path}"]`);
+    await expect(opener).toBeAttached();
+    await expect(opener).not.toBeInViewport();
+    await opener.click();
+
+    const reader = readerOf(docs);
+    await reader.getByRole('button', { name: 'Edit document' }).click();
+    const draft = reader.getByTestId('document-editor').locator('textarea');
+    await draft.fill('# Draft from a below-fold card');
+    await page.keyboard.press('Control+3');
+    await expect(docs).toHaveCount(0);
+    await workspaceNav(page).getByRole('link', { name: 'Docs', exact: true }).click();
+    await expect(draft).toHaveValue('# Draft from a below-fold card');
+
+    await reader.getByRole('button', { name: 'Close document' }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Discard changes' }).click();
+    await expect(reader).toHaveCount(0);
+    await expect(opener).toBeInViewport({ ratio: 0.9 });
+    await expect(opener).toBeFocused();
+  });
+
+  test('fix1-2: keeps the same draft and editor when entering or leaving Split', async ({ page }) => {
     await page.addInitScript(() => {
       if (!sessionStorage.getItem('dc2-fix1-2-seeded')) {
         localStorage.setItem('contextspace_chat_layout_v1', JSON.stringify({ hidden: true, percent: 50 }));
@@ -1952,15 +2433,17 @@ test.describe('Documents page DC2 fix1 regressions', () => {
 
     const docs = docsRegion(page);
     await docs.locator('button[data-doc-path="PLAN.md"]').last().click();
-    await docs.getByTestId('side-edit-button').click();
-    const sideTextarea = docs.locator('aside').getByTestId('document-editor').locator('textarea');
-    await sideTextarea.fill('# SIDE DRAFT BEFORE SPLIT 777');
+    await readerOf(docs).getByRole('button', { name: 'Edit document' }).click();
+    const textarea = readerOf(docs).getByTestId('document-editor').locator('textarea');
+    await textarea.fill('# SIDE DRAFT BEFORE SPLIT 777');
 
-    // Toggle chat beside Docs -> Docs container narrows below 56rem; side editor must promote automatically into Reader
+    const textbox = (await textarea.elementHandle())!;
+    await expect(navRail(docs)).toBeVisible();
+    // Toggle chat beside Docs, changing the width without moving the editor.
     await docs.getByRole('button', { name: 'Show the chat beside this' }).click();
     const chat = page.getByRole('region', { name: 'CLI Chat', exact: true });
     await expect(chat).toBeVisible();
-    await expect(docs.locator('aside')).toBeHidden();
+    await expect(navRail(docs)).toBeHidden();
 
     const reader = docs.locator('[data-documents-reader]');
     await expect(reader).toBeVisible();
@@ -1969,6 +2452,11 @@ test.describe('Documents page DC2 fix1 regressions', () => {
     // Reader must never overlap CLI Chat in Split mode
     const [readerBox, chatBox] = await Promise.all([reader.boundingBox(), chat.boundingBox()]);
     expect(readerBox!.x + readerBox!.width).toBeLessThanOrEqual(chatBox!.x + 1);
+    expect(await textarea.evaluate((el, before) => el === before, textbox)).toBe(true);
+    await docs.getByRole('button', { name: 'Hide the chat and give this the whole width' }).click();
+    await expect(navRail(docs)).toBeVisible();
+    await expect(textarea).toHaveValue('# SIDE DRAFT BEFORE SPLIT 777');
+    expect(await textarea.evaluate((el, before) => el === before, textbox)).toBe(true);
   });
 
   test('fix1-3: guards relative Markdown link clicks in Reader Preview tab while dirty without orphaning drafts', async ({ page }) => {
@@ -1989,7 +2477,7 @@ test.describe('Documents page DC2 fix1 regressions', () => {
 
     const docs = docsRegion(page);
     await docs.locator('button[data-doc-path="PLAN.md"]').last().click();
-    await docs.locator('aside').getByTestId('open-in-reader').click();
+
 
     const reader = docs.locator('[data-documents-reader]');
     await reader.getByRole('button', { name: 'Edit document' }).click();
@@ -2023,12 +2511,12 @@ test.describe('Documents page DC2 fix1 regressions', () => {
     await page.keyboard.press('Escape');
     await expect(reader).toHaveCount(0);
     await docs.locator('button[data-doc-path="PLAN.md"]').last().click();
-    await docs.locator('aside').getByTestId('open-in-reader').click();
+
     await expect(reader.getByTestId('document-editor')).toHaveCount(0);
     await expect(reader.getByRole('heading', { name: 'New canvas interaction' })).toBeVisible();
   });
 
-  test('fix1-4: restores focus to a visible control (never document.body) when exiting Side Pane, Reader, and Expanded Reader editors', async ({ page }) => {
+  test('fix1-4: restores focus to a visible control (never document.body) when exiting inline and expanded editors', async ({ page }) => {
     const store = createMutableDocsStore();
     await store.install(page, 'demo');
     await page.goto('/#/workspaces/demo/documents');
@@ -2050,32 +2538,7 @@ test.describe('Documents page DC2 fix1 regressions', () => {
       expect(info.visible, `${contextLabel}: focused hidden element`).toBe(true);
     };
 
-    // 1a. Side pane clean Escape
     await docs.locator('button[data-doc-path="PLAN.md"]').last().click();
-    await docs.getByTestId('side-edit-button').click();
-    const sideTextarea = docs.locator('aside').getByTestId('document-editor').locator('textarea');
-    await expect(sideTextarea).toBeFocused();
-    await page.keyboard.press('Escape');
-    await expect(docs.locator('aside').getByTestId('document-editor')).toHaveCount(0);
-    await assertFocusedInsideDocs('side clean Escape');
-
-    // 1b. Side pane Save
-    await docs.getByTestId('side-edit-button').click();
-    await sideTextarea.fill('# Side Saved Focus Check');
-    await docs.locator('aside').getByRole('button', { name: 'Save', exact: true }).click();
-    await expect(docs.locator('aside').getByTestId('document-editor')).toHaveCount(0);
-    await assertFocusedInsideDocs('side Save');
-
-    // 1c. Side pane dirty Escape -> Discard changes
-    await docs.getByTestId('side-edit-button').click();
-    await sideTextarea.fill('# Side Dirty Discard Focus Check');
-    await page.keyboard.press('Escape');
-    await page.getByRole('alertdialog').getByRole('button', { name: 'Discard changes' }).click();
-    await expect(docs.locator('aside').getByTestId('document-editor')).toHaveCount(0);
-    await assertFocusedInsideDocs('side dirty Escape -> Discard');
-
-    // 2a. Reader clean Escape
-    await docs.locator('aside').getByTestId('open-in-reader').click();
     const reader = docs.locator('[data-documents-reader]');
     await reader.getByRole('button', { name: 'Edit document' }).click();
     const readerTextarea = reader.getByTestId('document-editor').locator('textarea');
@@ -2113,7 +2576,7 @@ test.describe('Documents page DC2 fix1 regressions', () => {
     await assertFocusedInsideDocs('expanded reader dirty Escape -> Discard');
   });
 
-  test('fix1-extra: covers active Docs rail toggle, narrow Ask in CLI draft survival, and Save & continue on Preview link', async ({ page }) => {
+  test('fix1-extra: covers active Docs rail toggle, Save & continue on a Preview link and expanded Escape focus', async ({ page }) => {
     await page.route('**/api/terminals/bootstrap', (route) =>
       route.fulfill({ json: { token: 'test-token', expiresAt: Date.now() + 300_000 } }),
     );
@@ -2140,19 +2603,19 @@ test.describe('Documents page DC2 fix1 regressions', () => {
     await page.goto('/#/workspaces/demo/documents');
 
     const docs = docsRegion(page);
-    // Active Docs rail click toggles to chat and back without losing side draft
+    // Active Docs rail click toggles to chat and back without losing the draft
     await docs.locator('button[data-doc-path="PLAN.md"]').last().click();
-    await docs.getByTestId('side-edit-button').click();
-    await docs.locator('aside').getByTestId('document-editor').locator('textarea').fill('# RAIL TOGGLE DRAFT');
+    await readerOf(docs).getByRole('button', { name: 'Edit document' }).click();
+    await readerOf(docs).getByTestId('document-editor').locator('textarea').fill('# RAIL TOGGLE DRAFT');
     await workspaceNav(page).getByRole('link', { name: 'Docs', exact: true }).click();
     await expect(page).toHaveURL(/#\/workspaces\/demo\/chat$/);
     await expect(docs).toHaveCount(0);
     await workspaceNav(page).getByRole('link', { name: 'Docs', exact: true }).click();
     await expect(page).toHaveURL(/#\/workspaces\/demo\/documents$/);
-    await expect(docs.locator('aside').getByTestId('document-editor').locator('textarea')).toHaveValue('# RAIL TOGGLE DRAFT');
+    await expect(readerOf(docs).getByTestId('document-editor').locator('textarea')).toHaveValue('# RAIL TOGGLE DRAFT');
 
-    // Open in Reader -> Save & continue on Preview link persists changes and navigates to other.md cleanly
-    await docs.locator('aside').getByTestId('open-in-reader').click();
+    // Save & continue on Preview link persists changes and navigates to other.md cleanly
+
     const reader = docs.locator('[data-documents-reader]');
     const editor = reader.getByTestId('document-editor');
     await editor.locator('textarea').fill('# Saved via Link\n\nSee [other doc](other.md)');
@@ -2182,16 +2645,16 @@ test.describe('DC2 adversarial probes', () => {
     viewport: { width: 1440, height: 900 },
   });
 
-  test('probe-A: Docs -> Board / Overview / Skills -> Docs while editing in Wide side pane must keep side editor in aside (no forced Reader)', async ({ page }) => {
+  test('probe-A: Docs -> Board / Overview / Skills -> Docs keeps the reader editor active on return', async ({ page }) => {
     const store = createMutableDocsStore();
     await store.install(page, 'demo');
     await page.goto('/#/workspaces/demo/documents');
 
     const docs = docsRegion(page);
     await docs.locator('button[data-doc-path="PLAN.md"]').last().click();
-    await docs.getByTestId('side-edit-button').click();
-    const sideTextarea = docs.locator('aside').getByTestId('document-editor').locator('textarea');
-    await sideTextarea.fill('# SIDE DRAFT ACROSS BOARD');
+    await readerOf(docs).getByRole('button', { name: 'Edit document' }).click();
+    const textarea = readerOf(docs).getByTestId('document-editor').locator('textarea');
+    await textarea.fill('# SIDE DRAFT ACROSS BOARD');
 
     for (const [label, urlPattern] of [
       ['Board', /#\/workspaces\/demo\/board$/],
@@ -2204,21 +2667,21 @@ test.describe('DC2 adversarial probes', () => {
       await workspaceNav(page).getByRole('link', { name: 'Docs', exact: true }).click();
       await expect(page).toHaveURL(/#\/workspaces\/demo\/documents$/);
       await expect(workspaceNav(page).getByRole('link', { name: 'Docs', exact: true })).toHaveAttribute('aria-current', 'page');
-      await expect(docs.locator('[data-documents-reader]')).toHaveCount(0);
-      await expect(docs.locator('aside').getByTestId('document-editor').locator('textarea')).toHaveValue('# SIDE DRAFT ACROSS BOARD');
+      await expect(docs.locator('[data-documents-reader]')).toBeVisible();
+      await expect(readerOf(docs).getByTestId('document-editor').locator('textarea')).toHaveValue('# SIDE DRAFT ACROSS BOARD');
     }
   });
 
-  test('probe-B: side-discard-dialog Keep editing followed immediately (<50ms) by Escape must re-open discard dialog', async ({ page }) => {
+  test('probe-B: Keep editing followed immediately (<50ms) by Escape must re-open discard dialog', async ({ page }) => {
     const store = createMutableDocsStore();
     await store.install(page, 'demo');
     await page.goto('/#/workspaces/demo/documents');
 
     const docs = docsRegion(page);
     await docs.locator('button[data-doc-path="PLAN.md"]').last().click();
-    await docs.getByTestId('side-edit-button').click();
-    const sideTextarea = docs.locator('aside').getByTestId('document-editor').locator('textarea');
-    await sideTextarea.fill('# SIDE DIRTY FAST ESCAPE');
+    await readerOf(docs).getByRole('button', { name: 'Edit document' }).click();
+    const textarea = readerOf(docs).getByTestId('document-editor').locator('textarea');
+    await textarea.fill('# SIDE DIRTY FAST ESCAPE');
 
     await page.keyboard.press('Escape');
     const alert = page.getByRole('alertdialog');
@@ -2238,7 +2701,7 @@ test.describe('DC2 adversarial probes', () => {
 
     const docs = docsRegion(page);
     await docs.locator('button[data-doc-path="PLAN.md"]').last().click();
-    await docs.locator('aside').getByTestId('open-in-reader').click();
+
     const reader = docs.locator('[data-documents-reader]');
     await reader.getByRole('button', { name: 'Edit document' }).click();
     await reader.getByTestId('document-editor').locator('textarea').fill('# READER ESCAPE ALERT');
@@ -2256,7 +2719,7 @@ test.describe('DC2 adversarial probes', () => {
     expect(inReader).toBe(true);
   });
 
-  test('probe-D: side-pane Discard changes and Save & continue -> select uncached editable doc with delayed preview must NOT focus disabled Edit button (BODY)', async ({ page }) => {
+  test('probe-D: Discard changes and Save & continue -> select uncached editable doc with delayed preview must NOT focus disabled Edit button (BODY)', async ({ page }) => {
     const store = createMutableDocsStore({
       extraDocs: [
         {
@@ -2303,10 +2766,10 @@ test.describe('DC2 adversarial probes', () => {
 
     // 1. Discard changes -> uncached slow doc
     await docs.locator('button[data-doc-path="PLAN.md"]').last().click();
-    await docs.getByTestId('side-edit-button').click();
-    await docs.locator('aside').getByTestId('document-editor').locator('textarea').fill('# DIRTY BEFORE DISCARD SELECT');
+    await readerOf(docs).getByRole('button', { name: 'Edit document' }).click();
+    await readerOf(docs).getByTestId('document-editor').locator('textarea').fill('# DIRTY BEFORE DISCARD SELECT');
 
-    await docs.locator('button[data-doc-path="other.md"]').last().click();
+    await navFile(docs, 'other.md').click();
     const alert = page.getByRole('alertdialog');
     await expect(alert).toBeVisible();
     await alert.getByRole('button', { name: 'Discard changes' }).click();
@@ -2322,11 +2785,11 @@ test.describe('DC2 adversarial probes', () => {
     expect(discardInfo.inDocs).toBe(true);
 
     // 2. Save & continue -> another uncached slow doc
-    await docs.locator('button[data-doc-path="PLAN.md"]').last().click();
-    await docs.getByTestId('side-edit-button').click();
-    await docs.locator('aside').getByTestId('document-editor').locator('textarea').fill('# SAVED BEFORE SLOW2');
+    await navFile(docs, 'PLAN.md').click();
+    await readerOf(docs).getByRole('button', { name: 'Edit document' }).click();
+    await readerOf(docs).getByTestId('document-editor').locator('textarea').fill('# SAVED BEFORE SLOW2');
 
-    await docs.locator('button[data-doc-path="slow2.md"]').last().click();
+    await navFile(docs, 'slow2.md').click();
     await expect(alert).toBeVisible();
     await alert.getByRole('button', { name: 'Save & continue' }).click();
 
@@ -2360,7 +2823,7 @@ test.describe('DC2 adversarial probes', () => {
 
     const docs = docsRegion(page);
     await docs.locator('button[data-doc-path="PLAN.md"]').last().click();
-    await docs.locator('aside').getByTestId('open-in-reader').click();
+
     const reader = docs.locator('[data-documents-reader]');
     const alert = page.getByRole('alertdialog');
 
@@ -2418,7 +2881,7 @@ test.describe('DC2 adversarial probes', () => {
       viewport: { width: 1040, height: 800 },
     });
 
-    test('probe-F: narrow Ask in CLI (< 1000px bodyWidth where side pane is visible) preserves unsaved side draft across chat unmount/remount', async ({ page }) => {
+    test('probe-F: narrow Ask in CLI preserves the unsaved draft across chat unmount/remount', async ({ page }) => {
       await page.route('**/api/terminals/bootstrap', (route) =>
         route.fulfill({ json: { token: 'test-token', expiresAt: Date.now() + 300_000 } }),
       );
@@ -2433,20 +2896,19 @@ test.describe('DC2 adversarial probes', () => {
       await page.goto('/#/workspaces/demo/documents');
 
       const docs = docsRegion(page);
-      await expect(docs.locator('aside')).toBeVisible();
       await docs.locator('button[data-doc-path="PLAN.md"]').last().click();
-      await docs.getByTestId('side-edit-button').click();
-      await docs.locator('aside').getByTestId('document-editor').locator('textarea').fill('# NARROW ASK IN CLI DRAFT');
-      await docs.locator('aside').getByRole('button', { name: 'Ask in CLI' }).click();
+      await readerOf(docs).getByRole('button', { name: 'Edit document' }).click();
+      await readerOf(docs).getByTestId('document-editor').locator('textarea').fill('# NARROW ASK IN CLI DRAFT');
+      await readerOf(docs).getByRole('button', { name: 'Ask in CLI' }).click();
 
       await expect(page).toHaveURL(/#\/workspaces\/demo\/chat$/);
       await expect(docs).toHaveCount(0);
       await workspaceNav(page).getByRole('link', { name: 'Docs', exact: true }).click();
-      await expect(docs.locator('aside').getByTestId('document-editor').locator('textarea')).toHaveValue('# NARROW ASK IN CLI DRAFT');
+      await expect(readerOf(docs).getByTestId('document-editor').locator('textarea')).toHaveValue('# NARROW ASK IN CLI DRAFT');
     });
   });
 
-  test('probe-G: clicking relative & self Markdown links in side-pane DocumentEditor Preview tab guards unsaved draft cleanly', async ({ page }) => {
+  test('probe-G: clicking relative & self Markdown links in DocumentEditor Preview tab guards unsaved draft cleanly', async ({ page }) => {
     const store = createMutableDocsStore({
       extraDocs: [
         {
@@ -2464,18 +2926,19 @@ test.describe('DC2 adversarial probes', () => {
 
     const docs = docsRegion(page);
     await docs.locator('button[data-doc-path="PLAN.md"]').last().click();
-    await docs.getByTestId('side-edit-button').click();
-    const sideEditor = docs.locator('aside').getByTestId('document-editor');
-    await sideEditor.locator('textarea').fill('# Side dirty link\n\nSee [other](other.md) and [self](PLAN.md)');
-    await sideEditor.getByRole('tab', { name: 'Preview', exact: true }).click();
+    await readerOf(docs).getByRole('button', { name: 'Edit document' }).click();
+    const editor = readerOf(docs).getByTestId('document-editor');
+    await editor.locator('textarea').fill('# Side dirty link\n\nSee [other](other.md) and [self](PLAN.md) or [same file line](./PLAN.md#L20)');
+    await editor.getByRole('tab', { name: 'Preview', exact: true }).click();
 
-    // 1. Self-link inside side editor Preview must be a clean no-op
-    await sideEditor.getByRole('link', { name: 'self' }).click();
+    // 1. Self-link inside the editor Preview must be a clean no-op
+    await editor.getByRole('link', { name: 'self' }).click();
+    await editor.getByRole('link', { name: 'same file line' }).click();
     await expect(page.getByRole('alertdialog')).toHaveCount(0);
-    await expect(docs.locator('[data-documents-reader]')).toHaveCount(0);
+    await expect(editor).toBeVisible();
 
     // 2. Link to other.md while dirty must open discard dialog; Keep editing preserves draft & focus
-    await sideEditor.getByRole('link', { name: 'other' }).click();
+    await editor.getByRole('link', { name: 'other' }).click();
     const alert = page.getByRole('alertdialog');
     await expect(alert).toBeVisible();
     await alert.getByRole('button', { name: 'Keep editing' }).click();
@@ -2483,36 +2946,37 @@ test.describe('DC2 adversarial probes', () => {
     await page.waitForTimeout(100);
     const keepFocusTag = await page.evaluate(() => ({
       tag: document.activeElement?.tagName ?? null,
-      inAside: Boolean(document.querySelector('[data-documents-page] aside')?.contains(document.activeElement)),
+      inReader: Boolean(document.querySelector('[data-documents-reader]')?.contains(document.activeElement)),
     }));
     expect(keepFocusTag.tag).not.toBe('BODY');
-    expect(keepFocusTag.inAside).toBe(true);
+    expect(keepFocusTag.inReader).toBe(true);
 
-    // 3. Discard changes clears side edit cleanly (zero orphan) and opens other.md in Reader
-    await sideEditor.getByRole('link', { name: 'other' }).click();
+    // 3. Discard changes clears the edit and opens other.md in Reader
+    await editor.getByRole('link', { name: 'other' }).click();
     await expect(alert).toBeVisible();
     await alert.getByRole('button', { name: 'Discard changes' }).click();
     const reader = docs.locator('[data-documents-reader]');
     await expect(reader).toBeVisible();
     await expect(reader).toContainText('other.md');
-    await expect(docs.locator('aside').getByTestId('document-editor')).toHaveCount(0);
+    await expect(readerOf(docs).getByTestId('document-editor')).toHaveCount(0);
 
-    // Close Reader and verify Save & continue from side editor Preview link persists PLAN.md and opens other.md
+    // Close Reader and verify Save & continue from a Preview link persists PLAN.md and opens other.md
     await page.keyboard.press('Escape');
     await expect(reader).toHaveCount(0);
-    await docs.getByTestId('side-edit-button').click();
-    await sideEditor.locator('textarea').fill('# Saved from side link\n\nSee [other](other.md)');
-    await sideEditor.getByRole('tab', { name: 'Preview', exact: true }).click();
-    await sideEditor.getByRole('link', { name: 'other' }).click();
+    await docs.locator('button[data-doc-path="PLAN.md"]').last().click();
+    await readerOf(docs).getByRole('button', { name: 'Edit document' }).click();
+    await editor.locator('textarea').fill('# Saved from side link\n\nSee [other](other.md)');
+    await editor.getByRole('tab', { name: 'Preview', exact: true }).click();
+    await editor.getByRole('link', { name: 'other' }).click();
     await expect(alert).toBeVisible();
     await alert.getByRole('button', { name: 'Save & continue' }).click();
     await expect(reader).toBeVisible();
     await expect(reader).toContainText('other.md');
     expect(store.docs.get('PLAN.md')?.content).toBe('# Saved from side link\n\nSee [other](other.md)');
-    await expect(docs.locator('aside').getByTestId('document-editor')).toHaveCount(0);
+    await expect(readerOf(docs).getByTestId('document-editor')).toHaveCount(0);
   });
 
-  test('probe-H (#4c): clicking current breadcrumb while dirty in side pane is a no-op; clearing search via current breadcrumb restores focus to breadcrumb', async ({ page }) => {
+  test('probe-H (#4c): clicking current breadcrumb while editing is a no-op; clearing search via current breadcrumb restores focus to breadcrumb', async ({ page }) => {
     const store = createMutableDocsStore();
     await store.install(page, 'demo');
     await page.goto('/#/workspaces/demo/documents');
@@ -2521,14 +2985,14 @@ test.describe('DC2 adversarial probes', () => {
     const crumbs = docs.getByRole('navigation', { name: 'Breadcrumbs' });
 
     await docs.locator('button[data-doc-path="PLAN.md"]').last().click();
-    await docs.getByTestId('side-edit-button').click();
-    const sideTextarea = docs.locator('aside').getByTestId('document-editor').locator('textarea');
-    await sideTextarea.fill('# DIRTY ROOT CRUMB CHECK');
+    await readerOf(docs).getByRole('button', { name: 'Edit document' }).click();
+    const textarea = readerOf(docs).getByTestId('document-editor').locator('textarea');
+    await textarea.fill('# DIRTY ROOT CRUMB CHECK');
 
     // Clicking current root breadcrumb ("All folders") without active search must be a clean no-op
     await crumbs.getByRole('button', { name: 'All folders' }).click();
     await expect(page.getByRole('alertdialog')).toHaveCount(0);
-    await expect(sideTextarea).toHaveValue('# DIRTY ROOT CRUMB CHECK');
+    await expect(textarea).toHaveValue('# DIRTY ROOT CRUMB CHECK');
 
     // Now search while dirty at root, click "All folders" breadcrumb -> Discard changes -> clears search and focuses breadcrumb (never BODY)
     await docs.getByPlaceholder('Find a document by title, words or path').fill('PLAN');
@@ -2546,33 +3010,13 @@ test.describe('DC2 adversarial probes', () => {
     expect(focusInfo.text).toBe('All folders');
   });
 
-  test('probe-I (#4d): 409 CONFLICT -> Load latest while on Preview tab in both Side Pane and Reader never drops focus to BODY', async ({ page }) => {
+  test('probe-I (#4d): 409 CONFLICT -> Load latest while on Preview tab in the reader never drops focus to BODY', async ({ page }) => {
     const store = createMutableDocsStore();
     await store.install(page, 'demo');
     await page.goto('/#/workspaces/demo/documents');
 
     const docs = docsRegion(page);
     await docs.locator('button[data-doc-path="PLAN.md"]').last().click();
-    await docs.getByTestId('side-edit-button').click();
-    const sideEditor = docs.locator('aside').getByTestId('document-editor');
-    await sideEditor.locator('textarea').fill('# Side preview 409');
-    await sideEditor.getByRole('tab', { name: 'Preview', exact: true }).click();
-    store.bumpExternal('PLAN.md', '# Side latest V2');
-    await docs.locator('aside').getByRole('button', { name: 'Save', exact: true }).click();
-    await expect(sideEditor.getByTestId('document-conflict-bar')).toBeVisible();
-    await sideEditor.getByTestId('document-conflict-bar').getByRole('button', { name: 'Load latest' }).click();
-    await page.waitForTimeout(100);
-    const sideFocus = await page.evaluate(() => ({
-      tag: document.activeElement?.tagName ?? null,
-      inAside: Boolean(document.querySelector('[data-documents-page] aside')?.contains(document.activeElement)),
-    }));
-    expect(sideFocus.tag).not.toBe('BODY');
-    expect(sideFocus.inAside).toBe(true);
-
-    // Discard side edit and verify Reader Preview tab 409 -> Load latest
-    await docs.locator('aside').getByRole('button', { name: 'Cancel', exact: true }).click();
-    await expect(docs.locator('aside').getByTestId('document-editor')).toHaveCount(0);
-    await docs.locator('aside').getByTestId('open-in-reader').click();
     const reader = docs.locator('[data-documents-reader]');
     await reader.getByRole('button', { name: 'Edit document' }).click();
     const readerEditor = reader.getByTestId('document-editor');
@@ -2591,23 +3035,6 @@ test.describe('DC2 adversarial probes', () => {
     expect(readerFocus.inReader).toBe(true);
   });
 
-  test('pressing Save on a conflict in the side pane moves focus to the conflict choices', async ({ page }) => {
-    const store = createMutableDocsStore();
-    await store.install(page, 'demo');
-    await page.goto('/#/workspaces/demo/documents');
-
-    const docs = docsRegion(page);
-    await docs.locator('button[data-doc-path="PLAN.md"]').last().click();
-    await docs.getByTestId('side-edit-button').click();
-    const sideEditor = docs.locator('aside').getByTestId('document-editor');
-    await sideEditor.locator('textarea').fill('# Side save conflict');
-    store.bumpExternal('PLAN.md', '# Side external');
-    await docs.locator('aside').getByRole('button', { name: 'Save', exact: true }).click();
-    await expect(sideEditor.getByTestId('document-conflict-bar')).toBeVisible();
-    await expect(sideEditor.getByTestId('document-conflict-bar').getByRole('button', { name: 'Overwrite with mine' })).toBeFocused();
-    await expect(sideEditor.locator('textarea')).toHaveValue('# Side save conflict');
-  });
-
   test('pressing Save on a conflict in the reader moves focus to the conflict choices', async ({ page }) => {
     const store = createMutableDocsStore();
     await store.install(page, 'demo');
@@ -2615,7 +3042,7 @@ test.describe('DC2 adversarial probes', () => {
 
     const docs = docsRegion(page);
     await docs.locator('button[data-doc-path="PLAN.md"]').last().click();
-    await docs.locator('aside').getByTestId('open-in-reader').click();
+
     const reader = docs.locator('[data-documents-reader]');
     await reader.getByRole('button', { name: 'Edit document' }).click();
     const readerEditor = reader.getByTestId('document-editor');
@@ -2634,13 +3061,13 @@ test.describe('DC2 adversarial probes', () => {
 
     const docs = docsRegion(page);
     await docs.locator('button[data-doc-path="PLAN.md"]').last().click();
-    await docs.getByTestId('side-edit-button').click();
-    const sideEditor = docs.locator('aside').getByTestId('document-editor');
-    const textarea = sideEditor.locator('textarea');
+    await readerOf(docs).getByRole('button', { name: 'Edit document' }).click();
+    const editor = readerOf(docs).getByTestId('document-editor');
+    const textarea = editor.locator('textarea');
     await textarea.fill('# Ctrl+S conflict');
     store.bumpExternal('PLAN.md', '# Ctrl+S external');
     await textarea.press('Control+s');
-    await expect(sideEditor.getByTestId('document-conflict-bar')).toBeVisible();
+    await expect(editor.getByTestId('document-conflict-bar')).toBeVisible();
     await page.waitForTimeout(200);
     await expect(textarea).toBeFocused();
   });
@@ -2652,7 +3079,7 @@ test.describe('DC2 adversarial probes', () => {
 
     const docs = docsRegion(page);
     await docs.locator('button[data-doc-path="PLAN.md"]').last().click();
-    await docs.locator('aside').getByTestId('open-in-reader').click();
+
     const reader = docs.locator('[data-documents-reader]');
     await reader.getByRole('button', { name: 'Edit document' }).click();
 
@@ -2686,7 +3113,7 @@ test.describe('DC2 adversarial probes', () => {
     await expect(inlineTextarea).toBeFocused();
   });
 
-  test('PX1: Markdown picture in side preview and reader opens in reader without nested buttons and returns focus on Escape', async ({ page }) => {
+  test('PX1: Markdown picture opens in reader without nested buttons and returns focus on Escape', async ({ page }) => {
     await mockCatalogAndPreviews(page);
     await page.route('**/api/workspace/demo/documents/preview?*', (route) => {
       const name = new URL(route.request().url()).searchParams.get('name') ?? '';
@@ -2721,29 +3148,27 @@ test.describe('DC2 adversarial probes', () => {
     const docs = docsRegion(page);
     await docs.locator('button[data-doc-path="PLAN.md"]').last().click();
 
-    const aside = docs.locator('aside');
-    const sidePicBtn = aside.getByRole('button', { name: 'Mock screenshot', exact: true });
-    await expect(sidePicBtn).toBeVisible();
-    await expect(sidePicBtn.locator('img')).toBeVisible();
-    await expect(aside.getByRole('link').filter({ has: page.locator('button') })).toHaveCount(0);
-    await expect(aside.locator('img[src="https://example.com/remote.png"]')).toBeVisible();
+    const planCard = docs.locator('button[data-doc-path="PLAN.md"]').last();
+    const reader = readerOf(docs);
+    const readerPicBtn = reader.getByRole('button', { name: 'Mock screenshot', exact: true });
+    await expect(readerPicBtn.locator('img')).toBeVisible();
+    await expect(reader.getByRole('link').filter({ has: page.locator('button') })).toHaveCount(0);
+    await expect(reader.locator('img[src="https://example.com/remote.png"]')).toBeVisible();
     await assertReadableAndPressable(docs);
 
-    await sidePicBtn.focus();
-    await sidePicBtn.press('Enter');
-    const reader = docs.locator('[data-documents-reader]');
-    await expect(reader).toBeVisible();
+    await readerPicBtn.focus();
+    await readerPicBtn.press('Enter');
     await expect(reader.getByRole('img', { name: 'board-pictures/mock-shot.png' })).toBeVisible();
     await expect(reader.getByRole('button', { name: 'Close document', exact: true })).toBeFocused();
-
+    await reader.getByRole('button', { name: 'View full screen' }).click();
+    await expect(page.getByTestId('document-viewer-expanded')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('document-viewer-expanded')).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(reader).toHaveCount(0);
-    await expect(sidePicBtn).toBeFocused();
+    await expect(planCard).toBeFocused();
 
-    await docs.locator('aside').getByTestId('open-in-reader').click();
-    await expect(reader).toBeVisible();
-    const readerPicBtn = reader.getByRole('button', { name: 'Mock screenshot', exact: true });
-    await expect(readerPicBtn).toBeVisible();
+    await planCard.click();
     await readerPicBtn.click();
     await expect(reader.getByRole('img', { name: 'board-pictures/mock-shot.png' })).toBeVisible();
   });

@@ -159,93 +159,59 @@ describe('documentMutations conflict parsing & API helpers', () => {
     });
   });
 
-  it('persists unsaved side and reader drafts per workspace, clones snapshots, and clears cleanly', () => {
+  it('persists workspace drafts, keeps snapshots independent, and drops closed clean drafts', () => {
     clearDocumentDraftStore();
     expect(getWorkspaceDocumentDrafts('ws-a')).toBeNull();
 
+    const aliasedDraft = {
+      editing: true,
+      dirty: true,
+      draft: '# Reader draft',
+      baseContent: '# Plan',
+      baseRevision: 'rev-2',
+      baseModifiedAt: '2026-11-29T12:00:00Z',
+    };
     setWorkspaceDocumentDrafts('ws-a', {
       folder: 'design/plans',
-      sideDraft: {
-        path: 'design/plans/spec.md',
-        folder: 'design/plans',
-        content: '# Unsaved draft',
-        baseContent: '# Original',
-        baseRevision: 'rev-1',
-        conflict: null,
-        saveError: null,
-        dirty: true,
-      },
-      readerPath: 'PLAN.md',
+      query: 'example',
+      showEvidence: true,
+      opener: { path: 'design/plans/example.md', section: 'search' },
+      openPath: 'PLAN.md',
       readerDrafts: {
-        'PLAN.md': {
-          editing: true,
-          dirty: true,
-          draft: '# Reader draft',
-          baseContent: '# Plan',
-          baseRevision: 'rev-2',
-        },
-        'clean.md': {
-          editing: false,
-          dirty: false,
-          draft: 'clean',
-          baseContent: 'clean',
-        },
+        'PLAN.md': aliasedDraft,
+        'clean.md': { editing: false, dirty: false, draft: 'clean', baseContent: 'clean' },
       },
     });
 
-    // Scoped strictly to ws-a
     expect(getWorkspaceDocumentDrafts('ws-b')).toBeNull();
     const restored = getWorkspaceDocumentDrafts('ws-a');
     expect(restored).toEqual({
       folder: 'design/plans',
-      sideDraft: {
-        path: 'design/plans/spec.md',
-        folder: 'design/plans',
-        content: '# Unsaved draft',
-        baseContent: '# Original',
-        baseRevision: 'rev-1',
-        conflict: null,
-        saveError: null,
-        dirty: true,
-      },
-      readerPath: 'PLAN.md',
-      readerDrafts: {
-        'PLAN.md': {
-          editing: true,
-          dirty: true,
-          draft: '# Reader draft',
-          baseContent: '# Plan',
-          baseRevision: 'rev-2',
-        },
-      },
+      query: 'example',
+      showEvidence: true,
+      opener: { path: 'design/plans/example.md', section: 'search' },
+      openPath: 'PLAN.md',
+      readerDrafts: { 'PLAN.md': aliasedDraft },
     });
-
-    // Empty update deletes entry
-    setWorkspaceDocumentDrafts('ws-a', {
-      folder: 'design/plans',
-      sideDraft: null,
-      readerPath: 'PLAN.md',
-      readerDrafts: {},
-    });
-    expect(getWorkspaceDocumentDrafts('ws-a')).toBeNull();
+    aliasedDraft.draft = 'Mutated the incoming object';
+    restored!.readerDrafts['PLAN.md']!.draft = 'Mutated the outgoing object';
+    restored!.opener!.section = 'Mutated the outgoing opener';
+    expect(getWorkspaceDocumentDrafts('ws-a')?.opener?.section).toBe('search');
+    expect(getWorkspaceDocumentDrafts('ws-a')?.readerDrafts['PLAN.md']?.draft).toBe('# Reader draft');
 
     setWorkspaceDocumentDrafts('ws-b', {
       folder: '',
-      sideDraft: {
-        path: 'README.md',
-        folder: '',
-        content: '# B',
-        baseContent: '# B0',
-        conflict: null,
-        saveError: null,
-        dirty: true,
-      },
-      readerPath: null,
-      readerDrafts: {},
+      query: '',
+      showEvidence: false,
+      opener: null,
+      openPath: 'README.md',
+      readerDrafts: { 'README.md': { editing: true, dirty: false, draft: '# B', baseContent: '# B' } },
     });
-    clearDocumentDraftStore('ws-a');
-    expect(getWorkspaceDocumentDrafts('ws-b')).not.toBeNull();
-    clearDocumentDraftStore();
+    setWorkspaceDocumentDrafts('ws-a', { folder: 'design/plans', query: '', showEvidence: false, opener: null, openPath: null, readerDrafts: {} });
+    expect(getWorkspaceDocumentDrafts('ws-a')).toBeNull();
+    expect(getWorkspaceDocumentDrafts('ws-b')?.readerDrafts['README.md']?.draft).toBe('# B');
+    clearDocumentDraftStore('ws-b');
     expect(getWorkspaceDocumentDrafts('ws-b')).toBeNull();
+    clearDocumentDraftStore();
   });
 });

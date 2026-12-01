@@ -469,6 +469,36 @@ for (const origin of ['repository', 'workspace'] as const) {
   }
 }
 
+test('a same-file Markdown line link opens Code from the Board reader', async ({ page }) => {
+  const links: string[] = [];
+  await page.route('**/api/workspace/*/files/reference?*', (route) => {
+    const url = new URL(route.request().url());
+    const file = url.searchParams.get('path')!;
+    links.push(file);
+    return route.fulfill({ json: { status: 'found', target: {
+      origin: { kind: 'workspace', workspacePath: '/tmp/demo' }, file, viewer: 'reader',
+    } } });
+  });
+  await page.route('**/api/workspace/*/documents/preview?*', (route) => {
+    const name = new URL(route.request().url()).searchParams.get('name');
+    return route.fulfill({ json: { name, kind: 'markdown', content: '# Guide\n\n[Line 35 of this guide](./guide.md#L35)' } });
+  });
+  const content = Array.from({ length: 200 }, (_, index) => `Guide source line ${index + 1}`).join('\n');
+  await page.route('**/api/workspace/*/files/read?*', (route) => route.fulfill({ json: { content } }));
+
+  await page.goto('/#/workspaces/demo/board');
+  await page.getByTestId('view-mode-split').click();
+  await clickDocument(page);
+  const link = page.locator('[data-board-reader]').getByRole('link', { name: 'Line 35 of this guide' });
+  await link.click();
+  const code = page.getByTestId('workspace-code-view');
+  await expect(code).toBeVisible();
+  expect(links).toEqual(['docs/guide.md', 'docs/guide.md']);
+  await expect.poll(async () => (await code.locator('.view-line').allTextContents()).join(' ').replace(/\u00a0/g, ' ')).toContain('Guide source line 35');
+  await page.getByRole('region', { name: 'Review', exact: true }).getByRole('button', { name: 'Back to the Board' }).click();
+  await expect(link).toBeFocused();
+});
+
 for (const delivery of ['pending', 'queued-repository', 'queued-workspace'] as const) {
   test(`correction newer Commit form supersedes ${delivery} reference results`, async ({ page }) => {
     let release!: () => void;

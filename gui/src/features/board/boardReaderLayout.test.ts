@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  LARGE_DOCUMENT_WINDOW,
   LARGE_WINDOW,
   LAYOUT_KEY,
   cleanLayout,
@@ -26,6 +27,13 @@ function stubStorage(initial: Record<string, string> = {}, fails = false) {
 afterEach(() => { vi.unstubAllGlobals(); });
 
 describe('the large window', () => {
+  it('gives documents a larger window and leaves a gutter on the board', () => {
+    expect(LARGE_DOCUMENT_WINDOW.width).toBeGreaterThan(LARGE_WINDOW.width);
+    expect(LARGE_DOCUMENT_WINDOW.height).toBeGreaterThan(LARGE_WINDOW.height);
+    expect((1 - LARGE_DOCUMENT_WINDOW.width) / 2 * 650).toBeGreaterThan(10);
+    expect((1 - LARGE_DOCUMENT_WINDOW.height) / 2 * 500).toBeGreaterThan(10);
+  });
+
   it('takes about 92% of the section\'s width and 88% of its height, and leaves the board in sight all round', () => {
     expect(LARGE_WINDOW).toEqual({ width: 0.92, height: 0.88 });
     expect((1 - LARGE_WINDOW.width) / 2 * 1440).toBeGreaterThan(40);

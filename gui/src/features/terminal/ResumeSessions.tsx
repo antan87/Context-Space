@@ -53,7 +53,7 @@ export function ResumeSessions({ workspace, active, busy, status, fill, embedded
       const shown = Boolean(section && isShownEl(section));
       const otherSearchPaneShown = Array.from(document.querySelectorAll('[data-board-pane], [data-documents-page]')).some(isShownEl);
       const hasBlockingOverlay = Array.from(
-        document.querySelectorAll('[role="dialog"], [role="alertdialog"], [data-slot="menu-popup"], [data-slot="popover-popup"], [data-documents-reader]'),
+        document.querySelectorAll('[role="dialog"], [role="alertdialog"], [data-slot="menu-popup"], [data-slot="popover-popup"]'),
       ).some(isShownEl);
       const inSection = Boolean(section?.contains(document.activeElement));
       const slashIsMine = shown && !hasBlockingOverlay && (!otherSearchPaneShown || inSection);

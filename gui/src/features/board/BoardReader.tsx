@@ -36,7 +36,8 @@ import { ChatMarkdown } from '../../components/ChatMarkdown.js';
 import { isKnowledgeFile } from '../knowledge/knowledgeIndex.js';
 import { BoardKnowledge } from './BoardKnowledge.js';
 import { documentFileUrl, type ReaderTarget } from './boardActions.js';
-import { LARGE_WINDOW, type ReaderLayout } from './boardReaderLayout.js';
+import { isPicturePath } from './boardLayout.js';
+import { LARGE_DOCUMENT_WINDOW, LARGE_WINDOW, type ReaderLayout } from './boardReaderLayout.js';
 import { ReaderPage } from './ReaderPage.js';
 import { isCodeWindowOpen } from '../workspace-shell/codeWindowOpen.js';
 import { findOpenerTarget, useCodeWindowOpen, type OpenerTarget } from '../workspace-shell/openRequests.js';
@@ -44,11 +45,13 @@ import { useDockRect } from '../chat/dockPlacement.js';
 
 /** How many frames the reader keeps trying to take the keyboard: something that is closing (a dialog) may hold it back for a moment. */
 const FOCUS_FRAMES = 30;
+const READER_SCROLL = '[data-document-scroll]';
+const READER_SCROLL_INTENT = 'board-reader-scroll-intent';
 
 /**
  * A file of the workspace, or a source document, read over the board or beside it, so the board stays in sight: the app's own
  * document viewer (Markdown, HTML in its sandboxed frame, PDFs and pictures, with their downloads). By default it is a large
- * window over the board, about 92% of the section wide and 88% high and centred, with the board dimmed but visible all round
+ * window over the board, centred with the board dimmed but visible all round
  * it; "Side by side" docks it beside the canvas instead (the viewer's choice, kept by boardReaderLayout), and "Large" brings the
  * window back. A file is read by the request the documents panel makes; a source document by the work route that reads it
  * through the storage port, as the rest of the app does, and not from the folder. Its one quiet header line has the title of what
@@ -131,6 +134,8 @@ export function BoardReader({
   const shownTitle = isKnowledge ? 'Knowledge' : target.title;
   // What is open: a source document, or a file. (A commit opens in the Code window.)
   const open = isKnowledge ? 'knowledge' : source ? `source:${source}` : `file:${repo?.name ?? ''}:${path}`;
+  const documentWindow = !isKnowledge && (Boolean(source) || !isPicturePath(path));
+  const largeWindow = documentWindow ? LARGE_DOCUMENT_WINDOW : LARGE_WINDOW;
   const isHtml = !source && !isKnowledge && (path.toLowerCase().endsWith('.html') || path.toLowerCase().endsWith('.htm'));
   const [viewLink, setViewLink] = useState<{ open: string; url: string } | null>(null);
   const activeViewUrl = viewLink?.open === open ? viewLink.url : null;
@@ -192,6 +197,8 @@ export function BoardReader({
   const onBodyScroll = useCallback((event: UIEvent) => {
     const el = event.target;
     if (!(el instanceof Element) || !bodyRef.current?.contains(el)) return;
+    const readerScroll = bodyRef.current.querySelector(READER_SCROLL);
+    if (readerScroll && el !== readerScroll) return;
     // Loading/layout can clamp the new scroller to zero. Keep the saved place until it can be restored.
     if (restoringScroll.current === scrollKey.current) return;
     const known = scrolls.current.get(scrollKey.current);
@@ -208,6 +215,8 @@ export function BoardReader({
     const want = saved.top;
     restoringScroll.current = scrollId;
     const find = (): HTMLElement | null => {
+      const primary = body.querySelector<HTMLElement>(READER_SCROLL);
+      if (primary) return primary.scrollHeight > primary.clientHeight + 1 ? primary : null;
       const walk = (node: Element): HTMLElement | null => {
         for (const child of Array.from(node.children)) {
           if (child instanceof HTMLElement && child.scrollHeight > child.clientHeight + 1 && /(auto|scroll)/.test(getComputedStyle(child).overflowY)) return child;
@@ -243,12 +252,13 @@ export function BoardReader({
     watchSizes();
     changes.observe(body, { childList: true, subtree: true, attributes: true, characterData: true });
     body.addEventListener('wheel', stop, { passive: true });
+    body.addEventListener(READER_SCROLL_INTENT, stop);
     body.addEventListener('pointerdown', stop);
     body.addEventListener('keydown', stop);
     // Assistive activation can send a click without pointer/key events first.
     body.addEventListener('click', stop);
     restore();
-    return () => { stop(); body.removeEventListener('wheel', stop); body.removeEventListener('pointerdown', stop); body.removeEventListener('keydown', stop); body.removeEventListener('click', stop); };
+    return () => { stop(); body.removeEventListener('wheel', stop); body.removeEventListener(READER_SCROLL_INTENT, stop); body.removeEventListener('pointerdown', stop); body.removeEventListener('keydown', stop); body.removeEventListener('click', stop); };
   }, [scrollId, portalHost]);
 
   // An answer opens its file at the part a card is from: once the text is drawn, the heading of that part is scrolled to the top.
@@ -274,10 +284,11 @@ export function BoardReader({
       if (tries++ < FOCUS_FRAMES) frame = requestAnimationFrame(step);
     };
     body.addEventListener('wheel', stop, { passive: true });
+    body.addEventListener(READER_SCROLL_INTENT, stop);
     body.addEventListener('pointerdown', stop);
     body.addEventListener('keydown', stop);
     step();
-    return () => { stop(); body.removeEventListener('wheel', stop); body.removeEventListener('pointerdown', stop); body.removeEventListener('keydown', stop); };
+    return () => { stop(); body.removeEventListener('wheel', stop); body.removeEventListener(READER_SCROLL_INTENT, stop); body.removeEventListener('pointerdown', stop); body.removeEventListener('keydown', stop); };
   }, [wantedHeading, loaded, open, request, scrollId]);
 
   const toggleMaximized = useCallback(() => {
@@ -516,6 +527,31 @@ export function BoardReader({
   };
   const quiet = 'inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:bg-accent data-[popup-open]:text-foreground';
 
+  // The pointer is still over the card's position after opening. If it lands on the scrim
+  // or header, take an ordinary vertical wheel as reading intent. The body and its nested
+  // scrollers keep native browser handling.
+  useEffect(() => {
+    const host = panel.current;
+    if (!active || !large || maximized || !documentWindow || !host) return;
+    const wheel = (event: WheelEvent) => {
+      const body = bodyRef.current;
+      if (!body || !(event.target instanceof Node) || body.contains(event.target) ||
+          event.defaultPrevented || !event.cancelable || event.ctrlKey || event.metaKey ||
+          event.shiftKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY) || isCodeWindowOpen() ||
+          document.querySelector('[role="dialog"], [role="alertdialog"], [data-slot="menu-popup"], [data-slot="popover-popup"]')) return;
+      const note = noteRef.current;
+      if (note?.contains(event.target) && note.scrollHeight > note.clientHeight && noteOpen) return;
+      const scroll = body.querySelector<HTMLElement>(READER_SCROLL);
+      if (!scroll || scroll.scrollHeight <= scroll.clientHeight) return;
+      event.preventDefault();
+      body.dispatchEvent(new Event(READER_SCROLL_INTENT));
+      const scale = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? scroll.clientHeight : 1;
+      scroll.scrollTop += event.deltaY * scale;
+    };
+    host.addEventListener('wheel', wheel, { passive: false });
+    return () => host.removeEventListener('wheel', wheel);
+  }, [active, large, maximized, documentWindow, noteOpen, portalHost]);
+
   const sectionNode = (
     <section
       aria-label="Reader"
@@ -535,7 +571,7 @@ export function BoardReader({
         maximized
           ? undefined
           : large
-            ? { width: `${LARGE_WINDOW.width * 100}%`, height: `${LARGE_WINDOW.height * 100}%` }
+            ? { width: `${largeWindow.width * 100}%`, height: `${largeWindow.height * 100}%` }
             : covers
               ? undefined
               : { width }

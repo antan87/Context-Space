@@ -33,10 +33,16 @@ function markdownImageLabel(path: string, alt?: string): string {
   return dot > 0 ? base.slice(0, dot) : base;
 }
 
-type SourceLayout = (blocks: LineRange[], children: React.ReactNode) => React.ReactNode;
+interface MarkdownCommentRange {
+  start: number;
+  end: number;
+}
+
+type SourceLayout = (blocks: LineRange[], children: React.ReactNode, comments: MarkdownCommentRange[]) => React.ReactNode;
 
 interface ChatMarkdownProps {
   renderSource?: SourceLayout;
+  document?: boolean;
   content: string;
   links?: MarkdownDocumentLinks;
   /**
@@ -128,6 +134,7 @@ interface MarkdownRenderConfig {
   cut: boolean;
   compact: boolean;
   scrollToAnchor: (id: string) => void;
+  document?: boolean;
 }
 
 const MarkdownRenderContext = createContext<MarkdownRenderConfig>({
@@ -221,8 +228,46 @@ function MarkdownPre(props: React.ComponentProps<'pre'> & { node?: Element }) {
   return <SourceBlock node={props.node}><CodeBlock {...props} onCard={onCard} cut={cut} /></SourceBlock>;
 }
 
+// React Markdown escapes raw HTML as text. Strip just the comments on that path, without
+// touching Markdown source, decoded literal text, code spans or fenced code.
+type DocumentRootData = NonNullable<Root['data']> & { commentRanges?: MarkdownCommentRange[] };
+function rehypeDocumentComments() {
+  return (tree: Root) => {
+    const comments: MarkdownCommentRange[] = [];
+    const visit = (node: Root | Root['children'][number]) => {
+      if ((node.type as string) === 'raw' && 'value' in node && typeof node.value === 'string') {
+        const offset = node.position?.start.offset;
+        node.value = node.value.replace(/<!--[\s\S]*?(?:-->|$)/g, (comment, index: number) => {
+          if (offset !== undefined) comments.push({ start: offset + index, end: offset + index + comment.length });
+          return '';
+        });
+      }
+      if ('children' in node) node.children.forEach(visit);
+    };
+    visit(tree);
+    const data: DocumentRootData = { ...tree.data, commentRanges: comments };
+    tree.data = data;
+  };
+}
+
+function MarkdownTable({ node, children, ...props }: React.ComponentProps<'table'> & { node?: Element }) {
+  const { document } = useContext(MarkdownRenderContext);
+  const table = <table {...props} className={document
+    ? cn(props.className, 'w-full table-auto break-normal [overflow-wrap:normal]')
+    : props.className
+  }>{children}</table>;
+  return <SourceBlock node={node}>
+    {document ? (
+      <div role="region" aria-label="Markdown table" tabIndex={0} data-markdown-table-scroll=""
+        className="max-w-full overflow-x-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
+        {table}
+      </div>
+    ) : table}
+  </SourceBlock>;
+}
+
 // Read the same HAST that is about to render, stopping where SourceBlock owns a whole block.
-type SourceLayoutData = NonNullable<Element['data']> & { readerSourceBlocks?: LineRange[] };
+type SourceLayoutData = NonNullable<Element['data']> & { readerSourceBlocks?: LineRange[]; commentRanges?: MarkdownCommentRange[] };
 const sourceBlockTags = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'pre', 'hr', 'blockquote', 'ul', 'ol', 'table']);
 function rehypeSourceLayout() {
   return (tree: Root) => {
@@ -235,16 +280,19 @@ function rehypeSourceLayout() {
     };
     tree.children.forEach(visit);
     blocks.sort((a, b) => a.line - b.line);
-    const data: SourceLayoutData = { readerSourceBlocks: blocks };
+    const data: SourceLayoutData = { readerSourceBlocks: blocks, commentRanges: (tree.data as DocumentRootData | undefined)?.commentRanges };
     tree.children = [{ type: 'element', tagName: 'div', properties: {}, data, children: tree.children.filter(node => node.type !== 'doctype') }];
   };
 }
 const sourceLayoutPlugins = [rehypeSourceLayout];
+const documentPlugins = [rehypeDocumentComments];
+const documentSourceLayoutPlugins = [rehypeDocumentComments, rehypeSourceLayout];
 function MarkdownSourceLayout({ node, children, ...props }: React.ComponentProps<'div'> & { node?: Element }) {
   const { renderSource } = useContext(MarkdownRenderContext);
-  const blocks = (node?.data as SourceLayoutData | undefined)?.readerSourceBlocks;
+  const source = node?.data as SourceLayoutData | undefined;
+  const blocks = source?.readerSourceBlocks;
   // This provider boundary adds no wrapper to the rendered document.
-  if (renderSource && Array.isArray(blocks)) return <>{renderSource(blocks, children)}</>;
+  if (renderSource && Array.isArray(blocks)) return <>{renderSource(blocks, children, source?.commentRanges ?? [])}</>;
   return <div {...props}>{children}</div>;
 }
 
@@ -264,25 +312,26 @@ const MARKDOWN_COMPONENTS: Components = {
   blockquote: ({ node, children, ...props }) => <SourceBlock node={node}><blockquote {...props}>{children}</blockquote></SourceBlock>,
   ul: ({ node, children, ...props }) => <SourceBlock node={node}><ul {...props}>{children}</ul></SourceBlock>,
   ol: ({ node, children, ...props }) => <SourceBlock node={node}><ol {...props}>{children}</ol></SourceBlock>,
-  table: ({ node, children, ...props }) => <SourceBlock node={node}><table {...props}>{children}</table></SourceBlock>,
+  table: MarkdownTable,
 };
 
 const SOURCE_MARKDOWN_COMPONENTS: Components = { ...MARKDOWN_COMPONENTS, div: MarkdownSourceLayout };
 
-export const ChatMarkdown: React.FC<ChatMarkdownProps> = ({ content, links, onCard = false, cut = false, compact = false, renderSource }) => {
+export const ChatMarkdown: React.FC<ChatMarkdownProps> = ({ content, links, onCard = false, cut = false, compact = false, renderSource, document = false }) => {
   const container = useRef<HTMLDivElement>(null);
   const scrollToAnchor = useCallback((id: string) => {
     container.current?.querySelector(`[id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'start' });
   }, []);
   const renderConfig = useMemo<MarkdownRenderConfig>(
-    () => ({ links, onCard, cut, compact, scrollToAnchor, renderSource }),
-    [links, onCard, cut, compact, scrollToAnchor, renderSource],
+    () => ({ links, onCard, cut, compact, scrollToAnchor, renderSource, document }),
+    [links, onCard, cut, compact, scrollToAnchor, renderSource, document],
   );
 
+  const rehypePlugins = document ? (renderSource ? documentSourceLayoutPlugins : documentPlugins) : renderSource ? sourceLayoutPlugins : undefined;
   return (
-    <div ref={container} className="prose prose-sm max-w-none text-foreground prose-a:text-primary prose-code:text-foreground prose-headings:text-foreground prose-pre:border prose-pre:border-border prose-pre:bg-muted/50 prose-strong:text-foreground prose-li:marker:text-muted-foreground">
+    <div ref={container} className={`prose prose-sm max-w-none ${document ? 'min-w-0 break-words ' : ''}text-foreground prose-a:text-primary prose-code:text-foreground prose-headings:text-foreground prose-pre:border prose-pre:border-border prose-pre:bg-muted/50 prose-strong:text-foreground prose-li:marker:text-muted-foreground`}>
       <MarkdownRenderContext.Provider value={renderConfig}>
-        <ReactMarkdown rehypePlugins={renderSource ? sourceLayoutPlugins : undefined} remarkPlugins={remarkPlugins} urlTransform={keepUrl} components={renderSource ? SOURCE_MARKDOWN_COMPONENTS : MARKDOWN_COMPONENTS}>
+        <ReactMarkdown rehypePlugins={rehypePlugins} remarkPlugins={remarkPlugins} urlTransform={keepUrl} components={renderSource ? SOURCE_MARKDOWN_COMPONENTS : MARKDOWN_COMPONENTS}>
           {content}
         </ReactMarkdown>
       </MarkdownRenderContext.Provider>

@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, Code2, Copy, Download, Edit3, ExternalLink, Eye, FolderInput, Maximize2, Minimize2, MoreHorizontal, Save, X } from 'lucide-react';
+import { ArrowLeft, Check, Code2, Copy, Download, Edit3, ExternalLink, Eye, FolderInput, Maximize2, Minimize2, MoreHorizontal, Save, Terminal, X } from 'lucide-react';
 import {
   AlertDialog,
   AlertDialogDescription,
@@ -41,7 +41,13 @@ const OVERLAY = 'fixed inset-0 z-[100] flex flex-col bg-background';
 type DocumentViewerDiscardAction =
   | { type: 'cancel-edit' }
   | { type: 'close-reader' }
-  | { type: 'open-link'; path: string; line?: number; opener?: HTMLElement | null };
+  | { type: 'navigate'; continueNavigation: () => void };
+
+export interface DocumentViewerNavigation {
+  escape: () => void;
+  close: () => void;
+  leaveEdit: (continueNavigation: () => void) => void;
+}
 
 function normalizeDocPath(value: string): string {
   return value.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
@@ -94,6 +100,9 @@ export interface DocumentViewerProps {
   /** With `fill`: no row of its own: the reader around it draws the title and the actions. */
   chromeless?: boolean;
   leading?: ReactNode;
+  backLabel?: string;
+  hideBackWide?: boolean;
+  onAskInCLI?: () => void;
   notice?: ReactNode;
   className?: string;
   /** Live watch status and toggle handler */
@@ -129,8 +138,8 @@ export interface DocumentViewerProps {
   }) => void;
   /** Latest catalog modifiedAt to surface external disk updates while editing */
   externalModifiedAt?: string;
-  /** Exposes close-request handler (honors dirty guard) for parent Escape shortcuts */
-  requestCloseRef?: React.MutableRefObject<(() => void) | null>;
+  /** Allows the surrounding document browser to navigate through this editor's dirty guard. */
+  navigationRef?: React.MutableRefObject<DocumentViewerNavigation | null>;
   /** Direct click handler for image preview (e.g. toggle full screen) */
   onImageClick?: () => void;
   /** Controlled image expanded state (e.g. driven by BoardReader fullscreen) */
@@ -160,6 +169,9 @@ export function DocumentViewer({
   fillFrame = false,
   chromeless = false,
   leading,
+  backLabel,
+  hideBackWide,
+  onAskInCLI,
   notice,
   className,
   watching = false,
@@ -172,13 +184,14 @@ export function DocumentViewer({
   initialDraft,
   onDraftStateChange,
   externalModifiedAt,
-  requestCloseRef,
+  navigationRef,
   onImageClick,
   imageExpanded,
   lineTools,
 }: DocumentViewerProps) {
   const [expanded, setExpanded] = useState(false);
   const [editing, setEditing] = useState(initialEditing);
+  const [autoFocusEditor, setAutoFocusEditor] = useState(initialEditing);
   const [editorTab, setEditorTab] = useState<'write' | 'preview'>('write');
   const [editContent, setEditContent] = useState(() => initialDraft?.draft ?? preview?.content ?? '');
   const [baseContent, setBaseContent] = useState(() => initialDraft?.baseContent ?? preview?.content ?? '');
@@ -211,6 +224,7 @@ export function DocumentViewer({
   const pendingEditExitFocusRef = useRef(false);
   const viewerAlertExitModeRef = useRef<'keep' | 'exit-edit' | 'leave-doc'>('keep');
   const wasExpanded = useRef(false);
+  const handingFocusToChat = useRef(false);
   const mountedRef = useRef(true);
   const saveStatusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const copyPathTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -412,7 +426,7 @@ export function DocumentViewer({
       resolveKeepEditingFocus()?.focus({ preventScroll: true });
     });
   }, [resolveKeepEditingFocus]);
-  const executeSave = useCallback(async (expectedRevOverride?: string | null): Promise<boolean> => {
+  const executeSave = useCallback(async (expectedRevOverride?: string | null, restoreFocus = true): Promise<boolean> => {
     if (!onSave || saving) return false;
     setSaving(true);
     setSaveStatus(null);
@@ -437,7 +451,7 @@ export function DocumentViewer({
         setSaveStatus(null);
         saveStatusTimerRef.current = null;
       }, 2000);
-      pendingEditExitFocusRef.current = true;
+      pendingEditExitFocusRef.current = restoreFocus;
       setEditing(false);
       onDraftStateChangeRef.current?.({
         editing: false,
@@ -544,6 +558,7 @@ export function DocumentViewer({
   }, [preview?.content, preview?.revision, preview?.modifiedAt, baseContent, externalModifiedAt]);
 
   const handleRequestCancelEdit = useCallback(() => {
+    if (saving) return;
     linkOriginRef.current = null;
     if (dirty) {
       if (expanded) {
@@ -554,9 +569,10 @@ export function DocumentViewer({
       return;
     }
     discardAndExitEdit();
-  }, [dirty, expanded, discardAndExitEdit]);
+  }, [saving, dirty, expanded, discardAndExitEdit]);
 
   const handleRequestClose = useCallback(() => {
+    if (saving) return;
     linkOriginRef.current = null;
     if (editing && dirty) {
       if (expanded) {
@@ -568,21 +584,34 @@ export function DocumentViewer({
     }
     if (expanded) setExpanded(false);
     onClose?.();
-  }, [editing, dirty, expanded, onClose]);
+  }, [saving, editing, dirty, expanded, onClose]);
 
-  useEffect(() => {
-    if (!requestCloseRef) return;
-    requestCloseRef.current = () => {
-      if (editing) {
-        handleRequestCancelEdit();
-      } else {
-        handleRequestClose();
+  const handleRequestNavigation = useCallback((continueNavigation: () => void, opener?: HTMLElement | null) => {
+    if (saving) return;
+    if (editing && dirty) {
+      linkOriginRef.current = opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+      if (expanded) {
+        setExpanded(false);
+        setRestoreExpandedAfterPrompt(true);
       }
+      setDiscardPrompt({ type: 'navigate', continueNavigation });
+      return;
+    }
+    if (editing) discardAndExitEdit({ restoreFocus: false });
+    continueNavigation();
+  }, [saving, editing, dirty, expanded, discardAndExitEdit]);
+
+  useLayoutEffect(() => {
+    if (!navigationRef) return;
+    navigationRef.current = {
+      escape: editing ? handleRequestCancelEdit : handleRequestClose,
+      close: handleRequestClose,
+      leaveEdit: handleRequestNavigation,
     };
     return () => {
-      requestCloseRef.current = null;
+      navigationRef.current = null;
     };
-  }, [requestCloseRef, editing, handleRequestCancelEdit, handleRequestClose]);
+  }, [navigationRef, editing, handleRequestCancelEdit, handleRequestClose, handleRequestNavigation]);
 
   useEffect(() => {
     if (expanded) {
@@ -603,6 +632,12 @@ export function DocumentViewer({
       } else {
         overlayToggle.current?.focus({ preventScroll: true });
       }
+      return;
+    }
+    if (handingFocusToChat.current) {
+      handingFocusToChat.current = false;
+      wasExpanded.current = false;
+      pendingEditExitFocusRef.current = false;
       return;
     }
     if (discardPrompt) {
@@ -735,25 +770,20 @@ export function DocumentViewer({
         onOpenFile: (linkedPath, line, opener) => {
           const targetNorm = normalizeDocPath(linkedPath);
           const currentNorm = normalizeDocPath(currentDocName);
-          if (editing && dirty && targetNorm && targetNorm !== currentNorm) {
-            linkOriginRef.current = opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
-            if (expanded) {
-              setExpanded(false);
-              setRestoreExpandedAfterPrompt(true);
-            }
-            setDiscardPrompt({ type: 'open-link', path: linkedPath, line, opener });
-            return;
-          }
-          if (editing && targetNorm && targetNorm === currentNorm) {
-            return;
-          }
-          if (editing && !dirty && targetNorm && targetNorm !== currentNorm) {
-            discardAndExitEdit({ restoreFocus: false });
-          }
-          links.onOpenFile(linkedPath, line, opener);
+          if (!targetNorm || (editing && targetNorm === currentNorm)) return;
+          handleRequestNavigation(() => links.onOpenFile(linkedPath, line, opener), opener);
         },
       }
     : undefined;
+
+  const handleAskInCLI = () => {
+    if (expanded) {
+      handingFocusToChat.current = true;
+      setAutoFocusEditor(false);
+      setExpanded(false);
+    }
+    onAskInCLI?.();
+  };
 
   const editorKind = preview?.kind === 'markdown' || preview?.kind === 'html' ? preview.kind : 'text';
   const editorView = (
@@ -774,7 +804,7 @@ export function DocumentViewer({
       onLoadLatest={handleLoadLatest}
       links={guardedLinks}
       fileUrl={fileUrl}
-      autoFocus={initialEditing}
+      autoFocus={autoFocusEditor}
       showActions={false}
       textareaRef={editorTextareaRef}
       tab={editorTab}
@@ -817,7 +847,21 @@ export function DocumentViewer({
   /** The reader's one row: where the document is, then what can be done with it, as quiet icons. */
   const fillChrome = (expandedNow: boolean) => (
     <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border px-2 text-xs">
-      {leading}
+      {backLabel && onClose && !expandedNow && (
+        <Button
+          ref={inlineCloseRef}
+          size="xs"
+          variant="ghost"
+          className={cn('h-7 max-w-28 shrink-0 justify-start gap-1 px-1.5', hideBackWide && '@[56rem]:hidden')}
+          aria-label="Close document"
+          title={backLabel}
+          onClick={handleRequestClose}
+        >
+          <ArrowLeft aria-hidden="true" size={13} className="shrink-0" />
+          <span className="truncate">{backLabel}</span>
+        </Button>
+      )}
+      {(!expandedNow || !backLabel) && leading}
       <h3 className="min-w-0 flex-1 truncate font-normal" title={preview?.name ?? title}>
         {folder && <span className="text-muted-foreground">{folder}</span>}
         <span className="font-medium text-foreground">{title.slice(folder && title.startsWith(folder) ? folder.length : 0)}</span>
@@ -843,6 +887,11 @@ export function DocumentViewer({
             Cancel
           </Button>
         </>
+      )}
+      {onAskInCLI && (
+        <Button size="xs" variant="ghost" className="size-7 shrink-0 p-0" aria-label="Ask in CLI" title="Ask in CLI" onClick={handleAskInCLI}>
+          <Terminal aria-hidden="true" size={13} />
+        </Button>
       )}
       {/* The rest sits in one menu so the title keeps its room in a narrow panel. */}
       <Menu>
@@ -898,7 +947,7 @@ export function DocumentViewer({
         title={expandedNow ? 'Collapse document' : 'Expand document'} onClick={() => setExpanded(value => !value)}>
         {expandedNow ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
       </Button>
-      {onClose && (
+      {onClose && (!backLabel || expandedNow) && (
         <Button ref={expandedNow ? overlayCloseRef : inlineCloseRef} size="xs" variant="ghost" className="size-7 shrink-0 p-0" aria-label="Close document" title="Close document" onClick={handleRequestClose}>
           <X size={13} />
         </Button>
@@ -1051,9 +1100,12 @@ export function DocumentViewer({
   return (
     <>
       {fill ? (
-        <div ref={viewerRootRef} className={cn('flex h-full min-h-0 flex-col', expanded && 'hidden', className)}>
+        <div ref={viewerRootRef} className={cn('flex h-full min-h-0 min-w-0 flex-col', expanded && 'hidden', className)}>
           {!chromeless && fillChrome(false)}
-          <div className={cn('min-h-0 flex-1 px-5 py-4', framed || editing || (isImageExpanded && preview?.kind === 'image') ? 'flex flex-col overflow-hidden' : 'overflow-auto')}>
+          <div
+            data-document-scroll={framed || editing || isImageExpanded && preview?.kind === 'image' ? undefined : ''}
+            className={cn('min-h-0 min-w-0 flex-1 px-5 py-4', framed || editing || (isImageExpanded && preview?.kind === 'image') ? 'flex flex-col overflow-hidden' : 'overflow-auto')}
+          >
             {guidance}
             {body(false)}
           </div>
@@ -1203,8 +1255,8 @@ export function DocumentViewer({
                   discardAndExitEdit({ restoreFocus: action.type === 'cancel-edit' });
                   if (action.type === 'close-reader') {
                     onClose?.();
-                  } else if (action.type === 'open-link') {
-                    links?.onOpenFile(action.path, action.line, action.opener);
+                  } else if (action.type === 'navigate') {
+                    action.continueNavigation();
                   }
                 }}
               >
@@ -1221,7 +1273,7 @@ export function DocumentViewer({
                     viewerAlertExitModeRef.current = action.type === 'cancel-edit' ? 'exit-edit' : 'leave-doc';
                     setDiscardPrompt(null);
                     setRestoreExpandedAfterPrompt(false);
-                    void executeSave().then((ok) => {
+                    void executeSave(undefined, action.type === 'cancel-edit').then((ok) => {
                       if (!ok) {
                         viewerAlertExitModeRef.current = 'keep';
                         requestAnimationFrame(() => {
@@ -1241,8 +1293,8 @@ export function DocumentViewer({
                       }
                       if (action.type === 'close-reader') {
                         onClose?.();
-                      } else if (action.type === 'open-link') {
-                        links?.onOpenFile(action.path, action.line, action.opener);
+                      } else if (action.type === 'navigate') {
+                        action.continueNavigation();
                       }
                     });
                   }}

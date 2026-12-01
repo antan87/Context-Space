@@ -419,19 +419,6 @@ export async function uploadDocument(
   return data as DocumentUploadResult;
 }
 
-export interface SideDocumentDraftState {
-  path: string;
-  folder: string;
-  content: string;
-  baseContent: string;
-  baseRevision?: string;
-  baseModifiedAt?: string;
-  baseCatalogModifiedAt?: string;
-  conflict: DocumentConflictDetails | null;
-  saveError: string | null;
-  dirty: boolean;
-}
-
 export interface ReaderDocumentDraftState {
   editing: boolean;
   dirty: boolean;
@@ -441,10 +428,17 @@ export interface ReaderDocumentDraftState {
   baseModifiedAt?: string;
 }
 
+export interface DocumentCardOpener {
+  path: string;
+  section: string | null;
+}
+
 export interface WorkspaceDocumentDraftSnapshot {
   folder: string;
-  sideDraft: SideDocumentDraftState | null;
-  readerPath: string | null;
+  query: string;
+  showEvidence: boolean;
+  opener: DocumentCardOpener | null;
+  openPath: string | null;
   readerDrafts: Record<string, ReaderDocumentDraftState>;
 }
 
@@ -461,26 +455,16 @@ function cloneReaderDrafts(
   return out;
 }
 
-function cloneSideDraft(sideDraft: SideDocumentDraftState | null): SideDocumentDraftState | null {
-  if (!sideDraft) return null;
-  return {
-    ...sideDraft,
-    conflict: sideDraft.conflict ? { ...sideDraft.conflict } : null,
-  };
-}
-
 export function getWorkspaceDocumentDrafts(workspaceId: string): WorkspaceDocumentDraftSnapshot | null {
   if (!workspaceId) return null;
   const entry = workspaceDraftStore.get(workspaceId);
   if (!entry) return null;
   const readerDrafts = cloneReaderDrafts(entry.readerDrafts);
-  const sideDraft = cloneSideDraft(entry.sideDraft);
-  const readerPath = entry.readerPath && readerDrafts[entry.readerPath] ? entry.readerPath : null;
-  if (!sideDraft && Object.keys(readerDrafts).length === 0) return null;
+  const openPath = entry.openPath && readerDrafts[entry.openPath] ? entry.openPath : null;
   return {
-    folder: entry.folder,
-    sideDraft,
-    readerPath,
+    ...entry,
+    opener: entry.opener && { ...entry.opener },
+    openPath,
     readerDrafts,
   };
 }
@@ -490,21 +474,19 @@ export function setWorkspaceDocumentDrafts(
   snapshot: WorkspaceDocumentDraftSnapshot,
 ): void {
   if (!workspaceId) return;
-  const sideDraft = cloneSideDraft(snapshot.sideDraft);
   const readerDrafts = cloneReaderDrafts(snapshot.readerDrafts);
-  const hasReaderDrafts = Object.keys(readerDrafts).length > 0;
-  if (!sideDraft && !hasReaderDrafts) {
+  if (!Object.keys(readerDrafts).length) {
     workspaceDraftStore.delete(workspaceId);
     return;
   }
-  const readerPath =
-    snapshot.readerPath && readerDrafts[snapshot.readerPath]
-      ? snapshot.readerPath
+  const openPath =
+    snapshot.openPath && readerDrafts[snapshot.openPath]
+      ? snapshot.openPath
       : null;
   workspaceDraftStore.set(workspaceId, {
-    folder: snapshot.folder,
-    sideDraft,
-    readerPath,
+    ...snapshot,
+    opener: snapshot.opener && { ...snapshot.opener },
+    openPath,
     readerDrafts,
   });
 }

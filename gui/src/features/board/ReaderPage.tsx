@@ -93,7 +93,7 @@ export function ReaderPage({ workspaceId, path, raw, repo, onViewUrlReady }: Rea
     }
 
     return (
-      <pre className="size-full overflow-auto bg-muted/20 p-4 font-mono text-xs leading-relaxed text-foreground whitespace-pre-wrap break-words">
+      <pre data-document-scroll="" className="size-full overflow-auto bg-muted/20 p-4 font-mono text-xs leading-relaxed text-foreground whitespace-pre-wrap break-words">
         {rawTextQuery.data}
       </pre>
     );

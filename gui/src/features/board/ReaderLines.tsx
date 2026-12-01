@@ -93,9 +93,14 @@ export function ReaderLines({ content, markdown, tools, links }: { content: stri
       </div>}
     </Block>;
   };
-  const sourceRows = () => <pre className="whitespace-pre-wrap break-words font-mono text-xs sm:text-sm rounded-lg border border-border bg-muted/20 p-4 overflow-visible">{content.replace(/\r\n/g, '\n').split('\n').map((line, i, lines) => <span key={i}>{adorn({ line: i + 1, endLine: i + 1 }, <><span>{line}</span>{i < lines.length - 1 ? '\n' : ''}</>, true)}</span>)}</pre>;
-  const renderSource = (blocks: LineRange[], children: ReactNode) => {
-    if (!blocks.length) return <div className="not-prose">{sourceRows()}</div>;
+  const sourceRows = (displayContent = content) => <pre className="whitespace-pre-wrap break-words font-mono text-xs sm:text-sm rounded-lg border border-border bg-muted/20 p-4 overflow-visible">{displayContent.replace(/\r\n/g, '\n').split('\n').map((line, i, lines) => <span key={i}>{adorn({ line: i + 1, endLine: i + 1 }, <><span>{line}</span>{i < lines.length - 1 ? '\n' : ''}</>, true)}</span>)}</pre>;
+  const renderSource = (blocks: LineRange[], children: ReactNode, comments: { start: number; end: number }[]) => {
+    if (!blocks.length) {
+      // Keep anchors to otherwise hidden lines available, including notes in comment-only files.
+      const displayContent = comments.reduceRight((text, { start, end }) =>
+        text.slice(0, start) + text.slice(start, end).replace(/[^\r\n]/g, '') + text.slice(end), content);
+      return <div className="not-prose">{sourceRows(displayContent)}</div>;
+    }
     // Partition source lines once: gaps go backward, and leading gaps go to the first block.
     const ownership = new Map(blocks.map((block, i) => [block.line, {
       line: i === 0 ? 1 : block.line,
@@ -114,7 +119,7 @@ export function ReaderLines({ content, markdown, tools, links }: { content: stri
     event.clipboardData.setData('text/plain', text);
     event.preventDefault();
   }}>
-    {markdown && content.trim() ? <ChatMarkdown content={content} links={links} renderSource={renderSource} /> : sourceRows()}
+    {markdown && content.trim() ? <ChatMarkdown document content={content} links={links} renderSource={renderSource} /> : sourceRows()}
     {ask && onAsk && <button ref={askButton} type="button" className={`${control} absolute left-0 z-20 h-6 w-9 px-0 shadow-sm`} style={{ top: ask.top }} title="Ask about selected source lines (Alt+Enter)"
       onMouseDown={e => e.preventDefault()} onClick={() => { onAsk?.(ask); setAsk(null); }}>Ask</button>}
   </div>;

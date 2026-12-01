@@ -45,6 +45,11 @@ test.describe('Board, reader', () => {
     'docs/design.md': markdown('# The queue design\n\nLarge exports run in a background job.'),
     'docs/spec.md': markdown('# The CSV spec\n\nOne row per line.'),
     'overview.html': { kind: 'html', content: '<!doctype html><html><body><h1>The overview page</h1><script>window.unsafe = true</script></body></html>' },
+    'long.html': { kind: 'html', content: [
+      '<!doctype html><html><body><h1>A long HTML page</h1>',
+      ...Array.from({ length: 240 }, (_, index) => `<p>HTML source line ${index + 1}</p>`),
+      '</body></html>',
+    ].join('\n') },
     /** A page made for 1280 px, as a designer or an AI would write it: its width is in its own style. */
     'wide.html': { kind: 'html', content: '<!doctype html><html><head><style>body { margin: 0; } .page { width: 1280px; height: 240px; background: linear-gradient(90deg, #fde68a, #93c5fd); }</style></head><body><div class="page"><h1>A page made for 1280 px</h1></div></body></html>' },
     /** A page that gets its styling from a script on the internet, which the viewer says it runs. */
@@ -665,7 +670,7 @@ test.describe('Board, reader', () => {
       width: document.documentElement.scrollWidth, room: document.documentElement.clientWidth, zoom: Number(document.body.style.zoom || 1),
     }));
 
-    test('opens a file in a large window over the board: about 92% by 88% of the section, centred, with the board dimmed but in sight all round it', async ({ page }) => {
+    test('opens a file in a large window over the board: about 96% by 94% of the section, centred, with the board dimmed but in sight all round it', async ({ page }) => {
       await openBoard(page, FILE_CARDS, FILE_PLACES, 'default');
       await expect(reader(page)).toHaveCount(0);
       const view = await transformOf(page);
@@ -674,14 +679,14 @@ test.describe('Board, reader', () => {
       await expect(reader(page).getByRole('heading', { name: 'The CSV spec', level: 1 })).toBeVisible();
       await expect(moreButton(page)).toBeVisible();
       const [area, win, canvas] = await Promise.all([behind(page).boundingBox(), reader(page).boundingBox(), board(page).locator('#board-area [data-area-story]').boundingBox()]);
-      expect(Math.abs(win!.width / area!.width - 0.92)).toBeLessThan(0.005);
-      expect(Math.abs(win!.height / area!.height - 0.88)).toBeLessThan(0.005);
+      expect(Math.abs(win!.width / area!.width - 0.96)).toBeLessThan(0.005);
+      expect(Math.abs(win!.height / area!.height - 0.94)).toBeLessThan(0.005);
       // Centred, and the dimmed board shows on every side of it.
       expect(Math.abs((win!.x - area!.x) - (area!.x + area!.width - win!.x - win!.width))).toBeLessThanOrEqual(1);
       expect(Math.abs((win!.y - area!.y) - (area!.y + area!.height - win!.y - win!.height))).toBeLessThanOrEqual(1);
-      expect(win!.x - canvas!.x).toBeGreaterThan(40);
+      expect(win!.x - canvas!.x).toBeGreaterThan(20);
       expect(win!.y - canvas!.y).toBeGreaterThan(20);
-      expect(canvas!.x + canvas!.width - (win!.x + win!.width)).toBeGreaterThan(40);
+      expect(canvas!.x + canvas!.width - (win!.x + win!.width)).toBeGreaterThan(20);
       expect(canvas!.y + canvas!.height - (win!.y + win!.height)).toBeGreaterThan(20);
       // The board is still drawn under the dimming, where it was: the view did not move, and the card that was opened is marked.
       // (AS1: a waiting decision is an entry of the story of its own, so it is not under every card any more)
@@ -703,7 +708,7 @@ test.describe('Board, reader', () => {
       await expect(board(page).getByRole('article', { name: 'Links' }).getByRole('link', { name: 'the spec' })).toBeFocused();
       await (await openerShown(page, 'Export requirements')).click();
       await expect(reader(page).getByRole('heading', { name: 'Customers export reports', level: 1 })).toBeVisible();
-      expect(Math.abs((await reader(page).boundingBox())!.width / (await behind(page).boundingBox())!.width - 0.92)).toBeLessThan(0.005);
+      expect(Math.abs((await reader(page).boundingBox())!.width / (await behind(page).boundingBox())!.width - 0.96)).toBeLessThan(0.005);
     });
 
     test('closes with Escape, with Close and with a click on the board behind it, and gives the keyboard back to the card', async ({ page }) => {
@@ -888,7 +893,7 @@ test.describe('Board, reader', () => {
       await expect(readerTitle(page, 'The CSV spec')).toBeFocused();
       await expectMenuItem(page, 'Show beside the board', false);
       await expect(closeButton(page)).toBeVisible();
-      expect(Math.abs((await reader(page).boundingBox())!.width / (await behind(page).boundingBox())!.width - 0.92)).toBeLessThan(0.005);
+      expect(Math.abs((await reader(page).boundingBox())!.width / (await behind(page).boundingBox())!.width - 0.96)).toBeLessThan(0.005);
       await closeButton(page).click();
       await expect(reader(page)).toHaveCount(0);
       await expect(button).toBeFocused();
@@ -919,6 +924,42 @@ test.describe('Board, reader', () => {
       // One that is wider than the page leaves it as it was made.
       await page.setViewportSize({ width: 2000, height: 900 });
       await expect.poll(async () => { const now = await fit(frame); return now.zoom === 1 && now.width <= now.room; }).toBe(true);
+    });
+
+    test('wheel scrolls native framed HTML and scrolls the source from the Board reader chrome', async ({ page }) => {
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await openBoard(page, [boardFileCard(3, 'long.html', { title: 'Long HTML' })], { [boardId(3)]: { x: 800, y: 240 } }, 'default');
+      await page.getByTestId('view-mode-split').click();
+      const chat = page.getByRole('region', { name: 'CLI Chat', exact: true });
+      await expect(chat).toBeVisible();
+      await (await openerShown(page, 'Long HTML')).click();
+      await expect(readerTitle(page, 'Long HTML')).toBeVisible();
+      const frameLocator = reader(page).locator('iframe[title="Preview of long.html"]');
+      await expect(frameLocator).toBeVisible();
+      const frame = await pageFrame(page, 'long.html');
+      await expect.poll(() => frame.evaluate(() => document.scrollingElement?.scrollHeight ?? 0)).toBeGreaterThan(1000);
+      const positions = () => page.evaluate(() => ({
+        window: window.scrollY,
+        board: Array.from(document.querySelectorAll('#board-area [data-area-story] nav, #board-area [data-story-view]'), el => el.scrollTop),
+        // The chat's resume list can mount between wheel steps.
+        chatAtTop: Array.from(document.querySelectorAll('[aria-label="CLI Chat"], [aria-label="CLI Chat"] [data-slash-owner]'))
+          .every(el => el.scrollTop === 0),
+      }));
+      const backdrop = await positions();
+      expect(backdrop.chatAtTop).toBe(true);
+      await frameLocator.hover();
+      await page.mouse.wheel(0, 360);
+      await expect.poll(() => frame.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+      expect(await positions()).toEqual(backdrop);
+
+      await chooseFromMenu(page, 'View source');
+      const source = reader(page).locator('pre[data-document-scroll]');
+      await expect(source).toContainText('HTML source line 240');
+      const header = (await reader(page).locator('header').boundingBox())!;
+      await page.mouse.move(header.x + header.width / 2, header.y + 2);
+      await page.mouse.wheel(0, 360);
+      await expect.poll(() => source.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+      expect(await positions()).toEqual(backdrop);
     });
 
     test('leaves a page that fits as it is', async ({ page }) => {

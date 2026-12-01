@@ -34,6 +34,50 @@ describe('ChatMarkdown - CodeBlock and copy functionality', () => {
   });
 });
 
+it('hides parsed document comments while retaining code, visible text and the table structure', () => {
+  const content = [
+    '<!-- not visible',
+    'on another line -->',
+    '',
+    'Before <!-- inline hidden --> after',
+    '',
+    '`<!-- inline code stays -->`',
+    '',
+    '```html',
+    '<!-- fenced stays -->',
+    '```',
+    '',
+    '| Repository | Verification |',
+    '| --- | --- |',
+    '| app | npm test |',
+  ].join('\n');
+  const html = renderToStaticMarkup(createElement(ChatMarkdown, { document: true, content }));
+  expect(html).not.toContain('not visible');
+  expect(html).not.toContain('on another line');
+  expect(html).not.toContain('inline hidden');
+  expect(html).toContain('Before  after');
+  expect(html).toContain('&lt;!-- inline code stays --&gt;');
+  expect(html).toContain('&lt;!-- fenced stays --&gt;');
+  expect(html).toContain('aria-label="Markdown table"');
+  expect(html).toContain('<th>Repository</th>');
+});
+
+it('lets the outer document container use the available reader width', () => {
+  const html = renderToStaticMarkup(createElement(ChatMarkdown, { document: true, content: 'Document body' }));
+  const classes = html.match(/^<div class="([^"]*)"/)?.[1].split(' ');
+  expect(classes).toContain('max-w-none');
+  expect(classes).toContain('min-w-0');
+  expect(classes).not.toContain('max-w-[72ch]');
+});
+
+it('gives document tables the reader width so prose cells can wrap', () => {
+  const content = '| Step | Who | How |\n| --- | --- | --- |\n| Verify | Everyone | Read the report |';
+  const html = renderToStaticMarkup(createElement(ChatMarkdown, { document: true, content }));
+  const classes = html.match(/<table[^>]* class="([^"]*)"/)?.[1].split(' ');
+  expect(classes).toContain('w-full');
+  expect(classes).not.toContain('w-max');
+});
+
 describe('ChatMarkdown - text on a card of the board', () => {
   const links = { workspaceRoot: '/work/demo', fileUrl: (path: string) => `/file?name=${path}`, onOpenFile: () => {} };
   const card = (content: string, withLinks = links) => renderToStaticMarkup(createElement(ChatMarkdown, { content, links: withLinks, onCard: true }));

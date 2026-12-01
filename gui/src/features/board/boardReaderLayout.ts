@@ -14,6 +14,7 @@ import { stepWorkspaceFileNodeId, workspaceFileNodeId } from './workspaceFilesAr
 export type ReaderLayout = 'large' | 'side';
 
 /** The large window takes about this share of the Board section's width and height, centred: the board stays in sight all round it. */
+export const LARGE_DOCUMENT_WINDOW = { width: 0.96, height: 0.94 } as const;
 export const LARGE_WINDOW = { width: 0.92, height: 0.88 } as const;
 
 export const LAYOUT_KEY = 'contextspace_board_reader_layout_v1';

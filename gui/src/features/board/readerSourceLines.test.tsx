@@ -71,6 +71,22 @@ describe('notes outside rendered Markdown blocks', () => {
     expect(html).toContain('>Done</button>'); expect(html).toContain('>Close</button>');
     expect(html).not.toContain('data-source-single=""');
   });
+  it('hides comment-only source in formatted view while keeping its line note and the raw source', async () => {
+    const { ReaderLines } = await import('./ReaderLines.js');
+    const content = '<!-- edited metadata\nparent line -->';
+    const note = { id: 'comment-only', path: 'guide.md', line: 2, endLine: 2, anchor: 'parent line -->', anchorCut: false, text: 'Comment answer', tag: 'question' as const, harness: 'codex', createdAt: new Date().toISOString() };
+    const props = { content, tools: { ...tools, notes: [note], openNoteId: note.id } };
+    const formatted = renderToStaticMarkup(createElement(ReaderLines, { ...props, markdown: true }));
+    expect(formatted).not.toContain('edited metadata');
+    expect(formatted).not.toContain('parent line');
+    expect(formatted).toContain('data-note-marker="2"');
+    expect(formatted).toContain(note.text);
+
+    const raw = renderToStaticMarkup(createElement(ReaderLines, { ...props, markdown: false }));
+    expect(raw).toContain('edited metadata');
+    expect(raw).toContain('parent line');
+  });
+
   it('keeps source rows when the Markdown has no rendered blocks', async () => {
     const { ReaderLines } = await import('./ReaderLines.js');
     const content = '[api]: ./api.md';
