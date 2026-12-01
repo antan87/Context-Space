@@ -30,6 +30,7 @@ import { copyPictureToClipboard, safeCopyToClipboard } from '../../lib/clipboard
 import { cn } from '../../lib/utils';
 import type { ReaderLineTools } from '../board/ReaderLines.js';
 import { DocumentEditor } from '../documents/DocumentEditor.js';
+import { inferKindFromPath } from '../documents/documentsCatalog.js';
 import { ShareDocumentMenu, type ShareDocumentMenuProps } from '../documents/ShareDocumentMenu.js';
 import { parseDocumentConflict, type DocumentConflictDetails } from '../documents/documentMutations.js';
 import { isCodeWindowOpen } from '../workspace-shell/codeWindowOpen.js';
@@ -115,10 +116,10 @@ export interface DocumentViewerProps {
   editable?: boolean;
   onSave?: (
     content: string,
-    options?: { expectedRevision?: string },
+    options?: { expectedRevision?: string; createOnly?: boolean },
   ) => Promise<{ revision?: string; content?: string; modifiedAt?: string } | void> | void;
   /** Save a copy to a new path when resolving a 409 conflict */
-  onSaveAsCopy?: (content: string) => Promise<void> | void;
+  onSaveAsCopy?: (content: string) => Promise<void | (() => void)> | void;
   /** Move or rename document */
   onMove?: (to: string) => Promise<void> | void;
   /** Initial editing state (useful for tests or opening directly in edit mode) */
@@ -139,6 +140,7 @@ export interface DocumentViewerProps {
     baseRevision?: string;
     baseModifiedAt?: string;
   }) => void;
+  draftStorageError?: 'storage' | 'stale';
   /** Latest catalog modifiedAt to surface external disk updates while editing */
   externalModifiedAt?: string;
   /** Allows the surrounding document browser to navigate through this editor's dirty guard. */
@@ -187,6 +189,7 @@ export function DocumentViewer({
   initialEditing = false,
   initialDraft,
   onDraftStateChange,
+  draftStorageError,
   externalModifiedAt,
   navigationRef,
   onImageClick,
@@ -198,9 +201,14 @@ export function DocumentViewer({
   const [autoFocusEditor, setAutoFocusEditor] = useState(initialEditing);
   const [editorTab, setEditorTab] = useState<'write' | 'preview'>('write');
   const [editContent, setEditContent] = useState(() => initialDraft?.draft ?? preview?.content ?? '');
+  const typingVersion = useRef(0);
+  const handleEditorChange = (next: string) => {
+    typingVersion.current += 1;
+    setEditContent(next);
+  };
   const [baseContent, setBaseContent] = useState(() => initialDraft?.baseContent ?? preview?.content ?? '');
-  const [baseRevision, setBaseRevision] = useState<string | undefined>(() => initialDraft?.baseRevision ?? preview?.revision);
-  const [baseModifiedAt, setBaseModifiedAt] = useState<string | undefined>(() => initialDraft?.baseModifiedAt ?? preview?.modifiedAt);
+  const [baseRevision, setBaseRevision] = useState<string | undefined>(() => initialDraft ? initialDraft.baseRevision : preview?.revision);
+  const [baseModifiedAt, setBaseModifiedAt] = useState<string | undefined>(() => initialDraft ? initialDraft.baseModifiedAt : preview?.modifiedAt);
   const [baseCatalogModifiedAt, setBaseCatalogModifiedAt] = useState<string | undefined>(() => externalModifiedAt);
   const [saving, setSaving] = useState(false);
   const [saveStatus, setSaveStatus] = useState<string | null>(null);
@@ -330,10 +338,10 @@ export function DocumentViewer({
   const dirty = editing && editContent !== baseContent;
 
   const onDraftStateChangeRef = useRef(onDraftStateChange);
-  useEffect(() => {
+  useLayoutEffect(() => {
     onDraftStateChangeRef.current = onDraftStateChange;
   }, [onDraftStateChange]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     onDraftStateChangeRef.current?.({
       editing,
       dirty,
@@ -432,13 +440,15 @@ export function DocumentViewer({
   }, [resolveKeepEditingFocus]);
   const executeSave = useCallback(async (expectedRevOverride?: string | null, restoreFocus = true): Promise<boolean> => {
     if (!onSave || saving) return false;
+    const savedTypingVersion = typingVersion.current;
     setSaving(true);
     setSaveStatus(null);
     try {
       const expectedRevision = expectedRevOverride === null
         ? undefined
         : (expectedRevOverride ?? baseRevision);
-      const res = await onSave(editContent, expectedRevision ? { expectedRevision } : undefined);
+      const createOnly = expectedRevOverride === null && conflict?.currentModifiedAt === null;
+      const res = await onSave(editContent, expectedRevision ? { expectedRevision } : createOnly ? { createOnly } : undefined);
       if (!mountedRef.current) return false;
       const nextContent = res && typeof res === 'object' && typeof res.content === 'string' ? res.content : editContent;
       const nextRevision = res && typeof res === 'object' && typeof res.revision === 'string' ? res.revision : preview?.revision;
@@ -448,6 +458,8 @@ export function DocumentViewer({
       setBaseModifiedAt(nextModifiedAt);
       setBaseCatalogModifiedAt(nextModifiedAt);
       setConflict(null);
+      if (typingVersion.current !== savedTypingVersion) return false;
+      setEditContent(nextContent);
       setSaveStatus('Saved');
       if (saveStatusTimerRef.current) clearTimeout(saveStatusTimerRef.current);
       saveStatusTimerRef.current = setTimeout(() => {
@@ -483,7 +495,7 @@ export function DocumentViewer({
         setSaving(false);
       }
     }
-  }, [onSave, saving, baseRevision, editContent, preview, refocusAfterFailedSave]);
+  }, [onSave, saving, baseRevision, editContent, preview, conflict, refocusAfterFailedSave]);
 
   const handleSave = useCallback(() => executeSave(), [executeSave]);
 
@@ -494,11 +506,13 @@ export function DocumentViewer({
 
   const handleSaveAsCopy = useCallback(async () => {
     if (!onSaveAsCopy || saving) return;
+    const savedTypingVersion = typingVersion.current;
     setSaving(true);
     setSaveStatus(null);
     try {
-      await onSaveAsCopy(editContent);
+      const openCopy = await onSaveAsCopy(editContent);
       if (!mountedRef.current) return;
+      if (typingVersion.current !== savedTypingVersion) return;
       setConflict(null);
       pendingEditExitFocusRef.current = true;
       setEditing(false);
@@ -510,6 +524,7 @@ export function DocumentViewer({
         baseRevision: preview?.revision,
         baseModifiedAt: preview?.modifiedAt,
       });
+      openCopy?.();
     } catch (err) {
       if (!mountedRef.current) return;
       setSaveStatus(err instanceof Error ? err.message : 'Failed to save copy');
@@ -789,16 +804,17 @@ export function DocumentViewer({
     onAskInCLI?.();
   };
 
-  const editorKind = preview?.kind === 'markdown' || preview?.kind === 'html' ? preview.kind : 'text';
+  const editorKind = preview?.kind ?? inferKindFromPath(title);
   const editorView = (
     <DocumentEditor
       docPath={preview?.name ?? title}
       kind={editorKind}
       value={editContent}
-      onChange={setEditContent}
+      onChange={handleEditorChange}
       dirty={dirty}
       saving={saving}
       saveError={saveStatus && saveStatus !== 'Saved' ? saveStatus : null}
+      storageError={draftStorageError}
       externalChangeNotice={externalChangeNotice}
       conflict={conflict}
       onSave={() => void handleSave()}
@@ -1291,7 +1307,6 @@ export function DocumentViewer({
                     setRestoreExpandedAfterPrompt(false);
                     void executeSave(undefined, action.type === 'cancel-edit').then((ok) => {
                       if (!ok) {
-                        viewerAlertExitModeRef.current = 'keep';
                         requestAnimationFrame(() => {
                           if (!mountedRef.current) return;
                           for (const container of [overlayRef.current, viewerRootRef.current]) {

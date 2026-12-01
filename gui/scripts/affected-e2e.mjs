@@ -820,8 +820,8 @@ const FOLDER_ROWS = [
     folder: 'src/design/Pill',
     path: 'gui/src/design/Pill.tsx',
     bareNames: ['Pill', 'Pill.tsx'],
-    specs: DESIGN_PIECE_SPECS,
-    safety: 'A state in a word (the pull request state of the commit list); only CommitsView.tsx and the design page import it (design/index.ts, which exports it, is APP_WIDE); verified by pieces.test.tsx and the design page spec, which draws each tone.',
+    specs: [...DESIGN_PIECE_SPECS, 'e2e/documents-page.spec.ts'],
+    safety: 'A state in a word, used for pull request states and unsaved draft cards; verified by pieces.test.tsx, the design page and the Documents page spec.',
   },
   {
     folder: 'src/design/KindLabel',

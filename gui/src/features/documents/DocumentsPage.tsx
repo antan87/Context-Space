@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronRight, FileImage, FilePlus, Folder, FolderPlus, Search, Upload, X } from 'lucide-react';
 import {
@@ -15,6 +15,7 @@ import {
   IconButton,
   Input,
   KindLabel,
+  Pill,
   Spinner,
 } from '../../design/index.js';
 import type { MarkdownDocumentLinks } from '../../components/ChatMarkdown.js';
@@ -36,6 +37,7 @@ import { DocumentsNavRail, DocumentsNavPopup } from './DocumentsNavRail.js';
 import { NewDocumentDialog, NewFolderDialog } from './NewDocumentDialog.js';
 import {
   getWorkspaceDocumentDrafts,
+  getDocumentDraftSync,
   isManagedReadOnlyItem,
   moveDocument,
   parseDocumentConflict,
@@ -149,8 +151,10 @@ export function DocumentsPage({
   const clockNow = useClockTick();
   const nowDate = useMemo(() => new Date(clockNow), [clockNow]);
 
-  const [draftSeed] = useState<WorkspaceDocumentDraftSnapshot | null>(() => getWorkspaceDocumentDrafts(workspaceId));
-  const [stateWorkspaceId, setStateWorkspaceId] = useState(workspaceId);
+  const workspaceKey = JSON.stringify([workspaceId, workspacePath]);
+  const draftSync = useMemo(() => getDocumentDraftSync(workspaceId, workspaceKey), [workspaceId, workspaceKey]);
+  const [draftSeed] = useState<WorkspaceDocumentDraftSnapshot | null>(() => getWorkspaceDocumentDrafts(workspaceKey));
+  const [stateWorkspaceKey, setStateWorkspaceKey] = useState(workspaceKey);
 
   const [folder, setFolder] = useState(() => draftSeed?.folder ?? '');
   const [folderNavSeq, setFolderNavSeq] = useState(0);
@@ -193,11 +197,54 @@ export function DocumentsPage({
   const pendingFolderFocusRef = useRef<'card' | 'crumb' | null>(null);
   const navigationRef = useRef<DocumentViewerNavigation | null>(null);
   const [readerDrafts, setReaderDrafts] = useState<Record<string, ReaderDocumentDraftState>>(() => draftSeed?.readerDrafts ?? {});
+  const [loadedDraftKey, setLoadedDraftKey] = useState<string | null>(null);
+  const draftsReady = readOnly || loadedDraftKey === workspaceKey;
+  const draftStorageError = useSyncExternalStore(draftSync.subscribe, () => draftSync.errorFor(openPath));
+
+  useEffect(() => {
+    if (!active || readOnly || draftsReady || !workspaceId || stateWorkspaceKey !== workspaceKey) return;
+    const request = new AbortController();
+    const timeout = setTimeout(() => request.abort(), 4_000);
+    let current = true;
+    void draftSync.load(request.signal).then((recovered) => {
+      if (current) setReaderDrafts((existing) => {
+        const merged = { ...existing, ...recovered };
+        for (const [name, draft] of Object.entries(existing)) {
+          if (draft.dirty) merged[name] = draft;
+        }
+        return merged;
+      });
+    }).catch(() => {
+      // The document itself can still be edited, and autosave reports any write failure.
+    }).finally(() => {
+      clearTimeout(timeout);
+      if (current) setLoadedDraftKey(workspaceKey);
+    });
+    return () => {
+      current = false;
+      clearTimeout(timeout);
+      request.abort();
+    };
+  }, [active, draftSync, draftsReady, readOnly, stateWorkspaceKey, workspaceId, workspaceKey]);
+
+  useEffect(() => {
+    if (readOnly) return;
+    const flushWhenHidden = () => {
+      if (document.visibilityState === 'hidden') draftSync.flushAll();
+    };
+    window.addEventListener('pagehide', draftSync.flushAll);
+    document.addEventListener('visibilitychange', flushWhenHidden);
+    return () => {
+      window.removeEventListener('pagehide', draftSync.flushAll);
+      document.removeEventListener('visibilitychange', flushWhenHidden);
+      draftSync.flushAll();
+    };
+  }, [draftSync, readOnly]);
 
   // Switch workspace-scoped view state cleanly if workspaceId prop changes without a remount.
   useEffect(() => {
-    if (stateWorkspaceId === workspaceId) return;
-    const restored = getWorkspaceDocumentDrafts(workspaceId);
+    if (stateWorkspaceKey === workspaceKey) return;
+    const restored = getWorkspaceDocumentDrafts(workspaceKey);
     readerOpenerRef.current = null;
     openerIdentityRef.current = restored?.opener ?? null;
     lastOpenPathRef.current = restored?.openPath ?? null;
@@ -219,8 +266,8 @@ export function DocumentsPage({
     setUploading(false);
     setUploadErrors([]);
     setUploadConflicts([]);
-    setStateWorkspaceId(workspaceId);
-  }, [stateWorkspaceId, workspaceId]);
+    setStateWorkspaceKey(workspaceKey);
+  }, [stateWorkspaceKey, workspaceKey]);
 
   useEffect(() => {
     if (!active) {
@@ -276,7 +323,7 @@ export function DocumentsPage({
 
   const readerPreviewNeedsFetch = Boolean(
     active
-    && stateWorkspaceId === workspaceId
+    && stateWorkspaceKey === workspaceKey
     && openPath
     && readerKind !== 'image'
     && readerKind !== 'pdf'
@@ -323,11 +370,11 @@ export function DocumentsPage({
 
   // Keep the active workspace's editor draft across hide and unmount.
   useLayoutEffect(() => {
-    if (stateWorkspaceId !== workspaceId) return;
-    setWorkspaceDocumentDrafts(workspaceId, {
+    if (stateWorkspaceKey !== workspaceKey) return;
+    setWorkspaceDocumentDrafts(workspaceKey, {
       folder, query, showEvidence, openPath, readerDrafts, opener: openerIdentityRef.current,
     });
-  }, [stateWorkspaceId, workspaceId, folder, query, showEvidence, openPath, readerDrafts]);
+  }, [stateWorkspaceKey, workspaceKey, folder, query, showEvidence, openPath, readerDrafts]);
 
   const upsertCatalogItem = useCallback(
     (entry: {
@@ -714,11 +761,11 @@ export function DocumentsPage({
   );
 
   const handleReaderSave = useCallback(
-    async (docPath: string, content: string, options?: { expectedRevision?: string }) => {
+    async (docPath: string, content: string, options?: { expectedRevision?: string; createOnly?: boolean }) => {
       const saved = await saveDocument(workspaceId, {
         name: docPath,
         content,
-        ...(options?.expectedRevision ? { expectedRevision: options.expectedRevision } : {}),
+        ...options,
       });
       seedPreviewCache(saved);
       upsertCatalogItem({
@@ -737,16 +784,12 @@ export function DocumentsPage({
   const handleReaderSaveAsCopy = useCallback(
     async (basePath: string, content: string) => {
       const saved = await saveCopyFromContent(basePath, content);
-      setReaderDrafts((prev) => {
-        if (!(basePath in prev)) return prev;
-        const next = { ...prev };
-        delete next[basePath];
-        return next;
-      });
-      setReaderInitialEditing(false);
-      lastOpenPathRef.current = saved.name;
-      setOpenPath(saved.name);
-      setReaderRequest((n) => n + 1);
+      return () => {
+        setReaderInitialEditing(false);
+        lastOpenPathRef.current = saved.name;
+        setOpenPath(saved.name);
+        setReaderRequest((n) => n + 1);
+      };
     },
     [saveCopyFromContent],
   );
@@ -809,17 +852,18 @@ export function DocumentsPage({
     if (isElementVisible(target)) target.focus({ preventScroll: true });
   }, [active, showNavRail]);
 
-  const prevReaderFocusRef = useRef<{ active: boolean; openPath: string | null; readerRequest: number; folderNavSeq: number }>({
+  const prevReaderFocusRef = useRef({
     active,
     openPath,
     readerRequest,
     folderNavSeq,
+    draftsReady,
   });
 
   // Move focus into the reader when it opens, and restore focus to the opener when it closes.
   useLayoutEffect(() => {
     const prev = prevReaderFocusRef.current;
-    prevReaderFocusRef.current = { active, openPath, readerRequest, folderNavSeq };
+    prevReaderFocusRef.current = { active, openPath, readerRequest, folderNavSeq, draftsReady };
 
     if (!active) {
       wasReaderOpenRef.current = false;
@@ -831,7 +875,8 @@ export function DocumentsPage({
       wasReaderOpenRef.current = true;
       const shouldFocusReader =
         (prev.active && prev.openPath === null)
-        || prev.readerRequest !== readerRequest;
+        || prev.readerRequest !== readerRequest
+        || (!prev.draftsReady && draftsReady);
       if (!shouldFocusReader) return;
 
       const wantsEditFocus = readerInitialEditing || Boolean(readerDrafts[openPath]?.editing);
@@ -898,7 +943,7 @@ export function DocumentsPage({
     if (isElementVisible(searchRef.current)) {
       searchRef.current.focus({ preventScroll: true });
     }
-  }, [openPath, readerRequest, folderNavSeq, active, readerInitialEditing, readerDrafts]);
+  }, [openPath, readerRequest, folderNavSeq, active, readerInitialEditing, readerDrafts, draftsReady]);
 
   // Keyboard shortcuts when DocumentsPage is active.
   useEffect(() => {
@@ -965,6 +1010,8 @@ export function DocumentsPage({
 
   const handleReaderDraftStateChange = useCallback(
     (docPath: string, state: ReaderDocumentDraftState) => {
+      if (readOnly) return;
+      draftSync.observe(docPath, state);
       if (!state.editing && docPath === openPath) {
         setReaderInitialEditing(false);
       }
@@ -987,10 +1034,10 @@ export function DocumentsPage({
         ) {
           return prev;
         }
-        return { ...prev, [docPath]: state };
+        return { ...prev, [docPath]: { ...cur, ...state } };
       });
     },
-    [openPath],
+    [draftSync, openPath, readOnly],
   );
 
   const handleCardClick = useCallback((item: DocumentCatalogItem, target: HTMLElement) => {
@@ -1077,7 +1124,7 @@ export function DocumentsPage({
     );
   };
 
-  const renderDocumentCard = (item: DocumentCatalogItem, section: 'documents' | 'search' | 'evidence') => {
+  const renderDocumentCard = (item: DocumentCatalogItem, section: 'documents' | 'search' | 'evidence' | 'drafts') => {
     const ago = item.modifiedAt ? agoText(item.modifiedAt, nowDate) : '';
     return (
       <button
@@ -1103,8 +1150,9 @@ export function DocumentsPage({
           )}
           <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs leading-4 text-muted-foreground">
             <KindLabel kind={kindLabelFor(item.kind)} className="text-xs leading-4" />
-            <span className="min-w-0 truncate font-mono">{section === 'search' ? item.path : item.name}</span>
+            <span className="min-w-0 truncate font-mono">{section === 'search' || section === 'drafts' ? item.path : item.name}</span>
             {ago && <span className="shrink-0 tabular-nums">{ago}</span>}
+            {!readOnly && readerDrafts[item.path]?.dirty && <Pill>Unsaved draft</Pill>}
           </span>
         </div>
       </button>
@@ -1184,6 +1232,19 @@ export function DocumentsPage({
     && !readerManagedReadOnly
     && (readerKind === 'markdown' || readerKind === 'text' || readerKind === 'html'),
   );
+  const recoverableDrafts = readOnly ? [] : Object.entries(readerDrafts).flatMap(([path, draft]): DocumentCatalogItem[] => {
+    if (!draft.dirty || !draft.recovered) return [];
+    const item = itemByPath.get(path);
+    if (item && (isSearching || (item.folder === folder && !item.evidence))) return [];
+    if (isSearching && !path.toLowerCase().includes(query.trim().toLowerCase())) return [];
+    if (item) return folder === '' ? [item] : [];
+    const name = path.split('/').at(-1)!;
+    return [{
+      path, name, folder: path.slice(0, -name.length).replace(/\/$/, ''),
+      title: name, kind: inferKindFromPath(path), size: 0, modifiedAt: draft.updatedAt ?? '',
+      excerpt: '', evidence: false, editable: true,
+    }];
+  });
 
   const handleDragEnter = (event: DragEvent<HTMLDivElement>) => {
     if (readOnly || openPath !== null || !event.dataTransfer?.types?.includes('Files')) return;
@@ -1440,6 +1501,15 @@ export function DocumentsPage({
             </div>
           )}
 
+          {recoverableDrafts.length > 0 && (
+            <div className="mb-6 space-y-2">
+              <h3 className="text-sm font-semibold">Recovered drafts</h3>
+              <div className="grid grid-cols-1 gap-2.5 @[28rem]:grid-cols-2 @[52rem]:grid-cols-3">
+                {recoverableDrafts.map((item) => renderDocumentCard(item, 'drafts'))}
+              </div>
+            </div>
+          )}
+
           {catalogQuery.isError && !catalog && (
             <Empty>
               <EmptyHeader>
@@ -1546,6 +1616,7 @@ export function DocumentsPage({
                             <span className="min-w-0 truncate font-mono" title={item.path}>{item.path}</span>
                             {ago && <span className="shrink-0 tabular-nums">· {ago}</span>}
                           </span>
+                          {!readOnly && readerDrafts[item.path]?.dirty && <Pill className="self-start">Unsaved draft</Pill>}
                         </button>
                       );
                     })}
@@ -1673,7 +1744,13 @@ export function DocumentsPage({
       </div>
 
       {/* In Split mode the reader fills only the Documents pane. */}
-      {active && stateWorkspaceId === workspaceId && openPath !== null && (
+      {active && stateWorkspaceKey === workspaceKey && openPath !== null && !draftsReady && (
+        <div role="status" className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground">
+          <Spinner aria-hidden="true" className="size-4" />
+          <span>Checking for a local draft</span>
+        </div>
+      )}
+      {active && stateWorkspaceKey === workspaceKey && openPath !== null && draftsReady && (
         <div
           ref={overlayRef}
           role="region"
@@ -1758,8 +1835,9 @@ export function DocumentsPage({
                 </p>
               ) : undefined
             }
-            initialEditing={readerInitialEditing || Boolean(readerDrafts[openPath]?.editing)}
-            initialDraft={readerDrafts[openPath]}
+            initialEditing={readerEditable && (readerInitialEditing || Boolean(readerDrafts[openPath]?.editing))}
+            initialDraft={readerEditable ? readerDrafts[openPath] : undefined}
+            draftStorageError={draftStorageError}
             onDraftStateChange={(state) => handleReaderDraftStateChange(openPath, state)}
             externalModifiedAt={readerItem?.modifiedAt}
             navigationRef={navigationRef}

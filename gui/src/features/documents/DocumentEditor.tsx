@@ -24,6 +24,7 @@ export interface DocumentEditorProps {
   dirty: boolean;
   saving: boolean;
   saveError?: string | null;
+  storageError?: 'storage' | 'stale';
   externalChangeNotice?: boolean;
   conflict?: DocumentConflictDetails | null;
   onSave: () => void;
@@ -62,6 +63,7 @@ export function DocumentEditor({
   dirty,
   saving,
   saveError,
+  storageError,
   externalChangeNotice = false,
   conflict = null,
   onSave,
@@ -199,6 +201,15 @@ export function DocumentEditor({
         </Alert>
       )}
 
+      {storageError && (
+        <Alert variant="warning" role="alert" className="shrink-0 py-2 text-xs">
+          <AlertDescription className="text-xs leading-4 text-foreground">
+            {storageError === 'stale' ? 'Another window changed the local draft.' : 'Your draft could not be saved locally.'}
+            {' Save the document or copy your text before leaving.'}
+          </AlertDescription>
+        </Alert>
+      )}
+
       {/* Inline 409 CONFLICT recovery bar preserving every typed character */}
       {conflict && (
         <Alert variant="warning" role="alert" data-testid="document-conflict-bar" className="shrink-0 py-2.5 text-xs">
@@ -239,7 +250,6 @@ export function DocumentEditor({
             onChange={(event) => onChange(event.target.value)}
             aria-label={`Edit ${docPath}`}
             placeholder="Write Markdown, text, or HTML…"
-            readOnly={saving}
             className={cn(
               'flex-1 font-mono text-[13px] leading-[1.55]',
               compact ? 'min-h-[240px]' : 'min-h-[340px]',

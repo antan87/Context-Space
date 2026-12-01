@@ -426,6 +426,203 @@ export interface ReaderDocumentDraftState {
   baseContent: string;
   baseRevision?: string;
   baseModifiedAt?: string;
+  draftRevision?: number;
+  updatedAt?: string;
+  recovered?: boolean;
+}
+
+type DraftText = Pick<ReaderDocumentDraftState, 'draft' | 'baseContent' | 'baseRevision' | 'baseModifiedAt'>;
+type PersistedDraft = DraftText & { name: string; draftRevision: number; updatedAt: string };
+type DraftSyncError = 'storage' | 'stale';
+type DraftWriteResult = { revision: number } | { error: 'storage' } | { error: 'stale'; retiredRevision?: number };
+const sameDraft = (a: DraftText | null, b: DraftText | null) => a === b || Boolean(a && b
+  && a.draft === b.draft && a.baseContent === b.baseContent
+  && a.baseRevision === b.baseRevision && a.baseModifiedAt === b.baseModifiedAt);
+
+interface DraftSyncEntry {
+  revision: number;
+  editing: boolean;
+  stored: DraftText | null;
+  wanted: DraftText | null;
+  running?: { text: DraftText | null; writeId: string; exiting: boolean; retryRetired: boolean; result: Promise<DraftWriteResult> };
+  flushingExit?: boolean;
+  timer?: ReturnType<typeof setTimeout>;
+  error?: DraftSyncError;
+}
+
+/** Serializes editing requests and flushes the latest text when the browser leaves. */
+export class DocumentDraftSync {
+  private readonly url: string;
+  private readonly entries = new Map<string, DraftSyncEntry>();
+  private readonly listeners = new Set<() => void>();
+
+  constructor(workspaceId: string) {
+    this.url = `/api/workspace/${encodeURIComponent(workspaceId)}/documents/drafts`;
+  }
+
+  async load(signal?: AbortSignal): Promise<Record<string, ReaderDocumentDraftState>> {
+    const revisionsAtStart = new Map(Array.from(this.entries, ([name, entry]) => [name, entry.revision]));
+    const data = await apiFetch<{ drafts: PersistedDraft[]; retiredRevisions: Record<string, number> }>(this.url, { signal, cache: 'no-store' });
+    signal?.throwIfAborted();
+    const recovered: Record<string, ReaderDocumentDraftState> = {};
+    const canRecover = (name: string, revision: number) => {
+      const entry = this.entries.get(name);
+      return !entry || (!entry.wanted && !entry.stored && !entry.running && !entry.error
+        && entry.revision === revisionsAtStart.get(name) && entry.revision <= revision);
+    };
+    for (const [name, revision] of Object.entries(data?.retiredRevisions ?? {})) {
+      if (canRecover(name, revision)) this.entries.set(name, { revision, editing: false, stored: null, wanted: null });
+    }
+    for (const { name, ...draft } of data?.drafts ?? []) {
+      if (!canRecover(name, draft.draftRevision)) continue;
+      this.entries.set(name, { revision: draft.draftRevision, editing: true, stored: draft, wanted: draft });
+      recovered[name] = { ...draft, editing: true, dirty: true, recovered: true };
+    }
+    return recovered;
+  }
+
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  };
+
+  errorFor(name: string | null) {
+    return name ? this.entries.get(name)?.error : undefined;
+  }
+
+  observe(name: string, state: ReaderDocumentDraftState) {
+    const { draft, baseContent, baseRevision, baseModifiedAt } = state;
+    const wanted = state.dirty ? { draft, baseContent, baseRevision, baseModifiedAt } : null;
+    let entry = this.entries.get(name);
+    if (!entry) {
+      if (!wanted) return;
+      entry = { revision: state.draftRevision ?? 0, editing: state.editing, stored: null, wanted: null };
+      this.entries.set(name, entry);
+    }
+    entry.editing = state.editing;
+    if (entry.error === 'stale' && !state.editing && !wanted) {
+      clearTimeout(entry.timer);
+      entry.stored = entry.wanted = null;
+      entry.error = undefined;
+      for (const listener of this.listeners) listener();
+      return;
+    }
+    if (sameDraft(entry.wanted, wanted)) return;
+    entry.wanted = wanted;
+    clearTimeout(entry.timer);
+    if (!wanted) {
+      void this.flush(name, entry);
+    } else {
+      entry.timer = setTimeout(() => void this.flush(name, entry), 200);
+    }
+  }
+
+  flushAll = () => {
+    for (const [name, entry] of this.entries) void this.flush(name, entry, true);
+  };
+
+  private async flush(name: string, entry: DraftSyncEntry, exiting = false, retryRetired = true) {
+    clearTimeout(entry.timer);
+    if (entry.error === 'stale' || entry.flushingExit) return;
+    const text = entry.wanted;
+    const pending = entry.running;
+    if (pending) {
+      if (!exiting || (pending.exiting && sameDraft(pending.text, text))) return;
+      // The old page may never receive the first response. Send the latest text
+      // now, fenced against either the last acknowledgement or precisely our pending write.
+      entry.flushingExit = true;
+      const result = await this.write(name, text, entry.revision, crypto.randomUUID(), true, pending.writeId);
+      if ('error' in result) {
+        const earlier = await pending.result;
+        if ('revision' in earlier) {
+          entry.revision = earlier.revision;
+          entry.stored = pending.text;
+        }
+      }
+      entry.flushingExit = false;
+      this.finish(name, entry, text, result, exiting, pending.retryRetired);
+      return;
+    }
+    if (sameDraft(entry.stored, text)) {
+      if (entry.error === 'storage') {
+        entry.error = undefined;
+        for (const listener of this.listeners) listener();
+      }
+      return;
+    }
+    const writeId = crypto.randomUUID();
+    const result = this.write(name, text, entry.revision, writeId, exiting);
+    const attempt = { text, writeId, exiting, retryRetired, result };
+    entry.running = attempt;
+    const outcome = await result;
+    if (entry.running === attempt && !entry.flushingExit) this.finish(name, entry, text, outcome, exiting, retryRetired);
+  }
+
+  private finish(
+    name: string, entry: DraftSyncEntry, text: DraftText | null, outcome: DraftWriteResult, exiting: boolean, retryRetired: boolean,
+  ) {
+    const previousError = entry.error;
+    entry.running = undefined;
+    if ('revision' in outcome) {
+      entry.revision = outcome.revision;
+      entry.stored = text;
+      entry.error = undefined;
+    } else if (outcome.error === 'stale') {
+      if (!entry.editing && !entry.wanted) {
+        // A conflict arriving after Save or Discard must not trigger a DELETE.
+        entry.stored = null;
+        entry.error = undefined;
+      } else if (retryRetired && text && entry.wanted && !entry.stored && outcome.retiredRevision !== undefined) {
+        // A fresh edit can adopt a tombstone. The retry remains fenced against any intervening write.
+        entry.revision = outcome.retiredRevision;
+        void this.flush(name, entry, exiting, false);
+        return;
+      } else {
+        entry.error = 'stale';
+      }
+    } else {
+      entry.error = sameDraft(entry.stored, text) ? undefined : 'storage';
+    }
+    if (entry.error !== previousError) for (const listener of this.listeners) listener();
+    if (!sameDraft(text, entry.wanted)) void this.flush(name, entry);
+  }
+
+  private async write(
+    name: string, text: DraftText | null, expectedDraftRevision: number, writeId: string, exiting: boolean, pendingWriteId?: string,
+  ): Promise<DraftWriteResult> {
+    const ids = { writeId, ...(pendingWriteId ? { pendingWriteId } : {}) };
+    try {
+      if (text) {
+        const body = JSON.stringify({ name, ...text, expectedDraftRevision, ...ids });
+        const saved = await apiFetch<{ draftRevision: number }>(this.url, {
+          method: 'PUT', body, keepalive: exiting && new TextEncoder().encode(body).length <= 60_000,
+        });
+        return { revision: saved.draftRevision };
+      }
+      const query = new URLSearchParams({ name, expectedDraftRevision: String(expectedDraftRevision), ...ids });
+      const result = await apiFetch<{ currentDraftRevision: number }>(`${this.url}?${query}`, { method: 'DELETE', keepalive: exiting });
+      return { revision: result.currentDraftRevision };
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) {
+        const conflict = error.body as { currentDraftRevision?: number; retired?: boolean } | null;
+        if (typeof conflict?.currentDraftRevision === 'number') {
+          return { error: 'stale', retiredRevision: conflict.retired === true ? conflict.currentDraftRevision : undefined };
+        }
+      }
+      return { error: 'storage' };
+    }
+  }
+}
+
+const draftSyncs = new Map<string, DocumentDraftSync>();
+
+export function getDocumentDraftSync(workspaceId: string, workspaceKey: string) {
+  let sync = draftSyncs.get(workspaceKey);
+  if (!sync) {
+    sync = new DocumentDraftSync(workspaceId);
+    draftSyncs.set(workspaceKey, sync);
+  }
+  return sync;
 }
 
 export interface DocumentCardOpener {

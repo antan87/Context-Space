@@ -3,6 +3,7 @@ import { ApiError } from '../../lib/api/client.js';
 import {
   clearDocumentDraftStore,
   DocumentConflictError,
+  DocumentDraftSync,
   getWorkspaceDocumentDrafts,
   isManagedReadOnlyItem,
   parseDocumentConflict,
@@ -213,5 +214,179 @@ describe('documentMutations conflict parsing & API helpers', () => {
     clearDocumentDraftStore('ws-b');
     expect(getWorkspaceDocumentDrafts('ws-b')).toBeNull();
     clearDocumentDraftStore();
+  });
+});
+
+describe('local draft synchronization', () => {
+  const clean = { editing: false, dirty: false, draft: 'Original', baseContent: 'Original' };
+  const draft = { ...clean, editing: true, dirty: true, draft: 'Unsaved text', baseRevision: 'original' };
+  const json = (data: unknown, status = 200) =>
+    new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } });
+  const conflict = (currentDraftRevision: number, retired: boolean) => json({ currentDraftRevision, retired }, 409);
+
+  it('hydrates recovered text and retires only the acknowledged draft revision', async () => {
+    const fetchDraft = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(json({ drafts: [{ ...draft, name: 'note.md', draftRevision: 7, updatedAt: '2026-12-01' }] }))
+      .mockResolvedValueOnce(json({ draftRevision: 8 }))
+      .mockResolvedValueOnce(json({ deleted: true, currentDraftRevision: 9 }));
+    const sync = new DocumentDraftSync('workspace');
+    const received = await sync.load();
+    expect(received['note.md']).toMatchObject({ ...draft, recovered: true, draftRevision: 7 });
+    sync.observe('note.md', received['note.md']!);
+    sync.flushAll();
+    expect(fetchDraft).toHaveBeenCalledTimes(1);
+
+    sync.observe('note.md', { ...draft, draft: 'More edits' });
+    sync.flushAll();
+    expect(fetchDraft.mock.calls[1]?.[1]).toMatchObject({ method: 'PUT', keepalive: true });
+    expect(JSON.parse(String(fetchDraft.mock.calls[1]?.[1]?.body))).toMatchObject({ expectedDraftRevision: 7, draft: 'More edits' });
+    sync.observe('note.md', clean);
+    await vi.waitFor(() => expect(fetchDraft).toHaveBeenCalledTimes(3));
+    expect(fetchDraft.mock.calls[2]?.[0]).toContain('name=note.md&expectedDraftRevision=8');
+  });
+
+  it('keeps new typing while local storage is unavailable and clears the error after retry', async () => {
+    const fetchDraft = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(json({ error: 'Unavailable' }, 503))
+      .mockResolvedValueOnce(json({ draftRevision: 1 }));
+    const sync = new DocumentDraftSync('workspace');
+    sync.observe('note.md', draft);
+    sync.flushAll();
+    await vi.waitFor(() => expect(sync.errorFor('note.md')).toBe('storage'));
+    sync.observe('note.md', { ...draft, draft: 'Unsaved text and more' });
+    sync.flushAll();
+    await vi.waitFor(() => expect(sync.errorFor('note.md')).toBeUndefined());
+    expect(JSON.parse(String(fetchDraft.mock.calls[1]?.[1]?.body))).toMatchObject({ draft: 'Unsaved text and more' });
+  });
+
+  it.each([false, true])('clears a storage warning when returning to the acknowledged text (stored draft: %s)', async (hasDraft) => {
+    const fetchDraft = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(json({
+      drafts: hasDraft ? [{ ...draft, name: 'note.md', draftRevision: 7 }] : [],
+    })).mockResolvedValueOnce(json({ error: 'Unavailable' }, 503));
+    const sync = new DocumentDraftSync('workspace');
+    const onChange = vi.fn();
+    sync.subscribe(onChange);
+    await sync.load();
+    sync.observe('note.md', { ...draft, draft: 'Could not be stored' });
+    sync.flushAll();
+    await vi.waitFor(() => expect(sync.errorFor('note.md')).toBe('storage'));
+    sync.observe('note.md', hasDraft ? draft : clean);
+    sync.flushAll();
+    expect(sync.errorFor('note.md')).toBeUndefined();
+    expect(onChange).toHaveBeenCalledTimes(2);
+    expect(fetchDraft).toHaveBeenCalledTimes(2);
+  });
+
+  it('immediately flushes the latest text when leaving during an unacknowledged write', async () => {
+    let finish!: (response: Response) => void;
+    const pending = new Promise<Response>((resolve) => { finish = resolve; });
+    const fetchDraft = vi.spyOn(globalThis, 'fetch')
+      .mockReturnValueOnce(pending)
+      .mockResolvedValueOnce(json({ draftRevision: 1 }));
+    const sync = new DocumentDraftSync('workspace');
+    sync.observe('note.md', draft);
+    await vi.waitFor(() => expect(fetchDraft).toHaveBeenCalledTimes(1));
+    const first = JSON.parse(String(fetchDraft.mock.calls[0]?.[1]?.body));
+
+    sync.observe('note.md', { ...draft, draft: 'Latest before leaving' });
+    sync.flushAll();
+    expect(fetchDraft).toHaveBeenCalledTimes(2);
+    expect(fetchDraft.mock.calls[1]?.[1]?.keepalive).toBe(true);
+    expect(JSON.parse(String(fetchDraft.mock.calls[1]?.[1]?.body))).toMatchObject({
+      draft: 'Latest before leaving', expectedDraftRevision: 0, pendingWriteId: first.writeId,
+    });
+    finish(json({ currentDraftRevision: 1 }, 409));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(sync.errorFor('note.md')).toBeUndefined();
+  });
+
+  it('does not adopt a newer window\'s fence even after the local text is saved or discarded', async () => {
+    const fetchDraft = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(json({ drafts: [{ ...draft, name: 'note.md', draftRevision: 7 }] }))
+      .mockResolvedValueOnce(json({ currentDraftRevision: 8 }, 409));
+    const sync = new DocumentDraftSync('workspace');
+    await sync.load();
+    sync.observe('note.md', { ...draft, draft: 'Stale edits' });
+    sync.flushAll();
+    await vi.waitFor(() => expect(sync.errorFor('note.md')).toBe('stale'));
+    sync.observe('note.md', clean);
+    sync.flushAll();
+    expect(fetchDraft).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([false, true])('clears a stale session on exit and protects newer drafts (retired: %s)', async (retired) => {
+    const fetchDraft = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(json({ drafts: [{ ...draft, name: 'note.md', draftRevision: 7 }] }))
+      .mockResolvedValueOnce(conflict(8, retired))
+      .mockResolvedValueOnce(conflict(8, retired))
+      .mockResolvedValueOnce(json({ draftRevision: 9 }));
+    const sync = new DocumentDraftSync('workspace');
+    await sync.load();
+    sync.observe('note.md', { ...draft, draft: 'Superseded edits' });
+    sync.flushAll();
+    await vi.waitFor(() => expect(sync.errorFor('note.md')).toBe('stale'));
+    expect(fetchDraft).toHaveBeenCalledTimes(2);
+    sync.observe('note.md', { ...clean, editing: true });
+    expect(sync.errorFor('note.md')).toBe('stale');
+    sync.observe('note.md', clean);
+    expect(sync.errorFor('note.md')).toBeUndefined();
+    expect(fetchDraft).toHaveBeenCalledTimes(2);
+
+    sync.observe('note.md', { ...draft, draft: 'New edit session' });
+    sync.flushAll();
+    await vi.waitFor(() => {
+      expect(fetchDraft).toHaveBeenCalledTimes(retired ? 4 : 3);
+      expect(sync.errorFor('note.md')).toBe(retired ? undefined : 'stale');
+    });
+    expect(fetchDraft.mock.calls.slice(1).every(([, options]) => options?.method === 'PUT')).toBe(true);
+    if (retired) {
+      expect(JSON.parse(String(fetchDraft.mock.calls[3]?.[1]?.body)))
+        .toMatchObject({ expectedDraftRevision: 8, draft: 'New edit session' });
+    }
+  });
+
+  it.each([false, true])('only adopts a newer tombstone once in an idle window (retry conflicts: %s)', async (retryConflicts) => {
+    const fetchDraft = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(json({ drafts: [], retiredRevisions: {} }))
+      .mockResolvedValueOnce(conflict(2, true))
+      .mockResolvedValueOnce(retryConflicts ? conflict(4, true) : json({ draftRevision: 3 }));
+    const sync = new DocumentDraftSync('workspace');
+    await sync.load();
+    sync.observe('note.md', draft);
+    sync.flushAll();
+    await vi.waitFor(() => {
+      expect(fetchDraft).toHaveBeenCalledTimes(3);
+      expect(sync.errorFor('note.md')).toBe(retryConflicts ? 'stale' : undefined);
+    });
+    expect(JSON.parse(String(fetchDraft.mock.calls[1]?.[1]?.body))).toMatchObject({ expectedDraftRevision: 0 });
+    expect(JSON.parse(String(fetchDraft.mock.calls[2]?.[1]?.body))).toMatchObject({ expectedDraftRevision: 2, draft: draft.draft });
+    sync.flushAll();
+    expect(fetchDraft).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([false, true])('skips retry and clears a conflict arriving after a clean exit (retired: %s)', async (retired) => {
+    let finish!: (response: Response) => void;
+    const fetchDraft = vi.spyOn(globalThis, 'fetch').mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    const sync = new DocumentDraftSync('workspace');
+    sync.observe('note.md', draft);
+    sync.flushAll();
+    sync.observe('note.md', clean);
+    finish(conflict(2, retired));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(sync.errorFor('note.md')).toBeUndefined();
+    expect(fetchDraft).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not retry a stale DELETE or carry its conflict into a new edit', async () => {
+    const fetchDraft = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(json({ drafts: [{ ...draft, name: 'note.md', draftRevision: 1 }] }))
+      .mockResolvedValueOnce(conflict(2, true));
+    const sync = new DocumentDraftSync('workspace');
+    await sync.load();
+    sync.observe('note.md', clean);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(sync.errorFor('note.md')).toBeUndefined();
+    expect(fetchDraft).toHaveBeenCalledTimes(2);
+    expect(fetchDraft.mock.calls[1]?.[1]?.method).toBe('DELETE');
   });
 });

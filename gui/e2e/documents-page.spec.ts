@@ -1,6 +1,10 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from './fixtures';
 import type { Locator, Page } from '@playwright/test';
+import { serve } from '@hono/node-server';
+import * as fs from 'node:fs/promises';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import { frame, PING, PICTURE, STREAM_HEAD, terminal } from './boardHelpers';
 import { checkpoint, planFile, step } from './planData';
 
@@ -206,6 +210,7 @@ function buildSampleCatalog(overrides: { extraItems?: Array<Record<string, unkno
 async function mockCatalogAndPreviews(page: Page, wsId = 'demo', getCatalog = () => buildSampleCatalog()) {
   await page.route(`**/api/workspace/${wsId}/plan`, (route) => route.fulfill({ json: planFile() }));
   await page.route(`**/api/workspace/${wsId}/documents/catalog`, (route) => route.fulfill({ json: getCatalog() }));
+  await page.route(`**/api/workspace/${wsId}/documents/drafts`, (route) => route.fulfill({ json: { drafts: [], retiredRevisions: {} } }));
   await page.route(`**/api/workspace/${wsId}/documents/preview?*`, (route) => {
     const name = new URL(route.request().url()).searchParams.get('name') ?? '';
     if (name.endsWith('.html')) {
@@ -1418,7 +1423,17 @@ function parseMultipartUpload(contentType: string, raw: Buffer) {
   return { fields, fileName, content };
 }
 
-function createMutableDocsStore(options: { sqlitePlan?: boolean; extraDocs?: MutableDocRecord[] } = {}) {
+type MockDraft = {
+  name: string;
+  draft: string;
+  baseContent: string;
+  baseRevision?: string;
+  baseModifiedAt?: string;
+  draftRevision: number;
+  updatedAt: string;
+};
+
+function createMutableDocsStore(options: { sqlitePlan?: boolean; extraDocs?: MutableDocRecord[]; beforeSave?: () => Promise<void> } = {}) {
   let revCounter = 1;
   const nextRev = () => `rev-${++revCounter}`;
   const folders = new Set<string>(['design', 'design/plans', 'design/mocks', 'board-pictures']);
@@ -1557,8 +1572,14 @@ function createMutableDocsStore(options: { sqlitePlan?: boolean; extraDocs?: Mut
     return { items, folders: folderEntries, recent };
   };
 
+  const drafts = new Map<string, MockDraft>();
+  const retired = new Map<string, number>();
+  const lastWrites = new Map<string, string>();
+  const draftStorage = { unavailable: false };
   return {
     docs,
+    drafts,
+    draftStorage,
     folders,
     buildCatalog,
     bumpExternal(docPath: string, content: string) {
@@ -1577,6 +1598,43 @@ function createMutableDocsStore(options: { sqlitePlan?: boolean; extraDocs?: Mut
       await page.route(`**/api/workspace/${wsId}/documents/catalog`, (route) =>
         route.fulfill({ json: buildCatalog() }),
       );
+      await page.route(`**/api/workspace/${wsId}/documents/drafts**`, (route) => {
+        const request = route.request();
+        if (request.method() === 'GET') return route.fulfill({
+          json: { drafts: [...drafts.values()], retiredRevisions: Object.fromEntries(retired) },
+        });
+        if (draftStorage.unavailable) return route.fulfill({ status: 503, json: { error: 'Local storage unavailable.' } });
+        const query = new URL(request.url()).searchParams;
+        const input = request.method() === 'PUT'
+          ? request.postDataJSON() as Omit<MockDraft, 'draftRevision' | 'updatedAt'> & {
+              expectedDraftRevision?: number; writeId?: string; pendingWriteId?: string;
+            }
+          : null;
+        const name = input?.name ?? query.get('name') ?? '';
+        const expected = input?.expectedDraftRevision ?? Number(query.get('expectedDraftRevision') ?? '0');
+        const writeId = input?.writeId ?? query.get('writeId');
+        const pending = input?.pendingWriteId ?? query.get('pendingWriteId');
+        const currentDraftRevision = drafts.get(name)?.draftRevision ?? retired.get(name) ?? 0;
+        if (currentDraftRevision !== expected && !(currentDraftRevision === expected + 1 && pending && pending === lastWrites.get(name))) {
+          return route.fulfill({ status: 409, json: { currentDraftRevision, retired: retired.has(name) } });
+        }
+        if (writeId) lastWrites.set(name, writeId);
+        else lastWrites.delete(name);
+        if (!input) {
+          const deleted = drafts.delete(name);
+          const revision = deleted || pending ? currentDraftRevision + 1 : currentDraftRevision;
+          if (deleted || pending) retired.set(name, revision);
+          return route.fulfill({ json: { deleted, currentDraftRevision: revision } });
+        }
+        const draftRevision = currentDraftRevision + 1;
+        const updatedAt = new Date().toISOString();
+        retired.delete(name);
+        drafts.set(name, {
+          name, draft: input.draft, baseContent: input.baseContent, baseRevision: input.baseRevision,
+          baseModifiedAt: input.baseModifiedAt, draftRevision, updatedAt,
+        });
+        return route.fulfill({ json: { draftRevision, updatedAt } });
+      });
       await page.route(`**/api/workspace/${wsId}/documents/preview?*`, (route) => {
         const name = new URL(route.request().url()).searchParams.get('name') ?? '';
         const doc = docs.get(name);
@@ -1604,6 +1662,7 @@ function createMutableDocsStore(options: { sqlitePlan?: boolean; extraDocs?: Mut
       });
       await page.route(`**/api/workspace/${wsId}/documents`, async (route) => {
         if (route.request().method() !== 'PUT') return route.continue();
+        await options.beforeSave?.();
         const body = route.request().postDataJSON() as {
           name?: string;
           content?: string;
@@ -3546,4 +3605,370 @@ test.describe('DC3 document sharing', () => {
       expect(result.violations).toEqual([]);
     });
   }
+});
+
+test.describe('DC4 local document recovery', () => {
+  const other = { ...DEMO, id: 'other', branchName: 'other', name: 'Another workspace', workspacePath: '/ws/other' };
+  const docPath = 'PLAN.md';
+  const address = '/#/workspaces/demo/documents';
+  const fileCard = (page: Page) => docsRegion(page).locator('button[data-doc-path="PLAN.md"][data-doc-card-section="documents"]');
+  const editor = (page: Page) => readerOf(docsRegion(page)).locator('textarea');
+
+  test.use({ workspacesData: [[DEMO, other], { option: true }], viewport: { width: 1440, height: 900 } });
+
+  async function editPlan(page: Page) {
+    await fileCard(page).click();
+    await readerOf(docsRegion(page)).getByRole('button', { name: 'Edit document' }).click();
+  }
+
+  test('recovers focused typing on reload and retires the draft on Save or confirmed Discard', async ({ page }) => {
+    const store = createMutableDocsStore();
+    await store.install(page);
+    await page.goto(address);
+    await editPlan(page);
+    await editor(page).fill('Typed with focus still in the textarea');
+    await expect.poll(() => store.drafts.get(docPath)?.draft).toBe('Typed with focus still in the textarea');
+    await expect(editor(page)).toBeFocused();
+    await page.reload();
+    await expect(fileCard(page)).toContainText('Unsaved draft');
+    await fileCard(page).click();
+    await expect(editor(page)).toHaveValue('Typed with focus still in the textarea');
+    await expect(readerOf(docsRegion(page)).getByText('Unsaved changes')).toBeVisible();
+    await page.getByRole('button', { name: 'Save document' }).click();
+    await expect.poll(() => store.drafts.has(docPath)).toBe(false);
+    expect(store.docs.get(docPath)?.content).toBe('Typed with focus still in the textarea');
+
+    await readerOf(docsRegion(page)).getByRole('button', { name: 'Edit document' }).click();
+    await editor(page).fill('A draft to discard');
+    await expect.poll(() => store.drafts.get(docPath)?.draft).toBe('A draft to discard');
+    await page.reload();
+    await fileCard(page).click();
+    await expect(editor(page)).toHaveValue('A draft to discard');
+    await readerOf(docsRegion(page)).getByRole('button', { name: 'Cancel', exact: true }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Discard changes' }).click();
+    await expect.poll(() => store.drafts.has(docPath)).toBe(false);
+    expect(store.docs.get(docPath)?.content).toBe('Typed with focus still in the textarea');
+  });
+
+  test('rebases newer typing when an earlier Save finishes', async ({ page }) => {
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    const store = createMutableDocsStore({ beforeSave: () => pending });
+    await store.install(page);
+    await page.goto(address);
+    await editPlan(page);
+    await editor(page).fill('# First edit');
+    await expect.poll(() => store.drafts.get(docPath)?.draft).toBe('# First edit');
+    try {
+      await page.getByRole('button', { name: 'Save document' }).click();
+      await expect(page.getByRole('button', { name: 'Save document' })).toBeDisabled();
+      await editor(page).fill('# First edit and newer characters');
+    } finally {
+      finish();
+    }
+    await expect(editor(page)).toHaveValue('# First edit and newer characters');
+    await expect(readerOf(docsRegion(page)).getByText('Unsaved changes')).toBeVisible();
+    await expect.poll(() => store.drafts.get(docPath)).toMatchObject({
+      draft: '# First edit and newer characters',
+      baseContent: '# First edit',
+      baseRevision: expect.stringMatching(/^rev-/),
+    });
+    expect(store.drafts.get(docPath)?.baseRevision).toBe(store.docs.get(docPath)?.revision);
+    await page.reload();
+    await fileCard(page).click();
+    await expect(editor(page)).toHaveValue('# First edit and newer characters');
+  });
+
+  test('keeps the original base revision when a file changes while closed', async ({ page }) => {
+    const store = createMutableDocsStore();
+    await store.install(page);
+    await page.goto(address);
+    await editPlan(page);
+    await editor(page).fill('My recovered edits');
+    await expect.poll(() => store.drafts.get(docPath)?.draft).toBe('My recovered edits');
+    await page.goto('about:blank');
+    store.bumpExternal(docPath, 'New text from disk');
+    await page.goto(address);
+    await fileCard(page).click();
+    await expect(editor(page)).toHaveValue('My recovered edits');
+    await page.getByRole('button', { name: 'Save document' }).click();
+    const conflict = page.getByTestId('document-conflict-bar');
+    await expect(conflict.getByRole('button', { name: 'Overwrite with mine' })).toBeVisible();
+    await expect(conflict.getByRole('button', { name: 'Save as copy' })).toBeVisible();
+    await conflict.getByRole('button', { name: 'Load latest' }).click();
+    await expect(editor(page)).toHaveValue('New text from disk');
+    await expect.poll(() => store.drafts.has(docPath)).toBe(false);
+  });
+
+  test('opens a draft from a missing file and can recreate it after the save conflict', async ({ page }) => {
+    const store = createMutableDocsStore();
+    await store.install(page);
+    await page.goto(address);
+    await editPlan(page);
+    await editor(page).fill('Text for the file that moved');
+    await expect.poll(() => store.drafts.get(docPath)?.draft).toBe('Text for the file that moved');
+    await page.goto('about:blank');
+    store.docs.delete(docPath);
+    await page.goto(address);
+    await docsRegion(page).locator('button[data-doc-card-section="drafts"]').click();
+    await expect(editor(page)).toHaveValue('Text for the file that moved');
+    await page.getByRole('button', { name: 'Save document' }).click();
+    const conflict = page.getByTestId('document-conflict-bar');
+    await expect(conflict).toContainText('removed or moved on disk');
+    await expect(conflict.getByRole('button', { name: 'Save as copy' })).toBeVisible();
+    await conflict.getByRole('button', { name: 'Overwrite with mine' }).click();
+    await expect.poll(() => store.docs.get(docPath)?.content).toBe('Text for the file that moved');
+    await expect.poll(() => store.drafts.has(docPath)).toBe(false);
+  });
+
+  test('a stale window cannot clear the newer draft when it discards', async ({ page }) => {
+    const store = createMutableDocsStore();
+    await store.install(page);
+    await page.goto(address);
+    await editPlan(page);
+    await editor(page).fill('Older window text');
+    await expect.poll(() => store.drafts.get(docPath)?.draft).toBe('Older window text');
+    const before = store.drafts.get(docPath)!;
+    store.drafts.set(docPath, { ...before, draft: 'Newer window text', draftRevision: before.draftRevision + 1 });
+    await readerOf(docsRegion(page)).getByRole('button', { name: 'Cancel', exact: true }).click();
+    const stale = page.waitForResponse((response) =>
+      response.request().method() === 'DELETE' && response.url().includes('/documents/drafts?'),
+    );
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Discard changes' }).click();
+    expect((await stale).status()).toBe(409);
+    expect(store.drafts.get(docPath)?.draft).toBe('Newer window text');
+  });
+
+  test('warns when storage is unavailable and keeps all text until a retry succeeds', async ({ page }) => {
+    const store = createMutableDocsStore();
+    store.draftStorage.unavailable = true;
+    await store.install(page);
+    await page.goto(address);
+    await editPlan(page);
+    const text = 'Every character stays right here.';
+    await editor(page).fill(text);
+    const warning = page.getByRole('alert').filter({ hasText: 'Your draft could not be saved locally.' });
+    await expect(warning).toContainText('Save the document or copy your text before leaving.');
+    await expect(editor(page)).toHaveValue(text);
+    store.draftStorage.unavailable = false;
+    await editor(page).press('End');
+    await editor(page).press('!');
+    await expect(warning).toHaveCount(0);
+    await expect.poll(() => store.drafts.get(docPath)?.draft).toBe(text + '!');
+  });
+
+  test('clears a local storage warning when Save succeeds and Edit is reopened', async ({ page }) => {
+    const store = createMutableDocsStore();
+    store.draftStorage.unavailable = true;
+    await store.install(page);
+    await page.goto(address);
+    await editPlan(page);
+    await editor(page).fill('Saved directly to the document');
+    const warning = page.getByRole('alert').filter({ hasText: 'Your draft could not be saved locally.' });
+    await expect(warning).toBeVisible();
+    await page.getByRole('button', { name: 'Save document' }).click();
+    await readerOf(docsRegion(page)).getByRole('button', { name: 'Edit document' }).click();
+    await expect(editor(page)).toHaveValue('Saved directly to the document');
+    await expect(warning).toHaveCount(0);
+  });
+
+  test('an idle window can persist a draft after another window saves', async ({ page, context }) => {
+    const store = createMutableDocsStore();
+    await store.install(page);
+    const loaded = page.waitForResponse('**/api/workspace/demo/documents/drafts');
+    await page.goto(address);
+    expect(await (await loaded).json()).toEqual({ drafts: [], retiredRevisions: {} });
+
+    const otherWindow = await context.newPage();
+    try {
+      await otherWindow.route('**/api/workspaces', (route) => route.fulfill({ json: [DEMO] }));
+      await store.install(otherWindow);
+      await otherWindow.goto(address);
+      await editPlan(otherWindow);
+      await editor(otherWindow).fill('Saved in the other window');
+      await expect.poll(() => store.drafts.get(docPath)?.draft).toBe('Saved in the other window');
+      const retired = otherWindow.waitForResponse((response) =>
+        response.request().method() === 'DELETE' && response.url().includes('/documents/drafts?'),
+      );
+      await otherWindow.getByRole('button', { name: 'Save document' }).click();
+      expect(await (await retired).json()).toMatchObject({ deleted: true, currentDraftRevision: 2 });
+    } finally {
+      await otherWindow.close();
+    }
+
+    await editPlan(page);
+    await expect(editor(page)).toHaveValue('Saved in the other window');
+    await editor(page).fill('A new draft from the idle window');
+    await expect.poll(() => store.drafts.get(docPath)?.draft).toBe('A new draft from the idle window');
+    await expect(page.getByText('Another window changed the local draft.')).toHaveCount(0);
+  });
+
+  test('discarding a stale edit releases its warning and protects drafts from another window', async ({ page }) => {
+    const store = createMutableDocsStore();
+    await store.install(page);
+    await page.goto(address);
+    await editPlan(page);
+    await editor(page).fill('First local edit');
+    await expect.poll(() => store.drafts.get(docPath)?.draft).toBe('First local edit');
+    const before = store.drafts.get(docPath)!;
+    store.drafts.set(docPath, { ...before, draft: 'Other window edit', draftRevision: before.draftRevision + 1 });
+    await editor(page).fill('Conflicting local edit');
+    const warning = page.getByText('Another window changed the local draft.');
+    await expect(warning).toBeVisible();
+
+    const draftDeletes: string[] = [];
+    page.on('request', (request) => {
+      if (request.method() === 'DELETE' && request.url().includes('/documents/drafts?')) draftDeletes.push(request.url());
+    });
+    await readerOf(docsRegion(page)).getByRole('button', { name: 'Cancel', exact: true }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Discard changes' }).click();
+    await readerOf(docsRegion(page)).getByRole('button', { name: 'Edit document' }).click();
+    await expect(warning).toHaveCount(0);
+    await editor(page).fill('A new edit while the other draft is active');
+    await expect(warning).toBeVisible();
+    expect(draftDeletes).toEqual([]);
+    expect(store.drafts.get(docPath)?.draft).toBe('Other window edit');
+  });
+
+  test('shows a nested recovered draft at the Documents root', async ({ page }) => {
+    const store = createMutableDocsStore();
+    const name = 'design/plans/workspace-db.md';
+    const file = store.docs.get(name)!;
+    store.drafts.set(name, {
+      name, draft: '# Recovered nested draft', baseContent: file.content, baseRevision: file.revision,
+      draftRevision: 1, updatedAt: new Date().toISOString(),
+    });
+    await store.install(page);
+    await page.goto(address);
+    await expect(docsRegion(page).getByText('Recovered drafts', { exact: true })).toBeVisible();
+    const card = docsRegion(page).locator(`button[data-doc-card-section="drafts"][data-doc-path="${name}"]`);
+    await expect(card).toBeVisible();
+    await card.click();
+    await expect(editor(page)).toHaveValue('# Recovered nested draft');
+  });
+
+  test('keeps drafts for the same document path in separate workspaces', async ({ page }) => {
+    const first = createMutableDocsStore();
+    const second = createMutableDocsStore();
+    await first.install(page);
+    await second.install(page, 'other');
+    await page.goto(address);
+    await editPlan(page);
+    await editor(page).fill('Draft for demo only');
+    await expect.poll(() => first.drafts.has(docPath)).toBe(true);
+    await page.goto('/#/workspaces/other/documents');
+    await expect(fileCard(page)).not.toContainText('Unsaved draft');
+    await editPlan(page);
+    await expect(editor(page)).not.toHaveValue('Draft for demo only');
+    await editor(page).fill('Separate workspace draft');
+    await expect.poll(() => second.drafts.get(docPath)?.draft).toBe('Separate workspace draft');
+    expect(first.drafts.get(docPath)?.draft).toBe('Draft for demo only');
+  });
+
+  test('recovers with the real local draft store after a backend restart on another port', async ({ page }, testInfo) => {
+    const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'dc4-backend-'));
+    const root = path.join(temp, 'workspaces', 'demo');
+    const profile = path.join(temp, 'profile');
+    const previousHome = process.env.CONTEXTSPACE_HOME;
+    process.env.CONTEXTSPACE_HOME = profile;
+    const backendModule = new URL('../../dist/server.js', import.meta.url);
+    const devOrigin = testInfo.project.use.baseURL!;
+    let server: ReturnType<typeof serve> | undefined;
+    let backendOrigin = '';
+    let generation = 0;
+    let acknowledgeFirstWrite!: () => void;
+    const holdFirstWrite = new Promise<void>((resolve) => { acknowledgeFirstWrite = resolve; });
+    let firstWriteReached!: () => void;
+    const firstWrite = new Promise<void>((resolve) => { firstWriteReached = resolve; });
+
+    async function stop() {
+      const current = server;
+      server = undefined;
+      if (current) await new Promise<void>((resolve, reject) => {
+        current.close((error) => error ? reject(error) : resolve());
+        if ('closeAllConnections' in current) current.closeAllConnections();
+      });
+    }
+
+    async function start(hostname: string, port: number) {
+      backendModule.searchParams.set('dc4-test-restart', String(++generation));
+      const { app } = await import(backendModule.href);
+      const address = await new Promise<{ port: number }>((resolve, reject) => {
+        server = serve({
+          hostname, port,
+          fetch: async (request) => {
+            const { pathname, search } = new URL(request.url);
+            if (pathname.startsWith('/api/')) {
+              const hold = pathname.endsWith('/documents/drafts') && request.method === 'PUT'
+                && (await request.clone().json()).draft === 'The first local write';
+              const response: Response = await app.fetch(request);
+              if (hold) {
+                expect(response.status).toBe(200);
+                firstWriteReached();
+                await holdFirstWrite;
+              }
+              return response;
+            }
+            // Serve Vite's modules from the actual backend origin so the browser
+            // sends real same-origin draft requests, including during unload.
+            const asset = await fetch(new URL(`${pathname}${search}`, devOrigin));
+            if (pathname !== '/src/lib/apiBase.ts') return asset;
+            const source = (await asset.text()).replace('http://localhost:3000', '');
+            return new Response(source, { headers: { 'Content-Type': 'text/javascript' } });
+          },
+        }, resolve);
+        server.once('error', reject);
+      });
+      const host = hostname.includes(':') ? `[${hostname}]` : hostname;
+      backendOrigin = `http://${host}:${address.port}`;
+      return address.port;
+    }
+
+    try {
+      await fs.mkdir(root, { recursive: true });
+      await fs.mkdir(profile);
+      await fs.writeFile(path.join(profile, 'config.json'), JSON.stringify({ workspacesDir: path.dirname(root) }));
+      await fs.writeFile(path.join(root, 'contextspace.json'), JSON.stringify({ ...DEMO, workspacePath: root, repos: [] }));
+      await fs.writeFile(path.join(root, docPath), '# Original text on disk');
+      const usePacketPorts = new URL(devOrigin).port === '3271';
+      const firstPort = await start('127.0.0.1', usePacketPorts ? 3272 : 0);
+      await page.goto(backendOrigin + address);
+      await editPlan(page);
+      await editor(page).fill('Reload before the debounce');
+      await expect(editor(page)).toBeFocused();
+      await page.reload();
+      await fileCard(page).click();
+      await expect(editor(page)).toHaveValue('Reload before the debounce');
+
+      await editor(page).fill('The first local write');
+      await firstWrite;
+      await editor(page).fill('Uncommitted text on the real backend');
+      await expect(editor(page)).toBeFocused();
+      await page.reload();
+      acknowledgeFirstWrite();
+      await expect(fileCard(page)).toContainText('Unsaved draft');
+      await fileCard(page).click();
+      await expect(editor(page)).toHaveValue('Uncommitted text on the real backend');
+      await page.goto('about:blank');
+
+      await stop();
+      // The Playwright dev server uses IPv4 only, so the restarted backend can use the other packet port on IPv6.
+      const secondPort = await start(usePacketPorts ? '::1' : '127.0.0.1', usePacketPorts ? 3271 : 0);
+      expect(secondPort).not.toBe(firstPort);
+      await page.goto(backendOrigin + address);
+      await expect(fileCard(page)).toContainText('Unsaved draft');
+      await fileCard(page).click();
+      await expect(editor(page)).toHaveValue('Uncommitted text on the real backend');
+      const workspaceFiles = await fs.readdir(root, { withFileTypes: true, recursive: true });
+      for (const file of workspaceFiles.filter((entry) => entry.isFile())) {
+        expect(await fs.readFile(path.join(file.parentPath, file.name), 'utf8')).not.toContain('Uncommitted text on the real backend');
+      }
+    } finally {
+      acknowledgeFirstWrite();
+      await stop();
+      if (previousHome === undefined) delete process.env.CONTEXTSPACE_HOME;
+      else process.env.CONTEXTSPACE_HOME = previousHome;
+      await fs.rm(temp, { recursive: true, force: true });
+    }
+  });
 });

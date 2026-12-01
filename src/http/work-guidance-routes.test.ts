@@ -409,3 +409,92 @@ it('handles multipart POST /documents/upload with conflict, validation, and 404 
   missingWs.append('file', new File(['x'], 'note.md', { type: 'text/markdown' }));
   expect((await app.request('/api/workspace/missing/documents/upload', { method: 'POST', body: missingWs })).status).toBe(404);
 });
+
+it('lists, saves, and retires drafts for a slashed workspace ID', async () => {
+  const localHome = await fs.mkdtemp(path.join(os.tmpdir(), 'guidance-drafts-'));
+  vi.stubEnv('CONTEXTSPACE_HOME', localHome);
+  const nested = new Hono();
+  registerWorkGuidanceRoutes(nested, async (id) => id === 'feat/child' ? root : null);
+  const url = '/api/workspace/feat%2Fchild/documents/drafts';
+  const input = { name: 'notes.md', draft: 'My unsaved text', baseContent: 'Previous' };
+  try {
+    expect((await nested.request(url)).status).toBe(200);
+    const saved = await nested.request(url, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+    });
+    expect(saved.status).toBe(200);
+    const { draftRevision } = await saved.json();
+    expect((await (await nested.request(url)).json()).drafts).toEqual([expect.objectContaining({ ...input, draftRevision })]);
+    expect((await nested.request(`${url}?name=notes.md&expectedDraftRevision=${draftRevision}`, { method: 'DELETE' })).status).toBe(200);
+  } finally {
+    vi.unstubAllEnvs();
+    await fs.rm(localHome, { recursive: true, force: true });
+  }
+});
+
+it.each(['..', '.', 'feat/..', 'feat/./child', 'feat//child', 'feat\\child', '/feat', 'feat/', 'feat:child', 'feat\x00child', 'feat\x7fchild'])(
+  'rejects invalid workspace ID %j on draft routes',
+  async (id) => {
+    const url = `http://localhost/api/workspace/${encodeURIComponent(id)}/documents/drafts`;
+    for (const method of ['GET', 'PUT', 'DELETE']) {
+      const request = new Request(url, { method });
+      // Fetch normalizes standalone dot segments before Hono can validate them.
+      if (id === '.' || id === '..') Object.defineProperty(request, 'url', { value: url });
+      expect((await app.fetch(request)).status).toBe(400);
+    }
+  },
+);
+
+it('validates draft requests, keeps drafts out of the catalog, and fences stale windows', async () => {
+  const localHome = await fs.mkdtemp(path.join(os.tmpdir(), 'guidance-drafts-'));
+  vi.stubEnv('CONTEXTSPACE_HOME', localHome);
+  const url = '/api/workspace/test/documents/drafts';
+  const put = (body: unknown, target = url) => app.request(target, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  const remove = (revision: string, name = 'notes.md') =>
+    app.request(`${url}?name=${encodeURIComponent(name)}&expectedDraftRevision=${revision}`, { method: 'DELETE' });
+  const input = { name: 'notes.md', draft: 'My unsaved text', baseContent: 'Previous', baseRevision: 'a'.repeat(64) };
+  try {
+    expect((await app.request('/api/workspace/missing/documents/drafts')).status).toBe(404);
+    expect((await put({ ...input, name: '../notes.md' })).status).toBe(400);
+    expect((await remove('no')).status).toBe(400);
+    expect((await remove('0', 'AGENTS.md')).status).toBe(400);
+    expect((await put({ ...input, draft: 'a'.repeat(2 * 1024 * 1024) })).status).toBe(413);
+    expect((await app.request('/api/workspace/test/documents/preview?name=notes.md')).status).toBe(404);
+
+    const first = await (await put(input)).json();
+    const newer = await put({ ...input, draft: 'More recent', expectedDraftRevision: first.draftRevision });
+    expect(newer.status).toBe(200);
+    const { draftRevision } = await newer.json();
+    const stale = await put({ ...input, expectedDraftRevision: first.draftRevision });
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toMatchObject({ currentDraftRevision: draftRevision, retired: false });
+    expect((await remove(String(first.draftRevision))).status).toBe(409);
+    const listed = await app.request(url);
+    expect(listed.headers.get('cache-control')).toBe('no-store');
+    expect((await listed.json()).drafts).toEqual([expect.objectContaining({ ...input, draft: 'More recent', draftRevision })]);
+    expect((await (await app.request('/api/workspace/test/documents/catalog')).json()).items).toEqual([]);
+    expect(await fs.readdir(root)).toEqual(['contextspace.json']);
+
+    const manifest = path.join(root, 'contextspace.json');
+    const original = JSON.parse(await fs.readFile(manifest, 'utf8'));
+    await fs.writeFile(manifest, JSON.stringify({ ...original, archivedAt: '2026-10-01' }));
+    expect(await (await put({ ...input, expectedDraftRevision: draftRevision })).json()).toMatchObject({ code: 'WORKSPACE_ARCHIVED' });
+    expect(await (await remove(String(draftRevision))).json()).toMatchObject({ code: 'WORKSPACE_ARCHIVED' });
+    expect((await (await app.request(url)).json()).drafts).toHaveLength(1);
+    await fs.writeFile(manifest, JSON.stringify(original));
+    expect((await remove(String(draftRevision))).status).toBe(200);
+    expect((await (await app.request(url)).json()).drafts).toEqual([]);
+    const retired = await put({ ...input, expectedDraftRevision: draftRevision });
+    expect(retired.status).toBe(409);
+    expect(await retired.json()).toMatchObject({ currentDraftRevision: draftRevision + 1, retired: true });
+
+    await fs.rm(path.join(localHome, 'document-drafts'), { recursive: true });
+    await fs.writeFile(path.join(localHome, 'document-drafts'), 'unavailable');
+    expect((await put(input)).status).toBe(503);
+  } finally {
+    vi.unstubAllEnvs();
+    await fs.rm(localHome, { recursive: true, force: true });
+  }
+});

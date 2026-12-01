@@ -285,3 +285,24 @@ describe('DocumentViewer', () => {
     });
   });
 });
+
+it('opens an unsaved draft even without a preview and keeps the text visible during a storage failure', () => {
+  const draft = '# Every character survives';
+  const props = {
+    title: 'moved.md',
+    preview: null,
+    raw: false,
+    initialEditing: true,
+    initialDraft: { draft, baseContent: '# Original', baseRevision: 'old-revision' },
+    onSave: vi.fn(),
+  };
+  const failed = renderToStaticMarkup(createElement(DocumentViewer, { ...props, draftStorageError: 'storage' }));
+  expect(failed).toContain('Unsaved changes');
+  expect(failed).toContain('aria-label="Save document"');
+  expect(failed).toContain(draft);
+  expect(failed).toMatch(/role="alert"[^>]*>.*Your draft could not be saved locally/);
+  expect(failed).toContain('Save the document or copy your text before leaving.');
+  const recovered = renderToStaticMarkup(createElement(DocumentViewer, props));
+  expect(recovered).toContain(draft);
+  expect(recovered).not.toContain('could not be saved locally');
+});
