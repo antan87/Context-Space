@@ -659,3 +659,144 @@ test('Fix round 1: a failed commit picture does not display a broken image', asy
   await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth === 0)).toBe(true);
   await expect(image).toBeHidden();
 });
+
+test('the rail keeps a step while the list previews another, and contributors open their own sources', async ({ page }) => {
+  const summary = 'design/evidence/db4b/README.md';
+  const review = 'design/evidence/db4b/review2.md';
+  const fix = 'design/evidence/db4b/fix1.md';
+  const current = plan();
+  current.checkpoints[0]!.steps.find((part) => part.key === S.db4b)!.text += ` [details](${summary})`;
+  await setup(page, SIZES[0], false, () => current, async () => {
+    await page.route('**/api/workspace/demo/files', (route) => route.fulfill({
+      json: { files: [summary, review, fix].map((path) => ({ path, modifiedAt: ago(60), size: 200 })) },
+    }));
+    await page.route('**/api/workspace/demo/documents/preview?*', (route) => {
+      const name = new URL(route.request().url()).searchParams.get('name') ?? '';
+      if (![summary, review, fix].includes(name)) return route.fallback();
+      const content = name === summary ? [
+        '## Build, review and fix history',
+        '1. **Build:** GPT-6.2 Sol.',
+        '2. **Review round 1:** Gemini 4 Neon. CHANGES REQUESTED, 1 finding.',
+        '3. **Fix 1:** Sol. See [fix1.md](fix1.md).',
+        '4. **Review round 2 (final):** Claude Opus. ACCEPTED.',
+      ].join('\n') : `# Reading ${name}`;
+      return route.fulfill({ json: { name, kind: 'markdown', content } });
+    });
+  });
+  const rail = story(page).getByRole('navigation', { name: 'Area step rail' });
+  const finish = rail.getByRole('button', { name: `DB4b · ${DB4B_TITLE} (Done)` });
+  const next = rail.locator(`[data-story-rail-entry="${step(S.db5)}"]`);
+  await expect(rail).toContainText('5 of 9 steps done');
+  await expect(rail.getByRole('button', { name: /Which step does a file belong.*Waits for you/ })).toHaveCount(1);
+  await expect(rail.getByRole('button')).toHaveCount(10);
+  const contributors = story(page).getByRole('region', { name: 'Who did it' });
+  const reader = board(page).locator('[data-board-reader]');
+  // Opening the default step's contributor can dock the Reader and narrow the story.
+  const builder = contributors.getByRole('button', { name: 'Build · GPT-6.2 Sol', exact: true });
+  await builder.click();
+  await expect(reader).toContainText(summary);
+  await page.keyboard.press('Escape');
+  await expect(reader).toHaveCount(0);
+  await expect(builder).toBeFocused();
+  await next.click();
+  await expect(shownHeading(page)).toContainText('DB5');
+  await expect(next).toHaveAttribute('aria-current', 'step');
+  await entry(page, step(S.db4b)).hover();
+  await expect(shownHeading(page)).toContainText(DB4B_HEADING);
+  await expect(next).toHaveAttribute('aria-current', 'step');
+  await finish.click();
+  await expect(finish).toHaveAttribute('aria-current', 'step');
+
+  await expect(contributors.getByRole('button', { name: `Commit · Claude · ${SHA.slice(0, 7)}` })).toBeVisible();
+  for (const [name, path] of [
+    ['Build · GPT-6.2 Sol', summary], ['Review 1 · Gemini 4 Neon · Changes requested · 1 finding', summary],
+    ['Fix 1 · Sol', fix], ['Review 2 · Claude Opus · Accepted', review],
+  ]) {
+    const opener = contributors.getByRole('button', { name, exact: true });
+    await opener.focus();
+    await page.keyboard.press('Enter');
+    await expect(reader).toContainText(path);
+    await page.keyboard.press('Escape');
+    await expect(reader).toHaveCount(0);
+    await expect(opener).toBeFocused();
+  }
+  await next.click();
+  await expect(contributors).toHaveCount(0);
+});
+
+test('the narrow rail scrolls to a step kept from the list and supports keyboard navigation without scrolling the story', async ({ page }) => {
+  const size = SIZES[1];
+  const current = plan();
+  current.checkpoints[0]!.steps.push(...Array.from({ length: 14 }, (_, index) => ({
+    key: `sother${index}`, text: `AS${index + 10}: A later step numbered ${index + 10}`, done: false,
+  })));
+  await page.clock.install();
+  await setup(page, size, true, () => current);
+  const rail = story(page).getByRole('navigation', { name: 'Area step rail' });
+  const scroll = rail.locator(':scope > div');
+  const buttons = rail.getByRole('button');
+  await expect(rail).toContainText('5 of 23 steps done');
+  expect(await scroll.evaluate((scroller) => scroller.scrollWidth > scroller.clientWidth)).toBe(true);
+  await entry(page, step('sother13')).click();
+  const kept = rail.getByRole('button', { name: /AS23.*A later step numbered 23/ });
+  await expect(kept).toHaveAttribute('aria-current', 'step');
+  await expect(kept).toBeInViewport({ ratio: 1 });
+  await expect(shownHeading(page)).toBeFocused();
+  await kept.focus();
+  await page.keyboard.press('Home');
+  await expect(buttons.first()).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await expect(buttons.nth(1)).toBeFocused();
+  await expect(kept).toHaveAttribute('aria-current', 'step');
+  const beforeRefresh = await scroll.evaluate((rail) => rail.scrollLeft);
+  current.checkpoints[0]!.steps.find((part) => part.key === 'sother0')!.text = 'AS10: A later step now numbered 10';
+  current.revision++;
+  await page.clock.fastForward(31_000);
+  await expect(rail.getByRole('button', { name: /AS10.*A later step now numbered 10/ })).toHaveCount(1);
+  await expect(buttons.nth(1)).toBeFocused();
+  expect(await scroll.evaluate((rail) => rail.scrollLeft)).toBe(beforeRefresh);
+  await page.keyboard.press('End');
+  await expect(buttons.last()).toBeFocused();
+  await expect(buttons.last()).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press('Enter');
+  await expect(shownHeading(page)).toBeFocused();
+  const boxes = await buttons.evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect()));
+  expect(new Set(boxes.map((box) => box.y)).size).toBe(1);
+  expect(boxes.every((box) => box.width >= 24 && box.height >= 24)).toBe(true);
+});
+
+test('a focused contributor stays in place while its evidence README refreshes', async ({ page }) => {
+  const summary = 'design/evidence/db4b/README.md';
+  const current = plan();
+  current.checkpoints[0]!.steps.find((part) => part.key === S.db4b)!.text += ` [details](${summary})`;
+  let modifiedAt = '2026-11-28T10:00:00Z';
+  let actor = 'GPT-6.2 Sol';
+  let refreshStarted = false;
+  let finishRefresh = () => {};
+  const refreshing = new Promise<void>((resolve) => { finishRefresh = resolve; });
+
+  await setup(page, SIZES[0], false, () => current, async () => {
+    await page.route('**/api/workspace/demo/files', (route) => route.fulfill({ json: { files: [{ path: summary, modifiedAt }] } }));
+    await page.route('**/api/workspace/demo/documents/preview?*', async (route) => {
+      if (new URL(route.request().url()).searchParams.get('name') !== summary) return route.fallback();
+      if (actor !== 'GPT-6.2 Sol') {
+        refreshStarted = true;
+        await refreshing;
+      }
+      return route.fulfill({ json: { name: summary, kind: 'markdown', content: `# DB4b\n- **Built by:** ${actor}.\n` } });
+    });
+  });
+  const contributors = story(page).getByRole('region', { name: 'Who did it' });
+  const builder = contributors.getByRole('button', { name: 'Build · GPT-6.2 Sol', exact: true });
+  await builder.focus();
+  modifiedAt = '2026-11-28T10:01:00Z';
+  actor = 'Gemini 4 Hydrogen';
+  try {
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect.poll(() => refreshStarted).toBe(true);
+    await expect(builder).toBeFocused();
+  } finally {
+    finishRefresh();
+  }
+  await expect(contributors.getByRole('button', { name: 'Build · Gemini 4 Hydrogen', exact: true })).toBeFocused();
+});

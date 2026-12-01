@@ -142,14 +142,15 @@ test.describe('Board', () => {
     // AS1: the Area is a story: its steps as a list, top down, and the step being worked on shown large
     const header = stepped.locator('header').first();
     await expect(header).toContainText('Reports export to CSV');
-    await expect(header).toContainText('1 of 3 steps');
     await expect(header).not.toContainText(/wait/i);
     const story = stepped.locator('[data-area-story]');
+    await expect(story.getByRole('navigation', { name: 'Area step rail' }).getByText('1 of 3 steps done', { exact: true })).toBeVisible();
+    await expect(stepped.getByText(/^1 of 3 steps(?: done)?$/)).toHaveCount(1);
     await expect(story.getByRole('group', { name: /^Waits for you/ })).toContainText('Which time zone should export timestamps use?');
     await expect(story.getByRole('group', { name: /^Now/ })).toContainText('Background job queue for large exports');
     await expect(story.locator('[data-story-step] > header > h2')).toHaveText('Background job queue for large exports');
     await expect(story.getByRole('group', { name: /^Just finished/ })).toContainText('Write the CSV writer');
-    // What waits for you is a card of its own, without the Area's name or steps (the header says them)
+    // What waits for you is a card of its own, without the Area's name or steps (the Area shows them above)
     await showStoryEntry(page, 'decision:which-time-zone-should-export-timestamps-use');
     const frame = stepped.getByRole('article', { name: 'Waits for you' });
     await expect(frame).toContainText('Which time zone should export timestamps use?');
@@ -1256,16 +1257,10 @@ test.describe('Board, a quiet frame and a readable overview', () => {
         const icons = (await header.getByRole('button', { name: /^Close this panel/ }).boundingBox())!;
         const frame = (await header.boundingBox())!;
         expect(icons.x + icons.width).toBeLessThanOrEqual(frame.x + frame.width + 0.5);
-        // What there is no room to show is left out of sight but not out of the accessibility tree: how far the Area is
-        for (const [text, wrapper] of [[/^\d+ of \d+ steps$/, '.']] as const) {
-          const hidden = header.getByText(text);
-          await expect(hidden).toHaveCount(1);
-          // The steps are that box themselves
-          const box = hidden.locator(`xpath=${wrapper}`);
-          expect((await box.boundingBox())!.width).toBeLessThanOrEqual(1.5);
-          // Still drawn (not display:none or visibility:hidden), which is what the accessibility tree keeps
-          expect(await hidden.evaluate((element) => { const style = getComputedStyle(element); return [style.display, style.visibility]; })).toEqual([expect.not.stringMatching(/^none$/), 'visible']);
-        }
+        const area = board(page).locator('#board-area');
+        const count = /^\d+ of \d+ steps(?: done)?$/;
+        await expect(area.getByRole('navigation', { name: 'Area step rail' }).getByText(count)).toBeVisible();
+        await expect(area.getByText(count)).toHaveCount(1);
       });
     }
 
@@ -1291,11 +1286,13 @@ test.describe('Board, a quiet frame and a readable overview', () => {
       expect(icons.x + icons.width).toBeLessThanOrEqual(frame.x + frame.width + 0.5);
     });
 
-    test('says how far the Area is in its heading where there is room for it', async ({ page }) => {
+    test('says how far the Area is once in the rail at wide widths', async ({ page }) => {
       await routeAreas(page);
       await page.goto('/#/workspaces/demo/board');
       await stepIntoArea(page, AREAS[4]!);
-      await expect(board(page).locator('#board-area > header').getByText('1 of 3 steps')).toBeVisible();
+      const area = board(page).locator('#board-area');
+      await expect(area.getByRole('navigation', { name: 'Area step rail' }).getByText('1 of 3 steps done', { exact: true })).toBeVisible();
+      await expect(area.getByText(/^1 of 3 steps(?: done)?$/)).toHaveCount(1);
     });
   });
 

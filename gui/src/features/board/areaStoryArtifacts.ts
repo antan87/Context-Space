@@ -175,6 +175,8 @@ export interface MadeRow {
   meta: string;
   targets: MadeTarget[];
   pictures?: CommitData['pictures'];
+  author?: CommitData['author'];
+  modifiedAt?: string;
   fresh?: boolean;
   archived?: boolean;
   pinned?: boolean;
@@ -279,6 +281,7 @@ export function madeInStep(entry: StoryEntry, files: readonly WorkspaceFileEntry
         id: item.id, kind: 'Commit', name: `${data.sha} ${data.subject}`,
         meta: displayMeta(commit.repo, pushed ? `pushed ${dateTogether(pushed)}` : displayDay(data.at)),
         targets: [{ ids: [item.id], target: { path: `${commit.repo} · ${data.sha}`, title: data.subject, card: item.id, commit } }],
+        author: data.author,
         pictures: data.pictures?.filter((picture) => {
           const path = normalizeWorkspaceFilePath(picture.path);
           if (pictured.has(path)) return false;
@@ -322,7 +325,7 @@ export function madeInStep(entry: StoryEntry, files: readonly WorkspaceFileEntry
     const row: MadeRow = {
       id: path, kind, name: target.target.title,
       meta: displayMeta(folder || 'Workspace root', displayDay(target.modifiedAt)),
-      targets: [target], fresh: target.fresh, archived: target.archived, pinned: target.pinned,
+      modifiedAt: target.modifiedAt, targets: [target], fresh: target.fresh, archived: target.archived, pinned: target.pinned,
     };
     (kind === 'Packet' ? packets : kind === 'Evidence' ? evidenceRows : other).push(row);
   }

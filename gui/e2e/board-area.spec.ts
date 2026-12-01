@@ -194,22 +194,28 @@ test.describe('Board cards', () => {
     await expect(board(page).locator('#board-area').getByRole('button', { name: /^Archived/ })).toHaveCount(0);
   });
 
-  test('is the first stop for the keyboard, ahead of the cards', async ({ page }) => {
+  test('puts Archived before the rail and cards in the tab order', async ({ page }) => {
     await routeBoard(page);
     await routeCards(page, boardFile({ cards: [boardNote(1, { archived: true }), boardFileCard(2, 'docs/a.html')] }));
     await page.goto('/#/workspaces/demo/board');
     await stepIntoArea(page);
-    const toggle = board(page).locator('#board-area').getByRole('button', { name: 'Archived (1)' });
+    const area = board(page).locator('#board-area');
+    const toggle = area.getByRole('button', { name: 'Archived (1)' });
     await expect(toggle).toBeVisible();
-    // It comes before the story in the tab order (AS1: the story's list, which was the canvas), so a keyboard user does not tab through every card to reach it: only the pane's icons, at the end of the heading, are between.
-    const first = board(page).locator('#board-area [data-story-entry][tabindex="0"]');
+    // The pane icons and the rail's single keyboard stop separate Archived from the story list.
+    const railStop = area.getByRole('navigation', { name: 'Area step rail' }).locator('button[tabindex="0"]');
+    const first = area.locator('[data-story-entry][tabindex="0"]');
     await first.focus();
-    const paneIcons = await board(page).locator('#board-area header').getByRole('button', { name: /chat|Close this panel/ }).count();
+    await page.keyboard.press('Shift+Tab');
+    await expect(railStop).toBeFocused();
+    const paneIcons = await area.locator('header').getByRole('button', { name: /chat|Close this panel/ }).count();
     expect(paneIcons).toBeGreaterThan(0);
     for (let icon = 0; icon < paneIcons; icon += 1) await page.keyboard.press('Shift+Tab');
     await page.keyboard.press('Shift+Tab');
     await expect(toggle).toBeFocused();
     for (let stop = 0; stop <= paneIcons; stop += 1) await page.keyboard.press('Tab');
+    await expect(railStop).toBeFocused();
+    await page.keyboard.press('Tab');
     await expect(first).toBeFocused();
   });
 

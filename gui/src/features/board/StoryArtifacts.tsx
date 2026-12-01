@@ -1,19 +1,21 @@
 import { useContext, useId, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ClipboardList, FileImage, FileText, ListTodo, MessageSquareText } from 'lucide-react';
+import { classifyMarkdownLink } from '../../components/markdownLinks.js';
 import { Button, CARD_FOCUS, chipClass, foldSurface, FreshDot, KIND_ICON } from '../../design/index.js';
 import { apiFetch } from '../../lib/api/client.js';
 import { cn } from '../../lib/utils.js';
 import type { DocumentPreviewData } from '../work-guidance/DocumentPreview.js';
 import { boardCardId } from './askText.js';
-import { BoardActionsContext, BoardReadingContext, bylineText, pictureSrc } from './boardActions.js';
+import { BoardActionsContext, BoardReadingContext, bylineText, pictureSrc, type ReaderTarget } from './boardActions.js';
 import type { WorkspaceFileEntry } from './boardData.js';
 import type { FileCardData } from './boardLayout.js';
 import { CommitNoteMarker } from './BoardNodes.js';
 import { AskCompact, hasDragSelection } from './cards/cardParts.js';
 import type { StoryEntry } from './areaStory.js';
 import { FINE_TUNING, madeInStep, pictureCounts, type MadeRow, type PictureTile } from './areaStoryArtifacts.js';
-import { normalizeWorkspaceFilePath } from './workspaceFilesArea.js';
+import { readStoryEvidence, type EvidenceRecord } from './areaStoryEvidence.js';
+import { normalizeWorkspaceFilePath, stepWorkspaceFileNodeId } from './workspaceFilesArea.js';
 
 /** Other original cards represented by a single story control. Escape whitespace for matching as attribute tokens. */
 function aliases(ids: readonly string[]) {
@@ -124,7 +126,98 @@ function MadeThing({ row }: { row: MadeRow }) {
   </div>;
 }
 
-export function MadeInStep({ entry, files, showEmpty }: { entry: StoryEntry; files: readonly WorkspaceFileEntry[]; showEmpty: boolean }) {
+function contributorSource(
+  record: EvidenceRecord, summary: ReaderTarget, rows: readonly MadeRow[], files: readonly WorkspaceFileEntry[],
+): ReaderTarget {
+  const path = normalizeWorkspaceFilePath(summary.path);
+  const directory = path.slice(0, path.lastIndexOf('/') + 1);
+  const availableReview = record.reviewRound && rows.find((row) => row.kind === 'Reviews' && `${row.id}/` === directory)
+    ?.targets.find(({ target }) => normalizeWorkspaceFilePath(target.path) === `${directory}review${record.reviewRound}.md`)?.target;
+
+  for (const link of record.links ?? []) {
+    const local = classifyMarkdownLink(link, { documentPath: path });
+    if (local.kind !== 'workspace-file' || !/\.md$/i.test(local.path)) continue;
+    const linked = rows.flatMap((row) => row.targets)
+      .find(({ target }) => normalizeWorkspaceFilePath(target.path) === local.path)?.target;
+    if (linked) return linked;
+    const file = files.find((item) => normalizeWorkspaceFilePath(item.path) === local.path);
+    if (file) return {
+      path: local.path, title: local.path.split('/').at(-1)!, stepKey: summary.stepKey,
+      card: summary.stepKey ? stepWorkspaceFileNodeId(summary.stepKey, local.path) : undefined,
+    };
+  }
+  return availableReview || summary;
+}
+
+function StoryContributors({ stepId, rows, files }: { stepId: string; rows: MadeRow[]; files: readonly WorkspaceFileEntry[] }) {
+  const actions = useContext(BoardActionsContext);
+  const workspaceId = actions?.workspaceId;
+  const queryClient = useQueryClient();
+  const summaries = rows.filter((row) => row.kind === 'Evidence' && /\/README\.md$/i.test(row.id));
+  const evidence = useQueries({
+    queries: workspaceId ? summaries.map(({ id, modifiedAt }) => {
+      const scope = ['board-story-evidence', workspaceId, stepId, id];
+      return {
+        queryKey: [...scope, modifiedAt],
+        queryFn: async ({ signal }: { signal: AbortSignal }) => {
+          const document = await apiFetch<DocumentPreviewData>(
+            `/api/workspace/${encodeURIComponent(workspaceId)}/documents/preview?name=${encodeURIComponent(id)}`, { signal },
+          );
+          return document?.kind === 'markdown' && typeof document.content === 'string'
+            ? readStoryEvidence(document.content) : [];
+        },
+        // useQueries does not pass previous data to placeholderData. Take the last successful
+        // version from the cache for this exact step and document while the new version is pending.
+        placeholderData: () => {
+          let latest: EvidenceRecord[] | undefined;
+          let latestAt = -1;
+          for (const [key, records] of queryClient.getQueriesData<EvidenceRecord[]>({ queryKey: scope })) {
+            if (!records) continue;
+            const updatedAt = queryClient.getQueryState(key)?.dataUpdatedAt ?? 0;
+            if (updatedAt >= latestAt) {
+              latest = records;
+              latestAt = updatedAt;
+            }
+          }
+          return latest;
+        },
+        staleTime: Infinity, retry: false, retryOnMount: false,
+        refetchOnWindowFocus: false, refetchOnReconnect: false,
+      };
+    }) : [],
+  });
+  const contributors = summaries.flatMap((row, index) => {
+    const summary = row.targets[0]!.target;
+    const query = evidence[index];
+    return (query?.isSuccess ? query.data : []).map((record) => ({
+      ...record, key: `${row.id}:${record.role}`, target: contributorSource(record, summary, rows, files),
+    }));
+  });
+  if (!actions || !contributors.length) return null;
+  for (const row of rows) {
+    const target = row.targets[0]?.target;
+    if (row.kind === 'Commit' && target?.commit) contributors.push({
+      key: row.id, role: 'Commit', actor: row.author?.trim() || undefined, detail: target.commit.sha.slice(0, 7), target,
+    });
+  }
+  return <section aria-label="Who did it" className="mt-5">
+    <h3 className="story-h3">Who did it</h3>
+    <ol className="flex flex-wrap items-stretch gap-1">
+      {contributors.map(({ key, role, actor, detail, target }, index) => <li key={key} className="flex min-w-0 max-w-full items-center gap-1">
+        {index > 0 && <span aria-hidden="true" className="h-px w-2 shrink-0 bg-border" />}
+        <Button type="button" variant="outline" aria-label={[role, actor, detail].filter(Boolean).join(' · ')}
+          className="h-full min-h-8 max-w-full flex-col items-start gap-0 whitespace-normal break-words px-2.5 py-1 text-left shadow-none"
+          onClick={(event) => actions.openInReader(target, event.currentTarget)}>
+          <span className="font-semibold">{role}</span>
+          {actor && <span className="font-normal text-muted-foreground">{actor}</span>}
+          {detail && <span className={cn('font-normal text-muted-foreground', role === 'Commit' && 'font-mono')}>{detail}</span>}
+        </Button>
+      </li>)}
+    </ol>
+  </section>;
+}
+
+export function StoryStepArtifacts({ entry, files, showEmpty }: { entry: StoryEntry; files: readonly WorkspaceFileEntry[]; showEmpty: boolean }) {
   const actions = useContext(BoardActionsContext);
   const workspaceId = actions?.workspaceId;
   const fineTuning = files.find((file) => normalizeWorkspaceFilePath(file.path) === FINE_TUNING);
@@ -137,8 +230,11 @@ export function MadeInStep({ entry, files, showEmpty }: { entry: StoryEntry; fil
   });
   const rows = madeInStep(entry, files, listed && !preview.isError ? preview.data?.content : undefined);
   if (!rows.length) return showEmpty && !preview.isFetching ? <p className="mt-5 text-[13px] text-muted-foreground">Nothing is linked to this step yet.</p> : null;
-  return <section aria-label="Made in this step" className="mt-5">
-    <h3 className="story-h3">Made in this step <span>{rows.length}</span></h3>
-    <div className="grid max-w-[880px] gap-1.5">{rows.map((row) => <MadeThing key={row.id} row={row} />)}</div>
-  </section>;
+  return <>
+    <section aria-label="Made in this step" className="mt-5">
+      <h3 className="story-h3">Made in this step <span>{rows.length}</span></h3>
+      <div className="grid max-w-[880px] gap-1.5">{rows.map((row) => <MadeThing key={row.id} row={row} />)}</div>
+    </section>
+    <StoryContributors stepId={entry.id} rows={rows} files={files} />
+  </>;
 }

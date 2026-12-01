@@ -1302,6 +1302,7 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
     () => (activeArea && isStoryArea(activeArea) ? areaStory(activeArea, { changes: planView?.changes, news: boardNewsView }) : null),
     [activeArea, planView?.changes, boardNewsView],
   );
+  const storyHasSteps = story?.entries.some((entry) => entry.kind === 'step');
   // The arrival choice is made once per opening. A live refresh can update that entry or remove it, but cannot choose another for it.
   const [storyChoice, setStoryChoice] = useState<{ areaId: string; requested: string | null; entry: string | null } | null>(null);
   const sameStory = storyChoice !== null && storyChoice.areaId === activeArea?.id;
@@ -2839,7 +2840,7 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
                 {activeArea.data.waitingCount > 0 && !story && !areaNodes.some((areaNode) => areaNode.id === activeArea.id) && (
                   <span className="sr-only shrink-0 @[26rem]:not-sr-only"><Badge variant="warning">{waitingText(activeArea.data.waitingCount)}</Badge></span>
                 )}
-                {activeArea.data.kind !== 'work' && (
+                {activeArea.data.kind !== 'work' && !storyHasSteps && (
                   <span className="sr-only shrink-0 whitespace-nowrap text-[12.5px] text-muted-foreground @[34rem]:not-sr-only @[34rem]:inline">
                     {activeArea.data.kind === 'files'
                       ? formatWorkspaceFileCounts(activeArea.data).join(' · ')

@@ -511,8 +511,7 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
 
     // Part 1: AI deletes the note's step while dialog is open -> conflict -> "Save yours over theirs" succeeds (no 400 trap)
     const card = page.locator('#board-area').getByRole('article', { name: 'Export leaks memory' });
-    await showStoryCard(page, card); // AS1: the note is shown with the entry of the story that holds it
-    await showStoryCard(page, card); // AS1: the note is shown with the entry that holds it now
+    await showStoryEntry(page, `row:step:${note.step}`);
     await card.dblclick();
     const dialog = page.getByRole('dialog');
     const body = dialog.getByPlaceholder('Write Markdown, lists, notes, or links...');
@@ -529,7 +528,9 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
     expect(afterDeletedStep.step).toBeUndefined();
 
     // Part 2: User explicitly picks a step, AI deletes THAT step before Save -> plain error, dialog stays open with typed text, user can clear step and save
-    await showStoryCard(page, card); // AS1: the note is shown with the entry that holds it now
+    // The plan feed can still be applying the deletion when the save dialog closes.
+    await expect(page.locator(`[data-story-rail-entry="row:step:${note.step}"]`)).toHaveCount(0);
+    await showStoryEntry(page, 'lane:board');
     await card.dblclick();
     await expect(dialog).toBeVisible();
     await body.fill('Text typed while targeting step 2');

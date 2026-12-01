@@ -315,7 +315,7 @@ test('← Board, Escape and browser Back close Review, preserve Area/Reader/tran
   await expect(docReader).toHaveCount(0);
 
   // Open a commit card via keyboard focus so we also check opener focus return
-  const commitBtn = board(page).locator('#board-area').getByRole('button', { name: /Write the CSV writer/ });
+  const commitBtn = board(page).locator('#board-area').getByRole('button', { name: 'Open Write the CSV writer', exact: true });
   await showStoryCard(page, commitBtn); // AS1: the commit is with what is tied to no step
   await commitBtn.focus();
 
