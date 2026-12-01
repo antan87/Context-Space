@@ -30,6 +30,7 @@ import { copyPictureToClipboard, safeCopyToClipboard } from '../../lib/clipboard
 import { cn } from '../../lib/utils';
 import type { ReaderLineTools } from '../board/ReaderLines.js';
 import { DocumentEditor } from '../documents/DocumentEditor.js';
+import { ShareDocumentMenu, type ShareDocumentMenuProps } from '../documents/ShareDocumentMenu.js';
 import { parseDocumentConflict, type DocumentConflictDetails } from '../documents/documentMutations.js';
 import { isCodeWindowOpen } from '../workspace-shell/codeWindowOpen.js';
 import { DocumentPreview, type DocumentPreviewData } from './DocumentPreview.js';
@@ -72,6 +73,8 @@ export interface DocumentViewerProps {
   status?: ReactNode;
   fileUrl?: string;
   downloadHref?: string;
+  /** Opts the fill reader into sharing, including while its preview loads. */
+  share?: Pick<ShareDocumentMenuProps, 'docPath' | 'kind' | 'resolveImageUrl'>;
   /**
    * Link that hands the document to the real browser, where it renders as authored. Separate from
    * `downloadHref` on purpose: downloading and rendering are different trust decisions, and a user
@@ -158,6 +161,7 @@ export function DocumentViewer({
   status,
   fileUrl = '',
   downloadHref,
+  share,
   browserHref,
   links,
   raw,
@@ -893,6 +897,18 @@ export function DocumentViewer({
           <Terminal aria-hidden="true" size={13} />
         </Button>
       )}
+      {share && downloadHref && !editing && (expandedNow || !expanded) && (
+        <ShareDocumentMenu
+          key={share.docPath}
+          {...share}
+          kind={preview?.kind ?? share.kind}
+          content={preview?.content}
+          fileUrl={fileUrl}
+          downloadHref={downloadHref}
+          compact={compact}
+          positionerClassName={expandedNow ? 'z-[110]' : undefined}
+        />
+      )}
       {/* The rest sits in one menu so the title keeps its room in a narrow panel. */}
       <Menu>
         <MenuTrigger ref={expandedNow ? overlayMoreRef : moreInline} aria-label="More document actions" title="More document actions" className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
@@ -919,7 +935,7 @@ export function DocumentViewer({
           )}
         </MenuPopup>
       </Menu>
-      {canCopyPicture && (
+      {canCopyPicture && !share && (
         <>
           <Button
             size="xs"

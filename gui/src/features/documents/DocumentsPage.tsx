@@ -18,6 +18,7 @@ import {
   Spinner,
 } from '../../design/index.js';
 import type { MarkdownDocumentLinks } from '../../components/ChatMarkdown.js';
+import { classifyMarkdownLink } from '../../components/markdownLinks.js';
 import { isTypingTarget } from '../../app/typingTarget.js';
 import { apiFetch } from '../../lib/api/client.js';
 import { useClockTick } from '../../lib/useClockTick.js';
@@ -1713,6 +1714,14 @@ export function DocumentsPage({
             preview={readerPreviewData}
             fileUrl={documentFileUrl(workspaceId, openPath)}
             downloadHref={`${documentFileUrl(workspaceId, openPath)}&download=1`}
+            share={{
+              docPath: openPath,
+              kind: readerKind,
+              resolveImageUrl: (src) => {
+                const target = classifyMarkdownLink(src, { workspaceRoot: workspacePath, documentPath: openPath });
+                return target.kind === 'workspace-file' ? documentFileUrl(workspaceId, target.path) : null;
+              },
+            }}
             browserHref={readerKind === 'html' ? `${documentFileUrl(workspaceId, openPath)}&open=1` : undefined}
             links={makeMarkdownLinks(openPath)}
             raw={readerRaw}

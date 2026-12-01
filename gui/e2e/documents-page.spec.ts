@@ -1346,6 +1346,34 @@ test.describe('Documents page in 420px narrow pane', () => {
     await page.keyboard.press('Escape');
     await expect(reader).toHaveCount(0);
     await expect(card).toBeFocused();
+
+    async function expectReaderControlsToFit() {
+      await expect(reader).toBeVisible();
+      const bounds = await reader.boundingBox();
+      if (!bounds) throw new Error('Missing reader bounds');
+      expect(bounds.width).toBeLessThanOrEqual(420);
+      expect.soft(await reader.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      for (const name of ['Share', 'Expand document']) {
+        const button = reader.getByRole('button', { name, exact: true });
+        await expect(button).toBeVisible();
+        const control = await button.boundingBox();
+        if (!control) throw new Error(`Missing ${name} bounds`);
+        expect.soft(control.x, name).toBeGreaterThanOrEqual(bounds.x - 1);
+        expect.soft(control.x + control.width, name).toBeLessThanOrEqual(bounds.x + bounds.width + 1);
+      }
+    }
+
+    await search.fill('SQLite');
+    await docs.locator('button[data-doc-path="design/plans/workspace-db.md"]').click();
+    await expect(reader.getByRole('heading', { name: 'Live preview for design/plans/workspace-db.md' })).toBeVisible();
+    await expectReaderControlsToFit();
+    await page.keyboard.press('Escape');
+    await docs.getByRole('button', { name: 'Clear search', exact: true }).click();
+
+    await docs.getByRole('button', { name: /^board-pictures\b/ }).click();
+    await docs.locator('button[data-doc-path="board-pictures/root-1440.png"]').click();
+    await expect(reader.getByRole('img', { name: 'board-pictures/root-1440.png' })).toBeVisible();
+    await expectReaderControlsToFit();
   });
 });
 
@@ -3172,4 +3200,350 @@ test.describe('DC2 adversarial probes', () => {
     await readerPicBtn.click();
     await expect(reader.getByRole('img', { name: 'board-pictures/mock-shot.png' })).toBeVisible();
   });
+});
+
+const shareMarkdown = [
+  '# Release handoff',
+  '',
+  'Send the **release notes** to the team.',
+  '',
+  '<!-- internal draft comment -->',
+  '',
+  '![Local screenshot](board-pictures/root-1440.png)',
+  '',
+  '| Check | Result |',
+  '| --- | --- |',
+  '| Tests | Passed |',
+  '',
+  '- [x] Reviewed',
+].join('\n');
+
+type ShareBrowser = Window & {
+  shareClipboard: Record<string, string>;
+  sharePrints: Array<{ sandbox: string | null; html: string | undefined; imagesReady: boolean }>;
+};
+
+async function stubShareClipboardAndPrint(page: Page) {
+  await page.addInitScript(() => {
+    if (window !== window.top) return;
+    const browser = window as unknown as ShareBrowser;
+    browser.shareClipboard = {};
+    browser.sharePrints = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: async (text: string) => { browser.shareClipboard = { 'text/plain': text }; },
+        write: async ([item]: ClipboardItem[]) => {
+          browser.shareClipboard = Object.fromEntries(await Promise.all(
+            item.types.filter(type => type !== 'image/png')
+              .map(async type => [type, await (await item.getType(type)).text()]),
+          ));
+          if (item.types.includes('image/png')) {
+            browser.shareClipboard['image/png'] = String((await item.getType('image/png')).size);
+          }
+        },
+      },
+    });
+
+    const contentWindow = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'contentWindow')!;
+    Object.defineProperty(HTMLIFrameElement.prototype, 'contentWindow', {
+      ...contentWindow,
+      get(this: HTMLIFrameElement) {
+        const child = contentWindow.get!.call(this) as Window | null;
+        if (child && this.title === 'Print document') {
+          child.print = () => {
+            const doc = this.contentDocument;
+            browser.sharePrints.push({
+              sandbox: this.getAttribute('sandbox'),
+              html: doc?.documentElement.outerHTML,
+              imagesReady: Array.from(doc?.images ?? []).every(img => img.complete && img.naturalWidth > 0),
+            });
+            queueMicrotask(() => child.dispatchEvent(new Event('afterprint')));
+          };
+        }
+        return child;
+      },
+    });
+  });
+}
+
+async function shareAction(page: Page, reader: Locator, action: string) {
+  await reader.getByRole('button', { name: 'Share', exact: true }).click();
+  await page.getByRole('menuitem', { name: action, exact: true }).click();
+}
+
+const readShareClipboard = (page: Page) => page.evaluate(() => (window as unknown as ShareBrowser).shareClipboard);
+const readPrints = (page: Page) => page.evaluate(() => (window as unknown as ShareBrowser).sharePrints);
+
+async function expectShareExport(page: Page, reader: Locator) {
+  const downloaded = page.waitForEvent('download');
+  await shareAction(page, reader, 'Export standalone HTML');
+  const download = await downloaded;
+  expect(download.suggestedFilename()).toBe('PLAN.html');
+  const stream = await download.createReadStream();
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream) chunks.push(chunk);
+  const html = Buffer.concat(chunks).toString('utf8');
+  expect(html).toMatch(/^<!doctype html>/);
+  expect(html).toContain('<h1>Release handoff</h1>');
+  expect(html).toContain('<table>');
+  expect(html).toContain('data:image/png;base64,');
+  expect(html).not.toMatch(/<script\b|<link\b|internal draft comment/i);
+  await expect(reader.getByRole('status')).toHaveText('Exported HTML');
+}
+
+async function mockSharablePlan(page: Page, workspaceId = 'demo') {
+  await mockCatalogAndPreviews(page, workspaceId);
+  await page.route(`**/api/workspace/${workspaceId}/documents/preview?name=PLAN.md`, (route) =>
+    route.fulfill({ json: { name: 'PLAN.md', kind: 'markdown', content: shareMarkdown } }));
+  await page.route(`**/api/workspace/${workspaceId}/documents/file?*`, (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    if (params.get('name') === 'PLAN.md' && params.get('download') === '1') {
+      return route.fulfill({
+        contentType: 'text/markdown',
+        headers: { 'content-disposition': 'attachment; filename="PLAN.md"' },
+        body: shareMarkdown,
+      });
+    }
+    return route.fulfill({ contentType: 'image/png', body: PICTURE });
+  });
+}
+
+test.describe('DC3 document sharing', () => {
+  test.use({ workspacesData: [[DEMO, OLD], { option: true }], viewport: { width: 1440, height: 900 } });
+
+  test('shares Markdown from the wide reader with rich and raw copy, HTML export, original download and print', async ({ page }) => {
+    await stubShareClipboardAndPrint(page);
+    await mockSharablePlan(page);
+    await page.goto('/#/workspaces/demo/documents');
+    const docs = docsRegion(page);
+    const reader = readerOf(docs);
+    await docs.locator('button[data-doc-path="PLAN.md"]').last().click();
+    await expect(navRail(docs)).toBeVisible();
+    await expect(reader.getByRole('heading', { name: 'Release handoff' })).toBeVisible();
+    const share = reader.getByRole('button', { name: 'Share', exact: true });
+    await expect(share).toHaveCSS('font-size', '12px');
+    expect((await share.boundingBox())?.height).toBeGreaterThanOrEqual(24);
+
+    await share.focus();
+    await page.keyboard.press('ArrowDown');
+    await expect(page.getByRole('menuitem', { name: 'Copy formatted' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(reader.getByRole('status')).toHaveText('Copied formatted');
+    await expect(share).toBeFocused();
+    const copied = await readShareClipboard(page);
+    expect(copied['text/html']).toMatch(/<h1[^>]*>Release handoff<\/h1>/);
+    expect(copied['text/html']).toContain('<strong>release notes</strong>');
+    expect(copied['text/html']).not.toContain('internal draft comment');
+    expect(copied['text/plain']).toContain('Send the release notes to the team.');
+    expect(copied['text/plain']).not.toContain('**release notes**');
+
+    await shareAction(page, reader, 'Copy Markdown');
+    await expect(reader.getByRole('status')).toHaveText('Copied Markdown');
+    expect((await readShareClipboard(page))['text/plain']).toBe(shareMarkdown);
+    await expect(share).toBeFocused();
+
+    await expectShareExport(page, reader);
+
+    const original = page.waitForEvent('download');
+    await shareAction(page, reader, 'Download original');
+    const download = await original;
+    expect(download.suggestedFilename()).toBe('PLAN.md');
+    expect(new URL(download.url()).searchParams.get('download')).toBe('1');
+    expect(await download.failure()).toBeNull();
+
+    await shareAction(page, reader, 'Print / Save as PDF');
+    await expect.poll(() => readPrints(page)).toEqual([expect.objectContaining({
+      sandbox: 'allow-modals allow-same-origin',
+      html: expect.stringContaining('<h1>Release handoff</h1>'),
+      imagesReady: true,
+    })]);
+    const [print] = await readPrints(page);
+    expect(print.html).toContain('@media print');
+    expect(print.html).not.toMatch(/<script\b|internal draft comment/i);
+    await expect(page.locator('iframe[title="Print document"]')).toHaveCount(0);
+    await expect(reader).toBeVisible();
+  });
+
+  test('keeps expansion and the document open on Escape, and keeps the Split menu within the reader', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.addInitScript(() => {
+      localStorage.removeItem('ctxspace_sidebar_docked_v1');
+      localStorage.setItem('contextspace_chat_layout_v1', JSON.stringify({ hidden: false, percent: 48 }));
+    });
+    await stubShareClipboardAndPrint(page);
+    await mockSharablePlan(page);
+    await page.goto('/#/workspaces/demo/documents');
+    const docs = docsRegion(page);
+    const reader = readerOf(docs);
+    const chat = page.getByRole('region', { name: 'CLI Chat', exact: true });
+    const menu = page.getByRole('menu');
+    const share = reader.getByRole('button', { name: 'Share', exact: true });
+    await expect(chat).toBeVisible();
+    await docs.locator('button[data-doc-path="PLAN.md"]').last().click();
+    await expect(reader.getByRole('heading', { name: 'Release handoff' })).toBeVisible();
+    await expect(navRail(docs)).toBeHidden();
+
+    await share.click();
+    await expect(menu).toBeVisible();
+    const menuBox = (await menu.boundingBox())!;
+    const chatBox = (await chat.boundingBox())!;
+    expect(menuBox.x + menuBox.width).toBeLessThanOrEqual(chatBox.x);
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
+    await expect(reader).toBeVisible();
+    await expect(share).toBeFocused();
+    await shareAction(page, reader, 'Copy formatted');
+    await expect(reader.getByRole('status')).toHaveText('Copied formatted');
+    await expectShareExport(page, reader);
+    await expect(chat).toBeVisible();
+
+    await reader.getByRole('button', { name: 'Expand document' }).click();
+    const expanded = page.getByRole('dialog', { name: 'Expanded PLAN.md' });
+    const expandedShare = expanded.getByRole('button', { name: 'Share', exact: true });
+    await expandedShare.click();
+    await expect(menu).toBeVisible();
+    await expect(menu.locator('..')).toHaveCSS('z-index', '110');
+    await expect(page.getByRole('menuitem', { name: 'Copy formatted' })).toBeInViewport();
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
+    await expect(expanded).toBeVisible();
+    await expect(expandedShare).toBeFocused();
+    await shareAction(page, expanded, 'Copy formatted');
+    await expect(expanded.getByRole('status')).toHaveText('Copied formatted');
+    await expectShareExport(page, expanded);
+    await page.keyboard.press('Escape');
+    await expect(expanded).toHaveCount(0);
+    await expect(reader).toBeVisible();
+  });
+
+  test('copies a picture and keeps direct Download for Office files', async ({ page }) => {
+    await stubShareClipboardAndPrint(page);
+    await mockCatalogAndPreviews(page, 'demo', () => buildSampleCatalog({
+      extraItems: [{
+        name: 'brief.docx', path: 'brief.docx', folder: '', kind: 'download', title: 'Brief',
+        size: 44, modifiedAt: hoursAgo(1), editable: false, evidence: false,
+      }],
+    }));
+    await page.goto('/#/workspaces/demo/documents');
+    const docs = docsRegion(page);
+    const reader = readerOf(docs);
+    const share = reader.getByRole('button', { name: 'Share', exact: true });
+    await docs.getByRole('button', { name: /^board-pictures\b/ }).click();
+    await docs.locator('button[data-doc-path="board-pictures/root-1440.png"]').click();
+    await expect(reader.getByRole('img', { name: 'board-pictures/root-1440.png' })).toBeVisible();
+    await expect(share).toBeVisible();
+    await expect.soft(reader.getByRole('status')).toHaveCount(1, { timeout: 1000 });
+    await expect.soft(reader.getByRole('button', { name: 'Copy picture', exact: true })).toHaveCount(0, { timeout: 1000 });
+    await share.click();
+    const menu = page.getByRole('menu');
+    await expect(menu.getByRole('menuitem')).toHaveText(['Copy picture', 'Download original']);
+    await menu.getByRole('menuitem', { name: 'Copy picture' }).click();
+    await expect.poll(async () => Number((await readShareClipboard(page))['image/png'])).toBeGreaterThan(0);
+    await expect(reader.getByRole('status').filter({ hasText: 'Copied picture' })).toBeVisible();
+
+    await page.keyboard.press('Escape');
+    await expect(reader).toHaveCount(0);
+    await docs.getByRole('navigation', { name: 'Breadcrumbs' }).getByRole('button', { name: 'All folders' }).click();
+    await docs.locator('button[data-doc-path="brief.docx"]').click();
+    await expect(reader.getByRole('link', { name: 'Download', exact: true })).toHaveAttribute('download', 'brief.docx');
+    await share.click();
+    await expect(menu.getByRole('menuitem')).toHaveText(['Download original']);
+    await expect(menu.getByRole('menuitem')).toHaveAttribute('download', 'brief.docx');
+  });
+
+  test('shares in archived workspaces with the write controls hidden', async ({ page }) => {
+    await stubShareClipboardAndPrint(page);
+    await mockSharablePlan(page, 'old');
+    await page.goto('/#/workspaces/old/documents');
+    const docs = docsRegion(page);
+    const reader = readerOf(docs);
+    await expect(docs.getByTestId('new-document-button')).toHaveCount(0);
+    await expect(docs.getByTestId('upload-document-button')).toHaveCount(0);
+    await docs.locator('button[data-doc-path="PLAN.md"]').last().click();
+    await expect(reader.getByRole('heading', { name: 'Release handoff' })).toBeVisible();
+    await expect(reader.getByRole('button', { name: 'Edit document' })).toHaveCount(0);
+    await shareAction(page, reader, 'Copy Markdown');
+    await expect(reader.getByRole('status')).toHaveText('Copied Markdown');
+    expect((await readShareClipboard(page))['text/plain']).toBe(shareMarkdown);
+  });
+
+  test('keeps unsaved draft text safe in the inline and expanded editor', async ({ page }) => {
+    await createMutableDocsStore().install(page);
+    await page.goto('/#/workspaces/demo/documents');
+    const docs = docsRegion(page);
+    const reader = readerOf(docs);
+    await docs.locator('button[data-doc-path="PLAN.md"]').last().click();
+    await expect(reader.getByRole('button', { name: 'Share', exact: true })).toBeVisible();
+    await reader.getByRole('button', { name: 'Edit document' }).click();
+    const draft = '# Unsaved sharing regression draft';
+    await reader.getByTestId('document-editor').locator('textarea').fill(draft);
+    await expect(reader.getByRole('button', { name: 'Share', exact: true })).toHaveCount(0);
+    await reader.getByRole('button', { name: 'Expand document' }).click();
+    const expanded = page.getByRole('dialog', { name: 'Expanded PLAN.md' });
+    await expect(expanded.getByRole('button', { name: 'Share', exact: true })).toHaveCount(0);
+    await expect(expanded.getByTestId('document-editor').locator('textarea')).toHaveValue(draft);
+    await expanded.getByRole('button', { name: 'Expand document' }).click();
+    await expect(reader.getByTestId('document-editor').locator('textarea')).toHaveValue(draft);
+    await expect(reader.getByTestId('unsaved-changes-badge')).toBeVisible();
+  });
+
+  test('copies and prints static HTML after stripping active elements, handlers and unsafe links', async ({ page }) => {
+    await stubShareClipboardAndPrint(page);
+    await mockCatalogAndPreviews(page);
+    const source = `<!doctype html><html><head><link rel="stylesheet" href="https://example.com/remote.css"></head><body>
+      <h1>Safe HTML heading</h1><p onclick="void 0">Description</p>
+      <script>window.printShareScriptRan = true</script>
+      <a href="javascript:void(0)">Link text</a><img src="bad" alt="Example image" onerror="void 0">
+      <iframe src="about:blank"></iframe><object data="bad"></object><embed src="bad"><form><input></form>
+    </body></html>`;
+    await page.route('**/api/workspace/demo/documents/preview?name=design%2Fmocks%2Fdocuments.html', (route) =>
+      route.fulfill({ json: { name: 'design/mocks/documents.html', kind: 'html', content: source } }));
+    await page.goto('/#/workspaces/demo/documents');
+    const docs = docsRegion(page);
+    const reader = readerOf(docs);
+    await docs.getByRole('searchbox').fill('documents.html');
+    await docs.locator('button[data-doc-path="design/mocks/documents.html"]').last().click();
+    const htmlHeading = reader.frameLocator('iframe').getByRole('heading', { name: 'Safe HTML heading' });
+    await expect(htmlHeading).toBeVisible();
+    await shareAction(page, reader, 'Copy formatted');
+    await expect(reader.getByRole('status')).toHaveText('Copied formatted');
+    const copied = await readShareClipboard(page);
+    const unsafe = /<(?:script|iframe|object|embed|form|link)\b|\bon(?:click|error)=|javascript:/i;
+    expect(copied['text/html']).toContain('Safe HTML heading</h1>');
+    expect(copied['text/html']).not.toMatch(unsafe);
+    expect(copied['text/plain']).toContain('Description');
+    await shareAction(page, reader, 'Copy HTML source');
+    await expect(reader.getByRole('status')).toHaveText('Copied HTML source');
+    expect((await readShareClipboard(page))['text/plain']).toBe(source);
+    await shareAction(page, reader, 'Print / Save as PDF');
+    await expect.poll(() => readPrints(page)).toHaveLength(1);
+    const [print] = await readPrints(page);
+    expect(print.sandbox).toBe('allow-modals allow-same-origin');
+    expect(print.html).toContain('<h1>Safe HTML heading</h1>');
+    expect(print.html).not.toMatch(unsafe);
+    await expect(page.locator('iframe[title="Print document"]')).toHaveCount(0);
+  });
+
+  for (const theme of ['light', 'dark'] as const) {
+    test(`meets Axe checks with the Share menu open in ${theme}`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme: theme });
+      await mockCatalogAndPreviews(page);
+      await page.goto('/#/workspaces/demo/documents');
+      const docs = docsRegion(page);
+      await docs.locator('button[data-doc-path="PLAN.md"]').last().click();
+      await readerOf(docs).getByRole('button', { name: 'Share', exact: true }).click();
+      const menu = page.getByRole('menu');
+      await expect(menu).toBeVisible();
+      await assertReadableAndPressable(menu);
+      for (const item of await menu.getByRole('menuitem').all()) {
+        expect((await item.boundingBox())?.height).toBeGreaterThanOrEqual(24);
+      }
+      const result = await new AxeBuilder({ page })
+        .include('[data-documents-page]').include('[data-slot="menu-popup"]')
+        // Base UI inserts focus sentinels without user-facing content around portaled menus.
+        .exclude('[data-base-ui-focus-guard]')
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+      expect(result.violations).toEqual([]);
+    });
+  }
 });

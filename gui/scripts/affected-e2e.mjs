@@ -985,6 +985,20 @@ const FOLDER_ROWS = [
     safety: 'Client document write/upload/folder/move requests and conflict/filename helpers used by DocumentsPage, DocumentEditor, NewDocumentDialog, and DocumentViewer; covered by documentMutations.test.ts plus Documents and reader specs.',
   },
   {
+    folder: 'src/features/documents/documentShare',
+    path: 'gui/src/features/documents/documentShare.ts',
+    bareNames: ['documentShare', 'documentShare.ts'],
+    specs: ['e2e/documents-page.spec.ts'],
+    safety: 'Sharing in the unified Documents reader, including Split, expanded and archived workspaces.',
+  },
+  {
+    folder: 'src/features/documents/ShareDocumentMenu',
+    path: 'gui/src/features/documents/ShareDocumentMenu.tsx',
+    bareNames: ['ShareDocumentMenu', 'ShareDocumentMenu.tsx'],
+    specs: ['e2e/documents-page.spec.ts'],
+    safety: 'Sharing in the unified Documents reader, including Split, expanded and archived workspaces.',
+  },
+  {
     folder: 'src/features/documents/DocumentEditor',
     path: 'gui/src/features/documents/DocumentEditor.tsx',
     bareNames: ['DocumentEditor', 'DocumentEditor.tsx'],

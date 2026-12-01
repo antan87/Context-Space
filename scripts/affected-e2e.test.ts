@@ -214,6 +214,12 @@ describe('affected e2e specs', () => {
     expect(run.stdout.trim()).toBe('');
   });
 
+  it('routes the Documents share menu and export helpers to the Documents spec', () => {
+    for (const file of ['documentShare.ts', 'ShareDocumentMenu.tsx']) {
+      expect(getAffectedSpecs([`gui/src/features/documents/${file}`])).toEqual(['e2e/documents-page.spec.ts']);
+    }
+  });
+
   it('routes every APP_WIDE file to all of e2e', () => {
     const appWideCases = [
       'src/index.css',
