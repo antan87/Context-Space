@@ -1,25 +1,23 @@
 /**
- * Level 1 of the Board, inside an Area: a list of rows by plan step, laid out for the canvas as it is, at a readable zoom.
+ * Level 1 of the Board inside an Area that is not one of the plan's (the Workspace files, an answer, the work outside the plan): a list
+ * of rows, laid out for the canvas as it is, at a readable zoom. (An Area of the plan is read as a story instead: `areaStory.ts`.)
  *
- * From the top down: the decisions that wait for you (compact), the current step ("Now", or "Next" in an Area that is not the
- * current one), the other open steps that have cards, the cards that are tied to no step, the documents, the commits of each
- * repository, then one line for the open steps that have no cards and one for the finished steps. A row is a header (one line)
- * with its things under it, in lines across the whole width. Every thing is drawn in a compact variant of its card, which has a
- * natural height of its own and is never made smaller: the whole card is one press away from the reader: a card has no buttons to read, its title is the one. Pinned things come
- * first, then the newest. A row shows as many lines as the room allows, and "+N more" is on the line of its header. When the rows are too tall
- * the least important fold into one line each; one row can be opened, and then it takes the room that is left, in pages when its
- * things do not fit even then. Pure: the same input always gives the same nodes. The view is fixed (READABLE_ZOOM), so nothing
- * here ever needs the view to move.
+ * A row is a header (one line) with its things under it, in lines across the whole width: the cards tied to no step, the documents,
+ * the commits of each repository, the files of a kind, the parts of an answer. Every thing is drawn in a compact variant of its card,
+ * which has a natural height of its own and is never made smaller. Pinned things come first, then the newest. A row shows as many
+ * lines as the room allows, and "+N more" is on the line of its header. When the rows are too tall they fold into one line each; one
+ * row can be opened, and then it takes the room that is left, in pages when its things do not fit even then. Pure: the same input
+ * always gives the same nodes. The view is fixed (READABLE_ZOOM), so nothing here ever needs the view to move.
+ *
+ * The sizes of a waiting decision's card are here too: the story draws that card (`BoardCheckpoint`) as the canvas did.
  */
 
 import { plainText } from '../../lib/plainText.js';
-import type { PlanFileStep, PlanProof } from '../plan/planFile.js';
 import { type WhatsNewView } from '../plan/whatsNew.js';
 import type { BoardCard } from './boardData.js';
 import {
   FILES_AREA_ID,
   WORKSPACE_FILE_ROW_IDS,
-  stepWorkspaceFileNodeId,
   workspaceFileNodeId,
   workspaceFileToLaneCard,
   type WorkspaceFileGroup,
@@ -33,10 +31,9 @@ import {
   commitsSince,
   documentsSummary,
   moreText,
+  shownOrder,
   uniqueId,
-  type BoardDecision,
   type BoardNode,
-  type CheckpointNode,
   type LaneCard,
   type RowHeadData,
 } from './boardLayout.js';
@@ -107,7 +104,7 @@ export const WORKSPACE_FILE_SIZE = {
   pictureGap: 8,
 } as const;
 
-function workspaceFileHeight(group: WorkspaceFileGroup): number {
+export function workspaceFileHeight(group: WorkspaceFileGroup): number {
   if (group === 'documents') return WORKSPACE_FILE_SIZE.documentHeight;
   if (group === 'pages') return WORKSPACE_FILE_SIZE.pageHeight;
   return WORKSPACE_FILE_SIZE.pictureHeight;
@@ -146,7 +143,7 @@ export interface AreaBoardLayoutOptions {
   now?: number;
   /** The canvas the Area is drawn on, as it is (without a reader docked beside it); the layout is made for it. */
   size?: Size;
-  /** The id of the row that is opened (`AreaRow.id`, or `row:waiting`), if any. One row is open at a time. */
+  /** The id of the row that is opened (`AreaRow.id`), if any. One row is open at a time. */
   openRow?: string | null;
   /** Which page of the opened row, from 0. */
   page?: number;
@@ -158,25 +155,16 @@ export interface AreaBoardLayoutOptions {
 export type LooseTab = 'media' | 'notes';
 export interface LooseTabs { media: LaneCard[]; notes: LaneCard[]; /** The tab that holds the newest card. */ first: LooseTab }
 
-export type AreaRowKind = 'step' | 'loose' | 'documents' | 'pages' | 'pictures' | 'commits' | 'more-steps' | 'done' | 'answer';
-
-export interface StepGroup { key: string; text: string; rev?: number; items: LaneCard[] }
+export type AreaRowKind = 'loose' | 'documents' | 'pages' | 'pictures' | 'commits' | 'answer';
 
 export interface AreaRow {
   id: string;
-  /** The heading the step is nested under, when it has one: it is only said quietly beside "Now". */
-  heading?: string;
   kind: AreaRowKind;
   title: string;
-  /** The text of a step. */
-  text?: string;
-  rev?: number;
   caption?: string;
   state: RowHeadData['state'];
-  /** What the row holds. For the rows that stand for steps (`groups`), the cards of all of them. */
+  /** What the row holds. */
   items: LaneCard[];
-  /** The steps the row stands for, for the line of open steps with no cards and the line of finished steps. */
-  groups?: StepGroup[];
   summary: string;
   warning?: string;
   /** Word shown in "+N <moreLabel>" overflow button (default "more"; workspace file rows use "earlier"). */
@@ -192,41 +180,20 @@ export interface AreaRow {
   elsewhere?: string[];
 }
 
-export const WAITING_ROW = 'row:waiting';
-
-interface Waiting {
-  areaId: string;
-  kind: 'checkpoint' | 'plan';
-  title: string;
-  done: boolean;
-  stepsDone: number;
-  stepsTotal: number;
-  decisions: Array<BoardDecision>;
-  check?: string | null;
-  proof?: PlanProof;
-  checkpointKey?: string;
-}
-interface Model { waiting: Waiting | null; rows: AreaRow[] }
+interface Model { rows: AreaRow[] }
 
 const cardsText = (count: number) => (count === 0 ? 'No cards' : `${count} ${count === 1 ? 'card' : 'cards'}`);
 
-/** Pinned cards first, then the newest. */
-function shownOrder(cards: BoardCard[]): BoardCard[] {
-  return cards.map((card, index) => ({ card, index, at: Date.parse(card.at) || 0 }))
-    .sort((a, b) => Number(b.card.pinned) - Number(a.card.pinned) || b.at - a.at || a.index - b.index)
-    .map(({ card }) => card);
-}
-
 /** A thing as it is drawn inside an Area: its compact variant, at the height that variant has. */
 /** The card of a repository's uncommitted work, at the commit card's size. */
-function uncommittedItem(changes: RepoChangeSummary, taken: Set<string>): LaneCard {
+export function uncommittedItem(changes: RepoChangeSummary, taken: Set<string>): LaneCard {
   return compact({
     id: uniqueId(`uncommitted:${changes.repoName}`, taken), type: 'uncommitted', height: BOARD_SIZE.commit,
     data: { repoName: changes.repoName, repoPath: changes.repoPath, title: filesChangedText(changes.files), numbers: plusMinusText(changes.additions, changes.deletions), names: changes.names, firstFile: changes.firstFile },
   });
 }
 
-function compact(item: LaneCard): LaneCard {
+export function compact(item: LaneCard): LaneCard {
   return { ...item, height: ITEM_HEIGHT[item.type as keyof typeof ITEM_HEIGHT] ?? item.height, data: { ...item.data, compact: true } as LaneCard['data'] };
 }
 
@@ -280,38 +247,13 @@ export function answersThatFit(options: ReadonlyArray<string>, width: number, me
 /** How tall the waiting frame is for `shown` decision cards, with a footer for "+N more" or "Show fewer" and one for the check: what the frame draws. */
 export const waitingHeight = (shown: number, footer: boolean, hasCheck = false) =>
   WAITING_BORDER + ROW_SIZE.waitingHead + shown * ROW_SIZE.decision + (footer ? ROW_SIZE.waitingMore : 0) + ROW_SIZE.waitingPad + (hasCheck ? ROW_SIZE.waitingCheck : 0);
-const isCurrent = (row: AreaRow) => row.state === 'current' || row.state === 'next';
-const headerHeight = (row: AreaRow) => (isCurrent(row) ? ROW_SIZE.current : ROW_SIZE.header);
 
-function groupsRow(id: string, kind: 'more-steps' | 'done', title: string, groups: StepGroup[], state: RowHeadData['state']): AreaRow {
-  const items = groups.flatMap((group) => group.items);
-  return { id, kind, title, state, items, groups, summary: items.length ? cardsText(items.length) : kind === 'done' ? 'Nothing attached' : 'No cards' };
-}
-
-type PlanStep = PlanFileStep;
-
-/** The keys of the open steps that have open steps under them, however deep: headings, not steps to work on. A step whose children are all done is a real step. */
-export function headingKeys(steps: ReadonlyArray<PlanFileStep>): Set<string> {
-  const byKey = new Map(steps.map((entry) => [entry.key, entry]));
-  const headings = new Set<string>();
-  for (const entry of steps) {
-    if (entry.done) continue;
-    // Each open step marks the open steps above it; a step nested under a done step still reaches the open ones further up
-    const seen = new Set<string>();
-    for (let up = entry.parent ? byKey.get(entry.parent) : undefined; up && !seen.has(up.key); up = up.parent ? byKey.get(up.parent) : undefined) {
-      seen.add(up.key);
-      if (!up.done) headings.add(up.key);
-    }
-  }
-  return headings;
-}
-
-/** The rows of an Area and its waiting decisions, for `stage`: some open steps may be put in the line of "more open steps" when the canvas is small. */
+/** The rows of an Area that is not one of the plan's (those are read as a story, `areaStory.ts`), for `stage`. */
 function modelOf(area: BoardArea, options: Pick<AreaBoardLayoutOptions, 'news' | 'now'>, stage: AreaStage): Model {
   const now = options.now ?? Date.now();
   if (area.kind === 'files' || area.id === FILES_AREA_ID) {
     const groups = area.workspaceFiles;
-    if (!groups) return { waiting: null, rows: [] };
+    if (!groups) return { rows: [] };
     const nowDate = new Date(now);
     const gridForGroup = (group: WorkspaceFileGroup): { columns: number; cardWidth: number; lineGap: number; height: number } => {
       if (group === 'documents') {
@@ -354,7 +296,7 @@ function modelOf(area: BoardArea, options: Pick<AreaBoardLayoutOptions, 'news' |
         summary: `${files.length} ${files.length === 1 ? entry.singular : entry.plural}`,
       });
     }
-    return { waiting: null, rows };
+    return { rows };
   }
   if (area.kind === 'questions') {
     // The answer as rows: the short answer, then one row for each part, each holding its cards in order
@@ -366,51 +308,13 @@ function modelOf(area: BoardArea, options: Pick<AreaBoardLayoutOptions, 'news' |
       items: part.cards.map((card): LaneCard => ({ id: card.id, type: 'answer', height: ANSWER_CARD_HEIGHT, data: { ...card.data, compact: true } })),
       summary: [part.cards.length === 1 ? '1 card' : `${part.cards.length} cards`, checkSummary(part.cards)].filter(Boolean).join(' · '),
     }));
-    return { waiting: null, rows };
+    return { rows };
   }
+  // The rest of the Areas of the plan are read as a story (areaStory.ts); what is left here holds no steps: every card is tied to none.
   const taken = new Set<string>();
-  const steps = area.kind === 'work' ? [] : (area.planItems?.steps ?? []);
-  const stepKeys = new Set(steps.map((entry) => entry.key));
-
-  const byStep = new Map<string, BoardCard[]>();
-  const loose: BoardCard[] = [];
-  for (const card of shownOrder(area.cards)) {
-    if (card.step && stepKeys.has(card.step)) byStep.set(card.step, [...(byStep.get(card.step) ?? []), card]);
-    else loose.push(card);
-  }
+  const loose: BoardCard[] = shownOrder(area.cards).map((card) => (card.kind === 'file' ? { ...card, step: undefined } : card));
   const plans = (cards: BoardCard[]): LaneCard[] => cards.map((card) => compact(cardPlan(card, now)));
-  const stepNowDate = new Date(now);
-  const stepItems = (stepKey: string): LaneCard[] => [
-    ...plans(byStep.get(stepKey) ?? []),
-    ...(area.stepFiles?.[stepKey] ?? []).map((file) =>
-      workspaceFileToLaneCard(file, {
-        id: stepWorkspaceFileNodeId(stepKey, file.path),
-        height: workspaceFileHeight(file.group),
-        nowDate: stepNowDate,
-      }),
-    ),
-  ];
-
-  const open = steps.filter((entry) => !entry.done);
-  const finished = steps.filter((entry) => entry.done);
-  // A step with open steps under it (at any depth) is a heading for them: the work is on those, so it is never the Now or Next row.
-  const headings = headingKeys(steps);
-  const leaves = open.filter((entry) => !headings.has(entry.key));
-  // The head is the focus step in the focus Area (the step someone said they work on, else the plan's first open step), and the first open step in every other Area
-  const head = (area.data.current && area.data.focusStep ? leaves.find((entry) => entry.key === area.data.focusStep) : undefined) ?? leaves[0];
   const rows: AreaRow[] = [];
-  if (head) {
-    const items = stepItems(head.key);
-    const above = head.parent ? steps.find((entry) => entry.key === head!.parent)?.text : undefined;
-    rows.push({ id: `row:step:${head.key}`, kind: 'step', title: area.data.nowSet ? 'Now' : area.data.current ? 'Next up' : 'Next', text: head.text, ...(head.rev !== undefined ? { rev: head.rev } : {}), ...(above ? { heading: above } : {}), state: area.data.nowSet ? 'current' : 'next', items, summary: items.length ? cardsText(items.length) : '' });
-  }
-  const others = open.filter((entry) => entry !== head);
-  let withCards = others.filter((entry) => (byStep.get(entry.key)?.length ?? 0) > 0 || (area.stepFiles?.[entry.key]?.length ?? 0) > 0);
-  const stepRow = (entry: PlanStep): AreaRow => {
-    const items = stepItems(entry.key);
-    return { id: `row:step:${entry.key}`, kind: 'step', title: 'Step', text: entry.text, ...(entry.rev !== undefined ? { rev: entry.rev } : {}), state: 'open', items, summary: cardsText(items.length) };
-  };
-
   const rest: AreaRow[] = [];
   if (loose.length > 0) {
     const items = plans(loose);
@@ -478,67 +382,18 @@ function modelOf(area: BoardArea, options: Pick<AreaBoardLayoutOptions, 'news' |
     }
   }
 
-  let waiting: Waiting | null = null;
-  const waitingKeys = new Set(area.planItems?.waitingKeys ?? []);
-  const hasDecisions = waitingKeys.size > 0;
-  const hasCheck = area.kind === 'checkpoint' && area.check !== undefined && !area.data.done;
-  if ((area.kind === 'checkpoint' || area.kind === 'plan') && (hasDecisions || hasCheck)) {
-    waiting = {
-      areaId: area.id, kind: area.kind, title: area.data.title, done: area.data.done, stepsDone: area.data.stepsDone, stepsTotal: area.data.stepsTotal,
-      check: area.check, proof: area.proof, checkpointKey: area.checkpointKey,
-      decisions: (area.planItems?.decisions ?? []).filter((decision) => waitingKeys.has(decision.key)).map(({ key, question, suggested, detail, rev }) => ({
-        key,
-        ...(rev !== undefined ? { rev } : {}),
-        question,
-        ...(suggested && suggested.length > 0 ? { suggested } : {}),
-        ...(detail ? { detail } : {}),
-      })),
-    };
-  }
-
-  // The open steps with no cards are one line. On a canvas too small to hold every row folded, the steps at the bottom join them.
-  const noCards = others.filter((entry) => !withCards.includes(entry));
-  let demoted: PlanStep[] = [];
-  const minTotal = () => {
-    const count = (waiting ? 1 : 0) + (head ? 1 : 0) + withCards.length - demoted.length + rest.length + (noCards.length + demoted.length > 0 ? 1 : 0) + (finished.length > 0 ? 1 : 0);
-    const folded = count - (waiting ? 1 : 0) - (head ? 1 : 0);
-    return (waiting ? waitingHeight(1, waiting.decisions.length > 1, Boolean(waiting.check && !waiting.done)) : 0) + (head ? ROW_SIZE.current : 0) + folded * ROW_SIZE.compactFold + Math.max(0, count - 1) * ROW_SIZE.compactGap;
-  };
-  const kept = [...withCards];
-  while (kept.length > 0 && minTotal() + (ROW_SIZE.minOpen - ROW_SIZE.compactFold) > stage.height) {
-    demoted = [kept.pop()!, ...demoted];
-  }
-  withCards = kept;
-  for (const entry of withCards) rows.push(stepRow(entry));
   rows.push(...rest);
-
-  const aggregated = [...others.filter((entry) => noCards.includes(entry) || demoted.includes(entry))];
-  if (aggregated.length > 0) {
-    const groups = aggregated.map((entry): StepGroup => ({ key: entry.key, text: entry.text, ...(entry.rev !== undefined ? { rev: entry.rev } : {}), items: stepItems(entry.key) }));
-    rows.push(groupsRow('row:more-steps', 'more-steps', `${aggregated.length} more open ${aggregated.length === 1 ? 'step' : 'steps'}`, groups, 'open'));
-  }
-  if (finished.length > 0) {
-    const groups = finished.map((entry): StepGroup => ({ key: entry.key, text: entry.text, ...(entry.rev !== undefined ? { rev: entry.rev } : {}), items: stepItems(entry.key) }));
-    rows.push(groupsRow('row:done', 'done', `✓ ${finished.length} done ${finished.length === 1 ? 'step' : 'steps'}`, groups, 'done'));
-  }
-  return { waiting, rows };
+  return { rows };
 }
 
-/** The rows of an Area, from the top down, apart from the decisions that wait. The canvas decides which open steps are rows of their own. */
+/** The rows of an Area, from the top down. */
 export function areaRows(area: BoardArea, options: Pick<AreaBoardLayoutOptions, 'news' | 'now' | 'size'> = {}): AreaRow[] {
   return modelOf(area, options, areaStage(options.size)).rows;
 }
 
-/** The ids of the rows that can be opened, with the waiting decisions when there is more than the compact frame shows. */
+/** The ids of the rows that can be opened. */
 export function areaRowIds(area: BoardArea, options: Pick<AreaBoardLayoutOptions, 'news' | 'now' | 'size'> = {}): string[] {
-  const model = modelOf(area, options, areaStage(options.size));
-  const waitingOpens = model.waiting !== null && (model.waiting.decisions.length > 1 || waitingFoldedAtRest(area, options));
-  return [...(waitingOpens ? [WAITING_ROW] : []), ...model.rows.map((row) => row.id)];
-}
-
-/** Whether the canvas is too small to draw the waiting decisions as cards, so that they stand as one line that opens them. */
-function waitingFoldedAtRest(area: BoardArea, options: Pick<AreaBoardLayoutOptions, 'news' | 'now' | 'size'>): boolean {
-  return areaLayout(area, { ...options, openRow: null, page: 0 }).nodes.some((entry) => entry.id === area.id && entry.type === 'fold');
+  return modelOf(area, options, areaStage(options.size)).rows.map((row) => row.id);
 }
 
 /** The id of the row that holds a node (a card, a document, a commit), so a jump to it can open the row. Null for what is not in a row. */
@@ -547,17 +402,7 @@ export function areaRowOf(area: BoardArea, options: Pick<AreaBoardLayoutOptions,
   const itemRow = rows.find((row) => row.items.some((item) => item.id === nodeId));
   if (itemRow) return itemRow.id;
   const directRow = rows.find((row) => row.id === nodeId);
-  if (directRow) return directRow.id;
-  const groupRow = rows.find((row) =>
-    row.groups?.some((group) =>
-      `${row.id}:step:${group.key}` === nodeId ||
-      `row:step:${group.key}` === nodeId ||
-      group.key === nodeId ||
-      group.items.some((item) => item.id === nodeId)
-    )
-  );
-  if (groupRow) return groupRow.id;
-  return null;
+  return directRow ? directRow.id : null;
 }
 
 /**
@@ -566,11 +411,7 @@ export function areaRowOf(area: BoardArea, options: Pick<AreaBoardLayoutOptions,
  */
 export function areaPlace(area: BoardArea, options: Pick<AreaBoardLayoutOptions, 'news' | 'now' | 'size'>, nodeId: string): { row: string | null; page: number; tab?: LooseTab } | null {
   const row = areaRowOf(area, options, nodeId);
-  const isMatch = (node: BoardNode) =>
-    node.id === nodeId ||
-    nodeId.endsWith(`:${node.id}`) ||
-    node.id.endsWith(`:${nodeId}`) ||
-    (node.id.includes(':step:') && nodeId.includes(':step:') && node.id.split(':step:')[1] === nodeId.split(':step:')[1]);
+  const isMatch = (node: BoardNode) => node.id === nodeId || nodeId.endsWith(`:${node.id}`) || node.id.endsWith(`:${nodeId}`);
   if (row === null) return area.id === nodeId && areaBoardLayout(area, options).some((node) => node.id === nodeId) ? { row: null, page: 0 } : null;
   // A row with tabs also says which tab holds the node, and is laid out with that tab
   const tabs = areaRows(area, options).find((entry) => entry.id === row)?.tabs;
@@ -598,80 +439,28 @@ function viewOf(row: AreaRow, tab: LooseTab | undefined): AreaRow {
 // ─── Drawing ────────────────────────────────────────────────────────────────
 
 type Piece = { height: number; nodes: (y: number) => BoardNode[] };
-/** `waitingShown` is how many waiting decisions are drawn as cards; 0 folds them to one line. */
-interface Sizing { fold: number; gap: number; waitingShown: number }
-const COMFY: Sizing = { fold: ROW_SIZE.fold, gap: ROW_SIZE.rowGap, waitingShown: ROW_SIZE.waitingShown };
-const COMPACT: Sizing = { fold: ROW_SIZE.compactFold, gap: ROW_SIZE.compactGap, waitingShown: 1 };
-/** The last resort, for a canvas on which not one card would show: the waiting decisions are one line (which still says what the question is). */
-const FOLDED: Sizing = { fold: ROW_SIZE.compactFold, gap: ROW_SIZE.compactGap, waitingShown: 0 };
+interface Sizing { fold: number; gap: number }
+const COMFY: Sizing = { fold: ROW_SIZE.fold, gap: ROW_SIZE.rowGap };
+const COMPACT: Sizing = { fold: ROW_SIZE.compactFold, gap: ROW_SIZE.compactGap };
 
 function node(item: LaneCard, x: number, y: number, width: number): BoardNode {
   return { id: item.id, type: item.type, position: { x, y }, width, height: item.height, data: item.data, ...FIXED } as BoardNode;
 }
 
-function waitingPiece(waiting: Waiting, stage: AreaStage, shown: number, expanded: boolean, page = 0): Piece & { info?: OpenInfo } {
-  const total = waiting.decisions.length;
-  // Opened, the decisions are in pages when they do not all fit (the row rule); "Show fewer" is always there to close them
-  const count = Math.max(0, Math.min(total, expanded ? Math.max(1, shown) : shown));
-  const pages = expanded && count > 0 ? Math.ceil(total / count) : 1;
-  const at = Math.max(0, Math.min(page, pages - 1));
-  const first = expanded ? at * count : 0;
-  const footer = expanded ? true : total > count;
-  const hasCheck = Boolean(waiting.check && !waiting.done);
-  const height = waitingHeight(count, footer, hasCheck);
-  const width = Math.min(stage.width, ROW_SIZE.decisionWidth);
-  return {
-    height,
-    ...(expanded ? { info: { rowId: WAITING_ROW, page: at, pages } } : {}),
-    nodes: (y) => [{
-      id: waiting.areaId, type: 'checkpoint', position: { x: 0, y }, width, height, ...FIXED,
-      data: {
-        kind: waiting.kind, open: true, openHeight: height, title: waiting.title, done: waiting.done, stepsDone: waiting.stepsDone, stepsTotal: waiting.stepsTotal,
-        steps: [], moreSteps: 0, waiting: waiting.decisions.slice(first, first + count), moreWaiting: total - count, collapsible: false, waitingOnly: true, rowId: WAITING_ROW, waitingExpanded: expanded,
-        ...(waiting.check !== undefined ? { check: waiting.check } : {}),
-        ...(waiting.proof ? { proof: waiting.proof } : {}),
-        ...(waiting.checkpointKey ? { checkpointKey: waiting.checkpointKey } : {}),
-      },
-    } as CheckpointNode, ...(pages > 1 ? [{
-      id: `${WAITING_ROW}:pager`, type: 'pager', position: { x: width - ROW_SIZE.pager - ROW_SIZE.gap, y }, width: ROW_SIZE.pager, height: ROW_SIZE.header, ...FIXED,
-      data: { rowId: WAITING_ROW, title: 'questions waiting for you', what: 'questions', page: at, pages, from: first + 1, to: first + Math.min(count, total - first), total, holds: [] },
-    } as BoardNode] : [])],
-  };
-}
-
-/** The waiting decisions folded to one line, while another row is open. */
-function waitingFold(waiting: Waiting, stage: AreaStage, fold: number): Piece {
-  const total = waiting.decisions.length;
-  const title = total > 0 ? 'Waits for you' : 'Check';
-  const summary = total === 1 ? '' : total > 1 ? `${total} questions` : (waiting.check ? 'Check configured' : '');
-  return {
-    height: fold,
-    nodes: (y) => [{
-      id: waiting.areaId, type: 'fold', position: { x: 0, y }, width: stage.width, height: fold,
-      data: { rowId: WAITING_ROW, title, summary, current: false, note: waiting.decisions[0] ? plainText(waiting.decisions[0].question) : undefined, holds: [] },
-      ...FIXED,
-    }],
-  };
-}
-
 function headNode(row: AreaRow, y: number, width: number, expanded: boolean, empty: boolean): BoardNode {
-  const prominent = isCurrent(row);
-  const stepKey = row.kind === 'step' ? row.id.replace(/^row:step:/, '') : undefined;
   return {
-    id: row.id, type: 'step', position: { x: 0, y }, width, height: headerHeight(row),
+    id: row.id, type: 'step', position: { x: 0, y }, width, height: ROW_SIZE.header,
     data: {
-      rowId: row.id, title: row.title, ...(row.text !== undefined ? { text: row.text } : {}), ...(row.heading ? { heading: row.heading } : {}), ...(row.caption && !row.tabs ? { caption: row.caption } : {}),
-      summary: row.tabs ? '' : row.summary, state: row.state, expanded, prominent, empty,
+      rowId: row.id, title: row.title, ...(row.caption && !row.tabs ? { caption: row.caption } : {}),
+      summary: row.tabs ? '' : row.summary, state: row.state, expanded, prominent: false, empty,
       ...(row.elsewhere?.length ? { holds: row.elsewhere } : {}),
       ...(row.tabs && row.activeTab ? { tabs: { active: row.activeTab, media: row.tabs.media.length, notes: row.tabs.notes.length } } : {}),
-      ...(stepKey ? { stepKey } : {}),
-      ...(row.rev !== undefined ? { rev: row.rev } : {}),
     },
     ...FIXED,
   };
 }
 
-/** The first things a row holds, in words, for its folded line: the steps of a line of steps, the shas of commits, else the titles of the cards. */
+/** The first things a row holds, in words, for its folded line: the shas of commits, else the titles of the cards. */
 function previewOf(row: AreaRow): string {
   if (row.kind === 'answer') {
     // The part's own words: the start of its first text card, else the place of its first code; never its title again
@@ -681,9 +470,7 @@ function previewOf(row: AreaRow): string {
     const code = cards.find((card) => card.variant === 'code');
     return code && code.variant === 'code' ? codeHead(code, code.check) : '';
   }
-  const parts = row.groups
-    ? row.groups.map((group) => plainText(group.text))
-    : row.items.filter((item) => item.type !== 'uncommitted').map((item) => (item.type === 'commit' ? (item.data as { sha: string }).sha : (item.data as { title?: string }).title ?? ''));
+  const parts = row.items.filter((item) => item.type !== 'uncommitted').map((item) => (item.type === 'commit' ? (item.data as { sha: string }).sha : (item.data as { title?: string }).title ?? ''));
   return parts.filter(Boolean).slice(0, 8).join(' · ');
 }
 
@@ -692,7 +479,7 @@ function foldPiece(row: AreaRow, stage: AreaStage, fold: number): Piece {
     height: fold,
     nodes: (y) => [{
       id: row.id, type: 'fold', position: { x: 0, y }, width: stage.width, height: fold,
-      data: { rowId: row.id, title: row.kind === 'step' ? `${row.title}: ${plainText(row.text ?? '')}` : row.title, summary: row.summary, current: row.state === 'current', ...(previewOf(row) ? { preview: previewOf(row) } : {}), holds: [...row.items.map((item) => item.id), ...(row.elsewhere ?? [])], ...(row.warning ? { warning: row.warning } : {}) },
+      data: { rowId: row.id, title: row.title, summary: row.summary, current: false, ...(previewOf(row) ? { preview: previewOf(row) } : {}), holds: [...row.items.map((item) => item.id), ...(row.elsewhere ?? [])], ...(row.warning ? { warning: row.warning } : {}) },
       ...FIXED,
     }],
   };
@@ -724,7 +511,7 @@ function linesPiece(row: AreaRow, stage: AreaStage, lines: number): Piece {
   const shown = row.items.slice(0, Math.max(0, lines) * grid.columns);
   const hidden = row.items.length - shown.length;
   const rows = chunk(shown, grid.columns);
-  const head = headerHeight(row);
+  const head = ROW_SIZE.header;
   const body = rows.reduce((sum, line, index) => sum + lineHeight(line) + (index > 0 ? grid.lineGap : 0), 0);
   const height = head + (rows.length > 0 ? ROW_SIZE.stackGap + body : 0);
   const headerW = hidden > 0 ? stage.width - ROW_SIZE.more - ROW_SIZE.gap : stage.width;
@@ -735,8 +522,8 @@ function linesPiece(row: AreaRow, stage: AreaStage, lines: number): Piece {
       // The button on the line of the header comes right after it, so the keyboard reaches it before the things
       if (hidden > 0) {
         out.push({
-          id: `${row.id}:more`, type: 'more', position: { x: stage.width - ROW_SIZE.more, y: y + (head - ROW_SIZE.header) / 2 }, width: ROW_SIZE.more, height: ROW_SIZE.header,
-          data: { rowId: row.id, title: `+${hidden} ${row.moreLabel ?? 'more'}`, count: hidden, rowTitle: plainText(row.text ?? row.title), holds: [...row.items.slice(shown.length).map((item) => item.id), ...(row.elsewhere ?? [])] }, ...FIXED,
+          id: `${row.id}:more`, type: 'more', position: { x: stage.width - ROW_SIZE.more, y }, width: ROW_SIZE.more, height: ROW_SIZE.header,
+          data: { rowId: row.id, title: `+${hidden} ${row.moreLabel ?? 'more'}`, count: hidden, rowTitle: plainText(row.title), holds: [...row.items.slice(shown.length).map((item) => item.id), ...(row.elsewhere ?? [])] }, ...FIXED,
         });
       }
       let lineY = y + head + ROW_SIZE.stackGap;
@@ -749,32 +536,11 @@ function linesPiece(row: AreaRow, stage: AreaStage, lines: number): Piece {
   };
 }
 
-type Cell = LaneCard & { /** A step that heads the cards that follow it: not counted as a thing of its own. */ lead?: boolean };
-
-/** What an opened row holds, in lines: the things in lines of `columns`; for a row of steps, each step with cards is a line (or more) of its own, and the steps with none are listed. */
-function linesOf(row: AreaRow, columns: number): Cell[][] {
-  if (!row.groups) return chunk<Cell>(row.items, columns);
-  const tile = (group: StepGroup, lead: boolean): Cell => ({
-    id: `${row.id}:step:${group.key}`, type: 'step' as never, height: ITEM_HEIGHT.step, lead,
-    data: { rowId: row.id, title: row.kind === 'done' ? 'Done' : 'Step', text: group.text, summary: '', state: row.kind === 'done' ? 'done' : 'open', expanded: true, prominent: false, empty: false, static: true, stepKey: group.key, ...(group.rev !== undefined ? { rev: group.rev } : {}) } as never,
-  });
-  const lines: Cell[][] = [];
-  let listed: Cell[] = [];
-  const flush = () => { lines.push(...chunk(listed, columns)); listed = []; };
-  for (const group of row.groups) {
-    if (group.items.length === 0) { listed.push(tile(group, false)); continue; }
-    flush();
-    lines.push(...chunk<Cell>([tile(group, true), ...group.items], columns));
-  }
-  flush();
-  return lines;
-}
-
 /** The least an opened row needs: its header and one line of the tallest things it holds (the page buttons are on the line of the header). */
 function openNeed(row: AreaRow, stage: AreaStage): number {
-  const lines = linesOf(row, rowGrid(row, stage).columns);
+  const lines = chunk(row.items, rowGrid(row, stage).columns);
   const tallest = Math.max(0, ...lines.map(lineHeight));
-  return headerHeight(row) + ROW_SIZE.stackGap + tallest;
+  return ROW_SIZE.header + ROW_SIZE.stackGap + tallest;
 }
 
 export interface OpenInfo { rowId: string; page: number; pages: number }
@@ -783,14 +549,14 @@ type OpenPiece = Piece & { info: OpenInfo };
 /** A row opened: its things in lines, one page of them when all do not fit in `room`, with the buttons for the other pages. */
 function openPiece(row: AreaRow, stage: AreaStage, room: number, requested: number): OpenPiece {
   const grid = rowGrid(row, stage);
-  const lines = linesOf(row, grid.columns);
-  const head = headerHeight(row);
+  const lines = chunk(row.items, grid.columns);
+  const head = ROW_SIZE.header;
   const top = head + ROW_SIZE.stackGap;
   const natural = lines.reduce((sum, line, index) => sum + lineHeight(line) + (index > 0 ? grid.lineGap : 0), 0);
   const pager = top + natural > room;
   const avail = room - top;
-  const pages: Cell[][][] = [];
-  let current: Cell[][] = [];
+  const pages: LaneCard[][][] = [];
+  let current: LaneCard[][] = [];
   let used = 0;
   for (const line of lines) {
     const next = used + (current.length ? grid.lineGap : 0) + lineHeight(line);
@@ -801,10 +567,9 @@ function openPiece(row: AreaRow, stage: AreaStage, room: number, requested: numb
   if (current.length > 0 || pages.length === 0) pages.push(current);
   const page = Math.max(0, Math.min(requested, pages.length - 1));
   const shown = pages[page]!;
-  const things = (cells: Cell[]) => cells.filter((cell) => !cell.lead).length;
-  const before = pages.slice(0, page).reduce((sum, p) => sum + p.reduce((s, line) => s + things(line), 0), 0);
-  const inPage = shown.reduce((sum, line) => sum + things(line), 0);
-  const total = lines.reduce((sum, line) => sum + things(line), 0);
+  const before = pages.slice(0, page).reduce((sum, p) => sum + p.reduce((s, line) => s + line.length, 0), 0);
+  const inPage = shown.reduce((sum, line) => sum + line.length, 0);
+  const total = row.items.length;
   const onPage = new Set(shown.flat().map((cell) => cell.id));
   const gridH = shown.reduce((sum, line, index) => sum + lineHeight(line) + (index > 0 ? grid.lineGap : 0), 0);
   const height = top + gridH;
@@ -815,8 +580,8 @@ function openPiece(row: AreaRow, stage: AreaStage, room: number, requested: numb
       const out: BoardNode[] = [headNode(row, y, pager ? stage.width - ROW_SIZE.pager - ROW_SIZE.gap : stage.width, true, false)];
       if (pager) {
         out.push({
-          id: `${row.id}:pager`, type: 'pager', position: { x: stage.width - ROW_SIZE.pager, y: y + (head - ROW_SIZE.header) / 2 }, width: ROW_SIZE.pager, height: ROW_SIZE.header,
-          data: { rowId: row.id, title: row.text ?? row.title, page, pages: pages.length, from: before + 1, to: before + inPage, total, holds: [...row.items.filter((item) => !onPage.has(item.id)).map((item) => item.id), ...(row.elsewhere ?? [])] }, ...FIXED,
+          id: `${row.id}:pager`, type: 'pager', position: { x: stage.width - ROW_SIZE.pager, y }, width: ROW_SIZE.pager, height: ROW_SIZE.header,
+          data: { rowId: row.id, title: row.title, page, pages: pages.length, from: before + 1, to: before + inPage, total, holds: [...row.items.filter((item) => !onPage.has(item.id)).map((item) => item.id), ...(row.elsewhere ?? [])] }, ...FIXED,
         });
       }
       let lineY = y + top;
@@ -831,21 +596,17 @@ function openPiece(row: AreaRow, stage: AreaStage, room: number, requested: numb
 
 export interface LayoutResult { nodes: BoardNode[]; open: OpenInfo | null }
 
+const THINGS = new Set(['note', 'file', 'answer', 'document', 'commit', 'uncommitted', 'placeholder']);
+const thingsOf = (nodes: BoardNode[]) => nodes.filter((entry) => THINGS.has(entry.type ?? '')).length;
+
 /** The nodes of Level 1 and which row is open, with its page. */
 export function areaLayout(area: BoardArea, options: AreaBoardLayoutOptions = {}): LayoutResult {
   const stage = areaStage(options.size ?? DEFAULT_SIZE);
   const model = modelOf(area, options, stage);
-  const waiting = model.waiting;
   const rows = model.rows.map((row) => viewOf(row, options.tab));
   const H = stage.height;
   const openAsked = options.openRow ?? null;
   const openRow = openAsked && rows.some((row) => row.id === openAsked) ? openAsked : null;
-  const hasCheck = Boolean(waiting?.check && !waiting.done);
-  // The waiting decisions can be opened when there is more than the frame shows, and when the canvas is too small for them and folds them to one line
-  const waitingOpen = openAsked === WAITING_ROW && waiting !== null && (waiting.decisions.length > 1 || waitingFoldedAtRest(area, options));
-  const head = rows.find((row) => row.kind === 'step' && isCurrent(row));
-  const isAggregate = (row: AreaRow) => row.kind === 'more-steps' || row.kind === 'done';
-  const content = rows.filter((row) => !isAggregate(row));
 
   const assemble = (pieces: Piece[], gap: number): BoardNode[] => {
     const nodes: BoardNode[] = [];
@@ -855,48 +616,24 @@ export function areaLayout(area: BoardArea, options: AreaBoardLayoutOptions = {}
   };
   const sum = (pieces: Piece[], gap: number) => pieces.reduce((total, piece) => total + piece.height, 0) + Math.max(0, pieces.length - 1) * gap;
 
-  if (openRow || waitingOpen) {
-    const target = openRow ? rows.find((row) => row.id === openRow)! : null;
+  if (openRow) {
+    const target = rows.find((row) => row.id === openRow)!;
     // The comfortable and the compact sizing are both tried, and the one that shows more things on its page wins (the comfortable one on a tie)
-    const thingsOf = (nodes: BoardNode[]) => nodes.filter((entry) => entry.type === 'note' || entry.type === 'file' || entry.type === 'answer' || entry.type === 'document' || entry.type === 'commit' || entry.type === 'uncommitted' || entry.type === 'placeholder').length;
     const attempt = (sizing: Sizing, page: number): { result: LayoutResult; score: number } | null => {
       const last = sizing === COMPACT;
-      // Everything but the opened row: the waiting decisions folded to one line (unless they are the opened row), the current step as one line, the other rows folded
-      const build = (headLines: number) => {
-        const pieces: Piece[] = [];
-        let waitSlot = -1;
-        if (waiting) {
-          if (waitingOpen) { waitSlot = pieces.length; pieces.push({ height: 0, nodes: () => [] }); } else pieces.push(waitingFold(waiting, stage, sizing.fold));
-        }
-        let slot = -1;
-        for (const row of rows) {
-          if (row === target) { slot = pieces.length; pieces.push({ height: 0, nodes: () => [] }); continue; }
-          pieces.push(row === head ? linesPiece(row, stage, headLines) : foldPiece(row, stage, sizing.fold));
-        }
-        return { pieces, slot, waitSlot, room: H - sum(pieces, sizing.gap) };
-      };
-      let built = build(1);
-      if (!target) {
-        // The waiting decisions are the opened row: they take the room that is left, in pages when they do not all fit
-        const need = waitingOpen ? waitingHeight(1, true, hasCheck) : 0;
-        if (built.room < need && !last) return null;
-        if (built.room < need) built = build(0);
-        if (waitingOpen && waiting) {
-          const count = Math.max(1, Math.min(ROW_SIZE.waitingOpen, waiting.decisions.length, Math.floor((Math.max(built.room, need) - waitingHeight(0, true, hasCheck)) / ROW_SIZE.decision)));
-          const piece = waitingPiece(waiting, stage, count, true, page);
-          built.pieces[built.waitSlot] = piece;
-          return { result: { nodes: assemble(built.pieces, sizing.gap), open: piece.info ?? null }, score: count };
-        }
-        const nodes = assemble(built.pieces, sizing.gap);
-        return { result: { nodes, open: null }, score: Math.min(waiting?.decisions.length ?? 0, sizing.waitingShown) };
+      // Everything but the opened row is folded to one line
+      const pieces: Piece[] = [];
+      let slot = -1;
+      for (const row of rows) {
+        if (row === target) { slot = pieces.length; pieces.push({ height: 0, nodes: () => [] }); continue; }
+        pieces.push(foldPiece(row, stage, sizing.fold));
       }
+      const room = H - sum(pieces, sizing.gap);
       const need = openNeed(target, stage);
-      if (built.room < need && !last) return null;
-      // As a last resort the current step shows its header alone, so that the opened row has its least
-      if (built.room < need && head && target !== head) built = build(0);
-      const piece = openPiece(target, stage, Math.max(built.room, need), page);
-      built.pieces[built.slot] = piece;
-      const nodes = assemble(built.pieces, sizing.gap);
+      if (room < need && !last) return null;
+      const piece = openPiece(target, stage, Math.max(room, need), page);
+      pieces[slot] = piece;
+      const nodes = assemble(pieces, sizing.gap);
       return { result: { nodes, open: piece.info }, score: thingsOf(nodes) };
     };
     // The sizing is chosen on the first page, so that the pages are the same whichever one is shown
@@ -905,11 +642,9 @@ export function areaLayout(area: BoardArea, options: AreaBoardLayoutOptions = {}
     return attempt(chosen.sizing, options.page ?? 0)!.result;
   }
 
-  // Nothing is open. The rows begin as the least that can be drawn: the current step with one line of things, every other row folded to
-  // one line. If even that is too tall, the sizes are made smaller (the waiting decisions, the gaps, the folds), and then the current step
-  // shows its header alone. What room is left goes to the rows from the top down, in order of priority (the current step, the steps with
-  // cards, what is tied to no step, the documents, the commits): each is given as many lines of things as fit, with the rest behind "+N
-  // more", and a folded row is unfolded to one line, until a row cannot have all it wants. The smaller sizes are used when they show more.
+  // Nothing is open. The rows begin folded to one line each. If even that is too tall, the sizes are made smaller (the gaps, the folds).
+  // What room is left goes to the rows from the top down, in order: each is given as many lines of things as fit, with the rest behind
+  // "+N more", and a folded row is unfolded to one line, until a row cannot have all it wants. The smaller sizes are used when they show more.
   const defaultLayout = (sizing: Sizing): { nodes: BoardNode[]; score: number; fits: boolean } | null => {
     const last = sizing !== COMFY;
     /** Lines shown by each row; -1 is folded. */
@@ -920,9 +655,8 @@ export function areaLayout(area: BoardArea, options: AreaBoardLayoutOptions = {}
       const mode = modes.get(row.id)!;
       return mode < 0 ? foldPiece(row, stage, sizing.fold) : linesPiece(row, stage, mode);
     };
-    const pieces = (): Piece[] => [...(waiting ? [waitingShown === 0 ? waitingFold(waiting, stage, sizing.fold) : waitingPiece(waiting, stage, waitingShown, false)] : []), ...rows.map(pieceOf)];
+    const pieces = (): Piece[] => rows.map(pieceOf);
     const fits = () => sum(pieces(), sizing.gap) <= H;
-    let waitingShown: number = sizing.waitingShown;
 
     if (isFilesArea) {
       // Guarantee every non-empty kind (Documents, Pages, Pictures) starts open with at least 1 line.
@@ -983,14 +717,11 @@ export function areaLayout(area: BoardArea, options: AreaBoardLayoutOptions = {}
       return { nodes, fits: fits(), score: nodes.filter((entry) => entry.type === 'answer').length };
     }
 
-    for (const row of rows) modes.set(row.id, row === head ? 1 : -1);
-    if (!fits()) {
-      if (!last) return null;
-      if (head) modes.set(head.id, 0);
-    }
-    // The rows get their lines in order of priority: when one cannot have all it wants, the ones after it keep what they have
-    for (const row of content) {
-      const wanted = row === head ? Math.min(linesNeeded(row, stage), 2) : linesNeeded(row, stage);
+    for (const row of rows) modes.set(row.id, -1);
+    if (!fits() && !last) return null;
+    // The rows get their lines in order: when one cannot have all it wants, the ones after it keep what they have
+    for (const row of rows) {
+      const wanted = linesNeeded(row, stage);
       let stopped = false;
       for (;;) {
         const mode = modes.get(row.id)!;
@@ -1000,30 +731,18 @@ export function areaLayout(area: BoardArea, options: AreaBoardLayoutOptions = {}
       }
       if (stopped) break;
     }
-    // Every row has what it can have, and a card of a waiting decision costs as much as a line of things: a second decision is shown only with the room that is left
-    if (waiting && waitingShown > 0 && waitingShown < ROW_SIZE.waitingShown && waiting.decisions.length > waitingShown) {
-      const was = waitingShown;
-      waitingShown = ROW_SIZE.waitingShown;
-      if (!fits()) waitingShown = was;
-    }
     const nodes = assemble(pieces(), sizing.gap);
-    return { nodes, fits: fits(), score: nodes.filter((entry) => entry.type === 'note' || entry.type === 'file' || entry.type === 'answer' || entry.type === 'document' || entry.type === 'commit' || entry.type === 'uncommitted' || entry.type === 'placeholder').length };
+    return { nodes, fits: fits(), score: thingsOf(nodes) };
   };
   const comfy = defaultLayout(COMFY);
   const small = defaultLayout(COMPACT);
-  let best = comfy && (!small || comfy.score >= small.score) ? comfy : small;
-  // Not one card shows with the waiting decisions as cards, or on a window so low that the rows do not fit at all: they go to their one line
-  // first, so that the cards of the rows can be seen and the rows stay on the stage
-  if (waiting && (!best?.fits || ((best?.score ?? 0) === 0 && rows.some((row) => row.items.length > 0)))) {
-    const folded = defaultLayout(FOLDED);
-    if (folded && (folded.score > (best?.score ?? 0) || (folded.fits && !best?.fits))) best = folded;
-  }
+  const best = comfy && (!small || comfy.score >= small.score) ? comfy : small;
   return { nodes: best?.nodes ?? [], open: null };
 }
 
 /**
- * Pure 2D layout for Level 1 (inside an Area), for the canvas as it is, at `READABLE_ZOOM`: the rows from the top down, as the top of
- * this file says. `openRow` opens one row, with `page`.
+ * Pure 2D layout for Level 1 (inside an Area that is not one of the plan's), for the canvas as it is, at `READABLE_ZOOM`: the rows from
+ * the top down, as the top of this file says. `openRow` opens one row, with `page`.
  */
 export function areaBoardLayout(area: BoardArea, options: AreaBoardLayoutOptions = {}): BoardNode[] {
   return areaLayout(area, options).nodes;

@@ -4,7 +4,6 @@ import {
   boardFile,
   boardFileCard,
   boardId,
-  boardLink,
   boardNote,
   } from "./planData";
 import {
@@ -172,7 +171,7 @@ test.describe('Board index sidebar', () => {
     await expect(board(page).getByRole('button', { name: 'Board ›' })).toBeVisible();
 
     // The note card node should have data-highlighted="true", and the keyboard is on it
-    const noteNode = board(page).locator(`.react-flow:not([inert] *) .react-flow__node[data-id="${boardId(1)}"]`);
+    const noteNode = node(page, boardId(1)); // AS1: a card of the Area's story, or of a canvas
     await expect(noteNode).toHaveAttribute('data-highlighted', 'true');
     await expect.poll(() => cardHasFocus(page, boardId(1))).toBe(true);
   });
@@ -209,7 +208,7 @@ test.describe('Board index sidebar', () => {
     await expect(areaTitle).toHaveText('Reports export to CSV');
     await expect(reader).toBeVisible();
     // (The canvas is behind the reader's large window now, so the card is looked for there and not as a stop)
-    await expect(board(page).locator(`#board-area .react-flow__node[data-id="${boardId(2)}"]`)).toHaveAttribute('data-highlighted', 'true');
+    await expect(board(page).locator(`#board-area :is(.react-flow__node, [data-board-node])[data-id="${boardId(2)}"]`)).toHaveAttribute('data-highlighted', 'true');
 
     // Stepping out and back in later opens no reader of its own
     await reader.getByRole('button', { name: 'Close', exact: true }).click();
@@ -369,57 +368,4 @@ test.describe('Board index sidebar', () => {
     await expect(toggle).toBeFocused();
   });
 
-  test('follows the thread: selecting a card lights up connected chain and dims the rest, clearing on Escape or canvas click', async ({ page }) => {
-    await routeBoard(page);
-    await routePictures(page);
-    await routeCards(page, boardFile({
-      cards: [
-        boardNote(1, { title: 'First connected note', area: 'checkpoint:reports-export-to-csv', step: 'step-1' }),
-        // a note, not a picture: a picture would stand on the Media tab of the row, apart from the notes
-        boardNote(2, { title: 'Second connected picture', area: 'checkpoint:reports-export-to-csv', step: 'step-1' }),
-        boardNote(3, { title: 'Unrelated note', area: 'checkpoint:reports-export-to-csv', step: 'step-2' }),
-      ],
-      links: [
-        boardLink(1, boardId(1), boardId(2), 'related'),
-      ],
-    }));
-    await page.goto('/#/workspaces/demo/board');
-    await viewAtRest(page);
-    await stepIntoArea(page, /Reports export to CSV/);
-
-    const canvas = board(page);
-    const flow = canvas.locator('#board-area-flow');
-    const note1Node = canvas.locator(`.react-flow__node[data-id="${boardId(1)}"]`);
-    const note2Node = canvas.locator(`.react-flow__node[data-id="${boardId(2)}"]`);
-    const unrelatedNode = canvas.locator(`.react-flow__node[data-id="${boardId(3)}"]`);
-
-    // Initially thread is not active
-    await expect(flow).not.toHaveAttribute('data-thread-active', 'true');
-
-    // Click note 1 to follow thread
-    await note1Node.click();
-    await expect(flow).toHaveAttribute('data-thread-active', 'true');
-    await expect(note1Node).toHaveAttribute('data-thread-selected', 'true');
-    await expect(note1Node).toHaveAttribute('data-thread', 'active');
-    await expect(note2Node).toHaveAttribute('data-thread', 'active');
-    await expect(note2Node).not.toHaveAttribute('data-thread-selected', 'true');
-    await expect(unrelatedNode).not.toHaveAttribute('data-thread', 'active');
-
-    // Press Escape to clear thread
-    await page.keyboard.press('Escape');
-    await expect(flow).not.toHaveAttribute('data-thread-active', 'true');
-    await expect(note1Node).not.toHaveAttribute('data-thread', 'active');
-
-    // Jump from sidebar to note 1 also activates thread
-    const nav = page.getByRole('navigation', { name: 'Board index' });
-    await nav.getByRole('button', { name: /First connected note/ }).click();
-    await expect(flow).toHaveAttribute('data-thread-active', 'true');
-    await expect(note1Node).toHaveAttribute('data-thread-selected', 'true');
-    await expect(note2Node).toHaveAttribute('data-thread', 'active');
-    await expect(unrelatedNode).not.toHaveAttribute('data-thread', 'active');
-
-    // Click canvas pane to clear
-    await flow.locator('.react-flow__pane').click({ position: { x: 10, y: 10 } });
-    await expect(flow).not.toHaveAttribute('data-thread-active', 'true');
-  });
 });

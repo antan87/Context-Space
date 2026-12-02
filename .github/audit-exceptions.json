@@ -3,7 +3,102 @@
     {
       "id": "GHSA-g3hv-75wg-m249",
       "expires": "2026-12-16",
-      "reason": "minimatch >=7.0.0 <11.0.1: a denial of service from an attacker-chosen glob pattern. Every affected copy left is in build tooling, never in the app: minimatch 10 in gui through typescript-eslint (@typescript-eslint/typescript-estree), minimatch 9 and 10 in desktop through electron-builder (@electron/universal and others), minimatch 10 in extension through typescript-eslint, @vscode/vsce and mocha. They run only on fixed patterns from this repository's own config. The locked releases of those tools do not allow a patched minimatch; npm audit's only offer is a downgrade to older releases (typescript-eslint 8.36, electron-builder 25.1, mocha 11.4), which we do not take. The root package's own copy is already on the patched 11.0.8. Re-check when those tools update."
+      "reason": "An attacker-chosen glob pattern can cause a denial of service. The affected copies are dev-only in desktop (minimatch 9.0.9 and 10.2.6 via electron-builder, app-builder-lib, and @electron/universal) and extension (minimatch 10.2.6 via @vscode/vsce, mocha, and glob 13). They do not ship in the app or VSIX. GUI and extension typescript-eslint 8.74.0 now resolve patched minimatch 11.x. Re-check when the affected tools support a patched release."
+    },
+    {
+      "id": "GHSA-c859-jr93-m5j4",
+      "expires": "2026-12-16",
+      "reason": "minimatch.escape() can match more or less than the literal input (moderate). The affected copies are dev-only in desktop (minimatch 9.0.9 and 10.2.6 via electron-builder, app-builder-lib, and @electron/universal) and extension (minimatch 10.2.6 via @vscode/vsce, mocha, and glob 13). They do not ship in the app or VSIX. Accepted by the owner on 2 Dec. Re-check when the affected tools support a patched release."
+    },
+    {
+      "id": "GHSA-qxr8-q827-836c",
+      "expires": "2026-12-16",
+      "reason": "The glob ignore option bypasses braceExpandMax (moderate). The affected glob 13.0.7 is an extension devDependency also used by @vscode/vsce and mocha. It does not ship in the VSIX. Accepted by the owner on 2 Dec. Re-check when those tools support a patched glob."
+    },
+    {
+      "id": "GHSA-25mm-r35j-6hgm",
+      "expires": "2026-12-16",
+      "reason": "Desktop uses tar 7.5.24 (latest 7.x) only in devDependencies via electron-builder (app-builder-lib requires ^7.5.7 and node-gyp requires ^7.5.4). tar >= 8.0.2 breaks node-gyp streaming extraction with `extract needs input or file`. electron-updater is the sole runtime dependency and does not use tar. This copy does not ship in ContextSpaceSetup.exe or the AppImage. Accepted by the owner on 2 Dec. Re-check when electron-builder and node-gyp support tar >= 8.0.2."
+    },
+    {
+      "id": "GHSA-mhqm-9wj8-w7r4",
+      "expires": "2026-12-16",
+      "reason": "Desktop uses tar 7.5.24 (latest 7.x) only in devDependencies via electron-builder (app-builder-lib requires ^7.5.7 and node-gyp requires ^7.5.4). tar >= 8.0.2 breaks node-gyp streaming extraction with `extract needs input or file`. electron-updater is the sole runtime dependency and does not use tar. This copy does not ship in ContextSpaceSetup.exe or the AppImage. Accepted by the owner on 2 Dec. Re-check when electron-builder and node-gyp support tar >= 8.0.2."
+    },
+    {
+      "id": "GHSA-jmj2-9c5q-vw73",
+      "expires": "2026-12-16",
+      "reason": "Desktop uses tar 7.5.24 (latest 7.x) only in devDependencies via electron-builder (app-builder-lib requires ^7.5.7 and node-gyp requires ^7.5.4). tar >= 8.0.2 breaks node-gyp streaming extraction with `extract needs input or file`. electron-updater is the sole runtime dependency and does not use tar. This copy does not ship in ContextSpaceSetup.exe or the AppImage. Accepted by the owner on 2 Dec. Re-check when electron-builder and node-gyp support tar >= 8.0.2."
+    },
+    {
+      "id": "GHSA-hqgx-p3r3-2cfg",
+      "expires": "2026-12-16",
+      "reason": "Desktop uses tar 7.5.24 (latest 7.x) only in devDependencies via electron-builder (app-builder-lib requires ^7.5.7 and node-gyp requires ^7.5.4). tar >= 8.0.2 breaks node-gyp streaming extraction with `extract needs input or file`. electron-updater is the sole runtime dependency and does not use tar. This copy does not ship in ContextSpaceSetup.exe or the AppImage. Accepted by the owner on 2 Dec. Re-check when electron-builder and node-gyp support tar >= 8.0.2."
+    },
+    {
+      "id": "GHSA-gvrf-jx37-rjv5",
+      "expires": "2026-12-16",
+      "reason": "Desktop uses tar 7.5.24 (latest 7.x) only in devDependencies via electron-builder (app-builder-lib requires ^7.5.7 and node-gyp requires ^7.5.4). tar >= 8.0.2 breaks node-gyp streaming extraction with `extract needs input or file`. electron-updater is the sole runtime dependency and does not use tar. This copy does not ship in ContextSpaceSetup.exe or the AppImage. Accepted by the owner on 2 Dec. Re-check when electron-builder and node-gyp support tar >= 8.0.2."
+    },
+    {
+      "id": "GHSA-6wwr-g865-f46r",
+      "expires": "2026-12-16",
+      "reason": "Desktop uses tar 7.5.24 (latest 7.x) only in devDependencies via electron-builder (app-builder-lib requires ^7.5.7 and node-gyp requires ^7.5.4). tar >= 8.0.2 breaks node-gyp streaming extraction with `extract needs input or file`. electron-updater is the sole runtime dependency and does not use tar. This copy does not ship in ContextSpaceSetup.exe or the AppImage. Accepted by the owner on 2 Dec. Re-check when electron-builder and node-gyp support tar >= 8.0.2."
+    },
+    {
+      "id": "GHSA-4pf9-5fpx-xmr6",
+      "expires": "2026-12-16",
+      "reason": "Desktop uses tar 7.5.24 (latest 7.x) only in devDependencies via electron-builder (app-builder-lib requires ^7.5.7 and node-gyp requires ^7.5.4). tar >= 8.0.2 breaks node-gyp streaming extraction with `extract needs input or file`. electron-updater is the sole runtime dependency and does not use tar. This copy does not ship in ContextSpaceSetup.exe or the AppImage. Accepted by the owner on 2 Dec. Re-check when electron-builder and node-gyp support tar >= 8.0.2."
+    },
+    {
+      "id": "GHSA-3wwj-8j6r-q339",
+      "expires": "2026-12-16",
+      "reason": "Desktop uses tar 7.5.24 (latest 7.x) only in devDependencies via electron-builder (app-builder-lib requires ^7.5.7 and node-gyp requires ^7.5.4). tar >= 8.0.2 breaks node-gyp streaming extraction with `extract needs input or file`. electron-updater is the sole runtime dependency and does not use tar. This copy does not ship in ContextSpaceSetup.exe or the AppImage. Accepted by the owner on 2 Dec. Re-check when electron-builder and node-gyp support tar >= 8.0.2."
+    },
+    {
+      "id": "GHSA-98v3-7xjr-fg83",
+      "expires": "2026-12-16",
+      "reason": "Desktop uses tar 7.5.24 (latest 7.x) only in devDependencies via electron-builder (app-builder-lib requires ^7.5.7 and node-gyp requires ^7.5.4). tar >= 8.0.2 breaks node-gyp streaming extraction with `extract needs input or file`. electron-updater is the sole runtime dependency and does not use tar. This copy does not ship in ContextSpaceSetup.exe or the AppImage. Accepted by the owner on 2 Dec. Re-check when electron-builder and node-gyp support tar >= 8.0.2."
+    },
+    {
+      "id": "GHSA-wpwg-r92p-fjjh",
+      "expires": "2026-12-16",
+      "reason": "Desktop uses tar 7.5.24 (latest 7.x) only in devDependencies via electron-builder (app-builder-lib requires ^7.5.7 and node-gyp requires ^7.5.4). tar >= 8.0.2 breaks node-gyp streaming extraction with `extract needs input or file`. electron-updater is the sole runtime dependency and does not use tar. This copy does not ship in ContextSpaceSetup.exe or the AppImage. Accepted by the owner on 2 Dec. Re-check when electron-builder and node-gyp support tar >= 8.0.2."
+    },
+    {
+      "id": "GHSA-rgjp-p5j7-w36x",
+      "expires": "2026-12-16",
+      "reason": "Desktop uses tar 7.5.24 (latest 7.x) only in devDependencies via electron-builder (app-builder-lib requires ^7.5.7 and node-gyp requires ^7.5.4). tar >= 8.0.2 breaks node-gyp streaming extraction with `extract needs input or file`. electron-updater is the sole runtime dependency and does not use tar. This copy does not ship in ContextSpaceSetup.exe or the AppImage. Accepted by the owner on 2 Dec. Re-check when electron-builder and node-gyp support tar >= 8.0.2."
+    },
+    {
+      "id": "GHSA-qv2w-fc3h-pm27",
+      "expires": "2026-12-16",
+      "reason": "Desktop uses tar 7.5.24 (latest 7.x) only in devDependencies via electron-builder (app-builder-lib requires ^7.5.7 and node-gyp requires ^7.5.4). tar >= 8.0.2 breaks node-gyp streaming extraction with `extract needs input or file`. electron-updater is the sole runtime dependency and does not use tar. This copy does not ship in ContextSpaceSetup.exe or the AppImage. Accepted by the owner on 2 Dec. Re-check when electron-builder and node-gyp support tar >= 8.0.2."
+    },
+    {
+      "id": "GHSA-p96f-8xj2-g85p",
+      "expires": "2026-12-16",
+      "reason": "Desktop uses tar 7.5.24 (latest 7.x) only in devDependencies via electron-builder (app-builder-lib requires ^7.5.7 and node-gyp requires ^7.5.4). tar >= 8.0.2 breaks node-gyp streaming extraction with `extract needs input or file`. electron-updater is the sole runtime dependency and does not use tar. This copy does not ship in ContextSpaceSetup.exe or the AppImage. Accepted by the owner on 2 Dec. Re-check when electron-builder and node-gyp support tar >= 8.0.2."
+    },
+    {
+      "id": "GHSA-mpg7-vg3p-wc3m",
+      "expires": "2026-12-16",
+      "reason": "Desktop uses tar 7.5.24 (latest 7.x) only in devDependencies via electron-builder (app-builder-lib requires ^7.5.7 and node-gyp requires ^7.5.4). tar >= 8.0.2 breaks node-gyp streaming extraction with `extract needs input or file`. electron-updater is the sole runtime dependency and does not use tar. This copy does not ship in ContextSpaceSetup.exe or the AppImage. Accepted by the owner on 2 Dec. Re-check when electron-builder and node-gyp support tar >= 8.0.2."
+    },
+    {
+      "id": "GHSA-ffhw-4r4q-5cwv",
+      "expires": "2026-12-16",
+      "reason": "Desktop uses tar 7.5.24 (latest 7.x) only in devDependencies via electron-builder (app-builder-lib requires ^7.5.7 and node-gyp requires ^7.5.4). tar >= 8.0.2 breaks node-gyp streaming extraction with `extract needs input or file`. electron-updater is the sole runtime dependency and does not use tar. This copy does not ship in ContextSpaceSetup.exe or the AppImage. Accepted by the owner on 2 Dec. Re-check when electron-builder and node-gyp support tar >= 8.0.2."
+    },
+    {
+      "id": "GHSA-7c32-79xj-j3jp",
+      "expires": "2026-12-16",
+      "reason": "Desktop uses tar 7.5.24 (latest 7.x) only in devDependencies via electron-builder (app-builder-lib requires ^7.5.7 and node-gyp requires ^7.5.4). tar >= 8.0.2 breaks node-gyp streaming extraction with `extract needs input or file`. electron-updater is the sole runtime dependency and does not use tar. This copy does not ship in ContextSpaceSetup.exe or the AppImage. Accepted by the owner on 2 Dec. Re-check when electron-builder and node-gyp support tar >= 8.0.2."
+    },
+    {
+      "id": "GHSA-72fp-85cc-g945",
+      "expires": "2026-12-16",
+      "reason": "Desktop uses tar 7.5.24 (latest 7.x) only in devDependencies via electron-builder (app-builder-lib requires ^7.5.7 and node-gyp requires ^7.5.4). tar >= 8.0.2 breaks node-gyp streaming extraction with `extract needs input or file`. electron-updater is the sole runtime dependency and does not use tar. This copy does not ship in ContextSpaceSetup.exe or the AppImage. Accepted by the owner on 2 Dec. Re-check when electron-builder and node-gyp support tar >= 8.0.2."
     },
     {
       "id": "GHSA-3g3m-2fjr-6pw4",

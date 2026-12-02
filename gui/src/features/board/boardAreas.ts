@@ -28,6 +28,7 @@ import {
 } from './workspaceFilesArea.js';
 import { buildQuestionAreas, placeQuestionAreas, type AnswerCounts, type AnswerView, type QuestionAnswerDto } from './questionsArea.js';
 import { resolveCommitContext } from './commitContext.js';
+import { bylineText } from './boardActions.js';
 import {
   areaCountItems,
   resolveCountTarget,
@@ -48,9 +49,12 @@ import {
   cardOrder,
   fileTypeOf,
   imageAlt,
+  isFolderFallback,
   isFresh,
   newestFirst,
   nodeResolver,
+  pictureName,
+  shortStepTitle,
   sidesBetween,
   uniqueId,
   type LaneCard,
@@ -81,7 +85,15 @@ export const stepsText = (data: { stepsDone: number; stepsTotal: number }) =>
 export const waitingText = (waiting: number) =>
   waiting === 1 ? 'Waits for you' : `${waiting} wait for you`;
 
-export type AreaPicture = { path: string; alt: string };
+export type AreaPicture = {
+  path: string;
+  alt: string;
+  title?: string;
+  card?: string;
+  stepKey?: string;
+  text?: string;
+  byline?: string;
+};
 export type AreaOpenStep = { key: string; text: string; done: boolean };
 
 /** The Areas that are not plan work: they have no steps to count, no progress bar and no "Now". */
@@ -215,6 +227,9 @@ export interface BoardArea {
   checkpointKey?: string;
   check?: string | null;
   proof?: PlanProof;
+  /** A checkpoint's own lines (why it exists) and its outcome, as the plan has them. */
+  detail?: string;
+  outcome?: string;
   data: AreaData;
   planItems?: { steps: PlanFileStep[]; decisions: PlanFileDecision[]; waitingKeys?: string[]; check?: string | null; proof?: PlanProof };
   documents: WorkDocument[];
@@ -315,6 +330,8 @@ export function buildBoardAreas({
     checkpointKey?: string;
     check?: string | null;
     proof?: PlanProof;
+    detail?: string;
+    outcome?: string;
     planItems?: { steps: PlanFileStep[]; decisions: PlanFileDecision[]; waitingKeys?: string[]; check?: string | null; proof?: PlanProof };
   };
 
@@ -343,6 +360,8 @@ export function buildBoardAreas({
       checkpointKey: cp.key,
       check: cp.check,
       proof: cp.proof,
+      ...(cp.detail ? { detail: cp.detail } : {}),
+      ...(cp.outcome ? { outcome: cp.outcome } : {}),
       planItems: { steps: cp.steps ?? [], decisions: cp.decisions ?? [], waitingKeys: areaWaitingKeys, check: cp.check, proof: cp.proof },
     });
   }
@@ -458,10 +477,20 @@ export function buildBoardAreas({
     ownerOf.set(areaId, areaId);
   }
 
+  // The Area that holds each plan item, by the item's key (its id on the database).
+  const itemToDraftId = new Map<string, string>();
+  for (const draft of drafts) {
+    if (draft.checkpointKey) itemToDraftId.set(draft.checkpointKey, draft.id);
+    for (const step of draft.planItems?.steps ?? []) itemToDraftId.set(step.key, draft.id);
+    for (const dec of draft.planItems?.decisions ?? []) itemToDraftId.set(dec.key, draft.id);
+  }
+
+  // On the database, a card linked to a plan item sits in that item's Area, whatever its `area` says. Without a known step, its `area` decides.
+  // On files a card's step is only a hint (the MCP tool stores one on a card it places by Board link), so there it never decides.
   for (const card of cardList) {
-    if (card.area && areaIds.has(card.area)) {
-      ownerOf.set(card.id, card.area);
-    }
+    const stepArea = plan?.store === 'database' && card.step ? itemToDraftId.get(card.step) : undefined;
+    if (stepArea) ownerOf.set(card.id, stepArea);
+    else if (card.area && areaIds.has(card.area)) ownerOf.set(card.id, card.area);
   }
 
   for (const doc of documents ?? []) {
@@ -502,8 +531,22 @@ export function buildBoardAreas({
     }
   }
 
+  // A commit that names a plan item (`Plan-Step: <id>`) belongs to the Area that holds it. Ids exist only on the database.
+  if (plan?.store === 'database') {
+    for (const repo of news?.commits ?? []) {
+      for (const commit of repo.commits ?? []) {
+        const draftId = (commit.steps ?? []).map((id) => itemToDraftId.get(id)).find((id) => id !== undefined);
+        if (!draftId) continue;
+        ownerOf.set(`commit:${repo.repo}:${commit.sha}`, draftId);
+        const commitNodeId = commitNodeMap.get(commit);
+        if (commitNodeId) ownerOf.set(commitNodeId, draftId);
+      }
+    }
+  }
+
   for (const repo of news?.commits ?? []) {
     for (const commit of repo.commits ?? []) {
+      if (ownerOf.has(`commit:${repo.repo}:${commit.sha}`)) continue;
       const shortSha = commit.sha.toLowerCase().slice(0, 7);
       const matchedDraftId = shaToDraftId.get(shortSha);
       if (matchedDraftId) {
@@ -759,7 +802,7 @@ export function buildBoardAreas({
     const rawDraftStepFiles = rawStepFilesByDraft.get(draft.id);
     const stepFiles: Record<string, GroupedWorkspaceFile[]> = {};
     const stepFileMemberIds: string[] = [];
-    const areaStepUniqueByPath = new Map<string, GroupedWorkspaceFile>();
+    const areaStepUniqueByPath = new Map<string, { file: GroupedWorkspaceFile; stepKey: string }>();
     if (rawDraftStepFiles) {
       for (const [stepKey, items] of rawDraftStepFiles.entries()) {
         const realOnStep = realFilePathsByStep.get(stepKey);
@@ -769,30 +812,60 @@ export function buildBoardAreas({
           for (const item of filtered) {
             stepFileMemberIds.push(stepWorkspaceFileNodeId(stepKey, item.path));
             if (!areaStepUniqueByPath.has(item.path)) {
-              areaStepUniqueByPath.set(item.path, item);
+              areaStepUniqueByPath.set(item.path, { file: item, stepKey });
             }
           }
         }
       }
     }
 
-    const uniqueExtraStepFiles = [...areaStepUniqueByPath.values()].filter((f) => !realFilePaths.has(f.path));
-    const uniqueExtraStepPictures = uniqueExtraStepFiles.filter((f) => f.group === 'pictures');
+    const uniqueExtraStepEntries = [...areaStepUniqueByPath.values()].filter((entry) => !realFilePaths.has(entry.file.path));
+    const uniqueExtraStepPictures = uniqueExtraStepEntries.filter((entry) => entry.file.group === 'pictures');
 
-    const fileCount = fileCards.length + uniqueExtraStepFiles.length;
+    const fileCount = fileCards.length + uniqueExtraStepEntries.length;
     const pictureCount = pictureCards.length + uniqueExtraStepPictures.length;
+    const stepTitleByKey = new Map((draft.kind === 'work' ? [] : (draft.planItems?.steps ?? [])).map((s) => [s.key, shortStepTitle(s.text)]));
     const extraPictureThumbs: AreaPicture[] = [...uniqueExtraStepPictures]
-      .sort((a, b) => (b.modifiedAt || '').localeCompare(a.modifiedAt || ''))
+      .sort((a, b) => (b.file.modifiedAt || '').localeCompare(a.file.modifiedAt || ''))
       .slice(0, Math.max(0, 3 - pictureCards.length))
-      .map((f) => ({
-        path: f.path,
-        alt: imageAlt({ title: f.name, description: f.folder, path: f.path }),
-      }));
+      .map(({ file, stepKey }) => {
+        const ownTitle = pictureName(file.path);
+        const stepTitle = stepTitleByKey.get(stepKey) ?? '';
+        return {
+          path: file.path,
+          alt: stepTitle ? `${ownTitle} · ${stepTitle}` : ownTitle,
+          title: ownTitle,
+          card: stepWorkspaceFileNodeId(stepKey, file.path),
+          stepKey,
+          text: stepTitle ? `In step: ${stepTitle}` : draft.title,
+        };
+      });
     const pictures: AreaPicture[] = [
-      ...pictureCards.slice(0, 3).map((c) => ({
-        path: c.path,
-        alt: imageAlt({ title: c.title, description: (c as { description?: string }).description ?? '', path: c.path ?? '' }),
-      })),
+      ...pictureCards.slice(0, 3).map((c) => {
+        const rawDesc = (c as { description?: string }).description ?? '';
+        const stepKey = c.step && stepTitleByKey.has(c.step) ? c.step : undefined;
+        const stepTitle = stepKey ? (stepTitleByKey.get(stepKey) ?? '') : '';
+        const baseAlt = imageAlt({ title: c.title, description: rawDesc, path: c.path ?? '' });
+        const rawFileName = (c.path ?? '').split(/[\\/]/).pop() ?? '';
+        const ownTitle = rawFileName && c.title.trim().toLowerCase() === rawFileName.toLowerCase()
+          ? pictureName(c.path ?? '')
+          : c.title;
+        const altBase = rawFileName && baseAlt.toLowerCase() === rawFileName.toLowerCase() ? pictureName(c.path ?? '') : baseAlt;
+        const hasRealDesc = rawDesc.trim() !== '' && baseAlt !== c.title;
+        const alt = !hasRealDesc && stepTitle ? `${altBase} · ${stepTitle}` : altBase;
+        const trimmedDesc = rawDesc.trim();
+        const realDesc = trimmedDesc && !isFolderFallback(trimmedDesc, c.path ?? '') ? trimmedDesc : '';
+        const text = realDesc || (stepTitle ? `In step: ${stepTitle}` : draft.title);
+        return {
+          path: c.path,
+          alt,
+          title: ownTitle,
+          card: c.id,
+          ...(stepKey ? { stepKey } : {}),
+          ...(text ? { text } : {}),
+          byline: bylineText(c),
+        };
+      }),
       ...extraPictureThumbs,
     ];
 
@@ -811,6 +884,7 @@ export function buildBoardAreas({
           sha: commit.sha,
           plan,
           board,
+          trailerSteps: commit.steps,
         });
         const pictures = commitCtx.pictures.slice(0, 3).map((pic) => ({
           path: pic.path,
@@ -939,6 +1013,8 @@ export function buildBoardAreas({
       checkpointKey: draft.checkpointKey,
       check: draft.check,
       proof: draft.proof,
+      ...(draft.detail ? { detail: draft.detail } : {}),
+      ...(draft.outcome ? { outcome: draft.outcome } : {}),
       data,
       planItems: draft.planItems,
       documents: p.documents,
@@ -2153,5 +2229,5 @@ export function overviewEdges(areas: BoardArea[], nodes: OverviewNode[], links: 
   return edges;
 }
 
-export { READABLE_ZOOM, ROW_SIZE, WAITING_ROW, areaBoardLayout, areaLayout, areaOpenInfo, areaPlace, areaRowIds, areaRowOf, areaRows, areaStage, areaView } from './boardRows.js';
+export { READABLE_ZOOM, ROW_SIZE, areaBoardLayout, areaLayout, areaOpenInfo, areaPlace, areaRowIds, areaRowOf, areaRows, areaStage, areaView } from './boardRows.js';
 export type { AreaBoardLayoutOptions, AreaRow, AreaStage, LooseTab } from './boardRows.js';

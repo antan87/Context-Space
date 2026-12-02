@@ -44,6 +44,24 @@ test('shows ownership and deletion boundaries without checking tool registries',
   await expect(page.getByRole('heading', { name: 'Data and privacy', exact: true })).toBeVisible();
   await page.getByText('ContextSpace chat and approvals', { exact: true }).click();
   await expect(page.getByText('Workspace deletion does not clear the global chat store.', { exact: false })).toBeVisible();
+  const authoredCard = page.locator('details').filter({ hasText: 'Briefs, assignments, plan and board' });
+  await authoredCard.locator('summary').click();
+  await expect(authoredCard).toContainText('.contextspace/workspace.db');
+  await expect(authoredCard).toContainText('contextspace-board.json');
+  await expect(authoredCard).toContainText('.contextspace/backups/');
+  await expect(authoredCard).toContainText('7 verified daily SQLite backups');
+  await expect(authoredCard).toContainText('ctxspace plan restore');
+  await expect(authoredCard).toContainText('change history (newest 5,000 rows plus all rows from the last 30 days)');
+  await expect(authoredCard).toContainText('ctxspace news seen/pending');
+  await expect(authoredCard).toContainText('omitting canvas positions, the active Now step, per-row rev, change history, seen state, drafts, and check runs');
+  const draftsCard = page.locator('details').filter({ hasText: 'Unsaved brief and document drafts' });
+  await draftsCard.locator('summary').click();
+  await expect(draftsCard).toContainText('<brand-home>/document-drafts/');
+  await expect(draftsCard).toContainText('2 MiB');
+  const locationsCard = page.locator('details').filter({ hasText: 'Local profile locations' });
+  await locationsCard.locator('summary').click();
+  await expect(locationsCard.getByText('documentDrafts', { exact: true })).toBeVisible();
+  await expect(locationsCard.getByText(path.join(root, 'document-drafts'), { exact: true })).toBeVisible();
   expect(toolChecks).toBe(0);
   await page.screenshot({ path: testInfo.outputPath('data-guide.png'), fullPage: true });
   await page.getByRole('button', { name: 'Check Now' }).click();
@@ -51,6 +69,14 @@ test('shows ownership and deletion boundaries without checking tool registries',
 });
 
 test('removes sections from a captured report and downloads exactly the reviewed bytes', async ({ page }, testInfo) => {
+  await fs.mkdir(path.join(root, '.contextspace', 'backups'), { recursive: true });
+  await fs.mkdir(path.join(root, '.contextspace', 'drafts'), { recursive: true });
+  await fs.mkdir(path.join(root, 'document-drafts', 'ws'), { recursive: true });
+  await fs.writeFile(path.join(root, '.contextspace', 'workspace.db'), canary);
+  await fs.writeFile(path.join(root, '.contextspace', 'backups', 'workspace-2026-12-01.db'), canary);
+  await fs.writeFile(path.join(root, '.contextspace', 'drafts', 'plan-draft.md'), canary);
+  await fs.writeFile(path.join(root, 'contextspace-data.json'), canary);
+  await fs.writeFile(path.join(root, 'document-drafts', 'ws', 'doc.json'), canary);
   let collections = 0;
   page.on('request', request => { if (request.url().endsWith('/api/diagnostics/preview')) collections++; });
   await page.goto('/#/settings');

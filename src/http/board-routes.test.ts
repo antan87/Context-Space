@@ -10,6 +10,8 @@ import { BOARD_FILE } from '../core/board.js';
 import { LocalStorageAdapter } from '../core/adapters/local-storage.js';
 import { setActiveStorageProvider } from '../core/adapters/registry.js';
 import { BOARD_EVENTS_FILE, SCREEN_EVENTS_FILE, listBoardEvents } from '../core/screen-events.js';
+import { changePlanFile } from '../core/plan-file-store.js';
+import { setDone } from '../core/plan-file.js';
 
 vi.mock('node:fs/promises', { spy: true });
 
@@ -30,6 +32,10 @@ describe('board routes', () => {
   };
   const note = (title: string, extra: Record<string, unknown> = {}) => ({ op: 'add_card', kind: 'note', title, ...extra });
   const stored = async () => JSON.parse(await fs.readFile(path.join(root, BOARD_FILE), 'utf8'));
+  const historyUrl = '/api/workspace/canvas/board/history';
+  const undo = (body: unknown) => app.request(`${historyUrl}/undo`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+  });
 
   beforeEach(async () => {
     storage = new LocalStorageAdapter();
@@ -49,6 +55,72 @@ describe('board routes', () => {
   it('reads an empty board for a workspace that has none', async () => {
     expect(await get()).toEqual({ status: 200, body: { version: 1, revision: 0, cards: [], links: [], positions: {} } });
     await expect(fs.access(path.join(root, BOARD_FILE))).rejects.toThrow();
+  });
+
+  it('reads both file logs, filters finished work against the current plan, and refuses file Undo', async () => {
+    await fs.writeFile(path.join(root, 'PLAN.md'), '# Plan\n\n- [ ] Ship CSV\n- [ ] Write docs\n');
+    await get();
+    const change = (key: string, done: boolean) => changePlanFile(root, (text) => setDone(text, key, done), { by: 'claude' });
+    await change('ship-csv', true);
+    await change('write-docs', true);
+    await change('ship-csv', false);
+    await post({ changes: [note('Export sample')] });
+    const response = await app.request(historyUrl);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(await response.json()).toMatchObject({
+      store: 'file', finished: [{ key: 'write-docs', text: 'Write docs' }],
+      entries: expect.arrayContaining([
+        { at: expect.any(String), by: 'user', kind: 'board', revision: 1, reversible: false, summary: 'Added card Export sample' },
+        { at: expect.any(String), by: 'claude', kind: 'plan', reversible: false, summary: 'Reopened Ship CSV' },
+      ]),
+    });
+    expect((await (await app.request(`${historyUrl}?limit=0`)).json()).entries).toHaveLength(1);
+    expect((await (await app.request(`${historyUrl}?limit=`)).json()).entries).toHaveLength(4);
+    const refused = await undo({ seq: 1, dbId: 'old' });
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ error: expect.stringMatching(/file-backed/i), code: 'file_backed' });
+  });
+
+  it('skips malformed plan history records and keeps valid finished work', async () => {
+    await fs.writeFile(path.join(root, 'PLAN.md'), '# Plan\n\n- [x] Write docs\n');
+    const dir = path.join(root, '.contextspace');
+    await fs.mkdir(dir);
+    const valid = { at: '2026-09-28T10:00:00.000Z', by: 'claude', action: 'ticked', kind: 'step', key: 'write-docs', text: 'Write docs' };
+    const invalid = [
+      null, 42, {}, { action: 'edited' }, { ...valid, action: 'toString' },
+      { ...valid, at: 'yesterday' }, { ...valid, at: undefined }, { ...valid, at: 123 },
+      { ...valid, by: '' }, { ...valid, text: 42 }, { ...valid, key: null }, { ...valid, kind: 'heading' },
+    ];
+    await fs.writeFile(path.join(dir, 'plan-changes.jsonl'), ['{broken', ...invalid.map((line) => JSON.stringify(line)), JSON.stringify(valid)].join('\n') + '\n');
+
+    const response = await app.request(historyUrl);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      store: 'file',
+      finished: [valid],
+      entries: [{ at: valid.at, by: valid.by, kind: 'plan', summary: 'Finished Write docs', reversible: false }],
+    });
+  });
+
+  it('reads archived file-backed history without creating plan tracking files', async () => {
+    await fs.writeFile(path.join(root, 'PLAN.md'), '# Plan\n\n- [x] Write docs\n');
+    await fs.writeFile(path.join(root, 'contextspace.json'), manifest({ archivedAt: '2026-09-28T10:00:00.000Z' }));
+
+    const response = await app.request(historyUrl);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ store: 'file', finished: [], entries: [] });
+    for (const file of ['plan-seen.json', 'plan-changes.jsonl']) {
+      await expect(fs.stat(path.join(root, '.contextspace', file))).rejects.toMatchObject({ code: 'ENOENT' });
+    }
+  });
+
+  it.each([
+    [{ seq: 0, dbId: 'generation' }, 400],
+    [{ seq: 1, dbId: '' }, 400],
+    [{ seq: 1, dbId: 'generation', by: 'claude' }, 400],
+    [{ seq: 1, dbId: 'x'.repeat(4096) }, 413],
+  ])('validates the Undo body before attempting a write (%j)', async (body, status) => {
+    expect((await undo(body)).status).toBe(status);
   });
 
   it('applies changes as the user, in order, and returns the new board with what each made', async () => {

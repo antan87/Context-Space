@@ -182,12 +182,9 @@ describe('board node golden markup', () => {
     expect({ text, codeMatches, codeChanged, picture, pictureMissing, diagram }).toMatchSnapshot();
   });
 
-  it('step: BoardRowHead prominent, regular step, static done step, and tabbed row', () => {
-    const prominent = render('step.prominent');
-    const regular = render('step.regular');
-    const staticDone = render('step.staticDone');
+  it('step: BoardRowHead tabbed row (the steps of the plan are read as a story now, not as row headers)', () => {
     const tabbed = render('step.tabbed');
-    expect({ prominent, regular, staticDone, tabbed }).toMatchSnapshot();
+    expect({ tabbed }).toMatchSnapshot();
   });
 
   it('fold: BoardFoldRow folded step row', () => {

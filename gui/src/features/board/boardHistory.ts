@@ -1,0 +1,75 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ApiError, apiFetch } from '../../lib/api/client.js';
+import { progressFactsKey } from '../../lib/api/queries.js';
+import { planFileKey } from '../plan/planFile.js';
+import { newsKey } from '../plan/whatsNew.js';
+import type { BoardArea } from './boardAreas.js';
+import { boardKey } from './boardData.js';
+
+export interface FinishedBoardItem {
+  key: string;
+  kind: 'checkpoint' | 'step' | 'decision';
+  text: string;
+  by: string;
+  at: string;
+}
+
+interface HistorySummary {
+  kind: string;
+  by: string;
+  at: string;
+  summary: string;
+  revision?: number;
+}
+
+interface UndoPosition { seq: number; dbId: string }
+
+export interface DatabaseHistoryEntry extends HistorySummary, UndoPosition {
+  revision: number;
+  reversible: boolean;
+  undoneBy: number | null;
+}
+
+export type BoardHistory = { finished: FinishedBoardItem[] } & (
+  | { store: 'database'; dbId: string; revision: number; entries: DatabaseHistoryEntry[] }
+  | { store: 'file'; entries: Array<HistorySummary & { reversible: false }> }
+);
+
+export function finishedAreaOf(areas: Array<Pick<BoardArea, 'id' | 'checkpointKey' | 'planItems'>>, item: FinishedBoardItem): string | undefined {
+  return areas.find((area) => {
+    if (item.kind === 'checkpoint') return area.checkpointKey === item.key;
+    if (item.kind === 'step') return area.planItems?.steps.some((step) => step.key === item.key);
+    return area.planItems?.decisions.some((decision) => decision.key === item.key);
+  })?.id;
+}
+
+export const boardHistoryKey = (workspace: string) => ['board-history', workspace] as const;
+const historyUrl = (workspace: string) => `/api/workspace/${encodeURIComponent(workspace)}/board/history`;
+
+export function useBoardHistory(workspace: string, { enabled }: { enabled: boolean }) {
+  return useQuery({
+    queryKey: boardHistoryKey(workspace),
+    queryFn: ({ signal }) => apiFetch<BoardHistory>(historyUrl(workspace), { signal }),
+    enabled,
+  });
+}
+
+export function useUndoBoardChange(workspace: string) {
+  const queryClient = useQueryClient();
+  const currentKeys = [boardHistoryKey(workspace), boardKey(workspace), planFileKey(workspace)];
+  const refresh = (keys: ReadonlyArray<readonly unknown[]>) => {
+    for (const queryKey of keys) void queryClient.invalidateQueries({ queryKey });
+  };
+  return useMutation({
+    mutationFn: ({ seq, dbId }: DatabaseHistoryEntry) => apiFetch<{ ok: true; seq: number; undid: number; summary: string }>(
+      `${historyUrl(workspace)}/undo`, { method: 'POST', body: JSON.stringify({ seq, dbId }) },
+    ),
+    onSuccess: () => refresh([
+      ...currentKeys, newsKey(workspace), ['workspace-work', workspace], ['workspace-lifecycle', workspace],
+      ['needs-you'], progressFactsKey(workspace),
+    ]),
+    onError: (error) => {
+      if (error instanceof ApiError && error.status === 409) refresh(currentKeys);
+    },
+  });
+}

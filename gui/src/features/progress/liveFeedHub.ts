@@ -16,6 +16,7 @@ import { API_BASE } from '../../lib/apiBase.js';
 import { progressFactsKey } from '../../lib/api/queries.js';
 import type { LiveEvent, ScreenEvent } from '../../types.js';
 import { boardKey, workspaceFilesKey, type BoardView } from '../board/boardData.js';
+import { boardHistoryKey, type BoardHistory } from '../board/boardHistory.js';
 import { planDraftsKey } from '../plan/planDrafts.js';
 import { planFileKey, type PlanFileView } from '../plan/planFile.js';
 import { newsKey, recentCommitsKey, type RecentCommits } from '../plan/whatsNew.js';
@@ -63,6 +64,16 @@ export function createLiveFeedHub(connect: (options: ScreenFeedOptions) => { clo
       entry.timers[slot] = setTimeout(run, REFRESH_DELAY_MS);
     };
     const invalidate = (queryKey: readonly unknown[]) => { void queryClient.invalidateQueries({ queryKey }); };
+    const refreshHistory = () => {
+      const queryKey = boardHistoryKey(workspace);
+      const state = queryClient.getQueryState(queryKey);
+      if (state?.fetchStatus === 'fetching' && state.data === undefined) {
+        // Invalidation alone reuses a cold fetch, even if its snapshot predates this event.
+        void queryClient.cancelQueries({ queryKey }).then(() => invalidate(queryKey));
+      } else {
+        invalidate(queryKey);
+      }
+    };
 
     entry.close = connect({
       url: (since) => streamUrl(workspace, since),
@@ -70,7 +81,10 @@ export function createLiveFeedHub(connect: (options: ScreenFeedOptions) => { clo
         if (live.type === 'board') {
           // An AI that arranges the board sends a burst of changes; they are read together. A board event says nothing the
           // strip shows, so it does not ask for fresh progress facts.
-          later(0, () => invalidate(boardKey(workspace)));
+          later(0, () => {
+            invalidate(boardKey(workspace));
+            refreshHistory();
+          });
           return;
         }
         if (live.type === 'files') {
@@ -100,6 +114,7 @@ export function createLiveFeedHub(connect: (options: ScreenFeedOptions) => { clo
         if (live.type === 'plan') {
           if (queryClient.getQueryData<PlanFileView>(planFileKey(workspace))?.store === 'database') invalidate(planDraftsKey(workspace));
           for (const queryKey of [planFileKey(workspace), newsKey(workspace), recentCommitsKey(workspace), ['workspace-work', workspace], ['workspace-lifecycle', workspace], ['needs-you']]) invalidate(queryKey);
+          refreshHistory();
         }
         if (live.type === 'screen') {
           const events = addScreenEvent(entry.state.events, live.event);
@@ -116,9 +131,11 @@ export function createLiveFeedHub(connect: (options: ScreenFeedOptions) => { clo
           invalidate(boardKey(workspace));
           const plan = queryClient.getQueryData<PlanFileView>(planFileKey(workspace));
           const board = queryClient.getQueryData<BoardView>(boardKey(workspace));
-          if (plan?.store === 'database' || board?.dbId !== undefined) {
+          const history = queryClient.getQueryData<BoardHistory>(boardHistoryKey(workspace));
+          if (plan?.store === 'database' || board?.dbId !== undefined || history?.store === 'database') {
             invalidate(planFileKey(workspace));
             invalidate(planDraftsKey(workspace));
+            refreshHistory();
           }
         }
       },

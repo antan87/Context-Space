@@ -298,11 +298,3 @@ function syncDerived(db: DatabaseSync, rec: Recorder, b: DocBlock, by: string, a
     }
   }
 }
-
-/** Recomputes section_id and checkpoint_id for the whole document (used after an undo). */
-export function refreshDerived(db: DatabaseSync): void {
-  const doc = loadDoc(db);
-  recomputeDerived(doc.blocks);
-  const stmt = db.prepare('UPDATE blocks SET section_id = ?, checkpoint_id = ? WHERE id = ?');
-  for (const b of doc.blocks) stmt.run(b.section_id, b.checkpoint_id, b.id);
-}

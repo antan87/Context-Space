@@ -1,14 +1,16 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { ChevronLeft, CircleHelp, Search } from 'lucide-react';
 
-import { Button } from '../../components/ui/button.js';
-import { IconButton } from '../../components/ui/icon-button.js';
-import { Popover, PopoverPopup } from '../../components/ui/popover.js';
+import { Button, IconButton, Popover, PopoverPopup } from '../../design/index.js';
 import { cn } from '../../lib/utils.js';
 import { newsHeading, type WhatsNewView } from '../plan/whatsNew.js';
 import type { NewsLine, NowLineParts } from './nowLine.js';
+import { BoardHistoryPopover } from './BoardHistoryPopover.js';
+import type { FinishedBoardItem } from './boardHistory.js';
 
 export interface BoardNowLineProps {
+  workspaceId: string;
+  active?: boolean;
   parts: NowLineParts;
   /** The news list the "N new" part opens, with the lines that go somewhere. */
   news?: WhatsNewView;
@@ -21,6 +23,8 @@ export interface BoardNowLineProps {
   onNewsLine: (line: NewsLine) => void;
   returnNewsLine?: { key: string; sequence: number };
   onSearch: () => void;
+  areaForFinished: (item: FinishedBoardItem) => string | undefined;
+  onFinishedJump: (areaId: string) => void;
 }
 
 /** The room the step keeps, in px, where the line has it: the Area's name gives way first, then who and when. */
@@ -33,8 +37,9 @@ const PART = 'nodrag nopan inline-flex min-h-6 min-w-0 shrink-0 cursor-pointer i
  * search. Each part is a button that goes there. The step's words give way first, then the Area's name, then who and when; the question
  * count, the news count and search stay at any width.
  */
-export function BoardNowLine({ parts, news, newsLines, readOnly = false, gotIt, back, onNow, onQuestion, onNewsLine, onSearch, returnNewsLine }: BoardNowLineProps) {
+export function BoardNowLine({ workspaceId, active = true, parts, news, newsLines, readOnly = false, gotIt, back, onNow, onQuestion, onNewsLine, onSearch, returnNewsLine, areaForFinished, onFinishedJump }: BoardNowLineProps) {
   const [newsOpen, setNewsOpen] = useState(false);
+  const showNews = active && newsOpen;
   const newsButton = useRef<HTMLButtonElement>(null);
   const newsList = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -43,12 +48,15 @@ export function BoardNowLine({ parts, news, newsLines, readOnly = false, gotIt, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [returnNewsLine]);
   useLayoutEffect(() => {
-    if (!newsOpen || !returnNewsLine) return;
+    if (!active && newsOpen) setNewsOpen(false);
+  }, [active, newsOpen]);
+  useLayoutEffect(() => {
+    if (!showNews || !returnNewsLine) return;
     const frame = requestAnimationFrame(() => {
       Array.from(newsList.current?.querySelectorAll('button') ?? []).find((button) => button.dataset.newsKey === returnNewsLine.key)?.focus({ preventScroll: true });
     });
     return () => cancelAnimationFrame(frame);
-  }, [newsOpen, returnNewsLine]);
+  }, [showNews, returnNewsLine]);
   const isNow = parts.word === 'Now';
   // What shows beside the step: 0 the Area and who, 1 who only, 2 neither, 3 neither and the question as its count. Each is tried in turn until the step has its room.
   const [level, setLevel] = useState<0 | 1 | 2 | 3>(0);
@@ -99,7 +107,7 @@ export function BoardNowLine({ parts, news, newsLines, readOnly = false, gotIt, 
           {parts.who && level < 2 && <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground" data-testid="board-now-who">{parts.who}</span>}
         </button>
       ) : (
-        <span className="px-1.5 text-[13px] text-muted-foreground">Nothing open in the plan</span>
+        <span className="min-w-0 truncate px-1.5 text-[13px] text-muted-foreground">Nothing open in the plan</span>
       )}
       <span className="min-w-0 flex-1" />
       {parts.waiting > 0 && (
@@ -109,8 +117,8 @@ export function BoardNowLine({ parts, news, newsLines, readOnly = false, gotIt, 
         </button>
       )}
       {parts.news > 0 && news && (
-        <Popover open={newsOpen} onOpenChange={setNewsOpen}>
-          <button ref={newsButton} type="button" data-testid="board-now-news" aria-expanded={newsOpen} aria-haspopup="dialog" onClick={() => setNewsOpen((open) => !open)} className={cn(PART, 'font-medium text-foreground')}>
+        <Popover open={showNews} onOpenChange={setNewsOpen}>
+          <button ref={newsButton} type="button" data-testid="board-now-news" aria-expanded={showNews} aria-haspopup="dialog" onClick={() => setNewsOpen((open) => !open)} className={cn(PART, 'font-medium text-foreground')}>
             {parts.news} new
           </button>
           <PopoverPopup anchor={newsButton} align="end" className="w-[min(26rem,calc(100vw-1.5rem))]" viewportClassName="py-2 [--viewport-inline-padding:--spacing(2)]">
@@ -138,6 +146,7 @@ export function BoardNowLine({ parts, news, newsLines, readOnly = false, gotIt, 
         </Popover>
       )}
       <IconButton label="Search the board" shortcut="/" icon={<Search aria-hidden="true" />} onClick={onSearch} className="nodrag nopan shrink-0" />
+      <BoardHistoryPopover key={workspaceId} workspaceId={workspaceId} active={active} readOnly={readOnly} areaForFinished={areaForFinished} onFinishedJump={onFinishedJump} />
     </div>
   );
 }

@@ -3,7 +3,7 @@
  * The plan as markdown text, both ways.
  *
  * `exportPlanMarkdown` returns the header line and then the blocks verbatim, with `<!-- id -->` at the end of each item
- * and heading line. It only returns text; publishing it to `PLAN.md` is a later slice.
+ * and heading line; `core/workspace-db-exports` publishes it to `PLAN.md` and `contextspace-data.json`.
  *
  * `importPlanText` fills an EMPTY database from plan text (what the migration and the tests start from). It is not a
  * hand-edit import: that merges three ways and lives with publication.
@@ -128,5 +128,3 @@ async function importLocked(db: WorkspaceDb, source: string, options: { by: stri
 function sqliteDeferForeignKeys(db: WorkspaceDb): void {
   db.sqlite.exec('PRAGMA defer_foreign_keys = ON');
 }
-
-export const planTrailingNewline = (db: WorkspaceDb): boolean => getMeta(db.sqlite, 'trailing_newline') !== '0';

@@ -111,7 +111,7 @@ export async function assertPathIsNotLink(targetPath: string): Promise<void> {
   }
 }
 
-async function safeRename(source: string, destination: string): Promise<void> {
+async function safeRename(source: string, destination: string, renameOnly = false): Promise<void> {
   const maxAttempts = 12;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
@@ -123,7 +123,7 @@ async function safeRename(source: string, destination: string): Promise<void> {
         await new Promise((resolve) => setTimeout(resolve, attempt * 15));
         continue;
       }
-      if (code === 'EPERM' || code === 'EACCES' || code === 'EBUSY') {
+      if (!renameOnly && (code === 'EPERM' || code === 'EACCES' || code === 'EBUSY')) {
         await fs.copyFile(source, destination);
         await fs.unlink(source).catch(() => {});
         return;
@@ -138,7 +138,7 @@ export async function atomicWriteFile(
   data: string | Uint8Array,
   beforeCommit?: () => Promise<void>,
   /** The permission bits the new file gets (the file it replaces keeps none of its own: it is a new file). */
-  options: { mode?: number } = {},
+  options: { mode?: number; renameOnly?: boolean } = {},
 ): Promise<void> {
   await fs.mkdir(path.dirname(filePath), { recursive: true });
   const tempPath = `${filePath}.tmp-${process.pid}-${randomUUID()}`;
@@ -151,7 +151,7 @@ export async function atomicWriteFile(
       await fs.chmod(tempPath, options.mode).catch((error: unknown) => debugLog('fs-safety', `could not keep the mode of ${filePath}`, error));
     }
     await beforeCommit?.();
-    await safeRename(tempPath, filePath);
+    await safeRename(tempPath, filePath, options.renameOnly);
   } catch (error) {
     await fs.unlink(tempPath).catch(() => {});
     throw error;

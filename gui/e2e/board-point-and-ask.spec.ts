@@ -1,5 +1,6 @@
 import { devices, type Locator, type Page } from '@playwright/test';
 import { test, expect } from './fixtures';
+import { showStoryCard } from './boardHelpers';
 import { boardFile, boardFileCard, checkpoint, planFile, step, whatsNew } from './planData';
 import type { LineNote } from '../src/features/board/lineNotes';
 
@@ -38,6 +39,7 @@ async function setup(page: Page, options: { notes?: LineNote[]; content?: string
 }
 async function open(page: Page, title = 'Sample code') {
   await page.locator('.board-overview-plane button.board-area').filter({ hasText: 'Reader work' }).click();
+  await showStoryCard(page, page.getByRole('button', { name: `Open ${title}`, exact: true })); // AS1: shown with its entry of the Area's story
   await page.getByRole('button', { name: `Open ${title}`, exact: true }).click();
   await expect(reader(page).locator('[data-reader-lines]')).toBeVisible();
 }

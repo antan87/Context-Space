@@ -1,4 +1,5 @@
 import { test, expect, type Page } from './fixtures';
+import { showStoryCard } from './boardHelpers';
 import { boardFile, boardFileCard, boardNote, checkpoint, planFile, step, whatsNew } from './planData';
 
 /**
@@ -129,12 +130,13 @@ for (const size of [{ width: 1280, height: 800 }, { width: 1100, height: 700 }])
         await stepIntoArea(page);
         await expect(button).toBeVisible();
         const card = page.locator('[data-uncommitted]');
+        await showStoryCard(page, card); // AS1: the work not committed is with what is tied to no step
         await expect(card).toBeVisible();
         await expect(card).toContainText('3 files changed');
         await expect(card).toContainText('+47 −11');
         await expect(card).toContainText('handler.ts');
         await expect(card).not.toContainText('abc1234');
-        await expect(page.locator('.react-flow__node-commit')).toHaveCount(2);
+        await expect(page.locator('[data-node-type="commit"]')).toHaveCount(2);
 
         await card.getByRole('button', { name: /3 files changed in Review/ }).click();
         const win = windowOf(page);
@@ -651,6 +653,7 @@ test.describe('keys belong to the window while it is open', () => {
     await page.route('**/api/workspace/demo/documents/preview?*', (route) => route.fulfill({ json: { name: 'docs/guide.md', kind: 'markdown', content: '# Guide\n\nSome text.', size: 20, modifiedAt: new Date().toISOString() } }));
     await openBoard(page, 'split');
     await stepIntoArea(page);
+    await showStoryCard(page, page.getByRole('button', { name: 'Open Reading page' })); // AS1: shown with its entry of the story
     await page.getByRole('button', { name: 'Open Reading page' }).click();
     const reader = page.getByRole('region', { name: 'Reader' });
     await expect(reader).toBeVisible();
@@ -930,6 +933,7 @@ test.describe('two repositories in one workspace', () => {
     // Verify uncommitted cards for both repos exist
     const uncommittedApi = page.locator('[data-uncommitted^="uncommitted:api"]');
     const uncommittedWeb = page.locator('[data-uncommitted^="uncommitted:web"]');
+    await showStoryCard(page, uncommittedApi); // AS1: the work not committed is with what is tied to no step
     await expect(uncommittedApi).toBeVisible();
     await expect(uncommittedWeb).toBeVisible();
     await expect(uncommittedApi).toContainText('2 files changed');
@@ -982,8 +986,8 @@ test.describe('two repositories in one workspace', () => {
       },
     });
     await win.getByRole('button', { name: 'Back to the Board' }).click();
-    await expect(page.locator('.react-flow__node-commit').filter({ hasText: 'New API commit' })).toBeVisible();
-    await expect(page.locator('.react-flow__node-commit').filter({ hasText: 'New web commit' })).toBeVisible();
+    await expect(page.locator('[data-node-type="commit"]').filter({ hasText: 'New API commit' })).toBeVisible();
+    await expect(page.locator('[data-node-type="commit"]').filter({ hasText: 'New web commit' })).toBeVisible();
   });
 
   test('with one editable repo and one read-only reference repo, only editable repo is committable', async ({ page }) => {

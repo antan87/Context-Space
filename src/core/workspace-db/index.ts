@@ -3,8 +3,9 @@
  * The workspace database: the Board's plan, cards, links and history in one SQLite file, in a shape AIs can read.
  * This index is the only import other code uses; the files beside it are private to the module.
  *
- * `ctxspace plan migrate` (core/plan-migrate) builds it and puts it in place. The app reads and writes it through
- * core/workspace-db-app, plan-db-app and board-db-app (DB3b); the command line and MCP follow in DB3c.
+ * New workspaces start on the database, and `ctxspace plan migrate` (core/plan-migrate) moves file-backed workspaces
+ * into it. The app (`core/workspace-db-app`, `core/plan-db-app`, `core/board-db-app`), CLI (`ctxspace plan`,
+ * `ctxspace news`, `ctxspace note`), and MCP (`read_plan`, `change_plan`, `board_*`) all read and write it.
  */
 
 export { openWorkspaceDb, openWorkspaceDbAsync, createWorkspaceDb, dbFilePath, getMeta, setMeta, readRevision, readDbId, beginImmediate, commitTransaction, withSnapshot, readWithRetry, validateWorkspaceSchema, WORKSPACE_MARKER, SCHEMA_VERSION, SERVER_BUSY_MS, CLI_BUSY_MS } from './connection.js';

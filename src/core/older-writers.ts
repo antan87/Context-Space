@@ -20,7 +20,6 @@
 import { execFile } from 'node:child_process';
 import { launcherEntry } from './workspace-tools.js';
 import { existsSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync } from 'node:fs';
-import * as os from 'node:os';
 import * as path from 'node:path';
 
 export interface OlderWriter {
@@ -295,6 +294,3 @@ export async function findOlderWriters(root: string, deps: OlderWriterDeps = def
   }
   return found;
 }
-
-/** For messages: the user's home folder shortened to ~. */
-export const shortPath = (p: string): string => { const home = os.homedir(); return home && p.startsWith(home + path.sep) ? `~${p.slice(home.length)}` : p; };

@@ -23,7 +23,7 @@ import { changePlanFile, clearPlanNow, movePlanToFile, readPlanFile, runPlanChec
 import { migrateWorkspace, restoreWorkspace } from './plan-migrate.js';
 import { markSeen, NewsChangedError, whatsNew } from './whats-new.js';
 import { SWITCH_FILE, WorkspaceMovedError, readSwitch } from './workspace-db-switch.js';
-import { closeAppDb, readAppDb } from './workspace-db-app.js';
+import { closeAppDb, readAppDb, restoreBackupForApp } from './workspace-db-app.js';
 import * as appDb from './workspace-db-app.js';
 import * as locks from './locks.js';
 import * as attention from './attention.js';
@@ -39,10 +39,10 @@ import { buildContextContent } from '../generators/base.js';
 import { loadFeatureConfig } from './workspace.js';
 import { advanceLifecycleStep, readWorkspaceLifecycle } from './lifecycle.js';
 import { answerChatQuestionsInPlan } from './plan-questions.js';
-import { planDbParts, readPlanDb } from './plan-db-app.js';
+import { applyForApp, planDbParts, readPlanDb } from './plan-db-app.js';
 import { changePlan } from './plan.js';
 import { generateContextFiles } from '../generators/index.js';
-import { dbFilePath, ID_PATTERN, listBlocks, WorkspaceDbError } from './workspace-db/index.js';
+import { dbFilePath, getItem, ID_PATTERN, listBackups, listBlocks, maybeBackup, WorkspaceDbError } from './workspace-db/index.js';
 import { dbPollToken } from './screen-events.js';
 import { renderPlanFileInstructions } from './plan-file-text.js';
 import { askCommand } from '../commands/ask.js';
@@ -977,7 +977,7 @@ describe('moved CLI and MCP entry points', () => {
     const feature = (await loadFeatureConfig(root))!;
     const rendered = await buildContextContent({ feature, repos: [], analysis: new Map() });
     const moved = rendered.match(/## Plan[\s\S]*?(?=\n\n## Where to look)/)![0];
-    expect(Buffer.byteLength(moved)).toBeLessThanOrEqual(1400);
+    expect(Buffer.byteLength(moved)).toBeLessThanOrEqual(2100); // DB4c: 2012 bytes now (1355 before the op shapes, +657 on purpose so an AI need not learn them from refusals); about 100 bytes of room
     expect(moved).toMatch(/ctxspace plan.*ctxspace plan apply/s);
     const example = JSON.parse(moved.match(/ctxspace plan apply '({[^\n]+})'/)![1]!);
     expect(example.ops[0]).toEqual({ op: 'tick', id: expect.stringMatching(ID_PATTERN) });
@@ -995,6 +995,107 @@ describe('reads with the switch on', () => {
     expect(planItems(read.plan).map((i) => i.key)).toEqual(planItems(parsePlanFile(PLAN)).map((i) => i.key));
     expect(await movePlanToFile(root)).toBe(false);
     expect(await treeHash()).toEqual(before);
+  });
+});
+
+describe('database Board history', () => {
+  const routes = () => {
+    const app = new Hono();
+    const resolve = async (id: string) => id === 'feat/child' ? root : null;
+    registerBoardRoutes(app, resolve);
+    registerPlanFileRoutes(app, resolve);
+    registerNewsRoutes(app, resolve);
+    return async (url: string, body?: unknown) => {
+      const response = await app.request(`/api/workspace/feat%2Fchild/${url}`, body === undefined ? {} : {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+      });
+      return { status: response.status, headers: response.headers, body: await response.json() as Record<string, any> };
+    };
+  };
+
+  it('reads one generation, keeps history when news is seen, and publishes exports after undoing a tick', async () => {
+    const call = routes();
+    const { read } = await planDbParts(root);
+    const cp = read.plan.checkpoints[0]!;
+    const step = cp.steps.find((item) => !item.done)!;
+    const { ids } = await applyForApp(root, [
+      { op: 'card.add', title: 'Linked example', step: step.key, as: 'example' },
+      { op: 'link', from: '$example', to: `checkpoint:${cp.key}` },
+    ], { by: 'claude' });
+    const tick = await applyForApp(root, [{ op: 'tick', id: step.key }], { by: 'claude' });
+    const { status, body, headers } = await call('board/history');
+    expect(status).toBe(200);
+    expect(headers.get('cache-control')).toBe('no-store');
+    expect(body).toMatchObject({
+      store: 'database', dbId: read.dbId, revision: tick.revision,
+      finished: [{ key: step.key, text: step.text, by: 'claude' }],
+      entries: [
+        expect.objectContaining({ seq: tick.seq, dbId: read.dbId, revision: tick.revision, by: 'claude', reversible: true }),
+        expect.anything(),
+        expect.objectContaining({ kind: 'import', reversible: false }),
+        expect.objectContaining({ kind: 'import', reversible: false }),
+      ],
+    });
+    expect(body.entries.every((entry: { dbId: string }) => entry.dbId === body.dbId)).toBe(true);
+
+    const news = (await call('news?reader=user')).body;
+    expect(news.plan.items).toContainEqual(expect.objectContaining({ key: step.key, action: 'ticked' }));
+    expect((await call('news/seen', { reader: 'user', at: news.at })).status).toBe(200);
+    expect((await call('news?reader=user')).body.plan.items).toEqual([]);
+    await closeAppDb(root);
+    expect((await call('board/history')).body).toEqual(body);
+
+    const result = await call('board/history/undo', { seq: tick.seq, dbId: read.dbId });
+    expect(result).toMatchObject({ status: 200, body: { ok: true, dbId: read.dbId, undid: tick.seq, revision: tick.revision + 1 } });
+    expect((await call('board/history')).body).toMatchObject({
+      finished: [], entries: expect.arrayContaining([
+        expect.objectContaining({ seq: tick.seq, undoneBy: result.body.seq }),
+        expect.objectContaining({ seq: result.body.seq, kind: 'undo', undoes: tick.seq, by: 'user', reversible: true }),
+      ]),
+    });
+    expect((await call('plan')).body.checkpoints[0].steps).toContainEqual(expect.objectContaining({ key: step.key, done: false }));
+    expect((await call('board')).body.links).toContainEqual(expect.objectContaining({ from: ids.example, to: `checkpoint:${cp.key}` }));
+    expect(await readAppDb(root, (db) => getItem(db, cp.key)?.check)).toMatchObject({ command: 'npm test' });
+    expect(await fs.readFile(path.join(root, 'PLAN.md'), 'utf8')).toContain(`- [ ] ${step.text} <!-- ${step.key} -->`);
+    const data = await fs.readFile(path.join(root, 'contextspace-data.json'), 'utf8');
+    expect(data).toContain(ids.example);
+    expect(data).toContain(`"revision": ${result.body.revision}`);
+  });
+
+  it('returns the exact refusal for old summaries, stale and dependent changes, repeat Undo, and restored generations', async () => {
+    const call = routes();
+    const { read } = await planDbParts(root);
+    const step = read.plan.checkpoints[0]!.steps.find((item) => !item.done)!;
+    const undo = (seq: number) => call('board/history/undo', { seq, dbId: read.dbId });
+    const refuses = async (seq: number, reason: RegExp) => {
+      const before = (await call('board/history')).body;
+      expect(await undo(seq)).toMatchObject({ status: 409, body: { code: 'undo_refused', error: expect.stringMatching(reason) } });
+      expect((await call('board/history')).body).toEqual(before);
+    };
+    const imported = (await call('board/history')).body.entries.find((entry: { kind: string }) => entry.kind === 'import');
+    await refuses(imported.seq, /summary from the old history/);
+    await refuses(99999, /older than the history/);
+
+    const tick = await applyForApp(root, [{ op: 'tick', id: step.key }]);
+    const edit = await applyForApp(root, [{ op: 'edit', id: step.key, find: 'Export', replace: 'Download' }],
+      { by: 'claude', dbId: read.dbId, ifRevision: tick.revision });
+    await refuses(tick.seq, /row has changed since/);
+    expect((await undo(edit.seq)).status).toBe(200);
+    await refuses(edit.seq, /already undone/);
+
+    const added = await applyForApp(root, [{ op: 'card.add', title: 'Parent card', as: 'parent' }]);
+    await applyForApp(root, [{ op: 'link', from: added.ids.parent!, to: `checkpoint:${read.plan.checkpoints[0]!.key}` }]);
+    await refuses(added.seq, /newer rows point at/);
+
+    await closeAppDb(root);
+    await maybeBackup(root);
+    const restored = await restoreBackupForApp(root, listBackups(root)[0]!);
+    expect(restored.dbId).not.toBe(read.dbId);
+    await refuses(tick.seq, /another database generation.*backup was restored/);
+    const manifest = JSON.parse(await fs.readFile(path.join(root, 'contextspace.json'), 'utf8'));
+    await write('contextspace.json', JSON.stringify({ ...manifest, archivedAt: AT }));
+    expect((await call('board/history')).status).toBe(200);
+    expect(await undo(tick.seq)).toMatchObject({ status: 409, body: { error: expect.stringMatching(/archived/) } });
   });
 });
 

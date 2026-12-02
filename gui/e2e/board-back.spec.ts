@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures';
+import { showStoryEntry } from './boardHelpers';
 import { boardFile, boardFileCard, boardNote, checkpoint, decision, planFile, step, whatsNew } from './planData';
 
 /**
@@ -389,7 +390,9 @@ test.describe('Slice N2: Board Back Navigation', () => {
         await nowBtn.click();
         await expect(page.locator('#board-area')).toBeVisible();
 
-        // Press Escape to step out
+        // Press Escape to step out (AS1: on a narrow Board the step jumped to is shown alone, and Escape goes back to the list first)
+        await page.locator('#board-area [data-story-step]').waitFor();
+        if (await page.locator('#board-area [data-story-back]').isVisible()) await page.keyboard.press('Escape');
         await page.keyboard.press('Escape');
         await expect(page.locator('#board-area')).toHaveCount(0);
 
@@ -487,9 +490,8 @@ test.describe('Slice N2: Board Back Navigation', () => {
         await expect(page.locator('#board-area')).toBeVisible();
         await expect(anyBack(page)).toHaveCount(0);
 
-        // Open a picture in the reader from the media tab
-        const mediaTab = page.locator('#board-area [role="tab"]').filter({ hasText: /Media/ });
-        await mediaTab.click();
+        // Open a picture in the reader from what is tied to no step (AS1: it was the Media tab)
+        await showStoryEntry(page, 'lane:board');
         const openPicBtn = page.locator('#board-area button[aria-label^="Open "]').first();
         await expect(openPicBtn).toBeVisible();
         await openPicBtn.click();
@@ -602,7 +604,9 @@ test.describe('Slice N2: Board Back Navigation', () => {
       await nowBtn.click();
       await expect(page.locator('#board-area')).toBeVisible();
 
-      // Escape back to overview
+      // Escape back to overview (AS1: on a narrow Board the step jumped to is shown alone, and Escape goes back to the list first)
+      await page.locator('#board-area [data-story-step]').waitFor();
+      if (await page.locator('#board-area [data-story-back]').isVisible()) await page.keyboard.press('Escape');
       await page.keyboard.press('Escape');
       await expect(page.locator('#board-area')).toHaveCount(0);
 
@@ -668,7 +672,7 @@ test.describe('Slice N2: Board Back Navigation', () => {
       await expect(secondAreaJumpBtn).toBeFocused();
     });
 
-    test('same-Area item Back restores row/tab/page and focus to the index item', async ({ page }) => {
+    test('same-Area item Back restores the entry kept and focus to the index item', async ({ page }) => {
       await openPageInMode(page, { name: '1440x900 Board', width: 1440, height: 900, split: false });
 
       // Open the index sidebar if not open
@@ -685,30 +689,14 @@ test.describe('Slice N2: Board Back Navigation', () => {
       await expect(page.locator('#board-area')).toBeVisible();
       await expect(page.locator('#board-area > header')).toContainText(AREA_TITLE);
 
-      // Switch to Media tab in the loose row (12 media cards)
-      const mediaTab = page.locator('#board-area button[role="tab"][data-tab="media"]');
-      await expect(mediaTab).toBeVisible();
-      await mediaTab.click();
-      await expect(mediaTab).toHaveAttribute('aria-selected', 'true');
-
-      // Open the loose row so its pager is active
-      const rowToggle = page.locator('#board-area button[data-row-control="lane:board"]').first();
-      await expect(rowToggle).toBeVisible();
-      await rowToggle.click();
-
-      // Advance to page 1 via Older cards button
-      const olderBtn = page.getByRole('button', { name: 'Older cards' });
-      await expect(olderBtn).toBeVisible();
-      await expect(olderBtn).toBeEnabled();
-      await olderBtn.click();
-
-      // Verify we are now on a nonzero page (Newer cards button is enabled)
-      const newerBtn = page.getByRole('button', { name: 'Newer cards' });
-      await expect(newerBtn).toBeVisible();
-      await expect(newerBtn).toBeEnabled();
-      await expect(rowToggle).toHaveAttribute('aria-expanded', 'true');
-      const pageRange = page.locator('#board-area .react-flow__node-pager [role="status"]');
-      const savedPageRange = await pageRange.innerText();
+      // AS1: keep an entry of the story that does not hold the picture (it was the loose row's tab and a later page)
+      const entries = page.locator('#board-area [data-story-entry]');
+      const shown = await page.locator('#board-area [data-story-step]').getAttribute('data-story-step');
+      const ids = await entries.evaluateAll((els) => els.map((el) => el.getAttribute('data-story-entry')!));
+      const kept = ids.find((id) => id !== 'lane:board' && id !== shown)!;
+      await showStoryEntry(page, kept);
+      const keptEntry = page.locator(`#board-area [data-story-entry="${kept}"]`);
+      await expect(keptEntry).toHaveAttribute('aria-selected', 'true');
       const pictureCard = page.locator('#board-area').getByRole('article', { name: 'Picture 0', exact: true });
       await expect(pictureCard).toHaveCount(0);
 
@@ -723,14 +711,11 @@ test.describe('Slice N2: Board Back Navigation', () => {
       await expect(back).toBeVisible();
       await back.click();
 
-      // Returns to the first Area place: row, tab, and nonzero page are restored
+      // Returns to the first Area place: the entry that was kept is kept again (AS1: it was the row, tab and page)
       await expect(page.locator('#board-area > header')).toContainText(AREA_TITLE);
-      await expect(mediaTab).toHaveAttribute('aria-selected', 'true');
-      await expect(rowToggle).toHaveAttribute('aria-expanded', 'true');
-      await expect(pageRange).toHaveText(savedPageRange);
+      await expect(keptEntry).toHaveAttribute('aria-selected', 'true');
+      await expect(page.locator(`#board-area [data-story-step="${kept}"]`)).toBeVisible();
       await expect(pictureCard).toHaveCount(0);
-      await expect(newerBtn).toBeVisible();
-      await expect(newerBtn).toBeEnabled();
 
       // Focus is restored to the index item button
       await expect(pictureItem).toBeFocused();

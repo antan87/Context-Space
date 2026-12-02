@@ -12,6 +12,9 @@ import {
   transformOf,
   viewAtRest,
   workspace,
+  showStoryCard,
+  showStoryEntry,
+  storyList,
 } from './boardHelpers';
 import { boardFile, boardFileCard, boardId, boardNote } from './planData';
 
@@ -193,6 +196,7 @@ test('drag-selecting card and row text selects and Ctrl+C copies while single cl
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain('Reports export to CSV');
 
   await stepIntoArea(page, /Reports export to CSV/);
+  await showStoryCard(page, card(page, 'Retry disk save cleanly')); // AS1: shown with the entry of the Area's story that holds it
 
   // NoteCard title + body text drag-selection + Ctrl+C
   const note = card(page, 'Retry disk save cleanly');
@@ -212,7 +216,7 @@ test('drag-selecting card and row text selects and Ctrl+C copies while single cl
 
   // Pressable FileCard: drag-select selects without opening, single-click opens reader
   const fileCard = card(page, 'CSV format specification');
-  const fileTitle = fileCard.locator('h2 span[title="CSV format specification"]');
+  const fileTitle = fileCard.getByText('CSV format specification', { exact: true });
   const selectedFileTitle = await dragSelectLocatorText(page, fileTitle);
   expect(selectedFileTitle).toContain('CSV format');
   await expect(reader(page)).toHaveCount(0);
@@ -224,24 +228,21 @@ test('drag-selecting card and row text selects and Ctrl+C copies while single cl
   await reader(page).getByRole('button', { name: 'Close', exact: true }).click();
   await expect(reader(page)).toHaveCount(0);
 
-  // Pressable Area step row: drag-select selects without opening step dialog, single-click opens dialog
-  const stepTrigger = board(page).getByTestId('step-trigger-background-job-queue-for-large-exports');
-  const stepText = stepTrigger.locator('span[title="Background job queue for large exports"]');
+  // AS1: the step's words are the large heading of the story (the step row and its dialog are gone): they select and copy, and nothing opens
+  await showStoryEntry(page, 'row:step:background-job-queue-for-large-exports');
+  const stepText = board(page).locator('[data-story-step="row:step:background-job-queue-for-large-exports"] > header > h2');
   const selectedStep = await dragSelectLocatorText(page, stepText);
   expect(selectedStep).toContain('Background job queue');
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.keyboard.press(COPY_SHORTCUT);
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain('Background job queue');
-
-  await stepTrigger.click();
-  await expect(page.getByRole('dialog')).toBeVisible();
-  await page.keyboard.press('Escape');
 });
 
 test('Copy text in a card … menu copies the title and body as Markdown', async ({ page }) => {
   await routeCopyBoard(page);
   await page.goto('/#/workspaces/demo/board');
   await stepIntoArea(page, /Reports export to CSV/);
+  await showStoryCard(page, card(page, 'Retry disk save cleanly')); // AS1: shown with the entry of the Area's story that holds it
 
   const note = card(page, 'Retry disk save cleanly');
   await note.hover();
@@ -258,6 +259,7 @@ test('Copy picture works in the reader and fullscreen lightbox for raster PNG an
   await routeCopyBoard(page);
   await page.goto('/#/workspaces/demo/board');
   await stepIntoArea(page, /Reports export to CSV/);
+  await showStoryCard(page, card(page, 'Retry disk save cleanly')); // AS1: shown with the entry of the Area's story that holds it
 
   // 1. Raster picture in reader and maximized lightbox
   await card(page, 'Overview PNG').getByRole('button', { name: 'Open Overview PNG', exact: true }).click();
@@ -310,6 +312,7 @@ test('Copy picture falls back to copying the path when ClipboardItem write is di
   await routeCopyBoard(page);
   await page.goto('/#/workspaces/demo/board');
   await stepIntoArea(page, /Reports export to CSV/);
+  await showStoryCard(page, card(page, 'Retry disk save cleanly')); // AS1: shown with the entry of the Area's story that holds it
 
   await card(page, 'Overview PNG').getByRole('button', { name: 'Open Overview PNG', exact: true }).click();
   await reader(page).getByRole('button', { name: 'Copy picture', exact: true }).click();
@@ -323,6 +326,7 @@ test('Copy picture on a drawn Mermaid diagram copies a 2x PNG', async ({ page })
   await routeCopyBoard(page);
   await page.goto('/#/workspaces/demo/board');
   await stepIntoArea(page, /Reports export to CSV/);
+  await showStoryCard(page, card(page, 'Retry disk save cleanly')); // AS1: shown with the entry of the Area's story that holds it
 
   await card(page, 'Architecture diagram').getByRole('button', { name: 'Open Architecture diagram', exact: true }).click();
   await expect(reader(page)).toBeVisible();
@@ -347,6 +351,7 @@ test('Ctrl+C while the reader is open copies reader and board text cleanly', asy
   await routeCopyBoard(page);
   await page.goto('/#/workspaces/demo/board');
   await stepIntoArea(page, /Reports export to CSV/);
+  await showStoryCard(page, card(page, 'Retry disk save cleanly')); // AS1: shown with the entry of the Area's story that holds it
 
   await card(page, 'CSV format specification').getByRole('button', { name: 'Open CSV format specification', exact: true }).click();
   await expect(reader(page)).toBeVisible();
@@ -370,10 +375,11 @@ test('keyboard activation, cross-edge drag-select, note selection without thread
   await routeCopyBoard(page);
   await page.goto('/#/workspaces/demo/board');
   await stepIntoArea(page, /Reports export to CSV/);
+  await showStoryCard(page, card(page, 'Retry disk save cleanly')); // AS1: shown with the entry of the Area's story that holds it
 
   // 1. Drag-selecting NoteCard body text does not activate thread dimming (data-thread-active)
   const note = card(page, 'Retry disk save cleanly');
-  const areaFlow = board(page).locator('#board-area .board-flow');
+  const areaFlow = board(page).locator('#board-area :is(.board-flow, [data-area-story])'); // AS1: the Area is a story
   const selectedNoteBody = await dragSelectLocatorText(page, note.locator('.board-text'));
   expect(selectedNoteBody).toContain('disk full');
   await expect(areaFlow).not.toHaveAttribute('data-thread-active', 'true');
@@ -381,7 +387,8 @@ test('keyboard activation, cross-edge drag-select, note selection without thread
   // 2. Cross-edge drag-select starting inside FileCard title and ending past button edge does not open Reader
   const fileCard = card(page, 'CSV format specification');
   const fileBtn = fileCard.getByRole('button', { name: 'Open CSV format specification', exact: true });
-  const fileTitleBox = await fileCard.locator('h2 span[title="CSV format specification"]').boundingBox();
+  const fileTitle = fileCard.getByText('CSV format specification', { exact: true });
+  const fileTitleBox = await fileTitle.boundingBox();
   const cardBox = await fileCard.boundingBox();
   expect(fileTitleBox && cardBox).toBeTruthy();
   await page.mouse.move(fileTitleBox!.x + 4, fileTitleBox!.y + fileTitleBox!.height / 2);
@@ -394,7 +401,7 @@ test('keyboard activation, cross-edge drag-select, note selection without thread
   // Step 2 left the title selected. On macOS a press on selected text starts dragging that text instead of a new
   // selection, so start from no selection.
   await page.evaluate(() => window.getSelection()?.removeAllRanges());
-  const selectedFile = await dragSelectLocatorText(page, fileCard.locator('h2 span[title="CSV format specification"]'));
+  const selectedFile = await dragSelectLocatorText(page, fileTitle);
   expect(selectedFile).toContain('CSV format');
   await fileBtn.focus();
   await page.keyboard.press('Enter');
@@ -402,13 +409,15 @@ test('keyboard activation, cross-edge drag-select, note selection without thread
   await reader(page).getByRole('button', { name: 'Close', exact: true }).click();
   await expect(reader(page)).toHaveCount(0);
 
-  const stepTrigger = board(page).getByTestId('step-trigger-background-job-queue-for-large-exports');
-  const selectedStep = await dragSelectLocatorText(page, stepTrigger.locator('span[title="Background job queue for large exports"]'));
+  // AS1: the step's entry in the story's list keeps it with Enter while its words are selected (it was the step dialog)
+  await showStoryEntry(page, 'row:step:background-job-queue-for-large-exports');
+  const selectedStep = await dragSelectLocatorText(page, board(page).locator('[data-story-step="row:step:background-job-queue-for-large-exports"] > header > h2'));
   expect(selectedStep).toContain('Background job queue');
-  await stepTrigger.focus();
+  await storyList(page);
+  const entry = board(page).locator('[data-story-entry="row:step:background-job-queue-for-large-exports"]');
+  await entry.focus();
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('dialog')).toBeVisible();
-  await page.keyboard.press('Escape');
+  await expect(entry).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('dialog')).toHaveCount(0);
 
   // 4. Commit subject drag-select copies without opening Review, and subsequent single-click opens Review
@@ -417,7 +426,8 @@ test('keyboard activation, cross-edge drag-select, note selection without thread
     await commitsRowToggle.click();
   }
   await nodesAtRest(page);
-  const commitBtn = board(page).locator('#board-area .react-flow__node-commit').getByRole('button', { name: 'Open Write the CSV writer', exact: true });
+  const commitBtn = board(page).locator('#board-area [data-node-type="commit"]').getByRole('button', { name: 'Open Write the CSV writer', exact: true });
+  await showStoryCard(page, commitBtn); // AS1: the commit is with what is tied to no step (it was the commits row)
   await expect(commitBtn).toBeVisible();
   const selectedCommit = await dragSelectLocatorText(page, commitBtn.locator('span'));
   expect(selectedCommit).toContain('Write the CSV writer');
@@ -457,6 +467,7 @@ test('a picture copy still rendering when the Reader closes writes nothing and d
   });
   await page.goto('/#/workspaces/demo/board');
   await stepIntoArea(page, /Reports export to CSV/);
+  await showStoryCard(page, card(page, 'Retry disk save cleanly')); // AS1: shown with the entry of the Area's story that holds it
   await card(page, 'Wide vector SVG').getByRole('button', { name: 'Open Wide vector SVG', exact: true }).click();
   await expect(reader(page)).toBeVisible();
   await page.evaluate(() => { (window as unknown as { __blobDelay: number }).__blobDelay = 1500; });
@@ -473,6 +484,7 @@ test('Copy picture and Source on a Mermaid diagram inside a note are at least 24
   await routeCopyBoard(page);
   await page.goto('/#/workspaces/demo/board');
   await stepIntoArea(page, /Reports export to CSV/);
+  await showStoryCard(page, card(page, 'Retry disk save cleanly')); // AS1: shown with the entry of the Area's story that holds it
   const note = card(page, 'Flow in a note');
   await expect(note).toBeVisible();
   for (const name of ['Copy picture', 'Source']) {

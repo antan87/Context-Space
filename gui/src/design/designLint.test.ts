@@ -51,8 +51,9 @@ describe('design import rules', () => {
     // not controls: packages with a ui segment, and design/index
     expect(await errors('src/features/changes/NewThing.tsx', code('monaco-editor/esm/vs/base/browser/ui/codicons/codicon/codicon.css'))).toEqual([]);
     expect(await errors('src/features/board/NewThing.tsx', code('../../design/index.js'))).toEqual([]);
-    // an existing importer is allowed to keep its import
-    expect(await errors('src/features/board/BoardNowLine.tsx', code('../../components/ui/button.js'))).toEqual([]);
+    // BoardNowLine moved to the design barrel.
+    expect(await errors('src/features/board/BoardNowLine.tsx', code('../../components/ui/button.js'))).toHaveLength(1);
+    expect(await errors('src/App.tsx', code('./components/ui/button.js'))).toEqual([]);
   });
 
   it('keeps LEGACY_UI_IMPORTERS equal to the files that really import components/ui', () => {

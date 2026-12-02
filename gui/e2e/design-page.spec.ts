@@ -35,7 +35,8 @@ const CARDS: Record<string, string[]> = {
     'file.fullLong', 'file.compactPinned', 'file.compactArchived', 'file.compactReading', 'file.compactLong',
   ],
   answer: ['answer.text', 'answer.codeMatches', 'answer.codeChanged', 'answer.picture', 'answer.pictureMissing', 'answer.diagram', 'answer.textLong', 'answer.textReading'],
-  step: ['step.prominent', 'step.regular', 'step.staticDone', 'step.tabbed'],
+  // AS1: a step is no longer a row on a canvas (it is an entry of the Area's story), so only the header with tabs is left
+  step: ['step.tabbed'],
   fold: ['fold.default'],
   more: ['more.default'],
   pager: ['pager.default'],
@@ -187,7 +188,6 @@ test.describe('DS7: the design page', () => {
     await checkpoint.getByRole('button', { name: 'Answer', exact: true }).click();
     await checkpoint.getByRole('button', { name: /Run check/ }).click();
     await checkpoint.locator('[data-testid^="checkpoint-step-checkbox-"]').first().click();
-    await page.getByTestId('design-card-step.regular').locator('[data-testid^="step-checkbox-"]').first().click();
     // The note editor: change the title and save
     const note = page.getByTestId('design-card-note.full');
     await note.getByRole('button', { name: /^Edit / }).click();

@@ -18,14 +18,31 @@ const keepUrl = (url: string) => url;
 
 /** Lets links in a document open workspace files in the surrounding viewer. */
 export interface MarkdownDocumentLinks extends MarkdownLinkContext {
-  onOpenFile: (path: string, line?: number) => void;
+  onOpenFile: (path: string, line?: number, opener?: HTMLElement | null) => void;
   fileUrl: (path: string) => string;
 }
 
-type SourceLayout = (blocks: LineRange[], children: React.ReactNode) => React.ReactNode;
+const MarkdownInLinkContext = createContext(false);
+
+function markdownImageLabel(path: string, alt?: string): string {
+  const cleanAlt = (alt ?? '').trim();
+  if (cleanAlt) return cleanAlt;
+  const clean = path.replace(/[\\/]+$/, '');
+  const base = clean.split(/[\\/]/).pop() ?? clean;
+  const dot = base.lastIndexOf('.');
+  return dot > 0 ? base.slice(0, dot) : base;
+}
+
+interface MarkdownCommentRange {
+  start: number;
+  end: number;
+}
+
+type SourceLayout = (blocks: LineRange[], children: React.ReactNode, comments: MarkdownCommentRange[]) => React.ReactNode;
 
 interface ChatMarkdownProps {
   renderSource?: SourceLayout;
+  document?: boolean;
   content: string;
   links?: MarkdownDocumentLinks;
   /**
@@ -117,6 +134,7 @@ interface MarkdownRenderConfig {
   cut: boolean;
   compact: boolean;
   scrollToAnchor: (id: string) => void;
+  document?: boolean;
 }
 
 const MarkdownRenderContext = createContext<MarkdownRenderConfig>({
@@ -148,34 +166,55 @@ function MarkdownAnchor({ node: _node, href, children, className, ...props }: Re
   if (onCard && !(target.kind === 'external' && !target.href.startsWith('mailto:')) && !(target.kind === 'workspace-file' && links)) return <>{children}</>;
   const linkClass = onCard ? cn(className, 'nodrag nopan') : className;
   const tabIndex = onCard && cut ? -1 : undefined;
+  const wrapped = <MarkdownInLinkContext.Provider value={true}>{children}</MarkdownInLinkContext.Provider>;
   if (target.kind === 'anchor') {
     return <a {...props} className={linkClass} tabIndex={tabIndex} href={`#${target.id}`} onClick={(event) => {
       // The app routes on the hash, so letting this through would leave the page.
       event.preventDefault();
       scrollToAnchor(target.id);
-    }}>{children}</a>;
+    }}>{wrapped}</a>;
   }
   if (target.kind === 'external') {
     return <a {...props} className={linkClass} tabIndex={tabIndex} href={target.href} target="_blank" rel="noopener noreferrer">
-      {children}<ExternalLink aria-hidden="true" className="ml-0.5 inline size-3 align-baseline" /><span className="sr-only"> (opens outside the app)</span>
+      {wrapped}<ExternalLink aria-hidden="true" className="ml-0.5 inline size-3 align-baseline" /><span className="sr-only"> (opens outside the app)</span>
     </a>;
   }
   if (target.kind === 'workspace-file' && links) {
     return <a {...props} className={linkClass} tabIndex={tabIndex} href={links.fileUrl(target.path)} onClick={(event) => {
       event.preventDefault();
-      links.onOpenFile(target.path, target.line);
-    }}>{children}</a>;
+      links.onOpenFile(target.path, target.line, event.currentTarget);
+    }}>{wrapped}</a>;
   }
-  return <LocalPath label={target.kind === 'inert' ? target.label : target.path}>{children}</LocalPath>;
+  return <LocalPath label={target.kind === 'inert' ? target.label : target.path}>{wrapped}</LocalPath>;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
-function MarkdownImage({ node: _node, src, alt, ...props }: React.ComponentProps<'img'> & { node?: unknown }) {
+function MarkdownImage({ node: _node, src, alt, className, ...props }: React.ComponentProps<'img'> & { node?: unknown }) {
   const { links, onCard } = useContext(MarkdownRenderContext);
+  const insideLink = useContext(MarkdownInLinkContext);
   if (onCard) return <>{`[image${alt ? `: ${alt}` : ''}]`}</>;
   const target = classifyMarkdownLink(typeof src === 'string' ? src : undefined, links && { ...links, resolveReferences: false });
-  if (target.kind === 'external' && !target.href.startsWith('mailto:')) return <img {...props} src={target.href} alt={alt ?? ''} />;
-  if (target.kind === 'workspace-file' && links) return <img {...props} src={links.fileUrl(target.path)} alt={alt ?? ''} />;
+  if (target.kind === 'external' && !target.href.startsWith('mailto:')) return <img {...props} className={className} src={target.href} alt={alt ?? ''} />;
+  if (target.kind === 'workspace-file' && links) {
+    const fileUrl = links.fileUrl(target.path);
+    if (!fileUrl || insideLink) return <img {...props} className={className} src={fileUrl} alt={alt ?? ''} />;
+    const label = markdownImageLabel(target.path, alt);
+    return (
+      <button
+        type="button"
+        data-markdown-image=""
+        data-path={target.path}
+        aria-label={label}
+        title={label}
+        className="not-prose my-2 inline-flex min-h-6 min-w-6 max-w-full cursor-pointer items-center justify-center rounded align-middle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+        onClick={(event) => {
+          links.onOpenFile(target.path, undefined, event.currentTarget);
+        }}
+      >
+        <img {...props} className={cn(className, '!my-0 max-w-full rounded')} src={fileUrl} alt={alt ?? ''} />
+      </button>
+    );
+  }
   return <LocalPath label={target.kind === 'inert' ? target.label : ''}>{`[image${alt ? `: ${alt}` : ''}]`}</LocalPath>;
 }
 
@@ -189,8 +228,46 @@ function MarkdownPre(props: React.ComponentProps<'pre'> & { node?: Element }) {
   return <SourceBlock node={props.node}><CodeBlock {...props} onCard={onCard} cut={cut} /></SourceBlock>;
 }
 
+// React Markdown escapes raw HTML as text. Strip just the comments on that path, without
+// touching Markdown source, decoded literal text, code spans or fenced code.
+type DocumentRootData = NonNullable<Root['data']> & { commentRanges?: MarkdownCommentRange[] };
+function rehypeDocumentComments() {
+  return (tree: Root) => {
+    const comments: MarkdownCommentRange[] = [];
+    const visit = (node: Root | Root['children'][number]) => {
+      if ((node.type as string) === 'raw' && 'value' in node && typeof node.value === 'string') {
+        const offset = node.position?.start.offset;
+        node.value = node.value.replace(/<!--[\s\S]*?(?:-->|$)/g, (comment, index: number) => {
+          if (offset !== undefined) comments.push({ start: offset + index, end: offset + index + comment.length });
+          return '';
+        });
+      }
+      if ('children' in node) node.children.forEach(visit);
+    };
+    visit(tree);
+    const data: DocumentRootData = { ...tree.data, commentRanges: comments };
+    tree.data = data;
+  };
+}
+
+function MarkdownTable({ node, children, ...props }: React.ComponentProps<'table'> & { node?: Element }) {
+  const { document } = useContext(MarkdownRenderContext);
+  const table = <table {...props} className={document
+    ? cn(props.className, 'w-full table-auto break-normal [overflow-wrap:normal]')
+    : props.className
+  }>{children}</table>;
+  return <SourceBlock node={node}>
+    {document ? (
+      <div role="region" aria-label="Markdown table" tabIndex={0} data-markdown-table-scroll=""
+        className="max-w-full overflow-x-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
+        {table}
+      </div>
+    ) : table}
+  </SourceBlock>;
+}
+
 // Read the same HAST that is about to render, stopping where SourceBlock owns a whole block.
-type SourceLayoutData = NonNullable<Element['data']> & { readerSourceBlocks?: LineRange[] };
+type SourceLayoutData = NonNullable<Element['data']> & { readerSourceBlocks?: LineRange[]; commentRanges?: MarkdownCommentRange[] };
 const sourceBlockTags = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'pre', 'hr', 'blockquote', 'ul', 'ol', 'table']);
 function rehypeSourceLayout() {
   return (tree: Root) => {
@@ -203,16 +280,19 @@ function rehypeSourceLayout() {
     };
     tree.children.forEach(visit);
     blocks.sort((a, b) => a.line - b.line);
-    const data: SourceLayoutData = { readerSourceBlocks: blocks };
+    const data: SourceLayoutData = { readerSourceBlocks: blocks, commentRanges: (tree.data as DocumentRootData | undefined)?.commentRanges };
     tree.children = [{ type: 'element', tagName: 'div', properties: {}, data, children: tree.children.filter(node => node.type !== 'doctype') }];
   };
 }
 const sourceLayoutPlugins = [rehypeSourceLayout];
+const documentPlugins = [rehypeDocumentComments];
+const documentSourceLayoutPlugins = [rehypeDocumentComments, rehypeSourceLayout];
 function MarkdownSourceLayout({ node, children, ...props }: React.ComponentProps<'div'> & { node?: Element }) {
   const { renderSource } = useContext(MarkdownRenderContext);
-  const blocks = (node?.data as SourceLayoutData | undefined)?.readerSourceBlocks;
+  const source = node?.data as SourceLayoutData | undefined;
+  const blocks = source?.readerSourceBlocks;
   // This provider boundary adds no wrapper to the rendered document.
-  if (renderSource && Array.isArray(blocks)) return <>{renderSource(blocks, children)}</>;
+  if (renderSource && Array.isArray(blocks)) return <>{renderSource(blocks, children, source?.commentRanges ?? [])}</>;
   return <div {...props}>{children}</div>;
 }
 
@@ -232,25 +312,26 @@ const MARKDOWN_COMPONENTS: Components = {
   blockquote: ({ node, children, ...props }) => <SourceBlock node={node}><blockquote {...props}>{children}</blockquote></SourceBlock>,
   ul: ({ node, children, ...props }) => <SourceBlock node={node}><ul {...props}>{children}</ul></SourceBlock>,
   ol: ({ node, children, ...props }) => <SourceBlock node={node}><ol {...props}>{children}</ol></SourceBlock>,
-  table: ({ node, children, ...props }) => <SourceBlock node={node}><table {...props}>{children}</table></SourceBlock>,
+  table: MarkdownTable,
 };
 
 const SOURCE_MARKDOWN_COMPONENTS: Components = { ...MARKDOWN_COMPONENTS, div: MarkdownSourceLayout };
 
-export const ChatMarkdown: React.FC<ChatMarkdownProps> = ({ content, links, onCard = false, cut = false, compact = false, renderSource }) => {
+export const ChatMarkdown: React.FC<ChatMarkdownProps> = ({ content, links, onCard = false, cut = false, compact = false, renderSource, document = false }) => {
   const container = useRef<HTMLDivElement>(null);
   const scrollToAnchor = useCallback((id: string) => {
     container.current?.querySelector(`[id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'start' });
   }, []);
   const renderConfig = useMemo<MarkdownRenderConfig>(
-    () => ({ links, onCard, cut, compact, scrollToAnchor, renderSource }),
-    [links, onCard, cut, compact, scrollToAnchor, renderSource],
+    () => ({ links, onCard, cut, compact, scrollToAnchor, renderSource, document }),
+    [links, onCard, cut, compact, scrollToAnchor, renderSource, document],
   );
 
+  const rehypePlugins = document ? (renderSource ? documentSourceLayoutPlugins : documentPlugins) : renderSource ? sourceLayoutPlugins : undefined;
   return (
-    <div ref={container} className="prose prose-sm max-w-none text-foreground prose-a:text-primary prose-code:text-foreground prose-headings:text-foreground prose-pre:border prose-pre:border-border prose-pre:bg-muted/50 prose-strong:text-foreground prose-li:marker:text-muted-foreground">
+    <div ref={container} className={`prose prose-sm max-w-none ${document ? 'min-w-0 break-words ' : ''}text-foreground prose-a:text-primary prose-code:text-foreground prose-headings:text-foreground prose-pre:border prose-pre:border-border prose-pre:bg-muted/50 prose-strong:text-foreground prose-li:marker:text-muted-foreground`}>
       <MarkdownRenderContext.Provider value={renderConfig}>
-        <ReactMarkdown rehypePlugins={renderSource ? sourceLayoutPlugins : undefined} remarkPlugins={remarkPlugins} urlTransform={keepUrl} components={renderSource ? SOURCE_MARKDOWN_COMPONENTS : MARKDOWN_COMPONENTS}>
+        <ReactMarkdown rehypePlugins={rehypePlugins} remarkPlugins={remarkPlugins} urlTransform={keepUrl} components={renderSource ? SOURCE_MARKDOWN_COMPONENTS : MARKDOWN_COMPONENTS}>
           {content}
         </ReactMarkdown>
       </MarkdownRenderContext.Provider>

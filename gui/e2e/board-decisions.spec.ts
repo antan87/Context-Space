@@ -1,5 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { test, expect } from './fixtures';
+import { showWaiting } from './boardHelpers';
 import { checkpoint, decision, planFile, step, whatsNew } from './planData';
 import type { WorkDocument } from '../src/types.ts';
 
@@ -161,6 +162,7 @@ test.describe('Board Decision Answering (Milestone 1, Slice 1.1)', () => {
     await expect(stepped).toBeVisible();
 
     // The Waits for you frame is visible
+    await showWaiting(page); // AS1: a decision is an entry of the Area's story
     const frame = stepped.getByRole('article', { name: 'Waits for you' });
     await expect(frame).toBeVisible();
 
@@ -193,6 +195,7 @@ test.describe('Board Decision Answering (Milestone 1, Slice 1.1)', () => {
     await areaBtn.click();
 
     const stepped = page.locator('#board-area');
+    await showWaiting(page); // AS1: a decision is an entry of the Area's story
     const frame = stepped.getByRole('article', { name: 'Waits for you' });
     await expect(frame).toBeVisible();
 
@@ -220,6 +223,7 @@ test.describe('Board Decision Answering (Milestone 1, Slice 1.1)', () => {
     await page.goto('/#/workspaces/demo/board');
     await page.locator('#board-overview button.board-area').filter({ hasText: 'Reports export to CSV' }).click();
     const stepped = page.locator('#board-area');
+    await showWaiting(page); // AS1: a decision is an entry of the Area's story
     const frame = stepped.getByRole('article', { name: 'Waits for you' });
     await frame.getByRole('button', { name: 'UTC' }).click();
     await expect(stepped.getByRole('article', { name: 'Waits for you' })).toHaveCount(0);
@@ -238,6 +242,7 @@ test.describe('Board Decision Answering (Milestone 1, Slice 1.1)', () => {
       // in a short window the Area is a list of rows: the waiting row opens first
       const row = page.getByRole('button', { name: /^Waits for you/ });
       if (await row.count()) await row.first().click();
+      await showWaiting(page); // AS1: a decision is an entry of the Area's story
       const frame = page.locator('#board-area').getByRole('article', { name: 'Waits for you' });
       const dialog = await openAnswerDialog(page, frame);
       await dialog.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
@@ -307,6 +312,7 @@ test.describe('Board Decision Answering (Milestone 1, Slice 1.1)', () => {
     await page.goto('/#/workspaces/demo/board');
     await page.locator('#board-overview button.board-area').filter({ hasText: 'Reports export to CSV' }).click();
     await page.evaluate(() => { document.documentElement.style.fontSize = '24px'; });
+    await showWaiting(page); // AS1: a decision is an entry of the Area's story
     const frame = page.locator('#board-area').getByRole('article', { name: 'Waits for you' });
     const dialog = await openAnswerDialog(page, frame);
     await dialog.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
@@ -342,6 +348,7 @@ test.describe('Board Decision Answering (Milestone 1, Slice 1.1)', () => {
     await areaBtn.click();
 
     const stepped = page.locator('#board-area');
+    await showWaiting(page); // AS1: a decision is an entry of the Area's story
     const frame = stepped.getByRole('article', { name: 'Waits for you' });
     await expect(frame).toBeVisible();
 
@@ -369,7 +376,7 @@ test.describe('Board Decision Answering (Milestone 1, Slice 1.1)', () => {
     ]);
   });
 
-  test('when multiple decisions wait, answering one decision leaves the remaining decisions in the waiting frame', async ({ page }) => {
+  test('when multiple decisions wait, answering one decision shows the next one in the waiting frame', async ({ page }) => {
     const dec1 = decision('First question?', { suggested: ['Alpha', 'Beta'] });
     const dec2 = decision('Second question?', { suggested: ['Gamma', 'Delta'] });
 
@@ -380,16 +387,18 @@ test.describe('Board Decision Answering (Milestone 1, Slice 1.1)', () => {
     await areaBtn.click();
 
     const stepped = page.locator('#board-area');
+    await showWaiting(page); // AS1: a decision is an entry of the Area's story
     const frame = stepped.getByRole('article', { name: 'Waits for you' });
     await expect(frame).toBeVisible();
 
+    // AS1: each decision is an entry of the story; the first one shows, and both wait in the list
     await expect(frame).toContainText('First question?');
-    await expect(frame).toContainText('Second question?');
+    await expect(stepped.locator('[data-story-entry^="decision:"]')).toHaveText([/First question\?/, /Second question\?/]);
 
     // Answer the first question by clicking 'Alpha'
     await frame.getByRole('button', { name: 'Alpha' }).click();
 
-    // First question is gone, but second question remains in Waits for you frame
+    // First question is gone, and the second question takes its place in the Waits for you frame
     await expect(frame).not.toContainText('First question?');
     await expect(frame).toContainText('Second question?');
     expect(tracker.getAnswers()).toEqual([
@@ -423,6 +432,7 @@ test.describe('Board Decision Answering (Milestone 1, Slice 1.1)', () => {
     await areaBtn.click();
 
     const stepped = page.locator('#board-area');
+    await showWaiting(page); // AS1: a decision is an entry of the Area's story
     const frame = stepped.getByRole('article', { name: 'Waits for you' });
     await expect(frame).toBeVisible();
 
@@ -442,6 +452,7 @@ test.describe('Board Decision Answering (Milestone 1, Slice 1.1)', () => {
     await areaBtn.click();
 
     const stepped = page.locator('#board-area');
+    await showWaiting(page); // AS1: a decision is an entry of the Area's story
     const frame = stepped.getByRole('article', { name: 'Waits for you' });
     await expect(frame).toBeVisible();
 
@@ -473,6 +484,7 @@ test.describe('Board Decision Answering (Milestone 1, Slice 1.1)', () => {
     await areaBtn.click();
 
     const stepped = page.locator('#board-area');
+    await showWaiting(page); // AS1: a decision is an entry of the Area's story
     const frame = stepped.getByRole('article', { name: 'Waits for you' });
     await expect(frame).toBeVisible();
 
@@ -500,6 +512,7 @@ test.describe('Board Decision Answering (Milestone 1, Slice 1.1)', () => {
     await areaBtn.click();
 
     const stepped = page.locator('#board-area');
+    await showWaiting(page); // AS1: a decision is an entry of the Area's story
     const card = stepped.locator('[data-testid^="decision-card-"]');
     await expect(card).toBeVisible();
 

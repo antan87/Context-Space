@@ -117,7 +117,7 @@ function sourceFiles(dir: string, withTests = false): string[] {
     if (entry.isDirectory()) found.push(...sourceFiles(file, withTests));
     else if (/\.tsx?$/.test(entry.name) && (withTests || !/\.test\.tsx?$/.test(entry.name))) found.push(file);
   }
-  return found;
+  return found.sort();
 }
 
 const findCardPartsImporters = (dir: string) => sourceFiles(dir).filter((file) => consumesCardParts(readFileSync(file, 'utf8')));
@@ -212,6 +212,12 @@ describe('affected e2e specs', () => {
     const run = spawnSync(process.execPath, ['gui/scripts/affected-e2e.mjs', 'gui/src/design/README.md'], { encoding: 'utf8' });
     expect(run.status).toBe(0);
     expect(run.stdout.trim()).toBe('');
+  });
+
+  it('routes the Documents share menu and export helpers to the Documents spec', () => {
+    for (const file of ['documentShare.ts', 'ShareDocumentMenu.tsx']) {
+      expect(getAffectedSpecs([`gui/src/features/documents/${file}`])).toEqual(['e2e/documents-page.spec.ts']);
+    }
   });
 
   it('routes every APP_WIDE file to all of e2e', () => {
@@ -319,7 +325,7 @@ describe('affected e2e specs', () => {
     expect(getAffectedSpecs(['gui/src/features/other/BoardSection.tsx'])).toEqual(['e2e']);
   });
 
-  it('maps the shared card parts (DS2b) to all of e2e/board and the page scan, and only BoardNodes imports them', () => {
+  it('maps the shared card parts (DS2b) to all of e2e/board and the page scan, and checks their importers', () => {
     const rowOf = (path: string) => FOLDER_SPECS.find((entry) => entry.path === path);
     const cardFrame = rowOf('gui/src/design/CardFrame.tsx');
     const cardParts = rowOf('gui/src/features/board/cards/cardParts.tsx');
@@ -338,7 +344,10 @@ describe('affected e2e specs', () => {
     // (NoteCard.tsx and FileCard.tsx are the cards themselves: they draw the frame and parts, as DS3 moved them out of BoardNodes.tsx; DS5a's rows/RowHead.tsx and rows/RowControls.tsx draw Anchors, brickPress and the card constants the same way.)
     expect(findCardPartsImporters('gui/src').sort()).toEqual([
       'gui/src/design/index.ts',
+      // AS1: an Area's story turns the cards' ReactFlow handles off (AnchorsContext); it is a central Board file (all of e2e/board)
+      'gui/src/features/board/AreaStoryPanel.tsx',
       'gui/src/features/board/BoardNodes.tsx',
+      'gui/src/features/board/StoryArtifacts.tsx',
       'gui/src/features/board/cards/FileCard.tsx',
       'gui/src/features/board/cards/NoteCard.tsx',
       'gui/src/features/board/rows/RowControls.tsx',
@@ -393,11 +402,13 @@ describe('affected e2e specs', () => {
     expect(importsCardFile('import "./cards/NoteCard.js";', both)).toBe(true);
     expect(importsCardFile("const card = import('./cards/FileCard.js');", both)).toBe(true);
     expect(importsCardFile("import { BoardNote } from './BoardNodes.js';", both)).toBe(false);
-    // Through the BoardNodes barrel, which hands out BoardNote and BoardFile: every importer (tests included) is on a list, so a
-    // new one is added on purpose, and adding it is the moment to reconsider the rows above.
+    // Check every BoardNodes importer (tests included) when reviewing coverage for what the barrel exports.
     expect(findBoardNodesImporters('gui/src')).toEqual([
+      // AS1: an Area's story draws the same cards; the Note, File and StepCheck rows list the story's spec
+      'gui/src/features/board/AreaStoryPanel.tsx',
       'gui/src/features/board/BoardCheckpoint.test.tsx',
       'gui/src/features/board/BoardSection.tsx',
+      'gui/src/features/board/StoryArtifacts.tsx', // CommitNoteMarker for the Made in this step rows
       // The golden test and the design page draw their cards from the shared fixtures, which are the importer now.
       'gui/src/features/board/cards/cardFixtures.ts',
       'gui/src/features/board/cards/freshDotPin.test.tsx',
@@ -457,7 +468,6 @@ describe('affected e2e specs', () => {
     const both = ['RowHead', 'RowControls'];
     expect(findRowFileImporters('gui/src', both)).toEqual([
       'gui/src/features/board/BoardNodes.tsx',
-      'gui/src/features/board/rows/RowHead.test.tsx',
     ]);
     // What the scanner sees, in any spelling
     for (const source of [
@@ -517,19 +527,24 @@ describe('affected e2e specs', () => {
     expect(findDesignPieceUsers('gui/src', ['Pill']).sort()).toEqual([
       'gui/src/design/index.ts',
       'gui/src/features/changes/CommitsView.tsx',
+      'gui/src/features/documents/DocumentsPage.tsx',
       // The design page (DS7) draws each piece in every state; its spec is on each piece's row.
       'gui/src/pages/DesignPieces.tsx',
     ]);
+    expect(getAffectedSpecs(['gui/src/design/Pill.tsx'])).toContain('e2e/documents-page.spec.ts');
     expect(findDesignPieceUsers('gui/src', ['KindLabel']).sort()).toEqual([
       'gui/src/design/index.ts',
       'gui/src/features/board/cards/FileCard.tsx',
       'gui/src/features/board/cards/NoteCard.tsx',
+      'gui/src/features/documents/DocumentsPage.tsx',
       'gui/src/pages/DesignPieces.tsx',
     ]);
     expect(findDesignPieceUsers('gui/src', ['Mark']).sort()).toEqual(['gui/src/design/index.ts', 'gui/src/features/board/cards/cardParts.tsx', 'gui/src/pages/DesignPieces.tsx']);
     expect(findDesignPieceUsers('gui/src', ['FreshDot']).sort()).toEqual([
       'gui/src/design/index.ts',
+      'gui/src/features/board/AreaStoryPanel.tsx',
       'gui/src/features/board/BoardNodes.tsx',
+      'gui/src/features/board/StoryArtifacts.tsx',
       'gui/src/features/board/cards/cardParts.tsx',
       'gui/src/pages/DesignPieces.tsx',
     ]);
@@ -557,7 +572,7 @@ describe('affected e2e specs', () => {
     for (const piece of ROW_PIECE_FILES) {
       const row = rowOf(`gui/src/design/${piece}.tsx`);
       expect(row, piece).toBeDefined();
-      expect(row!.specs, piece).toEqual(expect.arrayContaining(['e2e/board-step-ticking.spec.ts', 'e2e/board-area.spec.ts', 'e2e/board-a11y.spec.ts', 'e2e/accessibility.spec.ts']));
+      expect(row!.specs, piece).toEqual(expect.arrayContaining(['e2e/board-area-story.spec.ts', 'e2e/board-step-ticking.spec.ts', 'e2e/board-area.spec.ts', 'e2e/board-a11y.spec.ts', 'e2e/accessibility.spec.ts']));
       expect(getAffectedSpecs([row!.path]), piece).toEqual(row!.specs);
       // Not the whole app: that is only for design/index.ts
       expect(getAffectedSpecs([row!.path]), piece).not.toEqual(['e2e']);
@@ -566,16 +581,18 @@ describe('affected e2e specs', () => {
       expect(row!.specs, piece).toContain('e2e/design-page.spec.ts');
     }
     expect(getAffectedSpecs(['gui/src/design/index.ts'])).toEqual(['e2e']);
-    // The rows are safe only while nothing outside the Board's row files and the Checkpoint card draws them
+    // Check each importer when reviewing coverage for the Board's step controls and row surfaces.
     const users = (names: readonly string[], files: readonly string[]) => sourceFiles('gui/src').filter((file) => usesDesignPieces(readFileSync(file, 'utf8'), names, files)).sort();
+    // AS1: the step rows' boxes are gone with the rows; a step's box is in the Area's story (its spec is on the StepCheck row)
     expect(users(['StepCheck'], ['StepCheck'])).toEqual([
       'gui/src/design/index.ts',
+      'gui/src/features/board/AreaStoryPanel.tsx',
       'gui/src/features/board/BoardNodes.tsx',
-      'gui/src/features/board/rows/RowHead.tsx',
       'gui/src/pages/DesignPieces.tsx',
     ]);
     expect(users(['rowSurface', 'foldSurface'], ['RowSurface'])).toEqual([
       'gui/src/design/index.ts',
+      'gui/src/features/board/StoryArtifacts.tsx',
       'gui/src/features/board/rows/RowControls.tsx',
       'gui/src/features/board/rows/RowHead.tsx',
       'gui/src/features/changes/CommitsView.tsx',
@@ -804,6 +821,11 @@ describe('affected e2e specs', () => {
       'e2e/board-review-page.spec.ts',
       'e2e/board-area.spec.ts',
     ]));
+    for (const file of ['BoardHistoryPopover.tsx', 'boardHistory.ts']) {
+      expect(getAffectedSpecs([`gui/src/features/board/${file}`])).toEqual(expect.arrayContaining([
+        'e2e/board-database.spec.ts', 'e2e/board-now-line.spec.ts',
+      ]));
+    }
     for (const file of [
       'gui/src/features/board/BoardNowLine.tsx',
       'gui/src/features/board/nowLine.ts',

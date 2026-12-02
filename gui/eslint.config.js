@@ -31,8 +31,6 @@ export const LEGACY_UI_IMPORTERS = [
   'src/components/ScaffoldRepoInline.tsx',
   'src/features/board/AssignmentCard.tsx',
   'src/features/board/BoardKnowledge.tsx',
-  'src/features/board/BoardNowLine.tsx',
-  'src/features/board/BoardReader.tsx',
   'src/features/board/BoardSidebar.tsx',
   'src/features/board/ReaderPage.tsx',
   'src/features/changes/CodeSection.tsx',
@@ -61,10 +59,8 @@ export const LEGACY_UI_IMPORTERS = [
   'src/features/skills/WorkspaceSkillsTab.tsx',
   'src/features/terminal/ResumeSessions.tsx',
   'src/features/terminal/SessionDeck.tsx',
-  'src/features/terminal/TerminalPane.tsx',
   'src/features/terminal/TerminalWorkspace.tsx',
   'src/features/work-guidance/BriefDraftNotices.tsx',
-  'src/features/work-guidance/DocumentViewer.tsx',
   'src/features/workrooms/HandoffStream.tsx',
   'src/features/workrooms/WorkspaceWorkroomTab.tsx',
   'src/features/workspace-home/WorkspaceTabs.tsx',
@@ -86,7 +82,6 @@ export const LEGACY_UI_IMPORTERS = [
   'src/pages/StartWorkPage.tsx',
   'src/pages/StrategiesPage.tsx',
   'src/pages/WorkroomsPage.tsx',
-  'src/pages/WorkspacesPage.tsx',
 ];
 
 export default defineConfig([

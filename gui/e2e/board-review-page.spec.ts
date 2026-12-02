@@ -1,6 +1,6 @@
 import { test, expect } from './fixtures';
 import type { Page } from '@playwright/test';
-import { board, minutesAgo, PING, stepIntoArea, STREAM_HEAD, workspace, workspaceNav } from './boardHelpers';
+import { board, minutesAgo, PING, stepIntoArea, STREAM_HEAD, workspace, workspaceNav, showStoryCard } from './boardHelpers';
 import { boardFile, boardFileCard, boardNote, checkpoint, planFile, step, whatsNew } from './planData';
 
 const wsAlpha = workspace;
@@ -256,6 +256,7 @@ test('shows Area name in breadcrumb when opened inside an Area (truncated with e
   // From Area (uncommitted card & commit card & Review button): Board > <Area> > Review
   await stepIntoArea(page, new RegExp(longArea.slice(0, 20)));
   const uncommitted = board(page).locator('#board-area').getByRole('button', { name: /Open 3 files changed in Review/ });
+  await showStoryCard(page, uncommitted); // AS1: the work not committed is with what is tied to no step
   await expect(uncommitted).toBeVisible();
   await uncommitted.click();
 
@@ -314,7 +315,8 @@ test('← Board, Escape and browser Back close Review, preserve Area/Reader/tran
   await expect(docReader).toHaveCount(0);
 
   // Open a commit card via keyboard focus so we also check opener focus return
-  const commitBtn = board(page).locator('#board-area').getByRole('button', { name: /Write the CSV writer/ });
+  const commitBtn = board(page).locator('#board-area').getByRole('button', { name: 'Open Write the CSV writer', exact: true });
+  await showStoryCard(page, commitBtn); // AS1: the commit is with what is tied to no step
   await commitBtn.focus();
 
   const idxBeforeOpen = await page.evaluate(() => (window.history.state as { idx?: number } | null)?.idx ?? 0);

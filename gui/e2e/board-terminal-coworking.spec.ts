@@ -1,4 +1,5 @@
 import { test, expect } from './fixtures';
+import { showStoryCard, showWaiting } from './boardHelpers';
 import { boardFile, boardFileCard, boardNote, checkpoint, decision, planFile, step, whatsNew } from './planData';
 
 const workspace = {
@@ -173,6 +174,7 @@ test.describe('Board & Terminal Unified Co-Working', () => {
 
     // Open the note actions menu on the note card
     const actionsBtn = page.getByRole('button', { name: /Actions for Architecture note/ });
+    await showStoryCard(page, actionsBtn); // AS1: shown with the entry of the Area's story that holds it
     await expect(actionsBtn).toBeVisible();
     await actionsBtn.click();
 
@@ -199,6 +201,7 @@ test.describe('Board & Terminal Unified Co-Working', () => {
     await expect(page.getByTestId('chat-dock-slot')).toHaveCount(0);
 
     // "Ask in CLI" is in the dialog that the quiet button at the end of the card's answers opens
+    await showWaiting(page); // AS1: a decision is an entry of the Area's story
     await page.getByTestId('decision-more-answers').click();
     const decisionAskBtn = page.getByTestId('decision-dialog').locator('button[title*="Which time zone"]');
     await expect(decisionAskBtn).toBeVisible();
@@ -218,6 +221,7 @@ test.describe('Board & Terminal Unified Co-Working', () => {
     await expect(page.getByRole('button', { name: 'Board ›' })).toBeVisible();
 
     // A picture is asked about from its reader (the compact card has its own action: see the next test)
+    await showStoryCard(page, page.getByRole('button', { name: 'Open Export screen' })); // AS1: shown with its entry of the story
     await page.getByRole('button', { name: 'Open Export screen' }).click();
     const reader = page.getByRole('region', { name: 'Reader', exact: true });
     await expect(reader).toBeVisible();
@@ -234,6 +238,7 @@ test.describe('Board & Terminal Unified Co-Working', () => {
 
     const card = page.locator('#board-area article').filter({ has: page.getByRole('button', { name: 'Open Export screen' }) });
     const ask = card.getByRole('button', { name: 'Ask in CLI about Export screen' });
+    await showStoryCard(page, card); // AS1: shown with its entry of the story
     await card.hover();
     await expect(ask).toBeVisible();
     await expect(ask).toHaveCSS('opacity', '1');
@@ -272,6 +277,7 @@ test.describe('Board & Terminal Unified Co-Working', () => {
 
     const card = page.locator('#board-area article').filter({ has: page.getByRole('button', { name: 'Open feat: add CSV writer' }) });
     const ask = card.getByRole('button', { name: 'Ask in CLI about commit a111111' });
+    await showStoryCard(page, card); // AS1: shown with its entry of the story
     await card.hover();
     await expect(ask).toBeVisible();
     const box = (await ask.boundingBox())!;
@@ -308,13 +314,14 @@ test.describe('Board & Terminal Unified Co-Working', () => {
 
     for (const [id, label, line] of [
       ['wsfile:PLAN.md', 'Ask in CLI about PLAN.md', 'About PLAN.md: '],
-      ['wsfile:shots/pic.png', 'Ask in CLI about pic.png', 'About shots/pic.png ("pic.png"): '],
+      ['wsfile:shots/pic.png', 'Ask in CLI about pic', 'About shots/pic.png ("pic"): '],
     ] as const) {
       await page.getByTestId('view-mode-board').click();
       typedInputs.length = 0;
-      const card = page.locator(`#board-area .react-flow__node[data-id="${id}"] article`);
+      const card = page.locator(`#board-area :is(.react-flow__node, [data-board-node])[data-id="${id}"] article`);
       const ask = card.getByRole('button', { name: label });
-      await card.hover();
+      await showStoryCard(page, card); // AS1: shown with its entry of the story
+    await card.hover();
       await expect(ask).toBeVisible();
       await expect(ask).toHaveCSS('opacity', '1');
       await expect(ask).toHaveCSS('pointer-events', 'auto');

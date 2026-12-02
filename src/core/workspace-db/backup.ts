@@ -252,7 +252,7 @@ function scanIds(db: DatabaseSync): { ids: Set<string>; complete: boolean } {
  * name until recovery succeeds.
  * Remaining crash window: between renaming the live file aside and renaming the new one in, the live path is missing
  * while both whole files exist (`workspace.db.replaced-<time>` and the new `.restore-*` temp). Opening then reports
- * `missing`. Handling "live missing but a .replaced exists" belongs to DB3.
+ * `missing`, and `ctxspace plan migrate` recovers the `.replaced-*` file (or `--from-backup` restores a daily backup).
  */
 function replaceOnWindows(live: string, temp: string): string | null {
   if (!existsSync(live)) { renameSync(temp, live); return null; }

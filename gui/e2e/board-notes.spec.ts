@@ -1,5 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { test, expect } from './fixtures.js';
+import { showStoryCard } from './boardHelpers.js';
 import { checkpoint, planFile, step } from './planData.js';
 
 const workspace = {
@@ -241,6 +242,7 @@ test.describe('Canvas Note Creation & In-Place Editing (Milestone 2, Slice 2.1)'
     await expect(areaRegion).toBeVisible();
 
     const card = areaRegion.locator('article').filter({ hasText: 'Original Title' });
+    await showStoryCard(page, card); // AS1: a note tied to no step is shown with that entry of the Area's story
     await expect(card).toBeVisible();
 
     // Double clicking the note card opens the edit dialog
@@ -302,6 +304,7 @@ test.describe('Canvas Note Creation & In-Place Editing (Milestone 2, Slice 2.1)'
     await expect(areaRegion).toBeVisible();
 
     const card = areaRegion.locator('article').filter({ hasText: 'Config Notes' });
+    await showStoryCard(page, card); // AS1: a note tied to no step is shown with that entry of the Area's story
     await expect(card).toBeVisible();
 
     // Hover card and open actions menu
@@ -400,6 +403,7 @@ test.describe('Canvas Note Creation & In-Place Editing (Milestone 2, Slice 2.1)'
     await expect(areaRegion).toBeVisible();
 
     const card = areaRegion.locator('article').filter({ hasText: 'Long Note Title' });
+    await showStoryCard(page, card); // AS1: a note tied to no step is shown with that entry of the Area's story
     await expect(card).toBeVisible();
 
     // Double click the compact card with cut text
@@ -456,6 +460,7 @@ test.describe('Canvas Note Creation & In-Place Editing (Milestone 2, Slice 2.1)'
     await expect(areaRegion).toBeVisible();
 
     const card = areaRegion.locator('article').filter({ hasText: 'Step Note' });
+    await showStoryCard(page, card); // AS1: a note tied to no step is shown with that entry of the Area's story
     await expect(card).toBeVisible();
 
     // Hover to reveal edit button and press Enter on it
@@ -511,6 +516,7 @@ test.describe('what is typed in the note dialog survives the clock and the board
     await setupBoardRoutes(page, [NOTE]);
     await page.goto('/#/workspaces/demo/board');
     await page.locator('#board-overview button.board-area').filter({ hasText: 'Reports export to CSV' }).click();
+    await showStoryCard(page, page.locator('#board-area').locator('article').filter({ hasText: 'Original Title' })); // AS1: shown with its entry of the story
     await page.locator('#board-area').locator('article').filter({ hasText: 'Original Title' }).dblclick();
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByRole('heading', { name: 'Edit note' })).toBeVisible();
@@ -530,6 +536,7 @@ test.describe('what is typed in the note dialog survives the clock and the board
     await page.route('**/api/workspace/demo/board', (route) => { reads += 1; return route.fulfill({ json: state.board }); });
     await page.goto('/#/workspaces/demo/board');
     await page.locator('#board-overview button.board-area').filter({ hasText: 'Reports export to CSV' }).click();
+    await showStoryCard(page, page.locator('#board-area').locator('article').filter({ hasText: 'Original Title' })); // AS1: shown with its entry of the story
     await page.locator('#board-area').locator('article').filter({ hasText: 'Original Title' }).dblclick();
     const dialog = page.getByRole('dialog');
     const title = dialog.getByPlaceholder('Note title...');
@@ -566,6 +573,7 @@ test.describe('FT1: pressing a cut note is safe', () => {
     await page.goto('/#/workspaces/demo/board');
     await page.locator('#board-overview button.board-area').filter({ hasText: 'Reports export to CSV' }).click();
     const card = page.locator('#board-area').locator('article').filter({ hasText: 'Long Note Title' });
+    await showStoryCard(page, card); // AS1: a note tied to no step is shown with that entry of the Area's story
     await expect(card).toBeVisible();
     return card;
   }

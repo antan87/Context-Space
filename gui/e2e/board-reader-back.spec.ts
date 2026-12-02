@@ -1,4 +1,4 @@
-import { routeWorkspaceDocumentReferences } from './boardHelpers';
+import { routeWorkspaceDocumentReferences, showStoryCard } from './boardHelpers';
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures';
 import { boardFile, boardFileCard, checkpoint, planFile, step, whatsNew } from './planData';
@@ -94,17 +94,24 @@ const originCard = (page: Page) => board(page).locator('#board-area').getByRole(
 const originButton = (page: Page) => originCard(page).getByRole('button', { name: `Open ${ORIGIN}`, exact: true });
 const scroller = (page: Page) => reader(page).locator('div.overflow-auto, div.overflow-y-auto').first();
 
-async function open(page: Page, mode: 'board' | 'split', layout: 'large' | 'side') {
+const surroundingScroll = (page: Page) => page.evaluate(() => ({
+  window: window.scrollY,
+  board: Array.from(document.querySelectorAll('#board-area [data-area-story] nav, #board-area [data-story-view]'), el => el.scrollTop),
+  chat: Array.from(document.querySelectorAll('[aria-label="CLI Chat"], [aria-label="CLI Chat"] [data-slash-owner]'), el => el.scrollTop),
+}));
+
+async function open(page: Page, mode: 'board' | 'split', layout: 'large' | 'side' | 'default') {
   await page.addInitScript((value) => {
     localStorage.setItem('contextspace_board_nav_open_v1', 'closed');
     localStorage.setItem('contextspace_chat_layout_v1', JSON.stringify({ hidden: false, percent: 50 }));
-    localStorage.setItem('contextspace_board_reader_layout_v1', value);
+    if (value !== 'default') localStorage.setItem('contextspace_board_reader_layout_v1', value);
   }, layout);
   await page.goto('/#/workspaces/demo/board');
   await page.getByTestId(`view-mode-${mode}`).click();
   await expect(page.getByTestId(`view-mode-${mode}`)).toHaveAttribute('aria-pressed', 'true');
   await page.locator('.board-overview-plane button.board-area').first().click();
   await expect(page.getByRole('button', { name: 'Board ›', exact: true })).toBeVisible();
+  await showStoryCard(page, originButton(page)); // AS1: the card is shown with the entry of the Area's story that holds it
   await expect(originButton(page)).toBeVisible();
 }
 const openCommitAndPicture = async (page: Page) => {
@@ -116,6 +123,81 @@ const openCommitAndPicture = async (page: Page) => {
 };
 
 for (const size of [{ width: 1280, height: 800, mode: 'split' as const }, { width: 1100, height: 700, mode: 'split' as const }, { width: 1440, height: 900, mode: 'board' as const }]) {
+  test.describe(`first document open at ${size.width} in ${size.mode}`, () => {
+    test.use({ viewport: { width: size.width, height: size.height } });
+
+    test('opens large in the Board, scrolls where the pointer was left, and keeps the trail and focus', async ({ page }) => {
+      const firstText = [
+        START_TEXT,
+        '',
+        '<!-- hide this comment across',
+        'more than one line -->',
+        '',
+        '`<!-- a code literal -->`',
+        '',
+        '| Workspace | First repository | Second repository | Third repository | Verification |',
+        '| --- | --- | --- | --- | --- |',
+        '| /long/workspace/first | /long/workspace/second | /long/workspace/third | /long/workspace/fourth | npm run verify |',
+      ].join('\n');
+      await page.route('**/api/workspace/demo/documents/preview?*', route => {
+        const name = new URL(route.request().url()).searchParams.get('name');
+        return name === 'start-here.md'
+          ? route.fulfill({ json: { name, kind: 'markdown', content: firstText } })
+          : route.fallback();
+      });
+      await open(page, size.mode, 'default');
+      await originButton(page).click();
+      const opened = reader(page);
+      const area = opened.locator('xpath=..');
+      const scroll = opened.locator('[data-document-scroll]');
+      await expect(opened.getByRole('heading', { level: 1, name: ORIGIN })).toBeVisible();
+      await expect(title(page, ORIGIN)).toBeFocused();
+      const [boardBox, areaBox, openedBox] = await Promise.all([board(page).boundingBox(), area.boundingBox(), opened.boundingBox()]);
+      expect(openedBox!.width).toBeGreaterThan(areaBox!.width * 0.95);
+      expect(openedBox!.height).toBeGreaterThan(areaBox!.height * 0.93);
+      expect(openedBox!.x + openedBox!.width).toBeLessThanOrEqual(boardBox!.x + boardBox!.width + 1);
+      if (size.mode === 'split') {
+        const chat = page.getByRole('region', { name: 'CLI Chat', exact: true });
+        await expect(chat).toBeVisible();
+        expect(openedBox!.x + openedBox!.width).toBeLessThanOrEqual((await chat.boundingBox())!.x + 1);
+      }
+      const surroundings = await surroundingScroll(page);
+      await page.mouse.wheel(0, 340);
+      await expect.poll(() => scroll.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+      expect(await surroundingScroll(page)).toEqual(surroundings);
+      const afterOpen = await scroll.evaluate(el => el.scrollTop);
+
+      // The title/header is also a possible destination of the unmoved pointer.
+      const header = (await opened.locator('header').boundingBox())!;
+      await page.mouse.move(header.x + header.width / 2, header.y + 2);
+      await page.mouse.wheel(0, 340);
+      await expect.poll(() => scroll.evaluate(el => el.scrollTop)).toBeGreaterThan(afterOpen);
+      expect(await surroundingScroll(page)).toEqual(surroundings);
+
+      const table = opened.getByRole('region', { name: 'Markdown table' });
+      if (size.mode === 'split') {
+        expect(await table.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
+        await table.hover();
+        const topAtTable = await scroll.evaluate(el => el.scrollTop);
+        await page.mouse.wheel(280, 0);
+        await expect.poll(() => table.evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
+        expect(await scroll.evaluate(el => el.scrollTop)).toBe(topAtTable);
+        expect(await surroundingScroll(page)).toEqual(surroundings);
+      }
+      const beforeLink = await scroll.evaluate(el => el.scrollTop);
+      await expect(opened.getByText(/hide this comment|more than one line/)).toHaveCount(0);
+      await expect(opened.getByText('<!-- a code literal -->')).toHaveCount(1);
+
+      await opened.getByRole('link', { name: 'Reports export to CSV', exact: true }).evaluate((el: HTMLElement) => el.click());
+      await expect(title(page, 'PLAN.md')).toBeVisible();
+      await backButton(page, ORIGIN).click();
+      await expect.poll(() => scroll.evaluate(el => el.scrollTop)).toBe(beforeLink);
+      await page.keyboard.press('Escape');
+      await expect(opened).toHaveCount(0);
+      await expect(originButton(page)).toBeFocused();
+    });
+  });
+
   for (const layout of ['large', 'side'] as const) {
     test.describe(`${size.width}x${size.height} in ${size.mode}, reader ${layout === 'large' ? 'as a window' : 'docked'}`, () => {
       test.use({ viewport: { width: size.width, height: size.height } });
@@ -191,7 +273,8 @@ for (const size of [{ width: 1280, height: 800, mode: 'split' as const }, { widt
         const stepOut = page.getByRole('button', { name: 'Board ›', exact: true });
         await expect.poll(async () => (await originButton(page).isVisible()) || !(await stepOut.isVisible())).toBe(true);
         if (!(await originButton(page).isVisible())) {
-          await areaButton.click();
+          if (!(await stepOut.isVisible())) await areaButton.click();
+          await showStoryCard(page, originButton(page)); // AS1: shown with the entry of the story that holds it (the press may have kept another entry)
           await expect(originButton(page)).toBeVisible();
         }
         await originButton(page).click();

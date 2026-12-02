@@ -24,6 +24,7 @@ import {
   type OverviewNode,
 } from './boardAreas.js';
 import { READABLE_ZOOM } from './boardRows.js';
+import { areaStory } from './areaStory.js';
 import type { BoardCard, BoardLink, BoardView } from './boardData.js';
 
 describe('boardAreas', () => {
@@ -317,6 +318,55 @@ describe('boardAreas', () => {
       // auth problem attached to current area (csv)
       expect(csv.data.warning).toBe('Could not read everything');
       expect(csv.repos.some((r) => r.repo.repo === 'auth')).toBe(true);
+    });
+
+    describe('a commit that names a plan item with a Plan-Step trailer', () => {
+      const dbPlan: PlanFileView = { ...samplePlan, store: 'database' };
+      const newsOf = (commits: Array<{ sha: string; subject: string; steps?: string[] }>): WhatsNewView => ({
+        basis: 'first-look',
+        from: '2026-10-01T00:00:00Z',
+        at: '2026-10-02T00:00:00Z',
+        commits: [{ repo: 'billing', more: 0, commits: commits.map((c) => ({ ...c, author: 'Anna', at: '2026-10-01T12:00:00Z' })) }],
+      });
+
+      it('puts the commit in the Area that holds the step, not the current one', () => {
+        const news = newsOf([{ sha: 'abcdef1234567890', subject: 'Deploy script', steps: ['s1'] }]);
+        const areas = buildBoardAreas({ plan: dbPlan, news });
+        expect(areas.find((a) => a.id === 'checkpoint:ship')!.data.commitCount).toBe(1);
+        expect(areas.find((a) => a.id === 'checkpoint:csv')!.data.commitCount ?? 0).toBe(0);
+      });
+
+      it('beats a hash written in another Area\'s step text', () => {
+        const plan: PlanFileView = {
+          ...dbPlan,
+          checkpoints: dbPlan.checkpoints.map((cp) => cp.key === 'perf' ? { ...cp, steps: [{ key: 'p1', text: 'Done in abcdef1', done: true }] } : cp),
+        };
+        const news = newsOf([{ sha: 'abcdef1234567890', subject: 'Deploy script', steps: ['s1'] }]);
+        const areas = buildBoardAreas({ plan, news });
+        expect(areas.find((a) => a.id === 'checkpoint:ship')!.data.commitCount).toBe(1);
+        expect(areas.find((a) => a.id === 'checkpoint:perf')!.data.commitCount ?? 0).toBe(0);
+      });
+
+      it('keeps the hash-in-text match for a commit without a trailer', () => {
+        const plan: PlanFileView = {
+          ...dbPlan,
+          checkpoints: dbPlan.checkpoints.map((cp) => cp.key === 'perf' ? { ...cp, steps: [{ key: 'p1', text: 'Done in abcdef1', done: true }] } : cp),
+        };
+        const areas = buildBoardAreas({ plan, news: newsOf([{ sha: 'abcdef1234567890', subject: 'Plain' }]) });
+        expect(areas.find((a) => a.id === 'checkpoint:perf')!.data.commitCount).toBe(1);
+      });
+
+      it('falls back to the current Area for an id that is not in the plan', () => {
+        const areas = buildBoardAreas({ plan: dbPlan, news: newsOf([{ sha: '1122334455667788', subject: 'Unknown', steps: ['szzzzz'] }]) });
+        expect(areas.find((a) => a.id === 'checkpoint:csv')!.data.commitCount).toBe(1);
+        expect(areas.find((a) => a.id === 'checkpoint:ship')!.data.commitCount ?? 0).toBe(0);
+      });
+
+      it('ignores trailers on a workspace that is still on files', () => {
+        const areas = buildBoardAreas({ plan: samplePlan, news: newsOf([{ sha: 'abcdef1234567890', subject: 'Deploy script', steps: ['s1'] }]) });
+        expect(areas.find((a) => a.id === 'checkpoint:csv')!.data.commitCount).toBe(1);
+        expect(areas.find((a) => a.id === 'checkpoint:ship')!.data.commitCount ?? 0).toBe(0);
+      });
     });
 
     it('extracts up to 3 image picture previews and formats fallback text preview', () => {
@@ -777,20 +827,18 @@ describe('boardAreas', () => {
   });
 
   describe('areaBoardLayout', () => {
-    it('produces deterministic coordinates and keeps the waiting frame fixed', () => {
+    it('tells the same story every time, with what waits for you as entries of their own', () => {
       const areas = buildBoardAreas({
         plan: samplePlan,
         documents: [sampleDoc('d1', 'Doc 1', 'csv')],
         board: { cards: [sampleCard('c1', 'Card 1', 'checkpoint:csv')], positions: {}, links: [] },
       });
       const csvArea = areas.find((a) => a.id === 'checkpoint:csv')!;
-      const nodes1 = areaBoardLayout(csvArea);
-      expect(nodes1).toEqual(areaBoardLayout(csvArea));
-      const frameNode = nodes1.find((n) => n.id === 'checkpoint:csv');
-      expect(frameNode?.type).toBe('checkpoint');
-      expect((frameNode as any).data.collapsible).toBe(false);
-      expect((frameNode as any).data.waitingOnly).toBe(true);
-      expect(nodes1.every((n) => n.parentId === undefined)).toBe(true);
+      const story = areaStory(csvArea, { now: Date.parse('2026-11-01T00:00:00Z') });
+      expect(story).toEqual(areaStory(csvArea, { now: Date.parse('2026-11-01T00:00:00Z') }));
+      const waiting = story.groups.find((group) => group.id === 'waiting');
+      expect(waiting?.entries.length).toBe(csvArea.data.waitingCount);
+      expect(waiting?.entries.every((entry) => entry.kind === 'decision' && entry.decision)).toBe(true);
     });
 
     it('accurately sets waitingKeys when decision 0 is answered and decision 1 is waiting', () => {
@@ -818,12 +866,10 @@ describe('boardAreas', () => {
       expect(cpArea.data.waitingCount).toBe(1);
       expect(cpArea.planItems?.waitingKeys).toEqual(['d1']);
 
-      const nodes = areaBoardLayout(cpArea);
-      const frameNode = nodes.find((n) => n.id === 'checkpoint:cp1');
-      expect(frameNode).toBeDefined();
-      expect(frameNode?.data.waiting).toHaveLength(1);
-      expect(frameNode?.data.waiting[0]?.key).toBe('d1');
-      expect(frameNode?.data.waiting[0]?.question).toBe('Waiting question?');
+      const waiting = areaStory(cpArea).entries.filter((entry) => entry.kind === 'decision');
+      expect(waiting).toHaveLength(1);
+      expect(waiting[0]?.decision?.key).toBe('d1');
+      expect(waiting[0]?.decision?.question).toBe('Waiting question?');
     });
 
     it('routes items transitively via item-to-item links and resolves short commit SHAs', () => {

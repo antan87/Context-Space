@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { collectDiagnostics, previewDiagnostics, reviewedDiagnostics, readDiagnosticCandidate, saveDiagnosticFile } from './diagnostics.js';
 import { getStorageProvider, setActiveStorageProvider } from './adapters/registry.js';
 import { LocalStorageAdapter } from './adapters/local-storage.js';
+import { saveDocumentDraft } from './document-drafts.js';
 
 vi.mock('node:fs/promises', async importOriginal => ({ ...await importOriginal<typeof import('node:fs/promises')>() }));
 
@@ -15,7 +16,7 @@ beforeEach(async () => {
   root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'cs-diagnostics-')));
   setActiveStorageProvider(getStorageProvider('local'));
 });
-afterEach(async () => { vi.restoreAllMocks(); setActiveStorageProvider(getStorageProvider('local')); await fs.rm(root, { recursive: true, force: true }); });
+afterEach(async () => { vi.unstubAllEnvs(); vi.restoreAllMocks(); setActiveStorageProvider(getStorageProvider('local')); await fs.rm(root, { recursive: true, force: true }); });
 
 async function fixture(legacy = false) {
   const repo = path.join(root, canary);
@@ -48,6 +49,42 @@ describe('status-only diagnostics', () => {
     expect(fetch).not.toHaveBeenCalled();
     expect(await fs.readFile(path.join(root, 'contextspace-work.json'), 'utf8')).toBe(canary);
     expect(await fs.readFile(path.join(root, '.contextspace/chat.jsonl'), 'utf8')).toBe(canary);
+  });
+
+  it('never reads or leaks database, backup, export, draft, or DC4 local document-draft canaries', async () => {
+    const profile = path.join(root, 'brand-home');
+    const ws = path.join(root, 'db-workspace');
+    const repo = path.join(root, `repo-${canary}`);
+    await fs.mkdir(profile, { recursive: true });
+    await fs.mkdir(repo, { recursive: true });
+    await fs.mkdir(path.join(ws, '.contextspace', 'backups'), { recursive: true });
+    await fs.mkdir(path.join(ws, '.contextspace', 'drafts'), { recursive: true });
+    vi.stubEnv('CONTEXTSPACE_HOME', profile);
+    vi.stubEnv('NEXUSFLOW_HOME', profile);
+    await fs.writeFile(path.join(ws, 'contextspace.json'), JSON.stringify({
+      id: canary, branchName: canary, description: canary, workspacePath: ws, mode: 'in-place', repos: [repo],
+    }));
+    await fs.writeFile(path.join(ws, 'docs.md'), 'saved');
+    await saveDocumentDraft(ws, { name: 'docs.md', draft: canary, baseContent: 'saved' });
+    for (const file of [
+      'PLAN.md',
+      'contextspace-data.json',
+      '.contextspace/workspace.db',
+      '.contextspace/workspace.db-journal',
+      '.contextspace/workspace-db-switch.json',
+      '.contextspace/backups/workspace-2026-12-01.db',
+      '.contextspace/drafts/plan-draft.md',
+    ]) {
+      await fs.writeFile(path.join(ws, file), canary);
+    }
+
+    const read = vi.spyOn(fs, 'readFile');
+    const preview = await collectDiagnostics(ws);
+    const serialized = JSON.stringify(preview);
+    expect(serialized).not.toContain(canary);
+    expect(serialized).not.toContain(ws);
+    expect(serialized).not.toContain(profile);
+    expect(read.mock.calls.some(([filename]) => /workspace\.db|backups|contextspace-data|drafts|document-drafts|PLAN\.md/.test(String(filename)))).toBe(false);
   });
 
   it('does not invoke a plugin adapter or serialize its private name/settings/errors', async () => {

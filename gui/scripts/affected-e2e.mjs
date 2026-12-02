@@ -165,6 +165,7 @@ const CODE_WINDOW_SPECS = [
   'e2e/board-commit-list.spec.ts',
   'e2e/board-commit-list-groups.spec.ts',
   'e2e/board-commit-notes.spec.ts',
+  'e2e/board-commit-step.spec.ts',
   'e2e/board-incoming.spec.ts',
   'e2e/board-document-links.spec.ts',
   'e2e/board-point-and-ask.spec.ts',
@@ -187,6 +188,7 @@ const CODE_WINDOW_SPECS = [
 
 const NOW_LINE_SPECS = [
   'e2e/board-now-line.spec.ts',
+  'e2e/board-database.spec.ts',
   'e2e/board-knowledge.spec.ts',
   'e2e/board-commit-notes.spec.ts',
   'e2e/board-questions.spec.ts',
@@ -205,6 +207,13 @@ const NOW_LINE_SPECS = [
   'e2e/board-w2-tiers.spec.ts',
   'e2e/archive.spec.ts',
   'e2e/workspace-shell.spec.ts',
+];
+
+const BOARD_HISTORY_SPECS = [
+  'e2e/board-database.spec.ts',
+  'e2e/board-now-line.spec.ts',
+  'e2e/board-a11y.spec.ts',
+  'e2e/accessibility.spec.ts',
 ];
 
 const BOARD_SIDEBAR_SPECS = [
@@ -227,6 +236,7 @@ const COMMIT_CARD_BOARD_SPECS = [
   'e2e/board-commits.spec.ts',
   'e2e/board-commit-list.spec.ts',
   'e2e/board-commit-notes.spec.ts',
+  'e2e/board-commit-step.spec.ts',
   'e2e/board-incoming.spec.ts',
   'e2e/board-code-window.spec.ts',
   'e2e/board-review-page.spec.ts',
@@ -271,8 +281,8 @@ const READABLE_SPECS = ['e2e/board-overview-split.spec.ts', DESIGN_PAGE_SPEC];
  * The shared pieces of every Board card (DS2b): `cards/cardParts.tsx` (Anchors, the press of a compact card, the cut text,
  * Read all, the byline and the mark) and `design/CardFrame.tsx` (the card's article and its states). Every card kind draws
  * them, and a hand-picked list missed real specs (reader-nav, reader-back, terminal-coworking, commit-notes), so a change
- * runs all of e2e/board plus the whole-page accessibility scan outside it. Not all of e2e: only BoardNodes.tsx imports
- * them (a unit test checks that, also through design/index), and design/index.ts, which exports CardFrame, is APP_WIDE.
+ * runs all of e2e/board plus the whole-page accessibility scan outside it. A unit test checks the importers, including the
+ * Area's story and the design page. design/index.ts, which exports CardFrame, is APP_WIDE.
  */
 const CARD_PARTS_SPECS = ['e2e/board', 'e2e/accessibility.spec.ts', DESIGN_PAGE_SPEC];
 
@@ -317,6 +327,10 @@ const NOTE_CARD_SPECS = [
   'e2e/board-live.spec.ts',
   'e2e/board-terminal-coworking.spec.ts',
   'e2e/board-index.spec.ts',
+  // AS1: an Area's story draws note cards outside React Flow (no wrapper is left when the card draws nothing), and these show and edit
+  // notes there. Added by grep, not by a new break-it audit, so the row may run more than it needs to.
+  'e2e/board-area-story.spec.ts',
+  'e2e/board-database.spec.ts',
   DESIGN_PAGE_SPEC,
 ];
 
@@ -325,6 +339,7 @@ const NOTE_CARD_SPECS = [
  * and board-index is added by hand (it jumps between note and file cards through their wrappers, which stay when a card draws nothing).
  */
 const FILE_CARD_SPECS = [
+  'e2e/board-file-step.spec.ts',
   'e2e/board-workspace-files.spec.ts',
   'e2e/board-copy.spec.ts',
   'e2e/board-area.spec.ts',
@@ -342,6 +357,8 @@ const FILE_CARD_SPECS = [
   'e2e/board-questions.spec.ts',
   'e2e/board-review-page.spec.ts',
   'e2e/board-index.spec.ts',
+  // AS1: the picture tiles of a step in an Area's story (`details` mode). Added by grep, not by a new break-it audit.
+  'e2e/board-area-story.spec.ts',
   DESIGN_PAGE_SPEC,
 ];
 
@@ -416,6 +433,10 @@ const ROW_CONTROL_SPECS = [
  * they stay out. board-a11y and accessibility are added by hand: the box is a named control on every step row, and both scan the whole page.
  */
 const STEP_CHECK_SPECS = [
+  // AS1: the box of the step shown large in an Area's story (the step rows are gone); the story's spec and the database spec tick it.
+  // Added by grep, not by a new break-it audit.
+  'e2e/board-area-story.spec.ts',
+  'e2e/board-database.spec.ts',
   'e2e/board-step-ticking.spec.ts',
   'e2e/board-area-view.spec.ts',
   'e2e/board-area.spec.ts',
@@ -435,6 +456,7 @@ const STEP_CHECK_SPECS = [
  * overview's own), decisions ("Now answer"), terminal-coworking ("Now" is not a row there).
  */
 const ROW_SURFACE_SPECS = [
+  'e2e/board-area-story.spec.ts', // AS2 uses foldSurface for the Made in this step rows.
   'e2e/board-area.spec.ts',
   'e2e/board-area-view.spec.ts',
   'e2e/board-now-line.spec.ts',
@@ -582,6 +604,20 @@ const FOLDER_ROWS = [
   },
 
   // Now line
+  {
+    folder: 'src/features/board/BoardHistoryPopover',
+    path: 'gui/src/features/board/BoardHistoryPopover.tsx',
+    bareNames: ['BoardHistoryPopover', 'BoardHistoryPopover.tsx'],
+    specs: BOARD_HISTORY_SPECS,
+    safety: 'Board history controls, navigation, and Undo feedback.',
+  },
+  {
+    folder: 'src/features/board/boardHistory',
+    path: 'gui/src/features/board/boardHistory.ts',
+    bareNames: ['boardHistory', 'boardHistory.ts'],
+    specs: BOARD_HISTORY_SPECS,
+    safety: 'Board history reads, Undo writes, and query refresh.',
+  },
   {
     folder: 'src/features/board/BoardNowLine',
     path: 'gui/src/features/board/BoardNowLine.tsx',
@@ -806,15 +842,15 @@ const FOLDER_ROWS = [
     folder: 'src/design/Pill',
     path: 'gui/src/design/Pill.tsx',
     bareNames: ['Pill', 'Pill.tsx'],
-    specs: DESIGN_PIECE_SPECS,
-    safety: 'A state in a word (the pull request state of the commit list); only CommitsView.tsx and the design page import it (design/index.ts, which exports it, is APP_WIDE); verified by pieces.test.tsx and the design page spec, which draws each tone.',
+    specs: [...DESIGN_PIECE_SPECS, 'e2e/documents-page.spec.ts'],
+    safety: 'A state in a word, used for pull request states and unsaved draft cards; verified by pieces.test.tsx, the design page and the Documents page spec.',
   },
   {
     folder: 'src/design/KindLabel',
     path: 'gui/src/design/KindLabel.tsx',
     bareNames: ['KindLabel', 'KindLabel.tsx'],
-    specs: DESIGN_PIECE_SPECS,
-    safety: 'The kind of a card (an icon and the word) in the title row of the note and file cards (R1b); only those two card files and the design page import it (design/index.ts, which exports it, is APP_WIDE); verified by pieces.test.tsx, the golden markup, and all of e2e/board plus accessibility.spec.ts.',
+    specs: [...DESIGN_PIECE_SPECS, 'e2e/documents-page.spec.ts'],
+    safety: 'The kind of a card (an icon and the word) in the title row of the note and file cards (R1b) and the Documents page; those cards, DocumentsPage and the design page import it (design/index.ts, which exports it, is APP_WIDE); verified by pieces.test.tsx, the golden markup, all of e2e/board, e2e/documents-page.spec.ts, and accessibility.spec.ts.',
   },
   {
     folder: 'src/design/kindIcons',
@@ -843,14 +879,14 @@ const FOLDER_ROWS = [
     path: 'gui/src/design/StepCheck.tsx',
     bareNames: ['StepCheck', 'StepCheck.tsx'],
     specs: STEP_CHECK_SPECS,
-    safety: 'The step checkbox of the Checkpoint card and the Area step rows; only BoardNodes.tsx and rows/RowHead.tsx import it (design/index.ts, which exports it, is APP_WIDE); the specs listed each failed when the box drew nothing or never ticked; verified by pieces.test.tsx, the golden markup, RowHead.test.tsx and those specs.',
+    safety: 'The step checkbox of the Checkpoint card and of the step shown in the story of an Area; only BoardNodes.tsx and AreaStoryPanel.tsx import it (design/index.ts, which exports it, is APP_WIDE); the specs listed each failed when the box drew nothing or never ticked; verified by pieces.test.tsx, the golden markup and those specs.',
   },
   {
     folder: 'src/design/RowSurface',
     path: 'gui/src/design/RowSurface.tsx',
     bareNames: ['RowSurface', 'RowSurface.tsx'],
     specs: ROW_SURFACE_SPECS,
-    safety: 'The Now / Next up step surface and the folded row; only rows/RowHead.tsx and rows/RowControls.tsx import it (design/index.ts, which exports it, is APP_WIDE); verified by pieces.test.tsx, the golden markup, RowHead.test.tsx and the specs listed.',
+    safety: 'The Now / Next up step surface and the folded row; only rows/RowHead.tsx and rows/RowControls.tsx import it (design/index.ts, which exports it, is APP_WIDE); verified by pieces.test.tsx, the golden markup and the specs listed.',
   },
   // The Composer (DS6)
   {
@@ -924,7 +960,7 @@ const FOLDER_ROWS = [
     path: 'gui/src/features/board/rows/RowHead.tsx',
     bareNames: ['RowHead', 'RowHead.tsx'],
     specs: ROW_HEAD_SPECS,
-    safety: 'Only BoardNodes.tsx imports it (BoardSection reaches it through BoardNodes, as the "step" node); the specs listed each failed when the header drew nothing, and grep for the step checkbox, "Next up", the tabs, the dialog and [data-row-control] added reader-nav; verified by rows/RowHead.test.tsx, the golden markup and those specs.',
+    safety: 'Only BoardNodes.tsx imports it (BoardSection reaches it through BoardNodes, as the "step" node); the specs listed each failed when the header drew nothing, and grep for the step checkbox, "Next up", the tabs, the dialog and [data-row-control] added reader-nav; verified by the golden markup and those specs.',
   },
   {
     folder: 'src/features/board/rows/RowControls',
@@ -932,6 +968,95 @@ const FOLDER_ROWS = [
     bareNames: ['RowControls', 'RowControls.tsx'],
     specs: ROW_CONTROL_SPECS,
     safety: 'Only BoardNodes.tsx imports it; the fold row, "+N more" tile and pager; the specs listed failed when the three drew nothing, and grep for the fold, "Show N more", the pager and [data-row-control] (and the reveal helper) added the rest; verified by the golden markup and those specs.',
+  },
+  {
+    folder: 'src/features/documents',
+    path: 'gui/src/features/documents/DocumentsPage.tsx',
+    bareNames: ['DocumentsPage', 'DocumentsPage.tsx'],
+    specs: [
+      'e2e/documents-page.spec.ts',
+      'e2e/workspace-shell.spec.ts',
+      'e2e/archive-navigation.spec.ts',
+      'e2e/accessibility.spec.ts',
+    ],
+    safety: 'Lazy-loaded Documents rail destination (WorkspacesPage.tsx); covered by documents-page, workspace-shell, archive-navigation, and accessibility specs.',
+  },
+  {
+    folder: 'src/features/documents/documentsCatalog',
+    path: 'gui/src/features/documents/documentsCatalog.ts',
+    bareNames: ['documentsCatalog', 'documentsCatalog.ts'],
+    specs: [
+      'e2e/documents-page.spec.ts',
+      'e2e/workspace-shell.spec.ts',
+      'e2e/archive-navigation.spec.ts',
+      'e2e/accessibility.spec.ts',
+    ],
+    safety: 'Pure catalog selectors, folding, search, and URL helpers for DocumentsPage.tsx; covered by documentsCatalog.test.ts plus Documents page specs.',
+  },
+  {
+    folder: 'src/features/documents/documentMutations',
+    path: 'gui/src/features/documents/documentMutations.ts',
+    bareNames: ['documentMutations', 'documentMutations.ts'],
+    specs: [
+      'e2e/documents-page.spec.ts',
+      'e2e/workspace-shell.spec.ts',
+      'e2e/archive-navigation.spec.ts',
+      'e2e/accessibility.spec.ts',
+      'e2e/board-reader.spec.ts',
+    ],
+    safety: 'Client document write/upload/folder/move requests and conflict/filename helpers used by DocumentsPage, DocumentEditor, NewDocumentDialog, and DocumentViewer; covered by documentMutations.test.ts plus Documents and reader specs.',
+  },
+  {
+    folder: 'src/features/documents/documentShare',
+    path: 'gui/src/features/documents/documentShare.ts',
+    bareNames: ['documentShare', 'documentShare.ts'],
+    specs: ['e2e/documents-page.spec.ts'],
+    safety: 'Sharing in the unified Documents reader, including Split, expanded and archived workspaces.',
+  },
+  {
+    folder: 'src/features/documents/ShareDocumentMenu',
+    path: 'gui/src/features/documents/ShareDocumentMenu.tsx',
+    bareNames: ['ShareDocumentMenu', 'ShareDocumentMenu.tsx'],
+    specs: ['e2e/documents-page.spec.ts'],
+    safety: 'Sharing in the unified Documents reader, including Split, expanded and archived workspaces.',
+  },
+  {
+    folder: 'src/features/documents/DocumentEditor',
+    path: 'gui/src/features/documents/DocumentEditor.tsx',
+    bareNames: ['DocumentEditor', 'DocumentEditor.tsx'],
+    specs: [
+      'e2e/documents-page.spec.ts',
+      'e2e/workspace-shell.spec.ts',
+      'e2e/archive-navigation.spec.ts',
+      'e2e/accessibility.spec.ts',
+      'e2e/board-reader.spec.ts',
+    ],
+    safety: 'In-place document editor (Write/Preview, conflict bar, shortcuts) used only when editing on DocumentsPage and DocumentViewer; covered by Documents and reader specs.',
+  },
+  {
+    folder: 'src/features/documents/NewDocumentDialog',
+    path: 'gui/src/features/documents/NewDocumentDialog.tsx',
+    bareNames: ['NewDocumentDialog', 'NewDocumentDialog.tsx'],
+    specs: [
+      'e2e/documents-page.spec.ts',
+      'e2e/workspace-shell.spec.ts',
+      'e2e/archive-navigation.spec.ts',
+      'e2e/accessibility.spec.ts',
+    ],
+    safety: 'Modal dialogs for creating documents and folders on DocumentsPage; covered by Documents page specs.',
+  },
+  {
+    folder: 'src/features/terminal/mcpTools',
+    path: 'gui/src/features/terminal/mcpTools.ts',
+    bareNames: ['mcpTools', 'mcpTools.ts'],
+    specs: [
+      'e2e/cli-tools-connected.spec.ts',
+      'e2e/cli-chat-entry.spec.ts',
+      'e2e/chat-handoff.spec.ts',
+      'e2e/terminal-resume.spec.ts',
+      'e2e/accessibility.spec.ts',
+    ],
+    safety: 'Pure MCP connection status formatting and tool-id mapping used by TerminalPane; unit tested by mcpTools.test.ts and exercised by the CLI start-screen and accessibility specs.',
   },
 ];
 

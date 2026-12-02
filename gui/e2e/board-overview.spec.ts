@@ -29,6 +29,8 @@ import {
   viewAtRest,
   reveal,
   frames,
+  showStoryCard,
+  showStoryEntry,
 } from "./boardHelpers";
 
 test.use({ workspacesData: [[workspace], { option: true }], viewport: { width: 1280, height: 800 } });
@@ -37,7 +39,7 @@ test.describe('Board', () => {
   test('opens from the rail, right after Overview, on its own address, with legacy plan aliased', async ({ page }) => {
     await routeBoard(page);
     await page.goto('/#/workspaces/demo/overview');
-    await expect(workspaceNav(page).getByRole('link')).toHaveText(['Overview', 'Board', 'Sessions', 'Skills']);
+    await expect(workspaceNav(page).getByRole('link')).toHaveText(['Overview', 'Board', 'Docs', 'Sessions', 'Skills']);
     await workspaceNav(page).getByRole('link', { name: 'Board' }).click();
     await expect(page).toHaveURL(/#\/workspaces\/demo\/board$/);
     await expect(workspaceNav(page).getByRole('link', { name: 'Board' })).toHaveAttribute('aria-current', 'page');
@@ -137,37 +139,29 @@ test.describe('Board', () => {
     await expect(overview).toHaveAttribute('data-receded', 'true');
     await expect(overview).toHaveAttribute('inert', '');
 
-    // Stepped-in details are open and visible
+    // AS1: the Area is a story: its steps as a list, top down, and the step being worked on shown large
+    const header = stepped.locator('header').first();
+    await expect(header).toContainText('Reports export to CSV');
+    await expect(header).not.toContainText(/wait/i);
+    const story = stepped.locator('[data-area-story]');
+    await expect(story.getByRole('navigation', { name: 'Area step rail' }).getByText('1 of 3 steps done', { exact: true })).toBeVisible();
+    await expect(stepped.getByText(/^1 of 3 steps(?: done)?$/)).toHaveCount(1);
+    await expect(story.getByRole('group', { name: /^Waits for you/ })).toContainText('Which time zone should export timestamps use?');
+    await expect(story.getByRole('group', { name: /^Now/ })).toContainText('Background job queue for large exports');
+    await expect(story.locator('[data-story-step] > header > h2')).toHaveText('Background job queue for large exports');
+    await expect(story.getByRole('group', { name: /^Just finished/ })).toContainText('Write the CSV writer');
+    // What waits for you is a card of its own, without the Area's name or steps (the Area shows them above)
+    await showStoryEntry(page, 'decision:which-time-zone-should-export-timestamps-use');
     const frame = stepped.getByRole('article', { name: 'Waits for you' });
-    await expect(frame).toBeVisible();
-    // The Area's name and steps are said once, in the header above; the waiting frame says what waits, not whose it is
-    await expect(frame).toContainText('Waits for you');
     await expect(frame).toContainText('Which time zone should export timestamps use?');
     await expect(frame).not.toContainText('Reports export to CSV');
     await expect(frame).not.toContainText('1 of 3 steps');
-    const header = stepped.locator('header').first();
-    await expect(header).toContainText('Reports export to CSV');
-    await expect(header).toContainText('1 of 3 steps');
-    await expect(header).not.toContainText(/wait/i);
-    // The open steps are rows, the first one is the current step, and the done step is folded into one line that opens
-    await expect(stepped.getByRole('button', { name: /^Now: Background job queue for large exports/ })).toBeVisible();
-    await expect(stepped.getByRole('button', { name: /^1 more open step/ })).toBeVisible();
-    const done = stepped.getByRole('button', { name: /1 done step/ });
-    await expect(done).toHaveAttribute('aria-expanded', 'false');
-    await done.click();
-    await expect(stepped.getByRole('button', { name: /1 done step/ })).toHaveAttribute('aria-expanded', 'true');
-    await expect(stepped.getByText('Write the CSV writer')).toBeVisible();
-    await stepped.getByRole('button', { name: /1 done step/ }).click();
-
-    // Documents & commits routed to this area are open
+    // Documents & commits routed to this area are with what is tied to no step, whole inside the story
+    await showStoryEntry(page, 'lane:board');
     await expect(stepped.getByRole('article', { name: 'Export requirements' })).toBeVisible();
     await expect(stepped.getByRole('article', { name: 'a91f2e0' })).toBeVisible();
-
-    // Fits whole inside stepped area canvas
-    const areaFlow = stepped.locator('.react-flow');
-    await expect.poll(() => isWithin(frame, areaFlow)).toBe(true);
-    await expect.poll(() => isWithin(stepped.getByRole('article', { name: 'Export requirements' }), areaFlow)).toBe(true);
-    await expect.poll(() => isWithin(stepped.getByRole('article', { name: 'a91f2e0' }), areaFlow)).toBe(true);
+    await expect.poll(() => isWithin(stepped.getByRole('article', { name: 'Export requirements' }), story)).toBe(true);
+    await expect.poll(() => isWithin(stepped.getByRole('article', { name: 'a91f2e0' }), story)).toBe(true);
   });
 
   test('steps out via Board ›, Escape and clicking the dimmed backdrop, returning focus to the area button', async ({ page }) => {
@@ -198,8 +192,8 @@ test.describe('Board', () => {
     await page.keyboard.press('Space');
     await expect(canvas.getByRole('button', { name: 'Board ›' })).toBeVisible();
 
-    // Dragging from inside onto backdrop does NOT step out
-    const frame = canvas.locator('#board-area').getByRole('article', { name: 'Waits for you' });
+    // Dragging from inside onto backdrop does NOT step out (AS1: from inside the story)
+    const frame = canvas.locator('#board-area [data-area-story]');
     const box = (await frame.boundingBox())!;
     await page.mouse.move(box.x + 10, box.y + 10);
     await page.mouse.down();
@@ -297,9 +291,11 @@ test.describe('Board', () => {
     await page.goto('/#/workspaces/demo/board');
     await stepIntoArea(page, /Reports export to CSV/, { allowLoading: true });
     const canvas = board(page);
+    // AS1: said with what is tied to no step, under its own heading (it was a row)
+    await showStoryEntry(page, 'lane:board');
     await expect(canvas.getByText('No commits in the last 3 days.')).toBeVisible();
-    await expect(canvas.getByRole('button', { name: /^Commits/ })).toBeVisible();
-    await expect(canvas.getByRole('button', { name: /^api/ })).toHaveCount(0);
+    await expect(canvas.getByRole('region', { name: 'Commits', exact: true })).toBeVisible();
+    await expect(canvas.getByRole('region', { name: /^Commits · api/ })).toHaveCount(0);
     await expect(canvas.getByRole('article', { name: 'a91f2e0' })).toHaveCount(0);
   });
 
@@ -309,15 +305,17 @@ test.describe('Board', () => {
     await page.goto('/#/workspaces/demo/board');
     await stepIntoArea(page, /Reports export to CSV/, { allowLoading: true });
     const canvas = board(page);
-    await expect(canvas.getByRole('button', { name: /^gone/ })).toBeVisible();
+    await showStoryEntry(page, 'lane:board'); // AS1: the repository is a part of what is tied to no step (it was a row)
+    await expect(canvas.getByRole('region', { name: /^Commits · gone/ })).toBeVisible();
     await expect(canvas.getByText('Could not be read: The folder is missing.')).toBeVisible();
     await expect(canvas.getByText(/No commits in/)).toHaveCount(0);
 
     await page.route('**/api/workspace/demo/news', (route) => route.fulfill({ json: whatsNew({ commits: [{ repo: 'gone', more: 0, commits: [], problem: 'The folder is missing.' }, { repo: 'api', more: 0, commits: [] }] }) }));
     await page.reload();
     await stepIntoArea(page);
+    await showStoryEntry(page, 'lane:board');
     await expect(canvas.getByText('No commits in the other repositories in the last 3 days.')).toBeVisible();
-    await expect(canvas.getByRole('button', { name: /^api/ })).toHaveCount(0);
+    await expect(canvas.getByRole('region', { name: /^Commits · api/ })).toHaveCount(0);
   });
 
   test('moves to the work again, without being rebuilt, when a part arrives after the board opened', async ({ page }) => {
@@ -384,7 +382,7 @@ test.describe('Board', () => {
     await canvas.locator('#board-area').getByRole('button', { name: 'Archived (1)' }).click();
     await expect(canvas.getByRole('status').filter({ hasText: 'Still loading' })).toContainText('Still loading: commits');
     await reveal(page, canvas.getByRole('article', { name: 'A long note' }));
-    await expect.poll(() => isWithin(canvas.getByRole('article', { name: 'A long note' }), canvas.locator('#board-area .react-flow'))).toBe(true);
+    await expect.poll(() => isWithin(canvas.getByRole('article', { name: 'A long note' }), canvas.locator('#board-area [data-area-story]'))).toBe(true);
     await canvas.locator('#board-area').getByRole('button', { name: 'Read A long note' }).click();
     const dialog = page.getByRole('dialog', { name: 'A long note' });
     await expect(dialog).toContainText('Line 30 of a long note.');
@@ -393,7 +391,7 @@ test.describe('Board', () => {
     await expect(canvas.getByRole('status').filter({ hasText: 'Still loading' })).toContainText('Still loading: commits');
     release();
     await reveal(page, canvas.getByRole('article', { name: 'a91f2e0' }));
-    await expect.poll(() => isWithin(canvas.getByRole('article', { name: 'a91f2e0' }), canvas.locator('#board-area .react-flow'))).toBe(true);
+    await expect.poll(() => isWithin(canvas.getByRole('article', { name: 'a91f2e0' }), canvas.locator('#board-area [data-area-story]'))).toBe(true);
   });
 
   test('does not take the Space key from the other sections', async ({ page }) => {
@@ -537,7 +535,9 @@ test.describe('Board, areas', () => {
     await stepIntoArea(page, 'Reports export to CSV');
     const stepped = canvas.locator('#board-area');
     await expect(stepped).toBeVisible();
-    await expect(stepped.getByRole('article', { name: 'Waits for you' })).toBeVisible();
+    // AS1: what waits is an entry of the story; the note is on its step
+    await expect(stepped.locator('[data-story-entry^="decision:"]')).toHaveCount(1);
+    await showStoryCard(page, stepped.getByRole('article', { name: 'Export note' }));
     await expect(stepped.getByRole('article', { name: 'Export note' })).toBeVisible();
     await expect(stepped.getByRole('heading', { name: 'Report rows load fast' })).toHaveCount(0);
     await expect(stepped.getByRole('article', { name: 'Rows note' })).toHaveCount(0);
@@ -555,7 +555,8 @@ test.describe('Board, areas', () => {
     // Step into "Report rows load fast"
     await stepIntoArea(page, 'Report rows load fast');
     await expect(stepped).toBeVisible();
-    await expect(stepped.getByRole('heading', { name: 'Report rows load fast' })).toBeVisible();
+    await expect(stepped.getByRole('heading', { name: 'Report rows load fast' }).first()).toBeVisible();
+    await showStoryCard(page, stepped.getByRole('article', { name: 'Rows note' })); // AS1: shown with its entry of the story
     await expect(stepped.getByRole('article', { name: 'Rows note' })).toBeVisible();
     await expect(stepped.getByRole('article', { name: 'Waits for you' })).toHaveCount(0);
     await expect(stepped.getByRole('article', { name: 'Export note' })).toHaveCount(0);
@@ -1256,16 +1257,10 @@ test.describe('Board, a quiet frame and a readable overview', () => {
         const icons = (await header.getByRole('button', { name: /^Close this panel/ }).boundingBox())!;
         const frame = (await header.boundingBox())!;
         expect(icons.x + icons.width).toBeLessThanOrEqual(frame.x + frame.width + 0.5);
-        // What there is no room to show is left out of sight but not out of the accessibility tree: how far the Area is
-        for (const [text, wrapper] of [[/^\d+ of \d+ steps$/, '.']] as const) {
-          const hidden = header.getByText(text);
-          await expect(hidden).toHaveCount(1);
-          // The steps are that box themselves
-          const box = hidden.locator(`xpath=${wrapper}`);
-          expect((await box.boundingBox())!.width).toBeLessThanOrEqual(1.5);
-          // Still drawn (not display:none or visibility:hidden), which is what the accessibility tree keeps
-          expect(await hidden.evaluate((element) => { const style = getComputedStyle(element); return [style.display, style.visibility]; })).toEqual([expect.not.stringMatching(/^none$/), 'visible']);
-        }
+        const area = board(page).locator('#board-area');
+        const count = /^\d+ of \d+ steps(?: done)?$/;
+        await expect(area.getByRole('navigation', { name: 'Area step rail' }).getByText(count)).toBeVisible();
+        await expect(area.getByText(count)).toHaveCount(1);
       });
     }
 
@@ -1291,11 +1286,13 @@ test.describe('Board, a quiet frame and a readable overview', () => {
       expect(icons.x + icons.width).toBeLessThanOrEqual(frame.x + frame.width + 0.5);
     });
 
-    test('says how far the Area is in its heading where there is room for it', async ({ page }) => {
+    test('says how far the Area is once in the rail at wide widths', async ({ page }) => {
       await routeAreas(page);
       await page.goto('/#/workspaces/demo/board');
       await stepIntoArea(page, AREAS[4]!);
-      await expect(board(page).locator('#board-area > header').getByText('1 of 3 steps')).toBeVisible();
+      const area = board(page).locator('#board-area');
+      await expect(area.getByRole('navigation', { name: 'Area step rail' }).getByText('1 of 3 steps done', { exact: true })).toBeVisible();
+      await expect(area.getByText(/^1 of 3 steps(?: done)?$/)).toHaveCount(1);
     });
   });
 

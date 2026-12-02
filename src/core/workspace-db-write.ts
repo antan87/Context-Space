@@ -6,8 +6,8 @@ import { withAppDbWriteLock, writeAppDb } from './workspace-db-app.js';
 import { PlanFileError } from './plan-file.js';
 import { publishExports } from './workspace-db-exports.js';
 import {
-  applyBatch, finishCheckRun, getRevision, openWorkspaceDbAsync, readWithRetry, startCheckRun, WorkspaceDbError,
-  type BatchResult, type CheckRun, type Op, type WorkspaceDb, type WorkspaceDbErrorCode,
+  applyBatch, finishCheckRun, getRevision, openWorkspaceDbAsync, readWithRetry, startCheckRun, undo, WorkspaceDbError,
+  type BatchResult, type CheckRun, type Op, type UndoResult, type WorkspaceDb, type WorkspaceDbErrorCode,
 } from './workspace-db/index.js';
 import { doDraftAction, type DraftAction, type DraftResults } from './workspace-db-drafts.js';
 import type { SeenDbChange } from './whats-new.js';
@@ -28,6 +28,7 @@ type Write = DraftAction
   | ({ type: 'batch' } & BatchWrite)
   | ({ type: 'board-batch' } & BatchWrite)
   | ({ type: 'plan-batch' } & BatchWrite)
+  | { type: 'undo'; seq: number; options: { by: string; dbId: string } }
   | { type: 'check-start'; id: string; options: Parameters<typeof startCheckRun>[2] }
   | { type: 'check-finish'; id: number; outcome: Parameters<typeof finishCheckRun>[2] }
   | { type: 'seen'; change: SeenDbChange };
@@ -36,11 +37,18 @@ type Results = DraftResults & {
   batch: BatchResult;
   'board-batch': { result: BatchResult; view?: BoardBatchView };
   'plan-batch': { result: BatchResult; plan?: ReturnType<typeof readPlanView> };
+  undo: UndoResult;
   'check-start': CheckRun;
   'check-finish': CheckRun;
   seen: void;
 };
 type Reply = { result: Results[Write['type']] } | { error: string; name?: string; code?: WorkspaceDbErrorCode; planCode?: PlanFileError['code'] };
+
+async function publishCommittedExports(root: string, db: WorkspaceDb): Promise<void> {
+  await publishExports(root, db).catch((error: unknown) => {
+    process.stderr.write(`PLAN.md and contextspace-data.json were not written: ${error instanceof Error ? error.message : String(error)}\n`);
+  });
+}
 
 async function performWrite(root: string, db: WorkspaceDb, write: Write): Promise<Results[Write['type']]> {
   switch (write.type) {
@@ -56,6 +64,11 @@ async function performWrite(root: string, db: WorkspaceDb, write: Write): Promis
     case 'seen': {
       const { writeSeenInDb } = await import('./whats-new.js');
       return writeSeenInDb(db, write.change);
+    }
+    case 'undo': {
+      const result = await undo(db, write.seq, write.options);
+      if (result.ok) await publishCommittedExports(root, db);
+      return result;
     }
     case 'batch':
     case 'board-batch':
@@ -84,11 +97,7 @@ async function performWrite(root: string, db: WorkspaceDb, write: Write): Promis
           if (readPlan) plan = readPlan(snapshot);
         },
       });
-      if (result.ok) {
-        await publishExports(root, db).catch((error: unknown) => {
-          process.stderr.write(`PLAN.md and contextspace-data.json were not written: ${error instanceof Error ? error.message : String(error)}\n`);
-        });
-      }
+      if (result.ok) await publishCommittedExports(root, db);
       if (write.type === 'batch') return result;
       return write.type === 'board-batch' ? { result, view } : { result, plan };
     }

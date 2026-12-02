@@ -5,7 +5,7 @@ import type { WhatsNewView } from '../plan/whatsNew.js';
 import { buildBoardAreas, type BoardArea } from './boardAreas.js';
 import type { BoardCard, BoardView } from './boardData.js';
 import { boardEdges, nodeRects, type BoardNode, type Rect } from './boardLayout.js';
-import { ITEM_HEIGHT, READABLE_ZOOM, ROW_SIZE, WAITING_ROW, answersThatFit, areaBoardLayout, areaLayout, areaPlace, areaRowIds, areaRowOf, areaRows, areaStage, areaView, headingKeys, waitingHeight } from './boardRows.js';
+import { ITEM_HEIGHT, READABLE_ZOOM, ROW_SIZE, answersThatFit, areaBoardLayout, areaLayout, areaPlace, areaRowIds, areaRowOf, areaRows, areaStage, areaView, waitingHeight } from './boardRows.js';
 
 const at = (n: number) => `2026-10-${String(n).padStart(2, '0')}T00:00:00Z`;
 const card = (id: string, title: string, extra: Partial<BoardCard> = {}): BoardCard => ({
@@ -35,91 +35,23 @@ const planOf = (open: number, done: number, decisions = 0): PlanFileView => {
     ], steps: [], decisions: [], waiting: list.map((d) => d.key),
   };
 };
-/** The plan with a step marked as worked on now, by an AI, just now. */
-const withNow = (plan: PlanFileView, key: string): PlanFileView => ({ ...plan, now: { key, by: 'claude', at: new Date().toISOString() } });
 const areaOf = (plan: PlanFileView, cards: BoardCard[], opts: { docs?: WorkDocument[]; news?: WhatsNewView; id?: string } = {}) =>
   buildBoardAreas({ plan, documents: opts.docs, news: opts.news, board: { cards, positions: {}, links: [] } as BoardView }).find((a) => a.id === (opts.id ?? 'checkpoint:cp'))!;
 
 const overlap = (a: Rect, b: Rect) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
-const ids = (nodes: BoardNode[]) => new Set(nodes.map((n) => n.id));
 const byId = (nodes: BoardNode[], id: string) => nodes.find((n) => n.id === id)!;
 const big = { width: 1600, height: 1200 };
 
 describe('areaBoardLayout v2: which row is which', () => {
-  const cards = [
-    card('first-old', 'First old', { step: 's0', at: at(1) }),
-    card('first-new', 'First new', { step: 's0', at: at(5) }),
-    card('second', 'Second', { step: 's1', at: at(2) }),
-    card('dangling', 'Dangling', { step: 'nope', at: at(2) }),
-    card('plain', 'Plain', { at: at(3) }),
-  ];
-
-  it('puts the focus step first (the step someone said they work on), then the steps with cards, what is tied to no step, documents, commits, and one line each for the steps with no cards and the done steps', () => {
-    const area = areaOf(withNow(planOf(4, 2, 2), 's0'), cards, { docs: [doc('d1', 'Doc')], news: newsOf() });
-    const rows = areaRows(area, { news: newsOf(), size: big });
-    expect(rows.map((r) => r.id)).toEqual(['row:step:s0', 'row:step:s1', 'lane:board', 'lane:documents', 'lane:commits:api', 'row:more-steps', 'row:done']);
-    expect(rows.map((r) => r.state)).toEqual(['current', 'open', 'plain', 'plain', 'plain', 'open', 'done']);
-    expect(rows.find((r) => r.id === 'row:more-steps')!.groups!.map((g) => g.key)).toEqual(['s2', 's3']);
-    const nodes = areaBoardLayout(area, { news: newsOf(), size: big });
-    const order = [area.id, 'row:step:s0', 'row:step:s1', 'lane:board', 'lane:documents', 'lane:commits:api', 'row:more-steps', 'row:done'].map((id) => byId(nodes, id).position.y);
-    expect(order).toEqual([...order].sort((a, b) => a - b));
-    expect(new Set(order).size).toBe(order.length);
-    expect(byId(nodes, 'row:more-steps').type).toBe('fold');
-    expect(byId(nodes, 'row:done').type).toBe('fold');
-  });
-
-  it('is the step someone said they work on, not the first open step, and says Now', () => {
-    const rows = areaRows(areaOf(withNow(planOf(3, 0), 's2'), [card('x', 'X', { step: 's0', at: at(9) })]), { size: big });
-    expect(rows[0]!.id).toBe('row:step:s2');
-    expect(rows[0]!.state).toBe('current');
-    expect(rows[0]!.title).toBe('Now');
-  });
-
-  it('is the first open step, however new the cards of another are, when nobody said: it says Next up, never Now', () => {
-    const area = areaOf(planOf(3, 0), [card('x', 'X', { step: 's2', at: at(9) }), card('y', 'Y', { step: 's0', at: at(2) })]);
-    expect(area.data).toMatchObject({ current: true, nowSet: false });
-    const rows = areaRows(area, { size: big });
-    expect(rows[0]).toMatchObject({ id: 'row:step:s0', state: 'next', title: 'Next up' });
-    expect(rows.some((r) => r.state === 'current' || r.title === 'Now')).toBe(false);
-  });
-
-  it('calls the first open step Next up inside an Area chosen by recent work', () => {
-    const base = planOf(2, 0);
-    const recentPlan: PlanFileView = {
-      ...base,
-      changes: [{ at: '2026-11-16T12:00:00Z', by: 'claude', action: 'added', kind: 'step', key: 's0', text: 'Step 0' }],
-    };
-    const area = buildBoardAreas({ plan: recentPlan }).find((a) => a.data.current)!;
-    expect(area.data).toMatchObject({ current: true, nowSet: false, focusSource: 'recent' });
-    const rows = areaRows(area, { size: big });
-    expect(rows[0]).toMatchObject({ id: 'row:step:s0', state: 'next', title: 'Next up' });
-  });
-
-  it('says "Next step" and never "Current" in an Area that is not the current one', () => {
-    const plan = planOf(2, 0);
-    plan.checkpoints[0]!.done = false;
-    plan.checkpoints[0]!.steps = [{ key: 'e1', text: 'Earlier step', done: false }, { key: 'e2', text: 'Another earlier step', done: false }];
-    const areas = buildBoardAreas({ plan, board: { cards: [card('e', 'E', { area: 'checkpoint:earlier', step: 'e2' })], positions: {}, links: [] } as BoardView });
-    const other = areas.find((a) => a.id === 'checkpoint:cp')!;
-    expect(other.data.current).toBe(false);
-    const rows = areaRows(other, { size: big });
-    expect(rows.some((r) => r.state === 'current')).toBe(false);
-    expect(rows[0]).toMatchObject({ kind: 'step', state: 'next', title: 'Next' });
-    const nodes = areaBoardLayout(other, { size: big });
-    expect(nodes.filter((n) => n.type === 'step').every((n) => (n as { data: { state: string } }).data.state !== 'current')).toBe(true);
-    // and the Area that is current says so
-    const current = areas.find((a) => a.id === 'checkpoint:earlier')!;
-    expect(areaRows(current, { size: big })[0]).toMatchObject({ state: 'next', title: 'Next up', id: 'row:step:e1' });
-  });
 
   it('shows pinned cards first, then the newest, and puts the cards of other or missing steps under "Not tied to a step"', () => {
     const area = areaOf(planOf(2, 0), [
-      card('old-pinned', 'Old pinned', { step: 's0', at: at(1), pinned: true }), card('new', 'New', { step: 's0', at: at(8) }), card('mid', 'Mid', { step: 's0', at: at(4) }),
-      card('d', 'Dangling', { step: 'nope' }), card('l', 'Loose'),
+      card('old-pinned', 'Old pinned', { at: at(1), pinned: true }), card('new', 'New', { at: at(8) }), card('mid', 'Mid', { at: at(4) }),
+      card('d', 'Dangling', { step: 'nope', at: at(2) }), card('l', 'Loose'),
     ]);
     const rows = areaRows(area, { size: big });
-    expect(rows[0]!.items.map((i) => i.id)).toEqual(['old-pinned', 'new', 'mid']);
-    expect(rows.find((r) => r.id === 'lane:board')!.items.map((i) => i.id).sort()).toEqual(['d', 'l']);
+    expect(rows[0]!.id).toBe('lane:board');
+    expect(rows[0]!.items.map((i) => i.id)).toEqual(['old-pinned', 'new', 'mid', 'd', 'l']);
     const nodes = areaBoardLayout(area, { size: big });
     expect(byId(nodes, 'old-pinned').position.x).toBeLessThan(byId(nodes, 'new').position.x);
   });
@@ -133,19 +65,20 @@ describe('areaBoardLayout v2: which row is which', () => {
 });
 
 describe('areaBoardLayout v2: width', () => {
-  const many = Array.from({ length: 9 }, (_, i) => card(`m${i}`, `Many ${i}`, { step: 's0', at: at(1 + i) }));
+  // The rows hold what is tied to no step (an Area of the plan is a story; its steps are not rows any more)
+  const many = Array.from({ length: 9 }, (_, i) => card(`m${i}`, `Many ${i}`, { at: at(1 + i) }));
   const area = () => areaOf(planOf(2, 0), many);
 
   it('ends a row that has more than fits with a "+N more" button, and opening the row shows them all', () => {
-    const size = { width: 1100, height: 400 };
+    const size = { width: 1100, height: 300 };
     const closed = areaBoardLayout(area(), { size });
     const shown = closed.filter((n) => n.id.startsWith('m')).length;
-    const more = byId(closed, 'row:step:s0:more') as BoardNode & { data: { count: number; holds: string[] } };
+    const more = byId(closed, 'lane:board:more') as BoardNode & { data: { count: number; holds: string[] } };
     expect(more.type).toBe('more');
     expect(shown).toBeGreaterThan(0);
     expect(shown + more.data.count).toBe(9);
     expect(more.data.holds).toHaveLength(more.data.count);
-    const open = areaLayout(area(), { size: { width: 1100, height: 1400 }, openRow: 'row:step:s0' });
+    const open = areaLayout(area(), { size: { width: 1100, height: 1400 }, openRow: 'lane:board' });
     expect(open.nodes.filter((n) => n.id.startsWith('m'))).toHaveLength(9);
     expect(open.nodes.some((n) => n.id.endsWith(':more'))).toBe(false);
   });
@@ -155,7 +88,7 @@ describe('areaBoardLayout v2: width', () => {
     const narrow = areaStage({ width: 420, height: 800 });
     expect(narrow.columns).toBe(1);
     const nodes = areaBoardLayout(area(), { size: { width: 420, height: 800 } });
-    const head = byId(nodes, 'row:step:s0');
+    const head = byId(nodes, 'lane:board');
     expect(head.width).toBeGreaterThanOrEqual(narrow.width - ROW_SIZE.more - ROW_SIZE.gap);
     const first = byId(nodes, 'm8');
     expect(first.position.y).toBeGreaterThan(head.position.y);
@@ -172,81 +105,6 @@ describe('areaBoardLayout v2: height', () => {
     file('l1', 'Loose one'), file('l2', 'Loose two'),
   ];
   const area = () => areaOf(plan, cards, { docs: [doc('d1', 'Doc'), doc('d2', 'Doc two')], news: newsOf(2) });
-  const folded = (nodes: BoardNode[]) => new Set(nodes.filter((n) => n.type === 'fold').map((n) => n.id));
-
-  it('folds commits first, then documents, then what is tied to no step, then the steps from the bottom, and never the waiting frame, the current step or the two lines of steps', () => {
-    for (let height = 1500; height >= 560; height -= 20) {
-      const nodes = areaBoardLayout(area(), { news: newsOf(2), size: { width: 1280, height } });
-      const gone = folded(nodes);
-      const isFolded = (id: string) => gone.has(id);
-      // lower priority first: a row is folded whenever one that goes after it is
-      expect(!isFolded('lane:documents') || ['lane:commits:api', 'lane:commits:repo1'].every(isFolded), `docs at ${height}`).toBe(true);
-      expect(!isFolded('lane:board') || (isFolded('lane:documents') && isFolded('lane:commits:api')), `loose at ${height}`).toBe(true);
-      expect(!isFolded('row:step:s1') || isFolded('lane:board'), `step at ${height}`).toBe(true);
-      // The waiting frame is folded only as the last resort, and then the cards of the rows are drawn: that is why it was folded
-      const waitingNode = byId(nodes, area().id) as BoardNode & { data: { title?: string; note?: string } };
-      if (waitingNode.type === 'fold') {
-        expect(waitingNode.data.title, `waiting fold at ${height}`).toBe('Waits for you');
-        expect(waitingNode.data.note, `waiting fold at ${height}`).toBeTruthy();
-        expect(nodes.some((n) => n.type === 'note' || n.type === 'file'), `cards at ${height}`).toBe(true);
-      } else expect(waitingNode.type).toBe('checkpoint');
-      expect(byId(nodes, 'row:step:s0').type).toBe('step');
-      expect(byId(nodes, 'row:more-steps').type).toBe('fold');
-      expect(byId(nodes, 'row:done').type).toBe('fold');
-      for (const node of nodes) expect(node.id === 'x').toBe(false);
-    }
-    // and at some height each of them is folded: the order is tested, not only allowed
-    const sawFolded = new Set<string>();
-    for (let height = 1500; height >= 560; height -= 20) folded(areaBoardLayout(area(), { news: newsOf(2), size: { width: 1280, height } })).forEach((id) => sawFolded.add(id));
-    for (const id of ['lane:commits:api', 'lane:documents', 'lane:board', 'row:step:s1']) expect(sawFolded.has(id), id).toBe(true);
-  });
-
-  it('shows the waiting decisions compactly, and a "+N more" that opens the rest whenever some are not shown', () => {
-    const withThree = areaOf(planOf(2, 0, 3), []);
-    expect(areaRowIds(withThree, { size: big })).toContain('row:waiting');
-    const closed = byId(areaBoardLayout(withThree, { size: big }), withThree.id) as BoardNode & { data: { waiting: unknown[]; moreWaiting: number; waitingExpanded: boolean } };
-    expect(closed.data.waiting).toHaveLength(2);
-    expect(closed.data.moreWaiting).toBe(1);
-    const open = byId(areaBoardLayout(withThree, { size: big, openRow: 'row:waiting' }), withThree.id) as typeof closed;
-    expect(open.type).toBe('checkpoint');
-    expect(open.data.waiting).toHaveLength(3);
-    expect(open.data.waitingExpanded).toBe(true);
-    // with two, a small canvas shows one and the rest is behind the same button
-    const withTwo = areaOf(planOf(2, 0, 2), []);
-    expect(areaRowIds(withTwo, { size: big })).toContain('row:waiting');
-    const small = byId(areaBoardLayout(withTwo, { size: { width: 400, height: 560 } }), withTwo.id) as typeof closed;
-    expect(small.data.waiting.length + small.data.moreWaiting).toBe(2);
-    expect(areaRowIds(areaOf(planOf(2, 0, 1), []), { size: big })).not.toContain('row:waiting');
-  });
-
-  it('opens one row to take the room that is left and folds the others to one line, the waiting decisions first, keeping the current step', () => {
-    const nodes = areaBoardLayout(area(), { news: newsOf(2), size: { width: 1280, height: 800 }, openRow: 'lane:board' });
-    expect(byId(nodes, 'lane:board')).toMatchObject({ type: 'step', data: { expanded: true } });
-    expect(byId(nodes, 'row:step:s0').type).toBe('step');
-    expect((byId(nodes, 'row:step:s0') as BoardNode & { data: { expanded: boolean } }).data.expanded).toBe(false);
-    // the waiting frame is one line while another row is open, and a press on it opens it
-    expect(byId(nodes, area().id)).toMatchObject({ type: 'fold', data: { rowId: 'row:waiting' } });
-    for (const id of ['row:step:s1', 'lane:documents', 'lane:commits:api', 'row:more-steps', 'row:done']) expect(byId(nodes, id).type, id).toBe('fold');
-    expect(ids(nodes).has('l2')).toBe(true);
-  });
-
-  it('opens the current step itself, folding every other row', () => {
-    const nodes = areaBoardLayout(area(), { news: newsOf(2), size: { width: 1280, height: 800 }, openRow: 'row:step:s0' });
-    expect((byId(nodes, 'row:step:s0') as BoardNode & { data: { expanded: boolean } }).data.expanded).toBe(true);
-    expect(byId(nodes, 'row:step:s1').type).toBe('fold');
-  });
-
-  it('opens the line of done steps as sub-rows: a step with cards heads its cards, the steps with none are listed', () => {
-    const doneCards = [card('dc1', 'On done 1', { step: 'd1' }), card('dc2', 'On done 1 too', { step: 'd1', at: at(3) })];
-    const a = areaOf(planOf(2, 3), doneCards);
-    const nodes = areaBoardLayout(a, { size: big, openRow: 'row:done' });
-    expect(nodes.filter((n) => n.id.startsWith('row:done:step:')).map((n) => n.id)).toEqual(['row:done:step:d0', 'row:done:step:d1', 'row:done:step:d2']);
-    const lead = byId(nodes, 'row:done:step:d1');
-    expect(byId(nodes, 'dc2').position.y).toBe(lead.position.y);
-    expect(byId(nodes, 'dc2').position.x).toBeGreaterThan(lead.position.x);
-    expect(byId(nodes, 'row:done:step:d0').position.y).toBeLessThan(lead.position.y);
-    expect(areaRowOf(a, { size: big }, 'dc1')).toBe('row:done');
-  });
 
   it('pages an opened row that does not fit, with the newest first and a page nobody has to scroll to, and every card is on some page', () => {
     const lots = Array.from({ length: 30 }, (_, i) => file(`p${i}`, `Page card ${i}`, { at: at(1 + i) }));
@@ -322,26 +180,6 @@ describe('areaBoardLayout v2: height', () => {
   });
 });
 
-describe('areaBoardLayout v2: the real Area of this workspace', () => {
-  // 13 open steps, 12 done, 10 cards with no step, a repository with commits and two waiting decisions
-  const plan = planOf(13, 12, 2);
-  const cards = [file('p1', 'Picture 1'), ...Array.from({ length: 9 }, (_, i) => file(`p${i + 2}`, `Picture ${i + 2}`, { at: at(2 + i) }))];
-  const area = () => areaOf(plan, cards, { news: newsOf(1, 5) });
-  const probes = [{ width: 1100, height: 700 }, { width: 886, height: 606 }, { width: 1046, height: 706 }, { width: 420, height: 800 }];
-
-  it('draws the current step and cards, nothing under the bottom edge, and one line each for the rest', () => {
-    for (const size of probes) {
-      const stage = areaStage(size);
-      const { nodes } = areaLayout(area(), { news: newsOf(1, 5), size });
-      expect(byId(nodes, 'row:step:s0').type, `${size.width}`).toBe('step');
-      // At least some cards stand on the screen, where the old layout folded them all
-      expect(nodes.filter((n) => n.type === 'file').length, `${size.width}x${size.height}`).toBeGreaterThan(0);
-      for (const [, rect] of nodeRects(nodes)) expect(rect.y + rect.height).toBeLessThanOrEqual(stage.height);
-      expect(byId(nodes, 'row:more-steps').type).toBe('fold');
-      expect(byId(nodes, 'row:done').type).toBe('fold');
-    }
-  });
-});
 
 describe('areaBoardLayout v2: the space is filled', () => {
   // The real board: 13 open steps, 12 done, 10 cards tied to no step, a repository with commits, two decisions that wait
@@ -357,13 +195,6 @@ describe('areaBoardLayout v2: the space is filled', () => {
     expect(drawn({ width: 1480, height: 880 })).toBeGreaterThanOrEqual(7);
   });
 
-  it('gives the current step a header that says the whole step, even when nothing is on it', () => {
-    const nodes = areaBoardLayout(area(), { news: newsOf(1, 5), size: { width: 678, height: 574 } });
-    const head = byId(nodes, 'row:step:s0') as BoardNode & { height: number; data: { text: string; prominent: boolean; empty: boolean; state: string } };
-    expect(head.data).toMatchObject({ prominent: true, empty: true, state: 'next', title: 'Next up', text: 'Open step 0 with some words' });
-    expect(head.height).toBe(ROW_SIZE.current);
-    expect(head.width).toBeGreaterThan(400);
-  });
 });
 
 describe('areaBoardLayout v2: an opened row is never poorer than the closed one', () => {
@@ -435,15 +266,13 @@ describe('areaBoardLayout v2: nothing overlaps, everything fits and everything c
             expect((rect.y + rect.height) * READABLE_ZOOM, `${where} ${state.row}/${state.page} ${id} bottom`).toBeLessThanOrEqual(size.height - ROW_SIZE.top - ROW_SIZE.bottom + 0.5);
           }
           for (let i = 0; i < rects.length; i += 1) for (let j = i + 1; j < rects.length; j += 1) {
-            // The buttons that page through the waiting decisions stand on the header line of their frame, inside it
-            if ([rects[i]![0], rects[j]![0]].includes(`${WAITING_ROW}:pager`) && [rects[i]![0], rects[j]![0]].includes(area.id)) continue;
             expect(overlap(rects[i]![1], rects[j]![1]), `${where} ${state.row}/${state.page}: ${rects[i]![0]} vs ${rects[j]![0]}`).toBe(false);
           }
           for (const n of nodes) {
             reached.add(n.id);
             // A thing is never drawn smaller, or taller, than its compact variant is
-            if (n.type === 'note' || n.type === 'file' || n.type === 'document' || n.type === 'commit' || n.type === 'placeholder' || (n.type === 'step' && (n.data as { static?: boolean }).static)) {
-              expect(n.height, `${where} ${state.row}/${state.page}: ${n.id} is ${n.type}`).toBe(ITEM_HEIGHT[n.type === 'step' ? 'step' : n.type]);
+            if (n.type === 'note' || n.type === 'file' || n.type === 'document' || n.type === 'commit' || n.type === 'placeholder') {
+              expect(n.height, `${where} ${state.row}/${state.page}: ${n.id} is ${n.type}`).toBe(ITEM_HEIGHT[n.type]);
               expect(n.width, `${where}: ${n.id} fills its column`).toBe(areaStage(size).cardWidth);
               expect(n.width).toBeGreaterThanOrEqual(ROW_SIZE.card);
               expect(n.width).toBeLessThanOrEqual(ROW_SIZE.maxCard);
@@ -462,42 +291,43 @@ describe('areaBoardLayout v2: nothing overlaps, everything fits and everything c
 describe('lines to things that are not drawn', () => {
   it('go to the folded row or the "+N more" button that holds them, and say so in words', () => {
     const cards = [
-      ...Array.from({ length: 9 }, (_, i) => card(`m${i}`, `Many ${i}`, { step: 's0', at: at(1 + i) })),
-      card('a', 'Loose a'), card('b', 'Loose b'), card('c', 'Loose c'), card('shown', 'Shown', { step: 's0', at: at(20) }),
+      ...Array.from({ length: 9 }, (_, i) => card(`m${i}`, `Many ${i}`, { at: at(1 + i) })),
+      card('shown', 'Shown', { at: at(20) }),
     ];
-    const area = areaOf(planOf(2, 0), cards, { docs: [doc('d1', 'Doc')] });
-    // The tallest canvas on which what is tied to no step is folded
+    const area = areaOf(planOf(2, 0), cards, { docs: [doc('d1', 'Doc one'), doc('d2', 'Doc two'), doc('d3', 'Doc three')] });
+    // The tallest canvas on which the documents are folded
     let nodes: BoardNode[] = [];
     for (let height = 900; height >= 300; height -= 10) {
       nodes = areaBoardLayout(area, { size: { width: 1100, height } });
-      if (nodes.some((n) => n.id === 'lane:board' && n.type === 'fold')) break;
+      if (nodes.some((n) => n.id === 'lane:documents' && n.type === 'fold') && nodes.some((n) => n.id === 'lane:board:more')) break;
     }
-    const folded = nodes.find((n) => n.id === 'lane:board' && n.type === 'fold');
-    const more = nodes.find((n) => n.id === 'row:step:s0:more');
+    const folded = nodes.find((n) => n.id === 'lane:documents' && n.type === 'fold');
+    const more = nodes.find((n) => n.id === 'lane:board:more');
     expect(folded && more).toBeTruthy();
     const edges = boardEdges(nodes, [
-      { id: 'l1', from: 'shown', to: 'a', by: 'u', at: at(1) },
+      { id: 'l1', from: 'shown', to: 'document:d1', by: 'u', at: at(1) },
       { id: 'l2', from: 'shown', to: 'm0', label: 'see', by: 'u', at: at(1) },
     ]);
-    expect(edges.map((e) => e.target).sort()).toEqual(['lane:board', 'row:step:s0:more']);
+    expect(edges.map((e) => e.target).sort()).toEqual(['lane:board:more', 'lane:documents']);
     const labels = edges.map((e) => e.ariaLabel as string);
-    expect(labels.some((l) => /^Link from Shown to Not tied to a step \(3 more\)$/.test(l))).toBe(true);
-    expect(labels.some((l) => /^Link from Shown to Open step 0 with some words \(\d+ more\): see$/.test(l))).toBe(true);
+    expect(labels.some((l) => /^Link from Shown to Documents \(3 more\)$/.test(l))).toBe(true);
+    expect(labels.some((l) => /^Link from Shown to Not tied to a step \(\d+ more\): see$/.test(l))).toBe(true);
   });
 
   it('go to the page buttons when the card is on another page of the opened row', () => {
     const lots = Array.from({ length: 30 }, (_, i) => file(`p${i}`, `Page card ${i}`, { at: at(1 + i) }));
-    const area = areaOf(planOf(2, 0), [...lots, card('elsewhere', 'Elsewhere', { step: 's0', at: at(30) })]);
+    const area = areaOf(planOf(2, 0), lots, { news: newsOf(1, 2) });
     const size = { width: 1100, height: 700 };
-    const nodes = areaBoardLayout(area, { size, openRow: 'lane:board' });
+    const nodes = areaBoardLayout(area, { size, news: newsOf(1, 2), openRow: 'lane:board' });
     const pager = nodes.find((n) => n.type === 'pager') as BoardNode & { data: { holds: string[] } };
     expect(pager.data.holds.length).toBeGreaterThan(0);
     const hiddenId = pager.data.holds[0]!;
     expect(nodes.some((n) => n.id === hiddenId)).toBe(false);
-    const edges = boardEdges(nodes, [{ id: 'l', from: 'elsewhere', to: hiddenId, by: 'u', at: at(1) }]);
+    const elsewhere = area.repos[0]!.cards[0]!.id;
+    const edges = boardEdges(nodes, [{ id: 'l', from: elsewhere, to: hiddenId, by: 'u', at: at(1) }]);
     expect(edges).toHaveLength(1);
     expect(edges[0]!.target).toBe('lane:board:pager');
-    expect(edges[0]!.ariaLabel).toMatch(/^Link from Elsewhere to Not tied to a step \(\d+ more\)$/);
+    expect(edges[0]!.ariaLabel).toMatch(/^Link from api \(\d+ more\) to Not tied to a step \(\d+ more\)$/);
   });
 });
 
@@ -564,15 +394,15 @@ describe('areaStage: things fill the line', () => {
 
   it('puts the buttons of the header line right after the header, so the keyboard reaches them before the things', () => {
     const size = { width: 706, height: 474 };
-    const a = areaOf(planOf(2, 3, 1), Array.from({ length: 30 }, (_, i) => file(`tab${i}`, `Tab ${i}`, { at: at(1 + i), step: 's0' })), { news: newsOf(1, 4) });
+    const a = areaOf(planOf(2, 3, 1), Array.from({ length: 30 }, (_, i) => file(`tab${i}`, `Tab ${i}`, { at: at(1 + i) })), { news: newsOf(1, 4) });
     const closed = areaBoardLayout(a, { size, news: newsOf(1, 4) });
     const more = closed.find((n) => n.type === 'more')!;
     const pos = closed.findIndex((n) => n.id === more.id);
     expect(closed[pos - 1]!.id).toBe(more.id.replace(/:more$/, ''));
-    const open = areaLayout(a, { size, news: newsOf(1, 4), openRow: 'row:step:s0', page: 0 }).nodes;
+    const open = areaLayout(a, { size, news: newsOf(1, 4), openRow: 'lane:board', page: 0 }).nodes;
     const pagerAt = open.findIndex((n) => n.type === 'pager');
     expect(pagerAt).toBeGreaterThan(0);
-    expect(open[pagerAt - 1]!.id).toBe('row:step:s0');
+    expect(open[pagerAt - 1]!.id).toBe('lane:board');
   });
 });
 
@@ -643,156 +473,17 @@ describe('answersThatFit: the answers that are whole buttons on the one line of 
   });
 });
 
-describe('areaBoardLayout: what the Now row is', () => {
-  const step = (key: string, text: string, done = false, parent?: string) => ({ key, text, done, ...(parent ? { parent } : {}) });
-  const planWith = (steps: ReturnType<typeof step>[]): PlanFileView => ({
-    title: 'P', checkpoints: [{ key: 'cp', title: 'The checkpoint', done: false, steps, decisions: [] }], steps: [], decisions: [], waiting: [],
-  });
-  const rowsOf = (steps: ReturnType<typeof step>[], cards: BoardCard[] = []) => areaRows(areaOf(planWith(steps), cards), { size: big });
-
-  it('is never a heading: a step with open steps under it', () => {
-    const rows = rowsOf([step('h', '**Audit & Polish**:'), step('a', 'Slice A', false, 'h'), step('b', 'Slice B', false, 'h')]);
-    expect(rows[0]).toMatchObject({ id: 'row:step:a', state: 'next', text: 'Slice A', heading: '**Audit & Polish**:' });
-    expect(rows.find((r) => r.id === 'row:more-steps')!.groups!.map((g) => g.key)).toEqual(['h', 'b']);
-  });
-
-  it('is a real step when all the steps under it are done', () => {
-    const rows = rowsOf([step('h', 'Heading with done children'), step('a', 'Done child', true, 'h'), step('z', 'Later step')]);
-    expect(rows[0]).toMatchObject({ id: 'row:step:h', text: 'Heading with done children' });
-    expect(rows[0]!.heading).toBeUndefined();
-  });
-
-  it('skips a heading nested two deep, and a heading under a heading, and names the nearest heading above', () => {
-    const steps = [step('top', 'Top'), step('mid', 'Middle', false, 'top'), step('leaf', 'Leaf step', false, 'mid'), step('leaf2', 'Second leaf', false, 'mid')];
-    expect([...headingKeys(steps)].sort()).toEqual(['mid', 'top']);
-    const rows = rowsOf(steps);
-    expect(rows[0]).toMatchObject({ id: 'row:step:leaf', heading: 'Middle' });
-  });
-
-  it('is the first leaf under a heading, whatever cards the others or the heading have, and the leaf someone chose when one is set', () => {
-    const steps = [step('h', 'Heading'), step('a', 'Child A', false, 'h'), step('b', 'Child B', false, 'h')];
-    const cards = [card('x', 'X', { step: 'b', at: at(9) }), card('y', 'Y', { step: 'h', at: at(20) })];
-    expect(rowsOf(steps, cards)[0]).toMatchObject({ id: 'row:step:a', state: 'next' });
-    const chosen = areaRows(areaOf(withNow(planWith(steps), 'b'), cards), { size: big });
-    expect(chosen[0]).toMatchObject({ id: 'row:step:b', state: 'current' });
-    // a heading someone names is not a step to work on: the plan's order stands
-    expect(areaRows(areaOf(withNow(planWith(steps), 'h'), cards), { size: big })[0]).toMatchObject({ id: 'row:step:a', state: 'next' });
-  });
-
-  it('counts a heading as a step for the counts, and keeps it in the "more open steps" line', () => {
-    const area = areaOf(planWith([step('h', 'Heading'), step('a', 'Child', false, 'h'), step('d', 'Done', true)]), []);
-    expect(area.data.stepsTotal).toBe(3);
-    expect(area.data.stepsDone).toBe(1);
-  });
-});
-
-describe('areaBoardLayout: no raw markup in a step\'s words', () => {
-  const marked = '**Slice C: Split mode** with `code` and [a link](https://x.test):';
-  const plan: PlanFileView = {
-    title: 'P', checkpoints: [{ key: 'cp', title: 'The checkpoint', done: false, steps: [
-      { key: 'a', text: '**First** open step', done: false }, { key: 'b', text: marked, done: false }, { key: 'c', text: '_Third_ `step`', done: false }, { key: 'd', text: '**Done** one', done: true },
-    ], decisions: [{ key: 'q', question: 'Is **this** what you want?', done: false, suggested: ['Yes'], checkpoint: 'cp' }] }],
-    steps: [], decisions: [], waiting: ['q'],
-  };
-
-  it('says the plain words in the previews, the fold\'s title and the waiting fold\'s question', () => {
-    const area = areaOf(plan, [file('f1', 'Picture', { step: 'a' }), file('f2', 'Picture 2')]);
-    const nodes = areaBoardLayout(area, { size: { width: 700, height: 150 } });
-    const folds = nodes.filter((n) => n.type === 'fold').map((n) => n.data);
-    const text = JSON.stringify(folds);
-    expect(text).not.toMatch(/\*\*|`|\]\(/);
-    const more = nodes.find((n) => n.id === 'row:more-steps') as BoardNode & { data: { preview?: string } };
-    expect(more.data.preview).toBe('Slice C: Split mode with code and a link · Third step');
-    expect(text).toContain('Done one');
-    // the waiting decisions on their one line say what the question is, in plain words
-    const crowdedPlan = planOf(13, 12, 2);
-    crowdedPlan.checkpoints[1]!.decisions[0]!.question = 'Is **this** what you want?';
-    const crowded = areaOf(crowdedPlan, [file('p', 'Picture'), file('p2', 'Picture 2')], { news: newsOf(1, 3) });
-    const waitingNode = byId(areaBoardLayout(crowded, { news: newsOf(1, 3), size: { width: 706, height: 474 } }), crowded.id) as BoardNode & { data: { note?: string } };
-    expect(waitingNode.type).toBe('fold');
-    expect(waitingNode.data.note).toBe('Is this what you want?');
-  });
-});
-
 describe('the waiting frame', () => {
-  const withQuestions = (count: number, check = false): BoardArea => {
-    const plan = planOf(3, 0, count);
-    if (check) plan.checkpoints[1]!.check = 'npm test';
-    return areaOf(plan, [file('p', 'Picture', { step: 's0' }), file('q', 'Picture 2')]);
-  };
-
   it('is as tall as the cards, the footer and the check that it draws, at every count', () => {
-    for (const count of [1, 2, 3, 5]) for (const check of [false, true]) {
-      const area = withQuestions(count, check);
-      const node = byId(areaBoardLayout(area, { size: big }), area.id) as BoardNode & { height: number; width: number; data: { waiting: unknown[]; moreWaiting: number } };
-      const shown = node.data.waiting.length;
+    for (const shown of [0, 1, 2, 3]) for (const footer of [false, true]) for (const check of [false, true]) {
       // the frame's 2 px border, its 32 px head, 90 px a card, 28 px for "+N more", 8 px of padding and 37 px for the check: constants, not the function
-      const expected = 2 + 32 + shown * 90 + (count > shown ? 28 : 0) + 8 + (check ? 37 : 0);
-      expect(node.height, `${count} ${check}`).toBe(expected);
-      expect(waitingHeight(shown, count > shown, check), `${count} ${check}`).toBe(expected);
-      expect(node.width).toBeLessThanOrEqual(ROW_SIZE.decisionWidth);
-      expect(node.width).toBeGreaterThan(480);
+      expect(waitingHeight(shown, footer, check), `${shown} ${footer} ${check}`).toBe(2 + 32 + shown * 90 + (footer ? 28 : 0) + 8 + (check ? 37 : 0));
     }
+    expect(ROW_SIZE.decisionWidth).toBeGreaterThan(480);
   });
 
-  it('puts the waiting decisions in pages, with the buttons on the frame, when the opened decisions do not fit; never a scroll box', () => {
-    const area = withQuestions(5);
-    const size = { width: 700, height: 560 };
-    const first = areaLayout(area, { size, openRow: WAITING_ROW, page: 0 });
-    const frame = byId(first.nodes, area.id) as BoardNode & { height: number; data: { waiting: Array<{ key: string }>; waitingExpanded: boolean } };
-    expect(frame.data.waitingExpanded).toBe(true);
-    expect(frame.data.waiting.length).toBeLessThan(5);
-    expect(first.open).toMatchObject({ rowId: WAITING_ROW, page: 0 });
-    expect(first.open!.pages).toBeGreaterThan(1);
-    expect(frame.height).toBeLessThanOrEqual(areaStage(size).height);
-    const seen = new Set<string>();
-    for (let page = 0; page < first.open!.pages; page += 1) {
-      const { nodes } = areaLayout(area, { size, openRow: WAITING_ROW, page });
-      expect(nodes.some((n) => n.id === `${WAITING_ROW}:pager`)).toBe(true);
-      for (const [, rect] of nodeRects(nodes)) expect(rect.y + rect.height).toBeLessThanOrEqual(areaStage(size).height);
-      (byId(nodes, area.id) as typeof frame).data.waiting.forEach((d) => seen.add(d.key));
-    }
-    expect([...seen].sort()).toEqual(['q0', 'q1', 'q2', 'q3', 'q4']);
-  });
-
-  it('shows at least one line of cards with two waiting decisions at the canvases of the laptop windows, folding the decisions to their line only when it must', () => {
-    const area = withQuestions(2);
-    const need = (size: { width: number; height: number }) => {
-      const nodes = areaBoardLayout(area, { size });
-      const waitingNode = byId(nodes, area.id);
-      return { cards: nodes.filter((n) => n.type === 'file').length, waiting: waitingNode.type };
-    };
-    for (const size of [{ width: 706, height: 474 }, { width: 414, height: 510 }, { width: 678, height: 574 }, { width: 886, height: 606 }, { width: 1100, height: 700 }, { width: 1280, height: 800 }, { width: 1440, height: 900 }]) {
-      expect(need(size).cards, `${size.width}x${size.height}`).toBeGreaterThan(0);
-    }
-    expect(need({ width: 1280, height: 800 }).waiting).toBe('checkpoint');
-    expect(need({ width: 1440, height: 900 }).waiting).toBe('checkpoint');
-  });
-
-  it('can be opened from its one line when a single decision is folded, with its answers in the frame', () => {
-    const plan = planOf(8, 0, 1);
-    const area = areaOf(plan, Array.from({ length: 6 }, (_, i) => file(`f${i}`, `Pic ${i}`, { step: 's0', at: at(1 + i) })));
-    const size = { width: 700, height: 330 };
-    const closed = areaBoardLayout(area, { size });
-    expect(byId(closed, area.id).type).toBe('fold');
-    expect(areaRowIds(area, { size })).toContain(WAITING_ROW);
-    const open = areaBoardLayout(area, { size, openRow: WAITING_ROW });
-    expect(byId(open, area.id).type).toBe('checkpoint');
-    expect((byId(open, area.id) as BoardNode & { data: { waiting: unknown[] } }).data.waiting).toHaveLength(1);
-  });
 });
 
-describe('the waiting frame on a very low window', () => {
-  const planWithCheck = (count: number) => planOf(4, 0, count);
-  it('keeps every row on the stage at canvas heights down to 250, with one, two or five decisions, with and without cards: the decisions go to their one line', () => {
-    for (const count of [1, 2, 5]) for (const withCards of [false, true]) for (const width of [414, 700]) for (let height = 250; height <= 500; height += 10) {
-      const area = areaOf(planWithCheck(count), withCards ? [file('p', 'Picture', { step: 's0' }), file('q', 'Picture 2')] : []);
-      const nodes = areaBoardLayout(area, { size: { width, height } });
-      const stage = areaStage({ width, height });
-      for (const [id, rect] of nodeRects(nodes)) expect(rect.y + rect.height, `${count} decisions, cards ${withCards}, ${width}x${height}: ${id}`).toBeLessThanOrEqual(stage.height);
-    }
-  });
-});
 
 describe('the row that is not tied to a step: Media and Notes tabs', () => {
   const size = { width: 1280, height: 800 };
@@ -852,8 +543,8 @@ describe('the row that is not tied to a step: Media and Notes tabs', () => {
   });
 
   it('folded, a row has no tabs and holds both tabs', () => {
-    const a = area([...pictures, ...notes]);
-    const nodes = areaBoardLayout(a, { size: { width: 1280, height: 800 }, openRow: 'row:step:s0' });
+    const a = areaOf(planOf(2, 0), [...pictures, ...notes], { news: newsOf() });
+    const nodes = areaBoardLayout(a, { size: { width: 1280, height: 800 }, news: newsOf(), openRow: 'lane:commits:api' });
     const fold = nodes.find((n) => n.id === 'lane:board')!;
     expect(fold.type).toBe('fold');
     const data = fold.data as { summary: string; holds: string[] };

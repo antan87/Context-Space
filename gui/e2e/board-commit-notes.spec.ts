@@ -1,4 +1,5 @@
 import { test, expect, type Page } from './fixtures';
+import { showStoryEntry } from './boardHelpers';
 import { boardFile, boardLink, boardNote, checkpoint, planFile, step, whatsNew } from './planData';
 
 const now = Date.now();
@@ -147,15 +148,14 @@ test.afterEach(() => {
 });
 
 const reviewRegion = (page: Page) => page.getByRole('region', { name: 'Review', exact: true });
-const commitCard = (page: Page, sha: string) => page.locator('#board-area .react-flow__node-commit', { hasText: sha.slice(0, 7) });
+const commitCard = (page: Page, sha: string) => page.locator('#board-area [data-node-type="commit"]', { hasText: sha.slice(0, 7) });
 
 async function stepIntoCommits(page: Page, options: { goto?: boolean } = {}) {
   if (options.goto !== false) await page.goto('/#/workspaces/demo/board');
   await page.locator('#board-overview button.board-area', { hasText: 'Reports export to CSV' }).click();
   const area = page.locator('#board-area');
   await expect(area).toBeVisible();
-  const fold = area.locator('button[data-row-control^="lane:commits"]').first();
-  if (await fold.getAttribute('aria-expanded') === 'false') await fold.click();
+  await showStoryEntry(page, 'lane:board'); // AS1: the commits that name no step are with what is tied to no step
   await expect(commitCard(page, SHA_1)).toBeVisible();
 }
 

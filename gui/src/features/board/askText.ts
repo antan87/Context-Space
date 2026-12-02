@@ -6,7 +6,8 @@ export type AskCard =
   | { kind: 'note'; id?: string; title?: string; text?: string }
   | { kind: 'file'; id?: string; title?: string; path: string }
   | { kind: 'commit'; sha: string; subject?: string; repo?: string }
-  | { kind: 'question'; question: string; checkpoint?: string };
+  | { kind: 'question'; question: string; checkpoint?: string }
+  | { kind: 'step'; id?: string; title: string; checkpoint?: string };
 
 /** What a caller hands to `askInCLI` to type a finished line as it is (a plain string is still "Regarding …"). */
 export interface AskLine { readonly line: string }
@@ -50,6 +51,12 @@ export function askText(card: AskCard): string {
       const subject = words(card.subject);
       const repo = card.repo ? token(card.repo) : '';
       return `About commit ${sha}${subject ? ` "${subject}"` : ''}${repo ? ` in ${repo}` : ''}: `;
+    }
+    case 'step': {
+      const title = words(card.title.replace(/[*_#]/g, ''), 100);
+      const id = card.id ? token(card.id) : '';
+      const checkpoint = words(card.checkpoint);
+      return `About the plan step "${title}"${checkpoint ? ` in ${checkpoint}` : ''}${id ? ` (${id}; ctxspace plan ${id} shows it)` : ''}: `;
     }
     case 'question': {
       const question = words(card.question.replace(/[*_#]/g, ''), 100);

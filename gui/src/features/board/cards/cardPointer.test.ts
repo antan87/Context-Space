@@ -12,7 +12,8 @@ class Fake {
     return false;
   }
   closest(selector: string): Fake | null {
-    if (selector === '.react-flow__node' && this.board) return this;
+    // A card of the Board: on a canvas, or on the page of an Area's story
+    if (selector.split(',').map((part) => part.trim()).includes('.react-flow__node') && this.board) return this;
     return this.parent ? this.parent.closest(selector) : null;
   }
 }

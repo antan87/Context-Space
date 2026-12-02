@@ -16,17 +16,19 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 
 import {
-  BOARD_LIMITS, BoardChangeError, BoardInputError, boardFields, checkCardFile, isBoardId, isBoardNodeId,
+  BOARD_LIMITS, BoardChangeError, BoardInputError, boardFields, checkCardFile, isBoardId, isBoardNodeId, readBoardChanges,
   type BoardCard, type BoardChangeResult, type BoardPoint,
 } from './board.js';
-import { assertWorkspaceActive } from './archive-guard.js';
+import { assertWorkspaceActive, isArchived } from './archive-guard.js';
 import { appendScreenEvent } from './screen-events.js';
-import { PlanDbChangeError, refusalOf } from './plan-db-app.js';
+import { PlanDbChangeError, planChangesOf, readPlanDb, refusalOf } from './plan-db-app.js';
+import { planItems, type PlanFile } from './plan-file.js';
+import { CHANGES_KEPT, readPlanChanges, readPlanFile, readPlanTextReadOnly, type PlanFileChange } from './plan-file-store.js';
 import { publishExports } from './workspace-db-exports.js';
-import { readAppDb, writeAppDb } from './workspace-db-app.js';
+import { readAppDb, storeOf, writeAppDb } from './workspace-db-app.js';
 import { runDbWrite } from './workspace-db-write.js';
 import { loadFeatureConfig } from './workspace.js';
-import { cardFromRow, getCard, listCards, listLinks, listPositions, readRequestReplay, readDbId, readRevision, type BatchResult, type Card, type Issue, type Op, type WorkspaceDb } from './workspace-db/index.js';
+import { cardFromRow, getCard, getRevision, listCards, listChanges, listLinks, listPositions, readRequestReplay, readDbId, readRevision, type BatchResult, type Card, type Issue, type Op, type WorkspaceDb } from './workspace-db/index.js';
 
 /** A card id of the database: `k` and five base-32 characters. */
 export const DB_CARD_ID = /^k[0-9a-hjkmnp-tv-z]{5}$/;
@@ -41,6 +43,74 @@ export interface BoardDbView {
   cards: BoardDbCard[];
   links: Array<{ id: string; from: string; to: string; label?: string; by: string; at: string }>;
   positions: Record<string, BoardPoint>;
+}
+
+function finishedLately(plan: PlanFile, changes: PlanFileChange[]): PlanFileChange[] {
+  const done = new Map(planItems(plan).filter((item) => item.done).map((item) => [item.key, item]));
+  const finished: PlanFileChange[] = [];
+  for (const change of changes) {
+    if (change.action !== 'ticked') continue;
+    const item = done.get(change.key);
+    if (!item) continue;
+    const text = 'title' in item ? item.title : 'question' in item ? item.question : item.text;
+    finished.push({ ...change, text });
+    done.delete(change.key);
+    if (finished.length === 15) break;
+  }
+  return finished;
+}
+
+const PLAN_HISTORY_ACTION = { added: 'Added', removed: 'Removed', ticked: 'Finished', unticked: 'Reopened', answered: 'Answered' };
+const BOARD_HISTORY_ACTION = { add_card: 'Added card', update_card: 'Updated card', remove_card: 'Removed card', move: 'Moved', link: 'Linked', unlink: 'Unlinked' };
+
+function isPlanHistoryChange(value: unknown): value is PlanFileChange {
+  if (!isRecord(value)) return false;
+  const { at, by, action, text, key, kind } = value;
+  return typeof at === 'string' && Number.isFinite(Date.parse(at))
+    && typeof by === 'string' && by.length > 0
+    && typeof action === 'string' && Object.hasOwn(PLAN_HISTORY_ACTION, action)
+    && typeof text === 'string' && typeof key === 'string'
+    && (kind === 'checkpoint' || kind === 'step' || kind === 'decision');
+}
+
+export async function boardHistoryForApp(root: string, { limit = 50 }: { limit?: number } = {}) {
+  if (storeOf(root) === 'database') {
+    return readAppDb(root, (view) => {
+      const { dbId, revision } = getRevision(view);
+      return {
+        store: 'database' as const, dbId, revision,
+        finished: finishedLately(readPlanDb(view).plan, planChangesOf(view, CHANGES_KEPT)),
+        entries: listChanges(view, { limit }).map((entry) => ({ ...entry, dbId })),
+      };
+    });
+  }
+
+  const archived = isArchived(await loadFeatureConfig(root).catch(() => null));
+  const { plan } = await (archived ? readPlanTextReadOnly(root) : readPlanFile(root));
+  const planChanges = (await readPlanChanges(root, CHANGES_KEPT)).filter(isPlanHistoryChange);
+  const boardChanges = await readBoardChanges(root, limit);
+  const entries = [
+    ...planChanges.map(({ at, by, action, text }) => ({
+      at, by, kind: 'plan' as const, summary: `${PLAN_HISTORY_ACTION[action]} ${text}`, reversible: false as const,
+    })),
+    ...boardChanges.map(({ at, by, action, text, revision }) => ({
+      at, by, kind: 'board' as const, revision, summary: [BOARD_HISTORY_ACTION[action], text].filter(Boolean).join(' '), reversible: false as const,
+    })),
+  ].sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, limit);
+  return { store: 'file' as const, finished: finishedLately(plan, planChanges), entries };
+}
+
+export async function undoBoardChange(root: string, { seq, dbId, by }: { seq: number; dbId: string; by: string }) {
+  assertWorkspaceActive(await loadFeatureConfig(root), 'undo a Board change');
+  if (storeOf(root) !== 'database') {
+    throw new PlanDbChangeError('File-backed workspaces do not support Undo from Board history.', 409, 'file_backed');
+  }
+  const result = await runDbWrite(root, { type: 'undo', seq, options: { by, dbId } });
+  if (!result.ok) {
+    const issue = result.errors[0]!;
+    throw new PlanDbChangeError(issue.message, 409, issue.code);
+  }
+  return { ...result, dbId };
 }
 
 export function cardView(card: Card): BoardDbCard {

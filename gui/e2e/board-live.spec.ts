@@ -247,6 +247,7 @@ test.describe('Board, live', () => {
     await page.route('**/api/workspace/demo/recent-commits', (route) => { asked.recent += 1; return route.fulfill({ json: { at: new Date().toISOString(), from: minutesAgo(4000), commits: listed() } }); });
     const release = await liveBoard(page, state, frame('commits', { timestamp: new Date().toISOString() }, 'c1'), 'none');
     const canvas = board(page);
+    await reveal(page, canvas.getByRole('article', { name: 'a91f2e0' })); // AS1: the commits that name no step are with what is tied to no step
     await expect(canvas.getByRole('article', { name: 'a91f2e0' })).toBeVisible();
     await expect(canvas.getByRole('article', { name: 'bbbbbbb' })).toHaveCount(0);
     const before = { ...asked };

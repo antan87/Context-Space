@@ -14,6 +14,7 @@ import { registerQuestionsRoutes } from './http/questions-routes.js';
 import { registerViewRoutes } from './http/view-routes.js';
 import { registerBoardRoutes } from './http/board-routes.js';
 import { registerNeedsYouRoute } from './http/needs-you-routes.js';
+import { registerMcpRoutes } from './http/mcp-routes.js';
 import { extractAstSymbols, type ExtractedSymbol } from './services/symbolService.js';
 import { looksBinary, MAX_VIEWABLE_FILE_BYTES, readRepositoryFileForView, RepositoryFileAccessError, resolveRepositoryFileForLaunch, type OmittedReason } from './services/repository-file.js';
 /**
@@ -1260,8 +1261,10 @@ async function runCreationJob(jobId: string, body: WorkspaceCreationPayload, con
     // Step 1: Materialize the workspace (worktrees, or just the lightweight
     // dir). One stable step id for both modes — only the wording differs.
     updateJobStep(jobId, 'workspace', 'running', inPlace ? 'Registering workspace...' : 'Creating git worktrees...');
+    let databaseNote = '';
     await createWorkspace(feature, body.repos, undefined, {
       autoUpdateBase: body.autoUpdateBase === true,
+      onNote: (note) => { databaseNote = ` ${note}`; },
     });
 
     if (Array.isArray(body.enabledSkills) || Array.isArray(body.enabledAgents) || Array.isArray(body.enabledCategories)) {
@@ -1277,7 +1280,7 @@ async function runCreationJob(jobId: string, body: WorkspaceCreationPayload, con
       jobId,
       'workspace',
       'completed',
-      inPlace ? 'Workspace registered — working in-place in the source repos.' : 'Git worktrees created successfully.',
+      `${inPlace ? 'Workspace registered — working in-place in the source repos.' : 'Git worktrees created successfully.'}${databaseNote}`,
     );
 
     // Step 2: Analyze repos — against the worktrees, or the source repos in-place.
@@ -2715,6 +2718,7 @@ registerNeedsYouRoute(app, async (id) => {
   const config = await loadConfig();
   return resolveExactWorkspaceById(config.workspacesDir, id);
 });
+registerMcpRoutes(app);
 
 // 13c-1. Get active workspace lifecycle and sister branch fleet
 app.get('/api/workspace/:id/lifecycle', async (c) => {

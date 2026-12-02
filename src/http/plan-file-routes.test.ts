@@ -64,6 +64,32 @@ describe('plan routes', () => {
     expect((await app.request('/api/workspace/other/plan')).status).toBe(404);
   });
 
+  it('sends the lines under a step as its detail, and a write elsewhere leaves PLAN.md byte for byte as it was apart from that write', async () => {
+    const withDetail = PLAN.replace('  - [ ] Write the CSV writer\n', '  - [ ] Write the CSV writer\n    From you: "keep **every** column"\n');
+    await fs.writeFile(path.join(root, 'PLAN.md'), withDetail);
+    const plan = await get();
+    expect(plan.checkpoints[0].steps[0]).toEqual({ key: 'write-the-csv-writer', text: 'Write the CSV writer', done: false, detail: 'From you: "keep **every** column"' });
+    const answered = await post({ type: 'answer', key: 'export-archived-reports', answer: 'No', expected: 'Export archived reports?' });
+    expect(answered.status).toBe(200);
+    const after = await fs.readFile(path.join(root, 'PLAN.md'), 'utf8');
+    const before = withDetail.split('\n');
+    const changed = after.split('\n').filter((line) => !before.includes(line));
+    expect(changed).toEqual(['  - [x] Decide: Export archived reports?', '    Answer: No']);
+    expect(after.split('\n').filter((line) => !changed.includes(line))).toEqual(before.filter((line) => line !== '  - [ ] Decide: Export archived reports?'));
+  });
+
+  it('sends a fenced code block under a step whole in its detail, and a write elsewhere still leaves PLAN.md as it was', async () => {
+    const detail = 'Keep this example:\n```ts\n  const csv = parse(input);\n\n\n  stream(csv);\n```\nThen close the stream.';
+    const lines = detail.split('\n').map((line) => `    ${line}\n`).join('');
+    const withCode = PLAN.replace('  - [ ] Write the CSV writer\n', `  - [ ] Write the CSV writer\n${lines}`);
+    await fs.writeFile(path.join(root, 'PLAN.md'), withCode);
+    const plan = await get();
+    expect(plan.checkpoints[0].steps[0].detail).toBe(detail);
+    expect((await post({ type: 'answer', key: 'export-archived-reports', answer: 'No', expected: 'Export archived reports?' })).status).toBe(200);
+    const after = await fs.readFile(path.join(root, 'PLAN.md'), 'utf8');
+    expect(after).toBe(withCode.replace('  - [ ] Decide: Export archived reports?', '  - [x] Decide: Export archived reports?').replace('    Suggested: Yes · No\n', '    Suggested: Yes · No\n    Answer: No\n'));
+  });
+
   it('ticks a step and answers a decision as the user, and says what changed', async () => {
     const ticked = await post({ type: 'tick', key: 'write-the-csv-writer', done: true, expected: 'Write the CSV writer' });
     expect(ticked).toMatchObject({ status: 200, body: { message: 'Ticked "Write the CSV writer".' } });

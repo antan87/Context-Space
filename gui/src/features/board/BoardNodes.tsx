@@ -1,5 +1,5 @@
 import { Diagram } from '../../components/Diagram.js';
-import { Fragment, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type MouseEvent, type MutableRefObject, type ReactNode } from 'react';
+import { createContext, Fragment, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type MouseEvent, type MutableRefObject, type ReactNode } from 'react';
 import { type NodeProps } from '@xyflow/react';
 import { Check, ChevronDown, ChevronRight, ChevronUp, CircleCheck, Circle, CircleHelp, ExternalLink, FileText, GitCommitHorizontal, GitCompare, PanelRightOpen, Plus, ShieldCheck, StickyNote, TriangleAlert } from 'lucide-react';
 
@@ -137,12 +137,54 @@ interface WaitingDecisionCardProps {
   checkpoint?: string;
 }
 
-/**
- * The keyboard after an answer: the decision it was on has left the board (or was put back, after a failure), and focus would fall to the page.
- * It goes to the card of the decision that follows, else of the first one that waits, else to the Now row's step or the row after the waiting card. The
- * layout is drawn again a frame or two after the plan changes, so this looks for a few frames; if the keyboard has been put somewhere else
- * meanwhile, it is left there.
- */
+/** A story answer hands focus to the replacement view when its question leaves. */
+function claimStoryAnswerFocus(question: HTMLElement, story: HTMLElement, dialog: Element | null) {
+  question.dataset.answerFocus = '';
+  const listeners = new AbortController();
+  let abandoned = false;
+  const observer = new MutationObserver(() => restore(true));
+  const stop = () => {
+    listeners.abort();
+    observer.disconnect();
+  };
+  const abandonOutside = (event: Event) => {
+    const target = event.target;
+    if (target instanceof Node && !question.contains(target) && !dialog?.contains(target)) {
+      abandoned = true;
+      stop();
+    }
+  };
+  const capture = { capture: true, signal: listeners.signal };
+  document.addEventListener('focusin', abandonOutside, capture);
+  document.addEventListener('pointerdown', abandonOutside, capture);
+
+  function restore(nextCard: boolean) {
+    if (abandoned || question.isConnected) return;
+    stop();
+    const active = document.activeElement;
+    if (!story.isConnected || (active !== document.body && !question.contains(active) && !dialog?.contains(active))) return;
+    const target = (nextCard ? story.querySelector<HTMLElement>('[data-testid^="decision-card-"]') : null)
+      ?? story.querySelector<HTMLElement>('[data-row-fallback]');
+    target?.focus({ preventScroll: true });
+  }
+
+  return {
+    abandoned: () => abandoned,
+    saved() {
+      if (abandoned) return;
+      // Observe the commit even if it removes the whole story.
+      if (question.isConnected) observer.observe(document.body, { childList: true, subtree: true });
+      else restore(false); // A live change has already replaced the question.
+    },
+    failed() {
+      delete question.dataset.answerFocus;
+      if (question.isConnected) stop();
+      else restore(false);
+    },
+  };
+}
+
+/** On the canvas the next card or Now row may need a few frames to draw. */
 function focusAfterAnswer(card: HTMLElement, nextTestId: string | null, ownKey: string | null) {
   const area = card.closest('#board-area') ?? document;
   let frames = 0;
@@ -151,8 +193,9 @@ function focusAfterAnswer(card: HTMLElement, nextTestId: string | null, ownKey: 
     return !active || active === document.body || !active.isConnected || document.querySelector('[data-testid="decision-dialog"]')?.contains(active) === true;
   };
   const attempt = () => {
-    if (!lost()) return;
+    if (!area.isConnected) return;
     frames += 1;
+    if (!lost()) return;
     const cards = Array.from(area.querySelectorAll<HTMLElement>('[data-testid^="decision-card-"]'));
     const target = (ownKey && cards.find((entry) => entry.dataset.testid === `decision-card-${ownKey}`))
       || (nextTestId && cards.find((entry) => entry.dataset.testid === nextTestId))
@@ -218,7 +261,7 @@ function useScrolls<T extends HTMLElement>(): [(el: T | null) => void, boolean, 
 }
 
 /** What answering a decision takes: its suggested answers, a free answer, and whether the last try failed. */
-function useDecisionAnswer({ decision, onAnswer }: WaitingDecisionCardProps) {
+function useDecisionAnswer({ decision, onAnswer, onLost }: WaitingDecisionCardProps) {
   const actions = useContext(BoardActionsContext);
   const [customAnswer, setCustomAnswer] = useState('');
   const [saving, setSaving] = useState(false);
@@ -238,11 +281,8 @@ function useDecisionAnswer({ decision, onAnswer }: WaitingDecisionCardProps) {
     return suggestedAnswers(decision.detail);
   }, [decision.suggested, decision.detail]);
 
-  /**
-   * `fromDialog`: the answer is not optimistic (the decision stays until the server has said yes), so a failure keeps the dialog open with
-   * the typed words and the keyboard where it was. A press on the card is optimistic: the decision leaves the board at once.
-   */
-  const refocus = useRef<HTMLElement | null>(null);
+  // Dialog and story answers wait for confirmation. Canvas answers pressed directly on the card are optimistic.
+  const refocus = useRef<(() => void) | null>(null);
   const sent = useRef(false);
   const dialogDecision = useRef<{ question: string; rev?: number; dbId?: string } | null>(null);
   const captureDialog = () => { dialogDecision.current = { question: decision.question, rev: decision.rev, dbId: actions?.planDbId }; };
@@ -250,9 +290,16 @@ function useDecisionAnswer({ decision, onAnswer }: WaitingDecisionCardProps) {
     const text = answer.trim();
     if (!text || saving) return;
     const active = document.activeElement as HTMLElement | null;
-    const hadFocus = Boolean(card && (card.contains(active) || document.querySelector('[data-testid="decision-dialog"]')?.contains(active)));
+    const dialog = active?.closest('[data-testid="decision-dialog"]') ?? null;
+    const question = card?.closest<HTMLElement>('[data-story-step]');
+    const focusedCard = card && ((question ?? card).contains(active) || dialog) ? card : null;
+    const story = question?.closest<HTMLElement>('[data-area-story]');
+    const storyFocus = focusedCard && question && story ? claimStoryAnswerFocus(question, story, dialog) : null;
+    if (story) story.dataset.savingAnswers = String(Number(story.dataset.savingAnswers ?? 0) + 1);
     const next = card?.nextElementSibling?.getAttribute('data-testid') ?? null;
-    if (fromDialog) refocus.current = active;
+    if (fromDialog) refocus.current = () => {
+      if (active?.isConnected && !storyFocus?.abandoned()) active.focus({ preventScroll: true });
+    };
     if (card) lastAnswerOnFrame.set(frameOf(card), performance.now());
     setSaving(true);
     sent.current = true;
@@ -268,22 +315,39 @@ function useDecisionAnswer({ decision, onAnswer }: WaitingDecisionCardProps) {
       };
       const ok = await onAnswer(decision.key, text, observed.question, fromDialog || observed.rev !== undefined ? options : undefined);
       if (!ok) { setError('Could not save answer.'); sent.current = false; }
-      if (ok && hadFocus) focusAfterAnswer(card!, next, null);
+      if (ok && storyFocus) storyFocus.saved();
+      else if (ok && focusedCard) focusAfterAnswer(focusedCard, next, null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save answer.');
       sent.current = false;
-      if (hadFocus && !fromDialog) focusAfterAnswer(card!, null, decision.key);
+      if (focusedCard && !fromDialog) {
+        if (!storyFocus) focusAfterAnswer(focusedCard, null, decision.key);
+        else refocus.current = () => {
+          if (focusedCard.isConnected && !storyFocus.abandoned() && document.activeElement === document.body) {
+            focusedCard.focus({ preventScroll: true });
+          }
+        };
+      }
     } finally {
+      if (story) {
+        const remaining = Number(story.dataset.savingAnswers) - 1;
+        if (remaining > 0) story.dataset.savingAnswers = String(remaining);
+        else delete story.dataset.savingAnswers;
+      }
+      if (!sent.current) {
+        storyFocus?.failed();
+        if (question && !question.isConnected && !storyFocus?.abandoned()) onLost?.();
+      }
       setSaving(false);
     }
   };
   // The keyboard stays on what it was on in the dialog while it saves and when the answer fails (the buttons are off for a moment)
   useEffect(() => {
     if (saving || !refocus.current) return;
-    const element = refocus.current;
+    const restore = refocus.current;
     refocus.current = null;
-    if (element.isConnected) element.focus({ preventScroll: true });
-  }, [saving]);
+    restore();
+  }, [saving, displayError]);
 
   return { actions, options, sent, customAnswer, setCustomAnswer, saving, displayError, dismissError: () => { setDismissed(failure); setError(null); }, submitAnswer, captureDialog };
 }
@@ -366,7 +430,7 @@ function CompactDecisionCard(props: WaitingDecisionCardProps) {
   // accident: an answer needs a press of its own. The question is read first by a screen reader, and Tab reaches the answers from it.
   const allAnswers = fit.hidden > 0;
   const [again, setAgain] = useState(false);
-  // The decision's key is its question, so a question edited in the plan is another card: this one goes, and its dialog with it. Say so.
+  // When the question changes, the card and its dialog go. Report the loss of an unsent answer.
   const openNow = useRef(false);
   useEffect(() => { openNow.current = open; }, [open]);
   const onLost = props.onLost;
@@ -618,10 +682,26 @@ function CheckpointCheckFooter({ data, cpKey }: { data: CheckpointData; cpKey: s
   );
 }
 
-/**
- * The decisions that wait for you, inside an Area: "Waits for you" and the first decisions, and a button that opens the rest (and, when
- * they are open, closes them again). The Area's own name is in the header above, and is not said again here.
- */
+function useDecisionNotice() {
+  const [lost, setLost] = useState(0);
+  const onLost = useCallback(() => setLost((count) => count + 1), []);
+  useEffect(() => {
+    if (!lost) return;
+    const timer = window.setTimeout(() => setLost(0), 8000);
+    return () => window.clearTimeout(timer);
+  }, [lost]);
+  return { lost, onLost };
+}
+
+const DecisionNoticeContext = createContext<ReturnType<typeof useDecisionNotice> | null>(null);
+
+/** Keep the notice when a live question edit replaces the story entry and its waiting frame. */
+export function DecisionNoticeScope({ children }: { children: ReactNode }) {
+  const notice = useDecisionNotice();
+  return <DecisionNoticeContext value={notice}>{children}</DecisionNoticeContext>;
+}
+
+/** The waiting decisions in an Area, with paging controls when there are more. */
 function WaitingFrame({ id, data, border, titleId, width }: { id?: string; data: CheckpointData; border: string; titleId: string; width?: number }) {
   const actions = useContext(BoardActionsContext);
   const fallbackMutation = useAnswerDecision(actions?.workspaceId ?? '');
@@ -637,31 +717,29 @@ function WaitingFrame({ id, data, border, titleId, width }: { id?: string; data:
   };
 
   const frame = useRef<HTMLElement>(null);
-  const [lost, setLost] = useState(false);
-  const onLost = useCallback(() => {
-    setLost(true);
+  const localNotice = useDecisionNotice();
+  const { lost, onLost } = useContext(DecisionNoticeContext) ?? localNotice;
+  useEffect(() => {
+    if (!lost) return;
     let frames = 0;
+    let request: number;
     const attempt = () => {
       const active = document.activeElement;
       if (active && active !== document.body && active.isConnected && !document.querySelector('[data-testid="decision-dialog"]')) return;
       frames += 1;
       const target = frame.current?.querySelector<HTMLElement>('[data-testid^="decision-card-"]') ?? frame.current;
       if (target?.isConnected) target.focus({ preventScroll: true });
-      else if (frames < 20) requestAnimationFrame(attempt);
+      else if (frames < 20) request = requestAnimationFrame(attempt);
     };
-    requestAnimationFrame(() => requestAnimationFrame(attempt));
-  }, []);
-  useEffect(() => {
-    if (!lost) return;
-    const timer = window.setTimeout(() => setLost(false), 8000);
-    return () => window.clearTimeout(timer);
+    request = requestAnimationFrame(() => { request = requestAnimationFrame(attempt); });
+    return () => cancelAnimationFrame(request);
   }, [lost]);
 
   const expanded = data.waitingExpanded === true;
   // A paged frame has its pager on the header line, at the right: the header keeps that room, and a notice that does not fit in what is left goes on a line of its own.
   const paged = expanded && data.moreWaiting > 0;
   const pagerRoom = paged ? ROW_SIZE.pager + ROW_SIZE.gap + 4 : 0;
-  const noticeApart = lost && paged && (width ?? ROW_SIZE.decisionWidth) < 540;
+  const noticeApart = lost > 0 && paged && (width ?? ROW_SIZE.decisionWidth) < 540;
   const notice = <p role="status" title="The question changed in the plan; your answer was not sent." className={cn('min-w-0 break-words text-[13.5px] leading-[14px] text-muted-foreground', noticeApart ? 'shrink-0 px-3 pb-0.5' : 'ml-1 flex-1')}>Question changed; answer not sent</p>;
   const cpKey = data.checkpointKey ?? (id ? id.replace(/^area:checkpoint:|^checkpoint:/, '') : undefined);
 
@@ -679,7 +757,7 @@ function WaitingFrame({ id, data, border, titleId, width }: { id?: string; data:
           <h2 id={titleId} className="shrink-0 whitespace-nowrap text-[13px] font-semibold leading-5 text-foreground">Check</h2>
         </>
       )}
-      {lost && !noticeApart && notice}
+      {lost > 0 && !noticeApart && notice}
     </header>
     {noticeApart && notice}
     {data.waiting.length > 0 && (
@@ -1006,7 +1084,7 @@ export function BoardDocument({ id, data }: NodeProps<DocumentNode>) {
  * "1 note" on a commit card: the notes an AI left on that commit. Its own button (the card is not one), it opens Review on the commit with
  * the notes in view. Nothing is drawn for a commit without notes.
  */
-function CommitNoteMarker({ id, subject, commit }: { id: string; subject: string; commit: { repo: string; sha: string } | null }) {
+export function CommitNoteMarker({ id, subject, commit }: { id: string; subject: string; commit: { repo: string; sha: string } | null }) {
   const notes = useContext(CommitNotesContext);
   const actions = useContext(BoardActionsContext);
   if (!commit) return null;
@@ -1116,7 +1194,7 @@ export function BoardCommit({ id, data }: NodeProps<CommitNode>) {
               />
             </button>
           ))}
-          <span className="truncate font-mono text-[11px] text-muted-foreground">
+          <span className="truncate font-mono text-[12px] text-muted-foreground">
             {data.pictures.length} {data.pictures.length === 1 ? 'pic' : 'pics'}
           </span>
         </div>
@@ -1613,14 +1691,22 @@ export function BoardArea({ id, data }: NodeProps<AreaNode>) {
           <div className="mt-2 flex h-16 shrink-0 items-center gap-2 overflow-hidden rounded-md">
             {visiblePics.map((pic) => (
               <button
-                key={pic.path}
+                key={pic.card ?? pic.path}
                 type="button"
                 data-path={pic.path}
+                {...(pic.card ? { 'data-card': pic.card } : {})}
                 aria-label={pic.alt || pic.path}
                 title={pic.alt || pic.path}
                 onClick={(e) => {
                   e.stopPropagation();
-                  actions.openInReader({ path: pic.path, title: pic.alt || pic.path }, e.currentTarget);
+                  actions.openInReader({
+                    path: pic.path,
+                    title: pic.title ?? (pic.alt || pic.path),
+                    ...(pic.card ? { card: pic.card } : {}),
+                    ...(pic.stepKey ? { stepKey: pic.stepKey } : {}),
+                    ...(pic.text ? { text: pic.text } : {}),
+                    ...(pic.byline ? { byline: pic.byline } : {}),
+                  }, e.currentTarget);
                 }}
                 className="nodrag nopan relative h-full w-20 shrink-0 overflow-hidden rounded border border-border/50 cursor-pointer focus-visible:outline-2 focus-visible:outline-ring hover:opacity-85 transition-opacity"
               >
@@ -1991,14 +2077,22 @@ export function BoardAreaMini({ id, data, width, height }: NodeProps<AreaMiniNod
           <div className="flex shrink-0 items-center gap-1.5 overflow-hidden">
             {pics.map((pic) => (
               <button
-                key={pic.path}
+                key={pic.card ?? pic.path}
                 type="button"
                 data-path={pic.path}
+                {...(pic.card ? { 'data-card': pic.card } : {})}
                 aria-label={pic.alt || pic.path}
                 title={pic.alt || pic.path}
                 onClick={(e) => {
                   e.stopPropagation();
-                  actions.openInReader({ path: pic.path, title: pic.alt || pic.path }, e.currentTarget);
+                  actions.openInReader({
+                    path: pic.path,
+                    title: pic.title ?? (pic.alt || pic.path),
+                    ...(pic.card ? { card: pic.card } : {}),
+                    ...(pic.stepKey ? { stepKey: pic.stepKey } : {}),
+                    ...(pic.text ? { text: pic.text } : {}),
+                    ...(pic.byline ? { byline: pic.byline } : {}),
+                  }, e.currentTarget);
                 }}
                 className={cn(
                   'nodrag nopan relative shrink-0 overflow-hidden rounded border border-border/50 cursor-pointer focus-visible:outline-2 focus-visible:outline-ring hover:opacity-85 transition-opacity',
@@ -2191,11 +2285,19 @@ export function BoardAreaMini({ id, data, width, height }: NodeProps<AreaMiniNod
         <button
           type="button"
           data-path={picture.path}
+          {...(picture.card ? { 'data-card': picture.card } : {})}
           aria-label={picture.alt || picture.path}
           title={picture.alt || picture.path}
           onClick={(e) => {
             e.stopPropagation();
-            actions.openInReader({ path: picture.path, title: picture.alt || picture.path }, e.currentTarget);
+            actions.openInReader({
+              path: picture.path,
+              title: picture.title ?? (picture.alt || picture.path),
+              ...(picture.card ? { card: picture.card } : {}),
+              ...(picture.stepKey ? { stepKey: picture.stepKey } : {}),
+              ...(picture.text ? { text: picture.text } : {}),
+              ...(picture.byline ? { byline: picture.byline } : {}),
+            }, e.currentTarget);
           }}
           className="nodrag nopan absolute right-3 top-2.5 bottom-2.5 w-20 rounded-lg cursor-pointer focus-visible:outline-2 focus-visible:outline-ring hover:bg-black/10 dark:hover:bg-white/10 transition-colors z-10"
         />

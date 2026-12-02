@@ -6,6 +6,7 @@
 import fs from 'node:fs';
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures';
+import { showStoryEntry } from './boardHelpers';
 import { boardFile, boardNote, decision, planFile, whatsNew } from './planData';
 
 const workspace = {
@@ -131,6 +132,53 @@ async function openBoard(page: Page, split: boolean) {
 const line = (page: Page) => page.getByTestId('board-now-line');
 const main = (page: Page) => page.getByTestId('board-now-main');
 const areaCard = (page: Page, title: string) => page.locator('#board-overview button.board-area').filter({ hasText: title });
+
+test('hidden Board closes history and skips history refetches on live changes', async ({ page }) => {
+  const state = await routeNow(page, { gate: true });
+  let historyRequests = 0;
+  await page.route('**/api/workspace/demo/board/history', (route) => {
+    historyRequests += 1;
+    return route.fulfill({ json: { store: 'file', finished: [], entries: [] } });
+  });
+  // Keep the chat's live feed subscribed when the Board tab is hidden.
+  await openBoard(page, true);
+  const history = page.getByTestId('board-history-popover');
+  await page.getByTestId('board-history-button').click();
+  await expect(history.getByText('No recorded changes.')).toBeVisible();
+  const openRequests = historyRequests;
+
+  await page.evaluate(() => { location.hash = '#/workspaces/demo/overview'; });
+  await expect(line(page)).toBeHidden();
+  const refreshed = page.waitForResponse('**/api/workspace/demo/news');
+  state.release();
+  await refreshed;
+  await expect.soft(history).toBeHidden();
+  expect(historyRequests).toBe(openRequests);
+
+  await page.evaluate(() => { location.hash = '#/workspaces/demo/board'; });
+  await expect(line(page)).toBeVisible();
+  await expect(history).toBeHidden();
+  await page.getByTestId('board-history-button').click();
+  await expect(history.getByText('No recorded changes.')).toBeVisible();
+  await expect.poll(() => historyRequests).toBeGreaterThan(openRequests);
+});
+
+test('hidden Board closes news and keeps it closed on return', async ({ page }) => {
+  await routeNow(page, { news: 4 });
+  await openBoard(page, false);
+  const news = page.getByTestId('board-news-list');
+  await page.getByTestId('board-now-news').click();
+  await expect(news).toBeVisible();
+
+  await page.evaluate(() => { location.hash = '#/workspaces/demo/overview'; });
+  await expect(line(page)).toBeHidden();
+  await expect(news).toBeHidden();
+
+  await page.evaluate(() => { location.hash = '#/workspaces/demo/board'; });
+  await expect(line(page)).toBeVisible();
+  await expect(news).toBeHidden();
+});
+
 async function shot(page: Page, name: string) {
   if (PICS) { fs.mkdirSync(PICS, { recursive: true }); await page.screenshot({ path: `${PICS}/${name}.png` }); }
 }
@@ -159,16 +207,16 @@ for (const size of SIZES) {
       const labels = await page.evaluate(() => Array.from(document.querySelectorAll('[aria-label],[title]')).map((el) => `${el.getAttribute('aria-label') ?? ''} ${el.getAttribute('title') ?? ''}`).join('\n'));
       expect(labels).not.toMatch(/\b(Now|Current)\b/);
       await shot(page, `overview-next-up-${tag}-${size.scheme}`);
-      // pressing it lands in the Area, with the step's row in view
+      // pressing it lands in the Area, with the step shown (AS1: the story's large step, it was the step's row)
       await main(page).click();
       await expect(page.locator('#board-area')).toBeVisible();
-      await expect(page.locator('#board-area').getByRole('heading', { name: AREA_ONE })).toBeVisible();
+      await expect(page.locator('#board-area').getByRole('heading', { name: AREA_ONE, exact: true })).toBeVisible();
       await settled(page, '#board-area');
-      await expect(page.locator('.react-flow__node[data-id="row:step:c1-bug"]')).toBeVisible();
-      await expect(page.locator('.react-flow__node[data-id="row:step:c1-bug"]')).toContainText('Next up');
+      await expect(page.locator('[data-story-step="row:step:c1-bug"]')).toBeVisible();
+      await expect(page.locator('[data-story-step="row:step:c1-bug"]')).toContainText('Next up');
       await expect(line(page)).toBeVisible();
       await shot(page, `area-next-up-${tag}-${size.scheme}`);
-      const inside = await page.evaluate(() => Boolean(document.activeElement?.closest('.react-flow__node[data-id="row:step:c1-bug"]')));
+      const inside = await page.evaluate(() => Boolean(document.activeElement?.closest('[data-story-step="row:step:c1-bug"]')));
       expect(inside).toBe(true);
     });
 
@@ -194,9 +242,9 @@ for (const size of SIZES) {
       const strip = page.getByRole('region', { name: 'Where are we', exact: true });
       if (await strip.count()) await expect(strip).toContainText(`Now · ${SET_STEP}`);
       await main(page).click();
-      await expect(page.locator('#board-area').getByRole('heading', { name: AREA_TWO })).toBeVisible();
+      await expect(page.locator('#board-area').getByRole('heading', { name: AREA_TWO, exact: true })).toBeVisible();
       await settled(page, '#board-area');
-      const row = page.locator('.react-flow__node[data-id="row:step:f1"]');
+      const row = page.locator('[data-story-step="row:step:f1"]');
       await expect(row).toBeVisible();
       await expect(row).toContainText('Now');
       await expect(line(page)).toBeVisible();
@@ -239,7 +287,7 @@ for (const size of SIZES) {
       await question.click();
       await expect(page.locator('#board-area')).toBeVisible();
       await settled(page, '#board-area');
-      await expect(page.locator('#board-area').getByRole('heading', { name: AREA_TWO })).toBeVisible();
+      await expect(page.locator('#board-area').getByRole('heading', { name: AREA_TWO, exact: true })).toBeVisible();
       await expect(page.getByTestId(/^decision-card-/).first()).toBeVisible();
       await shot(page, `area-question-${tag}-${size.scheme}`);
     });
@@ -261,7 +309,7 @@ for (const size of SIZES) {
       await expect(list.getByRole('button', { name: /A step that was removed/ })).toHaveCount(0);
       // a step line goes to its Area
       await list.getByRole('button', { name: /added “F2: Commit, finish and sync back”/ }).click();
-      await expect(page.locator('#board-area').getByRole('heading', { name: AREA_TWO })).toBeVisible();
+      await expect(page.locator('#board-area').getByRole('heading', { name: AREA_TWO, exact: true })).toBeVisible();
       await expect(list).toHaveCount(0);
       expect(state.seen).toBe(0);
       await news.click();
@@ -352,32 +400,30 @@ test.describe('the search and the key', () => {
 });
 
 test.describe('saying which step is worked on, and a live change', () => {
-  test('the step\'s dialog has "Work on this now", which sends it and moves the line', async ({ page }) => {
+  test('the step shown large has "Work on this now", which sends it and moves the line', async ({ page }) => {
     const state = await routeNow(page);
     await openBoard(page, false);
     await areaCard(page, AREA_TWO).click();
     await settled(page, '#board-area');
-    await page.getByTestId('step-trigger-f1').first().click();
-    const dialog = page.getByTestId('step-detail-dialog');
-    await dialog.getByTestId('step-dialog-now').click();
+    // AS1: the step is shown large in the story, with the action that was in its dialog
+    await showStoryEntry(page, 'row:step:f1');
+    const now = page.locator('[data-story-step="row:step:f1"]').getByTestId('story-step-now');
+    await expect(now).toHaveText('Work on this now');
+    await now.click();
     await expect.poll(() => state.posts).toEqual([{ key: 'f1' }]);
     await expect(main(page)).toContainText('Now');
     await expect(main(page)).toContainText(SET_STEP);
-    await expect(dialog).toHaveCount(0);
-    // once set, the dialog offers to let go of it instead
-    await page.getByTestId('step-trigger-f1').first().click();
-    await expect(page.getByTestId('step-detail-dialog').getByTestId('step-dialog-now')).toHaveText('Stop working on this');
-    await page.getByTestId('step-detail-dialog').getByTestId('step-dialog-now').click();
+    // once set, it offers to let go of it instead
+    await expect(now).toHaveText('Stop working on this');
+    await now.click();
     await expect.poll(() => state.posts).toEqual([{ key: 'f1' }, { clear: true }]);
     await expect(main(page)).toContainText('Next up');
-    // a heading is not a step to work on: its dialog has no such action
+    // another Area's step that can be worked on has it too
     await page.locator('#board-area').getByRole('button', { name: 'Board ›' }).click();
     await areaCard(page, AREA_ONE).click();
     await settled(page, '#board-area');
-    await page.getByTestId('step-trigger-c1-bug').first().click();
-    await expect(page.getByTestId('step-detail-dialog').getByTestId('step-dialog-now')).toHaveText('Work on this now');
-    await page.keyboard.press('Escape');
-    await expect(page.getByTestId('step-detail-dialog')).toHaveCount(0);
+    await showStoryEntry(page, 'row:step:c1-bug');
+    await expect(page.locator('[data-story-step="row:step:c1-bug"]').getByTestId('story-step-now')).toHaveText('Work on this now');
   });
 
   test('moves the line when the plan changes under it, with no reload', async ({ page }) => {
@@ -424,9 +470,10 @@ for (const size of WIDE) {
           if (await target.count()) boxes.push([id, await box(target)]);
         }
         boxes.push(['search', await box(line(page).getByRole('button', { name: 'Search the board' }))]);
+        boxes.push(['history', await box(page.getByTestId('board-history-button'))]);
         const overlaps = (a: { x: number; y: number; width: number; height: number }, b: typeof a) => a.x + 0.5 < b.x + b.width && b.x + 0.5 < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
         // the parts side by side never overlap; the step and the Area and who are inside the button that holds them
-        const sides = boxes.filter(([id]) => ['board-now-main', 'board-now-question', 'board-now-news', 'search'].includes(id));
+        const sides = boxes.filter(([id]) => ['board-now-main', 'board-now-question', 'board-now-news', 'search', 'history'].includes(id));
         for (let i = 0; i < sides.length; i += 1) for (let j = i + 1; j < sides.length; j += 1) expect(overlaps(sides[i]![1], sides[j]![1]), `${sides[i]![0]} over ${sides[j]![0]}`).toBe(false);
         const inner = boxes.filter(([id]) => ['board-now-step', 'board-now-area', 'board-now-who'].includes(id));
         for (let i = 0; i < inner.length; i += 1) for (let j = i + 1; j < inner.length; j += 1) expect(overlaps(inner[i]![1], inner[j]![1]), `${inner[i]![0]} over ${inner[j]![0]}`).toBe(false);
@@ -459,7 +506,10 @@ test.describe('Got it never takes commits off the board', () => {
     await expect.poll(count).toBe('3');
     await areaCard(page, AREA_TWO).click();
     await settled(page, '#board-area');
-    await expect(page.locator('#board-area').getByText('feat(board): the Code window').first()).toBeVisible();
+    // AS1: a commit is on the step it names, or with what is tied to no step
+    const commit = page.locator('#board-area').getByText('feat(board): the Code window').first();
+    if (!(await commit.isVisible())) await showStoryEntry(page, 'lane:board');
+    await expect(commit).toBeVisible();
   });
 });
 
@@ -499,15 +549,16 @@ test.describe('"/" with no session open', () => {
     await page.getByRole('link', { name: 'Full history' }).focus();
     await page.keyboard.press('/');
     await expect(chatSearch).toBeFocused();
-    // a modal step dialog: the key does not land behind it
+    // a modal dialog (AS1: the note dialog; the step dialog is gone): the key does not land behind it
     await chatSearch.blur();
     await areaCard(page, AREA_TWO).click();
     await settled(page, '#board-area');
-    await page.getByTestId('step-trigger-f1').first().click();
-    await expect(page.getByTestId('step-detail-dialog')).toBeVisible();
+    await page.locator('#board-area header').getByRole('button', { name: 'Add a note' }).first().click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
     await page.keyboard.press('/');
     await expect(page.locator('input[type="search"]:focus')).toHaveCount(0);
-    await expect(page.getByTestId('step-detail-dialog')).toBeVisible();
+    await expect(dialog).toBeVisible();
   });
 });
 

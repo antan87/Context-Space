@@ -1,4 +1,5 @@
 import { test, expect, type Page } from './fixtures';
+import { showStoryEntry } from './boardHelpers';
 import { boardFile, boardLink, checkpoint, planFile, step, whatsNew } from './planData';
 
 const now = Date.now();
@@ -247,10 +248,7 @@ async function openFirstCommitFromBoard(page: Page) {
   await page.locator('#board-overview button.board-area', { hasText: 'Reports export to CSV' }).click();
   const area = page.locator('#board-area');
   await expect(area).toBeVisible();
-  const fold = area.locator('button[data-row-control^="lane:commits"]').first();
-  if (await fold.getAttribute('aria-expanded') === 'false') {
-    await fold.click();
-  }
+  await showStoryEntry(page, 'lane:board'); // AS1: the commits that name no step are with what is tied to no step
   await area.locator('button', { hasText: 'feat: add interactive commit list' }).click();
   await expect(reviewRegion(page)).toBeVisible();
 }
@@ -399,7 +397,8 @@ test('Step short label in meta row jumps to the step row on the Board and lands 
   const area = page.locator('#board-area');
   await expect(area).toBeVisible();
   await expect(area.locator(':focus')).toBeVisible();
-  const focusedText = await area.locator(':focus').evaluate((el) => el.closest('.react-flow__node')?.textContent ?? el.getAttribute('aria-label') ?? '');
+  // AS1: the step's heading in the Area's story (it was the step's row)
+  const focusedText = await area.locator(':focus').evaluate((el) => el.closest('.react-flow__node, [data-board-node]')?.textContent ?? el.getAttribute('aria-label') ?? '');
   expect(focusedText).toContain('RV2');
 });
 
@@ -511,14 +510,11 @@ test('Board commit cards cap at 10 per repository (matching HEAD) even when rece
   await page.locator('#board-overview button.board-area', { hasText: 'Reports export to CSV' }).click();
   const area = page.locator('#board-area');
   await expect(area).toBeVisible();
-  const fold = area.locator('button[data-row-control^="lane:commits"]').first();
-  if (await fold.getAttribute('aria-expanded') === 'false') {
-    await fold.click();
-  }
-  await expect(area.locator('.react-flow__node-commit')).toHaveCount(10);
+  await showStoryEntry(page, 'lane:board'); // AS1: the commits that name no step are with what is tied to no step
+  await expect(area.locator('[data-node-type="commit"]')).toHaveCount(10);
   await expect(area).toContainText('feat: recent item 10');
   await expect(area.getByText('feat: recent item 11')).toHaveCount(0);
-  await expect(area.getByRole('button', { name: /billing, 15 in the last 3 days/ })).toBeVisible();
+  await expect(area.getByRole('region', { name: 'Commits · billing' })).toContainText('15 in the last 3 days'); // AS1: a part of what is tied to no step (it was a row)
 });
 
 test('opening Review from Terminal labels Back button and breadcrumb Terminal and returns to Terminal', async ({ page }) => {

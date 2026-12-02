@@ -74,14 +74,43 @@ as unsaved. Edits to a field they also changed open a choice (**Keep my edits** 
 **Use the saved version**); nothing is applied, and the editing controls stay
 locked, until you pick.
 
+Unsaved edits to workspace documents in the document viewer are stored separately on
+local disk under `<brand-home>/document-drafts/<workspaceHash>/<documentHash>.json`
+(`0600` files inside `0700` folders, up to `2 MiB` per draft, outside workspace folders,
+Git, and diagnostics). Saving or discarding clears the text and writes a deletion
+tombstone without draft content (retaining metadata such as document path, timestamp,
+and `draftRevision`) so older tabs cannot resurrect discarded edits.
+
 ## The plan
 
-The plan is `PLAN.md` in the workspace, committed with it: plain markdown that any AI
-or person edits directly. Free text says what the work is for and how. Under a
-`## Checkpoints` heading, each top-level checkbox is an outcome someone could demo,
-with its steps as checkboxes under it and an optional `Check:` line naming the command
-that proves it. A checkbox that starts with `Decide:` is a question only you can
-answer, placed under what it holds up:
+New workspaces start on a workspace database (`.contextspace/workspace.db`), where the
+plan, board, history, checks, and news markers are stored transactionally. ContextSpace
+exports a read-only `PLAN.md` view and a portable `contextspace-data.json` snapshot
+holding the plan (blocks, decisions, and checks), board cards, and links—omitting
+canvas positions, the active Now step, per-row `rev`, change history, `seen` state,
+drafts, and check runs. Unaccepted `PLAN.md` hand-edits and incoming
+`contextspace-data.json` snapshots are saved under `.contextspace/drafts/` first: when an
+incoming snapshot's base is proven and automatic merge succeeds, its draft record is
+marked `imported` while the saved copy remains on disk, whereas pending drafts
+(unaccepted `PLAN.md` hand-edits, managed pulls when local plan files also changed, or
+snapshots with an unconfirmed base or merge conflict) stay pending for
+`ctxspace plan import` / `discard`. ContextSpace filters `.contextspace/drafts/` out of
+its own managed artifact commits, while manual `git add` depends on ignore rules
+(`.contextspace/.gitignore` written by migration, though older migrations may lack it,
+and best-effort `.git/info/exclude` written only when `.git` is a directory, skipping
+`.git` files and write failures). ContextSpace also attempts a first daily SQLite backup
+on migration and schedules one asynchronously after committed plan/board batches, imports,
+or Undo (not standalone `ctxspace plan check` verification writes), keeping up to 7
+verified backups in `.contextspace/backups/workspace-YYYY-MM-DD.db` (at most one per local
+calendar day, so a day with only standalone check runs may have no daily backup, and later
+edits on the same day do not overwrite or refresh that day's copy), and records reversible
+migration state so workspaces moved via `ctxspace plan migrate` can still be undone with
+`ctxspace plan restore <archive>`. Legacy file-backed workspaces keep `PLAN.md`
+directly until migrated: plain markdown that any AI or person edits. Free text says what
+the work is for and how. Under a `## Checkpoints` heading, each top-level checkbox is an
+outcome someone could demo, with its steps as checkboxes under it and an optional `Check:`
+line naming the command that proves it. A checkbox that starts with `Decide:` is a
+question only you can answer, placed under what it holds up:
 
 ```markdown
 ## Checkpoints
@@ -103,12 +132,16 @@ answer, placed under what it holds up:
 - Before the workspace is finished, every checkpoint is ticked. Open steps and decisions
   outside the checkpoints only warn. Finishing anyway needs a reason.
 
-There are no codes, statuses or approval requests. The Plan tab shows the file as a
-document: its text as written, the checkpoints with their steps and proof, decisions you
-answer in place, and what changed and who changed it, whether in the app, with the
-command, or by editing the file. A workspace with the older `contextspace-plan.json`
-moves to `PLAN.md` at its first change or refresh; the old file is kept in
-`.contextspace/archive/`.
+There are no codes, statuses or approval requests in legacy file-backed plans;
+database-backed workspaces assign stable short item IDs (such as `c7k2qv`, `s…`, `d…`)
+and per-row revisions so edits stay atomic. The Board and Plan tabs show the
+checkpoints with their steps and proof, decisions you answer in place, and what changed
+and who changed it, whether in the app, with `ctxspace plan` / MCP, or (on file-backed
+workspaces) by editing `PLAN.md`. A workspace with the older `contextspace-plan.json`
+moves to `PLAN.md` at its first change or refresh (the old file is kept in
+`.contextspace/archive/`), and a file-backed workspace can migrate to
+`.contextspace/workspace.db` with `ctxspace plan migrate` (and undo cleanly with
+`ctxspace plan restore <archive>`).
 
 ## Give an AI the current context
 
@@ -119,36 +152,46 @@ ctxspace flow --assignment
 ctxspace flow --assignment --json
 ```
 
-AI tools read `PLAN.md` and change it with their own file edits; `ctxspace plan` says
-where it stands, and `ctxspace plan done "<checkpoint>"` runs a checkpoint's check before
-ticking it (`--help` shows the few other commands, `--json` gives every field). The
-generated `AGENTS.md` gives them the routine in five lines. MCP clients can call
-`get_work_context`, which also returns where the plan stands and its text, then
-`read_work_document` using document IDs in the assignment. Read originals before relying on summaries. Approved
-requirements establish intended behavior; drafts are proposals. Conflicting
-sources should be surfaced to the owner.
+In database-backed workspaces, AI tools read the plan with `read_plan` / `ctxspace plan`
+and apply atomic edits using `change_plan` / `ctxspace plan apply` (or shortcuts such as
+`ctxspace plan done`, `answer`, `add`, `decide`). In legacy file-backed workspaces, AI
+tools read and edit `PLAN.md` directly and use `ctxspace plan` to check status and run
+checkpoint checks. Generated `AGENTS.md` instructions match the workspace's active
+storage mode automatically. MCP clients can also call `get_work_context`, which returns
+where the plan stands and its text, then `read_work_document` using document IDs in the
+assignment. Read originals before relying on summaries. Approved requirements establish
+intended behavior; drafts are proposals. Conflicting sources should be surfaced to the
+owner.
 
 ### Planning through MCP
 
-AIs change the plan by editing `PLAN.md`; there are no MCP plan tools. The
-`interactive`, `developer`, and `full` MCP roles can edit the assignment and sources.
-The `readonly`, `review`, and `ci` roles can read them but cannot edit them.
+In database-backed workspaces, MCP provides `read_plan` and `change_plan` for atomic plan
+and board operations alongside `board_*`; in legacy file-backed workspaces, AIs change
+the plan by editing `PLAN.md` and use `board_*` for `contextspace-board.json`. The
+`interactive`, `developer`, and `full` MCP roles can edit the assignment, sources, board,
+and (on database-backed workspaces) the plan. The `readonly`, `review`, and `ci` roles
+can read the assignment, sources, and plan without editing them (`readonly` and `review`
+can also call `board_read`).
 Reconnect an already running MCP server after upgrading to discover new tools.
 
 - `get_work_context` returns `guidance` (including the assignment, documents, and
   revision), the milestones as `lifecycle`, `plan` as `ctxspace plan` prints it,
   shared project sources, and the rendered assignment.
-- `update_work_assignment` accepts `guidance.revision`, `workType`, `size`, and
-  the complete `assignment`. Omit `milestoneId` to use workspace scope. Saving a
-  stage is not authorization to exceed the user's requested scope.
-- `add_work_document` accepts `guidance.revision`, `title`, `role`, optional
-  `status`/`scope`/`summary`, and exactly one of `content` or `url`. New documents
-  default to draft. Links are stored without fetching their contents.
-- `update_work_document` accepts `guidance.revision`, `documentId`, and the full
-  document metadata. It preserves original text and URLs. Use `scope: {}` for
-  workspace scope and `status: "superseded"` to retain a source as history.
+- `read_plan` / `change_plan` read stable plan item IDs and `dbId`/`revision`/`rev`
+  tokens and apply atomic plan + board batches (with `requestId` retries).
+- `update_work_assignment` accepts top-level `revision` (the value read from
+  `guidance.revision`), `workType`, `size`, and the complete `assignment`. Omit
+  `milestoneId` to use workspace scope. Saving a stage is not authorization to exceed
+  the user's requested scope.
+- `add_work_document` accepts top-level `revision` (from `guidance.revision`), `title`,
+  `role`, optional `status`/`scope`/`summary`, and exactly one of `content` or `url`. New
+  documents default to draft. Links are stored without fetching their contents.
+- `update_work_document` accepts top-level `revision` (from `guidance.revision`),
+  `documentId`, and the full document metadata. It preserves original text and URLs. Use
+  `scope: {}` for workspace scope and `status: "superseded"` to retain a source as history.
 - `update_milestone_plan`, `set_milestone`, `get_planning_notes` and
-  `save_planning_notes` are gone: the plan is `PLAN.md`.
+  `save_planning_notes` are gone: use `read_plan`/`change_plan` (or `PLAN.md` in legacy
+  file-backed workspaces).
 
 All writes reject stale revisions. Reread and merge after a conflict rather than
 retrying an old replacement. Write results return the new revision. Workroom
@@ -161,10 +204,11 @@ without model calls.
 
 `contextspace-work.json` is the authoritative assignment and document index.
 Original text and metadata use the configured workspace storage adapter.
-`contextspace-plan.md` is a generated summary of the goal and the plan, rewritten after
-every change; do not edit it. Prefer live CLI/MCP reads. Run `ctxspace refresh` to
-update generated context in older workspaces. Generated context is not a second place to
-edit the assignment or the plan.
+In database-backed workspaces, `PLAN.md` and `contextspace-data.json` are generated
+exports from `.contextspace/workspace.db` (alongside any generated context summaries); do
+not rely on generated context as a second place to edit the assignment or the plan.
+Prefer live CLI/MCP reads (`ctxspace plan`, `read_plan`, `get_work_context`), and run
+`ctxspace refresh` to update generated context.
 
 ## Older planning files
 

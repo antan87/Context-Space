@@ -21,8 +21,7 @@ import {
 } from 'lucide-react';
 
 import type { MarkdownDocumentLinks } from '../../components/ChatMarkdown.js';
-import { Button } from '../../components/ui/button.js';
-import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from '../../components/ui/menu.js';
+import { Button, Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from '../../design/index.js';
 import { safeCopyToClipboard, copyPictureToClipboard } from '../../lib/clipboard.js';
 import { apiFetch } from '../../lib/api/client.js';
 import { cn } from '../../lib/utils.js';
@@ -37,19 +36,22 @@ import { ChatMarkdown } from '../../components/ChatMarkdown.js';
 import { isKnowledgeFile } from '../knowledge/knowledgeIndex.js';
 import { BoardKnowledge } from './BoardKnowledge.js';
 import { documentFileUrl, type ReaderTarget } from './boardActions.js';
-import { LARGE_WINDOW, type ReaderLayout } from './boardReaderLayout.js';
+import { isPicturePath } from './boardLayout.js';
+import { LARGE_DOCUMENT_WINDOW, LARGE_WINDOW, type ReaderLayout } from './boardReaderLayout.js';
 import { ReaderPage } from './ReaderPage.js';
 import { isCodeWindowOpen } from '../workspace-shell/codeWindowOpen.js';
-import { useCodeWindowOpen } from '../workspace-shell/openRequests.js';
+import { findOpenerTarget, useCodeWindowOpen, type OpenerTarget } from '../workspace-shell/openRequests.js';
 import { useDockRect } from '../chat/dockPlacement.js';
 
 /** How many frames the reader keeps trying to take the keyboard: something that is closing (a dialog) may hold it back for a moment. */
 const FOCUS_FRAMES = 30;
+const READER_SCROLL = '[data-document-scroll]';
+const READER_SCROLL_INTENT = 'board-reader-scroll-intent';
 
 /**
  * A file of the workspace, or a source document, read over the board or beside it, so the board stays in sight: the app's own
  * document viewer (Markdown, HTML in its sandboxed frame, PDFs and pictures, with their downloads). By default it is a large
- * window over the board, about 92% of the section wide and 88% high and centred, with the board dimmed but visible all round
+ * window over the board, centred with the board dimmed but visible all round
  * it; "Side by side" docks it beside the canvas instead (the viewer's choice, kept by boardReaderLayout), and "Large" brings the
  * window back. A file is read by the request the documents panel makes; a source document by the work route that reads it
  * through the storage port, as the rest of the app does, and not from the folder. Its one quiet header line has the title of what
@@ -75,6 +77,7 @@ export function BoardReader({
   onOpenFile,
   back,
   trailId = 0,
+  restoreFocus,
   onNext,
   onPrevious,
   nextTitle,
@@ -97,11 +100,13 @@ export function BoardReader({
   width: number;
   onClose: () => void;
   /** A link in the document to another file of the workspace. */
-  onOpenFile: (path: string, line?: number, root?: string) => void;
+  onOpenFile: (path: string, line?: number, root?: string, opener?: HTMLElement | null) => void;
   /** Where Back returns to (its name), when the reader followed something from inside itself. */
   back?: { label: string; onBack: () => void };
   /** A monotonic id for the trail: another trail starts clean with its own id. */
   trailId?: number;
+  /** When Back returned to an earlier document, re-focus the link/button that opened the trail step. */
+  restoreFocus?: { request: number; target: OpenerTarget | null } | null;
   onNext?: () => void;
   onPrevious?: () => void;
   nextTitle?: string;
@@ -129,6 +134,8 @@ export function BoardReader({
   const shownTitle = isKnowledge ? 'Knowledge' : target.title;
   // What is open: a source document, or a file. (A commit opens in the Code window.)
   const open = isKnowledge ? 'knowledge' : source ? `source:${source}` : `file:${repo?.name ?? ''}:${path}`;
+  const documentWindow = !isKnowledge && (Boolean(source) || !isPicturePath(path));
+  const largeWindow = documentWindow ? LARGE_DOCUMENT_WINDOW : LARGE_WINDOW;
   const isHtml = !source && !isKnowledge && (path.toLowerCase().endsWith('.html') || path.toLowerCase().endsWith('.htm'));
   const [viewLink, setViewLink] = useState<{ open: string; url: string } | null>(null);
   const activeViewUrl = viewLink?.open === open ? viewLink.url : null;
@@ -146,6 +153,7 @@ export function BoardReader({
       return { name: path, kind: 'markdown', content: read.content };
     },
     enabled: active && !isHtml && !isKnowledge,
+    staleTime: 0,
     refetchInterval: active ? 5000 : false,
     retry: false,
   });
@@ -189,6 +197,8 @@ export function BoardReader({
   const onBodyScroll = useCallback((event: UIEvent) => {
     const el = event.target;
     if (!(el instanceof Element) || !bodyRef.current?.contains(el)) return;
+    const readerScroll = bodyRef.current.querySelector(READER_SCROLL);
+    if (readerScroll && el !== readerScroll) return;
     // Loading/layout can clamp the new scroller to zero. Keep the saved place until it can be restored.
     if (restoringScroll.current === scrollKey.current) return;
     const known = scrolls.current.get(scrollKey.current);
@@ -205,6 +215,8 @@ export function BoardReader({
     const want = saved.top;
     restoringScroll.current = scrollId;
     const find = (): HTMLElement | null => {
+      const primary = body.querySelector<HTMLElement>(READER_SCROLL);
+      if (primary) return primary.scrollHeight > primary.clientHeight + 1 ? primary : null;
       const walk = (node: Element): HTMLElement | null => {
         for (const child of Array.from(node.children)) {
           if (child instanceof HTMLElement && child.scrollHeight > child.clientHeight + 1 && /(auto|scroll)/.test(getComputedStyle(child).overflowY)) return child;
@@ -240,12 +252,13 @@ export function BoardReader({
     watchSizes();
     changes.observe(body, { childList: true, subtree: true, attributes: true, characterData: true });
     body.addEventListener('wheel', stop, { passive: true });
+    body.addEventListener(READER_SCROLL_INTENT, stop);
     body.addEventListener('pointerdown', stop);
     body.addEventListener('keydown', stop);
     // Assistive activation can send a click without pointer/key events first.
     body.addEventListener('click', stop);
     restore();
-    return () => { stop(); body.removeEventListener('wheel', stop); body.removeEventListener('pointerdown', stop); body.removeEventListener('keydown', stop); body.removeEventListener('click', stop); };
+    return () => { stop(); body.removeEventListener('wheel', stop); body.removeEventListener(READER_SCROLL_INTENT, stop); body.removeEventListener('pointerdown', stop); body.removeEventListener('keydown', stop); body.removeEventListener('click', stop); };
   }, [scrollId, portalHost]);
 
   // An answer opens its file at the part a card is from: once the text is drawn, the heading of that part is scrolled to the top.
@@ -271,10 +284,11 @@ export function BoardReader({
       if (tries++ < FOCUS_FRAMES) frame = requestAnimationFrame(step);
     };
     body.addEventListener('wheel', stop, { passive: true });
+    body.addEventListener(READER_SCROLL_INTENT, stop);
     body.addEventListener('pointerdown', stop);
     body.addEventListener('keydown', stop);
     step();
-    return () => { stop(); body.removeEventListener('wheel', stop); body.removeEventListener('pointerdown', stop); body.removeEventListener('keydown', stop); };
+    return () => { stop(); body.removeEventListener('wheel', stop); body.removeEventListener(READER_SCROLL_INTENT, stop); body.removeEventListener('pointerdown', stop); body.removeEventListener('keydown', stop); };
   }, [wantedHeading, loaded, open, request, scrollId]);
 
   const toggleMaximized = useCallback(() => {
@@ -319,10 +333,10 @@ export function BoardReader({
   const fileUrl = source ? '' : documentFileUrl(workspaceId, path, repo?.name);
   const repoName = repo?.name;
   const repoPath = repo?.path;
-  const links = useMemo<MarkdownDocumentLinks>(() => ({ workspaceRoot: repoPath ?? workspacePath, documentPath: path, resolveReferences: true, fileUrl: (name) => documentFileUrl(workspaceId, name, repoName), onOpenFile: (name, line) => onOpenFile(name, line, repoPath ?? workspacePath) }), [workspaceId, workspacePath, path, repoName, repoPath, onOpenFile]);
+  const links = useMemo<MarkdownDocumentLinks>(() => ({ workspaceRoot: repoPath ?? workspacePath, documentPath: path, resolveReferences: true, fileUrl: (name) => documentFileUrl(workspaceId, name, repoName), onOpenFile: (name, line, opener) => onOpenFile(name, line, repoPath ?? workspacePath, opener) }), [workspaceId, workspacePath, path, repoName, repoPath, onOpenFile]);
 
   // The words of the card the file belongs to: their links open files in this reader, by their path from the workspace folder
-  const noteLinks = useMemo<MarkdownDocumentLinks>(() => ({ workspaceRoot: workspacePath, resolveReferences: true, fileUrl: (name) => documentFileUrl(workspaceId, name), onOpenFile: (name, line) => onOpenFile(name, line, workspacePath) }), [workspaceId, workspacePath, onOpenFile]);
+  const noteLinks = useMemo<MarkdownDocumentLinks>(() => ({ workspaceRoot: workspacePath, resolveReferences: true, fileUrl: (name) => documentFileUrl(workspaceId, name), onOpenFile: (name, line, opener) => onOpenFile(name, line, workspacePath, opener) }), [workspaceId, workspacePath, onOpenFile]);
 
   // Escape pressed in the page of an HTML document, where the keyboard may be (a key in a frame never reaches this page): its script
   // says so with one fixed message. Only from a frame of this reader: its origin is "null", which says nothing, and a message from
@@ -359,6 +373,11 @@ export function BoardReader({
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [maximized, active]);
 
+  const navKeysRef = useRef({ back, onNext, onPrevious });
+  useLayoutEffect(() => {
+    navKeysRef.current = { back, onNext, onPrevious };
+  }, [back, onNext, onPrevious]);
+
   // Keyboard navigation between elements: [ and ] or Alt+ArrowLeft and Alt+ArrowRight
   useEffect(() => {
     if (!active) return;
@@ -378,33 +397,41 @@ export function BoardReader({
       }
       if (event.defaultPrevented) return;
 
+      const { back: curBack, onNext: curNext, onPrevious: curPrevious } = navKeysRef.current;
       if (event.altKey && event.key === 'ArrowLeft') {
         event.preventDefault();
-        if (back) {
+        if (curBack) {
           // One step back along the trail
           setMaximized(false);
-          back.onBack();
-        } else if (onPrevious) {
+          curBack.onBack();
+        } else if (curPrevious) {
           // Previous card
-          onPrevious();
+          curPrevious();
         }
         // With no trail and no previous card, stay in the app: preventDefault is called and does nothing
       } else if (event.key === '[') {
-        if (onPrevious) {
+        if (curPrevious) {
           event.preventDefault();
-          onPrevious();
+          curPrevious();
         }
       } else if (event.key === ']' || (event.altKey && event.key === 'ArrowRight')) {
-        if (onNext) {
+        if (curNext) {
           event.preventDefault();
-          onNext();
+          curNext();
         }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [active, onNext, onPrevious, back]);
+  }, [active]);
 
+  const restoreFocusRef = useRef(restoreFocus);
+  useLayoutEffect(() => {
+    restoreFocusRef.current = restoreFocus;
+  }, [restoreFocus]);
+  const restoreSucceededRef = useRef<number | null>(null);
+  const restoreConsumedRef = useRef<number | null>(null);
+  const prevTakeContextRef = useRef({ request, active, portalHost });
   const frame = useRef(0);
   const take = useCallback(() => {
     cancelAnimationFrame(frame.current);
@@ -413,12 +440,32 @@ export function BoardReader({
       // An input or menu chosen since opening owns the keyboard, even if our first effect/frame was delayed.
       const held = document.activeElement;
       if (tries > 0 && held && held !== title.current && (panel.current?.contains(held) || held.closest('[data-slot="menu-popup"]'))) return;
-      title.current?.focus({ preventScroll: true });
-      if (document.activeElement !== title.current && tries++ < FOCUS_FRAMES) frame.current = requestAnimationFrame(step);
+      const pendingBack = restoreFocusRef.current;
+      const wantedBack = pendingBack?.request === request && restoreConsumedRef.current !== request ? pendingBack.target : null;
+      const backTargetEl = wantedBack ? findOpenerTarget(wantedBack) : null;
+      if (backTargetEl && (!panel.current || panel.current.contains(backTargetEl))) {
+        backTargetEl.focus({ preventScroll: true });
+        if (document.activeElement === backTargetEl) {
+          restoreSucceededRef.current = request;
+          return;
+        }
+      } else if (tries === 0 || !wantedBack) {
+        title.current?.focus({ preventScroll: true });
+      }
+      if ((wantedBack || document.activeElement !== title.current) && tries++ < FOCUS_FRAMES) {
+        frame.current = requestAnimationFrame(step);
+      } else if (wantedBack) {
+        restoreConsumedRef.current = request;
+      }
     };
     step();
-  }, []);
+  }, [request]);
   useLayoutEffect(() => {
+    const prev = prevTakeContextRef.current;
+    if (prev.request === request && (prev.portalHost !== portalHost || (!prev.active && active)) && restoreSucceededRef.current === request) {
+      restoreConsumedRef.current = request;
+    }
+    prevTakeContextRef.current = { request, active, portalHost };
     if (!active) return undefined;
     take();
     return () => cancelAnimationFrame(frame.current);
@@ -428,8 +475,11 @@ export function BoardReader({
   useEffect(() => {
     const held = document.activeElement;
     const lost = !held || held === document.body || (held.closest('[inert]') !== null && Boolean(slot?.parentElement?.contains(held)));
-    if (active && covering && lost) take();
-  }, [active, covering, take, slot]);
+    if (active && covering && lost) {
+      if (restoreSucceededRef.current === request) restoreConsumedRef.current = request;
+      take();
+    }
+  }, [active, covering, request, take, slot]);
 
   const kind = data?.kind;
   const canViewSource = !isKnowledge && (isHtml || kind === 'markdown' || kind === 'html');
@@ -477,6 +527,31 @@ export function BoardReader({
   };
   const quiet = 'inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:bg-accent data-[popup-open]:text-foreground';
 
+  // The pointer is still over the card's position after opening. If it lands on the scrim
+  // or header, take an ordinary vertical wheel as reading intent. The body and its nested
+  // scrollers keep native browser handling.
+  useEffect(() => {
+    const host = panel.current;
+    if (!active || !large || maximized || !documentWindow || !host) return;
+    const wheel = (event: WheelEvent) => {
+      const body = bodyRef.current;
+      if (!body || !(event.target instanceof Node) || body.contains(event.target) ||
+          event.defaultPrevented || !event.cancelable || event.ctrlKey || event.metaKey ||
+          event.shiftKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY) || isCodeWindowOpen() ||
+          document.querySelector('[role="dialog"], [role="alertdialog"], [data-slot="menu-popup"], [data-slot="popover-popup"]')) return;
+      const note = noteRef.current;
+      if (note?.contains(event.target) && note.scrollHeight > note.clientHeight && noteOpen) return;
+      const scroll = body.querySelector<HTMLElement>(READER_SCROLL);
+      if (!scroll || scroll.scrollHeight <= scroll.clientHeight) return;
+      event.preventDefault();
+      body.dispatchEvent(new Event(READER_SCROLL_INTENT));
+      const scale = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? scroll.clientHeight : 1;
+      scroll.scrollTop += event.deltaY * scale;
+    };
+    host.addEventListener('wheel', wheel, { passive: false });
+    return () => host.removeEventListener('wheel', wheel);
+  }, [active, large, maximized, documentWindow, noteOpen, portalHost]);
+
   const sectionNode = (
     <section
       aria-label="Reader"
@@ -496,7 +571,7 @@ export function BoardReader({
         maximized
           ? undefined
           : large
-            ? { width: `${LARGE_WINDOW.width * 100}%`, height: `${LARGE_WINDOW.height * 100}%` }
+            ? { width: `${largeWindow.width * 100}%`, height: `${largeWindow.height * 100}%` }
             : covers
               ? undefined
               : { width }
