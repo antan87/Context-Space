@@ -8,6 +8,7 @@ import { getStorageProvider, setActiveStorageProvider } from '../core/adapters/r
 import { changePlan } from '../core/plan.js';
 import { parsePlanFile } from '../core/plan-file.js';
 import { readPlanChanges, readPlanNow } from '../core/plan-file-store.js';
+import { closeAppDb } from '../core/workspace-db-app.js';
 
 const PASSED = { overallStatus: 'pass', canProgress: true, repos: [{ headSha: 'abc1234def5678' }] };
 const FAILED = { overallStatus: 'fail', canProgress: false, repos: [{ headSha: 'abc1234def5678' }] };
@@ -60,6 +61,7 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.restoreAllMocks();
   process.exitCode = undefined;
+  await closeAppDb(root);
   await fs.rm(root, { recursive: true, force: true });
 });
 

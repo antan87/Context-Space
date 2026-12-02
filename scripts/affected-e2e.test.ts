@@ -117,7 +117,7 @@ function sourceFiles(dir: string, withTests = false): string[] {
     if (entry.isDirectory()) found.push(...sourceFiles(file, withTests));
     else if (/\.tsx?$/.test(entry.name) && (withTests || !/\.test\.tsx?$/.test(entry.name))) found.push(file);
   }
-  return found;
+  return found.sort();
 }
 
 const findCardPartsImporters = (dir: string) => sourceFiles(dir).filter((file) => consumesCardParts(readFileSync(file, 'utf8')));
