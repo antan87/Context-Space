@@ -61,8 +61,6 @@ export async function planFileForApp(workspacePath: string) {
   return planViewOf(read, await readPlanChecks(workspacePath), await readPlanChanges(workspacePath, 15), await readPlanNow(workspacePath, read.plan));
 }
 
-export type PlanFileForApp = Awaited<ReturnType<typeof planFileForApp>>;
-
 /** A change the user makes in the app. `expected` is the item's words as the app showed them. */
 export type PlanFileAppChange =
   | { type: 'tick'; key: string; done: boolean; expected: string }

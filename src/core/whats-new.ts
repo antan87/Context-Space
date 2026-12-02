@@ -234,9 +234,9 @@ export interface WhatsNewOptions {
   /** Keep what this report saw as the reader's pending record, for {@link markSeen} to make theirs. */
   pending?: boolean;
   /**
-   * The app reads a workspace that was moved to its database (the switch is on) through the database: what each reader
-   * saw is kept in its `seen` table and the plan's changes come from its history. Without it (the command line until
-   * DB3c), a moved workspace's report is still made but records nothing.
+   * Read and record `seen` plus plan changes through the workspace database when `storeOf(root) === 'database'`.
+   * Both the app (`src/http/news-routes.ts`) and `ctxspace news` (`src/commands/news.ts`) pass `database: true`;
+   * omitting it leaves a database-backed workspace read-only (refusing `mark` / `pending` against `seen.json`).
    */
   database?: boolean;
 }

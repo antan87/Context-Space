@@ -370,9 +370,9 @@ async function readAt(location: Location): Promise<Board> {
 }
 
 /**
- * Reads the board file. A workspace moved to its database has no Board file any more (it is in the move's archive): the
- * app reads its database (core/board-db-app), and this read, which the command line and MCP use until DB3c, is refused
- * with the same words as a write, rather than showing an empty board that would look like lost cards.
+ * Reads the board file for a file-backed workspace. A database-backed workspace has no live `contextspace-board.json`
+ * (its board lives in `.contextspace/workspace.db`, read via `core/board-db-app` by the app, CLI, and MCP), so direct
+ * calls to this file reader are refused with the same words as a write rather than returning an empty board.
  */
 export async function readBoard(workspacePath: string): Promise<Board> {
   const location = await locate(workspacePath);

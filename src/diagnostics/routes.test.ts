@@ -1,7 +1,9 @@
+import * as path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
 import { dataRoutes } from './routes.js';
-import { collectDiagnostics } from '../core/diagnostics.js';
+import { collectDiagnostics, diagnosticReportSchema } from '../core/diagnostics.js';
+import { DATA_INVENTORY, DIAGNOSTIC_EXCLUSIONS } from '../core/data-inventory.js';
 
 describe('diagnostic HTTP contract', () => {
   const resolveWorkspace = vi.fn(async () => { throw new Error('SECRET_PATH'); });
@@ -21,10 +23,34 @@ describe('diagnostic HTTP contract', () => {
     const network = vi.spyOn(globalThis, 'fetch');
     const response = await app.request('/data-guide');
     expect(response.headers.get('cache-control')).toBe('no-store');
-    expect((await response.json()).classes.length).toBeGreaterThan(10);
+    const body = await response.json();
+    expect(body.classes).toEqual(DATA_INVENTORY);
+    expect(body.locations.documentDrafts).toMatch(/document-drafts$/);
     expect(resolveWorkspace).not.toHaveBeenCalled();
     expect(network).not.toHaveBeenCalled();
     network.mockRestore();
+
+    const demoWs = path.join(path.sep, 'tmp', 'demo-ws');
+    const wsRoutes = dataRoutes(async id => { if (id === 'demo') return demoWs; throw new Error('SECRET_PATH'); });
+    const wsRes = await wsRoutes.request('/data-guide/demo');
+    expect(wsRes.status).toBe(200);
+    const wsGuide = await wsRes.json();
+    expect(wsGuide.classes).toEqual(DATA_INVENTORY);
+    expect(wsGuide.locations.database).toBe(path.join(demoWs, '.contextspace', 'workspace.db'));
+    expect(wsGuide.locations.backups).toBe(path.join(demoWs, '.contextspace', 'backups'));
+    expect(wsGuide.locations.documentDrafts).toMatch(/document-drafts$/);
+  });
+
+  it('preserves diagnosticReportSchema v1 and DIAGNOSTIC_EXCLUSIONS compatibility', async () => {
+    const expectedV1Exclusions = [
+      'repositories', 'authored-context', 'knowledge', 'lifecycle', 'configuration',
+      'resources', 'chat', 'external-history', 'credentials', 'workrooms', 'logs', 'generated',
+    ];
+    const capture = await collectDiagnostics();
+    expect(capture.report.schemaVersion).toBe(1);
+    expect(DIAGNOSTIC_EXCLUSIONS).toEqual(expectedV1Exclusions);
+    expect(capture.report.excludedData).toEqual(expectedV1Exclusions);
+    expect(diagnosticReportSchema.parse(capture.report)).toEqual(capture.report);
   });
 
   it('uses a captured preview for section removal and byte-identical download', async () => {

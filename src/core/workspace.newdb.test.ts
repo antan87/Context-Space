@@ -9,6 +9,14 @@ import { createWorkspace } from './workspace.js';
 import { migrateWorkspace, restoreWorkspace } from './plan-migrate.js';
 import { readSwitch } from './workspace-db-switch.js';
 import { applyPlanBatch, planDbText } from './plan-db-command.js';
+import { addToPlan } from './plan-file.js';
+import { changePlanFile, readPlanFile } from './plan-file-store.js';
+import { changePlanFileForApp } from './plan-file-app.js';
+import { changeBoard, readBoard } from './board.js';
+import { boardHistoryForApp, undoBoardChange } from './board-db-app.js';
+import { closeAppDb, restoreBackupForApp } from './workspace-db-app.js';
+import { whatsNew } from './whats-new.js';
+import { backupsDir, dbFilePath, listBackups, maybeBackup, openWorkspaceDb, readDbId } from './workspace-db/index.js';
 import { planShow } from '../commands/plan.js';
 import type { Feature, RepoInfo } from '../types.js';
 
@@ -45,6 +53,7 @@ beforeEach(async () => {
   setActiveStorageProvider(getStorageProvider('local'));
 });
 afterEach(async () => {
+  await closeAppDb();
   setActiveStorageProvider(previous);
   await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
@@ -63,6 +72,7 @@ describe('a new workspace starts on the database', () => {
       expect(view).toContain('Export reports');
       expect(view).toContain('Checkpoints');
       expect(await fs.readFile(path.join(f.workspacePath, 'PLAN.md'), 'utf8')).toContain('Customers export their reports.'); // the export of the database plan
+      await closeAppDb(f.workspacePath);
       const restored = await restoreWorkspace(f.workspacePath, record!.archive!, { by: 'test' });
       expect(restored.state).not.toBe('moving');
       expect(readSwitch(f.workspacePath)).toBeNull();
@@ -130,5 +140,119 @@ describe('a new workspace starts on the database', () => {
     const printed: string[] = [];
     await planShow({ workspacePath: f.workspacePath, by: 'claude', json: false, print: (t) => printed.push(t), now: new Date() });
     expect(printed.join('\n')).not.toContain('No checkpoint yet');
+  });
+
+  it('covers new DB, legacy file-backed, migrated, daily-backup restored, and archive-restored states cleanly', async () => {
+    const repo = await repoInfo();
+
+    // 1. New DB workspace
+    const fresh = feature('state-new-db', repo, 'in-place');
+    await createWorkspace(fresh, [repo], undefined, { move: noOlderWriters });
+    expect(readSwitch(fresh.workspacePath)?.state).toBe('on');
+    expect(existsSync(dbFilePath(fresh.workspacePath))).toBe(true);
+    const createdAdd = await applyPlanBatch(fresh.workspacePath, {
+      ops: [{ op: 'add', kind: 'checkpoint', text: 'Ship database cleanup' }],
+    }, 'claude');
+    expect(createdAdd.ok).toBe(true);
+    expect(await fs.readFile(path.join(fresh.workspacePath, 'PLAN.md'), 'utf8')).toContain('Ship database cleanup');
+    const freshSnapshot = JSON.parse(await fs.readFile(path.join(fresh.workspacePath, 'contextspace-data.json'), 'utf8')) as {
+      format: string; version: number; blocks: Array<{ text?: string }>;
+    };
+    expect(freshSnapshot).toMatchObject({ format: 'contextspace-data', version: 1 });
+    expect(freshSnapshot.blocks.some((b) => b.text?.includes('Ship database cleanup'))).toBe(true);
+    const freshHistory = await boardHistoryForApp(fresh.workspacePath);
+    expect(freshHistory.store).toBe('database');
+    if (freshHistory.store !== 'database') throw new Error('Expected database history');
+    const addEntry = freshHistory.entries.find((e) => e.summary.includes('Ship database cleanup'));
+    expect(addEntry).toMatchObject({ by: 'claude', reversible: true, undoneBy: null });
+    const undone = await undoBoardChange(fresh.workspacePath, { seq: addEntry!.seq, dbId: freshHistory.dbId, by: 'user' });
+    expect(undone.ok).toBe(true);
+    expect(await planDbText(fresh.workspacePath, { all: true })).not.toContain('Ship database cleanup');
+    expect(await fs.readFile(path.join(fresh.workspacePath, 'PLAN.md'), 'utf8')).not.toContain('Ship database cleanup');
+
+    // 2. Legacy file-backed workspace stays writable via file stores, history, and news
+    const legacy = feature('state-legacy', repo, 'in-place');
+    await createWorkspace(legacy, [repo], undefined, { move: { findOlderWriters: async () => [{ what: 'older', found: 'pid 1', stop: 'stop' }] } });
+    expect(readSwitch(legacy.workspacePath)).toBeNull();
+    await fs.writeFile(path.join(legacy.workspacePath, 'PLAN.md'), '# Legacy\n\n## Checkpoints\n\n- [ ] Legacy outcome\n  - [ ] First step\n');
+    await changePlanFileForApp(legacy.workspacePath, { type: 'tick', key: 'first-step', done: true, expected: 'First step' });
+    await changePlanFile(legacy.workspacePath, (text) => addToPlan(text, { step: 'Agent legacy step' }, { checkpoint: 'legacy-outcome' }).text, { by: 'claude' });
+    await changeBoard(legacy.workspacePath, [{ op: 'add_card', kind: 'note', title: 'Legacy card', body: 'Kept on files' }], { by: 'user' });
+    expect((await readPlanFile(legacy.workspacePath)).plan.checkpoints[0]?.steps[0]?.done).toBe(true);
+    expect((await readBoard(legacy.workspacePath)).cards.map((c) => c.title)).toEqual(['Legacy card']);
+    const legacyHistory = await boardHistoryForApp(legacy.workspacePath);
+    expect(legacyHistory.store).toBe('file');
+    expect(legacyHistory.entries).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'plan', by: 'user', summary: 'Finished First step', reversible: false }),
+      expect.objectContaining({ kind: 'plan', by: 'claude', summary: 'Added Agent legacy step', reversible: false }),
+      expect.objectContaining({ kind: 'board', by: 'user', summary: 'Added card Legacy card', reversible: false }),
+    ]));
+    const legacyNews = await whatsNew(legacy.workspacePath, 'user', { mark: true, database: true });
+    expect(legacyNews.plan.items).toEqual([
+      expect.objectContaining({ by: 'claude', action: 'added', text: 'Agent legacy step' }),
+    ]);
+    expect(existsSync(path.join(legacy.workspacePath, '.contextspace', 'seen.json'))).toBe(true);
+    expect(JSON.parse(await fs.readFile(path.join(legacy.workspacePath, '.contextspace', 'seen.json'), 'utf8')).readers.user).toBeTruthy();
+    expect(existsSync(dbFilePath(legacy.workspacePath))).toBe(false);
+
+    // 3. Migrated workspace + daily backup
+    const preMigratePlanBytes = await fs.readFile(path.join(legacy.workspacePath, 'PLAN.md'));
+    const preMigrateBoardBytes = await fs.readFile(path.join(legacy.workspacePath, 'contextspace-board.json'));
+    const moved = await migrateWorkspace(legacy.workspacePath, { by: 'test', ...noOlderWriters });
+    expect(readSwitch(legacy.workspacePath)?.state).toBe('on');
+    expect(existsSync(path.join(legacy.workspacePath, moved.archive, 'manifest.json'))).toBe(true);
+    expect(await planDbText(legacy.workspacePath, { all: true })).toContain('Legacy outcome');
+    const migratedSnapshot = JSON.parse(await fs.readFile(path.join(legacy.workspacePath, 'contextspace-data.json'), 'utf8')) as {
+      format: string; version: number; blocks: Array<{ text?: string; name?: string }>; cards: Array<{ title?: string }>;
+    };
+    expect(migratedSnapshot).toMatchObject({ format: 'contextspace-data', version: 1 });
+    expect(migratedSnapshot.blocks.some((b) => b.name === 'Legacy outcome')).toBe(true);
+    expect(migratedSnapshot.blocks.some((b) => b.name === 'Agent legacy step')).toBe(true);
+    expect(migratedSnapshot.cards.some((c) => c.title === 'Legacy card')).toBe(true);
+    const daily = await maybeBackup(legacy.workspacePath);
+    expect(['made', 'exists']).toContain(daily.status);
+    const backupName = daily.file ?? listBackups(legacy.workspacePath)[0]!;
+    expect(listBackups(legacy.workspacePath)).toContain(backupName);
+
+    // Capture pre-edit dbId & state, make a post-backup DB edit, then restore daily backup
+    const db = openWorkspaceDb(legacy.workspacePath, { busy: 'cli', readOnly: true });
+    let beforeRestoreDbId: string;
+    try {
+      beforeRestoreDbId = readDbId(db.sqlite);
+    } finally {
+      db.close();
+    }
+    const postBackup = await applyPlanBatch(legacy.workspacePath, {
+      ops: [{ op: 'add', kind: 'checkpoint', text: 'Temporary post-backup item' }],
+    }, 'claude');
+    expect(postBackup.ok).toBe(true);
+    expect(await planDbText(legacy.workspacePath, { all: true })).toContain('Temporary post-backup item');
+
+    // 4a. Daily backup restore rolls back post-backup item, rotates dbId, rejects stale dbId
+    const backupRestore = await restoreBackupForApp(legacy.workspacePath, path.join(backupsDir(legacy.workspacePath), backupName));
+    expect(backupRestore.dbId).not.toBe(beforeRestoreDbId);
+    const afterBackupRestore = await planDbText(legacy.workspacePath, { all: true });
+    expect(afterBackupRestore).toContain('Legacy outcome');
+    expect(afterBackupRestore).not.toContain('Temporary post-backup item');
+    const staleReject = await applyPlanBatch(legacy.workspacePath, {
+      ifRevision: 1,
+      dbId: beforeRestoreDbId,
+      ops: [{ op: 'add', kind: 'checkpoint', text: 'Should be rejected' }],
+    }, 'claude');
+    expect(staleReject.ok).toBe(false);
+    expect(JSON.stringify(staleReject)).toContain('restored');
+
+    // 4b. Archive restore (`ctxspace plan restore <archive>`) puts legacy files back and resumes file stores
+    await closeAppDb(legacy.workspacePath);
+    const restored = await restoreWorkspace(legacy.workspacePath, moved.archive, { by: 'user' });
+    expect(restored.state).toBe('put back as it was');
+    expect(readSwitch(legacy.workspacePath)).toBeNull();
+    expect(existsSync(path.join(legacy.workspacePath, 'contextspace-board.json'))).toBe(true);
+    expect(await fs.readFile(path.join(legacy.workspacePath, 'PLAN.md'))).toEqual(preMigratePlanBytes);
+    expect(await fs.readFile(path.join(legacy.workspacePath, 'contextspace-board.json'))).toEqual(preMigrateBoardBytes);
+    expect((await readBoard(legacy.workspacePath)).cards.map((c) => c.title)).toEqual(['Legacy card']);
+    await changePlanFileForApp(legacy.workspacePath, { type: 'add', step: 'Back on legacy files', checkpoint: 'legacy-outcome' });
+    expect(await fs.readFile(path.join(legacy.workspacePath, 'PLAN.md'), 'utf8')).toContain('Back on legacy files');
+    expect(existsSync(path.join(legacy.workspacePath, moved.archive, 'database', 'workspace.db'))).toBe(true);
   });
 });

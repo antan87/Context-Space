@@ -118,7 +118,7 @@ Once the workspace is built, open it in your preferred AI assistant.
 Whichever AI harness you use, **the agent's very first instructions** are to:
 1. Scan the workspace projects.
 2. Read the canonical context instructions in `AGENTS.md`, `CLAUDE.md`, or `.cursor/rules/contextspace.mdc`.
-3. Check `contextspace-knowledge.md` and `contextspace-plan.md`.
+3. Check `contextspace-knowledge.md` and `PLAN.md` (or run `ctxspace plan`; in database-backed workspaces, `PLAN.md` is a generated export of `.contextspace/workspace.db`).
 
 ---
 

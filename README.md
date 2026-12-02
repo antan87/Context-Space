@@ -169,7 +169,8 @@ In isolated worktree mode:
 │   └── rules/                        # Context & rules for Cursor (.mdc)
 ├── contextspace.json                 # Feature config (branch, repos, etc.)
 ├── contextspace-knowledge.md         # Persistent workspace memory (decisions & gotchas)
-├── contextspace-plan.md              # AI dependency build & merge plan
+├── PLAN.md                           # Plan view (generated export in DB workspaces; authored file in legacy workspaces)
+├── .contextspace/workspace.db        # Workspace database (plan, board, history, checks, seen; ignored in Git)
 ├── my-api/                           # ← Git worktree on feature branch
 └── my-frontend/                      # ← Git worktree on feature branch
 ```
@@ -201,7 +202,7 @@ Open this folder in your editor → your AI assistant picks up the context and s
 | `ctxspace start` | Start the services a workspace's `Procfile.dev`/`Procfile` declares; offers guessed services only after asking, and reports why any did not start |
 | `ctxspace stop` | Stop all running services |
 | `ctxspace status` | Show live repo SHA/branch/dirty/push state, generated-context freshness, and service status |
-| `ctxspace plan` | Where the plan (`PLAN.md`) stands: checkpoints with their steps and proof, and what waits for you. `done` ticks a step or checkpoint (a checkpoint's check runs first), `check`, `answer`, `add`, `decide`, `log`; `--json` on all. Most changes need no command: edit `PLAN.md` |
+| `ctxspace plan` | Where the plan stands: checkpoints with their steps, proof, and what waits for you. New local workspaces use `.contextspace/workspace.db` (`apply`, `done`, `check`, `answer`, `add`, `decide`, `now`, `log`, `drafts`, `import`, `discard`, `migrate`, `restore`, `schema`, `query`; `PLAN.md` & `contextspace-data.json` are generated exports); legacy file-backed workspaces edit `PLAN.md` directly until migrated with `ctxspace plan migrate`; `--json` on status and write/inspect subcommands (except successful `plan <id>` and `plan schema` reads, which print text) |
 | `ctxspace news` | What changed in the workspace since you last looked, and who made each change: plan changes, documents and images, knowledge and commits. Every reader (you, or an AI tool by name) has their own record of when they last looked; `--peek` looks without marking it, `--since <time>`, `--as <name>` and `--json` change what is read. AI tools run it when they start and after their context is compacted |
 | `ctxspace ask` | An AI tool asks the user a question and flags its chat as waiting for the answer, the same alert as the MCP tool `request_user_input`: `ctxspace ask "Which branch?" --option main --option release`. For AI tools that cannot use MCP; `--harness` names the tool |
 | `ctxspace knowledge search` | Find knowledge entries by words and print each one in full (`--type`, `--scope`, `--repo`, `--limit`, `--json`). The same search as the MCP tool `search_knowledge` |
@@ -375,12 +376,14 @@ An ad-hoc `nexusflow mcp run` with no `--role` fails closed to the `readonly` to
 | `archive_workspace` | Archive another workspace (never the one the server serves or runs inside); `park`, `keepBranches`, `dryRun`; never deletes remote branches |
 | `unarchive_workspace` | Restore an archived workspace as active; nothing is removed or checked out |
 | `get_service_logs` | Tail a running service's logs |
-| `get_work_context` | Read the assignment, document IDs, where `PLAN.md` stands and its text, and edit revisions |
+| `get_work_context` | Read the assignment, document IDs, where the plan stands and its text, and edit revisions |
 | `request_user_input` | Flag the CLI chat of an agent that is blocked on the user, so a user with many chats open can see which one is waiting. The agent still asks its full question in the chat and ends its turn; the user replies there. Optional `options` become answer buttons that fill the prompt; the user still presses Enter |
 | `show_in_reader` | Open a document, a file at a line, or a diff in the reader beside the user's chat. Show-only: the file must exist inside the workspace, nothing is edited, and a repeat within a minute is ignored |
 | `annotate_document` | Leave a question, risk or to-do note on one line of a file, shown in the reader as a margin note labelled as the AI's |
 | `suggest_next` | Offer the user one next move with its reason, shown as a Next button in the progress strip |
 | `get_screen_context` | Ask what the user is looking at. Answers only when the user has switched sharing on in the app; it is off by default and switching it off deletes what was stored |
+| `read_plan` | Read the plan (item IDs, revisions, `dbId`, and pending drafts in database-backed workspaces; markdown text in file-backed workspaces) |
+| `change_plan` | Apply an atomic batch of plan and Board operations on a database-backed workspace (`dbId`, `ifRevision`, per-item `rev`, `requestId` retry support) |
 | `board_read` | Read the workspace board: the cards people and AIs put on it (long text is cut; `cardId` reads one in full), the lines and places, the plan's checkpoints and documents a card can be linked to, and the node id formats. Also available to read-only and review sessions. See [the board](docs/board.md) |
 | `board_add_card` | Put a note on the board, or show a file the AI made (a picture, an HTML page, a PDF, a deck) as a file card. The file must exist inside the workspace |
 | `board_update_card` | Change a card's title, text, description, pinned or archived state |
@@ -393,8 +396,7 @@ An ad-hoc `nexusflow mcp run` with no `--role` fails closed to the `readonly` to
 | `update_work_document` | Edit source labels and scope while preserving original content |
 | `read_work_document` | Read an attached source by its document ID |
 
-AIs change the plan by editing `PLAN.md`, which works in every AI tool without MCP; there are no MCP plan tools.
-The `board_*` tools write `contextspace-board.json` under a lock, refuse a stale `revision`, and tell open screens; see [the board](docs/board.md) for the file, the changes, the HTTP routes and the limits.
+In database-backed workspaces (new workspaces and workspaces moved via `ctxspace plan migrate`), AIs change the plan and board atomically via `read_plan`, `change_plan`, and `board_*` tools writing `.contextspace/workspace.db` (and exporting read-only `PLAN.md` / `contextspace-data.json`). In legacy file-backed workspaces, AIs edit `PLAN.md` directly and `board_*` writes `contextspace-board.json` under a lock, refusing stale revisions and notifying open screens; see [the board](docs/board.md) for both modes, limits, HTTP routes, and history.
 Assignment and source writes are available to `interactive`, `developer`, and `full` roles.
 Read the current revision before editing; see [planning through MCP](docs/work-guidance.md#planning-through-mcp).
 After upgrading a running MCP server, reconnect it in the assistant to discover the new tools.

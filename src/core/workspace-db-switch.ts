@@ -109,12 +109,3 @@ export class WorkspaceMovedError extends Error {
     this.name = 'WorkspaceMovedError';
   }
 }
-
-/** Throws {@link WorkspaceMovedError} when the switch is on (in any state). Call it under the writer's own lock, right before writing. */
-export function assertNotMoved(root: string): void {
-  const record = readSwitch(root);
-  if (record) throw new WorkspaceMovedError(record);
-}
-
-/** True when the switch file is there, in any state. */
-export const isMoved = (root: string): boolean => readSwitch(root) !== null;

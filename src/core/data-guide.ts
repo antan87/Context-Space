@@ -1,5 +1,7 @@
+import * as path from 'node:path';
 import { DATA_INVENTORY } from './data-inventory.js';
 import { resolveBrandHomeDir, resolveUserStorePath, resolveWorkspaceFilePathSync } from './constants.js';
+import { backupsDir, dbFilePath } from './workspace-db/index.js';
 
 export function getDataGuide(workspacePath?: string) {
   return {
@@ -9,9 +11,12 @@ export function getDataGuide(workspacePath?: string) {
       config: resolveUserStorePath('config'),
       projects: resolveUserStorePath('projects'),
       schedules: resolveUserStorePath('schedules'),
+      documentDrafts: path.join(resolveBrandHomeDir(), 'document-drafts'),
       ...(workspacePath ? {
         workspace: workspacePath,
         manifest: resolveWorkspaceFilePathSync(workspacePath, 'manifest').path,
+        database: dbFilePath(workspacePath),
+        backups: backupsDir(workspacePath),
         logs: resolveWorkspaceFilePathSync(workspacePath, 'logsDir').path,
         ledger: resolveWorkspaceFilePathSync(workspacePath, 'chatLedger').path,
       } : {}),
