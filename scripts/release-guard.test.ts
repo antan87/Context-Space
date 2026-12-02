@@ -291,6 +291,57 @@ describe('release required-check list', () => {
   });
 });
 
+describe('CI workflow wiring', () => {
+  const { jobs } = readYaml('.github/workflows/ci.yml');
+
+  it('runs a complete set of Playwright shards on Ubuntu and Windows after building the backend', () => {
+    const job = jobs['gui-e2e'];
+    const shardCounts = { 'ubuntu-latest': 3, 'windows-latest': 4 };
+    const expectedShards = Object.entries(shardCounts).flatMap(([os, count]) =>
+      Array.from({ length: count }, (_, index) => ({ os, shard: `${index + 1}/${count}` })),
+    );
+    expect(job.strategy.matrix.include).toHaveLength(expectedShards.length);
+    expect(job.strategy.matrix.include).toEqual(expect.arrayContaining(expectedShards));
+
+    const steps: { run?: string; 'working-directory'?: string }[] = job.steps;
+    const build = steps.findIndex((step) => step.run === 'npm run build:backend');
+    const playwright = steps.findIndex((step) => step.run?.startsWith('npx playwright test'));
+    expect(build).toBeGreaterThanOrEqual(0);
+    expect(playwright).toBeGreaterThan(build);
+    expect(steps[playwright]).toMatchObject({
+      'working-directory': 'gui',
+      run: 'npx playwright test --shard=${{ matrix.shard }}',
+    });
+  });
+
+  it('verifies the VSIX on Ubuntu with the single-axis build matrix', () => {
+    const job = jobs['build-and-test'];
+    expect(job.strategy.matrix).toEqual({ os: ['ubuntu-latest', 'windows-latest', 'macos-latest'] });
+    const steps: { name?: string; if?: string }[] = job.steps;
+    const verify = steps.find((step) => step.name === 'Verify VS Code release package');
+    expect(verify?.if).toBe("matrix.os == 'ubuntu-latest'");
+  });
+});
+
+describe('Node runtime baseline', () => {
+  it.each(['ci', 'security', 'release', 'nightly-release'])('uses only Node 24 setup steps in %s.yml', (name) => {
+    type SetupStep = { uses?: string; with?: { 'node-version'?: string | number } };
+    const jobs: Record<string, { steps?: SetupStep[] }> = readYaml(`.github/workflows/${name}.yml`).jobs;
+    const setups = Object.values(jobs)
+      .flatMap((job) => job.steps ?? [])
+      .filter((step) => step.uses?.startsWith('actions/setup-node@'));
+    expect(setups.length).toBeGreaterThan(0);
+    for (const step of setups) {
+      expect(String(step.with?.['node-version'])).toBe('24');
+    }
+  });
+
+  it('requires Node 24.0.0 or later in package.json', () => {
+    const pkg = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+    expect(pkg.engines.node).toBe('>=24.0.0');
+  });
+});
+
 describe('release workflow wiring', () => {
   const workflow = readYaml('.github/workflows/release.yml');
   const jobs = workflow.jobs;

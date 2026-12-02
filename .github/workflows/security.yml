@@ -51,7 +51,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
 
       # Same strictness as `npm audit --audit-level=low`: any advisory fails, except the few listed
       # in .github/audit-exceptions.json, each with a reason and an expiry date (see

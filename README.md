@@ -49,7 +49,7 @@ or `ctxspace data`.
 
 | Requirement | Version | Platform Notes |
 |:---|:---|:---|
-| [Node.js](https://nodejs.org) | 22.13 or later | Needed for source setup or CLI development; **not required by packaged desktop installers** |
+| [Node.js](https://nodejs.org) | 24 or later | Needed for source setup or CLI development; **not required by packaged desktop installers** |
 | [Git](https://git-scm.com) | 2.20 or later | Required for worktree and multi-git operations |
 | npm | Bundled with Node.js | Standard package manager (for source development) |
 | `xdg-utils` | Recommended | Linux only (for auto-opening the web dashboard) |
