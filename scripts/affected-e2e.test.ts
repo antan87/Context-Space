@@ -821,6 +821,11 @@ describe('affected e2e specs', () => {
       'e2e/board-review-page.spec.ts',
       'e2e/board-area.spec.ts',
     ]));
+    for (const file of ['BoardHistoryPopover.tsx', 'boardHistory.ts']) {
+      expect(getAffectedSpecs([`gui/src/features/board/${file}`])).toEqual(expect.arrayContaining([
+        'e2e/board-database.spec.ts', 'e2e/board-now-line.spec.ts',
+      ]));
+    }
     for (const file of [
       'gui/src/features/board/BoardNowLine.tsx',
       'gui/src/features/board/nowLine.ts',

@@ -31,7 +31,6 @@ export const LEGACY_UI_IMPORTERS = [
   'src/components/ScaffoldRepoInline.tsx',
   'src/features/board/AssignmentCard.tsx',
   'src/features/board/BoardKnowledge.tsx',
-  'src/features/board/BoardNowLine.tsx',
   'src/features/board/BoardSidebar.tsx',
   'src/features/board/ReaderPage.tsx',
   'src/features/changes/CodeSection.tsx',

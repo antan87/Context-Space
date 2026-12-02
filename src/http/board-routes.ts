@@ -10,7 +10,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
 import { ArchivedWorkspaceError } from '../core/archive-guard.js';
 import { BoardChangeError, BoardConflictError, BoardInputError, BoardWorkspaceError, changeBoard, readBoard } from '../core/board.js';
-import { boardDbForApp, boardRequestId, changeBoardDb } from '../core/board-db-app.js';
+import { boardDbForApp, boardHistoryForApp, boardRequestId, changeBoardDb, undoBoardChange } from '../core/board-db-app.js';
 import { PlanDbChangeError } from '../core/plan-db-app.js';
 import { storeOf } from '../core/workspace-db-app.js';
 import { planErrorAnswer } from './plan-file-routes.js';
@@ -27,6 +27,11 @@ const request = z.object({
   requestId: boardRequestId.optional(),
   // Each change is checked by the board, which says which change and field is wrong.
   changes: z.array(z.unknown()).min(1, 'Give at least one change.'),
+}).strict();
+
+const undoRequest = z.object({
+  seq: z.number().int().positive(),
+  dbId: z.string().min(1).max(64),
 }).strict();
 
 function statusOf(error: unknown): 400 | 404 | 409 | 500 {
@@ -60,6 +65,21 @@ export function registerBoardRoutes(app: Hono, resolveWorkspace: (id: string) =>
 
   // A workspace moved to its database reads and writes the board there; any other reads and writes the board file.
   app.get('/api/workspace/:id/board', handle((root) => (storeOf(root) === 'database' ? boardDbForApp(root) : readBoard(root))));
+
+  app.get('/api/workspace/:id/board/history', handle((root, c) => {
+    c.header('Cache-Control', 'no-store');
+    const requested = Number(c.req.query('limit') || 50);
+    const limit = Number.isFinite(requested) ? Math.min(200, Math.max(1, Math.trunc(requested))) : 50;
+    return boardHistoryForApp(root, { limit });
+  }));
+
+  app.post('/api/workspace/:id/board/history/undo',
+    bodyLimit({ maxSize: 4096 }),
+    handle(async (root, c) => {
+      let body: unknown;
+      try { body = await c.req.json(); } catch { throw new BoardInputError('The request must be JSON.'); }
+      return undoBoardChange(root, { ...undoRequest.parse(body), by: 'user' });
+    }));
 
   app.post('/api/workspace/:id/board/changes',
     bodyLimit({ maxSize: BODY_LIMIT, onError: (c) => c.json({ error: 'That request is too large. Send fewer changes at once.' }, 413) }),

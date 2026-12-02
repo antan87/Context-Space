@@ -132,6 +132,53 @@ async function openBoard(page: Page, split: boolean) {
 const line = (page: Page) => page.getByTestId('board-now-line');
 const main = (page: Page) => page.getByTestId('board-now-main');
 const areaCard = (page: Page, title: string) => page.locator('#board-overview button.board-area').filter({ hasText: title });
+
+test('hidden Board closes history and skips history refetches on live changes', async ({ page }) => {
+  const state = await routeNow(page, { gate: true });
+  let historyRequests = 0;
+  await page.route('**/api/workspace/demo/board/history', (route) => {
+    historyRequests += 1;
+    return route.fulfill({ json: { store: 'file', finished: [], entries: [] } });
+  });
+  // Keep the chat's live feed subscribed when the Board tab is hidden.
+  await openBoard(page, true);
+  const history = page.getByTestId('board-history-popover');
+  await page.getByTestId('board-history-button').click();
+  await expect(history.getByText('No recorded changes.')).toBeVisible();
+  const openRequests = historyRequests;
+
+  await page.evaluate(() => { location.hash = '#/workspaces/demo/overview'; });
+  await expect(line(page)).toBeHidden();
+  const refreshed = page.waitForResponse('**/api/workspace/demo/news');
+  state.release();
+  await refreshed;
+  await expect.soft(history).toBeHidden();
+  expect(historyRequests).toBe(openRequests);
+
+  await page.evaluate(() => { location.hash = '#/workspaces/demo/board'; });
+  await expect(line(page)).toBeVisible();
+  await expect(history).toBeHidden();
+  await page.getByTestId('board-history-button').click();
+  await expect(history.getByText('No recorded changes.')).toBeVisible();
+  await expect.poll(() => historyRequests).toBeGreaterThan(openRequests);
+});
+
+test('hidden Board closes news and keeps it closed on return', async ({ page }) => {
+  await routeNow(page, { news: 4 });
+  await openBoard(page, false);
+  const news = page.getByTestId('board-news-list');
+  await page.getByTestId('board-now-news').click();
+  await expect(news).toBeVisible();
+
+  await page.evaluate(() => { location.hash = '#/workspaces/demo/overview'; });
+  await expect(line(page)).toBeHidden();
+  await expect(news).toBeHidden();
+
+  await page.evaluate(() => { location.hash = '#/workspaces/demo/board'; });
+  await expect(line(page)).toBeVisible();
+  await expect(news).toBeHidden();
+});
+
 async function shot(page: Page, name: string) {
   if (PICS) { fs.mkdirSync(PICS, { recursive: true }); await page.screenshot({ path: `${PICS}/${name}.png` }); }
 }
@@ -423,9 +470,10 @@ for (const size of WIDE) {
           if (await target.count()) boxes.push([id, await box(target)]);
         }
         boxes.push(['search', await box(line(page).getByRole('button', { name: 'Search the board' }))]);
+        boxes.push(['history', await box(page.getByTestId('board-history-button'))]);
         const overlaps = (a: { x: number; y: number; width: number; height: number }, b: typeof a) => a.x + 0.5 < b.x + b.width && b.x + 0.5 < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
         // the parts side by side never overlap; the step and the Area and who are inside the button that holds them
-        const sides = boxes.filter(([id]) => ['board-now-main', 'board-now-question', 'board-now-news', 'search'].includes(id));
+        const sides = boxes.filter(([id]) => ['board-now-main', 'board-now-question', 'board-now-news', 'search', 'history'].includes(id));
         for (let i = 0; i < sides.length; i += 1) for (let j = i + 1; j < sides.length; j += 1) expect(overlaps(sides[i]![1], sides[j]![1]), `${sides[i]![0]} over ${sides[j]![0]}`).toBe(false);
         const inner = boxes.filter(([id]) => ['board-now-step', 'board-now-area', 'board-now-who'].includes(id));
         for (let i = 0; i < inner.length; i += 1) for (let j = i + 1; j < inner.length; j += 1) expect(overlaps(inner[i]![1], inner[j]![1]), `${inner[i]![0]} over ${inner[j]![0]}`).toBe(false);

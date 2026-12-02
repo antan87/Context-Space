@@ -68,20 +68,28 @@ const env = () => ({
   HOME: path.join(scratch, 'home'),
   CONTEXTSPACE_HOME: path.join(scratch, 'cshome'),
   NEXUSFLOW_HOME: '',
-  PM2_HOME: '/tmp/db3d-pm',
+  PM2_HOME: process.env.PM2_HOME ?? '/tmp/db3d-pm',
   NODE_NO_WARNINGS: '1',
 });
 
 /** A fresh workspace in the scratch folder, moved to its database by the real command. Returns its id and path. */
-function movedWorkspace(): { id: string; root: string } {
+function movedWorkspace(options: { legacyHistory?: boolean; fileBacked?: boolean; extraSteps?: string[] } = {}): { id: string; root: string } {
   counter += 1;
   const id = `dbws${counter}`;
   const root = path.join(scratch, 'workspaces', id);
   fs.mkdirSync(path.join(root, '.contextspace'), { recursive: true });
   fs.writeFileSync(path.join(root, 'contextspace.json'), JSON.stringify({ id, name: 'Reports CSV export', branchName: id, description: 'Add CSV export', repos: [], assistants: [], workspacePath: root }));
-  fs.writeFileSync(path.join(root, 'PLAN.md'), PLAN);
+  const plan = options.legacyHistory && !options.fileBacked
+    ? PLAN.replace('- [ ] Reports export to CSV\n', '- [ ] Reports export to CSV\n  Check: `npm test`\n')
+    : PLAN;
+  fs.writeFileSync(path.join(root, 'PLAN.md'), plan + (options.extraSteps ?? []).map((text) => `  - [ ] ${text}\n`).join(''));
   fs.writeFileSync(path.join(root, 'contextspace-board.json'), JSON.stringify(BOARD, null, 2));
-  execFileSync(process.execPath, [CLI, 'plan', 'migrate', '-w', root, '--json'], { env: env(), stdio: 'pipe' });
+  if (options.legacyHistory) {
+    fs.writeFileSync(path.join(root, '.contextspace', 'plan-changes.jsonl'), JSON.stringify({
+      at: AT, by: 'claude', action: 'ticked', kind: 'step', key: 'write-the-csv-writer', text: 'Write the CSV writer',
+    }) + '\n');
+  }
+  if (!options.fileBacked) execFileSync(process.execPath, [CLI, 'plan', 'migrate', '-w', root, '--json'], { env: env(), stdio: 'pipe' });
   return { id, root: fs.realpathSync(root) };
 }
 
@@ -101,7 +109,7 @@ function aiApplies(root: string, ops: unknown[]): void {
   execFileSync(process.execPath, ['--input-type=module', '-e', script], { env: env(), stdio: 'pipe' });
 }
 
-const api = async (id: string, what: 'plan' | 'board') => (await fetch(`${SERVER}/api/workspace/${id}/${what}`)).json() as Promise<any>;
+const api = async (id: string, what: 'plan' | 'board' | 'board/history') => (await fetch(`${SERVER}/api/workspace/${id}/${what}`)).json() as Promise<any>;
 
 const pageForwards = new WeakMap<Page, { closing: boolean; inFlight: Set<Promise<void>> }>();
 
@@ -247,6 +255,244 @@ async function watchBoardSaves(page: Page, id: string) {
 }
 
 test.describe('the Board on a workspace moved to its database (real backend)', () => {
+  test('Board history follows a live AI tick, survives Got it and reload, and confirms Undo after the response', async ({ page }) => {
+    test.slow();
+    const { id, root } = movedWorkspace({ legacyHistory: true });
+    const plan = await api(id, 'plan');
+    const cp = plan.checkpoints.find((c: any) => c.title === 'Reports export to CSV');
+    const step = cp.steps.find((s: any) => s.text === 'Background job queue for large exports');
+    const board = await api(id, 'board');
+    aiApplies(root, [{ op: 'link', from: board.cards[0].id, to: `checkpoint:${cp.key}` }]);
+
+    // Let EventSource connect to the real revision poll. Playwright route.fetch buffers streams.
+    await page.route(`${SERVER}/api/workspace/${id}/screen-events**`, (route) => route.continue());
+    await page.addInitScript(({ server, workspace }) => {
+      const Source = window.EventSource;
+      window.EventSource = class extends Source {
+        constructor(url: string | URL, options?: EventSourceInit) {
+          const original = new URL(url, location.href);
+          const direct = original.pathname === `/api/workspace/${workspace}/screen-events`;
+          super(direct ? `${server}${original.pathname}${original.search}` : url, options);
+          if (direct) this.addEventListener('open', () => { document.documentElement.dataset.dbFeed = 'open'; });
+        }
+      };
+    }, { server: SERVER, workspace: id });
+    await openBoard(page, id, root);
+    const trigger = page.getByTestId('board-history-button');
+    const history = page.getByRole('dialog', { name: 'Board history' });
+    await trigger.click();
+    await expect(history.getByText('Finished lately')).toBeVisible();
+    const imported = history.getByRole('listitem').filter({ hasText: 'Write the CSV writer' });
+    await expect(imported).toContainText('Imported summary');
+    await expect(imported.getByRole('button', { name: 'Undo', exact: false })).toHaveCount(0);
+    await expect(page.locator('html')).toHaveAttribute('data-db-feed', 'open', { timeout: 22_000 });
+
+    aiApplies(root, [{ op: 'tick', id: step.key }]);
+    const entry = (await api(id, 'board/history')).entries[0];
+    const undoLabel = `Undo r${entry.revision} · ${entry.summary}`;
+    const undoButton = history.getByRole('button', { name: undoLabel, exact: true });
+    const finished = history.getByRole('button', { name: step.text, exact: true });
+    await expect(finished).toBeVisible({ timeout: 10_000 });
+    await expect(undoButton).toBeVisible();
+    await expect(undoButton.locator('..')).toContainText('claude');
+
+    await page.keyboard.press('Escape');
+    await expect(trigger).toBeFocused();
+    const news = page.getByTestId('board-now-news');
+    await news.click();
+    await page.getByRole('button', { name: 'Got it' }).click();
+    await expect(news).toHaveCount(0);
+    await page.reload();
+    await trigger.click();
+    await expect(finished).toBeVisible();
+    await expect(imported).toContainText('Imported summary');
+    await expect(news).toHaveCount(0);
+    await finished.click();
+    await expect(page.locator('#board-area')).toBeVisible();
+    await trigger.click();
+    await page.keyboard.press('Escape');
+    await expect(history).not.toBeVisible();
+    await expect(trigger).toBeFocused();
+    await expect(page.locator('#board-area')).toBeVisible();
+    await trigger.click();
+
+    let release!: () => void;
+    const reply = new Promise<void>((resolve) => { release = resolve; });
+    await page.route(`**/api/workspace/${id}/board/history/undo`, async (route) => {
+      const response = await route.fetch({ url: `${SERVER}/api/workspace/${id}/board/history/undo` });
+      await reply;
+      await route.fulfill({ response });
+    }, { times: 1 });
+    const request = page.waitForRequest(`**/api/workspace/${id}/board/history/undo`);
+    try {
+      await undoButton.click();
+      expect((await request).postDataJSON()).toEqual({ seq: entry.seq, dbId: entry.dbId });
+      await expect(history.getByText(`Undoing r${entry.revision} · ${entry.summary}…`, { exact: true })).toBeVisible();
+      await expect(history.getByRole('status')).toHaveCount(0);
+    } finally { release(); }
+    await expect(history.getByRole('status')).toHaveText(`Undid r${entry.revision} · ${entry.summary}.`);
+    await expect(finished).toHaveCount(0);
+    const after = await api(id, 'plan');
+    expect(after.checkpoints.find((c: any) => c.key === cp.key)).toMatchObject({
+      check: 'npm test', steps: expect.arrayContaining([expect.objectContaining({ key: step.key, done: false })]),
+    });
+    expect((await api(id, 'board')).links).toContainEqual(expect.objectContaining({ from: board.cards[0].id }));
+    expect(fs.readFileSync(path.join(root, 'PLAN.md'), 'utf8')).toContain(`- [ ] ${step.text} <!-- ${step.key} -->`);
+    expect(JSON.parse(fs.readFileSync(path.join(root, 'contextspace-data.json'), 'utf8')).revision).toBe(after.revision);
+    await page.reload();
+    await trigger.click();
+    await expect(history.getByText(entry.summary, { exact: true }).locator('..')).toContainText('Undone');
+    await expect(finished).toHaveCount(0);
+  });
+
+  test('Alt+Left after a Finished lately jump returns focus to Board history', async ({ page }) => {
+    const { id, root } = movedWorkspace();
+    const plan = await api(id, 'plan');
+    const step = plan.checkpoints.flatMap((cp: any) => cp.steps).find((s: any) => s.text === 'Background job queue for large exports');
+    aiApplies(root, [{ op: 'tick', id: step.key }]);
+    await openBoard(page, id, root);
+    const trigger = page.getByTestId('board-history-button');
+    const history = page.getByTestId('board-history-popover');
+    await trigger.click();
+    await history.getByRole('button', { name: step.text, exact: true }).click();
+    await expect(page.locator('#board-area')).toBeVisible();
+    await expect(history).toBeHidden();
+
+    await page.keyboard.press('Alt+ArrowLeft');
+    await expect(page.locator('#board-overview')).toBeVisible();
+    await expect(trigger).toBeFocused();
+  });
+
+  test('Board history keeps refusals inline and refreshes an older snapshot after a 409', async ({ page }) => {
+    const extraSteps = Array.from({ length: 15 }, (_, index) =>
+      `Documentation review ${index + 1}: ${'Verify the screenshots, example exports, setup instructions and troubleshooting steps. '.repeat(3).trim()}`);
+    const { id, root } = movedWorkspace({ extraSteps });
+    const [, cp, docs] = (await api(id, 'plan')).checkpoints;
+    aiApplies(root, docs.steps.filter((step: { text: string }) => extraSteps.includes(step.text))
+      .map((step: { key: string }) => ({ op: 'tick', id: step.key })));
+    aiApplies(root, [{ op: 'card.add', title: 'Has a later link' }]);
+    const dependent = (await api(id, 'board/history')).entries[0];
+    const linked = (await api(id, 'board')).cards.find((card: any) => card.title === 'Has a later link');
+    aiApplies(root, [{ op: 'link', from: linked.id, to: `checkpoint:${cp.key}` }]);
+    aiApplies(root, [{ op: 'card.add', title: 'Edited afterward' }]);
+    const stale = (await api(id, 'board/history')).entries[0];
+    const edited = (await api(id, 'board')).cards.find((card: any) => card.title === 'Edited afterward');
+    aiApplies(root, [{ op: 'card.update', id: edited.id, body: 'Later edit' }]);
+    aiApplies(root, [{ op: 'card.add', title: 'Already undone' }]);
+    const snapshot = await api(id, 'board/history');
+    const repeat = snapshot.entries[0];
+    const response = await fetch(`${SERVER}/api/workspace/${id}/board/history/undo`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ seq: repeat.seq, dbId: repeat.dbId }),
+    });
+    expect(response.status).toBe(200);
+    await openBoard(page, id, root);
+    await page.route(`**/api/workspace/${id}/board/history`, (route) => route.fulfill({ json: snapshot }), { times: 1 });
+    const history = page.getByRole('dialog', { name: 'Board history' });
+    const undoButton = (entry: { revision: number; summary: string }) =>
+      history.getByRole('button', { name: `Undo r${entry.revision} · ${entry.summary}`, exact: true });
+    const clickUndo = (entry: { revision: number; summary: string }) => undoButton(entry).click();
+    const finished = history.locator('section').filter({ has: page.getByRole('heading', { name: 'Finished lately' }) });
+    const finishedItems = finished.getByRole('listitem');
+    const more = finished.getByRole('button', { name: 'Show 12 more' });
+    const changed = history.getByRole('heading', { name: 'What changed' });
+    await page.getByTestId('board-history-button').click();
+    await expect(finishedItems).toHaveCount(3);
+    await expect(changed).toBeInViewport({ ratio: 1 });
+    await expect(undoButton(repeat)).toBeInViewport({ ratio: 1 });
+    for (const [width, height] of [[1440, 900], [1100, 700], [420, 800], [1280, 800]]) {
+      await page.setViewportSize({ width, height });
+      await expect(changed).toBeInViewport({ ratio: 1 });
+      await expect(undoButton(repeat)).toBeInViewport({ ratio: 1 });
+    }
+    await more.click();
+    await expect(finishedItems).toHaveCount(15);
+    const fewer = finished.getByRole('button', { name: 'Show fewer' });
+    await expect(fewer).toHaveAttribute('aria-expanded', 'true');
+    await fewer.click();
+    await expect(finishedItems).toHaveCount(3);
+    await more.click();
+    await expect(finishedItems).toHaveCount(15);
+    await undoButton(repeat).scrollIntoViewIfNeeded();
+    await expect(finished.getByRole('heading')).not.toBeInViewport();
+    await clickUndo(repeat);
+    const alert = history.getByRole('alert');
+    await expect(alert).toContainText('was already undone');
+    await expect(alert).toBeInViewport({ ratio: 1 });
+    await expect(finished.getByRole('heading')).not.toBeInViewport();
+    const popBox = await history.boundingBox();
+    const alertBox = await alert.boundingBox();
+    expect(popBox).not.toBeNull();
+    expect(alertBox).not.toBeNull();
+    expect(alertBox!.y).toBeGreaterThanOrEqual(popBox!.y);
+    expect(alertBox!.y + alertBox!.height).toBeLessThanOrEqual(popBox!.y + popBox!.height);
+    await expect(history.getByText(repeat.summary, { exact: true }).locator('..')).toContainText('Undone');
+    await clickUndo(stale);
+    await expect(history.getByRole('alert')).toContainText('row has changed since');
+    await clickUndo(dependent);
+    await expect(history.getByRole('alert')).toContainText('newer rows point at');
+
+    // Keep the pre-restore position on screen until the refusal sends a fresh read.
+    const beforeRestore = await api(id, 'board/history');
+    let restoredResponse = false;
+    await page.route(`**/api/workspace/${id}/board/history`, (route) =>
+      restoredResponse ? route.fallback() : route.fulfill({ json: beforeRestore }));
+    await page.route(`**/api/workspace/${id}/board/history/undo`, (route) => {
+      restoredResponse = true;
+      return route.fallback();
+    }, { times: 1 });
+    const mainDb = pathToFileURL(path.join(REPO, 'dist', 'core', 'workspace-db', 'index.js')).href;
+    const appDb = pathToFileURL(path.join(REPO, 'dist', 'core', 'workspace-db-app.js')).href;
+    execFileSync(process.execPath, ['--input-type=module', '-e', `
+      const { maybeBackup, listBackups } = await import(${JSON.stringify(mainDb)});
+      const { restoreBackupForApp } = await import(${JSON.stringify(appDb)});
+      const root = ${JSON.stringify(root)};
+      await maybeBackup(root, { now: new Date(Date.now() + 86_400_000) });
+      await restoreBackupForApp(root, listBackups(root)[0]);
+    `], { env: env(), stdio: 'pipe' });
+    await clickUndo(dependent);
+    await expect(history.getByRole('alert')).toContainText('a backup was restored');
+    await expect(history.getByRole('heading', { name: 'What changed' })).toBeVisible();
+    await expect(history.getByRole('status')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(history).toBeHidden();
+    await page.getByTestId('board-history-button').click();
+    await expect(finishedItems).toHaveCount(3);
+    await expect(more).toHaveAttribute('aria-expanded', 'false');
+    await page.keyboard.press('Escape');
+    await stepInto(page, /Reports export to CSV/);
+  });
+
+  test('archived and file-backed histories are readable without Undo and close on workspace switch', async ({ page }) => {
+    const archived = movedWorkspace({ legacyHistory: true });
+    const file = movedWorkspace({ legacyHistory: true, fileBacked: true });
+    const manifestPath = path.join(archived.root, 'contextspace.json');
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    aiApplies(archived.root, [{ op: 'card.add', title: 'Archived project note' }]);
+    fs.writeFileSync(manifestPath, JSON.stringify({ ...manifest, archivedAt: AT }));
+    const workspaces = [archived, file].map(({ id, root }) => ({
+      id, branchName: id, name: id === archived.id ? 'Archived project' : 'On files',
+      repos: [], assistants: [], workspacePath: root, createdAt: AT,
+      ...(id === archived.id ? { archivedAt: AT } : {}),
+    }));
+    await page.route('**/api/workspaces', (route) => route.fulfill({ json: workspaces }));
+    await forward(page, archived.id);
+    await forward(page, file.id);
+    await page.goto(`/#/workspaces/${archived.id}/board`);
+    const trigger = page.getByTestId('board-history-button');
+    const history = page.getByRole('dialog', { name: 'Board history' });
+    await trigger.click();
+    await expect(history.getByText(/card.add.*Archived project note/)).toBeVisible();
+    await expect(history.getByRole('button', { name: /^Undo/ })).toHaveCount(0);
+
+    await page.evaluate((id) => { location.hash = `/workspaces/${id}/board`; }, file.id);
+    await expect(page).toHaveURL(new RegExp(`/workspaces/${file.id}/board$`));
+    await expect(history).not.toBeVisible();
+    await trigger.click();
+    await expect(history.getByRole('button', { name: 'Write the CSV writer' })).toBeVisible();
+    await expect(history.getByText('Finished Write the CSV writer')).toBeVisible();
+    await expect(history.getByRole('button', { name: /^Undo/ })).toHaveCount(0);
+  });
+
   test('imports a hand edit on the Board at 1100 × 700', async ({ page }) => {
     const { id, root } = movedWorkspace();
     const file = path.join(root, 'PLAN.md');

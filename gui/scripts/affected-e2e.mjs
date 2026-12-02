@@ -188,6 +188,7 @@ const CODE_WINDOW_SPECS = [
 
 const NOW_LINE_SPECS = [
   'e2e/board-now-line.spec.ts',
+  'e2e/board-database.spec.ts',
   'e2e/board-knowledge.spec.ts',
   'e2e/board-commit-notes.spec.ts',
   'e2e/board-questions.spec.ts',
@@ -206,6 +207,13 @@ const NOW_LINE_SPECS = [
   'e2e/board-w2-tiers.spec.ts',
   'e2e/archive.spec.ts',
   'e2e/workspace-shell.spec.ts',
+];
+
+const BOARD_HISTORY_SPECS = [
+  'e2e/board-database.spec.ts',
+  'e2e/board-now-line.spec.ts',
+  'e2e/board-a11y.spec.ts',
+  'e2e/accessibility.spec.ts',
 ];
 
 const BOARD_SIDEBAR_SPECS = [
@@ -596,6 +604,20 @@ const FOLDER_ROWS = [
   },
 
   // Now line
+  {
+    folder: 'src/features/board/BoardHistoryPopover',
+    path: 'gui/src/features/board/BoardHistoryPopover.tsx',
+    bareNames: ['BoardHistoryPopover', 'BoardHistoryPopover.tsx'],
+    specs: BOARD_HISTORY_SPECS,
+    safety: 'Board history controls, navigation, and Undo feedback.',
+  },
+  {
+    folder: 'src/features/board/boardHistory',
+    path: 'gui/src/features/board/boardHistory.ts',
+    bareNames: ['boardHistory', 'boardHistory.ts'],
+    specs: BOARD_HISTORY_SPECS,
+    safety: 'Board history reads, Undo writes, and query refresh.',
+  },
   {
     folder: 'src/features/board/BoardNowLine',
     path: 'gui/src/features/board/BoardNowLine.tsx',

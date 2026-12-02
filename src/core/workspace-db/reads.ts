@@ -125,12 +125,13 @@ export function getNow(db: WorkspaceDb): { itemId: string; by: string; at: strin
   return r ? { itemId: r.item_id as string, by: r.by as string, at: r.at as string } : null;
 }
 
-export interface ChangeEntry { seq: number; revision: number; kind: string; requestId: string | null; at: string; by: string; summary: string; undoes: number | null; undoneBy: number | null }
+export interface ChangeEntry { seq: number; revision: number; kind: string; requestId: string | null; at: string; by: string; summary: string; undoes: number | null; undoneBy: number | null; reversible: boolean }
 
 /** Recent changes, newest first (summaries only; `select rows from changes` has the rows). */
 export function listChanges(db: WorkspaceDb, options: { limit?: number; sinceRevision?: number } = {}): ChangeEntry[] {
-  return (conn(db).prepare('SELECT seq, revision, kind, request_id, at, by, summary, undoes, undone_by FROM changes WHERE revision > ? ORDER BY seq DESC LIMIT ?').all(options.sinceRevision ?? 0, options.limit ?? 50) as Raw[]).map((r) => ({
+  return (conn(db).prepare('SELECT seq, revision, kind, request_id, at, by, summary, undoes, undone_by, rows IS NOT NULL AS has_rows FROM changes WHERE revision > ? ORDER BY seq DESC LIMIT ?').all(options.sinceRevision ?? 0, options.limit ?? 50) as Raw[]).map((r) => ({
     seq: Number(r.seq), revision: Number(r.revision), kind: r.kind as string, requestId: (r.request_id as string | null) ?? null, at: r.at as string, by: r.by as string,
     summary: r.summary as string, undoes: r.undoes === null ? null : Number(r.undoes), undoneBy: r.undone_by === null ? null : Number(r.undone_by),
+    reversible: Number(r.has_rows) === 1,
   }));
 }

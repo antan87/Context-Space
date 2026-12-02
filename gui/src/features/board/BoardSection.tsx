@@ -82,6 +82,7 @@ import { AreaStoryPanel } from './AreaStoryPanel.js';
 import { areaStory, isStoryArea, keptEntry, storyDrawn, storyPlace } from './areaStory.js';
 import { PlanDraftNotice } from './PlanDraftNotice.js';
 import { BoardNowLine } from './BoardNowLine.js';
+import { finishedAreaOf } from './boardHistory.js';
 import { AssignmentCard } from './AssignmentCard.js';
 import { specTarget } from './assignmentCardView.js';
 import { firstWaiting, newsLines as buildNewsLines, nowLineParts, nowLineTarget, type NewsLine } from './nowLine.js';
@@ -3119,8 +3120,10 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
     >
       {notices}
       {active && planView?.store === 'database' && <PlanDraftNotice key={workspaceId} workspace={workspaceId} connected={connected || !visible} readOnly={readOnly} />}
-      {areas.length > 0 && (
+      {(areas.length > 0 || !areasLoading) && (
         <BoardNowLine
+          workspaceId={workspaceId}
+          active={active}
           parts={nowParts}
           news={newsView}
           newsLines={newsLines}
@@ -3132,6 +3135,11 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
           onNewsLine={goToNews}
           returnNewsLine={returnNewsLine}
           onSearch={openSearch}
+          areaForFinished={(item) => finishedAreaOf(areas, item)}
+          onFinishedJump={(areaId) => {
+            recordBoardJump(root.current?.querySelector<HTMLElement>('[data-testid="board-history-button"]'));
+            jumpToArea(areaId);
+          }}
         />
       )}
       {body}

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { progressFactsKey } from '../../lib/api/queries.js';
 import type { LiveEvent, ScreenEvent } from '../../types.js';
 import { boardKey, workspaceFilesKey } from '../board/boardData.js';
+import { boardHistoryKey } from '../board/boardHistory.js';
 import { planDraftsKey } from '../plan/planDrafts.js';
 import { planFileKey } from '../plan/planFile.js';
 import { newsKey, recentCommitsKey } from '../plan/whatsNew.js';
@@ -110,16 +111,16 @@ describe('liveFeedHub', () => {
     expect(invalidated).toContainEqual(planDraftsKey('demo'));
   });
 
-  it('reads the board again after a board event, a burst of them once, and nothing else', () => {
+  it('reads the board and its history once after a burst of board events', () => {
     listen();
     for (const revision of [2, 3, 4]) fake.live({ type: 'board', timestamp: '2026-10-23T10:00:00.000Z', revision });
     expect(invalidated).toEqual([]);
     vi.advanceTimersByTime(REFRESH_DELAY_MS - 1);
     expect(invalidated).toEqual([]);
     vi.advanceTimersByTime(1);
-    expect(invalidated).toEqual([boardKey('demo')]);
+    expect(invalidated).toEqual([boardKey('demo'), boardHistoryKey('demo')]);
     vi.advanceTimersByTime(5000);
-    expect(invalidated).toEqual([boardKey('demo')]);
+    expect(invalidated).toEqual([boardKey('demo'), boardHistoryKey('demo')]);
   });
 
   it('reads the board again whenever the connection opens, without invalidating the plan when the workspace is not in its database', () => {
@@ -137,24 +138,26 @@ describe('liveFeedHub', () => {
     queryClient.setQueryData(planFileKey('demo'), { store: 'database' });
     listen();
     fake.status(true);
-    expect(invalidated).toEqual([boardKey('demo'), planFileKey('demo'), planDraftsKey('demo')]);
+    const refreshed = [boardKey('demo'), planFileKey('demo'), planDraftsKey('demo'), boardHistoryKey('demo')];
+    expect(invalidated).toEqual(refreshed);
     fake.status(false);
-    expect(invalidated).toHaveLength(3);
+    expect(invalidated).toHaveLength(refreshed.length);
     fake.status(true);
-    expect(invalidated).toEqual([boardKey('demo'), planFileKey('demo'), planDraftsKey('demo'), boardKey('demo'), planFileKey('demo'), planDraftsKey('demo')]);
+    expect(invalidated).toEqual([...refreshed, ...refreshed]);
   });
 
   it('also reads the plan again on (re)connect when only the cached board carries a database id', () => {
     queryClient.setQueryData(boardKey('demo'), { revision: 1, dbId: '0123456789abcdef', cards: [], links: [], positions: {} });
     listen();
     fake.status(true);
-    expect(invalidated).toEqual([boardKey('demo'), planFileKey('demo'), planDraftsKey('demo')]);
+    expect(invalidated).toEqual([boardKey('demo'), planFileKey('demo'), planDraftsKey('demo'), boardHistoryKey('demo')]);
   });
 
   it('reads the plan and what hangs on it when the plan changes, and the facts after any event', () => {
     listen();
     fake.live({ type: 'plan', timestamp: '2026-10-23T10:00:00.000Z' });
     expect(invalidated).toContainEqual(planFileKey('demo'));
+    expect(invalidated).toContainEqual(boardHistoryKey('demo'));
     expect(invalidated).toContainEqual(['needs-you']);
     expect(invalidated).not.toContainEqual(progressFactsKey('demo'));
     vi.advanceTimersByTime(REFRESH_DELAY_MS);
@@ -173,6 +176,31 @@ describe('liveFeedHub', () => {
     stop();
     vi.advanceTimersByTime(10_000);
     expect(invalidated).toEqual([]);
+  });
+
+  it('restarts a cold history read when a live change arrives before the first snapshot returns', async () => {
+    vi.useRealTimers();
+    const realClient = new QueryClient();
+    const fakeFeed = new FakeFeed();
+    const stop = createLiveFeedHub(fakeFeed.connect).subscribe('demo', realClient, () => {});
+    const queryKey = boardHistoryKey('demo');
+    let finishFirst!: (revision: number) => void;
+    const queryFn = vi.fn()
+      .mockImplementationOnce(() => new Promise<number>((resolve) => { finishFirst = resolve; }))
+      .mockResolvedValue(2);
+    const observer = new QueryObserver(realClient, { queryKey, queryFn });
+    const unsubscribe = observer.subscribe(() => {});
+    try {
+      fakeFeed.live({ type: 'plan', timestamp: '2026-10-23T10:00:00.000Z' });
+      await vi.waitFor(() => expect(realClient.getQueryData(queryKey)).toBe(2));
+      finishFirst(1);
+      await Promise.resolve();
+      expect(realClient.getQueryData(queryKey)).toBe(2);
+    } finally {
+      unsubscribe();
+      stop();
+      realClient.clear();
+    }
   });
 
   it('can be stopped twice, and one stop does not end what another listener started', () => {

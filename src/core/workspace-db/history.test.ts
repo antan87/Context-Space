@@ -90,7 +90,7 @@ describe('history rows (v5 point 2)', () => {
     const { db } = await seeded();
     await apply(db, [{ op: 'tick', id: idOf(db, 'Write the file') }], 'codex');
     const [latest] = listChanges(db, { limit: 1 });
-    expect(latest).toMatchObject({ revision: 2, kind: 'batch', by: 'codex' });
+    expect(latest).toMatchObject({ revision: 2, kind: 'batch', by: 'codex', reversible: true });
     expect(latest!.summary).toMatch(/^tick .* "Write the file"/);
   });
 });
@@ -106,7 +106,7 @@ describe('undo', () => {
     expect(plain(db)).toBe(before);
     expect(rev(db)).toBe(3);
     expect(getBlock(db, r.newIds[0]!)).toBeNull();
-    expect(listChanges(db, { limit: 1 })[0]).toMatchObject({ kind: 'undo', undoes: r.seq });
+    expect(listChanges(db, { limit: 1 })[0]).toMatchObject({ kind: 'undo', undoes: r.seq, reversible: true });
   });
 
   it('undoes a move with its order, parent and indentation', async () => {
@@ -185,6 +185,7 @@ describe('undo', () => {
     expect(failed(await undo(db, r.seq, { by: 'user' })).message).toMatch(/already undone by change/);
     expect(failed(await undo(db, 9999, { by: 'user' })).message).toMatch(/There is no change 9999/);
     const imported = (db.sqlite.prepare("SELECT seq FROM changes WHERE kind = 'import'").get() as { seq: number }).seq;
+    expect(listChanges(db).find(({ seq }) => seq === imported)).toMatchObject({ kind: 'import', reversible: false });
     expect(failed(await undo(db, imported, { by: 'user' })).message).toMatch(/summary from the old history/);
   });
 
