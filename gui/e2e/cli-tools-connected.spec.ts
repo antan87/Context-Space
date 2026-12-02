@@ -1,3 +1,5 @@
+import type { Page } from '@playwright/test';
+import type { TerminalInfo } from '../src/features/terminal/client';
 import { test, expect } from './fixtures';
 
 const feature = {
@@ -14,6 +16,19 @@ test.use({ workspacesData: [feature], viewport: { width: 1280, height: 800 } });
 
 function agent(id: string, status: Record<string, unknown>) {
   return { id, name: id, configPath: `/tmp/.${id}`, status };
+}
+
+async function mockTerminalSocket(page: Page, sessions: TerminalInfo[]) {
+  await page.routeWebSocket('**/ws/terminal', (ws) => {
+    ws.onMessage((msg) => {
+      const { type, id } = JSON.parse(String(msg));
+      if (type !== 'attach') return;
+      const terminal = sessions.find((session) => session.id === id);
+      if (!terminal) return;
+      ws.send(JSON.stringify({ type: 'ready', terminal, truncated: false }));
+      ws.send(JSON.stringify({ type: 'replayed' }));
+    });
+  });
 }
 
 test('all connected shows one quiet line with no Connect button and ignores hidden tools', async ({ page }) => {
@@ -209,12 +224,13 @@ test('Start on a missing tool connects only that tool first, then starts', async
 
 test('Start on a missing tool still starts when registration fails, and Start on registered/unsupported never calls connect', async ({ page }) => {
   const connectCalls: unknown[] = [];
+  const sessions: TerminalInfo[] = [];
 
   await page.route('**/api/terminals/bootstrap', (route) => route.fulfill({ json: { token: 'test-token', expiresAt: Date.now() + 300_000 } }));
   await page.route('**/api/terminals/feature-x/status', (route) => route.fulfill({
     json: {
       available: true,
-      sessions: [],
+      sessions,
       targets: [
         { id: 'claude', name: 'Claude Code', available: true, reason: null },
         { id: 'pi', name: 'Pi', available: true, reason: null },
@@ -241,12 +257,13 @@ test('Start on a missing tool still starts when registration fails, and Start on
   await page.route('**/api/terminals/feature-x/create', (route) => {
     const body = route.request().postDataJSON();
     if (body?.target === 'codex') {
-      return route.fulfill({
-        json: { terminal: { id: 'term-codex', workspace: 'feature-x', target: 'codex', label: 'Codex', cwd: feature.workspacePath, state: 'running' } },
-      });
+      const terminal: TerminalInfo = { id: 'term-codex', workspace: 'feature-x', target: 'codex', label: 'Codex', cwd: feature.workspacePath, state: 'running' };
+      sessions.push(terminal);
+      return route.fulfill({ json: { terminal } });
     }
     return route.fulfill({ status: 400, json: { error: 'Test launch intercepted' } });
   });
+  await mockTerminalSocket(page, sessions);
 
   await page.goto('/#/workspaces/feature-x/sessions');
   await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
@@ -259,7 +276,7 @@ test('Start on a missing tool still starts when registration fails, and Start on
   expect(connectCalls).toEqual([]);
 
   await chat.getByRole('button', { name: 'Start Codex' }).click();
-  await expect(chat.locator('[data-testid="terminal-state"], [data-testid="terminal-disconnected"]')).toBeVisible();
+  await expect(chat.getByTestId('terminal-state')).toHaveText('Running');
   expect(connectCalls).toEqual([{ ids: ['codex'] }]);
   await expect(chat.getByRole('alert').filter({ hasText: 'Codex: spawn EACCES' })).toBeVisible();
 });
@@ -332,7 +349,7 @@ test('unsupported, unreadable, and stale show plain status without a Connect but
 test('Start another CLI from SessionDeck + menu connects missing tool even before mcp-agents was cached', async ({ page }) => {
   const order: string[] = [];
   let codexConnected = false;
-  const runningClaude = { id: 'term-claude-1', workspace: 'feature-x', target: 'claude', label: 'Claude Code', cwd: feature.workspacePath, state: 'running' };
+  const runningClaude: TerminalInfo = { id: 'term-claude-1', workspace: 'feature-x', target: 'claude', label: 'Claude Code', cwd: feature.workspacePath, state: 'running' };
 
   await page.route('**/api/terminals/bootstrap', (route) => route.fulfill({ json: { token: 'test-token', expiresAt: Date.now() + 300_000 } }));
   await page.route('**/api/terminals/feature-x/status', (route) => route.fulfill({
@@ -368,6 +385,7 @@ test('Start another CLI from SessionDeck + menu connects missing tool even befor
     order.push(`create:${target}`);
     await route.fulfill({ status: 400, json: { error: 'Test launch intercepted' } });
   });
+  await mockTerminalSocket(page, [runningClaude]);
 
   await page.goto('/#/workspaces/feature-x/sessions');
   await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
@@ -462,12 +480,13 @@ test('slow in-flight poll cannot revert Connect success, and Connect never steal
 test('failed Connect on Codex does not leak error banner onto a started Claude session, and mixed missing+stale keeps stale details', async ({ page }) => {
   let claudeStale = true;
   let codexMissing = true;
+  const sessions: TerminalInfo[] = [];
 
   await page.route('**/api/terminals/bootstrap', (route) => route.fulfill({ json: { token: 'test-token', expiresAt: Date.now() + 300_000 } }));
   await page.route('**/api/terminals/feature-x/status', (route) => route.fulfill({
     json: {
       available: true,
-      sessions: [],
+      sessions,
       targets: [
         { id: 'claude', name: 'Claude Code', available: true, reason: null },
         { id: 'codex', name: 'Codex', available: true, reason: null },
@@ -497,9 +516,12 @@ test('failed Connect on Codex does not leak error banner onto a started Claude s
       json: { results: [{ id: 'codex', name: 'Codex', outcome: { result: 'added', how: 'codex mcp add' } }] },
     });
   });
-  await page.route('**/api/terminals/feature-x/create', (route) => route.fulfill({
-    json: { terminal: { id: 'term-claude', workspace: 'feature-x', target: 'claude', label: 'Claude Code', cwd: feature.workspacePath, state: 'running' } },
-  }));
+  await page.route('**/api/terminals/feature-x/create', (route) => {
+    const terminal: TerminalInfo = { id: 'term-claude', workspace: 'feature-x', target: 'claude', label: 'Claude Code', cwd: feature.workspacePath, state: 'running' };
+    sessions.push(terminal);
+    return route.fulfill({ json: { terminal } });
+  });
+  await mockTerminalSocket(page, sessions);
 
   await page.goto('/#/workspaces/feature-x/sessions');
   await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
@@ -530,7 +552,7 @@ test('failed Connect on Codex does not leak error banner onto a started Claude s
   await expect(mcpStatus.getByRole('alert')).toContainText('codex error 123');
 
   await chat.getByRole('button', { name: 'Start Claude Code' }).click();
-  await expect(chat.locator('[data-testid="terminal-state"], [data-testid="terminal-disconnected"]')).toBeVisible();
+  await expect(chat.getByTestId('terminal-state')).toHaveText('Running');
   await expect(chat.getByRole('alert')).toHaveCount(0);
 });
 
@@ -696,10 +718,11 @@ test('double click and double Enter on Connect send one request, and Start and C
   };
   const connectPayloads: unknown[] = [];
   const createPayloads: unknown[] = [];
+  const sessions: TerminalInfo[] = [];
 
   await page.route('**/api/terminals/bootstrap', (route) => route.fulfill({ json: { token: 'test-token', expiresAt: Date.now() + 300_000 } }));
   await page.route('**/api/terminals/feature-x/status', (route) => route.fulfill({
-    json: { available: true, sessions: [], targets: [{ id: 'codex', name: 'Codex', available: true, reason: null }] },
+    json: { available: true, sessions, targets: [{ id: 'codex', name: 'Codex', available: true, reason: null }] },
   }));
   await page.route('**/api/mcp/agents', (route) => route.fulfill({
     json: { agents: [agent('codex', { state: 'missing' })] },
@@ -714,10 +737,11 @@ test('double click and double Enter on Connect send one request, and Start and C
   });
   await page.route('**/api/terminals/feature-x/create', async (route) => {
     createPayloads.push(route.request().postDataJSON());
-    await route.fulfill({
-      json: { terminal: { id: 'term-codex', workspace: 'feature-x', target: 'codex', label: 'Codex', cwd: feature.workspacePath, state: 'running' } },
-    });
+    const terminal: TerminalInfo = { id: 'term-codex', workspace: 'feature-x', target: 'codex', label: 'Codex', cwd: feature.workspacePath, state: 'running' };
+    sessions.push(terminal);
+    await route.fulfill({ json: { terminal } });
   });
+  await mockTerminalSocket(page, sessions);
 
   try {
     await page.goto('/#/workspaces/feature-x/sessions');
@@ -758,7 +782,7 @@ test('double click and double Enter on Connect send one request, and Start and C
     await page.waitForTimeout(80);
     expect(connectPayloads).toHaveLength(1);
     releaseConnect();
-    await expect(page.locator('[data-testid="terminal-state"], [data-testid="terminal-disconnected"]')).toBeVisible();
+    await expect(page.getByTestId('terminal-state')).toHaveText('Running');
     expect(createPayloads).toHaveLength(1);
 
     // Also test same-tick pre-commit Connect + Start Codex on a fresh empty tab: Start must be blocked synchronously.
@@ -901,6 +925,7 @@ test('late Connect settling after external launch starts a terminal leaves no no
   let connectOutcome: 'fail' | 'add' = 'fail';
   let codexConnected = false;
   let createSeq = 0;
+  const sessions: TerminalInfo[] = [];
   let releaseConnect!: () => void;
   let connectGate = new Promise<void>((resolve) => { releaseConnect = resolve; });
 
@@ -908,7 +933,7 @@ test('late Connect settling after external launch starts a terminal leaves no no
   await page.route('**/api/terminals/feature-x/status', (route) => route.fulfill({
     json: {
       available: true,
-      sessions: [],
+      sessions,
       targets: [
         { id: 'claude', name: 'Claude Code', available: true, reason: null },
         { id: 'codex', name: 'Codex', available: true, reason: null },
@@ -954,21 +979,11 @@ test('late Connect settling after external launch starts a terminal leaves no no
   });
   await page.route('**/api/terminals/feature-x/create', (route) => {
     const id = `term-claude-ext-${++createSeq}`;
-    return route.fulfill({
-      json: { terminal: { id, workspace: 'feature-x', target: 'claude', label: 'Claude Code', cwd: feature.workspacePath, state: 'running' } },
-    });
+    const terminal: TerminalInfo = { id, workspace: 'feature-x', target: 'claude', label: 'Claude Code', cwd: feature.workspacePath, state: 'running' };
+    sessions.push(terminal);
+    return route.fulfill({ json: { terminal } });
   });
-  await page.routeWebSocket('**/ws/terminal', (ws) => {
-    let attachedId = 'term-claude-ext-1';
-    ws.onMessage((msg) => {
-      const parsed = JSON.parse(String(msg));
-      if (parsed.type === 'attach') {
-        attachedId = parsed.id ?? attachedId;
-        ws.send(JSON.stringify({ type: 'ready', terminal: { id: attachedId, workspace: 'feature-x', target: 'claude', label: 'Claude Code', cwd: feature.workspacePath, state: 'running' }, truncated: false }));
-        ws.send(JSON.stringify({ type: 'replayed' }));
-      }
-    });
-  });
+  await mockTerminalSocket(page, sessions);
 
   try {
     // Part 1: late failure does not stamp an alert onto the running terminal.
@@ -980,7 +995,7 @@ test('late Connect settling after external launch starts a terminal leaves no no
 
     await page.goto('/#/overview');
     await page.getByRole('button', { name: 'Open Saved Claude Thread with Claude Code in CLI chat' }).click();
-    await expect(chat.getByTestId('terminal-state')).toBeVisible();
+    await expect(chat.getByTestId('terminal-state')).toHaveText('Running');
 
     releaseConnect();
     await page.waitForTimeout(100);
@@ -1060,11 +1075,12 @@ test('same-tick Start then Connect sends one request, and Refresh mid-Connect st
   let connectGate = new Promise<void>((resolve) => { releaseConnect = resolve; });
   const connectPayloads: unknown[] = [];
   const createPayloads: unknown[] = [];
+  const sessions: TerminalInfo[] = [];
   let mode: 'fail' | 'add' = 'fail';
 
   await page.route('**/api/terminals/bootstrap', (route) => route.fulfill({ json: { token: 'test-token', expiresAt: Date.now() + 300_000 } }));
   await page.route('**/api/terminals/feature-x/status', (route) => route.fulfill({
-    json: { available: true, sessions: [], targets: [{ id: 'codex', name: 'Codex', available: true, reason: null }] },
+    json: { available: true, sessions, targets: [{ id: 'codex', name: 'Codex', available: true, reason: null }] },
   }));
   await page.route('**/api/mcp/agents', (route) => route.fulfill({
     json: { agents: [agent('codex', { state: 'missing' })] },
@@ -1079,10 +1095,11 @@ test('same-tick Start then Connect sends one request, and Refresh mid-Connect st
   });
   await page.route('**/api/terminals/feature-x/create', (route) => {
     createPayloads.push(route.request().postDataJSON());
-    return route.fulfill({
-      json: { terminal: { id: 'term-codex-1', workspace: 'feature-x', target: 'codex', label: 'Codex', cwd: feature.workspacePath, state: 'running' } },
-    });
+    const terminal: TerminalInfo = { id: 'term-codex-1', workspace: 'feature-x', target: 'codex', label: 'Codex', cwd: feature.workspacePath, state: 'running' };
+    sessions.push(terminal);
+    return route.fulfill({ json: { terminal } });
   });
+  await mockTerminalSocket(page, sessions);
 
   try {
     await page.goto('/#/workspaces/feature-x/sessions');
@@ -1117,7 +1134,7 @@ test('same-tick Start then Connect sends one request, and Refresh mid-Connect st
     await page.waitForTimeout(80);
     expect(connectPayloads).toHaveLength(1);
     releaseConnect();
-    await expect(chat.locator('[data-testid="terminal-state"], [data-testid="terminal-disconnected"]')).toBeVisible();
+    await expect(chat.getByTestId('terminal-state')).toHaveText('Running');
     expect(createPayloads).toHaveLength(1);
     await expect(chat.getByRole('status').filter({ hasText: "Connected Codex to ContextSpace's tools first." })).toBeVisible();
   } finally {
@@ -1132,12 +1149,13 @@ test('external launch of a missing tool during Connect awaits matching connect o
   let codexConnectGate = new Promise<void>((resolve) => { releaseCodexConnect = resolve; });
   const connectPayloads: Array<{ ids?: string[] }> = [];
   const createPayloads: Array<{ target?: string }> = [];
+  const sessions: TerminalInfo[] = [];
 
   await page.route('**/api/terminals/bootstrap', (route) => route.fulfill({ json: { token: 'test-token', expiresAt: Date.now() + 300_000 } }));
   await page.route('**/api/terminals/feature-x/status', (route) => route.fulfill({
     json: {
       available: true,
-      sessions: [],
+      sessions,
       targets: [{ id: 'codex', name: 'Codex', available: true, reason: null }],
     },
   }));
@@ -1204,19 +1222,11 @@ test('external launch of a missing tool during Connect awaits matching connect o
     const body = route.request().postDataJSON() as { target?: string };
     createPayloads.push(body);
     const target = body.target ?? 'codex';
-    return route.fulfill({
-      json: { terminal: { id: `term-${target}-${createPayloads.length}`, workspace: 'feature-x', target, label: target, cwd: feature.workspacePath, state: 'running' } },
-    });
+    const terminal: TerminalInfo = { id: `term-${target}-${sessions.length + 1}`, workspace: 'feature-x', target, label: target, cwd: feature.workspacePath, state: 'running' };
+    sessions.push(terminal);
+    return route.fulfill({ json: { terminal } });
   });
-  await page.routeWebSocket('**/ws/terminal', (ws) => {
-    ws.onMessage((msg) => {
-      const parsed = JSON.parse(String(msg));
-      if (parsed.type === 'attach') {
-        ws.send(JSON.stringify({ type: 'ready', terminal: { id: parsed.id, workspace: 'feature-x', target: 'codex', label: 'Codex', cwd: feature.workspacePath, state: 'running' }, truncated: false }));
-        ws.send(JSON.stringify({ type: 'replayed' }));
-      }
-    });
-  });
+  await mockTerminalSocket(page, sessions);
 
   try {
     // Part 1: External launch for the SAME missing tool (codex) awaits in-flight Connect instead of sending a second request.
@@ -1232,7 +1242,7 @@ test('external launch of a missing tool during Connect awaits matching connect o
     expect(connectPayloads).toEqual([{ ids: ['codex'] }]);
 
     releaseCodexConnect();
-    await expect(chat.getByTestId('terminal-state')).toBeVisible();
+    await expect(chat.getByTestId('terminal-state')).toHaveText('Running');
     expect(connectPayloads).toEqual([{ ids: ['codex'] }]);
     expect(createPayloads.map((p) => p.target)).toEqual(['codex']);
     await expect(chat.getByRole('status').filter({ hasText: "Connected Codex to ContextSpace's tools first." })).toBeVisible();
@@ -1260,6 +1270,7 @@ test('external launch of a missing tool during Connect awaits matching connect o
     await expect.poll(() => createPayloads.map((p) => p.target)).toEqual(['antigravity']);
     expect(connectPayloads).toEqual([{ ids: ['codex'] }, { ids: ['antigravity'] }]);
     await expect(chat.getByRole('status').filter({ hasText: "Connected Antigravity to ContextSpace's tools first." })).toBeVisible();
+    await expect(chat.getByTestId('terminal-state').filter({ hasText: 'Running' })).toHaveCount(2);
     await expect(chat.getByRole('alert')).toHaveCount(0);
   } finally {
     releaseCodexConnect();

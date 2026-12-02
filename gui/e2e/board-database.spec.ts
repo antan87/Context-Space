@@ -13,6 +13,7 @@
 
 import type { Page } from '@playwright/test';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -111,7 +112,11 @@ function aiApplies(root: string, ops: unknown[]): void {
 
 const api = async (id: string, what: 'plan' | 'board' | 'board/history') => (await fetch(`${SERVER}/api/workspace/${id}/${what}`)).json() as Promise<any>;
 
-const pageForwards = new WeakMap<Page, { closing: boolean; inFlight: Set<Promise<void>> }>();
+const pageForwards = new WeakMap<Page, {
+  closing: boolean;
+  inFlight: Set<Promise<void>>;
+  backendReady?: Promise<boolean>;
+}>();
 
 /** The page talks to the mocked API, except for this workspace's plan, board and news, which go to the real server. */
 async function forward(page: Page, id: string) {
@@ -120,7 +125,8 @@ async function forward(page: Page, id: string) {
   await page.route(new RegExp(`/api/workspace/${id}/(plan|board|news|recent-commits)(/|\\?|$)`), async (route) => {
     const pending = (async () => {
       try {
-        if (state.closing) {
+        const ready = state.backendReady ? await state.backendReady : true;
+        if (state.closing || !ready) {
           await route.abort().catch(() => {});
           return;
         }
@@ -161,30 +167,51 @@ test.afterEach(async ({ page }) => {
   if (!page.isClosed()) await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
+async function startBackend() {
+  const child = spawn(process.execPath, [CLI, 'ui', '--port', String(PORT), '--strict-port'], { env: env(), stdio: 'ignore' });
+  server = child;
+  let spawnError: Error | undefined;
+  child.once('error', (error) => { spawnError = error; });
+  const started = Date.now();
+  for (;;) {
+    if (spawnError) throw spawnError;
+    if (child.exitCode !== null || child.signalCode !== null) {
+      throw new Error(`the backend stopped (${child.signalCode ?? `exit ${child.exitCode}`})`);
+    }
+    try { if ((await fetch(`${SERVER}/api/config`, { signal: AbortSignal.timeout(1000) })).ok) return; } catch { /* not up yet */ }
+    if (Date.now() - started > 30_000) throw new Error('the backend did not start');
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+}
+
+async function stopBackend() {
+  const child = server;
+  if (!child) return;
+  if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) {
+    const grace = AbortSignal.timeout(5000);
+    child.kill('SIGTERM');
+    try {
+      await once(child, 'exit', { signal: grace });
+    } catch (error) {
+      if (!grace.aborted) throw error;
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill('SIGKILL');
+        await once(child, 'exit', { signal: AbortSignal.timeout(5000) });
+      }
+    }
+  }
+  server = null;
+}
+
 test.beforeAll(async () => {
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'db3b-e2e-'));
   for (const dir of ['home', 'cshome', 'workspaces']) fs.mkdirSync(path.join(scratch, dir), { recursive: true });
   fs.writeFileSync(path.join(scratch, 'cshome', 'config.json'), JSON.stringify({ version: '0.2.7', devDir: scratch, workspacesDir: path.join(scratch, 'workspaces'), defaultAssistant: 'CLAUDE', scanDepth: 1 }));
-  server = spawn(process.execPath, [CLI, 'ui', '--port', String(PORT), '--strict-port'], { env: env(), stdio: ['ignore', 'pipe', 'pipe'] });
-  const started = Date.now();
-  for (;;) {
-    if (server.exitCode !== null) throw new Error(`the backend stopped (exit ${server.exitCode})`);
-    try { if ((await fetch(`${SERVER}/api/config`)).ok) break; } catch { /* not up yet */ }
-    if (Date.now() - started > 30_000) throw new Error('the backend did not start');
-    await new Promise((resolve) => setTimeout(resolve, 200));
-  }
+  await startBackend();
 });
 
 test.afterAll(async () => {
-  if (server && server.exitCode === null) {
-    const exited = new Promise((resolve) => server!.once('exit', resolve));
-    server.kill('SIGTERM');
-    await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 5000))]);
-    if (server.exitCode === null) {
-      server.kill('SIGKILL');
-      await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 1000))]);
-    }
-  }
+  await stopBackend();
   if (scratch) fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
@@ -442,14 +469,37 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
     }, { times: 1 });
     const mainDb = pathToFileURL(path.join(REPO, 'dist', 'core', 'workspace-db', 'index.js')).href;
     const appDb = pathToFileURL(path.join(REPO, 'dist', 'core', 'workspace-db-app.js')).href;
-    execFileSync(process.execPath, ['--input-type=module', '-e', `
-      const { maybeBackup, listBackups } = await import(${JSON.stringify(mainDb)});
-      const { restoreBackupForApp } = await import(${JSON.stringify(appDb)});
-      const root = ${JSON.stringify(root)};
-      await maybeBackup(root, { now: new Date(Date.now() + 86_400_000) });
-      await restoreBackupForApp(root, listBackups(root)[0]);
-    `], { env: env(), stdio: 'pipe' });
-    await clickUndo(dependent);
+    // Let active requests finish and hold new polls until the backend is listening again.
+    const forwarding = pageForwards.get(page)!;
+    const inFlight = [...forwarding.inFlight];
+    let resumeForwarding!: (ready: boolean) => void;
+    forwarding.backendReady = new Promise((resolve) => { resumeForwarding = resolve; });
+    let ready = false;
+    try {
+      await Promise.all(inFlight);
+      await stopBackend();
+      // On Windows the database cannot be renamed while the backend still has it open.
+      try {
+        execFileSync(process.execPath, ['--input-type=module', '-e', `
+          const { maybeBackup, listBackups } = await import(${JSON.stringify(mainDb)});
+          const { restoreBackupForApp } = await import(${JSON.stringify(appDb)});
+          const root = ${JSON.stringify(root)};
+          await maybeBackup(root, { now: new Date(Date.now() + 86_400_000) });
+          await restoreBackupForApp(root, listBackups(root)[0]);
+        `], { env: env(), stdio: 'pipe' });
+      } finally {
+        await startBackend();
+        ready = true;
+      }
+    } finally {
+      delete forwarding.backendReady;
+      resumeForwarding(ready);
+    }
+    const [refusal] = await Promise.all([
+      page.waitForResponse(`**/api/workspace/${id}/board/history/undo`),
+      clickUndo(dependent),
+    ]);
+    expect(refusal.status()).toBe(409);
     await expect(history.getByRole('alert')).toContainText('a backup was restored');
     await expect(history.getByRole('heading', { name: 'What changed' })).toBeVisible();
     await expect(history.getByRole('status')).toHaveCount(0);

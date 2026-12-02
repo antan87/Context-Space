@@ -2273,7 +2273,7 @@ test.describe('Documents page DC2 typing isolation in Split mode', () => {
     await reader.getByRole('button', { name: 'Edit document' }).click();
     const textarea = reader.getByTestId('document-editor').locator('textarea');
     await textarea.focus();
-    await textarea.press('Control+End');
+    await textarea.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(el.value.length, el.value.length));
     await page.keyboard.type(' /notes');
     await expect(resumeSearch).not.toBeFocused();
     await expect(resumeSearch).toHaveValue('claude');
