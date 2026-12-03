@@ -454,7 +454,8 @@ test.describe('OP2: Incoming commits shown in Review and What\'s new', () => {
     await expect(board(page).locator('#board-area .react-flow__node-commit')).toHaveCount(0);
 
     // Open What's new popover
-    const newsBtn = page.getByRole('button', { name: /new/i }).filter({ hasText: /\d+\s+new/i });
+    // Since fd2 the button reads "What's new"; its name and tooltip carry the count.
+    const newsBtn = page.getByRole('button', { name: /^What's new: \d+ changes? since you looked$/ });
     await expect(newsBtn).toBeVisible();
     await newsBtn.click();
 
