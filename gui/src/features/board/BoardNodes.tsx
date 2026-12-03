@@ -1583,7 +1583,8 @@ export function BoardArea({ id, data }: NodeProps<AreaNode>) {
   const visiblePics = data.pictures.filter((pic) => !failedPics.includes(pic.path));
   const waiting = data.waitingCount;
   const border = data.done ? 'border-success/50' : 'border-border';
-  const countItems = areaCountItems(data);
+  // Workspace files shows no counts on the overview, at any size: the card itself opens the files
+  const countItems = data.kind === 'files' ? [] : areaCountItems(data);
   const stepsLabel = areaSteps(data);
   const progress = data.stepsTotal ? (data.stepsDone / data.stepsTotal) * 100 : 0;
   const showFooter = data.heroShowFooter ?? true;
@@ -1918,7 +1919,8 @@ export function BoardAreaRow({ id, data, width }: NodeProps<AreaRowNode>) {
           {data.nextOpenStep}
         </span>
       )}
-      {!data.done && data.current && !isStepless(data.kind) && <span className={cn('shrink-0 whitespace-nowrap text-xs font-medium', data.nowSet ? 'text-state-now' : 'text-muted-foreground')}>{areaFocusWord(data)}</span>}
+      {/* "Next up" is said on the Now line only; a row says Now or Last worked on */}
+      {!data.done && data.current && !isStepless(data.kind) && areaFocusWord(data) !== 'Next up' && <span className={cn('shrink-0 whitespace-nowrap text-xs font-medium', data.nowSet ? 'text-state-now' : 'text-muted-foreground')}>{areaFocusWord(data)}</span>}
       {data.waitingCount > 0 && (data.tier !== 2 || !rowLayout.showSecondary) && (
         <span aria-hidden="true" title={waitingText(data.waitingCount)} className="flex shrink-0 items-center gap-1 whitespace-nowrap text-xs font-medium text-state-needs">
           <span className="size-1.5 shrink-0 rounded-full bg-state-needs" />Waiting

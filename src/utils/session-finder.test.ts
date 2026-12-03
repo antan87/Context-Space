@@ -14,6 +14,7 @@ import {
   codexSessionId,
   isCodexSessionId,
   isInjectedContextText,
+  isCodexInjectedMessage,
   getSessionTranscript,
   findSessions,
   findActiveAssistants,
@@ -266,13 +267,30 @@ describe('isInjectedContextText', () => {
     expect(isInjectedContextText('<user_instructions>do X</user_instructions>')).toBe(true);
     expect(isInjectedContextText('<system_reminder> Custom instructions')).toBe(true);
   });
-  it("flags Codex's AGENTS.md instructions message, so a saved conversation is named by the first real message", () => {
-    expect(isInjectedContextText('# AGENTS.md instructions for /home/me/ws\n\n<INSTRUCTIONS>\n# Repo guidance')).toBe(true);
-    expect(isInjectedContextText('# AGENTS.md instructions for C:\\Users\\me\\ws\r\n\r\n<INSTRUCTIONS>\r\nx')).toBe(true);
-  });
   it('does not flag a real prompt', () => {
     expect(isInjectedContextText('Refactor the auth module')).toBe(false);
-    expect(isInjectedContextText('# AGENTS.md instructions for the new repo: please write them')).toBe(false);
+  });
+  it("leaves Codex's AGENTS.md heading to the Codex check, so a Copilot prompt that quotes one is kept", () => {
+    expect(isInjectedContextText('# AGENTS.md instructions for /home/me/ws\n\n<INSTRUCTIONS>\nx')).toBe(false);
+  });
+});
+
+describe('isCodexInjectedMessage', () => {
+  const agents = '# AGENTS.md instructions for /home/me/ws\n\n<INSTRUCTIONS>\n# Repo guidance';
+  const withProvenance = (...types: string[]) => ({ role: 'user', internal_chat_message_metadata_passthrough: { content_item_metadata: types.map((type) => ({ provenance: { type } })) } });
+  it("flags Codex's AGENTS.md and harness context by its provenance, so a saved conversation is named by the first real message", () => {
+    expect(isCodexInjectedMessage(withProvenance('agents_md', 'harness'), agents)).toBe(true);
+  });
+  it('keeps a message the person typed, even when it quotes an AGENTS.md block', () => {
+    expect(isCodexInjectedMessage(withProvenance('user'), `${agents}\n\nReview the block above`)).toBe(false);
+    expect(isCodexInjectedMessage(withProvenance('agents_md', 'user'), agents)).toBe(false);
+  });
+  it('falls back to the text in older rollouts without provenance', () => {
+    expect(isCodexInjectedMessage({ role: 'user' }, agents)).toBe(true);
+    expect(isCodexInjectedMessage({ role: 'user' }, '# AGENTS.md instructions for C:\\Users\\me\\ws\r\n\r\n<INSTRUCTIONS>\r\nx')).toBe(true);
+    expect(isCodexInjectedMessage({ role: 'user' }, '<environment_context>\n  <cwd>x</cwd>')).toBe(true);
+    expect(isCodexInjectedMessage({ role: 'user' }, '# AGENTS.md instructions for the new repo: please write them')).toBe(false);
+    expect(isCodexInjectedMessage({ role: 'user' }, 'Refactor the auth module')).toBe(false);
   });
 });
 

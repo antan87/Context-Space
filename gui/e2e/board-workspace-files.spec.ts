@@ -78,7 +78,7 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
-test('shows Workspace files Area in an empty workspace with counts and up to 3 newest miniatures', async ({ page }) => {
+test('shows Workspace files Area in an empty workspace with its counts in its name and up to 3 newest miniatures', async ({ page }) => {
   await page.route('**/api/workspace/demo/files', (route) =>
     route.fulfill({
       json: {
@@ -116,9 +116,9 @@ test('shows Workspace files Area in an empty workspace with counts and up to 3 n
   const area = node(page, 'files:workspace');
   await expect(area).toBeVisible();
   await expect(area.getByText('Workspace files')).toBeVisible();
-  await expect(area.getByRole('button', { name: 'Show the 2 documents', exact: true })).toBeVisible();
-  await expect(area.getByRole('button', { name: 'Show the 1 page', exact: true })).toBeVisible();
-  await expect(area.getByRole('button', { name: 'Show the 4 pictures', exact: true })).toBeVisible();
+  // The full-size card shows no count buttons either (nobody acts on "2 docs · 1 page · 4 pictures"); its name keeps them
+  await expect(area.locator('[data-count-kind]')).toHaveCount(0);
+  await expect(area.locator('button.board-area')).toHaveAttribute('aria-label', /2 documents, 1 page, 4 pictures/);
 
   const thumbs = area.locator('button[data-path]');
   await expect(thumbs).toHaveCount(3);
