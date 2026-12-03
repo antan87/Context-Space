@@ -2851,7 +2851,6 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
                 {activeArea.data.kind === 'checkpoint' && activeArea.data.done && (
                   <span className="sr-only shrink-0 @[26rem]:not-sr-only"><Badge variant="success">Done</Badge></span>
                 )}
-                {activeArea.data.kind === 'plan' && <span className="sr-only shrink-0 @[26rem]:not-sr-only"><Badge variant="outline">Plan</Badge></span>}
                 {activeArea.data.waitingCount > 0 && !story && !areaNodes.some((areaNode) => areaNode.id === activeArea.id) && (
                   <span className="sr-only shrink-0 @[26rem]:not-sr-only"><Badge variant="warning">{waitingText(activeArea.data.waitingCount)}</Badge></span>
                 )}

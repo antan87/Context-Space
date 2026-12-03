@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test';
 import type { CommitDetail } from '../src/features/board/commitContext';
 import { test, expect } from './fixtures';
 import { board, node, openStoryFold, PICTURE, showStoryEntry, stepIntoArea } from './boardHelpers';
-import { boardFile, boardLink, checkpoint, decision, planFile, whatsNew } from './planData';
+import { boardFile, boardLink, checkpoint, decision, planFile, step as planStep, whatsNew } from './planData';
 
 /**
  * AS1: an Area of the plan reads as a story. On the left its steps as a list (why it exists, what waits, open steps, just finished,
@@ -31,6 +31,28 @@ const QUOTE = 'i always dont understand where pictures and html pages or other r
 const PLAN_PICTURE = 'board-pictures/plan-example.png';
 const SHA = 'c0ffee12345678901234567890123456789abcde';
 const OTHER = 'beef0011223344556677889900aabbccddeeff00';
+
+test('fd2 fix1: the Board index and opened Area header omit repeated Plan and Next up badges', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.route('**/api/workspace/demo/plan', (route) => route.fulfill({ json: planFile({
+    checkpoints: [checkpoint('Export reports', { steps: [planStep('Write the exporter')] })],
+    steps: [planStep('Remove the old script')],
+  }) }));
+  await page.goto('/#/workspaces/demo/board');
+  await board(page).getByRole('button', { name: /^Plan, / }).click();
+  const header = board(page).locator('header').filter({ has: page.getByRole('button', { name: 'Board ›', exact: true }) });
+  await expect(header.getByRole('heading', { name: 'Plan', exact: true })).toBeVisible();
+  await expect.soft(header.locator('[data-slot="badge"]').filter({ hasText: /^Plan$/ })).toHaveCount(0);
+  await header.getByRole('button', { name: 'Board ›', exact: true }).click();
+  await page.getByRole('button', { name: /^Board index/ }).click();
+  const index = page.getByRole('navigation', { name: 'Board index' });
+  const planEntry = index.locator('[data-nav-item="area:plan:own"]');
+  await expect(planEntry).toBeVisible();
+  await expect.soft(planEntry.locator('[data-slot="badge"]')).toHaveCount(0);
+  const focusEntry = index.locator('[data-nav-item="area:checkpoint:export-reports"]');
+  await expect(focusEntry).toBeVisible();
+  await expect(focusEntry.getByText('Next up', { exact: true })).toHaveCount(0);
+});
 
 const plan = () => ({
   ...planFile({

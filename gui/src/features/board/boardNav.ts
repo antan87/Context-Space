@@ -196,6 +196,7 @@ export function buildBoardNav(areas: BoardArea[], options: BuildBoardNavOptions)
               : stepsText(area.data);
 
     const isQuestion = area.data.kind === 'questions';
+    const focusLabel = areaFocusWord(area.data);
     const bucket: AreaBucket = {
       area,
       areaEntry: {
@@ -211,11 +212,9 @@ export function buildBoardNav(areas: BoardArea[], options: BuildBoardNavOptions)
             ? { text: waitingText(area.data.waitingCount), variant: 'warning' }
             : area.data.done
               ? { text: 'Done', variant: 'success' }
-              : area.data.current && area.data.kind !== 'work'
-                ? { text: areaFocusWord(area.data), variant: area.data.nowSet ? 'default' : 'outline' }
-                : area.data.kind === 'plan'
-                  ? { text: 'Plan', variant: 'outline' }
-                  : undefined,
+              : area.data.current && area.data.kind !== 'work' && focusLabel !== 'Next up'
+                ? { text: focusLabel, variant: area.data.nowSet ? 'default' : 'outline' }
+                : undefined,
         searchText: [area.data.title, ...(area.data.kind === 'questions' ? [area.data.preview ?? ''] : []), ...(area.answer?.parts ?? []).map((part) => part.title), ...(area.planItems?.steps ?? []).map((s) => s.text)].join(' ').toLowerCase(),
       },
       waiting: [],

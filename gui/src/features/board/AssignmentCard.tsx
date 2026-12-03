@@ -11,10 +11,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { FileText, Plus, X } from 'lucide-react';
 
-import { Button } from '../../components/ui/button.js';
-import { IconButton } from '../../components/ui/icon-button.js';
-import { Input } from '../../components/ui/input.js';
-import { Textarea } from '../../components/ui/textarea.js';
+import { Button, IconButton, Input, Textarea } from '../../design/index.js';
 import { apiFetch, ApiError } from '../../lib/api/client.js';
 import { cn } from '../../lib/utils.js';
 import { agoText } from '../plan/whatsNew.js';
@@ -329,7 +326,7 @@ export function AssignmentCard({ workspaceId, guidance, readOnly = false, hidden
   const shownChips = view.specs.slice(0, CHIPS_SHOWN);
   const moreChips = view.specs.length - shownChips.length;
   const showEditorHeadline = editing;
-  const showRow = hasAssignmentContent(view);
+  const showRow = hasAssignmentContent(view) || pending;
 
   if (!showRow && !open) return null;
 

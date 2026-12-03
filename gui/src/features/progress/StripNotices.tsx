@@ -31,7 +31,9 @@ export function PlanQuestionBar({ item, more, busy, error, onAnswer, onShowAll }
       <CircleHelp aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-info-foreground" />
       <div className="min-w-0 flex-1 space-y-1.5">
         <p className="break-words [overflow-wrap:anywhere] text-[12px] leading-snug text-muted-foreground">{item.context}</p>
-        <p className="break-words [overflow-wrap:anywhere] text-[13px] leading-snug text-foreground"><InlinePlanMarkdown content={item.title} /></p>
+        <div role="region" aria-label="Question text" tabIndex={0} className="max-h-[min(35vh,14rem)] overflow-y-auto">
+          <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-[13px] leading-snug text-foreground"><InlinePlanMarkdown content={item.title} /></p>
+        </div>
         {why && <p className="line-clamp-2 whitespace-pre-wrap break-words text-xs text-muted-foreground">{why}</p>}
         <AnswerBox question={item.title} detail={item.detail} busy={busy} error={error} onAnswer={onAnswer} chips />
         {more > 0 && (

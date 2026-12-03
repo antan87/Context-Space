@@ -358,6 +358,58 @@ test.describe('the plan in the chat', () => {
     return changes;
   }
 
+  test.describe('long questions beside the Board', () => {
+    test.use({ sidebarDocked: false });
+    for (const [length, message] of [
+      ['2,000 characters', 'Should we keep archived invoice rows immutable after a late correction? '.repeat(30).slice(0, 1986) + ' End question.'],
+      ['20 lines', Array.from({ length: 20 }, (_, i) => `Check ${i + 1}: What should happen when a late correction arrives after the invoice was exported?`).join('\n')],
+    ] as const) {
+      for (const source of ['AI', 'plan'] as const) {
+        test(`fd2 fix1: ${source} question of ${length} leaves room for the chat in Split`, async ({ page }) => {
+          await page.setViewportSize({ width: 1100, height: 700 });
+          await page.emulateMedia({ colorScheme: 'light' });
+          await page.addInitScript(() => {
+            localStorage.setItem('contextspace_chat_layout_v1', JSON.stringify({ hidden: false, percent: 50 }));
+          });
+          const options = ['Keep immutable', 'Append adjustment'];
+          const facts = factsBody();
+          if (source === 'AI') {
+            facts.facts.openQuestions = [{ id: 'q-long', timestamp: '2026-10-02T11:00:00.000Z', harness: 'claude', message, options }];
+          } else {
+            await routePlan(page, planFile({
+              checkpoints: [checkpoint('Add cache tests', { decisions: [decision(message, { key: 'q-long', suggested: options })] })],
+            }));
+          }
+          await openChat(page, { facts, target: 'claude' });
+          const split = page.getByTestId('view-mode-split');
+          await split.click();
+          await expect(split).toHaveAttribute('aria-pressed', 'true');
+          const bar = page.getByRole('group', { name: source === 'AI'
+            ? 'The AI is waiting for your answer'
+            : 'A question in the plan waits for your answer' });
+          await expect(bar).toBeVisible();
+          const terminal = page.getByLabel('Interactive CLI terminal');
+          await expect.poll(async () => (await terminal.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(200);
+          await expect(terminal).toBeInViewport({ ratio: 0.99 });
+          const question = bar.getByRole('region', { name: 'Question text' });
+          await expect(question).toHaveText(message);
+          await expect(question).toHaveAttribute('tabindex', '0');
+          expect(await question.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(0);
+          await question.focus();
+          await expect(question).toBeFocused();
+          await page.keyboard.press('End');
+          await expect.poll(() => question.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThanOrEqual(1);
+          for (const name of [...options, source === 'AI' ? 'I answered in the chat' : 'Answer']) {
+            await expect(bar.getByRole('button', { name, exact: true })).toBeInViewport({ ratio: 1 });
+          }
+          if (process.env.FD2_FIX1_PICTURE && source === 'AI' && length === '2,000 characters') {
+            await page.screenshot({ path: process.env.FD2_FIX1_PICTURE });
+          }
+        });
+      }
+    }
+  });
+
   test('keeps where the work stands in the session toolbar, so the chat has two bars above it', async ({ page }) => {
     await openChat(page);
     const pane = page.getByRole('region', { name: 'CLI Chat', exact: true }).getByTestId('terminal-pane');

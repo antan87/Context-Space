@@ -967,6 +967,7 @@ test.describe('Board, a quiet frame and a readable overview', () => {
   test('folds the finished Areas into one last row when even the rows do not fit, and opens them on a press', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 756 /* the Assignment card takes 36 px */ });
     await routeAreas(page, { count: 25, done: 16 });
+    await routeWork(page, [], workspace.description);
     await page.goto('/#/workspaces/demo/board');
     await viewAtRest(page);
     const areas = board(page).locator('#board-overview button.board-area');

@@ -13,9 +13,9 @@ export const document = (title: string, fields: Partial<WorkDocument> = {}): Wor
   createdAt: minutesAgo(5000), updatedAt: minutesAgo(3000), ...fields,
 });
 
-export async function routeWork(page: Page, documents: WorkDocument[]) {
+export async function routeWork(page: Page, documents: WorkDocument[], objective = '') {
   await page.route('**/api/workspace/demo/work', (route) => route.fulfill({ json: {
-    guidance: { version: 1, revision: 1, workType: 'feature', size: 'standard', assignment: { stage: 'implement', objective: '', expectedOutput: '', stopCondition: '' }, documents },
+    guidance: { version: 1, revision: 1, workType: 'feature', size: 'standard', assignment: { stage: 'implement', objective, expectedOutput: '', stopCondition: '' }, documents },
     lifecycle: null, assignment: '', sharedDocuments: [],
   } }));
 }
