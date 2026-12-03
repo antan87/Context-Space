@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  assignmentCardView, assignmentSaveBody, checkObjective, checkSpec, checkSpecFileName, checkSpecText, specSaveBody, specTitleFromFile,
+  assignmentCardView, assignmentSaveBody, checkObjective, checkSpec, checkSpecFileName, checkSpecText, hasAssignmentContent, specSaveBody, specTitleFromFile,
   OBJECTIVE_LIMIT, SPEC_CHAR_LIMIT,
 } from './assignmentCardView.js';
 import type { WorkDocument, WorkGuidance } from '../../types.js';
@@ -28,6 +28,12 @@ describe('assignmentCardView', () => {
   it('lists every source document as a named chip, naming an untitled one', () => {
     const view = assignmentCardView(guidance('Go', [doc('a', 'Export requirements'), doc('b', '  ')]));
     expect(view.specs).toEqual([{ id: 'a', title: 'Export requirements' }, { id: 'b', title: 'Untitled spec' }]);
+  });
+  it('treats an assignment with neither objective nor specs as empty, and non-empty if either is present', () => {
+    expect(hasAssignmentContent(assignmentCardView(guidance('', [])))).toBe(false);
+    expect(hasAssignmentContent(assignmentCardView(guidance('   \n\t', [])))).toBe(false);
+    expect(hasAssignmentContent(assignmentCardView(guidance('Ship export', [])))).toBe(true);
+    expect(hasAssignmentContent(assignmentCardView(guidance('', [doc('a', 'Export requirements')])))).toBe(true);
   });
 });
 

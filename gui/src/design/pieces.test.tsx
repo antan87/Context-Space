@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { cn } from '../lib/utils.js';
 import { readFileSync } from 'node:fs';
-import { CardFrame, chipClass, Composer, foldSurface, needsSurface, FreshDot, Mark, KindLabel, KIND_LABEL, Pill, rowSurface, StepCheck, type KindLabelKind, type PillTone } from './index.js';
+import { CardFrame, chipClass, Composer, foldSurface, needsSurface, questionSurface, FreshDot, Mark, KindLabel, KIND_LABEL, Pill, rowSurface, StepCheck, type KindLabelKind, type PillTone } from './index.js';
 
 const html = (element: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(element);
 
@@ -142,6 +142,13 @@ describe('needsSurface and chipClass (R1d)', () => {
     expect(surface).toBe('rounded-card border border-border border-l-3 border-l-state-needs bg-card');
     expect(surface).not.toMatch(/warning|shadow|gradient|bg-state|bg-primary|border-state-needs|border-l-4|border-l-2|rounded-xl/);
     expect(cn('flex h-full', surface, 'text-left')).toContain('border-border border-l-3 border-l-state-needs');
+  });
+
+  it('draws the calm question surface as a neutral hairline card with a 3 px blue rule and no error-red tone', () => {
+    const surface = questionSurface();
+    expect(surface).toBe('rounded-card border border-border border-l-3 border-l-info-foreground bg-card');
+    expect(surface).not.toMatch(/state-needs|warning|shadow|gradient|bg-state|bg-primary|border-l-4|border-l-2|rounded-xl/);
+    expect(cn('flex h-full', surface, 'text-left')).toContain('border-border border-l-3 border-l-info-foreground');
   });
 
   it('draws a chip 28 px high with --r-md corners and a 1 px border, and no fill', () => {

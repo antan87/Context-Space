@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { Check, CircleHelp, ListChecks, RotateCcw } from 'lucide-react';
 
 import { cn } from '../../lib/utils.js';
-import { IconButton, needsSurface } from '../../design/index.js';
+import { IconButton, questionSurface } from '../../design/index.js';
 import { InlinePlanMarkdown } from '../../components/InlinePlanMarkdown.js';
 import { AnswerBox } from '../plan/AnswerBox.js';
 import { questionWhy, whenText, whoName } from '../plan/planView.js';
@@ -27,11 +27,11 @@ export interface PlanQuestionBarProps {
 export function PlanQuestionBar({ item, more, busy, error, onAnswer, onShowAll }: PlanQuestionBarProps) {
   const why = questionWhy(item.detail);
   return (
-    <div role="group" aria-label="A question in the plan waits for your answer" className={cn(needsSurface(), 'mx-2 my-2 flex items-start gap-2.5 py-2 pl-2.25 pr-3')}>
-      <CircleHelp aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-[var(--state-needs)]" />
+    <div role="group" aria-label="A question in the plan waits for your answer" className={cn(questionSurface(), 'mx-2 my-2 flex items-start gap-2.5 py-2 pl-2.25 pr-3')}>
+      <CircleHelp aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-info-foreground" />
       <div className="min-w-0 flex-1 space-y-1.5">
-        <p className="text-[12px] text-muted-foreground">{item.context}</p>
-        <p className="line-clamp-3 break-words text-[13px] leading-snug text-foreground"><InlinePlanMarkdown content={item.title} /></p>
+        <p className="break-words [overflow-wrap:anywhere] text-[12px] leading-snug text-muted-foreground">{item.context}</p>
+        <p className="break-words [overflow-wrap:anywhere] text-[13px] leading-snug text-foreground"><InlinePlanMarkdown content={item.title} /></p>
         {why && <p className="line-clamp-2 whitespace-pre-wrap break-words text-xs text-muted-foreground">{why}</p>}
         <AnswerBox question={item.title} detail={item.detail} busy={busy} error={error} onAnswer={onAnswer} chips />
         {more > 0 && (

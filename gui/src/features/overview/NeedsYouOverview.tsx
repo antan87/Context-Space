@@ -1,7 +1,8 @@
 import { useId } from 'react';
 import { Link } from 'react-router-dom';
 import { CircleDashed, CircleHelp, CircleX, ListChecks, MessageCircleQuestion, RefreshCw } from 'lucide-react';
-import { Button, Skeleton } from '../../design/index.js';
+import { Button, questionSurface, Skeleton } from '../../design/index.js';
+import { cn } from '../../lib/utils.js';
 import { InlinePlanMarkdown } from '../../components/InlinePlanMarkdown.js';
 import { useChangePlanFile } from '../plan/planFile.js';
 import { AnswerBox } from '../plan/AnswerBox.js';
@@ -25,24 +26,23 @@ function QuestionCard({ item, workspace }: { item: QuestionNeed; workspace?: str
   const why = questionWhy(item.detail);
   const titleId = useId();
   return <li>
-    <div role="group" aria-labelledby={titleId} className={`space-y-2 rounded-lg border px-3 py-2.5 ${urgent
-      ? 'border-[color-mix(in_oklab,var(--state-needs)_40%,transparent)] bg-[color-mix(in_oklab,var(--state-needs)_5%,var(--card))]' : 'border-border bg-card'}`}>
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-        <p className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-          <CircleHelp aria-hidden="true" className={`size-3.5 shrink-0 ${urgent ? 'text-[var(--state-needs)]' : ''}`} />
-          <span className="truncate">{asked}</span>
+    <div role="group" aria-labelledby={titleId} className={cn('space-y-2 px-3 py-2.5', urgent ? questionSurface() : 'rounded-card border border-border bg-card')}>
+      <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1.5">
+        <p className="flex min-w-0 max-w-full items-center gap-1.5 text-xs text-muted-foreground">
+          <CircleHelp aria-hidden="true" className={cn('size-3.5 shrink-0', urgent && 'text-info-foreground')} />
+          <span className="min-w-0 break-words [overflow-wrap:anywhere]">{asked}</span>
         </p>
-        {item.holdsUp.length > 0 && <p className="rounded-full bg-[color-mix(in_oklab,var(--state-needs)_14%,transparent)] px-2 py-0.5 text-xs font-medium text-[var(--state-needs)]">
+        {item.holdsUp.length > 0 && <p className="max-w-full rounded-md bg-info/10 px-2 py-0.5 text-xs font-medium leading-snug text-info-foreground break-words [overflow-wrap:anywhere]">
           Holds up {item.holdsUp.join(', ')}
         </p>}
       </div>
-      <p id={titleId} className="break-words text-[15px] font-medium leading-snug text-foreground"><InlinePlanMarkdown content={item.text} /></p>
+      <p id={titleId} className="break-words [overflow-wrap:anywhere] text-[15px] font-medium leading-snug text-foreground"><InlinePlanMarkdown content={item.text} /></p>
       {why && <p className="line-clamp-4 whitespace-pre-wrap break-words text-xs text-muted-foreground">{why}</p>}
       <AnswerBox
         question={item.text} detail={item.detail} error={change.error?.message}
         onAnswer={(answer) => change.mutateAsync({ type: 'answer', key: item.id, answer, expected: item.text, rev: item.rev, dbId: item.dbId }).then(() => true, () => false)}
       />
-      <Link to={`${base(item.workspaceId)}/board`} className="inline-block text-[12.5px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">Open on the board</Link>
+      <Link to={`${base(item.workspaceId)}/board`} className="inline-flex min-h-6 items-center text-[12.5px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">Open on the board</Link>
     </div>
   </li>;
 }
@@ -50,7 +50,7 @@ function QuestionCard({ item, workspace }: { item: QuestionNeed; workspace?: str
 /** Something else that waits, said in words, linking to where it is acted on. */
 function NeedRow({ item }: { item: Exclude<NeedItem, QuestionNeed> }) {
   const when = 'at' in item ? whenText(item.at) : '';
-  const look = item.kind === 'chat' ? { Icon: MessageCircleQuestion, tone: 'text-[var(--state-needs)]', to: base(item.workspaceId), action: 'Answer in the chat' }
+  const look = item.kind === 'chat' ? { Icon: MessageCircleQuestion, tone: 'text-info-foreground', to: base(item.workspaceId), action: 'Answer in the chat' }
     : item.kind === 'proposal' ? { Icon: CircleDashed, tone: 'text-[var(--state-needs)]', to: `${base(item.workspaceId)}/board`, action: 'Decide on the board' }
       : { Icon: CircleX, tone: 'text-[var(--state-reopened)]', to: `${base(item.workspaceId)}/board`, action: 'Open the board' };
   const line = item.kind === 'chat' ? `${whoName(item.by)} asked in the chat${when ? ` ${when}` : ''}`

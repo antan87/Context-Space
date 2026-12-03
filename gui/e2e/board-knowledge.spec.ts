@@ -223,7 +223,8 @@ test('a news line for a knowledge entry opens Knowledge on it, and one that cann
   const state = await routeKnowledge(page);
   await openBoard(page);
   const newsButton = page.getByTestId('board-now-news');
-  await expect(newsButton).toHaveText('6 new');
+  await expect(newsButton).toHaveText("What's new");
+  await expect(newsButton).toHaveAccessibleName("What's new: 6 changes since you looked");
   await newsButton.click();
   const list = page.getByTestId('board-news-list');
   await list.getByRole('button', { name: new RegExp(`gotcha “${OLDEST}”`) }).click();
@@ -248,7 +249,8 @@ test('a news line for a knowledge entry opens Knowledge on it, and one that cann
   // The entry of a decision that is not in the file any more cannot be named either: the top again
   state.content = knowledgeFile().replace(/### 2026-11-13 — Gemini 4 Hydrogen[^#]*/, '');
   await page.reload();
-  await expect(page.getByTestId('board-now-news')).toHaveText('6 new');
+  await expect(page.getByTestId('board-now-news')).toHaveText("What's new");
+  await expect(page.getByTestId('board-now-news')).toHaveAccessibleName("What's new: 6 changes since you looked");
   await page.getByTestId('board-now-news').click();
   await page.getByTestId('board-news-list').getByRole('button', { name: /decision “Gemini 4 Hydrogen is a main builder”/ }).click();
   await expect(reader(page)).toBeVisible();

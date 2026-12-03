@@ -138,16 +138,6 @@ test.describe('Board, the Assignment card', () => {
     await expect(card(page)).toBeVisible();
   });
 
-  test('says No specs yet and No description yet, with Edit, when the assignment is empty', async ({ page }) => {
-    await routeAssignment(page, { objective: '', documents: [] });
-    await openBoard(page);
-    await expect(main(page)).toContainText('No description yet');
-    await expect(card(page)).toContainText('No specs yet');
-    await expect(card(page).getByRole('button', { name: 'Edit', exact: true })).toBeVisible();
-    await card(page).getByRole('button', { name: 'Edit', exact: true }).click();
-    await expect(description(page)).toBeFocused();
-  });
-
   test('opens a panel with the full description, expected output, stop condition and the specs, and Close returns focus to the card', async ({ page }) => {
     await routeAssignment(page, { expectedOutput: 'A download button on the report page.', stopCondition: 'The export is reviewed.' });
     await openBoard(page);
@@ -739,10 +729,36 @@ test.describe('Board, the Assignment card, in an archived workspace', () => {
     await expect(card(page).getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
   });
 
-  test('an empty assignment shows No description yet without Edit', async ({ page }) => {
+  test('an empty archived assignment shows neither a row nor editing controls', async ({ page }) => {
     await routeAssignment(page, { objective: '', documents: [] });
     await page.goto('/#/workspaces/demo/board');
-    await expect(main(page)).toContainText('No description yet');
-    await expect(card(page).getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
+    await expect(page.getByTestId('board-now-line')).toBeVisible();
+    await viewAtRest(page);
+    await expect(card(page)).toHaveCount(0);
+    await expect(panel(page)).toHaveCount(0);
+  });
+});
+
+test.describe('fd2: empty Assignment row is hidden until content is added', () => {
+  test('draws no Assignment row when objective and specs are empty, and stays reachable via Open plan & sources', async ({ page }) => {
+    await routeAssignment(page, { objective: '', documents: [] });
+    await page.goto('/#/workspaces/demo/board');
+    await expect(page.getByTestId('board-now-line')).toBeVisible();
+    await viewAtRest(page);
+    await expect(card(page)).toHaveCount(0);
+
+    await page.goto('/#/workspaces/demo/overview');
+    await page.getByRole('button', { name: 'Open plan & sources' }).click();
+    await expect(panel(page)).toBeFocused();
+    await expect(panel(page)).toContainText('No description yet.');
+    await expect(panel(page)).toContainText('No specs yet.');
+    await expect(panel(page).getByRole('button', { name: 'Add spec', exact: true })).toBeVisible();
+    await expect(card(page)).toHaveCount(0);
+    await panel(page).getByRole('button', { name: 'Edit', exact: true }).click();
+    await expect(description(page)).toBeFocused();
+    await description(page).fill('Export monthly invoices as CSV');
+    await panel(page).getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(card(page)).toBeVisible();
+    await expect(main(page)).toContainText('Export monthly invoices as CSV');
   });
 });

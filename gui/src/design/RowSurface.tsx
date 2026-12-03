@@ -40,6 +40,13 @@ export function needsSurface(): string {
   return NEEDS_SURFACE;
 }
 
+const QUESTION_SURFACE = 'rounded-card border border-border border-l-3 border-l-info-foreground bg-card';
+
+/** The surface of a question waiting for the person's answer: a neutral hairline card with a 3 px blue rule at its left. */
+export function questionSurface(): string {
+  return QUESTION_SURFACE;
+}
+
 export interface ChipOptions {
   /** The chosen answer: a primary border and an 8 % primary tint. */
   selected?: boolean;

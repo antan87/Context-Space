@@ -84,7 +84,7 @@ import { PlanDraftNotice } from './PlanDraftNotice.js';
 import { BoardNowLine } from './BoardNowLine.js';
 import { finishedAreaOf } from './boardHistory.js';
 import { AssignmentCard } from './AssignmentCard.js';
-import { specTarget } from './assignmentCardView.js';
+import { assignmentCardView, hasAssignmentContent, specTarget } from './assignmentCardView.js';
 import { firstWaiting, newsLines as buildNewsLines, nowLineParts, nowLineTarget, type NewsLine } from './nowLine.js';
 import { findThreadChain } from './boardThread.js';
 import { isCodeWindowOpen } from '../workspace-shell/codeWindowOpen.js';
@@ -1086,21 +1086,33 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
     }, 210);
   }, [setReader, clearJump, setThreadSelectedId]);
 
-  // "Open plan & sources" on the workspace Overview: the plan is the overview level, so the Board leaves the Area it was left in and
-  // closes its reader, then puts the keyboard in the overview. Stepping out returns the keyboard to the Area's own card, which is in
-  // the overview; with nothing to step out of, the overview canvas takes it. Nothing inert is ever the target.
+  // "Open plan & sources" leaves any Area or reader behind. With no saved Assignment row,
+  // the same shortcut reveals the existing editor after the overview becomes interactive.
   const overviewRequest = useBoardOverviewRequest(workspaceId);
-  // The wish for the keyboard is a deadline (from the press), not a flag: it ends with the Board leaving the screen, with stepping into
-  // an Area, and with the person doing anything outside it, so a later visit is never pulled.
+  const emptyAssignment = Boolean(overviewRequest && guidance.data && !hasAssignmentContent(assignmentCardView(guidance.data)));
+  const overviewReady = !stepped && !reader && !areasLoading && (!navSettling || areas.length === 0);
+  const openEmptyAssignment = Boolean(active && overviewRequest && !overviewRequest.request.acted && emptyAssignment
+    && overviewReady && Date.now() - overviewRequest.request.at <= BOARD_OVERVIEW_REQUEST_MS);
+  // A deadline keeps a late chat attachment from taking the keyboard as the plan opens.
   const [overviewFocusUntil, setOverviewFocusUntil] = useState<number | null>(null);
   useEffect(() => {
     if (!overviewRequest || !active) return;
-    boardOverviewRequests.acknowledge(workspaceId, overviewRequest.id);
-    if (Date.now() - overviewRequest.request.at > BOARD_OVERVIEW_REQUEST_MS) return;
+    if (Date.now() - overviewRequest.request.at > BOARD_OVERVIEW_REQUEST_MS) {
+      boardOverviewRequests.acknowledge(workspaceId, overviewRequest.id);
+      return;
+    }
+    if (!emptyAssignment) {
+      if (guidance.isPending) return;
+      boardOverviewRequests.acknowledge(workspaceId, overviewRequest.id);
+    }
     closeReader();
-    if (steppedRef.current) stepOut();
-    else if (!overviewRequest.request.acted) setOverviewFocusUntil(overviewRequest.request.at + BOARD_OVERVIEW_REQUEST_MS);
-  }, [overviewRequest, active, workspaceId, closeReader, stepOut]);
+    if (steppedRef.current?.phase === 'open') stepOut();
+    else if (emptyAssignment) {
+      if (overviewReady) boardOverviewRequests.acknowledge(workspaceId, overviewRequest.id);
+    } else if (!steppedRef.current && !overviewRequest.request.acted) {
+      setOverviewFocusUntil(overviewRequest.request.at + BOARD_OVERVIEW_REQUEST_MS);
+    }
+  }, [overviewRequest, active, workspaceId, emptyAssignment, guidance.isPending, overviewReady, closeReader, stepOut]);
   useEffect(() => {
     if (!active || stepped) setOverviewFocusUntil(null);
   }, [active, stepped]);
@@ -2642,6 +2654,8 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
                   readOnly={readOnly}
                   hidden={Boolean(stepped) || !active}
                   readerOpen={Boolean(reader)}
+                  openEmptyAssignment={openEmptyAssignment}
+                  fallbackFocus={navToggleRef}
                   onOpenSource={(doc, from) => openInReader(specTarget(doc), from)}
                 />
               )}

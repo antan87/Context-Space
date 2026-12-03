@@ -430,4 +430,46 @@ test.describe('the plan in the chat', () => {
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await expect(page.getByRole('group', { name: 'What the AI closed' })).toHaveCount(0);
   });
+
+  test('fd2: AnswerBar and PlanQuestionBar use calm blue styling and never clip long questions under a long Holds up label', async ({ page }) => {
+    await page.setViewportSize({ width: 1100, height: 700 });
+    const longCheckpoint = 'Verify cross-platform checkout settlement reconciliation and multi-currency ledger export before beta launch ' + 'LedgerSettlement'.repeat(8);
+    const longMessage = 'Should we keep archived invoice rows immutable when a late currency rate correction arrives after month-end close, or append an adjustment ledger entry and recalculate the summary totals across all downstream reports? '.repeat(3).trim();
+    await routePlan(page, planFile({
+      checkpoints: [checkpoint(longCheckpoint, { decisions: [decision(longMessage)] })],
+      changes: [{ at: minutesAgo(3), by: 'codex', action: 'added', kind: 'decision', key: 'long-q', text: longMessage }],
+    }));
+    const longFacts = factsBody({ question: true });
+    longFacts.facts.openQuestions = [{ id: 'q-long', timestamp: '2026-10-02T11:00:00.000Z', harness: 'claude', message: longMessage, options: ['Keep immutable', 'Append adjustment'] }];
+    await openChat(page, { facts: longFacts, target: 'claude' });
+
+    const answerBar = page.getByRole('group', { name: 'The AI is waiting for your answer' });
+    await expect(answerBar).toBeVisible();
+    const context = answerBar.getByText(`Holds up ${longCheckpoint}`, { exact: true });
+    await expect(context).toBeVisible();
+    expect(await context.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    const barClass = (await answerBar.getAttribute('class')) ?? '';
+    expect(barClass).toContain('border-l-info-foreground');
+    expect(barClass).not.toContain('state-needs');
+
+    const msgEl = answerBar.locator('p').filter({ hasText: longMessage });
+    const msgMetrics = await msgEl.evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth, sh: el.scrollHeight, ch: el.clientHeight }));
+    expect(msgMetrics.sw).toBeLessThanOrEqual(msgMetrics.cw + 1);
+    expect(msgMetrics.sh).toBeLessThanOrEqual(msgMetrics.ch + 1);
+
+    // Also verify PlanQuestionBar when no chat question is open
+    const emptyFacts = factsBody({ question: false });
+    await page.route('**/api/workspace/feature-x/progress-facts', (route) => route.fulfill({ json: emptyFacts }));
+    await page.reload();
+    const planBar = page.getByRole('group', { name: 'A question in the plan waits for your answer' });
+    await expect(planBar).toBeVisible();
+    await expect(planBar.getByText(`Waits for you · holds up ${longCheckpoint}`, { exact: true })).toBeVisible();
+    const planBarClass = (await planBar.getAttribute('class')) ?? '';
+    expect(planBarClass).toContain('border-l-info-foreground');
+    expect(planBarClass).not.toContain('state-needs');
+    const planMsgEl = planBar.locator('p').filter({ hasText: longMessage });
+    const planMsgMetrics = await planMsgEl.evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth, sh: el.scrollHeight, ch: el.clientHeight }));
+    expect(planMsgMetrics.sw).toBeLessThanOrEqual(planMsgMetrics.cw + 1);
+    expect(planMsgMetrics.sh).toBeLessThanOrEqual(planMsgMetrics.ch + 1);
+  });
 });

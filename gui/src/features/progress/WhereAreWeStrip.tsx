@@ -7,7 +7,7 @@ import { IconButton } from '../../components/ui/icon-button.js';
 import { Popover, PopoverPopup } from '../../components/ui/popover.js';
 import { ApiError } from '../../lib/api/client.js';
 import { focusText as textOf, focusWord, type Focus } from '../plan/focus.js';
-import { chipClass, needsSurface } from '../../design/index.js';
+import { chipClass, questionSurface } from '../../design/index.js';
 import { cn } from '../../lib/utils.js';
 import type { OpenQuestion, ProgressFacts, WorkGuidance } from '../../types.js';
 import { ProgressPanel } from './ProgressPanel.js';
@@ -107,12 +107,12 @@ export interface AnswerBarProps {
 export function AnswerBar({ question, context, earlier, acknowledging, onFill, onAcknowledge, onShowAll }: AnswerBarProps) {
   const options = question.options ?? [];
   return (
-    <div role="group" aria-label="The AI is waiting for your answer" className={cn(needsSurface(), 'mx-2 my-2 flex items-start gap-2.5 py-2 pl-2.25 pr-3')}>
-      <MessageCircleQuestion aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-[var(--state-needs)]" />
+    <div role="group" aria-label="The AI is waiting for your answer" className={cn(questionSurface(), 'mx-2 my-2 flex items-start gap-2.5 py-2 pl-2.25 pr-3')}>
+      <MessageCircleQuestion aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-info-foreground" />
       <div className="min-w-0 flex-1">
-        {context && <p className="mb-0.5 text-[12px] text-muted-foreground">{context}</p>}
+        {context && <p className="mb-1 inline-block max-w-full rounded-md bg-info/10 px-2 py-0.5 text-[12px] font-medium leading-snug text-info-foreground break-words [overflow-wrap:anywhere]">{context}</p>}
         {/* The agent wrote this: plain text only. */}
-        <p className="line-clamp-3 whitespace-pre-wrap break-words text-[13px] leading-snug text-foreground">{question.message}</p>
+        <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-[13px] leading-snug text-foreground">{question.message}</p>
         <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1.5">
           {options.length > 0 && (
             <div role="group" aria-label="Suggested answers" className="flex flex-wrap gap-1.5">

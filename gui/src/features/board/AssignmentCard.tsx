@@ -26,7 +26,7 @@ import {
 import { isCodeWindowOpen } from '../workspace-shell/codeWindowOpen.js';
 import type { WorkDocument, WorkGuidance } from '../../types.js';
 import {
-  OBJECTIVE_LIMIT, SPEC_CHAR_LIMIT, assignmentCardView, assignmentSaveBody, checkObjective, checkSpec, checkSpecFileName, checkSpecText, specSaveBody, specTitleFromFile,
+  OBJECTIVE_LIMIT, SPEC_CHAR_LIMIT, assignmentCardView, assignmentSaveBody, checkObjective, checkSpec, checkSpecFileName, checkSpecText, hasAssignmentContent, specSaveBody, specTitleFromFile,
 } from './assignmentCardView.js';
 
 const PART = 'inline-flex min-h-6 min-w-0 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-[13px] outline-none transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:opacity-50';
@@ -47,10 +47,13 @@ export interface AssignmentCardProps {
   hidden?: boolean;
   /** The reader is open: its Escape comes first, and the panel steps aside for it. */
   readerOpen: boolean;
+  /** The existing Overview shortcut can reveal the panel when there is no compact row. */
+  openEmptyAssignment: boolean;
+  fallbackFocus: { readonly current: HTMLElement | null };
   onOpenSource: (doc: WorkDocument, from: HTMLElement | null) => void;
 }
 
-export function AssignmentCard({ workspaceId, guidance, readOnly = false, hidden = false, readerOpen, onOpenSource }: AssignmentCardProps) {
+export function AssignmentCard({ workspaceId, guidance, readOnly = false, hidden = false, readerOpen, openEmptyAssignment, fallbackFocus, onOpenSource }: AssignmentCardProps) {
   const queryClient = useQueryClient();
   const panelId = useId();
   const queryKey = ['workspace-work', workspaceId];
@@ -127,10 +130,11 @@ export function AssignmentCard({ workspaceId, guidance, readOnly = false, hidden
     if (!open && wasOpen.current && returnFocus.current) {
       returnFocus.current = false;
       const from = opener.current;
-      (from && from.isConnected && from.offsetParent !== null ? from : cardButton.current)?.focus();
+      const fallback = cardButton.current ?? fallbackFocus.current;
+      (from && from.isConnected && from.offsetParent !== null ? from : fallback)?.focus();
     }
     wasOpen.current = open;
-  }, [open, adding]);
+  }, [open, adding, fallbackFocus]);
   // Inside the panel, a button that goes away hands the keyboard to the next thing, not to the page
   useEffect(() => {
     const next = pendingFocus.current;
@@ -146,6 +150,11 @@ export function AssignmentCard({ workspaceId, guidance, readOnly = false, hidden
   // The reader takes the stage: the panel steps aside (no focus is moved: the reader has it)
   useEffect(() => { if (readerOpen) setOpen(false); }, [readerOpen]);
   useEffect(() => { if (hidden) setOpen(false); }, [hidden]);
+  useEffect(() => {
+    if (!openEmptyAssignment) return;
+    opener.current = null;
+    setOpen(true);
+  }, [openEmptyAssignment]);
 
   // Escape with the keyboard nowhere in particular (focus fell to the page when a form closed): the open panel closes. Inside the panel its own
   // handler has it, and the reader, a dialog or the Code window come first.
@@ -320,63 +329,68 @@ export function AssignmentCard({ workspaceId, guidance, readOnly = false, hidden
   const shownChips = view.specs.slice(0, CHIPS_SHOWN);
   const moreChips = view.specs.length - shownChips.length;
   const showEditorHeadline = editing;
+  const showRow = hasAssignmentContent(view);
+
+  if (!showRow && !open) return null;
 
   return (
     <div className={cn('relative z-20 shrink-0', hidden && 'invisible')} inert={hidden ? true : undefined} data-testid="assignment-card-wrap">
-      <div role="region" aria-label="Assignment" data-testid="assignment-card" className="@container flex h-9 shrink-0 items-center gap-1 border-b border-border/50 bg-background px-2">
-        <button
-          ref={cardButton}
-          type="button"
-          data-testid="assignment-card-main"
-          aria-expanded={open}
-          aria-controls={open ? panelId : undefined}
-          aria-label={`Assignment: ${view.hasDescription ? view.firstLine : 'No description yet'}${pending ? '. Unsaved edits' : ''}`}
-          onClick={(event) => (open ? closePanel() : openPanel(event.currentTarget))}
-          className={cn(PART, 'min-w-0 flex-1 shrink justify-start gap-2 overflow-hidden')}
-        >
-          <span className="shrink-0 font-semibold text-foreground">Assignment</span>
-          <span className={cn('min-w-0 truncate', view.hasDescription ? 'text-foreground' : 'text-muted-foreground')}>{view.hasDescription ? view.firstLine : 'No description yet'}</span>
-          {pending && <span className="shrink-0 rounded-sm bg-muted px-1 text-xs text-muted-foreground">Unsaved</span>}
-        </button>
-        {!view.hasDescription && !readOnly && (
-          <button type="button" className={cn(PART, 'font-medium text-foreground')} onClick={(event) => openPanel(event.currentTarget, 'edit')}>Edit</button>
-        )}
-        {view.specs.length === 0 ? (
-          <span className="hidden shrink-0 px-1.5 text-xs text-muted-foreground @[34rem]:inline">No specs yet</span>
-        ) : (
-          <>
-            <div className="hidden min-w-0 max-w-[45%] items-center gap-1 overflow-hidden @[40rem]:flex" aria-label="Specs">
-              {shownChips.map((chip) => {
-                const doc = guidance.documents.find((d) => d.id === chip.id)!;
-                return (
-                  <button
-                    key={chip.id}
-                    type="button"
-                    data-spec-chip={chip.id}
-                    title={`Open the spec: ${chip.title}`}
-                    onClick={(event) => onOpenSource(doc, event.currentTarget)}
-                    className="inline-flex min-h-6 min-w-0 max-w-[11rem] cursor-pointer items-center gap-1 rounded-md border border-border/60 bg-muted/40 px-1.5 text-xs text-foreground outline-none transition-colors hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    <FileText aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
-                    <span className="truncate">{chip.title}</span>
-                  </button>
-                );
-              })}
-              {moreChips > 0 && (
-                <button type="button" className={cn(PART, 'text-xs text-muted-foreground')} onClick={(event) => openPanel(event.currentTarget)}>+{moreChips} more</button>
-              )}
-            </div>
-            <button type="button" data-testid="assignment-specs-count" className={cn(PART, 'text-xs text-muted-foreground @[40rem]:hidden')} onClick={(event) => openPanel(event.currentTarget)}>
-              {view.specs.length === 1 ? '1 spec' : `${view.specs.length} specs`}
-            </button>
-          </>
-        )}
-        {!readOnly && (
-          <button type="button" data-testid="assignment-add-spec" className={cn(PART, 'font-medium text-foreground')} onClick={(event) => openPanel(event.currentTarget, 'add')}>
-            <Plus aria-hidden="true" className="size-3.5" />Add spec
+      {showRow && (
+        <div role="region" aria-label="Assignment" data-testid="assignment-card" className="@container flex h-9 shrink-0 items-center gap-1 border-b border-border/50 bg-background px-2">
+          <button
+            ref={cardButton}
+            type="button"
+            data-testid="assignment-card-main"
+            aria-expanded={open}
+            aria-controls={open ? panelId : undefined}
+            aria-label={`Assignment: ${view.hasDescription ? view.firstLine : 'No description yet'}${pending ? '. Unsaved edits' : ''}`}
+            onClick={(event) => (open ? closePanel() : openPanel(event.currentTarget))}
+            className={cn(PART, 'min-w-0 flex-1 shrink justify-start gap-2 overflow-hidden')}
+          >
+            <span className="shrink-0 font-semibold text-foreground">Assignment</span>
+            <span className={cn('min-w-0 truncate', view.hasDescription ? 'text-foreground' : 'text-muted-foreground')}>{view.hasDescription ? view.firstLine : 'No description yet'}</span>
+            {pending && <span className="shrink-0 rounded-sm bg-muted px-1 text-xs text-muted-foreground">Unsaved</span>}
           </button>
-        )}
-      </div>
+          {!view.hasDescription && !readOnly && (
+            <button type="button" className={cn(PART, 'font-medium text-foreground')} onClick={(event) => openPanel(event.currentTarget, 'edit')}>Edit</button>
+          )}
+          {view.specs.length === 0 ? (
+            <span className="hidden shrink-0 px-1.5 text-xs text-muted-foreground @[34rem]:inline">No specs yet</span>
+          ) : (
+            <>
+              <div className="hidden min-w-0 max-w-[45%] items-center gap-1 overflow-hidden @[40rem]:flex" aria-label="Specs">
+                {shownChips.map((chip) => {
+                  const doc = guidance.documents.find((d) => d.id === chip.id)!;
+                  return (
+                    <button
+                      key={chip.id}
+                      type="button"
+                      data-spec-chip={chip.id}
+                      title={`Open the spec: ${chip.title}`}
+                      onClick={(event) => onOpenSource(doc, event.currentTarget)}
+                      className="inline-flex min-h-6 min-w-0 max-w-[11rem] cursor-pointer items-center gap-1 rounded-md border border-border/60 bg-muted/40 px-1.5 text-xs text-foreground outline-none transition-colors hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <FileText aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
+                      <span className="truncate">{chip.title}</span>
+                    </button>
+                  );
+                })}
+                {moreChips > 0 && (
+                  <button type="button" className={cn(PART, 'text-xs text-muted-foreground')} onClick={(event) => openPanel(event.currentTarget)}>+{moreChips} more</button>
+                )}
+              </div>
+              <button type="button" data-testid="assignment-specs-count" className={cn(PART, 'text-xs text-muted-foreground @[40rem]:hidden')} onClick={(event) => openPanel(event.currentTarget)}>
+                {view.specs.length === 1 ? '1 spec' : `${view.specs.length} specs`}
+              </button>
+            </>
+          )}
+          {!readOnly && (
+            <button type="button" data-testid="assignment-add-spec" className={cn(PART, 'font-medium text-foreground')} onClick={(event) => openPanel(event.currentTarget, 'add')}>
+              <Plus aria-hidden="true" className="size-3.5" />Add spec
+            </button>
+          )}
+        </div>
+      )}
 
       {open && (
         <div

@@ -22,7 +22,7 @@ import { BOARD_SIZE, moreText, type AnswerNode, type BoardDecision, type Checkpo
 import { openCodeWindow } from '../workspace-shell/openRequests.js';
 import {
   Badge, Button, CARD_BRICK as BRICK, CARD_FOCUS, chipClass, Dialog, DialogClose, DialogDescription,
-  DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle, DialogTrigger, FreshDot, Input, needsSurface, StepCheck,
+  DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle, DialogTrigger, FreshDot, Input, questionSurface, StepCheck,
 } from '../../design/index.js';
 import { askCard } from './askText.js';
 import { Anchors, AskCompact, brickPress, hasDragSelection, TITLE_BUTTON } from './cards/cardParts.js';
@@ -112,7 +112,7 @@ function FrameFacts({ data }: { data: CheckpointData }) {
     <div className="mt-1.5 flex h-5 items-center gap-1.5 whitespace-nowrap text-xs text-muted-foreground">
       {data.kind === 'checkpoint' && <Badge className="sm:text-[12.5px]" variant={data.done ? 'success' : 'outline'}>{data.done ? 'Done' : 'Not done'}</Badge>}
       <span>{stepsText(data)}</span>
-      {waiting > 0 && <Badge variant="warning">{waitingText(waiting)}</Badge>}
+      {waiting > 0 && <Badge variant="info">{waitingText(waiting)}</Badge>}
     </div>
     <div aria-hidden="true" className="mt-2 h-1 overflow-hidden rounded-full bg-muted">
       <div className="h-full rounded-full bg-success" style={{ width: `${progress}%` }} />
@@ -450,7 +450,7 @@ function CompactDecisionCard(props: WaitingDecisionCardProps) {
       className="relative nodrag nopan box-border outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 flex flex-col justify-between overflow-hidden rounded-lg border border-border px-2.5 py-[7px] text-foreground"
     >
       <div className="flex items-start gap-2">
-        <CircleHelp aria-hidden="true" className="mt-px size-4 shrink-0 text-warning-foreground" />
+        <CircleHelp aria-hidden="true" className="mt-px size-4 shrink-0 text-info-foreground" />
         <span className="nodrag select-text line-clamp-2 min-w-0 break-words text-[14px] font-medium leading-[18px]" title={plain}>
           <span className="sr-only">Waiting for you: </span>
           <InlinePlanMarkdown content={decision.question} />
@@ -560,11 +560,11 @@ function FullDecisionCard(props: WaitingDecisionCardProps) {
       tabIndex={-1}
       {...answerPressGuard}
       data-testid={`decision-card-${decision.key}`}
-      className={cn('nodrag nopan outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 flex flex-col gap-2 p-2.5 text-foreground transition-colors', needsSurface())}
+      className={cn('nodrag nopan outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 flex flex-col gap-2 p-2.5 text-foreground transition-colors', questionSurface())}
     >
       <div className="flex items-start gap-2">
-        <CircleHelp aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-warning-foreground" />
-        <span className="nodrag select-text text-[12.5px] font-medium leading-snug break-words" title={decision.question}>
+        <CircleHelp aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-info-foreground" />
+        <span className="nodrag min-w-0 select-text text-[12.5px] font-medium leading-snug break-words [overflow-wrap:anywhere]" title={decision.question}>
           <span className="sr-only">Waiting for you: </span>
           <InlinePlanMarkdown content={decision.question} />
         </span>
@@ -742,12 +742,12 @@ function WaitingFrame({ id, data, border, titleId, width }: { id?: string; data:
   const notice = <p role="status" title="The question changed in the plan; your answer was not sent." className={cn('min-w-0 break-words text-[13.5px] leading-[14px] text-muted-foreground', noticeApart ? 'shrink-0 px-3 pb-0.5' : 'ml-1 flex-1')}>Question changed; answer not sent</p>;
   const cpKey = data.checkpointKey ?? (id ? id.replace(/^area:checkpoint:|^checkpoint:/, '') : undefined);
 
-  return <article ref={frame} tabIndex={-1} aria-labelledby={titleId} className={cn('flex h-full w-full flex-col overflow-hidden text-card-foreground', data.waiting.length > 0 ? needsSurface() : cn('rounded-card border bg-card', border))}>
+  return <article ref={frame} tabIndex={-1} aria-labelledby={titleId} className={cn('flex h-full w-full flex-col overflow-hidden text-card-foreground', data.waiting.length > 0 ? questionSurface() : cn('rounded-card border bg-card', border))}>
     <Anchors />
     <header className="flex h-8 shrink-0 items-center gap-1.5 px-3 pt-1" style={pagerRoom ? { paddingRight: pagerRoom } : undefined}>
       {data.waiting.length > 0 ? (
         <>
-          <span aria-hidden="true" className="size-2 rounded-full bg-state-needs" />
+          <span aria-hidden="true" className="size-2 rounded-full bg-info-foreground" />
           <h2 id={titleId} className="shrink-0 whitespace-nowrap text-[13.5px] font-semibold leading-5 text-foreground">Waits for you</h2>
         </>
       ) : (
@@ -963,7 +963,7 @@ export function BoardCheckpoint({ id, data, width }: NodeProps<CheckpointNode>) 
       {data.waiting.map((decision) => (
         <WaitingDecisionCard key={decision.key} decision={decision} onAnswer={handleAnswer} checkpoint={data.kind === 'checkpoint' ? data.title : undefined} />
       ))}
-      {data.moreWaiting > 0 && <li className="flex items-center gap-1.5 px-3 text-[12.5px] text-muted-foreground" style={{ height: BOARD_SIZE.moreRow }}><span aria-hidden="true" className="size-2 rounded-full bg-state-needs" />+{data.moreWaiting} more waiting</li>}
+      {data.moreWaiting > 0 && <li className="flex items-center gap-1.5 px-3 text-[12.5px] text-muted-foreground" style={{ height: BOARD_SIZE.moreRow }}><span aria-hidden="true" className="size-2 rounded-full bg-info-foreground" />+{data.moreWaiting} more waiting</li>}
     </ul>}
     {!data.waitingOnly && <div className="nowheel min-h-0 flex-1 overflow-y-auto px-3">
       <ul>
@@ -1623,7 +1623,7 @@ export function BoardArea({ id, data }: NodeProps<AreaNode>) {
               ) : null
             )}
             {/* The plan's own Area is titled Plan, so it carries no "Plan" chip as well */}
-            {waiting > 0 && <Badge variant="warning" className="board-area-badge sm:h-5 sm:text-[13.5px]">{waitingText(waiting)}</Badge>}
+            {waiting > 0 && <Badge variant="info" className="board-area-badge sm:h-5 sm:text-[13.5px]">{waitingText(waiting)}</Badge>}
             <ChevronRight aria-hidden="true" className="ml-auto size-4 shrink-0 text-muted-foreground" />
           </span>
 
@@ -1878,8 +1878,8 @@ export function BoardAreaRow({ id, data, width }: NodeProps<AreaRowNode>) {
       {/* Tier 2: Waits for you, with the question's first words */}
       {data.tier === 2 && waitingTextValue && (
         rowLayout.showSecondary ? (
-          <span className="min-w-0 max-w-[24ch] shrink-[100] truncate text-xs font-medium text-state-needs" title={waitingTextValue}>
-            <span aria-hidden="true" className="mr-1 inline-block size-1.5 rounded-full bg-state-needs" />
+          <span className="min-w-0 max-w-[24ch] shrink-[100] truncate text-xs font-medium text-info-foreground" title={waitingTextValue}>
+            <span aria-hidden="true" className="mr-1 inline-block size-1.5 rounded-full bg-info-foreground" />
             {waitingTextValue}
           </span>
         ) : (
@@ -1922,8 +1922,8 @@ export function BoardAreaRow({ id, data, width }: NodeProps<AreaRowNode>) {
       {/* "Next up" is said on the Now line only; a row says Now or Last worked on */}
       {!data.done && data.current && !isStepless(data.kind) && areaFocusWord(data) !== 'Next up' && <span className={cn('shrink-0 whitespace-nowrap text-xs font-medium', data.nowSet ? 'text-state-now' : 'text-muted-foreground')}>{areaFocusWord(data)}</span>}
       {data.waitingCount > 0 && (data.tier !== 2 || !rowLayout.showSecondary) && (
-        <span aria-hidden="true" title={waitingText(data.waitingCount)} className="flex shrink-0 items-center gap-1 whitespace-nowrap text-xs font-medium text-state-needs">
-          <span className="size-1.5 shrink-0 rounded-full bg-state-needs" />Waiting
+        <span aria-hidden="true" title={waitingText(data.waitingCount)} className="flex shrink-0 items-center gap-1 whitespace-nowrap text-xs font-medium text-info-foreground">
+          <span className="size-1.5 shrink-0 rounded-full bg-info-foreground" />Waiting
         </span>
       )}
       <QuestionCount id={id} data={data} />
@@ -2125,8 +2125,8 @@ export function BoardAreaMini({ id, data, width, height }: NodeProps<AreaMiniNod
   const status = (
     <>
       {data.tier === 2 && (data.waitingQuestion || data.waitingCount > 0) && (statusLine || !data.waitingQuestion || secondLine.subtitle) && (
-        <span aria-hidden="true" data-area-subtitle={statusLine ? undefined : ''} title={data.waitingQuestion ?? waitingText(data.waitingCount)} style={!statusLine && data.waitingQuestion ? { maxWidth: secondLine.subtitleMax + 10 } : undefined} className="flex min-w-0 max-w-[22ch] items-center gap-1 text-xs font-medium leading-4 text-state-needs">
-          <span className="size-1.5 shrink-0 rounded-full bg-state-needs" />
+        <span aria-hidden="true" data-area-subtitle={statusLine ? undefined : ''} title={data.waitingQuestion ?? waitingText(data.waitingCount)} style={!statusLine && data.waitingQuestion ? { maxWidth: secondLine.subtitleMax + 10 } : undefined} className="flex min-w-0 max-w-[22ch] items-center gap-1 text-xs font-medium leading-4 text-info-foreground">
+          <span className="size-1.5 shrink-0 rounded-full bg-info-foreground" />
           <span className="min-w-0 truncate">{data.waitingQuestion ?? 'Waiting'}</span>
         </span>
       )}
@@ -2161,8 +2161,8 @@ export function BoardAreaMini({ id, data, width, height }: NodeProps<AreaMiniNod
         </span>
       )}
       {data.tier !== 2 && data.waitingCount > 0 && (
-        <span aria-hidden="true" title={waitingText(data.waitingCount)} className="flex shrink-0 items-center gap-1 whitespace-nowrap text-xs font-medium leading-4 text-state-needs">
-          <span className="size-1.5 shrink-0 rounded-full bg-state-needs" />Waiting
+        <span aria-hidden="true" title={waitingText(data.waitingCount)} className="flex shrink-0 items-center gap-1 whitespace-nowrap text-xs font-medium leading-4 text-info-foreground">
+          <span className="size-1.5 shrink-0 rounded-full bg-info-foreground" />Waiting
         </span>
       )}
     </>

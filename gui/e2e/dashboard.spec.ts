@@ -23,7 +23,7 @@ test.describe('Redesigned ContextSpace shell', () => {
     },
   });
 
-  test('says what needs you across the workspaces, answers a question in place, then the changes to review and the recent work', async ({ page }) => {
+  test('says what needs you across the workspaces, answers a question in place, then the changes to review and the recent work', async ({ page }, testInfo) => {
     const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
     const asked: string[] = [];
     const answered: unknown[] = [];
@@ -80,7 +80,7 @@ test.describe('Redesigned ContextSpace shell', () => {
     await expect(page.getByRole('region', { name: 'Overview totals' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: /Open workspace/ })).toHaveCount(0);
     await expect(page.getByText('Assistant launchers')).toHaveCount(0);
-    await page.screenshot({ path: 'test-results/overview-needs-you.png', fullPage: true });
+    await page.screenshot({ path: testInfo.outputPath('overview-needs-you.png'), fullPage: true });
 
     await question.getByRole('button', { name: 'Yes, all of them' }).click();
     const box = question.getByRole('textbox', { name: 'Your answer to Should archived reports be exported?' });
@@ -104,6 +104,63 @@ test.describe('Redesigned ContextSpace shell', () => {
     fail = false;
     await needs.getByRole('button', { name: 'Try again' }).click();
     await expect(needs).toContainText('Nothing needs you right now.');
+  });
+
+  test('fd2: calm question card with a long Holds up label never clips the question and keeps half-typed answers across polls', async ({ page }) => {
+    await page.clock.install();
+    const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+    const longHoldsUp = 'Verify cross-platform checkout settlement reconciliation and multi-currency ledger export before external beta launch ' + 'LedgerSettlement'.repeat(20);
+    const longQuestion = 'Should archived invoice settlement rows remain immutable when a downstream currency rate adjustment arrives after month-end close, or should we generate a compensating entry?';
+    let holder = longHoldsUp;
+    await page.route('**/api/needs-you?*', (route) => {
+      return route.fulfill({ json: { workspaces: [{
+        workspaceId: 'feature-x',
+        questions: [{
+          id: 'Q-LONG',
+          title: longQuestion,
+          holdsUp: [holder],
+          detail: 'Suggested answers: Keep immutable · Compensating entry',
+          askedBy: 'codex',
+          at: minutesAgo(12),
+        }],
+        proposals: [],
+        failedChecks: [],
+        closedByAi: [],
+      }] } });
+    });
+
+    for (const [width, height] of [[1100, 700], [1280, 800], [1440, 900]] as const) {
+      await page.setViewportSize({ width, height });
+      await page.goto('/');
+      const needs = page.getByRole('region', { name: /^Needs you/ });
+      const card = needs.getByRole('group', { name: longQuestion });
+      await expect(card).toBeVisible();
+      const holdsUp = card.getByText(`Holds up ${longHoldsUp}`);
+      await expect(holdsUp).toBeVisible();
+      // Neither the Holds up chip nor the question text is clipped horizontally or vertically
+      const chipMetrics = await holdsUp.evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth, sh: el.scrollHeight, ch: el.clientHeight }));
+      expect(chipMetrics.sw, `chip width at ${width}x${height}`).toBeLessThanOrEqual(chipMetrics.cw + 1);
+      expect(chipMetrics.sh, `chip height at ${width}x${height}`).toBeLessThanOrEqual(chipMetrics.ch + 1);
+
+      const questionEl = card.locator('p').filter({ hasText: longQuestion });
+      const qMetrics = await questionEl.evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth, sh: el.scrollHeight, ch: el.clientHeight }));
+      expect(qMetrics.sw, `question width at ${width}x${height}`).toBeLessThanOrEqual(qMetrics.cw + 1);
+      expect(qMetrics.sh, `question height at ${width}x${height}`).toBeLessThanOrEqual(qMetrics.ch + 1);
+      const [chipBox, cardBox] = await Promise.all([holdsUp.boundingBox(), card.boundingBox()]);
+      expect(chipBox!.x + chipBox!.width, `chip stays inside the card at ${width}x${height}`).toBeLessThanOrEqual(cardBox!.x + cardBox!.width);
+      await expect(card).toHaveClass(/border-l-info-foreground/);
+      await expect(holdsUp).toHaveClass(/text-info-foreground/);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    }
+
+    // Half-typed answer survives a poll/refetch of /api/needs-you
+    const card = page.getByRole('region', { name: /^Needs you/ }).getByRole('group', { name: longQuestion });
+    const box = card.getByRole('textbox', { name: `Your answer to ${longQuestion}` });
+    await box.fill('Half-typed answer still in progress');
+    holder = 'Revised checkpoint';
+    await page.clock.fastForward(31_000);
+    await expect(card.getByText('Holds up Revised checkpoint')).toBeVisible();
+    await expect(box).toHaveValue('Half-typed answer still in progress');
   });
 
   test('navigates to the workspaces master-detail and opens a workspace via deep link', async ({ page }) => {
