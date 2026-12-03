@@ -3426,7 +3426,7 @@ test.describe('DC3 document sharing', () => {
   test('keeps expansion and the document open on Escape, and keeps the Split menu within the reader', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.addInitScript(() => {
-      localStorage.removeItem('ctxspace_sidebar_docked_v1');
+      localStorage.setItem('ctxspace_sidebar_docked_v1', 'false');
       localStorage.setItem('contextspace_chat_layout_v1', JSON.stringify({ hidden: false, percent: 48 }));
     });
     await stubShareClipboardAndPrint(page);

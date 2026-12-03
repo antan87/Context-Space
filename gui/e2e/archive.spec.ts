@@ -114,7 +114,7 @@ test('archive previews what happens, parks unmerged work on request, and restore
   const sidebar = page.getByRole('complementary').first();
   await expect(sidebar.getByText('No active workspaces')).toBeVisible();
   await sidebar.getByRole('button', { name: 'Archived (1)' }).click();
-  await expect(sidebar.getByRole('link', { name: /Invoice speed-up/ })).toBeVisible();
+  await expect(sidebar.locator('[data-sidebar-workspaces]').getByRole('link', { name: /Invoice speed-up/ })).toBeVisible();
 
   // A deep link to a working section lands on the record; the plan cannot be edited.
   await page.goto('/#/workspaces/demo/sessions');

@@ -156,8 +156,8 @@ test.describe('the sidebar', () => {
     await expect(importer).toContainText('Waiting for you');
     // What it asked, rather than the goal, while it waits.
     await expect(importer).toContainText('Which file format?');
-    await expect(sidebar(page).getByRole('link', { name: /^Faster search/ })).toContainText('Make search answer in under 100 ms');
-    await expect(sidebar(page).getByRole('link', { name: /^Faster search/ })).not.toContainText('In progress');
+    await expect(session(page, 'alpha')).toContainText('Make search answer in under 100 ms');
+    await expect(session(page, 'alpha')).not.toContainText('In progress');
     const login = sidebar(page).getByRole('link', { name: /^Login bug/ });
     await expect(login).toContainText('delta');
     await expect(login).toContainText('0 repos');

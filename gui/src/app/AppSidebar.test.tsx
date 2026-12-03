@@ -7,14 +7,17 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { AppSidebar } from './AppSidebar.js';
 import { RepositoriesToggle } from './WorkspaceRepositories.js';
 import { floatingChatStore } from '../features/chat/floatingChatStore.js';
+import { RUNNING_TERMINALS_KEY } from '../features/chat/useRunningTerminals.js';
+import type { RunningTerminal } from '../features/terminal/client.js';
 import type { Feature } from '../types.js';
 
 const originalDocument = globalThis.document;
 const originalWindow = globalThis.window;
 
 const storage = new Map<string, string>();
-// Which media queries match: none (a wide desktop) unless a test sets it.
-let matchesQuery: (query: string) => boolean = () => false;
+// A wide desktop unless a test sets another viewport.
+const wideDesktop = (query: string) => query.includes('min-width: 1000px');
+let matchesQuery = wideDesktop;
 const DOCKED_KEY = 'ctxspace_sidebar_docked_v1';
 
 const localStorageMock = {
@@ -52,7 +55,7 @@ afterAll(() => {
 
 beforeEach(() => {
   storage.clear();
-  matchesQuery = () => false;
+  matchesQuery = wideDesktop;
   // Most of these are about the full list, which is only on screen once it is docked.
   storage.set(DOCKED_KEY, 'true');
   floatingChatStore.removeTab('feat/alpha');
@@ -80,10 +83,15 @@ const mockWorkspaces: Feature[] = [
   },
 ];
 
-function renderSidebar(props: Partial<Parameters<typeof AppSidebar>[0]> = {}, initialPath = '/workspaces/feat%2Falpha') {
+function renderSidebar(
+  props: Partial<Parameters<typeof AppSidebar>[0]> = {},
+  initialPath = '/workspaces/feat%2Falpha',
+  terminals?: RunningTerminal[],
+) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
+  if (terminals) queryClient.setQueryData(RUNNING_TERMINALS_KEY, terminals);
 
   return renderToStaticMarkup(
     createElement(
@@ -102,6 +110,24 @@ function renderSidebar(props: Partial<Parameters<typeof AppSidebar>[0]> = {}, in
     )
   );
 }
+
+describe('AppSidebar - Recent status', () => {
+  it.each([
+    { state: 'idle', attached: true, recentOutput: false, status: /Opened \d{2}:\d{2}/ },
+    { state: 'closing', attached: false, recentOutput: true, status: /Opened \d{2}:\d{2}/ },
+    { state: 'working', attached: true, recentOutput: true, status: /AI working/ },
+  ])('shows the correct status for a $state CLI', ({ attached, recentOutput, status }) => {
+    const now = Date.now();
+    const route = '/workspaces/feat%2Falpha/board';
+    const html = renderSidebar({ places: new Map([['feat/alpha', { route, openedAt: now }]]) }, route, [{
+      id: 'terminal-alpha', workspace: 'feat/alpha', target: 'codex', label: 'Codex', cwd: '/path/to/alpha',
+      state: 'running', attached, startedAt: new Date(now - 60_000).toISOString(),
+      lastOutputAt: new Date(now - (recentOutput ? 1_000 : 60_000)).toISOString(),
+    }]);
+    const recent = html.match(/<section aria-label="Recent workspaces".*?<\/section>/)?.[0];
+    expect(recent).toMatch(status);
+  });
+});
 
 describe('RepositoriesToggle', () => {
   it('renders a button with size-6 and GitBranch icon', () => {
@@ -198,7 +224,7 @@ describe('AppSidebar - Open Sessions and Close Controls', () => {
   });
 
   it('renders discoverable close button in rail mode for active session', () => {
-    storage.delete(DOCKED_KEY);
+    storage.set(DOCKED_KEY, 'false');
     floatingChatStore.openCli('feat/alpha');
     floatingChatStore.addTab('feat/beta');
 
@@ -359,8 +385,8 @@ describe('AppSidebar - Administration', () => {
 
 
 describe('AppSidebar - rail, sheet and dock', () => {
-  it('is the slim rail by default, with Jump to among its icons', () => {
-    storage.clear();
+  it('keeps a saved rail choice, with Jump to among its icons', () => {
+    storage.set(DOCKED_KEY, 'false');
     const html = renderSidebar({}, '/overview');
 
     expect(html).toContain('data-sidebar="rail"');
@@ -374,14 +400,15 @@ describe('AppSidebar - rail, sheet and dock', () => {
   });
 
   it('mounts the Jump to dialog once, in the rail too, so the shortcut works there', () => {
-    storage.clear();
+    storage.set(DOCKED_KEY, 'false');
     const html = renderSidebar({}, '/overview');
 
     expect(html.match(/<dialog/g)).toHaveLength(1);
     expect(html).toContain('aria-labelledby="quick-switch-title"');
   });
 
-  it('docks the full list once pinned, and offers to collapse it', () => {
+  it('docks the full list on a first wide visit, and offers to collapse it', () => {
+    storage.clear();
     const html = renderSidebar({}, '/overview');
 
     expect(html).toContain('data-sidebar="full"');
@@ -395,11 +422,11 @@ describe('AppSidebar - rail, sheet and dock', () => {
     storage.clear();
     storage.set('ctxspace_sidebar_collapsed', 'false');
 
-    expect(renderSidebar({}, '/overview')).toContain('data-sidebar="rail"');
+    expect(renderSidebar({}, '/overview')).toContain('data-sidebar="full"');
   });
 
   it('never docks in a narrow window, even when it was pinned on a wide one', () => {
-    matchesQuery = (query) => query.includes('min-width: 768px');
+    matchesQuery = () => false;
     const html = renderSidebar({}, '/overview');
 
     expect(html).toContain('data-sidebar="rail"');

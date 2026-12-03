@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { archivedTabs, defaultWorkspaceTarget, isArchivedWorkspace, jumpTargets, workspacesForList } from './workspaceList.js';
+import { recordWorkspacePlace } from '../features/workspace-shell/workspacePlaces.js';
+import { archivedTabs, defaultWorkspaceTarget, isArchivedWorkspace, jumpTargets, matchesJumpQuery, recentWorkspaces, sortWorkspaces, workspacesForList } from './workspaceList.js';
 
 const workspace = (branchName: string, extra: Record<string, unknown> = {}) => ({
   branchName, name: branchName, description: '', repos: [] as string[], ...extra,
@@ -22,17 +23,17 @@ describe('isArchivedWorkspace', () => {
 describe('jumpTargets', () => {
   it('puts active workspaces first, keeps each group in its order, and marks the archived ones', () => {
     const second = workspace('feat/second', { repos: ['/dev/a', '/dev/b'] });
-    const targets = jumpTargets([archived, active, second]);
+    const targets = jumpTargets([archived, active, second], '/overview', new Map());
 
-    expect(targets.map((target) => target.route)).toEqual(['/workspaces/feat%2Falpha', '/workspaces/feat%2Fsecond', '/workspaces/feat%2Fold-beta']);
+    expect(targets.map((target) => target.route)).toEqual(['/workspaces/feat%2Falpha/plan', '/workspaces/feat%2Fsecond/plan', '/workspaces/feat%2Fold-beta/plan']);
     expect(targets[2]!.detail).toMatch(/^Archived · /);
     expect(targets[0]!.detail).not.toMatch(/Archived/);
     expect(targets[1]!.detail).toBe('2 repositories · feat/second');
   });
 
   it('is found by typing "archived" in the detail, and handles an empty list', () => {
-    expect(jumpTargets([active, archived]).filter((target) => `${target.title} ${target.detail}`.toLowerCase().includes('archived'))).toHaveLength(1);
-    expect(jumpTargets([])).toEqual([]);
+    expect(jumpTargets([active, archived], '/overview', new Map()).filter((target) => `${target.title} ${target.detail}`.toLowerCase().includes('archived'))).toHaveLength(1);
+    expect(jumpTargets([], '/overview', new Map())).toEqual([]);
   });
 });
 
@@ -59,6 +60,40 @@ describe('workspacesForList', () => {
     expect(workspacesForList(all, false, 'nowhere')).toEqual([]);
     expect(workspacesForList([{ branchName: 'bare', description: undefined, name: undefined, repos: undefined } as never], false, 'bare')).toHaveLength(1);
     expect(workspacesForList([], true, '')).toEqual([]);
+  });
+});
+
+describe('workspace recency and search', () => {
+  const oldest = { ...active, createdAt: '2026-09-10' };
+  const middle = { ...workspace('middle'), createdAt: '2026-09-11' };
+  const secondNewest = { ...workspace('second-newest'), createdAt: '2026-09-19' };
+  const newest = { ...workspace('newest'), createdAt: '2026-09-20' };
+  const workspaces = [newest, oldest, middle, secondNewest];
+  const places = recordWorkspacePlace(
+    recordWorkspacePlace(new Map(), '/workspaces/middle/chat', 10),
+    '/workspaces/feat%2Falpha/board', 10,
+  );
+
+  it('orders visits first, then unvisited workspaces by creation date, and leaves explicit sorts available', () => {
+    expect(sortWorkspaces(workspaces, 'opened-desc', places, {})).toEqual([oldest, middle, newest, secondNewest]);
+    expect(sortWorkspaces(workspaces, 'opened-desc', new Map(), {})).toEqual([newest, secondNewest, middle, oldest]);
+    expect(sortWorkspaces(workspaces, 'created-asc', places, {})).toEqual([oldest, middle, secondNewest, newest]);
+    expect(workspaces).toEqual([newest, oldest, middle, secondNewest]);
+  });
+
+  it('limits Recent and skips visits to workspaces that are absent from the list', () => {
+    const withDeleted = recordWorkspacePlace(places, '/workspaces/deleted/chat', 11);
+    expect(recentWorkspaces(workspaces, withDeleted, 1)).toEqual([oldest]);
+    expect(recentWorkspaces(workspaces, withDeleted, 8)).toEqual([oldest, middle]);
+    expect(recentWorkspaces(workspaces, new Map(), 6)).toEqual([]);
+  });
+
+  it('finds words in the display name and description in any order, including for named workspaces', () => {
+    const [target] = jumpTargets([oldest], '/overview', places);
+    const searchable = target!.title + ' ' + target!.description;
+    expect(matchesJumpQuery(searchable, 'EXPORT   alpha Invoice')).toBe(true);
+    expect(matchesJumpQuery(searchable, 'export missing')).toBe(false);
+    expect(target!.route).toBe('/workspaces/feat%2Falpha/board');
   });
 });
 

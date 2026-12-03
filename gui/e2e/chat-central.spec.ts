@@ -381,18 +381,19 @@ test.describe('workspaces are switched from inside the chat', () => {
     await expect(session(page, 'beta')).toContainText('beta');
   });
 
-  test('switching keeps the part you are reading, now for the other workspace', async ({ page }) => {
+  test('switching returns each workspace to the part last read there', async ({ page }) => {
     await page.goto('/#/workspaces/beta/chat');
     await expect(session(page, 'beta')).toBeVisible();
     await page.goto('/#/workspaces/alpha/board');
     await expect(chatOf(page)).toBeVisible();
     await session(page, 'beta').click();
-    await expect(page).toHaveURL(/#\/workspaces\/beta\/board$/);
+    await expect(page).toHaveURL(/#\/workspaces\/beta\/chat$/);
     await expect(session(page, 'beta')).toHaveAttribute('aria-current', 'page');
-    await expect(page.getByRole('region', { name: 'Board', exact: true })).toBeVisible();
+    await expect(chatOf(page)).toBeVisible();
     await session(page, 'alpha').click();
     await expect(page).toHaveURL(/#\/workspaces\/alpha\/board$/);
     await expect(session(page, 'alpha')).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByRole('region', { name: 'Board', exact: true })).toBeVisible();
   });
 });
 

@@ -15,8 +15,8 @@ export type MockDataOptions = {
   harnessesData: any;
   workflowsTemplatesData: any;
   servicesData: any;
-  /** The full sidebar starts docked beside the page, as most specs expect. False starts on the slim rail, the app's default. */
-  sidebarDocked: boolean;
+  /** Seed the dock or rail choice. Null leaves storage empty so the app chooses its default. */
+  sidebarDocked: boolean | null;
 };
 
 export const test = base.extend<MockDataOptions & { setupMocks: void }>({
@@ -102,12 +102,13 @@ export const test = base.extend<MockDataOptions & { setupMocks: void }>({
     const json = (body: unknown) => async (route: Route) =>
       route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
 
-    // Most specs drive the full sidebar, which the app only docks once pinned. Seeded on the first load of a tab only, so a
-    // spec that pins or collapses it keeps that choice through a reload.
+    // Seed on the first load of a tab, so a spec that pins or collapses the sidebar keeps its choice through a reload.
     await page.addInitScript((docked) => {
       if (window !== window.top) return;
       try {
-        if (docked && !sessionStorage.getItem('e2e-sidebar-seeded')) localStorage.setItem('ctxspace_sidebar_docked_v1', 'true');
+        if (docked !== null && !sessionStorage.getItem('e2e-sidebar-seeded') && localStorage.getItem('ctxspace_sidebar_docked_v1') === null) {
+          localStorage.setItem('ctxspace_sidebar_docked_v1', String(docked));
+        }
         sessionStorage.setItem('e2e-sidebar-seeded', '1');
       } catch { /* no storage */ }
     }, sidebarDocked);

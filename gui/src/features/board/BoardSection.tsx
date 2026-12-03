@@ -5,10 +5,14 @@ import { describeOpener, type OpenerTarget } from '../workspace-shell/openReques
 import type { LineRange } from './lineNotes.js';
 import type { AskLine } from './askText.js';
 import { useOpenFileReference } from '../workspace-shell/useOpenFileReference.js';
+import { parseWorkspacePath } from '../chat/chatRoute.js';
+import { boardPlaceOf, boardPlacePath } from '../workspace-shell/workspacePlaces.js';
+import type { RememberBoardPlace } from '../workspace-shell/useWorkspacePlaces.js';
 import '@xyflow/react/dist/style.css';
 
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { Background, BackgroundVariant, ConnectionMode, MarkerType, ReactFlow, type DefaultEdgeOptions, type NodeTypes, type ReactFlowInstance } from '@xyflow/react';
 import { Archive, ChevronLeft, Code2, Kanban, ListPlus, Plus, RefreshCw, StickyNote } from 'lucide-react';
 
@@ -53,8 +57,8 @@ import {
 import { addNoteChange, boardKey, deleteNoteChange, isBoardAreaId, updateNoteChange, useBoard, useChangeBoard, useWorkspaceFiles, workspaceFilesKey } from './boardData.js';
 import { isNoteConflict } from './noteConflict.js';
 import { questionsKey, useQuestions } from './questionsData.js';
-import { isAnswerCardId, refreshRequest } from './questionsArea.js';
-import { formatWorkspaceFileCounts } from './workspaceFilesArea.js';
+import { isAnswerCardId, isQuestionAreaId, refreshRequest } from './questionsArea.js';
+import { FILES_AREA_ID, formatWorkspaceFileCounts } from './workspaceFilesArea.js';
 import { NoteDialog, type NoteDialogProps } from './NoteDialog.js';
 import { fileTitle, readerDock } from './boardDock.js';
 import { boardEdges, isPicturePath, oneLinePerPair, pictureName, type BoardNode } from './boardLayout.js';
@@ -243,7 +247,19 @@ function useLayoutElementSize(element: HTMLElement | null): { width: number; hei
 const nodeHolds = (node: BoardNode): string[] | undefined =>
   node.type === 'fold' || node.type === 'more' || node.type === 'pager' || node.type === 'step' ? node.data.holds : node.type === 'lane' ? node.data.group?.holds : undefined;
 
-export function BoardSection({ workspaceId, workspacePath, active, panelActions, readOnly = false, askInCLI }: { workspaceId: string; workspacePath?: string; active: boolean; panelActions?: ReactNode; readOnly?: boolean; askInCLI?: (context: string | AskLine, range?: LineRange) => void }) {
+export function BoardSection({ workspaceId, workspacePath, active, panelActions, readOnly = false, askInCLI, rememberPlace }: {
+  workspaceId: string;
+  workspacePath?: string;
+  active: boolean;
+  panelActions?: ReactNode;
+  readOnly?: boolean;
+  askInCLI?: (context: string | AskLine, range?: LineRange) => void;
+  rememberPlace?: RememberBoardPlace;
+}) {
+  const { pathname, search, state } = useLocation();
+  const navigateTo = useNavigate();
+  const address = pathname + search;
+  const handledPlace = useRef<string | null>(null);
   const plan = usePlanFile(workspaceId);
   const guidance = useWorkGuidance(workspaceId);
   const news = useWhatsNew(workspaceId);
@@ -328,6 +344,20 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
     () => buildBoardAreas({ plan: planView, documents, news: boardNewsView, board, workspaceFiles, questions, showArchived, focusNow: built.at }).map((area) => (area.data.current && changes.repos.length > 0 ? { ...area, uncommitted: changes.repos } : area)),
     [planView, documents, boardNewsView, board, workspaceFiles, questions, showArchived, changes.repos, built.at],
   );
+
+  // Local Board moves have no browser-history entry. Save the place on navigation instead of on data refresh.
+  const rememberArea = useCallback((areaId?: string, rowId?: string | null) => {
+    if (!active) return;
+    handledPlace.current = address;
+    if (!areaId) {
+      rememberPlace?.(workspaceId);
+      return;
+    }
+    const area = areas.find((entry) => entry.id === areaId);
+    if (!area) return;
+    const step = rowId?.startsWith('row:step:') ? rowId.slice('row:step:'.length) : undefined;
+    rememberPlace?.(workspaceId, { id: area.id, name: area.data.title, step });
+  }, [active, address, areas, rememberPlace, workspaceId]);
 
   // Plane 0 (Overview) elements
   const [stageContainer, setStageContainer] = useState<HTMLDivElement | null>(null);
@@ -754,6 +784,7 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
   const goBackOnBoard = useCallback(() => {
     const target = backBoardTarget(boardTrailRef.current);
     if (!target) return;
+    rememberArea(target.level === 'overview' ? undefined : target.level, target.openRow);
 
     setBoardTrail((curr) => backBoardTrail(curr));
     boardBackFocus.current = target.focus ?? null;
@@ -818,12 +849,13 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
           : { areaId: target.level, origin: '50% 50%', phase: 'open' },
       );
     }
-  }, [clearJump, setReader, setThreadSelectedId, chooseTab, setFoldOpen]);
+  }, [clearJump, setReader, setThreadSelectedId, chooseTab, setFoldOpen, rememberArea]);
 
   const boardBackTarget = backBoardTarget(boardTrail);
   const boardBackLabel = boardBackTarget ? backBoardLabel(boardBackTarget) : null;
 
   const jumpToArea = useCallback((areaId: string) => {
+    rememberArea(areaId);
     clearJump();
     invalidateReferenceIntent();
     setNarrowNavOpen(false);
@@ -856,13 +888,14 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
         ? curr
         : { areaId, origin, phase: 'open' },
     );
-  }, [clearJump, reader, setReader, setNarrowNavOpen, overviewNodes, stageContainer, stageSize, setThreadSelectedId, takeOverview]);
+  }, [clearJump, reader, setReader, setNarrowNavOpen, overviewNodes, stageContainer, stageSize, setThreadSelectedId, takeOverview, rememberArea]);
 
   const jumpToItem = useCallback((item: Pick<NavItem, 'areaId' | 'nodeId' | 'readerTarget'>, openReader?: boolean, lightOnly?: boolean) => {
     if (item.nodeId === null) {
       jumpToArea(item.areaId);
       return;
     }
+    rememberArea(item.areaId, item.nodeId);
     setNarrowNavOpen(false);
     invalidateReferenceIntent();
     // A jump that does not open the reader closes it, or the card would be behind it; one into another Area closes the old Area's reader too
@@ -904,7 +937,7 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
         ? curr
         : { areaId: item.areaId, origin, phase: 'open' },
     );
-  }, [jumpToArea, stepped, setReader, setNarrowNavOpen, overviewNodes, stageContainer, stageSize, takeOverview]);
+  }, [jumpToArea, stepped, setReader, setNarrowNavOpen, overviewNodes, stageContainer, stageSize, takeOverview, rememberArea]);
 
   // The Now line: what is happening, what waits, what is new, and the way to search
   const focus = useMemo(() => focusOf(planView, undefined, clock), [planView, clock]);
@@ -986,6 +1019,15 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
     else jumpToArea(line.jump.areaId);
   }, [jumpToItem, jumpToArea, recordBoardJump, show, workspaceId]);
 
+  // The Board stays mounted under Docs. Save the visible Area after App records the address,
+  // and before explicit Board requests apply and save their destinations.
+  const rememberVisibleArea = useEffectEvent(() => {
+    if (stepped?.phase === 'open' && !boardPlaceOf(address)) rememberArea(stepped.areaId, openRow);
+  });
+  useEffect(() => {
+    if (active) rememberVisibleArea();
+  }, [active]);
+
   const boardStepRequest = useBoardStepRequest(workspaceId);
   useEffect(() => {
     if (!active || areasLoading || codeOpen || !boardStepRequest) return;
@@ -1045,6 +1087,7 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
   }, [stepped, loading, areas, setReader, clearJump]);
 
   const stepInto = useCallback((areaId: string, buttonEl: HTMLElement) => {
+    rememberArea(areaId);
     clearJump();
     invalidateReferenceIntent();
     setThreadSelectedId(null);
@@ -1058,11 +1101,12 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
     const xPct = stageRect && stageRect.width > 0 ? Math.round(((btnRect.left + btnRect.width / 2 - stageRect.left) / stageRect.width) * 100) : 50;
     const yPct = stageRect && stageRect.height > 0 ? Math.round(((btnRect.top + btnRect.height / 2 - stageRect.top) / stageRect.height) * 100) : 50;
     setStepped({ areaId, origin: `${xPct}% ${yPct}%`, phase: 'open' });
-  }, [stageContainer, clearJump, setThreadSelectedId]);
+  }, [stageContainer, clearJump, setThreadSelectedId, rememberArea]);
 
   const stepOut = useCallback(() => {
     const curr = steppedRef.current;
     if (!curr || curr.phase === 'closing') return;
+    rememberArea();
     setAreaAddStepOpen(false);
     setAreaAddStepText('');
     setAreaAddStepError(null);
@@ -1084,11 +1128,38 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
       closeTimer.current = null;
       setStepped(null);
     }, 210);
-  }, [setReader, clearJump, setThreadSelectedId]);
+  }, [setReader, clearJump, setThreadSelectedId, rememberArea]);
+
+  const overviewRequest = useBoardOverviewRequest(workspaceId);
+  // Apply a named place once per arrival, after its Area can be looked up. An explicit Board request takes precedence.
+  useEffect(() => {
+    const place = parseWorkspacePath(pathname)?.workspace === workspaceId ? boardPlaceOf(address) : null;
+    if (!place) {
+      handledPlace.current = address;
+      return;
+    }
+    if (!active) return;
+    if (handledPlace.current !== address) {
+      if (boardStepRequest || overviewRequest) {
+        rememberArea();
+      } else {
+        if (areasLoading || (place.area === FILES_AREA_ID && workspaceFilesQuery.isPending) ||
+            (isQuestionAreaId(place.area) && questionsQuery.isPending)) return;
+
+        const area = areas.find((entry) => entry.id === place.area);
+        const step = area?.planItems?.steps.find((entry) => entry.key === place.step);
+        if (step && area) jumpToItem({ areaId: area.id, nodeId: `row:step:${step.key}` }, false, true);
+        else if (area) jumpToArea(area.id);
+        else rememberArea();
+      }
+    }
+    // The address is a one-time request. Later Board moves use local state and update the remembered place.
+    navigateTo(boardPlacePath(workspaceId), { replace: true, state });
+  }, [active, pathname, address, workspaceId, areasLoading, areas, workspaceFilesQuery.isPending,
+    questionsQuery.isPending, boardStepRequest, overviewRequest, jumpToArea, jumpToItem, rememberArea, navigateTo, state]);
 
   // "Open plan & sources" leaves any Area or reader behind. With no saved Assignment row,
   // the same shortcut reveals the existing editor after the overview becomes interactive.
-  const overviewRequest = useBoardOverviewRequest(workspaceId);
   const emptyAssignment = Boolean(overviewRequest && guidance.data && !hasAssignmentContent(assignmentCardView(guidance.data)));
   const overviewReady = !stepped && !reader && !areasLoading && (!navSettling || areas.length === 0);
   const openEmptyAssignment = Boolean(active && overviewRequest && !overviewRequest.request.acted && emptyAssignment
@@ -2053,6 +2124,7 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
       }
       if (openRef.current.rowId && !storyRef.current) {
         const row = openRef.current.rowId;
+        if (row.startsWith('row:step:')) rememberArea(stepped.areaId);
         keepFocusOn(row);
         openRef.current = { rowId: null, page: 0 };
         setOpenState(null);
@@ -2074,7 +2146,7 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [stepped, reader, active, stepOut, goBackOnBoard, navDock.overlays, narrowNavOpen, keepFocusOn, threadSelectedId, areaCanvasContainer]);
+  }, [stepped, reader, active, stepOut, goBackOnBoard, navDock.overlays, narrowNavOpen, keepFocusOn, threadSelectedId, areaCanvasContainer, rememberArea]);
 
   // The way back by Escape belongs to the Area it was opened for
   useEffect(() => {
@@ -3030,6 +3102,7 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
                           files={workspaceFiles ?? []}
                           width={areaCanvasSize.width}
                           onKeep={(entryId) => {
+                            rememberArea(activeArea.id, entryId);
                             openRef.current = { rowId: entryId, page: 0 };
                             setOpenState({ areaId: activeArea.id, rowId: entryId, page: 0 });
                           }}

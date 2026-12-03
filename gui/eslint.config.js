@@ -20,8 +20,6 @@ const DIRECT_UI = {
 // Files that imported components/ui/* directly when the design module was added (DS2a).
 // Remove a file from this list when it moves to design/index. Never add one.
 export const LEGACY_UI_IMPORTERS = [
-  'src/App.tsx',
-  'src/app/AppSidebar.tsx',
   'src/app/UpdateNotice.tsx',
   'src/components/AddRepoPicker.tsx',
   'src/components/ArchiveWorkspaceDialog.tsx',

@@ -24,7 +24,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 const sidebar = (page: import('@playwright/test').Page) => page.locator('aside.context-sidebar');
-const row = (page: import('@playwright/test').Page, name: string) => sidebar(page).getByRole('link', { name: new RegExp(`^${name}\\b`) });
+const row = (page: import('@playwright/test').Page, name: string) => sidebar(page).locator('[data-sidebar-workspaces]').getByRole('link', { name: new RegExp(`^${name}\\b`) });
 
 test('the workspace list stays on a workspace page, with the active one marked', async ({ page }) => {
   await page.goto('/#/workspaces/alpha');
@@ -39,10 +39,10 @@ test('the workspace list stays on a workspace page, with the active one marked',
 test('moving to another workspace is one click, and the list is still there afterwards', async ({ page }) => {
   await page.goto('/#/workspaces/alpha/plan');
   await row(page, 'beta').click();
-  await expect(page).toHaveURL(/#\/workspaces\/beta$/);
+  await expect(page).toHaveURL(/#\/workspaces\/beta\/plan$/);
   await expect(row(page, 'beta')).toHaveAttribute('aria-current', 'page');
   await row(page, 'gamma').click();
-  await expect(page).toHaveURL(/#\/workspaces\/gamma$/);
+  await expect(page).toHaveURL(/#\/workspaces\/gamma\/plan$/);
   for (const name of ['alpha', 'beta', 'gamma']) await expect(row(page, name)).toBeVisible();
 });
 
@@ -82,7 +82,7 @@ test('Administration stays reachable by keyboard when the browser keeps no stora
     Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('blocked', 'SecurityError'); } });
   });
   await page.goto('/#/overview');
-  await page.getByRole('button', { name: 'Show workspaces (z)' }).click();
+  await expect(sidebar(page)).toHaveAttribute('data-sidebar', 'full');
   const skills = sidebar(page).getByRole('link', { name: 'Skills & agents' });
   await expect(skills).toBeVisible();
   await expect(skills).toHaveAttribute('href', '#/skills');

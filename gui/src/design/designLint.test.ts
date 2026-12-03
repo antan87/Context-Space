@@ -51,9 +51,11 @@ describe('design import rules', () => {
     // not controls: packages with a ui segment, and design/index
     expect(await errors('src/features/changes/NewThing.tsx', code('monaco-editor/esm/vs/base/browser/ui/codicons/codicon/codicon.css'))).toEqual([]);
     expect(await errors('src/features/board/NewThing.tsx', code('../../design/index.js'))).toEqual([]);
-    // BoardNowLine moved to the design barrel.
+    // Files that moved to the design barrel follow the rule too.
     expect(await errors('src/features/board/BoardNowLine.tsx', code('../../components/ui/button.js'))).toHaveLength(1);
-    expect(await errors('src/App.tsx', code('./components/ui/button.js'))).toEqual([]);
+    expect(await errors('src/App.tsx', code('./components/ui/button.js'))).toHaveLength(1);
+    expect(await errors('src/app/AppSidebar.tsx', code('../components/ui/button.js'))).toHaveLength(1);
+    expect(await errors('src/app/UpdateNotice.tsx', code('../components/ui/button.js'))).toEqual([]);
   });
 
   it('keeps LEGACY_UI_IMPORTERS equal to the files that really import components/ui', () => {
