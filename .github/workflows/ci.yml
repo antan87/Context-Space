@@ -85,19 +85,25 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            shard: '1/3'
-          - os: ubuntu-latest
-            shard: '2/3'
-          - os: ubuntu-latest
-            shard: '3/3'
-          - os: windows-latest
             shard: '1/4'
-          - os: windows-latest
+          - os: ubuntu-latest
             shard: '2/4'
-          - os: windows-latest
+          - os: ubuntu-latest
             shard: '3/4'
-          - os: windows-latest
+          - os: ubuntu-latest
             shard: '4/4'
+          - os: windows-latest
+            shard: '1/6'
+          - os: windows-latest
+            shard: '2/6'
+          - os: windows-latest
+            shard: '3/6'
+          - os: windows-latest
+            shard: '4/6'
+          - os: windows-latest
+            shard: '5/6'
+          - os: windows-latest
+            shard: '6/6'
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -127,6 +133,9 @@ jobs:
 
       - name: Run GUI E2E Tests
         working-directory: gui
+        env:
+          # Windows uses one worker per shard to avoid CI CPU contention. Ubuntu uses two.
+          PLAYWRIGHT_WORKERS: ${{ matrix.os == 'windows-latest' && '1' || '2' }}
         run: npx playwright test --shard=${{ matrix.shard }}
 
   desktop-macos-terminal:

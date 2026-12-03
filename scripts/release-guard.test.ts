@@ -296,7 +296,7 @@ describe('CI workflow wiring', () => {
 
   it('runs a complete set of Playwright shards on Ubuntu and Windows after building the backend', () => {
     const job = jobs['gui-e2e'];
-    const shardCounts = { 'ubuntu-latest': 3, 'windows-latest': 4 };
+    const shardCounts = { 'ubuntu-latest': 4, 'windows-latest': 6 };
     const expectedShards = Object.entries(shardCounts).flatMap(([os, count]) =>
       Array.from({ length: count }, (_, index) => ({ os, shard: `${index + 1}/${count}` })),
     );
@@ -311,6 +311,7 @@ describe('CI workflow wiring', () => {
     expect(steps[playwright]).toMatchObject({
       'working-directory': 'gui',
       run: 'npx playwright test --shard=${{ matrix.shard }}',
+      env: { PLAYWRIGHT_WORKERS: "${{ matrix.os == 'windows-latest' && '1' || '2' }}" },
     });
   });
 
