@@ -146,7 +146,7 @@ test.describe('Board', () => {
     await expect(header).toContainText('Reports export to CSV');
     await expect(header).not.toContainText(/wait/i);
     const story = stepped.locator('[data-area-story]');
-    await expect(story.getByRole('navigation', { name: 'Area step rail' }).getByText('1 of 3 steps done', { exact: true })).toBeVisible();
+    await expect(story.getByText('1 of 3 steps done', { exact: true })).toBeVisible();
     await expect(stepped.getByText(/^1 of 3 steps(?: done)?$/)).toHaveCount(1);
     await expect(story.getByRole('group', { name: /^Waits for you/ })).toContainText('Which time zone should export timestamps use?');
     await expect(story.getByRole('group', { name: /^Now/ })).toContainText('Background job queue for large exports');
@@ -1265,7 +1265,7 @@ test.describe('Board, a quiet frame and a readable overview', () => {
         expect(icons.x + icons.width).toBeLessThanOrEqual(frame.x + frame.width + 0.5);
         const area = board(page).locator('#board-area');
         const count = /^\d+ of \d+ steps(?: done)?$/;
-        await expect(area.getByRole('navigation', { name: 'Area step rail' }).getByText(count)).toBeVisible();
+        await expect(area.getByText(count)).toBeVisible();
         await expect(area.getByText(count)).toHaveCount(1);
       });
     }
@@ -1292,12 +1292,12 @@ test.describe('Board, a quiet frame and a readable overview', () => {
       expect(icons.x + icons.width).toBeLessThanOrEqual(frame.x + frame.width + 0.5);
     });
 
-    test('says how far the Area is once in the rail at wide widths', async ({ page }) => {
+    test('says how far the Area is once, beside its progress bar, at wide widths', async ({ page }) => {
       await routeAreas(page);
       await page.goto('/#/workspaces/demo/board');
       await stepIntoArea(page, AREAS[4]!);
       const area = board(page).locator('#board-area');
-      await expect(area.getByRole('navigation', { name: 'Area step rail' }).getByText('1 of 3 steps done', { exact: true })).toBeVisible();
+      await expect(area.getByText('1 of 3 steps done', { exact: true })).toBeVisible();
       await expect(area.getByText(/^1 of 3 steps(?: done)?$/)).toHaveCount(1);
     });
   });

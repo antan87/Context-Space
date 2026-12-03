@@ -276,19 +276,53 @@ for (const size of SIZES) {
   });
 }
 
+test('the Now line keeps the step it names, shown large with the keyboard on it, and Board › goes back', async ({ page }) => {
+  const current: StoryPlan = { ...plan(), now: { key: S.db6, by: 'claude', at: ago(1) } };
+  await setup(page, { width: 1440, height: 900 }, false, () => current);
+  await showStoryEntry(page, step(S.db5));
+  await expect(entry(page, step(S.db5))).toHaveAttribute('aria-selected', 'true');
+  await board(page).getByTestId('board-now-main').click();
+  await expect(entry(page, step(S.db6))).toHaveAttribute('aria-selected', 'true');
+  await expect(shownHeading(page)).toContainText('Restore from a backup');
+  await expect(page.locator(':focus')).toHaveAttribute('data-id', step(S.db6));
+  await board(page).getByRole('button', { name: 'Board ›' }).click();
+  await expect(board(page).locator('#board-area')).toHaveCount(0);
+});
+
+for (const { title, done, total } of [
+  { title: 'all-done checkpoint', done: 9, total: 9 },
+  { title: 'Plan', done: 82, total: 166 },
+]) {
+  test(`fd3 fix1: the ${title} shows total progress without step boxes`, async ({ page }) => {
+    const current = plan();
+    if (title === 'Plan') {
+      current.steps = Array.from({ length: total }, (_, index) =>
+        planStep(`Plan step ${index + 1}`, index < done));
+    } else {
+      current.checkpoints[0]!.steps.forEach((item) => { item.done = true; });
+    }
+    await setup(page, { width: 1440, height: 900 }, false, () => current);
+    if (title === 'Plan') {
+      await board(page).getByRole('button', { name: 'Board ›' }).click();
+      await board(page).getByRole('button', { name: /^Plan, / }).click();
+    }
+    await expect(story(page).getByTestId('story-done-earlier')).toHaveAttribute('aria-expanded', 'false');
+    await expect(story(page).getByText(`${done} of ${total} steps done`, { exact: true })).toBeVisible();
+    await expect.soft(story(page).getByRole('navigation', { name: 'Area step rail' })).toHaveCount(0);
+    await expect.soft(story(page).locator('[data-story-rail-entry]')).toHaveCount(0);
+    const progress = story(page).getByRole('progressbar', { name: 'Area progress' });
+    await expect(progress).toBeVisible();
+    await expect(progress).toHaveAttribute('aria-valuenow', String(done));
+    await expect(progress).toHaveAttribute('aria-valuemax', String(total));
+    // Measured together: the Area may still be opening, so the track can widen between two separate reads.
+    await expect.poll(() => progress.evaluate((track) =>
+      (track.firstElementChild as HTMLElement).getBoundingClientRect().width / track.getBoundingClientRect().width)).toBeCloseTo(done / total);
+    await expect(progress.getByRole('button')).toHaveCount(0);
+  });
+}
+
 test.describe('jumps into the story, 1440x900 Board', () => {
   test.beforeEach(async ({ page }) => { await setup(page, { width: 1440, height: 900 }); });
-
-  test('the Now line keeps the step it names, shown large with the keyboard on it, and Board › goes back', async ({ page }) => {
-    await board(page).getByRole('button', { name: 'Board ›' }).click();
-    await expect(board(page).locator('#board-area')).toHaveCount(0);
-    await board(page).getByTestId('board-now-main').click();
-    await expect(entry(page, step(S.db4c))).toHaveAttribute('aria-selected', 'true');
-    await expect(shownHeading(page)).toContainText(/the AIs see on the board what they changed/i);
-    await expect(page.locator(':focus')).toHaveAttribute('data-id', step(S.db4c));
-    await board(page).getByRole('button', { name: 'Board ›' }).click();
-    await expect(board(page).locator('#board-area')).toHaveCount(0);
-  });
 
   test('a picture count on the overview keeps the step that holds the picture, and the picture is there', async ({ page }) => {
     await board(page).getByRole('button', { name: 'Board ›' }).click();
@@ -414,7 +448,6 @@ test.describe('AS1 fix 2', () => {
     await expect(fold.locator('..')).toHaveText('Not tied to a step2');
     expect((await fold.boundingBox())!.height).toBeGreaterThanOrEqual(24);
     await expect(looseEntry).toHaveCount(0);
-    await expect(story(page).locator('[data-story-rail-entry="lane:board"]')).toHaveCount(0);
     await entry(page, step(S.db4b)).focus();
     await page.keyboard.press('End');
     await expect(entry(page, step(S.db4b))).toBeFocused();
@@ -452,6 +485,44 @@ test.describe('AS1 fix 2', () => {
     await expect(entry(page, 'lane:board')).toBeVisible();
     await expect(entry(page, step(S.db5))).toHaveAttribute('aria-selected', 'true');
     await expect(shownHeading(page)).toHaveAttribute('data-id', step(S.db5));
+  });
+
+  test('a step that moves to Now live keeps the keyboard on its list entry, and the arrows go on from there', async ({ page }) => {
+    const release = await holdPlanEvent(page);
+    let current: StoryPlan = plan();
+    await setup(page, wide, false, () => current);
+    const option = entry(page, step(S.db5));
+    await option.click();
+    await option.focus();
+    await expect(option).toBeFocused();
+    // Another client marks the same step as Now: it moves from the open steps to the Now group.
+    current = { ...current, now: nowOn(S.db5), revision: current.revision + 1 };
+    release();
+    await expect(option).toHaveAccessibleName(/^Now:/);
+    await expect(option).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(page.locator(':focus')).toHaveAttribute('data-story-entry', /.+/);
+    await expect(option).not.toBeFocused();
+  });
+
+  test('a step far down a long list that moves to Now live keeps the keyboard, and the list shows it', async ({ page }) => {
+    const release = await holdPlanEvent(page);
+    let current: StoryPlan = plan();
+    current.checkpoints[0]!.steps.push(...Array.from({ length: 24 }, (_, index) => ({
+      key: `slong${index}`, text: `AS${index + 30}: A later step numbered ${index + 30}`, done: false,
+    })));
+    await setup(page, wide, false, () => current);
+    const option = entry(page, step('slong23'));
+    await option.scrollIntoViewIfNeeded();
+    await option.click();
+    await option.focus();
+    await expect(option).toBeFocused();
+    expect(await list(page).evaluate((nav) => nav.scrollTop)).toBeGreaterThan(0);
+    current = { ...current, now: nowOn('slong23'), revision: current.revision + 1 };
+    release();
+    await expect(option).toHaveAccessibleName(/^Now:/);
+    await expect(option).toBeFocused();
+    await expect(option).toBeInViewport({ ratio: 1 });
   });
 
   test('moving Now live keeps the arrival step and Space ticks only that step', async ({ page }) => {
@@ -737,7 +808,7 @@ test('Fix round 1: a failed commit picture does not display a broken image', asy
   await expect(image).toBeHidden();
 });
 
-test('the rail keeps a step while the list previews another, and contributors open their own sources', async ({ page }) => {
+test('a kept step stays kept while the list previews another, and contributors open their own sources', async ({ page }) => {
   const summary = 'design/evidence/db4b/README.md';
   const review = 'design/evidence/db4b/review2.md';
   const fix = 'design/evidence/db4b/fix1.md';
@@ -760,14 +831,10 @@ test('the rail keeps a step while the list previews another, and contributors op
       return route.fulfill({ json: { name, kind: 'markdown', content } });
     });
   });
-  const rail = story(page).getByRole('navigation', { name: 'Area step rail' });
-  const finish = rail.getByRole('button', { name: `DB4b · ${DB4B_TITLE} (Done)` });
-  const next = rail.locator(`[data-story-rail-entry="${step(S.db5)}"]`);
-  await expect(rail).toContainText('5 of 9 steps done');
-  await expect(rail.getByRole('button', { name: /Which step does a file belong.*Waits for you/ })).toHaveCount(1);
-  await expect(rail.getByRole('button')).toHaveCount(6);
+  const finish = entry(page, step(S.db4b));
+  const next = entry(page, step(S.db5));
+  await expect(story(page).getByText('5 of 9 steps done', { exact: true })).toBeVisible();
   await openStoryFold(page, 'story-done-earlier');
-  await expect(rail.getByRole('button')).toHaveCount(10);
   await finish.click();
   const contributors = story(page).getByRole('region', { name: 'Who did it' });
   const reader = board(page).locator('[data-board-reader]');
@@ -780,12 +847,12 @@ test('the rail keeps a step while the list previews another, and contributors op
   await expect(builder).toBeFocused();
   await next.click();
   await expect(shownHeading(page)).toContainText('DB5');
-  await expect(next).toHaveAttribute('aria-current', 'step');
+  await expect(next).toHaveAttribute('aria-selected', 'true');
   await entry(page, step(S.db4b)).hover();
   await expect(shownHeading(page)).toContainText(DB4B_HEADING);
-  await expect(next).toHaveAttribute('aria-current', 'step');
+  await expect(next).toHaveAttribute('aria-selected', 'true');
   await finish.click();
-  await expect(finish).toHaveAttribute('aria-current', 'step');
+  await expect(finish).toHaveAttribute('aria-selected', 'true');
 
   await expect(contributors.getByRole('button', { name: `Commit · Claude · ${SHA.slice(0, 7)}` })).toBeVisible();
   for (const [name, path] of [
@@ -802,47 +869,6 @@ test('the rail keeps a step while the list previews another, and contributors op
   }
   await next.click();
   await expect(contributors).toHaveCount(0);
-});
-
-test('the narrow rail scrolls to a step kept from the list and supports keyboard navigation without scrolling the story', async ({ page }) => {
-  const size = SIZES[1];
-  const current = plan();
-  current.checkpoints[0]!.steps.push(...Array.from({ length: 14 }, (_, index) => ({
-    key: `sother${index}`, text: `AS${index + 10}: A later step numbered ${index + 10}`, done: false,
-  })));
-  await page.clock.install();
-  await setup(page, size, true, () => current);
-  const rail = story(page).getByRole('navigation', { name: 'Area step rail' });
-  const scroll = rail.locator(':scope > div');
-  const buttons = rail.getByRole('button');
-  await expect(rail).toContainText('5 of 23 steps done');
-  expect(await scroll.evaluate((scroller) => scroller.scrollWidth > scroller.clientWidth)).toBe(true);
-  await entry(page, step('sother13')).click();
-  const kept = rail.getByRole('button', { name: /AS23.*A later step numbered 23/ });
-  await expect(kept).toHaveAttribute('aria-current', 'step');
-  await expect(kept).toBeInViewport({ ratio: 1 });
-  await expect(shownHeading(page)).toBeFocused();
-  await kept.focus();
-  await page.keyboard.press('Home');
-  await expect(buttons.first()).toBeFocused();
-  await page.keyboard.press('ArrowRight');
-  await expect(buttons.nth(1)).toBeFocused();
-  await expect(kept).toHaveAttribute('aria-current', 'step');
-  const beforeRefresh = await scroll.evaluate((rail) => rail.scrollLeft);
-  current.checkpoints[0]!.steps.find((part) => part.key === 'sother0')!.text = 'AS10: A later step now numbered 10';
-  current.revision++;
-  await page.clock.fastForward(31_000);
-  await expect(rail.getByRole('button', { name: /AS10.*A later step now numbered 10/ })).toHaveCount(1);
-  await expect(buttons.nth(1)).toBeFocused();
-  expect(await scroll.evaluate((rail) => rail.scrollLeft)).toBe(beforeRefresh);
-  await page.keyboard.press('End');
-  await expect(buttons.last()).toBeFocused();
-  await expect(buttons.last()).toBeInViewport({ ratio: 1 });
-  await page.keyboard.press('Enter');
-  await expect(shownHeading(page)).toBeFocused();
-  const boxes = await buttons.evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect()));
-  expect(new Set(boxes.map((box) => box.y)).size).toBe(1);
-  expect(boxes.every((box) => box.width >= 24 && box.height >= 24)).toBe(true);
 });
 
 test('a focused contributor stays in place while its evidence README refreshes', async ({ page }) => {

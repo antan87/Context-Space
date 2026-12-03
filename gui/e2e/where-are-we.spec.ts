@@ -1,6 +1,6 @@
 import type { Page, WebSocketRoute } from '@playwright/test';
 import { test, expect } from './fixtures';
-import { checkpoint, decision, planFile } from './planData';
+import { checkpoint, decision, planFile, step } from './planData';
 
 /**
  * The Where Are We strip above the CLI chat: what it shows from checkable facts, the Reopen
@@ -357,6 +357,54 @@ test.describe('the plan in the chat', () => {
     });
     return changes;
   }
+
+  test.describe('the strip beside the Board', () => {
+    test.use({ sidebarDocked: false });
+    test('keeps "Checkpoints done" whole and clear of a long Next button in Split', async ({ page }) => {
+      await page.emulateMedia({ colorScheme: 'light' });
+      await page.addInitScript(() => {
+        localStorage.setItem('contextspace_chat_layout_v1', JSON.stringify({ hidden: false, percent: 50 }));
+      });
+      // Every checkpoint is done, but the plan still names a step: the strip says "Checkpoints done" beside "Next up".
+      await routePlan(page, planFile({
+        checkpoints: [checkpoint('Add cache tests', { done: true, steps: [step('Cover the cache expiry', true)] })],
+        steps: [step('Write the cache documentation for the team wiki')],
+      }));
+      const facts = factsBody();
+      facts.facts.milestones = facts.facts.milestones.map((m) => ({ ...m, state: 'done' as const, waitingOn: [] }));
+      facts.facts.counts = { total: 3, done: 3, inProgress: 0, reopened: 0, blocked: 0, upcoming: 0 };
+      await openChat(page, { facts, target: 'claude', events: nextFrame('Start "A question answered in the CLI is answered everywhere"') });
+      const split = page.getByTestId('view-mode-split');
+      await split.click();
+      await expect(split).toHaveAttribute('aria-pressed', 'true');
+      const bar = strip(page);
+      await expect(bar.locator('.state-chip')).toHaveText('Checkpoints done');
+      // Split halves the window, so these widths walk the strip from roomy (about 580 px) down to where the Next button
+      // is hidden (24rem), through the range where a 14rem Next button left too little room for the chip.
+      let together = 0;
+      for (const width of [1920, 1800, 1720, 1680, 1640, 1600, 1560, 1520, 1440]) {
+        await page.setViewportSize({ width, height: 800 });
+        // Read together, after layout settles: where both show, the chip is whole inside the strip's toggle and ends
+        // before the Next button starts. A narrower strip hides the Next button (or the chip): then nothing can collide.
+        await expect.poll(() => bar.evaluate((section) => {
+          const box = (selector: string) => section.querySelector<HTMLElement>(selector)?.getBoundingClientRect();
+          const chip = box('.state-chip');
+          const toggle = box('button[aria-expanded]');
+          const next = box('button[aria-label^="Next: "]');
+          if (!chip?.width || !toggle || !next?.width) return 'apart';
+          return chip.right <= toggle.right + 0.5 && chip.right <= next.left + 0.5 ? 'both, clear' : 'both, colliding';
+        }), { message: `at ${width} px` }).not.toBe('both, colliding');
+        if (await bar.locator('.state-chip').isVisible() && await bar.getByRole('button', { name: /^Next: / }).isVisible()) together += 1;
+        // 1640 px is where the chip ran under the button before the fix: both must show there, side by side.
+        if (width === 1640) {
+          await expect(bar.locator('.state-chip')).toBeVisible();
+          await expect(bar.getByRole('button', { name: /^Next: / })).toBeVisible();
+        }
+      }
+      // The chip and the Next button showed side by side at several of these widths, so the check above was not vacuous.
+      expect(together).toBeGreaterThan(2);
+    });
+  });
 
   test.describe('long questions beside the Board', () => {
     test.use({ sidebarDocked: false });

@@ -242,101 +242,20 @@ function StatusMark({ entry }: { entry: StoryEntry }) {
 
 const stateWords: Record<StoryEntry['state'], string> = { why: '', waiting: 'Waits for you: ', current: 'Now: ', next: '', open: '', done: 'Done: ', loose: '' };
 
-const RAIL_TONE: Partial<Record<StoryEntry['state'], string>> = {
-  done: 'bg-success/15',
-  current: 'bg-primary/20',
-  next: 'bg-primary/10',
-  waiting: 'bg-warning/20',
-};
-const RAIL_MARK: Partial<Record<StoryEntry['state'], string>> = { done: '✓', current: '●', next: '→', waiting: '?' };
-
-function revealRailButton(rail: HTMLElement, button: HTMLElement) {
-  // Move only the rail. scrollIntoView would also bring the surrounding Board to the top.
-  const viewport = rail.getBoundingClientRect();
-  const target = button.getBoundingClientRect();
-  const left = target.left - viewport.left - 4;
-  const right = target.right - viewport.left + 4 - rail.clientWidth;
-  rail.scrollLeft += left < 0 ? left : Math.max(0, right);
-}
-
-function revealActiveRailButton(rail: HTMLDivElement) {
-  const active = document.activeElement;
-  const target = active instanceof HTMLElement && rail.contains(active) ? active
-    : rail.querySelector<HTMLElement>('[aria-current="step"]');
-  if (target) revealRailButton(rail, target);
-}
-
-function StepRail({ entries, listed, keptId, onKeep }: {
-  entries: StoryEntry[]; listed: StoryEntry[]; keptId: string | null; onKeep: (id: string) => void;
-}) {
-  const railRef = useRef<HTMLDivElement>(null);
-  const items = listed.filter(({ kind }) => kind === 'step' || kind === 'decision');
-  const keptIndex = items.findIndex(({ id }) => id === keptId);
-  const [focusId, setFocusId] = useState<string | null>(null);
-  const focusIndex = items.findIndex(({ id }) => id === focusId);
-  const tabIndex = focusIndex >= 0 ? focusIndex : Math.max(0, keptIndex);
-
-  const hasItems = items.length > 0;
-  const selected = items[keptIndex]?.id;
-  useLayoutEffect(() => {
-    const rail = railRef.current;
-    if (rail) revealActiveRailButton(rail);
-  }, [selected]);
-
-  useLayoutEffect(() => {
-    const rail = railRef.current;
-    if (!rail) return;
-    const observer = new ResizeObserver(() => revealActiveRailButton(rail));
-    observer.observe(rail);
-    return () => observer.disconnect();
-  }, [hasItems]);
-
-  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.altKey || event.ctrlKey || event.metaKey) return;
-    const buttons = Array.from(event.currentTarget.querySelectorAll('button'));
-    const index = buttons.findIndex((button) => button === event.target);
-    if (index < 0) return;
-    let at: number;
-    switch (event.key) {
-      case 'ArrowLeft': at = Math.max(0, index - 1); break;
-      case 'ArrowRight': at = Math.min(buttons.length - 1, index + 1); break;
-      case 'Home': at = 0; break;
-      case 'End': at = buttons.length - 1; break;
-      default: return;
-    }
-    event.preventDefault();
-    buttons[at]?.focus({ preventScroll: true });
-  }
-
-  if (!hasItems) return null;
+/** How far the Area is: a thin bar and "N of M steps done". It only shows; steps are picked from the list. */
+function AreaProgress({ entries }: { entries: StoryEntry[] }) {
   const steps = entries.filter(({ kind }) => kind === 'step');
-  return <nav aria-label="Area step rail" className="shrink-0 border-b border-border/60 px-3 py-1.5">
-    <div ref={railRef} className="flex items-center gap-1 overflow-x-auto p-1" onKeyDown={onKeyDown}
-      onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocusId(null); }}>
-      {items.map((entry, index) => {
-        const kept = index === keptIndex;
-        const mark = RAIL_MARK[entry.state] ?? '–';
-        const title = [entry.label, entry.title].filter(Boolean).join(' · ');
-        const label = `${title} (${PILL[entry.state].text})`;
-        return <Button key={entry.id} data-story-rail-entry={entry.id} type="button" size="xs" variant="ghost"
-          aria-label={label} title={label} aria-current={kept ? 'step' : undefined} tabIndex={index === tabIndex ? 0 : -1}
-          className={cn('h-6 min-w-6 grow gap-1 rounded-sm border border-transparent px-1.5 font-mono text-xs',
-            RAIL_TONE[entry.state] ?? 'bg-muted text-muted-foreground',
-            kept && 'border-primary ring-1 ring-primary')}
-          onClick={() => onKeep(entry.id)}
-          onFocus={(event) => {
-            setFocusId(entry.id);
-            revealRailButton(event.currentTarget.parentElement!, event.currentTarget);
-          }}>
-          <span aria-hidden="true">{mark}</span>
-          {entry.label && <span aria-hidden="true">{entry.label}</span>}
-        </Button>;
-      })}
-    </div>
-    {steps.length > 0 && <p className="px-1 text-xs tabular-nums text-muted-foreground">
-      {steps.filter(({ done }) => done).length} of {steps.length} steps done
-    </p>}
-  </nav>;
+  if (steps.length === 0) return null;
+  const done = steps.filter((entry) => entry.done).length;
+  const all = done === steps.length;
+  return <div className="flex shrink-0 items-center gap-3 border-b border-border/60 px-4 py-2">
+    <span role="progressbar" aria-label="Area progress" aria-valuemin={0} aria-valuemax={steps.length} aria-valuenow={done}
+      aria-valuetext={`${done} of ${steps.length} steps done`}
+      className="block h-1.5 min-w-16 max-w-[480px] flex-1 overflow-hidden rounded-full bg-muted">
+      <span className={cn('block h-full rounded-full', all ? 'bg-success' : 'bg-primary')} style={{ width: `${(done / steps.length) * 100}%` }} />
+    </span>
+    <p className="shrink-0 text-xs tabular-nums text-muted-foreground">{done} of {steps.length} steps done</p>
+  </div>;
 }
 
 /** One entry of the list: its state, its whole short title (up to 3 lines) and one quiet line of what it holds. */
@@ -435,9 +354,30 @@ export function AreaStoryPanel({ area, story, kept, keptId, onKeep, width, revea
   // File keys change with the question. Database keys stay fixed, so include the text in the view key.
   const viewKey = shown?.decision ? JSON.stringify([shown.id, shown.decision.question]) : shownId;
   const buttons = useRef(new Map<string, HTMLButtonElement>());
+  // A live change can move an entry to another group (an open step becomes Now): React then draws a new button for it
+  // and the old one takes the keyboard with it. Remember which entry had focus, and give it to the new button.
+  const lostFocus = useRef<string | null>(null);
   const register = useCallback((id: string, element: HTMLButtonElement | null) => {
-    if (element) buttons.current.set(id, element); else buttons.current.delete(id);
+    if (element) { buttons.current.set(id, element); return; }
+    if (buttons.current.get(id) === document.activeElement) lostFocus.current = id;
+    buttons.current.delete(id);
   }, []);
+  useLayoutEffect(() => {
+    const id = lostFocus.current;
+    if (!id) return;
+    lostFocus.current = null;
+    const active = document.activeElement;
+    const button = buttons.current.get(id);
+    if (!button || (active && active !== document.body)) return;
+    button.focus({ preventScroll: true });
+    // Move only the list to it (it may now sit far above where the list was scrolled), never the Board around it.
+    const list = button.closest<HTMLElement>('nav');
+    if (!list) return;
+    const view = list.getBoundingClientRect();
+    const box = button.getBoundingClientRect();
+    if (box.top < view.top) list.scrollTop -= view.top - box.top + 8;
+    else if (box.bottom > view.bottom) list.scrollTop += box.bottom - view.bottom + 8;
+  });
   const storyRef = useRef<HTMLDivElement>(null);
   const stepRef = useRef<HTMLDivElement>(null);
   const detachedWithFocus = useRef(false);
@@ -563,7 +503,7 @@ export function AreaStoryPanel({ area, story, kept, keptId, onKeep, width, revea
 
   return <AnchorsContext value={false}>
     <div ref={storyRef} data-area-story data-columns={narrow ? 1 : 2} className="absolute inset-0 flex min-h-0 flex-col bg-background">
-      <StepRail entries={story.entries} listed={listed} keptId={keptId} onKeep={keep} />
+      <AreaProgress entries={story.entries} />
       <div className={cn('grid min-h-0 min-w-0 flex-1', narrow ? 'grid-cols-1' : 'grid-cols-[320px_minmax(0,1fr)]')}>
         {showList && <nav aria-label="Steps of this Area" className={cn('min-h-0 overflow-y-auto px-2 pb-6 pt-1', !narrow && 'border-r border-border/60')}
           onMouseLeave={() => setPeek(null)}

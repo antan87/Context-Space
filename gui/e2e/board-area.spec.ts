@@ -194,7 +194,7 @@ test.describe('Board cards', () => {
     await expect(board(page).locator('#board-area').getByRole('button', { name: /^Archived/ })).toHaveCount(0);
   });
 
-  test('puts Archived before the rail and cards in the tab order', async ({ page }) => {
+  test('puts Archived before the story list and cards in the tab order', async ({ page }) => {
     await routeBoard(page);
     await routeCards(page, boardFile({ cards: [boardNote(1, { archived: true }), boardFileCard(2, 'docs/a.html')] }));
     await page.goto('/#/workspaces/demo/board');
@@ -202,20 +202,15 @@ test.describe('Board cards', () => {
     const area = board(page).locator('#board-area');
     const toggle = area.getByRole('button', { name: 'Archived (1)' });
     await expect(toggle).toBeVisible();
-    // The pane icons and the rail's single keyboard stop separate Archived from the story list.
-    const railStop = area.getByRole('navigation', { name: 'Area step rail' }).locator('button[tabindex="0"]');
+    // Only the pane icons separate Archived from the story list (the progress line takes no keyboard stop).
     const first = area.locator('[data-story-entry][tabindex="0"]');
     await first.focus();
-    await page.keyboard.press('Shift+Tab');
-    await expect(railStop).toBeFocused();
     const paneIcons = await area.locator('header').getByRole('button', { name: /chat|Close this panel/ }).count();
     expect(paneIcons).toBeGreaterThan(0);
     for (let icon = 0; icon < paneIcons; icon += 1) await page.keyboard.press('Shift+Tab');
     await page.keyboard.press('Shift+Tab');
     await expect(toggle).toBeFocused();
     for (let stop = 0; stop <= paneIcons; stop += 1) await page.keyboard.press('Tab');
-    await expect(railStop).toBeFocused();
-    await page.keyboard.press('Tab');
     await expect(first).toBeFocused();
   });
 

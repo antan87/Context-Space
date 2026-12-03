@@ -49,7 +49,7 @@ export function WhereAreWeBar({ facts, guidance, action, expanded, panelId, noti
     <div className="flex min-w-0 items-center gap-1.5 overflow-hidden">
       <button
         ref={toggleRef} type="button" aria-expanded={expanded} aria-controls={panelId} onClick={onToggle} title={tooltip || undefined}
-        className="flex h-6 min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 text-left outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring"
+        className="flex h-6 min-w-0 flex-1 items-center gap-2 overflow-hidden rounded-md px-1.5 text-left outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring"
       >
         {/* The counts are in the facts line, so the ring is left out of the accessible name. */}
         <ContextRing aria-hidden="true" size={RING_SIZE} milestones={ringMilestones(facts)} currentIndex={currentMilestoneIndex(facts)} />
@@ -64,8 +64,10 @@ export function WhereAreWeBar({ facts, guidance, action, expanded, panelId, noti
         </span>
         <ChevronDown aria-hidden="true" className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform', expanded && 'rotate-180')} />
       </button>
+      {/* The Next button takes at most 35% of the strip, so from 24rem (where it shows) the toggle keeps room for the focus,
+          the longest state chip ("Checkpoints done") and the chevron, and the chip never runs under the button. */}
       {action && (
-        <span className="hidden min-w-0 max-w-[14rem] shrink @[24rem]:inline-flex">
+        <span className="hidden min-w-0 max-w-[min(14rem,35%)] shrink @[24rem]:inline-flex">
           <Button
             size="xs" variant="ghost" className="min-w-0 max-w-full text-foreground" title={action.reason}
             aria-label={`Next: ${action.label}. ${action.reason}`}
