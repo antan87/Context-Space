@@ -139,14 +139,14 @@ export async function showWaiting(page: Page) {
 }
 /**
  * Shows the entry of an Area's story (AS1) that holds `card`, the way a person looks for it: each entry of the list is pressed in turn (the steps
- * done earlier opened) until the card shows. Nothing is pressed when it shows already.
+ * done earlier and the loose group opened) until the card shows. Nothing is pressed when it shows already.
  */
 export async function showStoryCard(page: Page, card: Locator) {
   if (await card.isVisible()) return;
   const story = board(page).locator('[data-area-story]');
   await storyList(page);
-  const earlier = story.getByTestId('story-done-earlier');
-  if ((await earlier.count()) && (await earlier.getAttribute('aria-expanded')) === 'false') await earlier.click();
+  await openStoryFold(page, 'story-done-earlier');
+  await openStoryFold(page, 'story-not-tied');
   const ids = await story.locator('[data-story-entry]').evaluateAll((els) => els.map((el) => el.getAttribute('data-story-entry')!));
   for (const id of ids) {
     await showStoryEntry(page, id);
@@ -161,17 +161,20 @@ export async function storyList(page: Page) {
   if (await back.isVisible()) await back.click();
   await expect(story.getByRole('navigation', { name: 'Steps of this Area' })).toBeVisible();
 }
+export async function openStoryFold(page: Page, id: 'story-done-earlier' | 'story-not-tied') {
+  const fold = board(page).locator('#board-area').getByTestId(id);
+  if ((await fold.count()) && (await fold.getAttribute('aria-expanded')) === 'false') await fold.click();
+}
 /**
- * Shows one entry of an Area's story (AS1) the way a person does: back to the list first on a narrow Board, the steps done earlier
- * opened when the entry is folded among them, then a press on the entry. `id` is `row:step:<key>`, `lane:board`, `decision:<key>` or `row:why`.
+ * Shows one entry of an Area's story (AS1) the way a person does: back to the list first on a narrow Board, the relevant fold opened
+ * when the entry is hidden, then a press on the entry. `id` is `row:step:<key>`, `lane:board`, `decision:<key>` or `row:why`.
  */
 export async function showStoryEntry(page: Page, id: string) {
   const story = board(page).locator('[data-area-story]');
   const back = story.locator('[data-story-back]');
   if (await back.isVisible()) await back.click();
   const entry = story.locator(`[data-story-entry="${id}"]`);
-  const earlier = story.getByTestId('story-done-earlier');
-  if (!(await entry.isVisible()) && (await earlier.count()) && (await earlier.getAttribute('aria-expanded')) === 'false') await earlier.click();
+  if (!(await entry.isVisible())) await openStoryFold(page, id === 'lane:board' ? 'story-not-tied' : 'story-done-earlier');
   await entry.click();
   await expect(story.locator(`[data-story-step="${id}"]`)).toBeVisible();
 }

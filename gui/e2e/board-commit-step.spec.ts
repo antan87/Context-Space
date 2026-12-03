@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures';
-import { showStoryEntry, storyList } from './boardHelpers';
+import { openStoryFold, showStoryEntry, storyList } from './boardHelpers';
 import { boardFile, checkpoint, planFile, whatsNew } from './planData';
 import type { CommitDetail } from '../src/features/board/commitContext';
 
@@ -88,8 +88,8 @@ const commitCard = (page: Page) => board(page).locator('#board-area [data-node-t
 /** AS1: how many times `target` is drawn in the whole story of the Area: each entry of the list is shown in turn. */
 async function countInStory(page: Page, target: ReturnType<typeof commitCard>) {
   await storyList(page);
-  const earlier = board(page).getByTestId('story-done-earlier');
-  if ((await earlier.count()) && (await earlier.getAttribute('aria-expanded')) === 'false') await earlier.click();
+  await openStoryFold(page, 'story-done-earlier');
+  await openStoryFold(page, 'story-not-tied');
   const ids = await board(page).locator('#board-area [data-story-entry]').evaluateAll((els) => els.map((el) => el.getAttribute('data-story-entry')!));
   let count = 0;
   for (const id of ids) { await showStoryEntry(page, id); count += await target.count(); }

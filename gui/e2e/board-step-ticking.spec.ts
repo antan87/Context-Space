@@ -186,7 +186,7 @@ test.describe('Board Interactive Step Ticking (Milestone 1, Slice 1.2)', () => {
     const stepped = page.locator('#board-area');
     await expect(stepped).toBeVisible();
 
-    // The open step is in the story's list (AS1: it was a row), and shown large as Next up
+    // The open step is in the story's list (AS1: it was a row), and shown large on arrival
     const stepRow = stepped.locator('[data-story-entry="row:step:write-the-csv-writer"]');
     await expect(stepRow).toBeVisible();
 
@@ -207,7 +207,7 @@ test.describe('Board Interactive Step Ticking (Milestone 1, Slice 1.2)', () => {
 
     // AS1: the ticked step moves to "Just finished" (it was the 'Done' fold), and is no longer next up
     await expect(stepped.getByRole('group', { name: /^Just finished/ })).toContainText('Write the CSV writer');
-    await expect(stepped.getByRole('group', { name: /^Next up/ })).not.toContainText('Write the CSV writer');
+    await expect(stepped.getByRole('group', { name: /^Open steps/ })).not.toContainText('Write the CSV writer');
   });
 
   test('unticking a step from inside the Done steps fold moves it back to open steps', async ({ page }) => {
@@ -250,7 +250,7 @@ test.describe('Board Interactive Step Ticking (Milestone 1, Slice 1.2)', () => {
     });
 
     // Step moves out of the done steps and back to the open ones
-    await expect(stepped.getByRole('group', { name: /^(Next up|Later)/ }).first()).toContainText('Write the CSV writer');
+    await expect(stepped.getByRole('group', { name: /^Open steps/ })).toContainText('Write the CSV writer');
     await expect(stepped.getByRole('group', { name: /^Just finished/ })).toHaveCount(0);
   });
 

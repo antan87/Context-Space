@@ -1427,7 +1427,8 @@ test('PX1 fix1: picture card with a stale step key keeps Area counter and workin
   await page.keyboard.press('Escape');
   await expect(reader).toHaveCount(0);
 
-  // 3. Inside the Area ("Not tied to a step"), opening Orphan two keeps the full Area sequence (2 / 3 -> 3 / 3).
+  // 3. The index jump kept "Not tied to a step" open. Reopening from the Area keeps the full sequence (2 / 3 -> 3 / 3).
+  await expect(board(page).locator('#board-area [data-story-step="lane:board"]')).toBeVisible();
   await board(page).locator('#board-area').getByRole('button', { name: 'Open Orphan two', exact: true }).click();
   await expect(reader.getByRole('heading', { name: 'Orphan two', level: 2, exact: true })).toBeVisible();
   await expect(reader.getByText('2 / 3')).toBeVisible();

@@ -57,14 +57,13 @@ function areaOf(options: { plan?: PlanFileView; cards?: BoardCard[]; news?: What
 const ticked = (key: string, at: string): PlanFileChange => ({ at, by: 'claude', action: 'ticked', kind: 'step', key, text: key });
 
 describe('the story of an Area', () => {
-  it('reads top down: why, what waits, just finished, next up, later, done earlier, and what belongs to no step', () => {
+  it('reads top down: why, what waits, open steps, just finished, done earlier, and what belongs to no step', () => {
     const story = areaStory(areaOf({ cards: [note('loose')] }));
     expect(story.groups.map((group) => [group.title, group.entries.map((entry) => entry.id)])).toEqual([
       ['Why this Area exists', [WHY_ENTRY]],
       ['Waits for you', ['decision:dwhich']],
+      ['Open steps', ['row:step:sopen1', 'row:step:shead1', 'row:step:schild', 'row:step:sopen2']],
       ['Just finished', ['row:step:sdone3']],
-      ['Next up', ['row:step:sopen1']],
-      ['Later', ['row:step:shead1', 'row:step:schild', 'row:step:sopen2']],
       ['Done earlier', ['row:step:sdone1', 'row:step:sdone2']],
       ['Not tied to a step', [LOOSE_ENTRY]],
     ]);
@@ -74,15 +73,15 @@ describe('the story of an Area', () => {
 
   it('puts Now first when a step of this Area is being worked on, with the next open step after it', () => {
     const story = areaStory(areaOf({ plan: plan({ now: 'sopen2' }) }));
-    expect(story.groups.map((group) => group.id)).toEqual(['why', 'waiting', 'now', 'finished', 'next', 'later', 'earlier']);
+    expect(story.groups.map((group) => group.title)).toEqual(['Why this Area exists', 'Now', 'Waits for you', 'Open steps', 'Just finished', 'Done earlier']);
     expect(story.groups.find((group) => group.id === 'now')!.entries.map((entry) => entry.id)).toEqual(['row:step:sopen2']);
-    expect(story.groups.find((group) => group.id === 'next')!.entries.map((entry) => entry.id)).toEqual(['row:step:sopen1']);
+    expect(story.groups.find((group) => group.title === 'Open steps')!.entries.map((entry) => entry.id)).toEqual(['row:step:sopen1', 'row:step:shead1', 'row:step:schild']);
     expect(story.arrival).toBe('row:step:sopen2');
   });
 
-  it('arrives on Now, else Just finished, else Next up, else the first entry', () => {
+  it('arrives on Now, else the next open step, else Just finished, else the first entry', () => {
     expect(areaStory(areaOf({ plan: plan({ now: 'sopen1' }) })).arrival).toBe('row:step:sopen1');
-    expect(areaStory(areaOf()).arrival).toBe('row:step:sdone3');
+    expect(areaStory(areaOf()).arrival).toBe('row:step:sopen1');
     expect(areaStory(areaOf({ plan: plan({ done: [] }) })).arrival).toBe('row:step:sdone1');
     const allDoneNoOpen = plan({ done: ['sdone1', 'sdone2', 'sdone3', 'sopen1', 'shead1', 'schild', 'sopen2'] });
     expect(areaStory(areaOf({ plan: allDoneNoOpen })).arrival).toBe('row:step:sopen2');
@@ -144,8 +143,7 @@ describe('the story of an Area', () => {
   it('never calls a heading Next up or Now: the first open step under it is next, and the heading stays in plan order', () => {
     const headingFirst = plan({ done: ['sdone1', 'sdone2', 'sdone3', 'sopen1'] });
     const story = areaStory(areaOf({ plan: headingFirst }));
-    expect(story.groups.find((group) => group.id === 'next')!.entries.map((entry) => entry.id)).toEqual(['row:step:schild']);
-    expect(story.groups.find((group) => group.id === 'later')!.entries.map((entry) => entry.id)).toEqual(['row:step:shead1', 'row:step:sopen2']);
+    expect(story.groups.find((group) => group.title === 'Open steps')!.entries.map((entry) => entry.id)).toEqual(['row:step:schild', 'row:step:shead1', 'row:step:sopen2']);
     expect(areaStory(areaOf({ plan: plan({ now: 'shead1' }) })).groups.some((group) => group.id === 'now')).toBe(false);
   });
 

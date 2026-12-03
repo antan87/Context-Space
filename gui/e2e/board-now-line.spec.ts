@@ -213,8 +213,10 @@ for (const size of SIZES) {
       await expect(page.locator('#board-area').getByRole('heading', { name: AREA_ONE, exact: true })).toBeVisible();
       await settled(page, '#board-area');
       await expect(page.locator('[data-story-step="row:step:c1-bug"]')).toBeVisible();
-      await expect(page.locator('[data-story-step="row:step:c1-bug"]')).toContainText('Next up');
+      await expect(page.locator('[data-area-story]')).not.toContainText('Next up');
+      await expect(page.locator('[data-area-story]').getByRole('button', { name: /Next up/ })).toHaveCount(0);
       await expect(line(page)).toBeVisible();
+      await expect(line(page)).toContainText('Next up');
       await shot(page, `area-next-up-${tag}-${size.scheme}`);
       const inside = await page.evaluate(() => Boolean(document.activeElement?.closest('[data-story-step="row:step:c1-bug"]')));
       expect(inside).toBe(true);

@@ -107,8 +107,8 @@ const PILL: Record<StoryEntry['state'], { text: string; variant: 'success' | 'ou
   why: { text: 'About this Area', variant: 'outline' },
   waiting: { text: 'Waits for you', variant: 'warning' },
   current: { text: 'Now', variant: 'secondary' },
-  next: { text: 'Next up', variant: 'outline' },
-  open: { text: 'Later', variant: 'outline' },
+  next: { text: 'Open', variant: 'outline' },
+  open: { text: 'Open', variant: 'outline' },
   done: { text: 'Done', variant: 'success' },
   loose: { text: 'Not tied to a step', variant: 'outline' },
 };
@@ -240,7 +240,7 @@ function StatusMark({ entry }: { entry: StoryEntry }) {
   </span>;
 }
 
-const stateWords: Record<StoryEntry['state'], string> = { why: '', waiting: 'Waits for you: ', current: 'Now: ', next: 'Next up: ', open: '', done: 'Done: ', loose: '' };
+const stateWords: Record<StoryEntry['state'], string> = { why: '', waiting: 'Waits for you: ', current: 'Now: ', next: '', open: '', done: 'Done: ', loose: '' };
 
 const RAIL_TONE: Partial<Record<StoryEntry['state'], string>> = {
   done: 'bg-success/15',
@@ -266,11 +266,11 @@ function revealActiveRailButton(rail: HTMLDivElement) {
   if (target) revealRailButton(rail, target);
 }
 
-function StepRail({ entries, keptId, onKeep }: {
-  entries: StoryEntry[]; keptId: string | null; onKeep: (id: string) => void;
+function StepRail({ entries, listed, keptId, onKeep }: {
+  entries: StoryEntry[]; listed: StoryEntry[]; keptId: string | null; onKeep: (id: string) => void;
 }) {
   const railRef = useRef<HTMLDivElement>(null);
-  const items = entries.filter(({ kind }) => kind === 'step' || kind === 'decision');
+  const items = listed.filter(({ kind }) => kind === 'step' || kind === 'decision');
   const keptIndex = items.findIndex(({ id }) => id === keptId);
   const [focusId, setFocusId] = useState<string | null>(null);
   const focusIndex = items.findIndex(({ id }) => id === focusId);
@@ -309,7 +309,7 @@ function StepRail({ entries, keptId, onKeep }: {
   }
 
   if (!hasItems) return null;
-  const steps = items.filter(({ kind }) => kind === 'step');
+  const steps = entries.filter(({ kind }) => kind === 'step');
   return <nav aria-label="Area step rail" className="shrink-0 border-b border-border/60 px-3 py-1.5">
     <div ref={railRef} className="flex items-center gap-1 overflow-x-auto p-1" onKeyDown={onKeyDown}
       onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocusId(null); }}>
@@ -413,6 +413,7 @@ export function AreaStoryPanel({ area, story, kept, keptId, onKeep, width, revea
   const listId = useId();
   const [peek, setPeek] = useState<string | null>(null);
   const [earlierOpen, setEarlierOpen] = useState(false);
+  const [looseOpen, setLooseOpen] = useState(false);
   // On a narrow Board the list shows first, unless the story opens on a kept entry (a jump, Back): then that step shows
   const [reading, setReading] = useState(() => kept !== null);
   const narrow = storyColumns(width) === 1;
@@ -467,9 +468,10 @@ export function AreaStoryPanel({ area, story, kept, keptId, onKeep, width, revea
     setWasNarrow(narrow);
     if (narrow) setReading(true);
   }
-  // A step that a jump keeps in "Done earlier" opens the fold
+  // A kept or previewed entry opens its fold.
   const keptGroup = story.entries.find((entry) => entry.id === keptId)?.group;
   const earlierShown = earlierOpen || keptGroup === 'earlier' || peekEntry?.group === 'earlier';
+  const looseShown = looseOpen || keptGroup === 'loose' || peekEntry?.group === 'loose';
   // A new step starts at the top.
   useLayoutEffect(() => { if (stepRef.current) stepRef.current.scrollTop = 0; }, [shownId]);
   // If removing the old view took focus with it, put focus on the heading.
@@ -492,7 +494,8 @@ export function AreaStoryPanel({ area, story, kept, keptId, onKeep, width, revea
     return () => cancelAnimationFrame(frame);
   }, [width]);
 
-  const listed = story.entries.filter((entry) => entry.group !== 'earlier' || earlierShown);
+  const listed = story.entries.filter((entry) =>
+    (entry.group !== 'earlier' || earlierShown) && (entry.group !== 'loose' || looseShown));
   const keep = useCallback((id: string) => {
     setPeek(null);
     onKeep(id);
@@ -532,7 +535,24 @@ export function AreaStoryPanel({ area, story, kept, keptId, onKeep, width, revea
   const showList = !narrow || !reading;
   const showStep = !narrow || reading;
   const back = narrow ? <Button data-story-back size="xs" variant="ghost" className="mb-2 -ml-1 gap-1 text-[12.5px] text-primary" onClick={backToList}><ChevronLeft aria-hidden="true" className="size-3.5" />All steps</Button> : null;
-  const earlier = story.groups.find((group) => group.id === 'earlier');
+  const fold = (id: 'earlier' | 'loose', testId: string, label: string, expanded: boolean, toggle: () => void) => {
+    const group = story.groups.find((group) => group.id === id);
+    if (!group) return null;
+    const count = id === 'loose'
+      ? group.entries.flatMap((entry) => entry.items).filter((item) => item.type !== 'placeholder').length
+      : group.entries.length;
+    return <>
+      <div className="flex items-center justify-between px-2 pb-1 pt-3 text-[12.5px] font-medium text-muted-foreground">
+        <button type="button" aria-expanded={expanded} data-testid={testId} onClick={toggle}
+          className="-ml-1 flex min-h-6 items-center gap-1 rounded px-1 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          {expanded ? <ChevronDown aria-hidden="true" className="size-3.5" /> : <ChevronRight aria-hidden="true" className="size-3.5" />}
+          {group.title}
+        </button>
+        <span className="tabular-nums">{count}</span>
+      </div>
+      {expanded && listPart(label, [group], false)}
+    </>;
+  };
   const shownStep = shown
     ? <StoryStep key={viewKey} stepSectionRef={stepSectionRef} area={area} entry={shown} width={Math.max(0, (narrow ? width - 24 : width - STORY_LIST_WIDTH - 48))} peeking={shown.id !== keptId} back={back} files={files} choices={choices} choose={choose} />
     : <div className="p-6 text-[13px] text-muted-foreground">
@@ -543,25 +563,15 @@ export function AreaStoryPanel({ area, story, kept, keptId, onKeep, width, revea
 
   return <AnchorsContext value={false}>
     <div ref={storyRef} data-area-story data-columns={narrow ? 1 : 2} className="absolute inset-0 flex min-h-0 flex-col bg-background">
-      <StepRail entries={story.entries} keptId={keptId} onKeep={keep} />
+      <StepRail entries={story.entries} listed={listed} keptId={keptId} onKeep={keep} />
       <div className={cn('grid min-h-0 min-w-0 flex-1', narrow ? 'grid-cols-1' : 'grid-cols-[320px_minmax(0,1fr)]')}>
         {showList && <nav aria-label="Steps of this Area" className={cn('min-h-0 overflow-y-auto px-2 pb-6 pt-1', !narrow && 'border-r border-border/60')}
           onMouseLeave={() => setPeek(null)}
           onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setPeek(null); }}>
           <div className={cn(narrow && 'mx-auto max-w-[760px]')}>
             {listPart('Steps', story.groups.filter((group) => group.id !== 'earlier' && group.id !== 'loose'))}
-            {earlier && <>
-              <div className="flex items-center justify-between px-2 pb-1 pt-3 text-[12.5px] font-medium text-muted-foreground">
-                <button type="button" aria-expanded={earlierShown} data-testid="story-done-earlier" onClick={() => setEarlierOpen((open) => !open)}
-                  className="-ml-1 flex min-h-6 items-center gap-1 rounded px-1 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                  {earlierShown ? <ChevronDown aria-hidden="true" className="size-3.5" /> : <ChevronRight aria-hidden="true" className="size-3.5" />}
-                  Done earlier
-                </button>
-                <span className="tabular-nums">{earlier.entries.length}</span>
-              </div>
-              {earlierShown && listPart('Steps done earlier', [earlier], false)}
-            </>}
-            {listPart('Not tied to a step', story.groups.filter((group) => group.id === 'loose'))}
+            {fold('earlier', 'story-done-earlier', 'Steps done earlier', earlierShown, () => setEarlierOpen((open) => !open))}
+            {fold('loose', 'story-not-tied', 'Not tied to a step', looseShown, () => setLooseOpen((open) => !open))}
           </div>
         </nav>}
         {showStep && <div ref={stepRef} className={cn('min-h-0 overflow-y-auto pb-10 pt-3', narrow ? 'px-3' : 'px-6')} data-story-view

@@ -307,6 +307,7 @@ test.describe('Board cards', () => {
     await expect(nowStep.getByRole('article', { name: 'Placed note' })).toBeVisible();
     for (const title of ['Second note', 'Third note', 'A page']) await expect(nowStep.getByRole('article', { name: title })).toHaveCount(0);
     // The cards with no step, or a step this Area does not have, are under "Not tied to a step", with the commits and documents
+    await expect(canvas.getByTestId('story-not-tied')).toHaveAttribute('aria-expanded', 'false');
     await showStoryEntry(page, 'lane:board');
     const loose = canvas.locator('[data-story-step="lane:board"]');
     for (const title of ['Second note', 'Third note', 'A page', 'a91f2e0']) await expect(loose.getByRole('article', { name: title })).toBeVisible();
