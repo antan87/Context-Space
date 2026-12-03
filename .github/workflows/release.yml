@@ -74,7 +74,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
 
       # workflow_dispatch loads this file from whichever ref was selected; only the
       # default branch may release. The `release` environment's branch policy is
@@ -177,13 +177,11 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '22.14.0'
+          node-version: 24
           registry-url: 'https://registry.npmjs.org/'
           package-manager-cache: false
 
-      # Trusted publishing requires npm 11.5.1+ and Node 22.14.0+.
-      - run: npm install --global npm@11.5.1
-
+      # The current Node 24 release bundles npm 11.5.1+ for trusted publishing.
       - run: npm ci
       - run: npm ci --prefix gui
       - run: npm run build
@@ -245,7 +243,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
 
       - run: npm ci --prefix extension
 
@@ -335,7 +333,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
 
       - run: npm ci
       - run: npm ci --prefix gui

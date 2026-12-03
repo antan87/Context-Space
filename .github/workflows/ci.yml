@@ -17,7 +17,6 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
-        node-version: [22.13.0, 24]
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -25,7 +24,12 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: ${{ matrix.node-version }}
+          node-version: 24
+          cache: 'npm'
+          cache-dependency-path: |
+            package-lock.json
+            gui/package-lock.json
+            extension/package-lock.json
 
       - name: Check version consistency
         run: node scripts/sync-version.mjs --check
@@ -58,7 +62,7 @@ jobs:
         run: npm run extension:compile
 
       - name: Verify VS Code release package
-        if: matrix.os == 'ubuntu-latest' && matrix.node-version == '22.13.0'
+        if: matrix.os == 'ubuntu-latest'
         working-directory: extension
         run: npx vsce package --no-dependencies --out "${{ runner.temp }}/contextspace-ci.vsix"
 
@@ -69,12 +73,70 @@ jobs:
         run: npx playwright install chromium --with-deps
         working-directory: gui
 
-      - name: Run GUI E2E Tests
-        run: npm run test:gui
-
       - name: Run real terminal GUI E2E
         working-directory: gui
         run: npx playwright test --config playwright.terminal.config.ts
+
+  # Keep GUI E2E on the first-class desktop targets (ubuntu-latest and windows-latest) to ease hosted macOS runner capacity pressure. macOS runs unit tests, real PTY smoke, and real terminal E2E in build-and-test, plus packaged Electron PTY in desktop-macos-terminal.
+  gui-e2e:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            shard: '1/4'
+          - os: ubuntu-latest
+            shard: '2/4'
+          - os: ubuntu-latest
+            shard: '3/4'
+          - os: ubuntu-latest
+            shard: '4/4'
+          - os: windows-latest
+            shard: '1/6'
+          - os: windows-latest
+            shard: '2/6'
+          - os: windows-latest
+            shard: '3/6'
+          - os: windows-latest
+            shard: '4/6'
+          - os: windows-latest
+            shard: '5/6'
+          - os: windows-latest
+            shard: '6/6'
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: 'npm'
+          cache-dependency-path: |
+            package-lock.json
+            gui/package-lock.json
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Install GUI Dependencies
+        run: npm ci --prefix gui
+
+      # board-database.spec.ts and documents-page.spec.ts import compiled backend modules from dist/.
+      - name: Build Backend
+        run: npm run build:backend
+
+      - name: Install Playwright Browsers
+        working-directory: gui
+        run: npx playwright install chromium --with-deps
+
+      - name: Run GUI E2E Tests
+        working-directory: gui
+        env:
+          # Windows uses one worker per shard to avoid CI CPU contention. Ubuntu uses two.
+          PLAYWRIGHT_WORKERS: ${{ matrix.os == 'windows-latest' && '1' || '2' }}
+        run: npx playwright test --shard=${{ matrix.shard }}
 
   desktop-macos-terminal:
     runs-on: macos-latest
@@ -83,6 +145,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+          cache: 'npm'
+          cache-dependency-path: |
+            package-lock.json
+            gui/package-lock.json
+            desktop/package-lock.json
       - run: npm ci
       - run: npm ci --prefix gui
       - run: npm ci --prefix desktop
@@ -125,7 +192,12 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
+          cache: 'npm'
+          cache-dependency-path: |
+            package-lock.json
+            gui/package-lock.json
+            desktop/package-lock.json
 
       - name: Install Dependencies
         run: npm ci

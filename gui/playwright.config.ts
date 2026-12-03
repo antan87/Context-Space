@@ -9,6 +9,15 @@ import { defineConfig, devices } from '@playwright/test';
 const port = Number(process.env.PLAYWRIGHT_PORT ?? 4173);
 const baseURL = `http://127.0.0.1:${port}`;
 
+function workerCount(): number | undefined {
+  const override = process.env.PLAYWRIGHT_WORKERS?.trim() ?? '';
+  const count = Number(override);
+  if (/^\d+$/.test(override) && Number.isSafeInteger(count) && count > 0) {
+    return count;
+  }
+  return process.env.CI ? 2 : undefined;
+}
+
 /**
  * See https://playwright.dev/docs/test-configuration.
  */
@@ -22,8 +31,10 @@ export default defineConfig({
   forbidOnly: !!process.env.CI,
   /* Retry on CI only */
   retries: process.env.CI ? 2 : 0,
-  /* Opt out of parallel tests on CI. */
-  workers: process.env.CI ? 1 : undefined,
+  /* CI uses two workers per shard. board-database.spec.ts runs sequentially with
+   * mode: 'default'. The other specs that touch the backend or filesystem
+   * isolate each worker process with temp directories and ephemeral ports. */
+  workers: workerCount(),
   /* Reporter to use. See https://playwright.dev/docs/test-reporters */
   reporter: process.env.CI ? 'dot' : 'html',
   /* Shared settings for all the projects below. See https://playwright.dev/docs/api/class-testoptions. */

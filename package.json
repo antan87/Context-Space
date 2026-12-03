@@ -60,7 +60,7 @@
   "author": "Anton Patron",
   "license": "MIT",
   "engines": {
-    "node": ">=22.13.0"
+    "node": ">=24.0.0"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "1.5.1",

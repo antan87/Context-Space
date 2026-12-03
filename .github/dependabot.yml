@@ -4,7 +4,7 @@ updates:
   - package-ecosystem: "npm"
     directory: "/"
     schedule:
-      interval: "daily"
+      interval: "weekly"
       time: "03:00"
     open-pull-requests-limit: 10
     reviewers:
@@ -21,7 +21,7 @@ updates:
   - package-ecosystem: "npm"
     directory: "/gui"
     schedule:
-      interval: "daily"
+      interval: "weekly"
       time: "03:00"
     open-pull-requests-limit: 10
     reviewers:
@@ -38,7 +38,7 @@ updates:
   - package-ecosystem: "npm"
     directory: "/extension"
     schedule:
-      interval: "daily"
+      interval: "weekly"
       time: "03:00"
     open-pull-requests-limit: 10
     reviewers:
@@ -55,7 +55,7 @@ updates:
   - package-ecosystem: "npm"
     directory: "/desktop"
     schedule:
-      interval: "daily"
+      interval: "weekly"
       time: "03:00"
     open-pull-requests-limit: 10
     reviewers:
