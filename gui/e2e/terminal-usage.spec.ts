@@ -13,15 +13,27 @@ test.beforeEach(async ({ page }) => {
   await page.route('**/api/ai-detect', route => route.fulfill({ json: [{ name: 'codex', displayName: 'Codex', detected: true }] }));
 });
 
-test('first-run history makes reported and missing usage distinct', async ({ page }) => {
+test('first-run history folds reported usage behind Usage and leaves missing usage out', async ({ page }) => {
+  let launches = 0;
+  page.on('request', request => { if (request.url().includes('/api/terminals/feature-x/create')) launches++; });
   await page.route('**/api/terminals/feature-x/status', route => route.fulfill({ json: { available: true, sessions: [], targets: [{ id: 'codex', name: 'Codex', available: true, reason: null }] } }));
   await page.route('**/api/workspace/feature-x/sessions*', route => route.fulfill({ json: { sessions: [saved, unknown] } }));
   await page.goto('/#/workspaces/feature-x/sessions');
   await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
   const history = page.getByRole('region', { name: 'Continue a conversation' });
-  await expect(history.getByTestId('resume-session-row').filter({ hasText: saved.title })).toContainText('Input 1,000 · Output 240 · Cached input 300 tokens');
-  await expect(history.getByTestId('resume-session-row').filter({ hasText: unknown.title })).toContainText('Token usage unavailable');
-  await expect(history.getByTestId('resume-session-row').filter({ hasText: unknown.title })).toContainText('Remaining quota unavailable');
+  const savedRow = history.getByTestId('resume-session-row').filter({ hasText: saved.title });
+  const unknownRow = history.getByTestId('resume-session-row').filter({ hasText: unknown.title });
+  const numbers = savedRow.getByLabel('Saved conversation usage');
+  await expect(numbers).toBeHidden();
+  await savedRow.getByText('Usage', { exact: true }).click();
+  await expect(numbers).toBeVisible();
+  await expect(numbers).toContainText('Input 1,000 · Output 240 · Cached input 300 tokens');
+  // Opening the numbers is not a click on the row: it does not continue the conversation.
+  await numbers.click();
+  expect(launches).toBe(0);
+  await expect(unknownRow).toBeVisible();
+  await expect(unknownRow).not.toContainText('Usage');
+  await expect(unknownRow).not.toContainText('unavailable');
   await page.screenshot({ path: 'test-results/cli-usage-first-run.png' });
 });
 
@@ -58,8 +70,10 @@ test('CLI chat shows exact saved-session usage and quota without a passive launc
   await chat.getByRole('button', { name: 'Start another CLI' }).click();
   await page.getByRole('menuitem', { name: 'Continue a saved conversation…' }).click();
   const history = chat.getByRole('region', { name: 'Continue a conversation' });
-  await expect(history.getByTestId('resume-session-row').filter({ hasText: saved.title })).toContainText('Input 1,000 · Output 240 · Cached input 300 tokens');
-  await expect(history.getByTestId('resume-session-row').filter({ hasText: unknown.title })).toContainText('Token usage unavailable');
+  const savedRow = history.getByTestId('resume-session-row').filter({ hasText: saved.title }).filter({ hasText: 'Codex' });
+  await savedRow.getByText('Usage', { exact: true }).click();
+  await expect(savedRow.getByLabel('Saved conversation usage')).toContainText('Input 1,000 · Output 240 · Cached input 300 tokens');
+  await expect(history.getByTestId('resume-session-row').filter({ hasText: unknown.title })).not.toContainText('unavailable');
   await page.screenshot({ path: 'test-results/cli-usage-history.png' });
   expect(launches).toHaveLength(0);
 });

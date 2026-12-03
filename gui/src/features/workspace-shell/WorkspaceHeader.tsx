@@ -53,7 +53,8 @@ export function WorkspaceHeader({ workspaceId, title, branchName, mode, repoCoun
   const now = focusTitle ? { title: focusTitle } : undefined;
   const nowWord = focus ? focusWord(focus) : 'Now';
   const next = focus?.checkpoint ? open[open.findIndex((checkpoint) => checkpoint.key === focus.checkpoint!.key) + 1] : undefined;
-  const done = Boolean(plan?.checkpoints.length) && open.length === 0;
+  // "All done" only when nothing is open at all: a Next up step outside the checkpoints is still work to do.
+  const done = Boolean(plan?.checkpoints.length) && open.length === 0 && !now;
   // The chip goes entirely when it cannot show about ten characters of the checkpoint; the menu then carries Now.
   const hasNow = Boolean(now);
   const chipSlot = useRef<HTMLDivElement>(null);

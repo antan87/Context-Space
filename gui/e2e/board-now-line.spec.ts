@@ -262,7 +262,8 @@ for (const size of SIZES) {
       await expect(areaCard(page, AREA_TWO)).toHaveAccessibleName(/\blast worked on\b/);
       const hero = page.locator('#board-overview .react-flow__node-area');
       await expect(hero.locator('.board-area-badge')).toHaveText('Last worked on');
-      await expect(hero.locator('button[data-step-key="f1"]')).toContainText('Next up');
+      // "Next up" is said on the Now line only; the hero card's first row is the same step, without the word
+      await expect(hero.locator('button[data-step-key="f1"]')).not.toContainText('Next up');
       const strip = page.getByRole('region', { name: 'Where are we', exact: true });
       if (await strip.count()) await expect(strip).toContainText(`Last worked on · ${SET_STEP}`);
       const parts = line(page).locator('button:visible');

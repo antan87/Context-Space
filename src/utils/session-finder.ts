@@ -283,12 +283,14 @@ export function codexThreadIdentity(meta: unknown): Pick<AISession, 'threadKind'
 
 /**
  * True for a user message that is CLI-injected context (Codex
- * <environment_context>/<user_instructions>, Copilot <system_reminder>) rather
- * than something the user typed.
+ * <environment_context>/<user_instructions> and its "# AGENTS.md instructions
+ * for <dir>" + <INSTRUCTIONS> message, Copilot <system_reminder>) rather than
+ * something the user typed.
  */
 export function isInjectedContextText(text: string): boolean {
   const t = text.trimStart();
-  return /^<(system_reminder|system-reminder|environment_context|user_instructions)>/.test(t);
+  return /^<(system_reminder|system-reminder|environment_context|user_instructions)>/.test(t)
+    || /^# AGENTS\.md instructions for [^\r\n]*(\r?\n)+<INSTRUCTIONS>/.test(t);
 }
 
 /**

@@ -68,6 +68,13 @@ describe('stripState', () => {
     expect(stripState(facts([]))).toEqual({ tone: 'idle', label: 'No plan yet' });
   });
 
+  it('does not say All done while the plan still names a step to work on', () => {
+    const allCheckpoints = facts([milestone('a', 'done'), milestone('b', 'done')]);
+    expect(stripState(allCheckpoints, true)).toEqual({ tone: 'idle', label: 'Checkpoints done' });
+    expect(factsLine(allCheckpoints, true)).toEqual([]);
+    expect(factsLine(facts([milestone('a', 'done'), milestone('b', 'upcoming')]), true)).toEqual(['1 of 2 done']);
+  });
+
   it('does not call an old failure a failing check once the code has changed since', () => {
     expect(stripState(facts([milestone('a', 'done')], { verification: { status: 'fail', freshness: 'stale' } })).label).toBe('All done');
     // When freshness cannot be told, a failure still counts: better a false alarm than a hidden one.

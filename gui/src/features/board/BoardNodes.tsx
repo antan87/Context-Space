@@ -16,7 +16,6 @@ import { BoardActionsContext, BoardReadingContext, firstControl, parseCommitNode
 import { ANSWER_HOLD_OFF_MS } from './answerHoldOff.js';
 import { fitNewsItems, newsButtonFit } from './boardCountNav.js';
 import { AREA_ROW, areaCountItems, areaCounts, areaFocusWord, areaRowSecondaryRoom, foldLabel, isStepless, MINI_STATUS_LINE, miniSecondLine, miniShowsPicture, stepsText, textEm, waitingText, type AreaData, type AreaFoldNode, type AreaMiniNode, type AreaNode, type AreaRowNode } from './boardAreas.js';
-import { formatWorkspaceFileCounts } from './workspaceFilesArea.js';
 import { answerCountWords, codeHeadParts, codeStatus, codeOpenLine, differingLines, readableText, type AnswerCardData } from './questionsArea.js';
 import { answersThatFit, ROW_SIZE, READABLE_ZOOM, type AnswersFit } from './boardRows.js';
 import { BOARD_SIZE, moreText, type AnswerNode, type BoardDecision, type CheckpointData, type CheckpointNode, type CommitNode, type DocumentNode, type LaneNode, type PlaceholderNode, type UncommittedNode } from './boardLayout.js';
@@ -124,7 +123,7 @@ function FrameFacts({ data }: { data: CheckpointData }) {
 /** What the plan's own frame says it holds. */
 const planSubtitle = (data: CheckpointData, open: boolean) =>
   open ? 'Steps and decisions outside the checkpoints'
-    : data.stepsTotal ? `${data.stepsTotal} ${data.stepsTotal === 1 ? 'step' : 'steps'} outside the checkpoints` : 'Decisions outside the checkpoints';
+    : data.stepsTotal ? stepsText(data) : 'Decisions outside the checkpoints';
 
 interface WaitingDecisionCardProps {
   decision: BoardDecision;
@@ -1557,10 +1556,8 @@ export function BoardAnswerCard({ id, data }: NodeProps<AnswerNode>) {
   );
 }
 
-/** How far an Area is, as words. */
-const areaSteps = (data: AreaData) => data.kind === 'plan'
-  ? (data.stepsTotal ? `${data.stepsTotal} ${data.stepsTotal === 1 ? 'step' : 'steps'} outside the checkpoints` : 'Steps outside the checkpoints')
-  : stepsText(data);
+/** How far an Area is, as words: "82 of 166 steps", for the plan's own steps as for a checkpoint's. */
+const areaSteps = (data: AreaData) => stepsText(data);
 
 /** What names an Area to those who cannot see it: its title, its state, its steps, what waits, what it holds and any problem. */
 function areaLabel(data: AreaData, hiddenSubtitle?: string): string {
@@ -1619,11 +1616,12 @@ export function BoardArea({ id, data }: NodeProps<AreaNode>) {
             {data.kind === 'checkpoint' && (
               data.done ? (
                 <Badge variant="success" className="board-area-badge sm:h-5 sm:text-[13.5px]">Done</Badge>
-              ) : data.current ? (
+              ) : data.current && areaFocusWord(data) !== 'Next up' ? (
+                // "Next up" is on the Now line above the Board; the focus card is the large one, so it needs no badge to say so
                 <Badge variant={data.nowSet ? 'default' : 'outline'} className="board-area-badge sm:h-5 sm:text-[13.5px]">{areaFocusWord(data)}</Badge>
               ) : null
             )}
-            {data.kind === 'plan' && <Badge variant="outline" className="board-area-badge sm:h-5 sm:text-[13.5px]">Plan</Badge>}
+            {/* The plan's own Area is titled Plan, so it carries no "Plan" chip as well */}
             {waiting > 0 && <Badge variant="warning" className="board-area-badge sm:h-5 sm:text-[13.5px]">{waitingText(waiting)}</Badge>}
             <ChevronRight aria-hidden="true" className="ml-auto size-4 shrink-0 text-muted-foreground" />
           </span>
@@ -1675,11 +1673,8 @@ export function BoardArea({ id, data }: NodeProps<AreaNode>) {
                   {isNow && <span aria-hidden="true" className="board-now-dot size-2 shrink-0 rounded-full bg-state-now" />}
                   {isNextUp && <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-muted-foreground/40" />}
                   {idx > 0 && <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-muted-foreground/30" />}
-                  {idx === 0 && (
-                    <span className={cn('shrink-0 font-semibold', isNow ? 'text-state-now' : 'text-muted-foreground')}>
-                      {data.nowSet ? 'Now' : 'Next up'}
-                    </span>
-                  )}
+                  {/* "Now" is said here as on the Now line; "Next up" only there, so it is on the Board once */}
+                  {isNow && <span className="shrink-0 font-semibold text-state-now">Now</span>}
                   <span className="nodrag select-text min-w-0 flex-1 truncate">{text}</span>
                 </button>
               );
@@ -1817,7 +1812,8 @@ export function BoardAreaRow({ id, data, width }: NodeProps<AreaRowNode>) {
   const progress = data.stepsTotal ? (data.stepsDone / data.stepsTotal) * 100 : 0;
   const isNotStarted = !isStepless(data.kind) && data.stepsTotal > 0 && data.stepsDone === 0;
   const listArea = data.kind === 'files' || data.kind === 'questions';
-  const fileCounts = data.kind === 'files' ? formatWorkspaceFileCounts(data, { compact: true }).join(' · ') : data.kind === 'questions' ? areaCounts(data).join(' · ') : '';
+  // Workspace files shows no counts on the overview ("771 docs · 18 pages · 533 pictures" says nothing to act on)
+  const fileCounts = data.kind === 'questions' ? areaCounts(data).join(' · ') : '';
   const fileFullCounts = listArea ? areaCounts(data).join(' · ') : '';
   const rowWidth = width ?? AREA_ROW.minWidth;
   const rowLayout = areaRowSecondaryRoom(data, rowWidth, { fileCounts });
@@ -2038,7 +2034,7 @@ export function BoardAreaMini({ id, data, width, height }: NodeProps<AreaMiniNod
   if (data.kind === 'files' || data.kind === 'questions') {
     const pics = data.pictures.filter((pic) => !failedPics.includes(pic.path)).slice(0, 3);
     const fullCounts = areaCounts(data).join(' · ');
-    const fileCounts = data.kind === 'questions' ? areaCounts(data).join(' · ') : formatWorkspaceFileCounts(data, { compact: true }).join(' · ');
+    const fileCounts = data.kind === 'questions' ? areaCounts(data).join(' · ') : '';
     const thumbSize = (height ?? 0) >= 108 ? 'h-9 w-14' : (height ?? 0) >= 90 ? 'h-7 w-12' : 'h-6 w-10';
     // A question may run to two lines; the first line of its answer is then shown only where there is room for both
     const isQuestion = data.kind === 'questions';

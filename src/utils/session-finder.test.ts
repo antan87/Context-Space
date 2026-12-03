@@ -266,8 +266,13 @@ describe('isInjectedContextText', () => {
     expect(isInjectedContextText('<user_instructions>do X</user_instructions>')).toBe(true);
     expect(isInjectedContextText('<system_reminder> Custom instructions')).toBe(true);
   });
+  it("flags Codex's AGENTS.md instructions message, so a saved conversation is named by the first real message", () => {
+    expect(isInjectedContextText('# AGENTS.md instructions for /home/me/ws\n\n<INSTRUCTIONS>\n# Repo guidance')).toBe(true);
+    expect(isInjectedContextText('# AGENTS.md instructions for C:\\Users\\me\\ws\r\n\r\n<INSTRUCTIONS>\r\nx')).toBe(true);
+  });
   it('does not flag a real prompt', () => {
     expect(isInjectedContextText('Refactor the auth module')).toBe(false);
+    expect(isInjectedContextText('# AGENTS.md instructions for the new repo: please write them')).toBe(false);
   });
 });
 

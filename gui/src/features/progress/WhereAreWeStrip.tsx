@@ -41,9 +41,10 @@ export interface WhereAreWeBarProps {
 export function WhereAreWeBar({ facts, guidance, action, expanded, panelId, notice, planQuestions = 0, toggleRef, focus, onToggle, onNext }: WhereAreWeBarProps) {
   const goal = goalLine(guidance, facts);
   const current = facts.milestones.find((milestone) => milestone.id === facts.currentMilestoneId);
-  const state = planQuestions > 0 && stripState(facts).tone !== 'needs' ? { tone: 'needs' as const, label: 'Needs you' } : stripState(facts);
-  const line = factsLine(facts);
   const focusText = textOf(focus);
+  const openWork = Boolean(focusText);
+  const state = planQuestions > 0 && stripState(facts, openWork).tone !== 'needs' ? { tone: 'needs' as const, label: 'Needs you' } : stripState(facts, openWork);
+  const line = factsLine(facts, openWork);
   const tooltip = [goal.full ?? goal.text, ...line].filter(Boolean).join(' · ');
   // "Continue" on the milestone already named as Now says nothing more, so it is one word there.
   const nextLabel = action && ((focusText && action.label === `Continue "${focusText}"`) || (!focusText && current && action.label === `Continue "${current.title}"`)) ? 'Continue' : action?.label;

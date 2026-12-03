@@ -64,7 +64,9 @@ test.describe('Board', () => {
 
     await expect(planArea).toBeVisible();
     await expect(planArea).toContainText('Plan');
-    await expect(planArea).toHaveAttribute('aria-label', /1 step outside the checkpoints/);
+    await expect(planArea).toHaveAttribute('aria-label', /0 of 1 step/);
+    // Titled Plan, so no "Plan" chip says it again
+    await expect(planArea.locator('.board-area-badge')).toHaveCount(0);
     await expect(planArea).toContainText('Tidy the old export script');
 
     await expect(secondArea).toBeVisible();
@@ -562,7 +564,7 @@ test.describe('Board, areas', () => {
     await expect(stepped.getByRole('article', { name: 'Export note' })).toHaveCount(0);
   });
 
-  test('moves the Next up badge as the plan progresses live', async ({ page }) => {
+  test('moves the focus to the next checkpoint as the plan progresses live, saying Next up only on the Now line', async ({ page }) => {
     test.setTimeout(45_000);
     await routeBoard(page);
     const planState = {
@@ -583,7 +585,9 @@ test.describe('Board, areas', () => {
     const secondArea = overview.locator('button.board-area').filter({ hasText: 'Second checkpoint' });
 
     await expect(firstArea).toBeVisible();
-    await expect(firstArea.locator('.board-area-badge')).toHaveText(/Next up/i);
+    await expect(firstArea).toHaveAttribute('aria-label', /next up/i);
+    await expect(firstArea.locator('.board-area-badge')).toHaveCount(0);
+    await expect(page.getByTestId('board-now-main')).toContainText('Step 1.1');
 
     // Progress the plan: First checkpoint completes
     planState.current = planFile({
@@ -598,12 +602,13 @@ test.describe('Board, areas', () => {
 
     const fold = overview.locator('button.board-area-fold');
     await expect.poll(async () => fold.textContent(), { timeout: 35_000, intervals: [1000, 2000] }).toBe('1 done');
-    await expect(secondArea.locator('.board-area-badge')).toHaveText(/Next up/i);
+    await expect(secondArea).toHaveAttribute('aria-label', /next up/i);
+    await expect(page.getByTestId('board-now-main')).toContainText('Step 2.1');
     await fold.click();
     await expect(firstArea).toHaveAttribute('aria-label', /Done/i);
   });
 
-  test('shows the open checkpoint where work last happened as Last worked on, with its first open step as Next up, and a set mark says Now', async ({ page }) => {
+  test('shows the open checkpoint where work last happened as Last worked on, with its first open step first, and a set mark says Now', async ({ page }) => {
     await routeBoard(page);
     const planState = {
       current: planFile({
@@ -641,7 +646,7 @@ test.describe('Board, areas', () => {
     await expect(heroCard).toContainText('Third checkpoint');
     await expect(heroCard.locator('.board-area-badge')).toHaveText('Last worked on');
     await expect(overview.locator('button.board-area').filter({ hasText: 'Third checkpoint' })).toHaveAttribute('aria-label', /last worked on/i);
-    await expect(heroCard.locator('button[data-step-key="step-3-1"]')).toContainText('Next up');
+    await expect(heroCard.locator('button[data-step-key="step-3-1"]')).not.toContainText('Next up');
     await expect(heroCard.locator('button[data-step-key="step-3-1"]')).toContainText('Step 3.1');
 
     const nowMain = page.getByTestId('board-now-main');
