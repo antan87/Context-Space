@@ -56,14 +56,17 @@ it('keeps it next to ELECTRON_RUN_AS_NODE for the desktop runtime', async () => 
 // The rule: carry the home exactly when it differs from the one the server would pick with no variable set.
 describe('a legacy home chosen on purpose', () => {
   let fakeHome: string;
-  const savedHome = process.env.HOME;
+  const savedHome = { home: process.env.HOME, profile: process.env.USERPROFILE };
   beforeEach(async () => {
     fakeHome = await fs.mkdtemp(path.join(os.tmpdir(), 'cs-user-home-'));
-    process.env.HOME = fakeHome; // os.homedir() reads HOME
+    // os.homedir() reads HOME on POSIX and USERPROFILE on Windows.
+    process.env.HOME = fakeHome;
+    process.env.USERPROFILE = fakeHome;
     await fs.mkdir(path.join(fakeHome, BRAND_CONFIG.files.configDir.legacy));
   });
   afterEach(async () => {
-    process.env.HOME = savedHome;
+    if (savedHome.home === undefined) delete process.env.HOME; else process.env.HOME = savedHome.home;
+    if (savedHome.profile === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = savedHome.profile;
     await fs.rm(fakeHome, { recursive: true, force: true });
   });
 
