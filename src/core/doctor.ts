@@ -11,7 +11,7 @@ import { globby } from 'globby';
 
 import { loadFeatureConfig, resolveRepoInfos } from './workspace.js';
 import { isInPlace, resolveFeatureRepoPath } from '../utils/feature.js';
-import { getConventionalTestCommands } from '../utils/test-command.js';
+import { resolveTestCommand, workspaceTestCommand } from '../utils/test-command.js';
 import { getRepoStatus } from '../utils/multi-git.js';
 import { workspaceFileExists } from './storage.js';
 import { analyzeAllReposCached } from '../analyzers/index.js';
@@ -256,27 +256,16 @@ export async function runDoctor(workspacePath: string): Promise<DoctorReport> {
 
   // ── 5. Test Commands ───────────────────────────────────────────────────
   for (const repo of allRepos) {
-    const a = analysis.get(repo.path);
-    if (!a) continue;
-
-    const testCommands = getConventionalTestCommands(a);
-    const hasTypeScriptOrJs = Boolean(
-      a.techStack?.languages?.includes('typescript') || a.techStack?.languages?.includes('javascript'),
-    );
-    const isFallback = testCommands.length === 1 &&
-      testCommands[0] === 'npm test' &&
-      !hasTypeScriptOrJs;
-
-    if (isFallback) {
-      warnings.push(`Repository "${repo.name}" fell back to default test command "npm test".`);
-      checks.push({ category: 'Test Commands', name: repo.name, status: 'warn', message: 'Using default fallback test command "npm test"' });
+    const test = await resolveTestCommand(repo.path, workspaceTestCommand(feature, repo.name));
+    if (!test) {
+      warnings.push(`Repository "${repo.name}": no test command found.`);
+      checks.push({ category: 'Test Commands', name: repo.name, status: 'warn', message: 'no test command found' });
     } else {
-      const commandStr = testCommands.map((c) => `"${c}"`).join(', ');
       checks.push({
         category: 'Test Commands',
         name: repo.name,
         status: 'pass',
-        message: testCommands.length > 1 ? `Test commands are ${commandStr}` : `Test command is ${commandStr}`,
+        message: `Test command is "${test.command}" (${test.source})`,
       });
     }
   }

@@ -282,6 +282,9 @@ export interface Feature {
    */
   repoBranches?: Record<string, string>;
 
+  /** Workspace-local verification command overrides, keyed by repository name. */
+  repoTestCommands?: Record<string, string>;
+
   /**
    * For in-place features, repos that have been dynamically isolated into
    * dedicated worktrees on-demand (keyed by repo directory name).
@@ -726,6 +729,7 @@ export interface RepoVerificationReport {
   repoPath: string;
   status: VerificationStatus;
   command: string;
+  commandSource?: string;
   exitCode: number | null;
   headSha: string;
   clean: boolean;

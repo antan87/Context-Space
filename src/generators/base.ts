@@ -8,7 +8,7 @@
 import type { WorkspaceContext } from '../types.js';
 import { findInterRepoDependencies } from '../analyzers/detect-deps.js';
 import { isInPlace } from '../utils/feature.js';
-import { getConventionalTestCommands } from '../utils/test-command.js';
+import { resolveTestCommand, workspaceTestCommand } from '../utils/test-command.js';
 import { renderFreshnessBanner } from '../core/generation-lock.js';
 import { PRIMARY_KNOWLEDGE_FILE, PRIMARY_PLAN_FILE, CLI_NAME } from '../core/constants.js';
 import { resolveActiveDomainRules } from '../core/domain-packs.js';
@@ -154,13 +154,10 @@ export async function buildContextContent(ctx: WorkspaceContext, workspacePath =
   const ordered = orderReposByDependency(repos, relations);
 
   // One row per repo: where it is, how to check it, and who it is tied to.
-  const rows = ordered.map((repo) => {
-    const a = analysis?.get(repo.path);
+  const rows = await Promise.all(ordered.map(async (repo) => {
     const rel = relations.get(repo.name);
-    const verifyCommands = a ? getConventionalTestCommands(a) : [];
-    const verify = verifyCommands.length > 0
-      ? verifyCommands.map((cmd) => '`' + cmd + '`').join(', ')
-      : '—';
+    const test = await resolveTestCommand(repo.path, workspaceTestCommand(feature, repo.name));
+    const verify = test ? '`' + test.command.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ') + '`' : 'no test command found';
 
     // In-place repos can each sit on a different branch, which is worth stating.
     // Repos dynamically isolated into dedicated worktrees show their worktree path.
@@ -180,7 +177,7 @@ export async function buildContextContent(ctx: WorkspaceContext, workspacePath =
     if (rel?.consumedBy.length) ties.push(`used by ${rel.consumedBy.map((n) => '`' + n + '`').join(', ')}`);
 
     return `| \`${repo.name}\` | ${location} | ${verify} | ${ties.join('; ') || '—'} |`;
-  });
+  }));
 
   // The earliest repo something actually builds on — and it names what. The
   // previous test was "does any repo anywhere have a dependency", which pointed

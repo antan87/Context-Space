@@ -32,11 +32,13 @@ describe('buildContextContent', () => {
     await fs.mkdir(nodeRepo, { recursive: true });
     await fs.writeFile(
       path.join(nodeRepo, 'package.json'),
-      JSON.stringify({ name: 'my-web', scripts: { dev: 'vite --port 5173' } }),
+      JSON.stringify({ name: 'my-web', scripts: { dev: 'vite --port 5173', test: 'vitest run' } }),
       'utf-8',
     );
     pyRepo = path.join(dir, 'my-tool');
     await fs.mkdir(pyRepo, { recursive: true });
+    await fs.writeFile(path.join(pyRepo, 'tool.py'), '');
+    await fs.writeFile(path.join(pyRepo, 'pytest.ini'), '');
   });
 
   afterAll(async () => {
@@ -92,10 +94,27 @@ describe('buildContextContent', () => {
       const content = await buildContextContent(ctxFor({}));
 
       expect(content).toContain('| `my-web` | `my-web` | `npm test` |');
-      expect(content).toContain('| `my-tool` | `my-tool` | `pytest` |');
+      expect(content).toContain(`| \`my-tool\` | \`my-tool\` | \`${process.platform === 'win32' ? 'python' : 'python3'} -m pytest -p no:cacheprovider\` |`);
     });
 
-    it('formats multiple verify commands with fast gate first for mixed repositories', async () => {
+    it('preserves the generated Node, Rust and Go rows', async () => {
+      const ctx = ctxFor({});
+      for (const [name, manifest, content] of [
+        ['my-rust', 'Cargo.toml', '[package]'],
+        ['my-go', 'go.mod', 'module example.com/my-go'],
+      ]) {
+        const repoPath = path.join(dir, name);
+        await fs.mkdir(repoPath, { recursive: true });
+        await fs.writeFile(path.join(repoPath, manifest), content);
+        ctx.repos.push({ name, path: repoPath, defaultBranch: 'main' });
+      }
+      const rows = (await buildContextContent(ctx)).split('\n');
+      expect(rows).toContain('| `my-web` | `my-web` | `npm test` | — |');
+      expect(rows).toContain('| `my-rust` | `my-rust` | `cargo test` | — |');
+      expect(rows).toContain('| `my-go` | `my-go` | `go test ./...` | — |');
+    });
+
+    it('does not infer a command for mixed repositories from analysis alone', async () => {
       const mixedRepo = path.join(dir, 'my-mixed');
       const ctx = ctxFor({});
       ctx.repos.push({ name: 'my-mixed', path: mixedRepo, defaultBranch: 'main' });
@@ -103,7 +122,7 @@ describe('buildContextContent', () => {
 
       const content = await buildContextContent(ctx);
 
-      expect(content).toContain('| `my-mixed` | `my-mixed` | `npm test`, `dotnet test` |');
+      expect(content).toContain('| `my-mixed` | `my-mixed` | no test command found |');
     });
 
     it('states the cross-repo tie in both directions', async () => {

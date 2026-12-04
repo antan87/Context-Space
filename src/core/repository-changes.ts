@@ -3,6 +3,7 @@ import * as fs from 'node:fs/promises';
 import { inspectListedRepositoryFiles, UNTRACKED_COUNT_LIMIT } from './listed-file-inspection.js';
 import * as path from 'node:path';
 import { execa } from 'execa';
+import { isPythonBytecode } from '../utils/build-artifacts.js';
 
 export interface ChangedFile {
   file: string;
@@ -58,7 +59,7 @@ export async function listRepositoryChangesWithFingerprint(repoPath: string, inc
   // --no-optional-locks: a poller must not rewrite the index (that would change
   // the signature below) or take index.lock while the user runs git.
   const { stdout } = await execa('git', ['--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all'], { cwd: repoPath, stripFinalNewline: false });
-  const files = parseGitStatus(stdout);
+  const files = parseGitStatus(stdout).filter((file) => file.rawStatus !== '??' || !isPythonBytecode(file.file));
   const byPath = new Map(files.map(file => [file.file, file]));
   for (const inspected of await inspectListedRepositoryFiles(repoPath, files.map(file => file.file), 'metadata')) {
     const file = byPath.get(inspected.file);
@@ -66,7 +67,7 @@ export async function listRepositoryChangesWithFingerprint(repoPath: string, inc
   }
   const index = await indexSignature(repoPath);
   const fingerprint = createHash('sha1')
-    .update(JSON.stringify([includeAll, index, stdout, files.map((f) => [f.size, f.mtimeMs])]))
+    .update(JSON.stringify([includeAll, index, files]))
     .digest('hex');
   const key = `${path.resolve(repoPath)}\0${includeAll}`;
   const cached = listingCache.get(key);
@@ -94,7 +95,7 @@ export async function listRepositoryChangesWithFingerprint(repoPath: string, inc
     if (file && inspected.additions !== undefined) file.additions = inspected.additions;
   }
   if (includeAll) {
-    const listed = await execa('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: repoPath, stripFinalNewline: false });
+    const listed = await execa('git', ['ls-files', '-z', '--cached'], { cwd: repoPath, stripFinalNewline: false });
     for (const file of listed.stdout.split('\0').filter(Boolean)) {
       if (!byPath.has(file)) byPath.set(file, { file, type: 'unchanged', rawStatus: '', additions: 0, deletions: 0 });
     }
