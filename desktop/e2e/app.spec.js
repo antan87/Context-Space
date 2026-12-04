@@ -98,7 +98,8 @@ test.describe('desktop app', () => {
   test('boots the backend and loads the dashboard shell', async () => {
     // The slim rail has no visible brand. Configured installs land on Overview;
     // fresh installs show setup. Neither a blank page nor a backend error matches.
-    const dashboard = window.getByRole('heading', { level: 1, name: 'Overview', exact: true });
+    // The Overview greets by the time of day ("Good morning", "Good afternoon", "Good evening").
+    const dashboard = window.getByRole('heading', { level: 1, name: /^Good (morning|afternoon|evening)$/ });
     const firstRunSetup = window.getByRole('heading', { level: 1, name: 'Set up ContextSpace', exact: true });
     await expect(dashboard.or(firstRunSetup).first()).toBeVisible({ timeout: 30_000 });
 
