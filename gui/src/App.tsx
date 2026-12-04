@@ -939,9 +939,8 @@ Core Instructions:
       statusesComplete={statusesComplete}
       statusesError={statusesQuery.isError}
       onRetryStatuses={() => { void statusesQuery.refetch(); }}
-      onOpenWorkspace={(id) => navigate(`/workspaces/${encodeURIComponent(id)}`)}
+      places={places}
       onNewWorkspace={() => navigate('/new')}
-      showToast={showToast}
     />
   ) : null;
 

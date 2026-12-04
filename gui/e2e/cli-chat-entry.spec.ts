@@ -11,6 +11,7 @@ test.use({ workspacesData: [[alpha, beta], { option: true }], viewport: { width:
 const session = (page: Page, branch: string) => page.locator(`aside.context-sidebar [data-sidebar-session="${branch}"]`);
 
 test.beforeEach(async ({ page }) => {
+  await page.routeWebSocket('**/ws/**', () => {});
   await page.route('**/api/terminals/bootstrap', route => route.fulfill({ json: { token: 'test-token', expiresAt: Date.now() + 300_000 } }));
   await page.route('**/api/terminals/*/status', route => route.fulfill({ json: { available: true, sessions: [], targets: [] } }));
   await page.route('**/api/workspace/*/sessions', route => route.fulfill({ json: { sessions: [] } }));
@@ -20,6 +21,7 @@ test.beforeEach(async ({ page }) => {
 test('workspace actions open the selected CLI chat without starting a session', async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem('contextspace_floating_chat_state_v1', JSON.stringify({ modes: { alpha: 'chat' } }));
+    localStorage.setItem('ctxspace_workspace_places_v1', JSON.stringify([{ route: '/workspaces/alpha/chat', openedAt: Date.now() }]));
   });
   const launches: string[] = [];
   page.on('request', request => {
@@ -27,8 +29,8 @@ test('workspace actions open the selected CLI chat without starting a session', 
   });
 
   await page.goto('/#/overview');
-  await page.locator('section[aria-labelledby="recent-heading"]')
-    .getByRole('button', { name: 'View all CLI sessions for alpha' }).click();
+  await page.getByRole('region', { name: 'Workspaces', exact: true })
+    .getByRole('link', { name: /^alpha,/ }).click();
 
   const chat = page.getByRole('region', { name: 'CLI Chat' });
   await expect(chat).toBeVisible();

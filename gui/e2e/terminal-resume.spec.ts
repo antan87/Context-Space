@@ -17,7 +17,14 @@ const child = { ...sessions[0], id: '0199a213-81c0-7800-8aa1-bbab2a035a59', titl
 
 test.use({ workspacesData: [feature], viewport: { width: 1365, height: 960 } });
 
+const historyOf = (page: Page) => page.getByRole('region', { name: 'Continue a conversation' });
+const sidebarResume = (page: Page, branch = 'feature-x') =>
+  page.locator('aside.context-sidebar').getByRole('button', { name: `Resume CLI chat for ${branch}` });
+const continueSession = (page: Page, title: string) => historyOf(page).getByTestId('resume-session-row')
+  .filter({ hasText: title }).getByRole('button', { name: 'Continue', exact: true });
+
 test.beforeEach(async ({ page }) => {
+  await page.routeWebSocket('**/ws/**', () => {});
   await page.route('**/api/ai-detect', route => route.fulfill({ json: [
     { name: 'codex', displayName: 'Codex', detected: true }, { name: 'antigravity', displayName: 'Antigravity', detected: true },
   ] }));
@@ -31,11 +38,13 @@ test.beforeEach(async ({ page }) => {
   await page.route('**/api/terminals/feature-x/create', route => route.fulfill({ status: 400, json: { error: 'Test launch intercepted' } }));
 });
 
-test('overview and sidebar reopen the existing workspace CLI session', async ({ page }) => {
+test('a workspace card and sidebar reopen the existing workspace CLI session', async ({ page }) => {
+  await page.goto('/#/workspaces/feature-x/chat');
+  await expect(continueSession(page, sessions[0].title)).toBeVisible();
   await page.goto('/#/overview');
-  const card = page.getByRole('article');
-  await expect(card.getByRole('button', { name: 'Open codex saved conversation with Codex in CLI chat' })).toBeVisible();
-  await card.getByRole('button', { name: 'View all CLI sessions for feature-x' }).click();
+  const card = page.getByRole('region', { name: 'Workspaces', exact: true }).getByRole('link', { name: /^feature-x,/ });
+  await expect(card).toHaveAttribute('href', '#/workspaces/feature-x/chat');
+  await card.click();
   const chat = page.getByRole('region', { name: 'CLI Chat', exact: true });
   await expect(chat).toBeVisible();
   await expect(sidebarSession(page, 'feature-x')).toHaveCount(1);
@@ -77,7 +86,7 @@ test('saved conversations appear as their sources finish', async ({ page }) => {
   }
 });
 
-test('overview loads previous sessions progressively and opens the selected CLI conversation', async ({ page }) => {
+test('CLI history loads previous sessions progressively and opens the selected conversation', async ({ page }, testInfo) => {
   let releaseClaude!: () => void;
   let releaseCodex!: () => void;
   const claudeReady = new Promise<void>(resolve => { releaseClaude = resolve; });
@@ -92,17 +101,17 @@ test('overview loads previous sessions progressively and opens the selected CLI 
   });
   try {
     await page.goto('/#/overview');
-    const preview = page.getByRole('region', { name: 'Recent CLI sessions for feature-x' });
-    await expect(preview).toContainText('Finding saved conversations…');
-    await expect(preview.getByRole('status')).toBeVisible();
+    await sidebarResume(page).click();
+    const history = historyOf(page);
+    await expect(history.getByRole('status')).toContainText('Loading saved conversations');
     releaseClaude();
-    await expect(preview.getByRole('button', { name: 'Open claude saved conversation with Claude Code in CLI chat' })).toBeVisible();
-    await expect(preview.getByRole('status')).toContainText('5/6');
+    await expect(continueSession(page, sessions[1].title)).toBeVisible();
+    await expect(history.getByRole('status')).toContainText('5 of 6 sources checked');
     releaseCodex();
-    const codex = preview.getByRole('button', { name: 'Open codex saved conversation with Codex in CLI chat' });
+    const codex = continueSession(page, sessions[0].title);
     await expect(codex).toBeVisible();
-    await expect(preview.getByRole('status')).toHaveCount(0);
-    await page.screenshot({ path: 'test-results/overview-recent-cli-sessions.png', fullPage: true });
+    await expect(history.getByRole('status')).toHaveCount(0);
+    await page.screenshot({ path: testInfo.outputPath('recent-cli-sessions.png'), fullPage: true });
     const request = page.waitForRequest('**/api/terminals/feature-x/create');
     await codex.click();
     expect((await request).postDataJSON()).toMatchObject({ target: 'codex', sessionId: sessions[0].id });
@@ -113,20 +122,23 @@ test('overview loads previous sessions progressively and opens the selected CLI 
   }
 });
 
-test('overview shows Pi history with its harness icon and resumes the chosen session', async ({ page }) => {
+test('CLI history shows Pi with its harness icon and resumes the chosen session', async ({ page }) => {
   await page.route('**/api/workspace/feature-x/sessions?source=*', route => {
     const source = new URL(route.request().url()).searchParams.get('source');
     const result = source === 'pi' ? [{ ...sessions[4], updatedAt: '2026-09-22T00:00:00Z' }]
       : source === 'codex' ? [{ ...sessions[0], updatedAt: '2026-09-24T00:00:00Z' },
-        { ...sessions[0], id: '0199a213-81c0-7800-8aa1-bbab2a035a61', updatedAt: '2026-09-23T00:00:00Z' }] : [];
+        { ...sessions[0], id: '0199a213-81c0-7800-8aa1-bbab2a035a61', title: 'Earlier Codex conversation', updatedAt: '2026-09-23T00:00:00Z' }] : [];
     return route.fulfill({ json: { sessions: result } });
   });
   await page.goto('/#/overview');
-  const preview = page.getByRole('region', { name: 'Recent CLI sessions for feature-x' });
-  const pi = preview.getByRole('button', { name: 'Open pi saved conversation with Pi in CLI chat' });
+  await sidebarResume(page).click();
+  const rows = historyOf(page).getByTestId('resume-session-row');
+  const pi = continueSession(page, sessions[4].title);
   await expect(pi).toBeVisible();
-  await expect(preview.getByRole('button', { name: 'Open codex saved conversation with Codex in CLI chat' })).toHaveCount(1);
-  await expect(pi.locator('svg')).toHaveCount(2);
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(0)).toContainText(sessions[0].title);
+  await expect(rows.nth(1)).toContainText('Earlier Codex conversation');
+  await expect(rows.filter({ hasText: sessions[4].title }).locator('svg').first()).toBeVisible();
   const request = page.waitForRequest('**/api/terminals/feature-x/create');
   await pi.click();
   expect((await request).postDataJSON()).toMatchObject({ target: 'pi', sessionId: sessions[4].id });
@@ -148,7 +160,8 @@ test('selecting an already running CLI session reuses its terminal', async ({ pa
 
   try {
     await page.goto('/#/overview');
-    const session = page.getByRole('article').getByRole('button', { name: 'Open codex saved conversation with Codex in CLI chat' });
+    await sidebarResume(page).click();
+    const session = continueSession(page, sessions[0].title);
     await expect(session).toBeVisible();
     await session.click();
     const chat = page.getByRole('region', { name: 'CLI Chat' });
@@ -159,7 +172,7 @@ test('selecting an already running CLI session reuses its terminal', async ({ pa
     await expect.poll(() => launches).toBe(1);
     await page.goto('/#/overview');
     await expect(chat).toBeHidden();
-    await session.click();
+    await sidebarResume(page).click();
     await expect(chat).toBeVisible();
     await page.waitForTimeout(150);
     expect(launches).toBe(1);
@@ -167,7 +180,7 @@ test('selecting an already running CLI session reuses its terminal', async ({ pa
     await expect(attached).toBeVisible();
     await page.goto('/#/overview');
     await expect(chat).toBeHidden();
-    await session.click();
+    await sidebarResume(page).click();
     await expect(chat).toBeVisible();
     await expect(attached).toBeVisible();
     expect(launches).toBe(1);
@@ -184,7 +197,7 @@ test.describe('workspace session selection', () => {
   test('resume action focuses an existing session without resetting it', async ({ page }) => {
     await page.goto('/#/overview');
     const chat = page.getByRole('region', { name: 'CLI Chat', exact: true });
-    await page.getByRole('article').filter({ hasText: 'Harness resume' }).getByRole('button', { name: 'View all CLI sessions for feature-x' }).click();
+    await sidebarResume(page).click();
     // A second session tab, so returning shows whether the chat was reset.
     await chat.getByRole('button', { name: 'Start another CLI' }).click();
     await page.getByRole('menuitem', { name: 'Continue a saved conversation…' }).click();
@@ -202,7 +215,7 @@ test.describe('workspace session selection', () => {
   });
 });
 
-test('resumes every indexed harness in the chat window using its recorded identity', async ({ page }) => {
+test('resumes every indexed harness in the chat window using its recorded identity', async ({ page }, testInfo) => {
   await page.goto('/#/workspaces/feature-x/sessions');
   await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
   const chat = page.getByRole('region', { name: 'CLI Chat', exact: true });
@@ -217,7 +230,7 @@ test('resumes every indexed harness in the chat window using its recorded identi
   const firstRow = history.getByTestId('resume-session-row').first();
   await expect(firstRow.getByText(/^Last activity/).locator('time')).toHaveAttribute('datetime', '2026-09-21T00:00:00.000Z');
   await expect(firstRow.getByText(/^Started/).locator('time')).toHaveAttribute('datetime', '2026-09-20T00:00:00.000Z');
-  await page.screenshot({ path: '../scratch/harness-ux/03-chat-after.png' });
+  await page.screenshot({ path: testInfo.outputPath('03-chat-after.png') });
   for (const session of sessions) {
     const request = page.waitForRequest('**/api/terminals/feature-x/create');
     await history.getByTestId('resume-session-row').filter({ hasText: session.title }).getByRole('button', { name: 'Continue', exact: true }).click();
@@ -279,7 +292,7 @@ test('Sessions tab defaults to conversations and can reveal delegated tasks', as
   await expect(page.getByRole('button', { name: 'Main thread', exact: true })).toBeVisible();
 });
 
-test('workspace creation shows harness choices without preselecting a provider', async ({ page }) => {
+test('workspace creation shows harness choices without preselecting a provider', async ({ page }, testInfo) => {
   await page.goto('/#/new');
   await page.getByRole('button', { name: /More options/ }).click();
   const choices = page.getByRole('region', { name: 'AI harnesses' });
@@ -290,5 +303,5 @@ test('workspace creation shows harness choices without preselecting a provider',
   await expect(choices.getByText('Codex', { exact: true })).toBeVisible();
   await expect(choices.getByText('Antigravity', { exact: true })).toBeVisible();
   await choices.scrollIntoViewIfNeeded();
-  await page.screenshot({ path: '../scratch/harness-ux/04-create-after.png' });
+  await page.screenshot({ path: testInfo.outputPath('04-create-after.png') });
 });

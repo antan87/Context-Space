@@ -500,6 +500,13 @@ const WORKSPACE_SWITCHING_SPECS = [
 ];
 
 const FOLDER_ROWS = [
+  ...['pages/DashboardPage.tsx', 'features/overview/NeedsYouOverview.tsx', 'features/overview/WorkspaceCard.tsx', 'features/overview/workspaceCards.ts'].map((file) => ({
+    folder: `src/${file.replace(/\.tsx?$/, '')}`,
+    path: `gui/src/${file}`,
+    bareNames: [path.basename(file).replace(/\.tsx?$/, ''), path.basename(file)],
+    specs: ['e2e/dashboard.spec.ts'],
+    safety: 'The Overview: workspace cards, the questions list and changes to review; covered by the Overview spec.',
+  })),
   ...['workspacePlaces', 'useWorkspacePlaces'].map((name) => ({
     folder: 'src/features/workspace-shell/' + name,
     path: 'gui/src/features/workspace-shell/' + name + '.ts',

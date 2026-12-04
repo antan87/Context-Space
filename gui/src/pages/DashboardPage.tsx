@@ -1,18 +1,17 @@
 import { useEffect } from 'react';
-import { Link } from 'react-router-dom';
-import { ChevronRight, FileDiff, FolderGit2, Plus, RefreshCw } from 'lucide-react';
+import { Link, useLocation } from 'react-router-dom';
+import { FileDiff, FolderGit2, Plus, RefreshCw } from 'lucide-react';
 import type { Feature, WorkspaceStatus } from '../types.js';
-import { Button } from '../components/ui/button.js';
-import { Spinner } from '../components/ui/spinner.js';
-import { repoName } from '../lib/status.js';
+import { Button, Spinner } from '../design/index.js';
 import { useWorktreeNavigationState } from '../features/worktrees/worktreeStore.js';
-import { WorkspaceChatResume } from '../features/chat/WorkspaceChatResume.js';
 import { NeedsYouOverview } from '../features/overview/NeedsYouOverview.js';
+import { isUrgent, useNeedsYou } from '../features/overview/needsYou.js';
+import { WorkspaceCard } from '../features/overview/WorkspaceCard.js';
+import { overviewGreeting, overviewWorkspaces } from '../features/overview/workspaceCards.js';
+import type { WorkspacePlaces } from '../features/workspace-shell/workspacePlaces.js';
 import { workspaceTitle } from '../features/overview/workspaceTitle.js';
 import { perfMarkOnce } from '../lib/perfMarks.js';
-
-/** How many workspaces Recent work lists. The rest are in the sidebar. */
-const RECENT_MAX = 6;
+import { useClockTick } from '../lib/useClockTick.js';
 
 interface DashboardPageProps {
   workspaces: Feature[];
@@ -22,16 +21,10 @@ interface DashboardPageProps {
   statusesComplete?: boolean;
   statusesError?: boolean;
   onRetryStatuses?: () => void;
-  onOpenWorkspace: (id: string) => void;
+  places: WorkspacePlaces;
   onNewWorkspace: () => void;
-  showToast?: (message: string, type?: 'success' | 'error' | 'info') => void;
 }
 
-/**
- * The Overview says what needs the developer across every workspace: questions, what waits for their OK, checks
- * that failed, what the AI finished lately, and changes to review. The workspaces themselves are in the sidebar;
- * Recent work lists the few on top of it, each with its saved conversations one click away.
- */
 export function DashboardPage({
   workspaces,
   workspaceStatuses,
@@ -40,7 +33,7 @@ export function DashboardPage({
   statusesComplete = false,
   statusesError = false,
   onRetryStatuses,
-  onOpenWorkspace,
+  places,
   onNewWorkspace,
 }: DashboardPageProps) {
   // Usable means the overview is on screen; Git status is optional work.
@@ -54,14 +47,23 @@ export function DashboardPage({
   const titleOf = (ws: Feature) => workspaceTitle(ws, customTitles[ws.branchName]?.title);
   const titles = Object.fromEntries(workspaces.map((ws) => [ws.branchName, titleOf(ws)]));
   const withChanges = workspaces.filter((ws) => (workspaceStatuses[ws.branchName]?.changedFiles ?? 0) > 0);
-  const recent = workspaces.slice(0, RECENT_MAX);
+  const { pathname } = useLocation();
+  const now = useClockTick();
+  const recent = overviewWorkspaces(workspaces, places);
+  const needs = useNeedsYou(workspaces.map((workspace) => workspace.branchName));
+  // A card counts what the questions panel shows as waiting (not the questions folded away), and goes to the chat
+  // when an AI waits there for the answer.
+  const waiting = new Map(needs.data?.workspaces.map((workspace) => [workspace.workspaceId, {
+    questions: workspace.questions.filter(isUrgent).length + Number(Boolean(workspace.chatQuestion)),
+    inChat: Boolean(workspace.chatQuestion) || workspace.questions.some((question) => question.waiting),
+  }]));
 
   return (
-    <div className="mx-auto max-w-4xl space-y-4 pb-12 animate-fade-in">
+    <div className="mx-auto max-w-7xl @container space-y-6 px-1 pb-12 pt-1 animate-fade-in">
       <header className="flex flex-wrap items-center justify-between gap-4 px-1 pt-1">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-foreground">Overview</h1>
-          <p className="mt-0.5 text-sm text-muted-foreground">What needs you, across your workspaces.</p>
+          <h1 className="text-2xl font-semibold tracking-tight text-foreground">{overviewGreeting(new Date(now).getHours())}</h1>
+          <p className="mt-0.5 text-sm text-muted-foreground">Your workspaces, most recent first.</p>
         </div>
         <Button onClick={onNewWorkspace} size="sm" className="gap-1.5 shadow-sm">
           <Plus size={14} /> New workspace
@@ -82,13 +84,21 @@ export function DashboardPage({
           </Button>
         </div>
       ) : <>
-        <NeedsYouOverview workspaceIds={workspaces.map((ws) => ws.branchName)} titles={titles} />
+        <section aria-label="Workspaces" className="grid gap-3 @2xl:grid-cols-2 @5xl:grid-cols-3">
+          {recent.map((workspace, index) => (
+            <WorkspaceCard key={workspace.id} workspace={workspace} title={titleOf(workspace)}
+              pathname={pathname} places={places} now={now} first={index === 0}
+              questions={waiting.get(workspace.branchName)?.questions ?? 0} chatWaits={waiting.get(workspace.branchName)?.inChat ?? false} />
+          ))}
+        </section>
+
+        <NeedsYouOverview query={needs} titles={titles} />
 
         <section aria-labelledby="review-heading" className="space-y-1.5 rounded-xl border border-border bg-card px-4 py-3 shadow-xs">
           <h2 id="review-heading" className="text-base font-semibold text-foreground">Changes to review</h2>
-          {statusesError ? <div role="alert" className="flex items-center gap-2 text-sm text-destructive">
+          {statusesError ? <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-destructive">
             Could not check the workspaces for changes.
-            <Button size="xs" variant="outline" onClick={onRetryStatuses}><RefreshCw />Try again</Button>
+            <Button size="xs" variant="outline" className="text-xs" onClick={onRetryStatuses}><RefreshCw />Try again</Button>
           </div>
             : !statusesComplete && !withChanges.length ? <p role="status" className="text-sm text-muted-foreground">Checking {checkedWorkspaceCount} of {workspaces.length} workspaces…</p>
               : !withChanges.length ? <p className="text-sm text-muted-foreground">No changes waiting for review.</p>
@@ -104,38 +114,6 @@ export function DashboardPage({
                 })}</ul>}
         </section>
 
-        <section aria-labelledby="recent-heading" className="space-y-2">
-          <h2 id="recent-heading" className="px-1 text-base font-semibold text-foreground">Recent work</h2>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {recent.map((ws) => {
-              const title = titleOf(ws);
-              return (
-                <article key={ws.id} aria-label={title} className="flex min-w-0 flex-col rounded-xl border border-border bg-card shadow-xs overflow-hidden transition-colors hover:border-border/80">
-                  {/* Zone 1: Full-width header button with focus-visible ring and chevron */}
-                  <button
-                    type="button"
-                    onClick={() => onOpenWorkspace(ws.branchName)}
-                    className="group flex w-full items-center justify-between p-3.5 text-left transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 cursor-pointer"
-                  >
-                    <div className="min-w-0 flex-1 pr-2">
-                      <h3 className="truncate text-sm font-semibold text-foreground group-hover:text-primary transition-colors" title={title}>{title}</h3>
-                      <p className="mt-0.5 truncate text-xs text-muted-foreground" title={ws.repos.map(repoName).join(', ')}>
-                        <span className="font-mono">{ws.branchName}</span> · {ws.repos.map(repoName).join(', ')}
-                      </p>
-                    </div>
-                    <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-foreground" aria-hidden="true" />
-                  </button>
-
-                  {/* Zone 2: Subordinate sessions panel with isolated hit targets */}
-                  <div className="min-w-0 border-t border-border/70 bg-accent/25 dark:bg-accent/40 p-3">
-                    <WorkspaceChatResume workspace={ws.branchName} />
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-          {workspaces.length > RECENT_MAX && <p className="px-1 text-xs text-muted-foreground">The other {workspaces.length - RECENT_MAX} workspaces are in the sidebar.</p>}
-        </section>
       </>}
     </div>
   );

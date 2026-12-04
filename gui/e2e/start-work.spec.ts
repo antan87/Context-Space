@@ -292,7 +292,7 @@ test.describe('NexusFlow E2E GUI Tests', () => {
     await expect(page.getByRole('heading', { name: 'Workspace ready' })).toHaveCount(0);
   });
 
-  test('starts from repos, task, name, and skills without a size preset', async ({ page }) => {
+  test('starts from repos, task, name, and skills without a size preset', async ({ page }, testInfo) => {
     await mockRunningCreationStream(page);
     await page.route('**/api/skills', (route) => route.fulfill({ json: { skills: [{ id: 'work-lifecycle', name: 'Work lifecycle', title: 'Work lifecycle', description: 'Workspace guidance' }] } }));
     let previewRequest: any;
@@ -312,7 +312,7 @@ test.describe('NexusFlow E2E GUI Tests', () => {
     await expect(page.getByText('Small task', { exact: true })).toHaveCount(0);
     await expect(page.getByText('Standard change', { exact: true })).toHaveCount(0);
     await expect(page.getByText('Epic', { exact: true })).toHaveCount(0);
-    await page.screenshot({ path: 'test-results/new-workspace.png', fullPage: true });
+    await page.screenshot({ path: testInfo.outputPath('new-workspace.png'), fullPage: true });
     await expect(page.getByRole('radio', { name: /New worktrees/ })).toBeVisible();
     await page.getByRole('checkbox', { name: 'nexus-frontend' }).click();
     await page.getByLabel('Workspace name').fill('Simple start');
@@ -408,7 +408,7 @@ test.describe('NexusFlow E2E GUI Tests', () => {
     expect(payload.enabledSkills).toEqual(['lint']);
   });
 
-  test('creates worktrees from an existing branch with a suggested workspace branch', async ({ page }) => {
+  test('creates worktrees from an existing branch with a suggested workspace branch', async ({ page }, testInfo) => {
     await mockRunningCreationStream(page);
     await page.route('**/api/skills', (route) => route.fulfill({ json: { skills: [] } }));
     let payload: any;
@@ -426,7 +426,7 @@ test.describe('NexusFlow E2E GUI Tests', () => {
     await expect(page.getByRole('radio', { name: /New worktrees/ })).toHaveAttribute('aria-checked', 'true');
     await expect(page.getByText('Loading skills...')).toHaveCount(0);
     await page.evaluate(() => window.scrollTo(0, 0));
-    await page.screenshot({ path: 'test-results/new-workspace-advanced.png', fullPage: true });
+    await page.screenshot({ path: testInfo.outputPath('new-workspace-advanced.png'), fullPage: true });
     await expect(page.getByLabel('Feature branch')).toHaveAttribute('placeholder', 'feature/review-api');
     await page.getByText('Create worktrees from existing branches').click();
     await page.getByPlaceholder('existing branch (must exist)').fill('release/2.0');
@@ -747,7 +747,7 @@ test.describe('NexusFlow E2E GUI Tests', () => {
       await expect(page).toHaveURL(/#\/workspaces\/first-with-codex/);
       // Leave through a page that has really rendered, so the finished form is gone before the next one starts.
       await page.goto('/#/overview');
-      await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible();
+      await expect(page.getByText('Your workspaces, most recent first.')).toBeVisible();
       // Starting the next workspace begins with nothing chosen again, in the same window and after a reload.
       await page.goto('/#/new');
       await openMoreOptions(page);
