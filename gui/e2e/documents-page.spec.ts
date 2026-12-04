@@ -804,7 +804,7 @@ test.describe('Documents page', () => {
     );
 
     await page.goto('/#/workspaces/demo/overview');
-    await expect(page.getByRole('region', { name: 'Overview', exact: true })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Workspace overview', exact: true })).toBeVisible();
 
     const docsLink = workspaceNav(page).getByRole('link', { name: 'Docs', exact: true });
     await docsLink.click();
@@ -844,7 +844,7 @@ test.describe('Documents page', () => {
 
     // Navigate Overview -> Docs, expand a picture by clicking it inside the reader, then browser Back
     await workspaceNav(page).getByRole('link', { name: 'Overview', exact: true }).click();
-    await expect(page.getByRole('region', { name: 'Overview', exact: true })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Workspace overview', exact: true })).toBeVisible();
     await docsLink.click();
     await docs.getByRole('button', { name: /^board-pictures\b/ }).click();
     await docs.locator('button[data-doc-path="board-pictures/root-1440.png"]').click();
@@ -853,7 +853,7 @@ test.describe('Documents page', () => {
     expect(await page.evaluate(() => document.body.style.overflow)).toBe('hidden');
 
     await page.goBack();
-    await expect(page.getByRole('region', { name: 'Overview', exact: true })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Workspace overview', exact: true })).toBeVisible();
     await expect(expanded).toHaveCount(0);
     await expect(page.locator('[data-documents-reader]')).toHaveCount(0);
     expect(await page.evaluate(() => document.body.style.overflow)).not.toBe('hidden');
@@ -3689,16 +3689,23 @@ test.describe('repository documents', () => {
     });
     await docs.getByRole('searchbox').fill('MIGRATION');
     const row = docs.getByRole('button', { name: /Migration guide.*ledger-sdk/ });
-    await row.click();
+    await row.getByText('Migration guide', { exact: true }).click();
     const reader = readerOf(docs);
     await expect(reader.getByRole('heading', { name: 'Migrating the SDK' })).toBeVisible();
     await expect(reader.locator('strong')).toHaveText('upgrade steps');
     await expect(reader.getByText('in ledger-sdk · read-only', { exact: true })).toBeVisible();
     await expect(reader.getByRole('button', { name: 'Edit document' })).toHaveCount(0);
-    await expect(reader.locator('[data-reader-title]')).toBeFocused();
+    const title = reader.locator('[data-reader-title]');
+    await expect(title).toBeFocused();
+    await expect(title).toHaveCSS('outline-style', 'none');
+    await expect(title).toHaveCSS('box-shadow', 'none');
     expect(new URL(page.url()).hash).toBe(address.slice(1));
     await reader.getByRole('button', { name: 'Close document' }).filter({ visible: true }).click();
     await expect(row).toBeFocused();
+    await row.press('Enter');
+    await expect(title).toBeFocused();
+    await expect(title).toHaveCSS('outline-style', 'none');
+    await expect(title).toHaveCSS('text-decoration-line', 'underline');
     expect(draftWrites).toEqual([]);
   });
 

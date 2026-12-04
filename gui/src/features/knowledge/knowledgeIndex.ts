@@ -18,9 +18,9 @@ export function knowledgeCountText(total: number): string {
   return total === 0 ? 'No entries yet' : `${total} ${total === 1 ? 'entry' : 'entries'}`;
 }
 
-/** "3 new" when something is new since the person looked; nothing otherwise. */
+/** "3 new entries" when something is new since the person looked; nothing otherwise. */
 export function knowledgeNewText(fresh: number): string {
-  return fresh > 0 ? `${fresh} new` : '';
+  return fresh > 0 ? `${fresh} new ${fresh === 1 ? 'entry' : 'entries'}` : '';
 }
 
 export interface KnowledgeNavItem {

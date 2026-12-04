@@ -3,7 +3,8 @@ import { Link, useLocation } from 'react-router-dom';
 import { FileDiff, FolderGit2, Plus, RefreshCw } from 'lucide-react';
 import type { Feature, WorkspaceStatus } from '../types.js';
 import { Button, Spinner } from '../design/index.js';
-import { useWorktreeNavigationState } from '../features/worktrees/worktreeStore.js';
+import type { WorktreeTitleOverride } from '../features/worktrees/worktreeStore.js';
+import { HOME_LABEL } from '../features/workspace-shell/destinations.js';
 import { NeedsYouOverview } from '../features/overview/NeedsYouOverview.js';
 import { useNeedsYou, waitingQuestionCount, waitsInChat } from '../features/overview/needsYou.js';
 import { WorkspaceCard } from '../features/overview/WorkspaceCard.js';
@@ -15,6 +16,7 @@ import { useClockTick } from '../lib/useClockTick.js';
 
 interface DashboardPageProps {
   workspaces: Feature[];
+  customTitles: Record<string, WorktreeTitleOverride>;
   workspaceStatuses: Record<string, WorkspaceStatus>;
   workspacesLoading?: boolean;
   checkedWorkspaceCount?: number;
@@ -27,6 +29,7 @@ interface DashboardPageProps {
 
 export function DashboardPage({
   workspaces,
+  customTitles,
   workspaceStatuses,
   workspacesLoading = false,
   checkedWorkspaceCount = 0,
@@ -43,7 +46,6 @@ export function DashboardPage({
     if (statusesComplete) perfMarkOnce('cs:overview-status-complete', { checked: checkedWorkspaceCount });
   }, [workspacesLoading, workspaces.length, checkedWorkspaceCount, statusesComplete]);
 
-  const { customTitles } = useWorktreeNavigationState();
   const titleOf = (ws: Feature) => workspaceTitle(ws, customTitles[ws.branchName]?.title);
   const titles = Object.fromEntries(workspaces.map((ws) => [ws.branchName, titleOf(ws)]));
   const withChanges = workspaces.filter((ws) => (workspaceStatuses[ws.branchName]?.changedFiles ?? 0) > 0);
@@ -62,7 +64,8 @@ export function DashboardPage({
     <div className="mx-auto max-w-7xl @container space-y-6 px-1 pb-12 pt-1 animate-fade-in">
       <header className="flex flex-wrap items-center justify-between gap-4 px-1 pt-1">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-foreground">{overviewGreeting(new Date(now).getHours())}</h1>
+          <h1 className="text-2xl font-semibold tracking-tight text-foreground">{HOME_LABEL}</h1>
+          <h2 className="text-sm font-medium text-foreground">{overviewGreeting(new Date(now).getHours())}</h2>
           <p className="mt-0.5 text-sm text-muted-foreground">Your workspaces, most recent first.</p>
         </div>
         <Button onClick={onNewWorkspace} size="sm" className="gap-1.5 shadow-sm">
@@ -107,7 +110,7 @@ export function DashboardPage({
                   return <li key={ws.id}>
                     <Link to={`/workspaces/${encodeURIComponent(ws.branchName)}/changes`} className="flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-sm transition-colors hover:bg-accent/50 focus-visible:outline-2 focus-visible:outline-ring">
                       <FileDiff aria-hidden="true" className="size-4 shrink-0 text-[var(--state-needs)]" />
-                      <span className="min-w-0 flex-1 truncate">{titleOf(ws)}</span>
+                      <span className="min-w-0 flex-1 truncate" title={titleOf(ws)}>{titleOf(ws)}</span>
                       <span className="shrink-0 text-xs text-muted-foreground">{files} {files === 1 ? 'file' : 'files'} · Review diffs</span>
                     </Link>
                   </li>;

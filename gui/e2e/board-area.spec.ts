@@ -786,7 +786,7 @@ test.describe('Board, rows by step', () => {
     await openReal(page, { size: { width: 1280, height: 800 } });
     const axe = async () => {
       await page.addStyleTag({ content: '*, *::before, *::after { transition: none !important; animation: none !important; }' });
-      const results = await new AxeBuilder({ page }).include('[aria-label="Board"]').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
+      const results = await new AxeBuilder({ page }).include('[role="region"][aria-label="Board"]').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
       const serious = results.violations.filter((violation) => violation.impact === 'serious' || violation.impact === 'critical')
         .map((violation) => `${violation.id}: ${violation.nodes.slice(0, 3).map((node) => `${node.target.join(' ')} ${node.html.slice(0, 100)}`).join(' | ')}`);
       expect(serious, serious.join('\n')).toEqual([]);

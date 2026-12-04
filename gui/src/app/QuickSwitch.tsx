@@ -2,9 +2,12 @@ import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowRight, FileText, FolderGit2, Search, X } from 'lucide-react';
+import { HOME_LABEL } from '../features/workspace-shell/destinations.js';
+import type { WorktreeTitleOverride } from '../features/worktrees/worktreeStore.js';
 import type { Feature } from '../types.js';
 import { apiFetch } from '../lib/api/client.js';
 import { parseWorkspacePath } from '../features/chat/chatRoute.js';
+import { workspaceTitle } from '../features/overview/workspaceTitle.js';
 import { cleanDocumentCatalog, documentCatalogKey } from '../features/documents/documentsCatalog.js';
 import { documentRowKey, repositoryDocumentSearch } from '../features/documents/repositoryDocuments.js';
 import type { ReferenceTarget } from '../features/workspace-shell/openRequests.js';
@@ -29,8 +32,9 @@ export function QuickSwitchField() {
  * field, so the shortcut and the rail's icon are its only ways in. A native dialog supplies focus containment,
  * Escape, and focus restoration.
  */
-export function QuickSwitch({ workspaces, places, statusOf, onOpen, fallbackFocus }: {
+export function QuickSwitch({ workspaces, customTitles, places, statusOf, onOpen, fallbackFocus }: {
   workspaces: Feature[];
+  customTitles?: Record<string, WorktreeTitleOverride>;
   places: WorkspacePlaces;
   statusOf: (branch: string, id: string) => string;
   /** Told as it opens, so a sheet underneath can close first and Escape then closes only this. */
@@ -51,6 +55,7 @@ export function QuickSwitch({ workspaces, places, statusOf, onOpen, fallbackFocu
   const workspaceRoute = parseWorkspacePath(pathname);
   const workspace = workspaces.find((entry) => entry.branchName === workspaceRoute?.workspace);
   const workspaceId = workspace?.branchName ?? '';
+  const fileGroupTitle = workspace && `Files in ${workspaceTitle(workspace, customTitles?.[workspaceId]?.title)}`;
   const fileTerm = opened && workspaceId ? query.trim() : '';
   useEffect(() => {
     if (!fileTerm) return;
@@ -94,26 +99,26 @@ export function QuickSwitch({ workspaces, places, statusOf, onOpen, fallbackFocu
       };
     });
 
-  const targets = jumpTargets(workspaces, pathname, places);
+  const targets = jumpTargets(workspaces, pathname, places, customTitles);
   const recent = query.trim() ? [] : recentWorkspaces(targets, places, 6);
   const recentRoutes = new Set(recent.map((target) => target.route));
   const recentActions = recent.map(({ title, workspace, route }) => ({
     id: route,
     title,
-    detail: `${isArchivedWorkspace(workspace) ? 'Archived · ' : ''}${statusOf(workspace.branchName, workspace.id)}`,
+    detail: `${isArchivedWorkspace(workspace) ? 'Archived · ' : ''}${title !== workspace.branchName ? `${workspace.branchName} · ` : ''}${statusOf(workspace.branchName, workspace.id)}`,
     back: workspaceBackLabel(workspace, pathname, places),
     route,
   }));
   const otherActions = [
     { title: 'New workspace', detail: 'Start a task with your repos', route: '/new' },
-    { title: 'Overview', detail: 'Your workspace home', route: '/overview' },
+    { title: HOME_LABEL, detail: 'Pick up where you left off', route: '/overview' },
     ...targets,
     { title: 'Projects', detail: 'Manage repositories', route: '/projects' },
     { title: 'Workrooms', detail: 'Collaborate with your team', route: '/workrooms' },
     { title: 'Skills & agents', detail: 'Assistant instructions', route: '/skills' },
     { title: 'Settings', detail: 'Make this space yours', route: '/settings' },
   ].filter((action) => !recentRoutes.has(action.route) && matchesJumpQuery(
-    `${action.title} ${action.detail} ${'description' in action ? action.description ?? '' : ''}`, query,
+    `${action.title} ${action.detail} ${'workspace' in action ? `${action.description ?? ''} ${action.workspace.name ?? ''} ${action.branchName}` : ''}`, query,
   )).map((action) => ({ ...action, id: action.route }));
   const actions: JumpAction[] = [...recentActions, ...otherActions, ...fileActions];
   const current = Math.max(0, actions.findIndex((action) => action.id === activeId));
@@ -180,8 +185,8 @@ export function QuickSwitch({ workspaces, places, statusOf, onOpen, fallbackFocu
         <Glyph size={17} aria-hidden="true" className="shrink-0 text-primary" />
         <div className={'grid min-w-0 flex-1 items-center gap-x-3 ' + (back ? 'sm:grid-cols-[minmax(0,1fr)_minmax(0,42%)]' : '')}>
           <div className="min-w-0">
-            <div className="line-clamp-2 wrap-anywhere text-sm font-medium">{action.title}</div>
-            <div title={file ? action.fullPath : undefined} className="mt-0.5 truncate text-xs text-muted-foreground">{action.detail}</div>
+            <div className="line-clamp-2 wrap-anywhere text-sm font-medium" title={action.title}>{action.title}</div>
+            <div title={file ? action.fullPath : action.detail} className="mt-0.5 truncate text-xs text-muted-foreground">{action.detail}</div>
           </div>
           {back && <div className="mt-0.5 wrap-anywhere text-xs text-muted-foreground sm:mt-0 sm:text-right">{back}</div>}
         </div>
@@ -215,10 +220,10 @@ export function QuickSwitch({ workspaces, places, statusOf, onOpen, fallbackFocu
           </div>
         )}
         {otherActions.map((action, index) => renderAction(action, recentActions.length + index))}
-        {fileActions.length > 0 && (
+        {fileGroupTitle && fileActions.length > 0 && (
           <div role="group" aria-labelledby="quick-files-title">
-            <div id="quick-files-title" className="truncate px-3 pb-1 pt-1.5 text-xs font-semibold text-muted-foreground">
-              Files in {workspace?.name || workspaceId}
+            <div id="quick-files-title" title={fileGroupTitle} className="truncate px-3 pb-1 pt-1.5 text-xs font-semibold text-muted-foreground">
+              {fileGroupTitle}
             </div>
             {fileActions.map((action, index) => renderAction(action, recentActions.length + otherActions.length + index))}
           </div>

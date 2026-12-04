@@ -1,3 +1,5 @@
+import { workspaceTitle } from '../features/overview/workspaceTitle.js';
+import type { WorktreeTitleOverride } from '../features/worktrees/worktreeStore.js';
 import type { Feature, WorkspaceStatus } from '../types.js';
 import { chatHomeTarget } from '../features/chat/chatHomeTarget.js';
 import { workspaceSwitchPath, type WorkspacePlaces } from '../features/workspace-shell/workspacePlaces.js';
@@ -11,6 +13,7 @@ export type WorkspaceSortOption = 'opened-desc' | 'created-desc' | 'created-asc'
 
 export function sortWorkspaces<T extends Listed & Pick<Feature, 'createdAt'>>(
   workspaces: readonly T[], sortBy: WorkspaceSortOption, places: WorkspacePlaces, statuses: Record<string, WorkspaceStatus>,
+  customTitles?: Record<string, WorktreeTitleOverride>,
 ): T[] {
   const created = (workspace: T) => Date.parse(workspace.createdAt) || 0;
   const visitOrder = new Map([...places.keys()].map((branch, index) => [branch, index] as const));
@@ -22,7 +25,7 @@ export function sortWorkspaces<T extends Listed & Pick<Feature, 'createdAt'>>(
       case 'created-asc': return created(a) - created(b);
       case 'changes-desc': return (statuses[b.branchName]?.changedFiles ?? 0) - (statuses[a.branchName]?.changedFiles ?? 0);
       case 'repos-desc': return (b.repos?.length ?? 0) - (a.repos?.length ?? 0);
-      case 'name-asc': return (a.name || a.branchName).localeCompare(b.name || b.branchName);
+      case 'name-asc': return workspaceTitle(a, customTitles?.[a.branchName]?.title).localeCompare(workspaceTitle(b, customTitles?.[b.branchName]?.title));
     }
   });
 }
@@ -42,16 +45,19 @@ export function recentWorkspaces<T extends Pick<Feature, 'branchName'>>(workspac
  * The workspaces in the Jump-to list: the active ones first, then the archived records, each marked, so a search
  * never opens a read-only record by mistake and typing "archived" finds them all.
  */
-export function jumpTargets<T extends Listed>(workspaces: readonly T[], pathname: string, places: WorkspacePlaces) {
+export function jumpTargets<T extends Listed>(workspaces: readonly T[], pathname: string, places: WorkspacePlaces, customTitles?: Record<string, WorktreeTitleOverride>) {
   const ordered = [...workspaces.filter((workspace) => !isArchivedWorkspace(workspace)), ...workspaces.filter(isArchivedWorkspace)];
-  return ordered.map((workspace) => ({
-    workspace,
-    branchName: workspace.branchName,
-    description: workspace.description,
-    title: workspace.name || workspace.branchName,
-    detail: `${isArchivedWorkspace(workspace) ? 'Archived · ' : ''}${workspace.repos.length} repositories · ${workspace.name ? workspace.branchName : workspace.description || 'Open workspace'}`,
-    route: workspaceSwitchPath(workspace, pathname, places),
-  }));
+  return ordered.map((workspace) => {
+    const title = workspaceTitle(workspace, customTitles?.[workspace.branchName]?.title);
+    return {
+      workspace,
+      branchName: workspace.branchName,
+      description: workspace.description,
+      title,
+      detail: `${isArchivedWorkspace(workspace) ? 'Archived · ' : ''}${workspace.repos.length} repositories · ${title !== workspace.branchName ? workspace.branchName : workspace.description || 'Open workspace'}`,
+      route: workspaceSwitchPath(workspace, pathname, places),
+    };
+  });
 }
 
 export function matchesJumpQuery(text: string, query: string): boolean {
@@ -63,12 +69,12 @@ export function matchesJumpQuery(text: string, query: string): boolean {
  * The workspaces the sidebar lists. Without a search it is the active list or the archived list. A search looks
  * through both: someone who types a name wants that workspace, and should not have to know which list holds it.
  */
-export function workspacesForList<T extends Listed>(workspaces: readonly T[], showArchived: boolean, search: string): T[] {
+export function workspacesForList<T extends Listed>(workspaces: readonly T[], showArchived: boolean, search: string, customTitles?: Record<string, WorktreeTitleOverride>): T[] {
   const query = search.trim().toLowerCase();
   if (!query) return workspaces.filter((workspace) => isArchivedWorkspace(workspace) === showArchived);
   return workspaces.filter((workspace) => {
     const repos = workspace.repos?.join(' ') ?? '';
-    return `${workspace.name ?? ''} ${workspace.branchName} ${workspace.description ?? ''} ${repos}`.toLowerCase().includes(query);
+    return `${customTitles?.[workspace.branchName]?.title ?? ''} ${workspace.name ?? ''} ${workspace.branchName} ${workspace.description ?? ''} ${repos}`.toLowerCase().includes(query);
   });
 }
 

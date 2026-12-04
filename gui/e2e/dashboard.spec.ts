@@ -103,10 +103,10 @@ test.describe('Overview workspace cards', () => {
     await expect(page).toHaveURL(/#\/workspaces\/work-0\/board(?:\?area=billing)?$/);
   });
 
-  test('ov1: a long workspace name wraps in full without horizontal scrolling', async ({ page }) => {
+  test('ov1: a long workspace name truncates with its full title and without horizontal scrolling', async ({ page }) => {
     await page.goto('/#/overview');
     const cards = page.getByRole('region', { name: 'Workspaces', exact: true });
-    // The full name is on a regular-width card even when it is old.
+    // Test a regular-width card, away from the latest workspace’s wider card.
     await page.evaluate(() => localStorage.setItem('ctxspace_workspace_places_v1', JSON.stringify([
       { route: '/workspaces/work-0/board', openedAt: Date.now() },
       { route: '/workspaces/work-1/board', openedAt: Date.now() - 1000 },
@@ -116,19 +116,12 @@ test.describe('Overview workspace cards', () => {
       await page.setViewportSize({ width, height });
       const name = cards.getByRole('heading', { name: title, exact: true });
       await expect(name).toBeVisible();
-      const bounds = await name.evaluate((el) => {
-        const range = document.createRange();
-        range.selectNodeContents(el);
-        const box = el.getBoundingClientRect();
-        const lines = [...range.getClientRects()];
-        return {
-          lines: lines.length,
-          fits: lines.every((line) => line.bottom <= box.bottom + 1 && line.right <= box.right + 1),
-          pageFits: document.documentElement.scrollWidth <= document.documentElement.clientWidth,
-        };
-      });
-      expect(bounds.lines).toBeGreaterThan(1);
-      expect(bounds.fits).toBe(true);
+      await expect(name).toHaveAttribute('title', title);
+      const bounds = await name.evaluate((el) => ({
+        truncated: el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === 'ellipsis',
+        pageFits: document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+      }));
+      expect(bounds.truncated).toBe(true);
       expect(bounds.pageFits).toBe(true);
       if (width === 1100) {
         const links = await cards.getByRole('link').all();

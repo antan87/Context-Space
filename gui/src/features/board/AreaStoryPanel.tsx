@@ -294,7 +294,7 @@ function EntryButton({ entry, kept, shown, focusable, onKeep, canPeek, onPeek, o
       <span>{entry.title}</span>
     </span>
     <span className="col-start-2 flex flex-wrap gap-x-2 text-[12.5px] leading-4 text-muted-foreground">
-      {entry.fresh > 0 && <span className="inline-flex items-center font-medium text-foreground"><FreshDot inline />{entry.fresh} new</span>}
+      {entry.fresh > 0 && <span className="inline-flex items-center font-medium text-foreground"><FreshDot inline />{entry.fresh} new since you last looked</span>}
       {entry.meta && <span>{entry.meta}</span>}
     </span>
     {thumbs.length > 0 && <span aria-hidden="true" className="col-start-2 mt-1.5 flex gap-1">

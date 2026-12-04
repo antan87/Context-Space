@@ -28,7 +28,17 @@ describe('jumpTargets', () => {
     expect(targets.map((target) => target.route)).toEqual(['/workspaces/feat%2Falpha/plan', '/workspaces/feat%2Fsecond/plan', '/workspaces/feat%2Fold-beta/plan']);
     expect(targets[2]!.detail).toMatch(/^Archived · /);
     expect(targets[0]!.detail).not.toMatch(/Archived/);
-    expect(targets[1]!.detail).toBe('2 repositories · feat/second');
+    expect(targets[1]).toMatchObject({ title: 'feat/second', detail: '2 repositories · Open workspace' });
+  });
+
+  it('puts a saved title first and keeps the branch as detail', () => {
+    const [target] = jumpTargets([active], '/overview', new Map(), {
+      [active.branchName]: { title: ' Currency rollout ' },
+    });
+    expect(target).toMatchObject({ title: 'Currency rollout', detail: expect.stringContaining(active.branchName) });
+    expect(workspacesForList([active], false, 'currency rollout', {
+      [active.branchName]: { title: 'Currency rollout' },
+    })).toEqual([active]);
   });
 
   it('is found by typing "archived" in the detail, and handles an empty list', () => {

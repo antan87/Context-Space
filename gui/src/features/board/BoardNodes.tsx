@@ -1599,13 +1599,10 @@ export function BoardArea({ id, data }: NodeProps<AreaNode>) {
       {data.fresh && <span key={data.freshKey ?? data.title} aria-hidden="true" className="board-fresh" />}
       <div
         className={cn(
-          'nodrag nopan relative flex h-full w-full flex-col overflow-hidden rounded-2xl border bg-card p-3 text-left text-card-foreground shadow-xs transition-colors hover:bg-accent/35',
+          'pointer-events-auto cursor-pointer nodrag relative flex h-full w-full flex-col overflow-hidden rounded-2xl border bg-card p-3 text-left text-card-foreground shadow-xs transition-colors hover:bg-accent/35',
           border,
         )}
-        onClick={(event) => {
-          if ((event.target as HTMLElement).closest('button') || hasDragSelection(event.currentTarget, event)) return;
-          actions?.openArea?.(id, event.currentTarget);
-        }}
+        onClick={(event) => brickPress(event, (card) => card.querySelector('button.board-area'))}
       >
         <button
           type="button"
@@ -1846,13 +1843,10 @@ export function BoardAreaRow({ id, data, width }: NodeProps<AreaRowNode>) {
   return (
     <div
       className={cn(
-        '@container relative flex h-full w-full items-center gap-2.5 overflow-hidden rounded-lg bg-card px-3 text-left text-card-foreground transition-colors hover:bg-accent',
+        '@container pointer-events-auto cursor-pointer nodrag relative flex h-full w-full items-center gap-2.5 overflow-hidden rounded-lg bg-card px-3 text-left text-card-foreground transition-colors hover:bg-accent',
         isNotStarted && 'opacity-85'
       )}
-      onClick={(event) => {
-        if ((event.target as HTMLElement).closest('button') || hasDragSelection(event.currentTarget, event)) return;
-        actions?.openArea?.(id, event.currentTarget);
-      }}
+      onClick={(event) => brickPress(event, (card) => card.querySelector('button.board-area'))}
     >
       <Anchors />
       {data.fresh && <span key={data.freshKey ?? data.title} aria-hidden="true" className="board-fresh rounded-lg" />}
@@ -2047,12 +2041,9 @@ export function BoardAreaMini({ id, data, width, height }: NodeProps<AreaMiniNod
     return (
       <div
         ref={cardRef}
-        onClick={(event) => {
-          if ((event.target as HTMLElement).closest('button') || hasDragSelection(event.currentTarget, event)) return;
-          actions?.openArea?.(id, event.currentTarget);
-        }}
+        onClick={(event) => brickPress(event, (card) => card.querySelector('button.board-area'))}
         className={cn(
-          'nodrag nopan relative flex h-full w-full flex-col justify-between overflow-hidden rounded-xl border border-border/60 bg-card px-3 text-left text-card-foreground shadow-xs cursor-pointer',
+          'pointer-events-auto nodrag relative flex h-full w-full flex-col justify-between overflow-hidden rounded-xl border border-border/60 bg-card px-3 text-left text-card-foreground shadow-xs cursor-pointer',
           (height ?? 0) < 96 ? 'gap-0.5 py-1.5' : 'gap-1 py-2',
           'transition-[transform,box-shadow,border-color] duration-150 ease-out hover:-translate-y-0.5 hover:border-foreground/20 hover:shadow-md',
           'motion-reduce:transition-none motion-reduce:hover:translate-y-0',

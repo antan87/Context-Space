@@ -30,6 +30,9 @@ import { Link, NavLink, useLocation } from 'react-router-dom';
 import { cn } from '../lib/utils.js';
 import { useClockTick } from '../lib/useClockTick.js';
 import { BRAND_NAME, GITHUB_REPO_URL } from '../brand.js';
+import { HOME_LABEL } from '../features/workspace-shell/destinations.js';
+import { workspaceTitle } from '../features/overview/workspaceTitle.js';
+import type { WorktreeTitleOverride } from '../features/worktrees/worktreeStore.js';
 import { QuickSwitch, QuickSwitchField } from './QuickSwitch.js';
 import { openQuickSwitch } from './quickSwitchEvents.js';
 import { useTheme, COLOR_THEMES } from './ThemeProvider.js';
@@ -96,6 +99,7 @@ export interface AppSidebarProps {
   /** The update failed: the phone's menu button names it and shows the warning colour. */
   updateFailed?: boolean;
   initialSearch?: string;
+  customTitles?: Record<string, WorktreeTitleOverride>;
   /** The content is already inside the phone's own sheet: the full list, with no rail, no pin and no `z`. */
   inSheet?: boolean;
 }
@@ -112,9 +116,11 @@ function SidebarContents({
   checkingForUpdates = false,
   updateNotice,
   initialSearch = '',
+  customTitles,
   inSheet = false,
 }: AppSidebarProps) {
   const { pathname } = useLocation();
+  const titleOf = (workspace: Feature) => workspaceTitle(workspace, customTitles?.[workspace.branchName]?.title);
   const { theme, setTheme, colorTheme, setColorTheme } = useTheme();
   const { openTabs, removeTab, openCli } = useFloatingChat();
   const apple = useMemo(() => isApplePlatform(), []);
@@ -278,10 +284,10 @@ function SidebarContents({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [inSheet, docked, sheetOpen, undock, openSheet, closeSheet]);
 
-  const listedWorkspaces = useMemo(() => workspacesForList(workspaces, showArchived, search), [workspaces, showArchived, search]);
+  const listedWorkspaces = useMemo(() => workspacesForList(workspaces, showArchived, search, customTitles), [workspaces, showArchived, search, customTitles]);
   const filteredWorkspaces = useMemo(
-    () => sortWorkspaces(listedWorkspaces, sortBy, places, workspaceStatuses),
-    [listedWorkspaces, sortBy, places, workspaceStatuses],
+    () => sortWorkspaces(listedWorkspaces, sortBy, places, workspaceStatuses, customTitles),
+    [listedWorkspaces, sortBy, places, workspaceStatuses, customTitles],
   );
   const recent = search.trim() ? [] : recentWorkspaces(listedWorkspaces, places, 8);
 
@@ -290,12 +296,12 @@ function SidebarContents({
     if (!q) return openTabs;
     return openTabs.filter((tab) => {
       const ws = workspaces.find((w) => w.branchName === tab || w.id === tab);
-      const label = ws?.name || ws?.branchName || tab;
+      const label = ws ? workspaceTitle(ws, customTitles?.[ws.branchName]?.title) : tab;
       const desc = ws?.description ?? '';
       const repos = ws?.repos?.join(' ') ?? '';
-      return `${label} ${tab} ${desc} ${repos}`.toLowerCase().includes(q);
+      return `${label} ${ws?.name ?? ""} ${tab} ${desc} ${repos}`.toLowerCase().includes(q);
     });
-  }, [openTabs, search, workspaces]);
+  }, [openTabs, search, workspaces, customTitles]);
 
   const otherWorkspaces = useMemo(() => {
     return filteredWorkspaces.filter((w) => !openTabs.includes(w.branchName) && !openTabs.includes(w.id));
@@ -324,7 +330,7 @@ function SidebarContents({
       <aside key="rail" data-sidebar="rail" className="context-sidebar flex w-14 shrink-0 flex-col border-r border-border bg-card select-none h-screen overflow-hidden transition-[width] duration-200 items-center py-3 justify-between z-30">
         {/* Top Icons */}
         <div className="flex flex-col items-center gap-3 w-full">
-          <Link to="/overview" aria-label={`${BRAND_NAME} overview`} title={`${BRAND_NAME} v${appVersion}`}>
+          <Link to="/overview" aria-label={`${BRAND_NAME} ${HOME_LABEL}`} title={`${BRAND_NAME} v${appVersion}`}>
             <ContextSpaceIcon size={24} className="rounded-md shadow-xs hover:scale-105 transition-transform" />
           </Link>
           {updateNotice}
@@ -342,8 +348,8 @@ function SidebarContents({
 
           <NavLink
             to="/overview"
-            aria-label="Overview Activity"
-            title="Overview Activity"
+            aria-label={HOME_LABEL}
+            title={HOME_LABEL}
             className={({ isActive }) =>
               cn(
                 'p-2 rounded-lg transition-colors cursor-pointer',
@@ -376,7 +382,7 @@ function SidebarContents({
                   const question = questions.get(tab);
                   const st = workspaceStatuses[tab];
                   const hasChanges = Boolean(st && st.changedFiles > 0);
-                  const label = ws?.name || ws?.branchName || tab;
+                  const label = ws ? workspaceTitle(ws, customTitles?.[ws.branchName]?.title) : tab;
                   const shortcutNum = idx < 9 ? idx + 1 : null;
                   const notes = activityNotes(activity[tab]).map((note) => `, ${note.toLowerCase()}`).join('');
 
@@ -461,16 +467,16 @@ function SidebarContents({
                   <TooltipTrigger
                     type="button"
                     onClick={openSheet}
-                    aria-label={`Active Workspace: ${activeWorkspace.name || activeWorkspace.branchName} (Click to show workspaces)`}
+                    aria-label={`Active Workspace: ${titleOf(activeWorkspace)} (Click to show workspaces)`}
                     className="relative flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary text-xs font-semibold tracking-tight text-primary-foreground shadow-sm transition-colors cursor-pointer"
                   >
-                    <span aria-hidden="true">{sessionInitials(activeWorkspace.name || activeWorkspace.branchName)}</span>
+                    <span aria-hidden="true">{sessionInitials(titleOf(activeWorkspace))}</span>
                     {(workspaceStatuses[activeWorkspace.branchName]?.changedFiles ?? 0) > 0 && (
                       <span className="absolute top-1 right-1 size-1.5 rounded-full bg-warning-foreground animate-pulse" />
                     )}
                   </TooltipTrigger>
                   <TooltipPopup side="right" sideOffset={12} className="max-w-64">
-                    <span className="block wrap-anywhere font-semibold">{activeWorkspace.name || activeWorkspace.branchName}</span>
+                    <span className="block wrap-anywhere font-semibold">{titleOf(activeWorkspace)}</span>
                     <span className="block text-muted-foreground">{statusOf(activeWorkspace.branchName, activeWorkspace.id)}</span>
                   </TooltipPopup>
                 </Tooltip>
@@ -552,9 +558,9 @@ function SidebarContents({
 
             {/* Top Nav Actions */}
             <div className="flex flex-col gap-0.5">
-              <NavLink to="/overview" aria-label="Overview" className={({ isActive }) => linkClass(isActive)}>
+              <NavLink to="/overview" aria-label={HOME_LABEL} className={({ isActive }) => linkClass(isActive)}>
                 <Activity size={14} />
-                <span className="min-w-0"><span className="block">Overview</span><span className="block text-xs font-normal text-muted-foreground">Pick up where you left off</span></span>
+                <span className="min-w-0"><span className="block">{HOME_LABEL}</span><span className="block text-xs font-normal text-muted-foreground">Pick up where you left off</span></span>
               </NavLink>
               <NavLink to="/new" aria-label="New workspace" className={({ isActive }) => linkClass(isActive)}>
                 <Plus size={14} />
@@ -567,7 +573,7 @@ function SidebarContents({
                 <h2 className="px-2 pb-1 text-xs font-semibold text-muted-foreground">Recent</h2>
                 <ul className="space-y-0.5">
                   {recent.map((workspace) => {
-                    const name = workspace.name || workspace.branchName;
+                    const name = titleOf(workspace);
                     const selected = currentWsId === workspace.branchName || currentWsId === workspace.id;
                     return (
                       <li key={workspace.branchName}>
@@ -578,7 +584,10 @@ function SidebarContents({
                           className={cn('block min-h-6 rounded-md px-2 py-1.5 hover:bg-accent', selected && 'bg-primary/10')}
                         >
                           <span className="line-clamp-2 wrap-anywhere text-sm font-medium leading-snug" title={name}>{name}</span>
-                          <span className="block truncate text-xs text-muted-foreground">{statusOf(workspace.branchName, workspace.id)}</span>
+                          <span className="block truncate text-xs text-muted-foreground">
+                            {name !== workspace.branchName && <><span className="font-mono" title={workspace.branchName}>{workspace.branchName}</span>{' · '}</>}
+                            {statusOf(workspace.branchName, workspace.id)}
+                          </span>
                         </Link>
                       </li>
                     );
@@ -672,7 +681,7 @@ function SidebarContents({
                       const line = question || thread?.goal || '';
                       const st = workspaceStatuses[tab];
                       const hasChanges = Boolean(st && st.changedFiles > 0);
-                      const label = ws?.name || ws?.branchName || tab;
+                      const label = ws ? workspaceTitle(ws, customTitles?.[ws.branchName]?.title) : tab;
                       const shortcutNum = idx < 9 ? idx + 1 : null;
                       const showRepositories = isSelected && repositoriesOpen && Boolean(activeWorkspace);
 
@@ -733,7 +742,7 @@ function SidebarContents({
                                   </>
                                 ) : (
                                   <>
-                                    {ws?.name && <span className="truncate font-mono" title={tab}>{tab}</span>}
+                                    {ws && label !== ws.branchName && <span className="truncate font-mono" title={ws.branchName}>{ws.branchName}</span>}
                                     <span className="shrink-0 whitespace-nowrap">{ws?.repos.length ?? 0} {ws?.repos.length === 1 ? 'repo' : 'repos'}</span>
                                   </>
                                 )}
@@ -848,6 +857,7 @@ function SidebarContents({
                       shownWorkspaces.map((w, index) => {
                         const isSelected = currentWsId === w.branchName || currentWsId === w.id || activeWsId === w.branchName || activeWsId === w.id;
                         const live = liveSessions.get(w.branchName);
+                        const title = titleOf(w);
                         const startsRunning = sortBy !== 'opened-desc' && Boolean(live) && index === 0;
                         const endsRunning = sortBy !== 'opened-desc' && !live && index > 0 && liveSessions.has(shownWorkspaces[index - 1]!.branchName);
                         const st = workspaceStatuses[w.branchName];
@@ -879,8 +889,8 @@ function SidebarContents({
                               aria-current={isSelected ? 'page' : undefined}
                               className="flex min-w-0 flex-1 flex-col gap-0.5"
                             >
-                              <span className="break-words line-clamp-2 font-medium leading-snug text-foreground" title={w.name || w.branchName}>
-                                {w.name || w.branchName}
+                              <span className="break-words line-clamp-2 font-medium leading-snug text-foreground" title={title}>
+                                {title}
                               </span>
                               <span className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
                                 {question ? (
@@ -893,8 +903,8 @@ function SidebarContents({
                                   </>
                                 ) : (
                                   <>
-                                    {w.name && <span className="truncate font-mono" title={w.branchName}>{w.branchName}</span>}
-                                    {!w.name && w.description && <span className="truncate" title={w.description}>{w.description}</span>}
+                                    {title !== w.branchName && <span className="truncate font-mono" title={w.branchName}>{w.branchName}</span>}
+                                    {title === w.branchName && w.description && <span className="truncate" title={w.description}>{w.description}</span>}
                                     <span className="shrink-0 whitespace-nowrap">{w.repos.length} {w.repos.length === 1 ? 'repo' : 'repos'}</span>
                                   </>
                                 )}
@@ -1018,7 +1028,7 @@ function SidebarContents({
 
   return (
     <>
-      <QuickSwitch workspaces={workspaces} places={places} statusOf={statusOf} onOpen={closeSheet} fallbackFocus={() => railButton.current} />
+      <QuickSwitch customTitles={customTitles} workspaces={workspaces} places={places} statusOf={statusOf} onOpen={closeSheet} fallbackFocus={() => railButton.current} />
       {inSheet ? fullSidebar : docked ? (
         <>
           {fullSidebar}

@@ -23,7 +23,7 @@ const sheet = (page: Page) => page.locator('[data-slot="sheet-popup"]');
 const showWorkspaces = (page: Page) => rail(page).getByRole('button', { name: 'Show workspaces (z)' });
 const board = (page: Page) => page.getByRole('region', { name: 'Board', exact: true });
 // By its label, not its role: an open sheet hides the page from the accessibility tree.
-const boxOf = async (page: Page) => (await page.locator('[aria-label="Board"]').first().boundingBox())!;
+const boxOf = async (page: Page) => (await page.locator('[role="region"][aria-label="Board"]').first().boundingBox())!;
 
 async function expectNoSeriousViolations(page: Page, scope: string) {
   // Measure settled colours: a fade caught mid-way reports a contrast no user sees.
@@ -250,7 +250,7 @@ test('Escape from Jump to leaves focus where it was, so the board still closes i
     checkpoints: [checkpoint('Reports export to CSV', { steps: [step('Write the CSV writer', true), step('Download link in the report page')] })],
   }) }));
   await page.reload();
-  const area = page.locator('[aria-label="Board"] .board-overview-plane button.board-area').filter({ hasText: 'Reports export to CSV' });
+  const area = page.locator('[role="region"][aria-label="Board"] .board-overview-plane button.board-area').filter({ hasText: 'Reports export to CSV' });
   await area.click();
   const back = page.getByRole('button', { name: 'Board ›' });
   await expect(back).toBeVisible();

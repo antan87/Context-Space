@@ -102,7 +102,7 @@ test('old section links still open, each marked on the rail when it has a place 
   await expect(page).toHaveURL(/\/skills$/);
   await page.goBack();
   await expect(page).toHaveURL(/\/overview$/);
-  await expect(page.getByRole('region', { name: 'Overview', exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Workspace overview', exact: true })).toBeVisible();
 });
 
 test('switching parts keeps an unsaved Board assignment', async ({ page }) => {
@@ -116,7 +116,7 @@ test('switching parts keeps an unsaved Board assignment', async ({ page }) => {
   await description.fill('Cache invoice lookups per customer');
   await page.keyboard.press('Escape');
   await workspaceNav(page).getByRole('link', { name: 'Overview', exact: true }).click();
-  await expect(page.getByRole('region', { name: 'Overview', exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Workspace overview', exact: true })).toBeVisible();
   await workspaceNav(page).getByRole('link', { name: 'Board', exact: true }).click();
   await page.getByTestId('assignment-card-main').click();
   await expect(description).toHaveValue('Cache invoice lookups per customer');

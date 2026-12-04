@@ -752,7 +752,7 @@ test.describe('fd2: empty Assignment row is hidden until content is added', () =
     await expect(panel(page)).toBeHidden();
 
     await workspaceNav(page).getByRole('link', { name: 'Overview', exact: true }).click();
-    await expect(page.getByRole('region', { name: 'Overview', exact: true })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Workspace overview', exact: true })).toBeVisible();
     await workspaceNav(page).getByRole('link', { name: 'Board', exact: true }).click();
     await expect(main(page).getByText('Unsaved', { exact: true })).toBeVisible();
     await main(page).click();

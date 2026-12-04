@@ -40,7 +40,7 @@ import { BRAND_NAME, LEGACY_BRAND_NAME } from '../brand.js';
 import { WorkspaceHeader } from '../features/workspace-shell/WorkspaceHeader.js';
 import { WorkspaceRail } from '../features/workspace-shell/WorkspaceRail.js';
 import type { RememberBoardPlace } from '../features/workspace-shell/useWorkspacePlaces.js';
-import { SECTION_LABELS, visibleSection, type WorkspaceSection } from '../features/workspace-shell/destinations.js';
+import { ARCHIVED_RECORD_LABEL, SECTION_LABELS, visibleSection, type WorkspaceSection } from '../features/workspace-shell/destinations.js';
 import { useLocation } from 'react-router-dom';
 import { parseWorkspacePath } from '../features/chat/chatRoute.js';
 import { ArchivedNotice, ArchivedWorkspaceView } from '../features/workspace-shell/ArchivedWorkspaceView.js';
@@ -120,6 +120,8 @@ import { WorkspaceSkillsTab } from '../features/skills/WorkspaceSkillsTab.js';
 import { ChatMarkdown } from '../components/ChatMarkdown.js';
 import { CodeWindowSlot } from '../features/changes/CodeWindowSlot.js';
 import { fillPromptForWorkspace } from '../features/terminal/promptFill.js';
+import { workspaceTitle } from '../features/overview/workspaceTitle.js';
+import type { WorktreeTitleOverride } from '../features/worktrees/worktreeStore.js';
 import { boardOverviewRequests, openBoardStep, showBoardOverview } from '../features/workspace-shell/openRequests.js';
 import type { CommitStepLink } from '../features/board/commitContext.js';
 
@@ -138,6 +140,7 @@ function workspaceMemory<T>(store: Map<string, T>, id: string, create: () => T):
 }
 
 interface WorkspacesPageProps {
+  customTitles: Record<string, WorktreeTitleOverride>;
   workspaces: Feature[];
   workspaceStatuses: Record<string, WorkspaceStatus>;
   workspacesLoading?: boolean;
@@ -184,6 +187,7 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
     changesProps,
   } = props;
 
+  const titleOf = (workspace: Feature) => workspaceTitle(workspace, props.customTitles[workspace.branchName]?.title);
   const selected = workspaces.find((w) => w.branchName === selectedId) ?? null;
   // An archived workspace shows only its record; deep links elsewhere land on its overview. With no section in the
   // address, it opens on that record rather than on the plan, where an active workspace opens.
@@ -762,14 +766,17 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
           ? (!roomBeside || layout.hidden ? 'board' : 'split')
           : null;
 
+    const PanelTitle = subTab === 'overview' ? 'h2' : 'p';
+    const sectionLabel = archived && subTab === 'overview' ? ARCHIVED_RECORD_LABEL : SECTION_LABELS[subTab];
+
     return (
       <div className="flex h-full min-h-0 min-w-0 flex-col w-full">
         <WorkspaceHeader
           compact={showChat}
           nowLine={subTab === 'board'}
           workspaceId={selected.branchName}
-          title={selected.name || selected.branchName}
-          branchName={selected.name ? selected.branchName : undefined}
+          title={titleOf(selected)}
+          branchName={titleOf(selected) !== selected.branchName ? selected.branchName : undefined}
           mode={selectedMode}
           repoCount={selected.repos.length}
           changedFiles={st ? totalChangedFiles : null}
@@ -785,6 +792,7 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
                   <button
                     type="button"
                     data-testid="view-mode-board"
+                    aria-label="Board"
                     aria-pressed={currentMode === 'board'}
                     onClick={() => handleModeChange('board')}
                     className={cn(
@@ -801,6 +809,7 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
                   <button
                     type="button"
                     data-testid="view-mode-split"
+                    aria-label="Split"
                     aria-pressed={currentMode === 'split'}
                     disabled={!roomBeside}
                     onClick={() => handleModeChange('split')}
@@ -820,6 +829,7 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
                   <button
                     type="button"
                     data-testid="view-mode-terminal"
+                    aria-label="Terminal"
                     aria-pressed={currentMode === 'terminal'}
                     onClick={() => handleModeChange('terminal')}
                     className={cn(
@@ -850,7 +860,7 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
                       {openingEditor === primaryEditor.id ? <Spinner className="size-3.5" /> : renderEditorIcon(primaryEditor.id, primaryEditor.name)}
                     </button>
                     <Menu>
-                      <MenuTrigger aria-label="Choose editor" className="inline-flex h-full w-6 items-center justify-center text-muted-foreground hover:bg-muted/40 hover:text-foreground transition-colors cursor-pointer rounded-r-md border-l border-border/30">
+                      <MenuTrigger aria-label="Choose editor" title="Choose editor" className="inline-flex h-full w-6 items-center justify-center text-muted-foreground hover:bg-muted/40 hover:text-foreground transition-colors cursor-pointer rounded-r-md border-l border-border/30">
                         <ChevronDown size={11} />
                       </MenuTrigger>
                       <MenuPopup align="end" className="w-52">
@@ -897,7 +907,7 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
                       'grid size-7 place-items-center rounded-md border border-border/40 transition-colors cursor-pointer',
                       splitTab ? 'text-primary bg-primary/10 border-primary/40' : 'text-muted-foreground bg-muted/20 hover:border-border/70 hover:bg-muted/40 hover:text-foreground'
                     )}
-                    title="Show a second workspace beside this one"
+                    title="Dock a second workspace"
                   >
                     <Columns2 size={13} />
                   </MenuTrigger>
@@ -916,7 +926,7 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
                           className="flex items-center gap-2 text-xs"
                         >
                           <FolderGit2 className="size-3" />
-                          <span className="truncate">{workspace.name || workspace.branchName}</span>
+                          <span className="truncate" title={titleOf(workspace)}>{titleOf(workspace)}</span>
                           {splitTab === workspace.branchName && (
                             <span className="ml-auto text-primary font-medium">Docked</span>
                           )}
@@ -983,10 +993,9 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
                 Code, Docs and the Board carry these in their own toolbars or corners, so each spends no row on a title. */}
             {subTab !== 'board' && subTab !== 'documents' && (
             <div className="z-10 flex shrink-0 items-center gap-0.5 border-b border-border/60 bg-background/95 px-6 py-1.5 backdrop-blur">
-              {/* A label, not a heading: the part below names itself, and its region carries the same name. On the plan, the
-                  sessions sit beside it as tabs. */}
+              {/* The overview is named here. Other panels have headings in their content, with the same region name. */}
               {sessionsOnPlan ? <WorkspaceTabs workspace={selected.branchName} />
-                : <p className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">{SECTION_LABELS[subTab]}</p>}
+                : <PanelTitle className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">{sectionLabel}</PanelTitle>}
               {panelActions}
             </div>
             )}
@@ -1047,7 +1056,7 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
             </div>
           )}
 
-          <div role="region" aria-label={SECTION_LABELS[subTab]} className="pb-6">
+          <div role="region" aria-label={sectionLabel} className="pb-6">
               {subTab === 'overview' && archived && <ArchivedWorkspaceView workspace={selected} />}
               {subTab === 'overview' && !archived && (
                 <div className="flex flex-col gap-6">

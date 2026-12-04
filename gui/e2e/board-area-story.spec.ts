@@ -666,7 +666,7 @@ for (const size of [SIZES[0], SIZES[1], { ...SIZES[2], name: '1100x800 Split', s
     });
     const finish = entry(page, step(S.db4b));
     await expect(finish).toContainText('6 things shown · 11 pictures');
-    await expect(finish).toContainText('1 new');
+    await expect(finish).toContainText('1 new since you last looked');
     await finish.click();
     const view = story(page).locator('[data-story-step]');
     const words = view.getByRole('region', { name: 'In the plan' });
