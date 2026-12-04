@@ -43,13 +43,14 @@ describe('repository documents', () => {
     await manifest(hungRepo, repo);
     await fs.writeFile(path.join(bin, 'git'), [
       '#!/bin/sh',
-      'if [ "$PWD" = "$OAP_TEST_HUNG_REPO" ]; then',
+      // Compare physical paths: on macOS the temp dir (/var/folders) is a symlink to /private/var/folders.
+      'if [ "$(pwd -P)" = "$OAP_TEST_HUNG_REPO" ]; then',
       '  echo "$$" > git.pid',
       '  exec sleep 12',
       'fi',
       'PATH="$OAP_TEST_ORIGINAL_PATH" exec git "$@"',
     ].join('\n'), { mode: 0o755 });
-    vi.stubEnv('OAP_TEST_HUNG_REPO', hungRepo);
+    vi.stubEnv('OAP_TEST_HUNG_REPO', await fs.realpath(hungRepo));
     vi.stubEnv('OAP_TEST_ORIGINAL_PATH', process.env.PATH);
     vi.stubEnv('PATH', `${bin}${path.delimiter}${process.env.PATH}`);
     return async () => Number(await fs.readFile(pidFile, 'utf8'));
