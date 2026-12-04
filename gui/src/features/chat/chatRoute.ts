@@ -112,8 +112,7 @@ export function workspacePath(branchName: string, section = 'chat'): string {
 }
 
 /**
- * Where choosing a workspace from the sidebar goes: the same part of that workspace as the one being read, or its home,
- * the plan, from any other page. The session shortcuts use the same rule, so a click and a key land in the same place.
+ * Default for a workspace without a remembered place: the section being read, or its home from any other page.
  */
 export function pathForSwitchingTo(branchName: string, currentPathname: string): string {
   return workspacePath(branchName, parseWorkspacePath(currentPathname)?.section ?? WORKSPACE_HOME);

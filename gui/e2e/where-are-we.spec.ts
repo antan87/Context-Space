@@ -1,6 +1,6 @@
 import type { Page, WebSocketRoute } from '@playwright/test';
 import { test, expect } from './fixtures';
-import { checkpoint, decision, planFile } from './planData';
+import { checkpoint, decision, planFile, step } from './planData';
 
 /**
  * The Where Are We strip above the CLI chat: what it shows from checkable facts, the Reopen
@@ -358,6 +358,106 @@ test.describe('the plan in the chat', () => {
     return changes;
   }
 
+  test.describe('the strip beside the Board', () => {
+    test.use({ sidebarDocked: false });
+    test('keeps "Checkpoints done" whole and clear of a long Next button in Split', async ({ page }) => {
+      await page.emulateMedia({ colorScheme: 'light' });
+      await page.addInitScript(() => {
+        localStorage.setItem('contextspace_chat_layout_v1', JSON.stringify({ hidden: false, percent: 50 }));
+      });
+      // Every checkpoint is done, but the plan still names a step: the strip says "Checkpoints done" beside "Next up".
+      await routePlan(page, planFile({
+        checkpoints: [checkpoint('Add cache tests', { done: true, steps: [step('Cover the cache expiry', true)] })],
+        steps: [step('Write the cache documentation for the team wiki')],
+      }));
+      const facts = factsBody();
+      facts.facts.milestones = facts.facts.milestones.map((m) => ({ ...m, state: 'done' as const, waitingOn: [] }));
+      facts.facts.counts = { total: 3, done: 3, inProgress: 0, reopened: 0, blocked: 0, upcoming: 0 };
+      await openChat(page, { facts, target: 'claude', events: nextFrame('Start "A question answered in the CLI is answered everywhere"') });
+      const split = page.getByTestId('view-mode-split');
+      await split.click();
+      await expect(split).toHaveAttribute('aria-pressed', 'true');
+      const bar = strip(page);
+      await expect(bar.locator('.state-chip')).toHaveText('Checkpoints done');
+      // Split halves the window, so these widths walk the strip from roomy (about 580 px) down to where the Next button
+      // is hidden (24rem), through the range where a 14rem Next button left too little room for the chip.
+      let together = 0;
+      for (const width of [1920, 1800, 1720, 1680, 1640, 1600, 1560, 1520, 1440]) {
+        await page.setViewportSize({ width, height: 800 });
+        // Read together, after layout settles: where both show, the chip is whole inside the strip's toggle and ends
+        // before the Next button starts. A narrower strip hides the Next button (or the chip): then nothing can collide.
+        await expect.poll(() => bar.evaluate((section) => {
+          const box = (selector: string) => section.querySelector<HTMLElement>(selector)?.getBoundingClientRect();
+          const chip = box('.state-chip');
+          const toggle = box('button[aria-expanded]');
+          const next = box('button[aria-label^="Next: "]');
+          if (!chip?.width || !toggle || !next?.width) return 'apart';
+          return chip.right <= toggle.right + 0.5 && chip.right <= next.left + 0.5 ? 'both, clear' : 'both, colliding';
+        }), { message: `at ${width} px` }).not.toBe('both, colliding');
+        if (await bar.locator('.state-chip').isVisible() && await bar.getByRole('button', { name: /^Next: / }).isVisible()) together += 1;
+        // 1640 px is where the chip ran under the button before the fix: both must show there, side by side.
+        if (width === 1640) {
+          await expect(bar.locator('.state-chip')).toBeVisible();
+          await expect(bar.getByRole('button', { name: /^Next: / })).toBeVisible();
+        }
+      }
+      // The chip and the Next button showed side by side at several of these widths, so the check above was not vacuous.
+      expect(together).toBeGreaterThan(2);
+    });
+  });
+
+  test.describe('long questions beside the Board', () => {
+    test.use({ sidebarDocked: false });
+    for (const [length, message] of [
+      ['2,000 characters', 'Should we keep archived invoice rows immutable after a late correction? '.repeat(30).slice(0, 1986) + ' End question.'],
+      ['20 lines', Array.from({ length: 20 }, (_, i) => `Check ${i + 1}: What should happen when a late correction arrives after the invoice was exported?`).join('\n')],
+    ] as const) {
+      for (const source of ['AI', 'plan'] as const) {
+        test(`fd2 fix1: ${source} question of ${length} leaves room for the chat in Split`, async ({ page }) => {
+          await page.setViewportSize({ width: 1100, height: 700 });
+          await page.emulateMedia({ colorScheme: 'light' });
+          await page.addInitScript(() => {
+            localStorage.setItem('contextspace_chat_layout_v1', JSON.stringify({ hidden: false, percent: 50 }));
+          });
+          const options = ['Keep immutable', 'Append adjustment'];
+          const facts = factsBody();
+          if (source === 'AI') {
+            facts.facts.openQuestions = [{ id: 'q-long', timestamp: '2026-10-02T11:00:00.000Z', harness: 'claude', message, options }];
+          } else {
+            await routePlan(page, planFile({
+              checkpoints: [checkpoint('Add cache tests', { decisions: [decision(message, { key: 'q-long', suggested: options })] })],
+            }));
+          }
+          await openChat(page, { facts, target: 'claude' });
+          const split = page.getByTestId('view-mode-split');
+          await split.click();
+          await expect(split).toHaveAttribute('aria-pressed', 'true');
+          const bar = page.getByRole('group', { name: source === 'AI'
+            ? 'The AI is waiting for your answer'
+            : 'A question in the plan waits for your answer' });
+          await expect(bar).toBeVisible();
+          const terminal = page.getByLabel('Interactive CLI terminal');
+          await expect.poll(async () => (await terminal.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(200);
+          await expect(terminal).toBeInViewport({ ratio: 0.99 });
+          const question = bar.getByRole('region', { name: 'Question text' });
+          await expect(question).toHaveText(message);
+          await expect(question).toHaveAttribute('tabindex', '0');
+          expect(await question.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(0);
+          await question.focus();
+          await expect(question).toBeFocused();
+          await page.keyboard.press('End');
+          await expect.poll(() => question.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThanOrEqual(1);
+          for (const name of [...options, source === 'AI' ? 'I answered in the chat' : 'Answer']) {
+            await expect(bar.getByRole('button', { name, exact: true })).toBeInViewport({ ratio: 1 });
+          }
+          if (process.env.FD2_FIX1_PICTURE && source === 'AI' && length === '2,000 characters') {
+            await page.screenshot({ path: process.env.FD2_FIX1_PICTURE });
+          }
+        });
+      }
+    }
+  });
+
   test('keeps where the work stands in the session toolbar, so the chat has two bars above it', async ({ page }) => {
     await openChat(page);
     const pane = page.getByRole('region', { name: 'CLI Chat', exact: true }).getByTestId('terminal-pane');
@@ -429,5 +529,47 @@ test.describe('the plan in the chat', () => {
     // Two frames after the plan arrived, anything it shows is on screen.
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await expect(page.getByRole('group', { name: 'What the AI closed' })).toHaveCount(0);
+  });
+
+  test('fd2: AnswerBar and PlanQuestionBar use calm blue styling and never clip long questions under a long Holds up label', async ({ page }) => {
+    await page.setViewportSize({ width: 1100, height: 700 });
+    const longCheckpoint = 'Verify cross-platform checkout settlement reconciliation and multi-currency ledger export before beta launch ' + 'LedgerSettlement'.repeat(8);
+    const longMessage = 'Should we keep archived invoice rows immutable when a late currency rate correction arrives after month-end close, or append an adjustment ledger entry and recalculate the summary totals across all downstream reports? '.repeat(3).trim();
+    await routePlan(page, planFile({
+      checkpoints: [checkpoint(longCheckpoint, { decisions: [decision(longMessage)] })],
+      changes: [{ at: minutesAgo(3), by: 'codex', action: 'added', kind: 'decision', key: 'long-q', text: longMessage }],
+    }));
+    const longFacts = factsBody({ question: true });
+    longFacts.facts.openQuestions = [{ id: 'q-long', timestamp: '2026-10-02T11:00:00.000Z', harness: 'claude', message: longMessage, options: ['Keep immutable', 'Append adjustment'] }];
+    await openChat(page, { facts: longFacts, target: 'claude' });
+
+    const answerBar = page.getByRole('group', { name: 'The AI is waiting for your answer' });
+    await expect(answerBar).toBeVisible();
+    const context = answerBar.getByText(`Holds up ${longCheckpoint}`, { exact: true });
+    await expect(context).toBeVisible();
+    expect(await context.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    const barClass = (await answerBar.getAttribute('class')) ?? '';
+    expect(barClass).toContain('border-l-info-foreground');
+    expect(barClass).not.toContain('state-needs');
+
+    const msgEl = answerBar.locator('p').filter({ hasText: longMessage });
+    const msgMetrics = await msgEl.evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth, sh: el.scrollHeight, ch: el.clientHeight }));
+    expect(msgMetrics.sw).toBeLessThanOrEqual(msgMetrics.cw + 1);
+    expect(msgMetrics.sh).toBeLessThanOrEqual(msgMetrics.ch + 1);
+
+    // Also verify PlanQuestionBar when no chat question is open
+    const emptyFacts = factsBody({ question: false });
+    await page.route('**/api/workspace/feature-x/progress-facts', (route) => route.fulfill({ json: emptyFacts }));
+    await page.reload();
+    const planBar = page.getByRole('group', { name: 'A question in the plan waits for your answer' });
+    await expect(planBar).toBeVisible();
+    await expect(planBar.getByText(`Waits for you · holds up ${longCheckpoint}`, { exact: true })).toBeVisible();
+    const planBarClass = (await planBar.getAttribute('class')) ?? '';
+    expect(planBarClass).toContain('border-l-info-foreground');
+    expect(planBarClass).not.toContain('state-needs');
+    const planMsgEl = planBar.locator('p').filter({ hasText: longMessage });
+    const planMsgMetrics = await planMsgEl.evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth, sh: el.scrollHeight, ch: el.clientHeight }));
+    expect(planMsgMetrics.sw).toBeLessThanOrEqual(planMsgMetrics.cw + 1);
+    expect(planMsgMetrics.sh).toBeLessThanOrEqual(planMsgMetrics.ch + 1);
   });
 });

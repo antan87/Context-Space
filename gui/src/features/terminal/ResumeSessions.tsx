@@ -5,7 +5,7 @@ import { Button } from '../../components/ui/button.js';
 import { HarnessIcon, harnessName } from '../../components/icons/HarnessIcon.js';
 import { SessionActivity } from '../sessions/SessionActivity.js';
 import { SessionKind, mainSessionFor } from '../sessions/SessionKind.js';
-import { SessionUsageDetails } from './SessionUsage.js';
+import { SessionUsageDisclosure } from './SessionUsage.js';
 import { handleDelegatedRowClick } from '../../lib/delegatedRowClick.js';
 import { isTypingTarget } from '../../app/typingTarget.js';
 import type { AISession } from '../../types.js';
@@ -142,7 +142,7 @@ export function ResumeSessions({ workspace, active, busy, status, fill, embedded
           onClick={(e) => canResume && handleDelegatedRowClick(e, handleResume)}
         >
           <HarnessIcon harness={session.assistant} className="size-5 shrink-0" />
-          <div className="min-w-0 flex-1"><div className="truncate text-xs font-medium" title={session.title}>{session.title}</div><div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-muted-foreground"><span>{harnessName(session.assistant)}</span><SessionKind session={session} /><SessionActivity session={session} /><span>{session.messageCount} messages</span><span className="font-mono">{session.id.slice(0, 8)}</span></div><SessionUsageDetails session={session} />{status && !available && <p className="text-[10px] text-warning">{tool?.reason || status.reason || `${harnessName(session.assistant)} is unavailable on this device.`}</p>}{!main && <p className="text-[10px] text-warning">Main conversation unavailable in saved history.</p>}</div>
+          <div className="min-w-0 flex-1"><div className="truncate text-xs font-medium" title={session.title}>{session.title}</div><div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-muted-foreground"><span>{harnessName(session.assistant)}</span><SessionKind session={session} /><SessionActivity session={session} /><span>{session.messageCount} messages</span><span className="font-mono">{session.id.slice(0, 8)}</span></div><SessionUsageDisclosure session={session} />{status && !available && <p className="text-[10px] text-warning">{tool?.reason || status.reason || `${harnessName(session.assistant)} is unavailable on this device.`}</p>}{!main && <p className="text-[10px] text-warning">Main conversation unavailable in saved history.</p>}</div>
           <Button size="xs" variant="ghost" className="text-muted-foreground hover:text-foreground" disabled={!canResume} title={!main ? 'Continue the main conversation from the harness' : !available ? 'Install this harness, then refresh the harness list' : `Continue ${main.title} in ${harnessName(main.assistant)}`} onClick={() => main && onResume(main)}><ArrowRight className="size-3" />{session.threadKind === 'subagent' ? 'Main thread' : 'Continue'}</Button>
         </div>;
       })}

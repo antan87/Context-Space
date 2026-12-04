@@ -1,5 +1,5 @@
 import { test, expect } from './fixtures';
-import { planFile } from './planData';
+import { checkpoint, planFile, step } from './planData';
 
 const feature = {
   id: 'feature-x',
@@ -10,6 +10,246 @@ const feature = {
   workspacePath: 'C:/ws/feature-x',
   createdAt: '2026-06-01T00:00:00.000Z',
 };
+
+
+test.describe('Overview workspace cards', () => {
+  const title = 'A workspace for monitoring incoming reconciliation adjustments ' + 'CrossCurrencyReporting'.repeat(7);
+  const items = Array.from({ length: 8 }, (_, i) => ({
+    ...feature, id: `work-${i}`, branchName: `work-${i}`, name: i === 1 ? title : `Workspace ${i}`,
+    description: i === 0 ? 'Track invoice exports\nThis second line is not the goal.' : 'Prepare a useful overview',
+    createdAt: `2026-06-0${i + 1}T00:00:00.000Z`,
+  }));
+  test.use({ workspacesData: [items, { scope: 'test' }] });
+
+  test('ov1: opens with recent workspaces, fills to six, and links to the remembered place', async ({ page }) => {
+    await page.clock.setFixedTime(new Date(2026, 11, 4, 17, 51));
+    await page.addInitScript(() => localStorage.setItem('ctxspace_workspace_places_v1', JSON.stringify([
+      { route: '/workspaces/missing/board', openedAt: Date.now() },
+      { route: '/workspaces/work-0/board?area=billing', areaName: 'Billing', openedAt: Date.now() - 3_600_000 },
+      { route: '/workspaces/work-1/documents', openedAt: Date.now() - 86_400_000 },
+    ])));
+    const planRequests: string[] = [];
+    await page.route('**/api/workspace/*/plan', async (route) => {
+      const id = new URL(route.request().url()).pathname.split('/')[3]!;
+      planRequests.push(id);
+      const current = step('Check the exported rows');
+      const plan = id === 'work-0' ? planFile({
+        checkpoints: [checkpoint('Billing', { done: true, steps: [step('Write the exporter', true)] }), checkpoint('Design', { done: true })],
+        steps: [step('Publish the export'), current],
+        now: { key: current.key, by: 'codex', at: new Date().toISOString() },
+      }) : planFile();
+      await route.fulfill({ json: plan });
+    });
+    await page.route('**/api/needs-you?*', (route) => route.fulfill({ json: { workspaces: [{
+      workspaceId: 'work-0',
+      questions: [{ id: 'Q', title: 'Export refunds?', holdsUp: ['Billing'], at: new Date().toISOString() }],
+      proposals: [], failedChecks: [], closedByAi: [],
+    }] } }));
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/#/overview');
+    await expect(page.getByRole('heading', { name: 'Good afternoon', exact: true })).toBeVisible();
+    await expect(page.getByText('Your workspaces, most recent first.')).toBeVisible();
+    const cards = page.getByRole('region', { name: 'Workspaces', exact: true });
+    const questions = page.getByRole('region', { name: 'Questions for you', exact: true });
+    const finished = page.getByRole('region', { name: 'Finished lately', exact: true });
+    const review = page.getByRole('region', { name: 'Changes to review', exact: true });
+    await expect(cards.getByRole('heading')).toHaveText(['Workspace 0', title, 'Workspace 7', 'Workspace 6', 'Workspace 5', 'Workspace 4']);
+    // Only the six cards read a plan, never every workspace. (The dev server's StrictMode mounts each card twice and
+    // cancels the first read, so a workspace may be asked twice here; a built app asks once.)
+    await expect.poll(() => [...new Set(planRequests)].sort()).toEqual(['work-0', 'work-1', 'work-4', 'work-5', 'work-6', 'work-7']);
+    const first = cards.getByRole('link').first();
+    // Both checkpoints are ticked but two steps are still open: no "All 2 checkpoints done" beside them.
+    await expect(first).toHaveAccessibleName('Workspace 0, 1 of 3 steps done, 1 question for you');
+    await expect(first).not.toContainText('checkpoints done');
+    await expect(first.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '1');
+    await expect(first.getByRole('progressbar')).toHaveAttribute('aria-valuemax', '3');
+    await expect(first).toContainText('Now · Check the exported rows');
+    await expect(first).toContainText('Last opened 16:51');
+    await expect(first).toContainText('Track invoice exports');
+    await expect(first).not.toContainText('This second line');
+    await expect(first).toContainText('Back to: Board · Billing');
+    const chip = first.getByText('1 question for you');
+    expect(await chip.evaluate((el) => {
+      const probe = document.createElement('span');
+      probe.style.color = 'var(--info-foreground)';
+      el.appendChild(probe);
+      const same = getComputedStyle(el).color === getComputedStyle(probe).color;
+      probe.remove();
+      return same;
+    })).toBe(true);
+    await expect(cards.getByRole('link').nth(1)).toContainText('Last opened yesterday');
+    await expect(first).toHaveAttribute('href', '#/workspaces/work-0/board?area=billing');
+    await expect(questions.getByRole('group', { name: 'Export refunds?' })).toContainText('Workspace 0');
+    // The left bar says the same as the card: a plan question that holds up work, with no AI asking in a chat.
+    const recentRows = page.getByRole('region', { name: 'Recent workspaces' }).getByRole('link');
+    await expect(recentRows.filter({ hasText: 'Workspace 0' })).toContainText('1 question for you');
+    await expect(recentRows.filter({ hasText: title })).not.toContainText('question');
+    const [cardBox, otherBox, questionsBox, finishedBox, reviewBox] = await Promise.all([
+      cards.boundingBox(), cards.getByRole('link').nth(1).boundingBox(), questions.boundingBox(), finished.boundingBox(), review.boundingBox(),
+    ]);
+    expect(cardBox!.y + cardBox!.height).toBeLessThan(questionsBox!.y);
+    expect(finishedBox!.y).toBe(questionsBox!.y);
+    expect(finishedBox!.x).toBeGreaterThan(questionsBox!.x);
+    expect(reviewBox!.y).toBeGreaterThan(questionsBox!.y + questionsBox!.height);
+    expect((await first.boundingBox())!.width).toBeGreaterThan(otherBox!.width * 2);
+    await page.getByRole('button', { name: 'New workspace' }).focus();
+    await page.keyboard.press('Tab');
+    await expect(first).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(cards.getByRole('link').nth(1)).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(/#\/workspaces\/work-0\/board(?:\?area=billing)?$/);
+  });
+
+  test('ov1: a long workspace name wraps in full without horizontal scrolling', async ({ page }) => {
+    await page.goto('/#/overview');
+    const cards = page.getByRole('region', { name: 'Workspaces', exact: true });
+    // The full name is on a regular-width card even when it is old.
+    await page.evaluate(() => localStorage.setItem('ctxspace_workspace_places_v1', JSON.stringify([
+      { route: '/workspaces/work-0/board', openedAt: Date.now() },
+      { route: '/workspaces/work-1/board', openedAt: Date.now() - 1000 },
+    ])));
+    await page.reload();
+    for (const [width, height] of [[1440, 900], [1280, 800], [1100, 700], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      const name = cards.getByRole('heading', { name: title, exact: true });
+      await expect(name).toBeVisible();
+      const bounds = await name.evaluate((el) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const box = el.getBoundingClientRect();
+        const lines = [...range.getClientRects()];
+        return {
+          lines: lines.length,
+          fits: lines.every((line) => line.bottom <= box.bottom + 1 && line.right <= box.right + 1),
+          pageFits: document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+        };
+      });
+      expect(bounds.lines).toBeGreaterThan(1);
+      expect(bounds.fits).toBe(true);
+      expect(bounds.pageFits).toBe(true);
+      if (width === 1100) {
+        const links = await cards.getByRole('link').all();
+        const boxes = await Promise.all(links.map((link) => link.boundingBox()));
+        expect(new Set(boxes.map((box) => box!.x)).size).toBeLessThanOrEqual(2);
+      }
+    }
+  });
+
+  test('ov1: plans load and fail per card, and empty questions are quiet', async ({ page }) => {
+    let finishPlan!: () => void;
+    const pending = new Promise<void>((resolve) => { finishPlan = resolve; });
+    await page.route('**/api/workspace/work-7/plan', async (route) => {
+      await pending;
+      await route.fulfill({ json: planFile({ steps: [step('Confirm the results')] }) });
+    });
+    await page.route('**/api/workspace/work-6/plan', (route) => route.fulfill({ status: 500, json: { error: 'Could not load' } }));
+    try {
+      await page.goto('/#/overview');
+      const cards = page.getByRole('region', { name: 'Workspaces', exact: true });
+      const loading = cards.getByRole('link', { name: /^Workspace 7/ });
+      await expect(loading).toContainText('Prepare a useful overview');
+      await expect(loading.getByRole('status', { name: 'Loading plan' })).toBeVisible();
+      await expect(cards.getByRole('link', { name: /^Workspace 5/ })).toContainText('No plan yet');
+      await expect(page.getByRole('region', { name: 'Questions for you' })).toContainText('Nothing waits for your answer.');
+      finishPlan();
+      await expect(loading).toContainText('0 of 1 step done');
+      await expect(loading).toContainText('Next up · Confirm the results');
+      await expect(cards.getByRole('link', { name: /^Workspace 6/ })).toContainText('Could not read the plan', { timeout: 15_000 });
+      await expect(cards.getByText('Could not read the plan')).toHaveCount(1);
+    } finally {
+      finishPlan();
+    }
+  });
+
+  for (const [width, height] of [[1440, 900], [390, 844]] as const) test(`ov1: a chat question asked after the Overview opened is counted on the card and in the left bar together at ${width}px`, async ({ page }) => {
+    // At phone width the left bar is a closed panel, not on the page: the Overview alone must still read again.
+    const phone = width < 768;
+    await page.setViewportSize({ width, height });
+    await page.addInitScript(() => localStorage.setItem('ctxspace_workspace_places_v1', JSON.stringify([
+      { route: '/workspaces/work-0/board', openedAt: Date.now() },
+    ])));
+    await page.route('**/api/terminals/running', (route) => route.fulfill({ json: { sessions: [{
+      id: 'term-work-0', workspace: 'work-0', target: 'codex', state: 'running', attached: true,
+      startedAt: new Date().toISOString(), lastOutputAt: new Date().toISOString(),
+    }] } }));
+    let asked = false;
+    const chat = { id: 'chat-1', workspaceId: 'work-0', message: 'Which currencies should we include?', harness: 'codex', timestamp: new Date().toISOString() };
+    await page.route('**/api/attention?*', (route) => route.fulfill({ json: { requests: asked ? [chat] : [] } }));
+    let needsReads = 0;
+    await page.route('**/api/needs-you?*', (route) => {
+      needsReads += 1;
+      return route.fulfill({ json: { workspaces: [{
+        workspaceId: 'work-0',
+        questions: [{ id: 'Q', title: 'Export refunds?', holdsUp: ['Billing'], at: new Date().toISOString() }],
+        proposals: [], failedChecks: [], closedByAi: [],
+        ...(asked ? { chatQuestion: { message: chat.message, timestamp: chat.timestamp, harness: chat.harness } } : {}),
+      }] } });
+    });
+
+    await page.goto('/#/overview');
+    const card = page.getByRole('region', { name: 'Workspaces', exact: true }).getByRole('link', { name: /^Workspace 0/ });
+    const row = page.getByRole('region', { name: 'Recent workspaces' }).getByRole('link').filter({ hasText: 'Workspace 0' });
+    await expect(card).toHaveAccessibleName(/, 1 question for you$/);
+    if (!phone) await expect(row).toContainText('1 question for you');
+    await expect.poll(() => needsReads).toBeGreaterThan(0);
+
+    // The AI asks while the page is open: both say two well before the half-minute read, never one each.
+    asked = true;
+    await expect(card).toHaveAccessibleName(/, 2 questions for you$/, { timeout: 12_000 });
+    await expect(card).toContainText('Answer in the chat');
+    if (phone) await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
+    await expect(row).toContainText('2 questions for you');
+  });
+
+  test('ov1: a chat question answered soon after the Overview opened stops being counted at once', async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('ctxspace_workspace_places_v1', JSON.stringify([
+      { route: '/workspaces/work-0/board', openedAt: Date.now() },
+    ])));
+    await page.route('**/api/terminals/running', (route) => route.fulfill({ json: { sessions: [{
+      id: 'term-work-0', workspace: 'work-0', target: 'codex', state: 'running', attached: true,
+      startedAt: new Date().toISOString(), lastOutputAt: new Date().toISOString(),
+    }] } }));
+    // The server already knows the question when the Overview first reads; the chat reports it a poll later.
+    let answered = false;
+    let attentionReads = 0;
+    const chat = { id: 'chat-1', workspaceId: 'work-0', message: 'Which currencies should we include?', harness: 'codex', timestamp: new Date().toISOString() };
+    await page.route('**/api/attention?*', (route) => {
+      attentionReads += 1;
+      return route.fulfill({ json: { requests: attentionReads > 1 && !answered ? [chat] : [] } });
+    });
+    let needsReads = 0;
+    await page.route('**/api/needs-you?*', (route) => {
+      needsReads += 1;
+      return route.fulfill({ json: { workspaces: [{
+        workspaceId: 'work-0', questions: [], proposals: [], failedChecks: [], closedByAi: [],
+        ...(answered ? {} : { chatQuestion: { message: chat.message, timestamp: chat.timestamp, harness: chat.harness } }),
+      }] } });
+    });
+
+    await page.goto('/#/overview');
+    const card = page.getByRole('region', { name: 'Workspaces', exact: true }).getByRole('link', { name: /^Workspace 0/ });
+    await expect(card).toHaveAccessibleName(/, 1 question for you$/);
+    await expect.poll(() => attentionReads, { timeout: 8_000 }).toBeGreaterThan(1);
+    await expect.poll(() => needsReads).toBeGreaterThan(1);
+
+    // Answered in the chat: the card lets go well before the half-minute read, not after the earlier answer comes back.
+    answered = true;
+    await expect(card).not.toHaveAccessibleName(/question/, { timeout: 8_000 });
+    await expect(card).not.toContainText('Answer in the chat');
+  });
+});
+
+test('ov1: Overview offers creation when there are no workspaces', async ({ page }) => {
+  await page.goto('/#/overview');
+  await expect(page.getByRole('heading', { name: /^Good (morning|afternoon|evening)$/ })).toBeVisible();
+  await expect(page.getByRole('main').getByText('No workspaces yet', { exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Workspaces', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Create workspace' }).click();
+  await expect(page).toHaveURL(/#\/new$/);
+});
 
 test.describe('Redesigned ContextSpace shell', () => {
   test.use({
@@ -23,7 +263,7 @@ test.describe('Redesigned ContextSpace shell', () => {
     },
   });
 
-  test('says what needs you across the workspaces, answers a question in place, then the changes to review and the recent work', async ({ page }) => {
+  test('ov1: keeps workspace attribution, question actions, finished work and changes to review', async ({ page }, testInfo) => {
     const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
     const asked: string[] = [];
     const answered: unknown[] = [];
@@ -48,14 +288,15 @@ test.describe('Redesigned ContextSpace shell', () => {
     });
     await page.goto('/');
 
-    await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /^Good (morning|afternoon|evening)$/ })).toBeVisible();
     await expect.poll(() => asked).toContain('feature-x');
-    const needs = page.getByRole('region', { name: /^Needs you/ });
-    await expect(needs.getByRole('heading')).toHaveText('Needs you 3');
-    await expect(needs.getByRole('link', { name: 'Test feature workspace' })).toHaveAttribute('href', '#/workspaces/feature-x/board');
+    const needs = page.getByRole('region', { name: 'Questions for you' });
+    await expect(needs.getByRole('heading', { level: 2 })).toHaveText('Questions for you');
+    await expect(needs.getByRole('link', { name: 'feature-x', exact: true })).toHaveAttribute('href', '#/workspaces/feature-x/board');
     const chat = needs.getByRole('link', { name: /Which branch should I target\?/ });
     await expect(chat).toContainText('Claude asked in the chat 2 min ago');
-    await expect(chat).toHaveAttribute('href', '#/workspaces/feature-x');
+    // The AI waits in the chat, so its question opens the chat, not the Board.
+    await expect(chat).toHaveAttribute('href', '#/workspaces/feature-x/chat');
     // A question that holds up work is answered where it is shown, its text formatted, with the answers the AI suggests.
     const question = needs.getByRole('group', { name: 'Should archived reports be exported?' });
     await expect(question).toContainText('Codex asked 30 min ago');
@@ -63,24 +304,31 @@ test.describe('Redesigned ContextSpace shell', () => {
     await expect(question.locator('strong')).toHaveText('archived');
     await expect(question).toContainText('Archived reports are a third of the rows.');
     await expect(question).not.toContainText('Suggested answers:');
+    await expect(question).toContainText('feature-x');
     await expect(question.getByRole('link', { name: 'Open on the board' })).toHaveAttribute('href', '#/workspaces/feature-x/board');
     // A question nothing waits for is folded away and not counted.
     const aside = needs.getByText('1 question nothing waits for');
     await expect(aside).toBeVisible();
     await expect(needs.getByRole('group', { name: 'Keep the old PDF export?' })).toBeHidden();
     await aside.click();
-    await expect(needs.getByRole('group', { name: 'Keep the old PDF export?' })).toContainText('Test feature workspace · Claude asked');
+    await expect(needs.getByRole('group', { name: 'Keep the old PDF export?' })).toContainText('feature-x · Claude asked');
     await expect(needs.getByRole('link', { name: /CSV export endpoint.*Its check failed/ })).toHaveAttribute('href', '#/workspaces/feature-x/board');
-    await expect(page.getByRole('region', { name: 'Finished by the AI lately' })).toContainText('Claude finished “Database query for report rows”: Tests pass');
+    await expect(page.getByRole('region', { name: 'Finished lately' })).toContainText('Claude finished “Database query for report rows”: Tests pass');
 
     const review = page.getByRole('region', { name: 'Changes to review' });
-    await expect(review).toContainText('Test feature workspace3 files · Review diffs');
-    await expect(page.getByRole('article')).toHaveCount(1);
+    await expect(review).toContainText('feature-x3 files · Review diffs');
+    // The card counts what waits (the chat question and the question that holds up work, not the folded one), and
+    // opens the chat where the AI waits.
+    const workspaceCard = page.getByRole('region', { name: 'Workspaces', exact: true }).getByRole('link');
+    await expect(workspaceCard).toHaveCount(1);
+    await expect(workspaceCard).toHaveAccessibleName(/, 2 questions for you$/);
+    await expect(workspaceCard).toHaveAttribute('href', '#/workspaces/feature-x/chat');
+    await expect(workspaceCard).toContainText('Answer in the chat');
     // Not the sidebar again: no totals, no card per workspace with Open workspace, no second place to start a session.
     await expect(page.getByRole('region', { name: 'Overview totals' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: /Open workspace/ })).toHaveCount(0);
     await expect(page.getByText('Assistant launchers')).toHaveCount(0);
-    await page.screenshot({ path: 'test-results/overview-needs-you.png', fullPage: true });
+    await page.screenshot({ path: testInfo.outputPath('overview-needs-you.png'), fullPage: true });
 
     await question.getByRole('button', { name: 'Yes, all of them' }).click();
     const box = question.getByRole('textbox', { name: 'Your answer to Should archived reports be exported?' });
@@ -89,21 +337,85 @@ test.describe('Redesigned ContextSpace shell', () => {
     await question.getByRole('button', { name: 'Answer' }).click();
     await expect.poll(() => answered).toEqual([{ change: { type: 'answer', key: 'Q1', answer: 'Yes, all of them', expected: 'Should **archived** reports be exported?' } }]);
     await expect(question).toHaveCount(0);
-    await expect(needs.getByRole('heading')).toHaveText('Needs you 2');
-    await review.getByRole('link', { name: /Test feature workspace/ }).click();
+    await expect(chat).toBeVisible();
+    await expect(needs.getByRole('link', { name: /CSV export endpoint.*Its check failed/ })).toBeVisible();
+    await review.getByRole('link', { name: /feature-x/ }).click();
     await expect(page.getByRole('region', { name: 'Review', exact: true })).toBeVisible();
     await expect(page).toHaveURL(/#\/workspaces\/feature-x\/board/);
   });
 
-  test('says so when nothing needs you, and offers another try when it cannot be read', async ({ page }) => {
+  test('ov1: shows empty questions and offers another try when they cannot be read', async ({ page }) => {
     let fail = true;
     await page.route('**/api/needs-you?*', (route) => fail ? route.fulfill({ status: 500, json: { error: 'boom' } }) : route.fulfill({ json: { workspaces: [] } }));
     await page.goto('/');
-    const needs = page.getByRole('region', { name: /^Needs you/ });
-    await expect(needs.getByRole('alert')).toContainText('Could not read what needs you.', { timeout: 15_000 });
+    const needs = page.getByRole('region', { name: 'Questions for you' });
+    await expect(needs.getByRole('alert')).toContainText('Could not read the questions.', { timeout: 15_000 });
     fail = false;
     await needs.getByRole('button', { name: 'Try again' }).click();
-    await expect(needs).toContainText('Nothing needs you right now.');
+    await expect(needs).toContainText('Nothing waits for your answer.');
+  });
+
+  test('ov1: calm question card with a long Holds up label never clips the question and keeps half-typed answers across polls', async ({ page }) => {
+    await page.clock.install();
+    const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+    const longHoldsUp = 'Verify cross-platform checkout settlement reconciliation and multi-currency ledger export before external beta launch ' + 'LedgerSettlement'.repeat(20);
+    const longQuestion = 'Should archived invoice settlement rows remain immutable when a downstream currency rate adjustment arrives after month-end close, or should we generate a compensating entry?';
+    const longOption = 'Export every archived report, keep the original identifiers, and publish the corrected results in a separate reconciliation file';
+    let holder = longHoldsUp;
+    await page.route('**/api/needs-you?*', (route) => {
+      return route.fulfill({ json: { workspaces: [{
+        workspaceId: 'feature-x',
+        questions: [{
+          id: 'Q-LONG',
+          title: longQuestion,
+          holdsUp: [holder],
+          detail: `Suggested answers: Keep immutable · ${longOption}`,
+          askedBy: 'codex',
+          at: minutesAgo(12),
+        }],
+        proposals: [],
+        failedChecks: [],
+        closedByAi: [],
+      }] } });
+    });
+
+    for (const [width, height] of [[1100, 700], [1280, 800], [1440, 900]] as const) {
+      await page.setViewportSize({ width, height });
+      await page.goto('/');
+      const needs = page.getByRole('region', { name: 'Questions for you' });
+      const card = needs.getByRole('group', { name: longQuestion });
+      await expect(card).toBeVisible();
+      const holdsUp = card.getByText(`Holds up ${longHoldsUp}`);
+      await expect(holdsUp).toBeVisible();
+      // Neither the Holds up chip nor the question text is clipped horizontally or vertically
+      const chipMetrics = await holdsUp.evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth, sh: el.scrollHeight, ch: el.clientHeight }));
+      expect(chipMetrics.sw, `chip width at ${width}x${height}`).toBeLessThanOrEqual(chipMetrics.cw + 1);
+      expect(chipMetrics.sh, `chip height at ${width}x${height}`).toBeLessThanOrEqual(chipMetrics.ch + 1);
+
+      const questionEl = card.locator('p').filter({ hasText: longQuestion });
+      const qMetrics = await questionEl.evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth, sh: el.scrollHeight, ch: el.clientHeight }));
+      expect(qMetrics.sw, `question width at ${width}x${height}`).toBeLessThanOrEqual(qMetrics.cw + 1);
+      expect(qMetrics.sh, `question height at ${width}x${height}`).toBeLessThanOrEqual(qMetrics.ch + 1);
+      const [chipBox, cardBox] = await Promise.all([holdsUp.boundingBox(), card.boundingBox()]);
+      expect(chipBox!.x + chipBox!.width, `chip stays inside the card at ${width}x${height}`).toBeLessThanOrEqual(cardBox!.x + cardBox!.width);
+      // A sentence-long suggested answer wraps inside the card instead of running into the next column.
+      const optionBox = await card.getByRole('button', { name: longOption }).boundingBox();
+      expect(optionBox!.x + optionBox!.width, `suggested answer stays inside the card at ${width}x${height}`).toBeLessThanOrEqual(cardBox!.x + cardBox!.width);
+      await expect(card).toHaveClass(/border-l-info-foreground/);
+      await expect(holdsUp).toHaveClass(/text-info-foreground/);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    }
+
+    // Half-typed answer survives a poll/refetch of /api/needs-you
+    const card = page.getByRole('region', { name: 'Questions for you' }).getByRole('group', { name: longQuestion });
+    const box = card.getByRole('textbox', { name: `Your answer to ${longQuestion}` });
+    await box.fill('Half-typed answer still in progress');
+    await expect(box).toBeFocused();
+    holder = 'Revised checkpoint';
+    await page.clock.fastForward(31_000);
+    await expect(card.getByText('Holds up Revised checkpoint')).toBeVisible();
+    await expect(box).toHaveValue('Half-typed answer still in progress');
+    await expect(box).toBeFocused();
   });
 
   test('navigates to the workspaces master-detail and opens a workspace via deep link', async ({ page }) => {
@@ -141,8 +453,8 @@ test.describe('Overview diffs', () => {
     const review = page.getByRole('region', { name: 'Changes to review' });
     await expect(review.getByRole('listitem')).toHaveCount(1);
     await expect(review).not.toContainText('Clean workspace');
-    await expect(page.getByRole('article')).toHaveCount(2);
-    await review.getByRole('link', { name: /Test feature workspace/ }).click();
+    await expect(page.getByRole('region', { name: 'Workspaces', exact: true }).getByRole('link')).toHaveCount(2);
+    await review.getByRole('link', { name: /feature-x/ }).click();
     await expect(page.getByRole('region', { name: 'Review', exact: true })).toBeVisible();
     await expect(page).toHaveURL(/#\/workspaces\/feature-x\/board/);
   });
@@ -181,11 +493,10 @@ test.describe('Many workspaces', () => {
     });
     await page.goto('/');
     const review = page.getByRole('region', { name: 'Changes to review' });
-    await expect(page.getByRole('article')).toHaveCount(6);
-    await expect(page.getByText('The other 27 workspaces are in the sidebar.')).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Workspaces', exact: true }).getByRole('link')).toHaveCount(6);
     await expect(review).toContainText('Checking 24 of 33 workspaces');
     releaseSecondPage();
-    await expect(review).toContainText('Workspace 327 files · Review diffs');
+    await expect(review).toContainText('feature-327 files · Review diffs');
     expect(offsets).toContain(0);
     expect(offsets).toContain(24);
   });
@@ -196,7 +507,7 @@ test.describe('Narrow-screen navigation', () => {
 
   test('opens, restores keyboard focus, and closes after selecting a workspace', async ({ page }) => {
     await page.goto('/');
-    await expect(page.getByRole('heading', { name: /^Needs you/ })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Questions for you' })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     const trigger = page.getByRole('button', { name: 'Open navigation', exact: true });
     await trigger.click();

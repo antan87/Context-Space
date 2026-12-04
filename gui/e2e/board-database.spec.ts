@@ -825,7 +825,7 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
 
     // Part 2: User explicitly picks a step, AI deletes THAT step before Save -> plain error, dialog stays open with typed text, user can clear step and save
     // The plan feed can still be applying the deletion when the save dialog closes.
-    await expect(page.locator(`[data-story-rail-entry="row:step:${note.step}"]`)).toHaveCount(0);
+    await expect(page.locator(`[data-story-entry="row:step:${note.step}"]`)).toHaveCount(0);
     await showStoryEntry(page, 'lane:board');
     await card.dblclick();
     await expect(dialog).toBeVisible();

@@ -51,6 +51,11 @@ export function nowLineParts(input: { focus: Focus | null; areas: BoardArea[]; n
   };
 }
 
+/** Accessible name and tooltip for the Now line's "What's new" button: keeps the count without putting raw numbers in the bar. */
+export function newsButtonLabel(count: number): string {
+  return `What's new: ${count} ${count === 1 ? 'change' : 'changes'} since you looked`;
+}
+
 /** Where a press on the Now part goes: the focus Area, and the row of the step in it when there is one. */
 export function nowLineTarget(areas: BoardArea[], focus: Focus | null): { areaId: string; nodeId: string | null } | null {
   const area = areas.find((candidate) => candidate.data.current);

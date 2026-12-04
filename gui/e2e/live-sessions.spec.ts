@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures';
 
 /**
- * Where each CLI is running, without opening any workspace: the sidebar puts those workspaces first and marks
+ * Where each CLI is running, without opening any workspace: a sort can group those workspaces first and the sidebar marks
  * each with what runs there and what it is doing, and a question from any of them shows where you already look.
  */
 const workspace = (id: string, name: string, createdAt: string) => ({
@@ -11,7 +11,7 @@ const workspace = (id: string, name: string, createdAt: string) => ({
 
 test.use({
   workspacesData: [[
-    // Newest first is the sidebar's default order: epsilon, delta, gamma, beta, alpha.
+    // With no visits, creation date decides the default order: epsilon, delta, gamma, beta, alpha.
     workspace('alpha', 'Faster search', '2026-09-20T00:00:00Z'),
     workspace('beta', 'Importer', '2026-09-21T00:00:00Z'),
     workspace('gamma', 'Release notes', '2026-09-22T00:00:00Z'),
@@ -51,6 +51,7 @@ async function mockRunning(page: Page, { running = RUNNING, questions = [] as { 
 }
 
 test.beforeEach(async ({ page }) => {
+  await page.routeWebSocket('**/ws/terminal', () => undefined);
   await page.addInitScript((key) => {
     try {
       if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({ openTabs: ['alpha', 'beta'], activeTab: 'alpha', modes: {} }));
@@ -65,18 +66,25 @@ const sidebar = (page: Page) => page.locator('aside.context-sidebar');
 const session = (page: Page, branch: string) => sidebar(page).locator(`[data-sidebar-session="${branch}"]`);
 /** The list of workspaces on its own: open chats are listed above it, so a test of its order opens none. */
 const noOpenChats = (page: Page) => page.addInitScript((key) => localStorage.setItem(key, JSON.stringify({ openTabs: [], activeTab: null, modes: {} })), CHAT_KEY);
-const rowLink = (page: Page, name: string) => sidebar(page).getByRole('link', { name: new RegExp(`^${name}`) });
+const rowLink = (page: Page, name: string) => sidebar(page).locator('[data-sidebar-workspaces], [aria-label="Open sessions list"]').getByRole('link', { name: new RegExp(`^${name}`) });
 /** The row around a workspace link, where its marker sits. */
 const rowOf = (page: Page, name: string) => rowLink(page, name).locator('xpath=..');
-const order = async (page: Page) => (await sidebar(page).locator('a[href^="#/workspaces/"]').evaluateAll((links) => links.map((link) => link.getAttribute('href')))).map((href) => href!.split('/').pop());
+const order = (page: Page) => sidebar(page).locator('[data-sidebar-workspace]').evaluateAll((links) => links.map((link) => link.getAttribute('data-sidebar-workspace')));
+async function sortNewest(page: Page) {
+  await sidebar(page).getByRole('button', { name: 'Sort workspaces' }).click();
+  await page.getByRole('menuitem', { name: 'Newest', exact: true }).click();
+}
 
 test.describe('the sidebar says where each CLI runs', () => {
-  test('puts those workspaces first, under Running now, and says what each is doing', async ({ page }) => {
+  test('keeps the default order and shows what runs, and groups running workspaces in Newest order', async ({ page }) => {
     await noOpenChats(page);
     await mockRunning(page);
     await page.goto('/#/guide');
+    await expect(rowOf(page, 'Faster search').locator('[data-live]')).toHaveAttribute('data-live', 'working');
+    await expect.poll(() => order(page)).toEqual(['epsilon', 'delta', 'gamma', 'beta', 'alpha']);
+    await sortNewest(page);
     await expect(sidebar(page).getByText('Running now', { exact: true })).toBeVisible();
-    // Running first, each group in the chosen order (newest first).
+    // Running first within the explicit creation-date sort.
     await expect.poll(() => order(page)).toEqual(['gamma', 'beta', 'alpha', 'epsilon', 'delta']);
     await expect(rowOf(page, 'Faster search').locator('[data-live]')).toHaveAttribute('data-live', 'working');
     await expect(rowOf(page, 'Importer').locator('[data-live]')).toHaveAttribute('data-live', 'idle');
@@ -114,8 +122,9 @@ test.describe('the sidebar says where each CLI runs', () => {
     await expect(session(page, 'beta').locator('.live-dot')).toHaveAttribute('data-state', 'idle');
     // The open chats keep the order they were opened in; the list below holds the rest, running ones first.
     await expect.poll(() => sidebar(page).locator('[data-sidebar-session]').evaluateAll((links) => links.map((link) => link.getAttribute('data-sidebar-session')))).toEqual(['alpha', 'beta']);
-    await expect(sidebar(page).locator('a[href="#/workspaces/alpha"], a[href="#/workspaces/beta"]')).toHaveCount(0);
-    await expect(sidebar(page).locator('a[href="#/workspaces/gamma"]')).toHaveCount(1);
+    await expect(sidebar(page).locator('[data-sidebar-workspace="alpha"], [data-sidebar-workspace="beta"]')).toHaveCount(0);
+    await expect(sidebar(page).locator('[data-sidebar-workspace="gamma"]')).toHaveCount(1);
+    await sortNewest(page);
     await expect(sidebar(page).getByText('Running now', { exact: true })).toBeVisible();
   });
 });
@@ -141,7 +150,34 @@ test.describe('when an AI waits for an answer', () => {
     await page.goto('/#/guide');
     await expect(rowLink(page, 'Release notes')).toContainText('Publish the notes now?');
     await expect(rowLink(page, 'Release notes')).toContainText('Waiting for you');
-    await rowLink(page, 'Release notes').click();
+    await page.getByRole('article', { name: /Alert: Release notes is waiting for you/ }).getByRole('button', { name: 'Open chat' }).click();
+    await expect(page).toHaveURL(/#\/workspaces\/gamma\/chat$/);
+    await expect(session(page, 'gamma')).toHaveAttribute('aria-current', 'page');
+  });
+
+  test('a workspace row naming a question opens Chat instead of the remembered Board', async ({ page }) => {
+    await noOpenChats(page);
+    await mockRunning(page, { questions: [{ workspaceId: 'gamma', message: 'Publish the notes now?' }] });
+    await page.goto('/#/workspaces/gamma/board');
+    const releaseNotes = rowLink(page, 'Release notes');
+    await expect(releaseNotes).toContainText('Publish the notes now?');
+    await page.goto('/#/guide');
+    await expect(releaseNotes).toContainText('Waiting for you');
+    await releaseNotes.click();
+    await expect(page).toHaveURL(/#\/workspaces\/gamma\/chat$/);
+    await expect(session(page, 'gamma')).toHaveAttribute('aria-current', 'page');
+  });
+
+  test('a Recent row counting a question opens Chat instead of the remembered Board', async ({ page }) => {
+    await noOpenChats(page);
+    await mockRunning(page, { questions: [{ workspaceId: 'gamma', message: 'Publish the notes now?' }] });
+    await page.goto('/#/workspaces/gamma/board');
+    const releaseNotes = sidebar(page).getByRole('region', { name: 'Recent workspaces' }).getByRole('link', { name: /Release notes/ });
+    await expect(releaseNotes).toContainText('1 question for you');
+    await page.goto('/#/guide');
+    await expect(releaseNotes).toContainText('1 question for you');
+    await releaseNotes.click();
+    await expect(page).toHaveURL(/#\/workspaces\/gamma\/chat$/);
     await expect(session(page, 'gamma')).toHaveAttribute('aria-current', 'page');
   });
 

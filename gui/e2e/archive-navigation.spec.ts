@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures';
 import { planFile } from './planData';
 import { openMenuFor } from './menus';
+import { WORKSPACE_PLACES_KEY } from '../src/features/workspace-shell/workspacePlaces.js';
 
 const base = { mode: 'in-place', repos: ['/dev/api'], assistants: [], createdAt: '2026-06-01T00:00:00.000Z' };
 const OLD = {
@@ -65,7 +66,7 @@ test('from an archived record, an active workspace is one click away', async ({ 
   await sidebar.getByRole('button', { name: 'Active (1)' }).click();
   await sidebar.getByRole('link', { name: /Live billing work/ }).click();
 
-  await expect(page).toHaveURL(/#\/workspaces\/live$/);
+  await expect(page).toHaveURL(/#\/workspaces\/live\/plan$/);
   await expect(archivedNotice(page)).toHaveCount(0);
   await expect(sidebar.getByRole('button', { name: 'Active (1)' })).toHaveAttribute('aria-pressed', 'true');
 });
@@ -102,10 +103,10 @@ test('a search finds an active workspace while the archived list is showing', as
   await expect(sidebar.getByText('No workspaces match')).toHaveCount(0);
 
   await sidebar.getByRole('link', { name: /Live billing work/ }).click();
-  await expect(page).toHaveURL(/#\/workspaces\/live$/);
+  await expect(page).toHaveURL(/#\/workspaces\/live\/plan$/);
 });
 
-test('an open session is reached from an archived record on its own home, the plan', async ({ page }) => {
+test('an open session is reached from an archived record at its remembered chat', async ({ page }) => {
   await mockTwoWorkspaces(page);
   await mockShells(page);
   // Opening the chat makes the workspace an open session, which then stays in the sidebar on every page.
@@ -118,10 +119,28 @@ test('an open session is reached from an archived record on its own home, the pl
   await expect(archivedNotice(page)).toBeVisible();
   await sidebar.locator('[data-sidebar-session="live"]').click();
 
-  // Not /overview, which an active workspace has no place for on its rail: its home, the board.
-  await expect(page).toHaveURL(/#\/workspaces\/live(\/(plan|board))?$/);
+  await expect(page).toHaveURL(/#\/workspaces\/live\/chat$/);
   await expect(archivedNotice(page)).toHaveCount(0);
-  await expect(page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: 'Board' })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('region', { name: 'CLI Chat', exact: true })).toBeVisible();
+});
+
+test('quick switch opens the archive record when its remembered place was a chat', async ({ page }) => {
+  await mockTwoWorkspaces(page);
+  await page.addInitScript((key) => {
+    localStorage.setItem(key, JSON.stringify([{ route: '/workspaces/old/chat', openedAt: Date.now() - 1_000 }]));
+  }, WORKSPACE_PLACES_KEY);
+  await page.goto('/#/overview');
+  await expect(sidebarOf(page).getByRole('link', { name: /Live billing work/ })).toBeVisible();
+  await page.keyboard.press('Control+k');
+  const dialog = page.getByRole('dialog', { name: 'Jump to a workspace or page' });
+  const result = dialog.getByRole('group', { name: 'Recent' }).getByRole('option', { name: /Old invoice work/ });
+  await expect(result).toContainText('Archived');
+  await expect(result).toContainText('Back to: Overview');
+  await expect(result).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/#\/workspaces\/old$/);
+  await expect(archivedNotice(page)).toBeVisible();
+  await expect(page.getByRole('region', { name: 'CLI Chat', exact: true })).toHaveCount(0);
 });
 
 test.describe('deleting the workspace on screen', () => {

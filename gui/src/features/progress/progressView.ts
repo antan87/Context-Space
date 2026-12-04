@@ -39,8 +39,11 @@ export function checkIsFailing(facts: ProgressFacts): boolean {
   return (status === 'fail' || status === 'timeout') && freshness !== 'stale' && !unavailable(facts, 'verification');
 }
 
-/** The one state the chip shows. What needs the developer comes before what is merely under way. */
-export function stripState(facts: ProgressFacts): { tone: StripTone; label: string } {
+/**
+ * The one state the chip shows. What needs the developer comes before what is merely under way. `openWork` says the
+ * plan still names a step to work on (Now, Last worked on or Next up): then every checkpoint being done is not "All done".
+ */
+export function stripState(facts: ProgressFacts, openWork = false): { tone: StripTone; label: string } {
   const { counts } = facts;
   if (facts.openQuestions.length > 0 && !unavailable(facts, 'questions')) return { tone: 'needs', label: 'Needs you' };
   if (counts.blocked > 0) return { tone: 'needs', label: 'Blocked' };
@@ -49,7 +52,7 @@ export function stripState(facts: ProgressFacts): { tone: StripTone; label: stri
   if (counts.inProgress > 0) return { tone: 'ai', label: 'In progress' };
   if (unavailable(facts, 'milestones')) return { tone: 'idle', label: 'Plan unavailable' };
   if (counts.total === 0) return { tone: 'idle', label: 'No plan yet' };
-  if (counts.done === counts.total) return { tone: 'done', label: 'All done' };
+  if (counts.done === counts.total) return openWork ? { tone: 'idle', label: 'Checkpoints done' } : { tone: 'done', label: 'All done' };
   return { tone: 'idle', label: 'Not started' };
 }
 
@@ -61,9 +64,11 @@ const plural = (count: number, word: string) => `${count} ${word}${count === 1 ?
  * The short facts beside the chip. A fact whose source could not be read is left
  * out rather than shown as zero, and a zero that carries no news is left out too.
  */
-export function factsLine(facts: ProgressFacts): string[] {
+export function factsLine(facts: ProgressFacts, openWork = false): string[] {
   const out: string[] = [];
-  if (!unavailable(facts, 'milestones') && facts.counts.total > 0) out.push(`${facts.counts.done} of ${facts.counts.total} done`);
+  // "7 of 7 done" beside an open Next up reads as a contradiction; the chip already says the checkpoints are done.
+  const allCheckpointsDone = facts.counts.total > 0 && facts.counts.done === facts.counts.total;
+  if (!unavailable(facts, 'milestones') && facts.counts.total > 0 && !(openWork && allCheckpointsDone)) out.push(`${facts.counts.done} of ${facts.counts.total} done`);
   if (!unavailable(facts, 'questions') && facts.openQuestions.length > 0) out.push(plural(facts.openQuestions.length, 'question'));
   if (!unavailable(facts, 'changes') && facts.changes.files > 0) out.push(`${plural(facts.changes.files, 'file')} changed`);
   if (!unavailable(facts, 'verification')) {

@@ -40,7 +40,8 @@ export function AnswerBox({ question, detail, busy = false, error, onAnswer, chi
         const pick = () => { setAnswer(option); form.current?.querySelector('textarea')?.focus(); };
         return chips
           ? <button key={option} type="button" className={cn(chipClass(), 'text-[12px]')} title="Puts this answer in the box" onClick={pick}>{option}</button>
-          : <Button key={option} size="xs" variant="outline" title="Puts this answer in the box" onClick={pick}>{option}</Button>;
+          // A sentence-long suggestion wraps inside its panel instead of running out of it.
+          : <Button key={option} size="xs" variant="outline" className="h-auto min-h-6 max-w-full shrink py-1 text-left text-xs whitespace-normal [overflow-wrap:anywhere]" title="Puts this answer in the box" onClick={pick}>{option}</Button>;
       })}
     </div>}
     <form ref={form} className="flex items-end gap-1.5" onSubmit={(event) => { event.preventDefault(); submit(); }}>
@@ -50,7 +51,7 @@ export function AnswerBox({ question, detail, busy = false, error, onAnswer, chi
         onChange={(event) => setAnswer(event.target.value)}
         onKeyDown={(event) => { if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); submit(); } }}
       />
-      <Button type="submit" size="xs" disabled={busy || sending || !answer.trim()}>{sending ? 'Saving…' : 'Answer'}</Button>
+      <Button type="submit" size="xs" className="text-xs" disabled={busy || sending || !answer.trim()}>{sending ? 'Saving…' : 'Answer'}</Button>
     </form>
     {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
   </>;

@@ -78,7 +78,7 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
-test('shows Workspace files Area in an empty workspace with counts and up to 3 newest miniatures', async ({ page }) => {
+test('shows Workspace files Area in an empty workspace with its counts in its name and up to 3 newest miniatures', async ({ page }) => {
   await page.route('**/api/workspace/demo/files', (route) =>
     route.fulfill({
       json: {
@@ -116,9 +116,9 @@ test('shows Workspace files Area in an empty workspace with counts and up to 3 n
   const area = node(page, 'files:workspace');
   await expect(area).toBeVisible();
   await expect(area.getByText('Workspace files')).toBeVisible();
-  await expect(area.getByRole('button', { name: 'Show the 2 documents', exact: true })).toBeVisible();
-  await expect(area.getByRole('button', { name: 'Show the 1 page', exact: true })).toBeVisible();
-  await expect(area.getByRole('button', { name: 'Show the 4 pictures', exact: true })).toBeVisible();
+  // The full-size card shows no count buttons either (nobody acts on "2 docs · 1 page · 4 pictures"); its name keeps them
+  await expect(area.locator('[data-count-kind]')).toHaveCount(0);
+  await expect(area.locator('button.board-area')).toHaveAttribute('aria-label', /2 documents, 1 page, 4 pictures/);
 
   const thumbs = area.locator('button[data-path]');
   await expect(thumbs).toHaveCount(3);
@@ -370,17 +370,14 @@ test('shows compact docs (PLAN.md first), open pages & real picture thumbnails o
   await page.goto('/#/workspaces/demo/board');
   await viewAtRest(page);
 
-  // Overview mini card shows up to 3 newest picture miniatures and non-truncated counts.
+  // Overview mini card shows up to 3 newest picture miniatures and no counts (nobody acts on "25 docs · 10 pages ·
+  // 20 pictures"); the counts stay in its accessible name.
   const wsArea = node(page, 'files:workspace');
   await expect(wsArea).toBeVisible();
   const miniThumbs = wsArea.locator('button[data-path] img');
   await expect(miniThumbs).toHaveCount(3);
-  await expect(wsArea.getByText('25 docs · 10 pages · 20 pictures')).toBeVisible();
-  const countTruncated = await wsArea.evaluate((el) => {
-    const span = [...el.querySelectorAll('span')].find((s) => s.textContent?.includes('25 docs'));
-    return span ? span.scrollWidth > span.clientWidth + 1 : true;
-  });
-  expect(countTruncated).toBe(false);
+  await expect(wsArea).not.toContainText('25 docs');
+  await expect(wsArea.locator('button.board-area')).toHaveAttribute('aria-label', /25 documents, 10 pages, 20 pictures/);
 
   // Step into Workspace files: all three rows open (no folds), docs compact with PLAN.md first, pictures as <img> thumbnails.
   await stepIntoArea(page, /Workspace files/);
@@ -524,7 +521,8 @@ test('places step-named files on open and done step rows, removes them and assig
 
   const wsArea = node(page, 'files:workspace');
   await expect(wsArea).toBeVisible();
-  await expect(wsArea.getByText('1 doc · 1 picture')).toBeVisible();
+  // What it counts is in its accessible name; the card itself shows no counts
+  await expect(wsArea.locator('button.board-area')).toHaveAttribute('aria-label', /Workspace files, 1 document, 1 picture$/);
   await expect(wsArea.locator('button[data-path]')).toHaveCount(1);
   await expect(wsArea.locator('button[data-path="board-pictures/unmentioned.png"]')).toBeVisible();
 
@@ -654,8 +652,7 @@ test('excludes assigned document when no step names it, opens step picture from 
   // Assigned docs/brief.md is excluded from Workspace files Area, leaving only PLAN.md.
   const wsArea = node(page, 'files:workspace');
   await expect(wsArea).toBeVisible();
-  await expect(wsArea.getByText('1 doc')).toBeVisible();
-  await expect(wsArea).not.toContainText('picture');
+  await expect(wsArea.locator('button.board-area')).toHaveAttribute('aria-label', /Workspace files, 1 document$/);
 
   // Clicking "Show the 1 picture" on the checkpoint card steps in and highlights the step picture.
   const cpArea = node(page, 'checkpoint:brief-checkpoint');
@@ -1430,7 +1427,8 @@ test('PX1 fix1: picture card with a stale step key keeps Area counter and workin
   await page.keyboard.press('Escape');
   await expect(reader).toHaveCount(0);
 
-  // 3. Inside the Area ("Not tied to a step"), opening Orphan two keeps the full Area sequence (2 / 3 -> 3 / 3).
+  // 3. The index jump kept "Not tied to a step" open. Reopening from the Area keeps the full sequence (2 / 3 -> 3 / 3).
+  await expect(board(page).locator('#board-area [data-story-step="lane:board"]')).toBeVisible();
   await board(page).locator('#board-area').getByRole('button', { name: 'Open Orphan two', exact: true }).click();
   await expect(reader.getByRole('heading', { name: 'Orphan two', level: 2, exact: true })).toBeVisible();
   await expect(reader.getByText('2 / 3')).toBeVisible();

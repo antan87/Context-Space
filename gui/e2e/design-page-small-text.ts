@@ -27,7 +27,6 @@ export const KNOWN_SMALL_TEXT: readonly string[] = [
   '10.8px "2 of 2 steps"',
   '10.8px "2 wait for you"',
   '10.8px "2"',
-  '10.8px "3 docs · 1 page · 2 pict"',
   '10.8px "3 parts · 2 code blocks"',
   '10.8px "3"',
   '10.8px "3+ more"',

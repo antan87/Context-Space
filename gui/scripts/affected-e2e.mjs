@@ -491,7 +491,29 @@ const COMPOSER_SPECS = [
   DESIGN_PAGE_SPEC,
 ];
 
+const WORKSPACE_SWITCHING_SPECS = [
+  'e2e/workspace-switching.spec.ts',
+  'e2e/sidebar.spec.ts',
+  'e2e/sidebar-rail.spec.ts',
+  'e2e/session-switcher.spec.ts',
+  'e2e/archive-navigation.spec.ts',
+];
+
 const FOLDER_ROWS = [
+  ...['pages/DashboardPage.tsx', 'features/overview/NeedsYouOverview.tsx', 'features/overview/WorkspaceCard.tsx', 'features/overview/workspaceCards.ts'].map((file) => ({
+    folder: `src/${file.replace(/\.tsx?$/, '')}`,
+    path: `gui/src/${file}`,
+    bareNames: [path.basename(file).replace(/\.tsx?$/, ''), path.basename(file)],
+    specs: ['e2e/dashboard.spec.ts'],
+    safety: 'The Overview: workspace cards, the questions list and changes to review; covered by the Overview spec.',
+  })),
+  ...['workspacePlaces', 'useWorkspacePlaces'].map((name) => ({
+    folder: 'src/features/workspace-shell/' + name,
+    path: 'gui/src/features/workspace-shell/' + name + '.ts',
+    bareNames: [name, name + '.ts'],
+    specs: WORKSPACE_SWITCHING_SPECS,
+    safety: 'Device-local workspace switch destinations and the Board landing query. Changes are covered by the switcher, sidebar, Alt session shortcuts and archived navigation.',
+  })),
   ...['lib/diagram.ts', 'lib/diagramFrame.ts', 'lib/diagramSafety.ts', 'diagram-frame.ts', 'components/Diagram.tsx', 'components/diagramFixContext.ts'].map((file) => ({
     folder: `src/${file.replace(/\.tsx?$/, '')}`,
     path: `gui/src/${file}`,

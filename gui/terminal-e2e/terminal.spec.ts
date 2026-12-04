@@ -28,6 +28,7 @@ test('one real shell survives window changes and reload, then stops explicitly',
   });
   const settle = () => expect.poll(() => Date.now() - lastTerminalActivity, { timeout: 10_000, intervals: [100] }).toBeGreaterThanOrEqual(400);
   await page.addInitScript(() => {
+    if (localStorage.getItem('ctxspace_sidebar_docked_v1') === null) localStorage.setItem('ctxspace_sidebar_docked_v1', 'false');
     if (!localStorage.getItem('contextspace_floating_chat_state_v1')) localStorage.setItem('contextspace_floating_chat_state_v1', JSON.stringify({ openTabs: ['terminal-test'], activeTab: 'terminal-test' }));
   });
   // Wide enough for the Board to open beside the chat in Split rather than in its place.

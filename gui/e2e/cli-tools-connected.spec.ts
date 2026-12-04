@@ -31,6 +31,28 @@ async function mockTerminalSocket(page: Page, sessions: TerminalInfo[]) {
   });
 }
 
+
+/** A saved conversation opened from outside the chat: the Resume button in the workspace's Session history. */
+/** Session history lists the detected tools' saved conversations, read in one request. */
+async function showHistory(page: Page, saved: Array<{ id: string; assistant: string; title: string }>) {
+  await page.route('**/api/ai-detect', (route) => route.fulfill({ json: [
+    { name: 'claude', displayName: 'Claude Code', detected: true },
+    { name: 'codex', displayName: 'Codex', detected: true },
+    { name: 'antigravity', displayName: 'Antigravity', detected: true },
+  ] }));
+  await page.route('**/api/workspace/feature-x/sessions', (route) => route.fulfill({ json: { sessions: saved.map((session) => ({
+    ...session, updatedAt: '2026-11-27T12:00:00Z', createdAt: '2026-11-27T11:00:00Z', messageCount: 3,
+    workspacePath: feature.workspacePath, recordedCwd: feature.workspacePath, threadKind: 'main',
+  })) } }));
+}
+
+async function resumeFromHistory(page: Page, sessionId: string) {
+  await page.goto('/#/workspaces/feature-x/sessions');
+  // Each tool's list starts folded; searching opens the lists that match.
+  await page.getByRole('textbox', { name: /^Search chat sessions/ }).fill('Saved');
+  await page.getByTitle(`Resume session in terminal (${sessionId})`).click();
+}
+
 test('all connected shows one quiet line with no Connect button and ignores hidden tools', async ({ page }) => {
   await page.route('**/api/terminals/bootstrap', (route) => route.fulfill({ json: { token: 'test-token', expiresAt: Date.now() + 300_000 } }));
   await page.route('**/api/terminals/feature-x/status', (route) => route.fulfill({
@@ -922,6 +944,7 @@ test('while Connecting…, Start, Retry launch, and saved-conversation Continue 
 });
 
 test('late Connect settling after external launch starts a terminal leaves no notice on that terminal and still updates the status cache', async ({ page }) => {
+  await showHistory(page, [{ id: '11111111-1111-4111-8111-111111111111', assistant: 'claude', title: 'Saved Claude Thread' }]);
   let connectOutcome: 'fail' | 'add' = 'fail';
   let codexConnected = false;
   let createSeq = 0;
@@ -993,8 +1016,7 @@ test('late Connect settling after external launch starts a terminal leaves no no
     await chat.getByRole('button', { name: 'Connect' }).click();
     await expect(chat.getByRole('button', { name: 'Connecting…' })).toBeVisible();
 
-    await page.goto('/#/overview');
-    await page.getByRole('button', { name: 'Open Saved Claude Thread with Claude Code in CLI chat' }).click();
+    await resumeFromHistory(page, '11111111-1111-4111-8111-111111111111');
     await expect(chat.getByTestId('terminal-state')).toHaveText('Running');
 
     releaseConnect();
@@ -1010,8 +1032,7 @@ test('late Connect settling after external launch starts a terminal leaves no no
     await chat.getByRole('button', { name: 'Connect' }).click();
     await expect(chat.getByRole('button', { name: 'Connecting…' })).toBeVisible();
 
-    await page.goto('/#/overview');
-    await page.getByRole('button', { name: 'Open Saved Claude Thread with Claude Code in CLI chat' }).click();
+    await resumeFromHistory(page, '11111111-1111-4111-8111-111111111111');
     await expect.poll(() => createSeq).toBe(2);
     await expect(chat.getByTestId('terminal-state')).toHaveCount(2);
 
@@ -1143,6 +1164,10 @@ test('same-tick Start then Connect sends one request, and Refresh mid-Connect st
 });
 
 test('external launch of a missing tool during Connect awaits matching connect or connects its own tool even if Connect rejects', async ({ page }) => {
+  await showHistory(page, [
+    { id: '22222222-2222-4222-8222-222222222222', assistant: 'codex', title: 'Saved Codex Thread' },
+    { id: '33333333-3333-4333-8333-333333333333', assistant: 'antigravity', title: 'Saved Antigravity Thread' },
+  ]);
   let codexOutcome: 'add' | 'error-500' = 'add';
   let codexConnected = false;
   let releaseCodexConnect!: () => void;
@@ -1236,8 +1261,7 @@ test('external launch of a missing tool during Connect awaits matching connect o
     await chat.getByRole('button', { name: 'Connect' }).click();
     await expect(chat.getByRole('button', { name: 'Connecting…' })).toBeVisible();
 
-    await page.goto('/#/overview');
-    await page.getByRole('button', { name: 'Open Saved Codex Thread with Codex in CLI chat' }).click();
+    await resumeFromHistory(page, '22222222-2222-4222-8222-222222222222');
     await page.waitForTimeout(80);
     expect(connectPayloads).toEqual([{ ids: ['codex'] }]);
 
@@ -1262,8 +1286,7 @@ test('external launch of a missing tool during Connect awaits matching connect o
     await chat.getByRole('button', { name: 'Connect' }).click();
     await expect(chat.getByRole('button', { name: 'Connecting…' })).toBeVisible();
 
-    await page.goto('/#/overview');
-    await page.getByRole('button', { name: 'Open Saved Antigravity Thread with Antigravity in CLI chat' }).click();
+    await resumeFromHistory(page, '33333333-3333-4333-8333-333333333333');
     await page.waitForTimeout(80);
     releaseCodexConnect();
 

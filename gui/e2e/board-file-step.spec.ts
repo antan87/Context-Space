@@ -40,7 +40,7 @@ test('a picture linked to a step by id sits under that step in its Area and open
   await expect(pic).toHaveCount(1);
   // On its step, shown large in the Area's story, not in "Not tied to a step" (AS1: it was the step's row)
   await expect(board(page).locator('#board-area [data-story-step="row:step:s3dpl0"]').getByRole('button', { name: 'Open Linked shot' })).toBeVisible();
-  await expect(board(page).locator('#board-area [data-story-entry="lane:board"]')).toHaveCount(0);
+  await expect(board(page).locator('#board-area [data-testid="story-not-tied"]')).toHaveCount(0);
   await pic.click();
   const reader = board(page).locator('[data-board-reader]');
   await expect(reader.locator('footer')).toContainText('In step: Deploy the export to production');

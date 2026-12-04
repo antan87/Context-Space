@@ -64,7 +64,9 @@ test.describe('Board', () => {
 
     await expect(planArea).toBeVisible();
     await expect(planArea).toContainText('Plan');
-    await expect(planArea).toHaveAttribute('aria-label', /1 step outside the checkpoints/);
+    await expect(planArea).toHaveAttribute('aria-label', /0 of 1 step/);
+    // Titled Plan, so no "Plan" chip says it again
+    await expect(planArea.locator('.board-area-badge')).toHaveCount(0);
     await expect(planArea).toContainText('Tidy the old export script');
 
     await expect(secondArea).toBeVisible();
@@ -144,7 +146,7 @@ test.describe('Board', () => {
     await expect(header).toContainText('Reports export to CSV');
     await expect(header).not.toContainText(/wait/i);
     const story = stepped.locator('[data-area-story]');
-    await expect(story.getByRole('navigation', { name: 'Area step rail' }).getByText('1 of 3 steps done', { exact: true })).toBeVisible();
+    await expect(story.getByText('1 of 3 steps done', { exact: true })).toBeVisible();
     await expect(stepped.getByText(/^1 of 3 steps(?: done)?$/)).toHaveCount(1);
     await expect(story.getByRole('group', { name: /^Waits for you/ })).toContainText('Which time zone should export timestamps use?');
     await expect(story.getByRole('group', { name: /^Now/ })).toContainText('Background job queue for large exports');
@@ -562,7 +564,7 @@ test.describe('Board, areas', () => {
     await expect(stepped.getByRole('article', { name: 'Export note' })).toHaveCount(0);
   });
 
-  test('moves the Next up badge as the plan progresses live', async ({ page }) => {
+  test('moves the focus to the next checkpoint as the plan progresses live, saying Next up only on the Now line', async ({ page }) => {
     test.setTimeout(45_000);
     await routeBoard(page);
     const planState = {
@@ -583,7 +585,9 @@ test.describe('Board, areas', () => {
     const secondArea = overview.locator('button.board-area').filter({ hasText: 'Second checkpoint' });
 
     await expect(firstArea).toBeVisible();
-    await expect(firstArea.locator('.board-area-badge')).toHaveText(/Next up/i);
+    await expect(firstArea).toHaveAttribute('aria-label', /next up/i);
+    await expect(firstArea.locator('.board-area-badge')).toHaveCount(0);
+    await expect(page.getByTestId('board-now-main')).toContainText('Step 1.1');
 
     // Progress the plan: First checkpoint completes
     planState.current = planFile({
@@ -598,12 +602,13 @@ test.describe('Board, areas', () => {
 
     const fold = overview.locator('button.board-area-fold');
     await expect.poll(async () => fold.textContent(), { timeout: 35_000, intervals: [1000, 2000] }).toBe('1 done');
-    await expect(secondArea.locator('.board-area-badge')).toHaveText(/Next up/i);
+    await expect(secondArea).toHaveAttribute('aria-label', /next up/i);
+    await expect(page.getByTestId('board-now-main')).toContainText('Step 2.1');
     await fold.click();
     await expect(firstArea).toHaveAttribute('aria-label', /Done/i);
   });
 
-  test('shows the open checkpoint where work last happened as Last worked on, with its first open step as Next up, and a set mark says Now', async ({ page }) => {
+  test('shows the open checkpoint where work last happened as Last worked on, with its first open step first, and a set mark says Now', async ({ page }) => {
     await routeBoard(page);
     const planState = {
       current: planFile({
@@ -641,7 +646,7 @@ test.describe('Board, areas', () => {
     await expect(heroCard).toContainText('Third checkpoint');
     await expect(heroCard.locator('.board-area-badge')).toHaveText('Last worked on');
     await expect(overview.locator('button.board-area').filter({ hasText: 'Third checkpoint' })).toHaveAttribute('aria-label', /last worked on/i);
-    await expect(heroCard.locator('button[data-step-key="step-3-1"]')).toContainText('Next up');
+    await expect(heroCard.locator('button[data-step-key="step-3-1"]')).not.toContainText('Next up');
     await expect(heroCard.locator('button[data-step-key="step-3-1"]')).toContainText('Step 3.1');
 
     const nowMain = page.getByTestId('board-now-main');
@@ -962,6 +967,7 @@ test.describe('Board, a quiet frame and a readable overview', () => {
   test('folds the finished Areas into one last row when even the rows do not fit, and opens them on a press', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 756 /* the Assignment card takes 36 px */ });
     await routeAreas(page, { count: 25, done: 16 });
+    await routeWork(page, [], workspace.description);
     await page.goto('/#/workspaces/demo/board');
     await viewAtRest(page);
     const areas = board(page).locator('#board-overview button.board-area');
@@ -1259,7 +1265,7 @@ test.describe('Board, a quiet frame and a readable overview', () => {
         expect(icons.x + icons.width).toBeLessThanOrEqual(frame.x + frame.width + 0.5);
         const area = board(page).locator('#board-area');
         const count = /^\d+ of \d+ steps(?: done)?$/;
-        await expect(area.getByRole('navigation', { name: 'Area step rail' }).getByText(count)).toBeVisible();
+        await expect(area.getByText(count)).toBeVisible();
         await expect(area.getByText(count)).toHaveCount(1);
       });
     }
@@ -1286,12 +1292,12 @@ test.describe('Board, a quiet frame and a readable overview', () => {
       expect(icons.x + icons.width).toBeLessThanOrEqual(frame.x + frame.width + 0.5);
     });
 
-    test('says how far the Area is once in the rail at wide widths', async ({ page }) => {
+    test('says how far the Area is once, beside its progress bar, at wide widths', async ({ page }) => {
       await routeAreas(page);
       await page.goto('/#/workspaces/demo/board');
       await stepIntoArea(page, AREAS[4]!);
       const area = board(page).locator('#board-area');
-      await expect(area.getByRole('navigation', { name: 'Area step rail' }).getByText('1 of 3 steps done', { exact: true })).toBeVisible();
+      await expect(area.getByText('1 of 3 steps done', { exact: true })).toBeVisible();
       await expect(area.getByText(/^1 of 3 steps(?: done)?$/)).toHaveCount(1);
     });
   });

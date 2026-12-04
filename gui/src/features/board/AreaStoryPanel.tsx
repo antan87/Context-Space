@@ -107,8 +107,8 @@ const PILL: Record<StoryEntry['state'], { text: string; variant: 'success' | 'ou
   why: { text: 'About this Area', variant: 'outline' },
   waiting: { text: 'Waits for you', variant: 'warning' },
   current: { text: 'Now', variant: 'secondary' },
-  next: { text: 'Next up', variant: 'outline' },
-  open: { text: 'Later', variant: 'outline' },
+  next: { text: 'Open', variant: 'outline' },
+  open: { text: 'Open', variant: 'outline' },
   done: { text: 'Done', variant: 'success' },
   loose: { text: 'Not tied to a step', variant: 'outline' },
 };
@@ -240,103 +240,22 @@ function StatusMark({ entry }: { entry: StoryEntry }) {
   </span>;
 }
 
-const stateWords: Record<StoryEntry['state'], string> = { why: '', waiting: 'Waits for you: ', current: 'Now: ', next: 'Next up: ', open: '', done: 'Done: ', loose: '' };
+const stateWords: Record<StoryEntry['state'], string> = { why: '', waiting: 'Waits for you: ', current: 'Now: ', next: '', open: '', done: 'Done: ', loose: '' };
 
-const RAIL_TONE: Partial<Record<StoryEntry['state'], string>> = {
-  done: 'bg-success/15',
-  current: 'bg-primary/20',
-  next: 'bg-primary/10',
-  waiting: 'bg-warning/20',
-};
-const RAIL_MARK: Partial<Record<StoryEntry['state'], string>> = { done: '✓', current: '●', next: '→', waiting: '?' };
-
-function revealRailButton(rail: HTMLElement, button: HTMLElement) {
-  // Move only the rail. scrollIntoView would also bring the surrounding Board to the top.
-  const viewport = rail.getBoundingClientRect();
-  const target = button.getBoundingClientRect();
-  const left = target.left - viewport.left - 4;
-  const right = target.right - viewport.left + 4 - rail.clientWidth;
-  rail.scrollLeft += left < 0 ? left : Math.max(0, right);
-}
-
-function revealActiveRailButton(rail: HTMLDivElement) {
-  const active = document.activeElement;
-  const target = active instanceof HTMLElement && rail.contains(active) ? active
-    : rail.querySelector<HTMLElement>('[aria-current="step"]');
-  if (target) revealRailButton(rail, target);
-}
-
-function StepRail({ entries, keptId, onKeep }: {
-  entries: StoryEntry[]; keptId: string | null; onKeep: (id: string) => void;
-}) {
-  const railRef = useRef<HTMLDivElement>(null);
-  const items = entries.filter(({ kind }) => kind === 'step' || kind === 'decision');
-  const keptIndex = items.findIndex(({ id }) => id === keptId);
-  const [focusId, setFocusId] = useState<string | null>(null);
-  const focusIndex = items.findIndex(({ id }) => id === focusId);
-  const tabIndex = focusIndex >= 0 ? focusIndex : Math.max(0, keptIndex);
-
-  const hasItems = items.length > 0;
-  const selected = items[keptIndex]?.id;
-  useLayoutEffect(() => {
-    const rail = railRef.current;
-    if (rail) revealActiveRailButton(rail);
-  }, [selected]);
-
-  useLayoutEffect(() => {
-    const rail = railRef.current;
-    if (!rail) return;
-    const observer = new ResizeObserver(() => revealActiveRailButton(rail));
-    observer.observe(rail);
-    return () => observer.disconnect();
-  }, [hasItems]);
-
-  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.altKey || event.ctrlKey || event.metaKey) return;
-    const buttons = Array.from(event.currentTarget.querySelectorAll('button'));
-    const index = buttons.findIndex((button) => button === event.target);
-    if (index < 0) return;
-    let at: number;
-    switch (event.key) {
-      case 'ArrowLeft': at = Math.max(0, index - 1); break;
-      case 'ArrowRight': at = Math.min(buttons.length - 1, index + 1); break;
-      case 'Home': at = 0; break;
-      case 'End': at = buttons.length - 1; break;
-      default: return;
-    }
-    event.preventDefault();
-    buttons[at]?.focus({ preventScroll: true });
-  }
-
-  if (!hasItems) return null;
-  const steps = items.filter(({ kind }) => kind === 'step');
-  return <nav aria-label="Area step rail" className="shrink-0 border-b border-border/60 px-3 py-1.5">
-    <div ref={railRef} className="flex items-center gap-1 overflow-x-auto p-1" onKeyDown={onKeyDown}
-      onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocusId(null); }}>
-      {items.map((entry, index) => {
-        const kept = index === keptIndex;
-        const mark = RAIL_MARK[entry.state] ?? '–';
-        const title = [entry.label, entry.title].filter(Boolean).join(' · ');
-        const label = `${title} (${PILL[entry.state].text})`;
-        return <Button key={entry.id} data-story-rail-entry={entry.id} type="button" size="xs" variant="ghost"
-          aria-label={label} title={label} aria-current={kept ? 'step' : undefined} tabIndex={index === tabIndex ? 0 : -1}
-          className={cn('h-6 min-w-6 grow gap-1 rounded-sm border border-transparent px-1.5 font-mono text-xs',
-            RAIL_TONE[entry.state] ?? 'bg-muted text-muted-foreground',
-            kept && 'border-primary ring-1 ring-primary')}
-          onClick={() => onKeep(entry.id)}
-          onFocus={(event) => {
-            setFocusId(entry.id);
-            revealRailButton(event.currentTarget.parentElement!, event.currentTarget);
-          }}>
-          <span aria-hidden="true">{mark}</span>
-          {entry.label && <span aria-hidden="true">{entry.label}</span>}
-        </Button>;
-      })}
-    </div>
-    {steps.length > 0 && <p className="px-1 text-xs tabular-nums text-muted-foreground">
-      {steps.filter(({ done }) => done).length} of {steps.length} steps done
-    </p>}
-  </nav>;
+/** How far the Area is: a thin bar and "N of M steps done". It only shows; steps are picked from the list. */
+function AreaProgress({ entries }: { entries: StoryEntry[] }) {
+  const steps = entries.filter(({ kind }) => kind === 'step');
+  if (steps.length === 0) return null;
+  const done = steps.filter((entry) => entry.done).length;
+  const all = done === steps.length;
+  return <div className="flex shrink-0 items-center gap-3 border-b border-border/60 px-4 py-2">
+    <span role="progressbar" aria-label="Area progress" aria-valuemin={0} aria-valuemax={steps.length} aria-valuenow={done}
+      aria-valuetext={`${done} of ${steps.length} steps done`}
+      className="block h-1.5 min-w-16 max-w-[480px] flex-1 overflow-hidden rounded-full bg-muted">
+      <span className={cn('block h-full rounded-full', all ? 'bg-success' : 'bg-primary')} style={{ width: `${(done / steps.length) * 100}%` }} />
+    </span>
+    <p className="shrink-0 text-xs tabular-nums text-muted-foreground">{done} of {steps.length} steps done</p>
+  </div>;
 }
 
 /** One entry of the list: its state, its whole short title (up to 3 lines) and one quiet line of what it holds. */
@@ -413,6 +332,7 @@ export function AreaStoryPanel({ area, story, kept, keptId, onKeep, width, revea
   const listId = useId();
   const [peek, setPeek] = useState<string | null>(null);
   const [earlierOpen, setEarlierOpen] = useState(false);
+  const [looseOpen, setLooseOpen] = useState(false);
   // On a narrow Board the list shows first, unless the story opens on a kept entry (a jump, Back): then that step shows
   const [reading, setReading] = useState(() => kept !== null);
   const narrow = storyColumns(width) === 1;
@@ -434,9 +354,30 @@ export function AreaStoryPanel({ area, story, kept, keptId, onKeep, width, revea
   // File keys change with the question. Database keys stay fixed, so include the text in the view key.
   const viewKey = shown?.decision ? JSON.stringify([shown.id, shown.decision.question]) : shownId;
   const buttons = useRef(new Map<string, HTMLButtonElement>());
+  // A live change can move an entry to another group (an open step becomes Now): React then draws a new button for it
+  // and the old one takes the keyboard with it. Remember which entry had focus, and give it to the new button.
+  const lostFocus = useRef<string | null>(null);
   const register = useCallback((id: string, element: HTMLButtonElement | null) => {
-    if (element) buttons.current.set(id, element); else buttons.current.delete(id);
+    if (element) { buttons.current.set(id, element); return; }
+    if (buttons.current.get(id) === document.activeElement) lostFocus.current = id;
+    buttons.current.delete(id);
   }, []);
+  useLayoutEffect(() => {
+    const id = lostFocus.current;
+    if (!id) return;
+    lostFocus.current = null;
+    const active = document.activeElement;
+    const button = buttons.current.get(id);
+    if (!button || (active && active !== document.body)) return;
+    button.focus({ preventScroll: true });
+    // Move only the list to it (it may now sit far above where the list was scrolled), never the Board around it.
+    const list = button.closest<HTMLElement>('nav');
+    if (!list) return;
+    const view = list.getBoundingClientRect();
+    const box = button.getBoundingClientRect();
+    if (box.top < view.top) list.scrollTop -= view.top - box.top + 8;
+    else if (box.bottom > view.bottom) list.scrollTop += box.bottom - view.bottom + 8;
+  });
   const storyRef = useRef<HTMLDivElement>(null);
   const stepRef = useRef<HTMLDivElement>(null);
   const detachedWithFocus = useRef(false);
@@ -467,9 +408,10 @@ export function AreaStoryPanel({ area, story, kept, keptId, onKeep, width, revea
     setWasNarrow(narrow);
     if (narrow) setReading(true);
   }
-  // A step that a jump keeps in "Done earlier" opens the fold
+  // A kept or previewed entry opens its fold.
   const keptGroup = story.entries.find((entry) => entry.id === keptId)?.group;
   const earlierShown = earlierOpen || keptGroup === 'earlier' || peekEntry?.group === 'earlier';
+  const looseShown = looseOpen || keptGroup === 'loose' || peekEntry?.group === 'loose';
   // A new step starts at the top.
   useLayoutEffect(() => { if (stepRef.current) stepRef.current.scrollTop = 0; }, [shownId]);
   // If removing the old view took focus with it, put focus on the heading.
@@ -492,7 +434,8 @@ export function AreaStoryPanel({ area, story, kept, keptId, onKeep, width, revea
     return () => cancelAnimationFrame(frame);
   }, [width]);
 
-  const listed = story.entries.filter((entry) => entry.group !== 'earlier' || earlierShown);
+  const listed = story.entries.filter((entry) =>
+    (entry.group !== 'earlier' || earlierShown) && (entry.group !== 'loose' || looseShown));
   const keep = useCallback((id: string) => {
     setPeek(null);
     onKeep(id);
@@ -532,7 +475,24 @@ export function AreaStoryPanel({ area, story, kept, keptId, onKeep, width, revea
   const showList = !narrow || !reading;
   const showStep = !narrow || reading;
   const back = narrow ? <Button data-story-back size="xs" variant="ghost" className="mb-2 -ml-1 gap-1 text-[12.5px] text-primary" onClick={backToList}><ChevronLeft aria-hidden="true" className="size-3.5" />All steps</Button> : null;
-  const earlier = story.groups.find((group) => group.id === 'earlier');
+  const fold = (id: 'earlier' | 'loose', testId: string, label: string, expanded: boolean, toggle: () => void) => {
+    const group = story.groups.find((group) => group.id === id);
+    if (!group) return null;
+    const count = id === 'loose'
+      ? group.entries.flatMap((entry) => entry.items).filter((item) => item.type !== 'placeholder').length
+      : group.entries.length;
+    return <>
+      <div className="flex items-center justify-between px-2 pb-1 pt-3 text-[12.5px] font-medium text-muted-foreground">
+        <button type="button" aria-expanded={expanded} data-testid={testId} onClick={toggle}
+          className="-ml-1 flex min-h-6 items-center gap-1 rounded px-1 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          {expanded ? <ChevronDown aria-hidden="true" className="size-3.5" /> : <ChevronRight aria-hidden="true" className="size-3.5" />}
+          {group.title}
+        </button>
+        <span className="tabular-nums">{count}</span>
+      </div>
+      {expanded && listPart(label, [group], false)}
+    </>;
+  };
   const shownStep = shown
     ? <StoryStep key={viewKey} stepSectionRef={stepSectionRef} area={area} entry={shown} width={Math.max(0, (narrow ? width - 24 : width - STORY_LIST_WIDTH - 48))} peeking={shown.id !== keptId} back={back} files={files} choices={choices} choose={choose} />
     : <div className="p-6 text-[13px] text-muted-foreground">
@@ -543,25 +503,15 @@ export function AreaStoryPanel({ area, story, kept, keptId, onKeep, width, revea
 
   return <AnchorsContext value={false}>
     <div ref={storyRef} data-area-story data-columns={narrow ? 1 : 2} className="absolute inset-0 flex min-h-0 flex-col bg-background">
-      <StepRail entries={story.entries} keptId={keptId} onKeep={keep} />
+      <AreaProgress entries={story.entries} />
       <div className={cn('grid min-h-0 min-w-0 flex-1', narrow ? 'grid-cols-1' : 'grid-cols-[320px_minmax(0,1fr)]')}>
         {showList && <nav aria-label="Steps of this Area" className={cn('min-h-0 overflow-y-auto px-2 pb-6 pt-1', !narrow && 'border-r border-border/60')}
           onMouseLeave={() => setPeek(null)}
           onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setPeek(null); }}>
           <div className={cn(narrow && 'mx-auto max-w-[760px]')}>
             {listPart('Steps', story.groups.filter((group) => group.id !== 'earlier' && group.id !== 'loose'))}
-            {earlier && <>
-              <div className="flex items-center justify-between px-2 pb-1 pt-3 text-[12.5px] font-medium text-muted-foreground">
-                <button type="button" aria-expanded={earlierShown} data-testid="story-done-earlier" onClick={() => setEarlierOpen((open) => !open)}
-                  className="-ml-1 flex min-h-6 items-center gap-1 rounded px-1 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                  {earlierShown ? <ChevronDown aria-hidden="true" className="size-3.5" /> : <ChevronRight aria-hidden="true" className="size-3.5" />}
-                  Done earlier
-                </button>
-                <span className="tabular-nums">{earlier.entries.length}</span>
-              </div>
-              {earlierShown && listPart('Steps done earlier', [earlier], false)}
-            </>}
-            {listPart('Not tied to a step', story.groups.filter((group) => group.id === 'loose'))}
+            {fold('earlier', 'story-done-earlier', 'Steps done earlier', earlierShown, () => setEarlierOpen((open) => !open))}
+            {fold('loose', 'story-not-tied', 'Not tied to a step', looseShown, () => setLooseOpen((open) => !open))}
           </div>
         </nav>}
         {showStep && <div ref={stepRef} className={cn('min-h-0 overflow-y-auto pb-10 pt-3', narrow ? 'px-3' : 'px-6')} data-story-view

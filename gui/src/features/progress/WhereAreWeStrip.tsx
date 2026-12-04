@@ -1,13 +1,9 @@
 import { useRef, type Ref } from 'react';
 import { ArrowRight, Check, ChevronDown, MessageCircleQuestion, RefreshCw } from 'lucide-react';
 
-import { Button } from '../../components/ui/button.js';
-import { ContextRing } from '../../components/ui/context-ring.js';
-import { IconButton } from '../../components/ui/icon-button.js';
-import { Popover, PopoverPopup } from '../../components/ui/popover.js';
 import { ApiError } from '../../lib/api/client.js';
 import { focusText as textOf, focusWord, type Focus } from '../plan/focus.js';
-import { chipClass, needsSurface } from '../../design/index.js';
+import { Button, chipClass, ContextRing, IconButton, Popover, PopoverPopup, questionSurface } from '../../design/index.js';
 import { cn } from '../../lib/utils.js';
 import type { OpenQuestion, ProgressFacts, WorkGuidance } from '../../types.js';
 import { ProgressPanel } from './ProgressPanel.js';
@@ -41,9 +37,10 @@ export interface WhereAreWeBarProps {
 export function WhereAreWeBar({ facts, guidance, action, expanded, panelId, notice, planQuestions = 0, toggleRef, focus, onToggle, onNext }: WhereAreWeBarProps) {
   const goal = goalLine(guidance, facts);
   const current = facts.milestones.find((milestone) => milestone.id === facts.currentMilestoneId);
-  const state = planQuestions > 0 && stripState(facts).tone !== 'needs' ? { tone: 'needs' as const, label: 'Needs you' } : stripState(facts);
-  const line = factsLine(facts);
   const focusText = textOf(focus);
+  const openWork = Boolean(focusText);
+  const state = planQuestions > 0 && stripState(facts, openWork).tone !== 'needs' ? { tone: 'needs' as const, label: 'Needs you' } : stripState(facts, openWork);
+  const line = factsLine(facts, openWork);
   const tooltip = [goal.full ?? goal.text, ...line].filter(Boolean).join(' · ');
   // "Continue" on the milestone already named as Now says nothing more, so it is one word there.
   const nextLabel = action && ((focusText && action.label === `Continue "${focusText}"`) || (!focusText && current && action.label === `Continue "${current.title}"`)) ? 'Continue' : action?.label;
@@ -52,7 +49,7 @@ export function WhereAreWeBar({ facts, guidance, action, expanded, panelId, noti
     <div className="flex min-w-0 items-center gap-1.5 overflow-hidden">
       <button
         ref={toggleRef} type="button" aria-expanded={expanded} aria-controls={panelId} onClick={onToggle} title={tooltip || undefined}
-        className="flex h-6 min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 text-left outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring"
+        className="flex h-6 min-w-0 flex-1 items-center gap-2 overflow-hidden rounded-md px-1.5 text-left outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring"
       >
         {/* The counts are in the facts line, so the ring is left out of the accessible name. */}
         <ContextRing aria-hidden="true" size={RING_SIZE} milestones={ringMilestones(facts)} currentIndex={currentMilestoneIndex(facts)} />
@@ -67,8 +64,10 @@ export function WhereAreWeBar({ facts, guidance, action, expanded, panelId, noti
         </span>
         <ChevronDown aria-hidden="true" className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform', expanded && 'rotate-180')} />
       </button>
+      {/* The Next button takes at most 35% of the strip, so from 24rem (where it shows) the toggle keeps room for the focus,
+          the longest state chip ("Checkpoints done") and the chevron, and the chip never runs under the button. */}
       {action && (
-        <span className="hidden min-w-0 max-w-[14rem] shrink @[24rem]:inline-flex">
+        <span className="hidden min-w-0 max-w-[min(14rem,35%)] shrink @[24rem]:inline-flex">
           <Button
             size="xs" variant="ghost" className="min-w-0 max-w-full text-foreground" title={action.reason}
             aria-label={`Next: ${action.label}. ${action.reason}`}
@@ -106,12 +105,14 @@ export interface AnswerBarProps {
 export function AnswerBar({ question, context, earlier, acknowledging, onFill, onAcknowledge, onShowAll }: AnswerBarProps) {
   const options = question.options ?? [];
   return (
-    <div role="group" aria-label="The AI is waiting for your answer" className={cn(needsSurface(), 'mx-2 my-2 flex items-start gap-2.5 py-2 pl-2.25 pr-3')}>
-      <MessageCircleQuestion aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-[var(--state-needs)]" />
+    <div role="group" aria-label="The AI is waiting for your answer" className={cn(questionSurface(), 'mx-2 my-2 flex items-start gap-2.5 py-2 pl-2.25 pr-3')}>
+      <MessageCircleQuestion aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-info-foreground" />
       <div className="min-w-0 flex-1">
-        {context && <p className="mb-0.5 text-[12px] text-muted-foreground">{context}</p>}
+        {context && <p className="mb-1 inline-block max-w-full rounded-md bg-info/10 px-2 py-0.5 text-[12px] font-medium leading-snug text-info-foreground break-words [overflow-wrap:anywhere]">{context}</p>}
         {/* The agent wrote this: plain text only. */}
-        <p className="line-clamp-3 whitespace-pre-wrap break-words text-[13px] leading-snug text-foreground">{question.message}</p>
+        <div role="region" aria-label="Question text" tabIndex={0} className="max-h-[min(35vh,14rem)] overflow-y-auto">
+          <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-[13px] leading-snug text-foreground">{question.message}</p>
+        </div>
         <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1.5">
           {options.length > 0 && (
             <div role="group" aria-label="Suggested answers" className="flex flex-wrap gap-1.5">

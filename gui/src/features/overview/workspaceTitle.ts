@@ -1,19 +1,10 @@
 /**
- * The short name a workspace goes by on the Overview. A workspace without a name used to show its whole description,
- * a paragraph longer than what it introduced; a description of a line or less still reads as a name.
+ * The name a workspace goes by on the Overview: the same name the left bar shows (its name, else its id), so a
+ * person finds the same words in both places. A title the developer gave it on this device comes first. Its
+ * description is the card's goal line, not its name.
  */
 import type { Feature } from '../../types.js';
 
-/** Longest description that still reads as a name. */
-const NAME_LIKE = 60;
-
-export function workspaceTitle(workspace: Pick<Feature, 'name' | 'description' | 'branchName'>, customTitle?: string): string {
-  const custom = customTitle?.trim();
-  if (custom) return custom;
-  const name = workspace.name?.trim();
-  if (name) return name;
-  const firstLine = workspace.description?.trim().split('\n')[0]?.trim() ?? '';
-  if (firstLine && firstLine.length <= NAME_LIKE) return firstLine;
-  const words = workspace.branchName.replace(/^(feat|fix|chore)\//, '').replace(/[-_/]+/g, ' ').trim();
-  return words ? words.charAt(0).toUpperCase() + words.slice(1) : workspace.branchName;
+export function workspaceTitle(workspace: Pick<Feature, 'name' | 'branchName'>, customTitle?: string): string {
+  return customTitle?.trim() || workspace.name?.trim() || workspace.branchName;
 }

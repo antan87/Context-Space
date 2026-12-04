@@ -86,11 +86,11 @@ test.describe('the open sessions in the sidebar', () => {
     await expect(page).toHaveURL(/#\/workspaces\/gamma\/chat$/);
   });
 
-  test('keep the part of the workspace being read when another one is chosen', async ({ page }) => {
+  test('return to the section last read in the chosen workspace', async ({ page }) => {
     await openAll(page);
     await page.goto('/#/workspaces/alpha/board');
     await session(page, 'beta').click();
-    await expect(page).toHaveURL(/#\/workspaces\/beta\/board$/);
+    await expect(page).toHaveURL(/#\/workspaces\/beta\/chat$/);
   });
 
   test('are the same after a reload', async ({ page }) => {
@@ -148,12 +148,12 @@ test.describe('the keyboard', () => {
     await page.goto('/#/workspaces/gamma/board');
     await settled(page).catch(() => undefined);
     await page.keyboard.press('Alt+2');
-    await expect(page).toHaveURL(/#\/workspaces\/beta\/board$/);
+    await expect(page).toHaveURL(/#\/workspaces\/beta\/chat$/);
     await page.keyboard.press('Alt+ArrowDown');
     await expect(page).toHaveURL(/#\/workspaces\/gamma\/board$/);
     // Down from the last wraps to the first; up from the first wraps to the last.
     await page.keyboard.press('Alt+ArrowDown');
-    await expect(page).toHaveURL(/#\/workspaces\/alpha\/board$/);
+    await expect(page).toHaveURL(/#\/workspaces\/alpha\/chat$/);
     await page.keyboard.press('Alt+ArrowUp');
     await expect(page).toHaveURL(/#\/workspaces\/gamma\/board$/);
     await expect(session(page, 'gamma')).toHaveAttribute('aria-current', 'page');

@@ -1,22 +1,62 @@
-import type { Feature } from '../types.js';
+import type { Feature, WorkspaceStatus } from '../types.js';
 import { chatHomeTarget } from '../features/chat/chatHomeTarget.js';
+import { workspaceSwitchPath, type WorkspacePlaces } from '../features/workspace-shell/workspacePlaces.js';
 
 /** Whether a workspace belongs to the archived list. */
 export const isArchivedWorkspace = (workspace: Pick<Feature, 'archivedAt'> | null | undefined): boolean => Boolean(workspace?.archivedAt);
 
 type Listed = Pick<Feature, 'archivedAt' | 'name' | 'branchName' | 'description' | 'repos'>;
 
+export type WorkspaceSortOption = 'opened-desc' | 'created-desc' | 'created-asc' | 'changes-desc' | 'name-asc' | 'repos-desc';
+
+export function sortWorkspaces<T extends Listed & Pick<Feature, 'createdAt'>>(
+  workspaces: readonly T[], sortBy: WorkspaceSortOption, places: WorkspacePlaces, statuses: Record<string, WorkspaceStatus>,
+): T[] {
+  const created = (workspace: T) => Date.parse(workspace.createdAt) || 0;
+  const visitOrder = new Map([...places.keys()].map((branch, index) => [branch, index] as const));
+  const recentRank = (workspace: T) => visitOrder.get(workspace.branchName) ?? visitOrder.size;
+  return [...workspaces].sort((a, b) => {
+    switch (sortBy) {
+      case 'opened-desc': return recentRank(a) - recentRank(b) || created(b) - created(a);
+      case 'created-desc': return created(b) - created(a);
+      case 'created-asc': return created(a) - created(b);
+      case 'changes-desc': return (statuses[b.branchName]?.changedFiles ?? 0) - (statuses[a.branchName]?.changedFiles ?? 0);
+      case 'repos-desc': return (b.repos?.length ?? 0) - (a.repos?.length ?? 0);
+      case 'name-asc': return (a.name || a.branchName).localeCompare(b.name || b.branchName);
+    }
+  });
+}
+
+export function recentWorkspaces<T extends Pick<Feature, 'branchName'>>(workspaces: readonly T[], places: WorkspacePlaces, limit: number): T[] {
+  const byBranch = new Map(workspaces.map((workspace) => [workspace.branchName, workspace] as const));
+  const recent: T[] = [];
+  for (const branch of places.keys()) {
+    if (recent.length >= limit) break;
+    const workspace = byBranch.get(branch);
+    if (workspace) recent.push(workspace);
+  }
+  return recent;
+}
+
 /**
  * The workspaces in the Jump-to list: the active ones first, then the archived records, each marked, so a search
  * never opens a read-only record by mistake and typing "archived" finds them all.
  */
-export function jumpTargets(workspaces: readonly Listed[]): Array<{ title: string; detail: string; route: string }> {
+export function jumpTargets<T extends Listed>(workspaces: readonly T[], pathname: string, places: WorkspacePlaces) {
   const ordered = [...workspaces.filter((workspace) => !isArchivedWorkspace(workspace)), ...workspaces.filter(isArchivedWorkspace)];
   return ordered.map((workspace) => ({
+    workspace,
+    branchName: workspace.branchName,
+    description: workspace.description,
     title: workspace.name || workspace.branchName,
     detail: `${isArchivedWorkspace(workspace) ? 'Archived · ' : ''}${workspace.repos.length} repositories · ${workspace.name ? workspace.branchName : workspace.description || 'Open workspace'}`,
-    route: `/workspaces/${encodeURIComponent(workspace.branchName)}`,
+    route: workspaceSwitchPath(workspace, pathname, places),
   }));
+}
+
+export function matchesJumpQuery(text: string, query: string): boolean {
+  const searchable = text.toLowerCase();
+  return query.toLowerCase().trim().split(/\s+/).every((word) => searchable.includes(word));
 }
 
 /**

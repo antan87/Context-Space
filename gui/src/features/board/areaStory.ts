@@ -21,7 +21,7 @@ import { stepWorkspaceFileNodeId, workspaceFileToLaneCard } from './workspaceFil
 import { filesChangedText } from '../changes/changeSummary.js';
 import { groupPictures, lineShas, matchesLineSha, pictureCounts, type PictureTile } from './areaStoryArtifacts.js';
 
-export type StoryGroupId = 'why' | 'waiting' | 'now' | 'finished' | 'next' | 'later' | 'earlier' | 'loose';
+export type StoryGroupId = 'why' | 'waiting' | 'now' | 'open' | 'finished' | 'earlier' | 'loose';
 export type StoryState = 'why' | 'waiting' | 'current' | 'next' | 'open' | 'done' | 'loose';
 
 /** A part of the entry tied to no step: its pictures and files, notes, documents, or the commits of one repository. */
@@ -72,7 +72,7 @@ export interface AreaStoryView {
   groups: StoryGroup[];
   /** Every entry, top down. */
   entries: StoryEntry[];
-  /** The entry shown on arrival: Now, else Just finished, else Next up, else the first one. */
+  /** The entry shown on arrival: Now, else the next open step, else Just finished, else the first one. */
   arrival: string | null;
 }
 
@@ -358,6 +358,12 @@ export function areaStory(area: BoardArea, options: AreaStoryOptions = {}): Area
     }]);
   }
 
+  const open = steps.filter((entry) => !entry.done);
+  const leaves = open.filter((entry) => !headings.has(entry.key));
+  // Now: the step someone said is being worked on, when it is in this Area. Else the first open step is next up.
+  const nowStep = area.data.nowSet && area.data.focusStep ? leaves.find((entry) => entry.key === area.data.focusStep) : undefined;
+  if (nowStep) add('now', 'Now', [stepEntry(nowStep, 'now', 'current')]);
+
   // What waits for you: the open decisions
   const waitingKeys = new Set(area.planItems?.waitingKeys ?? []);
   add('waiting', 'Waits for you', (area.planItems?.decisions ?? []).filter((decision) => waitingKeys.has(decision.key)).map((decision): StoryEntry => ({
@@ -368,11 +374,12 @@ export function areaStory(area: BoardArea, options: AreaStoryOptions = {}): Area
     fresh: area.data.freshDecisionKey === decision.key ? 1 : 0,
   })));
 
-  const open = steps.filter((entry) => !entry.done);
-  const leaves = open.filter((entry) => !headings.has(entry.key));
-  // Now: the step someone said is being worked on, when it is in this Area. Else the first open step is next up.
-  const nowStep = area.data.nowSet && area.data.focusStep ? leaves.find((entry) => entry.key === area.data.focusStep) : undefined;
-  if (nowStep) add('now', 'Now', [stepEntry(nowStep, 'now', 'current')]);
+  const next = leaves.find((entry) => entry !== nowStep);
+  const remaining = open.filter((entry) => entry !== nowStep && entry !== next);
+  add('open', 'Open steps', [
+    ...(next ? [stepEntry(next, 'open', 'next')] : []),
+    ...remaining.map((entry) => stepEntry(entry, 'open', 'open')),
+  ]);
 
   // Just finished: the step done last as far as the app knows, with the others done the same day; with no date at all, the last done step in plan order
   const done = steps.filter((entry) => entry.done).map((entry) => stepEntry(entry, 'earlier', 'done'));
@@ -383,9 +390,6 @@ export function areaStory(area: BoardArea, options: AreaStoryOptions = {}): Area
   for (const entry of finished) entry.group = 'finished';
   add('finished', 'Just finished', finished);
 
-  const next = leaves.find((entry) => entry !== nowStep);
-  if (next) add('next', 'Next up', [stepEntry(next, 'next', 'next')]);
-  add('later', 'Later', open.filter((entry) => entry !== nowStep && entry !== next).map((entry) => stepEntry(entry, 'later', 'open')));
   add('earlier', 'Done earlier', done.filter((entry) => entry.group === 'earlier'));
 
   // What belongs to no step: the board's cards, the Area's source documents, and the commits naming no step, per repository
@@ -419,7 +423,7 @@ export function areaStory(area: BoardArea, options: AreaStoryOptions = {}): Area
 
   const entries = groups.flatMap((group) => group.entries);
   const first = (id: StoryGroupId) => groups.find((group) => group.id === id)?.entries[0]?.id;
-  const arrival = first('now') ?? first('finished') ?? first('next') ?? entries[0]?.id ?? null;
+  const arrival = first('now') ?? first('open') ?? first('finished') ?? entries[0]?.id ?? null;
   return { groups, entries, arrival };
 }
 

@@ -6,7 +6,7 @@ import { parseKnowledge } from '../knowledge/knowledgeEntries.js';
 import { entryKey } from '../knowledge/knowledgeIndex.js';
 import { buildBoardAreas } from './boardAreas.js';
 import type { BoardView } from './boardData.js';
-import { firstWaiting, newsLines, nowLineParts, nowLineTarget } from './nowLine.js';
+import { firstWaiting, newsButtonLabel, newsLines, nowLineParts, nowLineTarget } from './nowLine.js';
 
 const iso = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString();
 const plan = (now?: PlanFileView['now'], waiting = false): PlanFileView => ({
@@ -59,6 +59,11 @@ describe('nowLineParts', () => {
   it('has no word when nothing is open', () => {
     const done = { ...plan(null), checkpoints: [] };
     expect(nowLineParts({ focus: focusOf(done), areas: [] })).toMatchObject({ word: null, text: '' });
+  });
+
+  it('formats the What\'s new accessible label with singular and plural counts', () => {
+    expect(newsButtonLabel(1)).toBe("What's new: 1 change since you looked");
+    expect(newsButtonLabel(1489)).toBe("What's new: 1489 changes since you looked");
   });
 });
 

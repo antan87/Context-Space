@@ -292,6 +292,23 @@ export function isInjectedContextText(text: string): boolean {
 }
 
 /**
+ * True for a Codex "user" message that the CLI wrote, not the person: its AGENTS.md instructions, environment and other
+ * harness context. Newer rollouts say where each part came from (`internal_chat_message_metadata_passthrough
+ * .content_item_metadata[].provenance.type`: `agents_md`, `harness`, `user`); a message is injected when none of its parts
+ * is the user's. Older rollouts carry no provenance, so their text is checked: the shared prefixes, and Codex's
+ * "# AGENTS.md instructions for <dir>" followed by <INSTRUCTIONS>.
+ */
+export function isCodexInjectedMessage(payload: unknown, text: string): boolean {
+  const meta = isRecord(payload) && isRecord(payload.internal_chat_message_metadata_passthrough)
+    ? payload.internal_chat_message_metadata_passthrough.content_item_metadata : undefined;
+  if (Array.isArray(meta) && meta.length > 0) {
+    const types = meta.map((item) => (isRecord(item) && isRecord(item.provenance) ? item.provenance.type : undefined));
+    if (types.every((type) => typeof type === 'string')) return !types.includes('user');
+  }
+  return isInjectedContextText(text) || /^# AGENTS\.md instructions for [^\r\n]*(\r?\n)+<INSTRUCTIONS>/.test(text.trimStart());
+}
+
+/**
  * Sanitizes and single-lines a session title, capping its length.
  */
 export function sanitizeSessionTitle(rawTitle: string, maxLength = 80): string {
@@ -521,7 +538,7 @@ function parseCodexRollout(content: string): CodexRollout {
       const role = payload.role;
       if (role !== 'user' && role !== 'assistant') continue;
       const text = codexMessageText(payload).trim();
-      if (role === 'user' && (!text || isInjectedContextText(text))) continue;
+      if (role === 'user' && (!text || isCodexInjectedMessage(payload, text))) continue;
       messageCount++;
       if (role === 'user' && title === 'Codex Session' && text) {
         title = text;
@@ -1465,7 +1482,7 @@ export async function getSessionTranscript(assistant: string, sessionId: string)
       const role = payload.role;
       if (role === 'user' || role === 'assistant') {
         const text = codexMessageText(payload).trim();
-        if (role === 'user' && isInjectedContextText(text)) continue;
+        if (role === 'user' && isCodexInjectedMessage(payload, text)) continue;
         if (!text) continue;
         const rawTs = record.timestamp || payload.timestamp;
         const timestamp = sessionTimestamp(rawTs);

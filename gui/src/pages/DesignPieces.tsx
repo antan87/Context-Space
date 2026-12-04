@@ -60,6 +60,7 @@ import {
   Radio,
   RadioGroup,
   needsSurface,
+  questionSurface,
   rowSurface,
   ScrollArea,
   Select,
@@ -205,8 +206,9 @@ export function DesignPieces() {
         <State name="folded"><div className={`${foldSurface(false)} w-56 py-2 text-[13px]`}>A folded row</div></State>
         <State name="current fold"><div className={`${foldSurface(true)} w-56 py-2 text-[13px]`}>The current folded row</div></State>
       </Piece>
-      <Piece id="needs-surface" name="needsSurface and chipClass" note="What waits for you: the card surface with a 3 px orange rule, nothing filled. A suggested answer is a chip: 28 px, a 1 px border, no fill.">
-        <State name="Waits for you"><div className={`${needsSurface()} w-56 px-3 py-2 text-[13px]`}>Waits for you: which cache?</div></State>
+      <Piece id="needs-surface" name="needsSurface, questionSurface and chipClass" note="What waits for you: needsSurface has a 3 px orange rule for failures/warnings; questionSurface has a calm 3 px blue rule for questions. A suggested answer is a chip: 28 px, a 1 px border, no fill.">
+        <State name="Waits for you"><div className={`${needsSurface()} w-56 px-3 py-2 text-[13px]`}>Waits for you: check failed</div></State>
+        <State name="Question"><div className={`${questionSurface()} w-56 px-3 py-2 text-[13px]`}>Question: which cache?</div></State>
         <State name="chip"><button type="button" className={`${chipClass()} text-[13px]`}>Redis</button></State>
         <State name="chip selected"><button type="button" aria-pressed="true" className={`${chipClass({ selected: true })} text-[13px]`}>Postgres</button></State>
         <State name="chip disabled"><button type="button" disabled className={`${chipClass()} text-[13px]`}>Memcached</button></State>

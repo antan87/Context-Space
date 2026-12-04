@@ -232,7 +232,7 @@ test.describe('with more workspaces than the first page shows', () => {
 
 test.describe('the sidebar list', () => {
   const filter = (page: import('@playwright/test').Page) => page.locator('aside.context-sidebar').getByPlaceholder('Filter...');
-  const listed = (page: import('@playwright/test').Page, branch: string) => page.locator(`aside.context-sidebar a[href="#/workspaces/${branch}"]`);
+  const listed = (page: import('@playwright/test').Page, branch: string) => page.locator(`aside.context-sidebar a[data-sidebar-workspace="${branch}"]`);
 
   test('lists every workspace, and its filter narrows the list as you type', async ({ page }) => {
     await page.goto('/#/overview');

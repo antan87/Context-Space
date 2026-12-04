@@ -56,7 +56,7 @@ const cards = () => [
 ];
 
 const newsOf = (n: number) => whatsNew({
-  plan: { more: 0, items: [
+  plan: { more: Math.max(0, n - 4), items: [
     { at: minutesAgo(9), by: 'claude', action: 'added', kind: 'step', key: 'f2', text: 'F2: Commit, finish and sync back' },
     { at: minutesAgo(7), by: 'claude', action: 'ticked', kind: 'step', key: 'slice-a', text: 'Slice A: purge clutter' },
     { at: minutesAgo(5), by: 'claude', action: 'removed', kind: 'step', key: 'gone', text: 'A step that was removed' },
@@ -213,8 +213,10 @@ for (const size of SIZES) {
       await expect(page.locator('#board-area').getByRole('heading', { name: AREA_ONE, exact: true })).toBeVisible();
       await settled(page, '#board-area');
       await expect(page.locator('[data-story-step="row:step:c1-bug"]')).toBeVisible();
-      await expect(page.locator('[data-story-step="row:step:c1-bug"]')).toContainText('Next up');
+      await expect(page.locator('[data-area-story]')).not.toContainText('Next up');
+      await expect(page.locator('[data-area-story]').getByRole('button', { name: /Next up/ })).toHaveCount(0);
       await expect(line(page)).toBeVisible();
+      await expect(line(page)).toContainText('Next up');
       await shot(page, `area-next-up-${tag}-${size.scheme}`);
       const inside = await page.evaluate(() => Boolean(document.activeElement?.closest('[data-story-step="row:step:c1-bug"]')));
       expect(inside).toBe(true);
@@ -262,7 +264,8 @@ for (const size of SIZES) {
       await expect(areaCard(page, AREA_TWO)).toHaveAccessibleName(/\blast worked on\b/);
       const hero = page.locator('#board-overview .react-flow__node-area');
       await expect(hero.locator('.board-area-badge')).toHaveText('Last worked on');
-      await expect(hero.locator('button[data-step-key="f1"]')).toContainText('Next up');
+      // "Next up" is said on the Now line only; the hero card's first row is the same step, without the word
+      await expect(hero.locator('button[data-step-key="f1"]')).not.toContainText('Next up');
       const strip = page.getByRole('region', { name: 'Where are we', exact: true });
       if (await strip.count()) await expect(strip).toContainText(`Last worked on · ${SET_STEP}`);
       const parts = line(page).locator('button:visible');
@@ -296,7 +299,8 @@ for (const size of SIZES) {
       const state = await routeNow(page, { now: { key: 'f1', by: 'claude', at: minutesAgo(1) }, news: 4 });
       await openBoard(page, size.split);
       const news = page.getByTestId('board-now-news');
-      await expect(news).toHaveText('4 new');
+      await expect(news).toHaveText("What's new");
+      await expect(news).toHaveAccessibleName("What's new: 4 changes since you looked");
       await news.click();
       const list = page.getByTestId('board-news-list');
       await expect(list).toBeVisible();
@@ -455,12 +459,15 @@ for (const size of WIDE) {
     test.use({ viewport: { width: size.width, height: size.height } });
     for (const level of ['overview', 'area'] as const) {
       test(`${level}: the step keeps its room, nothing overlaps, with a question and news`, async ({ page }) => {
-        await routeNow(page, { now: { key: 'f1', by: 'claude', at: new Date().toISOString() }, question: true, news: 4, long: true });
+        await routeNow(page, { now: { key: 'f1', by: 'claude', at: new Date().toISOString() }, question: true, news: 1489, long: true });
         await openBoard(page, size.width >= 1100);
         if (level === 'area') { await main(page).click(); await settled(page, '#board-area'); }
         const box = async (locator: ReturnType<typeof line>) => (await locator.boundingBox())!;
         const step = await box(page.getByTestId('board-now-step'));
         const lineBox = await box(line(page));
+        const news = page.getByTestId('board-now-news');
+        await expect(news).toHaveText("What's new");
+        expect(await news.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
         // the step keeps about 200 px wherever the line has the room for it; on the narrow pane it keeps what is left
         expect(step.width).toBeGreaterThanOrEqual(size.width >= 1500 ? 195 : size.width >= 1100 ? 180 : 60);
         const names = ['board-now-main', 'board-now-step', 'board-now-area', 'board-now-who', 'board-now-question', 'board-now-news'];
@@ -603,7 +610,8 @@ test.describe('in an archived workspace', () => {
     const state = await routeNow(page, { now: { key: 'f1', by: 'claude', at: minutesAgo(1) }, news: 4 });
     await openBoard(page, false);
     const news = page.getByTestId('board-now-news');
-    await expect(news).toHaveText('4 new');
+    await expect(news).toHaveText("What's new");
+    await expect(news).toHaveAccessibleName("What's new: 4 changes since you looked");
     await news.click();
     const list = page.getByTestId('board-news-list');
     await expect(list).toBeVisible();
@@ -611,5 +619,23 @@ test.describe('in an archived workspace', () => {
     await expect(list).toContainText('feat(board): the Code window');
     await expect(list.getByRole('button', { name: 'Got it' })).toHaveCount(0);
     expect(state.seen).toBe(0);
+  });
+});
+
+test.describe('fd2: news button label without raw count', () => {
+  test('reads "What\'s new", keeps the raw count in its accessible name and title, and returns focus on Escape', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await routeNow(page, { now: { key: 'f1', by: 'claude', at: minutesAgo(1) }, news: 1489 });
+    await openBoard(page, false);
+    const news = page.getByTestId('board-now-news');
+    await expect(news).toHaveText("What's new");
+    await expect(news).toHaveAccessibleName("What's new: 1489 changes since you looked");
+    await expect(news).toHaveAttribute('title', "What's new: 1489 changes since you looked");
+    await news.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('board-news-list')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('board-news-list')).toHaveCount(0);
+    await expect(news).toBeFocused();
   });
 });

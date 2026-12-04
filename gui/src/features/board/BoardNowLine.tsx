@@ -4,7 +4,7 @@ import { ChevronLeft, CircleHelp, Search } from 'lucide-react';
 import { Button, IconButton, Popover, PopoverPopup } from '../../design/index.js';
 import { cn } from '../../lib/utils.js';
 import { newsHeading, type WhatsNewView } from '../plan/whatsNew.js';
-import type { NewsLine, NowLineParts } from './nowLine.js';
+import { newsButtonLabel, type NewsLine, type NowLineParts } from './nowLine.js';
 import { BoardHistoryPopover } from './BoardHistoryPopover.js';
 import type { FinishedBoardItem } from './boardHistory.js';
 
@@ -12,7 +12,7 @@ export interface BoardNowLineProps {
   workspaceId: string;
   active?: boolean;
   parts: NowLineParts;
-  /** The news list the "N new" part opens, with the lines that go somewhere. */
+  /** The news list the "What's new" part opens, with the lines that go somewhere. */
   news?: WhatsNewView;
   newsLines: NewsLine[];
   readOnly?: boolean;
@@ -35,7 +35,7 @@ const PART = 'nodrag nopan inline-flex min-h-6 min-w-0 shrink-0 cursor-pointer i
 /**
  * The line at the top of the Board: what is happening now (or next up, when nobody said), what waits for you, what is new, and the way to
  * search. Each part is a button that goes there. The step's words give way first, then the Area's name, then who and when; the question
- * count, the news count and search stay at any width.
+ * count, the news button and search stay at any width.
  */
 export function BoardNowLine({ workspaceId, active = true, parts, news, newsLines, readOnly = false, gotIt, back, onNow, onQuestion, onNewsLine, onSearch, returnNewsLine, areaForFinished, onFinishedJump }: BoardNowLineProps) {
   const [newsOpen, setNewsOpen] = useState(false);
@@ -63,7 +63,7 @@ export function BoardNowLine({ workspaceId, active = true, parts, news, newsLine
   const [width, setWidth] = useState(0);
   const root = useRef<HTMLDivElement>(null);
   const stepRef = useRef<HTMLSpanElement>(null);
-  const signature = [parts.word, parts.text, parts.area, parts.who, parts.waiting, parts.news].join('|');
+  const signature = [parts.word, parts.text, parts.area, parts.who, parts.waiting, Boolean(parts.news && news)].join('|');
   useLayoutEffect(() => {
     const element = root.current;
     if (!element) return undefined;
@@ -81,10 +81,12 @@ export function BoardNowLine({ workspaceId, active = true, parts, news, newsLine
     if (step.clientWidth < Math.min(STEP_MIN_PX, step.scrollWidth) - 1) setLevel((level + 1) as 1 | 2 | 3);
   }, [level, signature, width]);
   const questionText = parts.waiting === 1 ? '1 question waits' : `${parts.waiting} questions wait`;
+  const newsLabel = newsButtonLabel(parts.news);
+  const compact = level === 3 && parts.news > 0 && Boolean(news);
   const full = [parts.word, parts.text, parts.area, parts.who].filter(Boolean).join(' · ');
 
   return (
-    <div ref={root} role="group" aria-label="Where the work is" data-testid="board-now-line" className="@container flex h-8 shrink-0 items-center gap-1 border-b border-border/50 px-2">
+    <div ref={root} role="group" aria-label="Where the work is" data-testid="board-now-line" className={cn('@container flex h-8 shrink-0 items-center border-b border-border/50', compact ? 'gap-0.5 px-1' : 'gap-1 px-2')}>
       {back && (
         <button
           type="button"
@@ -99,7 +101,7 @@ export function BoardNowLine({ workspaceId, active = true, parts, news, newsLine
         </button>
       )}
       {parts.word ? (
-        <button type="button" data-testid="board-now-main" title={full} aria-label={`${parts.word}: ${parts.text}`} onClick={onNow} className={cn(PART, 'min-w-0 shrink justify-start gap-2 overflow-hidden')}>
+        <button type="button" data-testid="board-now-main" title={full} aria-label={`${parts.word}: ${parts.text}`} onClick={onNow} className={cn(PART, 'min-w-0 shrink justify-start gap-2 overflow-hidden', compact && 'gap-1 px-1')}>
           {isNow && <span aria-hidden="true" className="board-now-dot size-2 shrink-0 rounded-full bg-state-now" />}
           <span className={cn('shrink-0 font-semibold', isNow ? 'text-foreground' : 'text-muted-foreground')}>{parts.word}</span>
           <span ref={stepRef} className="min-w-0 truncate font-medium text-foreground" data-testid="board-now-step">{parts.text}</span>
@@ -109,7 +111,7 @@ export function BoardNowLine({ workspaceId, active = true, parts, news, newsLine
       ) : (
         <span className="min-w-0 truncate px-1.5 text-[13px] text-muted-foreground">Nothing open in the plan</span>
       )}
-      <span className="min-w-0 flex-1" />
+      <span className={cn('min-w-0 flex-1', compact && '-mx-0.5')} />
       {parts.waiting > 0 && (
         <button type="button" data-testid="board-now-question" onClick={onQuestion} aria-label={questionText} title={questionText} className={cn(PART, 'font-medium text-warning-foreground')}>
           <CircleHelp aria-hidden="true" className="size-3.5 shrink-0" />
@@ -118,8 +120,18 @@ export function BoardNowLine({ workspaceId, active = true, parts, news, newsLine
       )}
       {parts.news > 0 && news && (
         <Popover open={showNews} onOpenChange={setNewsOpen}>
-          <button ref={newsButton} type="button" data-testid="board-now-news" aria-expanded={showNews} aria-haspopup="dialog" onClick={() => setNewsOpen((open) => !open)} className={cn(PART, 'font-medium text-foreground')}>
-            {parts.news} new
+          <button
+            ref={newsButton}
+            type="button"
+            data-testid="board-now-news"
+            aria-label={newsLabel}
+            title={newsLabel}
+            aria-expanded={showNews}
+            aria-haspopup="dialog"
+            onClick={() => setNewsOpen((open) => !open)}
+            className={cn(PART, 'font-medium text-foreground', compact && 'px-1 text-xs')}
+          >
+            What&apos;s new
           </button>
           <PopoverPopup anchor={newsButton} align="end" className="w-[min(26rem,calc(100vw-1.5rem))]" viewportClassName="py-2 [--viewport-inline-padding:--spacing(2)]">
             <div ref={newsList} role="dialog" aria-label="What is new" data-testid="board-news-list" className="w-full min-w-0">

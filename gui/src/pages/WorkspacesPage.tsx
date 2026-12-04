@@ -39,6 +39,7 @@ import { perfMark } from '../lib/perfMarks.js';
 import { BRAND_NAME, LEGACY_BRAND_NAME } from '../brand.js';
 import { WorkspaceHeader } from '../features/workspace-shell/WorkspaceHeader.js';
 import { WorkspaceRail } from '../features/workspace-shell/WorkspaceRail.js';
+import type { RememberBoardPlace } from '../features/workspace-shell/useWorkspacePlaces.js';
 import { SECTION_LABELS, visibleSection, type WorkspaceSection } from '../features/workspace-shell/destinations.js';
 import { useLocation } from 'react-router-dom';
 import { parseWorkspacePath } from '../features/chat/chatRoute.js';
@@ -142,6 +143,7 @@ interface WorkspacesPageProps {
   workspacesLoading?: boolean;
   fetchWorkspaces?: () => Promise<void>;
   selectedId: string | null;
+  rememberBoardPlace?: RememberBoardPlace;
   subTab: SubTab;
   onSelect?: (id: string) => void;
   onSelectTab: (id: string, tab: SubTab) => void;
@@ -998,7 +1000,7 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
           {visitedSections.has('board') && (
             <div role="region" aria-label={SECTION_LABELS.board} hidden={subTab !== 'board'} className="min-h-0 flex-1">
               <Suspense fallback={<div role="status" className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground"><Spinner role="presentation" aria-hidden="true" className="size-4" />Loading the board</div>}>
-                <BoardSection key={selected.branchName} workspaceId={selected.branchName} workspacePath={selected.workspacePath} active={subTab === 'board'} panelActions={panelActions} readOnly={archived} askInCLI={archived ? undefined : askInCLI} />
+                <BoardSection rememberPlace={props.rememberBoardPlace} key={selected.branchName} workspaceId={selected.branchName} workspacePath={selected.workspacePath} active={subTab === 'board'} panelActions={panelActions} readOnly={archived} askInCLI={archived ? undefined : askInCLI} />
               </Suspense>
             </div>
           )}

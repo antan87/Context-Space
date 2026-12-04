@@ -21,7 +21,7 @@ import { ChatHome } from './features/chat/ChatHome.js';
 import { ChatAttentionCards } from './features/chat/ChatAttentionCards.js';
 import { DeleteWorkspaceDialog } from './components/DeleteWorkspaceDialog.js';
 import { ArchiveWorkspaceDialog } from './components/ArchiveWorkspaceDialog.js';
-import { Spinner } from './components/ui/spinner.js';
+import { Spinner } from './design/index.js';
 import { safeCopyToClipboard } from './lib/clipboard.js';
 import { cn } from './lib/utils.js';
 import { toErrorMessage } from './lib/errors.js';
@@ -32,6 +32,7 @@ import { closeCodeWindow, documentRequests } from './features/workspace-shell/op
 import { retireReviewIfWorkspaceChanged } from './features/changes/reviewHistory.js';
 import { parseWorkspacePath } from './features/chat/chatRoute.js';
 import { useWorkspaceShortcuts } from './features/workspace-shell/useWorkspaceShortcuts.js';
+import { useWorkspacePlaces } from './features/workspace-shell/useWorkspacePlaces.js';
 
 // Route-level code splitting: each page (and its dependency subtree, e.g. the
 // markdown pipeline under WorkspacesPage) loads on first navigation instead of
@@ -214,7 +215,6 @@ function AppInner() {
   const onStatusRoute = ['/', '/overview', '/dashboard'].includes(location.pathname) || location.pathname.startsWith('/workspaces');
   const queryClient = useQueryClient();
   const workspacesQuery = useWorkspaces();
-  useWorkspaceShortcuts();
   useEffect(() => { if (config) perfMarkOnce('cs:shell'); }, [config]);
   const statusesQuery = useWorkspacesStatus({
     enabled: configExists && !configLoading && onStatusRoute,
@@ -226,7 +226,9 @@ function AppInner() {
       void fetchNextPage();
     }
   }, [onStatusRoute, hasNextPage, isFetchingStatuses, statusesError, fetchNextPage]);
-  const workspaces: Feature[] = workspacesQuery.data ?? [];
+  const workspaces: Feature[] = workspacesQuery.data ?? NO_WORKSPACES;
+  const { places, rememberBoardPlace } = useWorkspacePlaces();
+  useWorkspaceShortcuts(workspaces, places);
   useDropArchivedTabs(workspacesQuery.data ?? NO_WORKSPACES);
   // Archived workspaces are records: pages that start work only offer active ones.
   const activeWorkspaces = useMemo(() => (workspacesQuery.data ?? []).filter((w) => !w.archivedAt), [workspacesQuery.data]);
@@ -937,9 +939,8 @@ Core Instructions:
       statusesComplete={statusesComplete}
       statusesError={statusesQuery.isError}
       onRetryStatuses={() => { void statusesQuery.refetch(); }}
-      onOpenWorkspace={(id) => navigate(`/workspaces/${encodeURIComponent(id)}`)}
+      places={places}
       onNewWorkspace={() => navigate('/new')}
-      showToast={showToast}
     />
   ) : null;
 
@@ -961,6 +962,7 @@ Core Instructions:
       workspacesLoading={workspacesLoading}
       fetchWorkspaces={fetchWorkspaces}
       selectedId={activeWsId}
+      rememberBoardPlace={rememberBoardPlace}
       subTab={subTab}
       onSelect={(id) => navigate(`/workspaces/${encodeURIComponent(id)}`)}
       onSelectTab={(id, tab) => navigate(`/workspaces/${encodeURIComponent(id)}/${tab}`)}
@@ -1012,6 +1014,7 @@ Core Instructions:
   return (
     <div className="flex min-h-screen bg-transparent text-foreground max-md:pt-12">
       <AppSidebar
+        places={places}
         appVersion={appVersion}
         workspaces={workspaces}
         workspaceStatuses={workspaceStatuses}

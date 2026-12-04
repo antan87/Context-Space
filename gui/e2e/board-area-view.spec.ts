@@ -1126,6 +1126,7 @@ for (const size of [{ name: '1280x800', width: 1280, height: 800 }, { name: '110
       await nav.locator('li').filter({ hasText: 'Loose note 1' }).locator('button').first().click();
       await expect(area.locator('[data-board-node][data-highlighted="true"]')).toContainText('Loose note 1');
       await storyList(page);
+      await expect(area.getByTestId('story-not-tied')).toHaveAttribute('aria-expanded', 'true');
       await expect(area.locator('[data-story-entry="lane:board"]')).toHaveAttribute('aria-selected', 'true');
     });
   });

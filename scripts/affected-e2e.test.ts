@@ -142,6 +142,26 @@ const findCardFileImporters = (dir: string, names: readonly string[]) => sourceF
 const findBoardNodesImporters = (dir: string) => sourceFiles(dir, true).filter((file) => importsBoardNodes(readFileSync(file, 'utf8')));
 
 describe('affected e2e specs', () => {
+  it('selects Overview coverage for the dashboard, cards and question list', () => {
+    for (const file of [
+      'pages/DashboardPage.tsx',
+      'features/overview/NeedsYouOverview.tsx',
+      'features/overview/WorkspaceCard.tsx',
+      'features/overview/workspaceCards.ts',
+    ]) {
+      expect(getAffectedSpecs([`gui/src/${file}`]), file).toContain('e2e/dashboard.spec.ts');
+    }
+  });
+
+  it('selects workspace switching coverage for place memory and its router hook', () => {
+    for (const name of ['workspacePlaces', 'useWorkspacePlaces']) {
+      const specs = getAffectedSpecs(['gui/src/features/workspace-shell/' + name + '.ts']);
+      expect(specs).toContain('e2e/workspace-switching.spec.ts');
+      expect(specs).toContain('e2e/session-switcher.spec.ts');
+      expect(specs).toContain('e2e/archive-navigation.spec.ts');
+    }
+  });
+
   it('selects every existing spec directly, including the app shell outside Board', () => {
     const specs = readdirSync('gui/e2e').filter((name) => name.endsWith('.spec.ts'));
     expect(specs.length).toBeGreaterThan(50);

@@ -1,5 +1,5 @@
 import { test, expect } from './fixtures';
-import { showStoryCard, showWaiting } from './boardHelpers';
+import { routeWork, showStoryCard, showWaiting } from './boardHelpers';
 import { boardFile, boardFileCard, boardNote, checkpoint, decision, planFile, step, whatsNew } from './planData';
 
 const workspace = {
@@ -391,6 +391,7 @@ test.describe('Board overview in Split mode: small cards', () => {
     await page.route('**/api/workspace/*/board', (route) => route.fulfill({
       json: boardFile({ cards: [boardFileCard(2, 'board-pictures/a.png', { title: 'The overview', step: undefined, area: `checkpoint:${slug(titles[pictureOn]!)}` })] }),
     }));
+    await routeWork(page, [], workspace.description);
     // The size is set after every route is in place: a resize can mount a card's <img>, and a request with no route fails for good
     // The Assignment card takes 36 px of the stage's height: the window is made that much taller, so the stage is the one these specs were tuned for
     await page.setViewportSize({ width: size.width, height: size.height + ASSIGNMENT_CARD });

@@ -32,6 +32,38 @@ function render(key: string): string {
   );
 }
 
+/** Draws a fixture with its node data changed, for the rules a snapshot would only hide. */
+function renderWith(key: string, data: Record<string, unknown>): string {
+  const fixture = FIXTURES.find((entry) => entry.key === key);
+  if (!fixture) throw new Error(`No fixture ${key}`);
+  const props = fixture.props as { data: Record<string, unknown> };
+  return renderToStaticMarkup(
+    createElement(
+      QueryClientProvider,
+      { client: new QueryClient() },
+      createElement(CardProviders, { now: FIXED_NOW, reading: fixture.reading }, createElement(fixture.Component, { ...props, data: { ...props.data, ...data } })),
+    ),
+  );
+}
+
+describe('the overview says Next up and file counts nowhere but where they belong', () => {
+  beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(FIXED_NOW); vi.stubGlobal('document', { documentElement: { classList: { contains: () => false } } }); });
+  afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
+
+  it('a focus row with no step marked does not say Next up (the Now line does); a marked one says Now', () => {
+    expect(renderWith('areaRow.default', { current: true, nowSet: false, focusSource: 'plan' })).not.toContain('>Next up<');
+    expect(renderWith('areaRow.default', { current: true, nowSet: true })).toContain('>Now<');
+  });
+
+  it('the full-size Workspace files card shows no count buttons, as its smaller forms do', () => {
+    const html = renderWith('area.default', { kind: 'files', title: 'Workspace files', documentCount: 771, pageCount: 18, pictureCount: 533, noteCount: 0, fileCount: 0, commitCount: 0, stepsTotal: 0, stepsDone: 0 });
+    expect(html).not.toContain('data-count-kind');
+    // Visible text only: the counts stay in the card's accessible name
+    expect(html.replace(/<[^>]*>/g, ' ')).not.toMatch(/771|533 pictures/);
+    expect(html).toContain('771 documents, 18 pages, 533 pictures');
+  });
+});
+
 describe('board node golden markup', () => {
   beforeEach(() => {
     vi.useFakeTimers();

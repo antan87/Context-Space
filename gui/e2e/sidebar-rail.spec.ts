@@ -5,7 +5,7 @@ import { FLOATING_CHAT_STORAGE_KEY } from '../src/brand';
 import { checkpoint, planFile, step } from './planData';
 
 /**
- * On a desktop the sidebar is the slim rail, so the page keeps its room. The full list opens over the page as a sheet
+ * With the desktop sidebar collapsed to the slim rail, the page keeps its room. The full list opens over the page as a sheet
  * (it never moves the page), closes on a click outside, Escape or any destination, and a pin docks it beside the page.
  */
 const workspace = (name: string) => ({
@@ -44,7 +44,7 @@ test.beforeEach(async ({ page }) => {
   await expect(board(page)).toBeVisible();
 });
 
-test('the rail is the default, and the board has about 200 px more room than beside the docked list', async ({ page }) => {
+test('the board has about 200 px more room beside the rail than beside the docked list', async ({ page }) => {
   await expect(rail(page)).toBeVisible();
   expect(Math.round((await rail(page).boundingBox())!.width)).toBe(56);
   await expect(page.locator('aside[data-sidebar="full"]')).toHaveCount(0);
@@ -62,7 +62,7 @@ test('the rail is the default, and the board has about 200 px more room than bes
 test('the sheet opens over the page without moving the board', async ({ page }) => {
   const before = await boxOf(page);
   await showWorkspaces(page).click();
-  await expect(sheet(page).getByRole('link', { name: /^alpha\b/ })).toBeVisible();
+  await expect(sheet(page).locator('[data-sidebar-session="alpha"]')).toBeVisible();
   await expect(sheet(page).getByRole('link', { name: /^beta\b/ })).toBeVisible();
   expect(await boxOf(page)).toEqual(before);
   expect(Math.round((await sheet(page).boundingBox())!.width)).toBe(256);
@@ -109,7 +109,7 @@ test('the pin docks the list, and the dock survives a reload; collapsing goes ba
 
   await page.keyboard.press('z');
   await expect(rail(page)).toBeVisible();
-  expect(await page.evaluate(() => localStorage.getItem('ctxspace_sidebar_docked_v1'))).toBeNull();
+  expect(await page.evaluate(() => localStorage.getItem('ctxspace_sidebar_docked_v1'))).toBe('false');
   await page.reload();
   await expect(rail(page)).toBeVisible();
 });
@@ -220,7 +220,7 @@ test('z does nothing behind Jump to or a dialog, on the rail or docked', async (
     await page.keyboard.press('z');
     await expect(sheet(page)).toHaveCount(0);
     await expect(page.locator('aside[data-sidebar="rail"]')).toHaveCount(docked ? 0 : 1);
-    expect(await dockedKey()).toBe(docked ? 'true' : null);
+    expect(await dockedKey()).toBe(docked ? 'true' : 'false');
     await page.keyboard.press('Escape');
     await expect(jumpDialog(page)).toBeHidden();
 
@@ -234,7 +234,7 @@ test('z does nothing behind Jump to or a dialog, on the rail or docked', async (
     await page.waitForTimeout(300);
     await expect(sheet(page)).toHaveCount(0);
     await expect(page.locator('aside[data-sidebar="rail"]')).toHaveCount(docked ? 0 : 1);
-    expect(await dockedKey()).toBe(docked ? 'true' : null);
+    expect(await dockedKey()).toBe(docked ? 'true' : 'false');
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
   }
@@ -309,7 +309,7 @@ test('a sheet left open when another tab docks does not come back when it undock
   await other.evaluate(() => localStorage.setItem('ctxspace_sidebar_docked_v1', 'true'));
   await expect(page.locator('aside[data-sidebar="full"]')).toBeVisible();
   await expect(sheet(page)).toHaveCount(0);
-  await other.evaluate(() => localStorage.removeItem('ctxspace_sidebar_docked_v1'));
+  await other.evaluate(() => localStorage.setItem('ctxspace_sidebar_docked_v1', 'false'));
   await expect(rail(page)).toBeVisible();
   await expect(sheet(page)).toHaveCount(0);
   await other.close();

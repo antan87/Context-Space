@@ -90,8 +90,9 @@ async function stepIntoArea(page: Page, name: string | RegExp = /Reports export 
   const areaBtn = board(page).locator('.board-overview-plane button.board-area').filter({ hasText: name });
   await areaBtn.click();
   await expect(board(page).getByRole('button', { name: 'Board ›' })).toBeVisible();
-  // AS1: the commits that name no step are with what is tied to no step, an entry of the Area's story
-  if (await board(page).locator('[data-story-entry="lane:board"]').count()) await showStoryEntry(page, 'lane:board');
+  // AS1: the commits that name no step are with what is tied to no step, an entry of the Area's story. Since fd3 that
+  // entry sits in the "Not tied to a step" fold, closed by default: showStoryEntry opens it.
+  if (await board(page).locator('[data-story-entry="lane:board"], [data-testid="story-not-tied"]').count()) await showStoryEntry(page, 'lane:board');
 }
 
 function makeMockDiff(commit: CommitDetail, file: string): CommitFileDiff {

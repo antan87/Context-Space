@@ -20,8 +20,6 @@ const DIRECT_UI = {
 // Files that imported components/ui/* directly when the design module was added (DS2a).
 // Remove a file from this list when it moves to design/index. Never add one.
 export const LEGACY_UI_IMPORTERS = [
-  'src/App.tsx',
-  'src/app/AppSidebar.tsx',
   'src/app/UpdateNotice.tsx',
   'src/components/AddRepoPicker.tsx',
   'src/components/ArchiveWorkspaceDialog.tsx',
@@ -29,7 +27,6 @@ export const LEGACY_UI_IMPORTERS = [
   'src/components/Diagram.tsx',
   'src/components/RepoChecklist.tsx',
   'src/components/ScaffoldRepoInline.tsx',
-  'src/features/board/AssignmentCard.tsx',
   'src/features/board/BoardKnowledge.tsx',
   'src/features/board/BoardSidebar.tsx',
   'src/features/board/ReaderPage.tsx',
@@ -40,13 +37,11 @@ export const LEGACY_UI_IMPORTERS = [
   'src/features/chat/ChatAttentionCards.tsx',
   'src/features/chat/ChatDock.tsx',
   'src/features/chat/ChatHome.tsx',
-  'src/features/chat/WorkspaceChatResume.tsx',
   'src/features/chat/WorkspaceServicesControl.tsx',
   'src/features/guide/GettingStartedPage.tsx',
   'src/features/knowledge/KnowledgeView.tsx',
   'src/features/plan/AnswerBox.tsx',
   'src/features/progress/ProgressPanel.tsx',
-  'src/features/progress/WhereAreWeStrip.tsx',
   'src/features/sessions/SessionHistory.tsx',
   'src/features/sessions/TranscriptDialog.tsx',
   'src/features/settings/DataPrivacyPanel.tsx',
@@ -75,7 +70,6 @@ export const LEGACY_UI_IMPORTERS = [
   'src/features/worktrees/RepositoriesList.tsx',
   'src/lib/status.ts',
   'src/pages/AgentsPage.tsx',
-  'src/pages/DashboardPage.tsx',
   'src/pages/ProjectsPage.tsx',
   'src/pages/SettingsPage.tsx',
   'src/pages/SkillsPage.tsx',

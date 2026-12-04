@@ -5,8 +5,7 @@
 import { useState, useCallback, useEffect } from 'react';
 import type { WorktreeDescriptor } from './types.js';
 
-// The sidebar is the slim rail unless the person pinned the full list open. Only the pinned choice is stored (absent
-// means the rail), and the old `ctxspace_sidebar_collapsed` is no longer read: it meant the opposite default.
+// Wide desktops start docked. Store either choice so collapsing the list stays collapsed on the next visit.
 const STORAGE_KEY_DOCKED = 'ctxspace_sidebar_docked_v1';
 const STORAGE_KEY_TITLES = 'ctxspace_worktree_titles';
 
@@ -37,9 +36,9 @@ export function saveWorktreeTitle(worktreeId: string, title: string, intent?: st
 export function useWorktreeNavigationState() {
   const [isDocked, setIsDocked] = useState<boolean>(() => {
     try {
-      return localStorage.getItem(STORAGE_KEY_DOCKED) === 'true';
+      return localStorage.getItem(STORAGE_KEY_DOCKED) !== 'false';
     } catch {
-      return false;
+      return true;
     }
   });
 
@@ -58,7 +57,7 @@ export function useWorktreeNavigationState() {
           void err;
         }
       } else if (e.key === STORAGE_KEY_DOCKED) {
-        setIsDocked(e.newValue === 'true');
+        setIsDocked(e.newValue !== 'false');
       }
     };
     window.addEventListener('storage', handleStorage);
@@ -68,8 +67,7 @@ export function useWorktreeNavigationState() {
   const setDocked = useCallback((docked: boolean) => {
     setIsDocked(docked);
     try {
-      if (docked) localStorage.setItem(STORAGE_KEY_DOCKED, 'true');
-      else localStorage.removeItem(STORAGE_KEY_DOCKED);
+      localStorage.setItem(STORAGE_KEY_DOCKED, String(docked));
     } catch (err) {
       void err;
     }

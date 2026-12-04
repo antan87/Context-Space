@@ -38,6 +38,11 @@ export function assignmentCardView(guidance: Pick<WorkGuidance, 'assignment' | '
   };
 }
 
+/** Whether the workspace has an assignment objective or any specs worth showing the compact row for. */
+export function hasAssignmentContent(view: Pick<AssignmentCardView, 'hasDescription' | 'specs'>): boolean {
+  return view.hasDescription || view.specs.length > 0;
+}
+
 /** The PUT body for a changed description: the saved work type, size, stage and the other fields go back unchanged. */
 export function assignmentSaveBody(saved: Pick<WorkGuidance, 'workType' | 'size' | 'assignment'>, revision: number, objective: string) {
   return { revision, workType: saved.workType, size: saved.size, assignment: { ...saved.assignment, objective } };

@@ -1,12 +1,12 @@
 import type { Page } from '@playwright/test';
 import type { CommitDetail } from '../src/features/board/commitContext';
 import { test, expect } from './fixtures';
-import { board, node, PICTURE, stepIntoArea } from './boardHelpers';
-import { boardFile, boardLink, checkpoint, decision, planFile, whatsNew } from './planData';
+import { board, node, openStoryFold, PICTURE, showStoryEntry, stepIntoArea } from './boardHelpers';
+import { boardFile, boardLink, checkpoint, decision, planFile, step as planStep, whatsNew } from './planData';
 
 /**
- * AS1: an Area of the plan reads as a story. On the left its steps as a list (why it exists, what waits, just finished, next up,
- * later, done earlier, what is tied to no step); on the right one step large, with its words, pictures, documents and commits, so
+ * AS1: an Area of the plan reads as a story. On the left its steps as a list (why it exists, what waits, open steps, just finished,
+ * done earlier, what is tied to no step); on the right one step large, with its words, pictures, documents and commits, so
  * nothing has to be pressed to understand it. On a narrow Board the list and the step take turns.
  *
  * Real-looking data: long step titles with a short code, quotes in the lines under a step, seven pictures on one step, commits that
@@ -31,6 +31,28 @@ const QUOTE = 'i always dont understand where pictures and html pages or other r
 const PLAN_PICTURE = 'board-pictures/plan-example.png';
 const SHA = 'c0ffee12345678901234567890123456789abcde';
 const OTHER = 'beef0011223344556677889900aabbccddeeff00';
+
+test('fd2 fix1: the Board index and opened Area header omit repeated Plan and Next up badges', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.route('**/api/workspace/demo/plan', (route) => route.fulfill({ json: planFile({
+    checkpoints: [checkpoint('Export reports', { steps: [planStep('Write the exporter')] })],
+    steps: [planStep('Remove the old script')],
+  }) }));
+  await page.goto('/#/workspaces/demo/board');
+  await board(page).getByRole('button', { name: /^Plan, / }).click();
+  const header = board(page).locator('header').filter({ has: page.getByRole('button', { name: 'Board ›', exact: true }) });
+  await expect(header.getByRole('heading', { name: 'Plan', exact: true })).toBeVisible();
+  await expect.soft(header.locator('[data-slot="badge"]').filter({ hasText: /^Plan$/ })).toHaveCount(0);
+  await header.getByRole('button', { name: 'Board ›', exact: true }).click();
+  await page.getByRole('button', { name: /^Board index/ }).click();
+  const index = page.getByRole('navigation', { name: 'Board index' });
+  const planEntry = index.locator('[data-nav-item="area:plan:own"]');
+  await expect(planEntry).toBeVisible();
+  await expect.soft(planEntry.locator('[data-slot="badge"]')).toHaveCount(0);
+  const focusEntry = index.locator('[data-nav-item="area:checkpoint:export-reports"]');
+  await expect(focusEntry).toBeVisible();
+  await expect(focusEntry.getByText('Next up', { exact: true })).toHaveCount(0);
+});
 
 const plan = () => ({
   ...planFile({
@@ -78,6 +100,7 @@ const pictures = Array.from({ length: 7 }, (_, i) => ({
 }));
 const loose = { id: '00000000-0000-4000-8000-000000000201', kind: 'note', title: 'Idea for later', body: 'A note tied to no step.', pinned: false, archived: false, by: 'user', at: ago(600), updatedBy: 'user', updatedAt: ago(600), area: 'checkpoint:cdbarea' };
 const secondNote = { ...loose, id: '00000000-0000-4000-8000-000000000202', title: 'Frame colours', body: 'A note in the second Area.', area: 'checkpoint:csecond' };
+const loosePicture = { ...pictures[0]!, id: '00000000-0000-4000-8000-000000000203', title: 'Loose Area picture', path: 'board-pictures/loose-area.png', area: 'checkpoint:csecond', step: undefined };
 
 async function setup(page: Page, size: { width: number; height: number }, split = false, readPlan = plan, extraRoutes?: () => Promise<void>) {
   await page.setViewportSize(size);
@@ -96,7 +119,7 @@ async function setup(page: Page, size: { width: number; height: number }, split 
   await page.route('**/api/workspace/demo/work', (route) => route.fulfill({ json: { guidance: { version: 1, revision: 1, workType: 'feature', size: 'standard', assignment: { stage: 'implement', objective: '', expectedOutput: '', stopCondition: '' }, documents: [] }, lifecycle: null, assignment: '', sharedDocuments: [] } }));
   await page.route('**/api/workspace/demo/news', (route) => route.fulfill({ json: whatsNew({ commits }) }));
   await page.route('**/api/workspace/demo/recent-commits', (route) => route.fulfill({ json: { at: new Date().toISOString(), from: ago(3 * 1440), commits } }));
-  await page.route('**/api/workspace/demo/board', (route) => route.fulfill({ json: boardFile({ cards: [...pictures, loose, secondNote] }) }));
+  await page.route('**/api/workspace/demo/board', (route) => route.fulfill({ json: boardFile({ cards: [...pictures, loose, secondNote, loosePicture] }) }));
   await page.route('**/api/workspace/demo/changes**', (route) => route.fulfill({ json: { changes: [] } }));
   await page.route('**/api/workspace/*/documents/file**', (route) => route.fulfill({ status: 200, contentType: 'image/png', body: PICTURE }));
   await page.route('**/api/workspace/*/documents/preview?*', (route) => {
@@ -136,10 +159,10 @@ for (const size of SIZES) {
   test.describe(`an Area as a story, ${size.name}`, () => {
     test.beforeEach(async ({ page }) => { await setup(page, size, size.split); });
 
-    test('lists the steps by group with counts, whole titles and one quiet line each, and arrives on the step just finished', async ({ page }) => {
+    test('lists the steps by group with counts, whole titles and one quiet line each, and arrives on the next open step', async ({ page }) => {
       await expect(story(page)).toHaveAttribute('data-columns', String(size.columns));
       const heads = await list(page).locator('[role="group"] > div:first-child').allInnerTexts();
-      expect(heads.map((text) => text.replace(/\s+/g, ' ').trim())).toEqual(['Why this Area exists 1', 'Waits for you 1', 'Just finished 1', 'Next up 1', 'Later 3', 'Not tied to a step 1']);
+      expect(heads.map((text) => text.replace(/\s+/g, ' ').trim())).toEqual(['Why this Area exists 1', 'Waits for you 1', 'Open steps 4', 'Just finished 1']);
       await expect(list(page).getByRole('button', { name: 'Done earlier' })).toHaveAttribute('aria-expanded', 'false');
       // The whole title, never cut, wrapping to at most 3 lines; its short code beside it
       const finished = entry(page, step(S.db4b));
@@ -150,8 +173,8 @@ for (const size of SIZES) {
       const lines = await finished.locator('.line-clamp-3').evaluate((el) => Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)));
       expect(lines).toBeLessThanOrEqual(3);
       // The arrival entry is kept, and shown large on a wide Board; on a narrow one the list shows first
-      await expect(finished).toHaveAttribute('aria-selected', 'true');
-      if (size.columns === 2) await expect(shownHeading(page)).toContainText(DB4B_HEADING);
+      await expect(entry(page, step(S.db4c))).toHaveAttribute('aria-selected', 'true');
+      if (size.columns === 2) await expect(shownHeading(page)).toHaveAttribute('data-id', step(S.db4c));
       else await expect(story(page).locator('[data-story-step]')).toHaveCount(0);
       // No text in the story under 12 px
       const small = await story(page).evaluate((root) => Array.from(root.querySelectorAll<HTMLElement>('*')).filter((el) => el.childNodes.length && Array.from(el.childNodes).some((n) => n.nodeType === 3 && n.textContent!.trim()) && el.getClientRects().length && parseFloat(getComputedStyle(el).fontSize) < 12).map((el) => el.textContent));
@@ -159,7 +182,7 @@ for (const size of SIZES) {
     });
 
     test('shows a step large: its words in full, its pictures as tiles, its commit, and a picture opens the reader with its step', async ({ page }) => {
-      if (size.columns === 1) await entry(page, step(S.db4b)).click();
+      await entry(page, step(S.db4b)).click();
       const view = story(page).locator('[data-story-step]');
       await expect(shownHeading(page)).toContainText(DB4B_HEADING);
       await expect(view.getByText('Done', { exact: true })).toBeVisible();
@@ -204,6 +227,7 @@ for (const size of SIZES) {
         await expect(board(page).locator('#board-area')).toHaveCount(0);
         return;
       }
+      await entry(page, step(S.db4b)).click();
       await entry(page, step(S.db4c)).hover();
       await expect(shownHeading(page)).toContainText(/the AIs see on the board what they changed/i);
       await expect(story(page).getByText(/Showing while the pointer rests/)).toBeVisible();
@@ -240,7 +264,7 @@ for (const size of SIZES) {
       await open('row:why');
       await expect(view.getByRole('region', { name: 'In the plan' })).toContainText('important the ai can work with the board');
       await expect(view.getByRole('region', { name: 'Outcome' })).toContainText('Every AI reads and writes the board');
-      await open('lane:board');
+      await showStoryEntry(page, 'lane:board');
       await expect(view).toContainText('Idea for later');
       await expect(view).toContainText('beef001');
       if (size.columns === 1) await story(page).getByRole('button', { name: 'All steps' }).click();
@@ -252,19 +276,53 @@ for (const size of SIZES) {
   });
 }
 
+test('the Now line keeps the step it names, shown large with the keyboard on it, and Board › goes back', async ({ page }) => {
+  const current: StoryPlan = { ...plan(), now: { key: S.db6, by: 'claude', at: ago(1) } };
+  await setup(page, { width: 1440, height: 900 }, false, () => current);
+  await showStoryEntry(page, step(S.db5));
+  await expect(entry(page, step(S.db5))).toHaveAttribute('aria-selected', 'true');
+  await board(page).getByTestId('board-now-main').click();
+  await expect(entry(page, step(S.db6))).toHaveAttribute('aria-selected', 'true');
+  await expect(shownHeading(page)).toContainText('Restore from a backup');
+  await expect(page.locator(':focus')).toHaveAttribute('data-id', step(S.db6));
+  await board(page).getByRole('button', { name: 'Board ›' }).click();
+  await expect(board(page).locator('#board-area')).toHaveCount(0);
+});
+
+for (const { title, done, total } of [
+  { title: 'all-done checkpoint', done: 9, total: 9 },
+  { title: 'Plan', done: 82, total: 166 },
+]) {
+  test(`fd3 fix1: the ${title} shows total progress without step boxes`, async ({ page }) => {
+    const current = plan();
+    if (title === 'Plan') {
+      current.steps = Array.from({ length: total }, (_, index) =>
+        planStep(`Plan step ${index + 1}`, index < done));
+    } else {
+      current.checkpoints[0]!.steps.forEach((item) => { item.done = true; });
+    }
+    await setup(page, { width: 1440, height: 900 }, false, () => current);
+    if (title === 'Plan') {
+      await board(page).getByRole('button', { name: 'Board ›' }).click();
+      await board(page).getByRole('button', { name: /^Plan, / }).click();
+    }
+    await expect(story(page).getByTestId('story-done-earlier')).toHaveAttribute('aria-expanded', 'false');
+    await expect(story(page).getByText(`${done} of ${total} steps done`, { exact: true })).toBeVisible();
+    await expect.soft(story(page).getByRole('navigation', { name: 'Area step rail' })).toHaveCount(0);
+    await expect.soft(story(page).locator('[data-story-rail-entry]')).toHaveCount(0);
+    const progress = story(page).getByRole('progressbar', { name: 'Area progress' });
+    await expect(progress).toBeVisible();
+    await expect(progress).toHaveAttribute('aria-valuenow', String(done));
+    await expect(progress).toHaveAttribute('aria-valuemax', String(total));
+    // Measured together: the Area may still be opening, so the track can widen between two separate reads.
+    await expect.poll(() => progress.evaluate((track) =>
+      (track.firstElementChild as HTMLElement).getBoundingClientRect().width / track.getBoundingClientRect().width)).toBeCloseTo(done / total);
+    await expect(progress.getByRole('button')).toHaveCount(0);
+  });
+}
+
 test.describe('jumps into the story, 1440x900 Board', () => {
   test.beforeEach(async ({ page }) => { await setup(page, { width: 1440, height: 900 }); });
-
-  test('the Now line keeps the step it names, shown large with the keyboard on it, and Board › goes back', async ({ page }) => {
-    await board(page).getByRole('button', { name: 'Board ›' }).click();
-    await expect(board(page).locator('#board-area')).toHaveCount(0);
-    await board(page).getByTestId('board-now-main').click();
-    await expect(entry(page, step(S.db4c))).toHaveAttribute('aria-selected', 'true');
-    await expect(shownHeading(page)).toContainText(/the AIs see on the board what they changed/i);
-    await expect(page.locator(':focus')).toHaveAttribute('data-id', step(S.db4c));
-    await board(page).getByRole('button', { name: 'Board ›' }).click();
-    await expect(board(page).locator('#board-area')).toHaveCount(0);
-  });
 
   test('a picture count on the overview keeps the step that holds the picture, and the picture is there', async ({ page }) => {
     await board(page).getByRole('button', { name: 'Board ›' }).click();
@@ -275,6 +333,7 @@ test.describe('jumps into the story, 1440x900 Board', () => {
   });
 
   test('Escape closes the reader first, with the keyboard back on the picture, then the Area', async ({ page }) => {
+    await showStoryEntry(page, step(S.db4b));
     const open = node(page, pictures[2]!.id).getByRole('button', { name: /^Open / });
     await open.click();
     await expect(board(page).locator('[data-board-reader]')).toBeVisible();
@@ -337,6 +396,7 @@ test.describe('AS1 fix 1', () => {
   // C1: a short heading; the step's whole words right under its meta line, before its pictures
   test('the large heading is short, and the step\'s whole words come right under it, before the pictures', async ({ page }) => {
     await setup(page, { width: 1440, height: 900 });
+    await showStoryEntry(page, step(S.db4b));
     await expect(shownHeading(page)).toHaveText(/^DB4b\s+A picture or document linked to its step by id$/);
     const view = story(page).locator('[data-story-step]');
     const words = view.getByRole('region', { name: 'In the plan' });
@@ -379,6 +439,91 @@ test.describe('AS1 fix 2', () => {
   }
 
   const nowOn = (key: string) => ({ key, by: 'claude', at: ago(1) });
+
+  test('the loose fold shows its item count, keeps focus and skips hidden entries', async ({ page }) => {
+    await setup(page, wide);
+    const fold = list(page).getByTestId('story-not-tied');
+    const looseEntry = entry(page, 'lane:board');
+    await expect(fold).toHaveAttribute('aria-expanded', 'false');
+    await expect(fold.locator('..')).toHaveText('Not tied to a step2');
+    expect((await fold.boundingBox())!.height).toBeGreaterThanOrEqual(24);
+    await expect(looseEntry).toHaveCount(0);
+    await entry(page, step(S.db4b)).focus();
+    await page.keyboard.press('End');
+    await expect(entry(page, step(S.db4b))).toBeFocused();
+    await fold.click();
+    await expect(fold).toBeFocused();
+    await expect(fold).toHaveAttribute('aria-expanded', 'true');
+    await expect(looseEntry).toBeVisible();
+    await fold.click();
+    await expect(fold).toBeFocused();
+    await expect(looseEntry).toHaveCount(0);
+  });
+
+  test('a Board index jump to a loose picture opens its fold', async ({ page }) => {
+    await setup(page, wide);
+    await page.getByRole('button', { name: /^Board index/ }).click();
+    const nav = page.getByRole('navigation', { name: 'Board index' });
+    await nav.locator('li').filter({ hasText: 'Loose Area picture' }).getByRole('button', { name: /^Loose Area picture Picture/ }).click();
+    await expect(node(page, loosePicture.id)).toBeVisible();
+    if (!(await list(page).isVisible())) await story(page).getByRole('button', { name: 'All steps' }).click();
+    await expect(list(page).getByTestId('story-not-tied')).toHaveAttribute('aria-expanded', 'true');
+    await expect(entry(page, 'lane:board')).toHaveAttribute('aria-selected', 'true');
+  });
+
+  test('the loose fold and kept step survive a plan refetch', async ({ page }) => {
+    const release = await holdPlanEvent(page);
+    let current = plan();
+    await setup(page, wide, false, () => current);
+    const fold = list(page).getByTestId('story-not-tied');
+    await entry(page, step(S.db5)).click();
+    await fold.click();
+    current = { ...current, now: nowOn(S.db6), revision: current.revision + 1 };
+    release();
+    await expect(entry(page, step(S.db6))).toHaveAccessibleName(/^Now:/);
+    await expect(fold).toHaveAttribute('aria-expanded', 'true');
+    await expect(entry(page, 'lane:board')).toBeVisible();
+    await expect(entry(page, step(S.db5))).toHaveAttribute('aria-selected', 'true');
+    await expect(shownHeading(page)).toHaveAttribute('data-id', step(S.db5));
+  });
+
+  test('a step that moves to Now live keeps the keyboard on its list entry, and the arrows go on from there', async ({ page }) => {
+    const release = await holdPlanEvent(page);
+    let current: StoryPlan = plan();
+    await setup(page, wide, false, () => current);
+    const option = entry(page, step(S.db5));
+    await option.click();
+    await option.focus();
+    await expect(option).toBeFocused();
+    // Another client marks the same step as Now: it moves from the open steps to the Now group.
+    current = { ...current, now: nowOn(S.db5), revision: current.revision + 1 };
+    release();
+    await expect(option).toHaveAccessibleName(/^Now:/);
+    await expect(option).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(page.locator(':focus')).toHaveAttribute('data-story-entry', /.+/);
+    await expect(option).not.toBeFocused();
+  });
+
+  test('a step far down a long list that moves to Now live keeps the keyboard, and the list shows it', async ({ page }) => {
+    const release = await holdPlanEvent(page);
+    let current: StoryPlan = plan();
+    current.checkpoints[0]!.steps.push(...Array.from({ length: 24 }, (_, index) => ({
+      key: `slong${index}`, text: `AS${index + 30}: A later step numbered ${index + 30}`, done: false,
+    })));
+    await setup(page, wide, false, () => current);
+    const option = entry(page, step('slong23'));
+    await option.scrollIntoViewIfNeeded();
+    await option.click();
+    await option.focus();
+    await expect(option).toBeFocused();
+    expect(await list(page).evaluate((nav) => nav.scrollTop)).toBeGreaterThan(0);
+    current = { ...current, now: nowOn('slong23'), revision: current.revision + 1 };
+    release();
+    await expect(option).toHaveAccessibleName(/^Now:/);
+    await expect(option).toBeFocused();
+    await expect(option).toBeInViewport({ ratio: 1 });
+  });
 
   test('moving Now live keeps the arrival step and Space ticks only that step', async ({ page }) => {
     const release = await holdPlanEvent(page);
@@ -452,6 +597,7 @@ test.describe('AS1 fix 2', () => {
       files: [{ path: PLAN_PICTURE, modifiedAt: ago(60), size: PICTURE.length }], truncated: false, errors: [],
     } }));
     await setup(page, wide, false, () => current);
+    await showStoryEntry(page, step(S.db4b));
     const tiles = story(page).locator('[data-story-step]').getByRole('region', { name: 'What it looks like' }).locator('[data-board-node]');
     await expect(tiles).toHaveCount(8);
     const cards = tiles.filter({ has: page.getByRole('button', { name: /^Open Area \d/ }) });
@@ -614,6 +760,7 @@ for (const readerOpen of [false, true]) {
         return route.fulfill({ json: { name: fine, kind: 'markdown', content } });
       });
     });
+    await showStoryEntry(page, step(S.db4b));
     const row = story(page).getByRole('button', { name: `Open ${heading}`, exact: true });
     await expect.poll(() => reads).toBe(1);
     if (readerOpen) {
@@ -653,6 +800,7 @@ test('Fix round 1: a failed commit picture does not display a broken image', asy
       return route.fulfill({ status: 404, body: 'No picture' });
     });
   });
+  await showStoryEntry(page, step(S.db4b));
   const thumbnail = story(page).getByRole('region', { name: 'Made in this step' }).getByRole('button', { name: 'View picture: Missing commit picture' });
   await thumbnail.scrollIntoViewIfNeeded();
   const image = thumbnail.locator('img');
@@ -660,7 +808,7 @@ test('Fix round 1: a failed commit picture does not display a broken image', asy
   await expect(image).toBeHidden();
 });
 
-test('the rail keeps a step while the list previews another, and contributors open their own sources', async ({ page }) => {
+test('a kept step stays kept while the list previews another, and contributors open their own sources', async ({ page }) => {
   const summary = 'design/evidence/db4b/README.md';
   const review = 'design/evidence/db4b/review2.md';
   const fix = 'design/evidence/db4b/fix1.md';
@@ -683,15 +831,14 @@ test('the rail keeps a step while the list previews another, and contributors op
       return route.fulfill({ json: { name, kind: 'markdown', content } });
     });
   });
-  const rail = story(page).getByRole('navigation', { name: 'Area step rail' });
-  const finish = rail.getByRole('button', { name: `DB4b · ${DB4B_TITLE} (Done)` });
-  const next = rail.locator(`[data-story-rail-entry="${step(S.db5)}"]`);
-  await expect(rail).toContainText('5 of 9 steps done');
-  await expect(rail.getByRole('button', { name: /Which step does a file belong.*Waits for you/ })).toHaveCount(1);
-  await expect(rail.getByRole('button')).toHaveCount(10);
+  const finish = entry(page, step(S.db4b));
+  const next = entry(page, step(S.db5));
+  await expect(story(page).getByText('5 of 9 steps done', { exact: true })).toBeVisible();
+  await openStoryFold(page, 'story-done-earlier');
+  await finish.click();
   const contributors = story(page).getByRole('region', { name: 'Who did it' });
   const reader = board(page).locator('[data-board-reader]');
-  // Opening the default step's contributor can dock the Reader and narrow the story.
+  // Opening the finished step's contributor can dock the Reader and narrow the story.
   const builder = contributors.getByRole('button', { name: 'Build · GPT-6.2 Sol', exact: true });
   await builder.click();
   await expect(reader).toContainText(summary);
@@ -700,12 +847,12 @@ test('the rail keeps a step while the list previews another, and contributors op
   await expect(builder).toBeFocused();
   await next.click();
   await expect(shownHeading(page)).toContainText('DB5');
-  await expect(next).toHaveAttribute('aria-current', 'step');
+  await expect(next).toHaveAttribute('aria-selected', 'true');
   await entry(page, step(S.db4b)).hover();
   await expect(shownHeading(page)).toContainText(DB4B_HEADING);
-  await expect(next).toHaveAttribute('aria-current', 'step');
+  await expect(next).toHaveAttribute('aria-selected', 'true');
   await finish.click();
-  await expect(finish).toHaveAttribute('aria-current', 'step');
+  await expect(finish).toHaveAttribute('aria-selected', 'true');
 
   await expect(contributors.getByRole('button', { name: `Commit · Claude · ${SHA.slice(0, 7)}` })).toBeVisible();
   for (const [name, path] of [
@@ -722,47 +869,6 @@ test('the rail keeps a step while the list previews another, and contributors op
   }
   await next.click();
   await expect(contributors).toHaveCount(0);
-});
-
-test('the narrow rail scrolls to a step kept from the list and supports keyboard navigation without scrolling the story', async ({ page }) => {
-  const size = SIZES[1];
-  const current = plan();
-  current.checkpoints[0]!.steps.push(...Array.from({ length: 14 }, (_, index) => ({
-    key: `sother${index}`, text: `AS${index + 10}: A later step numbered ${index + 10}`, done: false,
-  })));
-  await page.clock.install();
-  await setup(page, size, true, () => current);
-  const rail = story(page).getByRole('navigation', { name: 'Area step rail' });
-  const scroll = rail.locator(':scope > div');
-  const buttons = rail.getByRole('button');
-  await expect(rail).toContainText('5 of 23 steps done');
-  expect(await scroll.evaluate((scroller) => scroller.scrollWidth > scroller.clientWidth)).toBe(true);
-  await entry(page, step('sother13')).click();
-  const kept = rail.getByRole('button', { name: /AS23.*A later step numbered 23/ });
-  await expect(kept).toHaveAttribute('aria-current', 'step');
-  await expect(kept).toBeInViewport({ ratio: 1 });
-  await expect(shownHeading(page)).toBeFocused();
-  await kept.focus();
-  await page.keyboard.press('Home');
-  await expect(buttons.first()).toBeFocused();
-  await page.keyboard.press('ArrowRight');
-  await expect(buttons.nth(1)).toBeFocused();
-  await expect(kept).toHaveAttribute('aria-current', 'step');
-  const beforeRefresh = await scroll.evaluate((rail) => rail.scrollLeft);
-  current.checkpoints[0]!.steps.find((part) => part.key === 'sother0')!.text = 'AS10: A later step now numbered 10';
-  current.revision++;
-  await page.clock.fastForward(31_000);
-  await expect(rail.getByRole('button', { name: /AS10.*A later step now numbered 10/ })).toHaveCount(1);
-  await expect(buttons.nth(1)).toBeFocused();
-  expect(await scroll.evaluate((rail) => rail.scrollLeft)).toBe(beforeRefresh);
-  await page.keyboard.press('End');
-  await expect(buttons.last()).toBeFocused();
-  await expect(buttons.last()).toBeInViewport({ ratio: 1 });
-  await page.keyboard.press('Enter');
-  await expect(shownHeading(page)).toBeFocused();
-  const boxes = await buttons.evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect()));
-  expect(new Set(boxes.map((box) => box.y)).size).toBe(1);
-  expect(boxes.every((box) => box.width >= 24 && box.height >= 24)).toBe(true);
 });
 
 test('a focused contributor stays in place while its evidence README refreshes', async ({ page }) => {
@@ -787,6 +893,7 @@ test('a focused contributor stays in place while its evidence README refreshes',
     });
   });
   const contributors = story(page).getByRole('region', { name: 'Who did it' });
+  await showStoryEntry(page, step(S.db4b));
   const builder = contributors.getByRole('button', { name: 'Build · GPT-6.2 Sol', exact: true });
   await builder.focus();
   modifiedAt = '2026-11-28T10:01:00Z';

@@ -638,6 +638,23 @@ describe('with the areas the Board builds', () => {
     }
   });
 
+  it('omits the repeated Plan and Next up badges, and keeps Now', () => {
+    const nextPlan: PlanFileView = {
+      title: 'P', file: 'PLAN.md', source: 'file', intro: '', sections: [],
+      checkpoints: [{ key: 'one', title: 'First', done: false, steps: [{ key: 's1', text: 'Step 1', done: false }], decisions: [] }],
+      steps: [{ key: 'loose', text: 'Loose step', done: false }], decisions: [], waiting: [],
+    };
+    const now = '2026-11-16T12:00:00Z';
+    const items = (input: PlanFileView) => buildBoardNav(buildBoardAreas({ plan: input, now: Date.parse(now) }), { mode: 'category' }).flatMap((section) => section.items);
+    expect(items(nextPlan)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'area:plan:own', title: 'Plan', badge: undefined }),
+      expect.objectContaining({ id: 'area:checkpoint:one', badge: undefined }),
+    ]));
+    expect(items({ ...nextPlan, now: { key: 's1', by: 'claude', at: now } })).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'area:checkpoint:one', badge: { text: 'Now', variant: 'default' } }),
+    ]));
+  });
+
   it('labels the recent-work focus Area "Last worked on" with an outline badge in the index', () => {
     const recentPlan: PlanFileView = {
       title: 'P', file: 'PLAN.md', source: 'file', intro: '', sections: [],

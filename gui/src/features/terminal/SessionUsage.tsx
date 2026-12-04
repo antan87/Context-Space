@@ -45,6 +45,26 @@ export function quotaDetail(quota?: NormalizedRemainingQuota): string {
   return 'Remaining quota unavailable';
 }
 
+/** True when the harness reported anything about the conversation's tokens, quota or context window. */
+export function hasReportedUsage(session: AISession): boolean {
+  const usage = session.usage;
+  return !!(usage && (usage.inputTokens > 0 || usage.outputTokens > 0 || (usage.cachedInputTokens ?? 0) > 0))
+    || quotaDetail(session.quota) !== 'Remaining quota unavailable'
+    || !!session.quota?.contextWindow;
+}
+
+/**
+ * A saved conversation's usage in a list row: folded behind "Usage" so the list reads as conversations, and left out
+ * when the harness reported nothing (the full history page still lists every number).
+ */
+export function SessionUsageDisclosure({ session }: { session: AISession }) {
+  if (!hasReportedUsage(session)) return null;
+  return <details className="mt-0.5 text-xs text-muted-foreground" data-no-row-click>
+    <summary className="w-fit cursor-pointer select-none rounded px-0.5 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Usage</summary>
+    <SessionUsageDetails session={session} />
+  </details>;
+}
+
 export function SessionUsageDetails({ session }: { session: AISession }) {
   const usage = session.usage;
   const hasTokens = usage && (usage.inputTokens > 0 || usage.outputTokens > 0 || (usage.cachedInputTokens ?? 0) > 0);
