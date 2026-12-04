@@ -42,6 +42,7 @@ import { suggestWorkflow } from '../utils/workflow-advisor.js';
 import { getWorkflowTemplates, saveWorkflowTemplate } from '../utils/workflows.js';
 import { BRAND_NAME, CLI_NAME } from '../core/constants.js';
 import { offerBackupRemote } from './backup-offer.js';
+import { groupFolderNote } from '../utils/workspace-folders.js';
 
 /**
  * Executes the full "create workspace" flow:
@@ -442,6 +443,8 @@ export async function createCommand(options: CreateCommandOptions = {}): Promise
     chalk.bold.green('\n✅ Workspace ready!\n'),
   );
   console.log(`  ${chalk.dim('Path:')}  ${workspacePath}`);
+  const groupNote = groupFolderNote(config.workspacesDir, [workspacePath]);
+  if (groupNote) console.log(`  ${chalk.dim(groupNote)}`);
   console.log(
     inPlace
       ? `  ${chalk.dim('Mode:')}   in-place (working directly in the source repos)`

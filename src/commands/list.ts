@@ -3,11 +3,14 @@
  * Lists all existing NexusFlow workspaces.
  */
 
+import * as fs from 'node:fs/promises';
+import * as path from 'node:path';
 import chalk from 'chalk';
 
 import { loadConfig } from '../core/config.js';
 import { listWorkspaces } from '../core/workspace.js';
 import { BRAND_NAME, CLI_NAME } from '../core/constants.js';
+import { groupFolderNote } from '../utils/workspace-folders.js';
 
 /**
  * Lists all existing workspaces, showing feature name, repos, and status.
@@ -34,7 +37,13 @@ export async function listCommand(options?: { json?: boolean; archived?: boolean
     return;
   }
 
-  console.log(chalk.bold.cyan(`\n📂 ${BRAND_NAME} Workspaces (${workspaces.length})\n`));
+  console.log(chalk.bold.cyan(`\n📂 ${BRAND_NAME} Workspaces (${workspaces.length})`));
+  console.log(chalk.dim(`  In ${config.workspacesDir}`));
+  // Compare real paths: the workspaces folder may be reached through a symlink, and saved paths may be relative.
+  const real = (p: string) => fs.realpath(p).catch(() => path.resolve(p));
+  const groups = groupFolderNote(await real(config.workspacesDir), await Promise.all(workspaces.map((ws) => real(ws.workspacePath))));
+  if (groups) console.log(chalk.dim(`  ${groups}`));
+  console.log();
 
   for (const ws of workspaces) {
     const repoCount = ws.repos.length;
