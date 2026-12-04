@@ -30,7 +30,6 @@ export const LEGACY_UI_IMPORTERS = [
   'src/features/board/BoardKnowledge.tsx',
   'src/features/board/BoardSidebar.tsx',
   'src/features/board/ReaderPage.tsx',
-  'src/features/changes/CodeSection.tsx',
   'src/features/changes/CommitReviewPanel.tsx',
   'src/features/changes/FinishPanel.tsx',
   'src/features/changes/PluggableDiffViewer.tsx',

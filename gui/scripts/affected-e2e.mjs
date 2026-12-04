@@ -500,6 +500,24 @@ const WORKSPACE_SWITCHING_SPECS = [
 ];
 
 const FOLDER_ROWS = [
+  {
+    folder: 'src/app/QuickSwitch',
+    path: 'gui/src/app/QuickSwitch.tsx',
+    specs: ['e2e/jump-to-files.spec.ts', 'e2e/workspace-switching.spec.ts', 'e2e/sidebar-rail.spec.ts', 'e2e/archive-navigation.spec.ts'],
+    safety: 'Jump to dialog keyboard behavior, workspace switching, and file search.',
+  },
+  {
+    folder: 'src/app/jumpToFiles',
+    path: 'gui/src/app/jumpToFiles.ts',
+    specs: ['e2e/jump-to-files.spec.ts'],
+    safety: 'Merged workspace and repository file rankings in Jump to.',
+  },
+  {
+    folder: 'src/features/documents/repositoryDocuments',
+    path: 'gui/src/features/documents/repositoryDocuments.ts',
+    specs: ['e2e/jump-to-files.spec.ts', 'e2e/documents-page.spec.ts'],
+    safety: 'The shared repository document search and row identity.',
+  },
   ...['pages/DashboardPage.tsx', 'features/overview/NeedsYouOverview.tsx', 'features/overview/WorkspaceCard.tsx', 'features/overview/workspaceCards.ts'].map((file) => ({
     folder: `src/${file.replace(/\.tsx?$/, '')}`,
     path: `gui/src/${file}`,

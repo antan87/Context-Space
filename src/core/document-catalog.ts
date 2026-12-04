@@ -312,6 +312,16 @@ export function extractDocumentMetadata(
   return { title: humanizeDocumentFilename(filePath), excerpt: '' };
 }
 
+/** Reads one bounded prefix from a handle whose path has already been checked. */
+export async function readDocumentHeadMetadata(handle: fs.FileHandle, kind: DocumentCatalogKind, name: string) {
+  const bytes = await fsSafety.readFileHandleAtMost(handle, HEAD_READ_BYTES);
+  let text = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+  if (bytes.length === HEAD_READ_BYTES && text.endsWith('\uFFFD')) text = text.slice(0, -1);
+  return text.includes('\u0000')
+    ? { title: humanizeDocumentFilename(name), excerpt: '' }
+    : extractDocumentMetadata(kind, name, text);
+}
+
 async function readHeadMetadata(
   root: string,
   doc: { name: string; kind: DocumentCatalogKind; size: number; modifiedAt: string },
@@ -328,14 +338,7 @@ async function readHeadMetadata(
     handle = await fs.open(target, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
     await fsSafety.assertFileHandleMatchesPath(handle, target);
     await fsSafety.assertNoLinkedPathComponents(root, target);
-    const bytes = await fsSafety.readFileHandleAtMost(handle, HEAD_READ_BYTES);
-    let text = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
-    if (bytes.length === HEAD_READ_BYTES && text.endsWith('\uFFFD')) {
-      text = text.slice(0, -1);
-    }
-    const meta = text.includes('\u0000')
-      ? fallback
-      : extractDocumentMetadata(doc.kind, doc.name, text);
+    const meta = await readDocumentHeadMetadata(handle, doc.kind, doc.name);
     cacheSet(cacheKey, meta);
     return meta;
   } catch {
