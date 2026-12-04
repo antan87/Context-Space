@@ -30,6 +30,9 @@ import { closeCodeWindow, documentRequests } from './features/workspace-shell/op
 import { retireReviewIfWorkspaceChanged } from './features/changes/reviewHistory.js';
 import { parseWorkspacePath } from './features/chat/chatRoute.js';
 import { useWorkspaceShortcuts } from './features/workspace-shell/useWorkspaceShortcuts.js';
+import { HOME_LABEL } from './features/workspace-shell/destinations.js';
+import { workspaceTitle } from './features/overview/workspaceTitle.js';
+import { useWorktreeNavigationState } from './features/worktrees/worktreeStore.js';
 import { useWorkspacePlaces } from './features/workspace-shell/useWorkspacePlaces.js';
 
 // Route-level code splitting: each page (and its dependency subtree, e.g. the
@@ -211,7 +214,8 @@ function AppInner() {
   // so a created or deleted workspace shows up here without manual syncing.
   // Status checks are expensive server-side, so fetch bounded pages only on
   // routes that display them. The overview shows progress until totals settle.
-  const onStatusRoute = ['/', '/overview', '/dashboard'].includes(location.pathname) || location.pathname.startsWith('/workspaces');
+  const onHomeRoute = ['/', '/overview', '/dashboard'].includes(location.pathname);
+  const onStatusRoute = onHomeRoute || location.pathname.startsWith('/workspaces');
   const queryClient = useQueryClient();
   const workspacesQuery = useWorkspaces();
   useEffect(() => { if (config) perfMarkOnce('cs:shell'); }, [config]);
@@ -226,6 +230,11 @@ function AppInner() {
     }
   }, [onStatusRoute, hasNextPage, isFetchingStatuses, statusesError, fetchNextPage]);
   const workspaces: Feature[] = workspacesQuery.data ?? NO_WORKSPACES;
+  const { customTitles } = useWorktreeNavigationState();
+  const namedWorkspace = workspaces.find((workspace) => workspace.branchName === currentWorkspace);
+  const title = namedWorkspace
+    ? `${workspaceTitle(namedWorkspace, customTitles[namedWorkspace.branchName]?.title)} · ${BRAND_NAME}`
+    : onHomeRoute ? `${HOME_LABEL} · ${BRAND_NAME}` : `${BRAND_NAME} Dashboard`;
   const { places, rememberBoardPlace } = useWorkspacePlaces();
   useWorkspaceShortcuts(workspaces, places);
   useDropArchivedTabs(workspacesQuery.data ?? NO_WORKSPACES);
@@ -942,6 +951,7 @@ Core Instructions:
 
   const dashboardPage = config ? (
     <DashboardPage
+      customTitles={customTitles}
       workspaces={activeWorkspaces}
       workspaceStatuses={workspaceStatuses}
       workspacesLoading={workspacesLoading}
@@ -967,6 +977,7 @@ Core Instructions:
 
   const workspacesPage = (
     <WorkspacesPage
+      customTitles={customTitles}
       workspaces={workspaces}
       workspaceStatuses={workspaceStatuses}
       workspacesLoading={workspacesLoading}
@@ -1024,6 +1035,7 @@ Core Instructions:
   return (
     <div className="flex min-h-screen bg-transparent text-foreground max-md:pt-12">
       <AppSidebar
+        customTitles={customTitles}
         places={places}
         appVersion={appVersion}
         workspaces={workspaces}
@@ -1136,7 +1148,7 @@ Core Instructions:
       />
 
       <ChatDock workspaces={activeWorkspaces} />
-      <ChatAttentionCards workspaces={activeWorkspaces} />
+      <ChatAttentionCards workspaces={activeWorkspaces} customTitles={customTitles} title={title} />
 
       <ToastStack
         toasts={toasts}

@@ -6,9 +6,12 @@
  */
 export type WorkspaceSection = 'chat' | 'overview' | 'plan' | 'board' | 'documents' | 'skills' | 'changes' | 'sessions' | 'services';
 
+export const HOME_LABEL = 'Home';
+export const ARCHIVED_RECORD_LABEL = 'Record';
+
 export const SECTION_LABELS: Record<WorkspaceSection, string> = {
   chat: 'Chat',
-  overview: 'Overview',
+  overview: 'Workspace overview',
   plan: 'Plan',
   board: 'Board',
   documents: 'Documents',

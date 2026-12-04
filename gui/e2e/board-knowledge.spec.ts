@@ -344,7 +344,8 @@ test('a knowledge file that cannot be read says so, with a way to try again', as
   const state = await routeKnowledge(page, { status: 500 });
   await openBoard(page);
   await expect(entryButton(page)).toBeVisible();
-  await expect(entryButton(page)).not.toContainText('entries');
+  // No entry count ("· 14 entries" / "No entries yet") when the file cannot be read; a "N new entries" badge may stay.
+  await expect(entryButton(page)).not.toContainText(/· \d+ entr|No entries yet/);
   await entryButton(page).click();
   await expect(reader(page).getByRole('alert')).toContainText('knowledge is not available');
   state.status = 200;

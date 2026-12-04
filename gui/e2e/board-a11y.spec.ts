@@ -66,21 +66,21 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await page.goto('/#/workspaces/demo/board');
       await expect(board(page).locator('.board-overview-plane button.board-area').filter({ hasText: 'Reports export to CSV' })).toBeVisible();
       // Level 0 Overview accessibility
-      await expectNoSeriousViolations(page, '[aria-label="Board"]');
+      await expectNoSeriousViolations(page, '[role="region"][aria-label="Board"]');
 
       // Step into area for Level 1 accessibility
       await stepIntoArea(page);
       const canvas = board(page);
-      await expectNoSeriousViolations(page, '[aria-label="Board"]');
+      await expectNoSeriousViolations(page, '[role="region"][aria-label="Board"]');
       await revealAll(page);
       await expect(canvas.getByRole('article', { name: 'Export flow' }).getByRole('img', { name: 'Export flow' })).toBeAttached();
       await expect(canvas.getByRole('button', { name: 'Read Export leaks memory' })).toBeVisible();
       // AS1: an Area of the plan is a story, which draws no lines between its cards
-      await expectNoSeriousViolations(page, '[aria-label="Board"]');
+      await expectNoSeriousViolations(page, '[role="region"][aria-label="Board"]');
 
       await canvas.locator('#board-area').getByRole('button', { name: 'Archived (2)' }).click();
       await expect(canvas.getByRole('article', { name: 'The spec' })).toBeVisible();
-      await expectNoSeriousViolations(page, '[aria-label="Board"]');
+      await expectNoSeriousViolations(page, '[role="region"][aria-label="Board"]');
 
       // The whole text of a card, in its dialog.
       await canvas.locator('#board-area').getByRole('button', { name: 'Read Export leaks memory' }).focus();
@@ -113,16 +113,16 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await stepIntoArea(page);
       const canvas = board(page);
       await expect(canvas.getByRole('article', { name: 'Links' }).getByRole('link', { name: 'the CSV spec' })).toBeVisible();
-      await expectNoSeriousViolations(page, '[aria-label="Board"]');
+      await expectNoSeriousViolations(page, '[role="region"][aria-label="Board"]');
       // AS1: the source documents are with what is tied to no step
       await showStoryEntry(page, 'lane:board');
       await canvas.getByRole('button', { name: 'Open Export requirements' }).click();
       const reader = canvas.getByRole('region', { name: 'Reader', exact: true });
       await expect(reader.getByRole('heading', { name: 'Customers export reports', level: 1 })).toBeVisible();
-      await expectNoSeriousViolations(page, '[aria-label="Board"]');
+      await expectNoSeriousViolations(page, '[role="region"][aria-label="Board"]');
       // The card that is open has its ring, and is still fine to read.
       await expect(canvas.getByRole('article', { name: 'Export requirements' })).toHaveAttribute('aria-current', 'true');
-      await expectNoSeriousViolations(page, '[aria-label="Board"]');
+      await expectNoSeriousViolations(page, '[role="region"][aria-label="Board"]');
     }
 
     test('has no serious accessibility violations with links in the cards and the reader open in its large window', async ({ page }) => {
@@ -130,7 +130,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       const reader = board(page).getByRole('region', { name: 'Reader', exact: true });
       await expect(reader.getByRole('button', { name: 'Close', exact: true })).toBeVisible();
       await expect(reader.getByRole('button', { name: 'More actions', exact: true })).toBeVisible();
-      await expectNoSeriousViolations(page, '[aria-label="Board"]');
+      await expectNoSeriousViolations(page, '[role="region"][aria-label="Board"]');
     });
 
     test('has no serious accessibility violations with links in the cards and the reader open beside them', async ({ page }) => {

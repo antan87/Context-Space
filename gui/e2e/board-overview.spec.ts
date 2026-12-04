@@ -1606,7 +1606,7 @@ test.describe('Board, a quiet frame and a readable overview', () => {
       await page.addStyleTag({ content: '*, *::before, *::after { transition: none !important; animation: none !important; }' });
       for (const colorScheme of ['light', 'dark'] as const) {
         await page.emulateMedia({ colorScheme });
-        const results = await new AxeBuilder({ page }).include('[aria-label="Board"]').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
+        const results = await new AxeBuilder({ page }).include('[role="region"][aria-label="Board"]').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
         expect(results.violations.filter((violation) => violation.impact === 'serious' || violation.impact === 'critical'), `${colorScheme} ${size.width}`).toEqual([]);
       }
     }

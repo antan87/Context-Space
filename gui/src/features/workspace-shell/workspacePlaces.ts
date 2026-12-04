@@ -1,5 +1,5 @@
 import { parseWorkspacePath, pathForSwitchingTo, workspacePath } from '../chat/chatRoute.js';
-import { ARCHIVED_SECTIONS, parseSection, SECTION_LABELS, type WorkspaceSection } from './destinations.js';
+import { ARCHIVED_RECORD_LABEL, ARCHIVED_SECTIONS, parseSection, SECTION_LABELS, type WorkspaceSection } from './destinations.js';
 
 export const WORKSPACE_PLACES_KEY = 'ctxspace_workspace_places_v1';
 export const WORKSPACE_PLACE_LIMIT = 100;
@@ -105,7 +105,8 @@ export function workspaceBackLabel(workspace: WorkspaceTarget, currentPathname: 
   const section = routeSection(route, Boolean(workspace.archivedAt));
   const saved = places.get(workspace.branchName);
   const area = section === 'board' && saved?.route === route && boardPlaceOf(route) ? saved.areaName : undefined;
-  return `Back to: ${SECTION_LABELS[section ?? 'board']}${area ? ` · ${area}` : ''}`;
+  const label = workspace.archivedAt && section === 'overview' ? ARCHIVED_RECORD_LABEL : SECTION_LABELS[section ?? 'board'];
+  return `Back to: ${label}${area ? ` · ${area}` : ''}`;
 }
 
 /** Priority matches the sidebar's existing signals: questions, then a working CLI, then the last visit. */

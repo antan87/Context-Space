@@ -603,12 +603,12 @@ export function BoardReader({
           <h2
             ref={title}
             tabIndex={-1}
-            className="truncate rounded-sm text-sm font-semibold leading-5 text-foreground cursor-default"
+            className="truncate text-sm font-semibold leading-5 text-foreground cursor-default focus:outline-none focus-visible:underline focus-visible:underline-offset-4"
             title={shownTitle}
           >
             {shownTitle}
           </h2>
-          <p className="truncate font-mono text-[11px] leading-4 text-muted-foreground" title={path}>{repo ? `${repo.name} · ${path}` : path}</p>
+          <p className="truncate font-mono text-xs leading-4 text-muted-foreground" title={path}>{repo ? `${repo.name} · ${path}` : path}</p>
         </div>
         <div className="order-3 flex flex-wrap items-center gap-1">
           {kind === 'image' && fileUrl && (

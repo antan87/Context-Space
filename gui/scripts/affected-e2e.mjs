@@ -180,6 +180,7 @@ const CODE_WINDOW_SPECS = [
   'e2e/code-tree.spec.ts',
   'e2e/safe-delivery.spec.ts',
   'e2e/dashboard.spec.ts',
+  'e2e/one-word-names.spec.ts',
   'e2e/terminal-code-tree.spec.ts',
   'e2e/terminal-pr-links.spec.ts',
   'e2e/where-are-we.spec.ts',
@@ -492,6 +493,7 @@ const COMPOSER_SPECS = [
 ];
 
 const WORKSPACE_SWITCHING_SPECS = [
+  'e2e/one-word-names.spec.ts',
   'e2e/workspace-switching.spec.ts',
   'e2e/sidebar.spec.ts',
   'e2e/sidebar-rail.spec.ts',
@@ -503,7 +505,7 @@ const FOLDER_ROWS = [
   {
     folder: 'src/app/QuickSwitch',
     path: 'gui/src/app/QuickSwitch.tsx',
-    specs: ['e2e/jump-to-files.spec.ts', 'e2e/workspace-switching.spec.ts', 'e2e/sidebar-rail.spec.ts', 'e2e/archive-navigation.spec.ts'],
+    specs: ['e2e/one-word-names.spec.ts', 'e2e/jump-to-files.spec.ts', 'e2e/workspace-switching.spec.ts', 'e2e/sidebar-rail.spec.ts', 'e2e/archive-navigation.spec.ts'],
     safety: 'Jump to dialog keyboard behavior, workspace switching, and file search.',
   },
   {
@@ -522,7 +524,7 @@ const FOLDER_ROWS = [
     folder: `src/${file.replace(/\.tsx?$/, '')}`,
     path: `gui/src/${file}`,
     bareNames: [path.basename(file).replace(/\.tsx?$/, ''), path.basename(file)],
-    specs: ['e2e/dashboard.spec.ts'],
+    specs: ['e2e/dashboard.spec.ts', 'e2e/one-word-names.spec.ts'],
     safety: 'The Overview: workspace cards, the questions list and changes to review; covered by the Overview spec.',
   })),
   ...['workspacePlaces', 'useWorkspacePlaces'].map((name) => ({

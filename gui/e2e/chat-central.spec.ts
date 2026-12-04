@@ -71,13 +71,13 @@ test.describe('the app opens on the chat', () => {
     await expect(session(page, 'beta')).toHaveAttribute('aria-current', 'page');
   });
 
-  test('on the overview when no chat was open, and the overview is still one click away', async ({ page }) => {
+  test('on Home when no chat was open, and Home is still one click away', async ({ page }) => {
     await page.goto('/');
     await expect(page.locator('aside.context-sidebar')).toBeVisible();
     await expect(page).not.toHaveURL(/workspaces/);
     await expect(chatOf(page)).toBeHidden();
     await page.goto('/#/workspaces/alpha/chat');
-    await page.locator('aside.context-sidebar').getByRole('link', { name: /^Overview/ }).click();
+    await page.locator('aside.context-sidebar').getByRole('link', { name: 'Home', exact: true }).click();
     await expect(page).toHaveURL(/#\/overview$/);
   });
 
@@ -482,7 +482,7 @@ test.describe('the rail beside the panel opens the parts, and the header is one 
 
   test('opens the overview section with its rail destination marked', async ({ page }) => {
     await page.goto('/#/workspaces/alpha/overview');
-    await expect(page.getByRole('region', { name: 'Overview', exact: true })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Workspace overview', exact: true })).toBeVisible();
     await expect(destinations(page).getByRole('link', { name: 'Overview' })).toHaveAttribute('aria-current', 'page');
   });
 });

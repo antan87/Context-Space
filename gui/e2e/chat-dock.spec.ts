@@ -297,7 +297,7 @@ test.describe('the address says which chat is showing', () => {
   test('an old link to a section that no longer exists lands on the overview, not the chat', async ({ page }) => {
     await page.goto('/#/workspaces/alpha/diff');
     await expect(chatOf(page)).toBeHidden();
-    await expect(page.getByRole('region', { name: 'Overview', exact: true })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Workspace overview', exact: true })).toBeVisible();
     await expect(workspaceNav(page).getByRole('link', { name: 'Overview' })).toHaveAttribute('aria-current', 'page');
   });
 });

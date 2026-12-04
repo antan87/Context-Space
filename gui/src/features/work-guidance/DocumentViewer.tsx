@@ -884,7 +884,7 @@ export function DocumentViewer({
         </Button>
       )}
       {(!expandedNow || !backLabel) && leading}
-      <h3 className="min-w-0 flex-1 truncate font-normal" title={preview?.name ?? title} tabIndex={focusableTitle ? -1 : undefined} data-reader-title={focusableTitle ? '' : undefined}>
+      <h3 className="min-w-0 flex-1 truncate font-normal focus:outline-none focus-visible:underline focus-visible:underline-offset-4" title={preview?.name ?? title} tabIndex={focusableTitle ? -1 : undefined} data-reader-title={focusableTitle ? '' : undefined}>
         {folder && <span className="text-muted-foreground">{folder}</span>}
         <span className="font-medium text-foreground">{title.slice(folder && title.startsWith(folder) ? folder.length : 0)}</span>
       </h3>

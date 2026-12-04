@@ -23,8 +23,8 @@
 .board-flow .react-flow__minimap-node.board-mini-checkpoint { fill: var(--primary); fill-opacity: 0.6; }
 .board-flow .react-flow__minimap-node.board-mini-checkpoint.board-mini-done { fill: var(--success); }
 
-/* React Flow gives a node that cannot be dragged or picked no pointer events, so a drag that starts on a card pans the
-   board. Its buttons and links need them back, or a click goes through them. */
+/* React Flow gives fixed nodes no pointer events. Controls and pressable card padding opt back in for clicks.
+   Keep nopan on the controls and selectable text so a drag from the padding still pans the board. */
 .board-flow .react-flow__node :is(button, a) { pointer-events: auto; }
 
 /* The Markdown text of a note or a file card, at the size the card has always shown its text. The typography of documents
@@ -223,6 +223,8 @@ body:has([data-board-reader-fullscreen]) [data-slot="menu-positioner"] {
 
 
 /* A card that opens on a press: it darkens to the accent, and stays opaque so the dot grid of the board never shows through. */
+/* A canvas card with no main press stays still on hover. Its own controls keep their interactive styles. */
+.board-flow .react-flow__node > article:not(.board-brick):hover { translate: none; }
 .board-brick:hover { background-color: color-mix(in oklab, var(--accent) 30%, var(--card)); }
 
 /* The chevron of a row's label line shows when the pointer or the keyboard is on the row, and always where there is no hover. */

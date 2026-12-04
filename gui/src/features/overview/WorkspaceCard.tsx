@@ -40,7 +40,10 @@ export function WorkspaceCard({ workspace, title, pathname, places, now, first, 
       )}
     >
       <div className="flex items-baseline justify-between gap-3">
-        <h2 className="min-w-0 text-base font-semibold leading-snug [overflow-wrap:anywhere]">{title}</h2>
+        <div className="min-w-0">
+          <h2 className="truncate text-base font-semibold leading-snug" title={title}>{title}</h2>
+          {title !== workspace.branchName && <p className="truncate font-mono text-xs text-muted-foreground" title={workspace.branchName}>{workspace.branchName}</p>}
+        </div>
         {place && <time dateTime={new Date(place.openedAt).toISOString()} className="shrink-0 text-xs tabular-nums text-muted-foreground">{lastOpenedText(place.openedAt, now)}</time>}
       </div>
       {goal && <p className="line-clamp-2 text-sm leading-5 text-muted-foreground [overflow-wrap:anywhere]">{goal}</p>}

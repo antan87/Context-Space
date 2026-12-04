@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { BellRing, X } from 'lucide-react';
 import { HarnessIcon, harnessName } from '../../components/icons/HarnessIcon.js';
 import { Button } from '../../components/ui/button.js';
@@ -7,6 +7,8 @@ import { useFloatingChat } from './floatingChatStore.js';
 import { useChatVisible } from './dockPlacement.js';
 import { useChatAttention } from './useChatAttention.js';
 import { handleDelegatedRowClick } from '../../lib/delegatedRowClick.js';
+import { workspaceTitle } from '../overview/workspaceTitle.js';
+import type { WorktreeTitleOverride } from '../worktrees/worktreeStore.js';
 import type { Feature } from '../../types.js';
 
 const MAX_CARDS = 4;
@@ -21,16 +23,21 @@ const MAX_CARDS = 4;
  * cover it; there the sidebar carries the signal, as each waiting session shows
  * its question.
  */
-export function ChatAttentionCards({ workspaces = [] }: { workspaces?: readonly Feature[] }) {
+export function ChatAttentionCards({ workspaces = [], customTitles, title }: {
+  workspaces?: readonly Feature[];
+  customTitles: Record<string, WorktreeTitleOverride>;
+  title: string;
+}) {
   const { openCli } = useFloatingChat();
-  // A workspace is known by its name; the branch is the fallback.
-  const nameOf = (branch: string) => workspaces.find((workspace) => workspace.branchName === branch)?.name || branch;
   const chatVisible = useChatVisible();
   const { pending } = useChatAttention();
 
-  // The count in the window title shows in a taskbar or tab strip, whatever is open.
-  // Only a title this effect itself wrote is put back, so a title set elsewhere meanwhile is kept.
+  const lastPageTitle = useRef<string>(undefined);
   useEffect(() => {
+    if (lastPageTitle.current !== title) {
+      document.title = title;
+      lastPageTitle.current = title;
+    }
     if (pending.length === 0) return;
     const original = document.title;
     const marked = `(${pending.length}) ${original}`;
@@ -38,7 +45,7 @@ export function ChatAttentionCards({ workspaces = [] }: { workspaces?: readonly 
     return () => {
       if (document.title === marked) document.title = original;
     };
-  }, [pending.length]);
+  }, [pending.length, title]);
 
   if (pending.length === 0 || chatVisible) return null;
   const shown = pending.slice(0, MAX_CARDS);
@@ -51,6 +58,8 @@ export function ChatAttentionCards({ workspaces = [] }: { workspaces?: readonly 
       className="fixed bottom-20 right-6 z-[60] flex w-[min(24rem,calc(100vw-3rem))] flex-col gap-2"
     >
       {shown.map((request) => {
+        const workspace = workspaces.find((entry) => entry.branchName === request.workspaceId);
+        const name = workspaceTitle(workspace ?? { branchName: request.workspaceId }, customTitles[request.workspaceId]?.title);
         const activateChat = () => {
           openCli(request.workspaceId);
           attentionStore.markSeen(request.workspaceId, request.id);
@@ -59,15 +68,15 @@ export function ChatAttentionCards({ workspaces = [] }: { workspaces?: readonly 
         return (
           <article
             key={request.workspaceId}
-            aria-label={`Alert: ${nameOf(request.workspaceId)} is waiting for you`}
+            aria-label={`Alert: ${name} is waiting for you`}
             onClick={(e) => handleDelegatedRowClick(e, activateChat)}
             className="animate-rise group relative cursor-pointer rounded-xl border border-amber-500/60 bg-card p-3 text-foreground shadow-lg transition-all hover:border-amber-500/80 hover:bg-accent/40 select-text"
           >
             <div className="flex items-start gap-2">
               <BellRing className="mt-0.5 size-4 shrink-0 text-amber-500" aria-hidden="true" />
               <div className="min-w-0 flex-1">
-                <p className="truncate text-xs font-semibold" title={request.workspaceId}>
-                  {nameOf(request.workspaceId)} is waiting for you
+                <p className="truncate text-xs font-semibold" title={name}>
+                  {name} is waiting for you
                 </p>
                 <p className="mt-0.5 flex items-center gap-1 text-[10px] text-muted-foreground">
                   <HarnessIcon harness={request.harness} className="size-3" />
@@ -80,7 +89,7 @@ export function ChatAttentionCards({ workspaces = [] }: { workspaces?: readonly 
                   e.stopPropagation();
                   attentionStore.markSeen(request.workspaceId, request.id);
                 }}
-                aria-label={`Dismiss the alert for ${nameOf(request.workspaceId)}`}
+                aria-label={`Dismiss the alert for ${name}`}
                 className="shrink-0 cursor-pointer rounded-sm p-1.5 -m-1.5 text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
               >
                 <X className="size-3.5" aria-hidden="true" />

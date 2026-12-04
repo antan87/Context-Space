@@ -76,7 +76,7 @@ describe('workspace places', () => {
     const area = boardPlacePath('beta', 'plan:own');
     const board = recordWorkspacePlace(chat, area, 200, 'Loose steps');
     expect(workspaceSwitchPath(archived, '/overview', board)).toBe(area);
-    expect(workspaceBackLabel(archived, '/overview', chat)).toBe('Back to: Overview');
+    expect(workspaceBackLabel(archived, '/overview', chat)).toBe('Back to: Record');
   });
 
   it('names the actual section and an Area only when its name is known', () => {

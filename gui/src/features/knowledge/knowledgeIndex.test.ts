@@ -28,7 +28,8 @@ describe('the words of the index entry', () => {
   });
 
   it('says how many are new only when some are', () => {
-    expect(knowledgeNewText(3)).toBe('3 new');
+    expect(knowledgeNewText(1)).toBe('1 new entry');
+    expect(knowledgeNewText(3)).toBe('3 new entries');
     expect(knowledgeNewText(0)).toBe('');
   });
 });

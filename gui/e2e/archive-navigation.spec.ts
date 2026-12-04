@@ -135,11 +135,12 @@ test('quick switch opens the archive record when its remembered place was a chat
   const dialog = page.getByRole('dialog', { name: 'Jump to a workspace or page' });
   const result = dialog.getByRole('group', { name: 'Recent' }).getByRole('option', { name: /Old invoice work/ });
   await expect(result).toContainText('Archived');
-  await expect(result).toContainText('Back to: Overview');
+  await expect.soft(result).toContainText('Back to: Record');
   await expect(result).toHaveAttribute('aria-selected', 'true');
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(/#\/workspaces\/old$/);
   await expect(archivedNotice(page)).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Record', exact: true })).toBeVisible();
   await expect(page.getByRole('region', { name: 'CLI Chat', exact: true })).toHaveCount(0);
 });
 

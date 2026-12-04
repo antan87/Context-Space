@@ -95,10 +95,10 @@ test.describe('desktop app', () => {
   // suite (Chromium against the built GUI), so we don't re-drive it here where
   // Electron-on-Windows cold-start timing makes nav clicks flaky.
   test('boots the backend and loads the dashboard shell', async () => {
-    // The slim rail has no visible brand. Configured installs land on Overview;
+    // The slim rail has no visible brand. Configured installs land on Home;
     // fresh installs show setup. Neither a blank page nor a backend error matches.
-    // The Overview greets by the time of day ("Good morning", "Good afternoon", "Good evening").
-    const dashboard = window.getByRole('heading', { level: 1, name: /^Good (morning|afternoon|evening)$/ });
+    // Home's page heading; the time-of-day greeting ("Good morning") sits under it.
+    const dashboard = window.getByRole('heading', { level: 1, name: 'Home', exact: true });
     const firstRunSetup = window.getByRole('heading', { level: 1, name: 'Set up ContextSpace', exact: true });
     await expect(dashboard.or(firstRunSetup).first()).toBeVisible({ timeout: 30_000 });
 

@@ -88,6 +88,7 @@ export function WorkspaceHeader({ workspaceId, title, branchName, mode, repoCoun
             onClick={copyBranch}
             className="group/branch hidden h-6 min-w-[6ch] max-w-[32ch] shrink-[3] items-center gap-1 rounded-md px-1 font-mono text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring sm:inline-flex"
             aria-label={copied ? 'Branch name copied' : `Copy branch name ${branchName}`}
+            title={branchName}
           >
             <span className="truncate">{branchName}</span>
             {copied ? <Check aria-hidden="true" size={12} className="shrink-0 text-[var(--state-done)]" /> : <Copy aria-hidden="true" size={12} className="shrink-0 opacity-0 transition-opacity group-hover/branch:opacity-100 group-focus-visible/branch:opacity-100" />}
@@ -111,7 +112,8 @@ export function WorkspaceHeader({ workspaceId, title, branchName, mode, repoCoun
           {!compact && (
             <Link
               to={`${base}/board`}
-              title={verificationTitle(verification)}
+              title={[verificationText(verification), verificationTitle(verification)].filter(Boolean).join(" · ")}
+              aria-label={verificationText(verification)}
               className={cn(
                 'relative grid size-6 place-items-center rounded-md transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring',
                 status === 'pass' ? 'text-[var(--state-done)]' : status === 'fail' ? 'text-[var(--state-reopened)]' : status === 'running' ? 'text-[var(--state-ai)]' : 'text-muted-foreground',
@@ -126,7 +128,7 @@ export function WorkspaceHeader({ workspaceId, title, branchName, mode, repoCoun
           )}
           {actions}
           <Menu>
-            <MenuTrigger aria-label={warnings.length > 0 ? `Workspace actions, ${warnings.length} ${warnings.length === 1 ? "warning" : "warnings"}` : "Workspace actions"} className="relative grid size-7 cursor-pointer place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
+            <MenuTrigger title="Workspace actions" aria-label={warnings.length > 0 ? `Workspace actions, ${warnings.length} ${warnings.length === 1 ? "warning" : "warnings"}` : "Workspace actions"} className="relative grid size-7 cursor-pointer place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
               <MoreVertical aria-hidden="true" size={14} />
               {warnings.length > 0 && <span aria-hidden="true" data-testid="menu-warning-dot" className="absolute right-1 top-1 size-1.5 rounded-full bg-[var(--state-needs)]" />}
             </MenuTrigger>

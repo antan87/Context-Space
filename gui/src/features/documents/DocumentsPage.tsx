@@ -1196,7 +1196,7 @@ export function DocumentsPage({
       >
         <DocMiniThumbnail kind={item.kind} />
         <div className="flex min-w-0 flex-col gap-1">
-          <span className="line-clamp-2 break-words text-sm font-semibold leading-5 text-foreground">
+          <span className="line-clamp-2 break-words text-sm font-semibold leading-5 text-foreground" title={item.title}>
             {item.title}
           </span>
           {item.excerpt && (
@@ -1228,7 +1228,7 @@ export function DocumentsPage({
         onClick={(event) => handleCardClick(item, event.currentTarget)}
         className={cn(CARD_SURFACE, 'flex min-w-0 flex-col gap-1 p-3')}
       >
-        <span className="line-clamp-2 break-words text-sm font-semibold leading-5 text-foreground">{item.title}</span>
+        <span className="line-clamp-2 break-words text-sm font-semibold leading-5 text-foreground" title={item.title}>{item.title}</span>
         <span className="flex items-center gap-1.5 text-xs leading-4 text-muted-foreground">
           <span className="min-w-0 truncate font-mono" title={label}>{label}</span>
           {ago && <span className="shrink-0 tabular-nums">· {ago}</span>}
@@ -1250,7 +1250,7 @@ export function DocumentsPage({
         onClick={(event) => handleCardClick(item, event.currentTarget)}
         className={cn(CARD_SURFACE, 'flex min-h-12 min-w-0 flex-col gap-1 p-3')}
       >
-        <span className="line-clamp-2 break-words text-sm font-semibold leading-5 text-foreground">{item.title}</span>
+        <span className="line-clamp-2 break-words text-sm font-semibold leading-5 text-foreground" title={item.title}>{item.title}</span>
         <span className="w-full truncate font-mono text-xs leading-4 text-muted-foreground" title={label}>{label}</span>
         {item.exact && <Pill>Exact match</Pill>}
       </button>
