@@ -116,7 +116,7 @@ describe('repository documents', () => {
   it('pins a repository-qualified or absolute exact match before other hits', async () => {
     const file = await put('docs/MIGRATION.md');
     await put('elsewhere.md', '# ledger-sdk/docs/MIGRATION.md');
-    const exact = { repo: 'ledger-sdk', path: 'docs/MIGRATION.md', exact: true };
+    const exact = { repo: 'ledger-sdk', repoPath: repo, path: 'docs/MIGRATION.md', exact: true };
     expect((await searchRepositoryDocuments(workspace, 'ledger-sdk/docs/MIGRATION.md')).items.map(item => item.exact)).toEqual([true, false]);
     expect((await searchRepositoryDocuments(workspace, file)).items).toMatchObject([exact]);
   });

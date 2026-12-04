@@ -75,7 +75,7 @@ import {
 
 import {
   documentRowKey, repositorySearchState, sameDocument,
-  type DocumentLocation, type DocumentRow, type RepositoryDocumentRow, type RepositorySearchResult,
+  repositoryDocumentSearch, type DocumentLocation, type DocumentRow, type RepositoryDocumentRow, type RepositorySearchResult,
 } from './repositoryDocuments.js';
 
 export interface DocumentsPageProps {
@@ -333,10 +333,8 @@ export function DocumentsPage({
   const documentsUrl = `/api/workspace/${encodeURIComponent(workspaceId)}/documents`;
   const currentRepoSearch = isSearching && searchTerm === debouncedTerm;
   const repoSearch = useQuery({
-    queryKey: ['workspace-files', workspaceId, 'repo-search', debouncedTerm],
-    queryFn: ({ signal }) => apiFetch<RepositorySearchResult>(`${documentsUrl}/repo-search?q=${encodeURIComponent(debouncedTerm)}`, { signal }),
+    ...repositoryDocumentSearch(workspaceId, debouncedTerm),
     enabled: listening && stateWorkspaceKey === workspaceKey && currentRepoSearch,
-    retry: false,
   });
   const repoSearchData = currentRepoSearch ? repoSearch.data : undefined;
   const repoSearchStatus = repositorySearchState(currentRepoSearch, repoSearch.isError, repoSearchData);

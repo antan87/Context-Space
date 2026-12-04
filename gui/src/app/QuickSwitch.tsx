@@ -1,10 +1,23 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { ArrowRight, FolderGit2, Search, X } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import { ArrowRight, FileText, FolderGit2, Search, X } from 'lucide-react';
 import type { Feature } from '../types.js';
+import { apiFetch } from '../lib/api/client.js';
+import { parseWorkspacePath } from '../features/chat/chatRoute.js';
+import { cleanDocumentCatalog, documentCatalogKey } from '../features/documents/documentsCatalog.js';
+import { documentRowKey, repositoryDocumentSearch } from '../features/documents/repositoryDocuments.js';
+import type { ReferenceTarget } from '../features/workspace-shell/openRequests.js';
+import { openReferenceTarget } from '../features/workspace-shell/useOpenFileReference.js';
 import { workspaceBackLabel, type WorkspacePlaces } from '../features/workspace-shell/workspacePlaces.js';
 import { isArchivedWorkspace, jumpTargets, matchesJumpQuery, recentWorkspaces } from './workspaceList.js';
+import { jumpFileResults } from './jumpToFiles.js';
 import { QUICK_SWITCH_OPEN_EVENT, openQuickSwitch } from './quickSwitchEvents.js';
+
+type JumpAction = { id: string; title: string; detail: string } & (
+  | { route: string; back?: string }
+  | { target: ReferenceTarget; fullPath: string }
+);
 
 /** The full sidebar's "Jump to…" field. It only asks; the one QuickSwitch mounted in the sidebar answers. */
 export function QuickSwitchField() {
@@ -32,11 +45,60 @@ export function QuickSwitch({ workspaces, places, statusOf, onOpen, fallbackFocu
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const [query, setQuery] = useState('');
-  const [active, setActive] = useState(0);
+  const [opened, setOpened] = useState(false);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [debouncedTerm, setDebouncedTerm] = useState('');
+  const workspaceRoute = parseWorkspacePath(pathname);
+  const workspace = workspaces.find((entry) => entry.branchName === workspaceRoute?.workspace);
+  const workspaceId = workspace?.branchName ?? '';
+  const fileTerm = opened && workspaceId ? query.trim() : '';
+  useEffect(() => {
+    if (!fileTerm) return;
+    const timeout = setTimeout(() => setDebouncedTerm(fileTerm), 250);
+    return () => clearTimeout(timeout);
+  }, [fileTerm]);
+
+  const catalog = useQuery({
+    queryKey: documentCatalogKey(workspaceId),
+    queryFn: async ({ signal }) => cleanDocumentCatalog(await apiFetch<unknown>(
+      `/api/workspace/${encodeURIComponent(workspaceId)}/documents/catalog`,
+      { signal },
+    )),
+    enabled: Boolean(fileTerm),
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
+  // Leave the previous query key immediately, even during the debounce.
+  const repoTerm = fileTerm === debouncedTerm ? fileTerm : '';
+  const repository = useQuery({
+    ...repositoryDocumentSearch(workspaceId, repoTerm),
+    enabled: Boolean(repoTerm),
+    refetchOnWindowFocus: false,
+  });
+  const fileActions = jumpFileResults(catalog.data, repoTerm ? repository.data?.items ?? [] : [], fileTerm, workspace?.workspacePath ?? '')
+    .map((item): JumpAction => {
+      const repo = 'repo' in item ? item : undefined;
+      return {
+        id: `file:${workspaceId}:${documentRowKey(item)}`,
+        title: item.title,
+        detail: repo ? `${repo.repo} · ${item.path}` : item.path,
+        fullPath: repo ? `${repo.repo}/${item.path}` : item.path,
+        target: {
+          file: item.path,
+          viewer: 'reader',
+          origin: repo
+            ? { kind: 'repository', repoName: repo.repo, repoPath: repo.repoPath }
+            : { kind: 'workspace', workspacePath: workspace?.workspacePath ?? '' },
+        },
+      };
+    });
+
   const targets = jumpTargets(workspaces, pathname, places);
   const recent = query.trim() ? [] : recentWorkspaces(targets, places, 6);
   const recentRoutes = new Set(recent.map((target) => target.route));
   const recentActions = recent.map(({ title, workspace, route }) => ({
+    id: route,
     title,
     detail: `${isArchivedWorkspace(workspace) ? 'Archived · ' : ''}${statusOf(workspace.branchName, workspace.id)}`,
     back: workspaceBackLabel(workspace, pathname, places),
@@ -52,21 +114,31 @@ export function QuickSwitch({ workspaces, places, statusOf, onOpen, fallbackFocu
     { title: 'Settings', detail: 'Make this space yours', route: '/settings' },
   ].filter((action) => !recentRoutes.has(action.route) && matchesJumpQuery(
     `${action.title} ${action.detail} ${'description' in action ? action.description ?? '' : ''}`, query,
-  ));
-  const actions = [...recentActions, ...otherActions];
-  const current = Math.min(active, Math.max(actions.length - 1, 0));
+  )).map((action) => ({ ...action, id: action.route }));
+  const actions: JumpAction[] = [...recentActions, ...otherActions, ...fileActions];
+  const current = Math.max(0, actions.findIndex((action) => action.id === activeId));
+  const selected = actions[current];
+  // Retain even the initially highlighted row if a later exact match moves ahead of it.
+  if (selected && selected.id !== activeId) setActiveId(selected.id);
   function open() {
     opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     onOpen?.();
     setQuery('');
-    setActive(0);
+    setActiveId(null);
+    setOpened(true);
     dialog.current?.showModal();
     if (results.current) results.current.scrollTop = 0;
     input.current?.focus();
   }
-  function choose(route: string) {
+  function choose(action: JumpAction) {
     dialog.current?.close();
-    navigate(route);
+    if ('route' in action) {
+      navigate(action.route);
+      return;
+    }
+    const from = opener.current;
+    opener.current = null; // The reader takes focus when it opens.
+    openReferenceTarget(workspaceId, action.target, undefined, from, workspaceRoute?.section === 'board' ? undefined : navigate);
   }
   // Effect events always see the latest props (onOpen), which a listener added once would not.
   const onKey = useEffectEvent((event: KeyboardEvent) => {
@@ -89,39 +161,52 @@ export function QuickSwitch({ workspaces, places, statusOf, onOpen, fallbackFocu
   }, []);
   useEffect(() => {
     if (dialog.current?.open) document.getElementById(`quick-result-${current}`)?.scrollIntoView({ block: 'nearest' });
-  }, [current]);
+  }, [current, selected?.id]);
 
-  function renderAction(action: { title: string; detail: string; route: string; back?: string }, index: number) {
+  function renderAction(action: JumpAction, index: number) {
+    const file = 'target' in action;
+    const back = 'back' in action ? action.back : undefined;
+    const Glyph = file ? FileText : FolderGit2;
     return (
       <div
-        key={action.route}
+        key={action.id}
         id={`quick-result-${index}`}
         role="option"
         aria-selected={index === current}
-        onMouseMove={() => setActive(index)}
-        onClick={() => choose(action.route)}
+        onMouseMove={() => setActiveId(action.id)}
+        onClick={() => choose(action)}
         className={`flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2 ${index === current ? 'bg-accent text-accent-foreground' : ''}`}
       >
-        <FolderGit2 size={17} aria-hidden="true" className="shrink-0 text-primary" />
-        <div className={'grid min-w-0 flex-1 items-center gap-x-3 ' + (action.back ? 'sm:grid-cols-[minmax(0,1fr)_minmax(0,42%)]' : '')}>
+        <Glyph size={17} aria-hidden="true" className="shrink-0 text-primary" />
+        <div className={'grid min-w-0 flex-1 items-center gap-x-3 ' + (back ? 'sm:grid-cols-[minmax(0,1fr)_minmax(0,42%)]' : '')}>
           <div className="min-w-0">
             <div className="line-clamp-2 wrap-anywhere text-sm font-medium">{action.title}</div>
-            <div className="mt-0.5 truncate text-xs text-muted-foreground">{action.detail}</div>
+            <div title={file ? action.fullPath : undefined} className="mt-0.5 truncate text-xs text-muted-foreground">{action.detail}</div>
           </div>
-          {action.back && <div className="mt-0.5 wrap-anywhere text-xs text-muted-foreground sm:mt-0 sm:text-right">{action.back}</div>}
+          {back && <div className="mt-0.5 wrap-anywhere text-xs text-muted-foreground sm:mt-0 sm:text-right">{back}</div>}
         </div>
-        {!action.back && <ArrowRight size={14} aria-hidden="true" className="shrink-0" />}
+        {!back && <ArrowRight size={14} aria-hidden="true" className="shrink-0" />}
       </div>
     );
   }
 
   return <>
-    <dialog ref={dialog} aria-labelledby="quick-switch-title" onClose={() => { if (opener.current && !opener.current.isConnected) fallbackFocus?.()?.focus(); }} className="context-switch m-auto w-[min(640px,calc(100vw-32px))] overflow-hidden rounded-2xl border border-border bg-popover p-0 text-popover-foreground shadow-2xl" onClick={(e) => { if (e.target === dialog.current) { const box = e.currentTarget.getBoundingClientRect(); if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom) dialog.current.close(); } }}>
+    <dialog ref={dialog} aria-labelledby="quick-switch-title" onClose={() => {
+      if (dialog.current?.open) return;
+      setOpened(false);
+      if (opener.current && !opener.current.isConnected) fallbackFocus?.()?.focus();
+    }} className="context-switch m-auto w-[min(640px,calc(100vw-32px))] overflow-hidden rounded-2xl border border-border bg-popover p-0 text-popover-foreground shadow-2xl" onClick={(e) => { if (e.target === dialog.current) { const box = e.currentTarget.getBoundingClientRect(); if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom) dialog.current.close(); } }}>
       <h2 id="quick-switch-title" className="sr-only">Jump to a workspace or page</h2>
-      <div className="flex items-center gap-3 border-b border-border px-5 has-[input:focus-visible]:ring-2 has-[input:focus-visible]:ring-inset has-[input:focus-visible]:ring-ring"><Search size={18} className="text-primary" /><input ref={input} value={query} onChange={(e) => { setQuery(e.target.value); setActive(0); }} onKeyDown={(e) => {
-        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setActive(actions.length ? (current + (e.key === 'ArrowDown' ? 1 : -1) + actions.length) % actions.length : 0); }
-        if (e.key === 'Enter' && actions[current]) { e.preventDefault(); choose(actions[current].route); }
-      }} role="combobox" aria-expanded="true" aria-controls="quick-results" aria-autocomplete="list" aria-activedescendant={actions[current] ? `quick-result-${current}` : undefined} aria-label="Search pages and workspaces" placeholder="Where do you want to go?" className="h-16 min-w-0 flex-1 bg-transparent text-sm outline-none" /><button onClick={() => dialog.current?.close()} aria-label="Close search" className="grid size-7 place-items-center rounded text-muted-foreground hover:bg-accent"><X size={17} /></button></div>
+      <div className="flex items-center gap-3 border-b border-border px-5 has-[input:focus-visible]:ring-2 has-[input:focus-visible]:ring-inset has-[input:focus-visible]:ring-ring"><Search size={18} className="text-primary" /><input ref={input} value={query} onChange={(e) => { setQuery(e.target.value); setActiveId(null); }} onKeyDown={(e) => {
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          if (actions.length) {
+            const next = (current + (e.key === 'ArrowDown' ? 1 : -1) + actions.length) % actions.length;
+            setActiveId(actions[next].id);
+          }
+        }
+        if (e.key === 'Enter' && selected) { e.preventDefault(); choose(selected); }
+      }} role="combobox" aria-expanded="true" aria-controls="quick-results" aria-autocomplete="list" aria-activedescendant={actions[current] ? `quick-result-${current}` : undefined} aria-label={workspace ? "Search pages, workspaces and files" : "Search pages and workspaces"} placeholder="Where do you want to go?" className="h-16 min-w-0 flex-1 bg-transparent text-sm outline-none" /><button onClick={() => dialog.current?.close()} aria-label="Close search" className="grid size-7 place-items-center rounded text-muted-foreground hover:bg-accent"><X size={17} /></button></div>
       <div ref={results} id="quick-results" role="listbox" aria-label="Destinations" className="max-h-[min(400px,60vh)] overflow-y-auto p-2">
         {recentActions.length > 0 && (
           <div role="group" aria-labelledby="quick-recent-title">
@@ -130,6 +215,14 @@ export function QuickSwitch({ workspaces, places, statusOf, onOpen, fallbackFocu
           </div>
         )}
         {otherActions.map((action, index) => renderAction(action, recentActions.length + index))}
+        {fileActions.length > 0 && (
+          <div role="group" aria-labelledby="quick-files-title">
+            <div id="quick-files-title" className="truncate px-3 pb-1 pt-1.5 text-xs font-semibold text-muted-foreground">
+              Files in {workspace?.name || workspaceId}
+            </div>
+            {fileActions.map((action, index) => renderAction(action, recentActions.length + otherActions.length + index))}
+          </div>
+        )}
         {!actions.length && <p className="p-8 text-center text-sm text-muted-foreground">No results. Try a workspace name or “Settings”.</p>}
       </div>
       <div className="border-t border-border px-5 py-3 text-xs text-muted-foreground">↑ ↓ to navigate · Enter to open · Esc to close</div>

@@ -14,12 +14,13 @@ import { useElementWidth } from '../../lib/useElementWidth.js';
 import { usePageVisible } from '../../lib/usePageVisible.js';
 import { useConfig } from '../../lib/api/queries.js';
 import type { Feature } from '../../types.js';
-import { Button } from '../../components/ui/button.js';
-import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from '../../components/ui/menu.js';
+import { Button, Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from '../../design/index.js';
 import { usePaneHotkey } from '../terminal/usePaneHotkey.js';
 import { codeRequests, invalidateReferenceIntent, referenceRequestIsCurrent, useCodeRequest, type CodeRequest, type ReferenceTarget, type RepoFile } from '../workspace-shell/openRequests.js';
 import { openReferenceTarget } from '../workspace-shell/useOpenFileReference.js';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { parseWorkspacePath } from '../chat/chatRoute.js';
+import { inferKindFromPath } from '../documents/documentsCatalog.js';
 import { CommitReviewPanel } from './CommitReviewPanel.js';
 import { FinishPanel } from './FinishPanel.js';
 import { ChangesetSymbolNavigator } from './ChangesetSymbolNavigator.js';
@@ -141,6 +142,7 @@ export function CodeSection(props: CodeSectionProps) {
   const { ws, active, showToast } = props;
   const workspace = ws.branchName;
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   const base = `/api/workspace/${encodeURIComponent(workspace)}`;
   const config = useConfig().data?.config;
   const defaultEditor = config?.defaultEditor;
@@ -944,6 +946,8 @@ export function CodeSection(props: CodeSectionProps) {
   ) : tree;
   const fileName = selection?.file.split('/').at(-1) ?? '';
   const fileFolder = selection ? selection.file.slice(0, selection.file.length - fileName.length) : '';
+  const canReadRendered = selectedEntry && selectedEntry.type !== 'deleted' && selectedEntry.type !== 'unchanged'
+    && inferKindFromPath(selectedEntry.file) === 'markdown';
 
   return (
     <section ref={setSectionElement} tabIndex={-1} aria-label="Workspace code" className="flex h-full min-h-0 min-w-0 flex-col bg-background outline-hidden">
@@ -1140,11 +1144,22 @@ export function CodeSection(props: CodeSectionProps) {
                     <Button size="xs" variant="ghost" className="size-6 p-0" disabled={currentIndex === 0} aria-label="Previous file" aria-keyshortcuts="Alt+ArrowUp" title="Previous file (Alt+↑)" onClick={() => step(-1)}>
                       <ChevronLeft className="size-3.5" />
                     </Button>
-                    <span className="min-w-10 text-center text-[11px] tabular-nums text-muted-foreground">{currentIndex >= 0 ? currentIndex + 1 : '–'} / {ordered.length}</span>
+                    <span className="min-w-10 text-center text-xs tabular-nums text-muted-foreground">{currentIndex >= 0 ? currentIndex + 1 : '–'} / {ordered.length}</span>
                     <Button size="xs" variant="ghost" className="size-6 p-0" disabled={currentIndex === ordered.length - 1} aria-label="Next file" aria-keyshortcuts="Alt+ArrowDown" title="Next file (Alt+↓)" onClick={() => step(1)}>
                       <ChevronRight className="size-3.5" />
                     </Button>
                   </div>
+                )}
+                {canReadRendered && (
+                  <Button size="xs" variant="ghost" className="h-6 shrink-0 whitespace-nowrap text-xs" onClick={(event) => {
+                    openReferenceTarget(workspace, {
+                      file: selection.file,
+                      viewer: 'reader',
+                      origin: { kind: 'repository', repoName: selection.repoName, repoPath: selection.repoPath },
+                    }, undefined, event.currentTarget, parseWorkspacePath(pathname)?.section === 'board' ? undefined : navigate);
+                  }}>
+                    Read rendered
+                  </Button>
                 )}
                 <div className="flex shrink-0 items-center gap-0.5">{fontControls}</div>
                 <Button size="xs" variant="ghost" className="size-6 p-0" title={`Open in ${editorLabel}`} aria-label={`Open in ${editorLabel}`}

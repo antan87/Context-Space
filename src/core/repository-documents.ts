@@ -24,6 +24,7 @@ interface Candidate {
 }
 interface RepositoryDocument extends DocumentCatalogItem {
   repo: string;
+  repoPath: string;
   exact: boolean;
 }
 
@@ -81,7 +82,7 @@ async function readCandidate({ repo, file, kind }: Candidate, exact: boolean): P
         ? await readDocumentHeadMetadata(handle, kind, file)
         : { title: humanizeDocumentFilename(file) };
       return {
-        repo: repo.repoName, path: file, name: path.posix.basename(file),
+        repo: repo.repoName, repoPath: repo.repoPath, path: file, name: path.posix.basename(file),
         folder: file.includes('/') ? path.posix.dirname(file) : '',
         kind, title, size, modifiedAt, exact, excerpt: '', evidence: false, editable: false,
       };
