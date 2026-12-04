@@ -8,7 +8,7 @@
 import type { WorkspaceContext } from '../types.js';
 import { findInterRepoDependencies } from '../analyzers/detect-deps.js';
 import { isInPlace } from '../utils/feature.js';
-import { getConventionalTestCommands } from '../utils/test-command.js';
+import { resolveTestCommand, workspaceTestCommand } from '../utils/test-command.js';
 import { renderFreshnessBanner } from '../core/generation-lock.js';
 import { PRIMARY_KNOWLEDGE_FILE, PRIMARY_PLAN_FILE, CLI_NAME } from '../core/constants.js';
 import { resolveActiveDomainRules } from '../core/domain-packs.js';
@@ -30,6 +30,16 @@ async function explainSkillWanted(workspacePath?: string): Promise<boolean> {
 }
 
 /** How a repo relates to its siblings in this workspace. */
+
+/**
+ * A command as inline code in a GitHub-flavoured Markdown table cell. Only `|` needs escaping there: the table
+ * splits on unescaped pipes before inline parsing, and other backslashes inside a code span are shown as they
+ * are, so escaping them would double every backslash in, say, a Windows path.
+ */
+function tableCode(command: string): string {
+  return '`' + command.replace(/\r?\n/g, ' ').split('|').join('\\|') + '`';
+}
+
 export interface RepoRelations {
   /** Workspace repos this one depends on. */
   dependsOn: string[];
@@ -155,13 +165,10 @@ export async function buildContextContent(ctx: WorkspaceContext, workspacePath =
   const ordered = orderReposByDependency(repos, relations);
 
   // One row per repo: where it is, how to check it, and who it is tied to.
-  const rows = ordered.map((repo) => {
-    const a = analysis?.get(repo.path);
+  const rows = await Promise.all(ordered.map(async (repo) => {
     const rel = relations.get(repo.name);
-    const verifyCommands = a ? getConventionalTestCommands(a) : [];
-    const verify = verifyCommands.length > 0
-      ? verifyCommands.map((cmd) => '`' + cmd + '`').join(', ')
-      : '—';
+    const test = await resolveTestCommand(repo.path, workspaceTestCommand(feature, repo.name));
+    const verify = test ? tableCode(test.command) : 'no test command found';
 
     // In-place repos can each sit on a different branch, which is worth stating.
     // Repos dynamically isolated into dedicated worktrees show their worktree path.
@@ -181,7 +188,7 @@ export async function buildContextContent(ctx: WorkspaceContext, workspacePath =
     if (rel?.consumedBy.length) ties.push(`used by ${rel.consumedBy.map((n) => '`' + n + '`').join(', ')}`);
 
     return `| \`${repo.name}\` | ${location} | ${verify} | ${ties.join('; ') || '—'} |`;
-  });
+  }));
 
   // The earliest repo something actually builds on — and it names what. The
   // previous test was "does any repo anywhere have a dependency", which pointed

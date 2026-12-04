@@ -7,6 +7,7 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { globby } from 'globby';
+import { findPythonTestMarker } from './python.js';
 
 import type { TechStack, Language, Framework, ProjectType } from '../types.js';
 
@@ -39,7 +40,7 @@ export async function detectTechStack(repoPath: string): Promise<TechStack> {
       '**/tsconfig.json',
       '**/*.csproj',
       '**/*.sln',
-      '**/requirements.txt',
+      '**/requirements*.txt',
       '**/pyproject.toml',
       '**/setup.py',
       '**/go.mod',
@@ -139,10 +140,10 @@ export async function detectTechStack(repoPath: string): Promise<TechStack> {
 
     // ── Python ────────────────────────────────────────────────────────
     const pyprojectTomls = fileMap.get('pyproject.toml') || [];
-    const requirementsTxts = fileMap.get('requirements.txt') || [];
+    const requirementsTxts = files.filter((file) => /^requirements.*\.txt$/.test(path.basename(file)));
     const setupPys = fileMap.get('setup.py') || [];
 
-    if (pyprojectTomls.length > 0 || requirementsTxts.length > 0 || setupPys.length > 0) {
+    if (pyprojectTomls.length > 0 || requirementsTxts.length > 0 || setupPys.length > 0 || await findPythonTestMarker(repoPath)) {
       languages.add('python');
 
       for (const reqFile of [...requirementsTxts, ...pyprojectTomls]) {

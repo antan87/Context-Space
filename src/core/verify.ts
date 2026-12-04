@@ -22,16 +22,10 @@ import { loadFeatureConfig, resolveRepoInfos } from './workspace.js';
 import { resolveFeatureRepoPath } from '../utils/feature.js';
 import { getRepoStatus } from '../utils/multi-git.js';
 import { recordVerificationReport } from './workspace-state.js';
-import { resolveActiveDomainRules, getDomainPack } from './domain-packs.js';
+import { resolveTestCommand, workspaceTestCommand, type ConfiguredTestCommand, type VerifyCommandSpec } from '../utils/test-command.js';
+import { isPythonBytecode } from '../utils/build-artifacts.js';
 import { toErrorMessage } from '../utils/errors.js';
 import { assertWorkspaceActive } from './archive-guard.js';
-
-export interface VerifyCommandSpec {
-  command: string;
-  args: string[];
-  runner: string;
-  followingCommands?: VerifyCommandSpec[];
-}
 
 export interface VerifyRepoOptions {
   filter?: string;
@@ -44,163 +38,6 @@ export interface VerifyRepoOptions {
 export interface VerifyWorkspaceOptions extends VerifyRepoOptions {
   repoName?: string;
   tag?: string;
-}
-
-/**
- * Checks whether a file exists at the given path.
- */
-async function fileExists(filePath: string): Promise<boolean> {
-  try {
-    await fs.access(filePath);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** Parse literal arguments and && chains without invoking a shell. */
-function parseVerificationCommands(input: string): VerifyCommandSpec[] {
-  const commands: VerifyCommandSpec[] = [];
-  let args: string[] = [];
-  let token = '';
-  let started = false;
-  let quote: string | undefined;
-  const finishToken = () => {
-    if (started) args.push(token);
-    token = '';
-    started = false;
-  };
-  const finishCommand = () => {
-    finishToken();
-    if (!args.length || !args[0]) throw new Error('Empty verification command.');
-    commands.push({ command: args[0], args: args.slice(1), runner: 'custom' });
-    args = [];
-  };
-  for (let i = 0; i < input.length; i++) {
-    const char = input[i]!;
-    const next = input[i + 1];
-    if (char === '\\' && quote !== "'" && next &&
-      (next === '"' || next === '\\' || (!quote && /[\s'&]/.test(next)))) {
-      token += next;
-      started = true;
-      i++;
-    } else if (quote) {
-      if (char === quote) quote = undefined;
-      else token += char;
-    } else if (char === '"' || char === "'") {
-      quote = char;
-      started = true;
-    } else if (/\s/.test(char)) {
-      finishToken();
-    } else if (char === '&' && next === '&') {
-      finishCommand();
-      i++;
-    } else if (/[|;&<>]/.test(char)) {
-      throw new Error('Verification commands support literal arguments and &&; use a script for other shell operators.');
-    } else {
-      token += char;
-      started = true;
-    }
-  }
-  if (quote) throw new Error('Unterminated quote in verification command.');
-  finishCommand();
-  return commands;
-}
-
-/**
- * Detects the appropriate test command and runner for a repository path.
- */
-export async function detectTestCommand(
-  repoPath: string,
-  preferredCommand?: string,
-): Promise<VerifyCommandSpec | null> {
-  if (preferredCommand && preferredCommand.trim()) {
-    const [first, ...followingCommands] = parseVerificationCommands(preferredCommand.trim());
-    return followingCommands.length ? { ...first!, followingCommands } : first!;
-  }
-
-  // 1. Node.js / JavaScript / TypeScript
-  const pkgPath = path.join(repoPath, 'package.json');
-  if (await fileExists(pkgPath)) {
-    try {
-      const raw = await fs.readFile(pkgPath, 'utf-8');
-      const pkg = JSON.parse(raw);
-      if (pkg.scripts && typeof pkg.scripts.test === 'string') {
-        if (await fileExists(path.join(repoPath, 'pnpm-lock.yaml'))) {
-          return { command: 'pnpm', args: ['test'], runner: 'pnpm' };
-        }
-        if (await fileExists(path.join(repoPath, 'yarn.lock'))) {
-          return { command: 'yarn', args: ['test'], runner: 'yarn' };
-        }
-        if (
-          (await fileExists(path.join(repoPath, 'bun.lockb'))) ||
-          (await fileExists(path.join(repoPath, 'bun.lock')))
-        ) {
-          return { command: 'bun', args: ['test'], runner: 'bun' };
-        }
-        return { command: 'npm', args: ['test'], runner: 'npm' };
-      }
-    } catch {
-      // Ignore parse failure; continue detection
-    }
-  }
-
-  // 2. Rust
-  if (await fileExists(path.join(repoPath, 'Cargo.toml'))) {
-    return { command: 'cargo', args: ['test'], runner: 'cargo' };
-  }
-
-  // 3. Go
-  if (await fileExists(path.join(repoPath, 'go.mod'))) {
-    return { command: 'go', args: ['test', './...'], runner: 'go' };
-  }
-
-  // 4. Python
-  if (
-    (await fileExists(path.join(repoPath, 'pytest.ini'))) ||
-    (await fileExists(path.join(repoPath, 'pyproject.toml'))) ||
-    (await fileExists(path.join(repoPath, 'setup.cfg'))) ||
-    (await fileExists(path.join(repoPath, 'tests')))
-  ) {
-    return { command: 'pytest', args: [], runner: 'pytest' };
-  }
-
-  // 5. Makefile
-  const makefilePath = path.join(repoPath, 'Makefile');
-  if (await fileExists(makefilePath)) {
-    try {
-      const makeContent = await fs.readFile(makefilePath, 'utf-8');
-      if (/^test\s*:/m.test(makeContent)) {
-        return { command: 'make', args: ['test'], runner: 'make' };
-      }
-    } catch {
-      // Ignore
-    }
-  }
-
-  // 6. Java (Maven / Gradle)
-  if (await fileExists(path.join(repoPath, 'pom.xml'))) {
-    return { command: 'mvn', args: ['test'], runner: 'maven' };
-  }
-  if (
-    (await fileExists(path.join(repoPath, 'build.gradle'))) ||
-    (await fileExists(path.join(repoPath, 'build.gradle.kts')))
-  ) {
-    const hasWrapper = await fileExists(path.join(repoPath, 'gradlew'));
-    return { command: hasWrapper ? './gradlew' : 'gradle', args: ['test'], runner: 'gradle' };
-  }
-
-  // 7. .NET / C#
-  try {
-    const entries = await fs.readdir(repoPath);
-    if (entries.some((e) => e.endsWith('.sln') || e.endsWith('.csproj'))) {
-      return { command: 'dotnet', args: ['test'], runner: 'dotnet' };
-    }
-  } catch {
-    // Ignore
-  }
-
-  return null;
 }
 
 /**
@@ -235,8 +72,8 @@ export interface RepositorySnapshot {
   dirtyFiles: string[];
   fingerprint: string;
   /**
-   * Git tree hash of the working tree as it is (tracked edits plus untracked,
-   * non-ignored files). Unlike `fingerprint` it survives committing the same
+   * Git tree hash of the tested files (tracked edits plus untracked files,
+   * excluding Gitignored files and generated bytecode). It survives committing the same
    * content, so evidence stays fresh when tested changes are committed as-is.
    */
   contentTree: string;
@@ -244,9 +81,9 @@ export interface RepositorySnapshot {
 
 /**
  * Hashes the working tree into a Git tree object using a throwaway index, so
- * the user's real index (their staging) is never read or modified.
+ * the user's staged changes are never modified.
  */
-export async function captureContentTree(repoPath: string): Promise<string> {
+async function captureContentTree(repoPath: string, ignored: string[]): Promise<string> {
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'contextspace-tree-'));
   const env = { ...process.env, GIT_INDEX_FILE: path.join(scratch, 'index') };
   try {
@@ -258,7 +95,15 @@ export async function captureContentTree(repoPath: string): Promise<string> {
     } catch {
       await execa('git', ['read-tree', 'HEAD'], { cwd: repoPath, env });
     }
-    await execa('git', ['add', '-A', '--', '.'], { cwd: repoPath, env });
+    if (ignored.length) {
+      // Only exclude untracked paths, keeping tracked bytecode in the proof.
+      const pathspecs = ['.', ...ignored.map((file) => `:(exclude,literal)${file}`)];
+      await execa('git', ['add', '-A', '--pathspec-from-file=-', '--pathspec-file-nul'], {
+        cwd: repoPath, env, input: pathspecs.join('\0') + '\0',
+      });
+    } else {
+      await execa('git', ['add', '-A', '--', '.'], { cwd: repoPath, env });
+    }
     const { stdout } = await execa('git', ['write-tree'], { cwd: repoPath, env });
     const tree = stdout.trim();
     if (!tree) throw new Error('Cannot hash the working tree.');
@@ -276,19 +121,25 @@ export async function captureRepositorySnapshot(repoPath: string): Promise<Repos
   const { stdout } = await execa('git', ['rev-parse', 'HEAD'], { cwd: repoPath });
   const headSha = stdout.trim();
   if (!headSha) throw new Error('Cannot determine the repository HEAD.');
-  const status = await getRepoStatus(repoPath);
+  const status = await getRepoStatus(repoPath, { readOnly: true });
   // getRepoStatus intentionally returns a fallback for display callers. A gate must fail closed.
   if (status.summary?.startsWith('Error:')) throw new Error(status.summary);
   const { stdout: diff } = await execa('git', ['diff', '--binary', '--no-ext-diff', '--no-textconv', 'HEAD', '--'], { cwd: repoPath });
-  const hash = createHash('sha256').update(diff).update(JSON.stringify(status.files));
-  for (const file of status.files.filter((file) => file.code === '??')) {
+  const ignoredPaths: string[] = [];
+  const files = status.files.filter((file) => {
+    if (file.code !== '??' || !isPythonBytecode(file.path)) return true;
+    ignoredPaths.push(file.path);
+    return false;
+  });
+  const hash = createHash('sha256').update(diff).update(JSON.stringify(files));
+  for (const file of files.filter((file) => file.code === '??')) {
     hash.update(file.path).update(await fs.readFile(path.join(repoPath, file.path)));
   }
-  const contentTree = await captureContentTree(repoPath);
+  const contentTree = await captureContentTree(repoPath, ignoredPaths);
   return {
     headSha,
-    clean: !status.hasChanges,
-    dirtyFiles: status.files.map((file) => file.path),
+    clean: files.length === 0,
+    dirtyFiles: files.map((file) => file.path),
     fingerprint: hash.digest('hex'),
     contentTree,
   };
@@ -301,6 +152,7 @@ export async function verifyRepo(
   repoPath: string,
   repoName: string,
   options: VerifyRepoOptions = {},
+  configured?: ConfiguredTestCommand,
 ): Promise<RepoVerificationReport> {
   const verifiedAt = new Date().toISOString();
   let headSha = 'unknown';
@@ -317,8 +169,9 @@ export async function verifyRepo(
     snapshotError = `Cannot verify repository state: ${error instanceof Error ? error.message : String(error)}`;
   }
 
-  const spec = await detectTestCommand(repoPath, options.command);
-  if (!spec) {
+  const override = configured ?? (options.command ? { command: options.command, source: 'command-line override' } : undefined);
+  const selection = await resolveTestCommand(repoPath, override);
+  if (!selection) {
     return {
       repoName,
       repoPath,
@@ -335,15 +188,17 @@ export async function verifyRepo(
     };
   }
 
-  const commands = [spec, ...(spec.followingCommands ?? [])].map((command) => ({
+  const commands = selection.specs.map((command) => ({
     ...command, args: buildArgsWithFilter(command, options.filter),
   }));
-  const fullCommandStr = commands.map((command) => `${command.command} ${command.args.join(' ')}`.trim()).join(' && ');
+  const fullCommandStr = options.filter?.trim()
+    ? commands.map((command) => [command.command, ...command.args].join(' ')).join(' && ')
+    : selection.command;
   const startTime = Date.now();
   const timeoutMs = options.timeoutMs ?? 300_000;
 
   try {
-    let result: { exitCode?: number; timedOut?: boolean; stdout?: string; stderr?: string } = {};
+    let result: { exitCode?: number; timedOut?: boolean; stdout?: string; stderr?: string; shortMessage?: string } = {};
     let stdout = '';
     let stderr = '';
     for (const command of commands) {
@@ -356,7 +211,10 @@ export async function verifyRepo(
         cwd: repoPath,
         reject: false,
         timeout: remainingMs,
-        env: { ...process.env, CI: 'true', ...(options.env ?? {}) },
+        env: {
+          ...process.env, CI: 'true', ...options.env,
+          ...(command.runner === 'pytest' ? { PYTHONDONTWRITEBYTECODE: '1' } : {}),
+        },
       });
       stdout = [stdout, result.stdout].filter(Boolean).join('\n').slice(-10000);
       stderr = [stderr, result.stderr].filter(Boolean).join('\n').slice(-10000);
@@ -379,6 +237,7 @@ export async function verifyRepo(
     const durationMs = Date.now() - startTime;
     const exitCode = result.exitCode ?? (result.timedOut ? 124 : 1);
 
+    const executionError = !result.timedOut && result.exitCode === undefined ? result.shortMessage : undefined;
     let status: VerificationStatus;
     if (result.timedOut) {
       status = 'timeout';
@@ -393,6 +252,7 @@ export async function verifyRepo(
       repoPath,
       status,
       command: fullCommandStr,
+      commandSource: selection.source,
       exitCode,
       headSha,
       clean,
@@ -401,7 +261,7 @@ export async function verifyRepo(
       fingerprint: proofError ? undefined : before?.fingerprint,
       contentTree: proofError ? undefined : before?.contentTree,
       durationMs,
-      error: proofError,
+      error: exitCode === 0 ? proofError : executionError,
       stdout: stdout || undefined,
       stderr: stderr || undefined,
       verifiedAt,
@@ -413,6 +273,7 @@ export async function verifyRepo(
       repoPath,
       status: 'fail',
       command: fullCommandStr,
+      commandSource: selection.source,
       exitCode: 1,
       headSha,
       clean,
@@ -451,26 +312,10 @@ export async function verifyWorkspace(
     throw new Error(`Repository "${options.repoName}" not found in workspace.`);
   }
 
-  const domainRules = resolveActiveDomainRules(feature.organizationId, feature.domainPacks ?? []);
-  let domainVerifyCmd: string | undefined = undefined;
-  if (options.tag) {
-    const pack = getDomainPack(options.tag);
-    if (!pack) {
-      throw new Error(`Category / tag pack "${options.tag}" not found.`);
-    }
-    domainVerifyCmd = pack.verifyCommand;
-  } else if (domainRules.compositeVerifyCommand) {
-    domainVerifyCmd = domainRules.compositeVerifyCommand;
-  }
-
   const repoReports: RepoVerificationReport[] = [];
   for (const target of targets) {
-    const customCommand =
-      options.command ?? domainVerifyCmd ?? feature.resumption?.verifyCommand ?? feature.resumption?.testCommand;
-    const report = await verifyRepo(target.path, target.name, {
-      ...options,
-      command: customCommand,
-    });
+    const configured = workspaceTestCommand(feature, target.name, options);
+    const report = await verifyRepo(target.path, target.name, options, configured);
     repoReports.push(report);
   }
 

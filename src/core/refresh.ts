@@ -11,14 +11,16 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
-import { loadFeatureConfig, resolveRepoInfos } from './workspace.js';
+import { loadFeatureConfig, resolveRepoInfos, saveFeatureConfig } from './workspace.js';
 import { resolveFeatureRepoPath } from '../utils/feature.js';
 import { analyzeAllReposCached } from '../analyzers/index.js';
 import { generateContextFiles } from '../generators/index.js';
 import type { WorkspaceContext } from '../types.js';
 import { checkGenerationLock, readGenerationLock, type GenerationCheck } from './generation-lock.js';
 import { getGeneratorVersion } from './analysis-cache.js';
-import { isArchived } from './archive-guard.js';
+import { assertWorkspaceActive, isArchived } from './archive-guard.js';
+import { parseVerificationCommands } from '../utils/test-command.js';
+import { toErrorMessage } from '../utils/errors.js';
 import { isVersionAfter } from './versions.js';
 import { workspaceToolsNeedRepair } from './workspace-tools.js';
 import { acquireLock } from './locks.js';
@@ -32,6 +34,7 @@ export interface RefreshOptions {
   force?: boolean;
   /** Check provenance/output hashes without regenerating; stale docs receive a bounded warning banner. */
   check?: boolean;
+  saveTestCommand?: { repoName: string; command: string };
 }
 
 /** Outcome of a headless refresh run. */
@@ -125,6 +128,19 @@ async function refreshWorkspaceUnlocked(
   const resolvedPaths = feature.repos.map((r) => resolveFeatureRepoPath(feature, workspacePath, r));
   const allRepos = await resolveRepoInfos(resolvedPaths);
 
+  const saved = options.saveTestCommand;
+  if (saved) {
+    assertWorkspaceActive(feature, 'save a test command');
+    const matches = allRepos.filter((repo) => repo.name === saved.repoName);
+    if (matches.length !== 1) {
+      throw new Error(`Expected one repository named "${saved.repoName}" in the workspace, found ${matches.length}.`);
+    }
+    const command = saved.command.trim();
+    parseVerificationCommands(command);
+    feature.repoTestCommands = { ...feature.repoTestCommands, [saved.repoName]: command };
+    await saveFeatureConfig(workspacePath, feature);
+  }
+
   const { analysis, analyzed, reused } = await analyzeAllReposCached(
     allRepos,
     workspacePath,
@@ -132,6 +148,15 @@ async function refreshWorkspaceUnlocked(
   );
 
   const ctx: WorkspaceContext = { feature, repos: allRepos, analysis };
+
+  if (saved) {
+    try {
+      await generateContextFiles(ctx, feature.assistants, workspacePath, { quiet: true, commitArtifacts: false });
+    } catch (error) {
+      throw new Error(`The test command was saved. Run ctxspace refresh to update the workspace instructions. ${toErrorMessage(error)}`, { cause: error });
+    }
+    return { workspacePath, analyzedRepos: analyzed, reusedRepos: reused, refreshedHandoff: false };
+  }
 
   if (options.planCutover) {
     await generateContextFiles(ctx, feature.assistants, workspacePath, { instructionsOnly: true, quiet: true });

@@ -219,6 +219,7 @@ program
   .option('-t, --tag <name>', 'Run verification gate for a specific category or tag pack')
   .option('-f, --filter <pattern>', 'Filter pattern passed to underlying test runner')
   .option('-c, --command <cmd>', 'Override verification command to execute')
+  .option('--save', 'Save the command for this workspace repository and refresh its instructions (requires --repo and --command)')
   .option('--timeout <seconds>', 'Watchdog timeout per test run in seconds', '300')
   .option('--allow-dirty', 'Permit progress even if working tree has uncommitted edits')
   .option('--json', 'Output report in JSON format')

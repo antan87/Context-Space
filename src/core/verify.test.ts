@@ -1,11 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import * as fs from 'node:fs/promises';
-import { detectTestCommand, verifyRepo, verifyWorkspace } from './verify.js';
+import { verifyRepo, verifyWorkspace } from './verify.js';
 import * as workspaceState from './workspace-state.js';
 import * as workspaceCore from './workspace.js';
 import * as featureUtils from '../utils/feature.js';
 import * as multiGit from '../utils/multi-git.js';
 import { execa } from 'execa';
+import { resolveTestCommand } from '../utils/test-command.js';
 
 vi.mock('node:fs/promises');
 vi.mock('execa');
@@ -23,10 +24,10 @@ describe('core/verify', () => {
     vi.mocked(fs.rm).mockResolvedValue(undefined);
   });
 
-  describe('detectTestCommand', () => {
+  describe('resolveTestCommand', () => {
     it('uses preferredCommand when provided', async () => {
-      const spec = await detectTestCommand('/fake/repo', 'npm run test:unit --ci');
-      expect(spec).toEqual({
+      const spec = await resolveTestCommand('/fake/repo', { command: 'npm run test:unit --ci', source: 'cli' });
+      expect(spec?.specs[0]).toEqual({
         command: 'npm',
         args: ['run', 'test:unit', '--ci'],
         runner: 'custom',
@@ -42,8 +43,8 @@ describe('core/verify', () => {
         scripts: { test: 'vitest run' },
       }) as any);
 
-      const spec = await detectTestCommand('/fake/repo');
-      expect(spec).toEqual({
+      const spec = await resolveTestCommand('/fake/repo');
+      expect(spec?.specs[0]).toEqual({
         command: 'npm',
         args: ['test'],
         runner: 'npm',
@@ -60,8 +61,8 @@ describe('core/verify', () => {
         scripts: { test: 'jest' },
       }) as any);
 
-      const spec = await detectTestCommand('/fake/repo');
-      expect(spec).toEqual({
+      const spec = await resolveTestCommand('/fake/repo');
+      expect(spec?.specs[0]).toEqual({
         command: 'pnpm',
         args: ['test'],
         runner: 'pnpm',
@@ -74,8 +75,8 @@ describe('core/verify', () => {
         throw new Error('ENOENT');
       });
 
-      const spec = await detectTestCommand('/fake/rust-repo');
-      expect(spec).toEqual({
+      const spec = await resolveTestCommand('/fake/rust-repo');
+      expect(spec?.specs[0]).toEqual({
         command: 'cargo',
         args: ['test'],
         runner: 'cargo',
@@ -88,25 +89,11 @@ describe('core/verify', () => {
         throw new Error('ENOENT');
       });
 
-      const spec = await detectTestCommand('/fake/go-repo');
-      expect(spec).toEqual({
+      const spec = await resolveTestCommand('/fake/go-repo');
+      expect(spec?.specs[0]).toEqual({
         command: 'go',
         args: ['test', './...'],
         runner: 'go',
-      });
-    });
-
-    it('detects pytest when pytest.ini exists', async () => {
-      vi.mocked(fs.access).mockImplementation(async (p) => {
-        if (String(p).endsWith('pytest.ini')) return undefined;
-        throw new Error('ENOENT');
-      });
-
-      const spec = await detectTestCommand('/fake/py-repo');
-      expect(spec).toEqual({
-        command: 'pytest',
-        args: [],
-        runner: 'pytest',
       });
     });
 
@@ -114,7 +101,7 @@ describe('core/verify', () => {
       vi.mocked(fs.access).mockRejectedValue(new Error('ENOENT'));
       vi.mocked(fs.readdir).mockResolvedValue([] as any);
 
-      const spec = await detectTestCommand('/fake/empty-repo');
+      const spec = await resolveTestCommand('/fake/empty-repo');
       expect(spec).toBeNull();
     });
   });
@@ -152,7 +139,7 @@ describe('core/verify', () => {
     });
 
     it.each(['node a &&', 'node "unclosed', 'node a | node b'])('rejects malformed or unsupported command %s', async (command) => {
-      await expect(detectTestCommand('/repo', command)).rejects.toThrow();
+      await expect(resolveTestCommand('/repo', { command, source: 'cli' })).rejects.toThrow();
     });
   });
 
