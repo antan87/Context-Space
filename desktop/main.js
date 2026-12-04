@@ -4,7 +4,8 @@ import { spawn, spawnSync } from 'child_process';
 import { existsSync, statSync, createWriteStream, readdirSync } from 'fs';
 import os from 'os';
 import path from 'path';
-import { fileURLToPath } from 'url';
+import { fileURLToPath, pathToFileURL } from 'url';
+import { createInterface } from 'node:readline';
 import updaterPackage from 'electron-updater';
 import { buildContextMenuTemplate } from './lib/context-menu.js';
 import { externalLinkTarget, isAppShellNavigation, isTrustedIpcEvent } from './lib/security.js';
@@ -25,6 +26,9 @@ const UPDATE_EVENT = 'update:event';
 const SUPPORTED_UPDATE_PLATFORMS = new Set(['win32', 'linux']);
 
 const BACKEND_READY_TIMEOUT_MS = 20000;
+const STARTUP_PAGE = path.join(__dirname, 'startup', 'index.html');
+const STARTUP_URL = pathToFileURL(STARTUP_PAGE).href;
+const RELAUNCH_URL = 'https://contextspace.invalid/relaunch';
 
 // Reliable diagnostics: Playwright doesn't consistently surface the Electron
 // main-process console, so mirror startup + backend output to a log file
@@ -238,26 +242,23 @@ function configureAutoUpdater() {
   }, 1500);
 }
 
-import { escapeHtml } from './lib/html.js';
+let backendFailed = false;
 
 function showBackendError(detail) {
-  if (!mainWindow) return;
-  const html = `<!doctype html><meta charset="utf-8">
-    <style>body{font:14px system-ui;background:#1e1e1e;color:#ddd;padding:40px;line-height:1.6}
-    code{background:#333;padding:2px 6px;border-radius:4px}</style>
-    <h2>ContextSpace could not start its backend</h2>
-    <p>${escapeHtml(detail)}</p>
-    <p>In development the backend is run from <code>../dist</code> with <code>node</code>;
-    a packaged build runs the bundled backend under <code>resources/backend</code>. If this
-    persists, rebuild (<code>npm run build</code>) and relaunch.</p>`;
-  mainWindow.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+  if (appQuitting || backendFailed || !mainWindow || mainWindow.isDestroyed()) return;
+  backendFailed = true;
+  const state = new URLSearchParams({ error: detail, log: LOG_PATH });
+  if (!app.isPackaged) state.set('development', '1');
+  void mainWindow.loadFile(STARTUP_PAGE, { search: state.toString() })
+    .catch((error) => diag(`could not display startup error: ${error.message}`));
 }
 
-function createWindow() {
+async function createWindow() {
   const iconPath = path.join(__dirname, 'assets', 'icon.png');
   mainWindow = new BrowserWindow({
     width: 1200,
     height: 800,
+    backgroundColor: '#090d13',
     icon: existsSync(iconPath) ? iconPath : undefined,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -275,6 +276,14 @@ function createWindow() {
     // links are handed to the system browser instead.
     if (isAppShellNavigation(url, assignedPort)) return;
     event.preventDefault();
+    if (url === RELAUNCH_URL) {
+      const current = mainWindow.webContents.getURL().split(/[?#]/, 1)[0];
+      if (backendFailed && current === STARTUP_URL) {
+        app.relaunch();
+        app.quit();
+      }
+      return;
+    }
     const external = externalLinkTarget(url, assignedPort);
     if (external) void shell.openExternal(external);
   });
@@ -303,6 +312,9 @@ function createWindow() {
       Menu.buildFromTemplate(template).popup({ window: mainWindow });
     }
   });
+
+  await mainWindow.loadFile(STARTUP_PAGE).catch((error) => diag(`could not display startup screen: ${error.message}`));
+  if (appQuitting || mainWindow.isDestroyed()) return;
 
   // Start the NexusFlow backend server dynamically on port 0 (OS assigns port).
   // Dev: run ../dist with node on PATH. Packaged: run the backend bundled under
@@ -413,18 +425,18 @@ function createWindow() {
     }
   }, BACKEND_READY_TIMEOUT_MS);
 
-  // Parse the assigned port from stdout
-  backendProcess.stdout.on('data', (data) => {
-    const output = data.toString();
-    diag(`[backend:out] ${output.trimEnd()}`);
+  // Wait for whole lines so a ready token split across chunks still works.
+  createInterface({ input: backendProcess.stdout }).on('line', (output) => {
+    diag(`[backend:out] ${output}`);
 
     // Match explicit ready token
     const match = output.match(/(?:CONTEXTSPACE|NEXUSFLOW)_READY_PORT=(\d+)/);
-    if (match && !assignedPort) {
+    if (match && !assignedPort && !backendFailed && !appQuitting) {
       assignedPort = parseInt(match[1], 10);
       if (readyTimer) { clearTimeout(readyTimer); readyTimer = null; }
       diag(`backend ready on port ${assignedPort}`);
-      mainWindow.loadURL(`http://localhost:${assignedPort}`);
+      void mainWindow.loadURL(`http://localhost:${assignedPort}`)
+        .catch((error) => showBackendError(`Could not open the local dashboard: ${error.message}`));
 
       // Electron >= 37 passes a single event object (message on the event);
       // older versions passed positional args. Support both.
@@ -467,7 +479,7 @@ function stopBackend() {
 app.whenReady().then(() => {
   registerDialogIpc();
   configureAutoUpdater();
-  createWindow();
+  void createWindow();
 });
 
 app.on('before-quit', stopBackend);

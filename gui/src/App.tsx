@@ -1,8 +1,4 @@
 import { lazy, Suspense, useState, useEffect, useRef, useMemo } from 'react';
-import {
-  AlertTriangle,
-  RefreshCw,
-} from 'lucide-react';
 import { HashRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { AppSidebar } from './app/AppSidebar.js';
 import { UpdateNotice } from './app/UpdateNotice.js';
@@ -22,6 +18,8 @@ import { ChatAttentionCards } from './features/chat/ChatAttentionCards.js';
 import { DeleteWorkspaceDialog } from './components/DeleteWorkspaceDialog.js';
 import { ArchiveWorkspaceDialog } from './components/ArchiveWorkspaceDialog.js';
 import { Spinner } from './design/index.js';
+import { StartupScreen } from './app/StartupScreen.js';
+import { loadStartupConfig } from './app/startupConfig.js';
 import { safeCopyToClipboard } from './lib/clipboard.js';
 import { cn } from './lib/utils.js';
 import { toErrorMessage } from './lib/errors.js';
@@ -148,6 +146,7 @@ function AppInner() {
   // App Config
   const [config, setConfig] = useState<ContextSpaceConfig | null>(null);
   const [configLoading, setConfigLoading] = useState(true);
+  const startupLoad = useRef<AbortController | null>(null);
   const [configExists, setConfigExists] = useState<boolean>(true);
   const [saveStatus, setSaveStatus] = useState<'success' | 'error' | null>(null);
   const [saveError, setSaveError] = useState<{ message: string; fields: ConfigPathsReport | null } | null>(null);
@@ -217,7 +216,7 @@ function AppInner() {
   const workspacesQuery = useWorkspaces();
   useEffect(() => { if (config) perfMarkOnce('cs:shell'); }, [config]);
   const statusesQuery = useWorkspacesStatus({
-    enabled: configExists && !configLoading && onStatusRoute,
+    enabled: Boolean(config) && configExists && !configLoading && onStatusRoute,
     intervalMs: onStatusRoute && (workspacesQuery.data?.length ?? 0) <= 24 ? 15_000 : false,
   });
   const { hasNextPage, isFetching: isFetchingStatuses, isError: statusesError, fetchNextPage } = statusesQuery;
@@ -397,10 +396,17 @@ function AppInner() {
   };
 
   const fetchConfig = async () => {
-    fetchAdapters();
+    startupLoad.current?.abort();
+    const controller = new AbortController();
+    startupLoad.current = controller;
+    setConfigLoading(true);
     try {
-      const res = await fetch(`${API_BASE}/api/config`);
-      const data = await res.json();
+      const data = await loadStartupConfig(controller.signal);
+      if (controller.signal.aborted) return;
+      void fetchAdapters();
+      void fetchUpdateStatus();
+      // Queries started alongside config may have exhausted their own retries.
+      void queryClient.invalidateQueries({ predicate: (query) => query.state.status === 'error' });
       setConfig(data.config);
       setConfigExists(data.exists);
       setServerPlatform(typeof data.platform === 'string' ? data.platform : undefined);
@@ -418,10 +424,10 @@ function AppInner() {
           scanDepth: 2,
         });
       }
-    } catch (e) {
-      console.error(e);
+    } catch (error) {
+      if (!controller.signal.aborted) console.error(error);
     } finally {
-      setConfigLoading(false);
+      if (!controller.signal.aborted) setConfigLoading(false);
     }
   };
 
@@ -667,8 +673,7 @@ function AppInner() {
 
   // Initial loads (list/detection data loads itself via the query hooks)
   useEffect(() => {
-    fetchConfig();
-    fetchUpdateStatus();
+    void fetchConfig();
 
     // Support auto-loading workspace from VS Code or URL params
     const queryParams = new URLSearchParams(window.location.search);
@@ -676,6 +681,7 @@ function AppInner() {
     if (queryWsId) {
       navigate(`/workspaces/${encodeURIComponent(queryWsId)}`);
     }
+    return () => startupLoad.current?.abort();
   }, []);
 
   // Native update events originate in Electron's main process. Browser mode
@@ -930,6 +936,10 @@ Core Instructions:
     );
   }
 
+  if (configLoading || !config) {
+    return <StartupScreen onRetry={configLoading ? undefined : () => { void fetchConfig(); }} />;
+  }
+
   const dashboardPage = config ? (
     <DashboardPage
       workspaces={activeWorkspaces}
@@ -1043,92 +1053,56 @@ Core Instructions:
 
       {/* Main Content Area */}
       <main className={cn('flex-1 min-w-0 h-[calc(100dvh-3rem)] md:h-screen', isWorkspaceRoute ? 'overflow-hidden flex flex-col' : 'overflow-y-auto p-3 sm:p-5 lg:p-6')}>
-        {configLoading ? (
-          <div className="flex flex-col items-center justify-center py-40 gap-4 text-muted-foreground">
-            <RefreshCw className="animate-spin text-primary" size={32} />
-            <span className="text-sm font-medium">Loading config settings...</span>
-          </div>
-        ) : (
-          <>
-            {/* Checking for updates lives beside the version in the sidebar. This bar appears only when a check failed. */}
-            {updateCheckError && (
-              <div className="mb-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-lg border border-border bg-card/50 px-3 py-2.5 text-xs">
-                <p className="min-w-0 truncate text-destructive-foreground" role="alert">Could not check for updates: {updateCheckError}</p>
-                <button
-                  onClick={handleCheckForUpdates}
-                  disabled={['checking', 'downloading'].includes(updateStatus?.nativeStatus ?? '')}
-                  className="shrink-0 rounded-md border border-border px-3 py-1.5 font-semibold text-muted-foreground hover:text-foreground disabled:opacity-50"
-                >
-                  Check again
-                </button>
-              </div>
-            )}
-            {/* Offline / Backend Unreachable State */}
-            {!config && (
-              <div className="flex flex-col items-center justify-center py-40 gap-6">
-                <div className="bg-red-500/10 p-6 rounded-full">
-                  <AlertTriangle className="text-destructive-foreground" size={48} />
-                </div>
-                <div className="text-center max-w-md">
-                  <h2 className="text-2xl font-bold text-white mb-2">Backend Unreachable</h2>
-                  <p className="text-sm text-muted-foreground mb-6">
-                    The {BRAND_NAME} GUI could not connect to the local server. Make sure you started the GUI correctly via <code>{CLI_NAME} ui</code> or that the backend is running.
-                  </p>
-                  <button
-                    onClick={() => {
-                      setConfigLoading(true);
-                      fetchConfig();
-                      // The list/detection queries exhausted their retries
-                      // while the backend was down — refetch them all now.
-                      queryClient.invalidateQueries();
-                    }}
-                    className="px-4 py-2 bg-primary hover:bg-primary/90 text-white font-medium text-sm rounded-md transition-colors cursor-pointer inline-flex items-center gap-2"
-                  >
-                    <RefreshCw size={16} /> Try Again
-                  </button>
-                </div>
-              </div>
-            )}
-
-            <Suspense
-              fallback={
-                <div className="flex justify-center py-20">
-                  <Spinner className="size-6" />
-                </div>
-              }
+        {/* Checking for updates lives beside the version in the sidebar. This bar appears only when a check failed. */}
+        {updateCheckError && (
+          <div className="mb-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-lg border border-border bg-card/50 px-3 py-2.5 text-xs">
+            <p className="min-w-0 truncate text-destructive-foreground" role="alert">Could not check for updates: {updateCheckError}</p>
+            <button
+              onClick={handleCheckForUpdates}
+              disabled={['checking', 'downloading'].includes(updateStatus?.nativeStatus ?? '')}
+              className="shrink-0 rounded-md border border-border px-3 py-1.5 font-semibold text-muted-foreground hover:text-foreground disabled:opacity-50"
             >
-              <Routes>
-                <Route path="/" element={<ChatHome workspaces={activeWorkspaces} loading={workspacesLoading} ready={Boolean(config)} fallback={dashboardPage} />} />
-                <Route path="/overview" element={dashboardPage} />
-                <Route path="/dashboard" element={dashboardPage} />
-                <Route path="/guide" element={guidePage} />
-                <Route path="/create" element={startWorkPage} />
-                <Route path="/new" element={startWorkPage} />
-                <Route path="/projects" element={projectsPage} />
-                <Route
-                  path="/workspaces"
-                  element={
-                    defaultWorkspaceBranch ? (
-                      <Navigate to={`/workspaces/${encodeURIComponent(defaultWorkspaceBranch)}`} replace />
-                    ) : (
-                      <Navigate to="/new" replace />
-                    )
-                  }
-                />
-                <Route path="/workspaces/:workspaceId" element={workspacesPage} />
-                <Route path="/workspaces/:workspaceId/:tab" element={workspacesPage} />
-                <Route path="/skills" element={skillsPage} />
-                <Route path="/agents" element={agentsPage} />
-                <Route path="/workrooms" element={workroomsPage} />
-                <Route path="/settings" element={settingsPage} />
-                <Route path="/design" element={<DesignPage />} />
-                <Route path="/workflows" element={workflowsPage} />
-                <Route path="/strategies" element={workflowsPage} />
-                <Route path="*" element={<Navigate to="/overview" replace />} />
-              </Routes>
-            </Suspense>
-          </>
+              Check again
+            </button>
+          </div>
         )}
+        <Suspense
+          fallback={
+            <div className="flex justify-center py-20">
+              <Spinner className="size-6" />
+            </div>
+          }
+        >
+          <Routes>
+            <Route path="/" element={<ChatHome workspaces={activeWorkspaces} loading={workspacesLoading} ready={Boolean(config)} fallback={dashboardPage} />} />
+            <Route path="/overview" element={dashboardPage} />
+            <Route path="/dashboard" element={dashboardPage} />
+            <Route path="/guide" element={guidePage} />
+            <Route path="/create" element={startWorkPage} />
+            <Route path="/new" element={startWorkPage} />
+            <Route path="/projects" element={projectsPage} />
+            <Route
+              path="/workspaces"
+              element={
+                defaultWorkspaceBranch ? (
+                  <Navigate to={`/workspaces/${encodeURIComponent(defaultWorkspaceBranch)}`} replace />
+                ) : (
+                  <Navigate to="/new" replace />
+                )
+              }
+            />
+            <Route path="/workspaces/:workspaceId" element={workspacesPage} />
+            <Route path="/workspaces/:workspaceId/:tab" element={workspacesPage} />
+            <Route path="/skills" element={skillsPage} />
+            <Route path="/agents" element={agentsPage} />
+            <Route path="/workrooms" element={workroomsPage} />
+            <Route path="/settings" element={settingsPage} />
+            <Route path="/design" element={<DesignPage />} />
+            <Route path="/workflows" element={workflowsPage} />
+            <Route path="/strategies" element={workflowsPage} />
+            <Route path="*" element={<Navigate to="/overview" replace />} />
+          </Routes>
+        </Suspense>
       </main>
 
       {activeSession && (

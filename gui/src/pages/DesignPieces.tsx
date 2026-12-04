@@ -77,6 +77,7 @@ import {
   SheetTrigger,
   Skeleton,
   Spinner,
+  StartupAura,
   StatusBadge,
   StepCheck,
   Switch,
@@ -264,6 +265,12 @@ export function DesignPieces() {
         </Empty>
         <Card className="w-72"><CardHeader><CardTitle>A card</CardTitle></CardHeader><CardPanel className="text-[13px]">The generic card of the controls.</CardPanel></Card>
       </Piece>
+      <Piece id="startup-aura" name="Startup aura">
+        <State name="loading"><StartupAura loading /></State>
+        <State name="recovery"><StartupAura /></State>
+        <State name="setup"><StartupAura compact /></State>
+      </Piece>
+
       <Piece id="small-things" name="Kbd, Separator, Skeleton, Spinner, ScrollArea and ContextRing">
         <State name="kbd"><KbdGroup><Kbd>Ctrl</Kbd><Kbd>Enter</Kbd></KbdGroup></State>
         <State name="separator"><Separator className="w-24" /></State>

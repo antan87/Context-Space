@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>ContextSpace</title>
+  <link rel="stylesheet" href="startup.css">
+  <script src="startup.js" defer></script>
+</head>
+<body>
+  <main>
+    <div class="aura" aria-hidden="true"><img src="../assets/icon.png" alt=""></div>
+    <h1>ContextSpace</h1>
+    <p id="status" role="status">Starting the local server…</p>
+    <section id="recovery" hidden>
+      <p id="guidance"></p>
+      <a href="https://contextspace.invalid/relaunch">Relaunch ContextSpace</a>
+      <details>
+        <summary>Technical details</summary>
+        <p id="detail"></p>
+        <p id="log"></p>
+      </details>
+    </section>
+  </main>
+</body>
+</html>

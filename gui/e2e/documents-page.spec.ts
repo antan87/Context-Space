@@ -3772,7 +3772,7 @@ test.describe('DC4 local document recovery', () => {
     await expect(warning).toHaveCount(0);
   });
 
-  test('an idle window can persist a draft after another window saves', async ({ page, context }) => {
+  test('an idle window can persist a draft after another window saves', async ({ page, context, configData }) => {
     const store = createMutableDocsStore();
     await store.install(page);
     const loaded = page.waitForResponse('**/api/workspace/demo/documents/drafts');
@@ -3781,6 +3781,7 @@ test.describe('DC4 local document recovery', () => {
 
     const otherWindow = await context.newPage();
     try {
+      await otherWindow.route('**/api/config', (route) => route.fulfill({ json: configData }));
       await otherWindow.route('**/api/workspaces', (route) => route.fulfill({ json: [DEMO] }));
       await store.install(otherWindow);
       await otherWindow.goto(address);
