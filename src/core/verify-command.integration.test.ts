@@ -223,7 +223,8 @@ describe('workspace verification commands', () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     const cases = [
       { command: 'node -e "process.exit(7)"', message: 'exit code 7' },
-      { command: 'missing-ctxspace-test-runner', message: 'ENOENT' },
+      // Windows runs the command through cmd.exe, which reports a missing command itself.
+      { command: 'missing-ctxspace-test-runner', message: process.platform === 'win32' ? 'is not recognized' : 'ENOENT' },
       { command: 'node -e "setTimeout(() => {}, 8000)"', timeout: '0.2', message: 'timed out' },
       { command: "node -e \"require('node:fs').writeFileSync('pantry.py','edited')\"", message: 'Repository changed while tests were running' },
     ];

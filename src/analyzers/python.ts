@@ -1,5 +1,4 @@
 import * as fs from 'node:fs/promises';
-import * as path from 'node:path';
 import { globby } from 'globby';
 
 /** A Python source file plus a project or test marker at the repository root. */
