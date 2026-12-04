@@ -48,8 +48,7 @@ test.describe('desktop app', () => {
       window = await app.firstWindow();
       window.on('console', (message) => { if (message.type() === 'error') pageErrors.push(`console: ${message.text()}`); });
       window.on('pageerror', (error) => pageErrors.push(`page: ${String(error)}`));
-      // The window stays blank until main.js parses the backend port from
-      // stdout and calls loadURL.
+      // The bundled loader hands off once the backend reports its port.
       await window.waitForURL(/localhost:\d+/, { timeout: 60_000 });
     } catch (e) {
       // Backend never reported a port — surface main.js's log so CI shows why.
@@ -106,6 +105,16 @@ test.describe('desktop app', () => {
     // The preload bridge reports the backend port the window actually loaded.
     const port = await window.evaluate(() => (window.contextspaceBridge || window.nexusBridge)?.getServerPort());
     expect(port).toBeGreaterThan(0);
+  });
+
+  test('ships the startup screen alongside the desktop app', async () => {
+    const missingFiles = await app.evaluate(({ app }) => {
+      const { existsSync } = process.getBuiltinModule('node:fs');
+      const path = process.getBuiltinModule('node:path');
+      return ['index.html', 'startup.css', 'startup.js'].filter((asset) =>
+        !existsSync(path.join(app.getAppPath(), 'startup', asset)));
+    });
+    expect(missingFiles).toEqual([]);
   });
 
   test('ships a readable runtime window icon', async () => {

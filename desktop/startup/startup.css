@@ -1,0 +1,66 @@
+:root {
+  color-scheme: dark;
+  --surface: #090d13;
+  --foreground: #f0f6fc;
+  --muted: #a7b0be;
+  --border: #30363d;
+  --action: #a5cbff;
+  --highlight: #fde047;
+  --warm: #fb923c;
+  --rose: #f43f5e;
+  --depth: #6366f1;
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  padding: 24px;
+  background: var(--surface);
+  color: var(--foreground);
+  font: 14px/1.6 system-ui, sans-serif;
+}
+main { width: min(100%, 28rem); text-align: center; }
+h1 { margin: 16px 0 4px; font-size: 32px; font-weight: 600; letter-spacing: -.04em; }
+p { margin: 0 0 16px; color: var(--muted); }
+.aura {
+  position: relative;
+  isolation: isolate;
+  width: 124px;
+  aspect-ratio: 1;
+  margin: auto;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+}
+.aura::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -14px;
+  border-radius: inherit;
+  background: conic-gradient(var(--highlight), var(--warm), var(--rose), var(--depth), var(--highlight));
+  opacity: .46;
+  filter: blur(28px);
+}
+.aura img { width: 76px; height: 76px; }
+@media (prefers-reduced-motion: no-preference) {
+  body:not(.failed) .aura::before { animation: breathe 3s ease-in-out infinite alternate; }
+  @keyframes breathe { to { opacity: .8; transform: scale(1.13) rotate(45deg); } }
+}
+a {
+  display: inline-block;
+  padding: 8px 16px;
+  border-radius: 8px;
+  background: var(--action);
+  color: var(--surface);
+  font-weight: 600;
+  text-decoration: none;
+}
+a:focus-visible, summary:focus-visible { outline: 2px solid var(--action); outline-offset: 3px; }
+details { margin: 16px auto 0; overflow-wrap: anywhere; }
+summary { width: fit-content; margin: auto; cursor: pointer; color: var(--muted); }
+details p { margin: 8px 0 0; }

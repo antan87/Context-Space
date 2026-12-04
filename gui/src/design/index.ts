@@ -22,3 +22,5 @@ export { StepCheck, type StepCheckProps } from './StepCheck.js';
 export { rowSurface, foldSurface, needsSurface, questionSurface, chipClass, type RowSurfaceOptions, type ChipOptions } from './RowSurface.js';
 // The multi-line text field of the Board's writing surfaces (DS6); the note dialog's body is its first user.
 export { Composer, type ComposerProps } from './Composer.js';
+
+export { StartupAura } from './StartupAura.js';

@@ -7,6 +7,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from '../
 import { Spinner } from '../../components/ui/spinner.js';
 import { RepoChecklist } from '../../components/RepoChecklist.js';
 import { useRepos } from '../../lib/api/queries.js';
+import { StartupAura } from '../../design/index.js';
 import { BRAND_NAME } from '../../brand.js';
 import type { ContextSpaceConfig, StorageAdapterMeta } from '../../types.js';
 import { FolderField } from './FolderField.js';
@@ -121,6 +122,7 @@ export function SetupPage({ initialConfig, suggested, platform, adapters, onComp
   return (
     <main className="flex min-h-screen items-start justify-center bg-background p-4 font-sans text-foreground sm:items-center sm:p-6">
       <div className="w-full max-w-xl rounded-xl border border-border bg-card p-6 shadow-sm sm:p-8">
+        <div className="mb-4"><StartupAura compact /></div>
         <h1 className="text-2xl font-bold tracking-tight">Set up {BRAND_NAME}</h1>
         <p className="mt-2 text-sm text-muted-foreground">
           {BRAND_NAME} needs to know where your code lives and where it may create workspaces. You can change both later in Settings.

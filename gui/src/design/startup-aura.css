@@ -1,0 +1,42 @@
+.startup-aura {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  width: 124px;
+  aspect-ratio: 1;
+  place-items: center;
+  margin: auto;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+}
+
+.startup-aura::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -14px;
+  border-radius: inherit;
+  background: conic-gradient(var(--brand-first), var(--brand-middle), var(--brand-last), var(--brand-depth), var(--brand-first));
+  opacity: .46;
+  filter: blur(28px);
+}
+
+.startup-aura[data-compact="true"] {
+  width: 48px;
+  margin: 0;
+}
+
+.startup-aura[data-compact="true"]::before {
+  inset: -4px;
+  filter: blur(12px);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .startup-aura[data-loading="true"]::before {
+    animation: startup-breathe 3s ease-in-out infinite alternate;
+  }
+
+  @keyframes startup-breathe {
+    to { opacity: .8; transform: scale(1.13) rotate(45deg); }
+  }
+}
