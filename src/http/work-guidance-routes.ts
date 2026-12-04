@@ -18,6 +18,7 @@ import {
   writeRootDocument,
 } from '../core/root-documents.js';
 import { buildDocumentCatalog } from '../core/document-catalog.js';
+import { recentRepositoryDocuments, searchRepositoryDocuments } from '../core/repository-documents.js';
 import { refreshPlanningContext } from '../core/planning-refresh.js';
 import { loadFeatureConfig } from '../core/workspace.js';
 import { resolveFeatureRepoPath } from '../utils/feature.js';
@@ -75,6 +76,14 @@ export function registerWorkGuidanceRoutes(app: Hono, resolveWorkspace: (id: str
   }));
   app.get('/api/workspace/:id/documents/catalog', handle(async (root) => {
     return buildDocumentCatalog(root, { repoFolders: await repositoryFolders(root) });
+  }));
+  app.get('/api/workspace/:id/documents/repo-search', handle((root, c) => {
+    c.header('Cache-Control', 'no-store');
+    return searchRepositoryDocuments(root, z.string().max(4096).parse(c.req.query('q') ?? ''), c.req.raw.signal);
+  }));
+  app.get('/api/workspace/:id/documents/repo-recent', handle((root, c) => {
+    c.header('Cache-Control', 'no-store');
+    return recentRepositoryDocuments(root, c.req.raw.signal);
   }));
   app.get('/api/workspace/:id/documents/preview', handle(async (root, c) => {
     const repo = c.req.query('repo');

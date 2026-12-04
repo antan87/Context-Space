@@ -32,6 +32,7 @@
     "files": [
       "main.js",
       "assets/icon.png",
+      "startup/**/*",
       "lib/**/*",
       "preload.js",
       "package.json"

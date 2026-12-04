@@ -92,6 +92,12 @@ function folderPath(root: string, folder: string) {
 
 const isDataFile = (name: string) => dataExtensions.has(path.extname(name).toLowerCase());
 
+/** Repository discovery leaves configuration data and browser downloads to the files views. */
+export function repositoryDocumentKind(name: string) {
+  const kind = format(name)?.kind;
+  return isDataFile(name) || kind === 'download' ? undefined : kind;
+}
+
 /**
  * What the documents panel may not save or move: ContextSpace's own store files at the workspace root
  * (`contextspace.json`, `contextspace-board.json`, `contextspace-plan.json`, `contextspace-data.json`, …), which the
