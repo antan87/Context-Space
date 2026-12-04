@@ -2,63 +2,86 @@ import { useRef, useState } from 'react';
 import { ArrowLeft, FileImage, FileText, Folder, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { Button, IconButton, Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from '../../design/index.js';
 import { cn } from '../../lib/utils.js';
-import type { DocumentCatalogFolder, DocumentCatalogItem } from './documentsCatalog.js';
+import type { DocumentCatalogFolder } from './documentsCatalog.js';
+import { documentRowKey, sameDocument, type DocumentLocation, type DocumentRow, type RepositorySearchStatus } from './repositoryDocuments.js';
 
 export interface DocumentsNavigation {
   backLabel: string;
   folderLabel: string;
-  openPath: string;
+  openDocument: DocumentLocation | null;
   folders: DocumentCatalogFolder[];
-  files: DocumentCatalogItem[];
-  emptyMessage?: string;
+  files: DocumentRow[];
+  repositories: DocumentRow[];
+  searchStatus?: RepositorySearchStatus;
+  searchTruncated?: boolean;
   onBack: () => void;
   onFolder: (folder: string) => void;
-  onFile: (file: DocumentCatalogItem, opener: HTMLElement) => void;
+  onFile: (file: DocumentRow, opener: HTMLElement) => void;
 }
 
 const rowClass = 'h-auto min-h-8 w-full justify-start gap-2 whitespace-normal px-2 py-1 text-left';
 
-function NavigationRows({ openPath, folders, files, emptyMessage, onFolder, onFile }: Pick<
-  DocumentsNavigation, 'openPath' | 'folders' | 'files' | 'emptyMessage' | 'onFolder' | 'onFile'
+function NavigationRows({ openDocument, folders, files, repositories, searchStatus, searchTruncated, onFolder, onFile }: Pick<
+  DocumentsNavigation, 'openDocument' | 'folders' | 'files' | 'repositories' | 'searchStatus' | 'searchTruncated' | 'onFolder' | 'onFile'
 >) {
-  if (emptyMessage && folders.length === 0 && files.length === 0) {
-    return <p className="px-2 py-1 text-xs text-muted-foreground">{emptyMessage}</p>;
-  }
+  const renderFile = (file: DocumentRow) => {
+    const active = sameDocument(file, openDocument);
+    const Icon = file.kind === 'image' ? FileImage : FileText;
+    const label = file.repo ? `${file.repo} · ${file.path}` : file.name;
+    return (
+      <li key={documentRowKey(file)}>
+        <Button
+          size="sm"
+          variant="ghost"
+          aria-current={active ? 'page' : undefined}
+          data-doc-nav-path={file.path}
+          data-doc-repo={file.repo}
+          title={file.repo ? label : file.path}
+          className={cn(rowClass, active && 'border-primary/50 bg-accent text-accent-foreground')}
+          onClick={event => onFile(file, event.currentTarget)}
+        >
+          <Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+          <span className="min-w-0">
+            <span className="block break-words">{file.title}</span>
+            {(file.repo || file.name !== file.title) && (
+              <span className={cn('block text-xs font-normal text-muted-foreground', file.repo ? 'truncate' : 'break-words')}>{label}</span>
+            )}
+            {file.exact && <span className="block text-xs text-muted-foreground">Exact match</span>}
+          </span>
+        </Button>
+      </li>
+    );
+  };
 
   return (
-    <ul className="space-y-0.5">
-      {folders.map(folder => (
-        <li key={folder.path}>
-          <Button size="sm" variant="ghost" className={rowClass} onClick={() => onFolder(folder.path)}>
-            <Folder aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-            <span className="min-w-0 break-words">{folder.name}</span>
-          </Button>
-        </li>
-      ))}
-      {files.map(file => {
-        const active = file.path === openPath;
-        const Icon = file.kind === 'image' ? FileImage : FileText;
-        return (
-          <li key={file.path}>
-            <Button
-              size="sm"
-              variant="ghost"
-              aria-current={active ? 'page' : undefined}
-              data-doc-nav-path={file.path}
-              title={file.path}
-              className={cn(rowClass, active && 'border-primary/50 bg-accent text-accent-foreground')}
-              onClick={event => onFile(file, event.currentTarget)}
-            >
-              <Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-              <span className="min-w-0">
-                <span className="block break-words">{file.title}</span>
-                {file.name !== file.title && <span className="block break-words text-xs font-normal text-muted-foreground">{file.name}</span>}
-              </span>
+    <>
+      <ul className="space-y-0.5">
+        {folders.map(folder => (
+          <li key={folder.path}>
+            <Button size="sm" variant="ghost" className={rowClass} onClick={() => onFolder(folder.path)}>
+              <Folder aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+              <span className="min-w-0 break-words">{folder.name}</span>
             </Button>
           </li>
-        );
-      })}
-    </ul>
+        ))}
+        {files.map(renderFile)}
+      </ul>
+      {repositories.length > 0 && (
+        <>
+          <p className="px-2 pt-2 text-xs font-medium text-muted-foreground">In your repositories</p>
+          <ul className="space-y-0.5">{repositories.map(renderFile)}</ul>
+        </>
+      )}
+      {searchStatus === 'complete' && files.length === 0 && repositories.length === 0 && (
+        <p className="px-2 py-1 text-xs text-muted-foreground">
+          <span className="block">No matching documents</span>
+          Searched this workspace and its repositories.
+        </p>
+      )}
+      {searchStatus === 'searching' && <p role="status" className="px-2 py-1 text-xs text-muted-foreground">Searching repositories…</p>}
+      {searchStatus === 'incomplete' && <p role="status" className="px-2 py-1 text-xs text-muted-foreground">Repository search is incomplete.</p>}
+      {searchTruncated && <p className="px-2 py-1 text-xs text-muted-foreground">More repository results match. Refine your search to see them.</p>}
+    </>
   );
 }
 
@@ -108,7 +131,7 @@ export function DocumentsNavPopup({ railVisible, onShowRail, folderLabel, onFile
             <NavigationRows
               {...navigation}
               onFile={(file, opener) => {
-                if (file.path === navigation.openPath) return;
+                if (sameDocument(file, navigation.openDocument)) return;
                 choseDestination.current = true;
                 setOpen(false);
                 onFile(file, opener);

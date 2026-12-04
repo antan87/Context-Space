@@ -73,6 +73,11 @@ import {
   type DocumentCatalogKind,
 } from './documentsCatalog.js';
 
+import {
+  documentRowKey, repositorySearchState, sameDocument,
+  repositoryDocumentSearch, type DocumentLocation, type DocumentRow, type RepositoryDocumentRow, type RepositorySearchResult,
+} from './repositoryDocuments.js';
+
 export interface DocumentsPageProps {
   workspaceId: string;
   workspacePath?: string;
@@ -159,8 +164,21 @@ export function DocumentsPage({
   const [folder, setFolder] = useState(() => draftSeed?.folder ?? '');
   const [folderNavSeq, setFolderNavSeq] = useState(0);
   const [query, setQuery] = useState(() => draftSeed?.query ?? '');
-  const isSearching = query.trim().length > 0;
-  const [openPath, setOpenPath] = useState<string | null>(() => draftSeed?.openPath ?? null);
+  const searchTerm = query.trim();
+  const isSearching = searchTerm.length > 0;
+  const [debouncedTerm, setDebouncedTerm] = useState('');
+  useEffect(() => {
+    if (!active || !searchTerm) return;
+    const timeout = setTimeout(() => setDebouncedTerm(searchTerm), 250);
+    return () => clearTimeout(timeout);
+  }, [active, searchTerm]);
+
+  const [openDocument, setOpenDocument] = useState<DocumentLocation | null>(() =>
+    draftSeed?.openPath ? { path: draftSeed.openPath } : null,
+  );
+  const openPath = openDocument?.path ?? null;
+  const readerRepo = openDocument?.repo;
+  const workspaceOpenPath = readerRepo ? null : openPath;
   const [readerRaw, setReaderRaw] = useState(false);
   const [readerRequest, setReaderRequest] = useState(0);
   const [readerInitialEditing, setReaderInitialEditing] = useState(() =>
@@ -199,7 +217,7 @@ export function DocumentsPage({
   const [readerDrafts, setReaderDrafts] = useState<Record<string, ReaderDocumentDraftState>>(() => draftSeed?.readerDrafts ?? {});
   const [loadedDraftKey, setLoadedDraftKey] = useState<string | null>(null);
   const draftsReady = readOnly || loadedDraftKey === workspaceKey;
-  const draftStorageError = useSyncExternalStore(draftSync.subscribe, () => draftSync.errorFor(openPath));
+  const draftStorageError = useSyncExternalStore(draftSync.subscribe, () => draftSync.errorFor(workspaceOpenPath));
 
   useEffect(() => {
     if (!active || readOnly || draftsReady || !workspaceId || stateWorkspaceKey !== workspaceKey) return;
@@ -254,7 +272,8 @@ export function DocumentsPage({
     dragDepthRef.current = 0;
     setFolder(restored?.folder ?? '');
     setQuery(restored?.query ?? '');
-    setOpenPath(restored?.openPath ?? null);
+    setDebouncedTerm('');
+    setOpenDocument(restored?.openPath ? { path: restored.openPath } : null);
     setReaderRaw(false);
     setReaderInitialEditing(Boolean(restored?.openPath && restored.readerDrafts[restored.openPath]?.editing));
     setShowEvidence(restored?.showEvidence ?? false);
@@ -311,6 +330,28 @@ export function DocumentsPage({
     retry: false,
   });
 
+  const documentsUrl = `/api/workspace/${encodeURIComponent(workspaceId)}/documents`;
+  const currentRepoSearch = isSearching && searchTerm === debouncedTerm;
+  const repoSearch = useQuery({
+    ...repositoryDocumentSearch(workspaceId, debouncedTerm),
+    enabled: listening && stateWorkspaceKey === workspaceKey && currentRepoSearch,
+  });
+  const repoSearchData = currentRepoSearch ? repoSearch.data : undefined;
+  const repoSearchStatus = repositorySearchState(currentRepoSearch, repoSearch.isError, repoSearchData);
+  const repoRecent = useQuery({
+    queryKey: ['workspace-files', workspaceId, 'repo-recent'],
+    queryFn: ({ signal }) => apiFetch<RepositorySearchResult>(`${documentsUrl}/repo-recent`, { signal }),
+    enabled: listening && stateWorkspaceKey === workspaceKey && folder === '' && !isSearching,
+    refetchOnWindowFocus: 'always',
+    refetchInterval: listening ? 3 * 60_000 : false,
+    retry: false,
+  });
+  const repoResults = repoSearchData?.items ?? [];
+  const repoDocuments = repoResults.filter(item => item.kind !== 'image');
+  const repoPictures = repoResults.filter(item => item.kind === 'image');
+  const recentRepoDocuments = repoRecent.data?.items ?? [];
+  const recentRepoIncomplete = folder === '' && repoRecent.data?.incomplete;
+
   const catalog = catalogQuery.data;
   const itemByPath = useMemo(() => {
     const map = new Map<string, DocumentCatalogItem>();
@@ -318,7 +359,7 @@ export function DocumentsPage({
     return map;
   }, [catalog?.items]);
 
-  const readerItem = openPath ? itemByPath.get(openPath) ?? null : null;
+  const readerItem = workspaceOpenPath ? itemByPath.get(workspaceOpenPath) ?? null : null;
   const readerKind: DocumentCatalogKind = readerItem?.kind ?? (openPath ? inferKindFromPath(openPath) : 'text');
 
   const readerPreviewNeedsFetch = Boolean(
@@ -330,10 +371,12 @@ export function DocumentsPage({
     && readerKind !== 'download',
   );
   const readerPreviewQuery = useQuery<DocumentPreviewData, Error>({
-    queryKey: ['documents-page-preview', workspaceId, openPath ?? ''],
+    queryKey: readerRepo
+      ? ['documents-repository-preview', workspaceId, readerRepo, openPath]
+      : ['documents-page-preview', workspaceId, openPath ?? ''],
     queryFn: ({ signal }) =>
       apiFetch<DocumentPreviewData>(
-        `/api/workspace/${encodeURIComponent(workspaceId)}/documents/preview?name=${encodeURIComponent(openPath!)}`,
+        `${documentsUrl}/preview?name=${encodeURIComponent(openPath!)}${readerRepo ? `&repo=${encodeURIComponent(readerRepo)}` : ''}`,
         { signal },
       ),
     enabled: readerPreviewNeedsFetch,
@@ -372,9 +415,9 @@ export function DocumentsPage({
   useLayoutEffect(() => {
     if (stateWorkspaceKey !== workspaceKey) return;
     setWorkspaceDocumentDrafts(workspaceKey, {
-      folder, query, showEvidence, openPath, readerDrafts, opener: openerIdentityRef.current,
+      folder, query, showEvidence, openPath: workspaceOpenPath, readerDrafts, opener: readerRepo ? null : openerIdentityRef.current,
     });
-  }, [stateWorkspaceKey, workspaceKey, folder, query, showEvidence, openPath, readerDrafts]);
+  }, [stateWorkspaceKey, workspaceKey, folder, query, showEvidence, workspaceOpenPath, readerRepo, readerDrafts]);
 
   const upsertCatalogItem = useCallback(
     (entry: {
@@ -494,48 +537,49 @@ export function DocumentsPage({
     (
       docPath: string,
       opener: HTMLElement | null,
-      options?: { initialEditing?: boolean },
+      options?: { initialEditing?: boolean; repo?: string },
     ) => {
-      const normalized = normalizeCatalogPath(docPath);
+      const normalized = options?.repo ? docPath : normalizeCatalogPath(docPath);
       if (!normalized) return;
-      if (normalized === openPath) return;
-      if (openPath === null) {
+      const next = { path: normalized, repo: options?.repo };
+      if (sameDocument(next, openDocument)) return;
+      if (openDocument === null || (next.repo && opener?.dataset.docRepo === next.repo)) {
         readerOpenerRef.current = opener;
         openerIdentityRef.current = {
-          path: normalized,
+          ...next,
           section: opener?.dataset.docCardSection ?? null,
         };
       }
-      if (openPath !== null) {
+      if (workspaceOpenPath !== null) {
         setReaderDrafts((prev) => {
-          if (!(openPath in prev) || prev[openPath]?.dirty) return prev;
+          if (!(workspaceOpenPath in prev) || prev[workspaceOpenPath]?.dirty) return prev;
           const next = { ...prev };
-          delete next[openPath];
+          delete next[workspaceOpenPath];
           return next;
         });
       }
       lastOpenPathRef.current = normalized;
       setReaderRaw(false);
-      setReaderInitialEditing(Boolean(options?.initialEditing));
-      setOpenPath(normalized);
+      setReaderInitialEditing(!next.repo && Boolean(options?.initialEditing));
+      setOpenDocument(next);
       setReaderRequest((n) => n + 1);
     },
-    [openPath],
+    [openDocument, workspaceOpenPath],
   );
 
   const closeReader = useCallback(() => {
-    if (openPath) {
+    if (workspaceOpenPath) {
       setReaderDrafts((prev) => {
-        if (!(openPath in prev)) return prev;
+        if (!(workspaceOpenPath in prev)) return prev;
         const next = { ...prev };
-        delete next[openPath];
+        delete next[workspaceOpenPath];
         return next;
       });
     }
-    setOpenPath(null);
+    setOpenDocument(null);
     setReaderRaw(false);
     setReaderInitialEditing(false);
-  }, [openPath]);
+  }, [workspaceOpenPath]);
 
   const handleNavBack = useCallback(() => (navigationRef.current?.close ?? closeReader)(), [closeReader]);
 
@@ -546,6 +590,7 @@ export function DocumentsPage({
     setFolderNavSeq((n) => n + 1);
     setShowEvidence(false);
     setQuery('');
+    setDebouncedTerm('');
     if (listRef.current) listRef.current.scrollTop = 0;
   }, []);
 
@@ -605,12 +650,14 @@ export function DocumentsPage({
 
   const clearSearch = useCallback(() => {
     setQuery('');
+    setDebouncedTerm('');
     searchRef.current?.focus();
   }, []);
 
   const handleSearchChange = (nextQuery: string) => {
     setQuery(nextQuery);
-    if (!nextQuery.trim() || openPath === null || readerInitialEditing || readerDrafts[openPath]?.editing) return;
+    if (nextQuery.trim() !== searchTerm) setDebouncedTerm('');
+    if (!nextQuery.trim() || openPath === null || readerInitialEditing || (workspaceOpenPath && readerDrafts[workspaceOpenPath]?.editing)) return;
     const rail = overlayRef.current?.querySelector('[data-documents-nav-rail]') ?? null;
     if (isElementVisible(rail)) return;
     closedReaderForSearchRef.current = true;
@@ -636,6 +683,7 @@ export function DocumentsPage({
         setShowEvidence(false);
       }
       setQuery('');
+      setDebouncedTerm('');
 
       openReader(saved.name, null, { initialEditing: true });
     },
@@ -787,7 +835,7 @@ export function DocumentsPage({
       return () => {
         setReaderInitialEditing(false);
         lastOpenPathRef.current = saved.name;
-        setOpenPath(saved.name);
+        setOpenDocument({ path: saved.name });
         setReaderRequest((n) => n + 1);
       };
     },
@@ -807,13 +855,13 @@ export function DocumentsPage({
       queryClient.removeQueries({ queryKey: ['documents-page-preview', workspaceId, res.from] });
       void queryClient.invalidateQueries({ queryKey: documentCatalogKey(workspaceId) });
       void queryClient.invalidateQueries({ queryKey: ['documents-page-preview', workspaceId, res.to] });
-      if (openPath === res.from) {
+      if (workspaceOpenPath === res.from) {
         lastOpenPathRef.current = res.to;
-        setOpenPath(res.to);
+        setOpenDocument({ path: res.to });
         setReaderRequest((n) => n + 1);
       }
     },
-    [workspaceId, queryClient, openPath],
+    [workspaceId, queryClient, workspaceOpenPath],
   );
 
   // Move focus into the folder view after stepping into a folder card or breadcrumb.
@@ -879,8 +927,9 @@ export function DocumentsPage({
         || (!prev.draftsReady && draftsReady);
       if (!shouldFocusReader) return;
 
-      const wantsEditFocus = readerInitialEditing || Boolean(readerDrafts[openPath]?.editing);
+      const wantsEditFocus = !readerRepo && (readerInitialEditing || Boolean(readerDrafts[openPath]?.editing));
       const findFocusTarget = () => {
+        if (readerRepo) return overlayRef.current?.querySelector<HTMLElement>('[data-reader-title]') ?? null;
         if (wantsEditFocus) {
           const textarea = overlayRef.current?.querySelector<HTMLElement>('textarea');
           if (textarea) return textarea;
@@ -922,12 +971,13 @@ export function DocumentsPage({
         return;
       }
       const cards = Array.from(list.querySelectorAll<HTMLElement>('button[data-doc-path]')).filter(isElementVisible);
+      const sameOrigin = cards.filter(card => card.dataset.docRepo === identity?.repo);
       const exactCard = identity?.section
-        ? cards.find(card => card.dataset.docPath === identity.path && card.dataset.docCardSection === identity.section)
+        ? sameOrigin.find(card => card.dataset.docPath === identity.path && card.dataset.docCardSection === identity.section)
         : undefined;
       const match = exactCard
-        ?? cards.find(card => card.dataset.docPath === identity?.path)
-        ?? cards.find(card => card.dataset.docPath === lastPath);
+        ?? sameOrigin.find(card => card.dataset.docPath === identity?.path)
+        ?? sameOrigin.find(card => card.dataset.docPath === lastPath);
       if (match) {
         focusGridCard(list, match);
         return;
@@ -943,7 +993,7 @@ export function DocumentsPage({
     if (isElementVisible(searchRef.current)) {
       searchRef.current.focus({ preventScroll: true });
     }
-  }, [openPath, readerRequest, folderNavSeq, active, readerInitialEditing, readerDrafts, draftsReady]);
+  }, [openPath, readerRepo, readerRequest, folderNavSeq, active, readerInitialEditing, readerDrafts, draftsReady]);
 
   // Keyboard shortcuts when DocumentsPage is active.
   useEffect(() => {
@@ -955,6 +1005,12 @@ export function DocumentsPage({
 
       if (event.key === 'Escape') {
         if (event.defaultPrevented) return;
+        if (!openPath && isSearching && !isTypingTarget(event.target)
+          && event.target instanceof Node && listRef.current?.contains(event.target)) {
+          event.preventDefault();
+          clearSearch();
+          return;
+        }
         if (openPath !== null) {
           const insideReader = event.target instanceof Node && Boolean(overlayRef.current?.contains(event.target));
           if (!insideReader && (isTypingTarget(event.target) || (
@@ -986,7 +1042,7 @@ export function DocumentsPage({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [active, openPath, closeReader]);
+  }, [active, openPath, closeReader, isSearching, clearSearch]);
 
   // Escape inside a sandboxed HTML document iframe relays ESCAPE_MESSAGE.
   useEffect(() => {
@@ -1040,10 +1096,10 @@ export function DocumentsPage({
     [draftSync, openPath, readOnly],
   );
 
-  const handleCardClick = useCallback((item: DocumentCatalogItem, target: HTMLElement) => {
-    if (item.path === openPath) return;
-    afterEdit(() => openReader(item.path, target));
-  }, [afterEdit, openReader, openPath]);
+  const handleCardClick = useCallback((item: DocumentRow, target: HTMLElement) => {
+    if (sameDocument(item, openDocument)) return;
+    afterEdit(() => openReader(item.path, target, { repo: item.repo }));
+  }, [afterEdit, openReader, openDocument]);
 
   const markBrokenImage = useCallback((docPath: string) => {
     setBrokenImages((prev) => {
@@ -1056,13 +1112,13 @@ export function DocumentsPage({
 
   const makeMarkdownLinks = useCallback(
     (docPath: string): MarkdownDocumentLinks => ({
-      workspaceRoot: workspacePath,
+      workspaceRoot: readerRepo ? undefined : workspacePath,
       documentPath: docPath,
-      resolveReferences: true,
-      fileUrl: (name) => documentFileUrl(workspaceId, name),
-      onOpenFile: (linkedPath, _line, opener) => openReader(linkedPath, opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null)),
+      resolveReferences: !readerRepo,
+      fileUrl: (name) => documentFileUrl(workspaceId, name, readerRepo),
+      onOpenFile: (linkedPath, _line, opener) => openReader(linkedPath, opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null), { repo: readerRepo }),
     }),
-    [workspaceId, workspacePath, openReader],
+    [workspaceId, workspacePath, openReader, readerRepo],
   );
 
   const breadcrumbs = useMemo(() => buildBreadcrumbs(folder), [folder]);
@@ -1159,14 +1215,59 @@ export function DocumentsPage({
     );
   };
 
-  const renderPictureCard = (item: DocumentCatalogItem, section: 'pictures' | 'search' | 'evidence') => {
-    const ago = item.modifiedAt ? agoText(item.modifiedAt, nowDate) : '';
-    const isBroken = brokenImages.has(item.path);
+  const renderRecentCard = (item: DocumentRow) => {
+    const label = item.repo ? `${item.repo} · ${item.path}` : item.path;
+    const ago = agoText(item.modifiedAt, nowDate);
     return (
       <button
-        key={item.path}
+        key={`recent:${documentRowKey(item)}`}
         type="button"
         data-doc-path={item.path}
+        data-doc-repo={item.repo}
+        data-doc-card-section="recent"
+        onClick={(event) => handleCardClick(item, event.currentTarget)}
+        className={cn(CARD_SURFACE, 'flex min-w-0 flex-col gap-1 p-3')}
+      >
+        <span className="line-clamp-2 break-words text-sm font-semibold leading-5 text-foreground">{item.title}</span>
+        <span className="flex items-center gap-1.5 text-xs leading-4 text-muted-foreground">
+          <span className="min-w-0 truncate font-mono" title={label}>{label}</span>
+          {ago && <span className="shrink-0 tabular-nums">· {ago}</span>}
+        </span>
+        {!item.repo && !readOnly && readerDrafts[item.path]?.dirty && <Pill className="self-start">Unsaved draft</Pill>}
+      </button>
+    );
+  };
+
+  const renderRepositoryRow = (item: RepositoryDocumentRow) => {
+    const label = `${item.repo} · ${item.path}`;
+    return (
+      <button
+        key={documentRowKey(item)}
+        type="button"
+        data-doc-path={item.path}
+        data-doc-repo={item.repo}
+        data-doc-card-section="search"
+        onClick={(event) => handleCardClick(item, event.currentTarget)}
+        className={cn(CARD_SURFACE, 'flex min-h-12 min-w-0 flex-col gap-1 p-3')}
+      >
+        <span className="line-clamp-2 break-words text-sm font-semibold leading-5 text-foreground">{item.title}</span>
+        <span className="w-full truncate font-mono text-xs leading-4 text-muted-foreground" title={label}>{label}</span>
+        {item.exact && <Pill>Exact match</Pill>}
+      </button>
+    );
+  };
+
+  const renderPictureCard = (item: DocumentRow, section: 'pictures' | 'search' | 'evidence') => {
+    const ago = item.modifiedAt ? agoText(item.modifiedAt, nowDate) : '';
+    const key = documentRowKey(item);
+    const label = item.repo ? `${item.repo} · ${item.path}` : section === 'search' ? item.path : item.name;
+    const isBroken = brokenImages.has(key);
+    return (
+      <button
+        key={key}
+        type="button"
+        data-doc-path={item.path}
+        data-doc-repo={item.repo}
         data-doc-card-section={section}
         onClick={(e) => handleCardClick(item, e.currentTarget)}
         className={cn(
@@ -1181,9 +1282,9 @@ export function DocumentsPage({
             <img
               loading="lazy"
               decoding="async"
-              src={documentFileUrl(workspaceId, item.path)}
+              src={documentFileUrl(workspaceId, item.path, item.repo)}
               alt=""
-              onError={() => markBrokenImage(item.path)}
+              onError={() => markBrokenImage(key)}
               className="size-full object-cover object-top"
             />
           )}
@@ -1191,7 +1292,8 @@ export function DocumentsPage({
         <div className="flex min-w-0 flex-col gap-0.5 p-2.5">
           <span className="truncate text-sm font-semibold leading-5 text-foreground">{item.title}</span>
           <span className="flex items-center gap-2 text-xs leading-4 text-muted-foreground">
-            <span className="min-w-0 truncate font-mono">{section === 'search' ? item.path : item.name}</span>
+            <span className="min-w-0 truncate font-mono" title={item.repo ? label : undefined}>{label}</span>
+            {item.exact && <span className="shrink-0">Exact match</span>}
             {ago && <span className="shrink-0 tabular-nums">{ago}</span>}
           </span>
         </div>
@@ -1200,7 +1302,7 @@ export function DocumentsPage({
   };
 
   const backLabel = folder ? folder.split('/').at(-1)! : 'All cards';
-  const readingFolder = readerItem?.folder ?? openPath?.split('/').slice(0, -1).join('/') ?? folder;
+  const readingFolder = readerRepo ? folder : readerItem?.folder ?? openPath?.split('/').slice(0, -1).join('/') ?? folder;
   const readingItems = catalog && readingFolder !== folder ? folderItems(catalog, readingFolder) : visibleItems;
   const readingFiles = isSearching ? searchResults : [...readingItems.documents, ...readingItems.pictures];
   const navigation = {
@@ -1208,7 +1310,10 @@ export function DocumentsPage({
     folderLabel: isSearching ? 'Search results' : readingFolder || 'Workspace documents',
     folders: catalog && !isSearching && readingFolder !== folder ? childFolders(catalog, readingFolder) : visibleFolders,
     files: !isSearching && readerItem && !readingFiles.some(file => file.path === readerItem.path) ? [readerItem, ...readingFiles] : readingFiles,
-    emptyMessage: isSearching ? 'No matching documents' : undefined,
+    repositories: isSearching ? repoResults : readerRepo ? recentRepoDocuments : [],
+    searchStatus: isSearching ? repoSearchStatus : undefined,
+    searchTruncated: repoSearchData?.truncated,
+    openDocument,
   };
   const handleNavFolder = (path: string) => enterFolder(path, 'card');
 
@@ -1226,7 +1331,7 @@ export function DocumentsPage({
   );
   const readerEditable = Boolean(
     !readOnly
-    && openPath
+    && workspaceOpenPath
     && (readerItem ? readerItem.editable : true)
     && (readerPreviewData?.editable ?? true)
     && !readerManagedReadOnly
@@ -1531,7 +1636,7 @@ export function DocumentsPage({
             <div className="space-y-5">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <h3 className="text-[length:var(--type-ui-size)] font-semibold leading-5 text-muted-foreground">
-                  Found {searchResults.length}
+                  Found {searchResults.length + repoResults.length}
                 </h3>
                 {totalEvidenceInCatalog > 0 && (
                   <Button
@@ -1545,7 +1650,7 @@ export function DocumentsPage({
                 )}
               </div>
 
-              {searchResults.length === 0 ? (
+              {searchResults.length === 0 && repoResults.length === 0 && repoSearchStatus === 'complete' ? (
                 <Empty>
                   <EmptyHeader>
                     <EmptyMedia variant="icon">
@@ -1553,7 +1658,7 @@ export function DocumentsPage({
                     </EmptyMedia>
                     <EmptyTitle>No matching documents</EmptyTitle>
                     <EmptyDescription>
-                      Nothing matched &ldquo;{query.trim()}&rdquo;. Try another title, word, or path.
+                      Nothing matched &ldquo;{searchTerm}&rdquo; in this workspace and its repositories. Try another title, word, or path.
                     </EmptyDescription>
                   </EmptyHeader>
                   <Button
@@ -1577,9 +1682,36 @@ export function DocumentsPage({
                         Pictures <span className="font-normal tabular-nums">{searchPictures.length}</span>
                       </h4>
                       <div className="grid grid-cols-1 gap-3 @[26rem]:grid-cols-2 @[46rem]:grid-cols-3">
-                        {searchPictures.map((item) => renderPictureCard(item, 'search'))}
+                        {searchPictures.map(item => renderPictureCard(item, 'search'))}
                       </div>
                     </div>
+                  )}
+                  {repoResults.length > 0 && (
+                    <div className="space-y-2">
+                      <h4 className="text-sm font-semibold text-muted-foreground">In your repositories</h4>
+                      {repoDocuments.length > 0 && (
+                        <div className="grid grid-cols-1 gap-2.5 @[40rem]:grid-cols-2">
+                          {repoDocuments.map(renderRepositoryRow)}
+                        </div>
+                      )}
+                      {repoPictures.length > 0 && (
+                        <>
+                          <h5 className="text-sm font-semibold text-muted-foreground">Pictures</h5>
+                          <div className="grid grid-cols-1 gap-3 @[26rem]:grid-cols-2 @[46rem]:grid-cols-3">
+                            {repoPictures.map(item => renderPictureCard(item, 'search'))}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
+                  {repoSearchStatus === 'searching' && (
+                    <p role="status" className="text-sm text-muted-foreground">Searching repositories…</p>
+                  )}
+                  {repoSearchStatus === 'incomplete' && (
+                    <p role="status" className="text-sm text-muted-foreground">Repository search is incomplete. Try a more specific path or search again.</p>
+                  )}
+                  {repoSearchData?.truncated && (
+                    <p className="text-sm text-muted-foreground">More repository results match. Refine your search to see them.</p>
                   )}
                 </>
               )}
@@ -1588,39 +1720,19 @@ export function DocumentsPage({
 
           {catalog && !isSearching && (
             <div className="space-y-6">
-              {changedLately.length > 0 && (
+              {(changedLately.length > 0 || (folder === '' && recentRepoDocuments.length > 0) || recentRepoIncomplete) && (
                 <div className="space-y-2">
                   <h3 className="flex items-baseline gap-2 text-[length:var(--type-ui-size)] font-semibold leading-5 text-muted-foreground">
                     <span>Changed lately</span>
                     <span className="text-xs font-normal">documents only, logs left out</span>
                   </h3>
                   <div className="grid grid-cols-1 gap-2.5 @[28rem]:grid-cols-2 @[52rem]:grid-cols-4">
-                    {changedLately.map((item) => {
-                      const ago = item.modifiedAt ? agoText(item.modifiedAt, nowDate) : '';
-                      return (
-                        <button
-                          key={`recent:${item.path}`}
-                          type="button"
-                          data-doc-path={item.path}
-                          data-doc-card-section="recent"
-                          onClick={(e) => handleCardClick(item, e.currentTarget)}
-                          className={cn(
-                            CARD_SURFACE,
-                            'flex min-w-0 flex-col gap-1 p-3',
-                          )}
-                        >
-                          <span className="line-clamp-2 break-words text-sm font-semibold leading-5 text-foreground">
-                            {item.title}
-                          </span>
-                          <span className="flex items-center gap-1.5 text-xs leading-4 text-muted-foreground">
-                            <span className="min-w-0 truncate font-mono" title={item.path}>{item.path}</span>
-                            {ago && <span className="shrink-0 tabular-nums">· {ago}</span>}
-                          </span>
-                          {!readOnly && readerDrafts[item.path]?.dirty && <Pill className="self-start">Unsaved draft</Pill>}
-                        </button>
-                      );
-                    })}
+                    {changedLately.map(renderRecentCard)}
+                    {recentRepoDocuments.map(renderRecentCard)}
                   </div>
+                  {recentRepoIncomplete && (
+                    <p role="status" className="text-sm text-muted-foreground">Recent repository changes are incomplete.</p>
+                  )}
                 </div>
               )}
 
@@ -1761,7 +1873,6 @@ export function DocumentsPage({
           {showNavRail && (
             <DocumentsNavRail
               {...navigation}
-              openPath={openPath}
               onBack={handleNavBack}
               onFolder={handleNavFolder}
               onFile={handleCardClick}
@@ -1769,7 +1880,7 @@ export function DocumentsPage({
             />
           )}
           <DocumentViewer
-            key={openPath}
+            key={documentRowKey({ path: openPath, repo: readerRepo })}
             fill
             fillFrame
             className="min-w-0 flex-1"
@@ -1778,7 +1889,6 @@ export function DocumentsPage({
             leading={(
               <DocumentsNavPopup
                 {...navigation}
-                openPath={openPath}
                 onBack={handleNavBack}
                 onFolder={handleNavFolder}
                 onFile={handleCardClick}
@@ -1786,12 +1896,13 @@ export function DocumentsPage({
                 onShowRail={() => toggleNavRail(true)}
               />
             )}
-            onAskInCLI={!readOnly && askInCLI ? () => askInCLI(askCard({ kind: 'file', title: readerItem?.title ?? openPath, path: openPath })) : undefined}
+            onAskInCLI={!readOnly && askInCLI ? () => askInCLI(askCard({ kind: 'file', title: readerItem?.title ?? openPath, path: readerRepo ? `${readerRepo}/${openPath}` : openPath })) : undefined}
             title={openPath}
+            focusableTitle={Boolean(readerRepo)}
             preview={readerPreviewData}
-            fileUrl={documentFileUrl(workspaceId, openPath)}
-            downloadHref={`${documentFileUrl(workspaceId, openPath)}&download=1`}
-            share={{
+            fileUrl={documentFileUrl(workspaceId, openPath, readerRepo)}
+            downloadHref={`${documentFileUrl(workspaceId, openPath, readerRepo)}&download=1`}
+            share={readerRepo ? undefined : {
               docPath: openPath,
               kind: readerKind,
               resolveImageUrl: (src) => {
@@ -1799,7 +1910,7 @@ export function DocumentsPage({
                 return target.kind === 'workspace-file' ? documentFileUrl(workspaceId, target.path) : null;
               },
             }}
-            browserHref={readerKind === 'html' ? `${documentFileUrl(workspaceId, openPath)}&open=1` : undefined}
+            browserHref={!readerRepo && readerKind === 'html' ? `${documentFileUrl(workspaceId, openPath, readerRepo)}&open=1` : undefined}
             links={makeMarkdownLinks(openPath)}
             raw={readerRaw}
             onToggleRaw={
@@ -1821,12 +1932,16 @@ export function DocumentsPage({
                 : undefined
             }
             onMove={
-              !readOnly && !readerManagedReadOnly
+              !readerRepo && !readOnly && !readerManagedReadOnly
                 ? (to) => handleReaderMove(openPath, to)
                 : undefined
             }
             notice={
-              showReadOnlyReason ? (
+              readerRepo ? (
+                <p className="mb-3 truncate text-xs text-muted-foreground" title={`in ${readerRepo} · read-only`}>
+                  in {readerRepo} · read-only
+                </p>
+              ) : showReadOnlyReason ? (
                 <p
                   data-testid="reader-readonly-reason"
                   className="mb-3 shrink-0 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs leading-4 text-muted-foreground"
@@ -1838,7 +1953,7 @@ export function DocumentsPage({
             initialEditing={readerEditable && (readerInitialEditing || Boolean(readerDrafts[openPath]?.editing))}
             initialDraft={readerEditable ? readerDrafts[openPath] : undefined}
             draftStorageError={draftStorageError}
-            onDraftStateChange={(state) => handleReaderDraftStateChange(openPath, state)}
+            onDraftStateChange={readerRepo ? undefined : (state) => handleReaderDraftStateChange(openPath, state)}
             externalModifiedAt={readerItem?.modifiedAt}
             navigationRef={navigationRef}
             status={

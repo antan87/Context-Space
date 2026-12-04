@@ -68,6 +68,7 @@ function isElementVisible(el: Element | null): el is HTMLElement {
 
 export interface DocumentViewerProps {
   title: string;
+  focusableTitle?: boolean;
   lineTools?: ReaderLineTools;
   /** Null while the preview request is in flight; `status` is shown in the body instead. */
   preview: DocumentPreviewData | null;
@@ -159,6 +160,7 @@ export interface DocumentViewerProps {
  */
 export function DocumentViewer({
   title,
+  focusableTitle,
   preview,
   status,
   fileUrl = '',
@@ -882,7 +884,7 @@ export function DocumentViewer({
         </Button>
       )}
       {(!expandedNow || !backLabel) && leading}
-      <h3 className="min-w-0 flex-1 truncate font-normal" title={preview?.name ?? title}>
+      <h3 className="min-w-0 flex-1 truncate font-normal" title={preview?.name ?? title} tabIndex={focusableTitle ? -1 : undefined} data-reader-title={focusableTitle ? '' : undefined}>
         {folder && <span className="text-muted-foreground">{folder}</span>}
         <span className="font-medium text-foreground">{title.slice(folder && title.startsWith(folder) ? folder.length : 0)}</span>
       </h3>
