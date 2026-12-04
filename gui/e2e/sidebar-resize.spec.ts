@@ -29,6 +29,7 @@ const widthOf = async (locator: Locator) => Math.round((await locator.boundingBo
 
 /** Drags the sidebar's edge by dx pixels the way a mouse does. */
 async function drag(page: Page, dx: number) {
+  await expect(handle(page)).toBeVisible();
   const edge = (await handle(page).boundingBox())!;
   const x = edge.x + edge.width / 2;
   const y = edge.y + edge.height / 2;
@@ -50,6 +51,7 @@ test.describe('the sidebar width', () => {
 
   test('follows a drag of its edge, and the page beside it gives way', async ({ page }) => {
     await page.goto('/#/overview');
+    await expect(handle(page)).toBeVisible();
     const mainBefore = (await page.locator('main').boundingBox())!;
     await drag(page, 100);
     await expect.poll(() => widthOf(sidebar(page))).toBe(DEFAULT + 100);
