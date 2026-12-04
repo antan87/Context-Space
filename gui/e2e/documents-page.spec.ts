@@ -207,9 +207,15 @@ function buildSampleCatalog(overrides: { extraItems?: Array<Record<string, unkno
   };
 }
 
+async function mockEmptyRepositoryDocuments(page: Page, wsId: string) {
+  await page.route(`**/api/workspace/${wsId}/documents/repo-search?*`, (route) => route.fulfill({ json: { items: [] } }));
+  await page.route(`**/api/workspace/${wsId}/documents/repo-recent`, (route) => route.fulfill({ json: { items: [] } }));
+}
+
 async function mockCatalogAndPreviews(page: Page, wsId = 'demo', getCatalog = () => buildSampleCatalog()) {
   await page.route(`**/api/workspace/${wsId}/plan`, (route) => route.fulfill({ json: planFile() }));
   await page.route(`**/api/workspace/${wsId}/documents/catalog`, (route) => route.fulfill({ json: getCatalog() }));
+  await mockEmptyRepositoryDocuments(page, wsId);
   await page.route(`**/api/workspace/${wsId}/documents/drafts`, (route) => route.fulfill({ json: { drafts: [], retiredRevisions: {} } }));
   await page.route(`**/api/workspace/${wsId}/documents/preview?*`, (route) => {
     const name = new URL(route.request().url()).searchParams.get('name') ?? '';
@@ -1598,6 +1604,7 @@ function createMutableDocsStore(options: { sqlitePlan?: boolean; extraDocs?: Mut
       await page.route(`**/api/workspace/${wsId}/documents/catalog`, (route) =>
         route.fulfill({ json: buildCatalog() }),
       );
+      await mockEmptyRepositoryDocuments(page, wsId);
       await page.route(`**/api/workspace/${wsId}/documents/drafts**`, (route) => {
         const request = route.request();
         if (request.method() === 'GET') return route.fulfill({
@@ -3605,6 +3612,177 @@ test.describe('DC3 document sharing', () => {
       expect(result.violations).toEqual([]);
     });
   }
+});
+
+test.describe('repository documents', () => {
+  const fullPath = 'ledger-sdk/docs/MIGRATION.md';
+  const address = '/#/workspaces/demo/documents';
+  const item = {
+    repo: 'ledger-sdk', path: 'docs/MIGRATION.md', name: 'MIGRATION.md', folder: 'docs',
+    kind: 'markdown', size: 128, modifiedAt: hoursAgo(1.1),
+    title: 'Migration guide', excerpt: '', evidence: false,
+  };
+
+  test.use({ workspacesData: [[{ ...DEMO, repos: ['/dev/ledger-sdk'] }], { option: true }], viewport: { width: 1440, height: 900 } });
+
+  async function setup(page: Page, options: { collision?: boolean; beforeSearch?: () => Promise<void>; incomplete?: boolean } = {}) {
+    const workspaceItem = { ...item, path: fullPath, folder: 'ledger-sdk/docs', title: 'Workspace migration notes' };
+    await mockCatalogAndPreviews(page, 'demo', () => buildSampleCatalog({
+      extraItems: options.collision ? [workspaceItem] : [],
+    }));
+    await page.route('**/documents/repo-search?*', async (route) => {
+      await options.beforeSearch?.();
+      const query = new URL(route.request().url()).searchParams.get('q') ?? '';
+      const items = ['MIGRATION', 'guide', 'MIGRATION.md', fullPath].includes(query)
+        ? [{ ...item, exact: query === fullPath }] : [];
+      await route.fulfill({ json: { items, truncated: false, incomplete: options.incomplete } });
+    });
+    await page.route('**/documents/repo-recent', (route) => route.fulfill({ json: { items: [item], incomplete: options.incomplete } }));
+    await page.route('**/documents/preview?*', (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      if (params.get('repo') !== item.repo) return route.fallback();
+      expect(params.get('name')).toBe(item.path);
+      return route.fulfill({ json: { ...item, name: item.path, content: '# Migrating the SDK\n\nRead the **upgrade steps**.' } });
+    });
+    await page.goto(address);
+    return docsRegion(page);
+  }
+
+  test('finds a repository document by word, title, filename, and exact path', async ({ page }) => {
+    const docs = await setup(page);
+    const search = docs.getByRole('searchbox');
+    for (const query of ['MIGRATION', 'guide', 'MIGRATION.md', fullPath]) {
+      await search.fill(query);
+      await expect(docs.getByRole('heading', { name: 'In your repositories' })).toBeVisible();
+      const row = docs.getByRole('button', { name: /Migration guide.*ledger-sdk · docs\/MIGRATION.md/ });
+      await expect(row).toBeVisible();
+      if (query === fullPath) await expect(row).toContainText('Exact match');
+    }
+  });
+
+  test('renders repository markdown read-only and restores focus on close', async ({ page }) => {
+    const docs = await setup(page);
+    const draftWrites: string[] = [];
+    page.on('request', request => {
+      if (request.url().includes('/documents/drafts') && request.method() !== 'GET') draftWrites.push(request.url());
+    });
+    await docs.getByRole('searchbox').fill('MIGRATION');
+    const row = docs.getByRole('button', { name: /Migration guide.*ledger-sdk/ });
+    await row.click();
+    const reader = readerOf(docs);
+    await expect(reader.getByRole('heading', { name: 'Migrating the SDK' })).toBeVisible();
+    await expect(reader.locator('strong')).toHaveText('upgrade steps');
+    await expect(reader.getByText('in ledger-sdk · read-only', { exact: true })).toBeVisible();
+    await expect(reader.getByRole('button', { name: 'Edit document' })).toHaveCount(0);
+    await expect(reader.locator('[data-reader-title]')).toBeFocused();
+    expect(new URL(page.url()).hash).toBe(address.slice(1));
+    await reader.getByRole('button', { name: 'Close document' }).filter({ visible: true }).click();
+    await expect(row).toBeFocused();
+    expect(draftWrites).toEqual([]);
+  });
+
+  test('keeps a workspace path and a same-named repository file apart', async ({ page }) => {
+    const docs = await setup(page, { collision: true });
+    const search = docs.getByRole('searchbox');
+    await search.fill(fullPath);
+    const workspace = docs.getByRole('button', { name: /Workspace migration notes/ });
+    const repository = docs.getByRole('button', { name: /Migration guide.*ledger-sdk/ });
+    await expect(repository).toBeVisible();
+    expect(await workspace.evaluate((row, other) => Boolean(row.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING), await repository.elementHandle())).toBe(true);
+    await workspace.click();
+    const reader = readerOf(docs);
+    await expect(reader.getByRole('heading', { name: `Live preview for ${fullPath}` })).toBeVisible();
+    await expect(reader.getByRole('button', { name: 'Edit document' })).toBeVisible();
+    await reader.getByRole('button', { name: 'Close document' }).filter({ visible: true }).click();
+    await repository.click();
+    await expect(reader.getByRole('heading', { name: 'Migrating the SDK' })).toBeVisible();
+    await expect(reader.getByRole('button', { name: 'Edit document' })).toHaveCount(0);
+  });
+
+  test('opens an untracked repository document from Changed lately', async ({ page }) => {
+    const docs = await setup(page);
+    const recent = docs.getByRole('heading', { name: /Changed lately/ }).locator('..');
+    await recent.getByRole('button', { name: /Migration guide.*ledger-sdk/ }).click();
+    await expect(readerOf(docs).getByRole('heading', { name: 'Migrating the SDK' })).toBeVisible();
+  });
+
+  test('shows the same relative time on repository and workspace recent cards', async ({ page }) => {
+    const docs = await setup(page);
+    const recent = docs.getByRole('heading', { name: /Changed lately/ }).locator('..');
+    for (const title of [/New canvas interaction/, /Migration guide.*ledger-sdk/]) {
+      await expect(recent.getByRole('button', { name: title }).getByText('· 1 h ago', { exact: true })).toBeVisible();
+    }
+  });
+
+  test('reports incomplete repository listings alongside available documents', async ({ page }) => {
+    const docs = await setup(page, { incomplete: true });
+    await expect(docs.getByRole('status').filter({ hasText: 'Recent repository changes are incomplete.' })).toBeVisible();
+    await expect(docs.getByRole('button', { name: /Migration guide.*ledger-sdk/ })).toBeVisible();
+    await docs.getByRole('searchbox').fill('MIGRATION');
+    await expect(docs.getByRole('status').filter({ hasText: 'Repository search is incomplete.' })).toBeVisible();
+    await expect(docs.getByRole('button', { name: /Migration guide.*ledger-sdk/ })).toBeVisible();
+  });
+
+  for (const query of ['missing from everywhere', 'MIGRATION']) {
+    test(`keeps the answer for "${query}" visible during a focus refetch`, async ({ page }) => {
+      let release!: () => void;
+      const pending = new Promise<void>(resolve => { release = resolve; });
+      let holdSearch = false;
+      const docs = await setup(page, { beforeSearch: () => holdSearch ? pending : Promise.resolve() });
+      await docs.getByRole('searchbox').fill(query);
+      const answer = query === 'MIGRATION'
+        ? docs.getByRole('button', { name: /Migration guide.*ledger-sdk/ })
+        : docs.getByText('No matching documents', { exact: true });
+      await expect(answer).toBeVisible();
+      holdSearch = true;
+      const refetch = page.waitForRequest('**/documents/repo-search?*', { timeout: 5_000 });
+      try {
+        await page.evaluate(() => {
+          for (const state of ['hidden', 'visible']) {
+            Object.defineProperty(document, 'visibilityState', { configurable: true, value: state });
+            document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+          }
+        });
+        await refetch;
+        await expect(docs.getByRole('status').filter({ hasText: 'Searching repositories' })).toHaveCount(0, { timeout: 1_000 });
+        await expect(answer).toBeVisible();
+      } finally {
+        release();
+      }
+    });
+  }
+
+  test('waits for repository search before showing the empty state', async ({ page }) => {
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    const docs = await setup(page, { beforeSearch: () => pending });
+    const search = docs.getByRole('searchbox');
+    try {
+      await search.fill('MIGRATION');
+      await expect(docs.getByRole('status').filter({ hasText: 'Searching repositories' })).toBeVisible();
+      await expect(docs.getByText('No matching documents', { exact: true })).toHaveCount(0);
+    } finally {
+      release();
+    }
+    await expect(docs.getByRole('button', { name: /Migration guide.*ledger-sdk/ })).toBeVisible();
+    await search.fill('missing from everywhere');
+    await expect(docs.getByText('No matching documents', { exact: true })).toBeVisible();
+    await expect(docs.getByText(/workspace and its repositories/)).toBeVisible();
+  });
+
+  test('preserves search and an open repository document across a catalog refetch', async ({ page }) => {
+    const docs = await setup(page);
+    const search = docs.getByRole('searchbox');
+    await search.fill('MIGRATION');
+    await docs.getByRole('button', { name: /Migration guide.*ledger-sdk/ }).click();
+    const reader = readerOf(docs);
+    await expect(reader.getByRole('heading', { name: 'Migrating the SDK' })).toBeVisible();
+    const refreshed = page.waitForResponse('**/documents/catalog');
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await refreshed;
+    await expect(search).toHaveValue('MIGRATION');
+    await expect(reader.getByRole('heading', { name: 'Migrating the SDK' })).toBeVisible();
+  });
 });
 
 test.describe('DC4 local document recovery', () => {

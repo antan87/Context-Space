@@ -627,6 +627,7 @@ export function getDocumentDraftSync(workspaceId: string, workspaceKey: string) 
 
 export interface DocumentCardOpener {
   path: string;
+  repo?: string;
   section: string | null;
 }
 
