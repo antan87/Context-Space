@@ -50,6 +50,7 @@ import { remoteAddCommand, remotePullCommand, remotePushCommand } from './comman
 import { doctorCommand } from './commands/doctor.js';
 import { dataGuideCommand, diagnosticPreviewCommand, diagnosticExportCommand } from './commands/diagnostics.js';
 import { knowledgeAddCommand, knowledgeSearchCommand, knowledgeShowCommand, knowledgePromoteCommand, type KnowledgeSearchOptions } from './commands/knowledge.js';
+import { MAX_ENTRY_CHARS, MAX_TITLE_CHARS } from './core/knowledge.js';
 import { strategyListCommand, strategyCreateCommand, strategyEditCommand, strategyDeleteCommand, strategyShowCommand } from './commands/strategy.js';
 import { projectListCommand, projectAddCommand, projectShowCommand, projectRemoveCommand } from './commands/project.js';
 import { finishCommand } from './commands/finish.js';
@@ -628,7 +629,7 @@ const knowledgeCmd = program
 
 knowledgeCmd
   .command('add')
-  .description('Append a timestamped learning to the workspace knowledge file')
+  .description(`Append a timestamped learning to the workspace knowledge file. Limits: title at most ${MAX_TITLE_CHARS} characters (one line), message at most ${MAX_ENTRY_CHARS} characters.`)
   .argument('[workspace]', 'Path to workspace (auto-detects from CWD)')
   .requiredOption('-t, --type <type>', 'Entry type: decision | gotcha | assumption | question')
   .requiredOption('-m, --message <msg>', 'The learning to record, as a rule plus its reason (max 300 chars)')

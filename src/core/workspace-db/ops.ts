@@ -378,12 +378,26 @@ function tickOp(ctx: OpContext, op: Op, done: boolean): void {
     ctx.log.push(`reopen ${b.id} "${clip(b.name ?? '', 50)}"`);
     return;
   }
-  if (b.done === done) { ctx.log.push(`${done ? 'tick' : 'untick'} ${b.id} (already ${done ? 'done' : 'open'})`); return; }
+  if (b.done === done) {
+    ctx.log.push(`${done ? 'tick' : 'untick'} ${b.id} (already ${done ? 'done' : 'open'})`);
+    // A step ticked before ticking cleared Now can still carry it: ticking it again clears it.
+    if (done) clearNowIfOn(ctx, b.id);
+    return;
+  }
   if (done) b._ticked = true; // an open checkpoint was ticked in this batch, even if an untick came first
   b.done = done;
   b.text = b.text.replace(/\[[ xX]\]/, done ? '[x]' : '[ ]');
   dirty(b);
   ctx.log.push(`${done ? 'tick' : 'untick'} ${b.id} "${clip(b.name ?? '', 50)}"`);
+  // A finished step is no longer being worked on: ticking the Now step clears Now.
+  if (done) clearNowIfOn(ctx, b.id);
+}
+
+function clearNowIfOn(ctx: OpContext, id: string): void {
+  if (ctx.db.prepare('SELECT item_id FROM now WHERE id = 1').get()?.item_id !== id) return;
+  ctx.rec.capture('now', 1);
+  ctx.db.prepare('DELETE FROM now WHERE id = 1').run();
+  ctx.log.push('now: no step is being worked on');
 }
 
 type OpFn = (ctx: OpContext, op: Op) => void;
@@ -807,7 +821,16 @@ export function runOp(ctx: OpContext, raw: unknown): void {
     const v = resolved[key];
     if (typeof v === 'string') resolved[key] = sub(ctx, v);
   }
-  fn(ctx, resolved);
+  try {
+    fn(ctx, resolved);
+  } catch (error) {
+    // A bare name that is the "as" of an earlier add in this batch: it is referred to as $name.
+    const named = REF_KEYS.map((key) => op[key]).find((v): v is string => typeof v === 'string' && ctx.refs.has(v));
+    if (error instanceof OpError && error.code === 'not_found' && named !== undefined) {
+      throw new OpError('not_found', `${error.message} Did you mean "$${named}"? A name given with "as" earlier in this batch is referred to as $${named}.`, error.extra);
+    }
+    throw error;
+  }
 }
 
 // ─── Derived facts the guards need ──────────────────────────────────────────

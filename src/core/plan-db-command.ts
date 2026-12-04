@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { assertWorkspaceActive } from './archive-guard.js';
 import { planDbParts } from './plan-db-app.js';
-import { PlanFileError } from './plan-file.js';
+import { PlanFileError, openDecisionWarnings } from './plan-file.js';
 import { planFileToJson } from './plan-file-text.js';
 import { loadFeatureConfig } from './workspace.js';
 import { readAppDb, storeOf } from './workspace-db-app.js';
@@ -32,7 +32,15 @@ export async function applyPlanBatch(root: string, input: unknown, by: string) {
   const batch = ops as Op[];
   const requestId = options.requestId ?? (batch.some((op) => op?.op === 'card.add' || op?.op === 'add') ? randomUUID() : undefined);
   // Validate each op in the store, together with all the others. Its refusal names every invalid op.
-  return runDbWrite(root, { type: 'batch', ops: batch, options: { ...options, by, requestId, strictRevision: options.ifRevision !== undefined } });
+  const result = await runDbWrite(root, { type: 'batch', ops: batch, options: { ...options, by, requestId, strictRevision: options.ifRevision !== undefined } });
+  // A ticked checkpoint with an open decision under it stays ticked, with a warning that names the decision.
+  if (!result.ok) return result;
+  // A `$name` id is what an earlier add in the batch named; the result says which id it became.
+  const ticked = batch.flatMap((op) => (op?.op === 'tick' && typeof op.id === 'string'
+    ? [op.id.replace(/\$([A-Za-z0-9_]+)/g, (ref, name: string) => result.ids?.[name] ?? ref)] : []));
+  if (!ticked.length) return result;
+  const warnings = await planDbParts(root, 0).then(({ read }) => openDecisionWarnings(read.plan, ticked), () => []);
+  return warnings.length ? { ...result, warnings } : result;
 }
 
 export function planDbText(root: string, options?: PlanViewOptions): Promise<string> {

@@ -451,12 +451,35 @@ export function resolveBrandHomeDir(): string {
   if (nfHome && existsSync(path.resolve(nfHome)) && !csHome) return path.resolve(nfHome);
   if (csHome) return path.resolve(csHome);
   if (nfHome) return path.resolve(nfHome);
+  return defaultBrandHomeDir();
+}
 
+/** The home {@link resolveBrandHomeDir} picks when no variable is set: ~/.contextspace, else an existing ~/.nexusflow. */
+function defaultBrandHomeDir(): string {
   const primary = path.join(os.homedir(), BRAND_CONFIG.files.configDir.primary);
   const legacy = path.join(os.homedir(), BRAND_CONFIG.files.configDir.legacy);
   if (existsSync(primary)) return primary;
   if (existsSync(legacy)) return legacy;
   return primary;
+}
+
+/** The home in use, and the variable that chose it: null when it is the default under the user's home folder. */
+export function describeBrandHome(): { path: string; from: 'CONTEXTSPACE_HOME' | 'NEXUSFLOW_HOME' | null } {
+  const home = resolveBrandHomeDir();
+  const csHome = process.env.CONTEXTSPACE_HOME?.trim();
+  const nfHome = process.env.NEXUSFLOW_HOME?.trim();
+  const from = csHome && path.resolve(csHome) === home ? 'CONTEXTSPACE_HOME' : nfHome && path.resolve(nfHome) === home ? 'NEXUSFLOW_HOME' : null;
+  return { path: home, from };
+}
+
+/**
+ * The environment a generated MCP config passes to the server so it uses the same home as the CLI that wrote it:
+ * `{ CONTEXTSPACE_HOME }` exactly when the home in use differs from the one the server would pick with no variable set
+ * (say `NEXUSFLOW_HOME=~/.nexusflow` while `~/.contextspace` exists too), else nothing.
+ */
+export function customHomeEnv(): { CONTEXTSPACE_HOME?: string } {
+  const home = resolveBrandHomeDir();
+  return home !== defaultBrandHomeDir() ? { CONTEXTSPACE_HOME: home } : {};
 }
 
 /**

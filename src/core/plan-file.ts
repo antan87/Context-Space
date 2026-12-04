@@ -247,6 +247,17 @@ export function openDecisions(plan: PlanFile): PlanDecision[] {
   ].filter((decision) => !decision.done);
 }
 
+/**
+ * Warnings for ticking checkpoints that still have open decisions under them: the tick stands (the user may have moved
+ * on), but each open decision is named with how to answer it. Pass the plan as saved after the change: only a
+ * checkpoint that is ticked there, with a decision still open there, gets a warning.
+ */
+export function openDecisionWarnings(plan: PlanFile, checkpointKeys: readonly string[]): string[] {
+  return plan.checkpoints.filter((checkpoint) => checkpoint.done && checkpointKeys.includes(checkpoint.key)).flatMap((checkpoint) =>
+    checkpoint.decisions.filter((decision) => !decision.done).map((decision) =>
+      `"${checkpoint.title}" is ticked, but its decision "${decision.question}" (${decision.key}) is still open. When the user answers, record it with: ctxspace plan answer ${decision.key} "<their answer>"`));
+}
+
 /** The keys of the open steps that have open steps under them, however deep: headings, not steps to work on. */
 export function headingKeys(steps: readonly PlanStep[]): Set<string> {
   const byKey = new Map(steps.map((step) => [step.key, step]));

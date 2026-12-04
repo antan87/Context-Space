@@ -87,6 +87,27 @@ describe.skipIf(!hasGit)('repo-freshness (real git)', () => {
     expect(freshness.ahead).toBe(0);
   });
 
+  // `create` relies on this: a failed fetch that falls back to a matching cached ref is up to date only with `error` set.
+  it('marks an up-to-date result from cached refs when the fetch fails', async () => {
+    const bare = path.join(tmpDir, 'bare.git');
+    const local = path.join(tmpDir, 'local');
+    await initBareRepo(bare);
+
+    const seed = path.join(tmpDir, 'seed');
+    await initRepo(seed);
+    await git(seed, 'remote', 'add', 'origin', bare);
+    await git(seed, 'push', '-u', 'origin', 'main');
+
+    await git(tmpDir, 'clone', bare, local);
+    await fs.rm(bare, { recursive: true, force: true });
+
+    const freshness = await checkRepoFreshness(local, 'main');
+    expect(freshness.status).toBe('up-to-date');
+    expect(freshness.trackingBranch).toBe('origin/main');
+    expect(freshness.error).toBeDefined();
+    expect(freshness.message).toContain('offline - using cached refs');
+  });
+
   it('detects behind status and counts commits', async () => {
     const bare = path.join(tmpDir, 'bare.git');
     const local = path.join(tmpDir, 'local');

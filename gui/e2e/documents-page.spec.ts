@@ -958,6 +958,27 @@ test.describe('Documents page', () => {
     await expect(search).toBeFocused();
   });
 
+  test('shows inline code without the backticks the prose styles add, and keeps its code styling', async ({ page }) => {
+    const content = '# Currency\n\nEvery invoice has a `currency` field.\n';
+    await mockCatalogAndPreviews(page);
+    await page.route('**/api/workspace/demo/documents/preview?*', route => route.fulfill({
+      json: { name: 'PLAN.md', kind: 'markdown', size: content.length, modifiedAt: hoursAgo(1), content },
+    }));
+    await page.goto('/#/workspaces/demo/documents');
+    const docs = docsRegion(page);
+    await docs.locator('button[data-doc-path="PLAN.md"]').last().click();
+    const code = readerOf(docs).locator('.prose code', { hasText: 'currency' });
+    await expect(code).toBeVisible();
+    const look = await code.evaluate((el) => ({
+      before: getComputedStyle(el, '::before').content,
+      after: getComputedStyle(el, '::after').content,
+      font: getComputedStyle(el).fontFamily,
+    }));
+    expect(look.before).not.toContain('`');
+    expect(look.after).not.toContain('`');
+    expect(look.font.toLowerCase()).toContain('mono');
+  });
+
   test('works read-only on an archived workspace', async ({ page }) => {
     await mockCatalogAndPreviews(page, 'old');
     await page.goto('/#/workspaces/old/documents');

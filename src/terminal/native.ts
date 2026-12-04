@@ -4,6 +4,15 @@ import * as path from 'node:path';
 
 const require = createRequire(import.meta.url);
 
+/**
+ * Whether node-pty is installed with this runtime at all. The desktop app always ships it; the CLI copy the app
+ * installs (core/lasting-runtime.ts) leaves it out, and an npm install skips it when it cannot be built.
+ */
+export function nodePtyInstalled(): boolean {
+  try { require.resolve('node-pty/package.json'); return true; }
+  catch { return false; }
+}
+
 /** node-pty 1.1.0 ships Darwin prebuild helpers without executable permissions.
  * Repair the installed helper before use (also before signing desktop packages).
  * https://github.com/microsoft/node-pty/issues/850

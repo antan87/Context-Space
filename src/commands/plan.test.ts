@@ -8,12 +8,12 @@ import { getStorageProvider, setActiveStorageProvider } from '../core/adapters/r
 import { changePlan } from '../core/plan.js';
 import { parsePlanFile } from '../core/plan-file.js';
 import { readPlanChanges, readPlanNow } from '../core/plan-file-store.js';
-import { closeAppDb } from '../core/workspace-db-app.js';
+import { closeAppDb, writeAppDb } from '../core/workspace-db-app.js';
 
 const PASSED = { overallStatus: 'pass', canProgress: true, repos: [{ headSha: 'abc1234def5678' }] };
 const FAILED = { overallStatus: 'fail', canProgress: false, repos: [{ headSha: 'abc1234def5678' }] };
-const check = vi.hoisted(() => ({ result: undefined as unknown }));
-vi.mock('../core/verify.js', () => ({ verifyWorkspace: async () => check.result }));
+const check = vi.hoisted(() => ({ result: undefined as unknown, during: undefined as undefined | (() => Promise<void>) }));
+vi.mock('../core/verify.js', () => ({ verifyWorkspace: async () => { await check.during?.(); return check.result; } }));
 // The move looks for older ContextSpace processes on this machine; a test sees none (the check has its own tests).
 vi.mock('../core/older-writers.js', async (original) => ({ ...await original<typeof import('../core/older-writers.js')>(), findOlderWriters: async () => [] }));
 import { findByWords, planNow as planNowCommand, planAdd, planAnswer, planChangeBy, planCheck, planDone, planLog, planMigrate, planShow, registerPlanCommand, type PlanCommandContext } from './plan.js';
@@ -52,6 +52,7 @@ const planFileNow = async () => parsePlanFile(await fs.readFile(path.join(root, 
 
 beforeEach(async () => {
   check.result = PASSED;
+  check.during = undefined;
   root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'plan-cli-')));
   setActiveStorageProvider(new LocalStorageAdapter());
   await fs.writeFile(path.join(root, 'contextspace.json'), JSON.stringify({ id: 'csv', name: 'CSV export', branchName: 'feat/csv', description: 'Add CSV export to reports', repos: [], assistants: [] }));
@@ -487,5 +488,263 @@ describe('ctxspace plan add and decide --under (DB4c)', () => {
     for (const [op, fields] of Object.entries(OP_FIELDS)) {
       expect(help, op).toContain(`${op}: ${fields.join(', ')}`);
     }
+  });
+
+  it('shows in apply --help how to refer to an "as" name, with a two-op example', async () => {
+    const program = new Command();
+    registerPlanCommand(program, () => undefined);
+    const apply = program.commands.find((c) => c.name() === 'plan')!.commands.find((c) => c.name() === 'apply')!;
+    let help = '';
+    apply.configureOutput({ writeOut: (s) => { help += s; } });
+    apply.outputHelp();
+    expect(help).toContain('refer to it as "$<name>"');
+    expect(help).toContain('{"op":"add","kind":"checkpoint","text":"Export works","as":"cp"},{"op":"add","kind":"step","text":"Write the writer","under":"$cp"}');
+  });
+
+  it('suggests $name when a bare name is the "as" of an earlier add in the batch, and $name works', async () => {
+    await cliOut('migrate', '-w', root);
+    const { revision, dbId } = JSON.parse((await cliOut('--json', '-w', root)).text) as { revision: number; dbId: string };
+    const ops = (under: string) => JSON.stringify({ ifRevision: revision, dbId, ops: [
+      { op: 'add', kind: 'checkpoint', text: 'Export works', as: 'cp' },
+      { op: 'add', kind: 'step', text: 'Write the writer', under },
+    ] });
+
+    const bare = await cliOut('apply', ops('cp'), '-w', root);
+    expect(bare.text).toContain('No block with id "cp" to place it under. Run `ctxspace plan`. Did you mean "$cp"? A name given with "as" earlier in this batch is referred to as $cp.');
+    process.exitCode = undefined;
+
+    const ref = await cliOut('apply', ops('$cp'), '-w', root);
+    expect(ref.failures).toEqual([]);
+    expect(ref.text).toMatch(/add step s[a-z0-9]+ "Write the writer" under c[a-z0-9]+/);
+  });
+});
+
+describe('ticking the Now step clears Now, and now --clear says what it did', () => {
+  beforeEach(() => { setActiveStorageProvider(getStorageProvider('local')); });
+
+  async function cli(...args: string[]) {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((text?: unknown) => { lines.push(String(text)); });
+    const failures: string[] = [];
+    const program = new Command().exitOverride();
+    registerPlanCommand(program, (error) => { failures.push(error instanceof Error ? error.message : String(error)); });
+    await program.parseAsync(['node', 'ctxspace', 'plan', ...args, '-w', root]);
+    vi.mocked(console.log).mockRestore();
+    expect(failures).toEqual([]);
+    return lines.join('\n');
+  }
+  const planJson = async () => JSON.parse(await cli('--json')) as {
+    revision: number; dbId: string; now: unknown;
+    checkpoints: Array<{ steps: Array<{ id: string; text: string }> }>; steps: Array<{ id: string; text: string }>;
+  };
+  const stepId = async (text: string) => {
+    const plan = await planJson();
+    return [...plan.checkpoints.flatMap((cp) => cp.steps), ...plan.steps].find((step) => step.text === text)!.id;
+  };
+
+  it('on the database: plan done on the Now step leaves no NOW behind, and --clear says nothing was marked', async () => {
+    await cli('migrate');
+    await cli('now', 'Add the Export button');
+    expect(await cli('--all')).toContain(' · NOW');
+
+    await cli('done', 'Add the Export button');
+
+    expect(await cli('--all')).not.toContain('NOW');
+    expect((await planJson()).now).toBeNull();
+    expect(await cli('now', '--clear')).toBe('No step was marked as being worked on, so there was nothing to clear.');
+  });
+
+  it('on the database: a plan apply tick of the Now step clears Now too', async () => {
+    await cli('migrate');
+    await cli('now', 'Tidy the old export script');
+    const id = await stepId('Tidy the old export script');
+    const { revision, dbId } = await planJson();
+
+    const applied = await cli('apply', JSON.stringify({ ifRevision: revision, dbId, ops: [{ op: 'tick', id }] }));
+
+    expect(applied).toContain('now: no step is being worked on');
+    expect(await cli('--all')).not.toContain('NOW');
+    expect((await planJson()).now).toBeNull();
+  });
+
+  it('on the database: --clear names the step it cleared', async () => {
+    await cli('migrate');
+    await cli('now', 'Tidy the old export script');
+    expect(await cli('now', '--clear')).toBe('Cleared Now: "Tidy the old export script" is no longer marked as being worked on.');
+    expect(await cli('--all')).not.toContain('NOW');
+  });
+
+  // Before ticking cleared Now, a ticked step kept it: such a workspace shows `[x] … NOW`. Ticking it again clears it.
+  async function staleNowOnDoneStep(text: string): Promise<string> {
+    await cli('migrate');
+    const id = await stepId(text);
+    await cli('done', text);
+    await writeAppDb(root, async (db) => {
+      db.sqlite.prepare("INSERT INTO now(id, item_id, by, at) VALUES (1, ?, 'user', '2026-12-01T00:00:00.000Z') ON CONFLICT(id) DO UPDATE SET item_id = excluded.item_id").run(id);
+    });
+    expect(await cli('--all')).toMatch(/\[x\].*Tidy the old export script.* · NOW/);
+    return id;
+  }
+
+  it('on the database: plan done on a done step that still carries Now (the old bug) clears it', async () => {
+    await staleNowOnDoneStep('Tidy the old export script');
+
+    await cli('done', 'Tidy the old export script');
+
+    expect(await cli('--all')).not.toContain('NOW');
+    expect(await cli('now', '--clear')).toBe('No step was marked as being worked on, so there was nothing to clear.');
+  });
+
+  it('on the database: a plan apply tick of a done step that still carries Now clears it', async () => {
+    const id = await staleNowOnDoneStep('Tidy the old export script');
+    const { revision, dbId } = await planJson();
+
+    const applied = await cli('apply', JSON.stringify({ ifRevision: revision, dbId, ops: [{ op: 'tick', id }] }));
+
+    expect(applied).toContain('now: no step is being worked on');
+    expect(await cli('--all')).not.toContain('NOW');
+  });
+
+  it('on files: plan done on a done step whose Now record was left behind removes the record', async () => {
+    await planNowCommand(context(), 'Tidy the old export script');
+    const nowFile = path.join(root, '.contextspace', 'plan-now.json');
+    const record = await fs.readFile(nowFile, 'utf8');
+    await planDone(context(), 'Tidy the old export script');
+    await fs.writeFile(nowFile, record); // left behind, as when clearing it failed
+
+    await planDone(context(), 'Tidy the old export script');
+
+    printed = [];
+    await planNowCommand(context(), '', true);
+    expect(output()).toBe('No step was marked as being worked on, so there was nothing to clear.');
+  });
+
+  it('on files: plan done on the Now step clears it, and --clear names what it cleared or says nothing was marked', async () => {
+    await planNowCommand(context(), 'Add the Export button');
+    await planDone(context(), 'Add the Export button');
+    expect(await readPlanNow(root)).toBeNull();
+    printed = [];
+    await planNowCommand(context(), '', true);
+    expect(output()).toBe('No step was marked as being worked on, so there was nothing to clear.');
+
+    await planNowCommand(context(), 'Tidy the old export script');
+    printed = [];
+    await planNowCommand(context(), '', true);
+    expect(output()).toBe('Cleared Now: "Tidy the old export script" is no longer marked as being worked on.');
+  });
+});
+
+describe('ticking a checkpoint with an open decision under it', () => {
+  beforeEach(() => { setActiveStorageProvider(getStorageProvider('local')); });
+
+  async function cli(...args: string[]) {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((text?: unknown) => { lines.push(String(text)); });
+    const failures: string[] = [];
+    const program = new Command().exitOverride();
+    registerPlanCommand(program, (error) => { failures.push(error instanceof Error ? error.message : String(error)); });
+    await program.parseAsync(['node', 'ctxspace', 'plan', ...args, '-w', root]);
+    vi.mocked(console.log).mockRestore();
+    expect(failures).toEqual([]);
+    return lines.join('\n');
+  }
+  const planJson = async () => JSON.parse(await cli('--json')) as {
+    revision: number; dbId: string;
+    checkpoints: Array<{ id: string; title: string; done: boolean; decisions: Array<{ id: string; question: string; done: boolean }> }>;
+  };
+  const warningFor = (key: string) => new RegExp(
+    `"Reports export to CSV" is ticked, but its decision "Should archived reports be exported\\?" \\(${key}\\) is still open\\. When the user answers, record it with: ctxspace plan answer ${key} "<their answer>"`,
+  );
+
+  it('on files: plan done ticks it and warns, naming the decision and how to answer it', async () => {
+    await planDone(context(), 'Reports export to CSV');
+    const key = 'should-archived-reports-be-exported';
+    expect(output()).toMatch(/^Ticked "Reports export to CSV"\.\nWarning: /);
+    expect(output()).toMatch(warningFor(key));
+    expect((await planFileNow()).checkpoints[1]!.done).toBe(true);
+
+    printed = [];
+    await planDone(context({ json: true }), 'Reports export to CSV');
+    expect(JSON.parse(output()).warnings[0]).toMatch(warningFor(key));
+  });
+
+  // A checkpoint with a Check: line can only be ticked in a batch after a passing run, so these leave it out.
+  const withoutCheck = () => fs.writeFile(path.join(root, 'PLAN.md'), PLAN.replace('  Check: `npm test`\n', ''));
+
+  it('on the database: plan done and plan apply tick it and warn', async () => {
+    await withoutCheck();
+    await cli('migrate');
+    const before = await planJson();
+    const cp = before.checkpoints.find((c) => c.title === 'Reports export to CSV')!;
+    const decision = cp.decisions[0]!;
+
+    const done = await cli('done', 'Reports export to CSV');
+    expect(done).toContain('Ticked "Reports export to CSV".');
+    expect(done).toMatch(warningFor(decision.id));
+    expect((await planJson()).checkpoints.find((c) => c.id === cp.id)!.done).toBe(true);
+
+    await cli('apply', JSON.stringify({ ifRevision: (await planJson()).revision, dbId: before.dbId, ops: [{ op: 'untick', id: cp.id }] }));
+    const after = await planJson();
+    const applied = await cli('apply', JSON.stringify({ ifRevision: after.revision, dbId: after.dbId, ops: [{ op: 'tick', id: cp.id }] }));
+    expect(applied).toMatch(warningFor(decision.id));
+  });
+
+  it('on the database: MCP change_plan ticks it and returns the warning in its result', async () => {
+    await withoutCheck();
+    await cli('migrate');
+    const { findTool } = await import('../mcp/tools.js');
+    const plan = await planJson();
+    const cp = plan.checkpoints.find((c) => c.title === 'Reports export to CSV')!;
+    const result = await findTool('change_plan')!.handler(
+      { ifRevision: plan.revision, dbId: plan.dbId, ops: [{ op: 'tick', id: cp.id }] },
+      { workspacePath: root, config: { version: '1.0', devDir: root, workspacesDir: root, defaultAssistant: null, scanDepth: 2 } },
+    );
+    expect(result.isError, result.content[0]?.text).not.toBe(true);
+    const body = JSON.parse(result.content[0]!.text);
+    expect(body.ok).toBe(true);
+    expect(body.warnings).toHaveLength(1);
+    expect(body.warnings[0]).toMatch(warningFor(cp.decisions[0]!.id));
+  });
+
+  // The warnings describe the plan as saved, not as it was read before the change.
+  it('on the database: a batch that adds a checkpoint "as" cp, a decision under $cp and ticks $cp warns', async () => {
+    await withoutCheck();
+    await cli('migrate');
+    const { revision, dbId } = await planJson();
+    const applied = await cli('apply', JSON.stringify({ ifRevision: revision, dbId, ops: [
+      { op: 'add', kind: 'checkpoint', text: 'Reports export to PDF', as: 'cp' },
+      { op: 'add', kind: 'decision', text: 'Which paper size?', under: '$cp' },
+      { op: 'tick', id: '$cp' },
+    ] }));
+    const cp = (await planJson()).checkpoints.find((c) => c.title === 'Reports export to PDF')!;
+    expect(cp.done).toBe(true);
+    expect(applied).toContain(`Warning: "Reports export to PDF" is ticked, but its decision "Which paper size?" (${cp.decisions[0]!.id}) is still open.`);
+  });
+
+  it('on the database: a batch that ticks and then unticks a checkpoint warns about nothing', async () => {
+    await withoutCheck();
+    await cli('migrate');
+    const { revision, dbId, checkpoints } = await planJson();
+    const cp = checkpoints.find((c) => c.title === 'Reports export to CSV')!;
+    const applied = await cli('apply', JSON.stringify({ ifRevision: revision, dbId, ops: [{ op: 'tick', id: cp.id }, { op: 'untick', id: cp.id }] }));
+    expect((await planJson()).checkpoints.find((c) => c.id === cp.id)!.done).toBe(false);
+    expect(applied).not.toContain('Warning');
+  });
+
+  it('on files: a decision answered by someone else while plan done runs the check gets no warning', async () => {
+    check.during = async () => {
+      await planAnswer(context({ by: 'user', print: () => undefined }), 'Should archived reports', 'Only the last year');
+    };
+    await planDone(context(), 'Reports export to CSV');
+    expect((await planFileNow()).checkpoints[1]!.done).toBe(true);
+    expect(output()).toMatch(/^Ticked "Reports export to CSV"\./);
+    expect(output()).not.toContain('Warning');
+  });
+
+  it('says nothing extra when the decisions under it are answered', async () => {
+    await planAnswer(context(), 'Should archived reports', 'Only the last year');
+    printed = [];
+    await planDone(context(), 'Reports export to CSV');
+    expect(output()).not.toContain('Warning');
   });
 });

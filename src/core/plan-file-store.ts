@@ -144,7 +144,11 @@ export async function changePlanFile(
     if (current.source === 'file') await noticeChanges(location, current, 'file', { locked: true });
     else if (current.source === 'none') await saveSeen(location, current.plan, hash(''));
     const text = change(current.text, current.plan);
-    if (text === current.text) return current;
+    if (text === current.text) {
+      // Nothing to write (say, a step ticked again), but a Now left on a step that is done is still cleared.
+      await pruneNow(location, current.plan).catch(() => undefined);
+      return current;
+    }
     await writeWorkspaceFile(location.root, location.featureId, PLAN_FILE, text.endsWith('\n') ? text : `${text}\n`);
     const next = await readAt(location);
     await noticeChanges(location, next, options.by, { locked: true });
