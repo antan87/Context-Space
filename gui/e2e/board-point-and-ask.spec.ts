@@ -153,7 +153,8 @@ test('selection must stay in the body and clears with selection or item changes'
   await select(reader(page), 2, 3);
   await reader(page).getByRole('button', { name: 'Ask', exact: true }).focus();
   await page.keyboard.press(']');
-  await expect(reader(page).getByRole('heading', { level: 2 })).toHaveText('Source guide');
+  // By name: once the guide's body loads, its own "## Why this matters" is a second level-2 heading in the reader.
+  await expect(reader(page).getByRole('heading', { level: 2, name: 'Source guide', exact: true })).toBeVisible();
   await expect(reader(page).getByRole('button', { name: 'Ask', exact: true })).toHaveCount(0);
 });
 test('Code window and dialogs keep reader keys; Alt+Enter asks after they close', async ({ page }) => {
