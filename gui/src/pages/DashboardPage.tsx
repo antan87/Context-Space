@@ -5,7 +5,7 @@ import type { Feature, WorkspaceStatus } from '../types.js';
 import { Button, Spinner } from '../design/index.js';
 import { useWorktreeNavigationState } from '../features/worktrees/worktreeStore.js';
 import { NeedsYouOverview } from '../features/overview/NeedsYouOverview.js';
-import { isUrgent, useNeedsYou } from '../features/overview/needsYou.js';
+import { useNeedsYou, waitingQuestionCount, waitsInChat } from '../features/overview/needsYou.js';
 import { WorkspaceCard } from '../features/overview/WorkspaceCard.js';
 import { overviewGreeting, overviewWorkspaces } from '../features/overview/workspaceCards.js';
 import type { WorkspacePlaces } from '../features/workspace-shell/workspacePlaces.js';
@@ -54,8 +54,8 @@ export function DashboardPage({
   // A card counts what the questions panel shows as waiting (not the questions folded away), and goes to the chat
   // when an AI waits there for the answer.
   const waiting = new Map(needs.data?.workspaces.map((workspace) => [workspace.workspaceId, {
-    questions: workspace.questions.filter(isUrgent).length + Number(Boolean(workspace.chatQuestion)),
-    inChat: Boolean(workspace.chatQuestion) || workspace.questions.some((question) => question.waiting),
+    questions: waitingQuestionCount(workspace),
+    inChat: waitsInChat(workspace),
   }]));
 
   return (

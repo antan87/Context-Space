@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { aiClosedLately, needItems, type WorkspaceNeeds } from './needsYou.js';
+import { aiClosedLately, needItems, waitingQuestionCount, waitsInChat, type WorkspaceNeeds } from './needsYou.js';
 
 const empty = (workspaceId: string, fields: Partial<WorkspaceNeeds> = {}): WorkspaceNeeds => ({ workspaceId, questions: [], proposals: [], failedChecks: [], closedByAi: [], ...fields });
 
@@ -42,5 +42,27 @@ describe('what the Overview lists', () => {
       empty('b', { closedByAi: [{ id: 'M2', title: 'Two', action: 'dropped', by: 'codex', at: '2026-10-15T10:00:00.000Z', note: 'Not needed' }] }),
     ]);
     expect(closed.map((entry) => `${entry.workspaceId}:${entry.id}`)).toEqual(['b:M2', 'a:M1']);
+  });
+});
+
+describe('how many questions wait in one workspace (Overview card and left bar)', () => {
+  const at = '2026-10-12T09:00:00.000Z';
+  it('counts the chat question and the questions that hold up work or have an AI waiting, not the folded ones', () => {
+    const workspace = empty('grok', {
+      chatQuestion: { message: 'Which model?', timestamp: at, harness: 'claude' },
+      questions: [
+        { id: 'Q1', title: 'Export refunds?', holdsUp: ['Billing'], at },
+        { id: 'Q2', title: 'Which branch?', holdsUp: [], at, waiting: true },
+        { id: 'Q3', title: 'Keep Workrooms?', holdsUp: [], at },
+      ],
+    });
+    expect(waitingQuestionCount(workspace)).toBe(3);
+    expect(waitingQuestionCount(empty('quiet', { questions: [{ id: 'Q3', title: 'Keep Workrooms?', holdsUp: [], at }] }))).toBe(0);
+  });
+
+  it('says the AI waits in the chat for its own chat question or a plan question it waits on, not for a plan question alone', () => {
+    expect(waitsInChat(empty('a', { chatQuestion: { message: 'Which model?', timestamp: at, harness: 'codex' } }))).toBe(true);
+    expect(waitsInChat(empty('b', { questions: [{ id: 'Q2', title: 'Which branch?', holdsUp: [], at, waiting: true }] }))).toBe(true);
+    expect(waitsInChat(empty('c', { questions: [{ id: 'Q1', title: 'Export refunds?', holdsUp: ['Billing'], at }] }))).toBe(false);
   });
 });

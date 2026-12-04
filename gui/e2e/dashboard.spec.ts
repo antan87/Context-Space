@@ -81,6 +81,10 @@ test.describe('Overview workspace cards', () => {
     await expect(cards.getByRole('link').nth(1)).toContainText('Last opened yesterday');
     await expect(first).toHaveAttribute('href', '#/workspaces/work-0/board?area=billing');
     await expect(questions.getByRole('group', { name: 'Export refunds?' })).toContainText('Workspace 0');
+    // The left bar says the same as the card: a plan question that holds up work, with no AI asking in a chat.
+    const recentRows = page.getByRole('region', { name: 'Recent workspaces' }).getByRole('link');
+    await expect(recentRows.filter({ hasText: 'Workspace 0' })).toContainText('1 question for you');
+    await expect(recentRows.filter({ hasText: title })).not.toContainText('question');
     const [cardBox, otherBox, questionsBox, finishedBox, reviewBox] = await Promise.all([
       cards.boundingBox(), cards.getByRole('link').nth(1).boundingBox(), questions.boundingBox(), finished.boundingBox(), review.boundingBox(),
     ]);
@@ -158,6 +162,83 @@ test.describe('Overview workspace cards', () => {
     } finally {
       finishPlan();
     }
+  });
+
+  for (const [width, height] of [[1440, 900], [390, 844]] as const) test(`ov1: a chat question asked after the Overview opened is counted on the card and in the left bar together at ${width}px`, async ({ page }) => {
+    // At phone width the left bar is a closed panel, not on the page: the Overview alone must still read again.
+    const phone = width < 768;
+    await page.setViewportSize({ width, height });
+    await page.addInitScript(() => localStorage.setItem('ctxspace_workspace_places_v1', JSON.stringify([
+      { route: '/workspaces/work-0/board', openedAt: Date.now() },
+    ])));
+    await page.route('**/api/terminals/running', (route) => route.fulfill({ json: { sessions: [{
+      id: 'term-work-0', workspace: 'work-0', target: 'codex', state: 'running', attached: true,
+      startedAt: new Date().toISOString(), lastOutputAt: new Date().toISOString(),
+    }] } }));
+    let asked = false;
+    const chat = { id: 'chat-1', workspaceId: 'work-0', message: 'Which currencies should we include?', harness: 'codex', timestamp: new Date().toISOString() };
+    await page.route('**/api/attention?*', (route) => route.fulfill({ json: { requests: asked ? [chat] : [] } }));
+    let needsReads = 0;
+    await page.route('**/api/needs-you?*', (route) => {
+      needsReads += 1;
+      return route.fulfill({ json: { workspaces: [{
+        workspaceId: 'work-0',
+        questions: [{ id: 'Q', title: 'Export refunds?', holdsUp: ['Billing'], at: new Date().toISOString() }],
+        proposals: [], failedChecks: [], closedByAi: [],
+        ...(asked ? { chatQuestion: { message: chat.message, timestamp: chat.timestamp, harness: chat.harness } } : {}),
+      }] } });
+    });
+
+    await page.goto('/#/overview');
+    const card = page.getByRole('region', { name: 'Workspaces', exact: true }).getByRole('link', { name: /^Workspace 0/ });
+    const row = page.getByRole('region', { name: 'Recent workspaces' }).getByRole('link').filter({ hasText: 'Workspace 0' });
+    await expect(card).toHaveAccessibleName(/, 1 question for you$/);
+    if (!phone) await expect(row).toContainText('1 question for you');
+    await expect.poll(() => needsReads).toBeGreaterThan(0);
+
+    // The AI asks while the page is open: both say two well before the half-minute read, never one each.
+    asked = true;
+    await expect(card).toHaveAccessibleName(/, 2 questions for you$/, { timeout: 12_000 });
+    await expect(card).toContainText('Answer in the chat');
+    if (phone) await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
+    await expect(row).toContainText('2 questions for you');
+  });
+
+  test('ov1: a chat question answered soon after the Overview opened stops being counted at once', async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('ctxspace_workspace_places_v1', JSON.stringify([
+      { route: '/workspaces/work-0/board', openedAt: Date.now() },
+    ])));
+    await page.route('**/api/terminals/running', (route) => route.fulfill({ json: { sessions: [{
+      id: 'term-work-0', workspace: 'work-0', target: 'codex', state: 'running', attached: true,
+      startedAt: new Date().toISOString(), lastOutputAt: new Date().toISOString(),
+    }] } }));
+    // The server already knows the question when the Overview first reads; the chat reports it a poll later.
+    let answered = false;
+    let attentionReads = 0;
+    const chat = { id: 'chat-1', workspaceId: 'work-0', message: 'Which currencies should we include?', harness: 'codex', timestamp: new Date().toISOString() };
+    await page.route('**/api/attention?*', (route) => {
+      attentionReads += 1;
+      return route.fulfill({ json: { requests: attentionReads > 1 && !answered ? [chat] : [] } });
+    });
+    let needsReads = 0;
+    await page.route('**/api/needs-you?*', (route) => {
+      needsReads += 1;
+      return route.fulfill({ json: { workspaces: [{
+        workspaceId: 'work-0', questions: [], proposals: [], failedChecks: [], closedByAi: [],
+        ...(answered ? {} : { chatQuestion: { message: chat.message, timestamp: chat.timestamp, harness: chat.harness } }),
+      }] } });
+    });
+
+    await page.goto('/#/overview');
+    const card = page.getByRole('region', { name: 'Workspaces', exact: true }).getByRole('link', { name: /^Workspace 0/ });
+    await expect(card).toHaveAccessibleName(/, 1 question for you$/);
+    await expect.poll(() => attentionReads, { timeout: 8_000 }).toBeGreaterThan(1);
+    await expect.poll(() => needsReads).toBeGreaterThan(1);
+
+    // Answered in the chat: the card lets go well before the half-minute read, not after the earlier answer comes back.
+    answered = true;
+    await expect(card).not.toHaveAccessibleName(/question/, { timeout: 8_000 });
+    await expect(card).not.toContainText('Answer in the chat');
   });
 });
 

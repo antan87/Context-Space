@@ -3,8 +3,10 @@
  * Overview orders it. Pure apart from the query, so the order is tested on its own.
  */
 
-import { useQuery } from '@tanstack/react-query';
+import { useMemo } from 'react';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { apiFetch } from '../../lib/api/client.js';
+import { useChatAttention } from '../chat/useChatAttention.js';
 import type { PlanObservation } from '../plan/planFile.js';
 
 export interface WorkspaceNeeds {
@@ -30,6 +32,17 @@ export interface QuestionNeed extends PlanObservation { kind: 'question'; worksp
 
 /** A question needs the developer when work waits for its answer, or the AI that asked it waits in the chat. */
 export const isUrgent = (question: Pick<QuestionNeed, 'holdsUp' | 'waiting'>) => question.holdsUp.length > 0 || Boolean(question.waiting);
+
+/**
+ * How many questions wait for the developer in one workspace, as its Overview card and its left-bar row say it:
+ * the AI's chat question and the plan questions that hold up work or have an AI waiting, never the folded ones.
+ */
+export const waitingQuestionCount = (workspace: Pick<WorkspaceNeeds, 'questions' | 'chatQuestion'>) =>
+  workspace.questions.filter(isUrgent).length + Number(Boolean(workspace.chatQuestion));
+
+/** An AI waits in the workspace's chat for the answer: its own chat question, or a plan question it waits on. */
+export const waitsInChat = (workspace: Pick<WorkspaceNeeds, 'questions' | 'chatQuestion'>) =>
+  Boolean(workspace.chatQuestion) || workspace.questions.some((question) => question.waiting);
 
 /**
  * What waits, one workspace at a time, the one that waited longest first; within one, the AI waiting in the chat,
@@ -67,15 +80,25 @@ export function aiClosedLately(needs: readonly WorkspaceNeeds[]): Array<Workspac
     .sort((a, b) => b.at.localeCompare(a.at));
 }
 
-export const needsYouKey = (ids: readonly string[]) => ['needs-you', ids.join(',')] as const;
+export const needsYouKey = (ids: readonly string[], asked = '') => ['needs-you', ids.join(','), asked] as const;
 
-/** What needs the developer in the named workspaces. Read again every half minute while the Overview is open. */
-export function useNeedsYou(ids: readonly string[]) {
+/**
+ * What needs the developer in the named workspaces, read again every half minute while it is shown. The Overview and
+ * the left bar ask for the same active workspaces in the same order, so they share one request. The open chat questions
+ * are part of what is asked: when an AI asks something or a question is answered, whichever of them is on screen reads
+ * again at once, so the cards and the left bar count it together instead of up to half a minute apart.
+ */
+export function useNeedsYou(ids: readonly string[], { enabled = true }: { enabled?: boolean } = {}) {
+  const { open } = useChatAttention();
+  const asked = useMemo(() => open.map((request) => request.id).sort().join(','), [open]);
   return useQuery({
-    queryKey: needsYouKey(ids),
+    queryKey: needsYouKey(ids, asked),
     queryFn: ({ signal }) => apiFetch<{ workspaces: WorkspaceNeeds[] }>(`/api/needs-you?workspaces=${encodeURIComponent(ids.join(','))}`, { signal }),
-    enabled: ids.length > 0,
+    enabled: enabled && ids.length > 0,
     refetchInterval: 30_000,
-    staleTime: 10_000,
+    // No grace period: a key that comes back (a question asked, then answered) holds an older answer, so it is read again.
+    staleTime: 0,
+    // A new chat question changes the key: keep the last answer on screen until the new one arrives.
+    placeholderData: keepPreviousData,
   });
 }

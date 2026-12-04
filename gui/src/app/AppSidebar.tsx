@@ -44,6 +44,7 @@ import { focusSessionLink, sessionToFocusAfterClose } from '../features/workspac
 import { chatPath, parseWorkspacePath } from '../features/chat/chatRoute.js';
 import { workspacePlaceStatus, workspaceSwitchPath, type WorkspacePlaces } from '../features/workspace-shell/workspacePlaces.js';
 import { useChatAttention, useWindowAttentive } from '../features/chat/useChatAttention.js';
+import { useNeedsYou, waitingQuestionCount } from '../features/overview/needsYou.js';
 import { useLiveSessions } from '../features/chat/useLiveSessions.js';
 import { liveText, runningFirst } from '../features/chat/liveSessions.js';
 import { LiveDot, LiveMarker } from '../features/chat/LiveMarker.js';
@@ -158,11 +159,19 @@ function SidebarContents({
   const questionOf = (workspace: Feature) => workspace.archivedAt
     ? undefined
     : questions.get(workspace.branchName) ?? questions.get(workspace.id);
+  // The plan questions that wait, as the Overview cards count them (one shared request with the Overview), read while
+  // the window is being looked at, and again as soon as a chat question comes or goes, so both count it together.
+  const windowAttentive = useWindowAttentive();
+  const activeIds = useMemo(() => workspaces.filter((workspace) => !workspace.archivedAt).map((workspace) => workspace.branchName), [workspaces]);
+  const needs = useNeedsYou(activeIds, { enabled: windowAttentive });
   const questionCounts = useMemo(() => {
     const counts = new Map<string, number>();
     for (const { workspaceId } of openQuestions) counts.set(workspaceId, (counts.get(workspaceId) ?? 0) + 1);
+    for (const workspace of needs.data?.workspaces ?? []) {
+      counts.set(workspace.workspaceId, Math.max(counts.get(workspace.workspaceId) ?? 0, waitingQuestionCount(workspace)));
+    }
     return counts;
-  }, [openQuestions]);
+  }, [openQuestions, needs.data]);
   const now = useClockTick();
   const statusOf = (branch: string, id = branch) => workspacePlaceStatus(
     places.get(branch), questionCounts.get(branch) ?? questionCounts.get(id) ?? 0,
@@ -237,7 +246,6 @@ function SidebarContents({
   // The sidebar is the only place that shows what each open chat is working on, so it reads that: while the full list
   // is showing, docked or open as a sheet (the rail shows no summaries), and the window is being looked at. A closed
   // sheet is not mounted.
-  const windowAttentive = useWindowAttentive();
   const chatThreads = useChatThreads(workspaces, shouldReadThreads({ sidebarExpanded: !railShown || sheetOpen, windowAttentive }));
 
   const liveRepositories = useWorkspaceRepositories(activeWorkspace?.branchName ?? null);
