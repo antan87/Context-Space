@@ -106,4 +106,30 @@ describe('promptSelectSkills', () => {
       name: 'no-desc',
     });
   });
+
+  it('names the skills every workspace gets instead of offering them as an unticked choice', async () => {
+    let captured: any;
+    mockCheckbox.mockImplementation(async (config: any) => { captured = config; return []; });
+    const skills: SkillItem[] = [
+      { id: 'contextspace-explain', name: 'contextspace-explain', title: 'Explain on the Board', category: 'workflow', description: '', content: '', custom: false, alwaysOn: true },
+      { id: 'picky', name: 'picky', category: 'workflow', description: '', content: '', custom: false },
+    ];
+
+    expect(await promptSelectSkills(skills)).toEqual([]);
+    expect(captured.message).toContain('Always included: Explain on the Board.');
+    expect(captured.choices.map((c: any) => c.value).filter(Boolean)).toEqual(['picky']);
+  });
+
+  it('says what is always included when there is nothing else to choose', async () => {
+    const logs: string[] = [];
+    const spy = vi.spyOn(console, 'log').mockImplementation((...a: unknown[]) => { logs.push(a.join(' ')); });
+    const skills: SkillItem[] = [
+      { id: 'contextspace-explain', name: 'contextspace-explain', title: 'Explain on the Board', category: 'workflow', description: '', content: '', custom: false, alwaysOn: true },
+    ];
+
+    expect(await promptSelectSkills(skills)).toEqual([]);
+    expect(mockCheckbox).not.toHaveBeenCalled();
+    expect(logs.join('\n')).toContain('Always included: Explain on the Board.');
+    spy.mockRestore();
+  });
 });

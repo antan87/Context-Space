@@ -37,6 +37,13 @@
   }
 }
 
+/* The typography plugin puts a literal ` before and after inline code in .prose; the code styling already marks it.
+   Unlayered and more specific than the plugin's rule, so it wins wherever the prose styles are used. */
+.prose code::before,
+.prose code::after {
+  content: none;
+}
+
 /* Consistent focus ring for keyboard users. This is the fallback for elements that draw no focus indicator of their
    own. It sits in the base layer with no specificity, so a component's `outline-none` / `focus-visible:ring-*`
    replaces it. Outside a layer it beat every utility, and a focused field showed its own ring plus this outline.

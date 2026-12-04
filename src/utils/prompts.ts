@@ -421,7 +421,12 @@ export async function promptNewStrategy(): Promise<{ name: string; content: stri
 export async function promptSelectSkills(skills: SkillItem[]): Promise<string[]> {
   if (skills.length === 0) return [];
 
-  const catalogSkills = skills.filter((s) => !s.source);
+  // Skills every workspace gets are named, not offered: unticking them would not leave them out.
+  const alwaysOn = skills.filter((s) => s.alwaysOn && !s.source);
+  const alwaysOnNote = alwaysOn.length
+    ? `Always included: ${alwaysOn.map((s) => s.title || s.name).join(', ')}.`
+    : '';
+  const catalogSkills = skills.filter((s) => !s.source && !s.alwaysOn);
   const harnessSkills = skills.filter((s) => Boolean(s.source));
 
   const choices: Array<{ name: string; value: string; checked?: boolean } | Separator> = [];
@@ -451,8 +456,13 @@ export async function promptSelectSkills(skills: SkillItem[]): Promise<string[]>
     }
   }
 
+  if (choices.length === 0) {
+    if (alwaysOnNote) console.log(chalk.dim(`  Agent Skills: ${alwaysOnNote}`));
+    return [];
+  }
+
   const selected = await checkbox({
-    message: 'Select Agent Skills to deploy to this workspace (optional):',
+    message: `Select Agent Skills to deploy to this workspace (optional)${alwaysOnNote ? `. ${alwaysOnNote}` : ':'}`,
     choices,
   });
   return selected;

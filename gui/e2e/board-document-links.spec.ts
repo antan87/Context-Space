@@ -469,6 +469,23 @@ for (const origin of ['repository', 'workspace'] as const) {
   }
 }
 
+test('the Board reader shows inline code without the backticks the prose styles add', async ({ page }) => {
+  await page.route('**/api/workspace/*/documents/preview?*', (route) => route.fulfill({ json: { name: 'docs/guide.md', kind: 'markdown', content: '# Guide\n\nEvery invoice has a `currency` field.' } }));
+  await page.goto('/#/workspaces/demo/board');
+  await page.getByTestId('view-mode-split').click();
+  await clickDocument(page);
+  const code = page.locator('[data-board-reader] .prose code', { hasText: 'currency' });
+  await expect(code).toBeVisible();
+  const look = await code.evaluate((el) => ({
+    before: getComputedStyle(el, '::before').content,
+    after: getComputedStyle(el, '::after').content,
+    font: getComputedStyle(el).fontFamily,
+  }));
+  expect(look.before).not.toContain('`');
+  expect(look.after).not.toContain('`');
+  expect(look.font.toLowerCase()).toContain('mono');
+});
+
 test('a same-file Markdown line link opens Code from the Board reader', async ({ page }) => {
   const links: string[] = [];
   await page.route('**/api/workspace/*/files/reference?*', (route) => {

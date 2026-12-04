@@ -26,6 +26,7 @@ import {
   atomicWriteJson,
 } from './fs-safety.js';
 import {
+  HARNESSES,
   LOCAL_SKILLS_FOLDER,
   SKILL_FOLDER_ADAPTERS,
   skillFolderOfAdapter,
@@ -221,13 +222,31 @@ export function isWorkspaceLocalSkill(skill: SkillItem, workspacePath?: string):
   return false;
 }
 
+/**
+ * The skill folders a workspace gets: the shared one (`.agents/skills`), the ones its assistants read, and any it
+ * already has copies in (a refresh never takes away a folder someone may rely on). With no known assistant, every
+ * folder, as before.
+ */
+function skillFoldersFor(assistants: readonly AIAssistant[], existing: Iterable<WorkspaceSkillFolder> = []): WorkspaceSkillFolder[] {
+  const used = new Set<WorkspaceSkillFolder>([LOCAL_SKILLS_FOLDER, ...existing]);
+  let known = false;
+  for (const assistant of assistants) {
+    if (!Object.hasOwn(HARNESSES, assistant)) continue;
+    known = true;
+    used.add(HARNESSES[assistant].skills.workspaceFolder);
+  }
+  return known ? workspaceSkillFolders().filter((folder) => used.has(folder)) : workspaceSkillFolders();
+}
+
 async function buildDesiredFiles(
   assistants: AIAssistant[],
   skills: SkillItem[],
   agents: CodexAgentItem[],
   workspacePath?: string,
+  existingFolders: Iterable<WorkspaceSkillFolder> = [],
 ): Promise<DesiredFile[]> {
   const desired = new Map<string, DesiredFile>();
+  const folders = skillFoldersFor(assistants, existingFolders);
 
   for (const skill of skills) {
     const skillId = resourceIdSchema.safeParse(skill.id);
@@ -240,10 +259,10 @@ async function buildDesiredFiles(
     }
     const isLocal = isWorkspaceLocalSkill(skill, workspacePath);
     const sourceFiles = await walkSkillFiles(skill, isLocal);
-    // Every skill goes to every folder a harness reads, whichever assistants the workspace chose: one can be
-    // opened later, and nothing else says which. A workspace-only skill already lives in its own folder.
+    // Every skill goes to the shared folder, the folders of the workspace's assistants and the folders it already
+    // has copies in. A workspace-only skill already lives in its own folder.
     const roots = new Map<string, (typeof SKILL_FOLDER_ADAPTERS)[WorkspaceSkillFolder]>();
-    for (const folder of workspaceSkillFolders()) {
+    for (const folder of folders) {
       if (isLocal && folder === LOCAL_SKILLS_FOLDER) continue;
       roots.set(path.join(...folder.split('/'), skill.id), SKILL_FOLDER_ADAPTERS[folder]);
     }
@@ -490,7 +509,11 @@ export async function reconcileWorkspaceResources(
     });
     try {
       const oldLock = await loadLock(canonicalWorkspace);
-      const desiredFiles = await buildDesiredFiles(assistants, skills, agents, canonicalWorkspace);
+      const existingFolders = oldLock.outputs
+        .filter((output) => output.kind === 'skill')
+        .map((output) => skillFolderOfAdapter(output.adapter))
+        .filter((folder): folder is WorkspaceSkillFolder => folder !== undefined);
+      const desiredFiles = await buildDesiredFiles(assistants, skills, agents, canonicalWorkspace, existingFolders);
       const workspaceLocalRoots = new Set(
         skills
           .filter((s) => isWorkspaceLocalSkill(s, canonicalWorkspace))

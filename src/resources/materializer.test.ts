@@ -71,22 +71,44 @@ describe('workspace resource materializer', () => {
     expect(preview).toContainEqual({ kind: 'codex-agent', resourceId: 'code_reviewer', path: '.codex/agents/code_reviewer.toml' });
   });
 
-  it.each([[[]], [['claude']], [['codex']], [['antigravity', 'cursor']], [['pi']]] as Array<[AIAssistant[]]>)(
-    'copies a skill to both skill folders whichever assistants are chosen (%j)',
-    async (assistants) => {
-      const expected = ['.agents/skills/portable-skill/SKILL.md', '.claude/skills/portable-skill/SKILL.md'];
+  it.each([
+    [[], ['.agents/skills', '.claude/skills']],
+    [['claude'], ['.agents/skills', '.claude/skills']],
+    [['codex'], ['.agents/skills']],
+    [['antigravity'], ['.agents/skills']],
+    [['antigravity', 'cursor'], ['.agents/skills']],
+    [['pi'], ['.agents/skills']],
+    [['claude', 'codex'], ['.agents/skills', '.claude/skills']],
+  ] as Array<[AIAssistant[], string[]]>)(
+    'copies a skill to the shared folder and the folders the chosen assistants read (%j), or to every folder when none is known',
+    async (assistants, folders) => {
+      const expected = folders.map((folder) => `${folder}/portable-skill/SKILL.md`);
       expect((await previewResourceFiles(assistants, [skill], [])).map((file) => file.path)).toEqual(expected);
 
       const result = await reconcileWorkspaceResources(workspace, assistants, [skill], [agent]);
 
-      expect(result.installed.filter((entry) => entry.includes('/'))).toEqual(
-        expect.arrayContaining(expected),
-      );
-      for (const file of expected) expect(await fse.pathExists(path.join(workspace, file))).toBe(true);
+      expect(result.installed.filter((entry) => entry.includes('/') && !entry.startsWith('.codex/'))).toEqual(expected);
+      for (const folder of ['.agents/skills', '.claude/skills']) {
+        expect(await fse.pathExists(path.join(workspace, folder))).toBe(folders.includes(folder));
+      }
       // Agents are Codex-only: they need Codex to be a chosen assistant.
       expect(await fse.pathExists(path.join(workspace, '.codex', 'agents', 'code_reviewer.toml'))).toBe(assistants.includes('codex'));
     },
   );
+
+  it('keeps the skill folders an existing workspace already has, even when its assistants do not read them', async () => {
+    // A workspace made before skills followed the assistants: both folders were written.
+    await reconcileWorkspaceResources(workspace, [], [skill], []);
+    const other: SkillItem = { ...skill, id: 'other-skill', name: 'other-skill' };
+
+    const result = await reconcileWorkspaceResources(workspace, ['antigravity'], [skill, other], []);
+
+    expect(result.removed).toEqual([]);
+    for (const id of ['portable-skill', 'other-skill']) {
+      expect(await fse.pathExists(path.join(workspace, '.claude', 'skills', id, 'SKILL.md'))).toBe(true);
+      expect(await fse.pathExists(path.join(workspace, '.agents', 'skills', id, 'SKILL.md'))).toBe(true);
+    }
+  });
 
   it('gives a workspace-only skill just the Claude copy, since its source already lives in .agents/skills', async () => {
     const sourceDir = path.join(workspace, '.agents', 'skills', 'local-plan');
@@ -154,10 +176,9 @@ describe('workspace resource materializer', () => {
     expect(await fse.pathExists(path.join(workspace, '.agents', 'skills', 'portable-skill', 'SKILL.md'))).toBe(true);
 
     const updatedLock = JSON.parse(await fs.readFile(lockPath, 'utf-8'));
-    // The legacy projections are gone; the skill is owned in both current folders.
+    // The legacy projections are gone; the skill is owned in the folder Codex reads.
     expect(updatedLock.outputs.map((output: { adapter: string; path: string }) => [output.adapter, output.path])).toEqual([
       ['agent-skill-v1', '.agents/skills/portable-skill/SKILL.md'],
-      ['claude-skill-v1', '.claude/skills/portable-skill/SKILL.md'],
     ]);
   });
 

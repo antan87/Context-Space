@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import type { IPty } from 'node-pty';
 import type { LaunchSpec } from './targets.js';
-import { preparePtyHelper } from './native.js';
+import { nodePtyInstalled, preparePtyHelper } from './native.js';
 
 export type PtyProcess = Pick<IPty, 'pid' | 'write' | 'resize' | 'pause' | 'resume' | 'kill' | 'onData' | 'onExit'>;
 export type PtyFactory = (launch: LaunchSpec, cwd: string, cols: number, rows: number) => Promise<PtyProcess>;
@@ -26,13 +26,24 @@ export class TerminalNotFoundError extends Error {
   constructor() { super('Terminal not found in this workspace.'); }
 }
 
+/**
+ * Why the built-in terminal cannot start. Without node-pty at all, the dashboard runs under the CLI copy, which leaves
+ * it out on purpose: nothing is broken, the terminal is in the app. With node-pty there but failing to load, the
+ * install is broken.
+ */
+export function terminalUnavailableReason(installed = nodePtyInstalled()): string {
+  return installed
+    ? 'Native terminal support could not load. Reinstall a supported ContextSpace build or rebuild node-pty for this runtime.'
+    : 'The built-in terminal needs the ContextSpace app. Open the app, or use your own terminal.';
+}
+
 export async function nativePtyAvailable(): Promise<{ available: boolean; reason?: string }> {
   try { await preparePtyHelper(); await import('node-pty'); return { available: true }; }
-  catch { return { available: false, reason: 'Native terminal support could not load. Reinstall a supported ContextSpace build or rebuild node-pty for this runtime.' }; }
+  catch { return { available: false, reason: terminalUnavailableReason() }; }
 }
 export const spawnNativePty: PtyFactory = async (launch, cwd, cols, rows) => {
   await preparePtyHelper();
-  const pty = await import('node-pty').catch(() => { throw new Error('Native terminal support is unavailable. Reinstall ContextSpace or rebuild node-pty for this runtime.'); });
+  const pty = await import('node-pty').catch(() => { throw new Error(terminalUnavailableReason()); });
   return pty.spawn(launch.file, launch.args, { name: 'xterm-256color', cwd, cols, rows, env: launch.env });
 };
 

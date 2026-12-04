@@ -15,6 +15,7 @@ import { resolveActiveDomainRules } from '../core/domain-packs.js';
 import { readSwitch } from '../core/workspace-db-switch.js';
 import { renderPlanFileInstructions } from '../core/plan-file-text.js';
 import { renderLessonsSection } from './lessons.js';
+import { MAX_ENTRY_CHARS, MAX_TITLE_CHARS } from '../core/knowledge.js';
 import { getWorkspaceSkillsConfig } from '../utils/skills-catalog.js';
 import { EXPLAIN_SKILL_ID } from '../resources/selection.js';
 
@@ -312,7 +313,7 @@ ${renderLessonsSection(ctx.lessons ?? [])}## Where to look
 If \`ctxspace\` is not on PATH, use \`./.contextspace/bin/ctxspace\` (bash) or \`.\\.contextspace\\bin\\ctxspace.cmd\` (PowerShell) with the same arguments. Trust workspace MCP configs in your assistant.
 
 - When you start, and again after your context is compacted, run \`${CLI_NAME} news\`: it lists what changed since you last looked (plan, documents, knowledge, commits) and who made it.
-- \`${PRIMARY_KNOWLEDGE_FILE}\` — decisions and gotchas, one per \`###\` heading. Search it, not the whole file, with \`${CLI_NAME} knowledge search <words>\` (MCP \`search_knowledge\` also works). Add a rule and its reason, if they cannot be recovered from the code or git history, with \`${CLI_NAME} knowledge add -t decision|gotcha --title "..." -m "..."\`.
+- \`${PRIMARY_KNOWLEDGE_FILE}\` — decisions and gotchas, one per \`###\` heading. Search it, not the whole file, with \`${CLI_NAME} knowledge search <words>\` (MCP \`search_knowledge\` also works). Add a rule and its reason, if they cannot be recovered from the code or git history, with \`${CLI_NAME} knowledge add -t decision|gotcha --title "..." -m "..."\` (title at most ${MAX_TITLE_CHARS} characters, message at most ${MAX_ENTRY_CHARS}).
 - \`contextspace-work.json\` — assignment and sources. Read live guidance with \`ctxspace flow --assignment\` or MCP \`get_work_context\`.
 - \`.agents/skills/\` — enabled playbooks; Claude copies: \`.claude/skills/\`.
 - Need the user's answer or approval? Run \`${CLI_NAME} ask "<question>" --option "<answer>" ...\` (or MCP \`request_user_input\`) so this chat is flagged, then ask in the chat and end your turn.

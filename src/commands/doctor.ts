@@ -12,6 +12,7 @@ import { BRAND_NAME, PRIMARY_MANIFEST_FILE } from '../core/constants.js';
 
 /** Category display order + emoji, matching the previous doctor layout. */
 const CATEGORY_LABELS: Record<string, string> = {
+  Home: `🏠 ${BRAND_NAME} home in use:`,
   'Worktree Paths': '📁 Worktree Paths:',
   'Branch Alignment & Git Status': '🌿 Branch Alignment & Git Status:',
   'Local Package Setup': '📦 Local Package Setup & Reference Versioning:',

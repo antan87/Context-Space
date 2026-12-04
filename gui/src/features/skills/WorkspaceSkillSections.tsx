@@ -279,7 +279,7 @@ export function WorkspaceOnlySection({
       <SectionHeader
         id="ws-skills-local"
         title="This workspace only"
-        hint={<>Skills written for this workspace. They are stored in its <code className="font-mono text-foreground">.agents/skills/</code> folder, so tools that read it always see them; turning one on also copies it to <code className="font-mono text-foreground">.claude/skills/</code> for Claude.</>}
+        hint={<>Skills written for this workspace. They are stored in its <code className="font-mono text-foreground">.agents/skills/</code> folder, so tools that read it always see them; turning one on also copies it to <code className="font-mono text-foreground">.claude/skills/</code> when Claude Code is one of its assistants.</>}
       />
       {shown.length === 0 ? (
         <p className="rounded-xl border border-dashed border-border p-4 text-xs text-muted-foreground">

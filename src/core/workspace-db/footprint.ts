@@ -135,6 +135,8 @@ export function footprintOf(db: DatabaseSync, doc: Doc, ops: readonly Op[]): Foo
         break;
       case 'reword': case 'edit': case 'detail': case 'block.set': case 'section.set': case 'tick': case 'untick': case 'answer':
         if (target) keys.add(`blocks:${target.id}`);
+        // Ticking the Now step clears Now.
+        if (target && op.op === 'tick' && db.prepare('SELECT 1 FROM now WHERE item_id = ?').get(target.id)) keys.add('now:1');
         break;
       case 'card.update': case 'card.remove': {
         const card = id ? findCard(db, id) : null;

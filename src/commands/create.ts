@@ -21,7 +21,7 @@ import { detectEditors } from '../utils/detect-editors.js';
 import { openInEditor } from '../utils/open-editor.js';
 import { debugLog } from '../utils/debug.js';
 import { getSessionCwd } from '../utils/feature.js';
-import { checkReposFreshness, fastForwardRepos } from '../utils/repo-freshness.js';
+import { checkReposFreshness, fastForwardRepos, type RepoFreshness } from '../utils/repo-freshness.js';
 import {
   promptBranchName,
   promptDescription,
@@ -212,6 +212,16 @@ export async function createCommand(options: CreateCommandOptions = {}): Promise
     }));
     const freshnessList = await checkReposFreshness(reposToCheck);
     const behindRepos = freshnessList.filter((f) => f.status === 'behind');
+    // A failed fetch leaves the cached tracking ref: matching it is not a fresh check, so it is listed with that qualifier.
+    const cachedOnly = (f: RepoFreshness): boolean => f.status === 'up-to-date' && f.error !== undefined;
+    const upToDateRepos = freshnessList.filter((f) => f.status === 'up-to-date' && !cachedOnly(f));
+    // Every repo that is neither up to date nor behind (behind is listed with its count), with what is true of it.
+    const otherRepos = freshnessList.filter((f) => (f.status !== 'up-to-date' && f.status !== 'behind') || cachedOnly(f));
+    const printOthers = (): void => {
+      for (const item of otherRepos) {
+        console.log(chalk.dim(`  • ${item.repoName}: ${freshnessWords(item)}`));
+      }
+    };
 
     if (behindRepos.length > 0) {
       freshnessSpinner.warn(
@@ -224,6 +234,7 @@ export async function createCommand(options: CreateCommandOptions = {}): Promise
           ),
         );
       }
+      printOthers();
       const shouldUpdate = await confirm({
         message: 'Fast-forward clean base branches to latest remote commits before branching?',
         default: true,
@@ -242,8 +253,17 @@ export async function createCommand(options: CreateCommandOptions = {}): Promise
         }
         updateSpinner.succeed('Base branches updated.');
       }
-    } else {
+    } else if (otherRepos.length === 0) {
       freshnessSpinner.succeed('Base branches are up to date with remote tracking.');
+    } else if (otherRepos.every((f) => !f.hasRemote) && upToDateRepos.length === 0) {
+      freshnessSpinner.info('No remote to compare base branches with:');
+      printOthers();
+    } else if (upToDateRepos.length === 0) {
+      freshnessSpinner.info('No base branch is up to date with remote tracking:');
+      printOthers();
+    } else {
+      freshnessSpinner.info(`Up to date with remote tracking: ${upToDateRepos.map((f) => f.repoName).join(', ')}. Not up to date:`);
+      printOthers();
     }
   } catch {
     freshnessSpinner.stop();
@@ -352,7 +372,9 @@ export async function createCommand(options: CreateCommandOptions = {}): Promise
       wsSpinner.text = `Creating worktrees… ${repoName} (${index + 1}/${total})`;
     }, { onNote: (note) => { databaseNote = note; } });
 
-    if (selectedSkills.length > 0) {
+    // The prompt was answered: save the choice even when it is empty, so the workspace gets only the skills the
+    // prompt named as always included, not the default extras from the analysis.
+    if (!isQuick) {
       await saveWorkspaceSkillsConfig(workspacePath, {
         enabledSkills: selectedSkills,
         enabledAgents: [],
@@ -477,5 +499,19 @@ export async function createCommand(options: CreateCommandOptions = {}): Promise
         }
       }
     }
+  }
+}
+
+/** What is true of a base branch that is neither up to date with its remote nor behind it. */
+function freshnessWords(item: RepoFreshness): string {
+  if (!item.hasRemote) return 'no remote to compare with (local repository only)';
+  const remote = item.remoteName ? `remote ${item.remoteName}` : 'the remote';
+  switch (item.status) {
+    case 'untracked': return `${remote} has no tracking branch for ${item.branch}`;
+    case 'diverged': return `${item.branch} has diverged from ${item.trackingBranch} (${item.ahead} ahead, ${item.behind} behind)`;
+    case 'ahead': return `${item.branch} is ${item.ahead} commit(s) ahead of ${item.trackingBranch}`;
+    case 'offline': return `could not reach ${remote} to compare ${item.branch}`;
+    case 'up-to-date': return `could not reach ${remote}; ${item.branch} matches the last fetched ${item.trackingBranch}`;
+    default: return `could not compare ${item.branch} with its remote`;
   }
 }
