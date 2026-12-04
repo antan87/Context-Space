@@ -5,6 +5,7 @@
  * ~/.nexusflow/projects.json; removing a project never touches disk.
  */
 
+import * as path from 'node:path';
 import chalk from 'chalk';
 import { confirm, input, select } from '@inquirer/prompts';
 
@@ -17,7 +18,7 @@ import {
 import { loadConfig } from '../core/config.js';
 import { scanForRepos } from '../core/scanner.js';
 import { promptSelectRepos } from '../utils/prompts.js';
-import type { Project } from '../types.js';
+import type { Project, ProjectRepo } from '../types.js';
 import { BRAND_NAME, CLI_NAME } from '../core/constants.js';
 
 function printProject(project: Project): void {
@@ -26,8 +27,16 @@ function printProject(project: Project): void {
     console.log(`      ${chalk.dim(project.description)}`);
   }
   for (const repo of project.repos) {
-    console.log(`      ${chalk.dim('→')} ${repo}`);
+    console.log(`      ${chalk.dim('→')} ${formatProjectRepo(repo)}`);
   }
+}
+
+/** One readable line per repo: its name, absolute path and (if known) base branch. */
+export function formatProjectRepo(repo: ProjectRepo | string): string {
+  const repoPath = typeof repo === 'string' ? repo : repo.path;
+  const branch = typeof repo === 'string' ? undefined : repo.defaultBranch;
+  const name = path.basename(repoPath) || repoPath;
+  return `${name}  ${repoPath}${branch ? `  (base: ${branch})` : ''}`;
 }
 
 /**

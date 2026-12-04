@@ -244,6 +244,13 @@ describe('buildContextContent', () => {
       expect(line.indexOf('knowledge search')).toBeLessThan(line.indexOf('search_knowledge'));
     });
 
+    it('gives the knowledge add limits on the line that names the command, so the first add is not refused', async () => {
+      const content = await buildContextContent(ctxFor({}));
+      const line = content.split('\n').find((l) => l.includes('`ctxspace knowledge add'))!;
+
+      expect(line).toContain('(title at most 60 characters, message at most 300)');
+    });
+
     it('tells every session to run the news command when it starts and after its context is compacted, in one line', async () => {
       const content = await buildContextContent(ctxFor({}));
       const lines = content.split('\n').filter((l) => l.includes('`ctxspace news`'));

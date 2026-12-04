@@ -42,6 +42,8 @@ import {
   addWorkspaceKnowledge,
   addBaseKnowledge,
   searchKnowledge,
+  MAX_ENTRY_CHARS,
+  MAX_TITLE_CHARS,
   type KnowledgeEntryType,
   type ParsedKnowledgeEntry,
 } from '../core/knowledge.js';
@@ -363,13 +365,13 @@ export const tools: NexusFlowTool[] = [
   {
     name: 'add_knowledge',
     description:
-      `Record a titled, searchable learning in the workspace knowledge file (or a repo base file with \`repo\`). Use this for architecture decisions, gotchas, questions, and assumptions; implementation progress is derived live by \`${CLI_NAME} progress\`.`,
+      `Record a titled, searchable learning in the workspace knowledge file (or a repo base file with \`repo\`). Use this for architecture decisions, gotchas, questions, and assumptions; implementation progress is derived live by \`${CLI_NAME} progress\`. Limits: title at most ${MAX_TITLE_CHARS} characters (one line), message at most ${MAX_ENTRY_CHARS} characters.`,
     annotations: { readOnlyHint: false, destructiveHint: false },
     inputSchema: {
       type: 'object',
       properties: {
         type: { type: 'string', enum: ['decision', 'gotcha', 'assumption', 'question'], description: 'The kind of learning.' },
-        message: { type: 'string', description: 'The learning to record.' },
+        message: { type: 'string', description: `The learning to record, as a rule plus its reason: at most ${MAX_ENTRY_CHARS} characters.` },
         title: { type: 'string', description: 'Required short title, kept as written in the entry\'s heading: one line, at most 60 characters.' },
         scope: { type: 'string', description: 'Optional applicability: repo:<name>, path:<repo/path>, or seam:<name>.' },
         evidence: { type: 'string', description: 'Optional short evidence pointer such as a commit SHA or repro document.' },

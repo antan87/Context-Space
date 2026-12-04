@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { parse, stringify, type TomlTable } from 'smol-toml';
 import type { AIAssistant } from '../types.js';
 import { BRAND_CONFIG } from './constants.js';
+import { customHomeEnv } from './brand-config.js';
 import { assertNoLinkedPathComponents, atomicWriteFile } from '../resources/fs-safety.js';
 import { isVersionAfter } from './versions.js';
 import { installedLastingRuntime, isTemporaryRuntimePath, startedLastingRuntime } from './lasting-runtime.js';
@@ -173,8 +174,10 @@ export async function generateWorkspaceTools(root: string, assistants: AIAssista
   await fs.chmod(path.join(root, CLI_LAUNCHER), 0o755);
   await fs.chmod(path.join(root, CLI_ALIAS_LAUNCHER), 0o755);
 
+  // A home chosen by CONTEXTSPACE_HOME goes with the server: Codex passes on only the variables a config declares.
+  const env = { ...(runtime.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}), ...customHomeEnv() };
   const server = { command: runtime.command, args: [runtime.entry, 'mcp', 'run', root, '--role', 'interactive'],
-    ...(runtime.electron ? { env: { ELECTRON_RUN_AS_NODE: '1' } } : {}) };
+    ...(Object.keys(env).length ? { env } : {}) };
   const configs: Array<[string, string]> = [];
   if (assistants.includes('claude') || assistants.includes('copilot')) configs.push(['.mcp.json', 'mcpServers']);
   if (assistants.includes('cursor')) configs.push(['.cursor/mcp.json', 'mcpServers']);

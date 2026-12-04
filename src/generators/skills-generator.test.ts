@@ -414,8 +414,8 @@ describe('skills-generator', () => {
       expect(await installed('.claude', 'review-pr')).toBe(false);
     });
 
-    it.each([[['claude']], [['codex']], [['cursor', 'copilot']]] as Array<[AIAssistant[]]>)(
-      'copies a skill to both skill folders whichever assistants are chosen (%j)',
+    it.each([[['claude']], [['codex']], [['cursor', 'copilot']], [['antigravity']]] as Array<[AIAssistant[]]>)(
+      'copies a skill to the shared folder, and to .claude/skills only when Claude is chosen (%j)',
       async (assistants) => {
         await addSkill('review-pr', 'pull-requests');
         await saveWorkspaceSkillsConfig(tempWorkspace, { enabledSkills: ['review-pr'] });
@@ -423,7 +423,8 @@ describe('skills-generator', () => {
         await generateSkills(feature(assistants), assistants, tempWorkspace);
 
         expect(await installed('.agents', 'review-pr')).toBe(true);
-        expect(await installed('.claude', 'review-pr')).toBe(true);
+        expect(await installed('.claude', 'review-pr')).toBe(assistants.includes('claude'));
+        expect(await fse.pathExists(path.join(tempWorkspace, '.claude'))).toBe(assistants.includes('claude'));
       },
     );
 

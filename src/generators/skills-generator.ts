@@ -188,8 +188,9 @@ function getVerifierSkill(ctx: WorkspaceContext): string {
  * Generates custom skills/rules for each selected AI assistant.
  *
  * @param ctx           - The workspace context.
- * @param assistants    - The active AI assistant harnesses. Skills go to both skill folders whichever they are;
- *                        the assistants only decide the Codex agent files.
+ * @param assistants    - The active AI assistant harnesses. Skills go to the shared `.agents/skills` folder, the
+ *                        folders these assistants read and folders the workspace already has copies in; the
+ *                        assistants also decide the Codex agent files.
  * @param workspacePath - The workspace root directory.
  */
 export async function generateSkills(

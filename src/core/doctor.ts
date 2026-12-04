@@ -20,7 +20,8 @@ import { checkGenerationLock } from './generation-lock.js';
 import { hasKnowledgeEntry, readWorkspaceKnowledge } from './knowledge.js';
 import { inspectAgentMcp } from './agent-mcp.js';
 import { describeWorkspaceBackup } from './workspace-backup.js';
-import { CLI_NAME } from './constants.js';
+import { CLI_NAME, LEGACY_LOCK_FILE, PRIMARY_LOCK_FILE } from './constants.js';
+import { describeBrandHome } from './brand-config.js';
 import { HARNESSES, isHarnessId } from '../harnesses/registry.js';
 
 import type { ProjectAnalysis } from '../types.js';
@@ -75,6 +76,10 @@ export async function runDoctor(workspacePath: string): Promise<DoctorReport> {
     healthy: errors.length === 0 && warnings.length === 0,
     aborted: false,
   });
+
+  // ── 0. Which ContextSpace home this run uses ───────────────────────────
+  const home = describeBrandHome();
+  checks.push({ category: 'Home', name: 'Home', status: 'info', message: home.from ? `${home.path} (from ${home.from})` : `${home.path} (the default)` });
 
   // ── 1. Worktree Paths ──────────────────────────────────────────────────
   let worktreeErrors = false;
@@ -304,7 +309,9 @@ export async function runDoctor(workspacePath: string): Promise<DoctorReport> {
 
   const generation = await checkGenerationLock(workspacePath, { markDocuments: true });
   if (generation.fresh) {
-    checks.push({ category: 'Generated Context', name: 'provenance', status: 'pass', message: 'repo snapshot and generated-view hashes match nexusflow.lock' });
+    // Name the lock that was read: the current name, or the older one when only that exists (as readGenerationLock does).
+    const lockFile = await fs.access(path.join(workspacePath, PRIMARY_LOCK_FILE)).then(() => PRIMARY_LOCK_FILE, () => LEGACY_LOCK_FILE);
+    checks.push({ category: 'Generated Context', name: 'provenance', status: 'pass', message: `repo snapshot and generated-view hashes match ${lockFile}` });
   } else {
     for (const item of generation.drift) {
       warnings.push(item.message);

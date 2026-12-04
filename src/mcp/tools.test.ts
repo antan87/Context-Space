@@ -156,6 +156,14 @@ describe('MCP tools', () => {
     expect(content[1]?.name).toBe('web');
   });
 
+  it('add_knowledge names the title and message limits before anything is refused', () => {
+    const tool = findTool('add_knowledge')!;
+    expect(tool.description).toContain('Limits: title at most 60 characters (one line), message at most 300 characters.');
+    const properties = (tool.inputSchema as { properties: Record<string, { description: string }> }).properties;
+    expect(properties.message!.description).toContain('at most 300 characters');
+    expect(properties.title!.description).toContain('at most 60 characters');
+  });
+
   it('rejects a base-knowledge repo traversal at the MCP boundary', async () => {
     vi.mocked(workspace.loadFeatureConfig).mockResolvedValue({
       id: 'feat-auth',

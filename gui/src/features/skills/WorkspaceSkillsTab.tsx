@@ -425,7 +425,7 @@ export function WorkspaceSkillsTab({ ws, showToast }: WorkspaceSkillsTabProps) {
       </div>
 
       <p className="text-[11px] text-muted-foreground">
-        Save and apply writes your choice to <code className="font-mono text-xs text-foreground">{CONFIG_DIR}/skills.json</code>, then copies every skill that is on into <code className="font-mono text-xs text-foreground">.agents/skills/</code> and <code className="font-mono text-xs text-foreground">.claude/skills/</code>. Codex agents go to <code className="font-mono text-xs text-foreground">.codex/agents/</code>.
+        Save and apply writes your choice to <code className="font-mono text-xs text-foreground">{CONFIG_DIR}/skills.json</code>, then copies every skill that is on into <code className="font-mono text-xs text-foreground">.agents/skills/</code>, and into <code className="font-mono text-xs text-foreground">.claude/skills/</code> when Claude Code is one of its assistants. Codex agents go to <code className="font-mono text-xs text-foreground">.codex/agents/</code>.
       </p>
 
       <SkillPlaybookDialog

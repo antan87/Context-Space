@@ -13,19 +13,19 @@ import * as path from 'node:path';
 import { assertWorkspaceWriteLocation, resolveWorkspaceQuiet } from '../utils/resolve-workspace.js';
 import { runsInsideAiTool } from '../utils/ai-tool.js';
 import { PlanError, type PlanActor } from '../core/plan.js';
-import { PLAN_FILE, PlanFileError, addToPlan, answerDecision, findPlanItem, openDecisions, planItems, setDone, type PlanFile } from '../core/plan-file.js';
-import { changePlanFile, clearPlanNow, readPlanChanges, readPlanChecks, readPlanFile, runPlanCheck, setPlanNow } from '../core/plan-file-store.js';
+import { PLAN_FILE, PlanFileError, addToPlan, answerDecision, findPlanItem, openDecisionWarnings, openDecisions, planItems, setDone, type PlanFile } from '../core/plan-file.js';
+import { changePlanFile, clearPlanNow, readPlanChanges, readPlanChecks, readPlanFile, readPlanNow, runPlanCheck, setPlanNow } from '../core/plan-file-store.js';
 import { rehearseMigration, renderRehearsal } from '../core/plan-migrate-rehearsal.js';
 import {
   MoveRefusedError, migrateStatus, migrateWorkspace, recoverDatabase, renderMigrateResult, renderMigrateStatus, renderRecover, renderRestoreResult, restoreWorkspace,
   type MigrateOptions,
 } from '../core/plan-migrate.js';
 import { changePlanDbForApp, PlanDbChangeError, planDbParts, replayPlanAdd } from '../core/plan-db-app.js';
-import { OP_FIELDS } from '../core/workspace-db/ops.js';
+import { OP_FIELDS, REF_KEYS } from '../core/workspace-db/ops.js';
 import { applyPlanBatch, planDbJson, planDbText, requirePlanDatabase } from '../core/plan-db-command.js';
 import { requireDraftDatabase, type DraftPreview } from '../core/workspace-db-drafts.js';
 import { runDbWrite } from '../core/workspace-db-write.js';
-import { storeOf } from '../core/workspace-db-app.js';
+import { readAppDb, storeOf } from '../core/workspace-db-app.js';
 import { readSwitch } from '../core/workspace-db-switch.js';
 import { dbFilePath, runQuery, schemaText } from '../core/workspace-db/index.js';
 import { planFileToJson, proofWords, renderPlanChanges, renderPlanStanding, standingLine } from '../core/plan-file-text.js';
@@ -159,9 +159,15 @@ export async function planDone(context: PlanCommandContext, words: string): Prom
   const { plan, read } = await readPlanForCommand(context.workspacePath);
   const item = findByWords(plan, words);
   if ('question' in item) throw new PlanFileError(`"${item.question}" is a decision: answer it with ctxspace plan answer, and only with what the user said.`, 'invalid');
+  // Warnings come from the plan as saved: a decision answered while the check ran is not open any more.
+  const finish = (message: string, after: PlanFile | null) => {
+    const warnings = after && 'title' in item ? openDecisionWarnings(after, [item.key]) : [];
+    report(context, context.json ? message : [message, ...warnings.map((warning) => `Warning: ${warning}`)].join('\n'), after ?? plan, warnings.length ? { warnings } : undefined);
+  };
   if (read) {
     const { message } = await changePlanDbForApp(context.workspacePath, { type: 'tick', key: item.key, done: true, expected: 'title' in item ? item.title : item.text }, { by: context.by, read, rerunCheck: true });
-    await reportDb(context, message, plan);
+    // A committed write still succeeds if a different writer prevents a fresh read.
+    finish(message, await planDbParts(context.workspacePath, 0).then(({ read: saved }) => saved.plan, () => null));
     return;
   }
   if ('title' in item && item.check !== undefined) {
@@ -172,7 +178,7 @@ export async function planDone(context: PlanCommandContext, words: string): Prom
   }
   const name = 'title' in item ? item.title : item.text;
   const after = await changePlanFile(context.workspacePath, (text) => setDone(text, item.key, true, name), { by: context.by });
-  report(context, `Ticked "${name}".`, after.plan);
+  finish(`Ticked "${name}".`, after.plan);
 }
 
 /** `ctxspace plan check [words]`: runs a checkpoint's check (the first open one by default) without ticking it. */
@@ -199,12 +205,25 @@ export async function planNow(context: PlanCommandContext, words: string, clear 
   if (clear) {
     const root = context.workspacePath;
     let had: boolean;
+    let cleared: string | undefined;
     if (storeOf(root) === 'database') {
-      const { read, now } = await planDbParts(root, 0);
+      const { read } = await planDbParts(root, 0);
+      // The marker as stored, even on a step that is done since: that is what the board showed as Now.
+      const key = await readAppDb(root, (view) => (view.sqlite.prepare('SELECT item_id FROM now WHERE id = 1').get() as { item_id: string } | undefined)?.item_id);
       await changePlanDbForApp(root, { type: 'now-clear' }, { read, by: context.by });
-      had = now !== null;
-    } else had = await clearPlanNow(root);
-    const message = had ? 'No step is marked as being worked on now.' : 'No step was marked as being worked on.';
+      had = key !== undefined;
+      const item = key === undefined ? undefined : planItems(read.plan).find((candidate) => candidate.key === key);
+      cleared = item && 'text' in item ? item.text : undefined;
+    } else {
+      const { plan } = await readPlanFile(root);
+      const now = await readPlanNow(root, plan);
+      const item = now ? planItems(plan).find((candidate) => candidate.key === now.key) : undefined;
+      cleared = item && 'text' in item ? item.text : undefined;
+      had = await clearPlanNow(root);
+    }
+    const message = had
+      ? (cleared ? `Cleared Now: "${cleared}" is no longer marked as being worked on.` : 'Cleared Now: no step is marked as being worked on any more.')
+      : 'No step was marked as being worked on, so there was nothing to clear.';
     context.print(context.json ? JSON.stringify({ ok: true, message }, null, 2) : message);
     return;
   }
@@ -315,7 +334,7 @@ async function planApply(context: PlanCommandContext, arg?: string, file?: strin
   catch (error) { throw new PlanFileError(`The batch is not valid JSON: ${(error as Error).message}`, 'invalid'); }
   const result = await applyPlanBatch(context.workspacePath, input, context.by);
   if (context.json) context.print(JSON.stringify(result, null, 2));
-  else if (result.ok) context.print([`Revision ${result.revision}${result.replayed ? ' (already applied)' : ''}`, ...result.changed, ...(result.requestId ? [`Request ID: ${result.requestId}`] : [])].join('\n'));
+  else if (result.ok) context.print([`Revision ${result.revision}${result.replayed ? ' (already applied)' : ''}`, ...result.changed, ...(result.requestId ? [`Request ID: ${result.requestId}`] : []), ...('warnings' in result ? result.warnings.map((warning) => `Warning: ${warning}`) : [])].join('\n'));
   else context.print([`Revision ${result.revision}. No changes applied.`, ...result.errors.map((issue) => issue.message)].join('\n'));
   if (!result.ok) process.exitCode = 1;
 }
@@ -487,7 +506,7 @@ export function registerPlanCommand(program: Command, fail: (error: unknown) => 
 
   common(plan.command('apply').description('Apply a JSON batch on a moved workspace. Pass a requestId and resend it with the same batch to retry safely.').argument('[json]')
     .option('--file <path>', 'Read the batch from a file or use - for stdin')
-    .addHelpText('after', `\nThe batch is {"ifRevision":<n>,"dbId":"<id>","requestId":"<unique>","ops":[...]}. Each op is {"op":"<name>", ...fields}; these are the fields it accepts ("answer" takes text or answer):\n${Object.entries(OP_FIELDS).map(([op, fields]) => `  ${op}: ${fields.join(', ')}`).join('\n')}`))
+    .addHelpText('after', `\nThe batch is {"ifRevision":<n>,"dbId":"<id>","requestId":"<unique>","ops":[...]}. Each op is {"op":"<name>", ...fields}; these are the fields it accepts ("answer" takes text or answer):\n${Object.entries(OP_FIELDS).map(([op, fields]) => `  ${op}: ${fields.join(', ')}`).join('\n')}\n\nAn add's "as" names what it adds for later ops in the same batch: refer to it as "$<name>" in ${REF_KEYS.join(', ')}. For example:\n  {"ops":[{"op":"add","kind":"checkpoint","text":"Export works","as":"cp"},{"op":"add","kind":"step","text":"Write the writer","under":"$cp"}]}`))
     .action(action<PlanCommonOptions & { file?: string }, [string | undefined]>((context, options, arg) => planApply(context, arg, options.file)));
 
   common(plan.command('drafts').description('List pending plan drafts'))
