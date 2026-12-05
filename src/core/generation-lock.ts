@@ -207,7 +207,7 @@ export async function writeGenerationLock(
   workspacePath: string,
   snapshot: GenerationSnapshot,
   outputs: Array<{ path: string; source: string; location?: 'workspace' | 'local' }>,
-  options: { preserveOutput?: (output: GenerationOutputState) => boolean } = {},
+  options: { preserveOutput?: (output: GenerationOutputState, relativePath: string) => boolean } = {},
 ): Promise<GenerationLock> {
   const feature = await loadFeatureConfig(workspacePath);
   const featureId = feature?.id ?? path.basename(workspacePath);
@@ -218,7 +218,7 @@ export async function writeGenerationLock(
     return [relativePath, { hash: hashGeneratedContent(content), source: output.source, location }] as const;
   }));
   const previous = await readGenerationLock(workspacePath);
-  const retained = Object.entries(previous?.outputs ?? {}).filter(([, output]) => options.preserveOutput?.(output));
+  const retained = Object.entries(previous?.outputs ?? {}).filter(([relativePath, output]) => options.preserveOutput?.(output, relativePath));
   const outputState = Object.fromEntries([...retained, ...outputEntries]);
   const unchanged = previous?.toolVersion === snapshot.toolVersion &&
     JSON.stringify(previous.repos) === JSON.stringify(snapshot.repos) &&

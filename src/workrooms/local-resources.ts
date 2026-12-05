@@ -4,6 +4,7 @@ import * as path from 'node:path';
 
 import { saveAgent, getAllAgents } from '../resources/agents-catalog.js';
 import { assertFileHandleMatchesPath, assertNoLinkedPathComponents, assertPathWithin, atomicWriteJson, readFileHandleAtMost } from '../resources/fs-safety.js';
+import { isSkillLicenseOrNoticeName } from '../resources/skill-package.js';
 import { getAllSkills, getNexusFlowHome, getUserSkillsDir, saveSkill } from '../utils/skills-catalog.js';
 import { getCurrentVersion } from '../utils/update-check.js';
 import { getWorkflowTemplates, saveWorkflowTemplate } from '../utils/workflows.js';
@@ -95,6 +96,9 @@ async function assertSkillPackageFullySupported(
       throw new WorkroomValidationError(`Linked skill package entries are not shareable: ${entry.name}`);
     }
     if (entry.isFile()) {
+      if (isSkillLicenseOrNoticeName(entry.name)) {
+        throw new WorkroomValidationError(`Workrooms do not yet support top-level license and notice files such as ${entry.name}. Export was stopped to avoid dropping files.`);
+      }
       if (entry.name !== 'SKILL.md') {
         throw new WorkroomValidationError(`Workrooms cannot faithfully share the top-level skill file ${entry.name}.`);
       }

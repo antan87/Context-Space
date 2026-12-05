@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ChevronDown, FileText } from 'lucide-react';
 import { apiFetch } from '../../lib/api/client.js';
 import { cn } from '../../lib/utils.js';
-import { Spinner } from '../../components/ui/spinner.js';
+import { Spinner } from '../../design/index.js';
 
 interface ResourcePreviewItem {
   kind: 'skill' | 'agent';
@@ -11,6 +11,7 @@ interface ResourcePreviewItem {
   title: string;
   description: string;
   files: string[];
+  skippedMessage?: string;
 }
 
 const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
@@ -42,12 +43,14 @@ export function ResourcePreview({ skills, categories, exceptions = [], agents, a
   }
 
   // A category brings in skills of its own, so once the server has worked them out they are what is counted.
-  const skillCount = preview.data ? preview.data.filter((item) => item.kind === 'skill').length : skills.length;
+  const skillCount = preview.data ? preview.data.filter((item) => item.kind === 'skill' && !item.skippedMessage).length : skills.length;
+  const skippedCount = preview.data?.filter((item) => item.skippedMessage).length ?? 0;
   const counts = [
     skillCount > 0 ? plural(skillCount, 'skill') : null,
     categories.length > 0 ? pluralCategories(categories.length) : null,
     agents.length > 0 ? plural(agents.length, 'agent') : null,
     skills.length + categories.length + agents.length === 0 ? plural(tagCount, 'tag') : null,
+    skippedCount > 0 ? `${plural(skippedCount, 'skill')} left out` : null,
   ].filter(Boolean).join(', ');
   const fileCount = preview.data?.reduce((total, item) => total + item.files.length, 0);
   const summary = preview.isLoading ? `${counts} · working out the files…` : fileCount === undefined ? counts : `${counts} · ${plural(fileCount, 'file')}`;
@@ -80,9 +83,11 @@ export function ResourcePreview({ skills, categories, exceptions = [], agents, a
               {preview.data.map((item) => (
                 <li key={`${item.kind}-${item.id}`} className="text-xs">
                   <p><span className="font-medium text-foreground">{item.title}</span> <span className="text-muted-foreground">— {item.kind === 'skill' ? 'skill' : 'Codex agent'}{item.description ? `: ${item.description}` : ''}</span></p>
-                  {item.files.length ? (
+                  {item.skippedMessage ? (
+                    <p className="mt-1 pl-4 text-muted-foreground">{item.skippedMessage}</p>
+                  ) : item.files.length ? (
                     <ul className="mt-1 space-y-0.5 pl-4">
-                      {item.files.map((file) => <li key={file} className="flex items-center gap-1 font-mono text-[11px] text-muted-foreground"><FileText aria-hidden="true" size={11} />{file}</li>)}
+                      {item.files.map((file) => <li key={file} className="flex items-center gap-1 font-mono text-xs text-muted-foreground"><FileText aria-hidden="true" size={12} />{file}</li>)}
                     </ul>
                   ) : <p className="mt-1 pl-4 text-muted-foreground">No files for the selected assistants.</p>}
                 </li>

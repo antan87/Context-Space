@@ -110,6 +110,21 @@ describe('resource administration service', () => {
     // Every workspace also gets the explain skill; these tests are about the skills chosen
     const ids = (items: Awaited<ReturnType<typeof previewResourceSelections>>) => items.map((item) => item.id).filter((id) => id !== 'contextspace-explain');
 
+    it('previews good skill files and explains why another selected skill is skipped', async () => {
+      await saveSkill({ name: 'good', description: 'Valid skill', content: '# Good' });
+      const skipped = await saveSkill({ name: 'stray', description: 'Unexpected root file', content: '# Stray' });
+      await fs.writeFile(path.join(path.dirname(skipped.path), 'README.md'), '# Move me');
+
+      const items = await previewResourceSelections(['good', 'stray'], [], ['claude']);
+
+      expect(files(items, 'good')).toEqual(['.agents/skills/good/SKILL.md', '.claude/skills/good/SKILL.md']);
+      expect(items.find((item) => item.id === 'stray')).toMatchObject({
+        kind: 'skill',
+        files: [],
+        skippedMessage: 'Skipped skill "stray": unexpected top-level "README.md". Move it into references/ or assets/.',
+      });
+    });
+
     it('previews the explain skill every workspace gets, until it is left out', async () => {
       expect((await previewResourceSelections([], [], ['claude'])).map((item) => item.id)).toEqual(['contextspace-explain']);
       expect(await previewResourceSelections([], [], ['claude'], [], ['contextspace-explain'])).toEqual([]);

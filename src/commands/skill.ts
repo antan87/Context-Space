@@ -98,8 +98,8 @@ export interface SkillLintOptions {
 
 /**
  * `ctxspace skill lint`: report every skill that was not loaded, or loads with a problem, using the
- * same diagnostics the Skills page shows. Exits non-zero when a skill was not loaded (or, with
- * `--strict`, when anything is reported), so a script or CI job can gate on it.
+ * same diagnostics the Skills page shows. Exits non-zero for load and projection errors
+ * (or, with `--strict`, when anything is reported).
  */
 export async function skillLintCommand(workspaceArg?: string, options: SkillLintOptions = {}): Promise<void> {
   let workspacePath: string | null = null;
@@ -142,7 +142,10 @@ export async function skillLintCommand(workspaceArg?: string, options: SkillLint
     console.log(`    ${d.message}`);
   }
   console.log('');
-  console.log(`  ${skills.length} skills loaded; ${errors.length} not loaded, ${warnings.length} to review.\n`);
+  const skipped = errors.filter((d) => d.code === 'unexpected-root-entry').length;
+  const counts = [`${errors.length - skipped} not loaded`, `${warnings.length} to review`];
+  if (skipped > 0) counts.splice(1, 0, `${skipped} left out of workspaces`);
+  console.log(`  ${skills.length} skills loaded; ${counts.join(', ')}.\n`);
 }
 
 export interface SkillCreateOptions {

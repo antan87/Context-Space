@@ -1,4 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import * as fs from 'node:fs/promises';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import * as skillsCatalog from '../utils/skills-catalog.js';
 import * as resolveUtil from '../utils/resolve-workspace.js';
 import * as refreshCore from '../core/refresh.js';
@@ -117,6 +120,43 @@ describe('skill CLI commands', () => {
       await skillLintCommand(mockWsPath, { json: true });
 
       expect(JSON.parse(log.mock.calls[0]![0])).toEqual({ skills: 2, errors: 1, warnings: 1, diagnostics: [failing, review] });
+    });
+
+    it('reports an unexpected top-level entry as an error and accepts LICENSE.md', async () => {
+      const home = await fs.mkdtemp(path.join(os.tmpdir(), 'skill-lint-'));
+      vi.stubEnv('CONTEXTSPACE_HOME', home);
+      try {
+        const catalog = await vi.importActual<typeof skillsCatalog>('../utils/skills-catalog.js');
+        vi.mocked(skillsCatalog.getAllSkills).mockImplementation(catalog.getAllSkills);
+        for (const [name, entry] of [['broken', 'README.md'], ['licensed', 'LICENSE.md']]) {
+          const skill = await catalog.saveSkill({ name, description: 'Test skill.', content: '# Test' });
+          await fs.writeFile(path.join(path.dirname(skill.path), entry), 'Test text');
+        }
+        const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+        await skillLintCommand(undefined, { json: true });
+
+        expect(JSON.parse(log.mock.calls[0]![0])).toMatchObject({
+          errors: 1,
+          diagnostics: [{
+            id: 'broken', scope: 'global', level: 'error', code: 'unexpected-root-entry',
+            message: 'Skipped skill "broken": unexpected top-level "README.md". Move it into references/ or assets/.',
+          }],
+        });
+        expect(process.exitCode).toBe(1);
+
+        log.mockClear();
+        process.exitCode = undefined;
+        await skillLintCommand();
+
+        const output = log.mock.calls.map((call) => call.join(' ')).join('\n');
+        expect(output).toContain('1 left out of workspaces');
+        expect(output).not.toContain('1 not loaded');
+        expect(process.exitCode).toBe(1);
+      } finally {
+        vi.unstubAllEnvs();
+        await fs.rm(home, { recursive: true, force: true });
+      }
     });
 
     it('fails clearly when the named workspace cannot be found', async () => {
