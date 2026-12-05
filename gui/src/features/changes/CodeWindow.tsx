@@ -172,7 +172,8 @@ export default function CodeWindow({ workspaceFile, commitOpen, fileRequestId, a
       onClick={handleClose}
     >
       <span aria-hidden="true">← </span>
-      <span>{backText}</span>
+      {/* A narrow pane keeps the arrow; the name stays in the label and tooltip so "Repo files" fits beside it. */}
+      <span className="hidden @[30rem]:inline">{backText}</span>
       <kbd
         aria-hidden="true"
         className="hidden @[34rem]:inline-flex items-center rounded border border-border bg-muted px-1 py-0.5 font-mono text-xs font-medium leading-none text-muted-foreground"

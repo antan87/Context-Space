@@ -196,7 +196,7 @@ test.describe('full-frame sizing, chrome and naming across viewports', () => {
       expect(metrics!.borderTopWidth).toBe('0px');
       expect(metrics!.boxShadow).toBe('none');
       expect(metrics!.toolbarHeight).toBeLessThanOrEqual(48);
-      expect(metrics!.toolbarScrollW).toBeLessThanOrEqual(metrics!.toolbarClientW + 1);
+      expect(metrics!.toolbarScrollW, `toolbar ${metrics!.toolbarScrollW} > ${metrics!.toolbarClientW}`).toBeLessThanOrEqual(metrics!.toolbarClientW + 1);
       expect(metrics!.nestedButtons).toBe(0);
       for (const btn of metrics!.buttonMetrics) {
         if (!btn.visible) continue;
@@ -217,10 +217,10 @@ test.describe('full-frame sizing, chrome and naming across viewports', () => {
         await expect(backBtn.locator('kbd')).toHaveText('Esc');
       }
 
-      // Mode buttons ordered: Not committed · Commits · Files
+      // Mode buttons ordered: Not committed · Commits · Repo files
       const group = reviewToolbar(page).getByRole('group', { name: 'Show' });
       const labels = await group.locator('button').allInnerTexts();
-      expect(labels.map((t) => t.replace(/\d+/g, '').trim())).toEqual(['Not committed', 'Commits', 'Files']);
+      expect(labels.map((t) => t.replace(/\d+/g, '').trim())).toEqual(['Not committed', 'Commits', 'Repo files']);
       if (layout.width >= 1100) {
         await expect(group.getByRole('button', { name: /Not committed/ })).toContainText('3');
       }
