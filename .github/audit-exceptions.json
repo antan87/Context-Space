@@ -119,6 +119,16 @@
       "id": "GHSA-fc5q-39xc-vjpf",
       "expires": "2026-12-16",
       "reason": "picomatch <=4.0.7: a regular-expression denial of service from an attacker-chosen glob pattern with repeated extglobs. There is no patched release (every version up to the latest, 4.0.7, is affected), so no update can clear it. The only copy that ships is picomatch 2.3.2 in the root package, through globby (micromatch) and pm2 (anymatch, readdirp). src/ calls globby only with fixed literal patterns and ignore lists written in src/analyzers and src/core/doctor.ts, never with gitignore files or patterns from a repository or a user, and never asks pm2 to watch files. Every other copy is build or test tooling and never ships: picomatch 4 through vite, vitest and tinyglobby in root and gui (not in the built GUI bundle), through fdir and tinyglobby in desktop, and picomatch 2 and 4 through micromatch and tinyglobby in extension. Accepted by the owner on 18 Nov. Re-check when picomatch publishes a fix."
+    },
+    {
+      "id": "GHSA-9239-v992-p74f",
+      "expires": "2026-12-16",
+      "reason": "tar 7.x advisory (high), published 5 Dec. The affected tar 7.5.24 is dev-only in desktop via electron-builder and does not ship in the installer or AppImage. Only tar 8 is patched, and node-gyp does not support it yet. Accepted by the owner on 5 Dec, like the tar exceptions of 2 Dec. Re-check when electron-builder and node-gyp support a patched tar."
+    },
+    {
+      "id": "GHSA-c6wh-w8c3-cv3g",
+      "expires": "2026-12-16",
+      "reason": "glob advisory (moderate), published 5 Dec, patched in glob 14.0.6. The affected copies are dev-only: glob 7.2.3 in desktop via electron-builder, and glob 13.0.7 as an extension devDependency also used by @vscode/vsce and mocha. Neither ships in the app or VSIX. Accepted by the owner on 5 Dec. Re-check when those tools support a patched glob."
     }
   ]
 }
