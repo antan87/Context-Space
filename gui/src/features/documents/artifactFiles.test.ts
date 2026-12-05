@@ -7,11 +7,13 @@ describe('artifact titles', () => {
     ['PLAN.md', 'feat/pantry-expires', 'Plan'],
     ['contextspace-knowledge.md', 'Workspace Knowledge — feat/pantry-expires', 'Knowledge'],
     ['AGENTS.md', 'Pantry expiry', 'AI instructions'],
-    ['CLAUDE.md', ' PANTRY EXPIRY ', 'AI instructions for Claude'],
+    ['CLAUDE.md', ' PANTRY EXPIRY ', 'AI instructions'],
     ['GEMINI.md', 'Pantry expiry', 'AI instructions for Gemini'],
     ['.claude/skills/pantry/SKILL.md', 'Pantry expiry', 'Skill instructions'],
     ['.agents/skills/explain/SKILL.md', 'Explain on the Board', 'Explain on the Board'],
-    ['PLAN.md', 'Pantry expiry rollout checklist', 'Pantry expiry rollout checklist'],
+    ['PLAN.md', 'Pantry expiry rollout checklist', 'Plan'],
+    ['docs/MIGRATION.md', ' Migrating to ledger-sdk 0.11 ', 'Migrating to ledger-sdk 0.11'],
+    ['notes/currency-rollout.md', '', 'Currency rollout'],
     ['notes/pantry.md', 'Pantry expiry', 'Pantry expiry'],
   ])('titles %s with heading %s as %s', (path, title, expected) => {
     expect(artifactTitle(path, title, names)).toBe(expected);

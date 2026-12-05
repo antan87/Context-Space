@@ -163,3 +163,28 @@ test('keeps the active page when files arrive and reaches file rows with arrows'
   await input.press('ArrowUp');
   await expect(settings).toHaveAttribute('aria-selected', 'true');
 });
+
+test('highlights a higher repo word match when it arrives after an AI artifact', async ({ page }) => {
+  await page.route('**/api/workspace/release/documents/catalog', (route) => route.fulfill({
+    json: { items: [{ path: 'contextspace-knowledge.md', title: 'Ledger decisions', kind: 'markdown', editable: true }], folders: [], recent: [] },
+  }));
+  const delayed = Promise.withResolvers<void>();
+  await page.route('**/documents/repo-search?q=ledger', async (route) => {
+    await delayed.promise;
+    await route.fulfill({ json: { items: [repoItem] } });
+  });
+  const { input, dialog } = await jump(page);
+  const options = dialog.getByRole('option');
+  await input.fill('ledger');
+  try {
+    await expect(options.first()).toContainText('Knowledge');
+    await expect(options.first()).toHaveAttribute('aria-selected', 'true');
+  } finally {
+    delayed.resolve();
+  }
+  await expect(options.first()).toContainText('Migration guide');
+  await expect(options.first()).toHaveAttribute('aria-selected', 'true');
+  await input.press('Enter');
+  await expect(dialog).toBeHidden();
+  await expect(page.locator('[data-board-reader]').getByRole('heading', { name: 'Migrating the SDK', level: 1 })).toBeVisible();
+});

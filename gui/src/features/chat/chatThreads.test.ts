@@ -36,9 +36,11 @@ describe('threadSummary', () => {
   });
 
   it('keeps a long goal to one short line', () => {
-    const goal = threadSummary({ branch: 'a', guidance: guidance('x'.repeat(400)), waiting: false }).goal;
+    const objective = 'x'.repeat(400);
+    const { goal, fullGoal } = threadSummary({ branch: 'a', guidance: guidance(objective), waiting: false });
     expect(goal.length).toBeLessThanOrEqual(160);
     expect(goal.endsWith('...')).toBe(true);
+    expect(fullGoal).toBe(objective);
   });
 
   it('says waiting for you when the AI has asked something, even when the plan says all done, and keeps the question to one line', () => {

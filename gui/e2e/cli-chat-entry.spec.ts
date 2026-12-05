@@ -41,7 +41,7 @@ test('workspace actions open the selected CLI chat without starting a session', 
   await page.goto('/#/overview');
   await expect(chat).toBeHidden();
 
-  await page.locator('aside.context-sidebar').getByRole('button', { name: 'Resume CLI chat for beta' }).click();
+  await page.locator('aside.context-sidebar').getByRole('button', { name: 'Resume chat for beta' }).press('Enter');
   await expect(session(page, 'beta')).toHaveAttribute('aria-current', 'page');
   await expect(chat.getByRole('button', { name: 'Chat', exact: true })).toHaveCount(0);
   await expect(launches).toEqual([]);

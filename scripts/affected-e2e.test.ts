@@ -234,6 +234,13 @@ describe('affected e2e specs', () => {
     expect(run.stdout.trim()).toBe('');
   });
 
+  it('routes shared artifact changes to the inventory and reader checks', () => {
+    for (const file of ['artifactFiles.ts', 'artifactGroups.ts', 'DocumentsPage.tsx']) {
+      expect(getAffectedSpecs([`gui/src/features/documents/${file}`])).toContain('e2e/coherent-artifacts.spec.ts');
+    }
+    expect(getAffectedSpecs(['gui/src/design/RowSurface.tsx'])).toContain('e2e/coherent-artifacts.spec.ts');
+  });
+
   it('routes the Documents share menu and export helpers to the Documents spec', () => {
     for (const file of ['documentShare.ts', 'ShareDocumentMenu.tsx']) {
       expect(getAffectedSpecs([`gui/src/features/documents/${file}`])).toEqual(['e2e/documents-page.spec.ts']);
@@ -547,16 +554,13 @@ describe('affected e2e specs', () => {
     expect(findDesignPieceUsers('gui/src', ['Pill']).sort()).toEqual([
       'gui/src/design/index.ts',
       'gui/src/features/changes/CommitsView.tsx',
-      'gui/src/features/documents/DocumentsPage.tsx',
       // The design page (DS7) draws each piece in every state; its spec is on each piece's row.
       'gui/src/pages/DesignPieces.tsx',
     ]);
-    expect(getAffectedSpecs(['gui/src/design/Pill.tsx'])).toContain('e2e/documents-page.spec.ts');
     expect(findDesignPieceUsers('gui/src', ['KindLabel']).sort()).toEqual([
       'gui/src/design/index.ts',
       'gui/src/features/board/cards/FileCard.tsx',
       'gui/src/features/board/cards/NoteCard.tsx',
-      'gui/src/features/documents/DocumentsPage.tsx',
       'gui/src/pages/DesignPieces.tsx',
     ]);
     expect(findDesignPieceUsers('gui/src', ['Mark']).sort()).toEqual(['gui/src/design/index.ts', 'gui/src/features/board/cards/cardParts.tsx', 'gui/src/pages/DesignPieces.tsx']);

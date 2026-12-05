@@ -141,6 +141,11 @@ export type AreaData = {
   fileCount: number;
   pictureCount: number;
   pageCount?: number;
+  artifactSummary?: {
+    total: number;
+    ai: number;
+    rows: Array<{ path: string; title: string; picture: boolean; repo?: { name: string; path: string }; label?: string; age: string }>;
+  };
   /** What an answer holds, for the Area of a question. */
   answerCounts?: AnswerCounts;
   documentCount: number;
@@ -255,6 +260,7 @@ export interface BuildBoardAreasSources {
   board?: BoardView;
   workspaceFiles?: readonly WorkspaceFileEntry[];
   artifactCatalog?: readonly DocumentCatalogItem[];
+  workspaceNames?: readonly (string | undefined)[];
   recentRepositoryArtifacts?: readonly RepositoryDocumentRow[];
   /** The answers (`explain/*.md`): each is an Area of its own, after the plan's Areas and before the Workspace files. */
   questions?: readonly QuestionAnswerDto[];
@@ -317,6 +323,7 @@ export function buildBoardAreas({
   board,
   workspaceFiles,
   artifactCatalog,
+  workspaceNames,
   recentRepositoryArtifacts,
   questions,
   excludeWorkspaceFilePaths,
@@ -404,6 +411,7 @@ export function buildBoardAreas({
   const areaCards = (board?.cards ?? []).filter((card) => !card.about);
   const filesArea = buildWorkspaceFilesArea(workspaceFiles, {
     catalog: artifactCatalog,
+    workspaceNames,
     repository: recentRepositoryArtifacts,
     existingCards: areaCards,
     excludePaths: combinedExcludePaths,
@@ -1094,6 +1102,7 @@ export function cardFooterHeight(data: AreaData, width: number = AREA_SIZE.width
 
 /** How high an Area card needs to be for what it shows: its pictures or its preview, and its counts, only when it has them. */
 export function areaCardHeight(data: AreaData): number {
+  if (data.artifactSummary) return artifactCardHeight(data.artifactSummary);
   const title = cardTextLines(data.title, 14);
   const middle = data.pictures.length > 0
     ? CARD.pictures
@@ -1101,6 +1110,10 @@ export function areaCardHeight(data: AreaData): number {
   const footer = cardFooterHeight(data, AREA_SIZE.width);
   const hasSteps = !isStepless(data.kind);
   return 2 * CARD.pad + CARD.head + CARD.gap + title * CARD.line + (hasSteps ? CARD.steps : 0) + middle + footer;
+}
+
+function artifactCardHeight(summary: NonNullable<AreaData['artifactSummary']>) {
+  return 52 + summary.rows.length * 36 + (summary.total > summary.rows.length ? 28 : 0);
 }
 
 export interface HeroCardOptions {
@@ -1113,6 +1126,7 @@ export interface HeroCardOptions {
 
 /** How high the Tier 1 focus Area card needs to be for what it shows: title, open steps, pictures, counts. */
 export function heroCardHeight(data: AreaData, options: HeroCardOptions | number = AREA_SIZE.width): number {
+  if (data.artifactSummary) return artifactCardHeight(data.artifactSummary);
   const opts: HeroCardOptions = typeof options === 'number' ? { width: options } : options;
   const width = opts.width ?? AREA_SIZE.width;
   const textWidth = Math.max(100, width - 2 * CARD.pad - 2);

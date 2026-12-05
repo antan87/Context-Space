@@ -2,7 +2,7 @@ import { ARTIFACTS_LABEL } from './destinations.js';
 import { Link } from 'react-router-dom';
 import { Archive, Boxes, FileCode, FileText, Kanban, LayoutDashboard, ListChecks, Server, Terminal, type LucideIcon } from 'lucide-react';
 
-import { Tooltip, TooltipPopup, TooltipTrigger } from '../../components/ui/tooltip.js';
+import { Tooltip, TooltipPopup, TooltipTrigger } from '../../design/index.js';
 import { cn } from '../../lib/utils.js';
 import { filesChangedText } from '../changes/changeSummary.js';
 import { ARCHIVED_RECORD_LABEL, railSectionsFor, type WorkspaceSection } from './destinations.js';
@@ -80,7 +80,7 @@ export function WorkspaceRail({ workspaceId, section, archived = false, badges =
                   <Icon aria-hidden="true" className="size-4" />
                   {!compact && <span className="max-w-full truncate">{item.label}</span>}
                   {compact && <span className="sr-only">{item.label}</span>}
-                  {count ? <span aria-hidden="true" className={cn('absolute right-1 top-0.5 min-w-4 rounded-full bg-primary/20 px-1 text-center text-xs font-semibold tabular-nums text-foreground', compact && '-top-0.5 right-0.5')}>{count}</span> : null}
+                  {count ? <span aria-hidden="true" className={cn('absolute right-1 top-0.5 min-w-4 rounded-full px-1 text-center text-xs font-semibold tabular-nums text-foreground', candidate === 'sessions' ? 'bg-running/20' : 'bg-primary/20', compact && '-top-0.5 right-0.5')}>{count}</span> : null}
                 </TooltipTrigger>
                 <TooltipPopup side="left">{label} · {item.purpose}{active && !archived ? '. Choose again to close it.' : ''}</TooltipPopup>
               </Tooltip>

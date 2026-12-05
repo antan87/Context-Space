@@ -4,11 +4,12 @@ import { Badge, Card, Skeleton } from '../../design/index.js';
 import { cn } from '../../lib/utils.js';
 import type { Feature } from '../../types.js';
 import { chatPath } from '../chat/chatRoute.js';
+import type { LiveSessions } from '../chat/liveSessions.js';
 import { usePlanFile } from '../plan/planFile.js';
 import { workspaceBackLabel, type WorkspacePlaces, workspaceSwitchPath } from '../workspace-shell/workspacePlaces.js';
-import { lastOpenedText, workspaceChips, workspaceHappening, workspacePlanProgress, workspacePlanSteps } from './workspaceCards.js';
+import { lastOpenedText, workspaceChips, workspaceHappening, workspacePlanProgress, workspacePlanSteps, workspaceStatusLine } from './workspaceCards.js';
 
-export function WorkspaceCard({ workspace, title, pathname, places, now, first, questions, chatWaits = false }: {
+export function WorkspaceCard({ workspace, title, pathname, places, now, first, questions, question, chatWaits = false, live, chatOpen }: {
   workspace: Feature;
   title: string;
   pathname: string;
@@ -16,6 +17,9 @@ export function WorkspaceCard({ workspace, title, pathname, places, now, first, 
   now: number;
   first: boolean;
   questions: number;
+  question?: string;
+  live?: LiveSessions;
+  chatOpen?: boolean;
   /** An AI waits in the workspace's chat for an answer: the card opens the chat, as the sidebar does. */
   chatWaits?: boolean;
 }) {
@@ -27,8 +31,10 @@ export function WorkspaceCard({ workspace, title, pathname, places, now, first, 
   const happening = plan && workspaceHappening(workspacePlanSteps(plan), plan.now?.key);
   const chips = query.isPending ? [] : workspaceChips(questions, plan?.checkpoints ?? [], progress ? progress.total - progress.done : 0);
   const back = first && place && !chatWaits && workspaceBackLabel(workspace, pathname, places);
-  const planText = query.isError ? 'Could not read the plan' : progress?.text;
-  const label = [title, planText, ...chips.map((chip) => chip.text)].filter(Boolean).join(', ');
+  const planText = !query.isPending || questions || live?.state === 'waiting'
+    ? workspaceStatusLine(plan, { error: query.isError, questions, question, live, chatOpen }) : undefined;
+  const statusLine = planText?.split(/\r?\n/, 1)[0];
+  const label = [title, planText, questions && progress?.total ? progress.text : undefined, ...chips.map((chip) => chip.text)].filter(Boolean).join(', ');
 
   return (
     <Card
@@ -49,6 +55,7 @@ export function WorkspaceCard({ workspace, title, pathname, places, now, first, 
       {goal && <p className="line-clamp-2 text-sm leading-5 text-muted-foreground [overflow-wrap:anywhere]">{goal}</p>}
       {query.isPending ? (
         <div role="status" aria-label="Loading plan" className="space-y-2.5 pt-1">
+          {statusLine && <p className={cn('text-xs text-muted-foreground', question && 'truncate')} title={question && planText}>{statusLine}</p>}
           <Skeleton className="h-1.5 w-3/4" />
           <Skeleton className="h-3 w-1/2" />
         </div>
@@ -60,7 +67,7 @@ export function WorkspaceCard({ workspace, title, pathname, places, now, first, 
                 <span className={cn('block h-full rounded-full', progress.done === progress.total ? 'bg-success' : 'bg-primary')} style={{ width: `${100 * progress.done / progress.total}%` }} />
               </span>
             )}
-            <span>{planText}</span>
+            <span className={question ? 'min-w-0 truncate' : undefined} title={question && planText}>{statusLine}</span>
           </div>
           {!query.isError && happening && (
             <p className="truncate text-sm leading-5" title={`${happening.label} · ${happening.step}`}>

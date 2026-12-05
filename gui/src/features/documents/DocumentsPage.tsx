@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation } from 'react-router-dom';
-import { ChevronRight, FileImage, FilePlus, Folder, FolderPlus, Search, Upload, X } from 'lucide-react';
+import { ChevronDown, FileImage, FilePlus, FileText, Folder, FolderPlus, Plus, Search, Upload, X } from 'lucide-react';
 import {
   Alert,
   AlertAction,
@@ -15,8 +15,11 @@ import {
   EmptyTitle,
   IconButton,
   Input,
-  KindLabel,
-  Pill,
+  Menu,
+  MenuItem,
+  MenuPopup,
+  MenuTrigger,
+  chipClass,
   Spinner,
 } from '../../design/index.js';
 import type { MarkdownDocumentLinks } from '../../components/ChatMarkdown.js';
@@ -34,9 +37,10 @@ import type { DocumentPreviewData } from '../work-guidance/DocumentPreview.js';
 import { DocumentViewer, type DocumentViewerNavigation } from '../work-guidance/DocumentViewer.js';
 import { ESCAPE_MESSAGE } from '../work-guidance/previewPolicy.js';
 import { isCodeWindowOpen } from '../workspace-shell/codeWindowOpen.js';
-import { artifactTitle, handleArtifactListKeys, isAiArtifact } from './artifactFiles.js';
+import { artifactTitle, handleArtifactListKeys, isAiArtifact, isSkillCopy } from './artifactFiles.js';
 import { ARTIFACTS_LABEL } from '../workspace-shell/destinations.js';
-import { DocumentsNavRail, DocumentsNavPopup, AiArtifactGroup } from './DocumentsNavRail.js';
+import { DocumentsNavRail, DocumentsNavPopup, AiArtifactGroup, ArtifactSkillsLink } from './DocumentsNavRail.js';
+import { artifactDescription, descriptionParts, groupArtifacts, searchArtifactGroups, REPO_ARTIFACTS, REPO_ARTIFACTS_HINT, withClaudeInstructions, WRITTEN_ARTIFACTS, type ArtifactRow } from './artifactGroups.js';
 import { NewDocumentDialog, NewFolderDialog } from './NewDocumentDialog.js';
 import {
   getWorkspaceDocumentDrafts,
@@ -57,21 +61,11 @@ import {
   type WorkspaceDocumentDraftSnapshot,
 } from './documentMutations.js';
 import {
-  buildBreadcrumbs,
-  changedLatelyItems,
-  childFolders,
   cleanDocumentCatalog,
-  directEvidenceSummary,
   documentCatalogKey,
-  folderItems,
-  formatFolderCounts,
   inferKindFromPath,
-  isFolderEvidence,
-  kindLabelFor,
   normalizeCatalogPath,
-  searchCatalog,
   type DocumentCatalog,
-  type DocumentCatalogFolder,
   type DocumentCatalogItem,
   type DocumentCatalogKind,
 } from './documentsCatalog.js';
@@ -79,7 +73,7 @@ import {
 import {
   documentRowKey, repositorySearchState, sameDocument,
   recentRepositoryDocuments,
-  repositoryDocumentSearch, type DocumentLocation, type DocumentRow, type RepositoryDocumentRow,
+  repositoryDocumentSearch, type DocumentLocation, type DocumentRow,
 } from './repositoryDocuments.js';
 
 export interface DocumentsPageProps {
@@ -120,32 +114,6 @@ function hasVisibleOverlay(): boolean {
   ).some(isElementVisible);
 }
 
-/** Pure visual page skeleton bars so no text smaller than 12 px ever exists inside the card thumbnail. */
-function DocMiniThumbnail({ kind }: { kind: DocumentCatalogKind }) {
-  return (
-    <div
-      aria-hidden="true"
-      className="flex h-16 w-20 shrink-0 flex-col justify-between rounded-md border border-border bg-muted/50 p-2"
-    >
-      <div className="space-y-1.5">
-        <div
-          className={cn(
-            'h-1.5 rounded-full',
-            kind === 'html' ? 'w-11 bg-primary/50' : kind === 'pdf' ? 'w-9 bg-destructive/45' : 'w-12 bg-foreground/25',
-          )}
-        />
-        <div className="h-1 w-full rounded-full bg-muted-foreground/25" />
-        <div className="h-1 w-4/5 rounded-full bg-muted-foreground/20" />
-        <div className="h-1 w-3/5 rounded-full bg-muted-foreground/20" />
-      </div>
-      <div className="flex items-center justify-between">
-        <div className="h-1 w-5 rounded-full bg-muted-foreground/25" />
-        <div className="size-1.5 rounded-full bg-border-hover" />
-      </div>
-    </div>
-  );
-}
-
 export function DocumentsPage({
   workspaceId,
   workspacePath,
@@ -173,7 +141,7 @@ export function DocumentsPage({
   const searchTerm = query.trim();
   const isSearching = searchTerm.length > 0;
   const [debouncedTerm, setDebouncedTerm] = useState('');
-  const [showAi, setShowAi] = useState(() => Boolean(draftSeed?.opener?.section === 'ai'));
+  const [showAi, setShowAi] = useState<boolean | undefined>(() => draftSeed?.opener?.section === 'ai' ? true : undefined);
   useEffect(() => {
     if (!active || !searchTerm) return;
     const timeout = setTimeout(() => setDebouncedTerm(searchTerm), 250);
@@ -192,7 +160,8 @@ export function DocumentsPage({
     Boolean(draftSeed?.openPath && draftSeed.readerDrafts[draftSeed.openPath]?.editing),
   );
   const [showEvidence, setShowEvidence] = useState(() => draftSeed?.showEvidence ?? false);
-  const [brokenImages, setBrokenImages] = useState<Set<string>>(() => new Set());
+  const [repoFilter, setRepoFilter] = useState<string>();
+  const [showPageNav, setShowPageNav] = useState(false);
   const [showNavRail, setShowNavRail] = useState(true);
   const navToggleFocus = useRef(false);
 
@@ -210,8 +179,7 @@ export function DocumentsPage({
   const searchRef = useRef<HTMLInputElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const newDocTriggerRef = useRef<HTMLButtonElement>(null);
-  const newFolderTriggerRef = useRef<HTMLButtonElement>(null);
+  const newTriggerRef = useRef<HTMLButtonElement>(null);
   const dragDepthRef = useRef(0);
 
   const readerOpenerRef = useRef<HTMLElement | null>(null);
@@ -288,7 +256,8 @@ export function DocumentsPage({
     setReaderInitialEditing(Boolean(restored?.openPath && restored.readerDrafts[restored.openPath]?.editing));
     setShowEvidence(restored?.showEvidence ?? false);
     setShowNavRail(true);
-    setBrokenImages(new Set());
+    setRepoFilter(undefined);
+    setShowPageNav(false);
     setNewDocOpen(false);
     setNewFolderOpen(false);
     setIsDraggingFiles(false);
@@ -349,33 +318,20 @@ export function DocumentsPage({
   const repoSearchData = currentRepoSearch ? repoSearch.data : undefined;
   const repoSearchStatus = repositorySearchState(currentRepoSearch, repoSearch.isError, repoSearchData);
   const repoRecent = useQuery(recentRepositoryDocuments(
-    workspaceId, listening && stateWorkspaceKey === workspaceKey && folder === '' && !isSearching,
+    workspaceId, listening && stateWorkspaceKey === workspaceKey,
   ));
-  const titleRepositoryItem = (item: RepositoryDocumentRow) => ({
-    ...item, title: artifactTitle(item.path, item.title, [workspaceId, workspaceName], true),
-  });
-  const repoResults = (repoSearchData?.items ?? []).map(titleRepositoryItem);
-  const repoDocuments = repoResults.filter(item => item.kind !== 'image' && !isAiArtifact(item.path, true));
-  const repoPictures = repoResults.filter(item => item.kind === 'image' && !isAiArtifact(item.path, true));
-  const recentRepoItems = (repoRecent.data?.items ?? []).map(titleRepositoryItem);
-  const recentRepoDocuments = folder === '' ? recentRepoItems.filter(item => !isAiArtifact(item.path, true)) : [];
-  const recentRepoIncomplete = folder === '' && repoRecent.data?.incomplete;
-
-  const catalog = useMemo(() => {
-    const data = catalogQuery.data;
-    if (!data) return undefined;
-    return {
-      ...data,
-      items: data.items.map(item => ({
-        ...item, title: artifactTitle(item.path, item.title, [workspaceId, workspaceName]),
-      })),
-    };
-  }, [catalogQuery.data, workspaceId, workspaceName]);
-  const itemByPath = useMemo(() => {
-    const map = new Map<string, DocumentCatalogItem>();
-    for (const item of catalog?.items ?? []) map.set(item.path, item);
-    return map;
-  }, [catalog?.items]);
+  const recentRepoIncomplete = repoRecent.data?.incomplete;
+  const catalog = catalogQuery.data;
+  const claudeItem = catalog?.items.find(item => item.path.toLowerCase() === 'claude.md');
+  const agentsItem = catalog?.items.find(item => item.path.toLowerCase() === 'agents.md');
+  const itemByPath = useMemo(() => new Map(catalog?.items.map(item => [item.path, {
+    ...item, title: artifactTitle(item.path, item.title, [workspaceId, workspaceName]),
+  }])), [catalog, workspaceId, workspaceName]);
+  useEffect(() => {
+    if (!readerRepo && claudeItem && agentsItem && openPath === claudeItem.path) {
+      setOpenDocument({ path: agentsItem.path });
+    }
+  }, [readerRepo, claudeItem, agentsItem, openPath]);
 
   const readerItem = workspaceOpenPath ? itemByPath.get(workspaceOpenPath) ?? null : null;
   const readerKind: DocumentCatalogKind = readerItem?.kind ?? (openPath ? inferKindFromPath(openPath) : 'text');
@@ -398,6 +354,17 @@ export function DocumentsPage({
         { signal },
       ),
     enabled: readerPreviewNeedsFetch,
+    staleTime: 30_000,
+    retry: false,
+  });
+
+  const showClaudeInstructions = Boolean(!readerRepo && openPath && openPath === agentsItem?.path && claudeItem);
+  const claudePreview = useQuery<DocumentPreviewData, Error>({
+    queryKey: ['documents-page-preview', workspaceId, claudeItem?.path, claudeItem?.modifiedAt],
+    queryFn: ({ signal }) => apiFetch<DocumentPreviewData>(
+      `${documentsUrl}/preview?name=${encodeURIComponent(claudeItem!.path)}`, { signal },
+    ),
+    enabled: readerPreviewNeedsFetch && showClaudeInstructions,
     staleTime: 30_000,
     retry: false,
   });
@@ -426,8 +393,12 @@ export function DocumentsPage({
         modifiedAt: readerItem?.modifiedAt,
       };
     }
-    return readerPreviewQuery.data ?? null;
-  }, [openPath, readerKind, readerItem?.size, readerItem?.modifiedAt, readerPreviewQuery.data]);
+    const preview = readerPreviewQuery.data;
+    if (preview && showClaudeInstructions && claudePreview.data?.content !== undefined && preview.content !== undefined) {
+      return { ...preview, content: withClaudeInstructions(preview.content, claudePreview.data.content) };
+    }
+    return preview ?? null;
+  }, [openPath, readerKind, readerItem?.size, readerItem?.modifiedAt, readerPreviewQuery.data, showClaudeInstructions, claudePreview.data]);
 
   // Keep the active workspace's editor draft across hide and unmount.
   useLayoutEffect(() => {
@@ -463,7 +434,7 @@ export function DocumentsPage({
           kind: entry.kind,
           size: entry.size,
           modifiedAt: entry.modifiedAt,
-          title: entry.title ?? prevItem?.title ?? itemName.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' '),
+          title: entry.title ?? prevItem?.title ?? artifactTitle(normalized, '', []),
           excerpt: entry.excerpt ?? prevItem?.excerpt ?? '',
           evidence: prevItem?.evidence ?? false,
           editable: entry.editable ?? prevItem?.editable ?? defaultEditable,
@@ -603,7 +574,17 @@ export function DocumentsPage({
 
   const handleNavBack = useCallback(() => (navigationRef.current?.close ?? closeReader)(), [closeReader]);
   useEffect(() => {
-    if (!active || !draftsReady || locationState?.artifactsList !== true || handledListIntent.current === locationKey) return;
+    if (!active || !draftsReady || handledListIntent.current === locationKey) return;
+    if (typeof locationState?.artifactPath === 'string') {
+      handledListIntent.current = locationKey;
+      const target = locationState.artifactPath;
+      const follow = () => openReader(target, null);
+      const guard = navigationRef.current?.leaveEdit;
+      if (guard) guard(follow);
+      else follow();
+      return;
+    }
+    if (locationState?.artifactsList !== true) return;
     handledListIntent.current = locationKey;
     if (openPath) {
       handleNavBack();
@@ -614,12 +595,13 @@ export function DocumentsPage({
     const firstCard = Array.from(list.querySelectorAll('button[data-doc-path]')).find(isElementVisible);
     if (firstCard) focusGridCard(list, firstCard);
     else list.focus({ preventScroll: true });
-  }, [active, draftsReady, locationKey, locationState, openPath, handleNavBack]);
+  }, [active, draftsReady, locationKey, locationState, openPath, handleNavBack, openReader]);
 
   const applyFolderNavigation = useCallback((nextFolder: string, via: 'card' | 'crumb') => {
     const normalized = normalizeCatalogPath(nextFolder);
     pendingFolderFocusRef.current = via;
     setFolder(normalized);
+    setRepoFilter(undefined);
     setFolderNavSeq((n) => n + 1);
     setShowEvidence(false);
     setQuery('');
@@ -635,12 +617,12 @@ export function DocumentsPage({
 
   const enterFolder = useCallback((nextFolder: string, via: 'card' | 'crumb') => {
     const normalized = normalizeCatalogPath(nextFolder);
-    if (normalized === folder && !isSearching && (via === 'crumb' || !openPath)) return;
+    if (normalized === folder && !repoFilter && !isSearching && (via === 'crumb' || !openPath)) return;
     afterEdit(() => {
       if (openPath) closeReader();
       applyFolderNavigation(normalized, via);
     });
-  }, [folder, isSearching, afterEdit, openPath, closeReader, applyFolderNavigation]);
+  }, [folder, repoFilter, isSearching, afterEdit, openPath, closeReader, applyFolderNavigation]);
 
   const saveCopyFromContent = useCallback(
     async (basePath: string, content: string): Promise<DocumentSaveResult> => {
@@ -689,6 +671,7 @@ export function DocumentsPage({
 
   const handleSearchChange = (nextQuery: string) => {
     setQuery(nextQuery);
+    setShowAi(undefined);
     if (nextQuery.trim() !== searchTerm) setDebouncedTerm('');
     if (!nextQuery.trim() || openPath === null || readerInitialEditing || (workspaceOpenPath && readerDrafts[workspaceOpenPath]?.editing)) return;
     const rail = overlayRef.current?.querySelector('[data-documents-nav-rail]') ?? null;
@@ -718,6 +701,7 @@ export function DocumentsPage({
       setQuery('');
       setDebouncedTerm('');
 
+      setRepoFilter(undefined);
       openReader(saved.name, null, { initialEditing: true });
     },
     [seedPreviewCache, upsertCatalogItem, queryClient, workspaceId, folder, openReader],
@@ -726,6 +710,7 @@ export function DocumentsPage({
   const handleFolderCreated = useCallback(
     (created: DocumentFolderResult) => {
       upsertCatalogFolder(created.folder);
+      setRepoFilter(undefined);
       void queryClient.invalidateQueries({ queryKey: documentCatalogKey(workspaceId) });
     },
     [upsertCatalogFolder, queryClient, workspaceId],
@@ -777,6 +762,7 @@ export function DocumentsPage({
       }
 
       if (uploadedAny) {
+        setRepoFilter(undefined);
         void queryClient.invalidateQueries({ queryKey: documentCatalogKey(workspaceId) });
       }
       if (nextErrors.length > 0) {
@@ -816,6 +802,7 @@ export function DocumentsPage({
             });
             void queryClient.invalidateQueries({ queryKey: documentCatalogKey(workspaceId) });
             setUploadConflicts((prev) => prev.filter((item) => item.id !== entry.id));
+            setRepoFilter(undefined);
             return;
           } catch (error) {
             const parsed = parseDocumentConflict(error);
@@ -939,7 +926,7 @@ export function DocumentsPage({
     if (!active || !navToggleFocus.current) return;
     navToggleFocus.current = false;
     const label = showNavRail ? 'Hide artifact navigation' : 'Show artifact navigation';
-    const target = overlayRef.current?.querySelector(`button[aria-label="${label}"]`) ?? null;
+    const target = (overlayRef.current ?? listRef.current?.parentElement)?.querySelector(`button[aria-label="${label}"]`) ?? null;
     if (isElementVisible(target)) target.focus({ preventScroll: true });
   }, [active, showNavRail]);
 
@@ -1158,15 +1145,6 @@ export function DocumentsPage({
     afterEdit(() => openReader(item.path, target, { repo: item.repo }));
   }, [afterEdit, openReader, openDocument]);
 
-  const markBrokenImage = useCallback((docPath: string) => {
-    setBrokenImages((prev) => {
-      if (prev.has(docPath)) return prev;
-      const next = new Set(prev);
-      next.add(docPath);
-      return next;
-    });
-  }, []);
-
   const makeMarkdownLinks = useCallback(
     (docPath: string): MarkdownDocumentLinks => ({
       workspaceRoot: readerRepo ? undefined : workspacePath,
@@ -1178,223 +1156,71 @@ export function DocumentsPage({
     [workspaceId, workspacePath, openReader, readerRepo],
   );
 
-  const breadcrumbs = useMemo(() => buildBreadcrumbs(folder), [folder]);
-
-  const changedLately = useMemo(() => {
-    if (!catalog || folder !== '' || isSearching) return [];
-    return changedLatelyItems({ ...catalog, items: catalog.items.filter(item => !isAiArtifact(item.path)) }, 4);
-  }, [catalog, folder, isSearching]);
-
-  const visibleFolders = useMemo(() => {
-    if (!catalog || isSearching) return [];
-    return childFolders(catalog, folder, { includeEvidence: false }).filter(entry => {
-      const prefix = `${entry.path}/`;
-      const items = catalog.items.filter(item => item.path.startsWith(prefix));
-      return items.length === 0 || items.some(item => !isAiArtifact(item.path));
-    });
-  }, [catalog, folder, isSearching]);
-
-  const visibleItems = useMemo(() => {
-    if (!catalog || isSearching) return { documents: [] as DocumentCatalogItem[], pictures: [] as DocumentCatalogItem[] };
-    const items = folderItems(catalog, folder, { includeEvidence: false });
-    return {
-      documents: items.documents.filter(item => !isAiArtifact(item.path)),
-      pictures: items.pictures.filter(item => !isAiArtifact(item.path)),
-    };
-  }, [catalog, folder, isSearching]);
-
-  const evidenceSummary = useMemo(() => {
-    if (!catalog || isSearching) return { totalCount: 0, folders: [] as DocumentCatalogFolder[], files: [] as DocumentCatalogItem[] };
-    return directEvidenceSummary(catalog, folder);
-  }, [catalog, folder, isSearching]);
-
-  const searchResults = useMemo(() => {
-    if (!catalog || !isSearching) return [];
-    return searchCatalog(catalog, query, { includeEvidence: showEvidence });
-  }, [catalog, query, isSearching, showEvidence]);
-
-  const searchDocuments = useMemo(() => searchResults.filter((item) => item.kind !== 'image' && !isAiArtifact(item.path)), [searchResults]);
-  const searchPictures = useMemo(() => searchResults.filter((item) => item.kind === 'image' && !isAiArtifact(item.path)), [searchResults]);
-  const aiFiles = (isSearching ? searchResults : catalog?.items ?? []).filter(item =>
-    isAiArtifact(item.path) && (isSearching || !folder || item.folder === folder),
-  );
-  const aiRepositoryFiles = (isSearching ? repoResults : folder === '' ? recentRepoItems : [])
-    .filter(item => isAiArtifact(item.path, true));
-  const hasAiFiles = aiFiles.length + aiRepositoryFiles.length > 0;
-  const aiExpanded = showAi || (isSearching && hasAiFiles);
-  const totalEvidenceInCatalog = useMemo(
-    () => (catalog ? catalog.items.filter((item) => item.evidence).length : 0),
-    [catalog],
-  );
-
-  const renderFolderCard = (entry: DocumentCatalogFolder) => {
-    const countsText = formatFolderCounts(entry, { evidence: entry.evidence }) || (!entry.evidence ? 'Empty' : '');
-    return (
-      <button
-        key={entry.path}
-        type="button"
-        onClick={() => enterFolder(entry.path, 'card')}
-        className={cn(CARD_SURFACE, 'flex min-h-12 flex-col gap-1.5 p-3')}
-      >
-        <div className="flex items-center gap-2 text-sm font-semibold leading-5 text-foreground">
-          <Folder aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-          <span className="min-w-0 truncate">{entry.name}</span>
-        </div>
-        {entry.summary && (
-          <p className="line-clamp-2 text-[length:var(--type-ui-size)] leading-[var(--type-ui-leading)] text-muted-foreground">
-            {entry.summary}
-          </p>
-        )}
-        {countsText && (
-          <p className="text-xs leading-4 text-muted-foreground tabular-nums">{countsText}</p>
-        )}
-      </button>
-    );
-  };
-
-  const renderDocumentCard = (item: DocumentCatalogItem, section: 'documents' | 'search' | 'evidence' | 'drafts' | 'ai') => {
-    const ago = item.modifiedAt ? agoText(item.modifiedAt, nowDate) : '';
-    return (
-      <button
-        key={item.path}
-        type="button"
-        data-doc-path={item.path}
-        data-doc-card-section={section}
-        onClick={(e) => handleCardClick(item, e.currentTarget)}
-        className={cn(
-          CARD_SURFACE,
-          'grid grid-cols-[80px_minmax(0,1fr)] items-start gap-3 p-3',
-        )}
-      >
-        <DocMiniThumbnail kind={item.kind} />
-        <div className="flex min-w-0 flex-col gap-1">
-          <span className="line-clamp-2 break-words text-sm font-semibold leading-5 text-foreground" title={item.title}>
-            {item.title}
-          </span>
-          {item.excerpt && (
-            <span className="line-clamp-2 break-words text-[length:var(--type-ui-size)] leading-[var(--type-ui-leading)] text-muted-foreground">
-              {item.excerpt}
-            </span>
-          )}
-          <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs leading-4 text-muted-foreground">
-            <KindLabel kind={kindLabelFor(item.kind)} className="text-xs leading-4" />
-            <span className="min-w-0 truncate font-mono" title={item.path}>{item.path}</span>
-            {ago && <span className="shrink-0 tabular-nums">{ago}</span>}
-            {!readOnly && readerDrafts[item.path]?.dirty && <Pill>Unsaved draft</Pill>}
-          </span>
-        </div>
-      </button>
-    );
-  };
-
-  const renderRecentCard = (item: DocumentRow) => {
-    const label = item.repo ? `${item.repo} · ${item.path}` : item.path;
-    const ago = agoText(item.modifiedAt, nowDate);
-    return (
-      <button
-        key={`recent:${documentRowKey(item)}`}
-        type="button"
-        data-doc-path={item.path}
-        data-doc-repo={item.repo}
-        data-doc-card-section="recent"
-        onClick={(event) => handleCardClick(item, event.currentTarget)}
-        className={cn(CARD_SURFACE, 'flex min-w-0 flex-col gap-1 p-3')}
-      >
-        <span className="line-clamp-2 break-words text-sm font-semibold leading-5 text-foreground" title={item.title}>{item.title}</span>
-        <span className="flex items-center gap-1.5 text-xs leading-4 text-muted-foreground">
-          <span className="min-w-0 truncate font-mono" title={label}>{label}</span>
-          {ago && <span className="shrink-0 tabular-nums">· {ago}</span>}
-        </span>
-        {!item.repo && !readOnly && readerDrafts[item.path]?.dirty && <Pill className="self-start">Unsaved draft</Pill>}
-      </button>
-    );
-  };
-
-  const renderRepositoryRow = (item: RepositoryDocumentRow) => {
-    const label = `${item.repo} · ${item.path}`;
-    return (
-      <button
-        key={documentRowKey(item)}
-        type="button"
-        data-doc-path={item.path}
-        data-doc-repo={item.repo}
-        data-doc-card-section="search"
-        onClick={(event) => handleCardClick(item, event.currentTarget)}
-        className={cn(CARD_SURFACE, 'flex min-h-12 min-w-0 flex-col gap-1 p-3')}
-      >
-        <span className="line-clamp-2 break-words text-sm font-semibold leading-5 text-foreground" title={item.title}>{item.title}</span>
-        <span className="w-full truncate font-mono text-xs leading-4 text-muted-foreground" title={label}>{label}</span>
-        {item.exact && <Pill>Exact match</Pill>}
-      </button>
-    );
-  };
-
-  const renderPictureCard = (item: DocumentRow, section: 'pictures' | 'search' | 'evidence') => {
-    const ago = item.modifiedAt ? agoText(item.modifiedAt, nowDate) : '';
-    const key = documentRowKey(item);
-    const label = item.repo ? `${item.repo} · ${item.path}` : section === 'search' ? item.path : item.name;
-    const isBroken = brokenImages.has(key);
-    return (
-      <button
-        key={key}
-        type="button"
-        data-doc-path={item.path}
-        data-doc-repo={item.repo}
-        data-doc-card-section={section}
-        onClick={(e) => handleCardClick(item, e.currentTarget)}
-        className={cn(
-          CARD_SURFACE,
-          'flex flex-col overflow-hidden p-0',
-        )}
-      >
-        <div className="flex aspect-video w-full items-center justify-center overflow-hidden border-b border-border bg-muted/30">
-          {isBroken ? (
-            <FileImage aria-hidden="true" className="size-6 text-muted-foreground" />
-          ) : (
-            <img
-              loading="lazy"
-              decoding="async"
-              src={documentFileUrl(workspaceId, item.path, item.repo)}
-              alt=""
-              onError={() => markBrokenImage(key)}
-              className="size-full object-cover object-top"
-            />
-          )}
-        </div>
-        <div className="flex min-w-0 flex-col gap-0.5 p-2.5">
-          <span className="truncate text-sm font-semibold leading-5 text-foreground" title={item.title}>{item.title}</span>
-          <span className="flex items-center gap-2 text-xs leading-4 text-muted-foreground">
-            <span className="min-w-0 truncate font-mono" title={item.repo ? label : undefined}>{label}</span>
-            {item.exact && <span className="shrink-0">Exact match</span>}
-            {ago && <span className="shrink-0 tabular-nums">{ago}</span>}
-          </span>
-        </div>
-      </button>
-    );
-  };
-
-  const backLabel = folder ? folder.split('/').at(-1)! : ARTIFACTS_LABEL;
-  const readingFolder = readerRepo ? folder : readerItem?.folder ?? openPath?.split('/').slice(0, -1).join('/') ?? folder;
-  const readingItems = catalog && readingFolder !== folder ? folderItems(catalog, readingFolder) : visibleItems;
-  const readingFiles = isSearching ? searchResults : [
-    ...[...readingItems.documents, ...readingItems.pictures].filter(item => !isAiArtifact(item.path)),
-    ...aiFiles,
-  ];
+  const baseGroups = useMemo(() => groupArtifacts(catalog, repoRecent.data?.items ?? [], [workspaceId, workspaceName]),
+    [catalog, repoRecent.data, workspaceId, workspaceName]);
+  const groups = useMemo(() => {
+    const names = [workspaceId, workspaceName];
+    if (isSearching) return searchArtifactGroups(catalog, repoSearchData?.items ?? [], names, query, showEvidence);
+    if (!showEvidence) return baseGroups;
+    return groupArtifacts(catalog, repoRecent.data?.items ?? [], names, { includeEvidence: true });
+  }, [isSearching, showEvidence, baseGroups, catalog, query, repoSearchData, repoRecent.data, workspaceId, workspaceName]);
+  const folders = useMemo(() => (catalog?.folders ?? []).filter(entry =>
+    !isSkillCopy(entry.path) && (showEvidence || !entry.evidence) &&
+    (!isAiArtifact(`${entry.path}/file.md`) || groups.written.some(item => item.folder === entry.path || item.folder.startsWith(`${entry.path}/`))),
+  ).sort((a, b) => a.path.localeCompare(b.path)), [catalog, showEvidence, groups.written]);
+  const totalEvidence = catalog?.items.filter(item => item.evidence && !isSkillCopy(item.path)).length ?? 0;
+  const inFolder = (item: ArtifactRow, path: string) => item.folder === path || item.folder.startsWith(`${path}/`);
+  const written = !isSearching && repoFilter ? [] : groups.written.filter(item => isSearching || !folder || inFolder(item, folder));
+  const recent = !isSearching && folder ? [] : groups.recent.filter(item => isSearching || !repoFilter || item.repo === repoFilter);
+  const ai = !isSearching && folder ? groups.ai.filter(item => !item.repo && inFolder(item, folder))
+    : !isSearching && repoFilter ? groups.ai.filter(item => item.repo === repoFilter) : groups.ai;
+  const aiExpanded = showAi ?? (isSearching && (ai.length > 0 || groups.skillResults.length > 0));
   const repoReaderItem = readerRepo
-    ? [...repoResults, ...recentRepoItems].find(item => item.repo === readerRepo && item.path === openPath)
+    ? [...groups.recent, ...groups.ai, ...groups.skillResults, ...baseGroups.recent, ...baseGroups.ai].find(item => sameDocument(item, openDocument))
     : undefined;
-  const navigation = {
-    backLabel,
-    folderLabel: isSearching ? 'Search results' : readingFolder || ARTIFACTS_LABEL,
-    folders: catalog && !isSearching && readingFolder !== folder ? childFolders(catalog, readingFolder) : visibleFolders,
-    files: !isSearching && readerItem && !readingFiles.some(file => file.path === readerItem.path) ? [readerItem, ...readingFiles] : readingFiles,
-    repositories: isSearching ? repoResults : readerRepo ? recentRepoItems : [],
-    aiExpanded,
-    searchStatus: isSearching ? repoSearchStatus : undefined,
-    searchTruncated: repoSearchData?.truncated,
-    openDocument,
+  const displayTitle = openPath ? (readerItem?.title ?? repoReaderItem?.title
+    ?? artifactTitle(openPath, readerPreviewData?.title ?? '', [workspaceId, workspaceName], Boolean(readerRepo))) : undefined;
+  const readerModifiedAt = readerPreviewData?.modifiedAt ?? readerItem?.modifiedAt ?? repoReaderItem?.modifiedAt;
+  const backLabel = 'All artifacts';
+  const resetFilters = () => {
+    if (folder || repoFilter || isSearching) enterFolder('', 'crumb');
   };
-  const handleNavFolder = (path: string) => enterFolder(path, 'card');
+  const navigation = {
+    folders: isSearching ? [] : folders, folderCounts: groups.folderCounts,
+    written: groups.written, recent: groups.recent, ai: groups.ai, skillResults: groups.skillResults,
+    aiExpanded: isSearching && aiExpanded, searchStatus: isSearching ? repoSearchStatus : undefined,
+    searchTruncated: repoSearchData?.truncated, openDocument,
+    skillsHref: `/workspaces/${encodeURIComponent(workspaceId)}/skills`,
+    onBack: openPath ? handleNavBack : resetFilters, onFile: handleCardClick,
+  };
+
+  const renderArtifactCard = (item: ArtifactRow, section: string) => {
+    const age = item.modifiedAt ? agoText(item.modifiedAt, nowDate) : '';
+    const description = artifactDescription(item);
+    const group = item.repo || item.folder;
+    const Icon = item.kind === 'image' ? FileImage : FileText;
+    return <button key={documentRowKey(item)} type="button" data-doc-path={item.path} data-doc-repo={item.repo}
+      data-doc-card-section={section} title={[item.repo, item.path, item.claudePath].filter(Boolean).join(' · ')}
+      className={cn(CARD_SURFACE, 'grid w-full min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-2.5 px-3.5 py-2.5')}
+      onClick={event => handleCardClick(item, event.currentTarget)}>
+      <Icon aria-hidden="true" className="mt-1 size-4 text-muted-foreground" />
+      <span className="min-w-0">
+        <span className="flex items-start justify-between gap-2">
+          <span className="min-w-0 truncate text-sm font-semibold" data-artifact-title="">{item.title}</span>
+          {age && <time dateTime={item.modifiedAt} className="shrink-0 text-xs tabular-nums text-muted-foreground">{age}</time>}
+        </span>
+        {(section === 'drafts' || (!item.repo && readerDrafts[item.path]?.recovered && readerDrafts[item.path]?.dirty)) && <span className="block text-xs text-muted-foreground">Unsaved draft</span>}
+        {description && <span className="mt-0.5 block truncate text-sm text-muted-foreground">
+          {descriptionParts(description).map((part, index) => part.code
+            ? <code key={index} className="rounded-sm bg-muted px-1 font-mono text-xs text-foreground">{part.text}</code>
+            : part.text)}
+        </span>}
+        {isSkillCopy(item.path) && <span className="mt-1.5 inline-block text-xs text-muted-foreground">Skill</span>}
+        {group && !isSkillCopy(item.path) && <span className="mt-1.5 inline-block max-w-full truncate rounded-sm bg-muted px-1.5 align-top text-xs">{group.split('/').at(-1)}</span>}
+        {item.exact && <span className="block text-xs text-muted-foreground">Exact match</span>}
+      </span>
+    </button>;
+  };
 
   const availableFolders = useMemo(
     () => (catalog?.folders ?? []).filter((entry) => !entry.evidence).map((entry) => entry.path),
@@ -1417,10 +1243,10 @@ export function DocumentsPage({
     && (readerKind === 'markdown' || readerKind === 'text' || readerKind === 'html'),
   );
   const recoverableDrafts = readOnly ? [] : Object.entries(readerDrafts).flatMap(([path, draft]): DocumentCatalogItem[] => {
-    if (!draft.dirty || !draft.recovered) return [];
+    if (!draft.dirty || !draft.recovered || isSkillCopy(path)) return [];
     const item = itemByPath.get(path);
     // The folded groups (evidence and "For the AI") would hide a recovered draft, so it is listed here instead.
-    if (item && (isSearching || (item.folder === folder && !item.evidence && !isAiArtifact(item.path)))) return [];
+    if (item && (written.some(file => file.path === path) || (aiExpanded && ai.some(file => !file.repo && file.path === path)))) return [];
     if (isSearching && !path.toLowerCase().includes(query.trim().toLowerCase())) return [];
     if (item) return folder === '' ? [item] : [];
     const name = path.split('/').at(-1)!;
@@ -1462,56 +1288,23 @@ export function DocumentsPage({
     void processUploadFiles(event.dataTransfer.files);
   };
 
-  const folderIsEvidence = catalog ? isFolderEvidence(catalog, folder) : false;
-  const isEmptyFolder =
-    !isSearching
-    && Boolean(catalog)
-    && changedLately.length === 0
-    && visibleFolders.length === 0
-    && visibleItems.documents.length === 0
-    && visibleItems.pictures.length === 0
-    && evidenceSummary.totalCount === 0;
-
   return (
     <div
       data-documents-page=""
       className="@container relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground"
     >
-      {/* Compact hairline header */}
-      <header
-        className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-card/60 px-4 py-2 @[48rem]:px-5"
-      >
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-1">
-          <h2 className="shrink-0 text-base font-semibold leading-6 text-foreground">{ARTIFACTS_LABEL}</h2>
-          <nav ref={crumbsRef} aria-label="Breadcrumbs" className="min-w-0">
-            <ol className="flex flex-wrap items-center gap-0.5 text-xs leading-4">
-              {breadcrumbs.map((crumb, idx) => {
-                const isCurrent = idx === breadcrumbs.length - 1 && !isSearching;
-                return (
-                  <li key={crumb.path || '__root__'} className="flex min-w-0 items-center gap-0.5">
-                    {idx > 0 && <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />}
-                    <button
-                      type="button"
-                      onClick={() => enterFolder(crumb.path, 'crumb')}
-                      aria-current={isCurrent ? 'page' : undefined}
-                      className={cn(
-                        'inline-flex min-h-6 max-w-full items-center rounded-md px-1.5 py-0.5 text-xs leading-4 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-ring',
-                        isCurrent
-                          ? 'font-semibold text-foreground'
-                          : 'font-medium text-primary hover:bg-accent/60 hover:underline',
-                      )}
-                    >
-                      <span className="truncate">{crumb.label}</span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ol>
-          </nav>
+      <header className={cn('flex w-full max-w-[55rem] shrink-0 flex-wrap items-start gap-2 px-4 pt-5 @[48rem]:px-6',
+        openPath && 'max-w-none items-center border-b border-border py-2')}>
+        <div className="min-w-0 flex-1">
+          <h2 className="text-lg font-semibold">{ARTIFACTS_LABEL}</h2>
+          {!openPath && <p className="text-sm text-muted-foreground">What you and the AI wrote for this work, and docs that changed in its repos.</p>}
         </div>
-
-        <div className="flex w-full min-w-0 flex-wrap items-center gap-1.5 @[56rem]:ml-auto @[56rem]:w-auto @[56rem]:shrink-0">
-          <div className="relative min-w-0 basis-full @[56rem]:w-72 @[56rem]:flex-auto @[64rem]:w-84">
+        {!openPath && <div className="flex shrink-0 items-center gap-1">
+          <DocumentsNavPopup {...navigation} railVisible={showPageNav} onShowRail={() => setShowPageNav(true)} />
+          {panelActions}
+        </div>}
+        <div className={cn('flex w-full min-w-0 flex-wrap items-center gap-2', openPath && '@[46rem]:w-auto @[46rem]:flex-nowrap')}>
+          <div className={cn('relative min-w-0 flex-[1_1_9rem]', openPath && '@[46rem]:w-72 @[46rem]:flex-none')}>
             <Search
               aria-hidden="true"
               className="pointer-events-none absolute left-2.5 top-1/2 z-10 size-3.5 -translate-y-1/2 text-muted-foreground"
@@ -1531,7 +1324,7 @@ export function DocumentsPage({
               }}
               placeholder="Find an artifact by title, words or path"
               aria-label="Find an artifact by title, words or path"
-              className={cn('w-full pl-5 sm:text-[length:var(--type-ui-size)]', query ? 'pr-7' : 'pr-0.5')}
+              className={cn('w-full pl-8 sm:text-[length:var(--type-ui-size)]', query ? 'pr-7' : 'pr-0.5')}
             />
             {query && (
               <IconButton
@@ -1545,39 +1338,20 @@ export function DocumentsPage({
           </div>
           {!readOnly && (
             <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-              <Button
-                ref={newDocTriggerRef}
-                type="button"
-                size="sm"
-                variant={openPath ? 'outline' : 'default'}
-                data-testid="new-document-button"
-                onClick={requestOpenNewDoc}
-              >
-                <FilePlus aria-hidden="true" />
-                <span>New document</span>
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                data-testid="upload-document-button"
-                disabled={uploading}
-                onClick={() => fileInputRef.current?.click()}
-              >
+              <Button type="button" size="sm" variant="outline" data-testid="upload-document-button"
+                disabled={uploading} onClick={() => fileInputRef.current?.click()}>
                 {uploading ? <Spinner aria-hidden="true" className="size-3.5" /> : <Upload aria-hidden="true" />}
                 <span>{uploading ? 'Uploading…' : 'Upload'}</span>
               </Button>
-              <Button
-                ref={newFolderTriggerRef}
-                type="button"
-                size="sm"
-                variant="outline"
-                data-testid="new-folder-button"
-                onClick={requestOpenNewFolder}
-              >
-                <FolderPlus aria-hidden="true" />
-                <span>New folder</span>
-              </Button>
+              <Menu>
+                <MenuTrigger ref={newTriggerRef} render={<Button size="sm" variant={openPath ? 'outline' : 'default'} />}>
+                  <Plus aria-hidden="true" /> New <ChevronDown aria-hidden="true" />
+                </MenuTrigger>
+                <MenuPopup align="end">
+                  <MenuItem data-testid="new-document-button" onClick={requestOpenNewDoc}><FilePlus aria-hidden="true" /> Document</MenuItem>
+                  <MenuItem data-testid="new-folder-button" onClick={requestOpenNewFolder}><FolderPlus aria-hidden="true" /> Folder</MenuItem>
+                </MenuPopup>
+              </Menu>
               <input
                 ref={fileInputRef}
                 type="file"
@@ -1594,7 +1368,7 @@ export function DocumentsPage({
               />
             </div>
           )}
-          {panelActions}
+          {openPath && panelActions}
         </div>
       </header>
 
@@ -1662,15 +1436,17 @@ export function DocumentsPage({
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
-        className="min-h-0 flex-1 overflow-hidden"
+        className={cn('min-h-0 min-w-0 flex-1 overflow-hidden', !openPath && 'flex')}
       >
+        {showPageNav && <DocumentsNavRail {...navigation} reading={false} onHide={() => setShowPageNav(false)} />}
         <section
           ref={listRef}
           aria-label="Artifacts list"
           tabIndex={-1}
           onKeyDown={handleArtifactListKeys}
-          className="@container h-full min-w-0 overflow-y-auto px-4 pb-10 pt-4 @[48rem]:px-5"
+          className="@container h-full min-w-0 flex-1 overflow-y-auto px-4 pb-10 pt-3 @[48rem]:px-6"
         >
+          <div className="max-w-[52rem]">
           {isDraggingFiles && !readOnly && (
             <div
               role="status"
@@ -1692,7 +1468,7 @@ export function DocumentsPage({
             <div className="mb-6 space-y-2">
               <h3 className="text-sm font-semibold">Recovered drafts</h3>
               <div className="grid grid-cols-1 gap-2.5 @[28rem]:grid-cols-2 @[52rem]:grid-cols-3">
-                {recoverableDrafts.map((item) => renderDocumentCard(item, 'drafts'))}
+                {recoverableDrafts.map((item) => renderArtifactCard(item, 'drafts'))}
               </div>
             </div>
           )}
@@ -1714,234 +1490,50 @@ export function DocumentsPage({
             </Empty>
           )}
 
-          {catalog && isSearching && (
+          {catalog && <>
+            <nav ref={crumbsRef} aria-label="Filter artifacts" className="mb-5 flex flex-wrap items-center gap-1.5">
+              <button type="button" aria-pressed={!folder && !repoFilter && !isSearching} className={cn(chipClass({ selected: !folder && !repoFilter && !isSearching }), 'gap-1 rounded-full text-xs')} onClick={resetFilters}>All</button>
+              {folders.filter(entry => !entry.evidence).map(entry => <button key={entry.path} type="button" title={entry.path}
+                aria-pressed={!isSearching && folder === entry.path} className={cn(chipClass({ selected: !isSearching && folder === entry.path }), 'gap-1 rounded-full text-xs max-w-full truncate')}
+                onClick={() => enterFolder(entry.path, 'crumb')}>
+                <span className="min-w-0 truncate">{entry.name}</span> <span className="text-muted-foreground">{baseGroups.folderCounts.get(entry.path) ?? 0}</span>
+              </button>)}
+              {[...baseGroups.repoCounts].map(([repo, count]) => <button key={repo} type="button"
+                aria-pressed={!isSearching && repoFilter === repo} className={cn(chipClass({ selected: !isSearching && repoFilter === repo }), 'gap-1 rounded-full text-xs max-w-full truncate')}
+                onClick={() => { applyFolderNavigation('', 'crumb'); setRepoFilter(repo); }}>
+                <span className="min-w-0 truncate">{repo}</span> <span className="text-muted-foreground">{count}</span>
+              </button>)}
+            </nav>
+            {isSearching && <h3 className="mb-3 text-sm text-muted-foreground">Found {groups.total + groups.ai.length}</h3>}
+            {totalEvidence > 0 && <Button size="sm" variant="ghost" aria-pressed={showEvidence} className="mb-3"
+              onClick={() => setShowEvidence(value => !value)}>{showEvidence ? 'Hide evidence' : 'Include evidence'}</Button>}
             <div className="space-y-5">
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <h3 className="text-[length:var(--type-ui-size)] font-semibold leading-5 text-muted-foreground">
-                  Found {searchResults.length + repoResults.length}
-                </h3>
-                {totalEvidenceInCatalog > 0 && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    aria-expanded={showEvidence}
-                    onClick={() => setShowEvidence((prev) => !prev)}
-                  >
-                    {showEvidence ? 'Hide evidence' : 'Include evidence'}
-                  </Button>
-                )}
-              </div>
-
-              {searchResults.length === 0 && repoResults.length === 0 && repoSearchStatus === 'complete' ? (
-                <Empty>
-                  <EmptyHeader>
-                    <EmptyMedia variant="icon">
-                      <Search />
-                    </EmptyMedia>
-                    <EmptyTitle>No matching artifacts</EmptyTitle>
-                    <EmptyDescription>
-                      Nothing matched &ldquo;{searchTerm}&rdquo; in this workspace and its repositories. Try another title, word, or path.
-                    </EmptyDescription>
-                  </EmptyHeader>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={clearSearch}
-                  >
-                    Clear search
-                  </Button>
-                </Empty>
-              ) : (
-                <>
-                  {searchDocuments.length > 0 && (
-                    <div className="grid grid-cols-1 gap-2.5 @[40rem]:grid-cols-2">
-                      {searchDocuments.map((item) => renderDocumentCard(item, 'search'))}
-                    </div>
-                  )}
-                  {searchPictures.length > 0 && (
-                    <div className="space-y-2">
-                      <h4 className="text-[length:var(--type-ui-size)] font-semibold leading-5 text-muted-foreground">
-                        Pictures <span className="font-normal tabular-nums">{searchPictures.length}</span>
-                      </h4>
-                      <div className="grid grid-cols-1 gap-3 @[26rem]:grid-cols-2 @[46rem]:grid-cols-3">
-                        {searchPictures.map(item => renderPictureCard(item, 'search'))}
-                      </div>
-                    </div>
-                  )}
-                  {repoDocuments.length + repoPictures.length > 0 && (
-                    <div className="space-y-2">
-                      <h4 className="text-sm font-semibold text-muted-foreground">In your repositories</h4>
-                      {repoDocuments.length > 0 && (
-                        <div className="grid grid-cols-1 gap-2.5 @[40rem]:grid-cols-2">
-                          {repoDocuments.map(renderRepositoryRow)}
-                        </div>
-                      )}
-                      {repoPictures.length > 0 && (
-                        <>
-                          <h5 className="text-sm font-semibold text-muted-foreground">Pictures</h5>
-                          <div className="grid grid-cols-1 gap-3 @[26rem]:grid-cols-2 @[46rem]:grid-cols-3">
-                            {repoPictures.map(item => renderPictureCard(item, 'search'))}
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  )}
-                  {repoSearchStatus === 'searching' && (
-                    <p role="status" className="text-sm text-muted-foreground">Searching repositories…</p>
-                  )}
-                  {repoSearchStatus === 'incomplete' && (
-                    <p role="status" className="text-sm text-muted-foreground">Repository search is incomplete. Try a more specific path or search again.</p>
-                  )}
-                  {repoSearchData?.truncated && (
-                    <p className="text-sm text-muted-foreground">More repository results match. Refine your search to see them.</p>
-                  )}
-                </>
+              <section className="space-y-2">
+                <h3 className="text-sm font-semibold">{WRITTEN_ARTIFACTS} <span className="font-normal text-muted-foreground">{written.length}</span></h3>
+                {written.map(item => renderArtifactCard(item, isSearching ? 'search' : 'written'))}
+              </section>
+              <section className="space-y-2">
+                <h3 className="text-sm font-semibold">{REPO_ARTIFACTS} <span className="font-normal text-muted-foreground">{recent.length} · {REPO_ARTIFACTS_HINT}</span></h3>
+                {recent.map(item => renderArtifactCard(item, 'repository'))}
+                {!isSearching && recentRepoIncomplete && <p role="status" className="text-sm text-muted-foreground">Recent repository changes are incomplete.</p>}
+                {isSearching && repoSearchStatus === 'searching' && <p role="status" className="text-sm text-muted-foreground">Searching repositories…</p>}
+                {isSearching && repoSearchStatus === 'incomplete' && <p role="status" className="text-sm text-muted-foreground">Repository search is incomplete. Try a more specific path or search again.</p>}
+                {isSearching && repoSearchData?.truncated && <p className="text-sm text-muted-foreground">More repository results match. Refine your search to see them.</p>}
+              </section>
+              <AiArtifactGroup expanded={aiExpanded} count={ai.length} onToggle={() => setShowAi(!aiExpanded)}>
+                <div className="space-y-2 pt-2">{[...ai, ...groups.skillResults].map(item => renderArtifactCard(item, 'ai'))}</div>
+                <ArtifactSkillsLink href={navigation.skillsHref} />
+              </AiArtifactGroup>
+              {!written.length && !recent.length && !ai.length && !groups.skillResults.length && (!isSearching || repoSearchStatus === 'complete') && (
+                <div className="space-y-2 text-sm text-muted-foreground">
+                  <p>{isSearching ? 'No matching artifacts' : 'No artifacts here'}</p>
+                  {isSearching && <p>Searched this workspace and its repositories.</p>}
+                  {isSearching && <Button size="sm" variant="outline" onClick={clearSearch}>Clear search</Button>}
+                </div>
               )}
             </div>
-          )}
-
-          {catalog && !isSearching && (
-            <div className="space-y-6">
-              {(changedLately.length > 0 || (folder === '' && recentRepoDocuments.length > 0) || recentRepoIncomplete) && (
-                <div className="space-y-2">
-                  <h3 className="flex items-baseline gap-2 text-[length:var(--type-ui-size)] font-semibold leading-5 text-muted-foreground">
-                    <span>Changed lately</span>
-                    <span className="text-xs font-normal">logs left out</span>
-                  </h3>
-                  <div className="grid grid-cols-1 gap-2.5 @[28rem]:grid-cols-2 @[52rem]:grid-cols-4">
-                    {changedLately.map(renderRecentCard)}
-                    {recentRepoDocuments.map(renderRecentCard)}
-                  </div>
-                  {recentRepoIncomplete && (
-                    <p role="status" className="text-sm text-muted-foreground">Recent repository changes are incomplete.</p>
-                  )}
-                </div>
-              )}
-
-              {visibleFolders.length > 0 && (
-                <div className="space-y-2">
-                  <h3 className="flex items-baseline gap-2 text-[length:var(--type-ui-size)] font-semibold leading-5 text-muted-foreground">
-                    <span>Folders</span>
-                    <span className="text-xs font-normal tabular-nums">{visibleFolders.length}</span>
-                  </h3>
-                  <div className="grid grid-cols-1 gap-2.5 @[28rem]:grid-cols-2 @[52rem]:grid-cols-3">
-                    {visibleFolders.map(renderFolderCard)}
-                  </div>
-                </div>
-              )}
-
-              {visibleItems.documents.length > 0 && (
-                <div className="space-y-2">
-                  <h3 className="flex items-baseline gap-2 text-[length:var(--type-ui-size)] font-semibold leading-5 text-muted-foreground">
-                    <span>{folderIsEvidence ? 'Evidence files' : 'Documents & pages'}</span>
-                    <span className="text-xs font-normal tabular-nums">{visibleItems.documents.length}</span>
-                  </h3>
-                  <div className="grid grid-cols-1 gap-2.5 @[40rem]:grid-cols-2">
-                    {visibleItems.documents.map((item) => renderDocumentCard(item, 'documents'))}
-                  </div>
-                </div>
-              )}
-
-              {visibleItems.pictures.length > 0 && (
-                <div className="space-y-2">
-                  <h3 className="flex items-baseline gap-2 text-[length:var(--type-ui-size)] font-semibold leading-5 text-muted-foreground">
-                    <span>Pictures</span>
-                    <span className="text-xs font-normal tabular-nums">{visibleItems.pictures.length}</span>
-                  </h3>
-                  <div className="grid grid-cols-1 gap-3 @[26rem]:grid-cols-2 @[46rem]:grid-cols-3">
-                    {visibleItems.pictures.map((item) => renderPictureCard(item, 'pictures'))}
-                  </div>
-                </div>
-              )}
-
-              {evidenceSummary.totalCount > 0 && (
-                <div className="space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-dashed border-border bg-card/50 px-3.5 py-2.5">
-                    <div className="flex min-w-0 items-center gap-2.5 text-[length:var(--type-ui-size)] leading-5 text-muted-foreground">
-                      <Folder aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-                      <span>
-                        <strong className="font-semibold text-foreground">Evidence and logs</strong> ·{' '}
-                        <span className="tabular-nums">
-                          {evidenceSummary.totalCount} {evidenceSummary.totalCount === 1 ? 'file' : 'files'}
-                        </span>{' '}
-                        (test logs, hashes, review reports). Folded away so they never crowd the artifacts.
-                      </span>
-                    </div>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      aria-expanded={showEvidence}
-                      onClick={() => setShowEvidence((prev) => !prev)}
-                    >
-                      {showEvidence ? 'Hide' : 'Show them'}
-                    </Button>
-                  </div>
-
-                  {showEvidence && (
-                    <div className="space-y-4">
-                      {evidenceSummary.folders.length > 0 && (
-                        <div className="grid grid-cols-1 gap-2.5 @[28rem]:grid-cols-2 @[52rem]:grid-cols-3">
-                          {evidenceSummary.folders.map(renderFolderCard)}
-                        </div>
-                      )}
-                      {evidenceSummary.files.length > 0 && (
-                        <div className="grid grid-cols-1 gap-2.5 @[40rem]:grid-cols-2">
-                          {evidenceSummary.files.map((item) =>
-                            item.kind === 'image' ? renderPictureCard(item, 'evidence') : renderDocumentCard(item, 'evidence'),
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {isEmptyFolder && !hasAiFiles && (
-                <Empty>
-                  <EmptyHeader>
-                    <EmptyMedia variant="icon">
-                      <Folder />
-                    </EmptyMedia>
-                    <EmptyTitle>No artifacts here</EmptyTitle>
-                    <EmptyDescription>
-                      {folder ? `No artifacts or subfolders inside "${folder}".` : 'No workspace artifacts found yet.'}
-                    </EmptyDescription>
-                  </EmptyHeader>
-                  {!readOnly && (
-                    <div className="mt-3 flex flex-wrap justify-center gap-2">
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={requestOpenNewDoc}
-                      >
-                        <FilePlus aria-hidden="true" />
-                        <span>New document</span>
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        disabled={uploading}
-                        onClick={() => fileInputRef.current?.click()}
-                      >
-                        <Upload aria-hidden="true" />
-                        <span>Upload files</span>
-                      </Button>
-                    </div>
-                  )}
-                </Empty>
-              )}
-            </div>
-          )}
-          {hasAiFiles && (
-            <AiArtifactGroup expanded={aiExpanded} onToggle={() => setShowAi(!aiExpanded)} className="mt-6">
-              <div className="grid grid-cols-1 gap-2.5 pt-2 @[40rem]:grid-cols-2">
-                {aiFiles.map(item => renderDocumentCard(item, 'ai'))}
-                {aiRepositoryFiles.map(renderRepositoryRow)}
-              </div>
-            </AiArtifactGroup>
-          )}
+          </>}
+          </div>
         </section>
       </div>
 
@@ -1963,9 +1555,8 @@ export function DocumentsPage({
           {showNavRail && (
             <DocumentsNavRail
               {...navigation}
+              reading
               onBack={handleNavBack}
-              onFolder={handleNavFolder}
-              onFile={handleCardClick}
               onHide={() => toggleNavRail(false)}
             />
           )}
@@ -1980,15 +1571,14 @@ export function DocumentsPage({
               <DocumentsNavPopup
                 {...navigation}
                 onBack={handleNavBack}
-                onFolder={handleNavFolder}
-                onFile={handleCardClick}
                 railVisible={showNavRail}
                 onShowRail={() => toggleNavRail(true)}
               />
             )}
-            onAskInCLI={!readOnly && askInCLI ? () => askInCLI(askCard({ kind: 'file', title: readerItem?.title ?? openPath, path: readerRepo ? `${readerRepo}/${openPath}` : openPath })) : undefined}
+            onAskInCLI={!readOnly && askInCLI ? () => askInCLI(askCard({ kind: 'file', title: displayTitle ?? openPath, path: readerRepo ? `${readerRepo}/${openPath}` : openPath })) : undefined}
             title={openPath}
-            displayTitle={readerItem?.title ?? repoReaderItem?.title}
+            displayTitle={displayTitle}
+            displayEditedAt={readerModifiedAt ? agoText(readerModifiedAt, nowDate) : undefined}
             focusableTitle={Boolean(readerRepo)}
             preview={readerPreviewData}
             fileUrl={documentFileUrl(workspaceId, openPath, readerRepo)}
@@ -2032,6 +1622,11 @@ export function DocumentsPage({
                 <p className="mb-3 truncate text-xs text-muted-foreground" title={`in ${readerRepo} · read-only`}>
                   in {readerRepo} · read-only
                 </p>
+              ) : showClaudeInstructions && claudePreview.isError ? (
+                <div role="status" className="mb-3 flex flex-wrap items-center gap-2 text-xs">
+                  Could not read the extra instructions for Claude Code.
+                  <Button size="sm" variant="outline" onClick={() => void claudePreview.refetch()}>Retry</Button>
+                </div>
               ) : showReadOnlyReason ? (
                 <p
                   data-testid="reader-readonly-reason"
@@ -2076,7 +1671,7 @@ export function DocumentsPage({
             workspaceId={workspaceId}
             initialFolder={folder}
             availableFolders={availableFolders}
-            returnFocusRef={newDocTriggerRef}
+            returnFocusRef={newTriggerRef}
             onCreated={handleDocumentCreated}
           />
           <NewFolderDialog
@@ -2084,7 +1679,7 @@ export function DocumentsPage({
             onOpenChange={setNewFolderOpen}
             workspaceId={workspaceId}
             parentFolder={folder}
-            returnFocusRef={newFolderTriggerRef}
+            returnFocusRef={newTriggerRef}
             onCreated={handleFolderCreated}
           />
         </>

@@ -101,14 +101,18 @@ test.describe('the open sessions in the sidebar', () => {
     await expect(session(page, 'beta')).toHaveAttribute('aria-current', 'page');
   });
 
-  test('are labelled with the keys that go to them', async ({ page }) => {
+  test('show the session shortcuts in tooltips', async ({ page }) => {
     await openAll(page);
     for (const [index, name] of names.entries()) {
-      await expect(session(page, name)).toContainText(new RegExp(`(Alt\\+|⌥)${index + 1}`));
+      const row = session(page, name);
+      const shortcut = new RegExp(`(Alt|Option)\\+${index + 1}`);
+      await expect(row).not.toContainText(shortcut);
+      await row.hover();
+      await expect(page.locator('[data-slot="tooltip-popup"]').filter({ hasText: shortcut })).toBeVisible();
     }
   });
 
-  test('close with Delete, and focus goes to the session above', async ({ page }) => {
+  test('unpin with Delete, and focus goes to the session above', async ({ page }) => {
     await openAll(page);
     await settled(page);
     await session(page, 'beta').focus();
@@ -117,19 +121,45 @@ test.describe('the open sessions in the sidebar', () => {
     await expect(session(page, 'alpha')).toBeFocused();
   });
 
-  test('close with their cross, which a keyboard user can reach', async ({ page }) => {
+  test('can be unpinned with a keyboard', async ({ page }) => {
     await openAll(page);
     await settled(page);
-    const row = sidebar(page).getByRole('group', { name: 'Open sessions list' }).locator('> div').nth(0);
-    const cross = row.getByRole('button', { name: /^Close session/ });
-    await cross.focus();
-    await expect(cross).toBeVisible();
-    await expect(cross).toHaveCSS('opacity', '1');
-    await cross.press('Enter');
+    const row = sidebar(page).locator('[data-sidebar-session="alpha"]').locator('..');
+    const unpin = row.getByRole('button', { name: /^Unpin/ });
+    await unpin.focus();
+    await expect(unpin).toBeVisible();
+    await expect(unpin).toHaveCSS('opacity', '1');
+    await unpin.press('Enter');
     await expect.poll(() => order(page)).toEqual(['beta', 'gamma']);
   });
 
-  test('stay listed as initials in the collapsed sidebar, and can be closed there', async ({ page }) => {
+  test('unpinning keeps the workspace available and skips it when cycling with Alt+Down', async ({ page }) => {
+    await openAll(page);
+    await settled(page);
+    const workspaceLinks = sidebar(page).locator('[data-sidebar-workspace]');
+    const beta = sidebar(page).locator('[data-sidebar-workspace="beta"]');
+    const card = beta.locator('..');
+    const hint = 'Kept at the top while you work in it. Alt+↑/↓ moves between these.';
+    const pin = card.getByRole('img', { name: hint });
+    const unpin = card.getByRole('button', { name: 'Unpin beta' });
+    await expect(pin).toBeVisible();
+    await expect(pin).toHaveAttribute('title', hint);
+    await card.hover();
+    await expect(unpin).toHaveText('Unpin');
+    await expect(unpin).toHaveAttribute('title', 'Stop keeping it at the top. Nothing is closed or stopped.');
+    await unpin.click();
+    await expect.poll(() => order(page)).toEqual(['alpha', 'gamma']);
+    await expect(beta).toBeVisible();
+    await expect(workspaceLinks.nth(2)).toHaveAttribute('data-sidebar-workspace', 'beta');
+    await expect(pin).toHaveCount(0);
+    await expect(unpin).toHaveCount(0);
+    await session(page, 'alpha').click();
+    await expect(page).toHaveURL(/#\/workspaces\/alpha\/chat$/);
+    await page.keyboard.press('Alt+ArrowDown');
+    await expect(page).toHaveURL(/#\/workspaces\/gamma\/chat$/);
+  });
+
+  test('stay listed as initials in the collapsed sidebar, and can be unpinned there', async ({ page }) => {
     await openAll(page);
     await settled(page);
     // The button, not the z shortcut: a terminal that has focus would take the letter.
@@ -137,7 +167,9 @@ test.describe('the open sessions in the sidebar', () => {
     const rail = page.getByRole('group', { name: 'Open sessions', exact: true });
     await expect(rail.locator('[data-sidebar-session]')).toHaveCount(3);
     await expect(session(page, 'alpha')).toHaveText('AL');
-    await rail.getByRole('button', { name: 'Close session beta' }).click({ force: true });
+    const unpin = rail.getByRole('button', { name: 'Unpin beta' });
+    await expect(unpin).toHaveAttribute('title', 'Stop keeping it at the top. Nothing is closed or stopped.');
+    await unpin.click({ force: true });
     await expect.poll(() => order(page)).toEqual(['alpha', 'gamma']);
   });
 });
@@ -146,7 +178,7 @@ test.describe('the keyboard', () => {
   test('jumps to a session with Alt and its number, and cycles with Alt and the up and down arrows', async ({ page }) => {
     await openAll(page);
     await page.goto('/#/workspaces/gamma/board');
-    await settled(page).catch(() => undefined);
+    await expect(session(page, 'gamma')).toHaveAttribute('aria-current', 'page');
     await page.keyboard.press('Alt+2');
     await expect(page).toHaveURL(/#\/workspaces\/beta\/chat$/);
     await page.keyboard.press('Alt+ArrowDown');

@@ -70,6 +70,7 @@ describe('extractDocumentMetadata', () => {
     expect(extractDocumentMetadata('markdown', 'PLAN.md', content)).toEqual({
       title: 'DC1: The Documents page',
       excerpt: 'First prose line with code and a link. Second prose line explaining folders and previews.',
+      firstLine: 'First prose line with `code` and a link.',
     });
   });
 
@@ -83,6 +84,7 @@ describe('extractDocumentMetadata', () => {
     ).toEqual({
       title: '<slice>: <short title>',
       excerpt: 'Use board_add_card and foo_bar_baz inside <scratch>/report.md.',
+      firstLine: 'Use `board_add_card` and `foo_bar_baz` inside <scratch>/report.md.',
     });
 
     expect(
@@ -94,6 +96,7 @@ describe('extractDocumentMetadata', () => {
     ).toEqual({
       title: 'Guide to C#',
       excerpt: 'Covers my_var_name and real italics.',
+      firstLine: 'Covers `my_var_name` and real italics.',
     });
   });
 

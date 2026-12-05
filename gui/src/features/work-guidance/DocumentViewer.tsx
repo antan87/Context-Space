@@ -69,6 +69,7 @@ function isElementVisible(el: Element | null): el is HTMLElement {
 export interface DocumentViewerProps {
   title: string;
   displayTitle?: string;
+  displayEditedAt?: string;
   focusableTitle?: boolean;
   lineTools?: ReaderLineTools;
   /** Null while the preview request is in flight; `status` is shown in the body instead. */
@@ -162,6 +163,7 @@ export interface DocumentViewerProps {
 export function DocumentViewer({
   title,
   displayTitle,
+  displayEditedAt,
   focusableTitle,
   preview,
   status,
@@ -876,7 +878,7 @@ export function DocumentViewer({
           ref={inlineCloseRef}
           size="xs"
           variant="ghost"
-          className={cn('h-7 max-w-28 shrink-0 justify-start gap-1 px-1.5', hideBackWide && '@[56rem]:hidden')}
+          className={cn('h-7 max-w-28 shrink-0 justify-start gap-1 px-1.5', hideBackWide && '@[46rem]:hidden')}
           aria-label="Close document"
           title={backLabel}
           onClick={handleRequestClose}
@@ -889,7 +891,9 @@ export function DocumentViewer({
       {displayTitle ? (
         <div className="min-w-0 flex-1">
           <h3 className="truncate font-medium text-foreground focus:outline-none focus-visible:underline focus-visible:underline-offset-4" title={displayTitle} tabIndex={focusableTitle ? -1 : undefined} data-reader-title={focusableTitle ? '' : undefined}>{displayTitle}</h3>
-          <p className="truncate font-mono text-xs leading-4 text-muted-foreground" title={title}>{title}</p>
+          <p className="truncate text-xs leading-4 text-muted-foreground" title={title}>
+            <span className="font-mono">{title}</span>{displayEditedAt && ` · edited ${displayEditedAt}`}
+          </p>
         </div>
       ) : (
         <h3 className="min-w-0 flex-1 truncate font-normal focus:outline-none focus-visible:underline focus-visible:underline-offset-4" title={preview?.name ?? title} tabIndex={focusableTitle ? -1 : undefined} data-reader-title={focusableTitle ? '' : undefined}>

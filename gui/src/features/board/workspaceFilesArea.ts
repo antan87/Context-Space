@@ -1,5 +1,6 @@
 import { ARTIFACTS_LABEL } from '../workspace-shell/destinations.js';
-import { isAiArtifact } from '../documents/artifactFiles.js';
+import { artifactTitle, isAiArtifact, isSkillCopy } from '../documents/artifactFiles.js';
+import { groupArtifacts } from '../documents/artifactGroups.js';
 import type { DocumentCatalogItem } from '../documents/documentsCatalog.js';
 import type { RepositoryDocumentRow } from '../documents/repositoryDocuments.js';
 import { agoText } from '../plan/whatsNew.js';
@@ -260,6 +261,7 @@ export function groupWorkspaceFiles(
     excludePaths?: Iterable<string>;
     catalog?: readonly DocumentCatalogItem[];
     repository?: readonly RepositoryDocumentRow[];
+    workspaceNames?: readonly (string | undefined)[];
   } = {},
 ): GroupedWorkspaceFiles {
   const catalog = new Map(options.catalog?.map(item => [item.path, item]));
@@ -285,7 +287,7 @@ export function groupWorkspaceFiles(
   const listed = (files ?? []).map(entry => ({ ...entry, path: normalizeWorkspaceFilePath(entry.path) }));
   for (const entry of listed) {
     const meta = catalog.get(entry.path);
-    if (isAiArtifact(entry.path) || meta?.evidence) continue;
+    if (isSkillCopy(entry.path) || isAiArtifact(entry.path) || meta?.evidence) continue;
     const item = toGroupedWorkspaceFile(entry);
     // The answers (`explain/*.md`) are shown as answers in their own Areas, never twice
     if (!item || seen.has(item.path) || excluded.has(item.path) || isQuestionFile(item.path)) continue;
@@ -298,7 +300,7 @@ export function groupWorkspaceFiles(
   }
 
   for (const item of options.repository ?? []) {
-    if (isAiArtifact(item.path, true)) continue;
+    if (isSkillCopy(item.path) || isAiArtifact(item.path, true)) continue;
     const file = catalogFile(item);
     file.repo = { name: item.repo, path: item.repoPath };
     if (file.group === 'pictures') continue;
@@ -357,10 +359,23 @@ export function buildWorkspaceFilesArea(
     now?: number;
     catalog?: readonly DocumentCatalogItem[];
     repository?: readonly RepositoryDocumentRow[];
+    workspaceNames?: readonly (string | undefined)[];
   } = {},
 ): BoardArea | null {
   const grouped = groupWorkspaceFiles(files, options);
-  if (grouped.total === 0) return null;
+  const groups = groupArtifacts(options.catalog ? { items: [...options.catalog], folders: [] } : undefined,
+    options.repository ?? [], options.workspaceNames ?? []);
+  const fallback = !options.catalog?.length
+    ? [...grouped.documents, ...grouped.pages, ...grouped.pictures].filter(file => !file.repo).sort(sortNewestFirst)
+    : [];
+  const summaryFiles = [
+    ...(fallback.length ? fallback : groups.written.map(catalogFile)),
+    ...groups.recent.map(item => ({
+      ...catalogFile(item),
+      repo: item.repo && 'repoPath' in item ? { name: item.repo, path: item.repoPath } : undefined,
+    })),
+  ];
+  if (!summaryFiles.length && !groups.ai.length) return null;
 
   const pictures: AreaPicture[] = grouped.pictures.slice(0, 3).map((pic) => {
     const ownTitle = pictureName(pic.path);
@@ -385,6 +400,16 @@ export function buildWorkspaceFilesArea(
     data: {
       kind: 'files',
       title: ARTIFACTS_LABEL,
+      artifactSummary: {
+        total: summaryFiles.length,
+        ai: groups.ai.length,
+        rows: summaryFiles.slice(0, 3).map(file => ({
+          path: file.path, repo: file.repo, title: file.title ?? artifactTitle(file.path, '', []),
+          picture: file.group === 'pictures',
+          label: file.repo?.name ?? file.folder.split('/').at(-1),
+          age: file.modifiedAt ? agoText(file.modifiedAt, nowDate) : '',
+        })),
+      },
       done: false,
       current: false,
       nowSet: false,

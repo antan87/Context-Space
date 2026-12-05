@@ -16,6 +16,7 @@ export interface DocumentCatalogItem {
   modifiedAt: string;
   title: string;
   excerpt: string;
+  firstLine?: string;
   evidence: boolean;
   editable: boolean;
   readOnlyReason?: string;
@@ -49,13 +50,15 @@ const META_CONCURRENCY = 8;
 const MAX_CACHE_ENTRIES = 2000;
 const EXCERPT_MAX_CHARS = 180;
 
-const metaCache = new Map<string, { title: string; excerpt: string }>();
+interface DocumentMetadata { title: string; excerpt: string; firstLine?: string }
+
+const metaCache = new Map<string, DocumentMetadata>();
 
 export function clearDocumentCatalogCache(): void {
   metaCache.clear();
 }
 
-function cacheGet(key: string): { title: string; excerpt: string } | undefined {
+function cacheGet(key: string): DocumentMetadata | undefined {
   const hit = metaCache.get(key);
   if (!hit) return undefined;
   metaCache.delete(key);
@@ -63,7 +66,7 @@ function cacheGet(key: string): { title: string; excerpt: string } | undefined {
   return hit;
 }
 
-function cacheSet(key: string, value: { title: string; excerpt: string }): void {
+function cacheSet(key: string, value: DocumentMetadata): void {
   if (metaCache.has(key)) metaCache.delete(key);
   else if (metaCache.size >= MAX_CACHE_ENTRIES) {
     const oldest = metaCache.keys().next().value;
@@ -141,7 +144,8 @@ function stripMarkdownFrontmatter(text: string): string {
 const HTML_INLINE_TAGS =
   /<\/?(?:a|abbr|b|bdi|bdo|br|cite|code|data|del|dfn|div|em|hr|i|img|ins|kbd|mark|p|q|rp|rt|ruby|s|samp|section|small|span|strong|sub|summary|sup|time|u|var|wbr)(?:\s+[^>]*)?\/?>/gi;
 
-function stripInlineMarkdown(text: string): string {
+/** Plain text from one line of Markdown. With `keepCode`, code spans keep their backticks so a card can still show them as code. */
+function stripInlineMarkdown(text: string, keepCode = false): string {
   const codeSpans: string[] = [];
   const withPlaceholders = stripHtmlComments(text).replace(/`([^`]*)`/g, (_m, inner: string) => {
     const token = `\u0001CS${codeSpans.length}\u0002`;
@@ -157,17 +161,21 @@ function stripInlineMarkdown(text: string): string {
     .replace(/(^|[^\p{L}\p{N}_])_(?=\S)(.*?\S)_(?=$|[^\p{L}\p{N}_])/gu, '$1$2')
     .replace(/~~(?=\S)(.*?\S)~~/g, '$1')
     .replace(HTML_INLINE_TAGS, '');
-  const restored = stripped.replace(/\u0001CS(\d+)\u0002/g, (_m, idx: string) => codeSpans[Number(idx)] ?? '');
+  const restored = stripped.replace(/\u0001CS(\d+)\u0002/g, (_m, idx: string) => {
+    const code = codeSpans[Number(idx)] ?? '';
+    return keepCode && code.trim() ? `\`${code}\`` : code;
+  });
   return restored.replace(/\s+/g, ' ').trim();
 }
 
-function extractMarkdownMetadata(filePath: string, content: string): { title: string; excerpt: string } {
+function extractMarkdownMetadata(filePath: string, content: string): DocumentMetadata {
   const cleaned = stripHtmlComments(stripMarkdownFrontmatter(content));
   const lines = cleaned.split('\n');
   let inFence = false;
   let fenceChar = '';
   let title = '';
   const excerptLines: string[] = [];
+  let firstLine = '';
 
   for (const rawLine of lines) {
     const trimmed = rawLine.trim();
@@ -208,6 +216,7 @@ function extractMarkdownMetadata(filePath: string, content: string): { title: st
         .replace(/^\[[ xX]\]\s+/, '');
       const plain = stripInlineMarkdown(lineBody);
       if (plain) {
+        if (!excerptLines.length) firstLine = stripInlineMarkdown(lineBody, true);
         excerptLines.push(plain);
         if (excerptLines.join(' ').length >= EXCERPT_MAX_CHARS) break;
       }
@@ -217,6 +226,7 @@ function extractMarkdownMetadata(filePath: string, content: string): { title: st
   return {
     title: title || humanizeDocumentFilename(filePath),
     excerpt: truncateExcerpt(excerptLines.join(' ')),
+    ...(firstLine ? { firstLine: truncateExcerpt(firstLine) } : {}),
   };
 }
 
@@ -259,7 +269,7 @@ function parseMetaDescription(html: string): string {
   return '';
 }
 
-function extractHtmlMetadata(filePath: string, content: string): { title: string; excerpt: string } {
+function extractHtmlMetadata(filePath: string, content: string): DocumentMetadata {
   const scrubbed = stripHtmlComments(content)
     .replace(/<script\b[\s\S]*?<\/script>/gi, ' ')
     .replace(/<style\b[\s\S]*?<\/style>/gi, ' ');
@@ -285,7 +295,7 @@ function extractHtmlMetadata(filePath: string, content: string): { title: string
   };
 }
 
-function extractTextMetadata(filePath: string, content: string): { title: string; excerpt: string } {
+function extractTextMetadata(filePath: string, content: string): DocumentMetadata {
   const lines = content.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n');
   let firstLine = '';
   for (const line of lines) {
@@ -305,7 +315,7 @@ export function extractDocumentMetadata(
   kind: DocumentCatalogKind,
   filePath: string,
   content: string,
-): { title: string; excerpt: string } {
+): DocumentMetadata {
   if (kind === 'markdown') return extractMarkdownMetadata(filePath, content);
   if (kind === 'html') return extractHtmlMetadata(filePath, content);
   if (kind === 'text') return extractTextMetadata(filePath, content);
@@ -325,7 +335,7 @@ export async function readDocumentHeadMetadata(handle: fs.FileHandle, kind: Docu
 async function readHeadMetadata(
   root: string,
   doc: { name: string; kind: DocumentCatalogKind; size: number; modifiedAt: string },
-): Promise<{ title: string; excerpt: string }> {
+): Promise<DocumentMetadata> {
   const fallback = { title: humanizeDocumentFilename(doc.name), excerpt: '' };
   const target = path.join(root, ...doc.name.split('/'));
   const cacheKey = `${target}:${doc.size}:${doc.modifiedAt}`;
@@ -394,7 +404,7 @@ export async function buildDocumentCatalog(
   const rawDocs = listing.documents.filter((doc) => !inRepository(doc.name));
   const folderSet = new Set(listing.folders.filter((folder) => !inRepository(folder)));
 
-  const metaByPath = new Map<string, { title: string; excerpt: string }>();
+  const metaByPath = new Map<string, DocumentMetadata>();
   const textCandidates = rawDocs
     .filter((doc) => {
       if (isEvidencePath(doc.name)) return false;
@@ -422,6 +432,7 @@ export async function buildDocumentCatalog(
       modifiedAt: doc.modifiedAt,
       title: meta?.title ?? humanizeDocumentFilename(doc.name),
       excerpt: meta?.excerpt ?? '',
+      ...(meta?.firstLine ? { firstLine: meta.firstLine } : {}),
       evidence,
       editable: editability.editable,
       ...(editability.readOnlyReason ? { readOnlyReason: editability.readOnlyReason } : {}),

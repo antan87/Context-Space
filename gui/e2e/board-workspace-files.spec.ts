@@ -78,7 +78,7 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
-test('shows Artifacts Area in an empty workspace with its counts in its name and up to 3 newest miniatures', async ({ page }) => {
+test('shows the total and the three newest files in the Board Artifacts summary', async ({ page }) => {
   await page.route('**/api/workspace/demo/files', (route) =>
     route.fulfill({
       json: {
@@ -116,16 +116,14 @@ test('shows Artifacts Area in an empty workspace with its counts in its name and
   const area = node(page, 'files:workspace');
   await expect(area).toBeVisible();
   await expect(area.getByText('Artifacts')).toBeVisible();
-  // The full-size card shows no count buttons either (nobody acts on "2 docs · 1 page · 4 pictures"); its name keeps them
-  await expect(area.locator('[data-count-kind]')).toHaveCount(0);
-  // PLAN.md and the AI instruction files belong to "For the AI" and are not counted.
-  await expect(area.locator('button.board-area')).toHaveAttribute('aria-label', /1 document, 1 page, 4 pictures/);
+  await expect(area.locator('button.board-area')).toContainText(/Artifacts\s*6/);
+  const rows = area.locator('button[data-artifact-title]');
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(0)).toHaveAttribute('data-path', 'shots/newest.svg');
+  await expect(rows.nth(1)).toHaveAttribute('data-path', 'pages/overview.html');
+  await expect(rows.nth(2)).toHaveAttribute('data-path', 'docs/spec.txt');
+  await expect(area.getByRole('button', { name: '+3 more' })).toBeVisible();
 
-  const thumbs = area.locator('button[data-path]');
-  await expect(thumbs).toHaveCount(3);
-  await expect(thumbs.nth(0)).toHaveAttribute('data-path', 'shots/newest.svg');
-  await expect(thumbs.nth(1)).toHaveAttribute('data-path', 'shots/newer.webp');
-  await expect(thumbs.nth(2)).toHaveAttribute('data-path', 'shots/older.jpg');
 });
 
 test('places Artifacts after plan Areas, deduplicates real file cards, steps in newest-first with read-only reader flow', async ({ page }) => {
@@ -376,14 +374,11 @@ test('shows compact docs (newest first, PLAN.md left out), open pages & real pic
   await page.goto('/#/workspaces/demo/board');
   await viewAtRest(page);
 
-  // Overview mini card shows up to 3 newest picture miniatures and no counts (nobody acts on "25 docs · 10 pages ·
-  // 20 pictures"); the counts stay in its accessible name.
+  // The compact summary keeps the total and opens the full list without thumbnails.
   const wsArea = node(page, 'files:workspace');
   await expect(wsArea).toBeVisible();
-  const miniThumbs = wsArea.locator('button[data-path] img');
-  await expect(miniThumbs).toHaveCount(3);
-  await expect(wsArea).not.toContainText('25 docs');
-  await expect(wsArea.locator('button.board-area')).toHaveAttribute('aria-label', /24 documents, 10 pages, 20 pictures/);
+  await expect(wsArea.locator('img')).toHaveCount(0);
+  await expect(wsArea.locator('button.board-area')).toContainText(/Artifacts\s*54/);
 
   // Step into Artifacts: all three rows open (no folds), docs compact and newest first, pictures as <img> thumbnails.
   await stepIntoArea(page, /Artifacts/);
@@ -531,7 +526,7 @@ test('places step-named files on open and done step rows, removes them and assig
   await expect(wsArea).toBeVisible();
   // What it counts is in its accessible name; the card itself shows no counts
   // PLAN.md, the only document left, is for the AI and not counted.
-  await expect(wsArea.locator('button.board-area')).toHaveAttribute('aria-label', /Artifacts, 1 picture$/);
+  await expect(wsArea.locator('button.board-area')).toContainText(/Artifacts\s*1/);
   await expect(wsArea.locator('button[data-path]')).toHaveCount(1);
   await expect(wsArea.locator('button[data-path="board-pictures/unmentioned.png"]')).toBeVisible();
 
@@ -662,7 +657,7 @@ test('excludes assigned document when no step names it, opens step picture from 
   // Assigned docs/brief.md is excluded from Artifacts Area, and PLAN.md is for the AI, leaving only notes/kept.md.
   const wsArea = node(page, 'files:workspace');
   await expect(wsArea).toBeVisible();
-  await expect(wsArea.locator('button.board-area')).toHaveAttribute('aria-label', /Artifacts, 1 document$/);
+  await expect(wsArea.locator('button.board-area')).toContainText(/Artifacts\s*1/);
 
   // Clicking "Show the 1 picture" on the checkpoint card steps in and highlights the step picture.
   const cpArea = node(page, 'checkpoint:brief-checkpoint');
@@ -750,8 +745,8 @@ test('PX1: names overview thumbnails and workspace pictures without folders or e
   await expect(thumb).toHaveAttribute('title', 'dc2-conflict-1440-board-dark · DC2: Add, upload and write documents in place');
 
   const wsThumb = node(page, 'files:workspace').locator('button[data-path="board-pictures/unmentioned.png"]');
-  await expect(wsThumb).toHaveAttribute('aria-label', 'unmentioned');
-  await expect(wsThumb).toHaveAttribute('title', 'unmentioned');
+  await expect(wsThumb).toHaveAttribute('aria-label', 'Unmentioned');
+  await expect(wsThumb).toHaveAttribute('title', 'Unmentioned');
 
   // Opening overview thumbnail opens the picture as itself, in its step, with step-scoped 1 / 2 counter.
   await thumb.click();

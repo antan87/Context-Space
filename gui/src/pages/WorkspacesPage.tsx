@@ -772,6 +772,7 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
     return (
       <div className="flex h-full min-h-0 min-w-0 flex-col w-full">
         <WorkspaceHeader
+          className={subTab === 'documents' ? 'hidden md:block' : undefined}
           compact={showChat}
           nowLine={subTab === 'board'}
           workspaceId={selected.branchName}

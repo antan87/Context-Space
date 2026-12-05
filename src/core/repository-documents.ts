@@ -12,7 +12,7 @@ import { resolveWorkspaceReference, type ReferenceRepository } from './workspace
 
 const SEARCH_LIMIT = 30;
 const RECENT_LIMIT = 10;
-const TITLE_SCAN_LIMIT = 300;
+const METADATA_SCAN_LIMIT = 300;
 const CONCURRENCY = 8;
 const GIT_TIMEOUT_MS = 10_000;
 
@@ -78,13 +78,13 @@ async function readCandidate({ repo, file, kind }: Candidate, exact: boolean): P
   try {
     const { handle, size, modifiedAt } = await openRootDocumentForStream(repo.repoPath, file);
     try {
-      const { title } = kind === 'markdown' || kind === 'text' || kind === 'html'
+      const metadata = kind === 'markdown' || kind === 'text' || kind === 'html'
         ? await readDocumentHeadMetadata(handle, kind, file)
-        : { title: humanizeDocumentFilename(file) };
+        : { title: humanizeDocumentFilename(file), excerpt: '' };
       return {
         repo: repo.repoName, repoPath: repo.repoPath, path: file, name: path.posix.basename(file),
         folder: file.includes('/') ? path.posix.dirname(file) : '',
-        kind, title, size, modifiedAt, exact, excerpt: '', evidence: false, editable: false,
+        kind, ...metadata, size, modifiedAt, exact, evidence: false, editable: false,
       };
     } finally {
       await handle.close();
@@ -121,26 +121,26 @@ export async function searchRepositoryDocuments(root: string, rawQuery: string, 
     };
   }).sort((a, b) => Number(b.exact) - Number(a.exact) || a.unmatched.length - b.unmatched.length || a.qualifiedPath.localeCompare(b.qualifiedPath));
 
-  let titleScans = 0;
-  let titleScanLimited = false;
+  let metadataScans = 0;
+  let metadataScanLimited = false;
   const eligible = ranked.filter(entry => {
     if (entry.exact || entry.unmatched.length === 0) return true;
     if (entry.candidate.kind === 'image' || entry.candidate.kind === 'pdf') return false;
-    if (titleScans++ < TITLE_SCAN_LIMIT) return true;
-    titleScanLimited = true;
+    if (metadataScans++ < METADATA_SCAN_LIMIT) return true;
+    metadataScanLimited = true;
     return false;
   });
   for (let i = 0; i < eligible.length; i += CONCURRENCY) {
     const batch = await Promise.all(eligible.slice(i, i + CONCURRENCY).map(async entry => {
       const item = await readCandidate(entry.candidate, entry.exact);
       if (!item) return null;
-      const title = item.title.toLowerCase();
-      return entry.exact || entry.unmatched.every(term => title.includes(term)) ? item : null;
+      const text = `${item.title}\n${item.excerpt}`.toLowerCase();
+      return entry.exact || entry.unmatched.every(term => text.includes(term)) ? item : null;
     }));
     items.push(...batch.filter(item => item !== null));
     if (items.length > SEARCH_LIMIT) return { items: items.slice(0, SEARCH_LIMIT), truncated: true, incomplete };
   }
-  return { items, truncated: false, incomplete: incomplete || titleScanLimited };
+  return { items, truncated: false, incomplete: incomplete || metadataScanLimited };
 }
 
 async function changedFiles(repo: ReferenceRepository, signal?: AbortSignal) {

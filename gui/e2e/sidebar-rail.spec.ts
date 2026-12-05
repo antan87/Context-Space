@@ -138,8 +138,10 @@ test('Jump to from inside the sheet closes the sheet', async ({ page }) => {
 });
 
 test('has no serious accessibility violations on the rail or on the open sheet', async ({ page }) => {
-  // The second tile's close button is focused, so its ring is drawn too.
-  await rail(page).getByRole('button', { name: /^Close session beta/ }).focus();
+  // The second tile's Unpin button is focused, so its ring is drawn too.
+  const unpin = rail(page).getByRole('button', { name: 'Unpin beta' });
+  await unpin.focus();
+  await expect(unpin).toHaveCSS('height', '24px');
   await expectNoSeriousViolations(page, 'aside[data-sidebar="rail"]');
   await showWorkspaces(page).click();
   await expect(sheet(page)).toBeVisible();
@@ -152,7 +154,7 @@ test('a press in the bottom-left corner of a tile opens that tile and closes not
   const box = (await tile.boundingBox())!;
   await page.mouse.click(box.x + 3, box.y + box.height - 3);
   await expect(page).toHaveURL(/#\/workspaces\/alpha/);
-  await expect(rail(page).getByRole('button', { name: /^Close session/ })).toHaveCount(2);
+  await expect(rail(page).getByRole('button', { name: /^Unpin/ })).toHaveCount(2);
   await expect(rail(page).locator('[data-sidebar-session="beta"]')).toBeVisible();
 });
 

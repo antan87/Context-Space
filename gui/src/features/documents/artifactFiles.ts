@@ -3,7 +3,7 @@ import { KNOWLEDGE_FILE } from '../../brand.js';
 
 const assistantTitles = new Map([
   ['agents.md', 'AI instructions'],
-  ['claude.md', 'AI instructions for Claude'],
+  ['claude.md', 'AI instructions'],
   ['gemini.md', 'AI instructions for Gemini'],
 ]);
 
@@ -30,19 +30,29 @@ function assistantRole(path: string, repository = false): string | undefined {
   }
 }
 
+export function isSkillCopy(path: string): boolean {
+  const [root, folder] = pathParts(path);
+  return folder === 'skills' && ['.agents', '.claude', '.codex', '.cursor', '.gemini', '.github', '.agent', '.antigravity', '.pi', '.windsurf', '.opencode'].includes(root ?? '');
+}
+
 export function isAiArtifact(path: string, repository = false): boolean {
   return assistantRole(path, repository) !== undefined;
 }
 
 export function artifactTitle(path: string, title: string, workspaceNames: readonly (string | undefined)[], repository = false): string {
   const role = assistantRole(path, repository);
-  if (!role) return title;
+  const filename = path.replace(/\\/g, '/').split('/').filter(Boolean).at(-1) ?? path;
+  const fallback = filename.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim();
+  const label = title.trim() || (fallback ? fallback[0]!.toUpperCase() + fallback.slice(1) : filename);
+  if (!role) return label;
+  if (!repository && pathParts(path).length === 1
+    && ['Plan', 'Knowledge', 'AI instructions'].includes(role)) return role;
   const heading = title.trim().toLowerCase();
   const matchesWorkspace = workspaceNames.some(name => {
     const identity = name?.trim().toLowerCase();
     return identity && (heading === identity || (role === 'Knowledge' && heading === `workspace knowledge — ${identity}`));
   });
-  return matchesWorkspace ? role : title;
+  return matchesWorkspace ? role : label;
 }
 
 /** Arrow Up and Down move between the rows of an Artifacts list, into and out of the folded "For the AI" group. */

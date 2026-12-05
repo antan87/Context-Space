@@ -611,8 +611,8 @@ test('hidden pane finishing Connect does not steal focus when reopened later', a
     await page.waitForTimeout(50);
 
     // Returning to the chat must not retroactively yank focus to the status paragraph.
-    const resumeBtn = page.locator('aside.context-sidebar').getByRole('button', { name: 'Resume CLI chat for feature-x' });
-    await resumeBtn.click();
+    const resumeBtn = page.locator('aside.context-sidebar').getByRole('button', { name: 'Resume chat for feature-x' });
+    await resumeBtn.press('Enter');
     await expect(chat).toBeVisible();
     await expect(chat.getByTestId('mcp-tools-status')).toContainText('Connected. Sessions already running get the tools when they start again.');
     await expect(chat.getByTestId('mcp-tools-status').locator('p')).not.toBeFocused();

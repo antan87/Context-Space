@@ -135,8 +135,9 @@ test.describe('Branch changed in the sidebar', () => {
   test('marks the repositories button and names what the workspace edits on', async ({ page }) => {
     await openWorkspace(page, [switched('feature_b')]);
 
-    const toggle = page.getByRole('button', { name: /repositories and branches for demo \(a branch has changed\)/ });
+    const toggle = page.getByRole('button', { name: 'Show repos', exact: true });
     await expect(toggle).toBeVisible();
+    await expect(toggle).toHaveAccessibleDescription(/different branch/);
     await toggle.click();
 
     await expect(page.getByTestId('off-branch-api')).toContainText('workspace edits on feature_a');
@@ -146,7 +147,7 @@ test.describe('Branch changed in the sidebar', () => {
   test('leaves the button and list unmarked when the folder is on the right branch', async ({ page }) => {
     await openWorkspace(page, [repo()]);
 
-    const toggle = page.getByRole('button', { name: /repositories and branches for demo$/ });
+    const toggle = page.getByRole('button', { name: 'Show repos', exact: true });
     await expect(toggle).toBeVisible();
     await toggle.click();
     await expect(page.getByRole('list', { name: 'Repositories' })).toContainText('feature_a');

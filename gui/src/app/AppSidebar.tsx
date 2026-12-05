@@ -1,7 +1,6 @@
-import { useState, useMemo, useEffect, useCallback, useRef, type CSSProperties, type ReactNode } from 'react';
+import { useState, useMemo, useEffect, useCallback, useId, useRef, type CSSProperties, type ReactNode } from 'react';
 import {
   Menu as MenuIcon,
-  FolderGit2,
   Boxes,
   Settings as SettingsIcon,
   BookOpen,
@@ -13,16 +12,15 @@ import {
   ArrowUpDown,
   Check,
   Activity,
-  History,
   PanelLeftClose,
   PanelLeftOpen,
   Pin,
+  PinOff,
   RefreshCw,
-  X,
   type LucideIcon,
 } from 'lucide-react';
 import {
-  IconButton, Menu, MenuItem, MenuPopup, MenuTrigger, Sheet, SheetPopup, SheetTitle, SheetTrigger,
+  Button, IconButton, Menu, MenuItem, MenuPopup, MenuTrigger, Sheet, SheetPopup, SheetTitle, SheetTrigger,
   Tooltip, TooltipPopup, TooltipTrigger, useIsMobile, useMediaQuery,
 } from '../design/index.js';
 import { ContextSpaceIcon } from '../components/icons/ContextSpaceIcon.js';
@@ -30,27 +28,29 @@ import { Link, NavLink, useLocation } from 'react-router-dom';
 import { cn } from '../lib/utils.js';
 import { useClockTick } from '../lib/useClockTick.js';
 import { BRAND_NAME, GITHUB_REPO_URL } from '../brand.js';
-import { HOME_LABEL } from '../features/workspace-shell/destinations.js';
+import { ARTIFACTS_LABEL, HOME_LABEL } from '../features/workspace-shell/destinations.js';
+import { usePlanFile } from '../features/plan/planFile.js';
+import { workspaceStatusLine } from '../features/overview/workspaceCards.js';
 import { workspaceTitle } from '../features/overview/workspaceTitle.js';
 import type { WorktreeTitleOverride } from '../features/worktrees/worktreeStore.js';
 import { QuickSwitch, QuickSwitchField } from './QuickSwitch.js';
 import { openQuickSwitch } from './quickSwitchEvents.js';
 import { useTheme, COLOR_THEMES } from './ThemeProvider.js';
 import { useFloatingChat } from '../features/chat/floatingChatStore.js';
-import { useChatThreads } from '../features/chat/useChatThreads.js';
-import { shouldReadThreads } from '../features/chat/chatThreads.js';
 import { activityNotes, useSessionActivity } from '../features/chat/sessionActivity.js';
 import { ActivityDots } from '../features/chat/ActivityDots.js';
-import { cycleKeysLabel, isApplePlatform, jumpKeyLabel, sessionModifierName } from '../features/workspace-shell/sessionShortcuts.js';
+import { cycleKeysLabel, isApplePlatform, sessionModifierName } from '../features/workspace-shell/sessionShortcuts.js';
 import { sessionInitials } from '../features/workspace-shell/sessionInitials.js';
 import { focusSessionLink, sessionToFocusAfterClose } from '../features/workspace-shell/sessionFocus.js';
 import { chatPath, parseWorkspacePath } from '../features/chat/chatRoute.js';
 import { workspacePlaceStatus, workspaceSwitchPath, type WorkspacePlaces } from '../features/workspace-shell/workspacePlaces.js';
 import { useChatAttention, useWindowAttentive } from '../features/chat/useChatAttention.js';
-import { useNeedsYou, waitingQuestionCount } from '../features/overview/needsYou.js';
+import { shouldReadThreads, type ThreadSummary } from '../features/chat/chatThreads.js';
+import { useChatThreads } from '../features/chat/useChatThreads.js';
+import { useNeedsYou, useWorkspaceQuestionStatus } from '../features/overview/needsYou.js';
 import { useLiveSessions } from '../features/chat/useLiveSessions.js';
-import { liveText, runningFirst } from '../features/chat/liveSessions.js';
-import { LiveDot, LiveMarker } from '../features/chat/LiveMarker.js';
+import { liveText, type LiveSessions } from '../features/chat/liveSessions.js';
+import { LiveDot } from '../features/chat/LiveMarker.js';
 import type { Feature, WorkspaceStatus } from '../types.js';
 import { RepositoriesPanel, RepositoriesToggle } from './WorkspaceRepositories.js';
 import { SidebarResizeHandle } from './SidebarResizeHandle.js';
@@ -61,7 +61,7 @@ import { PrepareRepoDialog } from '../features/worktrees/PrepareRepoDialog.js';
 import { useWorkspaceRepositories } from '../lib/api/queries.js';
 import { useWorktreeNavigationState } from '../features/worktrees/worktreeStore.js';
 import { useSidebarWidth } from '../features/worktrees/sidebarWidth.js';
-import { isArchivedWorkspace, recentWorkspaces, sortWorkspaces, workspacesForList, type WorkspaceSortOption } from './workspaceList.js';
+import { isArchivedWorkspace, sortWorkspaces, workspacesForList, type WorkspaceSortOption } from './workspaceList.js';
 import { isTypingTarget } from './typingTarget.js';
 import { isCodeWindowOpen } from '../features/workspace-shell/codeWindowOpen.js';
 
@@ -104,6 +104,95 @@ export interface AppSidebarProps {
   inSheet?: boolean;
 }
 
+/** A labelled card action: 24 px tall, 12 px words (the `xs` size is 11 px). */
+const CARD_ACTION = 'text-xs font-normal';
+const PINNED_HINT = 'Kept at the top while you work in it. Alt+↑/↓ moves between these.';
+const UNPIN_HINT = 'Stop keeping it at the top. Nothing is closed or stopped.';
+
+function SidebarWorkspaceCard({ workspace, title, selected, to, tab, shortcut, thread, live, questions, question, changed,
+  onSelect, onResume, onUnpin, onKeyDown, children }: {
+  workspace: Feature;
+  title: string;
+  selected: boolean;
+  to: string;
+  tab?: string;
+  shortcut?: string;
+  thread?: ThreadSummary;
+  live?: LiveSessions;
+  questions: number;
+  question?: string;
+  changed: number;
+  onSelect: () => void;
+  onResume: () => void;
+  onUnpin?: () => void;
+  onKeyDown?: (event: React.KeyboardEvent) => void;
+  children?: ReactNode;
+}) {
+  const id = useId();
+  const card = useRef<HTMLDivElement>(null);
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    const element = card.current;
+    if (!element || shown || workspace.archivedAt) return;
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) {
+        setShown(true);
+        observer.disconnect();
+      }
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [shown, workspace.archivedAt]);
+  const plan = usePlanFile(workspace.archivedAt ? null : workspace.branchName,
+    selected || tab ? 'live' : shown ? 'first-show' : 'cache-only');
+  const status = workspaceStatusLine(plan.data, { error: plan.isError, questions, question, live, chatOpen: Boolean(tab) });
+  const { branchName, repos, archivedAt } = workspace;
+  const repoCount = `${repos.length} ${repos.length === 1 ? 'repo' : 'repos'}`;
+  const detail = [branchName, repoCount, ...repos, shortcut].filter(Boolean).join(' · ');
+  return (
+    <div ref={card} className={cn('group relative rounded-card border bg-card px-2.5 py-2 text-xs hover:border-border-hover',
+      selected ? 'border-primary bg-primary/10' : 'border-border')}>
+      <Tooltip>
+        <TooltipTrigger render={<Link to={to} onClick={onSelect} onKeyDown={onKeyDown}
+          data-sidebar-workspace={branchName} data-sidebar-session={tab} aria-label={title} aria-describedby={tab ? `${id} ${id}-pin` : id}
+          aria-keyshortcuts={tab ? 'Delete' : undefined} aria-current={selected ? 'page' : undefined}
+          className="block rounded-sm focus-visible:outline-2 focus-visible:outline-ring" />}>
+          <span className="flex min-w-0 items-center gap-1.5">
+            {live && <LiveDot state={live.state} className={live.state === 'working' || live.state === 'idle' ? 'bg-running!' : undefined} />}
+            <span className="min-w-0 line-clamp-2 wrap-anywhere text-sm font-semibold" title={title}>{title}</span>
+            {tab && <span id={`${id}-pin`} role="img" aria-label={PINNED_HINT} title={PINNED_HINT} className="inline-flex shrink-0 text-muted-foreground"><Pin size={12} aria-hidden="true" /></span>}
+          </span>
+          <span id={id} className="block">
+            <span className={cn('block text-muted-foreground', question && 'truncate')} title={question && status}>{archivedAt ? 'Archived' : status.split(/\r?\n/, 1)[0]}</span>
+            {tab ? (
+              <span className="block truncate text-muted-foreground" title={thread?.fullGoal || repoCount}>{thread?.goal || repoCount}</span>
+            ) : (
+              <span className="sr-only">{title !== branchName && `${branchName} · `}{repoCount}</span>
+            )}
+            {changed > 0 && <span className="block text-warning-foreground">{changed} {changed === 1 ? 'file' : 'files'} to review</span>}
+          </span>
+        </TooltipTrigger>
+        <TooltipPopup side="right" className="max-w-64 wrap-anywhere">{detail}</TooltipPopup>
+      </Tooltip>
+      {/* The bottom padding (8 px) and a status line (at least 16 px) keep the overlay clear of the title. */}
+      {(!archivedAt || onUnpin || children) && <div className={cn('flex h-6 items-center gap-1.5',
+        selected ? 'mt-1.5' : [
+          'absolute inset-x-0 bottom-0 rounded-b-card bg-card px-2.5 pointer-events-none opacity-0',
+          'group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100',
+          '[@media(hover:none)]:static [@media(hover:none)]:mt-1.5 [@media(hover:none)]:px-0 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100',
+        ])}>
+        {!archivedAt && <Button size="xs" variant="outline" className={CARD_ACTION} aria-label={`Resume chat for ${title}`} title="Resume chat: open this workspace's AI session" onClick={onResume}>
+          Resume chat
+        </Button>}
+        {onUnpin && <Button size="xs" variant="outline" className={CARD_ACTION} aria-label={`Unpin ${title}`} title={UNPIN_HINT} onClick={onUnpin}>
+          Unpin
+        </Button>}
+        {children && <span className="ml-auto inline-flex">{children}</span>}
+      </div>}
+    </div>
+  );
+}
+
 function SidebarContents({
   appVersion,
   workspaces = [],
@@ -141,46 +230,40 @@ function SidebarContents({
   const activeBranch = activeWorkspace?.branchName;
   useEffect(() => { setRepositoriesOpen(false); }, [activeBranch]);
 
-  // Closing a session from the list hands keyboard focus to its neighbour, so it is not dropped on the page.
-  const closeSession = useCallback((branchName: string) => {
+  // Unpinning from the list hands keyboard focus to the neighbouring pinned workspace.
+  const unpinWorkspace = useCallback((branchName: string) => {
     const next = sessionToFocusAfterClose(openTabs, branchName);
     if (activeWorkspace?.branchName === branchName || activeWorkspace?.id === branchName) {
       setRepositoriesOpen(false);
     }
     removeTab(branchName);
-    if (next) requestAnimationFrame(() => focusSessionLink(next));
+    requestAnimationFrame(() => {
+      if (next && focusSessionLink(next)) return;
+      document.querySelector<HTMLElement>(`[data-sidebar-workspace="${CSS.escape(branchName)}"]`)?.focus();
+    });
   }, [openTabs, removeTab, activeWorkspace?.branchName, activeWorkspace?.id]);
-  const closeOnDelete = useCallback((event: React.KeyboardEvent, branchName: string) => {
+  const unpinOnDelete = useCallback((event: React.KeyboardEvent, branchName: string) => {
     if (event.key !== 'Delete') return;
     event.preventDefault();
-    closeSession(branchName);
-  }, [closeSession]);
+    unpinWorkspace(branchName);
+  }, [unpinWorkspace]);
   // Where a CLI is running, for the markers and status lines.
-  const { live: liveSessions, now: liveNow } = useLiveSessions();
+  const { live: liveSessions, assistants: liveAssistants, now: liveNow } = useLiveSessions();
+  const assistantInWorkspace = ({ branchName, id }: Feature) => liveAssistants.get(branchName) ?? liveAssistants.get(id);
+  const workspacesWithAi = workspaces.filter(assistantInWorkspace).length;
   // What the browser's terminals report that the server cannot: stopped or disconnected, and output nobody has seen.
   const activity = useSessionActivity();
   // What each AI is waiting for: the first line of its question, until it is answered.
   const { open: openQuestions } = useChatAttention();
   const questions = useMemo(() => new Map(openQuestions.map((request) => [request.workspaceId, request.message.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? ''] as const)), [openQuestions]);
-  const questionOf = (workspace: Feature) => workspace.archivedAt
-    ? undefined
-    : questions.get(workspace.branchName) ?? questions.get(workspace.id);
-  // The plan questions that wait, as the Overview cards count them (one shared request with the Overview), read while
-  // the window is being looked at, and again as soon as a chat question comes or goes, so both count it together.
+  // Home and the sidebar share the question summary and the live chat fallback.
   const windowAttentive = useWindowAttentive();
   const activeIds = useMemo(() => workspaces.filter((workspace) => !workspace.archivedAt).map((workspace) => workspace.branchName), [workspaces]);
   const needs = useNeedsYou(activeIds, { enabled: windowAttentive });
-  const questionCounts = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const { workspaceId } of openQuestions) counts.set(workspaceId, (counts.get(workspaceId) ?? 0) + 1);
-    for (const workspace of needs.data?.workspaces ?? []) {
-      counts.set(workspace.workspaceId, Math.max(counts.get(workspace.workspaceId) ?? 0, waitingQuestionCount(workspace)));
-    }
-    return counts;
-  }, [openQuestions, needs.data]);
+  const questionStatus = useWorkspaceQuestionStatus(needs.data?.workspaces, openQuestions);
   const now = useClockTick();
   const statusOf = (branch: string, id = branch) => workspacePlaceStatus(
-    places.get(branch), questionCounts.get(branch) ?? questionCounts.get(id) ?? 0,
+    places.get(branch), questionStatus(branch, id).count,
     liveSessions.get(branch)?.state === 'working' || liveSessions.get(id)?.state === 'working', now,
   );
 
@@ -198,19 +281,16 @@ function SidebarContents({
   }, [activeBranch, onScreenArchived]);
   const archivedCount = useMemo(() => workspaces.filter((w) => w.archivedAt).length, [workspaces]);
   const activeCount = workspaces.length - archivedCount;
-  const [sessionsExpanded, setSessionsExpanded] = useState(true);
   const [workspacesExpanded, setWorkspacesExpanded] = useState(true);
   const prevSearchRef = useRef(search);
   useEffect(() => {
     const prev = prevSearchRef.current.trim();
     const curr = search.trim();
     if (curr && curr !== prev) {
-      setSessionsExpanded(true);
       setWorkspacesExpanded(true);
     }
     prevSearchRef.current = search;
   }, [search]);
-  const isSessionsListOpen = sessionsExpanded;
   const isWorkspacesListOpen = workspacesExpanded;
   const [appearanceExpanded, setAppearanceExpanded] = useState(false);
 
@@ -221,6 +301,7 @@ function SidebarContents({
   const docked = !inSheet && isDocked && !narrow;
   const railShown = !inSheet && !docked;
   const [sheetOpen, setSheetOpen] = useState(false);
+  const chatThreads = useChatThreads(workspaces, shouldReadThreads({ sidebarExpanded: !railShown || sheetOpen, windowAttentive }));
   const railButton = useRef<HTMLButtonElement>(null);
   // Where focus goes back to when the sheet closes: whatever opened it, else the rail's button.
   const sheetOpener = useRef<HTMLElement | null>(null);
@@ -248,11 +329,6 @@ function SidebarContents({
   // The width the person dragged it to. The rail and the phone's sheet keep their own, so it applies to the docked sidebar and the sheet.
   const { width: sidebarWidth, setWidth: setSidebarWidth, reset: resetSidebarWidth } = useSidebarWidth();
   const [resizingSidebar, setResizingSidebar] = useState(false);
-
-  // The sidebar is the only place that shows what each open chat is working on, so it reads that: while the full list
-  // is showing, docked or open as a sheet (the rail shows no summaries), and the window is being looked at. A closed
-  // sheet is not mounted.
-  const chatThreads = useChatThreads(workspaces, shouldReadThreads({ sidebarExpanded: !railShown || sheetOpen, windowAttentive }));
 
   const liveRepositories = useWorkspaceRepositories(activeWorkspace?.branchName ?? null);
   const [preparingRepo, setPreparingRepo] = useState<string | null>(null);
@@ -289,26 +365,21 @@ function SidebarContents({
     () => sortWorkspaces(listedWorkspaces, sortBy, places, workspaceStatuses, customTitles),
     [listedWorkspaces, sortBy, places, workspaceStatuses, customTitles],
   );
-  const recent = search.trim() ? [] : recentWorkspaces(listedWorkspaces, places, 8);
-
-  const filteredOpenTabs = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return openTabs;
-    return openTabs.filter((tab) => {
-      const ws = workspaces.find((w) => w.branchName === tab || w.id === tab);
-      const label = ws ? workspaceTitle(ws, customTitles?.[ws.branchName]?.title) : tab;
-      const desc = ws?.description ?? '';
-      const repos = ws?.repos?.join(' ') ?? '';
-      return `${label} ${ws?.name ?? ""} ${tab} ${desc} ${repos}`.toLowerCase().includes(q);
-    });
-  }, [openTabs, search, workspaces, customTitles]);
-
-  const otherWorkspaces = useMemo(() => {
-    return filteredWorkspaces.filter((w) => !openTabs.includes(w.branchName) && !openTabs.includes(w.id));
-  }, [filteredWorkspaces, openTabs]);
-
-  const shownWorkspaces = (sortBy === 'opened-desc' ? otherWorkspaces : runningFirst(otherWorkspaces, liveSessions))
-    .slice(0, visibleWorkspaceCount);
+  const tabOrder = new Map(openTabs.map((tab, index) => [tab, index]));
+  const tabIndexOf = (workspace: Feature) => Math.min(
+    tabOrder.get(workspace.branchName) ?? openTabs.length,
+    tabOrder.get(workspace.id) ?? openTabs.length,
+  );
+  // The Archived filter switches the workspace list, but open chats remain reachable in the same list.
+  const openWorkspaces = showArchived && !search.trim()
+    ? workspaces.filter(workspace => !workspace.archivedAt && tabIndexOf(workspace) < openTabs.length)
+    : [];
+  const orderedWorkspaces = [...openWorkspaces, ...filteredWorkspaces].sort((a, b) => tabIndexOf(a) - tabIndexOf(b));
+  const listedCount = Math.max(visibleWorkspaceCount, openTabs.length);
+  const shownWorkspaces = orderedWorkspaces.slice(0, listedCount);
+  // A workspace opened from Jump to can be past the first page of a custom sort.
+  const activeListedIndex = activeWorkspace ? orderedWorkspaces.indexOf(activeWorkspace) : -1;
+  if (activeListedIndex >= listedCount) shownWorkspaces.push(orderedWorkspaces[activeListedIndex]!);
 
   const linkClass = (active: boolean) =>
     cn(
@@ -399,7 +470,7 @@ function SidebarContents({
                           <Link
                             to={getSwitchRoute(ws ?? { branchName: tab })}
                             onClick={() => onSelectWorkspace?.(tab)}
-                            onKeyDown={(event) => closeOnDelete(event, tab)}
+                            onKeyDown={(event) => unpinOnDelete(event, tab)}
                             data-sidebar-session={tab}
                             aria-keyshortcuts="Delete"
                             aria-current={isSelected ? 'page' : undefined}
@@ -434,17 +505,17 @@ function SidebarContents({
                         onClick={(e) => {
                           e.preventDefault();
                           e.stopPropagation();
-                          closeSession(tab);
+                          unpinWorkspace(tab);
                         }}
-                        aria-label={`Close session ${label}`}
-                        title={`Close session ${label}`}
+                        aria-label={`Unpin ${label}`}
+                        title={UNPIN_HINT}
                         className={cn(
-                          'group/close absolute -left-2 -top-3 z-20 grid size-6 place-items-center rounded-full text-muted-foreground transition-opacity hover:text-destructive focus-visible:opacity-100 focus-visible:outline-none group-hover:opacity-100 group-focus-within:opacity-100 cursor-pointer',
+                          'group/unpin absolute -left-2 -top-3 z-20 grid size-6 place-items-center rounded-full text-muted-foreground transition-opacity hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none group-hover:opacity-100 group-focus-within:overflow-visible group-focus-within:opacity-100 cursor-pointer',
                           isSelected ? 'opacity-90' : 'opacity-0'
                         )}
                       >
                         {/* The button is 24 px for the pointer; the circle you see stays small. */}
-                        <span className="grid size-4 place-items-center rounded-full border border-border bg-card shadow-xs group-focus-visible/close:ring-2 group-focus-visible/close:ring-ring group-focus-visible/close:ring-offset-1 group-focus-visible/close:ring-offset-card"><X size={10} aria-hidden="true" /></span>
+                        <span className="grid size-4 place-items-center rounded-full border border-border bg-card shadow-xs group-focus-visible/unpin:ring-2 group-focus-visible/unpin:ring-ring group-focus-visible/unpin:ring-offset-1 group-focus-visible/unpin:ring-offset-card"><PinOff size={10} aria-hidden="true" /></span>
                       </button>
                     </div>
                   );
@@ -568,244 +639,13 @@ function SidebarContents({
               </NavLink>
             </div>
 
-            {recent.length > 0 && (
-              <section aria-label="Recent workspaces" className="border-t border-border/60 pt-2">
-                <h2 className="px-2 pb-1 text-xs font-semibold text-muted-foreground">Recent</h2>
-                <ul className="space-y-0.5">
-                  {recent.map((workspace) => {
-                    const name = titleOf(workspace);
-                    const selected = currentWsId === workspace.branchName || currentWsId === workspace.id;
-                    return (
-                      <li key={workspace.branchName}>
-                        <Link
-                          to={questionOf(workspace) !== undefined ? chatPath(workspace.branchName) : getSwitchRoute(workspace)}
-                          onClick={() => onSelectWorkspace?.(workspace.branchName)}
-                          aria-current={selected ? 'page' : undefined}
-                          className={cn('block min-h-6 rounded-md px-2 py-1.5 hover:bg-accent', selected && 'bg-primary/10')}
-                        >
-                          <span className="line-clamp-2 wrap-anywhere text-sm font-medium leading-snug" title={name}>{name}</span>
-                          <span className="block truncate text-xs text-muted-foreground">
-                            {name !== workspace.branchName && <><span className="font-mono" title={workspace.branchName}>{workspace.branchName}</span>{' · '}</>}
-                            {statusOf(workspace.branchName, workspace.id)}
-                          </span>
-                        </Link>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </section>
-            )}
-
-            {/* Filter Search & Sort */}
-            <div className="pt-2 border-t border-border/60">
-              <div className="flex items-center gap-1 mb-1">
-                <div className="relative flex-1">
-                  <Search size={11} className="absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none z-10" />
-                  <input
-                    type="text"
-                    value={search}
-                    onChange={(e) => { setSearch(e.target.value); setVisibleWorkspaceCount(30); }}
-                    placeholder="Filter..."
-                    className="w-full rounded-md border border-border/60 bg-muted/30 pl-6 pr-6 py-1 text-xs text-foreground placeholder:text-muted-foreground/60 focus:bg-background focus:outline-hidden focus:ring-1 focus:ring-primary"
-                  />
-                  {search && (
-                    <button
-                      type="button"
-                      onClick={() => setSearch('')}
-                      className="absolute right-0 top-1/2 grid size-6 -translate-y-1/2 place-items-center text-xs text-muted-foreground hover:text-foreground cursor-pointer"
-                      aria-label="Clear filter"
-                    >
-                      ✕
-                    </button>
-                  )}
-                </div>
-
-                <Menu>
-                  <MenuTrigger
-                    aria-label="Sort workspaces"
-                    className="inline-flex size-6 items-center justify-center rounded-md border border-border/60 bg-muted/30 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors cursor-pointer"
-                  >
-                    <ArrowUpDown size={11} />
-                  </MenuTrigger>
-                  <MenuPopup side="bottom" align="end" className="w-40 text-xs">
-                    {(Object.keys(sortLabelMap) as WorkspaceSortOption[]).map((key) => (
-                      <MenuItem key={key} onClick={() => { setSortBy(key); setVisibleWorkspaceCount(30); }} className="flex items-center justify-between">
-                        <span>{sortLabelMap[key]}</span>
-                        {sortBy === key && <Check size={12} className="text-primary" />}
-                      </MenuItem>
-                    ))}
-                  </MenuPopup>
-                </Menu>
-              </div>
-            </div>
-
-            {/* Open Sessions Section */}
-            {openTabs.length > 0 && (
-              <div className="pt-2 border-t border-border/60">
-                <button
-                  type="button"
-                  onClick={() => setSessionsExpanded((open) => !open)}
-                  aria-expanded={isSessionsListOpen}
-                  className="flex min-h-6 w-full items-center justify-between pb-1.5 px-1 text-left rounded hover:bg-accent/40 transition-colors group cursor-pointer"
-                >
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <ChevronDown
-                      size={12}
-                      className={cn('shrink-0 text-muted-foreground transition-transform duration-200', !isSessionsListOpen && '-rotate-90')}
-                    />
-                    <span className="text-xs font-medium text-muted-foreground group-hover:text-foreground transition-colors">
-                      Open Sessions
-                    </span>
-                    <span className="text-xs font-mono text-muted-foreground [@media(hover:none)]:hidden">
-                      ({cycleKeysLabel(apple)})
-                    </span>
-                  </div>
-                  <span className="text-xs font-mono text-muted-foreground bg-muted/60 px-1.5 py-0.2 rounded-full shrink-0">
-                    {search.trim() ? filteredOpenTabs.length : openTabs.length}
-                  </span>
-                </button>
-                {isSessionsListOpen && (
-                  <div className="flex flex-col gap-1" role="group" aria-label="Open sessions list">
-                    {filteredOpenTabs.length === 0 ? (
-                      <div className="px-2 py-2 text-center text-xs text-muted-foreground italic">
-                        No open sessions match
-                      </div>
-                    ) : (
-                      filteredOpenTabs.map((tab, idx) => {
-                      const ws = workspaces.find((w) => w.branchName === tab || w.id === tab);
-                      const isSelected = currentWsId === tab || activeWsId === tab;
-                      const live = liveSessions.get(tab);
-                      const question = questions.get(tab);
-                      const thread = chatThreads.summaries.get(tab);
-                      const needsYou = question !== undefined ? 'Waiting for you' : thread?.tone === 'needs' ? thread.label : '';
-                      const line = question || thread?.goal || '';
-                      const st = workspaceStatuses[tab];
-                      const hasChanges = Boolean(st && st.changedFiles > 0);
-                      const label = ws ? workspaceTitle(ws, customTitles?.[ws.branchName]?.title) : tab;
-                      const shortcutNum = idx < 9 ? idx + 1 : null;
-                      const showRepositories = isSelected && repositoriesOpen && Boolean(activeWorkspace);
-
-                      return (
-                        <div key={`open-session-${tab}`}>
-                          <div
-                            className={cn(
-                              'group relative flex items-start gap-1 rounded-lg px-2.5 pb-2.5 pt-1.5 text-xs transition-colors border',
-                              isSelected
-                                ? 'bg-primary/10 text-foreground border-primary/30 font-semibold shadow-2xs pl-3'
-                                : 'text-muted-foreground hover:bg-accent/60 hover:text-foreground border-transparent'
-                            )}
-                          >
-                            {isSelected && (
-                              <span className="absolute left-0 top-1.5 bottom-1.5 w-1 rounded-r bg-primary" aria-hidden="true" />
-                            )}
-                            <Link
-                              to={getSwitchRoute(ws ?? { branchName: tab })}
-                              onClick={() => onSelectWorkspace?.(tab)}
-                              onKeyDown={(event) => closeOnDelete(event, tab)}
-                              data-sidebar-session={tab}
-                              aria-keyshortcuts="Delete"
-                              aria-current={isSelected ? 'page' : undefined}
-                              className="flex min-w-0 flex-1 flex-col gap-0.5 [@media(hover:none)]:pr-20"
-                            >
-                              {/* The name is what tells sessions apart, so it takes the room and wraps to a second line before
-                                  it is cut. The row's buttons float over its corner on hover instead of taking width from it. */}
-                              <div className="flex items-start gap-1.5 min-w-0">
-                                {isSelected ? (
-                                  <span className="mt-[3px] size-2 shrink-0 rounded-full bg-primary" aria-hidden="true" />
-                                ) : (
-                                  <FolderGit2 size={13} className="mt-px shrink-0 text-muted-foreground" />
-                                )}
-                                <span className={cn('min-w-0 flex-1 break-words line-clamp-2 font-medium leading-snug', isSelected ? 'text-foreground' : 'text-foreground/90')} title={label}>
-                                  {label}
-                                </span>
-                                <ActivityDots activity={activity[tab]} className="mt-[5px]" />
-                                {shortcutNum && (
-                                  <span className="shrink-0 text-xs font-mono font-normal text-muted-foreground bg-muted/60 px-1 py-0.2 rounded [@media(hover:none)]:hidden" title={`Shortcut: ${modifierName}+${shortcutNum}`}>
-                                    {jumpKeyLabel(shortcutNum, apple)}
-                                  </span>
-                                )}
-                                {live && (
-                                  <span className="mt-[3px] shrink-0">
-                                    <LiveDot state={live.state} title={liveText(live, liveNow)} />
-                                  </span>
-                                )}
-                              </div>
-                              <span className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground pr-20">
-                                {question ? (
-                                  <span className="truncate font-medium text-[var(--state-needs)]" title={question}>
-                                    <span className="sr-only">Waiting for you: </span>{question}
-                                  </span>
-                                ) : line || needsYou ? (
-                                  <>
-                                    {needsYou && <span className="state-chip shrink-0 text-xs!" data-tone="needs">{needsYou}</span>}
-                                    {line && <span className="truncate" title={line}>{line}</span>}
-                                  </>
-                                ) : (
-                                  <>
-                                    {ws && label !== ws.branchName && <span className="truncate font-mono" title={ws.branchName}>{ws.branchName}</span>}
-                                    <span className="shrink-0 whitespace-nowrap">{ws?.repos.length ?? 0} {ws?.repos.length === 1 ? 'repo' : 'repos'}</span>
-                                  </>
-                                )}
-                                {hasChanges && <span className="shrink-0 whitespace-nowrap text-warning-foreground font-semibold">• ±{st!.changedFiles}</span>}
-                              </span>
-                            </Link>
-                            {/* Action controls for the session: On the active session, controls are clearly discoverable
-                                and accessible. RepositoriesToggle sits to the left of the close button, keeping the close 'X'
-                                consistently anchored at the far right. */}
-                            <div className={cn(
-                              'absolute bottom-0.5 right-1.5 z-10 flex items-center gap-1 rounded-md bg-popover px-0.5 shadow-xs ring-1 ring-border/60 transition-opacity',
-                              isSelected
-                                ? 'opacity-100'
-                                : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100',
-                            )}>
-                              {isSelected && activeWorkspace && (
-                                <RepositoriesToggle branch={tab} open={repositoriesOpen} needsPreparing={needsPreparing} branchChanged={branchChanged} onToggle={() => setRepositoriesOpen((open) => !open)} />
-                              )}
-                              {!ws?.archivedAt && (
-                                <button
-                                  type="button"
-                                  onClick={() => openCli(tab)}
-                                  className="inline-flex size-6 items-center justify-center rounded hover:bg-background text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary cursor-pointer"
-                                  title={`Resume CLI chat for ${tab}`}
-                                  aria-label={`Resume CLI chat for ${tab}`}
-                                >
-                                  <History size={12} aria-hidden="true" />
-                                </button>
-                              )}
-                              {live && <LiveMarker live={live} now={liveNow} />}
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.preventDefault();
-                                  e.stopPropagation();
-                                  closeSession(tab);
-                                }}
-                                aria-label={`Close session ${label}`}
-                                title={`Close session ${label}`}
-                                className="inline-flex size-6 items-center justify-center rounded hover:bg-destructive/10 focus-visible:outline-2 focus-visible:outline-primary hover:text-destructive text-muted-foreground cursor-pointer shrink-0"
-                              >
-                                <X size={12} />
-                              </button>
-                            </div>
-                          </div>
-                          {showRepositories && activeWorkspace && (
-                            <RepositoriesPanel groups={repoGroups} archived={Boolean(activeWorkspace.archivedAt)} onPrepare={setPreparingRepo} />
-                          )}
-                        </div>
-                      );
-                    }))}
-                  </div>
-                )}
-              </div>
-            )}
-
             {/* Workspaces Section */}
-            <div className="pt-2 border-t border-border/60">
+            <section aria-label="Workspace list" className="pt-2 border-t border-border/60">
               <button
                 type="button"
                 onClick={() => setWorkspacesExpanded((open) => !open)}
                 aria-expanded={isWorkspacesListOpen}
-                className="flex min-h-6 w-full items-center justify-between pb-1.5 px-1 text-left rounded hover:bg-accent/40 transition-colors group cursor-pointer"
+                className="flex min-h-6 w-full items-center gap-1.5 pb-1.5 px-1 text-left rounded hover:bg-accent/40 transition-colors group cursor-pointer"
               >
                 <div className="flex items-center gap-1.5 min-w-0">
                   <ChevronDown
@@ -813,16 +653,56 @@ function SidebarContents({
                     className={cn('shrink-0 text-muted-foreground transition-transform duration-200', !isWorkspacesListOpen && '-rotate-90')}
                   />
                   <span className="text-xs font-medium text-muted-foreground group-hover:text-foreground transition-colors">
-                    {showArchived && !search.trim() ? 'Archived workspaces' : 'Workspaces'}
+                    Workspaces
                   </span>
                 </div>
                 <span className="text-xs font-mono text-muted-foreground bg-muted/60 px-1.5 py-0.2 rounded-full shrink-0">
-                  {otherWorkspaces.length}
+                  {workspaces.length}
                 </span>
+                <span className="text-xs text-muted-foreground">· {workspacesWithAi ? `${workspacesWithAi} AI working` : 'no AI running'}</span>
               </button>
 
               {isWorkspacesListOpen && (
                 <>
+                  <div className="flex items-center gap-1 mb-1">
+                    <div className="relative flex-1">
+                      <Search size={11} className="absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none z-10" />
+                      <input
+                        type="text"
+                        value={search}
+                        onChange={(e) => { setSearch(e.target.value); setVisibleWorkspaceCount(30); }}
+                        placeholder="Filter..."
+                        className="w-full rounded-md border border-border/60 bg-muted/30 pl-6 pr-6 py-1 text-xs text-foreground placeholder:text-muted-foreground/60 focus:bg-background focus:outline-hidden focus:ring-1 focus:ring-primary"
+                      />
+                      {search && (
+                        <button
+                          type="button"
+                          onClick={() => setSearch('')}
+                          className="absolute right-0 top-1/2 grid size-6 -translate-y-1/2 place-items-center text-xs text-muted-foreground hover:text-foreground cursor-pointer"
+                          aria-label="Clear filter"
+                        >
+                          ✕
+                        </button>
+                      )}
+                    </div>
+
+                    <Menu>
+                      <MenuTrigger
+                        aria-label="Sort workspaces"
+                        className="inline-flex size-6 items-center justify-center rounded-md border border-border/60 bg-muted/30 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors cursor-pointer"
+                      >
+                        <ArrowUpDown size={11} />
+                      </MenuTrigger>
+                      <MenuPopup side="bottom" align="end" className="w-40 text-xs">
+                        {(Object.keys(sortLabelMap) as WorkspaceSortOption[]).map((key) => (
+                          <MenuItem key={key} onClick={() => { setSortBy(key); setVisibleWorkspaceCount(30); }} className="flex items-center justify-between">
+                            <span>{sortLabelMap[key]}</span>
+                            {sortBy === key && <Check size={12} className="text-primary" />}
+                          </MenuItem>
+                        ))}
+                      </MenuPopup>
+                    </Menu>
+                  </div>
                   {/* Which list. At the top, where both ways are always in view, so no list can hide the way to the other.
                       A search ignores it and looks through both. */}
                   {(archivedCount > 0 || showArchived) && (
@@ -843,112 +723,54 @@ function SidebarContents({
                       ))}
                     </div>
                   )}
-                  {/* Workspaces Rows */}
-                  <div data-sidebar-workspaces="" className="flex flex-col gap-1">
-                    {workspacesLoading && workspaces.length === 0 ? (
-                      <div className="px-2 py-3 text-center text-xs text-muted-foreground italic">
-                        Loading workspaces...
-                      </div>
-                    ) : otherWorkspaces.length === 0 ? (
-                      <div className="px-2 py-3 text-center text-xs text-muted-foreground italic">
-                        {search.trim() ? 'No workspaces match' : showArchived ? 'No archived workspaces' : 'No active workspaces'}
-                      </div>
-                    ) : (
-                      shownWorkspaces.map((w, index) => {
-                        const isSelected = currentWsId === w.branchName || currentWsId === w.id || activeWsId === w.branchName || activeWsId === w.id;
-                        const live = liveSessions.get(w.branchName);
-                        const title = titleOf(w);
-                        const startsRunning = sortBy !== 'opened-desc' && Boolean(live) && index === 0;
-                        const endsRunning = sortBy !== 'opened-desc' && !live && index > 0 && liveSessions.has(shownWorkspaces[index - 1]!.branchName);
-                        const st = workspaceStatuses[w.branchName];
-                        const hasChanges = Boolean(st && st.changedFiles > 0);
-                        // A workspace with an open chat or a running CLI says what the AI asks while it waits, else what the
-                        // chat is working on, and when it needs you.
-                        const thread = chatThreads.summaries.get(w.branchName);
-                        const question = questionOf(w);
-                        const needsYou = question !== undefined ? 'Waiting for you' : thread?.tone === 'needs' ? thread.label : '';
-                        const line = question || thread?.goal || '';
-                        const showRepositories = isSelected && repositoriesOpen && Boolean(activeWorkspace);
-
-                        return (
-                          <div key={w.id}>
-                          {startsRunning && <p className="px-2.5 pb-1 text-xs font-medium text-muted-foreground">Running now</p>}
-                          {endsRunning && <div aria-hidden="true" className="mx-2.5 mb-2 mt-1 border-t border-border/70" />}
-                          <div
-                            className={cn(
-                              'group flex items-start gap-1 rounded-md px-2.5 py-1.5 text-xs transition-colors border',
-                              isSelected
-                                ? 'bg-accent text-foreground font-medium border-border/70 shadow-2xs'
-                                : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground border-transparent'
-                            )}
-                          >
-                            <Link
-                              to={question !== undefined ? chatPath(w.branchName) : getSwitchRoute(w)}
-                              data-sidebar-workspace={w.branchName}
-                              onClick={() => onSelectWorkspace?.(w.branchName)}
-                              aria-current={isSelected ? 'page' : undefined}
-                              className="flex min-w-0 flex-1 flex-col gap-0.5"
-                            >
-                              <span className="break-words line-clamp-2 font-medium leading-snug text-foreground" title={title}>
-                                {title}
-                              </span>
-                              <span className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-                                {question ? (
-                                  // The dot beside the row already says it waits, so the room goes to what it asks.
-                                  <span className="truncate font-medium text-[var(--state-needs)]" title={question}><span className="sr-only">Waiting for you: </span>{question}</span>
-                                ) : line || needsYou ? (
-                                  <>
-                                    {needsYou && <span className="state-chip shrink-0 text-xs!" data-tone="needs">{needsYou}</span>}
-                                    {line && <span className="truncate" title={line}>{line}</span>}
-                                  </>
-                                ) : (
-                                  <>
-                                    {title !== w.branchName && <span className="truncate font-mono" title={w.branchName}>{w.branchName}</span>}
-                                    {title === w.branchName && w.description && <span className="truncate" title={w.description}>{w.description}</span>}
-                                    <span className="shrink-0 whitespace-nowrap">{w.repos.length} {w.repos.length === 1 ? 'repo' : 'repos'}</span>
-                                  </>
-                                )}
-                                {w.archivedAt && <span className="font-semibold">archived</span>}
-                                {hasChanges && <span className="shrink-0 whitespace-nowrap text-warning-foreground font-semibold">• ±{st!.changedFiles}</span>}
-                              </span>
-                              {live && <span className="sr-only">{liveText(live, liveNow)}</span>}
-                            </Link>
-                            <div className="flex items-center gap-1 shrink-0">
-                              {isSelected && activeWorkspace && (
-                                <RepositoriesToggle branch={w.branchName} open={repositoriesOpen} needsPreparing={needsPreparing} branchChanged={branchChanged} onToggle={() => setRepositoriesOpen((open) => !open)} />
-                              )}
-                              {!w.archivedAt && (
-                                <button
-                                  type="button"
-                                  onClick={() => openCli(w.branchName)}
-                                  className="grid size-6 place-items-center rounded hover:bg-background text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
-                                  title={`Resume CLI chat for ${w.branchName}`}
-                                  aria-label={`Resume CLI chat for ${w.branchName}`}
-                                >
-                                  <History size={12} aria-hidden="true" />
-                                </button>
-                              )}
-                              {/* Only where a CLI runs. Uncommitted changes are the ± count beside the name. */}
-                              {live && <LiveMarker live={live} now={liveNow} />}
-                            </div>
-                          </div>
-                          {showRepositories && activeWorkspace && (
-                            <RepositoriesPanel groups={repoGroups} archived={Boolean(activeWorkspace.archivedAt)} onPrepare={setPreparingRepo} />
+                  <div data-sidebar-workspaces="" className="flex flex-col gap-1.5">
+                    {workspacesLoading && !workspaces.length && <p className="p-2 text-center text-xs text-muted-foreground">Loading workspaces...</p>}
+                    {!workspacesLoading && !shownWorkspaces.length && <p className="p-2 text-center text-xs text-muted-foreground">
+                      {search.trim() ? 'No workspaces match' : showArchived ? 'No archived workspaces' : 'No active workspaces'}
+                    </p>}
+                    {shownWorkspaces.map(workspace => {
+                      const { branchName, id } = workspace;
+                      const selected = currentWsId === branchName || currentWsId === id;
+                      const tabIndex = tabIndexOf(workspace);
+                      const tab = openTabs[tabIndex];
+                      const { count, inChat, question } = questionStatus(branchName, id);
+                      return <div key={id}>
+                        <SidebarWorkspaceCard
+                          workspace={workspace} title={titleOf(workspace)} selected={selected}
+                          to={!workspace.archivedAt && inChat ? chatPath(branchName) : getSwitchRoute(workspace)}
+                          tab={tab} shortcut={tab ? [
+                            tabIndex < 9 ? `${modifierName}+${tabIndex + 1}` : '',
+                            cycleKeysLabel(apple),
+                          ].filter(Boolean).join(' · ') : undefined}
+                          live={assistantInWorkspace(workspace)}
+                          thread={tab ? chatThreads.summaries.get(tab) : undefined}
+                          questions={workspace.archivedAt ? 0 : count}
+                          question={workspace.archivedAt ? undefined : question}
+                          changed={workspaceStatuses[branchName]?.changedFiles ?? 0}
+                          onSelect={() => onSelectWorkspace?.(branchName)}
+                          onResume={() => { openCli(branchName); onSelectWorkspace?.(branchName); }}
+                          onUnpin={tab ? () => unpinWorkspace(tab) : undefined}
+                          onKeyDown={tab ? event => unpinOnDelete(event, tab) : undefined}
+                        >
+                          {selected && activeWorkspace && (
+                            <RepositoriesToggle open={repositoriesOpen} needsPreparing={needsPreparing} branchChanged={branchChanged} onToggle={() => setRepositoriesOpen(open => !open)} />
                           )}
-                          </div>
-                        );
-                      })
-                    )}
+                        </SidebarWorkspaceCard>
+                        {selected && repositoriesOpen && activeWorkspace && (
+                          <RepositoriesPanel groups={repoGroups} archived={Boolean(activeWorkspace.archivedAt)} onPrepare={setPreparingRepo} />
+                        )}
+                      </div>;
+                    })}
                   </div>
-                  {otherWorkspaces.length > visibleWorkspaceCount && (
+                  {orderedWorkspaces.length > shownWorkspaces.length && (
                     <button type="button" className="mt-2 w-full rounded-md px-2 py-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
-                      onClick={() => setVisibleWorkspaceCount((count) => count + 30)}>
-                      Show more workspaces ({otherWorkspaces.length - visibleWorkspaceCount} remaining)
+                      onClick={() => setVisibleWorkspaceCount(listedCount + 30)}>
+                      Show more workspaces ({orderedWorkspaces.length - shownWorkspaces.length} remaining)
                     </button>
                   )}
                 </>
               )}
-            </div>
+            </section>
           </div>
         )}
 
@@ -1071,11 +893,19 @@ export function AppSidebar(props: AppSidebarProps) {
 
   if (!isMobile) return <SidebarContents {...props} />;
 
+  const route = parseWorkspacePath(location.pathname);
+  const artifactWorkspace = route?.section === 'documents'
+    ? props.workspaces?.find(workspace => workspace.branchName === route.workspace || workspace.id === route.workspace)
+    : undefined;
+  const mobileLabel = artifactWorkspace
+    ? `${workspaceTitle(artifactWorkspace, props.customTitles?.[artifactWorkspace.branchName]?.title)} · ${ARTIFACTS_LABEL}`
+    : BRAND_NAME;
+
   return (
     <div className="fixed inset-x-0 top-0 z-40 flex h-12 items-center border-b border-border bg-card px-3 md:hidden">
       <Sheet open={open} onOpenChange={setOpen}>
-        <SheetTrigger className="inline-flex items-center gap-2 rounded-md px-2 py-2 text-sm font-medium" aria-label={props.updateNotice ? `Open navigation, ${props.updateFailed ? 'update needs attention' : 'update available'}` : 'Open navigation'}>
-          <MenuIcon size={20} /> {BRAND_NAME}
+        <SheetTrigger className="inline-flex min-w-0 items-center gap-2 rounded-md px-2 py-2 text-sm font-medium" aria-label={props.updateNotice ? `Open navigation, ${props.updateFailed ? 'update needs attention' : 'update available'}` : 'Open navigation'}>
+          <MenuIcon size={20} className="shrink-0" /> <span className="truncate">{mobileLabel}</span>
           {props.updateNotice && <span aria-hidden="true" data-testid="mobile-update-dot" className={`size-2 rounded-full ${props.updateFailed ? 'bg-[var(--state-needs)]' : 'bg-primary'}`} />}
         </SheetTrigger>
         <SheetPopup

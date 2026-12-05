@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures';
-import { node, routeBoard, stepIntoArea, viewAtRest, workspace, workspaceNav } from './boardHelpers';
+import { board, node, routeBoard, stepIntoArea, viewAtRest, workspace, workspaceNav } from './boardHelpers';
 
 const modifiedAt = new Date().toISOString();
 const markdown = (path: string, title: string) => ({ path, title, kind: 'markdown', modifiedAt });
@@ -10,6 +10,7 @@ const items = [
   markdown('CLAUDE.md', workspace.branchName),
   markdown('contextspace-knowledge.md', workspace.branchName),
   markdown('.agents/skills/explain/SKILL.md', 'Explain on the Board'),
+  markdown('.claude/skills/explain/SKILL.md', 'Explain on the Board'),
   markdown('notes/rollout.md', 'Rollout notes'),
 ];
 const recent = {
@@ -44,16 +45,16 @@ test('labels the artifact destination and folds AI files behind human titles', a
   await page.goto('/#/workspaces/demo/documents');
   await expect(workspaceNav(page).getByRole('link', { name: 'Artifacts', exact: true })).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('heading', { name: 'Artifacts', exact: true })).toBeVisible();
-  const fold = page.getByRole('button', { name: 'For the AI', exact: true });
-  const plan = page.getByRole('button', { name: /^Plan .*PLAN\.md/ });
+  const fold = page.getByRole('button', { name: /^For the AI/ });
+  const plan = artifactsList(page).locator('button[data-doc-path="PLAN.md"]');
   await expect(fold).toHaveAttribute('aria-expanded', 'false');
-  await expect(plan).toHaveCount(0);
+  await expect(plan).toBeHidden();
   await fold.press('Enter');
   await expect(plan).toBeVisible();
-  await expect(page.getByRole('button', { name: /^AI instructions .*AGENTS\.md/ })).toBeVisible();
-  await expect(page.getByRole('button', { name: /^AI instructions for Claude .*CLAUDE\.md/ })).toBeVisible();
-  await expect(page.getByRole('button', { name: /^Knowledge .*contextspace-knowledge\.md/ })).toBeVisible();
-  await expect(page.getByRole('button', { name: /Explain on the Board .*SKILL\.md/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^AI instructions / })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Knowledge / })).toBeVisible();
+  await expect(artifactsList(page).locator('button[data-doc-path="CLAUDE.md"]')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Explain on the Board/ })).toHaveCount(0);
   await plan.press('Enter');
   const reader = page.locator('[data-documents-reader]');
   await expect(reader.getByRole('heading', { name: 'Plan', exact: true })).toBeVisible();
@@ -62,14 +63,14 @@ test('labels the artifact destination and folds AI files behind human titles', a
 
 test('tells apart the files whose heading is the branch name', async ({ page }) => {
   await page.goto('/#/workspaces/demo/documents');
-  await artifactsList(page).getByRole('button', { name: 'For the AI', exact: true }).click();
-  const titles = await Promise.all(['PLAN.md', 'CLAUDE.md', 'contextspace-knowledge.md'].map(async (path) => {
+  await artifactsList(page).getByRole('button', { name: /^For the AI/ }).click();
+  const titles = await Promise.all(['PLAN.md', 'AGENTS.md', 'contextspace-knowledge.md'].map(async (path) => {
     const card = artifactsList(page).locator(`button[data-doc-path="${path}"]`);
     await expect(card).toHaveCount(1);
-    await expect(card.getByText(path, { exact: true })).toBeVisible();
+    await expect(card).toHaveAttribute('title', new RegExp(path));
     return (await card.locator('span.font-semibold').first().innerText()).trim();
   }));
-  expect(titles).toEqual(['Plan', 'AI instructions for Claude', 'Knowledge']);
+  expect(titles).toEqual(['Plan', 'AI instructions', 'Knowledge']);
   await expect(artifactsList(page).getByText(workspace.branchName, { exact: true })).toHaveCount(0);
 });
 
@@ -78,7 +79,7 @@ test('keeps arrow keys working into and out of the folded group, and keeps it op
   await routeArtifacts(page, () => refreshed ? [...items, markdown('.claude/agents/review.md', 'Reviewer')] : items);
   await page.goto('/#/workspaces/demo/documents');
   const list = artifactsList(page);
-  const fold = list.getByRole('button', { name: 'For the AI', exact: true });
+  const fold = list.getByRole('button', { name: /^For the AI/ });
   await fold.focus();
   await page.keyboard.press('ArrowUp');
   await expect(fold).not.toBeFocused();
@@ -103,10 +104,39 @@ test('keeps arrow keys working into and out of the folded group, and keeps it op
 
 test('opens the AI group when an artifact search matches a skill', async ({ page }) => {
   await page.goto('/#/workspaces/demo/documents');
-  await page.getByRole('searchbox').fill('SKILL.md');
-  await expect(page.getByRole('button', { name: 'For the AI', exact: true })).toHaveAttribute('aria-expanded', 'true');
-  await page.getByRole('button', { name: /Explain on the Board .*SKILL\.md/ }).click();
-  await expect(page.locator('[data-documents-reader]').getByRole('heading', { name: 'The document body' })).toBeVisible();
+  const list = artifactsList(page);
+  const search = page.getByRole('searchbox');
+  const fold = list.getByRole('button', { name: /^For the AI/ });
+  const result = list.getByRole('button', { name: /Explain on the Board.*Skill/ });
+  await expect(fold).toHaveText(/For the AI 3/);
+  for (const term of ['Explain on the Board', 'SKILL.md', '.claude/skills/explain/SKILL.md']) {
+    await search.fill(term);
+    await expect(fold).toHaveAttribute('aria-expanded', 'true');
+    await expect(fold).toHaveText(/For the AI 0/);
+    await expect(result).toHaveCount(1);
+    await expect(result).toBeVisible();
+    await expect(list.getByText('Found 0', { exact: true })).toBeVisible();
+  }
+  await result.click();
+  await expect(page.locator('[data-documents-reader]').getByRole('heading', { name: 'Explain on the Board' })).toBeVisible();
+});
+
+test('Jump to finds one Skill under For the AI and opens it in the reader', async ({ page }) => {
+  await page.goto('/#/workspaces/demo/documents');
+  await expect(page.locator('[data-sidebar-jump]').first()).toBeVisible();
+  await page.keyboard.press('Control+k');
+  const dialog = page.getByRole('dialog', { name: 'Jump to a workspace or page' });
+  const result = dialog.getByRole('group', { name: 'For the AI' }).getByRole('option', { name: /Explain on the Board.*Skill/ });
+  for (const term of ['Explain on the Board', 'SKILL.md', '.claude/skills/explain/SKILL.md']) {
+    await dialog.getByRole('combobox').fill(term);
+    await expect(dialog.getByRole('option')).toHaveCount(1);
+    await expect(result).toBeVisible();
+  }
+  await result.click();
+  const reader = page.getByRole('region', { name: 'Reader', exact: true });
+  await expect(reader.getByRole('heading', { name: 'Explain on the Board' })).toBeVisible();
+  await expect(reader.getByText('.claude/skills/explain/SKILL.md', { exact: true })).toBeVisible();
+  await expect(reader.getByRole('heading', { name: 'The document body' })).toBeVisible();
 });
 
 for (const action of ['follow a link to', 'search for'] as const) {
@@ -116,22 +146,22 @@ for (const action of ['follow a link to', 'search for'] as const) {
       const path = new URL(route.request().url()).searchParams.get('name');
       const content = path === 'notes/rollout.md'
         ? '# Rollout notes\n\n[Read Claude instructions](../CLAUDE.md)'
-        : '# Claude instructions';
+        : path === 'CLAUDE.md' ? '@AGENTS.md\n\nRead the migration notes.' : '# Workspace instructions';
       return route.fulfill({ json: { name: path, kind: 'markdown', content } });
     });
     await page.goto('/#/workspaces/demo/documents');
     await artifactsList(page).locator('button[data-doc-path="notes/rollout.md"]').first().click();
     const rail = page.getByRole('navigation', { name: 'Artifact navigation' });
-    const fold = rail.getByRole('button', { name: 'For the AI', exact: true });
+    const fold = rail.getByRole('button', { name: /^For the AI/ });
     await fold.click();
     await fold.click();
     await expect(fold).toHaveAttribute('aria-expanded', 'false');
 
-    const row = rail.locator('button[data-doc-nav-path="CLAUDE.md"]');
+    const row = rail.locator('button[data-doc-nav-path="AGENTS.md"]');
     if (action === 'follow a link to') {
       const reader = page.locator('[data-documents-reader]');
       await reader.getByRole('link', { name: 'Read Claude instructions' }).click();
-      await expect(reader.getByRole('heading', { name: 'Claude instructions', exact: true })).toBeVisible();
+      await expect(reader.getByRole('heading', { name: 'Also for Claude Code', exact: true })).toBeVisible();
       await expect(row).toHaveAttribute('aria-current', 'page');
     } else {
       await page.getByRole('searchbox').fill('CLAUDE.md');
@@ -150,17 +180,18 @@ test('removes a deleted repo artifact after the Board regains window focus', asy
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/#/workspaces/demo/board');
   await stepIntoArea(page, /^Artifacts/);
-  const card = page.getByText('Migration guide', { exact: true });
+  const area = board(page).locator('#board-area');
+  const card = area.getByText('Migration guide', { exact: true });
   await expect(card).toBeVisible();
   const before = requests;
   exists = false;
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(card).toHaveCount(0);
   expect(requests).toBe(before + 1);
-  await expect(page.getByText('Rollout notes', { exact: true })).toBeVisible();
+  await expect(area.getByText('Rollout notes', { exact: true })).toBeVisible();
 });
 
-test('names the Jump to group Artifacts and shows the human title with its filename', async ({ page }) => {
+test('names the Jump to group Artifacts and shows the Plan description with its filename on hover', async ({ page }) => {
   await page.goto('/#/workspaces/demo/board');
   await expect(page.locator('[data-sidebar-jump]').first()).toBeVisible();
   await page.keyboard.press('Control+k');
@@ -169,7 +200,8 @@ test('names the Jump to group Artifacts and shows the human title with its filen
   const group = dialog.getByRole('group', { name: `Artifacts in ${workspace.name}` });
   const option = group.getByRole('option', { name: /Plan/ });
   await expect(option).toBeVisible();
-  await expect(option).toContainText('PLAN.md');
+  await expect(option).toContainText('The checkpoints and steps of this work. You also see it on the Board.');
+  await expect(option.locator('[title="PLAN.md"]')).toBeVisible();
   await expect(group.getByRole('option', { name: new RegExp(`^${workspace.branchName}\\b`) })).toHaveCount(0);
 });
 
@@ -177,13 +209,14 @@ test('shows recent repository artifacts and excludes AI files on the Board', asy
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/#/workspaces/demo/board');
   await viewAtRest(page);
-  await expect(node(page, 'files:workspace').getByRole('button', { name: /^Artifacts,/ })).toBeVisible();
+  await expect(node(page, 'files:workspace').getByRole('button', { name: /^Artifacts 2/ })).toBeVisible();
   await stepIntoArea(page, /^Artifacts/);
-  await expect(page.getByText('Migration guide', { exact: true })).toBeVisible();
-  await expect(page.getByText(/MIGRATION\.md/).first()).toBeVisible();
-  await expect(page.getByText('Rollout notes', { exact: true })).toBeVisible();
-  await expect(page.getByText(/PLAN\.md|contextspace-knowledge\.md|AGENTS\.md|SKILL\.md/)).toHaveCount(0);
-  await page.getByText('Migration guide', { exact: true }).click();
+  const area = board(page).locator('#board-area');
+  await expect(area.getByText('Migration guide', { exact: true })).toBeVisible();
+  await expect(area.getByText(/MIGRATION\.md/).first()).toBeVisible();
+  await expect(area.getByText('Rollout notes', { exact: true })).toBeVisible();
+  await expect(area.getByText(/PLAN\.md|contextspace-knowledge\.md|AGENTS\.md|SKILL\.md/)).toHaveCount(0);
+  await area.getByText('Migration guide', { exact: true }).click();
   await expect(page.locator('[data-board-reader]').getByRole('heading', { name: 'The document body' })).toBeVisible();
 });
 
