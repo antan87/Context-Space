@@ -1,3 +1,7 @@
+import { ARTIFACTS_LABEL } from '../workspace-shell/destinations.js';
+import { isAiArtifact } from '../documents/artifactFiles.js';
+import type { DocumentCatalogItem } from '../documents/documentsCatalog.js';
+import type { RepositoryDocumentRow } from '../documents/repositoryDocuments.js';
 import { agoText } from '../plan/whatsNew.js';
 import type { AreaData, AreaPicture, BoardArea } from './boardAreas.js';
 import type { BoardCard, WorkspaceFileEntry } from './boardData.js';
@@ -22,6 +26,8 @@ export interface GroupedWorkspaceFile {
   size: number;
   group: WorkspaceFileGroup;
   fileType: FileType;
+  title?: string;
+  repo?: { name: string; path: string };
 }
 
 export interface GroupedWorkspaceFiles {
@@ -49,6 +55,10 @@ export function stepWorkspaceFileNodeId(stepKey: string, filePath: string): stri
 
 export function isWorkspaceFileNodeId(id: unknown): id is string {
   return typeof id === 'string' && id.startsWith('wsfile:');
+}
+
+export function artifactNodeId(file: GroupedWorkspaceFile): string {
+  return file.repo ? `repo-artifact:${JSON.stringify([file.repo.name, file.path])}` : workspaceFileNodeId(file.path);
 }
 
 /**
@@ -107,14 +117,6 @@ function sortNewestFirst(a: GroupedWorkspaceFile, b: GroupedWorkspaceFile): numb
 /** Returns true only for the workspace root plan file (`PLAN.md` after path normalization). */
 function isWorkspacePlanFile(filePath: string): boolean {
   return normalizeWorkspaceFilePath(filePath).toLowerCase() === 'plan.md';
-}
-
-/** Keeps PLAN.md always first in Documents, then orders remaining documents newest-first. */
-function sortDocumentsPlanFirst(a: GroupedWorkspaceFile, b: GroupedWorkspaceFile): number {
-  const aPlan = isWorkspacePlanFile(a.path);
-  const bPlan = isWorkspacePlanFile(b.path);
-  if (aPlan !== bPlan) return aPlan ? -1 : 1;
-  return sortNewestFirst(a, b);
 }
 
 /** Converts one workspace listing entry into a classified file item, or returns null when excluded/unclassified. */
@@ -213,7 +215,7 @@ export function workspaceFileToLaneCard(
   options: { id: string; height: number; nowDate: Date; stepKey?: string; stepTitle?: string },
 ): LaneCard {
   const isPicture = file.group === 'pictures';
-  const title = isPicture ? pictureName(file.path) : file.name;
+  const title = file.title ?? (isPicture ? pictureName(file.path) : file.name);
   const folderLabel = file.folder ? `In folder: ${file.folder}` : 'Workspace root';
   const text = isPicture
     ? (options.stepTitle ? `In step: ${options.stepTitle}` : folderLabel)
@@ -232,6 +234,8 @@ export function workspaceFileToLaneCard(
       updatedAt: file.modifiedAt,
       text,
       folder: file.folder,
+      ...(file.repo ? { repo: file.repo } : {}),
+      ...(file.title && !isPicture ? { filename: file.repo ? `${file.repo.name} · ${file.path}` : file.path } : {}),
       ...(options.stepKey ? { step: options.stepKey } : {}),
       age: file.modifiedAt ? agoText(file.modifiedAt, options.nowDate) : '',
       readOnly: true,
@@ -254,11 +258,11 @@ export function groupWorkspaceFiles(
   options: {
     existingCards?: readonly BoardCard[];
     excludePaths?: Iterable<string>;
+    catalog?: readonly DocumentCatalogItem[];
+    repository?: readonly RepositoryDocumentRow[];
   } = {},
 ): GroupedWorkspaceFiles {
-  if (!files || files.length === 0) {
-    return { documents: [], pages: [], pictures: [], total: 0 };
-  }
+  const catalog = new Map(options.catalog?.map(item => [item.path, item]));
 
   const excluded = new Set<string>();
   for (const card of options.existingCards ?? []) {
@@ -278,18 +282,31 @@ export function groupWorkspaceFiles(
   const pictures: GroupedWorkspaceFile[] = [];
   const seen = new Set<string>();
 
-  for (const entry of files) {
+  const listed = (files ?? []).map(entry => ({ ...entry, path: normalizeWorkspaceFilePath(entry.path) }));
+  for (const entry of listed) {
+    const meta = catalog.get(entry.path);
+    if (isAiArtifact(entry.path) || meta?.evidence) continue;
     const item = toGroupedWorkspaceFile(entry);
     // The answers (`explain/*.md`) are shown as answers in their own Areas, never twice
     if (!item || seen.has(item.path) || excluded.has(item.path) || isQuestionFile(item.path)) continue;
     seen.add(item.path);
+    if (meta) item.title = meta.title;
 
     if (item.group === 'documents') documents.push(item);
     else if (item.group === 'pages') pages.push(item);
     else pictures.push(item);
   }
 
-  documents.sort(sortDocumentsPlanFirst);
+  for (const item of options.repository ?? []) {
+    if (isAiArtifact(item.path, true)) continue;
+    const file = catalogFile(item);
+    file.repo = { name: item.repo, path: item.repoPath };
+    if (file.group === 'pictures') continue;
+    if (file.group === 'pages') pages.push(file);
+    else documents.push(file);
+  }
+
+  documents.sort(sortNewestFirst);
   pages.sort(sortNewestFirst);
   pictures.sort(sortNewestFirst);
 
@@ -298,6 +315,19 @@ export function groupWorkspaceFiles(
     pages,
     pictures,
     total: documents.length + pages.length + pictures.length,
+  };
+}
+
+function catalogFile(item: DocumentCatalogItem): GroupedWorkspaceFile {
+  const group = item.kind === 'image' ? 'pictures' : item.kind === 'html' ? 'pages' : 'documents';
+  return {
+    ...splitFilePath(item.path),
+    path: item.path,
+    title: item.title,
+    modifiedAt: item.modifiedAt,
+    size: item.size,
+    group,
+    fileType: item.kind === 'markdown' ? 'markdown' : fileTypeForWorkspaceGroup(item.path, group),
   };
 }
 
@@ -325,6 +355,8 @@ export function buildWorkspaceFilesArea(
     existingCards?: readonly BoardCard[];
     excludePaths?: Iterable<string>;
     now?: number;
+    catalog?: readonly DocumentCatalogItem[];
+    repository?: readonly RepositoryDocumentRow[];
   } = {},
 ): BoardArea | null {
   const grouped = groupWorkspaceFiles(files, options);
@@ -336,7 +368,7 @@ export function buildWorkspaceFilesArea(
       path: pic.path,
       alt: ownTitle,
       title: ownTitle,
-      card: workspaceFileNodeId(pic.path),
+      card: artifactNodeId(pic),
       text: pic.folder ? `In folder: ${pic.folder}` : 'Workspace root',
     };
   });
@@ -352,7 +384,7 @@ export function buildWorkspaceFilesArea(
     kind: 'files',
     data: {
       kind: 'files',
-      title: 'Workspace files',
+      title: ARTIFACTS_LABEL,
       done: false,
       current: false,
       nowSet: false,
@@ -376,9 +408,9 @@ export function buildWorkspaceFilesArea(
     cards: [],
     archivedCount: 0,
     allMemberNodeIds: [
-      ...grouped.documents.map((f) => workspaceFileNodeId(f.path)),
-      ...grouped.pages.map((f) => workspaceFileNodeId(f.path)),
-      ...grouped.pictures.map((f) => workspaceFileNodeId(f.path)),
+      ...grouped.documents.map((f) => artifactNodeId(f)),
+      ...grouped.pages.map((f) => artifactNodeId(f)),
+      ...grouped.pictures.map((f) => artifactNodeId(f)),
     ],
     workspaceFiles: grouped,
   };

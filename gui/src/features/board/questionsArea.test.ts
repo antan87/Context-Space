@@ -110,7 +110,7 @@ describe('answers as Areas', () => {
   it('keeps explain/*.md out of Workspace files, and only those', () => {
     const entry = (path: string) => ({ path, modifiedAt: '2026-11-14T10:00:00.000Z', size: 3 });
     const grouped = groupWorkspaceFiles([entry('explain/q.md'), entry('explain/sub/deep.md'), entry('docs/explain/q.md'), entry('explain.md'), entry('PLAN.md')]);
-    expect(grouped.documents.map((file) => file.path).sort()).toEqual(['PLAN.md', 'docs/explain/q.md', 'explain.md', 'explain/sub/deep.md']);
+    expect(grouped.documents.map((file) => file.path).sort()).toEqual(['docs/explain/q.md', 'explain.md', 'explain/sub/deep.md']);
     expect(isQuestionFile('explain/q.md')).toBe(true);
     expect(isQuestionFile('./explain/Q.MD')).toBe(true);
     expect(isQuestionFile('explain/sub/q.md')).toBe(false);

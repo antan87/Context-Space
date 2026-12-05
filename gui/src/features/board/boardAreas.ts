@@ -1,3 +1,5 @@
+import type { DocumentCatalogItem } from '../documents/documentsCatalog.js';
+import type { RepositoryDocumentRow } from '../documents/repositoryDocuments.js';
 /**
  * Areas: the logical grouping of the board at Level 0 ("Board") and Level 1 (inside an Area).
  *
@@ -252,6 +254,8 @@ export interface BuildBoardAreasSources {
   news?: WhatsNewView;
   board?: BoardView;
   workspaceFiles?: readonly WorkspaceFileEntry[];
+  artifactCatalog?: readonly DocumentCatalogItem[];
+  recentRepositoryArtifacts?: readonly RepositoryDocumentRow[];
   /** The answers (`explain/*.md`): each is an Area of its own, after the plan's Areas and before the Workspace files. */
   questions?: readonly QuestionAnswerDto[];
   /** Optional normalized workspace-relative paths to omit from the Workspace files Area (e.g. WF2 step files). */
@@ -312,6 +316,8 @@ export function buildBoardAreas({
   news,
   board,
   workspaceFiles,
+  artifactCatalog,
+  recentRepositoryArtifacts,
   questions,
   excludeWorkspaceFilePaths,
   showArchived = false,
@@ -397,6 +403,8 @@ export function buildBoardAreas({
 
   const areaCards = (board?.cards ?? []).filter((card) => !card.about);
   const filesArea = buildWorkspaceFilesArea(workspaceFiles, {
+    catalog: artifactCatalog,
+    repository: recentRepositoryArtifacts,
     existingCards: areaCards,
     excludePaths: combinedExcludePaths,
     now,

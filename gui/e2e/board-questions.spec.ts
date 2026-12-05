@@ -200,10 +200,10 @@ test('a workspace with no answers shows no Questions box, and the answers are no
   expect((await nodeIds(page)).filter((id) => id?.startsWith('question:'))).toEqual([]);
   await expect(board(page)).not.toContainText('Questions');
 
-  // With answers, Workspace files holds only what is not an answer
+  // With answers, Artifacts holds only what is not an answer
   answers = [SECURITY, OTHER];
   await page.reload();
-  await stepIntoArea(page, /Workspace files/);
+  await stepIntoArea(page, /Artifacts/);
   await expect(board(page).locator('#board-area')).toContainText('notes.md');
   await expect(board(page).locator('#board-area')).not.toContainText('how-do-we-enforce-security');
   await expect(board(page).locator('#board-area')).not.toContainText('how-are-releases-made');

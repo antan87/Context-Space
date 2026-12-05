@@ -68,6 +68,7 @@ function isElementVisible(el: Element | null): el is HTMLElement {
 
 export interface DocumentViewerProps {
   title: string;
+  displayTitle?: string;
   focusableTitle?: boolean;
   lineTools?: ReaderLineTools;
   /** Null while the preview request is in flight; `status` is shown in the body instead. */
@@ -160,6 +161,7 @@ export interface DocumentViewerProps {
  */
 export function DocumentViewer({
   title,
+  displayTitle,
   focusableTitle,
   preview,
   status,
@@ -884,10 +886,17 @@ export function DocumentViewer({
         </Button>
       )}
       {(!expandedNow || !backLabel) && leading}
-      <h3 className="min-w-0 flex-1 truncate font-normal focus:outline-none focus-visible:underline focus-visible:underline-offset-4" title={preview?.name ?? title} tabIndex={focusableTitle ? -1 : undefined} data-reader-title={focusableTitle ? '' : undefined}>
-        {folder && <span className="text-muted-foreground">{folder}</span>}
-        <span className="font-medium text-foreground">{title.slice(folder && title.startsWith(folder) ? folder.length : 0)}</span>
-      </h3>
+      {displayTitle ? (
+        <div className="min-w-0 flex-1">
+          <h3 className="truncate font-medium text-foreground focus:outline-none focus-visible:underline focus-visible:underline-offset-4" title={displayTitle} tabIndex={focusableTitle ? -1 : undefined} data-reader-title={focusableTitle ? '' : undefined}>{displayTitle}</h3>
+          <p className="truncate font-mono text-xs leading-4 text-muted-foreground" title={title}>{title}</p>
+        </div>
+      ) : (
+        <h3 className="min-w-0 flex-1 truncate font-normal focus:outline-none focus-visible:underline focus-visible:underline-offset-4" title={preview?.name ?? title} tabIndex={focusableTitle ? -1 : undefined} data-reader-title={focusableTitle ? '' : undefined}>
+          {folder && <span className="text-muted-foreground">{folder}</span>}
+          <span className="font-medium text-foreground">{title.slice(folder && title.startsWith(folder) ? folder.length : 0)}</span>
+        </h3>
+      )}
       {watching && <span role="img" aria-label="Watching for changes" title="Watching for changes" className="inline-flex shrink-0 text-muted-foreground"><Eye aria-hidden="true" size={13} /></span>}
       {canEdit && !editing && (
         <Button ref={expandedNow ? overlayEditRef : inlineEditRef} size="xs" variant="outline" className="h-7 shrink-0 gap-1 px-2 text-xs" aria-label="Edit document" title="Edit document" onClick={enterEditMode}>

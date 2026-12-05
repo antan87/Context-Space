@@ -64,7 +64,7 @@ test('one header shows where the task stands and links to where to act', async (
   await expect(workspaceNav(page).getByRole('link')).toHaveText([
     'Overview',
     'Board',
-    'Docs',
+    'Artifacts',
     'Sessions',
     'Skills',
   ]);
@@ -78,7 +78,7 @@ test('one header shows where the task stands and links to where to act', async (
 test('old section links still open, each marked on the rail when it has a place there, and back navigation works', async ({ page }) => {
   await mockWorkspace(page);
   for (const [section, item] of [
-    ['documents', 'Docs'],
+    ['documents', 'Artifacts'],
     ['services', 'Board'],
     ['plan', 'Board'],
     ['board', 'Board'],

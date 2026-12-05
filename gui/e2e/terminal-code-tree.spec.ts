@@ -73,7 +73,7 @@ test('opens Review from the workspace menu with changed and repository files, th
   await expect(code.getByRole('treeitem', { name: 'src/nested' })).toHaveAttribute('aria-expanded', 'true');
   await code.getByRole('treeitem', { name: /changed\.ts/ }).click();
   await expect(openFileName(page)).toHaveText('src/nested/changed.ts');
-  await code.getByRole('button', { name: 'Files', exact: true }).click();
+  await code.getByRole('button', { name: 'Repo files', exact: true }).click();
   await expect(code.getByRole('tree', { name: 'repo files' }).getByRole('treeitem', { name: /clean\.ts/ })).toBeVisible();
   await code.getByRole('treeitem', { name: /clean\.ts/ }).click();
   await expect(openFileName(page)).toHaveText('src/nested/clean.ts');
@@ -431,7 +431,7 @@ test('a file made moments ago is looked for among the changes before Code moves 
   // Still among the changes, where the new file now is, not moved to the list of every file.
   await expect(code.getByRole('tree', { name: 'repo changed files' }).getByRole('treeitem', { name: /new\.ts/ })).toBeVisible();
   await expect(code.getByRole('button', { name: /^Not committed/ })).toHaveAttribute('aria-pressed', 'true');
-  await expect(code.getByRole('button', { name: 'Files', exact: true })).toHaveAttribute('aria-pressed', 'false');
+  await expect(code.getByRole('button', { name: 'Repo files', exact: true })).toHaveAttribute('aria-pressed', 'false');
 });
 
 test('opens a path even when the terminal beside Code wraps it across rows', async ({ page }) => {
@@ -840,7 +840,7 @@ test('a file git ignores that the AI names gets a row in the Files tree, only wh
   const code = codeSection(page);
   await expect(openFileName(page)).toHaveText('dist/out.js:3');
   // The file is in the Files tree, selected, and marked as not in git's listing.
-  await expect(code.getByRole('button', { name: 'Files', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(code.getByRole('button', { name: 'Repo files', exact: true })).toHaveAttribute('aria-pressed', 'true');
   const tree = code.getByRole('tree', { name: 'repo files' });
   const row = tree.getByRole('treeitem', { name: /out\.js/ });
   await expect(row).toBeVisible();

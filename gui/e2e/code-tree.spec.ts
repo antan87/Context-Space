@@ -69,7 +69,7 @@ test('opening a folder elsewhere in a long tree does not scroll back to the open
   }
   await serve(page, () => [], () => files);
   await page.goto('/#/workspaces/feature-x/changes');
-  await code(page).getByRole('button', { name: 'Files', exact: true }).click();
+  await code(page).getByRole('button', { name: 'Repo files', exact: true }).click();
   const tree = code(page).getByRole('tree', { name: 'repo files' });
   for (const folder of ['a', 'b', 'c', 'd']) await tree.getByRole('treeitem', { name: folder, exact: true }).click();
   await tree.getByRole('treeitem', { name: /a\/file-0\.ts|file-0\.ts/ }).first().click();

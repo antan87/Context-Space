@@ -18,7 +18,7 @@ import type { BoardCard } from './boardData.js';
 import {
   FILES_AREA_ID,
   WORKSPACE_FILE_ROW_IDS,
-  workspaceFileNodeId,
+  artifactNodeId,
   workspaceFileToLaneCard,
   type WorkspaceFileGroup,
 } from './workspaceFilesArea.js';
@@ -167,8 +167,8 @@ export interface AreaRow {
   items: LaneCard[];
   summary: string;
   warning?: string;
-  /** Word shown in "+N <moreLabel>" overflow button (default "more"; workspace file rows use "earlier"). */
-  moreLabel?: string;
+  /** The overflow control opens the full Artifacts catalog. */
+  openArtifacts?: boolean;
   /** Optional per-row column/width/line-gap overrides (used by Workspace files rows). */
   columns?: number;
   cardWidth?: number;
@@ -288,11 +288,11 @@ function modelOf(area: BoardArea, options: Pick<AreaBoardLayoutOptions, 'news' |
         kind: entry.group,
         title: entry.title,
         state: 'plain',
-        moreLabel: 'earlier',
+        openArtifacts: true,
         columns: grid.columns,
         cardWidth: grid.cardWidth,
         lineGap: grid.lineGap,
-        items: files.map((file) => workspaceFileToLaneCard(file, { id: workspaceFileNodeId(file.path), height: grid.height, nowDate })),
+        items: files.map((file) => workspaceFileToLaneCard(file, { id: artifactNodeId(file), height: grid.height, nowDate })),
         summary: `${files.length} ${files.length === 1 ? entry.singular : entry.plural}`,
       });
     }
@@ -523,7 +523,7 @@ function linesPiece(row: AreaRow, stage: AreaStage, lines: number): Piece {
       if (hidden > 0) {
         out.push({
           id: `${row.id}:more`, type: 'more', position: { x: stage.width - ROW_SIZE.more, y }, width: ROW_SIZE.more, height: ROW_SIZE.header,
-          data: { rowId: row.id, title: `+${hidden} ${row.moreLabel ?? 'more'}`, count: hidden, rowTitle: plainText(row.title), holds: [...row.items.slice(shown.length).map((item) => item.id), ...(row.elsewhere ?? [])] }, ...FIXED,
+          data: { rowId: row.id, title: `+${hidden} more`, count: hidden, openArtifacts: row.openArtifacts, rowTitle: plainText(row.title), holds: [...row.items.slice(shown.length).map((item) => item.id), ...(row.elsewhere ?? [])] }, ...FIXED,
         });
       }
       let lineY = y + head + ROW_SIZE.stackGap;

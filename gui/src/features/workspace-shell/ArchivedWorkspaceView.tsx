@@ -107,7 +107,7 @@ export function ArchivedWorkspaceView({ workspace }: { workspace: Feature }) {
         <h3 id="archived-kept" className="font-semibold">What stays readable</h3>
         <ul className="mt-2 flex flex-wrap gap-2 text-sm">
           <li><Link className="underline" to={`${base}/board`}>Board and planning notes</Link></li>
-          <li><Link className="underline" to={`${base}/documents`}>Documents</Link></li>
+          <li><Link className="underline" to={`${base}/documents`}>Artifacts</Link></li>
           <li><Link className="underline" to={`${base}/knowledge`}>Knowledge</Link></li>
         </ul>
         <p className="mt-2 text-xs text-muted-foreground font-mono break-all">{workspace.workspacePath}</p>

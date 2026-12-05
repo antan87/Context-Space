@@ -11,6 +11,7 @@ import {
   isOwnGeneratedFile,
   isWorkspaceFileNodeId,
   stepWorkspaceFileNodeId,
+  workspaceFileToLaneCard,
   WORKSPACE_FILE_ROW_IDS,
 } from './workspaceFilesArea.js';
 import { buildBoardAreas, partitionOverviewTiers } from './boardAreas.js';
@@ -21,6 +22,16 @@ import { buildBoardNav } from './boardNav.js';
 import { collectAreaReaderTargets } from './boardReaderLayout.js';
 import { isCardId, type BoardCard, type BoardFile } from './boardData.js';
 import type { PlanFileView } from '../plan/planFile.js';
+import type { DocumentCatalogItem } from '../documents/documentsCatalog.js';
+import type { RepositoryDocumentRow } from '../documents/repositoryDocuments.js';
+
+function catalogItem(path: string, title: string, overrides: Partial<DocumentCatalogItem> = {}): DocumentCatalogItem {
+  const parts = path.split('/');
+  return {
+    path, name: parts.at(-1)!, folder: parts.slice(0, -1).join('/'), kind: 'markdown', size: 10,
+    modifiedAt: '2026-11-12T11:00:00.000Z', title, excerpt: '', evidence: false, editable: true, ...overrides,
+  };
+}
 
 function realFileCard(id: string, filePath: string, overrides: Partial<BoardCard> = {}): BoardCard {
   return {
@@ -104,13 +115,13 @@ describe('workspaceFilesArea classification and exclusions', () => {
       excludePaths: ['docs/wf2-step-file.pdf'],
     });
 
-    expect(grouped.documents.map((f) => f.path)).toEqual(['PLAN.md', 'docs/new.txt']);
-    expect(grouped.documents[0]).toMatchObject({ name: 'PLAN.md', folder: '' });
-    expect(grouped.documents[1]).toMatchObject({ name: 'new.txt', folder: 'docs' });
+    // PLAN.md and the knowledge file belong to "For the AI", which the Board's Artifacts card leaves out.
+    expect(grouped.documents.map((f) => f.path)).toEqual(['docs/new.txt']);
+    expect(grouped.documents[0]).toMatchObject({ name: 'new.txt', folder: 'docs' });
     expect(grouped.pages.map((f) => f.path)).toEqual(['pages/newer.htm', 'pages/older.html']);
     expect(grouped.pictures.map((f) => f.path)).toEqual(['pics/p2.svg', 'pics/p4.jpg', 'pics/p3.webp', 'pics/p1.png']);
     expect(grouped.pictures[0].fileType).toBe('image');
-    expect(grouped.total).toBe(8);
+    expect(grouped.total).toBe(7);
   });
 
   it('builds summary Area data with non-zero counts and up to 3 newest pictures', () => {
@@ -118,6 +129,7 @@ describe('workspaceFilesArea classification and exclusions', () => {
     const area = buildWorkspaceFilesArea(
       [
         { path: 'PLAN.md', modifiedAt: '2026-11-12T10:00:00.000Z', size: 10 },
+        { path: 'notes/brief.md', modifiedAt: '2026-11-12T10:00:00.000Z', size: 10 },
         { path: 'pics/a.png', modifiedAt: '2026-11-12T08:00:00.000Z', size: 10 },
         { path: 'pics/b.svg', modifiedAt: '2026-11-12T11:00:00.000Z', size: 10 },
         { path: 'pics/c.webp', modifiedAt: '2026-11-12T11:30:00.000Z', size: 10 },
@@ -129,7 +141,8 @@ describe('workspaceFilesArea classification and exclusions', () => {
     expect(area).not.toBeNull();
     expect(area!.id).toBe(FILES_AREA_ID);
     expect(area!.kind).toBe('files');
-    expect(area!.data.title).toBe('Workspace files');
+    expect(area!.data.title).toBe('Artifacts');
+    expect(area!.workspaceFiles!.documents.map((f) => f.path)).toEqual(['notes/brief.md']);
     expect(area!.data.pictures.map((p) => p.path)).toEqual(['pics/d.jpg', 'pics/c.webp', 'pics/b.svg']);
     expect(areaCountItems(area!.data).map((c) => c.label)).toEqual(['1 document', '4 pictures']);
     expect(resolveCountTarget(area!, 'documents')).toEqual({ rowId: 'row:ws:documents' });
@@ -137,21 +150,95 @@ describe('workspaceFilesArea classification and exclusions', () => {
   });
 });
 
+describe('the Artifacts card shows what Artifacts shows', () => {
+  const now = Date.parse('2026-11-12T12:00:00.000Z');
+  const recent: RepositoryDocumentRow[] = [
+    { ...catalogItem('docs/MIGRATION.md', 'Migration guide', { modifiedAt: '2026-11-12T11:50:00.000Z' }), repo: 'ledger-sdk', repoPath: '/w/ledger-sdk' },
+    { ...catalogItem('AGENTS.md', 'ledger-sdk', { modifiedAt: '2026-11-12T11:55:00.000Z' }), repo: 'ledger-sdk', repoPath: '/w/ledger-sdk' },
+    { ...catalogItem('.claude/skills/x/SKILL.md', 'X', { modifiedAt: '2026-11-12T11:56:00.000Z' }), repo: 'ledger-sdk', repoPath: '/w/ledger-sdk' },
+  ];
+  const catalog = [
+    catalogItem('PLAN.md', 'Plan'),
+    catalogItem('contextspace-knowledge.md', 'Knowledge'),
+    catalogItem('notes/rollout.md', 'Rollout notes', { modifiedAt: '2026-11-12T11:40:00.000Z' }),
+    catalogItem('design/evidence/run.log', 'run.log', { evidence: true, kind: 'text' }),
+  ];
+
+  it('adds changed repository documents, titles from the catalog, and leaves out the AI group and evidence', () => {
+    const grouped = groupWorkspaceFiles(
+      ['PLAN.md', 'contextspace-knowledge.md', 'AGENTS.md', 'notes/rollout.md', 'design/evidence/run.log']
+        .map((path) => ({ path, modifiedAt: '2026-11-12T11:00:00.000Z', size: 10 })),
+      { catalog, repository: recent },
+    );
+    expect(grouped.documents.map((f) => [f.repo?.name ?? '', f.path, f.title])).toEqual([
+      ['ledger-sdk', 'docs/MIGRATION.md', 'Migration guide'],
+      ['', 'notes/rollout.md', 'Rollout notes'],
+    ]);
+    expect(grouped.pages).toEqual([]);
+    expect(grouped.pictures).toEqual([]);
+  });
+
+  it('does not restore a workspace file missing from the latest listing using a stale catalog', () => {
+    const grouped = groupWorkspaceFiles(
+      [{ path: 'notes/remaining.md', modifiedAt: '2026-11-12T11:00:00.000Z', size: 10 }],
+      { catalog: [...catalog, catalogItem('notes/remaining.md', 'Remaining notes')], repository: recent },
+    );
+    expect(grouped.documents.map(file => file.title)).toEqual(['Migration guide', 'Remaining notes']);
+  });
+
+  it('keeps a workspace document and a repository document with the same path apart', () => {
+    const area = buildWorkspaceFilesArea([{ path: 'docs/MIGRATION.md', modifiedAt: '', size: 10 }], {
+      now,
+      catalog: [catalogItem('docs/MIGRATION.md', 'Migration guide')],
+      repository: recent.slice(0, 1),
+    })!;
+    const ids = area.allMemberNodeIds;
+    expect(new Set(ids).size).toBe(2);
+    expect(ids).toContain('wsfile:docs/MIGRATION.md');
+    expect(ids).toContain('repo-artifact:["ledger-sdk","docs/MIGRATION.md"]');
+  });
+
+  it('shows the title with the filename as secondary text and opens repository documents with their repository', () => {
+    const listing = [{ path: 'notes/rollout.md', modifiedAt: '2026-11-12T11:40:00.000Z', size: 10 }];
+    const [repoFile, workspaceFile] = groupWorkspaceFiles(listing, { catalog, repository: recent }).documents;
+    const repoCard = workspaceFileToLaneCard(repoFile!, { id: 'r', height: 40, nowDate: new Date(now) });
+    expect(repoCard.data).toMatchObject({ title: 'Migration guide', filename: 'ledger-sdk · docs/MIGRATION.md', repo: { name: 'ledger-sdk', path: '/w/ledger-sdk' } });
+    const workspaceCard = workspaceFileToLaneCard(workspaceFile!, { id: 'w', height: 40, nowDate: new Date(now) });
+    expect(workspaceCard.data).toMatchObject({ title: 'Rollout notes', filename: 'notes/rollout.md' });
+    expect(workspaceCard.data).not.toHaveProperty('repo');
+    const targets = collectAreaReaderTargets(buildWorkspaceFilesArea(listing, { now, catalog, repository: recent })!);
+    expect(targets.map((t) => [t.title, t.repo?.name])).toEqual([['Migration guide', 'ledger-sdk'], ['Rollout notes', undefined]]);
+  });
+});
+
 describe('buildBoardAreas and layout integration for Workspace files', () => {
-  it('yields Workspace files Area even when plan cards, assigned documents, and commits are empty', () => {
+  it('yields the Artifacts Area even when plan cards, assigned documents, and commits are empty', () => {
     const emptyBoard: BoardFile = { version: 1, cards: [] };
     const areas = buildBoardAreas({
       plan: undefined,
       documents: [],
       news: undefined,
       board: emptyBoard,
-      workspaceFiles: [{ path: 'PLAN.md', modifiedAt: '2026-11-12T11:00:00.000Z', size: 42 }],
+      workspaceFiles: [
+        { path: 'PLAN.md', modifiedAt: '2026-11-12T11:00:00.000Z', size: 42 },
+        { path: 'notes/brief.md', modifiedAt: '2026-11-12T11:00:00.000Z', size: 42 },
+      ],
       now: Date.parse('2026-11-12T12:00:00.000Z'),
     });
 
     expect(areas.map((a) => ({ id: a.id, kind: a.kind, title: a.data.title }))).toEqual([
-      { id: FILES_AREA_ID, kind: 'files', title: 'Workspace files' },
+      { id: FILES_AREA_ID, kind: 'files', title: 'Artifacts' },
     ]);
+  });
+
+  it('has no Artifacts Area when the workspace holds only files for the AI', () => {
+    const areas = buildBoardAreas({
+      board: { version: 1, cards: [] },
+      workspaceFiles: ['PLAN.md', 'contextspace-knowledge.md', 'AGENTS.md', '.agents/skills/dev/SKILL.md']
+        .map((path) => ({ path, modifiedAt: '2026-11-12T11:00:00.000Z', size: 42 })),
+      now: Date.parse('2026-11-12T12:00:00.000Z'),
+    });
+    expect(areas.map((a) => a.id)).toEqual([]);
   });
 
   it('places Workspace files after plan Areas and never displaces Current/Next-up Area', () => {
@@ -179,7 +266,7 @@ describe('buildBoardAreas and layout integration for Workspace files', () => {
       documents: [],
       news: undefined,
       board: { version: 1, cards: [] },
-      workspaceFiles: [{ path: 'PLAN.md', modifiedAt: '2026-11-12T11:00:00.000Z', size: 42 }],
+      workspaceFiles: [{ path: 'notes/brief.md', modifiedAt: '2026-11-12T11:00:00.000Z', size: 42 }],
       now: Date.parse('2026-11-12T12:00:00.000Z'),
     });
 
@@ -189,7 +276,7 @@ describe('buildBoardAreas and layout integration for Workspace files', () => {
     expect(tiers.tier4.map((a) => a.id)).toEqual([FILES_AREA_ID]);
   });
 
-  it('builds 3 newest-first read-only rows, reader targets, and "+N earlier" overflow inside Workspace files', () => {
+  it('builds 3 newest-first read-only rows, reader targets, and a "+N more" overflow that opens Artifacts', () => {
     const now = Date.parse('2026-11-12T12:00:00.000Z');
     const pics = Array.from({ length: 8 }, (_, idx) => ({
       path: `pics/shot-${idx}.png`,
@@ -213,20 +300,18 @@ describe('buildBoardAreas and layout integration for Workspace files', () => {
     const rows = areaRows(filesArea, { now, size: { width: 960, height: 800 } });
 
     expect(rows.map((r) => r.title)).toEqual(['Documents', 'Pages', 'Pictures']);
-    expect(rows[0].items.map((item) => (item.data as { path?: string }).path)).toEqual(['PLAN.md', 'docs/old.md']);
-    expect(rows[0].items[0].data).toMatchObject({ readOnly: true, folder: '', age: '2 h ago' });
-    expect(rows[0].items[1].data).toMatchObject({ readOnly: true, folder: 'docs', age: '3 h ago' });
+    expect(rows[0].items.map((item) => (item.data as { path?: string }).path)).toEqual(['docs/old.md']);
+    expect(rows[0].items[0].data).toMatchObject({ readOnly: true, folder: 'docs', age: '3 h ago' });
     for (const row of rows) {
       for (const item of row.items) {
         expect(isCardId(item.id)).toBe(false);
       }
     }
-    expect(rows[2].moreLabel).toBe('earlier');
+    expect(rows.map((row) => row.openArtifacts)).toEqual([true, true, true]);
     expect(rows[2].items[0].data).toMatchObject({ path: 'pics/shot-7.png' });
 
     const targets = collectAreaReaderTargets(filesArea);
     expect(targets.map((t) => t.path)).toEqual([
-      'PLAN.md',
       'docs/old.md',
       'pages/demo.html',
       ...pics.slice().reverse().map((p) => p.path),
@@ -235,11 +320,11 @@ describe('buildBoardAreas and layout integration for Workspace files', () => {
     const catSections = buildBoardNav(areas, { mode: 'category' });
     const wsCategoryEntry = catSections.find((s) => s.id === 'category:areas')?.items.find((i) => i.areaId === FILES_AREA_ID);
     expect(wsCategoryEntry?.subtitle).not.toMatch(/steps/i);
-    expect(wsCategoryEntry?.subtitle).toContain('2 documents · 1 page · 8 pictures');
+    expect(wsCategoryEntry?.subtitle).toContain('1 document · 1 page · 8 pictures');
 
     const areaSections = buildBoardNav(areas, { mode: 'area' });
     const wsAreaSection = areaSections.find((s) => s.areaId === FILES_AREA_ID);
-    expect(wsAreaSection?.items[0]?.title).toContain('2 documents · 1 page · 8 pictures');
+    expect(wsAreaSection?.items[0]?.title).toContain('1 document · 1 page · 8 pictures');
   });
 
   it('formats compact counts as docs/pages/pictures for tight overview cards', () => {
@@ -293,20 +378,21 @@ describe('buildBoardAreas and layout integration for Workspace files', () => {
       expect(folds, `${vp.name} must not fold any row closed`).toHaveLength(0);
 
       const fileNodes = nodes.filter((n) => n.type === 'file');
-      const docNodes = fileNodes.filter((n) => (n.data as { group?: string }).group === 'documents' || n.id.includes('/doc-') || n.id === 'wsfile:PLAN.md');
+      const docNodes = fileNodes.filter((n) => (n.data as { group?: string }).group === 'documents' || n.id.includes('/doc-'));
       const pageNodes = fileNodes.filter((n) => n.id.startsWith('wsfile:pages/'));
       const picNodes = fileNodes.filter((n) => n.id.startsWith('wsfile:board-pictures/'));
 
       expect(docNodes.length, `${vp.name} doc count`).toBeGreaterThanOrEqual(4);
       expect(docNodes.length, `${vp.name} doc count`).toBeLessThanOrEqual(6);
-      expect(docNodes[0]?.id, `${vp.name} PLAN.md first`).toBe('wsfile:PLAN.md');
+      expect(docNodes[0]?.id, `${vp.name} newest document first`).toBe('wsfile:design/evidence/run-0/doc-01.md');
+      expect(fileNodes.some((n) => n.id === 'wsfile:PLAN.md'), `${vp.name} PLAN.md left out`).toBe(false);
       expect(docNodes[0]?.height, `${vp.name} compact doc height`).toBeLessThan(48);
 
       expect(pageNodes.length, `${vp.name} visible pages`).toBeGreaterThanOrEqual(1);
       expect(picNodes.length, `${vp.name} visible pictures`).toBeGreaterThanOrEqual(2);
       expect(picNodes[0]?.height, `${vp.name} pic thumbnail height`).toBeGreaterThanOrEqual(100);
 
-      // All three "+N earlier" tiles are present when rows overflow.
+      // All three "+N more" tiles are present when rows overflow.
       const moreIds = nodes.filter((n) => n.type === 'more').map((n) => n.id);
       expect(moreIds).toContain(`${WORKSPACE_FILE_ROW_IDS.documents}:more`);
       expect(moreIds).toContain(`${WORKSPACE_FILE_ROW_IDS.pages}:more`);
@@ -435,8 +521,8 @@ describe('WF2 step-named files on step rows, Area counts/miniatures, and exclusi
     const cp1 = areas.find((a) => a.id === 'checkpoint:cp1')!;
     const ws = areas.find((a) => a.id === FILES_AREA_ID)!;
 
-    // Workspace files Area keeps only PLAN.md and board-pictures/leftover.png.
-    expect(ws.workspaceFiles!.documents.map((f) => f.path)).toEqual(['PLAN.md']);
+    // The Artifacts Area keeps only board-pictures/leftover.png; PLAN.md is for the AI.
+    expect(ws.workspaceFiles!.documents.map((f) => f.path)).toEqual([]);
     expect(ws.workspaceFiles!.pages).toEqual([]);
     expect(ws.workspaceFiles!.pictures.map((f) => f.path)).toEqual(['board-pictures/leftover.png']);
 
@@ -621,7 +707,7 @@ describe('WF2 step-named files on step rows, Area counts/miniatures, and exclusi
     expect(storyPlace(story, docTarget.rowId!, cp1!.id)).toBe('row:step:s-open');
   });
 
-  it('never treats root PLAN.md as step-named, keeping it first in Workspace files and out of step rows', () => {
+  it('never treats root PLAN.md as step-named, keeping it out of Artifacts and out of step rows', () => {
     const now = Date.parse('2026-11-12T12:00:00.000Z');
     const map = buildQualifyingWorkspaceFileMap([
       { path: 'PLAN.md', modifiedAt: new Date(now - 600_000).toISOString(), size: 100 },
@@ -676,7 +762,7 @@ describe('WF2 step-named files on step rows, Area counts/miniatures, and exclusi
     const cp1 = areas.find((a) => a.id === 'checkpoint:cp1')!;
     const ws = areas.find((a) => a.id === FILES_AREA_ID)!;
 
-    expect(ws.workspaceFiles!.documents.map((f) => f.path)).toEqual(['PLAN.md', 'docs/other.md']);
+    expect(ws.workspaceFiles!.documents.map((f) => f.path)).toEqual(['docs/other.md']);
     expect(cp1.stepFiles?.s1?.map((f) => f.path)).toEqual(['board-pictures/a.png']);
     expect(cp1.stepFiles?.s2).toBeUndefined();
     expect(cp1.stepFiles?.s3).toBeUndefined();

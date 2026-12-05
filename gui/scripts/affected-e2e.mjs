@@ -176,6 +176,7 @@ const CODE_WINDOW_SPECS = [
   'e2e/accessibility.spec.ts',
   'e2e/keyboard-journey.spec.ts',
   'e2e/diff-review.spec.ts',
+  'e2e/one-word-files.spec.ts',
   'e2e/fallback-diff-gutter.spec.ts',
   'e2e/code-tree.spec.ts',
   'e2e/safe-delivery.spec.ts',
@@ -503,9 +504,15 @@ const WORKSPACE_SWITCHING_SPECS = [
 
 const FOLDER_ROWS = [
   {
+    folder: 'src/features/documents/artifactFiles',
+    path: 'gui/src/features/documents/artifactFiles.ts',
+    specs: ['e2e/one-word-files.spec.ts'],
+    safety: 'Human titles and the AI group across Artifacts, the reader, and the Board.',
+  },
+  {
     folder: 'src/app/QuickSwitch',
     path: 'gui/src/app/QuickSwitch.tsx',
-    specs: ['e2e/one-word-names.spec.ts', 'e2e/jump-to-files.spec.ts', 'e2e/workspace-switching.spec.ts', 'e2e/sidebar-rail.spec.ts', 'e2e/archive-navigation.spec.ts'],
+    specs: ['e2e/one-word-names.spec.ts', 'e2e/one-word-files.spec.ts', 'e2e/jump-to-files.spec.ts', 'e2e/workspace-switching.spec.ts', 'e2e/sidebar-rail.spec.ts', 'e2e/archive-navigation.spec.ts'],
     safety: 'Jump to dialog keyboard behavior, workspace switching, and file search.',
   },
   {
@@ -517,7 +524,7 @@ const FOLDER_ROWS = [
   {
     folder: 'src/features/documents/repositoryDocuments',
     path: 'gui/src/features/documents/repositoryDocuments.ts',
-    specs: ['e2e/jump-to-files.spec.ts', 'e2e/documents-page.spec.ts'],
+    specs: ['e2e/one-word-files.spec.ts', 'e2e/jump-to-files.spec.ts', 'e2e/documents-page.spec.ts'],
     safety: 'The shared repository document search and row identity.',
   },
   ...['pages/DashboardPage.tsx', 'features/overview/NeedsYouOverview.tsx', 'features/overview/WorkspaceCard.tsx', 'features/overview/workspaceCards.ts'].map((file) => ({
@@ -560,6 +567,7 @@ const FOLDER_ROWS = [
       'e2e/board-browsing.spec.ts',
       'e2e/board-document-links.spec.ts',
       'e2e/board-workspace-files.spec.ts',
+      'e2e/one-word-files.spec.ts',
       'e2e/board-files.spec.ts',
     ],
     safety: 'HTML document iframe and raw source page container; verified by reader, browsing, document-links, workspace-files, and files specs.',
@@ -837,6 +845,7 @@ const FOLDER_ROWS = [
       'e2e/board-overview.spec.ts',
       'e2e/board-reader.spec.ts',
       'e2e/board-workspace-files.spec.ts',
+      'e2e/one-word-files.spec.ts',
       'e2e/board-files.spec.ts',
       'e2e/board-now-line.spec.ts',
       'e2e/board-index.spec.ts',
@@ -1016,6 +1025,7 @@ const FOLDER_ROWS = [
     path: 'gui/src/features/documents/DocumentsPage.tsx',
     bareNames: ['DocumentsPage', 'DocumentsPage.tsx'],
     specs: [
+      'e2e/one-word-files.spec.ts',
       'e2e/documents-page.spec.ts',
       'e2e/workspace-shell.spec.ts',
       'e2e/archive-navigation.spec.ts',

@@ -12,7 +12,7 @@ const repoItem = {
 };
 const fullPath = `${repoItem.repo}/${repoItem.path}`;
 const workspaceItem = { path: fullPath, title: 'Workspace migration notes', kind: 'markdown', editable: true };
-const group = (page: Page) => page.getByRole('group', { name: 'Files in Release notes' });
+const group = (page: Page) => page.getByRole('group', { name: 'Artifacts in Release notes' });
 async function expectFileRowsToFit(page: Page) {
   const list = page.getByRole('listbox', { name: 'Destinations' });
   expect(await list.evaluate((element) => element.scrollWidth === element.clientWidth)).toBe(true);

@@ -1,3 +1,4 @@
+import { ARTIFACTS_LABEL } from './destinations.js';
 import { Link } from 'react-router-dom';
 import { Archive, Boxes, FileCode, FileText, Kanban, LayoutDashboard, ListChecks, Server, Terminal, type LucideIcon } from 'lucide-react';
 
@@ -15,7 +16,7 @@ const ITEMS: Partial<Record<WorkspaceSection, RailItem>> = {
   board: { label: 'Board', purpose: 'The plan, documents and the commits new since you last looked, laid out on a canvas you can pan and zoom', icon: Kanban },
   sessions: { label: 'Sessions', purpose: 'CLI sessions, conversation history, and usage logs', icon: Terminal, countLabel: (count) => `${count} running ${count === 1 ? 'session' : 'sessions'}` },
   changes: { label: 'Review', purpose: 'Read what changed, commit and finish the work', icon: FileCode, countLabel: filesChangedText },
-  documents: { label: 'Docs', purpose: 'Documents in the workspace', icon: FileText },
+  documents: { label: ARTIFACTS_LABEL, purpose: 'Artifacts in the workspace', icon: FileText },
   skills: { label: 'Skills', purpose: 'Assistant skills, tools, and playbooks configured for this workspace', icon: Boxes, countLabel: (count) => `${count} ${count === 1 ? 'skill' : 'skills'}` },
   services: { label: 'Services', purpose: "Your app's own processes, such as a dev server, and their logs", icon: Server },
 };

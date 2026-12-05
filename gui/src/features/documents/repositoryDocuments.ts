@@ -15,6 +15,23 @@ export interface RepositorySearchResult {
   incomplete?: boolean;
 }
 
+export const recentRepositoryDocumentsKey = (workspaceId: string | null) => ['workspace-files', workspaceId, 'repo-recent'] as const;
+
+export function recentRepositoryDocuments(workspaceId: string, active: boolean) {
+  return {
+    queryKey: recentRepositoryDocumentsKey(workspaceId),
+    queryFn: ({ signal }: { signal: AbortSignal }) => apiFetch<RepositorySearchResult>(
+      `/api/workspace/${encodeURIComponent(workspaceId)}/documents/repo-recent`,
+      { signal },
+    ),
+    enabled: active,
+    staleTime: 60_000,
+    refetchOnWindowFocus: active ? 'always' as const : false,
+    refetchInterval: active ? 3 * 60_000 : false as const,
+    retry: false as const,
+  };
+}
+
 export function repositoryDocumentSearch(workspaceId: string, term: string) {
   return {
     queryKey: ['workspace-files', workspaceId, 'repo-search', term] as const,

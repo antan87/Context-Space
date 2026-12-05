@@ -407,7 +407,7 @@ test.describe('the rail beside the panel opens the parts, and the header is one 
     expect(rail.x + rail.width).toBeGreaterThan(1440 - 2);
     expect(rail.width).toBeLessThanOrEqual(RAIL + 1);
     // What can open beside the chat: Overview, Board, Docs, Sessions, Skills.
-    await expect(destinations(page).getByRole('link')).toHaveText(['Overview', 'Board', 'Docs', /^Sessions/, 'Skills']);
+    await expect(destinations(page).getByRole('link')).toHaveText(['Overview', 'Board', 'Artifacts', /^Sessions/, 'Skills']);
     await expect(chatOf(page).getByTestId('terminal-state')).toHaveText('Running');
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/workspace-chat.png` });
   });

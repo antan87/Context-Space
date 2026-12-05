@@ -270,7 +270,7 @@ for (const size of [{ width: 1280, height: 800 }, { width: 1100, height: 700 }])
       await expect.poll(() => codeFontSizeOf(page)).toBe('16px');
 
       // Files view also has the controls and follows font size
-      await win.getByRole('button', { name: 'Files' }).click();
+      await win.getByRole('button', { name: 'Repo files' }).click();
       await win.getByRole('treeitem', { name: /config\.ts/ }).click();
       await expect.poll(() => codeFontSizeOf(page)).toBe('16px');
 
