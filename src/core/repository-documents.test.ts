@@ -122,6 +122,18 @@ describe('repository documents', () => {
     expect((await searchRepositoryDocuments(workspace, file)).items).toMatchObject([exact]);
   });
 
+  it('finds a repository document by a word in its displayed summary', async () => {
+    await put('docs/MIGRATION.md', '# Migrating to ledger-sdk 0.11\n\nInvoices take an optional currency.');
+    await put('docs/NOTES.md', '# Release notes\n\nInvoices can be voided.');
+    const app = new Hono();
+    registerWorkGuidanceRoutes(app, async () => workspace);
+    const response = await app.request('/api/workspace/demo/documents/repo-search?q=currency');
+    expect(await response.json()).toMatchObject({
+      items: [{ path: 'docs/MIGRATION.md', title: 'Migrating to ledger-sdk 0.11' }],
+      incomplete: false,
+    });
+  });
+
   it('caps search results and reports whether another result exists', async () => {
     await Promise.all(Array.from({ length: 30 }, (_, i) => put(`docs/guide-${i}.md`)));
     const atLimit = await searchRepositoryDocuments(workspace, 'guide');

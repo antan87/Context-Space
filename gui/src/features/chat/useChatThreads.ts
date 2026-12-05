@@ -17,9 +17,10 @@ export function useChatThreads(workspaces: readonly Feature[], read: boolean): {
   const questions = new Map(open.map((request) => [request.workspaceId, request.message] as const));
   const data = useOpenChatFacts(openTabs, read);
   const byBranch = new Map(workspaces.map((workspace) => [workspace.branchName, workspace]));
+  const byId = new Map(workspaces.map((workspace) => [workspace.id, workspace]));
   const summaries = new Map(openTabs.map((branch) => [branch, threadSummary({
     branch, facts: data.facts.get(branch), guidance: data.guidance.get(branch),
-    description: byBranch.get(branch)?.description, waiting: questions.has(branch), question: questions.get(branch),
+    description: (byBranch.get(branch) ?? byId.get(branch))?.description, waiting: questions.has(branch), question: questions.get(branch),
   })] as const));
   return { summaries, facts: data.facts };
 }

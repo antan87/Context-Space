@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { PlanFileStep } from '../plan/planFile.js';
 import type { WorkspacePlaces } from '../workspace-shell/workspacePlaces.js';
-import { lastOpenedText, overviewGreeting, overviewWorkspaces, workspaceChips, workspaceHappening, workspacePlanProgress } from './workspaceCards.js';
+import { lastOpenedText, overviewGreeting, overviewWorkspaces, workspaceChips, workspaceHappening, workspacePlanProgress, workspaceStatusLine } from './workspaceCards.js';
 
 const steps: PlanFileStep[] = [
   { key: 'done', text: 'Write the query', done: true },
@@ -76,5 +76,36 @@ describe('workspace cards', () => {
     expect(workspaceChips(0, seven, 84)).toEqual([]);
     expect(workspaceChips(1, seven, 84)).toEqual([{ tone: 'info', text: '1 question for you' }]);
     expect(workspaceChips(0, seven, 0)).toEqual([{ tone: 'success', text: 'All 7 checkpoints done' }]);
+  });
+});
+
+describe('workspace status line', () => {
+  const plan = { checkpoints: [], steps: steps.slice(0, 2) };
+  const complete = { checkpoints: [], steps: [...steps, { key: 'finished', text: 'Send the report', done: true }].map(item => ({ ...item, done: true })) };
+  const claude = { workspace: 'alpha', targets: ['claude'] };
+  it('shows progress, including finished and empty plans', () => {
+    expect(workspaceStatusLine(plan)).toBe('1 of 2 steps done');
+    expect(workspaceStatusLine(complete)).toBe('4 of 4 steps done');
+    expect(workspaceStatusLine({ checkpoints: [], steps: [] })).toBe('No plan yet');
+    expect(workspaceStatusLine({ checkpoints: [{ steps: [] }], steps: [] })).toBe('1 checkpoint, no steps yet');
+    expect(workspaceStatusLine(undefined, { error: true })).toBe('Could not read the plan');
+  });
+  it('names the working AI and its progress', () => {
+    expect(workspaceStatusLine(plan, { live: { ...claude, state: 'working' } })).toBe('Claude working · 1 of 2 steps');
+    expect(workspaceStatusLine(undefined, { live: { ...claude, state: 'working' } })).toBe('Claude working');
+  });
+  it('reports waiting, idle and closing sessions or an open chat', () => {
+    expect(workspaceStatusLine(plan, { live: { ...claude, state: 'waiting' }, questions: 1 })).toBe('Waiting for you · 1 question');
+    expect(workspaceStatusLine(plan, { questions: 2 })).toBe('Waiting for you · 2 questions');
+    expect(workspaceStatusLine(plan, { live: { ...claude, state: 'waiting' } })).toBe('Waiting for you');
+    expect(workspaceStatusLine(undefined, { live: { ...claude, state: 'idle' } })).toBe('Chat open');
+    expect(workspaceStatusLine(undefined, { live: { ...claude, state: 'closing' } })).toBe('Session closing');
+    expect(workspaceStatusLine(undefined, { chatOpen: true })).toBe('Chat open');
+  });
+  it('uses the chat question text only when exactly one question is waiting', () => {
+    const question = 'Which database should the migration target?';
+    expect(workspaceStatusLine(plan, { questions: 1, question })).toBe(`Waiting for you: ${question}`);
+    expect(workspaceStatusLine(plan, { questions: 1 })).toBe('Waiting for you · 1 question');
+    expect(workspaceStatusLine(plan, { questions: 2, question })).toBe('Waiting for you · 2 questions');
   });
 });

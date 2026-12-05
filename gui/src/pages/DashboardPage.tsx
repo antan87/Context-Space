@@ -6,16 +6,20 @@ import { Button, Spinner } from '../design/index.js';
 import type { WorktreeTitleOverride } from '../features/worktrees/worktreeStore.js';
 import { HOME_LABEL } from '../features/workspace-shell/destinations.js';
 import { NeedsYouOverview } from '../features/overview/NeedsYouOverview.js';
-import { useNeedsYou, waitingQuestionCount, waitsInChat } from '../features/overview/needsYou.js';
+import { useNeedsYou, useWorkspaceQuestionStatus } from '../features/overview/needsYou.js';
 import { WorkspaceCard } from '../features/overview/WorkspaceCard.js';
 import { overviewGreeting, overviewWorkspaces } from '../features/overview/workspaceCards.js';
 import type { WorkspacePlaces } from '../features/workspace-shell/workspacePlaces.js';
 import { workspaceTitle } from '../features/overview/workspaceTitle.js';
 import { perfMarkOnce } from '../lib/perfMarks.js';
+import { useChatAttention } from '../features/chat/useChatAttention.js';
+import { useFloatingChat } from '../features/chat/floatingChatStore.js';
+import { useLiveSessions } from '../features/chat/useLiveSessions.js';
 import { useClockTick } from '../lib/useClockTick.js';
 
 interface DashboardPageProps {
   workspaces: Feature[];
+  totalWorkspaceCount: number;
   customTitles: Record<string, WorktreeTitleOverride>;
   workspaceStatuses: Record<string, WorkspaceStatus>;
   workspacesLoading?: boolean;
@@ -29,6 +33,7 @@ interface DashboardPageProps {
 
 export function DashboardPage({
   workspaces,
+  totalWorkspaceCount,
   customTitles,
   workspaceStatuses,
   workspacesLoading = false,
@@ -51,14 +56,12 @@ export function DashboardPage({
   const withChanges = workspaces.filter((ws) => (workspaceStatuses[ws.branchName]?.changedFiles ?? 0) > 0);
   const { pathname } = useLocation();
   const now = useClockTick();
+  const { openTabs } = useFloatingChat();
+  const { assistants: live } = useLiveSessions();
   const recent = overviewWorkspaces(workspaces, places);
   const needs = useNeedsYou(workspaces.map((workspace) => workspace.branchName));
-  // A card counts what the questions panel shows as waiting (not the questions folded away), and goes to the chat
-  // when an AI waits there for the answer.
-  const waiting = new Map(needs.data?.workspaces.map((workspace) => [workspace.workspaceId, {
-    questions: waitingQuestionCount(workspace),
-    inChat: waitsInChat(workspace),
-  }]));
+  const { open } = useChatAttention();
+  const questionStatus = useWorkspaceQuestionStatus(needs.data?.workspaces, open);
 
   return (
     <div className="mx-auto max-w-7xl @container space-y-6 px-1 pb-12 pt-1 animate-fade-in">
@@ -87,12 +90,14 @@ export function DashboardPage({
           </Button>
         </div>
       ) : <>
-        <section aria-label="Workspaces" className="grid gap-3 @2xl:grid-cols-2 @5xl:grid-cols-3">
-          {recent.map((workspace, index) => (
-            <WorkspaceCard key={workspace.id} workspace={workspace} title={titleOf(workspace)}
-              pathname={pathname} places={places} now={now} first={index === 0}
-              questions={waiting.get(workspace.branchName)?.questions ?? 0} chatWaits={waiting.get(workspace.branchName)?.inChat ?? false} />
-          ))}
+        <section aria-label="Workspaces" data-workspace-count={totalWorkspaceCount} className="grid gap-3 @2xl:grid-cols-2 @5xl:grid-cols-3">
+          {recent.map((workspace, index) => {
+            const { count, inChat, question } = questionStatus(workspace.branchName, workspace.id);
+            return <WorkspaceCard key={workspace.id} workspace={workspace} title={titleOf(workspace)}
+              pathname={pathname} places={places} now={now} first={index === 0} live={live.get(workspace.branchName) ?? live.get(workspace.id)}
+              chatOpen={openTabs.includes(workspace.branchName) || openTabs.includes(workspace.id)}
+              questions={count} question={question} chatWaits={inChat} />;
+          })}
         </section>
 
         <NeedsYouOverview query={needs} titles={titles} />

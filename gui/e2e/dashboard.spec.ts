@@ -14,10 +14,11 @@ const feature = {
 
 test.describe('Overview workspace cards', () => {
   const title = 'A workspace for monitoring incoming reconciliation adjustments ' + 'CrossCurrencyReporting'.repeat(7);
-  const items = Array.from({ length: 8 }, (_, i) => ({
+  // Keep older rows below the fold even when the sidebar cards have no in-flow actions.
+  const items = Array.from({ length: 12 }, (_, i) => ({
     ...feature, id: `work-${i}`, branchName: `work-${i}`, name: i === 1 ? title : `Workspace ${i}`,
     description: i === 0 ? 'Track invoice exports\nThis second line is not the goal.' : 'Prepare a useful overview',
-    createdAt: `2026-06-0${i + 1}T00:00:00.000Z`,
+    createdAt: new Date(Date.UTC(2026, 5, i < 8 ? i + 1 : 8 - i)).toISOString(),
   }));
   test.use({ workspacesData: [items, { scope: 'test' }] });
 
@@ -55,12 +56,12 @@ test.describe('Overview workspace cards', () => {
     const finished = page.getByRole('region', { name: 'Finished lately', exact: true });
     const review = page.getByRole('region', { name: 'Changes to review', exact: true });
     await expect(cards.getByRole('heading')).toHaveText(['Workspace 0', title, 'Workspace 7', 'Workspace 6', 'Workspace 5', 'Workspace 4']);
-    // Only the six cards read a plan, never every workspace. (The dev server's StrictMode mounts each card twice and
-    // cancels the first read, so a workspace may be asked twice here; a built app asks once.)
-    await expect.poll(() => [...new Set(planRequests)].sort()).toEqual(['work-0', 'work-1', 'work-4', 'work-5', 'work-6', 'work-7']);
+    // The full sidebar and Home share plan data. StrictMode can cancel and restart the first read.
+    await expect.poll(() => planRequests.includes('work-0')).toBe(true);
+    expect(new Set(planRequests).size).toBeLessThan(items.length);
     const first = cards.getByRole('link').first();
     // Both checkpoints are ticked but two steps are still open: no "All 2 checkpoints done" beside them.
-    await expect(first).toHaveAccessibleName('Workspace 0, 1 of 3 steps done, 1 question for you');
+    await expect(first).toHaveAccessibleName('Workspace 0, Waiting for you · 1 question, 1 of 3 steps done, 1 question for you');
     await expect(first).not.toContainText('checkpoints done');
     await expect(first.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '1');
     await expect(first.getByRole('progressbar')).toHaveAttribute('aria-valuemax', '3');
@@ -82,8 +83,9 @@ test.describe('Overview workspace cards', () => {
     await expect(first).toHaveAttribute('href', '#/workspaces/work-0/board?area=billing');
     await expect(questions.getByRole('group', { name: 'Export refunds?' })).toContainText('Workspace 0');
     // The left bar says the same as the card: a plan question that holds up work, with no AI asking in a chat.
-    const recentRows = page.getByRole('region', { name: 'Recent workspaces' }).getByRole('link');
-    await expect(recentRows.filter({ hasText: 'Workspace 0' })).toContainText('1 question for you');
+    const recentRows = page.getByRole('region', { name: 'Workspace list' }).getByRole('link');
+    await expect(first).toContainText('Waiting for you · 1 question');
+    await expect(recentRows.filter({ hasText: 'Workspace 0' })).toContainText('Waiting for you · 1 question');
     await expect(recentRows.filter({ hasText: title })).not.toContainText('question');
     const [cardBox, otherBox, questionsBox, finishedBox, reviewBox] = await Promise.all([
       cards.boundingBox(), cards.getByRole('link').nth(1).boundingBox(), questions.boundingBox(), finished.boundingBox(), review.boundingBox(),
@@ -101,6 +103,30 @@ test.describe('Overview workspace cards', () => {
     await page.keyboard.press('Shift+Tab');
     await page.keyboard.press('Enter');
     await expect(page).toHaveURL(/#\/workspaces\/work-0\/board(?:\?area=billing)?$/);
+  });
+
+  test('only reads sidebar plans when cards first come into view on pages outside Home', async ({ page }) => {
+    await page.clock.install();
+    const reads: string[] = [];
+    await page.route('**/api/workspace/*/plan', route => {
+      reads.push(new URL(route.request().url()).pathname.split('/')[3]!);
+      return route.fulfill({ json: planFile({ steps: [step('Read once')] }) });
+    });
+    await page.setViewportSize({ width: 1440, height: 600 });
+    await page.goto('/#/guide');
+    const rows = page.getByRole('region', { name: 'Workspace list' }).getByRole('link');
+    await expect(rows).toHaveCount(items.length);
+    await expect(rows.first()).toContainText('0 of 1 step done');
+    const last = rows.last();
+    const id = await last.getAttribute('data-sidebar-workspace');
+    expect(reads).not.toContain(id);
+    await last.scrollIntoViewIfNeeded();
+    await expect(last).toContainText('0 of 1 step done');
+    expect(reads).toContain(id);
+
+    const cadenceProbe = reads.filter(read => read === id).length;
+    await page.clock.runFor(31_000);
+    expect(reads.filter(read => read === id)).toHaveLength(cadenceProbe);
   });
 
   test('ov1: a long workspace name truncates with its full title and without horizontal scrolling', async ({ page }) => {
@@ -184,17 +210,19 @@ test.describe('Overview workspace cards', () => {
 
     await page.goto('/#/overview');
     const card = page.getByRole('region', { name: 'Workspaces', exact: true }).getByRole('link', { name: /^Workspace 0/ });
-    const row = page.getByRole('region', { name: 'Recent workspaces' }).getByRole('link').filter({ hasText: 'Workspace 0' });
+    const row = page.getByRole('region', { name: 'Workspace list' }).getByRole('link').filter({ hasText: 'Workspace 0' });
     await expect(card).toHaveAccessibleName(/, 1 question for you$/);
-    if (!phone) await expect(row).toContainText('1 question for you');
+    await expect(card).toContainText('Waiting for you · 1 question');
+    if (!phone) await expect(row).toContainText('Waiting for you · 1 question');
     await expect.poll(() => needsReads).toBeGreaterThan(0);
 
     // The AI asks while the page is open: both say two well before the half-minute read, never one each.
     asked = true;
     await expect(card).toHaveAccessibleName(/, 2 questions for you$/, { timeout: 12_000 });
+    await expect(card).toContainText('Waiting for you · 2 questions');
     await expect(card).toContainText('Answer in the chat');
     if (phone) await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
-    await expect(row).toContainText('2 questions for you');
+    await expect(row).toContainText('Waiting for you · 2 questions');
   });
 
   test('ov1: a chat question answered soon after the Overview opened stops being counted at once', async ({ page }) => {
@@ -421,7 +449,7 @@ test.describe('Redesigned ContextSpace shell', () => {
     // Deep link selects a workspace and shows the detail tabs.
     await page.goto('/#/workspaces/feature-x/overview');
     await expect(page.getByRole('heading', { name: 'feature-x' })).toBeVisible();
-    await expect(page.getByText('Test feature workspace', { exact: true }).first()).toBeVisible();
+    await expect(page.locator('[data-sidebar-workspace="feature-x"]')).toHaveAttribute('aria-current', 'page');
     // The overview keeps its address; the rail beside it opens the other parts.
     await page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: 'Board' }).click();
     await expect(page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: 'Board' })).toHaveAttribute('aria-current', 'page');

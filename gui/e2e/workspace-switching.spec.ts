@@ -42,7 +42,7 @@ test.beforeEach(async ({ page }) => {
 const dock = (page: Page) => page.locator('aside[data-sidebar="full"]');
 const list = (page: Page) => dock(page).locator('[data-sidebar-workspaces]');
 const row = (page: Page, branch: string) => list(page).locator('[data-sidebar-workspace="' + branch + '"]');
-const recent = (page: Page) => dock(page).getByRole('region', { name: 'Recent workspaces' });
+const recent = (page: Page) => dock(page).getByRole('region', { name: 'Workspace list' });
 const area = (page: Page) => page.getByRole('region', { name: AREA, exact: true });
 const stepTitle = (page: Page) => area(page).locator('[data-story-step] > header > h2');
 const areaCard = (page: Page, title: string) => page.locator('.board-overview-plane button.board-area').filter({ hasText: title });
@@ -84,7 +84,7 @@ test('switches from a Board step to chat and back to the same Area and step', as
   await expect(area(page).locator('[data-story-step] > header > h2')).toHaveText(STEP.text);
 
   // The explicit chat action opens Chat even when Beta's remembered place is its Board.
-  await dock(page).getByRole('button', { name: 'Resume CLI chat for beta' }).click();
+  await dock(page).getByRole('button', { name: 'Resume chat for Billing assistant' }).press('Enter');
   await expect(page).toHaveURL(/#\/workspaces\/beta\/chat$/);
   await expect(page.getByRole('region', { name: 'CLI Chat', exact: true })).toBeVisible();
 
@@ -218,10 +218,10 @@ for (const returnBy of ['reload', 'browser Back'] as const) {
 
 test('quick switch lists Recent first, returns there on Enter, and searches all workspace descriptions', async ({ page }) => {
   await openAlphaArea(page);
-  await dock(page).getByRole('button', { name: 'Resume CLI chat for beta' }).click();
+  await dock(page).getByRole('button', { name: 'Resume chat for Billing assistant' }).press('Enter');
   await expect(page).toHaveURL(/#\/workspaces\/beta\/chat$/);
   await expect(page.getByRole('region', { name: 'CLI Chat', exact: true })).toBeVisible();
-  await expect(recent(page).getByRole('link').first()).toHaveAttribute('href', '#/workspaces/beta/chat');
+  await expect(row(page, 'beta')).toHaveAttribute('href', '#/workspaces/beta/chat');
   await page.goto('/#/guide');
 
   await page.keyboard.press('Control+k');
@@ -252,7 +252,7 @@ test('quick switch lists Recent first, returns there on Enter, and searches all 
   await expect(page).toHaveURL(/#\/workspaces\/delta\/board$/);
 });
 
-test('the full sidebar shows the names and status of recent workspaces and sorts its workspace list by visits', async ({ page }) => {
+test('the full sidebar shows one status per workspace and sorts the remaining cards by visits', async ({ page }) => {
   await page.route('**/api/terminals/running', (route) => route.fulfill({ json: {
     sessions: ['alpha', 'beta'].map((workspace) => ({
       id: 'term-' + workspace, workspace, target: 'codex', state: 'running', attached: true,
@@ -264,12 +264,12 @@ test('the full sidebar shows the names and status of recent workspaces and sorts
   ] } }));
   for (const branch of ['gamma', 'alpha', 'beta']) {
     await page.goto('/#/workspaces/' + branch + '/board');
-    await expect(recent(page).getByRole('link').first()).toHaveAttribute('href', '#/workspaces/' + branch + (branch === 'alpha' ? '/chat' : '/board'));
+    await expect(row(page, branch)).toHaveAttribute('href', '#/workspaces/' + branch + (branch === 'alpha' ? '/chat' : '/board'));
   }
 
-  await expect(recent(page).getByRole('link').nth(0)).toContainText('AI working');
-  await expect(recent(page).getByRole('link').nth(1)).toContainText('1 question for you');
-  await expect(recent(page).getByRole('link').nth(2)).toContainText(/Opened \d{2}:\d{2}/);
+  await expect(row(page, 'beta')).toContainText('Codex working');
+  await expect(row(page, 'alpha')).toContainText('Waiting for you: Which currencies should we include?');
+  await expect(row(page, 'gamma')).toContainText('No plan yet');
   const title = recent(page).getByText(ALPHA, { exact: true });
   const order = () => list(page).locator('[data-sidebar-workspace]').evaluateAll((links) => links.map((link) => link.getAttribute('data-sidebar-workspace')));
   await expect.poll(order).toEqual(['beta', 'alpha', 'gamma', 'epsilon', 'delta']);

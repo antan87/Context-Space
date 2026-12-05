@@ -953,6 +953,7 @@ Core Instructions:
     <DashboardPage
       customTitles={customTitles}
       workspaces={activeWorkspaces}
+      totalWorkspaceCount={workspaces.length}
       workspaceStatuses={workspaceStatuses}
       workspacesLoading={workspacesLoading}
       checkedWorkspaceCount={checkedWorkspaceCount}

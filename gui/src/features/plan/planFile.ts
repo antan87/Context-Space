@@ -103,7 +103,7 @@ export type PlanFileChangeInput =
 export const planFileKey = (workspace: string | null) => ['plan-file', workspace] as const;
 
 /** The plan, read again when any tool changes PLAN.md (the screen feed says so) and every half minute otherwise. */
-export function usePlanFile(workspace: string | null) {
+export function usePlanFile(workspace: string | null, mode: 'live' | 'first-show' | 'cache-only' = 'live') {
   return useQuery({
     queryKey: planFileKey(workspace),
     queryFn: async ({ signal }) => {
@@ -112,9 +112,12 @@ export function usePlanFile(workspace: string | null) {
       if (!Array.isArray(plan?.checkpoints)) throw new Error('the plan came back in a form this version of the app does not read');
       return plan;
     },
-    enabled: Boolean(workspace),
+    // Passive cards observe the shared cache and only fetch a missing plan on their first show.
+    enabled: query => Boolean(workspace) && (mode === 'live' || (mode === 'first-show' && query.state.status === 'pending')),
     staleTime: 5000,
-    refetchInterval: 30_000,
+    refetchInterval: mode === 'live' ? 30_000 : false,
+    refetchOnWindowFocus: mode === 'live',
+    refetchOnReconnect: mode === 'live',
   });
 }
 

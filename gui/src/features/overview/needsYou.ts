@@ -44,6 +44,35 @@ export const waitingQuestionCount = (workspace: Pick<WorkspaceNeeds, 'questions'
 export const waitsInChat = (workspace: Pick<WorkspaceNeeds, 'questions' | 'chatQuestion'>) =>
   Boolean(workspace.chatQuestion) || workspace.questions.some((question) => question.waiting);
 
+/** Share card counts while the summary catches up with newly arrived chat questions. */
+export function useWorkspaceQuestionStatus(
+  needs: readonly WorkspaceNeeds[] | undefined,
+  open: readonly { workspaceId: string; message: string }[],
+) {
+  return useMemo(() => {
+    const byId = new Map(needs?.map(workspace => [workspace.workspaceId, workspace]));
+    const chatQuestions = new Map<string, { count: number; message: string }>();
+    for (const { workspaceId, message } of open) {
+      chatQuestions.set(workspaceId, { count: (chatQuestions.get(workspaceId)?.count ?? 0) + 1, message });
+    }
+    return (branch: string, id: string) => {
+      const summary = byId.get(branch) ?? byId.get(id);
+      const byBranch = chatQuestions.get(branch);
+      const byWorkspaceId = chatQuestions.get(id);
+      const chat = (byBranch?.count ?? 0) >= (byWorkspaceId?.count ?? 0) ? byBranch : byWorkspaceId;
+      const chatCount = chat?.count ?? 0;
+      const count = summary
+        ? waitingQuestionCount(summary) + Math.max(0, chatCount - Number(Boolean(summary.chatQuestion)))
+        : chatCount;
+      return {
+        count,
+        inChat: chatCount > 0 || Boolean(summary && waitsInChat(summary)),
+        question: count === 1 ? (chat?.message.trim() || summary?.chatQuestion?.message.trim() || undefined) : undefined,
+      };
+    };
+  }, [needs, open]);
+}
+
 /**
  * What waits, one workspace at a time, the one that waited longest first; within one, the AI waiting in the chat,
  * then the questions, old approval requests and failed checks. A question nothing and nobody waits for goes `aside`,

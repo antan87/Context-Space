@@ -80,11 +80,11 @@ test('the list switches itself when the address moves between an archived record
   // Going to an active workspace by any other way (a link, Back, a typed address) shows the active list again.
   await page.evaluate(() => { window.location.hash = '#/workspaces/live'; });
   await expect(sidebar.getByRole('button', { name: 'Active (1)' })).toHaveAttribute('aria-pressed', 'true');
-  await expect(sidebar.getByText('Archived workspaces')).toHaveCount(0);
+  await expect(sidebar.getByRole('link', { name: /Old invoice work/ })).toHaveCount(0);
 
   await page.evaluate(() => { window.location.hash = '#/workspaces/old'; });
   await expect(sidebar.getByRole('button', { name: 'Archived (1)' })).toHaveAttribute('aria-pressed', 'true');
-  await expect(sidebar.getByText('Archived workspaces')).toBeVisible();
+  await expect(sidebar.getByRole('link', { name: /Old invoice work/ })).toBeVisible();
 
   // A page that is not a workspace shows the active list too.
   await page.evaluate(() => { window.location.hash = '#/overview'; });

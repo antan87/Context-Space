@@ -17,7 +17,7 @@ import {
   uploadRootDocument,
   writeRootDocument,
 } from '../core/root-documents.js';
-import { buildDocumentCatalog } from '../core/document-catalog.js';
+import { buildDocumentCatalog, extractDocumentMetadata } from '../core/document-catalog.js';
 import { recentRepositoryDocuments, searchRepositoryDocuments } from '../core/repository-documents.js';
 import { refreshPlanningContext } from '../core/planning-refresh.js';
 import { loadFeatureConfig } from '../core/workspace.js';
@@ -88,14 +88,16 @@ export function registerWorkGuidanceRoutes(app: Hono, resolveWorkspace: (id: str
   app.get('/api/workspace/:id/documents/preview', handle(async (root, c) => {
     const repo = c.req.query('repo');
     const preview = await previewRootDocument(await resolveDocumentRoot(root, repo), c.req.query('name') ?? '', { metaOnly: c.req.query('meta') === '1' });
+    const title = extractDocumentMetadata(preview.kind, preview.name, preview.content ?? '').title;
     if (repo) {
       return {
         ...preview,
+        title,
         editable: false,
         readOnlyReason: 'Repository files are read-only here — edit them in the repository.',
       };
     }
-    return preview;
+    return { ...preview, title };
   }));
   const documentBodyLimit = bodyLimit({ maxSize: 2_000_000 });
   const draftsPath = '/api/workspace/:id/documents/drafts';

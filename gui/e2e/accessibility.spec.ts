@@ -166,7 +166,7 @@ async function checkChatStrip(page: Page, label: string) {
   // The open session in the sidebar, with its row actions showing.
   await page.keyboard.press('Escape');
   await openSession.hover();
-  await expect(page.locator('aside.context-sidebar').getByRole('button', { name: /^Close session/ })).toHaveCSS('opacity', '1');
+  await expect(page.locator('aside.context-sidebar').getByRole('button', { name: /^Unpin/ })).toHaveCSS('opacity', '1');
   await expectNoSeriousViolations(page, `${label} open session`);
 }
 

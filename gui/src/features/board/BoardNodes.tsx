@@ -1,7 +1,7 @@
 import { Diagram } from '../../components/Diagram.js';
 import { createContext, Fragment, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type MouseEvent, type MutableRefObject, type ReactNode } from 'react';
 import { type NodeProps } from '@xyflow/react';
-import { Check, ChevronDown, ChevronRight, ChevronUp, CircleCheck, Circle, CircleHelp, ExternalLink, FileText, GitCommitHorizontal, GitCompare, PanelRightOpen, Plus, ShieldCheck, StickyNote, TriangleAlert } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, ChevronUp, CircleCheck, Circle, CircleHelp, ExternalLink, FileImage, FileText, GitCommitHorizontal, GitCompare, PanelRightOpen, Plus, ShieldCheck, StickyNote, TriangleAlert } from 'lucide-react';
 
 import { ChatMarkdown } from '../../components/ChatMarkdown.js';
 import { classifyMarkdownLink } from '../../components/markdownLinks.js';
@@ -1576,6 +1576,51 @@ function areaLabel(data: AreaData, hiddenSubtitle?: string): string {
 /** What the card's text is, at 13.5 px so that it is still 12 px at the least zoom of the overview (0.9). */
 const AREA_TEXT = 'text-[13.5px] leading-4 text-muted-foreground';
 
+function BoardArtifactsCard({ id, summary, availableHeight }: {
+  id: string;
+  summary: NonNullable<AreaData['artifactSummary']>;
+  availableHeight?: number;
+}) {
+  const actions = useContext(BoardActionsContext);
+  const room = availableHeight === undefined ? Infinity : availableHeight - 38;
+  const rowHeight = availableHeight === undefined ? 36 : 28;
+  const withAllRows = summary.total <= 3 && summary.total * rowHeight <= room;
+  const rowCount = Math.max(0, Math.min(3, Math.floor((room - (withAllRows ? 0 : 24)) / rowHeight)));
+  const rows = summary.rows.slice(0, rowCount);
+  const more = summary.total - rows.length;
+  return <div data-board-artifacts=""
+    className={cn('pointer-events-auto cursor-pointer nodrag flex h-full w-full flex-col overflow-hidden rounded-card border border-border bg-card px-3', availableHeight === undefined ? 'py-1.5' : 'py-1')}
+    onClick={event => brickPress(event, card => card.querySelector('button.board-area'))}>
+    <Anchors />
+    <div className="flex items-center justify-between gap-1">
+      <button type="button" className="board-area nopan flex min-h-7 min-w-0 items-center gap-1.5 rounded-sm text-left text-sm focus-visible:outline-2 focus-visible:outline-ring"
+        onClick={event => actions?.openArea?.(id, event.currentTarget)}>
+        <strong className="font-semibold">Artifacts</strong>{' '}
+        <span className="text-muted-foreground">{summary.total}</span>{' '}
+        {summary.ai > 0 && <span className={cn('min-w-0 truncate', AREA_TEXT)}>+ {summary.ai} for the AI</span>}
+      </button>
+      <button type="button" aria-label="Open Artifacts" title="Open Artifacts" onClick={actions?.openArtifacts}
+        className="nopan grid size-7 shrink-0 place-items-center rounded-sm text-muted-foreground hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring">
+        <ChevronRight className="size-4" aria-hidden="true" />
+      </button>
+    </div>
+    {rows.map(({ title, path, repo, label, age, picture }) => {
+      const Icon = picture ? FileImage : FileText;
+      return <button key={JSON.stringify([repo?.name, path])} type="button"
+      data-path={path} data-artifact-title={title} aria-label={title} title={title}
+      className={cn('nopan flex w-full min-w-0 items-center gap-2 rounded-sm text-left text-sm hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring', availableHeight === undefined ? 'min-h-9' : 'min-h-7')}
+      onClick={event => actions?.openInReader({ path, title, repo }, event.currentTarget)}>
+      <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+      <span className="min-w-0 truncate">{title}</span>
+      {label && <span className={cn('max-w-24 truncate rounded-sm bg-muted px-1.5', AREA_TEXT)}>{label}</span>}
+      {age && <span className={cn('ml-auto shrink-0', AREA_TEXT)}>{age}</span>}
+    </button>;
+    })}
+    {more > 0 && room >= 24 && <button type="button" onClick={actions?.openArtifacts}
+      className={cn('nopan min-h-6 self-start rounded-sm px-1 hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring', AREA_TEXT)}>+{more} more</button>}
+  </div>;
+}
+
 /** An area at Level 0: an interactive overview card summarizing a checkpoint or logical area. It shows only what the Area has. */
 export function BoardArea({ id, data }: NodeProps<AreaNode>) {
   const actions = useContext(BoardActionsContext);
@@ -1592,6 +1637,8 @@ export function BoardArea({ id, data }: NodeProps<AreaNode>) {
   const showPictures = data.heroShowPictures ?? true;
   const showPreview = data.heroShowPreview ?? true;
   const stepLimit = data.heroOpenStepLimit ?? 3;
+
+  if (data.artifactSummary) return <BoardArtifactsCard id={id} summary={data.artifactSummary} />;
 
   return (
     <div className="relative h-full w-full rounded-2xl">
@@ -1840,6 +1887,8 @@ export function BoardAreaRow({ id, data, width }: NodeProps<AreaRowNode>) {
       : !rowLayout.showSecondary && data.tier === 4 ? data.nextOpenStep
         : undefined;
 
+  if (data.artifactSummary) return <BoardArtifactsCard id={id} summary={data.artifactSummary} availableHeight={AREA_ROW.height} />;
+
   return (
     <div
       className={cn(
@@ -2026,6 +2075,8 @@ export function BoardAreaMini({ id, data, width, height }: NodeProps<AreaMiniNod
     height,
     statusLine,
   ]);
+
+  if (data.artifactSummary) return <BoardArtifactsCard id={id} summary={data.artifactSummary} availableHeight={height} />;
 
   if (data.kind === 'files' || data.kind === 'questions') {
     const pics = data.pictures.filter((pic) => !failedPics.includes(pic.path)).slice(0, 3);

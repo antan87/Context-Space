@@ -4,7 +4,7 @@ import { AlertCircle, ArrowRight, Check, CheckCircle2, Circle, Copy, FileDiff, F
 import { safeCopyToClipboard } from '../../lib/clipboard.js';
 import { cn } from '../../lib/utils.js';
 import { InlinePlanMarkdown } from '../../components/InlinePlanMarkdown.js';
-import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from '../../components/ui/menu.js';
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from '../../design/index.js';
 import type { VerificationGateTelemetry } from '../cockpit/cockpitStore.js';
 import { useClockTick } from '../../lib/useClockTick.js';
 import { focusOf, focusWord } from '../plan/focus.js';
@@ -14,6 +14,7 @@ import { WarningDialog, useWorkspaceWarnings, type WorkspaceWarning } from './Wo
 
 interface WorkspaceHeaderProps {
   workspaceId: string;
+  className?: string;
   title: string;
   /** Shown next to a custom name; omitted when the title already is the branch. */
   branchName?: string;
@@ -39,7 +40,7 @@ interface WorkspaceHeaderProps {
  * workspace lives, the next checkpoint, the changes, warnings that need action) is one press away in the menu, so the
  * board and the other panes start high. A warning puts a dot on the menu and a line in it.
  */
-export function WorkspaceHeader({ workspaceId, title, branchName, mode, repoCount, changedFiles, verification, warns = true, actions, menuItems, compact = false, nowLine = false }: WorkspaceHeaderProps) {
+export function WorkspaceHeader({ workspaceId, className, title, branchName, mode, repoCount, changedFiles, verification, warns = true, actions, menuItems, compact = false, nowLine = false }: WorkspaceHeaderProps) {
   const [copied, setCopied] = useState(false);
   const [shown, setShown] = useState<WorkspaceWarning | null>(null);
   const navigate = useNavigate();
@@ -79,7 +80,7 @@ export function WorkspaceHeader({ workspaceId, title, branchName, mode, repoCoun
   const copyBranch = async () => { if (branchName && await safeCopyToClipboard(branchName)) { setCopied(true); setTimeout(() => setCopied(false), 1500); } };
 
   return (
-    <header className="h-11 shrink-0 border-b border-border/40 bg-card/60 px-4 backdrop-blur-xs sm:px-6">
+    <header className={cn("h-11 shrink-0 border-b border-border/40 bg-card/60 px-4 backdrop-blur-xs sm:px-6", className)}>
       <div className="flex h-full items-center gap-x-3">
         <div className="flex min-w-0 flex-1 items-center gap-x-2.5 overflow-hidden">
           <h1 className="min-w-0 max-w-[40ch] shrink truncate text-base font-semibold tracking-tight text-foreground" title={title}>{title}</h1>

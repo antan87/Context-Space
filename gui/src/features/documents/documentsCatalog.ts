@@ -1,5 +1,4 @@
-import type { KindLabelKind } from '../../design/index.js';
-
+import { isSkillCopy } from './artifactFiles.js';
 export type DocumentCatalogKind = 'markdown' | 'text' | 'html' | 'pdf' | 'image' | 'download';
 
 export interface DocumentCatalogItem {
@@ -11,6 +10,7 @@ export interface DocumentCatalogItem {
   modifiedAt: string;
   title: string;
   excerpt: string;
+  firstLine?: string;
   evidence: boolean;
   editable: boolean;
   readOnlyReason?: string;
@@ -32,17 +32,6 @@ export interface DocumentCatalog {
   items: DocumentCatalogItem[];
   folders: DocumentCatalogFolder[];
   recent: string[];
-}
-
-export interface BreadcrumbSegment {
-  path: string;
-  label: string;
-}
-
-export interface EvidenceSummary {
-  totalCount: number;
-  folders: DocumentCatalogFolder[];
-  files: DocumentCatalogItem[];
 }
 
 /** Shares the `['workspace-files', workspaceId]` prefix so `liveFeedHub` SSE `files` invalidations refresh it automatically. */
@@ -85,6 +74,7 @@ export function cleanDocumentCatalog(raw: unknown): DocumentCatalog {
         modifiedAt: typeof entry.modifiedAt === 'string' ? entry.modifiedAt : '',
         title: typeof entry.title === 'string' && entry.title ? entry.title : (slash < 0 ? path : path.slice(slash + 1)),
         excerpt: typeof entry.excerpt === 'string' ? entry.excerpt : '',
+        ...(typeof entry.firstLine === 'string' ? { firstLine: entry.firstLine } : {}),
         evidence: Boolean(entry.evidence),
         editable,
         ...(readOnlyReason ? { readOnlyReason } : {}),
@@ -120,24 +110,6 @@ export function cleanDocumentCatalog(raw: unknown): DocumentCatalog {
   return { items, folders, recent };
 }
 
-export function buildBreadcrumbs(folderPath: string): BreadcrumbSegment[] {
-  const normalized = normalizeCatalogPath(folderPath);
-  const crumbs: BreadcrumbSegment[] = [{ path: '', label: 'All folders' }];
-  if (!normalized) return crumbs;
-  const parts = normalized.split('/').filter(Boolean);
-  let acc = '';
-  for (const part of parts) {
-    acc = acc ? `${acc}/${part}` : part;
-    crumbs.push({ path: acc, label: part });
-  }
-  return crumbs;
-}
-
-function isWithinFolder(candidateFolder: string, targetFolder: string): boolean {
-  if (!targetFolder) return true;
-  return candidateFolder === targetFolder || candidateFolder.startsWith(`${targetFolder}/`);
-}
-
 function timeMs(iso: string): number {
   const ms = Date.parse(iso);
   return Number.isFinite(ms) ? ms : 0;
@@ -146,137 +118,6 @@ function timeMs(iso: string): number {
 function sortNewestFirst(a: DocumentCatalogItem, b: DocumentCatalogItem): number {
   const diff = timeMs(b.modifiedAt) - timeMs(a.modifiedAt);
   return diff !== 0 ? diff : a.path.localeCompare(b.path);
-}
-
-export function isFolderEvidence(catalog: DocumentCatalog, folderPath: string): boolean {
-  const normalized = normalizeCatalogPath(folderPath);
-  if (!normalized) return false;
-  return catalog.folders.some((f) => f.path === normalized && f.evidence);
-}
-
-export function childFolders(
-  catalog: DocumentCatalog,
-  folderPath: string,
-  options: { includeEvidence?: boolean } = {},
-): DocumentCatalogFolder[] {
-  const normalized = normalizeCatalogPath(folderPath);
-  const insideEvidence = isFolderEvidence(catalog, normalized);
-  const showEvidence = Boolean(options.includeEvidence) || insideEvidence;
-  return catalog.folders
-    .filter((folder) => folder.parent === normalized && (showEvidence || !folder.evidence))
-    .sort((a, b) => a.name.localeCompare(b.name));
-}
-
-export function folderItems(
-  catalog: DocumentCatalog,
-  folderPath: string,
-  options: { includeEvidence?: boolean } = {},
-): { documents: DocumentCatalogItem[]; pictures: DocumentCatalogItem[] } {
-  const normalized = normalizeCatalogPath(folderPath);
-  const insideEvidence = isFolderEvidence(catalog, normalized);
-  const showEvidence = Boolean(options.includeEvidence) || insideEvidence;
-  const documents: DocumentCatalogItem[] = [];
-  const pictures: DocumentCatalogItem[] = [];
-
-  for (const item of catalog.items) {
-    if (item.folder !== normalized) continue;
-    if (!showEvidence && item.evidence) continue;
-    if (item.kind === 'image') pictures.push(item);
-    else documents.push(item);
-  }
-
-  documents.sort(sortNewestFirst);
-  pictures.sort(sortNewestFirst);
-  return { documents, pictures };
-}
-
-export function directEvidenceSummary(catalog: DocumentCatalog, folderPath: string): EvidenceSummary {
-  const normalized = normalizeCatalogPath(folderPath);
-  if (isFolderEvidence(catalog, normalized)) {
-    return { totalCount: 0, folders: [], files: [] };
-  }
-
-  const folders = catalog.folders
-    .filter((folder) => folder.parent === normalized && folder.evidence)
-    .sort((a, b) => a.name.localeCompare(b.name));
-  const files = catalog.items
-    .filter((item) => item.folder === normalized && item.evidence)
-    .sort(sortNewestFirst);
-
-  const folderTotal = folders.reduce((sum, folder) => {
-    if (folder.evidenceCount > 0) return sum + folder.evidenceCount;
-    return sum + catalog.items.filter((item) => item.evidence && isWithinFolder(item.folder, folder.path)).length;
-  }, 0);
-
-  return {
-    totalCount: folderTotal + files.length,
-    folders,
-    files,
-  };
-}
-
-export function computeRecursiveFolderCounts(
-  items: readonly DocumentCatalogItem[],
-  folders: readonly DocumentCatalogFolder[],
-  folderPath: string,
-): Pick<DocumentCatalogFolder, 'folderCount' | 'docCount' | 'pictureCount' | 'evidenceCount'> {
-  const normalized = normalizeCatalogPath(folderPath);
-  let folderCount = 0;
-  for (const folder of folders) {
-    if (!folder.evidence && folder.parent === normalized) folderCount += 1;
-  }
-
-  let docCount = 0;
-  let pictureCount = 0;
-  let evidenceCount = 0;
-  for (const item of items) {
-    if (!isWithinFolder(item.folder, normalized)) continue;
-    if (item.evidence) evidenceCount += 1;
-    else if (item.kind === 'image') pictureCount += 1;
-    else docCount += 1;
-  }
-
-  return { folderCount, docCount, pictureCount, evidenceCount };
-}
-
-export function formatFolderCounts(
-  counts: Pick<DocumentCatalogFolder, 'folderCount' | 'docCount' | 'pictureCount' | 'evidenceCount'>,
-  options: { evidence?: boolean } = {},
-): string {
-  if (options.evidence) {
-    const n = counts.evidenceCount;
-    return n > 0 ? `${n} ${n === 1 ? 'file' : 'files'}` : '';
-  }
-  const parts: string[] = [];
-  if (counts.folderCount > 0) parts.push(`${counts.folderCount} ${counts.folderCount === 1 ? 'folder' : 'folders'}`);
-  if (counts.docCount > 0) parts.push(`${counts.docCount} ${counts.docCount === 1 ? 'document' : 'documents'}`);
-  if (counts.pictureCount > 0) parts.push(`${counts.pictureCount} ${counts.pictureCount === 1 ? 'picture' : 'pictures'}`);
-  return parts.join(' · ');
-}
-
-export function changedLatelyItems(catalog: DocumentCatalog, limit = 4): DocumentCatalogItem[] {
-  const byPath = new Map<string, DocumentCatalogItem>();
-  for (const item of catalog.items) byPath.set(item.path, item);
-
-  const picked: DocumentCatalogItem[] = [];
-  const seen = new Set<string>();
-  for (const recentPath of catalog.recent) {
-    const item = byPath.get(recentPath);
-    if (item && !item.evidence && item.kind !== 'image' && !seen.has(item.path)) {
-      picked.push(item);
-      seen.add(item.path);
-      if (picked.length >= limit) return picked;
-    }
-  }
-
-  const fallback = catalog.items
-    .filter((item) => !item.evidence && item.kind !== 'image' && !seen.has(item.path))
-    .sort(sortNewestFirst);
-  for (const item of fallback) {
-    picked.push(item);
-    if (picked.length >= limit) break;
-  }
-  return picked;
 }
 
 export function searchCatalog(
@@ -293,7 +134,8 @@ export function searchCatalog(
   for (const item of catalog.items) {
     if (!includeEvidence && item.evidence) continue;
     const titleLower = item.title.toLowerCase();
-    const haystack = `${titleLower}\n${item.excerpt.toLowerCase()}\n${item.path.toLowerCase()}`;
+    const excerpt = isSkillCopy(item.path) ? '' : item.excerpt.toLowerCase();
+    const haystack = `${titleLower}\n${excerpt}\n${item.path.toLowerCase()}`;
     if (!terms.every((term) => haystack.includes(term))) continue;
     const titleHit = terms.every((term) => titleLower.includes(term));
     matches.push({ item, titleHit });
@@ -305,21 +147,6 @@ export function searchCatalog(
   });
 
   return matches.map((entry) => entry.item);
-}
-
-export function kindLabelFor(kind: DocumentCatalogKind): KindLabelKind {
-  if (kind === 'markdown') return 'markdown';
-  if (kind === 'html') return 'html';
-  if (kind === 'pdf') return 'pdf';
-  if (kind === 'image') return 'picture';
-  return 'other';
-}
-
-export function formatFileSize(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 export function inferKindFromPath(filePath: string): DocumentCatalogKind {

@@ -7,6 +7,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { AppSidebar } from './AppSidebar.js';
 import { RepositoriesToggle } from './WorkspaceRepositories.js';
 import { floatingChatStore } from '../features/chat/floatingChatStore.js';
+import { resolveWorkspaceShortcut } from '../features/workspace-shell/sessionShortcuts.js';
 import { RUNNING_TERMINALS_KEY } from '../features/chat/useRunningTerminals.js';
 import type { RunningTerminal } from '../features/terminal/client.js';
 import type { Feature } from '../types.js';
@@ -111,11 +112,23 @@ function renderSidebar(
   );
 }
 
-describe('AppSidebar - Recent status', () => {
+describe('AppSidebar - workspace status', () => {
   it.each([
-    { state: 'idle', attached: true, recentOutput: false, status: /Opened \d{2}:\d{2}/ },
-    { state: 'closing', attached: false, recentOutput: true, status: /Opened \d{2}:\d{2}/ },
-    { state: 'working', attached: true, recentOutput: true, status: /AI working/ },
+    { targets: ['shell'], summary: 'no AI running' },
+    { targets: ['codex', 'claude', 'shell'], summary: '1 AI working' },
+    { targets: ['codex', 'claude', 'shell', 'claude'], summary: '2 AI working' },
+  ])('summarizes the workspaces with an AI running as $summary', ({ targets, summary }) => {
+    const terminals: RunningTerminal[] = targets.map((target, index) => ({
+      id: String(index), workspace: index < 3 ? 'ws-alpha' : 'feat/beta', target, label: target,
+      cwd: '/path/to/workspace', state: 'running', attached: true, startedAt: new Date().toISOString(),
+    }));
+    expect(renderSidebar({}, '/workspaces/feat%2Falpha', terminals)).toContain(`· ${summary}`);
+  });
+
+  it.each([
+    { state: 'idle', attached: true, recentOutput: false, status: /Chat open/ },
+    { state: 'closing', attached: false, recentOutput: true, status: /Session closing/ },
+    { state: 'working', attached: true, recentOutput: true, status: /Codex working/ },
   ])('shows the correct status for a $state CLI', ({ attached, recentOutput, status }) => {
     const now = Date.now();
     const route = '/workspaces/feat%2Falpha/board';
@@ -124,7 +137,7 @@ describe('AppSidebar - Recent status', () => {
       state: 'running', attached, startedAt: new Date(now - 60_000).toISOString(),
       lastOutputAt: new Date(now - (recentOutput ? 1_000 : 60_000)).toISOString(),
     }]);
-    const recent = html.match(/<section aria-label="Recent workspaces".*?<\/section>/)?.[0];
+    const recent = html.match(/<section aria-label="Workspace list".*?<\/section>/)?.[0];
     expect(recent).toMatch(status);
   });
 });
@@ -133,7 +146,6 @@ describe('RepositoriesToggle', () => {
   it('renders a button with size-6 and GitBranch icon', () => {
     const html = renderToStaticMarkup(
       createElement(RepositoriesToggle, {
-        branch: 'feat/alpha',
         open: false,
         needsPreparing: false,
         branchChanged: false,
@@ -141,15 +153,14 @@ describe('RepositoriesToggle', () => {
       })
     );
     expect(html).toContain('<button');
-    expect(html).toContain('size-6');
+    expect(html).toContain('data-slot="icon-button"');
     expect(html).toContain('aria-expanded="false"');
-    expect(html).toContain('Show repositories and branches for feat/alpha');
+    expect(html).toContain('Show repos');
   });
 
   it('reflects open state and shows amber dot when preparing is needed', () => {
     const html = renderToStaticMarkup(
       createElement(RepositoriesToggle, {
-        branch: 'feat/alpha',
         open: true,
         needsPreparing: true,
         branchChanged: false,
@@ -157,73 +168,96 @@ describe('RepositoriesToggle', () => {
       })
     );
     expect(html).toContain('aria-expanded="true"');
-    expect(html).toContain('Hide repositories and branches for feat/alpha');
-    expect(html).toContain('bg-amber-500');
+    expect(html).toContain('Hide repos');
+    expect(html).toContain('bg-warning-foreground');
   });
 
   it('shows indicator when branch has changed/drifted', () => {
     const html = renderToStaticMarkup(
       createElement(RepositoriesToggle, {
-        branch: 'feat/alpha',
         open: false,
         needsPreparing: false,
         branchChanged: true,
         onToggle: () => {},
       })
     );
-    expect(html).toContain('(a branch has changed)');
-    expect(html).toContain('bg-amber-500');
+    expect(html).toContain('is on a different branch');
+    expect(html).toContain('bg-warning-foreground');
   });
 });
 
-describe('AppSidebar - Open Sessions and Close Controls', () => {
-  it('renders a collapsible button for Open Sessions matching Workspaces', () => {
+describe('AppSidebar - workspaces and pin controls', () => {
+  it('marks pinned cards and removes the marker, action and cycle destination after unpinning', () => {
+    floatingChatStore.openCli('feat/alpha');
+    floatingChatStore.addTab('feat/beta');
+    const hint = 'Kept at the top while you work in it. Alt+↑/↓ moves between these.';
+    const cycleDown = () => resolveWorkspaceShortcut({
+      event: { key: 'ArrowDown', altKey: true, ctrlKey: false, metaKey: false },
+      openTabs: floatingChatStore.getState().openTabs,
+      activeTab: 'feat/alpha',
+      pathname: '/workspaces/feat%2Falpha/board',
+    });
+
+    const pinned = renderSidebar();
+    expect(pinned.match(new RegExp(`aria-label="${hint.replace('+', '\\+')}"`, 'g'))).toHaveLength(2);
+    expect(pinned).toContain('aria-label="Unpin Feature Beta"');
+    expect(cycleDown()?.targetBranch).toBe('feat/beta');
+
+    floatingChatStore.removeTab('feat/beta');
+    const unpinned = renderSidebar();
+    expect(unpinned.split(`aria-label="${hint}"`)).toHaveLength(2);
+    expect(unpinned).toContain('aria-label="Unpin Feature Alpha"');
+    expect(unpinned).not.toContain('aria-label="Unpin Feature Beta"');
+    expect(unpinned).not.toContain('data-sidebar-session="feat/beta"');
+    expect(unpinned).toContain('data-sidebar-workspace="feat/beta"');
+    expect(cycleDown()).toBeNull();
+  });
+
+  it('renders one workspace list in tab order', () => {
     floatingChatStore.openCli('feat/alpha');
     floatingChatStore.addTab('feat/beta');
 
     const html = renderSidebar();
 
-    // Check Open Sessions collapsible header
     expect(html).toContain('aria-expanded="true"');
-    expect(html).toContain('Open Sessions');
-    expect(html).toContain('aria-label="Open sessions list"');
+    expect(html).toContain('Workspaces');
+    expect(html.match(/data-sidebar-workspace="feat\/alpha"/g)).toHaveLength(1);
+    expect(html.indexOf('data-sidebar-workspace="feat/alpha"')).toBeLessThan(html.indexOf('data-sidebar-workspace="feat/beta"'));
   });
 
-  it('anchors the close button at right-1.5 and makes it discoverable on the active session', () => {
+  it('makes the Unpin button discoverable on the active session', () => {
     floatingChatStore.openCli('feat/alpha');
     floatingChatStore.addTab('feat/beta');
 
     const html = renderSidebar({ activeWsId: 'feat/alpha' }, '/workspaces/feat%2Falpha');
 
-    // Both sessions have close buttons
-    expect(html).toContain('aria-label="Close session Feature Alpha"');
-    expect(html).toContain('aria-label="Close session Feature Beta"');
+    // Both pinned workspaces have Unpin buttons
+    expect(html).toContain('aria-label="Unpin Feature Alpha"');
+    expect(html).toContain('aria-label="Unpin Feature Beta"');
 
-    // On active session, action container has opacity-100 and right-1.5
-    expect(html).toContain('right-1.5');
     expect(html).toContain('opacity-100');
     // On inactive session, action container has opacity-0
     expect(html).toContain('opacity-0');
 
-    // RepositoriesToggle is present on active workspace and placed to the left of Close button
-    const closeBtnIdx = html.indexOf('aria-label="Close session Feature Alpha"');
-    const repoToggleIdx = html.indexOf('repositories and branches for feat/alpha');
-    expect(repoToggleIdx).toBeGreaterThan(-1);
-    expect(closeBtnIdx).toBeGreaterThan(-1);
-    expect(repoToggleIdx).toBeLessThan(closeBtnIdx);
+    // Resume chat and Unpin show their words; the repository toggle stays an icon after them, at the card's end
+    const resumeBtnIdx = html.indexOf('aria-label="Resume chat for Feature Alpha"');
+    const unpinBtnIdx = html.indexOf('aria-label="Unpin Feature Alpha"');
+    const repoToggleIdx = html.indexOf('aria-label="Show repos"');
+    expect(resumeBtnIdx).toBeGreaterThan(-1);
+    expect(unpinBtnIdx).toBeGreaterThan(resumeBtnIdx);
+    expect(repoToggleIdx).toBeGreaterThan(unpinBtnIdx);
+    expect(html.slice(resumeBtnIdx, unpinBtnIdx)).toContain('Resume chat</button>');
+    expect(html.slice(unpinBtnIdx, repoToggleIdx)).toContain('Unpin</button>');
   });
 
-  it('leaves room for actions with pr-20 on active session status line without clipping title', () => {
+  it('moves shortcuts and repository information to the tooltip', () => {
     floatingChatStore.openCli('feat/alpha');
-
     const html = renderSidebar({ activeWsId: 'feat/alpha' }, '/workspaces/feat%2Falpha');
-    // Status line gets pr-20 to avoid colliding with action pill
-    expect(html).toContain('pr-20');
-    // The link itself does not force unconditional pr-20 on desktop so title retains full wrapping width
-    expect(html).not.toMatch(/data-sidebar-session="feat\/alpha"[^>]*class="[^"]*(?<![:\w-])pr-20(?![-\w])/);
+    expect(html).not.toContain('>1 repo<');
+    expect(html).not.toContain('>Alt+1<');
   });
 
-  it('renders discoverable close button in rail mode for active session', () => {
+  it('renders discoverable Unpin button in rail mode for active session', () => {
     storage.set(DOCKED_KEY, 'false');
     floatingChatStore.openCli('feat/alpha');
     floatingChatStore.addTab('feat/beta');
@@ -234,12 +268,12 @@ describe('AppSidebar - Open Sessions and Close Controls', () => {
     expect(html).toContain('w-14');
     expect(html).toContain('aria-label="Open sessions"');
 
-    // Rail mode close button on active session is discoverable (opacity-90)
+    // Rail mode Unpin button on active session is discoverable (opacity-90)
     expect(html).toContain('opacity-90');
-    expect(html).toContain('aria-label="Close session Feature Alpha"');
+    expect(html).toContain('aria-label="Unpin Feature Alpha"');
   });
 
-  it('cleanly removes tab from openTabs when closed', () => {
+  it('removes the workspace from openTabs when unpinned', () => {
     floatingChatStore.openCli('feat/alpha');
     floatingChatStore.addTab('feat/beta');
     expect(floatingChatStore.getState().openTabs).toEqual(['feat/alpha', 'feat/beta']);
@@ -269,7 +303,7 @@ describe('AppSidebar - Open Sessions and Close Controls', () => {
       '/workspaces/feat%2Falpha'
     );
 
-    expect(html).toContain('aria-label="Close session Feature Alpha"');
+    expect(html).toContain('aria-label="Unpin Feature Alpha"');
     expect(html).not.toContain('Resume CLI chat for feat/alpha');
   });
 
@@ -285,9 +319,9 @@ describe('AppSidebar - Open Sessions and Close Controls', () => {
 
     expect(htmlMatchingAlpha).toContain('data-sidebar-session="feat/alpha"');
     expect(htmlMatchingAlpha).not.toContain('data-sidebar-session="feat/beta"');
-    expect(htmlMatchingAlpha).toContain('aria-label="Close session Feature Alpha"');
-    expect(htmlMatchingAlpha).not.toContain('aria-label="Close session Feature Beta"');
-    expect(htmlMatchingAlpha).not.toContain('No open sessions match');
+    expect(htmlMatchingAlpha).toContain('aria-label="Unpin Feature Alpha"');
+    expect(htmlMatchingAlpha).not.toContain('aria-label="Unpin Feature Beta"');
+    expect(htmlMatchingAlpha).not.toContain('No workspaces match');
 
     // Filter matching neither
     const htmlMatchingNone = renderSidebar({
@@ -297,15 +331,15 @@ describe('AppSidebar - Open Sessions and Close Controls', () => {
 
     expect(htmlMatchingNone).not.toContain('data-sidebar-session="feat/alpha"');
     expect(htmlMatchingNone).not.toContain('data-sidebar-session="feat/beta"');
-    expect(htmlMatchingNone).toContain('No open sessions match');
+    expect(htmlMatchingNone).toContain('No workspaces match');
   });
 
-  it('renders filter search toolbar above Open Sessions', () => {
+  it('renders filter search toolbar above the workspace cards', () => {
     floatingChatStore.openCli('feat/alpha');
 
     const html = renderSidebar({ activeWsId: 'feat/alpha' });
     const searchIdx = html.indexOf('placeholder="Filter..."');
-    const openSessionsIdx = html.indexOf('Open Sessions');
+    const openSessionsIdx = html.indexOf('data-sidebar-workspaces');
 
     expect(searchIdx).toBeGreaterThan(-1);
     expect(openSessionsIdx).toBeGreaterThan(-1);

@@ -15,6 +15,7 @@ import {
 export type DocumentKind = 'markdown' | 'text' | 'html' | 'pdf' | 'image' | 'download';
 export interface DocumentPreviewData {
   name: string;
+  title?: string;
   kind: DocumentKind;
   content?: string;
   size?: number;

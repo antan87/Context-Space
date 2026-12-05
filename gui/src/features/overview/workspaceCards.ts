@@ -1,3 +1,5 @@
+import { harnessName } from '../../components/icons/harnessNames.js';
+import type { LiveSessions } from '../chat/liveSessions.js';
 import type { Feature } from '../../types.js';
 import { stepsDone, type PlanFileStep } from '../plan/planFile.js';
 import type { WorkspacePlaces } from '../workspace-shell/workspacePlaces.js';
@@ -62,4 +64,29 @@ export function workspaceChips(questions: number, checkpoints: readonly { done: 
     chips.push({ tone: 'success', text: checkpoints.length === 1 ? '1 checkpoint done' : `All ${checkpoints.length} checkpoints done` });
   }
   return chips;
+}
+
+export function workspaceStatusLine(plan: PlanSteps | undefined, { error, questions, question, live, chatOpen }: {
+  error?: boolean;
+  questions?: number;
+  question?: string;
+  live?: LiveSessions;
+  chatOpen?: boolean;
+} = {}): string {
+  const progress = plan && workspacePlanProgress(plan);
+  if (questions === 1 && question) return `Waiting for you: ${question}`;
+  if (questions || live?.state === 'waiting') {
+    return questions ? `Waiting for you · ${questions} ${questions === 1 ? 'question' : 'questions'}` : 'Waiting for you';
+  }
+  if (live?.state === 'working') {
+    const who = live.targets.map(target => target === 'claude' ? 'Claude' : harnessName(target)).join(' and ') || 'AI';
+    return progress?.total
+      ? `${who} working · ${progress.done} of ${progress.total} ${progress.total === 1 ? 'step' : 'steps'}`
+      : `${who} working`;
+  }
+  if (error) return 'Could not read the plan';
+  if (live?.state === 'idle') return 'Chat open';
+  if (live?.state === 'closing') return 'Session closing';
+  if (chatOpen && (!progress || (!progress.total && !plan?.checkpoints.length))) return 'Chat open';
+  return progress?.text ?? 'No plan yet';
 }

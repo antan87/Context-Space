@@ -362,8 +362,8 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
   const codeOpen = useCodeWindowOpen(workspaceId);
   const { summary: changes } = useRepoChanges(workspaceId, { enabled: listening && !readOnly, paused: codeOpen });
   const areas = useMemo(
-    () => buildBoardAreas({ plan: planView, documents, news: boardNewsView, board, workspaceFiles, artifactCatalog, recentRepositoryArtifacts: repositoryArtifacts.data?.items, questions, showArchived, focusNow: built.at }).map((area) => (area.data.current && changes.repos.length > 0 ? { ...area, uncommitted: changes.repos } : area)),
-    [planView, documents, boardNewsView, board, workspaceFiles, artifactCatalog, repositoryArtifacts.data?.items, questions, showArchived, changes.repos, built.at],
+    () => buildBoardAreas({ plan: planView, documents, news: boardNewsView, board, workspaceFiles, artifactCatalog, workspaceNames: [workspaceId, workspaceName], recentRepositoryArtifacts: repositoryArtifacts.data?.items, questions, showArchived, focusNow: built.at }).map((area) => (area.data.current && changes.repos.length > 0 ? { ...area, uncommitted: changes.repos } : area)),
+    [planView, documents, boardNewsView, board, workspaceFiles, artifactCatalog, workspaceId, workspaceName, repositoryArtifacts.data?.items, questions, showArchived, changes.repos, built.at],
   );
 
   // Local Board moves have no browser-history entry. Save the place on navigation instead of on data refresh.
@@ -492,7 +492,7 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
       ? {
           ...matching,
           ...target,
-          ...(matching.title && isPicturePath(matching.path) ? { title: matching.title } : {}),
+          ...(matching.title && isPicturePath(matching.path) && !from?.closest('[data-board-artifacts]') ? { title: matching.title } : {}),
           ...(matching.card ? { card: matching.card } : {}),
           stepKey: matching.stepKey,
           ...(matching.text ? { text: matching.text } : {}),
@@ -2446,12 +2446,17 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
     setCreateNoteOpen(true);
   }, [stepped, activeArea, areas]);
 
+  const openArtifacts = useCallback(() => navigateTo(
+    `/workspaces/${encodeURIComponent(workspaceId)}/documents`, { state: { artifactsList: true } },
+  ), [navigateTo, workspaceId]);
+
   // Actions for Plane 0 & Plane 1
   const overviewActions = useMemo<BoardActions>(() => ({
     workspaceId,
     workspacePath,
     readOnly,
     openArea: stepInto,
+    openArtifacts,
     openStep: (areaId: string, stepKey: string, buttonEl?: HTMLElement | null) => {
       recordBoardJump(buttonEl ?? (document.activeElement as HTMLElement), areaId);
       jumpToItem({ areaId, nodeId: `row:step:${stepKey}` }, false, true);
@@ -2529,7 +2534,7 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
     deleteNote,
     availableAreas,
     askInCLI,
-  }), [workspaceId, workspacePath, readOnly, stepInto, jumpToItem, clearJump, openInReader, chooseTab, setOpenState, stageContainer, answerDecision, planView?.dbId, setThreadSelectedId, decisionErrors, toggleStep, setNow, nowKeys, nowKey, runCheck, busyStepKeys, stepErrors, addNote, editNote, updateNote, deleteNote, availableAreas, askInCLI, areas, stageSize, recordBoardJump, placeOf]);
+  }), [workspaceId, workspacePath, readOnly, stepInto, openArtifacts, jumpToItem, clearJump, openInReader, chooseTab, setOpenState, stageContainer, answerDecision, planView?.dbId, setThreadSelectedId, decisionErrors, toggleStep, setNow, nowKeys, nowKey, runCheck, busyStepKeys, stepErrors, addNote, editNote, updateNote, deleteNote, availableAreas, askInCLI, areas, stageSize, recordBoardJump, placeOf]);
 
   // A copied code block opens the real file in the Code window, at the lines it is now; the keyboard goes back to the card.
   const openCode = useCallback<NonNullable<BoardActions['openCode']>>((target, from) => {
@@ -2539,9 +2544,6 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
   }, [workspaceId]);
 
   const isStory = story !== null;
-  const openArtifacts = useCallback(() => navigateTo(
-    `/workspaces/${encodeURIComponent(workspaceId)}/documents`, { state: { artifactsList: true } },
-  ), [navigateTo, workspaceId]);
   const areaActions = useMemo<BoardActions>(() => ({
     workspaceId,
     workspacePath,

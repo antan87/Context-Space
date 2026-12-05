@@ -14,6 +14,8 @@ export interface ThreadSummary {
   branch: string;
   /** What the chat is working on. Empty when nothing says. */
   goal: string;
+  /** The source text behind the shortened goal, for a tooltip. */
+  fullGoal: string;
   tone: StripTone;
   /** The state in words. Empty while the facts are still loading. */
   label: string;
@@ -41,11 +43,14 @@ const oneLine = (text: string) => {
 };
 
 export function threadSummary({ branch, facts, guidance, description, waiting, question }: ThreadInput): ThreadSummary {
-  const goal = oneLine(goalLine(guidance, facts).text) || oneLine(description ?? '');
-  if (waiting) return { branch, goal, tone: 'needs', label: 'Waiting for you', finished: false, question: oneLine(question ?? '') };
-  if (!facts) return { branch, goal, tone: 'idle', label: '', finished: false, question: '' };
+  const source = goalLine(guidance, facts);
+  const headline = oneLine(source.text);
+  const goal = headline || oneLine(description ?? '');
+  const fullGoal = headline ? (source.full ?? source.text).trim() : description?.trim() ?? '';
+  if (waiting) return { branch, goal, fullGoal, tone: 'needs', label: 'Waiting for you', finished: false, question: oneLine(question ?? '') };
+  if (!facts) return { branch, goal, fullGoal, tone: 'idle', label: '', finished: false, question: '' };
   const state = stripState(facts);
-  return { branch, goal, tone: state.tone, label: state.label, finished: state.tone === 'done', question: '' };
+  return { branch, goal, fullGoal, tone: state.tone, label: state.label, finished: state.tone === 'done', question: '' };
 }
 
 /**

@@ -473,6 +473,8 @@ const ROW_SURFACE_SPECS = [
   'e2e/board-commit-list-groups.spec.ts',
   'e2e/board-commit-notes.spec.ts',
   'e2e/board-incoming.spec.ts',
+  'e2e/coherent-artifacts.spec.ts',
+  'e2e/documents-page.spec.ts',
   'e2e/accessibility.spec.ts',
   DESIGN_PAGE_SPEC,
 ];
@@ -503,12 +505,6 @@ const WORKSPACE_SWITCHING_SPECS = [
 ];
 
 const FOLDER_ROWS = [
-  {
-    folder: 'src/features/documents/artifactFiles',
-    path: 'gui/src/features/documents/artifactFiles.ts',
-    specs: ['e2e/one-word-files.spec.ts'],
-    safety: 'Human titles and the AI group across Artifacts, the reader, and the Board.',
-  },
   {
     folder: 'src/app/QuickSwitch',
     path: 'gui/src/app/QuickSwitch.tsx',
@@ -893,15 +889,15 @@ const FOLDER_ROWS = [
     folder: 'src/design/Pill',
     path: 'gui/src/design/Pill.tsx',
     bareNames: ['Pill', 'Pill.tsx'],
-    specs: [...DESIGN_PIECE_SPECS, 'e2e/documents-page.spec.ts'],
-    safety: 'A state in a word, used for pull request states and unsaved draft cards; verified by pieces.test.tsx, the design page and the Documents page spec.',
+    specs: DESIGN_PIECE_SPECS,
+    safety: 'A state in a word, used for pull request states and shown on the design page.',
   },
   {
     folder: 'src/design/KindLabel',
     path: 'gui/src/design/KindLabel.tsx',
     bareNames: ['KindLabel', 'KindLabel.tsx'],
-    specs: [...DESIGN_PIECE_SPECS, 'e2e/documents-page.spec.ts'],
-    safety: 'The kind of a card (an icon and the word) in the title row of the note and file cards (R1b) and the Documents page; those cards, DocumentsPage and the design page import it (design/index.ts, which exports it, is APP_WIDE); verified by pieces.test.tsx, the golden markup, all of e2e/board, e2e/documents-page.spec.ts, and accessibility.spec.ts.',
+    specs: DESIGN_PIECE_SPECS,
+    safety: 'The kind of a card in the title row of Board notes and files, also shown on the design page.',
   },
   {
     folder: 'src/design/kindIcons',
@@ -937,7 +933,7 @@ const FOLDER_ROWS = [
     path: 'gui/src/design/RowSurface.tsx',
     bareNames: ['RowSurface', 'RowSurface.tsx'],
     specs: ROW_SURFACE_SPECS,
-    safety: 'The Now / Next up step surface and the folded row; only rows/RowHead.tsx and rows/RowControls.tsx import it (design/index.ts, which exports it, is APP_WIDE); verified by pieces.test.tsx, the golden markup and the specs listed.',
+    safety: 'The Now / Next up step surface, the folded row and chips, including the Artifacts filters. The piece tests and browser specs cover these controls.',
   },
   // The Composer (DS6)
   {
@@ -1025,6 +1021,7 @@ const FOLDER_ROWS = [
     path: 'gui/src/features/documents/DocumentsPage.tsx',
     bareNames: ['DocumentsPage', 'DocumentsPage.tsx'],
     specs: [
+      'e2e/coherent-artifacts.spec.ts',
       'e2e/one-word-files.spec.ts',
       'e2e/documents-page.spec.ts',
       'e2e/workspace-shell.spec.ts',
@@ -1033,6 +1030,13 @@ const FOLDER_ROWS = [
     ],
     safety: 'Lazy-loaded Documents rail destination (WorkspacesPage.tsx); covered by documents-page, workspace-shell, archive-navigation, and accessibility specs.',
   },
+  ...['artifactFiles', 'artifactGroups'].map((name) => ({
+    folder: `src/features/documents/${name}`,
+    path: `gui/src/features/documents/${name}.ts`,
+    bareNames: [name, `${name}.ts`],
+    specs: ['e2e/coherent-artifacts.spec.ts', 'e2e/documents-page.spec.ts', 'e2e/board-workspace-files.spec.ts', 'e2e/one-word-files.spec.ts'],
+    safety: 'Shared inventory, titles and navigation used by the Board, Artifacts and Jump to.',
+  })),
   {
     folder: 'src/features/documents/documentsCatalog',
     path: 'gui/src/features/documents/documentsCatalog.ts',

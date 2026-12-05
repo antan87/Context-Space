@@ -19,7 +19,7 @@ test.use({ workspacesData: [feature], viewport: { width: 1365, height: 960 } });
 
 const historyOf = (page: Page) => page.getByRole('region', { name: 'Continue a conversation' });
 const sidebarResume = (page: Page, branch = 'feature-x') =>
-  page.locator('aside.context-sidebar').getByRole('button', { name: `Resume CLI chat for ${branch}` });
+  page.locator('aside.context-sidebar').getByRole('button', { name: `Resume chat for ${branch}` });
 const continueSession = (page: Page, title: string) => historyOf(page).getByTestId('resume-session-row')
   .filter({ hasText: title }).getByRole('button', { name: 'Continue', exact: true });
 
@@ -55,7 +55,7 @@ test('a workspace card and sidebar reopen the existing workspace CLI session', a
   await page.goto('/#/overview');
   await expect(chat).toBeHidden();
 
-  await page.locator('aside.context-sidebar').getByRole('button', { name: 'Resume CLI chat for feature-x' }).click();
+  await page.locator('aside.context-sidebar').getByRole('button', { name: 'Resume chat for feature-x' }).press('Enter');
   await expect(chat).toBeVisible();
   await expect(sidebarSession(page, 'feature-x')).toHaveCount(1);
   await expect(chat.getByRole('tablist', { name: 'CLI sessions' }).getByRole('tab')).toHaveCount(1);
@@ -72,7 +72,7 @@ test('saved conversations appear as their sources finish', async ({ page }) => {
   });
   try {
     await page.goto('/#/overview');
-    await page.locator('aside.context-sidebar').getByRole('button', { name: 'Resume CLI chat for feature-x' }).click();
+    await page.locator('aside.context-sidebar').getByRole('button', { name: 'Resume chat for feature-x' }).press('Enter');
     const history = page.getByRole('region', { name: 'Continue a conversation' });
     await expect(history.getByText(sessions[1].title)).toBeVisible();
     await expect(history.getByText(sessions[0].title)).toHaveCount(0);
@@ -101,7 +101,7 @@ test('CLI history loads previous sessions progressively and opens the selected c
   });
   try {
     await page.goto('/#/overview');
-    await sidebarResume(page).click();
+    await sidebarResume(page).press('Enter');
     const history = historyOf(page);
     await expect(history.getByRole('status')).toContainText('Loading saved conversations');
     releaseClaude();
@@ -131,7 +131,7 @@ test('CLI history shows Pi with its harness icon and resumes the chosen session'
     return route.fulfill({ json: { sessions: result } });
   });
   await page.goto('/#/overview');
-  await sidebarResume(page).click();
+  await sidebarResume(page).press('Enter');
   const rows = historyOf(page).getByTestId('resume-session-row');
   const pi = continueSession(page, sessions[4].title);
   await expect(pi).toBeVisible();
@@ -160,7 +160,7 @@ test('selecting an already running CLI session reuses its terminal', async ({ pa
 
   try {
     await page.goto('/#/overview');
-    await sidebarResume(page).click();
+    await sidebarResume(page).press('Enter');
     const session = continueSession(page, sessions[0].title);
     await expect(session).toBeVisible();
     await session.click();
@@ -172,7 +172,7 @@ test('selecting an already running CLI session reuses its terminal', async ({ pa
     await expect.poll(() => launches).toBe(1);
     await page.goto('/#/overview');
     await expect(chat).toBeHidden();
-    await sidebarResume(page).click();
+    await sidebarResume(page).press('Enter');
     await expect(chat).toBeVisible();
     await page.waitForTimeout(150);
     expect(launches).toBe(1);
@@ -180,7 +180,7 @@ test('selecting an already running CLI session reuses its terminal', async ({ pa
     await expect(attached).toBeVisible();
     await page.goto('/#/overview');
     await expect(chat).toBeHidden();
-    await sidebarResume(page).click();
+    await sidebarResume(page).press('Enter');
     await expect(chat).toBeVisible();
     await expect(attached).toBeVisible();
     expect(launches).toBe(1);
@@ -197,18 +197,18 @@ test.describe('workspace session selection', () => {
   test('resume action focuses an existing session without resetting it', async ({ page }) => {
     await page.goto('/#/overview');
     const chat = page.getByRole('region', { name: 'CLI Chat', exact: true });
-    await sidebarResume(page).click();
+    await sidebarResume(page).press('Enter');
     // A second session tab, so returning shows whether the chat was reset.
     await chat.getByRole('button', { name: 'Start another CLI' }).click();
     await page.getByRole('menuitem', { name: 'Continue a saved conversation…' }).click();
     await expect(chat.getByRole('tablist', { name: 'CLI sessions' }).getByRole('tab')).toHaveCount(2);
     // The sidebar lists every workspace on pages outside a workspace; inside one it shows that workspace's worktrees.
     await page.goto('/#/overview');
-    await page.locator('aside.context-sidebar').getByRole('button', { name: 'Resume CLI chat for feature-y' }).click();
+    await page.locator('aside.context-sidebar').getByRole('button', { name: 'Resume chat for feature-y' }).press('Enter');
     await expect(sidebarSession(page, 'feature-y')).toHaveAttribute('aria-current', 'page');
 
     await page.goto('/#/overview');
-    await page.locator('aside.context-sidebar').getByRole('button', { name: 'Resume CLI chat for feature-x' }).click();
+    await page.locator('aside.context-sidebar').getByRole('button', { name: 'Resume chat for feature-x' }).press('Enter');
     await expect(sidebarSession(page, 'feature-x')).toHaveAttribute('aria-current', 'page');
     await expect(openSessions(page)).toHaveCount(2);
     await expect(chat.getByRole('tablist', { name: 'CLI sessions' }).getByRole('tab')).toHaveCount(2);
