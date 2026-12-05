@@ -242,7 +242,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       for (const [section, label] of [
         ['overview', 'Overview'],
         ['board', 'Board'],
-        ['documents', 'Docs'],
+        ['documents', 'Artifacts'],
         ['sessions', 'Sessions'],
         ['skills', 'Skills'],
       ] as const) {
@@ -336,7 +336,7 @@ test.describe('constrained windows', () => {
     const main = await page.getByRole('main').boundingBox();
     expect(main!.width).toBeGreaterThanOrEqual(800);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(900);
-    for (const name of ['Overview', 'Board', 'Docs', 'Sessions', 'Skills']) {
+    for (const name of ['Overview', 'Board', 'Artifacts', 'Sessions', 'Skills']) {
       await expect(page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: new RegExp(`^${name}`) })).toBeInViewport();
     }
     // The full list still opens on request, by keyboard.

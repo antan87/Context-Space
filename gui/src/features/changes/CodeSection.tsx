@@ -973,7 +973,7 @@ export function CodeSection(props: CodeSectionProps) {
           </button>
           <button type="button" aria-pressed={!commitsOpen && mode === 'files'} onClick={() => switchMode('files')}
             className={cn('inline-flex h-7 items-center whitespace-nowrap rounded px-1.5 @[36rem]:px-2 text-xs', !commitsOpen && mode === 'files' ? 'bg-background font-medium text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground')}>
-            Files
+            Repo files
           </button>
         </div>
         {loading && <Loader2 className="hidden @[36rem]:block size-3 shrink-0 animate-spin text-muted-foreground" aria-label="Refreshing" />}

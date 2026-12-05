@@ -26,7 +26,7 @@ export function openReferenceTarget(workspace: string, target: ReferenceTarget, 
   if (!line && target.viewer === 'reader') {
     closeCodeWindow(workspace, opener);
     chatLayout.setHidden(false);
-    documentRequests.open(workspace, { name: target.file, opener, intent, ...(target.origin.kind === 'repository' ? { repo: { name: target.origin.repoName, path: target.origin.repoPath } } : {}) });
+    documentRequests.open(workspace, { name: target.file, title: target.title, opener, intent, ...(target.origin.kind === 'repository' ? { repo: { name: target.origin.repoName, path: target.origin.repoPath } } : {}) });
     if (navigate) goToWorkspace(navigate, workspace, 'board');
   } else if (target.origin.kind === 'workspace') {
     openCodeWindow(workspace, { opener, openerTarget, workspaceFile: { workspaceId: workspace, file: target.file, line }, navigated, preserveIntent: true, area });

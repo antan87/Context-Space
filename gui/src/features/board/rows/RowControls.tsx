@@ -38,8 +38,8 @@ export function BoardMoreTile({ data }: NodeProps<MoreNode>) {
   return <div className="relative h-full w-full">
     <Anchors />
     <button
-      type="button" data-row-control={data.rowId} aria-expanded="false" aria-label={`Show ${data.count} more for ${data.rowTitle}`} disabled={!actions}
-      onClick={() => actions?.toggleRow?.(data.rowId)}
+      type="button" data-row-control={data.rowId} aria-expanded={data.openArtifacts ? undefined : false} aria-label={data.openArtifacts ? `Open Artifacts to see ${data.count} more` : `Show ${data.count} more for ${data.rowTitle}`} disabled={!actions}
+      onClick={() => data.openArtifacts ? actions?.openArtifacts?.() : actions?.toggleRow?.(data.rowId)}
       className="board-row-control nodrag nopan flex h-full w-full items-center justify-end whitespace-nowrap rounded-lg px-2 text-[13px] font-medium text-muted-foreground hover:bg-accent/30 hover:text-foreground"
     >{data.title}</button>
   </div>;

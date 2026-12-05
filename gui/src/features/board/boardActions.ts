@@ -62,6 +62,7 @@ export interface BoardActions {
   keepFocus: (id: string, button: HTMLElement) => void;
   /** Opens the row of an Area that was pressed, or closes it when it is open already. */
   toggleRow?: (rowId: string) => void;
+  openArtifacts?: () => void;
   /** Shows another page of the row that is open. */
   setRowPage?: (rowId: string, page: number) => void;
   /** Shows another tab of the row that is not tied to a step, from its first page, leaving the row open or folded as it is. */

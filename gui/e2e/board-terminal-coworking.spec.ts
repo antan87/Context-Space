@@ -303,17 +303,36 @@ test.describe('Board & Terminal Unified Co-Working', () => {
     await expect(page.getByRole('treeitem', { name: /feat: add CSV writer/ })).toBeVisible();
   });
 
-  test('"Ask in CLI" on the compact document row and picture card of the Workspace files Area types the path (no board card id), and a press still opens the reader', async ({ page }) => {
-    const ago = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
-    await page.route('**/api/workspace/*/files', (route) => route.fulfill({
-      json: { files: [{ path: 'PLAN.md', modifiedAt: ago(1), size: 120 }, { path: 'shots/pic.png', modifiedAt: ago(2), size: 128 }], truncated: false, errors: [] },
+  test('Ask in CLI on a repository artifact names the repository and path', async ({ page }) => {
+    const modifiedAt = new Date().toISOString();
+    await page.route('**/api/workspace/demo/files', route => route.fulfill({
+      json: { files: [{ path: 'docs/MIGRATION.md', modifiedAt, size: 120 }], errors: [] },
+    }));
+    await page.route('**/api/workspace/demo/documents/repo-recent', route => route.fulfill({
+      json: { items: [{ path: 'docs/MIGRATION.md', title: 'Repository migration guide', kind: 'markdown', modifiedAt, repo: 'ledger-sdk', repoPath: '/tmp/demo/ledger-sdk' }] },
     }));
     await page.goto('/#/workspaces/demo/board');
-    await page.locator('.board-overview-plane button.board-area').filter({ hasText: /Workspace files/ }).click();
+    await page.locator('.board-overview-plane button.board-area').filter({ hasText: /Artifacts/ }).click();
+    const card = page.getByRole('article', { name: 'Repository migration guide' });
+    await showStoryCard(page, card);
+    await card.hover();
+    await card.getByRole('button', { name: 'Ask in CLI about Repository migration guide' }).click();
+    await expect.poll(() => typedInputs.at(-1)).toBe('About ledger-sdk/docs/MIGRATION.md ("Repository migration guide"): ');
+  });
+
+  test('"Ask in CLI" on the compact document row and picture card of the Artifacts Area types the path (no board card id), and a press still opens the reader', async ({ page }) => {
+    const ago = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
+    await page.route('**/api/workspace/*/files', (route) => route.fulfill({
+      json: { files: [{ path: 'PLAN.md', modifiedAt: ago(1), size: 120 }, { path: 'brief.md', modifiedAt: ago(1), size: 120 }, { path: 'shots/pic.png', modifiedAt: ago(2), size: 128 }], truncated: false, errors: [] },
+    }));
+    await page.goto('/#/workspaces/demo/board');
+    await page.locator('.board-overview-plane button.board-area').filter({ hasText: /Artifacts/ }).click();
     await expect(page.getByRole('button', { name: 'Board ›' })).toBeVisible();
+    // PLAN.md is for the AI: the Artifacts Area leaves it out.
+    await expect(page.locator('#board-area [data-id="wsfile:PLAN.md"]')).toHaveCount(0);
 
     for (const [id, label, line] of [
-      ['wsfile:PLAN.md', 'Ask in CLI about PLAN.md', 'About PLAN.md: '],
+      ['wsfile:brief.md', 'Ask in CLI about brief.md', 'About brief.md: '],
       ['wsfile:shots/pic.png', 'Ask in CLI about pic', 'About shots/pic.png ("pic"): '],
     ] as const) {
       await page.getByTestId('view-mode-board').click();

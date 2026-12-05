@@ -204,6 +204,8 @@ export type FileCardData = CardData & {
   group?: 'documents' | 'pages' | 'pictures';
   /** Workspace-relative parent folder for display on generated file cards (empty string when at workspace root). */
   folder?: string;
+  filename?: string;
+  repo?: { name: string; path: string };
   /** Human-readable modification age (e.g. "2 h ago") for read-only workspace file cards. */
   age?: string;
   /** A picture put on the board, drawn as a large tile in an Area's story: its tile also says its description and its byline. */
@@ -241,7 +243,7 @@ export type RowHeadData = {
 /** A row folded to one line: its title and what it holds. Pressing it opens the row. */
 export type FoldData = { rowId: string; title: string; summary: string; current: boolean; warning?: string; /** The first thing the row holds that is worth saying, in the muted colour: red is for errors. */ note?: string; /** The first things the row holds, in a line, for the muted words after its name. */ preview?: string; /** The things of the row, which are not drawn: a line to one of them goes to the row. */ holds: string[] };
 /** The tile at the end of a row that has more than fits: "+N more". Pressing it opens the row. */
-export type MoreData = { rowId: string; title: string; count: number; rowTitle: string; static?: boolean; /** The things the tile stands for, which are not drawn. */ holds: string[] };
+export type MoreData = { rowId: string; title: string; count: number; rowTitle: string; openArtifacts?: boolean; static?: boolean; /** The things the tile stands for, which are not drawn. */ holds: string[] };
 /** The buttons that page through an opened row: "‹ Newer", "1–6 of 10", "Older ›". */
 export type PagerData = { rowId: string; title: string; /** What the pages hold, for the buttons' names; cards when missing. */ what?: 'questions'; page: number; pages: number; from: number; to: number; total: number; /** The things of the row that are not on this page, which are not drawn: a line to one of them goes to the buttons. */ holds: string[] };
 export type RowHeadNode = Node<RowHeadData, 'step'>;

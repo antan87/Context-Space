@@ -72,10 +72,12 @@ describe('boardCardId', () => {
   it('a generated file asks as "About <path> ("<title>")", with no card id', () => {
     expect(askText({ kind: 'file', id: boardCardId('wsfile:board-pictures/x.png'), title: 'x.png', path: 'board-pictures/x.png' })).toBe('About board-pictures/x.png ("x.png"): ');
   });
-  it('the file card and the reader send only a real card id', () => {
+  it('the file card and the reader share the file prompt helper and send only a real card id', () => {
+    const source = readFileSync(new URL('askText.ts', import.meta.url), 'utf8');
+    expect(source).toMatch(/kind: 'file', id: boardCardId\(id\)/);
     for (const file of ['cards/FileCard.tsx', 'BoardReader.tsx']) {
       const source = readFileSync(new URL(file, import.meta.url), 'utf8');
-      expect(source).toMatch(/kind: 'file', id: boardCardId\(/);
+      expect(source).toMatch(/fileAskCard\((data, id|target, target\.card)\)/);
       expect(source).not.toMatch(/kind: 'file', id: (id|target\.card),/);
     }
   });
@@ -85,10 +87,10 @@ describe('the callers', () => {
   const read = (file: string) => readFileSync(new URL(file, import.meta.url), 'utf8');
   it.each([
     ['cards/NoteCard.tsx', 2, "kind: 'note'"],
-    ['cards/FileCard.tsx', 1, "kind: 'file'"],
+    ['cards/FileCard.tsx', 1, 'fileAskCard(data, id)'],
     ['BoardNodes.tsx', 3, "kind: 'commit'"],
     ['cards/cardParts.tsx', 1, 'askCard(card)'],
-    ['BoardReader.tsx', 1, "kind: 'file'"],
+    ['BoardReader.tsx', 1, 'fileAskCard(target, target.card)'],
   ])('%s builds its line with askCard (%i)', (file, count, kind) => {
     const source = read(file);
     expect(source.match(/askInCLI\??\.?\??\(askCard\(|onAskInCLI\(askCard\(/g)?.length).toBe(count);

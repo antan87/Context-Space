@@ -1009,7 +1009,7 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
           {visitedSections.has('board') && (
             <div role="region" aria-label={SECTION_LABELS.board} hidden={subTab !== 'board'} className="min-h-0 flex-1">
               <Suspense fallback={<div role="status" className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground"><Spinner role="presentation" aria-hidden="true" className="size-4" />Loading the board</div>}>
-                <BoardSection rememberPlace={props.rememberBoardPlace} key={selected.branchName} workspaceId={selected.branchName} workspacePath={selected.workspacePath} active={subTab === 'board'} panelActions={panelActions} readOnly={archived} askInCLI={archived ? undefined : askInCLI} />
+                <BoardSection rememberPlace={props.rememberBoardPlace} key={selected.branchName} workspaceId={selected.branchName} workspacePath={selected.workspacePath} workspaceName={selected.name} active={subTab === 'board'} panelActions={panelActions} readOnly={archived} askInCLI={archived ? undefined : askInCLI} />
               </Suspense>
             </div>
           )}
@@ -1020,11 +1020,12 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
               hidden={subTab !== 'documents'}
               className={cn('min-h-0 flex-1', subTab === 'documents' && 'flex flex-col')}
             >
-              <Suspense fallback={<div role="status" className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground"><Spinner role="presentation" aria-hidden="true" className="size-4" />Loading documents</div>}>
+              <Suspense fallback={<div role="status" className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground"><Spinner role="presentation" aria-hidden="true" className="size-4" />Loading artifacts</div>}>
                 <DocumentsPage
                   key={selected.branchName}
                   workspaceId={selected.branchName}
                   workspacePath={selected.workspacePath}
+                  workspaceName={selected.name}
                   active={subTab === 'documents'}
                   panelActions={panelActions}
                   readOnly={archived}

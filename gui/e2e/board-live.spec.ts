@@ -227,11 +227,11 @@ test.describe('Board, live', () => {
     await page.getByRole('button', { name: 'Board ›' }).click();
     await viewAtRest(page);
     const area = board(page);
-    await expect(area.getByRole('button', { name: 'Workspace files, 2 documents', exact: true })).toBeVisible();
+    await expect(area.getByRole('button', { name: 'Artifacts, 2 documents', exact: true })).toBeVisible();
     const before = reads;
     released = true;
     release();
-    await expect(area.getByRole('button', { name: 'Workspace files, 3 documents', exact: true })).toBeVisible();
+    await expect(area.getByRole('button', { name: 'Artifacts, 3 documents', exact: true })).toBeVisible();
     expect(reads).toBeGreaterThan(before);
   });
 

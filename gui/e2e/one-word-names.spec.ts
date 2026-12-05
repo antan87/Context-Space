@@ -38,7 +38,7 @@ test('the title from Home leads in the workspace list, header, Jump to and tab',
 });
 
 for (const [id, title] of [
-  ['files:workspace', 'Workspace files'],
+  ['files:workspace', 'Artifacts'],
   ['plan:own', 'Plan'],
 ] as const) {
   test(`opens ${title} from the card and Back restores the card control`, async ({ page }) => {
@@ -52,7 +52,7 @@ for (const [id, title] of [
       }));
     }
     await page.route('**/api/workspace/demo/files', (route) => route.fulfill({
-      json: { files: [{ path: 'PLAN.md', modifiedAt: workspace.createdAt, size: 100 }], truncated: false, errors: [] },
+      json: { files: [{ path: 'PLAN.md', modifiedAt: workspace.createdAt, size: 100 }, { path: 'notes/brief.md', modifiedAt: workspace.createdAt, size: 100 }], truncated: false, errors: [] },
     }));
     await page.goto('/#/workspaces/demo/board');
     await viewAtRest(page);
@@ -140,7 +140,7 @@ test('Jump to file results use the workspace title', async ({ page }) => {
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('combobox').fill('example');
   await expect(dialog.getByRole('option', { name: /example.md/ })).toBeVisible();
-  await expect(dialog.getByRole('group', { name: 'Files in Invoice currency' })).toBeVisible();
+  await expect(dialog.getByRole('group', { name: 'Artifacts in Invoice currency' })).toBeVisible();
 });
 
 test('the waiting chat alert uses the workspace title', async ({ page }) => {
@@ -185,7 +185,7 @@ for (const [width, height] of [[1440, 900], [420, 800]] as const) {
         localStorage.setItem('contextspace_chat_layout_v1', JSON.stringify({ hidden: true, percent: 75 }));
       });
       await page.route('**/api/workspace/demo/files', (route) => route.fulfill({
-        json: { files: [{ path: 'PLAN.md', modifiedAt: workspace.createdAt, size: 100 }], truncated: false, errors: [] },
+        json: { files: [{ path: 'PLAN.md', modifiedAt: workspace.createdAt, size: 100 }, { path: 'notes/brief.md', modifiedAt: workspace.createdAt, size: 100 }], truncated: false, errors: [] },
       }));
       await page.goto('/#/workspaces/demo/board');
       await viewAtRest(page);

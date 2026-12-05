@@ -7,6 +7,7 @@
 import { useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from '../../lib/api/client.js';
+import { recentRepositoryDocumentsKey } from '../documents/repositoryDocuments.js';
 import { isNoteConflict } from './noteConflict.js';
 
 /** The same limits as the backend, so a reply cannot make the board draw more than the board allows. */
@@ -233,7 +234,10 @@ export function useWorkspaceFiles(workspace: string | null, options: { active?: 
   useEffect(() => {
     if (!active || typeof window === 'undefined') return;
     const onFocus = () => {
-      void queryClient.invalidateQueries({ queryKey: workspaceFilesKey(workspace) });
+      // Leave the catalog stale for the next Artifacts visit. Refresh the two listings the Board uses now.
+      void queryClient.invalidateQueries({ queryKey: workspaceFilesKey(workspace), refetchType: 'none' });
+      void queryClient.invalidateQueries({ queryKey: workspaceFilesKey(workspace), exact: true });
+      void queryClient.invalidateQueries({ queryKey: recentRepositoryDocumentsKey(workspace), exact: true });
     };
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);

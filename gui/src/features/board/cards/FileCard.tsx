@@ -5,7 +5,7 @@ import { PanelRightOpen, type LucideIcon } from 'lucide-react';
 import { Button, CardFrame, CARD_BRICK as BRICK, CARD_FOCUS, KIND_ICON, KindLabel } from '../../../design/index.js';
 import { cn } from '../../../lib/utils.js';
 import { BoardActionsContext, BoardReadingContext, bylineText, firstControl, pictureSrc } from '../boardActions.js';
-import { askCard, boardCardId } from '../askText.js';
+import { askCard, fileAskCard } from '../askText.js';
 import { imageAlt, type FileNode, type FileType } from '../boardLayout.js';
 import { Anchors, AskCompact, brickPress, CardMark, CardText, hasDragSelection, ReadAll, TITLE_BUTTON, useCut } from './cardParts.js';
 
@@ -32,14 +32,15 @@ export function BoardFile({ id, data }: NodeProps<FileNode>) {
   const [brokenPath, setBrokenPath] = useState<string | null>(null);
   const [titleRef, titleCut] = useCut<HTMLElement>(data.title);
   const [textRef, textCut] = useCut<HTMLDivElement>(data.text);
+  const askTarget = fileAskCard(data, id);
   const picture = data.fileType === 'image' && actions && brokenPath !== data.path;
   if (data.compact && (data.group === 'documents' || data.group === 'pages')) {
     const Icon = FILE_ICON[data.fileType];
-    const folderLabel = data.folder || 'Workspace root';
+    const folderLabel = data.filename ?? (data.folder || 'Workspace root');
     const openItem = (event: MouseEvent<HTMLElement>) => {
       if (hasDragSelection(event.currentTarget, event)) return;
       actions?.openInReader(
-        { path: data.path, title: data.title, card: id, ...(data.step ? { stepKey: data.step } : {}), ...(data.text ? { text: data.text } : {}) },
+        { path: data.path, title: data.title, card: id, ...(data.repo ? { repo: data.repo } : {}), ...(data.step ? { stepKey: data.step } : {}), ...(data.text ? { text: data.text } : {}) },
         event.currentTarget,
       );
     };
@@ -77,7 +78,7 @@ export function BoardFile({ id, data }: NodeProps<FileNode>) {
           <button
             type="button"
             data-card-main
-            aria-label={`Open ${data.title}`}
+            aria-label={`Open ${data.title}${data.filename && data.filename !== data.title ? `, ${data.filename}` : ''}`}
             onClick={openItem}
             className="nodrag nopan select-text flex h-full w-full min-w-0 items-center gap-2.5 px-3 text-left outline-hidden hover:no-underline cursor-pointer"
           >
@@ -86,7 +87,7 @@ export function BoardFile({ id, data }: NodeProps<FileNode>) {
         ) : (
           <div className="flex h-full w-full min-w-0 items-center gap-2.5 px-3">{content}</div>
         )}
-        <AskCompact card={{ kind: 'file', id: boardCardId(id), title: data.title, path: data.path }} label={data.title || data.path} className="right-1 top-1/2 -translate-y-1/2" />
+        <AskCompact card={askTarget} label={data.title || data.path} className="right-1 top-1/2 -translate-y-1/2" />
       </article>
     );
   }
@@ -135,7 +136,7 @@ export function BoardFile({ id, data }: NodeProps<FileNode>) {
                 aria-label={`Open ${data.title}`}
                 onClick={(event) => {
                   if (hasDragSelection(event.currentTarget, event)) return;
-                  actions.openInReader({ path: data.path, title: data.title, card: id, ...(data.step ? { stepKey: data.step } : {}), ...(data.text ? { text: data.text } : {}), ...(data.details ? { byline: bylineText(data) } : {}) }, event.currentTarget);
+                  actions.openInReader({ path: data.path, title: data.title, card: id, ...(data.repo ? { repo: data.repo } : {}), ...(data.step ? { stepKey: data.step } : {}), ...(data.text ? { text: data.text } : {}), ...(data.details ? { byline: bylineText(data) } : {}) }, event.currentTarget);
                 }}
               >{title}</button>
               : title}
@@ -148,7 +149,7 @@ export function BoardFile({ id, data }: NodeProps<FileNode>) {
           {data.details && !data.age && <CardMark data={data} markId={markId} />}
         </div>
         {data.details && data.text && <p className="nodrag select-text line-clamp-2 mb-2 shrink-0 break-words px-2.5 text-[13px] leading-[17px] text-foreground">{data.text}</p>}
-        <AskCompact card={{ kind: 'file', id: boardCardId(id), title: data.title, path: data.path }} label={data.title || data.path} className="right-1.5 top-1.5" />
+        <AskCompact card={askTarget} label={data.title || data.path} className="right-1.5 top-1.5" />
       </article>
     );
   }
@@ -174,7 +175,7 @@ export function BoardFile({ id, data }: NodeProps<FileNode>) {
           <div className="flex shrink-0 items-start gap-1.5">
           <h2 className={cn('flex min-h-7 min-w-0 flex-1 items-center text-sm font-semibold leading-5', data.archived ? 'text-muted-foreground' : 'text-foreground')}>
             {actions
-              ? <button type="button" data-card-main className={TITLE_BUTTON} aria-label={`Open ${data.title}`} onClick={(event) => { if (hasDragSelection(event.currentTarget, event)) return; actions.openInReader({ path: data.path, title: data.title, card: id, ...(data.step ? { stepKey: data.step } : {}), ...(data.text ? { text: data.text } : {}), ...(data.readOnly ? {} : { byline: bylineText(data) }) }, event.currentTarget); }}>{title}</button>
+              ? <button type="button" data-card-main className={TITLE_BUTTON} aria-label={`Open ${data.title}`} onClick={(event) => { if (hasDragSelection(event.currentTarget, event)) return; actions.openInReader({ path: data.path, title: data.title, card: id, ...(data.repo ? { repo: data.repo } : {}), ...(data.step ? { stepKey: data.step } : {}), ...(data.text ? { text: data.text } : {}), ...(data.readOnly ? {} : { byline: bylineText(data) }) }, event.currentTarget); }}>{title}</button>
               : title}
           </h2>
           {data.readOnly
@@ -184,7 +185,7 @@ export function BoardFile({ id, data }: NodeProps<FileNode>) {
           <CardText ref={textRef} text={data.text} cut={textCut} className="board-text-compact line-clamp-2 max-h-[34px] shrink-0 overflow-hidden text-[13px] leading-[17px]" />
         </div>
       </div>
-      <AskCompact card={{ kind: 'file', id: boardCardId(id), title: data.title, path: data.path }} label={data.title || data.path} className="bottom-1 right-1" />
+      <AskCompact card={askTarget} label={data.title || data.path} className="bottom-1 right-1" />
     </CardFrame>;
   }
   return <CardFrame archived={data.archived} pinned={data.pinned} fresh={data.fresh} freshKey={data.updatedAt} anchors={<Anchors />} labelledBy={titleId} reading={reading} onPress={actions ? (event) => brickPress(event, (card) => firstControl(card, 'button[aria-label^="Open "]')) : undefined}>
@@ -198,7 +199,7 @@ export function BoardFile({ id, data }: NodeProps<FileNode>) {
           <img
             src={pictureSrc(actions, data.path)} alt={imageAlt({ title: data.title, description: data.text, path: data.path })}
             loading="lazy" decoding="async" draggable={false} onError={() => setBrokenPath(data.path)} className="size-full object-cover transition-transform duration-200 group-hover/thumb:scale-105 cursor-pointer"
-            onClick={(event) => actions?.openInReader({ path: data.path, title: data.title, card: id, ...(data.step ? { stepKey: data.step } : {}), ...(data.text ? { text: data.text } : {}), byline: bylineText(data) }, event.currentTarget)}
+            onClick={(event) => actions?.openInReader({ path: data.path, title: data.title, card: id, ...(data.repo ? { repo: data.repo } : {}), ...(data.step ? { stepKey: data.step } : {}), ...(data.text ? { text: data.text } : {}), byline: bylineText(data) }, event.currentTarget)}
           />
           <span className="absolute bottom-1 right-1.5 rounded bg-black/75 px-1.5 py-0.5 text-[10px] text-white opacity-0 transition-opacity group-hover/thumb:opacity-100 pointer-events-none">
             Double-click to enlarge
@@ -213,14 +214,14 @@ export function BoardFile({ id, data }: NodeProps<FileNode>) {
         {data.readOnly ? (data.age ?? '') : (bylineText(data) || 'live visual snapshot')}
       </span>
       <div className="flex items-center gap-1 shrink-0">
-        <Button size="xs" variant="ghost" className="nodrag nopan h-6 px-1.5 text-xs" aria-label={`Open ${data.title}`} onClick={(event) => actions?.openInReader({ path: data.path, title: data.title, card: id, ...(data.step ? { stepKey: data.step } : {}), ...(data.text ? { text: data.text } : {}), ...(data.readOnly ? {} : { byline: bylineText(data) }) }, event.currentTarget)} disabled={!actions}><PanelRightOpen aria-hidden="true" className="size-3" />Open</Button>
+        <Button size="xs" variant="ghost" className="nodrag nopan h-6 px-1.5 text-xs" aria-label={`Open ${data.title}`} onClick={(event) => actions?.openInReader({ path: data.path, title: data.title, card: id, ...(data.repo ? { repo: data.repo } : {}), ...(data.step ? { stepKey: data.step } : {}), ...(data.text ? { text: data.text } : {}), ...(data.readOnly ? {} : { byline: bylineText(data) }) }, event.currentTarget)} disabled={!actions}><PanelRightOpen aria-hidden="true" className="size-3" />Open</Button>
         {(titleCut || textCut) && <ReadAll data={data} />}
         {actions?.askInCLI && !actions.readOnly && (
           <button
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              actions.askInCLI?.(askCard({ kind: 'file', id: boardCardId(id), title: data.title, path: data.path }));
+              actions.askInCLI?.(askCard(askTarget));
             }}
             className="btn-ask-card nodrag nopan inline-flex h-6 min-h-[24px] items-center gap-1 rounded border border-border/80 px-2 text-[11.5px] font-medium text-primary hover:border-primary/50 hover:bg-primary/10 transition-colors cursor-pointer"
             title={`Ask about "${data.title || data.path || 'file'}" in CLI`}

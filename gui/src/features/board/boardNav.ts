@@ -190,7 +190,7 @@ export function buildBoardNav(areas: BoardArea[], options: BuildBoardNavOptions)
         : area.data.kind === 'work'
           ? 'Current work'
           : area.data.kind === 'files'
-            ? formatWorkspaceFileCounts(area.data).join(' · ') || 'Workspace files'
+            ? formatWorkspaceFileCounts(area.data).join(' · ') || 'Artifacts'
             : area.data.kind === 'questions'
               ? questionCountLine(area)
               : stepsText(area.data);
@@ -417,7 +417,7 @@ export function buildBoardNav(areas: BoardArea[], options: BuildBoardNavOptions)
             b.area.data.kind === 'work'
               ? 'Current work'
               : b.area.data.kind === 'files'
-                ? formatWorkspaceFileCounts(b.area.data).join(' · ') || 'Workspace files'
+                ? formatWorkspaceFileCounts(b.area.data).join(' · ') || 'Artifacts'
                 : b.area.data.kind === 'questions'
                   ? questionCountLine(b.area)
                   : stepsText(b.area.data),
@@ -434,7 +434,7 @@ export function buildBoardNav(areas: BoardArea[], options: BuildBoardNavOptions)
           : b.area.data.kind === 'work'
             ? 'Current work'
             : b.area.data.kind === 'files'
-              ? formatWorkspaceFileCounts(b.area.data).join(' · ') || 'Workspace files'
+              ? formatWorkspaceFileCounts(b.area.data).join(' · ') || 'Artifacts'
               : b.area.data.kind === 'questions'
                 ? questionCountLine(b.area)
                 : stepsText(b.area.data);

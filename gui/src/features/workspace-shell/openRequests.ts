@@ -9,7 +9,7 @@ export interface RepoFile {
   file: string;
   lineNoteId?: string;
 }
-export type ReferenceTarget = { origin: { kind: 'workspace'; workspacePath: string } | { kind: 'repository'; repoName: string; repoPath: string }; file: string; viewer: 'reader' | 'code' };
+export type ReferenceTarget = { origin: { kind: 'workspace'; workspacePath: string } | { kind: 'repository'; repoName: string; repoPath: string }; file: string; viewer: 'reader' | 'code'; title?: string };
 let intent = 0;
 export function invalidateReferenceIntent(): number { return ++intent; }
 export function referenceIntentIsCurrent(value: number): boolean { return value === intent; }
@@ -70,7 +70,8 @@ function createRequestStore<T>() {
 }
 
 export const codeRequests = createRequestStore<CodeRequest>();
-export const documentRequests = createRequestStore<{ name: string; repo?: { name: string; path: string }; opener?: HTMLElement | null; intent?: number }>();
+type DocumentRequest = { name: string; title?: string; repo?: { name: string; path: string }; opener?: HTMLElement | null; intent?: number };
+export const documentRequests = createRequestStore<DocumentRequest>();
 
 /** How to locate an equivalent opener element if the original node was replaced while Code was open. */
 export interface OpenerTarget {
@@ -248,7 +249,7 @@ export function useCodeRequest(workspace: string): OpenRequest<CodeRequest> | nu
   return useSyncExternalStore(codeRequests.subscribe, () => codeRequests.get(workspace), () => null);
 }
 
-export function useDocumentRequest(workspace: string): OpenRequest<{ name: string; repo?: { name: string; path: string }; opener?: HTMLElement | null; intent?: number }> | null {
+export function useDocumentRequest(workspace: string): OpenRequest<DocumentRequest> | null {
   return useSyncExternalStore(documentRequests.subscribe, () => documentRequests.get(workspace), () => null);
 }
 

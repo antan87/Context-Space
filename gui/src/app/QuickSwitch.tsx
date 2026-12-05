@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowRight, FileText, FolderGit2, Search, X } from 'lucide-react';
-import { HOME_LABEL } from '../features/workspace-shell/destinations.js';
+import { ARTIFACTS_LABEL, HOME_LABEL } from '../features/workspace-shell/destinations.js';
 import type { WorktreeTitleOverride } from '../features/worktrees/worktreeStore.js';
 import type { Feature } from '../types.js';
 import { apiFetch } from '../lib/api/client.js';
@@ -14,6 +14,7 @@ import type { ReferenceTarget } from '../features/workspace-shell/openRequests.j
 import { openReferenceTarget } from '../features/workspace-shell/useOpenFileReference.js';
 import { workspaceBackLabel, type WorkspacePlaces } from '../features/workspace-shell/workspacePlaces.js';
 import { isArchivedWorkspace, jumpTargets, matchesJumpQuery, recentWorkspaces } from './workspaceList.js';
+import { artifactTitle } from '../features/documents/artifactFiles.js';
 import { jumpFileResults } from './jumpToFiles.js';
 import { QUICK_SWITCH_OPEN_EVENT, openQuickSwitch } from './quickSwitchEvents.js';
 
@@ -55,7 +56,7 @@ export function QuickSwitch({ workspaces, customTitles, places, statusOf, onOpen
   const workspaceRoute = parseWorkspacePath(pathname);
   const workspace = workspaces.find((entry) => entry.branchName === workspaceRoute?.workspace);
   const workspaceId = workspace?.branchName ?? '';
-  const fileGroupTitle = workspace && `Files in ${workspaceTitle(workspace, customTitles?.[workspaceId]?.title)}`;
+  const fileGroupTitle = workspace && `${ARTIFACTS_LABEL} in ${workspaceTitle(workspace, customTitles?.[workspaceId]?.title)}`;
   const fileTerm = opened && workspaceId ? query.trim() : '';
   useEffect(() => {
     if (!fileTerm) return;
@@ -84,14 +85,16 @@ export function QuickSwitch({ workspaces, customTitles, places, statusOf, onOpen
   const fileActions = jumpFileResults(catalog.data, repoTerm ? repository.data?.items ?? [] : [], fileTerm, workspace?.workspacePath ?? '')
     .map((item): JumpAction => {
       const repo = 'repo' in item ? item : undefined;
+      const title = artifactTitle(item.path, item.title, [workspace?.branchName, workspace?.name], Boolean(repo));
       return {
         id: `file:${workspaceId}:${documentRowKey(item)}`,
-        title: item.title,
+        title,
         detail: repo ? `${repo.repo} · ${item.path}` : item.path,
         fullPath: repo ? `${repo.repo}/${item.path}` : item.path,
         target: {
           file: item.path,
           viewer: 'reader',
+          title,
           origin: repo
             ? { kind: 'repository', repoName: repo.repo, repoPath: repo.repoPath }
             : { kind: 'workspace', workspacePath: workspace?.workspacePath ?? '' },
@@ -211,7 +214,7 @@ export function QuickSwitch({ workspaces, customTitles, places, statusOf, onOpen
           }
         }
         if (e.key === 'Enter' && selected) { e.preventDefault(); choose(selected); }
-      }} role="combobox" aria-expanded="true" aria-controls="quick-results" aria-autocomplete="list" aria-activedescendant={actions[current] ? `quick-result-${current}` : undefined} aria-label={workspace ? "Search pages, workspaces and files" : "Search pages and workspaces"} placeholder="Where do you want to go?" className="h-16 min-w-0 flex-1 bg-transparent text-sm outline-none" /><button onClick={() => dialog.current?.close()} aria-label="Close search" className="grid size-7 place-items-center rounded text-muted-foreground hover:bg-accent"><X size={17} /></button></div>
+      }} role="combobox" aria-expanded="true" aria-controls="quick-results" aria-autocomplete="list" aria-activedescendant={actions[current] ? `quick-result-${current}` : undefined} aria-label={workspace ? "Search pages, workspaces and artifacts" : "Search pages and workspaces"} placeholder="Where do you want to go?" className="h-16 min-w-0 flex-1 bg-transparent text-sm outline-none" /><button onClick={() => dialog.current?.close()} aria-label="Close search" className="grid size-7 place-items-center rounded text-muted-foreground hover:bg-accent"><X size={17} /></button></div>
       <div ref={results} id="quick-results" role="listbox" aria-label="Destinations" className="max-h-[min(400px,60vh)] overflow-y-auto p-2">
         {recentActions.length > 0 && (
           <div role="group" aria-labelledby="quick-recent-title">

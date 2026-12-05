@@ -29,6 +29,7 @@ test('reviews the actual worktree, switches diff mode, and copies Ask AI feedbac
   await expect(page).toHaveURL(/\/board/);
   const code = page.getByRole('region', { name: 'Review', exact: true });
   await expect(code).toBeVisible();
+  await expect(code.getByRole('button', { name: 'Repo files', exact: true })).toBeVisible();
   await code.getByRole('treeitem', { name: /demo\.ts/ }).click();
   const diffToolbar = code.getByRole('toolbar', { name: 'Diff' });
   const sideBySide = diffToolbar.getByRole('button', { name: 'Side by side' });

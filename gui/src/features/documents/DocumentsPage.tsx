@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useLocation } from 'react-router-dom';
 import { ChevronRight, FileImage, FilePlus, Folder, FolderPlus, Search, Upload, X } from 'lucide-react';
 import {
   Alert,
@@ -33,7 +34,9 @@ import type { DocumentPreviewData } from '../work-guidance/DocumentPreview.js';
 import { DocumentViewer, type DocumentViewerNavigation } from '../work-guidance/DocumentViewer.js';
 import { ESCAPE_MESSAGE } from '../work-guidance/previewPolicy.js';
 import { isCodeWindowOpen } from '../workspace-shell/codeWindowOpen.js';
-import { DocumentsNavRail, DocumentsNavPopup } from './DocumentsNavRail.js';
+import { artifactTitle, handleArtifactListKeys, isAiArtifact } from './artifactFiles.js';
+import { ARTIFACTS_LABEL } from '../workspace-shell/destinations.js';
+import { DocumentsNavRail, DocumentsNavPopup, AiArtifactGroup } from './DocumentsNavRail.js';
 import { NewDocumentDialog, NewFolderDialog } from './NewDocumentDialog.js';
 import {
   getWorkspaceDocumentDrafts,
@@ -75,12 +78,14 @@ import {
 
 import {
   documentRowKey, repositorySearchState, sameDocument,
-  repositoryDocumentSearch, type DocumentLocation, type DocumentRow, type RepositoryDocumentRow, type RepositorySearchResult,
+  recentRepositoryDocuments,
+  repositoryDocumentSearch, type DocumentLocation, type DocumentRow, type RepositoryDocumentRow,
 } from './repositoryDocuments.js';
 
 export interface DocumentsPageProps {
   workspaceId: string;
   workspacePath?: string;
+  workspaceName?: string;
   active: boolean;
   panelActions?: ReactNode;
   readOnly?: boolean;
@@ -144,6 +149,7 @@ function DocMiniThumbnail({ kind }: { kind: DocumentCatalogKind }) {
 export function DocumentsPage({
   workspaceId,
   workspacePath,
+  workspaceName,
   active,
   panelActions,
   readOnly = false,
@@ -167,6 +173,7 @@ export function DocumentsPage({
   const searchTerm = query.trim();
   const isSearching = searchTerm.length > 0;
   const [debouncedTerm, setDebouncedTerm] = useState('');
+  const [showAi, setShowAi] = useState(() => Boolean(draftSeed?.opener?.section === 'ai'));
   useEffect(() => {
     if (!active || !searchTerm) return;
     const timeout = setTimeout(() => setDebouncedTerm(searchTerm), 250);
@@ -214,6 +221,8 @@ export function DocumentsPage({
   const closedReaderForSearchRef = useRef(false);
   const pendingFolderFocusRef = useRef<'card' | 'crumb' | null>(null);
   const navigationRef = useRef<DocumentViewerNavigation | null>(null);
+  const { key: locationKey, state: locationState } = useLocation();
+  const handledListIntent = useRef<string | null>(null);
   const [readerDrafts, setReaderDrafts] = useState<Record<string, ReaderDocumentDraftState>>(() => draftSeed?.readerDrafts ?? {});
   const [loadedDraftKey, setLoadedDraftKey] = useState<string | null>(null);
   const draftsReady = readOnly || loadedDraftKey === workspaceKey;
@@ -272,6 +281,7 @@ export function DocumentsPage({
     dragDepthRef.current = 0;
     setFolder(restored?.folder ?? '');
     setQuery(restored?.query ?? '');
+    setShowAi(restored?.opener?.section === 'ai');
     setDebouncedTerm('');
     setOpenDocument(restored?.openPath ? { path: restored.openPath } : null);
     setReaderRaw(false);
@@ -338,21 +348,29 @@ export function DocumentsPage({
   });
   const repoSearchData = currentRepoSearch ? repoSearch.data : undefined;
   const repoSearchStatus = repositorySearchState(currentRepoSearch, repoSearch.isError, repoSearchData);
-  const repoRecent = useQuery({
-    queryKey: ['workspace-files', workspaceId, 'repo-recent'],
-    queryFn: ({ signal }) => apiFetch<RepositorySearchResult>(`${documentsUrl}/repo-recent`, { signal }),
-    enabled: listening && stateWorkspaceKey === workspaceKey && folder === '' && !isSearching,
-    refetchOnWindowFocus: 'always',
-    refetchInterval: listening ? 3 * 60_000 : false,
-    retry: false,
+  const repoRecent = useQuery(recentRepositoryDocuments(
+    workspaceId, listening && stateWorkspaceKey === workspaceKey && folder === '' && !isSearching,
+  ));
+  const titleRepositoryItem = (item: RepositoryDocumentRow) => ({
+    ...item, title: artifactTitle(item.path, item.title, [workspaceId, workspaceName], true),
   });
-  const repoResults = repoSearchData?.items ?? [];
-  const repoDocuments = repoResults.filter(item => item.kind !== 'image');
-  const repoPictures = repoResults.filter(item => item.kind === 'image');
-  const recentRepoDocuments = repoRecent.data?.items ?? [];
+  const repoResults = (repoSearchData?.items ?? []).map(titleRepositoryItem);
+  const repoDocuments = repoResults.filter(item => item.kind !== 'image' && !isAiArtifact(item.path, true));
+  const repoPictures = repoResults.filter(item => item.kind === 'image' && !isAiArtifact(item.path, true));
+  const recentRepoItems = (repoRecent.data?.items ?? []).map(titleRepositoryItem);
+  const recentRepoDocuments = folder === '' ? recentRepoItems.filter(item => !isAiArtifact(item.path, true)) : [];
   const recentRepoIncomplete = folder === '' && repoRecent.data?.incomplete;
 
-  const catalog = catalogQuery.data;
+  const catalog = useMemo(() => {
+    const data = catalogQuery.data;
+    if (!data) return undefined;
+    return {
+      ...data,
+      items: data.items.map(item => ({
+        ...item, title: artifactTitle(item.path, item.title, [workspaceId, workspaceName]),
+      })),
+    };
+  }, [catalogQuery.data, workspaceId, workspaceName]);
   const itemByPath = useMemo(() => {
     const map = new Map<string, DocumentCatalogItem>();
     for (const item of catalog?.items ?? []) map.set(item.path, item);
@@ -428,7 +446,7 @@ export function DocumentsPage({
       title?: string;
       excerpt?: string;
       editable?: boolean;
-    }) => {
+    }, replacedPath?: string) => {
       const normalized = normalizeCatalogPath(entry.path);
       if (!normalized) return;
       const slash = normalized.lastIndexOf('/');
@@ -451,9 +469,10 @@ export function DocumentsPage({
           editable: entry.editable ?? prevItem?.editable ?? defaultEditable,
           ...(prevItem?.readOnlyReason ? { readOnlyReason: prevItem.readOnlyReason } : {}),
         };
+        const remaining = replacedPath ? prev.items.filter(item => item.path !== replacedPath) : prev.items;
         const items = prevItem
-          ? prev.items.map((i) => (i.path === normalized ? nextItem : i))
-          : [...prev.items, nextItem];
+          ? remaining.map((i) => (i.path === normalized ? nextItem : i))
+          : [...remaining, nextItem];
         const folders = [...prev.folders];
         if (itemFolder) {
           const parts = itemFolder.split('/');
@@ -480,6 +499,7 @@ export function DocumentsPage({
           ...prev,
           items,
           folders,
+          recent: replacedPath ? prev.recent.map(path => path === replacedPath ? normalized : path) : prev.recent,
         };
       });
     },
@@ -582,6 +602,19 @@ export function DocumentsPage({
   }, [workspaceOpenPath]);
 
   const handleNavBack = useCallback(() => (navigationRef.current?.close ?? closeReader)(), [closeReader]);
+  useEffect(() => {
+    if (!active || !draftsReady || locationState?.artifactsList !== true || handledListIntent.current === locationKey) return;
+    handledListIntent.current = locationKey;
+    if (openPath) {
+      handleNavBack();
+      return;
+    }
+    const list = listRef.current;
+    if (!list) return;
+    const firstCard = Array.from(list.querySelectorAll('button[data-doc-path]')).find(isElementVisible);
+    if (firstCard) focusGridCard(list, firstCard);
+    else list.focus({ preventScroll: true });
+  }, [active, draftsReady, locationKey, locationState, openPath, handleNavBack]);
 
   const applyFolderNavigation = useCallback((nextFolder: string, via: 'card' | 'crumb') => {
     const normalized = normalizeCatalogPath(nextFolder);
@@ -853,6 +886,16 @@ export function DocumentsPage({
         return next;
       });
       queryClient.removeQueries({ queryKey: ['documents-page-preview', workspaceId, res.from] });
+      if (workspaceOpenPath === res.from && isAiArtifact(res.to)) {
+        const previous = itemByPath.get(res.from);
+        if (previous) upsertCatalogItem({ ...previous, path: res.to }, res.from);
+        const destinationFolder = res.to.split('/').slice(0, -1).join('/');
+        if (folder && folder !== destinationFolder) setFolder(destinationFolder);
+        if (openerIdentityRef.current?.path === res.from) {
+          readerOpenerRef.current = null;
+          openerIdentityRef.current = { path: res.to, section: 'ai' };
+        }
+      }
       void queryClient.invalidateQueries({ queryKey: documentCatalogKey(workspaceId) });
       void queryClient.invalidateQueries({ queryKey: ['documents-page-preview', workspaceId, res.to] });
       if (workspaceOpenPath === res.from) {
@@ -861,7 +904,7 @@ export function DocumentsPage({
         setReaderRequest((n) => n + 1);
       }
     },
-    [workspaceId, queryClient, workspaceOpenPath],
+    [workspaceId, queryClient, workspaceOpenPath, itemByPath, upsertCatalogItem, folder],
   );
 
   // Move focus into the folder view after stepping into a folder card or breadcrumb.
@@ -895,7 +938,7 @@ export function DocumentsPage({
   useLayoutEffect(() => {
     if (!active || !navToggleFocus.current) return;
     navToggleFocus.current = false;
-    const label = showNavRail ? 'Hide document navigation' : 'Show document navigation';
+    const label = showNavRail ? 'Hide artifact navigation' : 'Show artifact navigation';
     const target = overlayRef.current?.querySelector(`button[aria-label="${label}"]`) ?? null;
     if (isElementVisible(target)) target.focus({ preventScroll: true });
   }, [active, showNavRail]);
@@ -970,30 +1013,44 @@ export function DocumentsPage({
         focusGridCard(list, opener);
         return;
       }
-      const cards = Array.from(list.querySelectorAll<HTMLElement>('button[data-doc-path]')).filter(isElementVisible);
-      const sameOrigin = cards.filter(card => card.dataset.docRepo === identity?.repo);
-      const exactCard = identity?.section
-        ? sameOrigin.find(card => card.dataset.docPath === identity.path && card.dataset.docCardSection === identity.section)
-        : undefined;
-      const match = exactCard
-        ?? sameOrigin.find(card => card.dataset.docPath === identity?.path)
-        ?? sameOrigin.find(card => card.dataset.docPath === lastPath);
+      const findCard = () => {
+        const cards = Array.from(list.querySelectorAll<HTMLElement>('button[data-doc-path]')).filter(isElementVisible);
+        const sameOrigin = cards.filter(card => card.dataset.docRepo === identity?.repo);
+        const exactCard = identity?.section
+          ? sameOrigin.find(card => card.dataset.docPath === identity.path && card.dataset.docCardSection === identity.section)
+          : undefined;
+        return exactCard
+          ?? sameOrigin.find(card => card.dataset.docPath === identity?.path)
+          ?? sameOrigin.find(card => card.dataset.docPath === lastPath);
+      };
+      const restoreFallback = () => {
+        const firstListBtn = Array.from(list.querySelectorAll<HTMLElement>('button:not([disabled])')).find(isElementVisible);
+        (firstListBtn ?? (isElementVisible(searchRef.current) ? searchRef.current : null))?.focus({ preventScroll: true });
+      };
+      const match = findCard();
       if (match) {
         focusGridCard(list, match);
         return;
       }
-      const firstListBtn = Array.from(list.querySelectorAll<HTMLElement>('button:not([disabled])')).find(
-        (el) => isElementVisible(el),
+
+      const hiddenAiTarget = [identity?.path, lastPath].some(path =>
+        path && isAiArtifact(path, Boolean(identity?.repo))
+          && (!folder || (!identity?.repo && path.split('/').slice(0, -1).join('/') === folder)),
       );
-      if (firstListBtn) {
-        firstListBtn.focus({ preventScroll: true });
-        return;
+      if (!isSearching && hiddenAiTarget && list.querySelector('[data-artifact-fold][aria-expanded="false"]')) {
+        setShowAi(true);
+        const frame = requestAnimationFrame(() => {
+          const revealed = findCard();
+          if (revealed) focusGridCard(list, revealed);
+          else restoreFallback();
+        });
+        return () => cancelAnimationFrame(frame);
       }
-    }
-    if (isElementVisible(searchRef.current)) {
+      restoreFallback();
+    } else if (isElementVisible(searchRef.current)) {
       searchRef.current.focus({ preventScroll: true });
     }
-  }, [openPath, readerRepo, readerRequest, folderNavSeq, active, readerInitialEditing, readerDrafts, draftsReady]);
+  }, [openPath, readerRepo, readerRequest, folderNavSeq, active, readerInitialEditing, readerDrafts, draftsReady, folder, isSearching]);
 
   // Keyboard shortcuts when DocumentsPage is active.
   useEffect(() => {
@@ -1125,17 +1182,25 @@ export function DocumentsPage({
 
   const changedLately = useMemo(() => {
     if (!catalog || folder !== '' || isSearching) return [];
-    return changedLatelyItems(catalog, 4);
+    return changedLatelyItems({ ...catalog, items: catalog.items.filter(item => !isAiArtifact(item.path)) }, 4);
   }, [catalog, folder, isSearching]);
 
   const visibleFolders = useMemo(() => {
     if (!catalog || isSearching) return [];
-    return childFolders(catalog, folder, { includeEvidence: false });
+    return childFolders(catalog, folder, { includeEvidence: false }).filter(entry => {
+      const prefix = `${entry.path}/`;
+      const items = catalog.items.filter(item => item.path.startsWith(prefix));
+      return items.length === 0 || items.some(item => !isAiArtifact(item.path));
+    });
   }, [catalog, folder, isSearching]);
 
   const visibleItems = useMemo(() => {
     if (!catalog || isSearching) return { documents: [] as DocumentCatalogItem[], pictures: [] as DocumentCatalogItem[] };
-    return folderItems(catalog, folder, { includeEvidence: false });
+    const items = folderItems(catalog, folder, { includeEvidence: false });
+    return {
+      documents: items.documents.filter(item => !isAiArtifact(item.path)),
+      pictures: items.pictures.filter(item => !isAiArtifact(item.path)),
+    };
   }, [catalog, folder, isSearching]);
 
   const evidenceSummary = useMemo(() => {
@@ -1148,8 +1213,15 @@ export function DocumentsPage({
     return searchCatalog(catalog, query, { includeEvidence: showEvidence });
   }, [catalog, query, isSearching, showEvidence]);
 
-  const searchDocuments = useMemo(() => searchResults.filter((item) => item.kind !== 'image'), [searchResults]);
-  const searchPictures = useMemo(() => searchResults.filter((item) => item.kind === 'image'), [searchResults]);
+  const searchDocuments = useMemo(() => searchResults.filter((item) => item.kind !== 'image' && !isAiArtifact(item.path)), [searchResults]);
+  const searchPictures = useMemo(() => searchResults.filter((item) => item.kind === 'image' && !isAiArtifact(item.path)), [searchResults]);
+  const aiFiles = (isSearching ? searchResults : catalog?.items ?? []).filter(item =>
+    isAiArtifact(item.path) && (isSearching || !folder || item.folder === folder),
+  );
+  const aiRepositoryFiles = (isSearching ? repoResults : folder === '' ? recentRepoItems : [])
+    .filter(item => isAiArtifact(item.path, true));
+  const hasAiFiles = aiFiles.length + aiRepositoryFiles.length > 0;
+  const aiExpanded = showAi || (isSearching && hasAiFiles);
   const totalEvidenceInCatalog = useMemo(
     () => (catalog ? catalog.items.filter((item) => item.evidence).length : 0),
     [catalog],
@@ -1180,7 +1252,7 @@ export function DocumentsPage({
     );
   };
 
-  const renderDocumentCard = (item: DocumentCatalogItem, section: 'documents' | 'search' | 'evidence' | 'drafts') => {
+  const renderDocumentCard = (item: DocumentCatalogItem, section: 'documents' | 'search' | 'evidence' | 'drafts' | 'ai') => {
     const ago = item.modifiedAt ? agoText(item.modifiedAt, nowDate) : '';
     return (
       <button
@@ -1206,7 +1278,7 @@ export function DocumentsPage({
           )}
           <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs leading-4 text-muted-foreground">
             <KindLabel kind={kindLabelFor(item.kind)} className="text-xs leading-4" />
-            <span className="min-w-0 truncate font-mono">{section === 'search' || section === 'drafts' ? item.path : item.name}</span>
+            <span className="min-w-0 truncate font-mono" title={item.path}>{item.path}</span>
             {ago && <span className="shrink-0 tabular-nums">{ago}</span>}
             {!readOnly && readerDrafts[item.path]?.dirty && <Pill>Unsaved draft</Pill>}
           </span>
@@ -1290,7 +1362,7 @@ export function DocumentsPage({
           )}
         </div>
         <div className="flex min-w-0 flex-col gap-0.5 p-2.5">
-          <span className="truncate text-sm font-semibold leading-5 text-foreground">{item.title}</span>
+          <span className="truncate text-sm font-semibold leading-5 text-foreground" title={item.title}>{item.title}</span>
           <span className="flex items-center gap-2 text-xs leading-4 text-muted-foreground">
             <span className="min-w-0 truncate font-mono" title={item.repo ? label : undefined}>{label}</span>
             {item.exact && <span className="shrink-0">Exact match</span>}
@@ -1301,16 +1373,23 @@ export function DocumentsPage({
     );
   };
 
-  const backLabel = folder ? folder.split('/').at(-1)! : 'All cards';
+  const backLabel = folder ? folder.split('/').at(-1)! : ARTIFACTS_LABEL;
   const readingFolder = readerRepo ? folder : readerItem?.folder ?? openPath?.split('/').slice(0, -1).join('/') ?? folder;
   const readingItems = catalog && readingFolder !== folder ? folderItems(catalog, readingFolder) : visibleItems;
-  const readingFiles = isSearching ? searchResults : [...readingItems.documents, ...readingItems.pictures];
+  const readingFiles = isSearching ? searchResults : [
+    ...[...readingItems.documents, ...readingItems.pictures].filter(item => !isAiArtifact(item.path)),
+    ...aiFiles,
+  ];
+  const repoReaderItem = readerRepo
+    ? [...repoResults, ...recentRepoItems].find(item => item.repo === readerRepo && item.path === openPath)
+    : undefined;
   const navigation = {
     backLabel,
-    folderLabel: isSearching ? 'Search results' : readingFolder || 'Workspace documents',
+    folderLabel: isSearching ? 'Search results' : readingFolder || ARTIFACTS_LABEL,
     folders: catalog && !isSearching && readingFolder !== folder ? childFolders(catalog, readingFolder) : visibleFolders,
     files: !isSearching && readerItem && !readingFiles.some(file => file.path === readerItem.path) ? [readerItem, ...readingFiles] : readingFiles,
-    repositories: isSearching ? repoResults : readerRepo ? recentRepoDocuments : [],
+    repositories: isSearching ? repoResults : readerRepo ? recentRepoItems : [],
+    aiExpanded,
     searchStatus: isSearching ? repoSearchStatus : undefined,
     searchTruncated: repoSearchData?.truncated,
     openDocument,
@@ -1340,7 +1419,8 @@ export function DocumentsPage({
   const recoverableDrafts = readOnly ? [] : Object.entries(readerDrafts).flatMap(([path, draft]): DocumentCatalogItem[] => {
     if (!draft.dirty || !draft.recovered) return [];
     const item = itemByPath.get(path);
-    if (item && (isSearching || (item.folder === folder && !item.evidence))) return [];
+    // The folded groups (evidence and "For the AI") would hide a recovered draft, so it is listed here instead.
+    if (item && (isSearching || (item.folder === folder && !item.evidence && !isAiArtifact(item.path)))) return [];
     if (isSearching && !path.toLowerCase().includes(query.trim().toLowerCase())) return [];
     if (item) return folder === '' ? [item] : [];
     const name = path.split('/').at(-1)!;
@@ -1402,7 +1482,7 @@ export function DocumentsPage({
         className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-card/60 px-4 py-2 @[48rem]:px-5"
       >
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-1">
-          <h2 className="shrink-0 text-base font-semibold leading-6 text-foreground">Documents</h2>
+          <h2 className="shrink-0 text-base font-semibold leading-6 text-foreground">{ARTIFACTS_LABEL}</h2>
           <nav ref={crumbsRef} aria-label="Breadcrumbs" className="min-w-0">
             <ol className="flex flex-wrap items-center gap-0.5 text-xs leading-4">
               {breadcrumbs.map((crumb, idx) => {
@@ -1449,8 +1529,8 @@ export function DocumentsPage({
                   clearSearch();
                 }
               }}
-              placeholder="Find a document by title, words or path"
-              aria-label="Find a document by title, words or path"
+              placeholder="Find an artifact by title, words or path"
+              aria-label="Find an artifact by title, words or path"
               className={cn('w-full pl-5 sm:text-[length:var(--type-ui-size)]', query ? 'pr-7' : 'pr-0.5')}
             />
             {query && (
@@ -1586,7 +1666,9 @@ export function DocumentsPage({
       >
         <section
           ref={listRef}
-          aria-label="Documents list"
+          aria-label="Artifacts list"
+          tabIndex={-1}
+          onKeyDown={handleArtifactListKeys}
           className="@container h-full min-w-0 overflow-y-auto px-4 pb-10 pt-4 @[48rem]:px-5"
         >
           {isDraggingFiles && !readOnly && (
@@ -1602,7 +1684,7 @@ export function DocumentsPage({
           {catalogQuery.isPending && !catalog && (
             <div role="status" className="flex h-48 items-center justify-center gap-2 text-sm text-muted-foreground">
               <Spinner aria-hidden="true" className="size-4" />
-              <span>Loading documents</span>
+              <span>Loading artifacts</span>
             </div>
           )}
 
@@ -1621,9 +1703,9 @@ export function DocumentsPage({
                 <EmptyMedia variant="icon">
                   <Folder />
                 </EmptyMedia>
-                <EmptyTitle>Could not load documents</EmptyTitle>
+                <EmptyTitle>Could not load artifacts</EmptyTitle>
                 <EmptyDescription>
-                  {catalogQuery.error instanceof Error ? catalogQuery.error.message : 'Unable to read workspace documents.'}
+                  {catalogQuery.error instanceof Error ? catalogQuery.error.message : 'Unable to read workspace artifacts.'}
                 </EmptyDescription>
               </EmptyHeader>
               <Button variant="outline" size="sm" onClick={() => void catalogQuery.refetch()}>
@@ -1656,7 +1738,7 @@ export function DocumentsPage({
                     <EmptyMedia variant="icon">
                       <Search />
                     </EmptyMedia>
-                    <EmptyTitle>No matching documents</EmptyTitle>
+                    <EmptyTitle>No matching artifacts</EmptyTitle>
                     <EmptyDescription>
                       Nothing matched &ldquo;{searchTerm}&rdquo; in this workspace and its repositories. Try another title, word, or path.
                     </EmptyDescription>
@@ -1686,7 +1768,7 @@ export function DocumentsPage({
                       </div>
                     </div>
                   )}
-                  {repoResults.length > 0 && (
+                  {repoDocuments.length + repoPictures.length > 0 && (
                     <div className="space-y-2">
                       <h4 className="text-sm font-semibold text-muted-foreground">In your repositories</h4>
                       {repoDocuments.length > 0 && (
@@ -1724,7 +1806,7 @@ export function DocumentsPage({
                 <div className="space-y-2">
                   <h3 className="flex items-baseline gap-2 text-[length:var(--type-ui-size)] font-semibold leading-5 text-muted-foreground">
                     <span>Changed lately</span>
-                    <span className="text-xs font-normal">documents only, logs left out</span>
+                    <span className="text-xs font-normal">logs left out</span>
                   </h3>
                   <div className="grid grid-cols-1 gap-2.5 @[28rem]:grid-cols-2 @[52rem]:grid-cols-4">
                     {changedLately.map(renderRecentCard)}
@@ -1782,7 +1864,7 @@ export function DocumentsPage({
                         <span className="tabular-nums">
                           {evidenceSummary.totalCount} {evidenceSummary.totalCount === 1 ? 'file' : 'files'}
                         </span>{' '}
-                        (test logs, hashes, review reports). Folded away so they never crowd the documents.
+                        (test logs, hashes, review reports). Folded away so they never crowd the artifacts.
                       </span>
                     </div>
                     <Button
@@ -1814,15 +1896,15 @@ export function DocumentsPage({
                 </div>
               )}
 
-              {isEmptyFolder && (
+              {isEmptyFolder && !hasAiFiles && (
                 <Empty>
                   <EmptyHeader>
                     <EmptyMedia variant="icon">
                       <Folder />
                     </EmptyMedia>
-                    <EmptyTitle>No documents here</EmptyTitle>
+                    <EmptyTitle>No artifacts here</EmptyTitle>
                     <EmptyDescription>
-                      {folder ? `No documents or subfolders inside "${folder}".` : 'No workspace documents found yet.'}
+                      {folder ? `No artifacts or subfolders inside "${folder}".` : 'No workspace artifacts found yet.'}
                     </EmptyDescription>
                   </EmptyHeader>
                   {!readOnly && (
@@ -1852,10 +1934,18 @@ export function DocumentsPage({
               )}
             </div>
           )}
+          {hasAiFiles && (
+            <AiArtifactGroup expanded={aiExpanded} onToggle={() => setShowAi(!aiExpanded)} className="mt-6">
+              <div className="grid grid-cols-1 gap-2.5 pt-2 @[40rem]:grid-cols-2">
+                {aiFiles.map(item => renderDocumentCard(item, 'ai'))}
+                {aiRepositoryFiles.map(renderRepositoryRow)}
+              </div>
+            </AiArtifactGroup>
+          )}
         </section>
       </div>
 
-      {/* In Split mode the reader fills only the Documents pane. */}
+      {/* In Split mode the reader fills only the Artifacts pane. */}
       {active && stateWorkspaceKey === workspaceKey && openPath !== null && !draftsReady && (
         <div role="status" className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground">
           <Spinner aria-hidden="true" className="size-4" />
@@ -1898,6 +1988,7 @@ export function DocumentsPage({
             )}
             onAskInCLI={!readOnly && askInCLI ? () => askInCLI(askCard({ kind: 'file', title: readerItem?.title ?? openPath, path: readerRepo ? `${readerRepo}/${openPath}` : openPath })) : undefined}
             title={openPath}
+            displayTitle={readerItem?.title ?? repoReaderItem?.title}
             focusableTitle={Boolean(readerRepo)}
             preview={readerPreviewData}
             fileUrl={documentFileUrl(workspaceId, openPath, readerRepo)}

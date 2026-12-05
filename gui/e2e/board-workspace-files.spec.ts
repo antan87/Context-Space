@@ -74,11 +74,11 @@ test.beforeEach(async ({ page }) => {
     const isReadOnly = ['GET', 'HEAD'].includes(req.method()) || req.url().endsWith('/documents/view-link');
     return isReadOnly
       ? route.fallback()
-      : route.fulfill({ status: 405, json: { error: 'Writes must not happen on Workspace files' } });
+      : route.fulfill({ status: 405, json: { error: 'Writes must not happen on Artifacts' } });
   });
 });
 
-test('shows Workspace files Area in an empty workspace with its counts in its name and up to 3 newest miniatures', async ({ page }) => {
+test('shows Artifacts Area in an empty workspace with its counts in its name and up to 3 newest miniatures', async ({ page }) => {
   await page.route('**/api/workspace/demo/files', (route) =>
     route.fulfill({
       json: {
@@ -115,10 +115,11 @@ test('shows Workspace files Area in an empty workspace with its counts in its na
 
   const area = node(page, 'files:workspace');
   await expect(area).toBeVisible();
-  await expect(area.getByText('Workspace files')).toBeVisible();
+  await expect(area.getByText('Artifacts')).toBeVisible();
   // The full-size card shows no count buttons either (nobody acts on "2 docs · 1 page · 4 pictures"); its name keeps them
   await expect(area.locator('[data-count-kind]')).toHaveCount(0);
-  await expect(area.locator('button.board-area')).toHaveAttribute('aria-label', /2 documents, 1 page, 4 pictures/);
+  // PLAN.md and the AI instruction files belong to "For the AI" and are not counted.
+  await expect(area.locator('button.board-area')).toHaveAttribute('aria-label', /1 document, 1 page, 4 pictures/);
 
   const thumbs = area.locator('button[data-path]');
   await expect(thumbs).toHaveCount(3);
@@ -127,7 +128,7 @@ test('shows Workspace files Area in an empty workspace with its counts in its na
   await expect(thumbs.nth(2)).toHaveAttribute('data-path', 'shots/older.jpg');
 });
 
-test('places Workspace files after plan Areas, deduplicates real file cards, steps in newest-first with read-only reader flow', async ({ page }) => {
+test('places Artifacts after plan Areas, deduplicates real file cards, steps in newest-first with read-only reader flow', async ({ page }) => {
   await routeBoard(page);
   await page.route('**/api/workspace/demo/plan', (route) =>
     route.fulfill({
@@ -156,6 +157,7 @@ test('places Workspace files after plan Areas, deduplicates real file cards, ste
           { path: 'docs/already-placed.md', modifiedAt: isoHoursAgo(0.2), size: 90 },
           { path: 'docs/early-notes.txt', modifiedAt: isoHoursAgo(5), size: 80 },
           { path: 'PLAN.md', modifiedAt: isoHoursAgo(2), size: 150 },
+          { path: 'brief.md', modifiedAt: isoHoursAgo(2), size: 150 },
           { path: 'pages/mock.htm', modifiedAt: isoHoursAgo(1), size: 220 },
           ...lotsOfPics,
         ],
@@ -171,7 +173,7 @@ test('places Workspace files after plan Areas, deduplicates real file cards, ste
   await page.goto('/#/workspaces/demo/board');
   await viewAtRest(page);
 
-  // Plan focus Area stays in Tier 1; Workspace files sits after plan Areas (not Hero).
+  // Plan focus Area stays in Tier 1; Artifacts sits after plan Areas (not Hero).
   const planArea = node(page, 'checkpoint:reports-export-to-csv');
   const wsArea = node(page, 'files:workspace');
   await expect(planArea).toBeVisible();
@@ -180,13 +182,13 @@ test('places Workspace files after plan Areas, deduplicates real file cards, ste
   const wsBox = await wsArea.boundingBox();
   expect(wsBox!.y).toBeGreaterThan(planBox!.y);
 
-  await stepIntoArea(page, /Workspace files/);
+  await stepIntoArea(page, /Artifacts/);
 
-  // No write controls in Workspace files Area header.
+  // No write controls in Artifacts Area header.
   await expect(board(page).getByRole('button', { name: 'Add a step' })).toHaveCount(0);
   await expect(board(page).getByRole('button', { name: 'Add a note' })).toHaveCount(0);
 
-  // Three rows in exact order; deduped file absent; newest first; +N earlier on overflow.
+  // Three rows in exact order; deduped file absent; newest first; +N more on overflow.
   const rows = board(page).locator('#board-area .react-flow__node-step');
   await expect(rows).toHaveCount(3);
   await expect(rows.nth(0)).toContainText('Documents');
@@ -201,11 +203,12 @@ test('places Workspace files after plan Areas, deduplicates real file cards, ste
 
   await expect(board(page).locator('#board-area')).not.toContainText('already-placed.md');
 
-  const docNode = node(page, 'wsfile:PLAN.md');
+  await expect(node(page, 'wsfile:PLAN.md')).toHaveCount(0);
+  const docNode = node(page, 'wsfile:brief.md');
   const oldDocNode = node(page, 'wsfile:docs/early-notes.txt');
   const pageNode = node(page, 'wsfile:pages/mock.htm');
 
-  await expect(docNode).toContainText('PLAN.md');
+  await expect(docNode).toContainText('brief.md');
   await expect(docNode).toContainText('2 h ago');
   await expect(oldDocNode).toContainText('docs');
   await expect(oldDocNode).toContainText('5 h ago');
@@ -220,12 +223,13 @@ test('places Workspace files after plan Areas, deduplicates real file cards, ste
   await expect(docNode).not.toHaveClass(/react-flow__node-draggable/);
   await expect(docNode.getByRole('button', { name: /Actions|Edit|Archive|Pin/i })).toHaveCount(0);
 
-  // "+N earlier" appears on the Pictures row when 12 pictures exceed one row.
-  await expect(board(page).locator('#board-area .react-flow__node-more')).toContainText(/earlier/);
+  // "+N more" appears on the Pictures row when 12 pictures exceed one row, and opens Artifacts.
+  await expect(board(page).locator('#board-area .react-flow__node-more')).toContainText(/^\+\d+ more$/);
+  await expect(board(page).locator('#board-area .react-flow__node-more').getByRole('button')).toHaveAttribute('aria-label', /^Open Artifacts to see \d+ more$/);
 
   // Open document -> navigate `[`/`]` -> page -> picture -> Escape closes cleanly.
-  await docNode.getByRole('button', { name: 'Open PLAN.md' }).click();
-  await expect(page.getByRole('heading', { name: 'File PLAN.md' })).toBeVisible();
+  await docNode.getByRole('button', { name: 'Open brief.md' }).click();
+  await expect(page.getByRole('heading', { name: 'File brief.md' })).toBeVisible();
 
   await page.keyboard.press(']');
   await expect(page.locator('pre').getByText('# File docs/early-notes.txt')).toBeVisible();
@@ -278,7 +282,7 @@ test('refetches on open, window focus, and news document changes — not on Boar
   });
 
   await page.goto('/#/workspaces/demo/board');
-  await stepIntoArea(page, /Workspace files/);
+  await stepIntoArea(page, /Artifacts/);
   const initialFileRequests = fileRequests;
   expect(initialFileRequests).toBeGreaterThanOrEqual(1);
   const initialBoardRequests = boardRequests;
@@ -310,18 +314,20 @@ test('refetches on open, window focus, and news document changes — not on Boar
   files = [
     ...files,
     { path: 'PLAN.md', modifiedAt: minutesAgo(1), size: 80 },
+    { path: 'notes/fresh.md', modifiedAt: minutesAgo(1), size: 80 },
   ];
   currentNews = whatsNew({
     at: new Date().toISOString(),
     documents: { items: [{ name: 'PLAN.md', kind: 'plan', change: 'changed' }], more: 0 },
   });
   nextSseEvent = 'plan';
-  await expect(board(page).locator('#board-area :is(.react-flow__node, [data-board-node])[data-id="wsfile:PLAN.md"]')).toBeVisible();
+  await expect(board(page).locator('#board-area :is(.react-flow__node, [data-board-node])[data-id="wsfile:notes/fresh.md"]')).toBeVisible();
+  await expect(board(page).locator('#board-area :is(.react-flow__node, [data-board-node])[data-id="wsfile:PLAN.md"]')).toHaveCount(0);
   expect(fileRequests).toBe(initialFileRequests + 2);
   await expect(input).toHaveValue('keep this typed value');
 });
 
-test('shows compact docs (PLAN.md first), open pages & real picture thumbnails on first screen and untruncated mini overview with 3 thumbnails', async ({ page }) => {
+test('shows compact docs (newest first, PLAN.md left out), open pages & real picture thumbnails on first screen and untruncated mini overview with 3 thumbnails', async ({ page }) => {
   await routeBoard(page);
   await page.route('**/api/workspace/demo/plan', (route) =>
     route.fulfill({
@@ -354,7 +360,7 @@ test('shows compact docs (PLAN.md first), open pages & real picture thumbnails o
     route.fulfill({
       json: {
         files: [
-          // PLAN.md is deliberately older than all other docs, yet must still appear first.
+          // PLAN.md is for the AI: the Artifacts card leaves it out.
           { path: 'PLAN.md', modifiedAt: isoHoursAgo(200), size: 300 },
           ...docs,
           ...pages,
@@ -377,21 +383,22 @@ test('shows compact docs (PLAN.md first), open pages & real picture thumbnails o
   const miniThumbs = wsArea.locator('button[data-path] img');
   await expect(miniThumbs).toHaveCount(3);
   await expect(wsArea).not.toContainText('25 docs');
-  await expect(wsArea.locator('button.board-area')).toHaveAttribute('aria-label', /25 documents, 10 pages, 20 pictures/);
+  await expect(wsArea.locator('button.board-area')).toHaveAttribute('aria-label', /24 documents, 10 pages, 20 pictures/);
 
-  // Step into Workspace files: all three rows open (no folds), docs compact with PLAN.md first, pictures as <img> thumbnails.
-  await stepIntoArea(page, /Workspace files/);
+  // Step into Artifacts: all three rows open (no folds), docs compact and newest first, pictures as <img> thumbnails.
+  await stepIntoArea(page, /Artifacts/);
   await expect(board(page).locator('#board-area .react-flow__node-fold')).toHaveCount(0);
 
-  const planNode = node(page, 'wsfile:PLAN.md');
-  await expect(planNode).toBeVisible();
+  await expect(node(page, 'wsfile:PLAN.md')).toHaveCount(0);
   const newestDocNode = node(page, 'wsfile:design/evidence/run-0/doc-01.md');
   await expect(newestDocNode).toBeVisible();
-  const planBox = await planNode.boundingBox();
+  const nextDocNode = node(page, 'wsfile:design/evidence/run-0/doc-02.md');
+  await expect(nextDocNode).toBeVisible();
   const doc1Box = await newestDocNode.boundingBox();
-  expect(planBox!.height).toBeLessThan(50);
-  expect(planBox!.y).toBeLessThan(doc1Box!.y);
-  await expect(planNode).not.toContainText('Markdown');
+  const doc2Box = await nextDocNode.boundingBox();
+  expect(doc1Box!.height).toBeLessThan(50);
+  expect(doc1Box!.y).toBeLessThan(doc2Box!.y);
+  await expect(newestDocNode).not.toContainText('Markdown');
 
   await expect(node(page, 'wsfile:pages/canvas-01.html')).toBeVisible();
 
@@ -399,14 +406,15 @@ test('shows compact docs (PLAN.md first), open pages & real picture thumbnails o
   await expect(newestPicImg).toBeVisible();
   await expect.poll(() => newestPicImg.evaluate((img) => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
 
-  // Clicking "+N earlier" on Documents opens the Documents row and reveals earlier documents.
+  // "+N more" on Documents opens Artifacts, which lists every document.
   const docsMore = board(page).locator('#board-area :is(.react-flow__node, [data-board-node])[data-id="row:ws:documents:more"] button');
-  await expect(docsMore).toContainText(/earlier/);
+  await expect(docsMore).toContainText(/^\+\d+ more$/);
   await docsMore.click();
-  await expect(board(page).locator('#board-area .react-flow__node-pager')).toBeVisible();
+  await expect(page).toHaveURL(/#\/workspaces\/demo\/documents$/);
+  await expect(page.getByRole('heading', { name: 'Artifacts', exact: true })).toBeVisible();
 });
 
-test('places step-named files on open and done step rows, removes them and assigned documents from Workspace files, deduplicates real cards, and opens in reader', async ({ page }) => {
+test('places step-named files on open and done step rows, removes them and assigned documents from Artifacts, deduplicates real cards, and opens in reader', async ({ page }) => {
   await routeBoard(page);
   await page.route('**/api/workspace/demo/plan', (route) =>
     route.fulfill({
@@ -513,7 +521,7 @@ test('places step-named files on open and done step rows, removes them and assig
   await page.goto('/#/workspaces/demo/board');
   await viewAtRest(page);
 
-  // Overview: checkpoint Area counts & miniatures include step-named files; Workspace files only has unmentioned files.
+  // Overview: checkpoint Area counts & miniatures include step-named files; Artifacts only has unmentioned files.
   const cpArea = node(page, 'checkpoint:step-files-checkpoint');
   await expect(cpArea).toBeVisible();
   await expect(cpArea.locator('button[data-path="board-pictures/step-shot.png"]')).toBeVisible();
@@ -522,17 +530,18 @@ test('places step-named files on open and done step rows, removes them and assig
   const wsArea = node(page, 'files:workspace');
   await expect(wsArea).toBeVisible();
   // What it counts is in its accessible name; the card itself shows no counts
-  await expect(wsArea.locator('button.board-area')).toHaveAttribute('aria-label', /Workspace files, 1 document, 1 picture$/);
+  // PLAN.md, the only document left, is for the AI and not counted.
+  await expect(wsArea.locator('button.board-area')).toHaveAttribute('aria-label', /Artifacts, 1 picture$/);
   await expect(wsArea.locator('button[data-path]')).toHaveCount(1);
   await expect(wsArea.locator('button[data-path="board-pictures/unmentioned.png"]')).toBeVisible();
 
-  // Step into Workspace files: step-named files and assigned docs/brief.md must NOT be listed.
-  await stepIntoArea(page, /Workspace files/);
+  // Step into Artifacts: step-named files and assigned docs/brief.md must NOT be listed.
+  await stepIntoArea(page, /Artifacts/);
   await expect(board(page).locator('#board-area')).not.toContainText('spec.md');
   await expect(board(page).locator('#board-area')).not.toContainText('brief.md');
   await expect(board(page).locator('#board-area')).not.toContainText('step-page.html');
   await expect(board(page).locator('#board-area')).not.toContainText('step-shot.png');
-  await expect(node(page, 'wsfile:PLAN.md')).toBeVisible();
+  await expect(node(page, 'wsfile:PLAN.md')).toHaveCount(0);
   await expect(node(page, 'wsfile:board-pictures/unmentioned.png')).toBeVisible();
 
   // Step back and enter the checkpoint Area.
@@ -628,6 +637,7 @@ test('excludes assigned document when no step names it, opens step picture from 
           { path: 'docs/brief.md', modifiedAt: isoHoursAgo(2), size: 120 },
           { path: 'board-pictures/overview-pic.png', modifiedAt: isoHoursAgo(1), size: 220 },
           { path: 'PLAN.md', modifiedAt: isoHoursAgo(3), size: 300 },
+          { path: 'notes/kept.md', modifiedAt: isoHoursAgo(3), size: 300 },
         ],
         truncated: false,
         errors: [],
@@ -649,10 +659,10 @@ test('excludes assigned document when no step names it, opens step picture from 
   await page.goto('/#/workspaces/demo/board');
   await viewAtRest(page);
 
-  // Assigned docs/brief.md is excluded from Workspace files Area, leaving only PLAN.md.
+  // Assigned docs/brief.md is excluded from Artifacts Area, and PLAN.md is for the AI, leaving only notes/kept.md.
   const wsArea = node(page, 'files:workspace');
   await expect(wsArea).toBeVisible();
-  await expect(wsArea.locator('button.board-area')).toHaveAttribute('aria-label', /Workspace files, 1 document$/);
+  await expect(wsArea.locator('button.board-area')).toHaveAttribute('aria-label', /Artifacts, 1 document$/);
 
   // Clicking "Show the 1 picture" on the checkpoint card steps in and highlights the step picture.
   const cpArea = node(page, 'checkpoint:brief-checkpoint');
@@ -753,8 +763,8 @@ test('PX1: names overview thumbnails and workspace pictures without folders or e
   await page.keyboard.press('Escape');
   await expect(reader).toHaveCount(0);
 
-  // Opening unattached pictures from Workspace files Area shows In folder / Workspace root.
-  await stepIntoArea(page, /Workspace files/);
+  // Opening unattached pictures from Artifacts Area shows In folder / Workspace root.
+  await stepIntoArea(page, /Artifacts/);
   await node(page, 'wsfile:board-pictures/unmentioned.png').getByRole('button', { name: 'Open unmentioned' }).click();
   await expect(reader.getByRole('heading', { name: 'unmentioned', level: 2, exact: true })).toBeVisible();
   await expect(reader.locator('footer')).toContainText('In folder: board-pictures');

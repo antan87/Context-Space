@@ -103,8 +103,8 @@ test('remembers the Board Area and open step after visiting Docs and returning t
   await area(page).locator('[data-story-entry="row:step:' + STEP.key + '"]').click();
   await expect(stepTitle(page)).toHaveText(STEP.text);
   const nav = page.getByRole('navigation', { name: 'Workspace', exact: true });
-  await nav.getByRole('link', { name: 'Docs', exact: true }).click();
-  await expect(nav.getByRole('link', { name: 'Docs', exact: true })).toHaveAttribute('aria-current', 'page');
+  await nav.getByRole('link', { name: 'Artifacts', exact: true }).click();
+  await expect(nav.getByRole('link', { name: 'Artifacts', exact: true })).toHaveAttribute('aria-current', 'page');
   await nav.getByRole('link', { name: 'Board', exact: true }).click();
   await expect(stepTitle(page)).toHaveText(STEP.text);
 
@@ -144,7 +144,7 @@ for (const chatView of ['full-screen Chat', 'Chat beside Docs'] as const) {
     } else {
       await page.getByTestId('view-mode-split').click();
       const nav = page.getByRole('navigation', { name: 'Workspace', exact: true });
-      await nav.getByRole('link', { name: 'Docs', exact: true }).click();
+      await nav.getByRole('link', { name: 'Artifacts', exact: true }).click();
       await expect(page).toHaveURL(/#\/workspaces\/alpha\/documents$/);
       await expect(page.getByRole('region', { name: AREA, exact: true, includeHidden: true })).toBeAttached();
       await expect(area(page)).toBeHidden();

@@ -11,7 +11,7 @@ import type { RememberBoardPlace } from '../workspace-shell/useWorkspacePlaces.j
 import '@xyflow/react/dist/style.css';
 
 import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Background, BackgroundVariant, ConnectionMode, MarkerType, ReactFlow, type DefaultEdgeOptions, type NodeTypes, type ReactFlowInstance } from '@xyflow/react';
 import { Archive, ChevronLeft, Code2, Kanban, ListPlus, Plus, RefreshCw, StickyNote } from 'lucide-react';
@@ -58,6 +58,9 @@ import { addNoteChange, boardKey, deleteNoteChange, isBoardAreaId, updateNoteCha
 import { isNoteConflict } from './noteConflict.js';
 import { questionsKey, useQuestions } from './questionsData.js';
 import { isAnswerCardId, isQuestionAreaId, refreshRequest } from './questionsArea.js';
+import { artifactTitle } from '../documents/artifactFiles.js';
+import { cleanDocumentCatalog, documentCatalogKey } from '../documents/documentsCatalog.js';
+import { recentRepositoryDocuments } from '../documents/repositoryDocuments.js';
 import { FILES_AREA_ID, formatWorkspaceFileCounts } from './workspaceFilesArea.js';
 import { NoteDialog, type NoteDialogProps } from './NoteDialog.js';
 import { fileTitle, readerDock } from './boardDock.js';
@@ -247,9 +250,10 @@ function useLayoutElementSize(element: HTMLElement | null): { width: number; hei
 const nodeHolds = (node: BoardNode): string[] | undefined =>
   node.type === 'fold' || node.type === 'more' || node.type === 'pager' || node.type === 'step' ? node.data.holds : node.type === 'lane' ? node.data.group?.holds : undefined;
 
-export function BoardSection({ workspaceId, workspacePath, active, panelActions, readOnly = false, askInCLI, rememberPlace }: {
+export function BoardSection({ workspaceId, workspacePath, workspaceName, active, panelActions, readOnly = false, askInCLI, rememberPlace }: {
   workspaceId: string;
   workspacePath?: string;
+  workspaceName?: string;
   active: boolean;
   panelActions?: ReactNode;
   readOnly?: boolean;
@@ -273,6 +277,23 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
   const boardQuery = useBoard(workspaceId, { poll: listening && !connected });
   const queryClient = useQueryClient();
   const workspaceFilesQuery = useWorkspaceFiles(workspaceId, { active: listening });
+  const repositoryArtifacts = useQuery({
+    ...recentRepositoryDocuments(workspaceId, listening),
+    refetchOnWindowFocus: false, // useWorkspaceFiles refreshes this listing on native window focus.
+  });
+  const artifacts = useQuery({
+    queryKey: documentCatalogKey(workspaceId),
+    queryFn: async ({ signal }) => cleanDocumentCatalog(await apiFetch<unknown>(
+      `/api/workspace/${encodeURIComponent(workspaceId)}/documents/catalog`, { signal },
+    )),
+    enabled: listening,
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
+  const artifactCatalog = useMemo(() => artifacts.data?.items.map(item => ({
+    ...item, title: artifactTitle(item.path, item.title, [workspaceId, workspaceName]),
+  })), [artifacts.data, workspaceId, workspaceName]);
   const questionsQuery = useQuestions(workspaceId, { active: listening });
   const root = useRef<HTMLDivElement>(null);
 
@@ -341,8 +362,8 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
   const codeOpen = useCodeWindowOpen(workspaceId);
   const { summary: changes } = useRepoChanges(workspaceId, { enabled: listening && !readOnly, paused: codeOpen });
   const areas = useMemo(
-    () => buildBoardAreas({ plan: planView, documents, news: boardNewsView, board, workspaceFiles, questions, showArchived, focusNow: built.at }).map((area) => (area.data.current && changes.repos.length > 0 ? { ...area, uncommitted: changes.repos } : area)),
-    [planView, documents, boardNewsView, board, workspaceFiles, questions, showArchived, changes.repos, built.at],
+    () => buildBoardAreas({ plan: planView, documents, news: boardNewsView, board, workspaceFiles, artifactCatalog, recentRepositoryArtifacts: repositoryArtifacts.data?.items, questions, showArchived, focusNow: built.at }).map((area) => (area.data.current && changes.repos.length > 0 ? { ...area, uncommitted: changes.repos } : area)),
+    [planView, documents, boardNewsView, board, workspaceFiles, artifactCatalog, repositoryArtifacts.data?.items, questions, showArchived, changes.repos, built.at],
   );
 
   // Local Board moves have no browser-history entry. Save the place on navigation instead of on data refresh.
@@ -575,10 +596,10 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
   const documentRequest = useDocumentRequest(workspaceId);
   useEffect(() => {
     if (!active || !documentRequest) return;
-    const { name, repo, opener: from, intent } = documentRequest.request;
+    const { name, title, repo, opener: from, intent } = documentRequest.request;
     if (intent === undefined || referenceIntentIsCurrent(intent)) {
       pressedLink.current = null;
-      show({ path: name, title: isPicturePath(name) ? pictureName(name) : fileTitle(name), repo }, from ?? null, intent !== undefined);
+      show({ path: name, title: title ?? (isPicturePath(name) ? pictureName(name) : fileTitle(name)), repo }, from ?? null, intent !== undefined);
     }
     documentRequests.acknowledge(workspaceId, documentRequest.id);
   }, [active, documentRequest, show, workspaceId]);
@@ -1143,7 +1164,7 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
       if (boardStepRequest || overviewRequest) {
         rememberArea();
       } else {
-        if (areasLoading || (place.area === FILES_AREA_ID && workspaceFilesQuery.isPending) ||
+        if (areasLoading || (place.area === FILES_AREA_ID && (workspaceFilesQuery.isPending || artifacts.isPending || repositoryArtifacts.isPending)) ||
             (isQuestionAreaId(place.area) && questionsQuery.isPending)) return;
 
         const area = areas.find((entry) => entry.id === place.area);
@@ -1155,7 +1176,7 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
     }
     // The address is a one-time request. Later Board moves use local state and update the remembered place.
     navigateTo(boardPlacePath(workspaceId), { replace: true, state });
-  }, [active, pathname, address, workspaceId, areasLoading, areas, workspaceFilesQuery.isPending,
+  }, [active, pathname, address, workspaceId, areasLoading, areas, workspaceFilesQuery.isPending, artifacts.isPending, repositoryArtifacts.isPending,
     questionsQuery.isPending, boardStepRequest, overviewRequest, jumpToArea, jumpToItem, rememberArea, navigateTo, state]);
 
   // "Open plan & sources" leaves any Area or reader behind. With no saved Assignment row,
@@ -2518,6 +2539,9 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
   }, [workspaceId]);
 
   const isStory = story !== null;
+  const openArtifacts = useCallback(() => navigateTo(
+    `/workspaces/${encodeURIComponent(workspaceId)}/documents`, { state: { artifactsList: true } },
+  ), [navigateTo, workspaceId]);
   const areaActions = useMemo<BoardActions>(() => ({
     workspaceId,
     workspacePath,
@@ -2528,6 +2552,7 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
     toggleGroup: () => {},
     keepFocus: () => {},
     toggleRow,
+    openArtifacts,
     setRowPage,
     setRowTab,
     selectThread: (id) => setThreadSelectedId((curr) => (curr === id ? null : id)),
@@ -2550,7 +2575,7 @@ export function BoardSection({ workspaceId, workspacePath, active, panelActions,
     deleteNote,
     availableAreas,
     askInCLI,
-  }), [workspaceId, workspacePath, readOnly, activeArea?.data.title, openInReader, openCode, toggleRow, setRowPage, setRowTab, answerDecision, planView?.dbId, setThreadSelectedId, decisionErrors, toggleStep, setNow, nowKeys, nowKey, runCheck, busyStepKeys, stepErrors, addNote, editNote, updateNote, deleteNote, availableAreas, askInCLI, isStory]);
+  }), [workspaceId, workspacePath, readOnly, activeArea?.data.title, openInReader, openCode, toggleRow, openArtifacts, setRowPage, setRowTab, answerDecision, planView?.dbId, setThreadSelectedId, decisionErrors, toggleStep, setNow, nowKeys, nowKey, runCheck, busyStepKeys, stepErrors, addNote, editNote, updateNote, deleteNote, availableAreas, askInCLI, isStory]);
 
   const backdropPress = useRef({ down: false, up: false });
 

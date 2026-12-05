@@ -9,7 +9,7 @@ import { bylineText, type ReaderTarget } from './boardActions.js';
 import type { BoardArea } from './boardAreas.js';
 import type { BoardCard } from './boardData.js';
 import { cardOrder, isFolderFallback, isPicturePath, pictureName, shortStepTitle, shownOrder, uniqueId } from './boardLayout.js';
-import { stepWorkspaceFileNodeId, workspaceFileNodeId } from './workspaceFilesArea.js';
+import { artifactNodeId, stepWorkspaceFileNodeId } from './workspaceFilesArea.js';
 
 export type ReaderLayout = 'large' | 'side';
 
@@ -194,8 +194,9 @@ export function collectAreaReaderTargets(area: BoardArea, stepKey?: string): Rea
         : (file.folder || undefined);
       add({
         path: file.path,
-        title: isPicture ? pictureName(file.path) : file.name,
-        card: workspaceFileNodeId(file.path),
+        title: file.title ?? (isPicture ? pictureName(file.path) : file.name),
+        card: artifactNodeId(file),
+        ...(file.repo ? { repo: file.repo } : {}),
         ...(text ? { text } : {}),
       });
     }
