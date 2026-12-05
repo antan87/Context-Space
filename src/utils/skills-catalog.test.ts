@@ -262,6 +262,29 @@ describe('Skills Catalog & Frontmatter Utils', () => {
       expect(await fse.pathExists(path.join(tempHome, 'outside'))).toBe(false);
     });
 
+    it('keeps LICENSE byte for byte when updating a skill package', async () => {
+      const saved = await saveSkill({ name: 'licensed-skill', description: 'Original.', content: '# Original' });
+      const licensePath = path.join(path.dirname(saved.path), 'LICENSE');
+      const terms = Buffer.from('Copyright © Owner\r\n', 'utf8');
+      await fs.writeFile(licensePath, terms);
+
+      const updated = await saveSkill({ name: 'licensed-skill', description: 'Updated.', content: '# Updated' });
+
+      expect(await fs.readFile(licensePath)).toEqual(terms);
+      expect(await fs.readFile(updated.path, 'utf8')).toContain('# Updated');
+    });
+
+    it('explains where to move a stray root entry when refusing an update', async () => {
+      const saved = await saveSkill({ name: 'stray', description: 'Original.', content: '# Original' });
+      const readme = path.join(path.dirname(saved.path), 'README.md');
+      await fs.writeFile(readme, '# Move me');
+
+      await expect(saveSkill({ name: 'stray', description: 'Updated.', content: '# Updated' }))
+        .rejects.toThrow('Skipped skill "stray": unexpected top-level "README.md". Move it into references/ or assets/.');
+      expect(await fs.readFile(saved.path, 'utf8')).toContain('# Original');
+      expect(await fs.readFile(readme, 'utf8')).toBe('# Move me');
+    });
+
     it('preserves support folders on metadata edits and removes them only when explicitly cleared', async () => {
       await saveSkill({
         name: 'snapshot-skill',
@@ -937,13 +960,12 @@ describe('Skills owned by a harness', () => {
     const importFromClaude = (id: string) => importHarnessSkill('claude', id, { harnessHomeDir: harnessHome });
     const libraryCopy = (id: string, ...parts: string[]) => path.join(tempHome, 'skills', id, ...parts);
 
-    it('copies the skill folder into the library and returns it as a library skill', async () => {
+    it('copies the skill folder including LICENSE.txt into the library and returns it as a library skill', async () => {
       const dir = await writeSkill('.claude/skills/pdf', ['category: documents']);
       await fs.mkdir(path.join(dir, 'references'));
       await fs.writeFile(path.join(dir, 'references', 'forms.md'), '# Forms');
       await fs.mkdir(path.join(dir, 'scripts'));
       await fs.writeFile(path.join(dir, 'scripts', 'fill.sh'), '#!/bin/sh\n', { mode: 0o755 });
-      // A file a workspace copy would reject stays behind.
       await fs.writeFile(path.join(dir, 'LICENSE.txt'), 'MIT');
 
       const imported = await importFromClaude('pdf');
@@ -955,7 +977,7 @@ describe('Skills owned by a harness', () => {
       expect(await fs.readFile(libraryCopy('pdf', 'references', 'forms.md'), 'utf-8')).toBe('# Forms');
       // Windows has no executable bit to keep.
       if (process.platform !== 'win32') expect((await fs.stat(libraryCopy('pdf', 'scripts', 'fill.sh'))).mode & 0o111).not.toBe(0);
-      expect(await fse.pathExists(libraryCopy('pdf', 'LICENSE.txt'))).toBe(false);
+      expect(await fs.readFile(libraryCopy('pdf', 'LICENSE.txt'), 'utf8')).toBe('MIT');
       // The harness keeps its own copy, and the library now wins the id.
       expect(await fse.pathExists(path.join(dir, 'SKILL.md'))).toBe(true);
       const listed = (await list()).filter((skill) => skill.id === 'pdf');

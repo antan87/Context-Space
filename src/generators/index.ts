@@ -230,24 +230,31 @@ export async function generateContextFiles(
   const resourceSelection = 'workspace resource selection';
   const resourceCatalog = 'skill or agent catalog';
   let resourcesRefreshed = false;
+  let skippedResourcePaths = new Set<string>();
   try {
-    const { managedFiles } = await generateSkills(renderCtx, resourceAssistants, workspacePath);
+    const { managedFiles, skippedPaths } = await generateSkills(renderCtx, resourceAssistants, workspacePath);
+    skippedResourcePaths = new Set(skippedPaths);
     const resourceLockPath = await resolveResourceLockPath(workspacePath);
     generatedOutputs.push({ path: path.relative(workspacePath, resourceLockPath).replace(/\\/g, '/'), source: resourceSelection, location: 'local' });
     for (const output of managedFiles ?? []) {
+      if (skippedResourcePaths.has(output.path.replaceAll('\\', '/'))) continue;
       generatedOutputs.push({ path: output.path, source: resourceCatalog, location: 'local' });
     }
     resourcesRefreshed = true;
   } finally {
     if (options.instructionsOnly) {
       await writeGenerationLock(workspacePath, generation, generatedOutputs, {
-        preserveOutput: (output) => !resourcesRefreshed || (output.source !== resourceSelection && output.source !== resourceCatalog),
+        preserveOutput: (output, relativePath) => skippedResourcePaths.has(relativePath)
+          || !resourcesRefreshed
+          || (output.source !== resourceSelection && output.source !== resourceCatalog),
       });
     }
   }
   if (options.instructionsOnly) return;
 
-  await writeGenerationLock(workspacePath, generation, generatedOutputs);
+  await writeGenerationLock(workspacePath, generation, generatedOutputs, {
+    preserveOutput: (_output, relativePath) => skippedResourcePaths.has(relativePath),
+  });
   if (options.commitArtifacts !== false && getActiveStorageProvider().meta.name === 'local') {
     await commitWorkspaceArtifacts(workspacePath, `chore(${CLI_NAME}): refresh workspace artifacts`);
   }

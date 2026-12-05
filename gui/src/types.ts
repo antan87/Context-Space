@@ -439,8 +439,9 @@ export interface SkillDiagnosticItem {
   id: string;
   scope: string;
   message: string;
-  /** 'error': not loaded. 'warning': loaded, but something is off. Absent means 'error'. */
+  /** 'error': failed to load or project. 'warning': loaded, but something is off. Absent means 'error'. */
   level?: 'error' | 'warning';
+  code?: 'unexpected-root-entry';
 }
 
 export interface SkillItem {

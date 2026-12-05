@@ -852,6 +852,26 @@ describe('resource review and apply', () => {
     }
   });
 
+  it('refuses to export LICENSE.txt with a clear message so the file is never dropped', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'nexusflow-workroom-skill-license-'));
+    cleanupPaths.push(root);
+    const previous = process.env.NEXUSFLOW_HOME;
+    process.env.NEXUSFLOW_HOME = root;
+    try {
+      const skill = await saveSkill({
+        name: 'license-skill', description: 'Skill with license terms.', content: '# License skill',
+      });
+      await fs.writeFile(path.join(skill.sourcePath!, 'LICENSE.txt'), 'Copyright © Owner');
+
+      await expect(packageLocalResource('skill', skill.id, '0.1.0')).rejects.toThrow(
+        'Workrooms do not yet support top-level license and notice files such as LICENSE.txt. Export was stopped to avoid dropping files.',
+      );
+    } finally {
+      if (previous === undefined) delete process.env.NEXUSFLOW_HOME;
+      else process.env.NEXUSFLOW_HOME = previous;
+    }
+  });
+
   it('rejects native skill trees that Workrooms cannot transfer without loss', async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'nexusflow-workroom-skill-tree-'));
     cleanupPaths.push(root);

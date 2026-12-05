@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -32,12 +32,107 @@ const agent: CodexAgentItem = {
 describe('workspace resource materializer', () => {
   let workspace: string;
 
+  async function createSkillSource(): Promise<SkillItem & { sourcePath: string }> {
+    const sourcePath = path.join(workspace, 'source-skill');
+    await fs.mkdir(sourcePath);
+    await fs.writeFile(path.join(sourcePath, 'SKILL.md'), '---\nname: portable-skill\ndescription: A test skill.\n---\n# Source\n');
+    return { ...skill, sourcePath };
+  }
+
   beforeEach(async () => {
     workspace = await fs.mkdtemp(path.join(os.tmpdir(), 'nexusflow-materializer-'));
   });
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     await fse.remove(workspace);
+  });
+
+  it('projects license and notice files byte for byte', async () => {
+    const source = await createSkillSource();
+    const terms = Buffer.from([0xef, 0xbb, 0xbf, 0x41, 0x0d, 0x0a]);
+    const names = ['LICENSE.txt', 'Licence', 'nOtIcE.Md'];
+    for (const name of names) await fs.writeFile(path.join(source.sourcePath, name), terms);
+
+    await reconcileWorkspaceResources(workspace, ['claude'], [source], []);
+
+    for (const folder of ['.agents', '.claude']) {
+      for (const name of names) {
+        expect(await fs.readFile(path.join(workspace, folder, 'skills', skill.id, name))).toEqual(terms);
+      }
+    }
+  });
+
+  it.each([
+    ['README.md', 'file'],
+    ['docs', 'directory'],
+    ['LICENSE.txt', 'directory'],
+    ['LICENSE', 'directory'],
+    ['LICENSE.txt.exe', 'file'],
+    ['LICENSE.sh', 'file'],
+    ['LICENSES', 'file'],
+  ])('skips an unexpected top-level %s (%s) and installs another skill', async (entry, type) => {
+    const source = await createSkillSource();
+    if (type === 'file') await fs.writeFile(path.join(source.sourcePath, entry), 'Unexpected root file');
+    else await fs.mkdir(path.join(source.sourcePath, entry));
+    const other = { ...skill, id: 'other-skill', name: 'other-skill' };
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const result = await reconcileWorkspaceResources(workspace, ['claude'], [source, other], []);
+
+    expect(warn).toHaveBeenCalledWith(`⚠ Skipped skill "portable-skill": unexpected top-level "${entry}". Move it into references/ or assets/.`);
+    expect(result.installed).toContain('.claude/skills/other-skill/SKILL.md');
+    expect(await fse.pathExists(path.join(workspace, '.agents', 'skills', skill.id))).toBe(false);
+  });
+
+  it('preserves the prior files and ownership of a skipped skill and updates it once fixed', async () => {
+    await reconcileWorkspaceResources(workspace, ['claude'], [skill], []);
+    const lockPath = path.join(workspace, PRIMARY_CONFIG_DIR_NAME, 'resources.lock.json');
+    const previousLock = await fse.readJson(lockPath);
+    const previousFiles = await Promise.all(previousLock.outputs.map(async ({ path: output }: { path: string }) => ({
+      output,
+      bytes: await fs.readFile(path.join(workspace, output)),
+    })));
+    const source = await createSkillSource();
+    const unexpected = path.join(source.sourcePath, 'README.md');
+    await fs.writeFile(unexpected, '# Move me');
+    const other = { ...skill, id: 'other-skill', name: 'other-skill' };
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const result = await reconcileWorkspaceResources(workspace, ['claude'], [source, other], []);
+
+    expect(result.removed).toEqual([]);
+    const currentLock = await fse.readJson(lockPath);
+    for (const key of ['outputs', 'managedFiles']) {
+      expect(currentLock[key].filter(({ resourceId }: { resourceId: string }) => resourceId === skill.id)).toEqual(previousLock[key]);
+    }
+    for (const { output, bytes } of previousFiles) {
+      expect(await fs.readFile(path.join(workspace, output))).toEqual(bytes);
+    }
+
+    await fs.unlink(unexpected);
+    const repaired = await reconcileWorkspaceResources(workspace, ['claude'], [source, other], []);
+    expect(repaired.updated).toEqual(previousFiles.map(({ output }) => output));
+  });
+
+  it.skipIf(process.platform === 'win32')('throws for a top-level license symlink even with an unexpected entry', async () => {
+    const source = await createSkillSource();
+    await fs.writeFile(path.join(source.sourcePath, 'README.md'), '# Move me');
+    await fs.symlink('SKILL.md', path.join(source.sourcePath, 'LICENSE.txt'));
+
+    await expect(reconcileWorkspaceResources(workspace, ['claude'], [source], []))
+      .rejects.toThrow('Linked files are not allowed in managed skills: LICENSE.txt');
+  });
+
+  it.skipIf(process.platform === 'win32')('throws for a symlink inside references/ of a skipped skill', async () => {
+    const source = await createSkillSource();
+    const references = path.join(source.sourcePath, 'references');
+    await fs.mkdir(references);
+    await fs.writeFile(path.join(source.sourcePath, 'README.md'), '# Move me');
+    await fs.symlink('../SKILL.md', path.join(references, 'linked.md'));
+
+    await expect(reconcileWorkspaceResources(workspace, ['claude'], [source], []))
+      .rejects.toThrow('Linked files are not allowed in managed skills: linked.md');
   });
 
   it('installs portable skills and Codex agents idempotently', async () => {
@@ -63,12 +158,13 @@ describe('workspace resource materializer', () => {
 
   it('previews exactly the files an install writes, without writing', async () => {
     const assistants = ['codex', 'claude'] as const;
-    const preview = await previewResourceFiles([...assistants], [skill], [agent]);
+    const { files, skippedSkills } = await previewResourceFiles([...assistants], [skill], [agent]);
     expect(await fs.readdir(workspace)).toEqual([]);
     const result = await reconcileWorkspaceResources(workspace, [...assistants], [skill], [agent]);
     // `installed` lists resource ids as well as files; compare the files.
-    expect(preview.map((file) => file.path).sort()).toEqual(result.installed.filter((entry) => entry.includes('/')).sort());
-    expect(preview).toContainEqual({ kind: 'codex-agent', resourceId: 'code_reviewer', path: '.codex/agents/code_reviewer.toml' });
+    expect(files.map((file) => file.path).sort()).toEqual(result.installed.filter((entry) => entry.includes('/')).sort());
+    expect(files).toContainEqual({ kind: 'codex-agent', resourceId: 'code_reviewer', path: '.codex/agents/code_reviewer.toml' });
+    expect(skippedSkills.size).toBe(0);
   });
 
   it.each([
@@ -83,7 +179,8 @@ describe('workspace resource materializer', () => {
     'copies a skill to the shared folder and the folders the chosen assistants read (%j), or to every folder when none is known',
     async (assistants, folders) => {
       const expected = folders.map((folder) => `${folder}/portable-skill/SKILL.md`);
-      expect((await previewResourceFiles(assistants, [skill], [])).map((file) => file.path)).toEqual(expected);
+      const { files } = await previewResourceFiles(assistants, [skill], []);
+      expect(files.map((file) => file.path)).toEqual(expected);
 
       const result = await reconcileWorkspaceResources(workspace, assistants, [skill], [agent]);
 
@@ -122,7 +219,8 @@ describe('workspace resource materializer', () => {
       expect(await fse.pathExists(path.join(workspace, '.claude', 'skills', 'local-plan', 'SKILL.md'))).toBe(true);
       expect(await fs.readFile(path.join(sourceDir, 'SKILL.md'), 'utf-8')).toBe(source);
     }
-    expect((await previewResourceFiles([], [local], [])).map((file) => file.path)).toEqual(['.claude/skills/local-plan/SKILL.md']);
+    const { files } = await previewResourceFiles([], [local], []);
+    expect(files.map((file) => file.path)).toEqual(['.claude/skills/local-plan/SKILL.md']);
   });
 
   it('removes only unchanged owned packages and permits reassignment', async () => {

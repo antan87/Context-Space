@@ -1,14 +1,56 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as os from 'node:os';
 import { execa } from 'execa';
 import fse from 'fs-extra';
 import { generateContextFiles } from './index.js';
-import { checkGenerationLock, GENERATED_VIEW_HEADER, hashGeneratedContent } from '../core/generation-lock.js';
+import { checkGenerationLock, GENERATED_VIEW_HEADER, hashGeneratedContent, readGenerationLock } from '../core/generation-lock.js';
 import { commitWorkspaceArtifacts } from '../core/workspace-git.js';
 import { HARNESSES, HARNESS_IDS } from '../harnesses/registry.js';
+import { saveSkill, saveWorkspaceSkillsConfig } from '../utils/skills-catalog.js';
 import type { WorkspaceContext } from '../types.js';
+
+it('regenerates AGENTS.md and CLAUDE.md when a selected skill is skipped', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'skill-skip-context-'));
+  const workspace = path.join(root, 'workspace');
+  vi.stubEnv('CONTEXTSPACE_HOME', path.join(root, 'home'));
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    await fs.mkdir(workspace);
+    const broken = await saveSkill({ name: 'broken', description: 'Broken skill.', content: '# Broken' });
+    await saveSkill({ name: 'working', description: 'Working skill.', content: '# Working' });
+    const feature: WorkspaceContext['feature'] = {
+      id: 'skill-skip', branchName: 'skill-skip', description: 'Initial workspace',
+      repos: [], assistants: ['claude'], workspacePath: workspace, createdAt: new Date().toISOString(),
+    };
+    await fs.writeFile(path.join(workspace, 'contextspace.json'), JSON.stringify(feature));
+    await saveWorkspaceSkillsConfig(workspace, { enabledSkills: ['broken'] });
+    const options = { commitArtifacts: false, quiet: true };
+    await generateContextFiles({ feature, repos: [] }, feature.assistants, workspace, options);
+    const missing = '.claude/skills/broken/SKILL.md';
+    const previous = await readGenerationLock(workspace);
+    expect(previous?.outputs[missing]).toBeDefined();
+
+    await fs.unlink(path.join(workspace, missing));
+    await fs.writeFile(path.join(path.dirname(broken.path), 'README.md'), '# Move me');
+    await saveWorkspaceSkillsConfig(workspace, { enabledSkills: ['broken', 'working'] });
+    feature.description = 'Refreshing workspace with a skipped skill';
+
+    await generateContextFiles({ feature, repos: [] }, feature.assistants, workspace, options);
+
+    expect(await fs.readFile(path.join(workspace, 'AGENTS.md'), 'utf8')).toContain(feature.description);
+    expect(await fs.readFile(path.join(workspace, 'CLAUDE.md'), 'utf8')).toContain('AGENTS.md');
+    expect(await fs.readFile(path.join(workspace, '.claude/skills/working/SKILL.md'), 'utf8')).toContain('# Working');
+    expect(await fse.pathExists(path.join(workspace, missing))).toBe(false);
+    expect((await readGenerationLock(workspace))?.outputs[missing]).toEqual(previous?.outputs[missing]);
+    expect(warn).toHaveBeenCalledWith('⚠ Skipped skill "broken": unexpected top-level "README.md". Move it into references/ or assets/.');
+  } finally {
+    warn.mockRestore();
+    vi.unstubAllEnvs();
+    await fse.remove(root);
+  }
+});
 
 describe('generateContextFiles with Pi harness', () => {
   let tempDir: string;

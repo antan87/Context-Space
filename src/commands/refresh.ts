@@ -73,6 +73,7 @@ export async function refreshCommand(
     report = await refreshWorkspace(workspacePath, { force: options.force, check: options.check });
   } catch (error) {
     console.error(chalk.red(`✖ Failed to refresh: ${error instanceof Error ? error.message : String(error)}`));
+    process.exitCode = 1;
     return;
   }
 

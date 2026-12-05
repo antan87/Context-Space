@@ -71,6 +71,8 @@ export interface ResourcePreviewItem {
   description: string;
   /** Workspace-relative files this resource adds. */
   files: string[];
+  /** Why a selected skill adds no files when its package is skipped. */
+  skippedMessage?: string;
 }
 
 /**
@@ -89,10 +91,17 @@ export async function previewResourceSelections(
   const [skills, agents] = await Promise.all([getAllSkills(), getAllAgents()]);
   const selectedSkills = resolveWorkspaceSkills({ enabledSkills, enabledCategories: categories, disabledSkills }, skills).skills;
   const selectedAgents = agents.filter((agent) => enabledAgents.includes(agent.id));
-  const files = await previewResourceFiles(assistants, selectedSkills, selectedAgents);
+  const { files, skippedSkills } = await previewResourceFiles(assistants, selectedSkills, selectedAgents);
   const filesOf = (kind: string, id: string) => files.filter((file) => file.kind === kind && file.resourceId === id).map((file) => file.path);
   return [
-    ...selectedSkills.map((skill) => ({ kind: 'skill' as const, id: skill.id, title: skill.title || skill.name, description: skill.description, files: filesOf('skill', skill.id) })),
+    ...selectedSkills.map((skill) => ({
+      kind: 'skill' as const,
+      id: skill.id,
+      title: skill.title || skill.name,
+      description: skill.description,
+      files: filesOf('skill', skill.id),
+      skippedMessage: skippedSkills.get(skill.id),
+    })),
     ...selectedAgents.map((agent) => ({ kind: 'agent' as const, id: agent.id, title: agent.name, description: agent.description ?? '', files: filesOf('codex-agent', agent.id) })),
   ];
 }

@@ -15,6 +15,12 @@ import { load as yamlLoad, dump as yamlDump } from 'js-yaml';
 import { slugify } from './slug.js';
 import { resolveResourcePath } from './resources.js';
 import { ALWAYS_ON_SKILL_IDS, LIFECYCLE_SKILL_ID } from '../resources/selection.js';
+import {
+  findUnexpectedSkillRootEntry,
+  isSkillLicenseOrNoticeName,
+  PORTABLE_SKILL_SUPPORT_DIRECTORIES,
+  skippedSkillMessage,
+} from '../resources/skill-package.js';
 import { findHarnessSkillDirs } from './harness-skill-sources.js';
 import { LOCAL_SKILLS_FOLDER, SKILL_FOLDER_ADAPTERS, workspaceSkillFolders } from '../harnesses/registry.js';
 import { acquireLock, createMutationQueue } from '../core/locks.js';
@@ -176,8 +182,6 @@ export function getUserCategoriesPath(): string {
 export function getUserSkillsDir(): string {
   return resolveGlobalDurablePath(RESOURCE_SKILLS_DIR);
 }
-
-const PORTABLE_SKILL_SUPPORT_DIRECTORIES = new Set(['scripts', 'references', 'assets', 'agents']);
 
 async function copySkillSupportTree(sourceDir: string, targetDir: string): Promise<void> {
   await fse.ensureDir(targetDir);
@@ -497,8 +501,10 @@ export interface SkillDiagnostic {
   id: string;
   scope: 'global' | 'workspace';
   message: string;
-  /** 'error': the skill was not loaded. 'warning': it loaded, but something is off. Absent means 'error'. */
+  /** 'error': the skill failed to load or cannot be projected. 'warning': it is usable but needs review. Absent means 'error'. */
   level?: 'error' | 'warning';
+  /** The skill loaded but has a root entry that prevents workspace projection. */
+  code?: 'unexpected-root-entry';
   /** Harness id when the skill belongs to a harness's own folder, which the user does not maintain here. */
   source?: string;
 }
@@ -740,6 +746,22 @@ export async function getAllSkills(
     const skill = skillMap.get(id);
     if (skill && !skill.source) skill.alwaysOn = true;
   }
+  if (diagnostics) {
+    // Keep these skills selectable so refresh can skip them without losing ownership of earlier projections.
+    for (const skill of skillMap.values()) {
+      if (!skill.sourcePath || skill.source) continue;
+      const scope = skill.scope ?? 'global';
+      try {
+        const entry = findUnexpectedSkillRootEntry(await fs.readdir(skill.sourcePath, { withFileTypes: true }));
+        if (entry) diagnostics.push({
+          id: skill.id, scope, level: 'error', code: 'unexpected-root-entry',
+          message: skippedSkillMessage(skill.id, entry.name),
+        });
+      } catch (error) {
+        diagnostics.push({ id: skill.id, scope, level: 'error', message: error instanceof Error ? error.message : String(error) });
+      }
+    }
+  }
   return Array.from(skillMap.values());
 }
 
@@ -792,8 +814,12 @@ export async function saveSkill(
             throw new Error(`Linked skill package entries are not allowed: ${entry.name}`);
           }
           if (entry.name === 'SKILL.md') continue;
+          if (entry.isFile() && isSkillLicenseOrNoticeName(entry.name)) {
+            await fs.copyFile(path.join(targetDir, entry.name), path.join(stagingDir, entry.name));
+            continue;
+          }
           if (!entry.isDirectory() || !PORTABLE_SKILL_SUPPORT_DIRECTORIES.has(entry.name)) {
-            throw new Error(`Unsupported top-level skill package entry: ${entry.name}`);
+            throw new Error(skippedSkillMessage(id, entry.name));
           }
           await copySkillSupportTree(path.join(targetDir, entry.name), path.join(stagingDir, entry.name));
         }
@@ -1016,18 +1042,18 @@ export class SkillImportError extends Error {
 }
 
 /**
- * Copies SKILL.md and the support folders a managed skill may hold. Anything else in a harness's folder (a
- * LICENSE, say) stays behind: a workspace copy rejects it. Links are never followed.
+ * Copies SKILL.md, license and notice files, and supported folders into the managed library. Links are never followed.
  */
 async function copyPortableSkill(sourceDir: string, targetDir: string): Promise<void> {
   await fse.ensureDir(targetDir);
   for (const entry of await fs.readdir(sourceDir, { withFileTypes: true })) {
     const isSupportDirectory = PORTABLE_SKILL_SUPPORT_DIRECTORIES.has(entry.name);
-    if (entry.name !== 'SKILL.md' && !isSupportDirectory) continue;
+    const isPortableFileName = entry.name === 'SKILL.md' || isSkillLicenseOrNoticeName(entry.name);
+    if (!isPortableFileName && !isSupportDirectory) continue;
     if (entry.isSymbolicLink()) throw new Error(`Linked skill files are not allowed: ${entry.name}`);
     const source = path.join(sourceDir, entry.name);
     const target = path.join(targetDir, entry.name);
-    if (entry.isFile() && entry.name === 'SKILL.md') await fs.copyFile(source, target);
+    if (entry.isFile() && isPortableFileName) await fs.copyFile(source, target);
     else if (entry.isDirectory() && isSupportDirectory) await copySkillSupportTree(source, target);
   }
 }
