@@ -138,7 +138,9 @@ test('one real shell survives window changes and reload, then stops explicitly',
   const workspacesSheet = page.getByRole('dialog', { name: 'Workspaces', exact: true });
   await page.getByRole('button', { name: 'Show workspaces (z)' }).click();
   await expect(workspacesSheet).toBeVisible();
-  await workspacesSheet.getByRole('button', { name: 'Resume CLI chat for terminal-other' }).click();
+  // The card's actions show on hover or focus; the sheet's other workspace is hovered first, as a person would.
+  await workspacesSheet.locator('[data-sidebar-workspace="terminal-other"]').hover();
+  await workspacesSheet.getByRole('button', { name: 'Resume chat for terminal-other' }).click();
   await expect(page.getByTestId('terminal-pane').filter({ visible: true }).first().getByRole('region', { name: 'Start a CLI session' })).toBeVisible();
   await expect(workspacesSheet).not.toBeAttached();
   await page.locator('aside[data-sidebar="rail"] [data-sidebar-session="terminal-test"]').click();
