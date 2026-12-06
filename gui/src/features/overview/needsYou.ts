@@ -109,6 +109,24 @@ export function aiClosedLately(needs: readonly WorkspaceNeeds[]): Array<Workspac
     .sort((a, b) => b.at.localeCompare(a.at));
 }
 
+/** Partition cross-workspace needs for Home's urgent-above vs calm-below layout. */
+export function summarizeNeeds(needs: readonly WorkspaceNeeds[]) {
+  const { groups, aside } = needItems(needs);
+  const items = groups.flatMap((group) => group.items);
+  const questions = items.filter((item) => item.kind === 'question' || item.kind === 'chat');
+  const other = items.filter((item) => item.kind === 'proposal' || item.kind === 'check');
+  const closed = aiClosedLately(needs).slice(0, 8);
+  const waitingCount = questions.length + other.length;
+  return {
+    questions,
+    aside,
+    other,
+    closed,
+    waitingCount,
+    hasUrgent: waitingCount > 0,
+  };
+}
+
 export const needsYouKey = (ids: readonly string[], asked = '') => ['needs-you', ids.join(','), asked] as const;
 
 /**

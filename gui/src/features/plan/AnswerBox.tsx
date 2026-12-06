@@ -1,9 +1,15 @@
-import { useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { chipClass } from '../../design/index.js';
 import { cn } from '../../lib/utils.js';
 import { Button } from '../../components/ui/button.js';
 import { Textarea } from '../../components/ui/textarea.js';
 import { suggestedAnswers } from './planView.js';
+
+export interface AnswerDraftFocus {
+  key: string;
+  start: number | null;
+  end: number | null;
+}
 
 export interface AnswerBoxProps {
   question: string;
@@ -16,6 +22,14 @@ export interface AnswerBoxProps {
   onAnswer: (answer: string) => Promise<boolean>;
   /** Draw the suggested answers as Hairline chips (the chat pane's question bar) instead of outline buttons. */
   chips?: boolean;
+  /** Optional controlled draft value so a parent can keep half-typed answers across layout or list moves. */
+  value?: string;
+  onValueChange?: (value: string) => void;
+  /** Optional focus-restore key paired with `focusedDraftRef` when a poll moves this box in the DOM. */
+  draftKey?: string;
+  focusedDraftRef?: { current: AnswerDraftFocus | null };
+  /** Called if restoring focus had to reveal a closed ancestor disclosure so parent state stays in sync. */
+  onReveal?: () => void;
 }
 
 /**
@@ -23,21 +37,79 @@ export interface AnswerBoxProps {
  * as it is or to change; the box takes several lines, and Ctrl+Enter or the button sends it. The answer goes into
  * the plan, where every AI reads it.
  */
-export function AnswerBox({ question, detail, busy = false, error, onAnswer, chips = false }: AnswerBoxProps) {
-  const [answer, setAnswer] = useState('');
+export function AnswerBox({
+  question,
+  detail,
+  busy = false,
+  error,
+  onAnswer,
+  chips = false,
+  value,
+  onValueChange,
+  draftKey,
+  focusedDraftRef,
+  onReveal,
+}: AnswerBoxProps) {
+  const [localAnswer, setLocalAnswer] = useState('');
   const [sending, setSending] = useState(false);
   const form = useRef<HTMLFormElement>(null);
+  const controlled = value !== undefined && onValueChange !== undefined;
+  const answer = controlled ? value : localAnswer;
+  const setAnswer = (next: string) => {
+    if (controlled) onValueChange(next);
+    else setLocalAnswer(next);
+  };
+  const recordFocus = (el: HTMLTextAreaElement) => {
+    if (!draftKey || !focusedDraftRef) return;
+    focusedDraftRef.current = { key: draftKey, start: el.selectionStart, end: el.selectionEnd };
+  };
+
+  useLayoutEffect(() => {
+    if (!draftKey || !focusedDraftRef) return;
+    const el = form.current?.querySelector<HTMLTextAreaElement>('textarea');
+    const saved = focusedDraftRef.current;
+    if (saved && saved.key === draftKey && el && document.activeElement !== el) {
+      const { start, end } = saved;
+      const details = el.closest('details');
+      if (details && !details.open) {
+        details.open = true;
+        onReveal?.();
+      }
+      el.focus();
+      if (start !== null && end !== null) {
+        const length = el.value.length;
+        el.setSelectionRange(Math.min(start, length), Math.min(end, length));
+      }
+      focusedDraftRef.current = { key: draftKey, start: el.selectionStart, end: el.selectionEnd };
+    }
+    return () => {
+      if (el && focusedDraftRef.current?.key === draftKey) {
+        focusedDraftRef.current = { key: draftKey, start: el.selectionStart, end: el.selectionEnd };
+      }
+    };
+  }, [draftKey, focusedDraftRef, onReveal]);
+
   const options = suggestedAnswers(detail);
   const submit = () => {
     const text = answer.trim();
     if (!text || busy || sending) return;
     setSending(true);
-    void onAnswer(text).then((ok) => { setSending(false); if (ok) setAnswer(''); });
+    void onAnswer(text).then((ok) => {
+      setSending(false);
+      if (ok) {
+        setAnswer('');
+        if (draftKey && focusedDraftRef?.current?.key === draftKey) focusedDraftRef.current = null;
+      }
+    });
   };
   return <>
     {options.length > 0 && <div role="group" aria-label="Suggested answers" className="flex flex-wrap gap-1.5">
       {options.map((option) => {
-        const pick = () => { setAnswer(option); form.current?.querySelector('textarea')?.focus(); };
+        const pick = () => {
+          setAnswer(option);
+          if (draftKey && focusedDraftRef) focusedDraftRef.current = { key: draftKey, start: option.length, end: option.length };
+          form.current?.querySelector('textarea')?.focus();
+        };
         return chips
           ? <button key={option} type="button" className={cn(chipClass(), 'text-[12px]')} title="Puts this answer in the box" onClick={pick}>{option}</button>
           // A sentence-long suggestion wraps inside its panel instead of running out of it.
@@ -48,7 +120,16 @@ export function AnswerBox({ question, detail, busy = false, error, onAnswer, chi
       <Textarea
         aria-label={`Your answer to ${question.replace(/\*\*|`/g, '')}`} rows={1} value={answer} placeholder="Your answer"
         className="max-h-32 flex-1 text-xs" style={{ minHeight: '2rem' }}
-        onChange={(event) => setAnswer(event.target.value)}
+        onFocus={(event) => recordFocus(event.currentTarget)}
+        onSelect={(event) => { if (document.activeElement === event.currentTarget) recordFocus(event.currentTarget); }}
+        onKeyUp={(event) => { if (document.activeElement === event.currentTarget) recordFocus(event.currentTarget); }}
+        onMouseUp={(event) => { if (document.activeElement === event.currentTarget) recordFocus(event.currentTarget); }}
+        onChange={(event) => { setAnswer(event.target.value); recordFocus(event.currentTarget); }}
+        onBlur={(event) => {
+          if (draftKey && focusedDraftRef?.current?.key === draftKey && event.currentTarget.isConnected) {
+            focusedDraftRef.current = null;
+          }
+        }}
         onKeyDown={(event) => { if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); submit(); } }}
       />
       <Button type="submit" size="xs" className="text-xs" disabled={busy || sending || !answer.trim()}>{sending ? 'Saving…' : 'Answer'}</Button>

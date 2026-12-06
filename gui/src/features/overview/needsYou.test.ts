@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { aiClosedLately, needItems, waitingQuestionCount, waitsInChat, type WorkspaceNeeds } from './needsYou.js';
+import { aiClosedLately, needItems, summarizeNeeds, waitingQuestionCount, waitsInChat, type WorkspaceNeeds } from './needsYou.js';
 
 const empty = (workspaceId: string, fields: Partial<WorkspaceNeeds> = {}): WorkspaceNeeds => ({ workspaceId, questions: [], proposals: [], failedChecks: [], closedByAi: [], ...fields });
 
@@ -64,5 +64,21 @@ describe('how many questions wait in one workspace (Overview card and left bar)'
     expect(waitsInChat(empty('a', { chatQuestion: { message: 'Which model?', timestamp: at, harness: 'codex' } }))).toBe(true);
     expect(waitsInChat(empty('b', { questions: [{ id: 'Q2', title: 'Which branch?', holdsUp: [], at, waiting: true }] }))).toBe(true);
     expect(waitsInChat(empty('c', { questions: [{ id: 'Q1', title: 'Export refunds?', holdsUp: ['Billing'], at }] }))).toBe(false);
+  });
+
+  it('summarizes urgent vs aside needs so non-blocking questions do not promote the Questions bar', () => {
+    const asideOnly = summarizeNeeds([empty('quiet', { questions: [{ id: 'Q3', title: 'Keep Workrooms?', holdsUp: [], at }] })]);
+    expect(asideOnly.hasUrgent).toBe(false);
+    expect(asideOnly.waitingCount).toBe(0);
+    expect(asideOnly.aside).toHaveLength(1);
+
+    const urgent = summarizeNeeds([empty('active', {
+      questions: [{ id: 'Q1', title: 'Export refunds?', holdsUp: ['Billing'], at }],
+      failedChecks: [{ id: 'M2', title: 'Billing check' }],
+    })]);
+    expect(urgent.hasUrgent).toBe(true);
+    expect(urgent.waitingCount).toBe(2);
+    expect(urgent.questions).toHaveLength(1);
+    expect(urgent.other).toHaveLength(1);
   });
 });
