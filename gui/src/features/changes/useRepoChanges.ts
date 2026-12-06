@@ -10,7 +10,7 @@ const POLL_MS = 10_000;
  * the Code section does, with the token it was last given, so an idle board downloads nothing. It polls only while the page is
  * visible (react-query stops in a hidden tab), and `paused` stops it while the Code window is open: that section polls itself.
  */
-export function useRepoChanges(workspace: string, options: { enabled: boolean; paused: boolean }) {
+export function useRepoChanges(workspace: string, options: { enabled: boolean; paused: boolean; retry?: false }) {
   const client = useQueryClient();
   const token = useRef<string | null>(null);
   const key = ['repo-changes', workspace] as const;
@@ -18,11 +18,15 @@ export function useRepoChanges(workspace: string, options: { enabled: boolean; p
     queryKey: key,
     enabled: options.enabled,
     refetchInterval: options.enabled && !options.paused ? POLL_MS : false,
+    retry: options.retry,
     queryFn: async ({ signal }): Promise<ChangeRepo[]> => {
       const known = token.current ? `?known=${encodeURIComponent(token.current)}` : '';
       const response = await apiFetch<{ changes?: ChangeRepo[]; unchanged?: boolean; token?: string }>(`/api/workspace/${encodeURIComponent(workspace)}/changes${known}`, { signal });
+      const previous = client.getQueryData<ChangeRepo[]>(key);
+      if (response.unchanged && previous) return previous;
+      token.current = null;
+      if (!Array.isArray(response.changes)) throw new Error('Could not read the repos’ changes');
       token.current = response.token ?? null;
-      if (response.unchanged || !response.changes) return client.getQueryData<ChangeRepo[]>(key) ?? [];
       return response.changes;
     },
   });
@@ -34,5 +38,5 @@ export function useRepoChanges(workspace: string, options: { enabled: boolean; p
     wasPaused.current = options.paused;
   }, [options.paused, options.enabled, refetch]);
   const summary = useMemo(() => summarizeChanges(query.data), [query.data]);
-  return { repos: query.data, summary };
+  return { repos: query.data, summary, query };
 }

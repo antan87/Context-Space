@@ -1,3 +1,4 @@
+import { reviewOriginLabels, type ReviewOrigin } from './reviewHistory.js';
 import type { LineRange } from '../board/lineNotes.js';
 import { useCallback, useEffect, useRef, type ComponentProps } from 'react';
 import { createPortal } from 'react-dom';
@@ -21,7 +22,7 @@ export interface CodeWindowProps {
   /** Area name shown in the Review breadcrumb when opened from an Area. */
   area?: string;
   /** Where closing Review returns the person (`board` or `terminal`). */
-  returnTo?: 'board' | 'terminal';
+  returnTo?: ReviewOrigin;
   /** Navigates to a plan step on the Board and closes Review. */
   onOpenStep?: (step: CommitStepLink) => void;
   ws: Feature;
@@ -158,10 +159,9 @@ export default function CodeWindow({ workspaceFile, commitOpen, fileRequestId, a
     onClose();
   }, [onOpenStep, onClose]);
 
-  const backToTerminal = returnTo === 'terminal';
-  const backText = backToTerminal ? 'Terminal' : 'Board';
-  const backAria = backToTerminal ? 'Back to the Terminal' : 'Back to the Board';
-  const backTitle = backToTerminal ? 'Back to the Terminal (Esc)' : 'Back to the Board (Esc)';
+  const backText = reviewOriginLabels[returnTo];
+  const backAria = `Back to the ${backText}`;
+  const backTitle = `${backAria} (Esc)`;
 
   const backAction = (
     <button

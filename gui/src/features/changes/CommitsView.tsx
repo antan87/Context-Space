@@ -1,3 +1,4 @@
+import { reviewOriginLabels, type ReviewOrigin } from './reviewHistory.js';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, ChevronDown, ChevronRight, Copy, GitCommitHorizontal, Loader2, RefreshCw, SquareArrowOutUpRight, StickyNote } from 'lucide-react';
@@ -114,7 +115,7 @@ export function CommitsList({
   notes?: readonly CommitNoteEntry[];
   checkingIncoming?: boolean;
   onCheckIncoming?: () => void;
-  returnTo?: 'board' | 'terminal';
+  returnTo?: ReviewOrigin;
   onSelectCommit: (commit: CommitRef) => void;
   onSelectFile: (commit: CommitRef, filePath: string) => void;
   onTreeStateChange: (next: { commit: CommitRef | null; expanded: CommitRef | null; file: string | null; chosen?: boolean }) => void;
@@ -901,7 +902,7 @@ export function CommitsList({
           <span><kbd className="font-mono text-xs text-foreground/80">↑↓</kbd> move</span>
           <span><kbd className="font-mono text-xs text-foreground/80">→</kbd> open</span>
           <span><kbd className="font-mono text-xs text-foreground/80">←</kbd> close</span>
-          <span><kbd className="font-mono text-xs text-foreground/80">Esc</kbd> back to {returnTo === 'terminal' ? 'Terminal' : 'Board'}</span>
+          <span><kbd className="font-mono text-xs text-foreground/80">Esc</kbd> back to {reviewOriginLabels[returnTo]}</span>
         </span>
       </div>
     </div>

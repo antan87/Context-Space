@@ -1,0 +1,50 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { apiFetch } from '../../lib/api/client.js';
+import type { AISession, OpenQuestion, WorkspaceVerificationReport } from '../../types.js';
+import { progressFactsKey } from '../../lib/api/queries.js';
+
+export const waitingQuestionsKey = (workspace: string) => ['workspace-waiting-questions', workspace] as const;
+
+export function useWaitingQuestions(workspace: string) {
+  return useQuery({
+    queryKey: waitingQuestionsKey(workspace),
+    queryFn: async ({ signal }) => {
+      const result = await apiFetch<{ openQuestions: OpenQuestion[] }>(`/api/workspace/${encodeURIComponent(workspace)}/questions?waiting=1`, { signal });
+      if (!Array.isArray(result.openQuestions)) throw new Error('Could not read the waiting questions');
+      return result.openQuestions;
+    },
+    refetchInterval: 10_000,
+    retry: false,
+  });
+}
+
+export function useSummarySessions(workspace: string) {
+  return useQuery({
+    queryKey: ['workspace-summary-sessions', workspace],
+    queryFn: async ({ signal }) => {
+      const result = await apiFetch<{ sessions: AISession[] }>(`/api/workspace/${encodeURIComponent(workspace)}/sessions?newest=1`, { signal });
+      if (!Array.isArray(result.sessions)) throw new Error('Could not read the recent chats');
+      return result.sessions;
+    },
+    staleTime: 30_000,
+    retry: false,
+  });
+}
+
+export function useRerunWorkspaceTests(workspace: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ repoName }: { repoName: string }) =>
+      apiFetch<{ report: WorkspaceVerificationReport }>(`/api/workspace/${encodeURIComponent(workspace)}/verify`, {
+        method: 'POST', body: JSON.stringify({ repoName, allowDirty: true }),
+      }),
+    onSettled: async () => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['workspace-lifecycle', workspace] }),
+        client.invalidateQueries({ queryKey: ['repo-changes', workspace] }),
+        client.invalidateQueries({ queryKey: ['workspace-progression', workspace] }),
+        client.invalidateQueries({ queryKey: progressFactsKey(workspace) }),
+      ]);
+    },
+  });
+}

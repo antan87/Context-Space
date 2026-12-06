@@ -20,7 +20,7 @@ import type {
 } from '../types.js';
 import { loadFeatureConfig, resolveRepoInfos } from './workspace.js';
 import { resolveFeatureRepoPath } from '../utils/feature.js';
-import { getRepoStatus } from '../utils/multi-git.js';
+import { getRepoStatus, parsePorcelainZ } from '../utils/multi-git.js';
 import { recordVerificationReport } from './workspace-state.js';
 import { resolveTestCommand, workspaceTestCommand, type ConfiguredTestCommand, type VerifyCommandSpec } from '../utils/test-command.js';
 import { isPythonBytecode } from '../utils/build-artifacts.js';
@@ -70,6 +70,7 @@ export interface RepositorySnapshot {
   headSha: string;
   clean: boolean;
   dirtyFiles: string[];
+  deletedFiles: string[];
   fingerprint: string;
   /**
    * Git tree hash of the tested files (tracked edits plus untracked files,
@@ -79,43 +80,36 @@ export interface RepositorySnapshot {
   contentTree: string;
 }
 
-/**
- * Hashes the working tree into a Git tree object using a throwaway index, so
- * the user's staged changes are never modified.
- */
-async function captureContentTree(repoPath: string, ignored: string[]): Promise<string> {
-  const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'contextspace-tree-'));
-  const env = { ...process.env, GIT_INDEX_FILE: path.join(scratch, 'index') };
-  try {
-    // Seed from a copy of the real index for its stat cache (so unchanged files
-    // are not re-hashed); `add -A` then makes it match the working tree exactly.
-    const { stdout: indexPath } = await execa('git', ['rev-parse', '--path-format=absolute', '--git-path', 'index'], { cwd: repoPath });
-    try {
-      await fs.copyFile(indexPath.trim(), env.GIT_INDEX_FILE);
-    } catch {
-      await execa('git', ['read-tree', 'HEAD'], { cwd: repoPath, env });
-    }
-    if (ignored.length) {
-      // Only exclude untracked paths, keeping tracked bytecode in the proof.
-      const pathspecs = ['.', ...ignored.map((file) => `:(exclude,literal)${file}`)];
-      await execa('git', ['add', '-A', '--pathspec-from-file=-', '--pathspec-file-nul'], {
-        cwd: repoPath, env, input: pathspecs.join('\0') + '\0',
-      });
-    } else {
-      await execa('git', ['add', '-A', '--', '.'], { cwd: repoPath, env });
-    }
-    const { stdout } = await execa('git', ['write-tree'], { cwd: repoPath, env });
-    const tree = stdout.trim();
-    if (!tree) throw new Error('Cannot hash the working tree.');
-    return tree;
-  } finally {
-    await fs.rm(scratch, { recursive: true, force: true }).catch(() => {});
+function verificationFiles(files: ReturnType<typeof parsePorcelainZ>) {
+  const ignored: string[] = [];
+  const changed = files.filter(({ code, path }) => {
+    if (code !== '??' || !isPythonBytecode(path)) return true;
+    ignored.push(path);
+    return false;
+  });
+  return { changed, ignored };
+}
+
+async function writeContentTree(repoPath: string, ignored: string[], env: NodeJS.ProcessEnv, readOnly = false): Promise<string> {
+  const addArgs = readOnly ? ['-c', 'core.splitIndex=false', '-c', 'core.fsmonitor=false', 'add', '-A'] : ['add', '-A'];
+  if (ignored.length) {
+    // Only exclude untracked paths, keeping tracked bytecode in the proof.
+    const pathspecs = ['.', ...ignored.map((file) => `:(exclude,literal)${file}`)];
+    await execa('git', [...addArgs, '--pathspec-from-file=-', '--pathspec-file-nul'], {
+      cwd: repoPath, env, input: pathspecs.join('\0') + '\0',
+    });
+  } else {
+    await execa('git', [...addArgs, '--', '.'], { cwd: repoPath, env });
   }
+  const { stdout } = await execa('git', readOnly ? ['-c', 'core.splitIndex=false', 'write-tree', '--missing-ok'] : ['write-tree'], { cwd: repoPath, env });
+  const tree = stdout.trim();
+  if (!tree) throw new Error('Cannot hash the working tree.');
+  return tree;
 }
 
 /**
- * Captures the identity of a repository's current content: HEAD, dirty files
- * and a fingerprint over the diff and untracked files. Fails closed.
+ * Captures HEAD, dirty files and a fingerprint over the diff and untracked
+ * files for Verify and Finish. The tree is written using a throwaway index.
  */
 export async function captureRepositorySnapshot(repoPath: string): Promise<RepositorySnapshot> {
   const { stdout } = await execa('git', ['rev-parse', 'HEAD'], { cwd: repoPath });
@@ -125,24 +119,86 @@ export async function captureRepositorySnapshot(repoPath: string): Promise<Repos
   // getRepoStatus intentionally returns a fallback for display callers. A gate must fail closed.
   if (status.summary?.startsWith('Error:')) throw new Error(status.summary);
   const { stdout: diff } = await execa('git', ['diff', '--binary', '--no-ext-diff', '--no-textconv', 'HEAD', '--'], { cwd: repoPath });
-  const ignoredPaths: string[] = [];
-  const files = status.files.filter((file) => {
-    if (file.code !== '??' || !isPythonBytecode(file.path)) return true;
-    ignoredPaths.push(file.path);
-    return false;
-  });
-  const hash = createHash('sha256').update(diff).update(JSON.stringify(files));
-  for (const file of files.filter((file) => file.code === '??')) {
+  const { changed, ignored } = verificationFiles(status.files);
+  const hash = createHash('sha256').update(diff).update(JSON.stringify(changed));
+  for (const file of changed.filter((file) => file.code === '??')) {
     hash.update(file.path).update(await fs.readFile(path.join(repoPath, file.path)));
   }
-  const contentTree = await captureContentTree(repoPath, ignoredPaths);
-  return {
-    headSha,
-    clean: files.length === 0,
-    dirtyFiles: files.map((file) => file.path),
-    fingerprint: hash.digest('hex'),
-    contentTree,
-  };
+
+  const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'contextspace-tree-'));
+  const index = path.join(scratch, 'index');
+  const env = { ...process.env, GIT_INDEX_FILE: index };
+  try {
+    const { stdout: indexPath } = await execa('git', ['rev-parse', '--path-format=absolute', '--git-path', 'index'], { cwd: repoPath });
+    try {
+      await fs.copyFile(indexPath.trim(), index);
+    } catch {
+      await execa('git', ['read-tree', 'HEAD'], { cwd: repoPath, env });
+    }
+    return {
+      headSha,
+      clean: changed.length === 0,
+      dirtyFiles: changed.map((file) => file.path),
+      deletedFiles: changed.filter(({ code }) => code.includes('D') && !code.includes('A')).map((file) => file.path),
+      fingerprint: hash.digest('hex'),
+      contentTree: await writeContentTree(repoPath, ignored, env),
+    };
+  } finally {
+    await fs.rm(scratch, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+/** Overview only needs current dirty paths and, when they could invalidate a proof, the content tree. */
+export async function readVerificationSnapshot(
+  repoPath: string,
+  headSha: string,
+  needsTree: (dirtyFiles: readonly string[]) => boolean,
+): Promise<{ dirtyFiles: string[]; contentTree?: string }> {
+  const readEnv = { GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1' };
+  const gitLocation = async (...args: string[]) => (await execa('git', [
+    'rev-parse', '--path-format=absolute', ...args,
+  ], { cwd: repoPath, env: readEnv })).stdout;
+  const indexPath = await gitLocation('--git-path', 'index');
+  const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'contextspace-tree-'));
+  try {
+    const index = path.join(scratch, 'index');
+    let env: NodeJS.ProcessEnv = { ...readEnv, GIT_INDEX_FILE: index };
+    const indexCopied = await fs.cp(indexPath, index, { preserveTimestamps: true }).then(() => true, error => {
+      if (error.code !== 'ENOENT') throw error;
+      return false;
+    });
+    const gitDir = path.dirname(indexPath);
+    const shared = (await fs.readdir(gitDir)).filter(file => /^sharedindex\.[\da-f]+$/.test(file));
+    if (shared.length) {
+      // Git freshens shared index mtimes even on status --no-optional-locks.
+      // Let it find copies in a temporary Git directory with a detached HEAD.
+      env = { ...env, GIT_DIR: scratch, GIT_COMMON_DIR: await gitLocation('--git-common-dir'), GIT_WORK_TREE: repoPath };
+      await Promise.all([
+        fs.writeFile(path.join(scratch, 'HEAD'), headSha + '\n'),
+        ...shared.map(file => fs.copyFile(path.join(gitDir, file), path.join(scratch, file))),
+        fs.copyFile(path.join(gitDir, 'config.worktree'), path.join(scratch, 'config.worktree')).catch(error => {
+          if (error.code !== 'ENOENT') throw error;
+        }),
+      ]);
+    }
+    if (!indexCopied) await execa('git', ['-c', 'core.splitIndex=false', 'read-tree', headSha], { cwd: repoPath, env });
+    const { stdout } = await execa('git', ['-c', 'core.fsmonitor=false', 'status', '--porcelain', '-z', '-uall'], { cwd: repoPath, env });
+    const { changed, ignored } = verificationFiles(parsePorcelainZ(stdout));
+    const dirtyFiles = changed.map(file => file.path);
+    if (!needsTree(dirtyFiles)) return { dirtyFiles };
+    // Git freshens existing loose objects through an alternate. The copied
+    // index already contains their IDs, so hash into scratch with no alternate
+    // and let --missing-ok use those IDs without looking up their objects.
+    const objects = path.join(scratch, 'objects');
+    await fs.mkdir(objects, { recursive: true });
+    const contentTree = await writeContentTree(repoPath, ignored, {
+      ...env, GIT_OBJECT_DIRECTORY: objects, GIT_ALTERNATE_OBJECT_DIRECTORIES: '',
+    }, true);
+    if (await gitLocation('HEAD') !== headSha) throw new Error('Repository HEAD changed during freshness check.');
+    return { dirtyFiles, contentTree };
+  } finally {
+    await fs.rm(scratch, { recursive: true, force: true }).catch(() => {});
+  }
 }
 
 /**
@@ -257,6 +313,7 @@ export async function verifyRepo(
       headSha,
       clean,
       dirtyFiles: dirtyFiles.length > 0 ? dirtyFiles : undefined,
+      deletedFiles: proofError ? undefined : before?.deletedFiles,
       // Only content that stayed identical through the run is proven tested.
       fingerprint: proofError ? undefined : before?.fingerprint,
       contentTree: proofError ? undefined : before?.contentTree,

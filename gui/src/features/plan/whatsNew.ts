@@ -40,6 +40,7 @@ export interface NewsCommit {
 export interface NewsRepo {
   repo: string;
   remoteRepo?: string | null;
+  unpushedBranchCommits?: number | null;
   branch?: string | null;
   base?: string | null;
   pullRequests?: NewsPullRequest[];

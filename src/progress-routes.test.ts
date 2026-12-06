@@ -1,12 +1,14 @@
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { execa } from 'execa';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { app } from './server.js';
 import * as configModule from './core/config.js';
 import { PRIMARY_MANIFEST_FILE } from './core/constants.js';
-import { loadWorkspaceState, saveWorkspaceState } from './core/workspace-state.js';
+import { loadWorkspaceState, recordVerificationReport, saveWorkspaceState } from './core/workspace-state.js';
+import { verifyRepo } from './core/verify.js';
 import { loadWorkspaceLifecycle } from './core/lifecycle.js';
 import { parsePlanFile } from './core/plan-file.js';
 import { readPlanChanges } from './core/plan-file-store.js';
@@ -54,6 +56,97 @@ async function call(method: 'GET' | 'POST', url: string, body?: unknown) {
   });
   return { status: res.status, body: (await res.json()) as any };
 }
+
+describe('GET /api/workspace/:id/lifecycle', () => {
+  it('reports per-repo freshness as HEAD moves, including identical trees and unreadable HEAD', async () => {
+    const dir = await makeWorkspace('ws', [done('plan')]);
+    const repoPath = path.join(dir, 'sdk');
+    const missingPath = path.join(dir, 'missing');
+    await fs.mkdir(repoPath);
+    const manifestPath = path.join(dir, PRIMARY_MANIFEST_FILE);
+    const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
+    await fs.writeFile(manifestPath, JSON.stringify({ ...manifest, repos: [repoPath, missingPath] }));
+    const git = async (...args: string[]) => (await execa('git', [
+      '-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'core.hooksPath=/dev/null', ...args,
+    ], { cwd: repoPath })).stdout;
+    await git('init');
+    const tracked = path.join(repoPath, 'tracked.ts');
+    await fs.writeFile(tracked, 'export const original = true;');
+    await git('add', '--', 'tracked.ts');
+    await git('commit', '-m', 'Tested HEAD');
+    const verifiedAt = '2026-10-01T10:00:00.000Z';
+    const proof = {
+      repoName: 'sdk', repoPath, status: 'pass' as const, command: 'npm test', exitCode: 0,
+      headSha: await git('rev-parse', 'HEAD'), contentTree: await git('rev-parse', 'HEAD^{tree}'),
+      clean: true, durationMs: 1, verifiedAt,
+    };
+    const report = { workspacePath: dir, overallStatus: 'pass' as const, canProgress: true, verifiedAt, durationMs: 1 };
+    await recordVerificationReport(dir, { ...report, repos: [{ ...proof, repoName: 'missing', repoPath: missingPath }] });
+    await recordVerificationReport(dir, { ...report, repos: [proof] });
+
+    async function expectFreshness(sdk: Record<string, string | string[]>) {
+      const { status, body } = await call('GET', '/api/workspace/ws/lifecycle');
+      expect(status).toBe(200);
+      expect(body.repoVerifications).toMatchObject([
+        { repoName: 'sdk', ...sdk },
+        { repoName: 'missing', freshness: 'unknown', freshnessReason: 'head' },
+      ]);
+    }
+
+    await expectFreshness({ freshness: 'fresh' });
+    await git('commit', '--allow-empty', '-m', 'Same content');
+    const gitDir = path.join(repoPath, '.git');
+    const index = path.join(gitDir, 'index');
+    const blob = await git('rev-parse', 'HEAD:tracked.ts');
+    const object = path.join(gitDir, 'objects', blob.slice(0, 2), blob.slice(2));
+    await fs.utimes(object, 1000, 1000);
+    const objectTime = (await fs.stat(object)).mtimeMs;
+    const indexBytes = await fs.readFile(index);
+    const indexTime = (await fs.stat(index)).mtimeMs;
+    const touchTime = Date.now() / 1000 + 5;
+    await fs.utimes(tracked, touchTime, touchTime);
+    await expectFreshness({ freshness: 'fresh' });
+    expect.soft(await fs.readFile(index)).toEqual(indexBytes);
+    expect.soft((await fs.stat(index)).mtimeMs).toBe(indexTime);
+    expect.soft((await fs.stat(object)).mtimeMs).toBe(objectTime);
+
+    await git('update-index', '--split-index');
+    const shared = (await fs.readdir(gitDir)).filter(file => file.startsWith('sharedindex.'));
+    expect(shared.length).toBeGreaterThan(0);
+    for (const file of shared) await fs.utimes(path.join(gitDir, file), 1000, 1000);
+    await expectFreshness({ freshness: 'fresh' });
+    for (const file of shared) expect((await fs.stat(path.join(gitDir, file))).mtimeMs).toBe(1000000);
+    await git('update-index', '--no-split-index');
+    await fs.writeFile(path.join(repoPath, 'changed.ts'), 'export {};');
+    await git('add', '--', 'changed.ts');
+    await git('commit', '-m', 'Different content');
+    await expectFreshness({ freshness: 'stale', freshnessReason: 'commits' });
+
+    // A scratch working-tree edit can restore the tested content even at a different HEAD.
+    await fs.rm(path.join(repoPath, 'changed.ts'));
+    await expectFreshness({ freshness: 'fresh' });
+
+    // A discarded path makes the proof stale even if other tested edits survive.
+    await fs.writeFile(tracked, 'export const tested = true;');
+    await fs.rm(path.join(repoPath, 'changed.ts'), { force: true });
+    const dirty = await verifyRepo(repoPath, 'sdk', { command: 'node --version' });
+    expect.soft(dirty).toMatchObject({ status: 'pass_dirty', deletedFiles: ['changed.ts'] });
+    await recordVerificationReport(dir, { ...report, repos: [dirty] });
+    await expectFreshness({ freshness: 'fresh', deletedFiles: ['changed.ts'] });
+    await git('restore', '--', 'changed.ts');
+    await expectFreshness({ freshness: 'stale', freshnessReason: 'undone' });
+    await git('restore', '--', 'tracked.ts');
+    await expectFreshness({ freshness: 'stale', freshnessReason: 'undone' });
+
+    // Staging a removal while keeping the file can look dirty without changing the tested tree.
+    await git('rm', '--cached', '--', 'tracked.ts');
+    const staged = await verifyRepo(repoPath, 'sdk', { command: 'node --version' });
+    expect(staged).toMatchObject({ status: 'pass_dirty' });
+    await recordVerificationReport(dir, { ...report, repos: [staged] });
+    await git('restore', '--staged', '--', 'tracked.ts');
+    await expectFreshness({ freshness: 'fresh' });
+  });
+});
 
 describe('GET /api/workspace/:id/progress-facts', () => {
   it('returns milestones, open questions and counts for a workspace', async () => {

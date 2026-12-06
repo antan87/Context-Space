@@ -734,6 +734,8 @@ export interface RepoVerificationReport {
   headSha: string;
   clean: boolean;
   dirtyFiles?: string[];
+  /** Deleted paths at verification time. Absent on older proofs. */
+  deletedFiles?: string[];
   /**
    * Hash of the tested content (HEAD diff plus untracked files). A later
    * snapshot with a different fingerprint means the evidence is stale.

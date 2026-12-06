@@ -11,11 +11,7 @@ import {
   Code2,
   ChevronDown,
   Sparkles,
-  ArrowUpCircle,
-  Puzzle,
-  GitCompare,
   MessagesSquare,
-  Workflow,
   Zap,
   Building2,
   Tag,
@@ -23,7 +19,6 @@ import {
   Edit3,
   Check,
   Plus,
-  Boxes,
   SlidersHorizontal,
   RotateCcw,
   X,
@@ -44,7 +39,7 @@ import { ARCHIVED_RECORD_LABEL, SECTION_LABELS, visibleSection, type WorkspaceSe
 import { useLocation } from 'react-router-dom';
 import { parseWorkspacePath } from '../features/chat/chatRoute.js';
 import { ArchivedNotice, ArchivedWorkspaceView } from '../features/workspace-shell/ArchivedWorkspaceView.js';
-import { useCockpitStore, cockpitStore, upcastWorkspaceToCockpit } from '../features/cockpit/cockpitStore.js';
+import { cockpitStore, upcastWorkspaceToCockpit } from '../features/cockpit/cockpitStore.js';
 
 const renderEditorIcon = (id: string, name: string) => {
   const lower = `${id} ${name}`.toLowerCase();
@@ -71,7 +66,6 @@ const renderEditorIcon = (id: string, name: string) => {
 
 import {
   Button,
-  Card,
   Dialog,
   DialogDescription,
   DialogFooter,
@@ -120,9 +114,12 @@ import { WorkspaceSkillsTab } from '../features/skills/WorkspaceSkillsTab.js';
 import { ChatMarkdown } from '../components/ChatMarkdown.js';
 import { CodeWindowSlot } from '../features/changes/CodeWindowSlot.js';
 import { fillPromptForWorkspace } from '../features/terminal/promptFill.js';
+import { WorkspaceSummary } from '../features/overview/WorkspaceSummary.js';
+import { summaryRepositories, summarySource } from '../features/overview/workspaceSummaryModel.js';
+import { useRepoChanges } from '../features/changes/useRepoChanges.js';
 import { workspaceTitle } from '../features/overview/workspaceTitle.js';
 import type { WorktreeTitleOverride } from '../features/worktrees/worktreeStore.js';
-import { boardOverviewRequests, openBoardStep, showBoardOverview } from '../features/workspace-shell/openRequests.js';
+import { boardOverviewRequests, openBoardStep, showBoardOverview, useCodeWindowOpen } from '../features/workspace-shell/openRequests.js';
 import type { CommitStepLink } from '../features/board/commitContext.js';
 
 type SubTab = WorkspaceSection;
@@ -162,9 +159,8 @@ interface WorkspacesPageProps {
   handleAddRepo: (wsName: string, repoPath: string) => Promise<void>;
   showToast?: (message: string, type?: 'success' | 'error' | 'info', duration?: number) => void;
   sessionProps: Omit<ComponentProps<typeof SessionHistory>, 'ws'>;
-  /** What Code needs to commit, finish and sync, plus the change listing the overview counts files from. */
+  /** What Code needs to commit, finish and sync. */
   changesProps?: { gitChanges?: { repoName: string; files?: unknown[] }[]; [key: string]: unknown };
-  /** The generated plan summary, which the overview reads, and how to reload it after a plan change. */
 }
 
 export function WorkspacesPage(props: WorkspacesPageProps) {
@@ -242,7 +238,7 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
     target.addEventListener('pointercancel', stop);
   };
 
-  // A press of "Open plan & sources" that the Board has not taken yet (it may still be loading) is dropped when the person goes
+  // A press of "Open the Board" that the Board has not taken yet (it may still be loading) is dropped when the person goes
   // anywhere but the Board, so a later visit is not met with it.
   const selectedBranchName = selected?.branchName;
   useEffect(() => {
@@ -346,9 +342,23 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
 
   const [isLegacy, setIsLegacy] = useState(false);
   const [migrating, setMigrating] = useState(false);
-  const cockpit = useCockpitStore();
-  const { data: lifecycleData } = useWorkspaceLifecycle(selected?.branchName ?? null);
-  const { data: liveRepositories } = useWorkspaceRepositories(selected?.branchName ?? null);
+  const summaryRetry = subTab === 'overview' && !archived ? false : undefined;
+  const lifecycleQuery = useWorkspaceLifecycle(selected?.branchName ?? null, { retry: summaryRetry });
+  const lifecycleData = lifecycleQuery.data;
+  const repositoryQuery = useWorkspaceRepositories(selected?.branchName ?? null);
+  const liveRepositories = repositoryQuery.data;
+  const codeOpen = useCodeWindowOpen(selectedBranch ?? '');
+  const { query: changesQuery } = useRepoChanges(selectedBranch ?? '', { enabled: Boolean(selectedBranch) && !archived, paused: codeOpen, retry: summaryRetry });
+  const summaryChanges = summarySource(changesQuery);
+  const summaryVerification = summarySource({
+    ...lifecycleQuery,
+    data: lifecycleData && (lifecycleData.repoVerifications ?? lifecycleData.report?.repos ?? []),
+  });
+  const headerVerification = summaryRepositories({ repos: selected?.repos ?? [], changes: summaryChanges, verification: summaryVerification }).verification;
+  const reportStatus = lifecycleQuery.isError ? undefined : lifecycleData?.report?.overallStatus;
+  // Older reports can record an aggregate failure without listing individual results.
+  const aggregateFailed = reportStatus === 'fail' || reportStatus === 'timeout';
+  const headerStatus = aggregateFailed ? 'fail' : headerVerification;
   const visitedSections = workspaceMemory(visitedByWorkspace, selected?.branchName ?? '', () => new Set<WorkspaceSection>());
   visitedSections.add(subTab);
 
@@ -409,8 +419,10 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
   };
 
   // Active skills in this workspace
-  const workspaceSkills = useWorkspaceSkills(selected?.branchName ?? null).data;
-  const { data: allSkills = [] } = useSkills(selected?.branchName);
+  const workspaceSkillsQuery = useWorkspaceSkills(selected?.branchName ?? null);
+  const workspaceSkills = workspaceSkillsQuery.data;
+  const skillsQuery = useSkills(selected?.branchName);
+  const allSkills = skillsQuery.data ?? [];
   // The skills the tools can read in the workspace now, whether they came by category or one by one.
   const activeSkills = allSkills.filter((s) => workspaceSkills?.installedSkills.includes(s.id));
 
@@ -671,16 +683,6 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
     }
   };
 
-  const { gitChanges: overviewChanges, ...codeSectionProps } = changesProps ?? {};
-  const repoRows = selected
-    ? selected.repos.map((rp) => {
-        const name = repoName(rp);
-        const change = overviewChanges?.find((c: { repoName: string; files?: unknown[] }) => c.repoName === name);
-        const changedCount: number | null = change ? change.files?.length ?? 0 : null;
-        return { name, path: rp, changedCount };
-      })
-    : [];
-
   const availableRepos = selected
     ? repos.filter((r) => {
         const selectedNames = new Set(selected.repos.map((rp) => repoName(rp)));
@@ -735,6 +737,17 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
     }
   };
 
+  const migrationNotice = isLegacy && (
+    <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs">
+      <span className="text-warning-foreground">
+        <strong className="font-semibold">Legacy {LEGACY_BRAND_NAME} workspace.</strong> Upgrade to use the current workspace format.
+      </span>
+      <Button variant="outline" size="sm" onClick={() => void handleMigrateWorkspace()} disabled={migrating}>
+        {migrating ? 'Upgrading…' : `Migrate to ${BRAND_NAME}`}
+      </Button>
+    </div>
+  );
+
   const renderInspector = () => {
     if (!selected) return null;
     const st = workspaceStatuses[selected.branchName];
@@ -782,7 +795,12 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
           repoCount={selected.repos.length}
           changedFiles={st ? totalChangedFiles : null}
           warns={!archived}
-          verification={cockpit.gateStatus}
+          verification={{
+            overallStatus: headerStatus,
+            durationMs: lifecycleData?.report?.durationMs,
+          }}
+          showProgressInCompact={subTab === 'overview'}
+          showVerificationLabel={subTab === 'overview'}
           actions={<>
               {!archived && (
                 <div
@@ -865,7 +883,7 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
                         <ChevronDown size={11} />
                       </MenuTrigger>
                       <MenuPopup align="end" className="w-52">
-                        <div className="px-2 py-1 text-[10px] font-medium text-muted-foreground">
+                        <div className="px-2 py-1 text-xs font-medium text-muted-foreground">
                           Open in Editor
                         </div>
                         {availableEditors.map((ed) => (
@@ -881,7 +899,7 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
                               {renderEditorIcon(ed.id, ed.name)}
                               <span className="truncate">{ed.name}</span>
                             </div>
-                            {ed.id === primaryEditor.id && <span className="text-[10px] text-primary font-mono">(default)</span>}
+                            {ed.id === primaryEditor.id && <span className="text-xs text-primary font-mono">(default)</span>}
                           </MenuItem>
                         ))}
                       </MenuPopup>
@@ -977,11 +995,11 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
               key={selected.branchName}
               ws={selected}
               cover={body}
-              sectionProps={codeSectionProps as never}
+              sectionProps={changesProps as never}
               showToast={showToast}
               askInCLI={askInCLI}
               askAI={(message) => sendToSession(message, true)}
-              returnTo={subTab === 'chat' ? 'terminal' : 'board'}
+              returnTo={subTab === 'chat' ? 'terminal' : subTab === 'overview' ? 'overview' : 'board'}
               onOpenStep={(step: CommitStepLink) => {
                 openBoardStep(selected.branchName, step);
                 if (subTab !== 'board') onSelectTab(selected.branchName, 'board');
@@ -1036,308 +1054,235 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
             </div>
           )}
           <div hidden={subTab === 'board' || subTab === 'documents'} className="min-h-0 flex-1 overflow-y-auto">
-        <div className="px-6 pb-12 pt-5">
-          {/* Legacy Migration Alert Banner */}
-          {isLegacy && (
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-gradient-to-r from-amber-500/15 via-orange-500/10 to-transparent p-3 backdrop-blur-md shadow-xs">
-              <div className="flex items-center gap-2.5 text-xs text-amber-200">
-                <Sparkles size={16} className="text-warning-foreground shrink-0 animate-pulse" />
-                <span>
-                  <strong className="font-semibold text-warning-foreground">Legacy {LEGACY_BRAND_NAME} Workspace:</strong> Upgrade to native {BRAND_NAME} manifest and synchronized artifacts.
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={handleMigrateWorkspace}
-                disabled={migrating}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 px-3 py-1.5 text-xs font-bold text-white shadow-sm transition-all active:scale-95 disabled:opacity-50 cursor-pointer"
-              >
-                <ArrowUpCircle size={14} className={migrating ? 'animate-spin' : ''} />
-                {migrating ? 'Upgrading...' : `Migrate to ${BRAND_NAME}`}
-              </button>
-            </div>
-          )}
-
+        <div className={subTab === 'overview' && !archived ? 'min-h-full bg-muted/40' : 'px-6 pb-12 pt-5'}>
+          {subTab !== 'overview' && migrationNotice}
           <div role="region" aria-label={sectionLabel} className="pb-6">
               {subTab === 'overview' && archived && <ArchivedWorkspaceView workspace={selected} />}
               {subTab === 'overview' && !archived && (
-                <div className="flex flex-col gap-6">
-                  {/* HIGH-DENSITY TELEMETRY STRIP */}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                    {/* Stat 1: Git Status */}
-                    <div
-                      onClick={() => onSelectTab(selected.branchName, 'board')}
-                      className="px-4 py-3 rounded-xl border border-border/80 bg-card/70 hover:bg-card hover:border-primary/40 transition-all cursor-pointer shadow-xs flex items-center justify-between"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span className="grid size-8 place-items-center rounded-lg bg-primary/10 text-primary shrink-0 border border-primary/20">
-                          <GitCompare size={14} />
-                        </span>
-                        <div className="min-w-0">
-                          <div className="text-[10px] font-medium text-muted-foreground">Git Status</div>
-                          <div className="text-sm font-extrabold font-mono text-foreground truncate">
-                            {totalChangedFiles > 0 ? (
-                              <span className="text-warning-foreground">{totalChangedFiles} Modified</span>
-                            ) : (
-                              <span className="text-success-foreground">Clean Tree</span>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                      <span className="text-[10px] font-mono text-muted-foreground">{selected.repos.length} {selected.repos.length === 1 ? 'repo' : 'repos'}</span>
-                    </div>
-
-                    {/* Stat 2: Flow Mode */}
-                    <div className="px-4 py-3 rounded-xl border border-border/80 bg-card/70 shadow-xs flex items-center justify-between">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span className="grid size-8 place-items-center rounded-lg bg-primary/10 text-primary shrink-0 border border-primary/20">
-                          <Workflow size={14} />
-                        </span>
-                        <div className="min-w-0">
-                          <div className="text-[10px] font-medium text-muted-foreground">Flow Mode</div>
-                          <div className="text-sm font-extrabold text-foreground capitalize flex items-center gap-1.5 truncate">
-                            <span className="size-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
-                            {selected.flowType ? selected.flowType.replace('-', ' ') : 'Feature Flow'}
-                          </div>
-                        </div>
-                      </div>
-                      <span className="text-[10px] font-mono text-muted-foreground capitalize">{selectedMode}</span>
-                    </div>
-
-                    {/* Stat 3: AI Sessions & Assistant */}
-                    <div
-                      onClick={() => onSelectTab(selected.branchName, 'sessions')}
-                      className="px-4 py-3 rounded-xl border border-border/80 bg-card/70 hover:bg-card hover:border-primary/40 transition-all cursor-pointer shadow-xs flex items-center justify-between"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span className="grid size-8 place-items-center rounded-lg bg-primary/10 text-primary shrink-0 border border-primary/20">
-                          <MessagesSquare size={14} />
-                        </span>
-                        <div className="min-w-0">
-                          <div className="text-[10px] font-medium text-muted-foreground">AI Sessions</div>
-                          <div className="text-sm font-extrabold text-foreground capitalize truncate flex items-center gap-1.5">
-                            {runningCount > 0 && <span className="size-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />}
-                            <span>{runningCount > 0 ? `${runningCount} Running` : (selected.assistants[0] || 'CLI Sessions')}</span>
-                          </div>
-                        </div>
-                      </div>
-                      <span className="text-[10px] font-mono text-muted-foreground">
-                        {runningCount > 0 ? <span className="text-success-foreground font-semibold">{runningCount} active</span> : 'History'}
-                      </span>
-                    </div>
-
-                    {/* Stat 4: Attached Skills */}
-                    <div
-                      onClick={() => onSelectTab(selected.branchName, 'skills')}
-                      className="px-4 py-3 rounded-xl border border-border/80 bg-card/70 hover:bg-card hover:border-primary/40 transition-all cursor-pointer shadow-xs flex items-center justify-between"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span className="grid size-8 place-items-center rounded-lg bg-primary/10 text-primary shrink-0 border border-primary/20">
-                          <Puzzle size={14} />
-                        </span>
-                        <div className="min-w-0">
-                          <div className="text-[10px] font-medium text-muted-foreground">Skills Active</div>
-                          <div className="text-sm font-extrabold font-mono text-foreground truncate">
-                            {activeSkills.length} <span className="text-xs font-semibold text-muted-foreground">toolkits</span>
-                          </div>
-                        </div>
-                      </div>
-                      <span className="text-[10px] font-mono text-muted-foreground">Manage</span>
-                    </div>
-                  </div>
-
-                  {/* MAIN COMMAND CENTER: 2-COLUMN UNIFIED COCKPIT */}
-                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                    {/* PRIMARY COLUMN (7 cols): FLOW PIPELINE & IMPLEMENTATION PLAN */}
-                    <div className="lg:col-span-7 space-y-6">
-                      <div className="rounded-xl border border-border bg-card p-5 space-y-3">
-                        <h3 className="font-semibold">Plan, assignment & source documents</h3>
-                        <p className="text-sm text-muted-foreground">Set the current AI stage, attach requirements, and manage checkpoint progress in one place.</p>
-                        <Button onClick={() => { showBoardOverview(selected.branchName); onSelectTab(selected.branchName, 'board'); }}>Open plan & sources</Button>
-                      </div>
-                    </div>
-
-                    {/* CONTEXT & OPERATIONS COLUMN (5 cols) */}
-                    <div className="lg:col-span-5 space-y-6">
-                      {/* SECTION: MAPPED REPOSITORIES LIVE MATRIX */}
-                      <Card className="border-border/80 bg-card/70 backdrop-blur-md rounded-xl overflow-hidden shadow-xs">
-                        <div className="flex items-center justify-between p-4 border-b border-border/60 bg-muted/20">
-                          <div className="flex items-center gap-2.5">
-                            <FolderGit2 size={16} className="text-primary" />
-                            <h3 className="text-xs font-extrabold uppercase tracking-wider text-foreground">
-                              Mapped Repositories ({selected.repos.length})
-                            </h3>
-                          </div>
-                          <AddRepoPicker
-                            repos={availableRepos}
-                            disabled={addRepoLoading}
-                            onAdd={(repoPath: string) => {
-                              const promptMsg = selectedMode === 'in-place'
-                                ? `Add repository "${repoName(repoPath)}" to this workspace?\nThis maps the repository and updates analysis.`
-                                : `Add repository "${repoName(repoPath)}" to this workspace?\nThis creates a new git worktree and re-runs analysis.`;
-                              if (window.confirm(promptMsg)) {
-                                void handleAddRepo(selected.branchName, repoPath);
-                              }
-                            }}
-                          />
-                        </div>
-
-                        <div className="divide-y divide-border/60">
-                          {repoRows.length === 0 ? (
-                            <div className="p-4 text-center text-xs text-muted-foreground">
-                              No repositories mapped to this workspace yet. Click "Add repository" above to attach one.
+                <WorkspaceSummary
+                  key={selected.branchName}
+                  workspace={selected}
+                  changes={summaryChanges}
+                  verification={summaryVerification}
+                  repositories={repositoryQuery}
+                  onBoard={() => { showBoardOverview(selected.branchName); onSelectTab(selected.branchName, 'board'); }}
+                  onChat={() => onSelectTab(selected.branchName, 'chat')}
+                  onConfigureSkills={() => onSelectTab(selected.branchName, 'skills')}
+                  skills={summarySource({
+                    isError: workspaceSkillsQuery.isError || skillsQuery.isError,
+                    isPending: workspaceSkillsQuery.isPending || skillsQuery.isPending,
+                    data: activeSkills.map(skill => skill.title || skill.name),
+                  })}
+                  addRepo={<AddRepoPicker
+                    label="Add repo"
+                    repos={availableRepos}
+                    disabled={addRepoLoading}
+                    onAdd={(repoPath) => {
+                      const promptMsg = selectedMode === 'in-place'
+                        ? `Add repository "${repoName(repoPath)}" to this workspace?\nThis maps the repository and updates analysis.`
+                        : `Add repository "${repoName(repoPath)}" to this workspace?\nThis creates a new git worktree and re-runs analysis.`;
+                      if (window.confirm(promptMsg)) void handleAddRepo(selected.branchName, repoPath);
+                    }}
+                  />}
+                  settings={<>
+                        <details className="group/domain">
+                          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-xs font-semibold text-foreground [&::-webkit-details-marker]:hidden">
+                            <span>Domain context: <span className="font-normal text-muted-foreground">optional rules for this kind of work</span></span>
+                            <ChevronDown aria-hidden="true" size={14} className="text-muted-foreground transition-transform group-open/domain:rotate-180" />
+                          </summary>
+                        <div className="space-y-3 border-t border-border/60 p-4">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <Zap size={14} className="text-primary" />
+                              <h4 className="text-xs font-semibold text-foreground">
+                                Task brief & category rules
+                              </h4>
                             </div>
-                          ) : (
-                            repoRows.map((r) => (
-                              <div key={r.name} className="flex items-center justify-between p-3.5 hover:bg-accent/40 transition-colors text-xs">
-                                <div className="flex items-center gap-3 min-w-0">
-                                  <span
-                                    className={cn(
-                                      'size-2.5 rounded-full shrink-0 shadow-xs',
-                                      r.changedCount === null ? 'bg-muted-foreground' : r.changedCount > 0 ? 'bg-amber-400 animate-pulse' : 'bg-emerald-400',
-                                    )}
-                                    title={r.changedCount === null ? 'Status unknown' : r.changedCount > 0 ? `${r.changedCount} uncommitted changes` : 'Clean'}
-                                  />
-                                  <div className="min-w-0">
-                                    <div className="font-mono font-bold text-foreground text-xs sm:text-sm truncate">
-                                      {r.name}
-                                    </div>
-                                    <div className="font-mono text-[10px] text-muted-foreground truncate max-w-xs">
-                                      {r.path}
-                                    </div>
-                                  </div>
-                                </div>
-
-                                <div className="flex items-center gap-2 shrink-0">
-                                  <Button
-                                    variant="ghost"
-                                    size="xs"
-                                    onClick={() => onSelectTab(selected.branchName, 'skills')}
-                                    className="h-6 text-[10px] px-2 gap-1 text-muted-foreground hover:text-foreground cursor-pointer"
-                                    title={`Watch and manage skills active for ${r.name}`}
-                                  >
-                                    <Boxes size={11} />
-                                    <span>Skills</span>
-                                  </Button>
-                                  <span className={cn(
-                                    'font-mono text-[10px] font-semibold px-2 py-0.5 rounded-md border',
-                                    r.changedCount === null
-                                      ? 'border-border bg-muted/60 text-muted-foreground'
-                                      : r.changedCount > 0
-                                      ? 'border-amber-500/30 bg-amber-500/10 text-warning-foreground'
-                                      : 'border-emerald-500/30 bg-emerald-500/10 text-success-foreground'
-                                  )}>
-                                    {r.changedCount === null ? '—' : r.changedCount > 0 ? `${r.changedCount} mod` : 'Clean'}
-                                  </span>
-                                </div>
-                              </div>
-                            ))
-                          )}
-                        </div>
-                      </Card>
-
-                      {/* SECTION: ENTERPRISE CONTEXT, DOMAIN PACKS & FEATURE SPEC (optional, collapsed) */}
-                      <details className="group rounded-xl border border-border/80 bg-card/70 shadow-xs">
-                        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-xs font-semibold text-foreground [&::-webkit-details-marker]:hidden">
-                          <span>Domain context and category rules <span className="font-normal text-muted-foreground">— optional</span></span>
-                          <ChevronDown aria-hidden="true" size={14} className="text-muted-foreground transition-transform group-open:rotate-180" />
-                        </summary>
-                      <Card className="p-4 border-0 border-t border-border/60 bg-transparent rounded-none rounded-b-xl shadow-none space-y-3">
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-2">
-                            <Zap size={14} className="text-primary" />
-                            <h4 className="text-xs font-extrabold uppercase tracking-wider text-foreground">
-                              Task brief & category rules
-                            </h4>
-                          </div>
-                          {!editingSpec ? (
-                            <Button
-                              size="xs"
-                              variant="ghost"
-                              onClick={() => {
-                                setSpecInput(selected.description || '');
-                                setEditingSpec(true);
-                              }}
-                              className="h-6 px-2 text-[11px] gap-1 text-muted-foreground hover:text-foreground"
-                            >
-                              <Edit3 size={11} />
-                              <span>Edit brief</span>
-                            </Button>
-                          ) : (
-                            <div className="flex items-center gap-1.5">
+                            {!editingSpec ? (
                               <Button
                                 size="xs"
                                 variant="ghost"
-                                onClick={() => setEditingSpec(false)}
-                                className="h-6 px-2 text-[11px] text-muted-foreground"
-                                disabled={savingSpec}
+                                onClick={() => {
+                                  setSpecInput(selected.description || '');
+                                  setEditingSpec(true);
+                                }}
+                                className="h-6 px-2 text-xs gap-1 text-muted-foreground hover:text-foreground"
                               >
-                                Cancel
+                                <Edit3 size={11} />
+                                <span>Edit brief</span>
                               </Button>
-                              <Button
-                                size="xs"
-                                variant="default"
-                                onClick={() => void handleSaveSpec()}
-                                className="h-6 px-2.5 text-[11px] gap-1 bg-primary hover:bg-primary/90 text-primary-foreground font-semibold"
-                                disabled={savingSpec}
-                              >
-                                {savingSpec ? <Spinner size="sm" /> : <Check size={11} />}
-                                <span>Save & Match</span>
-                              </Button>
-                            </div>
-                          )}
-                        </div>
-
-                        {/* ENTERPRISE ORGANIZATION & DOMAIN PACK BADGES */}
-                        <div className="space-y-2 pt-1">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              {/* Organization Root Badge (if configured) */}
-                              {domainData?.organization && (
-                                <div
-                                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border border-purple-500/30 bg-purple-500/10 text-purple-300 shadow-xs"
-                                  title={`Universal Root Conventions: ${domainData.organization.name}. Commit pattern: ${domainData.organization.commitMessagePattern}`}
+                            ) : (
+                              <div className="flex items-center gap-1.5">
+                                <Button
+                                  size="xs"
+                                  variant="ghost"
+                                  onClick={() => setEditingSpec(false)}
+                                  className="h-6 px-2 text-xs text-muted-foreground"
+                                  disabled={savingSpec}
                                 >
-                                  <Building2 size={11} className="text-purple-400 shrink-0" />
-                                  <span>{domainData.organization.name} Root</span>
-                                  <span className="text-[9px] px-1 py-0.2 rounded bg-purple-500/20 text-purple-200 font-mono">Conventions</span>
-                                </div>
-                              )}
+                                  Cancel
+                                </Button>
+                                <Button
+                                  size="xs"
+                                  variant="default"
+                                  onClick={() => void handleSaveSpec()}
+                                  className="h-6 px-2.5 text-xs gap-1 bg-primary hover:bg-primary/90 text-primary-foreground font-semibold"
+                                  disabled={savingSpec}
+                                >
+                                  {savingSpec ? <Spinner size="sm" /> : <Check size={11} />}
+                                  <span>Save & Match</span>
+                                </Button>
+                              </div>
+                            )}
+                          </div>
 
-                              {/* Empty State */}
-                              {availableDomainPacks.length === 0 && !domainData?.organization && (
-                                <span className="text-xs text-muted-foreground italic py-1">
-                                  No category or trait tags defined yet.
-                                </span>
-                              )}
+                          {/* ENTERPRISE ORGANIZATION & DOMAIN PACK BADGES */}
+                          <div className="space-y-2 pt-1">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {/* Organization Root Badge (if configured) */}
+                                {domainData?.organization && (
+                                  <div
+                                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border border-border bg-muted text-foreground shadow-xs"
+                                    title={`Universal Root Conventions: ${domainData.organization.name}. Commit pattern: ${domainData.organization.commitMessagePattern}`}
+                                  >
+                                    <Building2 size={11} className="text-primary shrink-0" />
+                                    <span>{domainData.organization.name} Root</span>
+                                    <span className="text-xs px-1 py-0.2 rounded bg-muted text-muted-foreground font-mono">Conventions</span>
+                                  </div>
+                                )}
 
-                              {/* Subsystem Verticals (Grouped with Children) */}
-                              {availableDomainPacks
-                                .filter((p) => p.categoryType !== 'trait' && (!p.parent || !availableDomainPacks.some((parent) => parent.id === p.parent)))
-                                .map((root) => {
-                                  const isRootAssigned = (domainData?.assignedDomainPackIds || selected.domainPacks || []).includes(root.id);
-                                  const children = availableDomainPacks.filter((c) => c.parent === root.id);
-                                  return (
-                                    <div key={root.id} className="inline-flex items-center rounded-lg border border-border/60 bg-muted/20 p-0.5 gap-1">
-                                      <div className="inline-flex items-center">
+                                {/* Empty State */}
+                                {availableDomainPacks.length === 0 && !domainData?.organization && (
+                                  <span className="text-xs text-muted-foreground italic py-1">
+                                    No category or trait tags defined yet.
+                                  </span>
+                                )}
+
+                                {/* Subsystem Verticals (Grouped with Children) */}
+                                {availableDomainPacks
+                                  .filter((p) => p.categoryType !== 'trait' && (!p.parent || !availableDomainPacks.some((parent) => parent.id === p.parent)))
+                                  .map((root) => {
+                                    const isRootAssigned = (domainData?.assignedDomainPackIds || selected.domainPacks || []).includes(root.id);
+                                    const children = availableDomainPacks.filter((c) => c.parent === root.id);
+                                    return (
+                                      <div key={root.id} className="inline-flex items-center rounded-lg border border-border/60 bg-muted/20 p-0.5 gap-1">
+                                        <div className="inline-flex items-center">
+                                          <button
+                                            type="button"
+                                            onClick={() => void toggleDomainPack(root.id)}
+                                            className={cn(
+                                              'inline-flex items-center gap-1 px-2 min-h-6 py-0.5 rounded-l-md text-xs font-medium transition-all cursor-pointer',
+                                              isRootAssigned
+                                                ? 'bg-muted text-success-foreground font-semibold shadow-xs'
+                                                : 'text-muted-foreground hover:bg-muted/50 hover:text-foreground',
+                                            )}
+                                            title={`${root.name}: ${root.description} (Click to toggle)`}
+                                          >
+                                            <Tag size={10} className={isRootAssigned ? 'text-success-foreground' : 'text-muted-foreground'} />
+                                            <span>{root.name}</span>
+                                            {!root.isTemplate && (
+                                              <span className="text-xs px-1 py-0.2 rounded bg-muted text-warning-foreground font-mono">custom</span>
+                                            )}
+                                            {isRootAssigned ? (
+                                              <span className="size-1.5 rounded-full bg-[var(--state-done)]" />
+                                            ) : (
+                                              <Plus size={10} className="opacity-50" />
+                                            )}
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              handleOpenTagDetails(root);
+                                            }}
+                                            className={cn(
+                                              'px-1 py-1 rounded-r-md text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors cursor-pointer',
+                                              isRootAssigned ? 'bg-muted text-success-foreground/80 hover:text-foreground' : '',
+                                            )}
+                                            title={`Inspect & edit ${root.name} details`}
+                                            aria-label={`Inspect & edit ${root.name} details`}
+                                          >
+                                            <SlidersHorizontal size={10} />
+                                          </button>
+                                        </div>
+                                        {children.map((child) => {
+                                          const isChildAssigned = (domainData?.assignedDomainPackIds || selected.domainPacks || []).includes(child.id);
+                                          return (
+                                            <div key={child.id} className="inline-flex items-center">
+                                              <button
+                                                type="button"
+                                                onClick={() => void toggleDomainPack(child.id)}
+                                                className={cn(
+                                                  'inline-flex items-center gap-1 px-1.5 min-h-6 py-0.5 rounded-l-md text-xs font-medium transition-all cursor-pointer border-y border-l',
+                                                  isChildAssigned
+                                                    ? 'border-border bg-muted text-success-foreground font-semibold shadow-xs'
+                                                    : 'border-transparent text-muted-foreground hover:bg-muted/50 hover:text-foreground',
+                                                )}
+                                                title={`${child.name} (Inherits ${root.name}): ${child.description} (Click to toggle)`}
+                                              >
+                                                <span className="text-muted-foreground text-xs">↳</span>
+                                                <span>{child.name.replace(/^.*\s*›\s*/, '')}</span>
+                                                {!child.isTemplate && (
+                                                  <span className="text-xs px-1 py-0.2 rounded bg-muted text-warning-foreground font-mono">custom</span>
+                                                )}
+                                                {isChildAssigned ? (
+                                                  <span className="size-1.5 rounded-full bg-[var(--state-done)]" />
+                                                ) : (
+                                                  <Plus size={9} className="opacity-50" />
+                                                )}
+                                              </button>
+                                              <button
+                                                type="button"
+                                                onClick={(e) => {
+                                                  e.stopPropagation();
+                                                  handleOpenTagDetails(child);
+                                                }}
+                                                className={cn(
+                                                  'px-1 py-1 rounded-r-md text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors cursor-pointer border-y border-r',
+                                                  isChildAssigned ? 'border-border bg-muted text-success-foreground hover:text-foreground' : 'border-transparent',
+                                                )}
+                                                title={`Inspect & edit ${child.name} details`}
+                                                aria-label={`Inspect & edit ${child.name} details`}
+                                              >
+                                                <SlidersHorizontal size={9} />
+                                              </button>
+                                            </div>
+                                          );
+                                        })}
+                                      </div>
+                                    );
+                                  })}
+
+                                {/* Horizontal Traits */}
+                                {availableDomainPacks
+                                  .filter((p) => p.categoryType === 'trait')
+                                  .map((trait) => {
+                                    const isAssigned = (domainData?.assignedDomainPackIds || selected.domainPacks || []).includes(trait.id);
+                                    return (
+                                      <div
+                                        key={trait.id}
+                                        className={cn(
+                                          'inline-flex items-center rounded-lg border transition-all p-0.5 gap-0.5',
+                                          isAssigned
+                                            ? 'border-border bg-muted text-muted-foreground shadow-xs'
+                                            : 'border-border/60 bg-muted/30 text-muted-foreground hover:bg-muted/60 hover:text-foreground',
+                                        )}
+                                      >
                                         <button
                                           type="button"
-                                          onClick={() => void toggleDomainPack(root.id)}
-                                          className={cn(
-                                            'inline-flex items-center gap-1 px-2 py-0.5 rounded-l-md text-xs font-medium transition-all cursor-pointer',
-                                            isRootAssigned
-                                              ? 'bg-emerald-500/20 text-success-foreground font-semibold shadow-xs'
-                                              : 'text-muted-foreground hover:bg-muted/50 hover:text-foreground',
-                                          )}
-                                          title={`${root.name}: ${root.description} (Click to toggle)`}
+                                          onClick={() => void toggleDomainPack(trait.id)}
+                                          className="inline-flex items-center gap-1 px-2 min-h-6 py-0.5 rounded-l-md text-xs font-medium cursor-pointer"
+                                          title={`Cross-cutting Trait: ${trait.name} - ${trait.description} (Click to toggle)`}
                                         >
-                                          <Tag size={10} className={isRootAssigned ? 'text-success-foreground' : 'text-muted-foreground'} />
-                                          <span>{root.name}</span>
-                                          {!root.isTemplate && (
-                                            <span className="text-[8px] px-1 py-0.2 rounded bg-amber-500/20 text-warning-foreground font-mono">custom</span>
+                                          <ShieldCheck size={11} className={isAssigned ? 'text-primary' : 'text-muted-foreground'} />
+                                          <span>{trait.name}</span>
+                                          <span className="text-xs px-1 py-0.2 rounded bg-muted text-muted-foreground font-mono">Trait</span>
+                                          {!trait.isTemplate && (
+                                            <span className="text-xs px-1 py-0.2 rounded bg-muted text-warning-foreground font-mono">custom</span>
                                           )}
-                                          {isRootAssigned ? (
-                                            <span className="size-1.5 rounded-full bg-emerald-400" />
+                                          {isAssigned ? (
+                                            <span className="size-1.5 rounded-full bg-primary" />
                                           ) : (
                                             <Plus size={10} className="opacity-50" />
                                           )}
@@ -1346,264 +1291,130 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
                                           type="button"
                                           onClick={(e) => {
                                             e.stopPropagation();
-                                            handleOpenTagDetails(root);
+                                            handleOpenTagDetails(trait);
                                           }}
-                                          className={cn(
-                                            'px-1 py-1 rounded-r-md text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors cursor-pointer',
-                                            isRootAssigned ? 'bg-emerald-500/20 text-success-foreground/80 hover:text-emerald-200' : '',
-                                          )}
-                                          title={`Inspect & edit ${root.name} details`}
-                                          aria-label={`Inspect & edit ${root.name} details`}
+                                          className="p-1 rounded-r-md text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors cursor-pointer"
+                                          title={`Inspect & edit ${trait.name} details`}
+                                          aria-label={`Inspect & edit ${trait.name} details`}
                                         >
                                           <SlidersHorizontal size={10} />
                                         </button>
                                       </div>
-                                      {children.map((child) => {
-                                        const isChildAssigned = (domainData?.assignedDomainPackIds || selected.domainPacks || []).includes(child.id);
-                                        return (
-                                          <div key={child.id} className="inline-flex items-center">
-                                            <button
-                                              type="button"
-                                              onClick={() => void toggleDomainPack(child.id)}
-                                              className={cn(
-                                                'inline-flex items-center gap-1 px-1.5 py-0.5 rounded-l-md text-[11px] font-medium transition-all cursor-pointer border-y border-l',
-                                                isChildAssigned
-                                                  ? 'border-emerald-500/40 bg-emerald-500/25 text-emerald-200 font-semibold shadow-xs'
-                                                  : 'border-transparent text-muted-foreground hover:bg-muted/50 hover:text-foreground',
-                                              )}
-                                              title={`${child.name} (Inherits ${root.name}): ${child.description} (Click to toggle)`}
-                                            >
-                                              <span className="text-muted-foreground text-[10px]">↳</span>
-                                              <span>{child.name.replace(/^.*\s*›\s*/, '')}</span>
-                                              {!child.isTemplate && (
-                                                <span className="text-[8px] px-1 py-0.2 rounded bg-amber-500/20 text-warning-foreground font-mono">custom</span>
-                                              )}
-                                              {isChildAssigned ? (
-                                                <span className="size-1.5 rounded-full bg-emerald-400" />
-                                              ) : (
-                                                <Plus size={9} className="opacity-50" />
-                                              )}
-                                            </button>
-                                            <button
-                                              type="button"
-                                              onClick={(e) => {
-                                                e.stopPropagation();
-                                                handleOpenTagDetails(child);
-                                              }}
-                                              className={cn(
-                                                'px-1 py-1 rounded-r-md text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors cursor-pointer border-y border-r',
-                                                isChildAssigned ? 'border-emerald-500/40 bg-emerald-500/25 text-emerald-200/80 hover:text-emerald-100' : 'border-transparent',
-                                              )}
-                                              title={`Inspect & edit ${child.name} details`}
-                                              aria-label={`Inspect & edit ${child.name} details`}
-                                            >
-                                              <SlidersHorizontal size={9} />
-                                            </button>
-                                          </div>
-                                        );
-                                      })}
-                                    </div>
-                                  );
-                                })}
+                                    );
+                                  })}
+                              </div>
 
-                              {/* Horizontal Traits */}
-                              {availableDomainPacks
-                                .filter((p) => p.categoryType === 'trait')
-                                .map((trait) => {
-                                  const isAssigned = (domainData?.assignedDomainPackIds || selected.domainPacks || []).includes(trait.id);
-                                  return (
-                                    <div
-                                      key={trait.id}
-                                      className={cn(
-                                        'inline-flex items-center rounded-lg border transition-all p-0.5 gap-0.5',
-                                        isAssigned
-                                          ? 'border-indigo-500/40 bg-indigo-500/15 text-indigo-300 shadow-xs'
-                                          : 'border-border/60 bg-muted/30 text-muted-foreground hover:bg-muted/60 hover:text-foreground',
-                                      )}
-                                    >
-                                      <button
-                                        type="button"
-                                        onClick={() => void toggleDomainPack(trait.id)}
-                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-l-md text-xs font-medium cursor-pointer"
-                                        title={`Cross-cutting Trait: ${trait.name} - ${trait.description} (Click to toggle)`}
-                                      >
-                                        <ShieldCheck size={11} className={isAssigned ? 'text-indigo-400' : 'text-muted-foreground'} />
-                                        <span>{trait.name}</span>
-                                        <span className="text-[9px] px-1 py-0.2 rounded bg-indigo-500/20 text-indigo-200 font-mono">Trait</span>
-                                        {!trait.isTemplate && (
-                                          <span className="text-[8px] px-1 py-0.2 rounded bg-amber-500/20 text-warning-foreground font-mono">custom</span>
-                                        )}
-                                        {isAssigned ? (
-                                          <span className="size-1.5 rounded-full bg-indigo-400" />
-                                        ) : (
-                                          <Plus size={10} className="opacity-50" />
-                                        )}
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          handleOpenTagDetails(trait);
-                                        }}
-                                        className="p-1 rounded-r-md text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors cursor-pointer"
-                                        title={`Inspect & edit ${trait.name} details`}
-                                        aria-label={`Inspect & edit ${trait.name} details`}
-                                      >
-                                        <SlidersHorizontal size={10} />
-                                      </button>
-                                    </div>
-                                  );
-                                })}
+                              {/* Add Category Button */}
+                              <Button
+                                size="xs"
+                                variant="ghost"
+                                onClick={() => setShowCreateTagModal(true)}
+                                className="h-6 px-2 text-xs gap-1 text-muted-foreground hover:text-foreground border border-dashed border-border/80"
+                              >
+                                <Plus size={11} />
+                                <span>New Category / Trait</span>
+                              </Button>
                             </div>
 
-                            {/* Add Category Button */}
-                            <Button
-                              size="xs"
-                              variant="ghost"
-                              onClick={() => setShowCreateTagModal(true)}
-                              className="h-6 px-2 text-[11px] gap-1 text-muted-foreground hover:text-foreground border border-dashed border-border/80"
-                            >
-                              <Plus size={11} />
-                              <span>New Category / Trait</span>
-                            </Button>
-                          </div>
-
-                          {/* SCOPED MICROSERVICES CONTAINER */}
-                          {((domainData?.editRepos && domainData.editRepos.length > 0) ||
-                            (domainData?.referenceRepos && domainData.referenceRepos.length > 0)) && (
-                            <div className="flex flex-wrap items-center gap-1.5 p-2 rounded-lg bg-muted/40 border border-border/60 text-xs">
-                              <span className="font-semibold text-muted-foreground flex items-center gap-1 text-[11px]">
-                                <FolderGit2 size={12} className="text-primary" />
-                                <span>Scoped Microservices:</span>
-                              </span>
-                              {domainData.editRepos?.map((repo) => (
-                                <span
-                                  key={repo}
-                                  className="px-2 py-0.5 rounded bg-primary/10 text-primary border border-primary/20 font-mono text-[11px] flex items-center gap-1 shadow-xs"
-                                  title="Active Worktree (Edit Mode)"
-                                >
-                                  <Edit3 size={10} />
-                                  <span>{repo}</span>
-                                  <span className="text-[9px] opacity-75 font-sans font-semibold">(edit)</span>
+                            {/* SCOPED MICROSERVICES CONTAINER */}
+                            {((domainData?.editRepos && domainData.editRepos.length > 0) ||
+                              (domainData?.referenceRepos && domainData.referenceRepos.length > 0)) && (
+                              <div className="flex flex-wrap items-center gap-1.5 p-2 rounded-lg bg-muted/40 border border-border/60 text-xs">
+                                <span className="font-semibold text-muted-foreground flex items-center gap-1 text-xs">
+                                  <FolderGit2 size={12} className="text-primary" />
+                                  <span>Scoped Microservices:</span>
                                 </span>
-                              ))}
-                              {domainData.referenceRepos?.map((repo) => (
-                                <span
-                                  key={repo}
-                                  className="px-2 py-0.5 rounded bg-muted text-muted-foreground border border-border/80 font-mono text-[11px] flex items-center gap-1"
-                                  title="Reference Mode (Read-only context)"
-                                >
-                                  <span>{repo}</span>
-                                  <span className="text-[9px] opacity-75 font-sans">(ref)</span>
-                                </span>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-
-                        {/* SPEC CONTENT OR EDITOR */}
-                        {editingSpec ? (
-                          <div className="space-y-2 pt-1">
-                            <textarea
-                              value={specInput}
-                              onChange={(e) => setSpecInput(e.target.value)}
-                              rows={5}
-                              placeholder="Describe the intended outcome and acceptance criteria. Attach detailed source documents in Plan."
-                              className="w-full text-xs font-mono p-3 rounded-lg border border-border/80 bg-background/80 text-foreground focus:outline-none focus:ring-1 focus:ring-primary leading-relaxed resize-y"
-                            />
-                            <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-                              <span className="flex items-center gap-1">
-                                <Sparkles size={11} className="text-warning-foreground" />
-                                <span>Auto-detects subsystem domain tags upon saving</span>
-                              </span>
-                              <span>{specInput.length} chars</span>
-                            </div>
-                          </div>
-                        ) : (
-                          <div className="text-xs leading-relaxed text-foreground/90 max-h-44 overflow-y-auto pr-1">
-                            {selected.description ? (
-                              <ChatMarkdown content={selected.description} />
-                            ) : (
-                              <div className="text-muted-foreground italic py-2">
-                                No task brief yet. Add a short outcome here and attach detailed sources in Plan.
+                                {domainData.editRepos?.map((repo) => (
+                                  <span
+                                    key={repo}
+                                    className="px-2 py-0.5 rounded bg-primary/10 text-primary border border-primary/20 font-mono text-xs flex items-center gap-1 shadow-xs"
+                                    title="Active Worktree (Edit Mode)"
+                                  >
+                                    <Edit3 size={10} />
+                                    <span>{repo}</span>
+                                    <span className="text-xs opacity-75 font-sans font-semibold">(edit)</span>
+                                  </span>
+                                ))}
+                                {domainData.referenceRepos?.map((repo) => (
+                                  <span
+                                    key={repo}
+                                    className="px-2 py-0.5 rounded bg-muted text-muted-foreground border border-border/80 font-mono text-xs flex items-center gap-1"
+                                    title="Reference Mode (Read-only context)"
+                                  >
+                                    <span>{repo}</span>
+                                    <span className="text-xs opacity-75 font-sans">(ref)</span>
+                                  </span>
+                                ))}
                               </div>
                             )}
                           </div>
-                        )}
 
-                        {/* ACTIVE SUBSYSTEM RULES & COMPLIANCE PREVIEW */}
-                        {domainData?.allRules && domainData.allRules.length > 0 && (
-                          <div className="mt-2 pt-2 border-t border-border/50 space-y-1.5">
-                            <div className="flex items-center justify-between">
-                              <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                                <ShieldCheck size={12} className="text-success-foreground" />
-                                <span>Active Rules & Verification ({domainData.allRules.length})</span>
-                              </div>
-                              <div className="flex items-center gap-1 text-[9px] text-muted-foreground">
-                                <span className="px-1 py-0.2 rounded bg-purple-500/10 text-purple-300">Org Root</span>
-                                <span>›</span>
-                                <span className="px-1 py-0.2 rounded bg-emerald-500/10 text-success-foreground">Verticals</span>
-                                <span>›</span>
-                                <span className="px-1 py-0.2 rounded bg-indigo-500/10 text-indigo-300">Traits</span>
+                          {/* SPEC CONTENT OR EDITOR */}
+                          {editingSpec ? (
+                            <div className="space-y-2 pt-1">
+                              <textarea
+                                value={specInput}
+                                onChange={(e) => setSpecInput(e.target.value)}
+                                rows={5}
+                                placeholder="Describe the intended outcome and acceptance criteria. Attach detailed source documents in Plan."
+                                className="w-full text-xs font-mono p-3 rounded-lg border border-border/80 bg-background/80 text-foreground focus:outline-none focus:ring-1 focus:ring-primary leading-relaxed resize-y"
+                              />
+                              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                                <span className="flex items-center gap-1">
+                                  <Sparkles size={11} className="text-warning-foreground" />
+                                  <span>Auto-detects subsystem domain tags upon saving</span>
+                                </span>
+                                <span>{specInput.length} chars</span>
                               </div>
                             </div>
-                            <div className="space-y-1 max-h-28 overflow-y-auto pr-1">
-                              {domainData.allRules.slice(0, 4).map((rule, idx) => (
-                                <div key={idx} className="text-[11px] text-muted-foreground flex items-start gap-1.5 leading-snug">
-                                  <span className="text-primary font-bold">›</span>
-                                  <span className="truncate">{rule}</span>
-                                </div>
-                              ))}
-                              {domainData.allRules.length > 4 && (
-                                <div className="text-[10px] text-muted-foreground italic pl-3">
-                                  +{domainData.allRules.length - 4} more domain rules active in AGENTS.md
+                          ) : (
+                            <div className="text-xs leading-relaxed text-foreground/90 max-h-44 overflow-y-auto pr-1">
+                              {selected.description ? (
+                                <ChatMarkdown content={selected.description} />
+                              ) : (
+                                <div className="text-muted-foreground italic py-2">
+                                  No task brief yet. Add a short outcome here and attach detailed sources in Plan.
                                 </div>
                               )}
                             </div>
-                          </div>
-                        )}
-                      </Card>
-                      </details>
+                          )}
 
-                      {/* SECTION: ATTACHED SKILLS */}
-                      <Card className="border-border/80 bg-card/70 backdrop-blur-md rounded-xl p-4 shadow-xs">
-                        <div className="flex items-center justify-between mb-3">
-                          <div className="flex items-center gap-2">
-                            <Puzzle size={15} className="text-primary" />
-                            <h3 className="text-xs font-extrabold uppercase tracking-wider text-foreground">
-                              Skills & Capabilities ({activeSkills.length})
-                            </h3>
-                          </div>
-                          <Button
-                            size="xs"
-                            variant="outline"
-                            onClick={() => onSelectTab(selected.branchName, 'skills')}
-                            className="text-[11px] font-semibold gap-1 h-7"
-                          >
-                            <Puzzle size={11} />
-                            <span>Configure</span>
-                          </Button>
+                          {/* ACTIVE SUBSYSTEM RULES & COMPLIANCE PREVIEW */}
+                          {domainData?.allRules && domainData.allRules.length > 0 && (
+                            <div className="mt-2 pt-2 border-t border-border/50 space-y-1.5">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+                                  <ShieldCheck size={12} className="text-success-foreground" />
+                                  <span>Active Rules & Verification ({domainData.allRules.length})</span>
+                                </div>
+                                <div className="flex items-center gap-1 text-xs text-muted-foreground">
+                                  <span className="px-1 py-0.2 rounded bg-muted text-foreground">Org Root</span>
+                                  <span>›</span>
+                                  <span className="px-1 py-0.2 rounded bg-muted text-success-foreground">Verticals</span>
+                                  <span>›</span>
+                                  <span className="px-1 py-0.2 rounded bg-muted text-muted-foreground">Traits</span>
+                                </div>
+                              </div>
+                              <div className="space-y-1 max-h-28 overflow-y-auto pr-1">
+                                {domainData.allRules.slice(0, 4).map((rule, idx) => (
+                                  <div key={idx} className="text-xs text-muted-foreground flex items-start gap-1.5 leading-snug">
+                                    <span className="text-primary font-bold">›</span>
+                                    <span className="truncate">{rule}</span>
+                                  </div>
+                                ))}
+                                {domainData.allRules.length > 4 && (
+                                  <div className="text-xs text-muted-foreground italic pl-3">
+                                    +{domainData.allRules.length - 4} more domain rules active in AGENTS.md
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          )}
                         </div>
-                        {activeSkills.length === 0 ? (
-                          <p className="text-[11px] text-muted-foreground">No custom skills attached to this workspace.</p>
-                        ) : (
-                          <div className="flex flex-wrap gap-1.5">
-                            {activeSkills.map((skill) => (
-                              <span
-                                key={skill.id}
-                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-mono font-medium border border-border/70 bg-card/60"
-                                title={skill.description}
-                              >
-                                <Puzzle size={10} className="text-primary" />
-                                {skill.title || skill.name}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                      </Card>
-                    </div>
-                  </div>
-                </div>
+                        </details>
+                    {migrationNotice}
+                  </>}
+                />
               )}
               {subTab === 'sessions' && (
                 <section aria-labelledby="session-history-heading" className="space-y-4">
@@ -1843,7 +1654,7 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
             <div className="flex items-center justify-between pr-6">
               <DialogTitle className="flex items-center gap-2">
                 {inspectTagType === 'trait' ? (
-                  <ShieldCheck size={18} className="text-indigo-400" />
+                  <ShieldCheck size={18} className="text-primary" />
                 ) : (
                   <Tag size={18} className="text-primary" />
                 )}
@@ -1852,10 +1663,10 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
               {inspectingTag && (
                 <span
                   className={cn(
-                    'text-[10px] px-2 py-0.5 rounded-full font-mono font-semibold border',
+                    'text-xs px-2 py-0.5 rounded-full font-mono font-semibold border',
                     inspectingTag.isTemplate
                       ? 'border-blue-500/30 bg-blue-500/10 text-blue-300'
-                      : 'border-amber-500/30 bg-amber-500/10 text-warning-foreground',
+                      : 'border-border bg-muted text-warning-foreground',
                   )}
                 >
                   {inspectingTag.isTemplate ? 'Built-in Template' : 'Custom / Overridden'}
@@ -1939,7 +1750,7 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
             <div className="space-y-1">
               <div className="flex items-center justify-between">
                 <label className="text-xs font-semibold text-foreground">Architectural Invariants & Rules</label>
-                <span className="text-[10px] text-muted-foreground">Injected into workspace AGENTS.md</span>
+                <span className="text-xs text-muted-foreground">Injected into workspace AGENTS.md</span>
               </div>
               <textarea
                 rows={4}
@@ -1954,7 +1765,7 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
             <div className="space-y-1">
               <div className="flex items-center justify-between">
                 <label className="text-xs font-semibold text-foreground">Mechanical Verification Command</label>
-                <span className="text-[10px] text-muted-foreground">Runs during verification gates</span>
+                <span className="text-xs text-muted-foreground">Runs during verification gates</span>
               </div>
               <Input
                 value={inspectTagVerifyCmd}
@@ -1972,7 +1783,7 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
                   <FolderGit2 size={13} className="text-primary" />
                   <span>Scoped Microservices ({inspectTagMicroservices.length})</span>
                 </label>
-                <span className="text-[10px] text-muted-foreground">Worktrees created when tag attached</span>
+                <span className="text-xs text-muted-foreground">Worktrees created when tag attached</span>
               </div>
 
               {inspectTagMicroservices.length > 0 && (
@@ -1986,7 +1797,7 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
                         <span className="font-mono text-xs font-medium text-foreground">{ms.name}</span>
                         <span
                           className={cn(
-                            'text-[9px] px-1.5 py-0.2 rounded font-semibold',
+                            'text-xs px-1.5 py-0.2 rounded font-semibold',
                             ms.target === 'edit'
                               ? 'bg-primary/15 text-primary border border-primary/20'
                               : 'bg-muted text-muted-foreground',
@@ -2054,7 +1865,7 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
                   <Sparkles size={13} className="text-primary" />
                   <span>Attached Skills ({inspectTagSkills.length})</span>
                 </label>
-                <span className="text-[10px] text-muted-foreground">Auto-activated when tag is selected</span>
+                <span className="text-xs text-muted-foreground">Auto-activated when tag is selected</span>
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5 min-h-7">
@@ -2066,7 +1877,7 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
                     return (
                       <span
                         key={skId}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] bg-primary/10 text-primary border border-primary/20 font-medium"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs bg-primary/10 text-primary border border-primary/20 font-medium"
                       >
                         <span>{skillObj?.title || skillObj?.name || skId}</span>
                         <button

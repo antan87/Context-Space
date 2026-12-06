@@ -743,7 +743,7 @@ test.describe('fd2: empty Assignment row is hidden until content is added', () =
   test('fd2 fix1: shows the unsaved description on an empty assignment after leaving and reloading the Board', async ({ page }) => {
     const mock = await routeAssignment(page, { objective: '', documents: [] });
     await page.goto('/#/workspaces/demo/overview');
-    await page.getByRole('button', { name: 'Open plan & sources' }).click();
+    await page.getByRole('button', { name: 'Open the Board' }).click();
     await expect(panel(page)).toBeFocused();
     await panel(page).getByRole('button', { name: 'Edit', exact: true }).click();
     const draft = 'Export monthly invoices as CSV';
@@ -765,7 +765,7 @@ test.describe('fd2: empty Assignment row is hidden until content is added', () =
     expect(mock.puts).toHaveLength(0);
   });
 
-  test('draws no Assignment row when objective and specs are empty, and stays reachable via Open plan & sources', async ({ page }) => {
+  test('draws no Assignment row when objective and specs are empty, and stays reachable via Open the Board', async ({ page }) => {
     await routeAssignment(page, { objective: '', documents: [] });
     await page.goto('/#/workspaces/demo/board');
     await expect(page.getByTestId('board-now-line')).toBeVisible();
@@ -773,7 +773,7 @@ test.describe('fd2: empty Assignment row is hidden until content is added', () =
     await expect(card(page)).toHaveCount(0);
 
     await page.goto('/#/workspaces/demo/overview');
-    await page.getByRole('button', { name: 'Open plan & sources' }).click();
+    await page.getByRole('button', { name: 'Open the Board' }).click();
     await expect(panel(page)).toBeFocused();
     await expect(panel(page)).toContainText('No description yet.');
     await expect(panel(page)).toContainText('No specs yet.');

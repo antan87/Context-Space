@@ -5,6 +5,7 @@ import { verificationText, verificationTitle } from './workspaceStatus.js';
 describe('verificationText', () => {
   it('reports only recorded evidence', () => {
     expect(verificationText({ overallStatus: 'pass', durationMs: 2400 })).toBe('Checks passed');
+    expect(verificationText({ overallStatus: 'stale' })).toBe('Tests need a rerun');
     expect(verificationText({ overallStatus: 'fail' })).toBe('Checks failed');
     expect(verificationText({ overallStatus: 'running' })).toBe('Checking…');
     expect(verificationText({ overallStatus: 'idle' })).toBe('Not checked yet');
