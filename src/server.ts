@@ -112,7 +112,7 @@ import {
 } from './utils/session-finder.js';
 import { ProviderRegistry } from './agent/adapters.js';
 import { isValidSessionId, isValidSessionUuid } from './agent/session.js';
-import { getRepoStatus } from './utils/multi-git.js';
+import { getRepoStatus, getWorkspaceRepoPaths } from './utils/multi-git.js';
 import { syncWorkspace } from './core/sync.js';
 import { commitWorkspace, pushWorkspace } from './core/commit.js';
 import { finishWorkspace } from './core/finish.js';
@@ -2730,8 +2730,22 @@ app.get('/api/workspace/:id/lifecycle', async (c) => {
     // ?fleet=1 adds the other branches of this work. They cost several git processes per repository, and only the
     // Plan tab's checks show them, so the page that reads the steps on every switch leaves them out.
     const lifecycle = await loadWorkspaceLifecycle(workspacePath, { includeFleet: c.req.query('fleet') === '1' });
-    const report = (await loadWorkspaceState(workspacePath)).lastVerification ?? null;
-    return c.json({ lifecycle, report, plan: renderLifecyclePlan(lifecycle) });
+    const state = await loadWorkspaceState(workspacePath);
+    const report = state?.lastVerification ?? null;
+    // A rerun may target one repo. The most recent workspace report then contains only that repo.
+    const perRepo = new Map((report?.repos ?? []).map(proof => [proof.repoName, proof]));
+    for (const repo of Object.values(state?.repos ?? {})) {
+      if (repo?.lastVerification) perRepo.set(repo.repoName, repo.lastVerification);
+    }
+    const { describeRepoVerification } = await import('./core/progress-facts.js');
+    const repos = perRepo.size ? await getWorkspaceRepoPaths(workspacePath).catch(() => []) : [];
+    const repoPaths = new Map(repos.map(repo => [repo.name, repo.path]));
+    const repoVerifications = await Promise.all([...perRepo.values()].map(async proof => {
+      const { repoName, status, command, exitCode, dirtyFiles, deletedFiles, verifiedAt } = proof;
+      const freshness = await describeRepoVerification(proof, repoPaths.get(repoName));
+      return { repoName, status, command, exitCode, dirtyFiles, deletedFiles, verifiedAt, ...freshness };
+    }));
+    return c.json({ lifecycle, report, repoVerifications, plan: renderLifecyclePlan(lifecycle) });
   } catch (error) {
     return errorResponse(c, error);
   }

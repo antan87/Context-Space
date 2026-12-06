@@ -138,6 +138,8 @@ export interface NewsRepo {
   repo: string;
   /** `owner/repo` from the repository's remote URL, when parsed (only set by `recentCommits`). */
   remoteRepo?: string | null;
+  /** Exact count off the base and outside all remote refs. Null when the base cannot be resolved. */
+  unpushedBranchCommits?: number | null;
   /** Current branch name, or `null` when detached (only set by `recentCommits`). */
   branch?: string | null;
   /** Distinct target/base branch when known and different from {@link branch} (only set by `recentCommits`). */
@@ -957,6 +959,19 @@ async function repoNews(
   };
 }
 
+async function countUnpushedBranchCommits(
+  repo: RepoHead,
+  { branch, base, remoteName }: Awaited<ReturnType<typeof resolveRepoBranchContext>>,
+): Promise<number | null> {
+  if (!branch) return null;
+  if (!repo.head) return 0;
+  if (!base) return branch === await detectDefaultBranch(repo.path).catch(() => null) ? 0 : null;
+  const baseRef = await resolveBranchRef(repo.path, remoteName, base);
+  if (!baseRef) return null;
+  const result = await git(repo.path, ['rev-list', '--count', `${baseRef}..${repo.head}`, '--not', '--remotes', '--']);
+  return result.ok && /^\d+$/.test(result.stdout.trim()) ? Number(result.stdout.trim()) : null;
+}
+
 async function repoRecentCommits(
   repo: RepoHead,
   from: string,
@@ -981,6 +996,7 @@ async function repoRecentCommits(
       problem: raw.problem,
     };
   }
+  const unpushedBranchCommits = await countUnpushedBranchCommits(repo, branchCtx);
   const detailedCommits = raw.commits as ParsedCommitWithFullSha[];
   const { prBySha, onBaseSet, incomingPrs } = repo.head && !(branchCtx.prsPending && !branchCtx.hasCached)
     ? await resolveCommitPullRequestsAndBase(
@@ -1013,6 +1029,7 @@ async function repoRecentCommits(
   return {
     repo: repo.name,
     remoteRepo: branchCtx.remoteRepo,
+    unpushedBranchCommits,
     branch: branchCtx.branch,
     base: branchCtx.base,
     ...(pullRequests.length > 0 ? { pullRequests } : {}),

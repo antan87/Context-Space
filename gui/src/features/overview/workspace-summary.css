@@ -1,0 +1,68 @@
+.workspace-summary-pane {
+  container: workspace-summary / inline-size;
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.workspace-summary-content {
+  display: grid;
+  gap: 16px;
+  max-width: 1240px;
+  margin-inline: auto;
+  padding: 16px;
+}
+
+.workspace-summary-columns {
+  display: grid;
+  gap: 16px;
+}
+
+.workspace-summary-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+  align-items: center;
+  column-gap: 12px;
+  padding: 9px 16px;
+}
+
+.workspace-summary-facts {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 6px;
+}
+
+.workspace-summary-facts > span + span::before {
+  content: '·';
+  margin-inline-end: 6px;
+}
+
+@container workspace-summary (min-width: 900px) {
+  .workspace-summary-columns {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container workspace-summary (min-width: 480px) {
+  .workspace-summary-content {
+    padding: 24px;
+  }
+}
+
+@container workspace-summary (max-width: 479px) {
+  .workspace-summary-facts {
+    display: block;
+  }
+
+  .workspace-summary-facts > span {
+    display: block;
+  }
+
+  .workspace-summary-facts > span + span::before {
+    content: none;
+  }
+
+  .workspace-summary-row > div + div {
+    max-inline-size: 11rem;
+  }
+}

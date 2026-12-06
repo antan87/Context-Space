@@ -108,6 +108,7 @@ export function createLiveFeedHub(connect: (options: ScreenFeedOptions) => { clo
           }
           // The Board marks which commits are new from the news, so that is read again too.
           invalidate(newsKey(workspace));
+          invalidate(['workspace-lifecycle', workspace]);
           return;
         }
         // PLAN.md changed by an AI's own edit or the CLI shows at once everywhere it is read, not at the next poll.

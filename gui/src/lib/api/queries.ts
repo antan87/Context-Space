@@ -48,6 +48,7 @@ import type {
   RepoFreshness,
   FastForwardResult,
   WorkspaceLifecycle,
+  WorkspaceRepoVerification,
   WorkspaceVerificationReport,
   WorkspaceRepository,
   ProgressionDecision,
@@ -838,10 +839,11 @@ export function usePostWorkspaceStream(workspaceId: string) {
 export interface WorkspaceLifecycleResponse {
   lifecycle: WorkspaceLifecycle;
   report?: WorkspaceVerificationReport | null;
+  repoVerifications?: WorkspaceRepoVerification[];
   plan?: string;
 }
 
-export function useWorkspaceLifecycle(wsId: string | null) {
+export function useWorkspaceLifecycle(wsId: string | null, options: { retry?: false } = {}) {
   return useQuery({
     queryKey: ['workspace-lifecycle', wsId],
     queryFn: async ({ signal }) => {
@@ -853,6 +855,7 @@ export function useWorkspaceLifecycle(wsId: string | null) {
     },
     enabled: Boolean(wsId),
     staleTime: 10_000,
+    retry: options.retry,
   });
 }
 
@@ -984,6 +987,7 @@ export function useAcknowledgeQuestions(wsId: string) {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: progressFactsKey(wsId) });
       void queryClient.invalidateQueries({ queryKey: ['input-requests'] });
+      void queryClient.invalidateQueries({ queryKey: ['workspace-waiting-questions', wsId] });
       // The same questions in the plan were answered too.
       void queryClient.invalidateQueries({ queryKey: planFileKey(wsId) });
     },

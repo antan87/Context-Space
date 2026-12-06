@@ -1,16 +1,15 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { AlertCircle, ArrowRight, Check, CheckCircle2, Circle, Copy, FileDiff, FolderGit2, ListChecks, Loader2, MoreVertical } from 'lucide-react';
+import { AlertCircle, ArrowRight, Check, CheckCircle2, Circle, Copy, FileDiff, FolderGit2, ListChecks, Loader2, MoreVertical, TriangleAlert } from 'lucide-react';
 import { safeCopyToClipboard } from '../../lib/clipboard.js';
 import { cn } from '../../lib/utils.js';
 import { InlinePlanMarkdown } from '../../components/InlinePlanMarkdown.js';
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from '../../design/index.js';
-import type { VerificationGateTelemetry } from '../cockpit/cockpitStore.js';
 import { useClockTick } from '../../lib/useClockTick.js';
 import { workspacePlanProgress } from '../plan/planLabels.js';
 import { focusOf, focusWord } from '../plan/focus.js';
 import { usePlanFile } from '../plan/planFile.js';
-import { verificationTitle, verificationText } from './workspaceStatus.js';
+import { verificationTitle, verificationText, type HeaderVerification } from './workspaceStatus.js';
 import { WarningDialog, useWorkspaceWarnings, type WorkspaceWarning } from './WorkspaceMarks.js';
 
 interface WorkspaceHeaderProps {
@@ -22,7 +21,9 @@ interface WorkspaceHeaderProps {
   mode: 'in-place' | 'worktree' | string;
   repoCount: number;
   changedFiles: number | null;
-  verification: VerificationGateTelemetry;
+  verification: HeaderVerification;
+  showProgressInCompact?: boolean;
+  showVerificationLabel?: boolean;
   /** Whether this workspace can warn (an archived one cannot). */
   warns?: boolean;
   /** The icons that matter most, such as opening in an editor. */
@@ -41,7 +42,7 @@ interface WorkspaceHeaderProps {
  * workspace lives, the next checkpoint, the changes, warnings that need action) is one press away in the menu, so the
  * board and the other panes start high. A warning puts a dot on the menu and a line in it.
  */
-export function WorkspaceHeader({ workspaceId, className, title, branchName, mode, repoCount, changedFiles, verification, warns = true, actions, menuItems, compact = false, nowLine = false }: WorkspaceHeaderProps) {
+export function WorkspaceHeader({ workspaceId, className, title, branchName, mode, repoCount, changedFiles, verification, warns = true, actions, menuItems, compact = false, nowLine = false, showProgressInCompact = false, showVerificationLabel = false }: WorkspaceHeaderProps) {
   const [copied, setCopied] = useState(false);
   const [shown, setShown] = useState<WorkspaceWarning | null>(null);
   const navigate = useNavigate();
@@ -74,7 +75,7 @@ export function WorkspaceHeader({ workspaceId, className, title, branchName, mod
     const observer = new ResizeObserver(measure);
     observer.observe(slot);
     return () => observer.disconnect();
-  }, [hasNow, done, compact, nowLine]);
+  }, [hasNow, done, compact, nowLine, showProgressInCompact]);
   const { warnings, dismiss } = useWorkspaceWarnings(workspaceId, warns);
   const place = `${mode === 'in-place' ? 'In place' : 'Worktree'} · ${repoCount} ${repoCount === 1 ? 'repository' : 'repositories'}`;
   const changes = changedFiles === null ? 'Unknown' : changedFiles === 0 ? 'None' : `${changedFiles} ${changedFiles === 1 ? 'file' : 'files'}`;
@@ -97,7 +98,7 @@ export function WorkspaceHeader({ workspaceId, className, title, branchName, mod
             {copied ? <Check aria-hidden="true" size={12} className="shrink-0 text-[var(--state-done)]" /> : <Copy aria-hidden="true" size={12} className="shrink-0 opacity-0 transition-opacity group-hover/branch:opacity-100 group-focus-visible/branch:opacity-100" />}
           </button>}
           {/* Where the task stands: one chip. On a phone the board says it. Dropped on the board while the Now line shows. */}
-          {!compact && !nowLine && (now || done) && <div ref={chipSlot} aria-label="Task status" role="group" className="@container hidden min-w-0 max-w-[28ch] grow basis-0 sm:flex">
+          {(!compact || (showProgressInCompact && done)) && !nowLine && (now || done) && <div ref={chipSlot} aria-label="Task status" role="group" className="@container hidden min-w-0 max-w-[28ch] grow basis-0 sm:flex">
             {now ? (
               <Link
                 to={`${base}/board`}
@@ -117,21 +118,26 @@ export function WorkspaceHeader({ workspaceId, className, title, branchName, mod
           </div>}
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
-          {!compact && (
+          {(!compact || showVerificationLabel) && status !== 'loading' && (
             <Link
               to={`${base}/board`}
               title={[verificationText(verification), verificationTitle(verification)].filter(Boolean).join(" · ")}
               aria-label={verificationText(verification)}
               className={cn(
-                'relative grid size-6 place-items-center rounded-md transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring',
-                status === 'pass' ? 'text-[var(--state-done)]' : status === 'fail' ? 'text-[var(--state-reopened)]' : status === 'running' ? 'text-[var(--state-ai)]' : 'text-muted-foreground',
+                'relative inline-flex min-h-6 min-w-6 shrink-0 items-center justify-center gap-1 rounded-md transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring',
+                status === 'stale' && 'text-warning-foreground',
+                status === 'pass' && 'text-[var(--state-done)]',
+                status === 'fail' && 'text-[var(--state-reopened)]',
+                status === 'running' && 'text-[var(--state-ai)]',
+                (status === 'idle' || status === 'unknown') && 'text-muted-foreground',
               )}
             >
-              {status === 'pass' ? <CheckCircle2 aria-hidden="true" size={14} />
+              {status === 'stale' ? <TriangleAlert aria-hidden="true" size={14} />
+                : status === 'pass' ? <CheckCircle2 aria-hidden="true" size={14} />
                 : status === 'fail' ? <AlertCircle aria-hidden="true" size={14} />
                   : status === 'running' ? <Loader2 aria-hidden="true" size={14} className="animate-spin" />
                     : <Circle aria-hidden="true" size={14} />}
-              <span className="sr-only">{verificationText(verification)}</span>
+              <span className={(status === 'stale' || status === 'unknown') && showVerificationLabel ? 'sr-only lg:not-sr-only lg:whitespace-nowrap lg:text-xs' : 'sr-only'}>{verificationText(verification)}</span>
             </Link>
           )}
           {actions}

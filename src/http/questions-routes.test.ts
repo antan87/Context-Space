@@ -26,6 +26,17 @@ describe('GET /api/workspace/:id/questions', () => {
     expect(await response.json()).toEqual({ answers: [] });
   });
 
+  it('reads waiting chat requests separately from the Board answers', async () => {
+    const ledger = path.join(root, '.contextspace');
+    await fs.mkdir(ledger);
+    const question = { id: 'q1', timestamp: new Date().toISOString(), harness: 'claude', message: 'Should paid invoices be voidable?' };
+    await fs.writeFile(path.join(ledger, 'chat.jsonl'), JSON.stringify({ ...question, author: 'agent', kind: 'input_request' }) + '\n');
+    const waiting = await app.request('/api/workspace/demo/questions?waiting=1');
+    expect(waiting.status).toBe(200);
+    expect(await waiting.json()).toEqual({ openQuestions: [question] });
+    expect(await (await app.request('/api/workspace/demo/questions')).json()).toEqual({ answers: [] });
+  });
+
   it('gives each answer with its parts and cards', async () => {
     await fs.mkdir(path.join(root, 'explain'));
     await fs.writeFile(path.join(root, 'explain', 'q.md'), '# Why?\n\nBecause.\n\n## Part\n\n```ts nowhere/a.ts:1-2\nx\n```\n');

@@ -1,3 +1,4 @@
+import { type ReviewOrigin } from './reviewHistory.js';
 import type { LineRange } from '../board/lineNotes.js';
 import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -106,7 +107,7 @@ export interface CodeSectionProps {
   /** Optional active Board area title for context. */
   area?: string;
   /** Where closing Review returns (`board` or `terminal`). */
-  returnTo?: 'board' | 'terminal';
+  returnTo?: ReviewOrigin;
   /** Navigates to a plan step on the Board and closes Review. */
   onOpenStep?: (step: CommitStepLink) => void;
   /** Grows with every request to open the window. A request for a commit opens Commits mode on it; any other leaves Commits for the working tree. */

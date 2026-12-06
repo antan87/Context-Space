@@ -1,6 +1,6 @@
 /** What the change listing says in numbers: pure, so the Board's button and card and the Code tree's total line all agree. */
 
-export interface ChangeFile { file: string; type: string; additions?: number; deletions?: number }
+export interface ChangeFile { file: string; type: string; additions?: number; deletions?: number; mtimeMs?: number }
 export interface ChangeRepo { repoName: string; repoPath: string; files: ChangeFile[]; error?: string }
 
 export interface RepoChangeSummary {

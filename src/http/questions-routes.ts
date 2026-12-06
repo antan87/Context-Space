@@ -1,5 +1,6 @@
 import type { Hono } from 'hono';
 
+import { listOpenInputRequests } from '../core/attention.js';
 import { readQuestions } from '../core/questions.js';
 
 type WorkspaceResolver = (id: string) => Promise<string | null>;
@@ -12,6 +13,8 @@ export function registerQuestionsRoutes(app: Hono, resolveWorkspace: WorkspaceRe
   app.get('/api/workspace/:id/questions', async (c) => {
     const workspacePath = await resolveWorkspace(c.req.param('id'));
     if (!workspacePath) return c.json({ error: 'Workspace not found.' }, 404);
+    // The summary reads unanswered chat questions without also loading the Board's saved explain/ answers.
+    if (c.req.query('waiting') === '1') return c.json({ openQuestions: await listOpenInputRequests(workspacePath) });
     return c.json({ answers: await readQuestions(workspacePath) });
   });
 }

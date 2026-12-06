@@ -159,10 +159,10 @@ test.describe('the chat is central, with other parts beside it', () => {
 
   });
 
-  test('"Open plan & sources" on the overview opens the Board with the plan in view and the focus inside it', async ({ page }) => {
+  test('"Open the Board" on the overview opens the Board with the plan in view and the focus inside it', async ({ page }) => {
     await page.route('**/api/workspace/*/plan', (route) => route.fulfill({ json: planFile({ checkpoints: [checkpoint('Cache invoice lookups', { steps: [step('Cache the totals')] })] }) }));
     await page.goto('/#/workspaces/alpha/overview');
-    await page.getByRole('button', { name: 'Open plan & sources' }).click();
+    await page.getByRole('button', { name: 'Open the Board' }).click();
     await expect(page).toHaveURL(/#\/workspaces\/alpha\/board$/);
     const board = page.getByRole('region', { name: 'Board', exact: true });
     await expect(board).toBeVisible();
@@ -173,7 +173,7 @@ test.describe('the chat is central, with other parts beside it', () => {
     })).toBe(true);
   });
 
-  test.describe('"Open plan & sources" when the Board was left in a deeper place', () => {
+  test.describe('"Open the Board" when the Board was left in a deeper place', () => {
     const planWithSteps = () => planFile({ checkpoints: [checkpoint('Cache invoice lookups', { steps: [step('Cache the totals'), step('Expire them on change')] })] });
     const focusInBoard = (page: Page) => page.evaluate(() => {
       const region = document.querySelector('[role="region"][aria-label="Board"]');
@@ -183,7 +183,7 @@ test.describe('the chat is central, with other parts beside it', () => {
     async function leaveAndPress(page: Page) {
       await destinations(page).getByRole('link', { name: 'Overview', exact: true }).click();
       await expect(page).toHaveURL(/#\/workspaces\/alpha\/overview$/);
-      await page.getByRole('button', { name: 'Open plan & sources' }).click();
+      await page.getByRole('button', { name: 'Open the Board' }).click();
       await expect(page).toHaveURL(/#\/workspaces\/alpha\/board$/);
     }
 
@@ -227,7 +227,7 @@ test.describe('the chat is central, with other parts beside it', () => {
       await page.route('**/api/workspace/*/plan', (route) => route.fulfill({ json: planWithSteps() }));
       for (const leave of ['rail', 'area'] as const) {
         await page.goto('/#/workspaces/alpha/overview');
-        await page.getByRole('button', { name: 'Open plan & sources' }).click();
+        await page.getByRole('button', { name: 'Open the Board' }).click();
         if (leave === 'rail') await destinations(page).getByRole('link', { name: 'Skills' }).click();
         else await page.locator('#board-overview button.board-area').first().click();
         await expect(leave === 'rail' ? page.getByRole('region', { name: 'Board', exact: true }) : page.locator('#board-area')).toBeHidden({ timeout: 100 }).catch(() => undefined);
@@ -247,7 +247,7 @@ test.describe('the chat is central, with other parts beside it', () => {
       await page.route('**/api/workspace/*/plan', (route) => route.fulfill({ json: planWithSteps() }));
       await page.goto('/#/workspaces/alpha/overview');
       await expect(chatOf(page).getByTestId('terminal-state')).toHaveText('Running');
-      await page.getByRole('button', { name: 'Open plan & sources' }).click();
+      await page.getByRole('button', { name: 'Open the Board' }).click();
       // A press in the chat, which the terminal answers by taking the keyboard.
       await chatOf(page).click({ position: { x: 60, y: 120 } });
       await chatOf(page).locator('textarea').first().focus();
@@ -259,7 +259,7 @@ test.describe('the chat is central, with other parts beside it', () => {
     test('a later visit to the Board is not pulled into the canvas by an earlier press', async ({ page }) => {
       await page.route('**/api/workspace/*/plan', (route) => route.fulfill({ json: planWithSteps() }));
       await page.goto('/#/workspaces/alpha/overview');
-      await page.getByRole('button', { name: 'Open plan & sources' }).click();
+      await page.getByRole('button', { name: 'Open the Board' }).click();
       await expect.poll(() => focusInBoard(page)).toBe(true);
       await destinations(page).getByRole('link', { name: 'Skills' }).click();
       await expect(page).toHaveURL(/#\/workspaces\/alpha\/skills$/);

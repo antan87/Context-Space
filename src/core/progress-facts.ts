@@ -12,12 +12,14 @@
 
 import { execa } from 'execa';
 
-import type { LifecycleStep, VerificationStatus, WorkspaceVerificationReport } from '../types.js';
+import type { LifecycleStep, RepoVerificationReport, VerificationStatus, WorkspaceVerificationReport } from '../types.js';
 import { gitStateFingerprint, reuseWhileGitStateIs } from '../utils/git-state.js';
+import { isGitRepo } from '../utils/git.js';
 import { getWorkspaceRepoPaths } from '../utils/multi-git.js';
 import { listOpenInputRequests, type InputRequest } from './attention.js';
 import { loadWorkspaceLifecycle } from './lifecycle.js';
 import { listRepositoryChanges } from './repository-changes.js';
+import { readVerificationSnapshot } from './verify.js';
 import { loadWorkspaceState } from './workspace-state.js';
 
 /** Where one milestone stands. Work loops back, so `reopened` is a state of its own. */
@@ -147,6 +149,22 @@ export interface LiveRepoState {
   dirty: boolean;
 }
 
+type RepoFreshness =
+  | { freshness: 'fresh' }
+  | { freshness: 'stale'; freshnessReason: 'commits' | 'files' | 'undone' }
+  | { freshness: 'unknown'; freshnessReason: 'head' };
+
+function describeRepoFreshness(
+  proof: RepoVerificationReport, current?: { headSha: string | null; dirty?: boolean; contentTree?: string },
+): RepoFreshness {
+  if (!current?.headSha || !proof.headSha) return { freshness: 'unknown', freshnessReason: 'head' };
+  if (current.headSha !== proof.headSha && (!proof.contentTree || current.contentTree !== proof.contentTree)) {
+    return { freshness: 'stale', freshnessReason: 'commits' };
+  }
+  if (proof.clean && current.dirty) return { freshness: 'stale', freshnessReason: 'files' };
+  return { freshness: 'fresh' };
+}
+
 /**
  * The last workspace verification, and whether the code still matches it. A
  * proof is stale once HEAD moved, or once a repository that was clean when
@@ -160,14 +178,11 @@ export function describeVerification(
   if (!report) return { status: 'never', freshness: 'unknown' };
   let freshness: VerificationFact['freshness'] = report.repos.length === 0 ? 'unknown' : 'fresh';
   for (const proof of report.repos) {
-    const now = live.find((repo) => repo.repoName === proof.repoName);
-    if (!now || !now.headSha) {
-      if (freshness === 'fresh') freshness = 'unknown';
-      continue;
-    }
-    if (now.headSha !== proof.headSha || (proof.clean && now.dirty)) return {
+    const comparison = describeRepoFreshness(proof, live.find((repo) => repo.repoName === proof.repoName));
+    if (comparison.freshness === 'stale') return {
       status: report.overallStatus, verifiedAt: report.verifiedAt, durationMs: report.durationMs, freshness: 'stale',
     };
+    if (comparison.freshness === 'unknown') freshness = 'unknown';
   }
   return { status: report.overallStatus, verifiedAt: report.verifiedAt, durationMs: report.durationMs, freshness };
 }
@@ -184,6 +199,28 @@ function shortReason(error: unknown): string {
 async function headOf(repoPath: string): Promise<string | null> {
   return reuseWhileGitStateIs(repoPath, 'progress:head', await gitStateFingerprint(repoPath), () =>
     execa('git', ['rev-parse', 'HEAD'], { cwd: repoPath }).then((result) => result.stdout.trim()).catch(() => null));
+}
+
+/** Compare tested content for Overview. The client also checks the listing for new edits. */
+export async function describeRepoVerification(proof: RepoVerificationReport, repoPath?: string): Promise<RepoFreshness> {
+  if (!repoPath || repoPath !== proof.repoPath || !(await isGitRepo(repoPath))) return describeRepoFreshness(proof);
+  const headSha = await headOf(repoPath);
+  if (!headSha || !proof.headSha) return describeRepoFreshness(proof, { headSha });
+  const moved = headSha !== proof.headSha;
+  if (moved ? !proof.contentTree : proof.clean) return describeRepoFreshness(proof, { headSha });
+
+  const testedPaths = proof.dirtyFiles ?? [];
+  const changesUndone = (paths: readonly string[]) => {
+    const currentPaths = new Set(paths);
+    return currentPaths.size === 0 || testedPaths.some(file => !currentPaths.has(file));
+  };
+  const snapshot = await readVerificationSnapshot(repoPath, headSha, paths =>
+    Boolean(proof.contentTree && (moved || changesUndone(paths)))).catch(() => undefined);
+  if (!snapshot) return describeRepoFreshness(proof);
+  if (!moved && changesUndone(snapshot.dirtyFiles) && (!proof.contentTree || snapshot.contentTree !== proof.contentTree)) {
+    return { freshness: 'stale', freshnessReason: 'undone' };
+  }
+  return describeRepoFreshness(proof, { headSha, contentTree: snapshot.contentTree });
 }
 
 /**

@@ -21,7 +21,6 @@ const DIRECT_UI = {
 // Remove a file from this list when it moves to design/index. Never add one.
 export const LEGACY_UI_IMPORTERS = [
   'src/app/UpdateNotice.tsx',
-  'src/components/AddRepoPicker.tsx',
   'src/components/ArchiveWorkspaceDialog.tsx',
   'src/components/DeleteWorkspaceDialog.tsx',
   'src/components/Diagram.tsx',

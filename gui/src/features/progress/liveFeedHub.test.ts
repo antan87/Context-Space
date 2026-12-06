@@ -211,12 +211,12 @@ describe('liveFeedHub', () => {
     expect(fake.closed).toBe(0);
   });
 
-  it('invalidates recentCommitsKey without triggering progressFacts when a commits event arrives', () => {
+  it('refreshes commits and lifecycle freshness without triggering progress facts when a commits event arrives', () => {
     listen();
     fake.live({ type: 'commits', timestamp: '2026-10-23T10:00:00.000Z' } as unknown as LiveEvent);
-    expect(invalidated).toEqual([recentCommitsKey('demo'), newsKey('demo')]);
+    expect(invalidated).toEqual([recentCommitsKey('demo'), newsKey('demo'), ['workspace-lifecycle', 'demo']]);
     vi.advanceTimersByTime(REFRESH_DELAY_MS);
-    expect(invalidated).toEqual([recentCommitsKey('demo'), newsKey('demo')]);
+    expect(invalidated).toEqual([recentCommitsKey('demo'), newsKey('demo'), ['workspace-lifecycle', 'demo']]);
   });
 
   it('reads the Workspace files listing again on a files event, once for a burst, and nothing else', () => {

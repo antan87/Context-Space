@@ -1,9 +1,7 @@
 import { useMemo, useState } from 'react';
 import { FolderOpen, GitBranch, Plus, Search } from 'lucide-react';
 import type { RepoInfo } from '../types.js';
-import { Input } from './ui/input.js';
-import { Button } from './ui/button.js';
-import { Popover, PopoverTrigger, PopoverPopup } from './ui/popover.js';
+import { Button, Input, Popover, PopoverTrigger, PopoverPopup } from '../design/index.js';
 import { desktopFolderPicker } from '../features/setup/setupApi.js';
 
 /** The content inside the AddRepo popover menu. */
@@ -82,7 +80,7 @@ export function AddRepoPopupContent({
                   onAdd(chosen);
                 }
               }}
-              className="h-6 text-[11px] gap-1 px-2 text-muted-foreground hover:text-foreground cursor-pointer"
+              className="h-6 text-xs gap-1 px-2 text-muted-foreground hover:text-foreground cursor-pointer"
             >
               <FolderOpen size={12} />
               <span>Browse folder…</span>
@@ -145,10 +143,12 @@ export function AddRepoPopupContent({
 /** A searchable popover for attaching another repository to a workspace. */
 export function AddRepoPicker({
   repos,
+  label = 'Add repository',
   disabled,
   onAdd,
 }: {
   repos: RepoInfo[];
+  label?: string;
   disabled?: boolean;
   onAdd: (repoPath: string) => void;
 }) {
@@ -165,13 +165,13 @@ export function AddRepoPicker({
     >
       <PopoverTrigger
         render={
-          <Button variant="outline" size="sm" disabled={disabled} className="h-8 text-xs text-muted-foreground gap-1.5 cursor-pointer">
-            <Plus size={14} /> Add repository
+          <Button variant="outline" size="sm" disabled={disabled} className="text-xs gap-1.5 shadow-none">
+            <Plus size={14} aria-hidden="true" /> {label}
           </Button>
         }
       />
 
-      <PopoverPopup align="end" className="w-[340px]" viewportClassName="p-0">
+      <PopoverPopup align="end" className="w-[340px] max-w-[calc(100vw-24px)]" viewportClassName="p-0">
         <AddRepoPopupContent
           repos={repos}
           query={query}

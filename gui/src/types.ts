@@ -750,12 +750,20 @@ export interface WorkspaceVerificationReport {
     repoName: string;
     status: WorkspaceVerificationReport['overallStatus'];
     command: string;
+    dirtyFiles?: string[];
+    deletedFiles?: string[];
+    verifiedAt?: string;
     exitCode: number | null;
     stdout?: string;
     stderr?: string;
     error?: string;
   }>;
 }
+
+export type WorkspaceRepoVerification = WorkspaceVerificationReport['repos'][number] & {
+  freshness: 'fresh' | 'stale' | 'unknown';
+  freshnessReason?: 'commits' | 'files' | 'undone' | 'head';
+};
 
 export interface WorkDocument {
   id: string;
@@ -1002,6 +1010,7 @@ export interface ChangedFileEntry {
   type?: string;
   additions?: number;
   deletions?: number;
+  mtimeMs?: number;
 }
 
 export interface RepoChangeListing {
