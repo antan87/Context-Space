@@ -7,6 +7,139 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { execa } from 'execa';
 import { gitStateFingerprint, reuseWhileGitStateIs } from './git-state.js';
+import { slugify } from './slug.js';
+
+/** Ensures `BatchMode=yes` is present on an SSH command string without dropping existing flags. */
+export function withBatchModeSsh(command: string): string {
+  const trimmed = command.trim();
+  if (!trimmed) return 'ssh -o BatchMode=yes';
+  const replaced = trimmed.replace(/\bBatchMode\s*=\s*(?:no|ask)\b/gi, 'BatchMode=yes');
+  if (/\bBatchMode\s*=\s*yes\b/i.test(replaced)) return replaced;
+  return `${replaced} -o BatchMode=yes`;
+}
+
+/**
+ * Builds non-interactive git fetch environment variables and `-c` config arguments so
+ * automated or `--yes` fetches never block on terminal prompts, credential managers,
+ * askpass dialogs, or interactive SSH host/passphrase prompts.
+ */
+export async function buildNonInteractiveGitFetch(
+  repoPath: string,
+): Promise<{ env: Record<string, string | undefined>; configArgs: string[] }> {
+  const env: Record<string, string | undefined> = {
+    ...process.env,
+    GIT_TERMINAL_PROMPT: '0',
+    GCM_INTERACTIVE: 'never',
+    GIT_ASKPASS: '',
+    SSH_ASKPASS_REQUIRE: 'never',
+  };
+
+  const sshConfigArgs: string[] = [];
+  if (env.GIT_SSH_COMMAND?.trim()) {
+    env.GIT_SSH_COMMAND = withBatchModeSsh(env.GIT_SSH_COMMAND);
+  } else {
+    try {
+      const coreSsh = await execa('git', ['--no-optional-locks', 'config', '--get', 'core.sshCommand'], {
+        cwd: repoPath,
+        reject: false,
+        timeout: 5_000,
+        stdin: 'ignore',
+        env: { ...env, GIT_NO_LAZY_FETCH: '1' },
+      });
+      if (coreSsh.exitCode === 0 && coreSsh.stdout.trim()) {
+        sshConfigArgs.push('-c', `core.sshCommand=${withBatchModeSsh(coreSsh.stdout.trim())}`);
+      } else if (!env.GIT_SSH?.trim()) {
+        // Only default to ssh BatchMode when no custom GIT_SSH executable is configured.
+        env.GIT_SSH_COMMAND = 'ssh -o BatchMode=yes';
+      }
+    } catch {
+      if (!env.GIT_SSH?.trim()) {
+        env.GIT_SSH_COMMAND = 'ssh -o BatchMode=yes';
+      }
+    }
+  }
+
+  return {
+    env,
+    configArgs: [
+      '-c',
+      'credential.interactive=never',
+      '-c',
+      'http.lowSpeedLimit=1000',
+      '-c',
+      'http.lowSpeedTime=20',
+      ...sshConfigArgs,
+    ],
+  };
+}
+
+/** Resolves a path to its canonical realpath when it exists on disk, falling back to `path.resolve`. */
+export async function canonicalizePath(targetPath: string): Promise<string> {
+  const resolved = path.resolve(targetPath);
+  try {
+    const real = await fs.realpath(resolved);
+    return typeof real === 'string' && real.length > 0 ? real : resolved;
+  } catch {
+    return resolved;
+  }
+}
+
+/**
+ * Returns a comparison key for a canonical filesystem path.
+ * Normalizes case on Windows and macOS where filesystems are case-insensitive by default.
+ */
+export function pathIdentityKey(canonicalPath: string): string {
+  const resolved = path.resolve(canonicalPath);
+  return process.platform === 'win32' || process.platform === 'darwin'
+    ? resolved.toLowerCase()
+    : resolved;
+}
+
+/**
+ * Verifies that `repoPath` is an existing directory AND the actual top-level root of a Git
+ * repository (not a plain non-git folder and not a subdirectory nested inside another checkout).
+ *
+ * @returns The canonical realpath of the repository root.
+ */
+export async function assertGitRepoRoot(repoPath: string): Promise<string> {
+  const resolved = path.resolve(repoPath);
+  let stat: import('node:fs').Stats;
+  try {
+    stat = await fs.stat(resolved);
+  } catch {
+    throw new Error(`Repository not found at ${resolved}.`);
+  }
+  if (!stat.isDirectory()) {
+    throw new Error(`Repository path is not a directory: ${resolved}.`);
+  }
+
+  const canonical = await fs.realpath(resolved);
+  const res = await execa('git', ['--no-optional-locks', 'rev-parse', '--show-toplevel'], {
+    cwd: canonical,
+    reject: false,
+    stdin: 'ignore',
+    stripFinalNewline: false,
+    timeout: 5_000,
+    env: {
+      ...process.env,
+      GIT_TERMINAL_PROMPT: '0',
+      GCM_INTERACTIVE: 'never',
+      GIT_ASKPASS: '',
+    },
+  });
+  const rawTopLevel = res.stdout.replace(/\r?\n$/, '');
+  if (res.exitCode !== 0 || !rawTopLevel) {
+    throw new Error(`Path "${resolved}" is not a git repository.`);
+  }
+
+  const topLevel = await canonicalizePath(rawTopLevel);
+  if (pathIdentityKey(topLevel) !== pathIdentityKey(canonical)) {
+    throw new Error(
+      `Path "${resolved}" is inside another git repository (${topLevel}), not a repository root.`,
+    );
+  }
+  return canonical;
+}
 
 /**
  * Checks whether the given directory is a git repository
@@ -189,6 +322,69 @@ export async function listBranches(repoPath: string): Promise<RepoBranches> {
  * @returns `true` if the branch name is valid.
  */
 const WINDOWS_RESERVED_DEVICE_NAMES = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
+const WINDOWS_ILLEGAL_SEGMENT_CHARS = /[<>:"/\\|?*\x00-\x1f\x7f]/;
+
+/**
+ * Maximum number of `/`-separated segments in a workspace ID (e.g. `user/alice/work`).
+ * Kept in lockstep with `listWorkspaces` scan depth (`MAX_WORKSPACE_ID_SEGMENTS + 1`).
+ */
+export const MAX_WORKSPACE_ID_SEGMENTS = 3;
+
+/** Validates a single cross-platform directory component for a workspace path. */
+export function isValidWorkspaceSegment(segment: string): boolean {
+  if (!segment || segment === '.' || segment === '..') return false;
+  if (segment.startsWith('.') || segment.endsWith('.') || segment.startsWith(' ') || segment.endsWith(' ')) {
+    return false;
+  }
+  if (WINDOWS_ILLEGAL_SEGMENT_CHARS.test(segment)) return false;
+  if (WINDOWS_RESERVED_DEVICE_NAMES.test(segment)) return false;
+  return true;
+}
+
+/**
+ * Validates a user-supplied branch or workspace name against both Git ref rules (worktree mode)
+ * and cross-platform filesystem + workspace discovery rules (worktree and in-place modes).
+ */
+export function validateWorkspaceId(
+  rawName: string,
+  mode: 'worktree' | 'in-place',
+): { workspaceId: string; branchName: string } {
+  const trimmed = rawName.trim();
+  if (!trimmed) {
+    throw new Error('Branch / workspace name cannot be empty.');
+  }
+
+  if (mode === 'in-place') {
+    const slug = slugify(trimmed);
+    if (!slug) {
+      throw new Error('Workspace name needs at least one letter or digit.');
+    }
+    if (!isValidWorkspaceSegment(slug)) {
+      throw new Error(
+        `Invalid workspace name "${trimmed}" (resolves to reserved or unsafe directory name "${slug}").`,
+      );
+    }
+    return { workspaceId: slug, branchName: slug };
+  }
+
+  if (/\s/.test(trimmed) || !isValidBranchName(trimmed)) {
+    throw new Error(`Invalid git branch name "${trimmed}". Avoid spaces and invalid git ref characters.`);
+  }
+  const segments = trimmed.split('/');
+  if (segments.length > MAX_WORKSPACE_ID_SEGMENTS) {
+    throw new Error(
+      `Workspace branch name "${trimmed}" has too many "/" segments (maximum ${MAX_WORKSPACE_ID_SEGMENTS}).`,
+    );
+  }
+  for (const segment of segments) {
+    if (!isValidWorkspaceSegment(segment)) {
+      throw new Error(
+        `Invalid workspace directory name "${segment}" in "${trimmed}". Avoid reserved names and filesystem-forbidden characters (< > : " / \\ | ? *).`,
+      );
+    }
+  }
+  return { workspaceId: trimmed, branchName: trimmed };
+}
 
 export function isValidBranchName(name: string): boolean {
   if (!name || name.length === 0) {

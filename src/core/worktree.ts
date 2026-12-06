@@ -4,7 +4,7 @@
  */
 
 import { execa } from 'execa';
-import { isValidBranchName } from '../utils/git.js';
+import { buildNonInteractiveGitFetch, isValidBranchName } from '../utils/git.js';
 import { resolveTrackingBranch, fastForwardBranch } from '../utils/repo-freshness.js';
 
 /** Result of creating a worktree. */
@@ -81,10 +81,12 @@ export async function createWorktree(
   } else if (hasRemote && remoteName) {
     // Fetching only moves remote-tracking refs, never the user's checkout, so
     // the new branch still starts from the current remote base.
-    await execa('git', ['fetch', remoteName], {
+    const { env, configArgs } = await buildNonInteractiveGitFetch(repoPath);
+    await execa('git', [...configArgs, 'fetch', remoteName], {
       cwd: repoPath,
       timeout: 60_000,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+      stdin: 'ignore',
+      env,
     }).catch(() => {
       // Offline: fall back to the last fetched remote base.
     });

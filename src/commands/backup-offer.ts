@@ -10,18 +10,21 @@ import { input } from '@inquirer/prompts';
 
 import { addWorkspaceRemote } from '../core/workspace-git.js';
 import { CLI_NAME } from '../core/constants.js';
+import { checkInteractiveTty, type TtyStreams } from '../utils/interactive-tty.js';
 
 export interface BackupOfferOptions {
   /** Skip the offer (for example the quick-fix flow, which is meant to be fast). */
   skip?: boolean;
-  /** Whether a person is at the keyboard. Defaults to whether stdin is a terminal. */
+  /** Whether a person is at the keyboard. Defaults to checking interactive TTY streams + non-zero size. */
   interactive?: boolean;
+  /** Optional TTY stream seam for testing. */
+  tty?: TtyStreams;
   /** Asks the question and returns the answer. Defaults to an interactive prompt. */
   ask?: (message: string) => Promise<string>;
 }
 
 export async function offerBackupRemote(workspacePath: string, options: BackupOfferOptions = {}): Promise<'added' | 'declined' | 'skipped' | 'failed'> {
-  const interactive = options.interactive ?? Boolean(process.stdin.isTTY);
+  const interactive = options.interactive ?? checkInteractiveTty(options.tty).ok;
   if (options.skip || !interactive) return 'skipped';
 
   const ask = options.ask ?? ((message: string) => input({ message, default: '' }));

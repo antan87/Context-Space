@@ -16,8 +16,9 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
 import type { AIAssistant, Feature, NexusFlowConfig } from '../types.js';
-import { defaultWorkspaceHarnesses } from '../harnesses/registry.js';
+import { defaultWorkspaceHarnesses, HARNESS_IDS } from '../harnesses/registry.js';
 import {
+  assertSafeWorkspaceTarget,
   loadFeatureConfig,
   isolateWorkspaceRepo,
   listWorkspaces,
@@ -25,6 +26,10 @@ import {
   resolveRepoInfos,
 } from '../core/workspace.js';
 import { resolveFeatureRepoPath } from '../utils/feature.js';
+import { scanForRepos } from '../core/scanner.js';
+import { filterEligibleRepos } from '../commands/add-repo.js';
+import { validateWorkspaceId } from '../utils/git.js';
+import { resolveAndDedupeRepoSpecs } from '../utils/repo-resolver.js';
 import { syncWorkspace } from '../core/sync.js';
 import { getWorkspaceStatusReport } from '../core/status.js';
 import { getWorkspaceDiffReport } from '../core/diff.js';
@@ -777,9 +782,52 @@ export const tools: NexusFlowTool[] = [
     },
   },
   {
+    name: 'list_available_repos',
+    description:
+      `List git repositories found in the configured repos folder (excluding repos already in the current workspace). Read-only. Use this in a repo-less or partial workspace to check whether a repository mentioned in conversation exists before suggesting \`${CLI_NAME} add-repo <name>\`.`,
+    annotations: { readOnlyHint: true },
+    inputSchema: { type: 'object', properties: { ...workspaceIdProp } },
+    handler: async (_args, ctx) => {
+      try {
+        const scanned = await scanForRepos(ctx.config.devDir, ctx.config.scanDepth);
+        let available = scanned;
+        if (ctx.workspacePath) {
+          const feature = await loadFeatureConfig(ctx.workspacePath).catch(() => null);
+          if (feature) {
+            available = await filterEligibleRepos(scanned, feature);
+          }
+        }
+        const entries = available.map((repo) => {
+          const exactPath = path.resolve(repo.path);
+          return {
+            name: repo.name,
+            path: exactPath,
+            defaultBranch: repo.defaultBranch,
+            // Structured argv avoids shell evaluation/interpolation across POSIX, PowerShell, and cmd.exe.
+            suggestedArg: exactPath,
+            suggestedCommand: {
+              command: CLI_NAME,
+              args: ['add-repo', '--', exactPath],
+            },
+          };
+        });
+        const first = entries[0];
+        return json({
+          devDir: ctx.config.devDir,
+          repos: entries,
+          instruction: first
+            ? `If the conversation names one of these repositories, ask the user before adding it (for example: "That sounds like ${first.name} — want me to add it?"), then invoke \`${CLI_NAME}\` with the repo's \`suggestedCommand.args\` (passing the exact \`path\` as a single argument without shell interpolation).`
+            : `No additional git repositories found in ${ctx.config.devDir}.`,
+        });
+      } catch (error) {
+        return errorResult(`Error listing available repos: ${toErrorMessage(error)}`);
+      }
+    },
+  },
+  {
     name: 'create_workspace',
     description:
-      `Create a new multi-repo ${BRAND_NAME} workspace with git worktrees or in-place mode. Automatically scaffolds the workspace, configures editor/MCP files, generates context documents, and initializes git worktrees.`,
+      `Create a new ${BRAND_NAME} workspace (with zero, one, or multiple repos) in worktree or in-place mode. Automatically scaffolds the workspace, configures editor/MCP files, generates context documents, and initializes git worktrees when repos are provided.`,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     inputSchema: {
       type: 'object',
@@ -787,13 +835,12 @@ export const tools: NexusFlowTool[] = [
         branchName: {
           type: 'string',
           minLength: 1,
-          description: 'The feature branch name and workspace folder name (e.g. feat/user-auth)',
+          description: 'The feature branch name (worktree mode) or workspace name (in-place mode), e.g. feat/user-auth',
         },
         repos: {
           type: 'array',
           items: { type: 'string' },
-          minItems: 1,
-          description: 'List of repository directory names or paths to include',
+          description: `Optional list of repository directory names (in devDir) or paths to include. Omit or pass [] to start a repo-less workspace (add repos later with \`${CLI_NAME} add-repo\`).`,
         },
         mode: {
           type: 'string',
@@ -810,37 +857,74 @@ export const tools: NexusFlowTool[] = [
           description: 'Assistant configurations to initialize (e.g. ["claude", "codex", "antigravity"]).',
         },
       },
-      required: ['branchName', 'repos'],
+      required: ['branchName'],
     },
     handler: async (args, ctx) => {
       try {
-        const branchName = String(args.branchName || '').trim();
-        if (!branchName) return errorResult('branchName is required.');
-        const rawRepos = Array.isArray(args.repos) ? (args.repos as string[]) : [];
-        if (rawRepos.length === 0) return errorResult('At least one repo is required.');
+        const rawBranch = typeof args.branchName === 'string' ? args.branchName.trim() : '';
+        if (!rawBranch) return errorResult('branchName is required.');
+        if (args.mode !== undefined && args.mode !== 'worktree' && args.mode !== 'in-place') {
+          return errorResult('mode must be "worktree" or "in-place".');
+        }
         const mode = (args.mode === 'in-place' ? 'in-place' : 'worktree') as 'worktree' | 'in-place';
         const inPlace = mode === 'in-place';
-        const description = args.description ? String(args.description) : branchName;
-        const assistants = (Array.isArray(args.assistants)
-          ? args.assistants
-          : defaultWorkspaceHarnesses()) as AIAssistant[];
+        let workspaceId: string;
+        let branchName: string;
+        try {
+          const validated = validateWorkspaceId(rawBranch, mode);
+          workspaceId = validated.workspaceId;
+          branchName = validated.branchName;
+        } catch (validationError) {
+          return errorResult(toErrorMessage(validationError));
+        }
 
-        // Resolve repos against devDir
-        const resolvedRepoPaths: string[] = [];
-        for (const r of rawRepos) {
-          const trimmed = String(r).trim();
-          const candidatePath = path.isAbsolute(trimmed) ? trimmed : path.join(ctx.config.devDir, trimmed);
-          try {
-            await fs.access(candidatePath);
-            resolvedRepoPaths.push(candidatePath);
-          } catch {
-            return errorResult(`Repository not found at ${candidatePath}`);
+        if (args.repos !== undefined && !Array.isArray(args.repos)) {
+          return errorResult('repos must be an array of repository names or paths when provided.');
+        }
+        const rawRepos: string[] = [];
+        if (Array.isArray(args.repos)) {
+          for (const entry of args.repos) {
+            if (typeof entry !== 'string' || !entry.trim()) {
+              return errorResult('Each entry in repos must be a non-empty string.');
+            }
+            rawRepos.push(path.isAbsolute(entry) ? entry : entry.trim());
           }
         }
 
-        const repoInfos = await resolveRepoInfos(resolvedRepoPaths);
-        const workspaceId = branchName;
-        const workspacePath = path.join(ctx.config.workspacesDir, workspaceId);
+        if (args.assistants !== undefined && !Array.isArray(args.assistants)) {
+          return errorResult('assistants must be an array of assistant IDs when provided.');
+        }
+        let assistants: AIAssistant[];
+        if (Array.isArray(args.assistants)) {
+          const known = new Set<string>(HARNESS_IDS);
+          const normalized: AIAssistant[] = [];
+          for (const entry of args.assistants) {
+            if (typeof entry !== 'string' || !known.has(entry.trim().toLowerCase())) {
+              return errorResult(`Unknown assistant ${JSON.stringify(entry)}. Available: ${HARNESS_IDS.join(', ')}.`);
+            }
+            normalized.push(entry.trim().toLowerCase() as AIAssistant);
+          }
+          assistants = normalized;
+        } else {
+          assistants = defaultWorkspaceHarnesses() as AIAssistant[];
+        }
+
+        const description = args.description !== undefined ? String(args.description) : branchName;
+
+        // Resolve optional repos with shared canonical validation & deduplication
+        const { paths: resolvedRepoPaths } = rawRepos.length > 0
+          ? await resolveAndDedupeRepoSpecs(rawRepos, {
+              devDir: ctx.config.devDir,
+              scanDepth: ctx.config.scanDepth,
+              allowCwdFallback: false,
+            })
+          : { paths: [] };
+
+        const repoInfos = resolvedRepoPaths.length > 0 ? await resolveRepoInfos(resolvedRepoPaths) : [];
+        const workspacePath = await assertSafeWorkspaceTarget(
+          ctx.config.workspacesDir,
+          path.resolve(ctx.config.workspacesDir, workspaceId),
+        );
 
         const feature: Feature = {
           id: workspaceId,
@@ -857,9 +941,21 @@ export const tools: NexusFlowTool[] = [
         };
 
         let databaseNote = '';
-        await createWorkspace(feature, repoInfos, undefined, { onNote: (note) => { databaseNote = ` ${note}`; } });
-        await refreshWorkspace(workspacePath);
+        await createWorkspace(feature, repoInfos, undefined, {
+          workspacesDir: ctx.config.workspacesDir,
+          onNote: (note) => { databaseNote = ` ${note}`; },
+        });
+        try {
+          await refreshWorkspace(workspacePath);
+        } catch (refreshError) {
+          return errorResult(
+            `Workspace was created at '${workspacePath}', but context generation failed: ${toErrorMessage(refreshError)}. Run \`refresh_context\` or \`${CLI_NAME} refresh\` inside the workspace to retry.`,
+          );
+        }
 
+        const repoLessNote = repoInfos.length === 0
+          ? ` No repositories attached yet — add one later with \`${CLI_NAME} add-repo <name-or-path>\`.`
+          : '';
         return json({
           id: workspaceId,
           workspacePath,
@@ -867,7 +963,7 @@ export const tools: NexusFlowTool[] = [
           mode,
           repos: feature.repos,
           status: 'created',
-          instruction: `Workspace created at '${workspacePath}'. Context files and MCP configs generated successfully.${databaseNote}`,
+          instruction: `Workspace created at '${workspacePath}'. Context files and MCP configs generated successfully.${repoLessNote}${databaseNote}`,
         });
       } catch (error) {
         return errorResult(`Error creating workspace: ${toErrorMessage(error)}`);
@@ -1380,6 +1476,7 @@ export const ROLE_TOOL_PERMISSIONS: Record<AgentRole, string[]> = {
     'get_service_logs',
     'list_workspaces',
     'list_repos',
+    'list_available_repos',
     'preview_archive',
     'read_workroom',
     'search_knowledge',
@@ -1400,6 +1497,7 @@ export const ROLE_TOOL_PERMISSIONS: Record<AgentRole, string[]> = {
     'get_service_logs',
     'list_workspaces',
     'list_repos',
+    'list_available_repos',
     'preview_archive',
     'read_workroom',
     'search_knowledge',
@@ -1420,6 +1518,7 @@ export const ROLE_TOOL_PERMISSIONS: Record<AgentRole, string[]> = {
     'get_service_logs',
     'list_workspaces',
     'list_repos',
+    'list_available_repos',
     'sync_workspace',
     'search_knowledge',
     'read_workroom_stream',

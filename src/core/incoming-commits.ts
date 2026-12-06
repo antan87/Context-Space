@@ -11,7 +11,8 @@ import { execFile } from 'node:child_process';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { execa } from 'execa';
-import { isGitRepo } from '../utils/git.js';
+import { buildNonInteractiveGitFetch, isGitRepo, withBatchModeSsh } from '../utils/git.js';
+export { withBatchModeSsh };
 import { getWorkspaceRepoPaths } from '../utils/multi-git.js';
 import { buildCommitUrl, extractRemoteHost, forgeKind, formatRemoteRepo, parseRemoteUrl, resolvePreferredRemoteUrl, type ForgeKind, type ParsedRemote } from '../utils/pr.js';
 import { DETAILED_COMMIT_FORMAT, parseDetailedCommitLog } from './commit-log-format.js';
@@ -270,14 +271,6 @@ function isMissingRemoteRefError(stderr: string): boolean {
   return /couldn't find remote ref\b/i.test(stderr);
 }
 
-/** Ensures `BatchMode=yes` is present on an SSH command string without dropping existing flags. */
-export function withBatchModeSsh(command: string): string {
-  const trimmed = command.trim();
-  if (!trimmed) return 'ssh -o BatchMode=yes';
-  const replaced = trimmed.replace(/\bBatchMode\s*=\s*(?:no|ask)\b/gi, 'BatchMode=yes');
-  if (/\bBatchMode\s*=\s*yes\b/i.test(replaced)) return replaced;
-  return `${replaced} -o BatchMode=yes`;
-}
 
 async function runReadGit(
   cwd: string,
@@ -501,34 +494,10 @@ async function runSingleFetch(
     return { outcome: 'no-upstream', detail: 'Upstream ref is not a branch' };
   }
 
-  const env: Record<string, string | undefined> = {
-    ...process.env,
-    GIT_TERMINAL_PROMPT: '0',
-    GCM_INTERACTIVE: 'never',
-    GIT_ASKPASS: '',
-    SSH_ASKPASS_REQUIRE: 'never',
-  };
-
-  const sshConfigArgs: string[] = [];
-  if (env.GIT_SSH_COMMAND?.trim()) {
-    env.GIT_SSH_COMMAND = withBatchModeSsh(env.GIT_SSH_COMMAND);
-  } else {
-    const coreSsh = await runReadGit(repoPath, ['config', '--get', 'core.sshCommand']);
-    if (coreSsh.ok && coreSsh.stdout.trim()) {
-      sshConfigArgs.push('-c', `core.sshCommand=${withBatchModeSsh(coreSsh.stdout.trim())}`);
-    } else {
-      env.GIT_SSH_COMMAND = 'ssh -o BatchMode=yes';
-    }
-  }
+  const { env, configArgs } = await buildNonInteractiveGitFetch(repoPath);
 
   const args = [
-    '-c',
-    'credential.interactive=never',
-    '-c',
-    'http.lowSpeedLimit=1000',
-    '-c',
-    'http.lowSpeedTime=20',
-    ...sshConfigArgs,
+    ...configArgs,
     'fetch',
     '--quiet',
     '--no-tags',

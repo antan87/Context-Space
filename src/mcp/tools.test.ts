@@ -1,7 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import * as path from 'node:path';
 import { findTool, enabledTools } from './tools.js';
 import * as workspace from '../core/workspace.js';
+import * as scanner from '../core/scanner.js';
 import * as refresh from '../core/refresh.js';
+import * as repoResolver from '../utils/repo-resolver.js';
 import * as fs from 'node:fs/promises';
 import type { NexusFlowConfig } from '../types.js';
 import * as workroomManager from '../workrooms/manager.js';
@@ -10,7 +13,15 @@ import * as verifyCore from '../core/verify.js';
 import * as skillsCatalog from '../utils/skills-catalog.js';
 
 vi.mock('../core/workspace.js');
+vi.mock('../core/scanner.js');
 vi.mock('../core/refresh.js');
+vi.mock('../utils/repo-resolver.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../utils/repo-resolver.js')>();
+  return {
+    ...actual,
+    resolveAndDedupeRepoSpecs: vi.fn(),
+  };
+});
 vi.mock('node:fs/promises');
 vi.mock('../workrooms/manager.js');
 vi.mock('../core/status.js');
@@ -28,12 +39,17 @@ const mockConfig: NexusFlowConfig = {
 describe('MCP tools', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(workspace.assertSafeWorkspaceTarget).mockImplementation(async (_root, target) => path.resolve(target));
+    vi.mocked(repoResolver.resolveAndDedupeRepoSpecs).mockImplementation(async (specs, options) => ({
+      paths: specs.map((s) => (path.isAbsolute(s) ? s : path.join(options.devDir, s))),
+    }));
   });
 
   it('registers all Phase 2 workspace lifecycle tools', () => {
     expect(findTool('create_workspace')).toBeDefined();
     expect(findTool('list_workspaces')).toBeDefined();
     expect(findTool('list_repos')).toBeDefined();
+    expect(findTool('list_available_repos')).toBeDefined();
     expect(findTool('isolate_repo')).toBeDefined();
     expect(findTool('get_service_logs')).toBeDefined();
   });
@@ -49,6 +65,7 @@ describe('MCP tools', () => {
     expect(readonlyNames).toContain('get_workspace_diff');
     expect(readonlyNames).toContain('list_workspaces');
     expect(readonlyNames).toContain('list_repos');
+    expect(readonlyNames).toContain('list_available_repos');
     expect(readonlyNames).toContain('preview_archive');
     expect(readonlyNames).not.toContain('archive_workspace');
     expect(readonlyNames).not.toContain('create_workspace');
@@ -225,6 +242,136 @@ describe('MCP tools', () => {
     vi.mocked(refresh.refreshWorkspace).mockResolvedValue({} as any);
     const result = await tool!.handler({ branchName: 'feat-note', repos: ['repo1'], description: 'New feature' }, { config: mockConfig, workspacePath: '/dev/workspaces' });
     expect(JSON.parse(result.content[0]!.text).instruction).toContain('NOTE-FROM-MOVE');
+  });
+
+  it('create_workspace allows omitting repos to start a repo-less workspace', async () => {
+    const tool = findTool('create_workspace');
+    expect(tool?.inputSchema.required).toEqual(['branchName']);
+    vi.mocked(workspace.createWorkspace).mockResolvedValue('/dev/workspaces/research-notes');
+    vi.mocked(refresh.refreshWorkspace).mockResolvedValue({} as any);
+
+    const result = await tool!.handler(
+      { branchName: 'research-notes', description: 'Discuss design first' },
+      { config: mockConfig, workspacePath: '/dev/workspaces' },
+    );
+
+    expect(result.isError).toBeFalsy();
+    const parsed = JSON.parse(result.content[0]!.text);
+    expect(parsed.repos).toEqual([]);
+    expect(parsed.instruction).toContain('add-repo');
+    expect(workspace.resolveRepoInfos).not.toHaveBeenCalled();
+    expect(workspace.createWorkspace).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'research-notes', repos: [], originalRepos: [] }),
+      [],
+      undefined,
+      expect.any(Object),
+    );
+  });
+
+  it('list_available_repos returns repos in devDir not already in the workspace', async () => {
+    const tool = findTool('list_available_repos');
+    expect(tool).toBeDefined();
+    vi.mocked(scanner.scanForRepos).mockResolvedValue([
+      { name: 'ledger-api', path: '/dev/ledger-api', defaultBranch: 'main' },
+      { name: 'ledger-sdk', path: '/dev/ledger-sdk', defaultBranch: 'main' },
+    ]);
+    vi.mocked(workspace.loadFeatureConfig).mockResolvedValue({
+      id: 'ws1',
+      branchName: 'ws1',
+      description: 'desc',
+      repos: ['/dev/workspaces/ws1/ledger-api'],
+      originalRepos: ['/dev/ledger-api'],
+      assistants: ['claude'],
+      workspacePath: '/dev/workspaces/ws1',
+      createdAt: '2026-12-06T00:00:00Z',
+    });
+
+    const result = await tool!.handler({}, { config: mockConfig, workspacePath: '/dev/workspaces/ws1' });
+    expect(result.isError).toBeFalsy();
+    const parsed = JSON.parse(result.content[0]!.text);
+    const expectedSdkPath = path.resolve('/dev/ledger-sdk');
+    expect(parsed.repos).toEqual([
+      {
+        name: 'ledger-sdk',
+        path: expectedSdkPath,
+        defaultBranch: 'main',
+        suggestedArg: expectedSdkPath,
+        suggestedCommand: {
+          command: 'ctxspace',
+          args: ['add-repo', '--', expectedSdkPath],
+        },
+      },
+    ]);
+    expect(parsed.instruction).toContain('suggestedCommand.args');
+  });
+
+  it('list_available_repos filters legacy manifests, basename collisions, and returns structured argv without shell interpolation', async () => {
+    const tool = findTool('list_available_repos');
+    vi.mocked(scanner.scanForRepos).mockResolvedValue([
+      { name: 'api', path: '/dev/team-a/api', defaultBranch: 'main' },
+      { name: 'Ledger $(id) %TEMP%', path: '/dev/Ledger $(id) %TEMP%', defaultBranch: 'main' },
+      { name: 'shared', path: '/dev/org-a/shared', defaultBranch: 'main' },
+      { name: 'shared', path: '/dev/org-b/shared', defaultBranch: 'main' },
+    ]);
+    // Legacy manifest without originalRepos still filters out colliding "api"
+    vi.mocked(workspace.loadFeatureConfig).mockResolvedValue({
+      id: 'ws-legacy',
+      branchName: 'ws-legacy',
+      description: 'desc',
+      repos: ['/dev/workspaces/ws-legacy/api'],
+      assistants: ['claude'],
+      workspacePath: '/dev/workspaces/ws-legacy',
+      createdAt: '2026-12-06T00:00:00Z',
+    });
+
+    const result = await tool!.handler({}, { config: mockConfig, workspacePath: '/dev/workspaces/ws-legacy' });
+    expect(result.isError).toBeFalsy();
+    const parsed = JSON.parse(result.content[0]!.text);
+    expect(parsed.repos.map((r: { name: string }) => r.name)).toEqual(['Ledger $(id) %TEMP%', 'shared', 'shared']);
+    const expectedTricky = path.resolve('/dev/Ledger $(id) %TEMP%');
+    expect(parsed.repos[0].suggestedCommand).toEqual({
+      command: 'ctxspace',
+      args: ['add-repo', '--', expectedTricky],
+    });
+    expect(parsed.repos[1].suggestedArg).toBe(path.resolve('/dev/org-a/shared'));
+    expect(parsed.repos[2].suggestedArg).toBe(path.resolve('/dev/org-b/shared'));
+    // Instruction never interpolates the untrusted path into a shell command string
+    expect(parsed.instruction).not.toContain(expectedTricky);
+    expect(parsed.instruction).toContain('suggestedCommand.args');
+  });
+
+  it('create_workspace validates malformed repos/mode/assistants/names and reports post-create refresh failures honestly', async () => {
+    const tool = findTool('create_workspace');
+
+    const badRepos = await tool!.handler({ branchName: 'ok', repos: 'not-an-array' }, { config: mockConfig });
+    expect(badRepos.isError).toBe(true);
+    expect(badRepos.content[0]!.text).toMatch(/repos must be an array/);
+
+    const blankRepo = await tool!.handler({ branchName: 'ok', repos: ['  '] }, { config: mockConfig });
+    expect(blankRepo.isError).toBe(true);
+    expect(blankRepo.content[0]!.text).toMatch(/non-empty string/);
+
+    const badMode = await tool!.handler({ branchName: 'ok', mode: 'bogus' }, { config: mockConfig });
+    expect(badMode.isError).toBe(true);
+    expect(badMode.content[0]!.text).toMatch(/worktree.*in-place/);
+
+    const badAssistant = await tool!.handler({ branchName: 'ok', assistants: ['bogus'] }, { config: mockConfig });
+    expect(badAssistant.isError).toBe(true);
+    expect(badAssistant.content[0]!.text).toMatch(/Unknown assistant/);
+
+    const reservedInPlace = await tool!.handler({ branchName: 'CON', mode: 'in-place' }, { config: mockConfig });
+    expect(reservedInPlace.isError).toBe(true);
+    expect(reservedInPlace.content[0]!.text).toMatch(/reserved or unsafe/);
+
+    const pipeBranch = await tool!.handler({ branchName: 'feat/a|b', mode: 'worktree' }, { config: mockConfig });
+    expect(pipeBranch.isError).toBe(true);
+
+    vi.mocked(workspace.createWorkspace).mockResolvedValue('/dev/workspaces/ok-refresh-fail');
+    vi.mocked(refresh.refreshWorkspace).mockRejectedValueOnce(new Error('disk full'));
+    const postCreateErr = await tool!.handler({ branchName: 'ok-refresh-fail' }, { config: mockConfig });
+    expect(postCreateErr.isError).toBe(true);
+    expect(postCreateErr.content[0]!.text).toContain('Workspace was created at');
+    expect(postCreateErr.content[0]!.text).toContain('refresh_context');
   });
 
   it('executes isolate_repo tool handler successfully', async () => {

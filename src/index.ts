@@ -66,6 +66,7 @@ import {
 import { adapterListCommand, adapterUseCommand, adapterInfoCommand, adapterInitCommand } from './commands/adapter.js';
 import { getCurrentVersion, checkForUpdates, printUpdateBanner } from './utils/update-check.js';
 import { BRAND_NAME, BRAND_TAGLINE, CLI_NAME, CLI_ALIASES } from './core/constants.js';
+import { checkInteractiveTty } from './utils/interactive-tty.js';
 import { resolveCliOptions } from './utils/cli-options.js';
 
 export { resolveCliOptions };
@@ -94,7 +95,14 @@ ${c4('                                      /_/')}
   ${chalk.bold(BRAND_NAME)} ${chalk.dim(`v${getCurrentVersion()}`)} — ${chalk.hex('#FB923C')(BRAND_TAGLINE)}
   Aliases: ${chalk.dim(CLI_ALIASES.join(', '))}
 `;
-  });
+  })
+  .addHelpText('before', () => `\nStart here:
+  ${CLI_NAME} create --branch <name> --yes   Start a workspace (add --repos a,b or add repos later)
+  ${CLI_NAME} dashboard                      Open the local dashboard in your browser
+  ${CLI_NAME} status                         Check active workspaces and repo changes
+  ${CLI_NAME} verify                         Run each repo's test command
+  ${CLI_NAME} add-repo <name-or-path>        Add a repository to an existing workspace
+`);
 
 // Turn the global --debug flag into the env var the debug logger reads, before
 // any action runs.
@@ -119,9 +127,19 @@ function runAction<A extends unknown[]>(fn: (...args: A) => Promise<void>): (...
     try {
       await fn(...args);
     } catch (error) {
-      if (error instanceof Error && error.message.includes('User force closed')) {
-        console.log('\nCancelled.');
-        process.exit(0);
+      const isExitPromptError = error instanceof Error
+        && (error.name === 'ExitPromptError' || error.message.includes('User force closed'));
+      if (isExitPromptError) {
+        const tty = checkInteractiveTty();
+        if (tty.ok) {
+          console.log('\nCancelled.');
+          process.exit(0);
+        }
+        const reason = tty.reason === 'zero-size'
+          ? 'Interactive prompt aborted because the terminal size is 0x0. Resize the terminal or pass flags to run non-interactively.'
+          : 'Interactive prompt aborted because stdin/stdout is not a terminal (TTY). Pass flags to run non-interactively.';
+        console.error(chalk.red(`\n✖ ${reason}`));
+        process.exit(1);
       }
       const message = error instanceof Error ? error.message : String(error);
       console.error(chalk.red(`\n✖ ${message}`));
@@ -138,22 +156,39 @@ function runAction<A extends unknown[]>(fn: (...args: A) => Promise<void>): (...
 program
   .command('create')
   .description(
-    'Create a new feature workspace — pick repos, pick AI assistants, generate context',
+    'Create a new workspace — optionally pick repos (or start repo-less), configure AI assistants, and generate context',
   )
   .option('-q, --quick', 'Fast-track flow for quick bug fixes or small tweaks (in-place, solo-developer)')
   .option('--flow <type>', 'Development flow preset: quick-fix, feature, or epic')
+  .option('--project <project>', 'Start from a registered project ID or name')
+  .option('--repos <repos...>', 'Repository names (in devDir) or paths to include (comma- or space-separated; omit for repo-less)')
   .option('-m, --mode <mode>', 'Workspace mode: worktree or in-place')
-  .option('-s, --strategy <strategy>', 'Teamwork strategy ID')
+  .option('-b, --branch <name>', 'Feature branch name (worktree mode) or workspace name (in-place mode)')
+  .option('-d, --description <text>', 'Short description of what this workspace is for')
+  .option('--assistants <assistants...>', 'AI assistants to generate context for (comma- or space-separated, or "none")')
+  .option('-s, --strategy <strategy>', 'Teamwork strategy ID, "auto", or "none"')
+  .option('--skills <skills...>', 'Skill IDs to deploy into the workspace (comma- or space-separated, or "none")')
   .option('-t, --tag <tags...>', 'Category or domain tags to attach (mounts associated skill bundles)')
   .option('--org <orgId>', 'Organization profile to inherit company standards from')
+  .option('-y, --yes', 'Run non-interactively using defaults for unspecified options (requires --branch)')
+  .option('--no-open', 'Skip opening an editor, backup remote prompt, and launching an AI session')
   .action(runAction(createCommand));
 
 program
   .command('quick')
   .description('Quick-fix fast lane — start a localized bug fix or tweak with minimal ceremony')
+  .option('--project <project>', 'Start from a registered project ID or name')
+  .option('--repos <repos...>', 'Repository names (in devDir) or paths to include (comma- or space-separated; omit for repo-less)')
   .option('-m, --mode <mode>', 'Workspace mode: in-place (default) or worktree', 'in-place')
+  .option('-b, --branch <name>', 'Workspace name (in-place mode) or feature branch name (worktree mode)')
+  .option('-d, --description <text>', 'Short description of the fix')
+  .option('--assistants <assistants...>', 'AI assistants to generate context for (comma- or space-separated, or "none")')
+  .option('-s, --strategy <strategy>', 'Teamwork strategy ID, "auto", or "none"')
+  .option('--skills <skills...>', 'Skill IDs to deploy into the workspace (comma- or space-separated, or "none")')
   .option('-t, --tag <tags...>', 'Category or domain tags to attach (mounts associated skill bundles)')
   .option('--org <orgId>', 'Organization profile to inherit company standards from')
+  .option('-y, --yes', 'Run non-interactively using defaults for unspecified options (requires --branch)')
+  .option('--no-open', 'Skip opening an editor and launching an AI session')
   .action(runAction((options: CreateCommandOptions) => createCommand({ quick: true, ...options })));
 
 program
@@ -532,8 +567,8 @@ program
 program
   .command('add-repo')
   .alias('add')
-  .description('Add a repository to an existing workspace and update configurations')
-  .argument('[repo-path]', 'Path to the repository to add')
+  .description('Add a repository (by name or path) to an existing workspace and update configurations')
+  .argument('[repo-name-or-path]', 'Repository name (in devDir) or path to add')
   .argument('[workspace]', 'Workspace name or path')
   .action(runAction(async (repoPath?: string, workspace?: string) => {
     await addRepoCommand(repoPath, workspace);

@@ -61,13 +61,22 @@ import { scanForRepos } from './core/scanner.js';
 import { createNewRepo, isValidProjectName } from './core/new-repo.js';
 import { loadProjects, createProject, updateProject, removeProject, slugifyProjectName } from './core/projects.js';
 import { getSessionCwd, isInPlace, resolveFeatureRepoPath } from './utils/feature.js';
-import { listBranches } from './utils/git.js';
+import {
+  assertGitRepoRoot,
+  canonicalizePath,
+  detectDefaultBranch,
+  isValidBranchName,
+  listBranches,
+  pathIdentityKey,
+  validateWorkspaceId,
+} from './utils/git.js';
+import { defaultWorkspaceHarnesses, HARNESS_IDS } from './harnesses/registry.js';
 import {
   checkRepoFreshness,
   checkReposFreshness,
   fastForwardRepos,
 } from './utils/repo-freshness.js';
-import { createWorkspace, listWorkspaces, loadFeatureConfig, saveFeatureConfig, loadWorkspaceManifest, deleteWorkspace, addRepoToWorkspace, isolateWorkspaceRepo } from './core/workspace.js';
+import { assertSafeWorkspaceTarget, createWorkspace, listWorkspaces, loadFeatureConfig, saveFeatureConfig, loadWorkspaceManifest, deleteWorkspace, addRepoToWorkspace, isolateWorkspaceRepo } from './core/workspace.js';
 import { loadWorkspaceState } from './core/workspace-state.js';
 import { acknowledgeInputRequests, latestInputRequest, type InputRequest } from './core/attention.js';
 import { answerChatQuestionsInPlan } from './core/plan-questions.js';
@@ -1092,8 +1101,9 @@ export interface WorkspaceCreationPayload {
   name?: string;
   branchName?: string;
   description?: string;
-  repos: RepoSelection[];
-  assistants: SessionAssistant[];
+  /** Optional list of repos; omit or pass [] for a repo-less workspace. */
+  repos?: RepoSelection[];
+  assistants?: SessionAssistant[];
   enabledSkills?: string[];
   enabledAgents?: string[];
   enabledCategories?: string[];
@@ -1220,9 +1230,13 @@ async function runCreationJob(jobId: string, body: WorkspaceCreationPayload, con
       job.workspacePath = workspacePath;
     }
 
+    const bodyRepos = Array.isArray(body.repos) ? body.repos : [];
+    const bodyAssistants = Array.isArray(body.assistants)
+      ? body.assistants
+      : (defaultWorkspaceHarnesses() as SessionAssistant[]);
     // Record which repos ride an existing branch instead of the feature branch.
     const repoBranches: Record<string, string> = {};
-    for (const r of body.repos) {
+    for (const r of bodyRepos) {
       if (r.existingBranch) {
         repoBranches[r.name] = r.existingBranch;
       }
@@ -1240,11 +1254,11 @@ async function runCreationJob(jobId: string, body: WorkspaceCreationPayload, con
       branchName: inPlace ? workspaceId : body.branchName!,
       description: body.description ?? '',
       repos: inPlace
-        ? body.repos.map((r) => r.path)
-        : body.repos.map((r) => path.join(workspacePath, r.name)),
-      originalRepos: body.repos.map((r) => r.path),
+        ? bodyRepos.map((r) => r.path)
+        : bodyRepos.map((r) => path.join(workspacePath, r.name)),
+      originalRepos: bodyRepos.map((r) => r.path),
       repoBranches: !inPlace && Object.keys(repoBranches).length > 0 ? repoBranches : undefined,
-      assistants: body.assistants,
+      assistants: bodyAssistants,
       workspacePath,
       createdAt: new Date().toISOString(),
       resumption: body.resumption,
@@ -1252,7 +1266,7 @@ async function runCreationJob(jobId: string, body: WorkspaceCreationPayload, con
       organizationId: body.organizationId,
       domainPacks: Array.isArray(body.domainPacks) && body.domainPacks.length > 0
         ? body.domainPacks
-        : matchDomainPacks(body.description || '', (body.repos || []).map((r) => r.name)).map((p) => p.id),
+        : matchDomainPacks(body.description || '', bodyRepos.map((r) => r.name)).map((p) => p.id),
     };
     if (job) {
       job.feature = feature;
@@ -1260,34 +1274,55 @@ async function runCreationJob(jobId: string, body: WorkspaceCreationPayload, con
 
     // Step 1: Materialize the workspace (worktrees, or just the lightweight
     // dir). One stable step id for both modes — only the wording differs.
-    updateJobStep(jobId, 'workspace', 'running', inPlace ? 'Registering workspace...' : 'Creating git worktrees...');
+    updateJobStep(
+      jobId,
+      'workspace',
+      'running',
+      bodyRepos.length === 0
+        ? 'Creating workspace...'
+        : inPlace
+          ? 'Registering workspace...'
+          : 'Creating git worktrees...',
+    );
     let databaseNote = '';
-    await createWorkspace(feature, body.repos, undefined, {
+    await createWorkspace(feature, bodyRepos, undefined, {
+      workspacesDir: config.workspacesDir,
       autoUpdateBase: body.autoUpdateBase === true,
       onNote: (note) => { databaseNote = ` ${note}`; },
     });
-
-    if (Array.isArray(body.enabledSkills) || Array.isArray(body.enabledAgents) || Array.isArray(body.enabledCategories)) {
-      await saveWorkspaceSkillsConfig(workspacePath, {
-        enabledSkills: Array.isArray(body.enabledSkills) ? body.enabledSkills : [],
-        enabledAgents: Array.isArray(body.enabledAgents) ? body.enabledAgents : [],
-        enabledCategories: Array.isArray(body.enabledCategories) ? body.enabledCategories : [],
-        disabledSkills: Array.isArray(body.disabledSkills) ? body.disabledSkills : [],
-      });
-    }
 
     updateJobStep(
       jobId,
       'workspace',
       'completed',
-      `${inPlace ? 'Workspace registered — working in-place in the source repos.' : 'Git worktrees created successfully.'}${databaseNote}`,
+      `${bodyRepos.length === 0 ? 'Workspace created (no repositories yet).' : inPlace ? 'Workspace registered — working in-place in the source repos.' : 'Git worktrees created successfully.'}${databaseNote}`,
     );
+
+    if (Array.isArray(body.enabledSkills) || Array.isArray(body.enabledAgents) || Array.isArray(body.enabledCategories)) {
+      try {
+        await saveWorkspaceSkillsConfig(workspacePath, {
+          enabledSkills: Array.isArray(body.enabledSkills) ? body.enabledSkills : [],
+          enabledAgents: Array.isArray(body.enabledAgents) ? body.enabledAgents : [],
+          enabledCategories: Array.isArray(body.enabledCategories) ? body.enabledCategories : [],
+          disabledSkills: Array.isArray(body.disabledSkills) ? body.disabledSkills : [],
+        });
+      } catch (skillsError) {
+        const msg = toErrorMessage(skillsError);
+        updateJobStep(
+          jobId,
+          'context',
+          'failed',
+          `Workspace was created at ${workspacePath}, but saving skills configuration failed (${msg}). Open the workspace's Skills settings to re-apply your skill selections, then run "ctxspace refresh".`,
+        );
+        return;
+      }
+    }
 
     // Step 2: Analyze repos — against the worktrees, or the source repos in-place.
     updateJobStep(jobId, 'analysis', 'running', 'Analyzing projects and dependencies...');
     const workspaceRepos = inPlace
-      ? body.repos
-      : body.repos.map((repo) => ({
+      ? bodyRepos
+      : bodyRepos.map((repo) => ({
           ...repo,
           path: path.join(workspacePath, repo.name),
         }));
@@ -1301,7 +1336,7 @@ async function runCreationJob(jobId: string, body: WorkspaceCreationPayload, con
       repos: workspaceRepos,
       analysis,
     };
-    await generateContextFiles(ctx, body.assistants, workspacePath);
+    await generateContextFiles(ctx, bodyAssistants, workspacePath);
     updateJobStep(jobId, 'context', 'completed', 'AI context files generated.');
 
     // XML context packing removed.
@@ -1320,45 +1355,141 @@ async function runCreationJob(jobId: string, body: WorkspaceCreationPayload, con
 // 7. Create workspace
 app.post('/api/workspace', async (c) => {
   try {
-    const body = await c.req.json() as WorkspaceCreationPayload;
+    const rawBody = await c.req.json();
+    if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+      return c.json({ error: 'Request body must be a JSON object.' }, 400);
+    }
+    const body = rawBody as WorkspaceCreationPayload;
 
+    if (body.mode !== undefined && body.mode !== 'worktree' && body.mode !== 'in-place') {
+      return c.json({ error: 'mode must be "worktree" or "in-place".' }, 400);
+    }
+    if (body.description !== undefined && typeof body.description !== 'string') {
+      return c.json({ error: '"description" must be a string when provided.' }, 400);
+    }
+    if (body.name !== undefined && typeof body.name !== 'string') {
+      return c.json({ error: '"name" must be a string when provided.' }, 400);
+    }
     if (body.workType !== undefined && !['bug', 'feature', 'performance', 'refactor', 'rewrite'].includes(body.workType)) {
       return c.json({ error: 'Choose a valid work type.' }, 400);
     }
     if (body.flowType !== undefined && !['quick', 'feature', 'epic'].includes(body.flowType)) {
       return c.json({ error: 'flowType must be quick, feature, or epic.' }, 400);
     }
+    if (body.repos !== undefined && !Array.isArray(body.repos)) {
+      return c.json({ error: '"repos" must be an array when provided.' }, 400);
+    }
+    if (body.assistants !== undefined && !Array.isArray(body.assistants)) {
+      return c.json({ error: '"assistants" must be an array when provided.' }, 400);
+    }
+    const knownAssistants = new Set<string>(HARNESS_IDS);
+    const normalizedAssistants: SessionAssistant[] = body.assistants !== undefined
+      ? []
+      : (defaultWorkspaceHarnesses() as SessionAssistant[]);
+    if (Array.isArray(body.assistants)) {
+      for (const assistant of body.assistants) {
+        if (typeof assistant !== 'string' || !knownAssistants.has(assistant)) {
+          return c.json({ error: `Unknown assistant ${JSON.stringify(assistant)}.` }, 400);
+        }
+        normalizedAssistants.push(assistant as SessionAssistant);
+      }
+    }
+
     const inPlace = body.mode === 'in-place';
-    if (inPlace && !body.name?.trim()) {
+    if (inPlace && (typeof body.name !== 'string' || !body.name.trim())) {
       return c.json({ error: 'In-place workspaces need a "name"' }, 400);
     }
-    if (!inPlace && !body.branchName) {
+    if (!inPlace && (typeof body.branchName !== 'string' || !body.branchName.trim())) {
       return c.json({ error: 'Missing "branchName" in request body' }, 400);
+    }
+
+    let jobId: string;
+    try {
+      const validated = validateWorkspaceId(
+        inPlace ? body.name! : body.branchName!,
+        inPlace ? 'in-place' : 'worktree',
+      );
+      jobId = validated.workspaceId;
+    } catch (validationError) {
+      return c.json({ error: toErrorMessage(validationError) }, 400);
     }
 
     const config = await loadConfig();
     const devDir = config.devDir || path.join(os.homedir(), 'dev');
-    // Validate repo names and paths synchronously before starting the job.
-    for (const r of body.repos || []) {
-      if (inPlace) {
-        if (!r.path) {
-          return c.json({ error: 'Repository path is required for in-place mode.' }, 400);
-        }
-        assertWithin(devDir, path.resolve(r.path));
-      } else {
-        if (r.name && !isValidProjectName(r.name)) {
-          return c.json({ error: `Invalid repository name: ${JSON.stringify(r.name)}` }, 400);
-        }
-        if (r.path) {
-          assertWithin(devDir, path.resolve(r.path));
-        }
+    const canonicalDevDir = await canonicalizePath(devDir);
+    try {
+      await assertSafeWorkspaceTarget(
+        config.workspacesDir,
+        resolveWorkspacePath(config.workspacesDir, jobId),
+      );
+    } catch (targetError) {
+      return c.json({ error: toErrorMessage(targetError) }, 400);
+    }
+    const normalizedRepos: RepoSelection[] = [];
+    const seenRepoIds = new Set<string>();
+    const seenRepoNames = new Set<string>();
+    // Validate repo git roots, canonical containment, metadata, and duplicates synchronously.
+    for (const r of body.repos ?? []) {
+      if (!r || typeof r !== 'object' || Array.isArray(r)) {
+        return c.json({ error: 'Each entry in "repos" must be a repository object.' }, 400);
       }
+      if (typeof r.path !== 'string' || !r.path.trim()) {
+        return c.json({ error: 'Repository path is required.' }, 400);
+      }
+      assertWithin(devDir, path.resolve(r.path));
+      if (r.name !== undefined && (typeof r.name !== 'string' || !isValidProjectName(r.name))) {
+        return c.json({ error: `Invalid repository name: ${JSON.stringify(r.name)}` }, 400);
+      }
+      if (r.existingBranch !== undefined && (typeof r.existingBranch !== 'string' || !isValidBranchName(r.existingBranch))) {
+        return c.json({ error: `Invalid existingBranch: ${JSON.stringify(r.existingBranch)}` }, 400);
+      }
+      if (r.defaultBranch !== undefined && (typeof r.defaultBranch !== 'string' || !isValidBranchName(r.defaultBranch.trim()))) {
+        return c.json({ error: `Invalid defaultBranch: ${JSON.stringify(r.defaultBranch)}` }, 400);
+      }
+
+      let canonicalRepoPath: string;
+      try {
+        canonicalRepoPath = await assertGitRepoRoot(r.path);
+      } catch (repoError) {
+        return c.json({ error: toErrorMessage(repoError) }, 400);
+      }
+      assertWithin(canonicalDevDir, canonicalRepoPath);
+
+      const canonicalName = path.basename(canonicalRepoPath);
+      if (!isValidProjectName(canonicalName)) {
+        return c.json({ error: `Invalid repository name: ${JSON.stringify(canonicalName)}` }, 400);
+      }
+      if (r.name && r.name !== canonicalName) {
+        return c.json({ error: `Repository name "${r.name}" does not match folder "${canonicalName}".` }, 400);
+      }
+
+      const idKey = pathIdentityKey(canonicalRepoPath);
+      if (seenRepoIds.has(idKey)) continue;
+      const nameKey = canonicalName.toLowerCase();
+      if (seenRepoNames.has(nameKey)) {
+        return c.json({ error: `Duplicate repository name "${canonicalName}".` }, 400);
+      }
+      seenRepoIds.add(idKey);
+      seenRepoNames.add(nameKey);
+
+      const defaultBranch = typeof r.defaultBranch === 'string' && r.defaultBranch.trim()
+        ? r.defaultBranch.trim()
+        : await detectDefaultBranch(canonicalRepoPath);
+
+      normalizedRepos.push({
+        ...r,
+        name: canonicalName,
+        path: canonicalRepoPath,
+        defaultBranch,
+      });
     }
-    // The job id doubles as the workspace directory name.
-    const jobId = inPlace ? slugifyProjectName(body.name!) : body.branchName!;
-    if (!jobId) {
-      return c.json({ error: `Workspace name "${body.name}" contains no usable characters` }, 400);
-    }
+
+    const normalizedBody: WorkspaceCreationPayload = {
+      ...body,
+      branchName: jobId,
+      repos: normalizedRepos,
+      assistants: normalizedAssistants,
+    };
 
     if (creationJobs.has(jobId)) {
       const existing = creationJobs.get(jobId)!;
@@ -1370,7 +1501,12 @@ app.post('/api/workspace', async (c) => {
     const steps: JobStep[] = [
       // Stable id 'workspace' in both modes so progress consumers never need
       // to know the mode; only the display name differs.
-      { id: 'workspace', name: inPlace ? 'Register Workspace' : 'Create Git Worktrees', status: 'pending', message: 'Waiting...' },
+      {
+        id: 'workspace',
+        name: normalizedRepos.length === 0 ? 'Create Workspace' : inPlace ? 'Register Workspace' : 'Create Git Worktrees',
+        status: 'pending',
+        message: 'Waiting...',
+      },
       { id: 'analysis', name: 'Analyze Repositories', status: 'pending', message: 'Waiting...' },
       { id: 'context', name: 'Generate AI Context Files', status: 'pending', message: 'Waiting...' },
     ];
@@ -1386,7 +1522,7 @@ app.post('/api/workspace', async (c) => {
     creationJobs.set(jobId, job);
 
     // Run the job in background
-    runCreationJob(jobId, body, config);
+    runCreationJob(jobId, normalizedBody, config);
 
     return c.json({ success: true, jobId });
   } catch (error) {
@@ -1396,7 +1532,8 @@ app.post('/api/workspace', async (c) => {
 
 // 7.5. Create workspace SSE stream
 app.get('/api/workspace/create-stream/:jobId', async (c) => {
-  const jobId = decodeURIComponent(c.req.param('jobId'));
+  // Hono decodes route parameters once; decoding again would throw URIError on IDs containing `%`.
+  const jobId = c.req.param('jobId');
   const job = creationJobs.get(jobId);
   if (!job) {
     return c.json({ error: 'Job not found' }, 404);
@@ -1476,7 +1613,7 @@ app.get('/api/workspace/create-stream/:jobId', async (c) => {
 // 7.6. Delete workspace
 app.delete('/api/workspace/:id', async (c) => {
   try {
-    const id = decodeURIComponent(c.req.param('id'));
+    const id = c.req.param('id');
     const config = await loadConfig();
     const workspacePath = resolveWorkspacePath(config.workspacesDir, id);
 
@@ -1490,7 +1627,7 @@ app.delete('/api/workspace/:id', async (c) => {
 // 7.6a. Archive a workspace: return its worktrees, keep its record.
 app.post('/api/workspace/:id/archive', async (c) => {
   try {
-    const id = decodeURIComponent(c.req.param('id'));
+    const id = c.req.param('id');
     const body = await c.req.json().catch(() => ({})) as { park?: unknown; dryRun?: unknown; keepBranches?: unknown; deleteRemoteBranches?: unknown; fetch?: unknown };
     const config = await loadConfig();
     const workspacePath = resolveWorkspacePath(config.workspacesDir, id);
@@ -1514,7 +1651,7 @@ app.post('/api/workspace/:id/archive', async (c) => {
 // 7.6b. Restore an archived workspace as active (repositories stay references).
 app.post('/api/workspace/:id/unarchive', async (c) => {
   try {
-    const id = decodeURIComponent(c.req.param('id'));
+    const id = c.req.param('id');
     const config = await loadConfig();
     const workspacePath = resolveWorkspacePath(config.workspacesDir, id);
     if (!(await loadFeatureConfig(workspacePath))) return c.json({ error: `Workspace "${id}" not found.` }, 404);
@@ -1527,14 +1664,31 @@ app.post('/api/workspace/:id/unarchive', async (c) => {
 // 7.7. Add repo to workspace
 app.post('/api/workspace/:id/repo', async (c) => {
   try {
-    const id = decodeURIComponent(c.req.param('id'));
-    const { repoPath } = await c.req.json() as { repoPath: string };
+    const id = c.req.param('id');
+    const body = await c.req.json() as { repoPath?: unknown };
+    const rawRepoPath = typeof body?.repoPath === 'string' ? body.repoPath : '';
+    const repoPath = path.isAbsolute(rawRepoPath) ? rawRepoPath : rawRepoPath.trim();
+    if (!repoPath.trim()) {
+      return c.json({ error: 'Repository path is required.' }, 400);
+    }
     const config = await loadConfig();
     const devDir = config.devDir || path.join(os.homedir(), 'dev');
     assertWithin(devDir, path.resolve(repoPath));
+    let canonicalRepoPath: string;
+    try {
+      canonicalRepoPath = await assertGitRepoRoot(repoPath);
+    } catch (repoError) {
+      return c.json({ error: toErrorMessage(repoError) }, 400);
+    }
+    assertWithin(await canonicalizePath(devDir), canonicalRepoPath);
     const workspacePath = resolveWorkspacePath(config.workspacesDir, id);
+    // Resolve the exact workspace root at the HTTP boundary so a nonexistent child ID
+    // beneath an active workspace cannot walk up and mutate the parent workspace.
+    if (!(await loadWorkspaceManifest(workspacePath))) {
+      return c.json({ error: `Workspace "${id}" not found.` }, 404);
+    }
 
-    await addRepoToWorkspace(workspacePath, repoPath);
+    await addRepoToWorkspace(workspacePath, canonicalRepoPath, { exactRoot: true });
     return c.json({ success: true });
   } catch (error) {
     return errorResponse(c, error);
@@ -1544,7 +1698,7 @@ app.post('/api/workspace/:id/repo', async (c) => {
 // 7.7b. Isolate repo in in-place workspace
 app.post('/api/workspace/:id/isolate', async (c) => {
   try {
-    const id = decodeURIComponent(c.req.param('id'));
+    const id = c.req.param('id');
     const body = await c.req.json().catch(() => ({})) as {
       repo?: unknown;
       branchName?: unknown;
@@ -1610,7 +1764,7 @@ app.post('/api/workspace/:id/launch', async (c) => {
   }
 
   try {
-    const id = decodeURIComponent(c.req.param('id'));
+    const id = c.req.param('id');
     const { targetId, action = 'new', sessionId } = await c.req.json().catch(() => ({})) as {
       targetId?: unknown;
       action?: unknown;
@@ -1692,7 +1846,7 @@ app.post('/api/workspace/:id/terminal', async (c) => {
   }
 
   try {
-    const id = decodeURIComponent(c.req.param('id'));
+    const id = c.req.param('id');
     const { command, assistant, sessionId, title, cwd } = await c.req.json().catch(() => ({})) as {
       command?: unknown;
       assistant?: unknown;
@@ -1944,7 +2098,7 @@ app.post('/api/workspace/:id/services/stop', async (c) => {
 app.post('/api/workspace/:id/services/:serviceName/:action{start|stop|restart}', async (c) => {
   try {
     const id = c.req.param('id');
-    const serviceName = decodeURIComponent(c.req.param('serviceName'));
+    const serviceName = c.req.param('serviceName');
     const action = c.req.param('action') as 'start' | 'stop' | 'restart';
     const config = await loadConfig();
     const workspacePath = resolveWorkspacePath(config.workspacesDir, id);
@@ -1980,7 +2134,7 @@ function resolveServiceLogFile(workspacePath: string, serviceName: string): stri
 app.get('/api/workspace/:id/services/logs/:serviceName', async (c) => {
   try {
     const id = c.req.param('id');
-    const serviceName = decodeURIComponent(c.req.param('serviceName'));
+    const serviceName = c.req.param('serviceName');
     const config = await loadConfig();
     const workspacePath = resolveWorkspacePath(config.workspacesDir, id);
     const logFile = resolveServiceLogFile(workspacePath, serviceName);
@@ -2020,7 +2174,7 @@ app.get('/api/workspace/:id/services/logs/:serviceName/stream', async (c) => {
   let startOffset: number | undefined;
   try {
     const id = c.req.param('id');
-    const serviceName = decodeURIComponent(c.req.param('serviceName'));
+    const serviceName = c.req.param('serviceName');
     const config = await loadConfig();
     const workspacePath = resolveWorkspacePath(config.workspacesDir, id);
     logFile = resolveServiceLogFile(workspacePath, serviceName);
@@ -3310,7 +3464,7 @@ app.post('/api/workspace/:id/resume', async (c) => {
   }
 
   try {
-    const id = decodeURIComponent(c.req.param('id'));
+    const id = c.req.param('id');
     const config = await loadConfig();
     const workspacePath = resolveWorkspacePath(config.workspacesDir, id);
 
@@ -3380,7 +3534,7 @@ app.get('/api/session-sources', c => c.json({ sources: SESSION_SOURCES }));
 // 15. List past AI sessions for a workspace
 app.get('/api/workspace/:id/sessions', async (c) => {
   try {
-    const id = decodeURIComponent(c.req.param('id'));
+    const id = c.req.param('id');
     const limitParam = c.req.query('limit');
     const desktopHandoffOnly = c.req.query('desktopHandoffOnly') === 'true';
     const sourceParam = c.req.query('source');
@@ -3581,7 +3735,7 @@ app.post('/api/workflows/templates', async (c) => {
 // Delete custom teamwork template
 app.delete('/api/workflows/templates/:id', async (c) => {
   try {
-    const id = decodeURIComponent(c.req.param('id'));
+    const id = c.req.param('id');
     const templates = await getWorkflowTemplates();
     const target = templates.find(t => t.id === id);
     if (!target) {
@@ -3715,7 +3869,7 @@ app.post('/api/skills/categories', async (c) => {
 // Delete a custom skill category
 app.delete('/api/skills/categories/:id', async (c) => {
   try {
-    const id = decodeURIComponent(c.req.param('id'));
+    const id = c.req.param('id');
     await deleteSkillCategory(id);
     return c.json({ success: true });
   } catch (error) {
@@ -3843,7 +3997,7 @@ app.post('/api/skills/reveal', async (c) => {
 
 app.post('/api/harness-skills/:id/quarantine', async (c) => {
   try {
-    const id = decodeURIComponent(c.req.param('id'));
+    const id = c.req.param('id');
     return c.json({ success: true, entry: await quarantineHarnessSkill(id) });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -3853,7 +4007,7 @@ app.post('/api/harness-skills/:id/quarantine', async (c) => {
 
 app.post('/api/harness-skills/:id/restore', async (c) => {
   try {
-    const id = decodeURIComponent(c.req.param('id'));
+    const id = c.req.param('id');
     return c.json({ success: true, entry: await restoreHarnessSkill(id) });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -3863,7 +4017,7 @@ app.post('/api/harness-skills/:id/restore', async (c) => {
 
 app.delete('/api/skills/:id', async (c) => {
   try {
-    const id = decodeURIComponent(c.req.param('id'));
+    const id = c.req.param('id');
     const config = await loadConfig();
     const wsParam = c.req.query('workspace');
     let wsPath: string | undefined;
@@ -3931,7 +4085,7 @@ app.post('/api/agents/import', async (c) => {
 
 app.delete('/api/agents/:id', async (c) => {
   try {
-    const id = decodeURIComponent(c.req.param('id'));
+    const id = c.req.param('id');
     const config = await loadConfig();
     const assignments = await withResourceAdministrationLock(async () => {
       const currentAssignments = await findResourceAssignments(config.workspacesDir, id, 'agent');
@@ -3953,7 +4107,7 @@ app.delete('/api/agents/:id', async (c) => {
 // Get workspace skills assignment config
 app.get('/api/skills/workspace/:id', async (c) => {
   try {
-    const id = decodeURIComponent(c.req.param('id'));
+    const id = c.req.param('id');
     const config = await loadConfig();
     const wsPath = await resolveExactWorkspaceById(config.workspacesDir, id);
     if (!wsPath) return c.json({ error: 'Workspace not found.' }, 404);
@@ -3974,7 +4128,7 @@ app.get('/api/skills/workspace/:id', async (c) => {
 // Save workspace skills assignment config
 app.post('/api/skills/workspace/:id/assign', async (c) => {
   try {
-    const id = decodeURIComponent(c.req.param('id'));
+    const id = c.req.param('id');
     const body = await c.req.json();
     if (!Array.isArray(body.enabledSkills) || !Array.isArray(body.enabledAgents)) {
       return c.json({ error: 'enabledSkills and enabledAgents arrays are required.' }, 400);
@@ -4035,7 +4189,7 @@ app.post('/api/enterprise/organizations', async (c) => {
 
 // Unregister custom organization
 app.delete('/api/enterprise/organizations/:id', async (c) => {
-  const id = decodeURIComponent(c.req.param('id'));
+  const id = c.req.param('id');
   const deleted = await deleteOrganization(id);
   return c.json({ success: deleted });
 });
@@ -4047,7 +4201,7 @@ app.get('/api/enterprise/domain-packs', (c) => {
 
 // Get a single domain pack by ID
 app.get('/api/enterprise/domain-packs/:id', (c) => {
-  const id = decodeURIComponent(c.req.param('id')).toLowerCase().trim();
+  const id = c.req.param('id').toLowerCase().trim();
   const pack = getDomainPack(id);
   if (!pack) {
     return c.json({ error: `Domain pack "${id}" not found.` }, 404);
@@ -4082,7 +4236,7 @@ app.post('/api/enterprise/domain-packs', async (c) => {
 // Update or customize a domain pack
 app.put('/api/enterprise/domain-packs/:id', async (c) => {
   try {
-    const id = decodeURIComponent(c.req.param('id')).toLowerCase().trim();
+    const id = c.req.param('id').toLowerCase().trim();
     const existing = getDomainPack(id);
     if (!existing) {
       return c.json({ error: `Domain pack "${id}" not found.` }, 404);
@@ -4119,7 +4273,7 @@ app.put('/api/enterprise/domain-packs/:id', async (c) => {
 
 // Unregister custom domain pack
 app.delete('/api/enterprise/domain-packs/:id', async (c) => {
-  const id = decodeURIComponent(c.req.param('id')).toLowerCase().trim();
+  const id = c.req.param('id').toLowerCase().trim();
   const deleted = await deleteDomainPack(id);
   return c.json({ success: deleted });
 });
@@ -4140,7 +4294,7 @@ app.post('/api/enterprise/match-domains', async (c) => {
 // Get domain packs & organization conventions for a workspace
 app.get('/api/workspace/:id/domain-packs', async (c) => {
   try {
-    const id = decodeURIComponent(c.req.param('id'));
+    const id = c.req.param('id');
     const config = await loadConfig();
     const wsPath = await resolveExactWorkspaceById(config.workspacesDir, id);
     if (!wsPath) return c.json({ error: 'Workspace not found.' }, 404);
@@ -4161,7 +4315,7 @@ app.get('/api/workspace/:id/domain-packs', async (c) => {
 // Assign or update domain packs & organization for a workspace
 app.post('/api/workspace/:id/domain-packs', async (c) => {
   try {
-    const id = decodeURIComponent(c.req.param('id'));
+    const id = c.req.param('id');
     const body = await c.req.json() as { organizationId?: string; domainPacks?: string[] };
     const config = await loadConfig();
     const wsPath = await resolveExactWorkspaceById(config.workspacesDir, id);
@@ -4194,7 +4348,7 @@ app.post('/api/workspace/:id/domain-packs', async (c) => {
 // Update workspace specification / PO requirements & adaptively match domain packs
 app.post('/api/workspace/:id/update-spec', async (c) => {
   try {
-    const id = decodeURIComponent(c.req.param('id'));
+    const id = c.req.param('id');
     const body = await c.req.json() as { description: string; autoMatchDomains?: boolean };
     if (!body.description || typeof body.description !== 'string') {
       return c.json({ error: 'Description is required.' }, 400);
@@ -4445,7 +4599,7 @@ app.post('/api/workrooms/:roomId/resume', async (c) => {
 
 app.get('/api/workrooms/preview/:workspaceId', async (c) => {
   try {
-    const workspaceId = decodeURIComponent(c.req.param('workspaceId'));
+    const workspaceId = c.req.param('workspaceId');
     const config = await loadConfig();
     const workspacePath = await resolveExactWorkspaceById(config.workspacesDir, workspaceId);
     if (!workspacePath) return c.json({ error: 'Workspace not found.' }, 404);
