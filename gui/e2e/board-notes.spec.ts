@@ -179,7 +179,7 @@ test.describe('Canvas Note Creation & In-Place Editing (Milestone 2, Slice 2.1)'
 
     // Fill title and markdown body
     await titleInput.fill('Architecture Decisions');
-    const bodyTextarea = dialog.getByPlaceholder('Write Markdown, lists, notes, or links...');
+    const bodyTextarea = dialog.getByPlaceholder('Ideas, lists or links…');
     await bodyTextarea.fill('### Important considerations\n\n- Stream CSV rows\n- Avoid buffering large files');
 
     // Capture screenshot of Note Dialog
@@ -254,7 +254,7 @@ test.describe('Canvas Note Creation & In-Place Editing (Milestone 2, Slice 2.1)'
 
     const titleInput = dialog.getByPlaceholder('Note title...');
     await expect(titleInput).toHaveValue('Original Title');
-    const bodyInput = dialog.getByPlaceholder('Write Markdown, lists, notes, or links...');
+    const bodyInput = dialog.getByPlaceholder('Ideas, lists or links…');
     await expect(bodyInput).toHaveValue('Original markdown content with items');
 
     // Change title and body
@@ -361,7 +361,7 @@ test.describe('Canvas Note Creation & In-Place Editing (Milestone 2, Slice 2.1)'
 
     // Fill title and save
     await dialog.getByPlaceholder('Note title...').fill('Area Specific Note');
-    await dialog.getByPlaceholder('Write Markdown, lists, notes, or links...').fill('Content for this area');
+    await dialog.getByPlaceholder('Ideas, lists or links…').fill('Content for this area');
     await dialog.getByRole('button', { name: 'Add note' }).click();
     await expect(dialog).toHaveCount(0);
 
@@ -503,12 +503,12 @@ test.describe('what is typed in the note dialog survives the clock and the board
     await page.getByRole('button', { name: /note/i }).first().click();
     const dialog = page.getByRole('dialog');
     await dialog.getByPlaceholder('Note title...').fill('A draft I am writing');
-    await dialog.getByPlaceholder('Write Markdown, lists, notes, or links...').fill('Half of a long thought');
+    await dialog.getByPlaceholder('Ideas, lists or links…').fill('Half of a long thought');
     await page.clock.fastForward('01:05');
     await focusWindow(page);
     await page.clock.fastForward('01:00');
     await expect(dialog.getByPlaceholder('Note title...')).toHaveValue('A draft I am writing');
-    await expect(dialog.getByPlaceholder('Write Markdown, lists, notes, or links...')).toHaveValue('Half of a long thought');
+    await expect(dialog.getByPlaceholder('Ideas, lists or links…')).toHaveValue('Half of a long thought');
   });
 
   test('an edit keeps what was changed, not the saved text, past a minute and a window focus', async ({ page }) => {
@@ -521,12 +521,12 @@ test.describe('what is typed in the note dialog survives the clock and the board
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByRole('heading', { name: 'Edit note' })).toBeVisible();
     await dialog.getByPlaceholder('Note title...').fill('Changed but not saved');
-    await dialog.getByPlaceholder('Write Markdown, lists, notes, or links...').fill('Changed body');
+    await dialog.getByPlaceholder('Ideas, lists or links…').fill('Changed body');
     await page.clock.fastForward('01:05');
     await focusWindow(page);
     await page.clock.fastForward('01:00');
     await expect(dialog.getByPlaceholder('Note title...')).toHaveValue('Changed but not saved');
-    await expect(dialog.getByPlaceholder('Write Markdown, lists, notes, or links...')).toHaveValue('Changed body');
+    await expect(dialog.getByPlaceholder('Ideas, lists or links…')).toHaveValue('Changed body');
   });
 
   test('a live change to the board while typing leaves the text, in a new note and in an edit', async ({ page }) => {
@@ -548,7 +548,7 @@ test.describe('what is typed in the note dialog survives the clock and the board
     await expect.poll(() => reads).toBeGreaterThan(before);
     await page.clock.fastForward('00:35');
     await expect(title).toHaveValue('Mid-sentence in an edit');
-    await expect(dialog.getByPlaceholder('Write Markdown, lists, notes, or links...')).toHaveValue('Original markdown content');
+    await expect(dialog.getByPlaceholder('Ideas, lists or links…')).toHaveValue('Original markdown content');
   });
 });
 

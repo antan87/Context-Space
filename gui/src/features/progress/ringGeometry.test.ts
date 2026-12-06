@@ -99,7 +99,7 @@ describe('buildRing', () => {
 
   it('labels each arc with its title and state, and falls back to a number', () => {
     const { arcs } = buildRing([{ state: 'reopened', title: 'Plan' }, { state: 'upcoming' }]);
-    expect(arcs.map((a) => a.label)).toEqual(['Plan: reopened', 'Milestone 2: not started']);
+    expect(arcs.map((a) => a.label)).toEqual(['Plan: reopened', 'Checkpoint 2: not started']);
   });
 
   describe('the "you are here" sun', () => {
@@ -140,13 +140,13 @@ describe('buildRing', () => {
 
 describe('describeRing', () => {
   it('says so when nothing is planned', () => {
-    expect(describeRing([])).toBe('No milestones planned');
+    expect(describeRing([])).toBe('No checkpoints planned');
   });
 
   it('gives the done count and only the other counts that are not zero', () => {
     expect(describeRing(ms('done', 'done', 'reopened', 'in_progress', 'upcoming')))
-      .toBe('2 of 5 milestones done, 1 reopened, 1 in progress');
-    expect(describeRing(ms('done', 'done'))).toBe('2 of 2 milestones done');
-    expect(describeRing(ms('upcoming', 'blocked'))).toBe('0 of 2 milestones done, 1 blocked');
+      .toBe('2 of 5 checkpoints done, 1 reopened, 1 in progress');
+    expect(describeRing(ms('done', 'done'))).toBe('2 of 2 checkpoints done');
+    expect(describeRing(ms('upcoming', 'blocked'))).toBe('0 of 2 checkpoints done, 1 blocked');
   });
 });

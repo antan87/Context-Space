@@ -1152,7 +1152,7 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
                     <div className="lg:col-span-7 space-y-6">
                       <div className="rounded-xl border border-border bg-card p-5 space-y-3">
                         <h3 className="font-semibold">Plan, assignment & source documents</h3>
-                        <p className="text-sm text-muted-foreground">Set the current AI stage, attach requirements, and manage milestone progress in one place.</p>
+                        <p className="text-sm text-muted-foreground">Set the current AI stage, attach requirements, and manage checkpoint progress in one place.</p>
                         <Button onClick={() => { showBoardOverview(selected.branchName); onSelectTab(selected.branchName, 'board'); }}>Open plan & sources</Button>
                       </div>
                     </div>

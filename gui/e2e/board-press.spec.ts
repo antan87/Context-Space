@@ -410,7 +410,7 @@ test.describe('Slice I1: Everything you see on the board can be pressed', () => 
         await stepOutToOverview();
 
         // 6. "1 update" steps into Area on the updated step
-        const updateBtn = heroNode.getByRole('button', { name: 'Show the 1 update' });
+        const updateBtn = heroNode.getByRole('button', { name: 'Show the 1 plan change' });
         await expect(updateBtn).toBeVisible();
         await updateBtn.click();
         const updatedStepRow = page.locator('#board-area :is(.react-flow__node, [data-board-node])[data-id*="background-job-queue-for-large-exports"]');
@@ -439,7 +439,7 @@ test.describe('Slice I1: Everything you see on the board can be pressed', () => 
         const filesBtn = heroNode.getByRole('button', { name: 'Show the 3 files' });
         const docsBtn = heroNode.getByRole('button', { name: 'Show the 3 documents' });
         const commitsBtn = heroNode.getByRole('button', { name: 'Show the 3 commits' });
-        const updateBtn = heroNode.getByRole('button', { name: 'Show the 1 update' });
+        const updateBtn = heroNode.getByRole('button', { name: 'Show the 1 plan change' });
 
         // Start by focusing the card button
         await cardBtn.focus();

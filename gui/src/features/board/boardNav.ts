@@ -375,7 +375,7 @@ export function buildBoardNav(areas: BoardArea[], options: BuildBoardNavOptions)
   if (mode === 'category') {
     const CATEGORIES: Array<{ category: NavCategory; title: string; items: NavItem[]; waiting?: boolean }> = [
       { category: 'waiting', title: 'Waiting for you', items: waitingItems, waiting: true },
-      { category: 'areas', title: 'Areas', items: areaItems },
+      { category: 'areas', title: 'Cards', items: areaItems },
       { category: 'questions', title: QUESTIONS_GROUP, items: questionItems },
       { category: 'pictures', title: 'Pictures & pages', items: pictureItems },
       { category: 'documents', title: 'Documents', items: docItems },
@@ -421,7 +421,7 @@ export function buildBoardNav(areas: BoardArea[], options: BuildBoardNavOptions)
                 : b.area.data.kind === 'questions'
                   ? questionCountLine(b.area)
                   : stepsText(b.area.data),
-          subtitle: 'Step into area',
+          subtitle: 'Open card',
           searchText: b.areaEntry.searchText,
         },
       ];
@@ -439,10 +439,10 @@ export function buildBoardNav(areas: BoardArea[], options: BuildBoardNavOptions)
                 ? questionCountLine(b.area)
                 : stepsText(b.area.data);
         const itemSubtitle = matchedStep
-          ? 'Matched step · Step into area'
+          ? 'Matched step · Open card'
           : areaTitleMatches
-            ? 'Matched area title · Step into area'
-            : 'Step into area';
+            ? 'Matched card title · Open card'
+            : 'Open card';
 
         finalItems = [
           {

@@ -4,7 +4,7 @@
  */
 
 import { useRef } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { apiFetch } from '../../lib/api/client.js';
 import { whenText, whoName } from './planView.js';
 
@@ -101,6 +101,17 @@ export type PlanFileChangeInput =
   | ({ type: 'reopen'; key: string; reason: string; expected: string } & PlanObservation);
 
 export const planFileKey = (workspace: string | null) => ['plan-file', workspace] as const;
+
+/** Keep a failed read visible across retries, including the optimistic result on remount. */
+export function usePlanReadFailed(
+  workspace: string | null,
+  query: Pick<UseQueryResult, 'isError' | 'failureCount' | 'errorUpdatedAt' | 'dataUpdatedAt'>,
+): boolean {
+  const state = useQueryClient().getQueryState(planFileKey(workspace));
+  // An optimistic fetch can reset the observer's failure count even while the cached query is retrying.
+  const failureCount = Math.max(query.failureCount, state?.fetchFailureCount ?? 0);
+  return query.isError || failureCount > 0 || query.errorUpdatedAt > query.dataUpdatedAt;
+}
 
 /** The plan, read again when any tool changes PLAN.md (the screen feed says so) and every half minute otherwise. */
 export function usePlanFile(workspace: string | null, mode: 'live' | 'first-show' | 'cache-only' = 'live') {

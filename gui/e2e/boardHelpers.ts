@@ -159,7 +159,7 @@ export async function storyList(page: Page) {
   const story = board(page).locator('[data-area-story]');
   const back = story.locator('[data-story-back]');
   if (await back.isVisible()) await back.click();
-  await expect(story.getByRole('navigation', { name: 'Steps of this Area' })).toBeVisible();
+  await expect(story.getByRole('navigation', { name: 'Steps' })).toBeVisible();
 }
 export async function openStoryFold(page: Page, id: 'story-done-earlier' | 'story-not-tied') {
   const fold = board(page).locator('#board-area').getByTestId(id);

@@ -641,7 +641,7 @@ test.describe('Slice N2: Board Back Navigation', () => {
       }
 
       // Switch index to Area mode
-      const areaModeBtn = nav.getByRole('button', { name: 'Area', exact: true });
+      const areaModeBtn = nav.getByRole('button', { name: 'Cards', exact: true });
       await areaModeBtn.click();
       await expect(areaModeBtn).toHaveAttribute('aria-pressed', 'true');
 

@@ -80,7 +80,7 @@ test('shows where the work stands above the chat, from facts', async ({ page }) 
   await openChat(page, { facts: factsBody({ question: true }) });
   const bar = strip(page);
   await expect(bar).toContainText('Needs you');
-  await expect(bar).toContainText('1 of 3 done');
+  await expect(bar).toContainText('1 of 3 checkpoints done');
   await expect(bar).toContainText('1 question');
   await expect(bar).toContainText('2 files changed');
   await expect(bar).toContainText('checks passed');
@@ -140,7 +140,7 @@ test('reopens a finished milestone with a reason, as the developer\'s own action
   await expect(detail.getByText('Reopened by you')).toBeVisible();
   // Telling the AI only types into the prompt.
   await detail.getByRole('button', { name: 'Tell the AI' }).click();
-  await expect.poll(() => chat.typed.at(-1)).toBe('Milestone "Cache invoice lookups" was reopened: Misses the expiry case. Please redo it.');
+  await expect.poll(() => chat.typed.at(-1)).toBe('Checkpoint "Cache invoice lookups" was reopened: Misses the expiry case. Please redo it.');
 });
 
 test('says why a reopen was refused and keeps what was typed', async ({ page }) => {
@@ -151,7 +151,7 @@ test('says why a reopen was refused and keeps what was typed', async ({ page }) 
   await detail.getByRole('button', { name: /^Reopen "/ }).click();
   await detail.getByLabel(/need rework/).fill('Because');
   await detail.getByRole('button', { name: 'Reopen it' }).click();
-  await expect(detail.getByRole('alert')).toContainText('That milestone is not finished.');
+  await expect(detail.getByRole('alert')).toContainText('That checkpoint is not finished.');
   await expect(detail.getByLabel(/need rework/)).toHaveValue('Because');
 });
 
@@ -339,7 +339,7 @@ test('says so when the facts cannot be loaded, and offers another try', async ({
   await expect(strip(page)).toContainText('Progress is unavailable');
   fail = false;
   await strip(page).getByRole('button', { name: 'Try again' }).click();
-  await expect(strip(page)).toContainText('1 of 3 done');
+  await expect(strip(page)).toContainText('1 of 3 checkpoints done');
 });
 
 test.describe('the plan in the chat', () => {
@@ -461,7 +461,7 @@ test.describe('the plan in the chat', () => {
   test('keeps where the work stands in the session toolbar, so the chat has two bars above it', async ({ page }) => {
     await openChat(page);
     const pane = page.getByRole('region', { name: 'CLI Chat', exact: true }).getByTestId('terminal-pane');
-    await expect(pane.getByRole('region', { name: 'Where are we', exact: true })).toContainText('Now · Add cache tests');
+    await expect(pane.getByRole('region', { name: 'Where are we', exact: true })).toContainText('No plan yet');
     await expect(pane.getByRole('tablist', { name: 'CLI sessions' })).toBeVisible();
   });
 
@@ -525,7 +525,7 @@ test.describe('the plan in the chat', () => {
     const planRead = page.waitForResponse('**/api/workspace/feature-x/plan');
     await page.reload();
     await planRead;
-    await expect(page.getByRole('region', { name: 'Where are we', exact: true })).toContainText('Now · Add cache tests');
+    await expect(page.getByRole('region', { name: 'Where are we', exact: true })).toContainText('All done');
     // Two frames after the plan arrived, anything it shows is on screen.
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await expect(page.getByRole('group', { name: 'What the AI closed' })).toHaveCount(0);

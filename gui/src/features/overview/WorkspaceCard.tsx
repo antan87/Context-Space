@@ -6,8 +6,9 @@ import type { Feature } from '../../types.js';
 import { chatPath } from '../chat/chatRoute.js';
 import type { LiveSessions } from '../chat/liveSessions.js';
 import { usePlanFile } from '../plan/planFile.js';
+import { workspacePlanProgress } from '../plan/planLabels.js';
 import { workspaceBackLabel, type WorkspacePlaces, workspaceSwitchPath } from '../workspace-shell/workspacePlaces.js';
-import { lastOpenedText, workspaceChips, workspaceHappening, workspacePlanProgress, workspacePlanSteps, workspaceStatusLine } from './workspaceCards.js';
+import { lastOpenedText, workspaceChips, workspaceHappening, workspaceStatusLine } from './workspaceCards.js';
 
 export function WorkspaceCard({ workspace, title, pathname, places, now, first, questions, question, chatWaits = false, live, chatOpen }: {
   workspace: Feature;
@@ -28,13 +29,16 @@ export function WorkspaceCard({ workspace, title, pathname, places, now, first, 
   const place = places.get(workspace.branchName);
   const goal = workspace.description?.trim().split(/\r?\n/, 1)[0]?.trim();
   const progress = plan && workspacePlanProgress(plan);
-  const happening = plan && workspaceHappening(workspacePlanSteps(plan), plan.now?.key);
-  const chips = query.isPending ? [] : workspaceChips(questions, plan?.checkpoints ?? [], progress ? progress.total - progress.done : 0);
+  const happening = plan && workspaceHappening(plan, now);
+  const chips = query.isPending ? [] : workspaceChips(questions);
   const back = first && place && !chatWaits && workspaceBackLabel(workspace, pathname, places);
   const planText = !query.isPending || questions || live?.state === 'waiting'
-    ? workspaceStatusLine(plan, { error: query.isError, questions, question, live, chatOpen }) : undefined;
+    ? workspaceStatusLine(plan, { error: query.isError, questions, question, live, chatOpen, inlineWorkingProgress: false }) : undefined;
   const statusLine = planText?.split(/\r?\n/, 1)[0];
-  const label = [title, planText, questions && progress?.total ? progress.text : undefined, ...chips.map((chip) => chip.text)].filter(Boolean).join(', ');
+  const barProgress = !query.isError && progress && progress.total > 0 ? progress : undefined;
+  const barText = barProgress && statusLine !== barProgress.text ? barProgress.text : undefined;
+  const stepText = barProgress?.stepText !== barProgress?.text ? barProgress?.stepText : undefined;
+  const label = [title, planText, barText, stepText, ...chips.map((chip) => chip.text)].filter(Boolean).join(', ');
 
   return (
     <Card
@@ -61,17 +65,21 @@ export function WorkspaceCard({ workspace, title, pathname, places, now, first, 
         </div>
       ) : (
         <>
-          <div className="flex items-center gap-3 text-xs tabular-nums text-muted-foreground">
-            {!query.isError && progress && progress.total > 0 && (
-              <span role="progressbar" aria-label="Plan progress" aria-valuenow={progress.done} aria-valuemax={progress.total} aria-valuemin={0} className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-muted">
-                <span className={cn('block h-full rounded-full', progress.done === progress.total ? 'bg-success' : 'bg-primary')} style={{ width: `${100 * progress.done / progress.total}%` }} />
-              </span>
-            )}
-            <span className={question ? 'min-w-0 truncate' : undefined} title={question && planText}>{statusLine}</span>
+          <div className="flex min-w-0 items-center gap-3 text-sm font-medium tabular-nums text-foreground">
+            <span className="min-w-0 truncate" title={planText}>{statusLine}</span>
           </div>
-          {!query.isError && happening && (
-            <p className="truncate text-sm leading-5" title={`${happening.label} · ${happening.step}`}>
-              <span className="text-muted-foreground">{happening.label} · </span>{happening.step}
+          {barText && <p className="text-xs tabular-nums text-foreground">{barText}</p>}
+          {barProgress && (
+            <span role="progressbar" aria-label={plan?.checkpoints.length ? 'Checkpoint progress' : 'Step progress'}
+              aria-valuenow={barProgress.done} aria-valuemax={barProgress.total} aria-valuemin={0} aria-valuetext={barProgress.text}
+              className="block h-1.5 overflow-hidden rounded-full bg-muted">
+              <span className={cn('block h-full rounded-full', barProgress.done === barProgress.total ? 'bg-success' : 'bg-primary')} style={{ width: `${100 * barProgress.done / barProgress.total}%` }} />
+            </span>
+          )}
+          {stepText && <p className="text-xs tabular-nums text-muted-foreground">{stepText}</p>}
+          {!query.isError && happening && happening.label !== statusLine && (
+            <p className="truncate text-sm leading-5" title={happening.label}>
+              {happening.word && <span className="text-muted-foreground">{happening.word}: </span>}{happening.text}
             </p>
           )}
           <div className="mt-auto flex flex-wrap items-center gap-2 pt-1 text-xs">

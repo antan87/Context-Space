@@ -7,6 +7,7 @@ import { InlinePlanMarkdown } from '../../components/InlinePlanMarkdown.js';
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from '../../design/index.js';
 import type { VerificationGateTelemetry } from '../cockpit/cockpitStore.js';
 import { useClockTick } from '../../lib/useClockTick.js';
+import { workspacePlanProgress } from '../plan/planLabels.js';
 import { focusOf, focusWord } from '../plan/focus.js';
 import { usePlanFile } from '../plan/planFile.js';
 import { verificationTitle, verificationText } from './workspaceStatus.js';
@@ -54,8 +55,9 @@ export function WorkspaceHeader({ workspaceId, className, title, branchName, mod
   const now = focusTitle ? { title: focusTitle } : undefined;
   const nowWord = focus ? focusWord(focus) : 'Now';
   const next = focus?.checkpoint ? open[open.findIndex((checkpoint) => checkpoint.key === focus.checkpoint!.key) + 1] : undefined;
-  // "All done" only when nothing is open at all: a Next up step outside the checkpoints is still work to do.
-  const done = Boolean(plan?.checkpoints.length) && open.length === 0 && !now;
+  const progress = plan && workspacePlanProgress(plan);
+  const progressText = progress?.total ? progress.text : undefined;
+  const done = Boolean(progress?.total && progress.done === progress.total && !now);
   // The chip goes entirely when it cannot show about ten characters of the checkpoint; the menu then carries Now.
   const hasNow = Boolean(now);
   const chipSlot = useRef<HTMLDivElement>(null);
@@ -105,7 +107,12 @@ export function WorkspaceHeader({ workspaceId, className, title, branchName, mod
                 <span className="inline-block max-w-[22ch] truncate font-medium text-foreground sm:max-w-[28ch]" title={now.title}><InlinePlanMarkdown content={now.title} /></span>
               </Link>
             ) : (
-              <span className="hidden h-6 items-center gap-1.5 rounded-md border border-border/40 bg-muted/20 px-2 text-xs @[8.5rem]:inline-flex"><span className="text-muted-foreground">Checkpoints</span> <span className="font-medium text-foreground">All done</span></span>
+              <Link
+                to={`${base}/board`}
+                className="hidden h-6 min-w-0 items-center rounded-md border border-border/40 bg-muted/20 px-2 text-xs transition-colors hover:border-border/70 hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-ring @[11rem]:inline-flex"
+              >
+                <span className="truncate font-medium text-foreground" title={progressText}>{progressText}</span>
+              </Link>
             )}
           </div>}
         </div>
@@ -144,8 +151,8 @@ export function WorkspaceHeader({ workspaceId, className, title, branchName, mod
               {next && <MenuItem onClick={() => navigate(`${base}/board`)} className="flex items-center gap-2 py-1.5 text-xs">
                 <ArrowRight aria-hidden="true" size={12} /> <span className="shrink-0 text-muted-foreground">Next</span> <span className="min-w-0 truncate" title={next.title}><InlinePlanMarkdown content={next.title} /></span>
               </MenuItem>}
-              {!next && done && <MenuItem onClick={() => navigate(`${base}/board`)} className="flex items-center gap-2 py-1.5 text-xs">
-                <ListChecks aria-hidden="true" size={12} /> <span className="text-muted-foreground">Checkpoints</span> <span>All done</span>
+              {progressText && !(done && chipFits) && <MenuItem onClick={() => navigate(`${base}/board`)} className="flex items-center gap-2 py-1.5 text-xs">
+                <ListChecks aria-hidden="true" size={12} /> <span>{progressText}</span>
               </MenuItem>}
               {branchName && <MenuItem onClick={() => void copyBranch()} className="flex items-center gap-2 py-1.5 text-xs sm:hidden">
                 {copied ? <Check aria-hidden="true" size={12} className="text-[var(--state-done)]" /> : <Copy aria-hidden="true" size={12} />} <span>{copied ? 'Branch name copied' : 'Copy branch name'}</span>

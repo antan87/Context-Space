@@ -6,7 +6,7 @@ import type { WhatsNewView } from '../plan/whatsNew.js';
 import type { QuestionAnswerDto } from './questionsArea.js';
 import { partitionOverviewTiers } from './boardAreas.js';
 import { readerDock } from './boardDock.js';
-import { areaRowSecondaryRoom, compactFocusCard, COMPACT_STAGE, MINI_BAR_MIN, MINI_SUBTITLE_MIN, isCompactStage, miniSecondLine, overviewPlan, type AreaData, type BoardArea } from './boardAreas.js';
+import { areaRowSecondaryRoom, compactFocusCard, COMPACT_STAGE, MINI_BAR_MIN, MINI_SUBTITLE_MIN, isCompactStage, miniCountLine, miniSecondLine, overviewPlan, type AreaData, type BoardArea } from './boardAreas.js';
 
 /** FT1: what the overview shows of a realistic workspace on the stages the board is used on (the same sizes as the e2e). */
 const stages = { split1100: { width: 482, height: 656 }, split1280: { width: 572, height: 756 }, board1440: { width: 1320, height: 800 }, board1280: { width: 1160, height: 720 } };
@@ -140,6 +140,20 @@ describe('FT1: the second line of a small card', () => {
     expect(miniSecondLine({ room: 130, stepsPx: steps, subtitle, hasSteps: true }).subtitle).toBe(false);
     // A subtitle shorter than the least is drawn whole where it fits
     expect(miniSecondLine({ room: 110, stepsPx: steps, subtitle: 'Do it', hasSteps: true }).subtitle).toBe(true);
+  });
+
+  it('says the unit of the count, and leaves it out only where it would cost the next step', () => {
+    const data = { stepsDone: 46, stepsTotal: 51 };
+    const subtitle = 'Order, from your answer: (1) big picture first';
+    // Room: the unit and the next step both stand
+    expect(miniCountLine({ room: 400, data, subtitle, hasSteps: true })).toMatchObject({ steps: '46 of 51 steps', subtitle: true });
+    // No next step to keep: the unit stands, however tight the line
+    expect(miniCountLine({ room: 90, data, hasSteps: true })).toMatchObject({ steps: '46 of 51 steps', subtitle: false });
+    expect(miniCountLine({ room: 400, data: { stepsDone: 1, stepsTotal: 1 }, hasSteps: true }).steps).toBe('1 of 1 step');
+    // A 1280 Split mini beside "1 question": the unit would push the next step out, so the count stands without it
+    expect(miniCountLine({ room: 150, data, subtitle, hasSteps: true })).toMatchObject({ steps: '46 of 51', subtitle: true });
+    // Too tight for the next step either way: the unit stays
+    expect(miniCountLine({ room: 100, data, subtitle, hasSteps: true })).toMatchObject({ steps: '46 of 51 steps', subtitle: false });
   });
 
   it('draws the progress bar only where it is at least 32 px wide', () => {

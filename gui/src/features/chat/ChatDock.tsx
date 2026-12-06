@@ -212,7 +212,7 @@ export function ChatDock({ workspaces }: ChatDockProps) {
       role="region" aria-label="CLI Chat"
       className="fixed z-10 flex flex-col overflow-hidden bg-card"
     >
-      {splitTab && !wideEnough && onScreen && <p className="border-b border-border px-3 py-1 text-xs text-muted-foreground">Showing two workspaces is paused. Make this area wider to resume it.</p>}
+      {splitTab && !wideEnough && onScreen && <p className="border-b border-border px-3 py-1 text-xs text-muted-foreground">Showing two workspaces is paused. Make the chat pane wider to resume it.</p>}
       {/* Main Chat Body (Multi-Tab Mounted Execution) */}
       <div ref={bodyRef} className="relative flex min-h-0 flex-1 overflow-hidden bg-card">
         {openTabs.length === 0 ? (

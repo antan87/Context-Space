@@ -14,6 +14,7 @@ import { FileText, Plus, X } from 'lucide-react';
 import { Button, IconButton, Input, Textarea } from '../../design/index.js';
 import { apiFetch, ApiError } from '../../lib/api/client.js';
 import { cn } from '../../lib/utils.js';
+import { checkpointErrorText } from '../plan/planLabels.js';
 import { agoText } from '../plan/whatsNew.js';
 import { DraftConflictNotice, DraftStateLabel, type DraftState } from '../work-guidance/BriefDraftNotices.js';
 import {
@@ -238,7 +239,7 @@ export function AssignmentCard({ workspaceId, guidance, readOnly = false, hidden
         }
       }
     } catch (error) {
-      setDescriptionError(`Not saved: ${error instanceof Error ? error.message : 'the save failed'}. Your text is kept here; try again.`);
+      setDescriptionError(`Not saved: ${error instanceof Error ? checkpointErrorText(error.message) : 'the save failed'}. Your text is kept here; try again.`);
     } finally { setSaving(false); }
   };
   const useMine = () => {
@@ -305,8 +306,8 @@ export function AssignmentCard({ workspaceId, guidance, readOnly = false, hidden
     } catch (error) {
       if (error instanceof ApiError && error.status === 409) {
         try { putGuidance((await apiFetch<WorkResult>(base)).guidance); } catch { /* The next press reads it again. */ }
-        setSpecError('The assignment was saved by someone else just now. Your spec is kept here; press Add spec again.');
-      } else setSpecError(`Not added: ${error instanceof Error ? error.message : 'the save failed'}. Your spec is kept here; try again.`);
+        setSpecError('The assignment was saved by someone else just now. Your spec is kept here; press Save spec again.');
+      } else setSpecError(`Not added: ${error instanceof Error ? checkpointErrorText(error.message) : 'the save failed'}. Your spec is kept here; try again.`);
     } finally { setAdder(false); }
   };
 
@@ -338,6 +339,7 @@ export function AssignmentCard({ workspaceId, guidance, readOnly = false, hidden
             ref={cardButton}
             type="button"
             data-testid="assignment-card-main"
+            title="What the AI is asked to do"
             aria-expanded={open}
             aria-controls={open ? panelId : undefined}
             aria-label={`Assignment: ${view.hasDescription ? view.firstLine : 'No description yet'}${pending ? '. Unsaved edits' : ''}`}
@@ -454,7 +456,7 @@ export function AssignmentCard({ workspaceId, guidance, readOnly = false, hidden
               {!readOnly && !adding && <Button ref={panelAddButton} size="xs" variant="outline" onClick={() => { pendingFocus.current = 'title'; setAdding(true); setMessage(''); }}><Plus aria-hidden="true" />Add spec</Button>}
             </div>
             {guidance.documents.length === 0 ? (
-              <p className="text-xs text-muted-foreground">No specs yet. A spec is a longer text sent to the assistant with the assignment, for when the description is not enough.</p>
+              <p className="text-xs text-muted-foreground">No specs yet. A spec is a longer requirement the AI reads with the assignment.</p>
             ) : (
               <ul className="space-y-0.5">
                 {guidance.documents.map((doc) => (
@@ -503,7 +505,7 @@ export function AssignmentCard({ workspaceId, guidance, readOnly = false, hidden
                 <div className="flex flex-wrap items-center gap-2">
                   {formDirty && <DraftStateLabel state="unsaved" kept={!notKept.document} keptText="Unsaved. Kept until you close this window" />}
                   <span className="min-w-0 flex-1" />
-                  <Button type="submit" size="sm" disabled={adder}>Add spec</Button>
+                  <Button type="submit" size="sm" disabled={adder}>Save spec</Button>
                   <Button type="button" size="sm" variant="ghost" disabled={adder} onClick={discardSpec}>Cancel</Button>
                 </div>
               </form>

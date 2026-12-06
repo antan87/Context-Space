@@ -365,7 +365,7 @@ export function baseFixtures(now: Date): CardFixture[] {
     fx('area.doneArea', 'area', BoardArea,
       nodeProps<AreaNode>('checkpoint:cp-done', 'area', {
         kind: 'checkpoint',
-        title: 'Completed milestone',
+        title: 'Completed checkpoint',
         done: true,
         current: false,
         nowSet: false,

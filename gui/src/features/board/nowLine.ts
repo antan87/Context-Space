@@ -4,7 +4,9 @@ import type { LineNote } from './lineNotes.js';
  * goes, is decided here from the plan's focus, the Areas and the news, so that it is tested without the screen.
  */
 
-import { focusText, focusWord, type Focus } from '../plan/focus.js';
+import type { Focus } from '../plan/focus.js';
+import type { PlanFileView } from '../plan/planFile.js';
+import { planFocusLine, type PlanFocusLine } from '../plan/planLabels.js';
 import { agoText, newsEntries, newsTotal, type NewsEntry, type WhatsNewView } from '../plan/whatsNew.js';
 import type { BoardArea } from './boardAreas.js';
 import { authorName } from './boardLayout.js';
@@ -12,11 +14,8 @@ import { newsEntryKey } from '../knowledge/knowledgeIndex.js';
 import type { KnowledgeEntry } from '../knowledge/knowledgeEntries.js';
 import { buildBoardNav, type NavItem } from './boardNav.js';
 
-export interface NowLineParts {
-  /** "Now" when someone said which step is worked on, "Last worked on" for recent work, "Next up" for the plan's order, none when nothing is open. */
-  word: 'Now' | 'Last worked on' | 'Next up' | null;
-  /** The step, else its checkpoint; the full words (the line cuts them with an ellipsis and keeps them in the title). */
-  text: string;
+export interface NowLineParts extends PlanFocusLine {
+  canJump: boolean;
   /** The Area the focus is in. */
   area?: string;
   /** "Claude · 5 min ago": only when someone said it. */
@@ -33,19 +32,25 @@ const nameOf = (by: string) => {
   return name === 'you' ? 'You' : name.charAt(0).toUpperCase() + name.slice(1);
 };
 
-export function nowLineParts(input: { focus: Focus | null; areas: BoardArea[]; news?: WhatsNewView; now?: Date }): NowLineParts {
-  const { focus, areas } = input;
-  const area = areas.find((candidate) => candidate.data.current);
+function nowLineArea(areas: BoardArea[], focus: Focus | null) {
+  const key = focus?.step?.key;
+  return areas.find((area) => area.data.current && (!key || area.data.focusStep === key)) ??
+    (key ? areas.find((area) => area.planItems?.steps.some((step) => step.key === key)) : undefined);
+}
+
+export function nowLineParts(input: { plan?: PlanFileView; planError?: boolean; focus: Focus | null; areas: BoardArea[]; news?: WhatsNewView; now?: Date }): NowLineParts {
+  const { areas } = input;
+  const focus = input.planError ? null : input.focus;
+  const area = nowLineArea(areas, focus);
   const waiting = areas.reduce((sum, candidate) => sum + candidate.data.waitingCount, 0);
   const news = newsTotal(input.news);
-  if (!focus) return { word: null, text: '', waiting, news };
-  const text = focusText(focus);
-  const ago = focus.source === 'set' ? agoText(focus.at, input.now) : '';
+  const line = planFocusLine(input.plan, focus, input.planError);
+  const ago = focus?.source === 'set' ? agoText(focus.at, input.now) : '';
   return {
-    word: focusWord(focus),
-    text,
-    ...(area && area.data.kind !== 'work' ? { area: area.data.title } : {}),
-    ...(focus.source === 'set' && focus.by ? { who: [nameOf(focus.by), ago].filter(Boolean).join(' · ') } : {}),
+    ...line,
+    canJump: Boolean(focus && area),
+    ...(focus?.step && area && area.data.kind !== 'work' ? { area: area.data.title } : {}),
+    ...(focus?.source === 'set' && focus.by ? { who: [nameOf(focus.by), ago].filter(Boolean).join(' · ') } : {}),
     waiting,
     news,
   };
@@ -58,7 +63,7 @@ export function newsButtonLabel(count: number): string {
 
 /** Where a press on the Now part goes: the focus Area, and the row of the step in it when there is one. */
 export function nowLineTarget(areas: BoardArea[], focus: Focus | null): { areaId: string; nodeId: string | null } | null {
-  const area = areas.find((candidate) => candidate.data.current);
+  const area = nowLineArea(areas, focus);
   if (!area) return null;
   return { areaId: area.id, nodeId: focus?.step && area.data.focusStep === focus.step.key ? `row:step:${focus.step.key}` : null };
 }

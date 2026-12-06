@@ -138,7 +138,7 @@ for (const size of SIZES) {
       await expect(button).toContainText('Knowledge');
       await expect(button).toContainText('· 14 entries');
       await expect(button).toContainText('5 new');
-      for (const mode of ['Category', 'Area'] as const) {
+      for (const mode of ['Category', 'Cards'] as const) {
         await nav(page).getByRole('button', { name: mode, exact: true }).click();
         await expect(button).toBeVisible();
         expect(await within(button, nav(page)), `${mode}: the entry is inside the index`).toBe(true);

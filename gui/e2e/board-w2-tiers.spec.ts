@@ -287,7 +287,7 @@ test.describe('Slice W2: Focus card clipping & tier acceptance', () => {
 
     // 4. Done fold opens on press
     const fold = overview.locator('button.board-area-fold');
-    await expect(fold).toHaveText('2 done');
+    await expect(fold).toHaveText('2 checkpoints done');
     await fold.click();
     await expect(fold).toHaveText('Show fewer');
 
@@ -397,7 +397,7 @@ test.describe('Slice W2: Focus card clipping & tier acceptance', () => {
 
     const overview = page.locator('#board-overview');
     const fold = overview.locator('button.board-area-fold');
-    await expect(fold).toHaveText('2 done');
+    await expect(fold).toHaveText('2 checkpoints done');
 
     await page.getByRole('button', { name: /^Board index/ }).click();
     const nav = page.getByRole('navigation', { name: 'Board index' });
@@ -438,7 +438,7 @@ test.describe('Slice W2: Focus card clipping & tier acceptance', () => {
 
     const overview = page.locator('#board-overview');
     const fold = overview.locator('button.board-area-fold');
-    await expect(fold).toHaveText('2 done');
+    await expect(fold).toHaveText('2 checkpoints done');
 
     await page.getByRole('button', { name: /^Board index/ }).click();
     const nav = page.getByRole('navigation', { name: 'Board index' });
@@ -453,7 +453,7 @@ test.describe('Slice W2: Focus card clipping & tier acceptance', () => {
     await expect(page.locator('#board-area')).toHaveCount(0);
     await atRest(page);
 
-    await expect(fold).toHaveText('2 done');
+    await expect(fold).toHaveText('2 checkpoints done');
     await expect(overview.locator('button.board-area').filter({ hasText: TITLES[13]! })).toHaveCount(0);
     await expect(nav).toBeVisible();
     await expect(indexOrigin).toBeFocused();
@@ -575,7 +575,7 @@ test.describe('Slice W2: Focus card clipping & tier acceptance', () => {
     await expect(overview.locator('.react-flow__node-area')).toHaveCount(0);
 
     const fold = overview.locator('button.board-area-fold');
-    await expect(fold).toHaveText('11 done');
+    await expect(fold).toHaveText('11 checkpoints done');
 
     await fold.click();
     await atRest(page);
@@ -635,7 +635,7 @@ test.describe('Slice W2: Focus card clipping & tier acceptance', () => {
 
       const facts = await card.evaluate((el) => {
         const cardRect = el.getBoundingClientRect();
-        const stepsEl = Array.from(el.querySelectorAll<HTMLElement>('span')).find((s) => !s.querySelector('span') && /^\d+\s+of\s+\d+$/.test(s.textContent?.trim() ?? ''));
+        const stepsEl = Array.from(el.querySelectorAll<HTMLElement>('span')).find((s) => !s.querySelector('span') && /^\d+\s+of\s+\d+ steps?$/.test(s.textContent?.trim() ?? ''));
         if (!stepsEl) return { error: 'missing steps text', cardWidth: cardRect.width };
         const stepsRect = stepsEl.getBoundingClientRect();
 
@@ -666,7 +666,7 @@ test.describe('Slice W2: Focus card clipping & tier acceptance', () => {
 
         // Plain newsSummary span (when not overlaid by buttons)
         for (const span of Array.from(el.querySelectorAll<HTMLElement>('span[title]'))) {
-          if (span.getAttribute('title') === '1 commit, 10 updates' && getComputedStyle(span).visibility !== 'hidden' && !span.querySelector('button')) {
+          if (span.getAttribute('title') === '1 commit, 10 plan changes' && getComputedStyle(span).visibility !== 'hidden' && !span.querySelector('button')) {
             addEl('news-summary', span);
           }
         }
@@ -698,9 +698,9 @@ test.describe('Slice W2: Focus card clipping & tier acceptance', () => {
       });
 
       expect(facts.error, `${label}: ${facts.error}`).toBeUndefined();
-      expect(facts.stepsText).toBe('40 of 46');
-      expect(facts.stepsRect!.scrollW, `${label}: "40 of 46" clipped`).toBeLessThanOrEqual(facts.stepsRect!.clientW + 1);
-      expect(facts.stepsRect!.height, `${label}: "40 of 46" wrapped`).toBeLessThanOrEqual(22);
+      expect(facts.stepsText).toBe('40 of 46 steps');
+      expect(facts.stepsRect!.scrollW, `${label}: "40 of 46 steps" clipped`).toBeLessThanOrEqual(facts.stepsRect!.clientW + 1);
+      expect(facts.stepsRect!.height, `${label}: "40 of 46 steps" wrapped`).toBeLessThanOrEqual(22);
       expect(facts.overlaps, `${label}: overlapping bottom-line items at width ${facts.cardWidth}px`).toEqual([]);
       expect(facts.outOfCard, `${label}: items overflow card at width ${facts.cardWidth}px`).toEqual([]);
       return facts;
@@ -715,6 +715,8 @@ test.describe('Slice W2: Focus card clipping & tier acceptance', () => {
     await atRest(page);
     const miniFacts = await assertNoBottomLineOverlap('#board-overview .react-flow__node-areaMini', '1440x900 with index open');
     expect(miniFacts.cardWidth).toBeLessThanOrEqual(300);
+    const newsCard = page.locator('#board-overview .react-flow__node-areaMini').filter({ hasText: 'The Board is powerful' }).first();
+    await expect(newsCard.getByRole('button', { name: 'Show the 10 plan changes', exact: true })).toHaveCount(1);
 
     // 2. Narrow mini cards in Split mode (1280x800 Split)
     await page.evaluate(() => {

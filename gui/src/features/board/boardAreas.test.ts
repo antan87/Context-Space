@@ -432,19 +432,35 @@ describe('boardAreas', () => {
   const sizes = { laptop: { width: 1280, height: 700 }, pane: { width: 400, height: 700 }, phone: { width: 390, height: 650 } };
 
   describe('foldLabel', () => {
+    it.each([1440, 420])('counts the completed Plan card as done at %i px', (width) => {
+      const areas = buildBoardAreas({
+        plan: {
+          ...samplePlan,
+          checkpoints: samplePlan.checkpoints.slice(0, 2).map(checkpoint => ({
+            ...checkpoint, done: true, steps: checkpoint.steps.map(step => ({ ...step, done: true })), decisions: [],
+          })),
+          steps: [{ key: 'tidy', text: 'Tidy', done: true }],
+          waiting: [],
+        },
+      });
+      const fold = overviewPlan(areas, { width, height: 600 }).nodes.find(node => node.type === 'areaFold');
+      expect(fold?.data.count).toBe(3);
+      expect(foldLabel(fold!.data)).toBe('2 checkpoints done · plan done');
+    });
+
     it('returns "Show fewer" when expanded', () => {
       expect(foldLabel({ count: 10, kind: 'done', expanded: true })).toBe('Show fewer');
       expect(foldLabel({ count: 19, kind: 'more', moreCount: 3, doneCount: 16, expanded: true })).toBe('Show fewer');
     });
 
     it('says both open and finished counts when fold holds both', () => {
-      expect(foldLabel({ count: 19, kind: 'more', moreCount: 3, doneCount: 16, expanded: false })).toBe('3 more · 16 done');
-      expect(foldLabel({ count: 11, kind: 'more', moreCount: 3, doneCount: 8, expanded: false })).toBe('3 more · 8 done');
+      expect(foldLabel({ count: 19, kind: 'more', moreCount: 3, doneCount: 16, expanded: false })).toBe('3 more · 16 checkpoints done');
+      expect(foldLabel({ count: 11, kind: 'more', moreCount: 3, doneCount: 8, expanded: false })).toBe('3 more · 8 checkpoints done');
     });
 
     it('says "N done" when only finished ones are folded', () => {
-      expect(foldLabel({ count: 16, kind: 'done', doneCount: 16, expanded: false })).toBe('16 done');
-      expect(foldLabel({ count: 1, kind: 'done', expanded: false })).toBe('1 done');
+      expect(foldLabel({ count: 16, kind: 'done', doneCount: 16, expanded: false })).toBe('16 checkpoints done');
+      expect(foldLabel({ count: 1, kind: 'done', expanded: false })).toBe('1 checkpoint done');
     });
 
     it('says "N more" when only open ones are folded', () => {
@@ -454,7 +470,7 @@ describe('boardAreas', () => {
 
     it('names questions first when questions fold', () => {
       expect(foldLabel({ count: 7, kind: 'more', waitingCount: 2, moreCount: 5, expanded: false })).toBe('2 questions · 5 more');
-      expect(foldLabel({ count: 7, kind: 'more', waitingCount: 1, moreCount: 3, doneCount: 3, expanded: false })).toBe('1 question · 3 more · 3 done');
+      expect(foldLabel({ count: 7, kind: 'more', waitingCount: 1, moreCount: 3, doneCount: 3, expanded: false })).toBe('1 question · 3 more · 3 checkpoints done');
       expect(foldLabel({ count: 2, kind: 'more', waitingCount: 2, expanded: false })).toBe('2 questions');
       expect(foldLabel({ count: 1, kind: 'more', waitingCount: 1, expanded: false })).toBe('1 question');
     });
@@ -1573,7 +1589,7 @@ describe('boardAreas', () => {
       }
     });
 
-    it('names questions first and adds waiting count to fold data at 420x420 with 5 questions, 3 moved and 3 done', () => {
+    it('names questions first and adds waiting count to fold data at 420x420 with 5 questions, 3 moved and 3 checkpoints done', () => {
       const size = { width: 420, height: 420 };
       const focus: BoardArea = {
         ...manyAreas(1, { done: 0 })[0]!,
@@ -1627,7 +1643,7 @@ describe('boardAreas', () => {
       expect(fold!.data.waitingCount).toBe(2);
       expect(fold!.data.moreCount).toBe(3);
       expect(fold!.data.doneCount).toBe(3);
-      expect(foldLabel(fold!.data)).toBe('2 questions · 3 more · 3 done');
+      expect(foldLabel(fold!.data)).toBe('2 questions · 3 more · 3 checkpoints done');
 
       // Every node is inside the stage
       for (const node of plan.nodes) {
@@ -1642,7 +1658,7 @@ describe('boardAreas', () => {
       expect(fold4!.data.waitingCount).toBe(1);
       expect(fold4!.data.moreCount).toBe(3);
       expect(fold4!.data.doneCount).toBe(3);
-      expect(foldLabel(fold4!.data)).toBe('1 question · 3 more · 3 done');
+      expect(foldLabel(fold4!.data)).toBe('1 question · 3 more · 3 checkpoints done');
 
       // Expanding the fold keeps kind: 'more' and full count
       const expandedPlan = overviewPlan(areas, size, { expanded: true });
@@ -1806,7 +1822,7 @@ describe('boardAreas', () => {
       const foldShut533 = shut533.nodes.find((n) => n.type === 'areaFold')!;
       expect(foldShut533).toBeDefined();
       // One more card stands in the room that the compact focus Area leaves (FT1), so one fewer is folded
-      expect(foldLabel(foldShut533.data)).toBe('3 more · 3 done');
+      expect(foldLabel(foldShut533.data)).toBe('3 more · 3 checkpoints done');
       expect(foldShut533.data.kind).toBe('more');
       expect(foldShut533.data.count).toBe(6);
 
@@ -1828,7 +1844,7 @@ describe('boardAreas', () => {
       const shut420 = overviewPlan(areas420, { width: 420, height: 260 }, { expanded: false });
       const foldShut420 = shut420.nodes.find((n) => n.type === 'areaFold')!;
       expect(foldShut420).toBeDefined();
-      expect(foldLabel(foldShut420.data)).toBe('5 more · 3 done');
+      expect(foldLabel(foldShut420.data)).toBe('5 more · 3 checkpoints done');
       expect(foldShut420.data.kind).toBe('more');
       expect(foldShut420.data.count).toBe(8);
 
@@ -1898,7 +1914,7 @@ describe('boardAreas', () => {
       expect(fold).toBeDefined();
       expect(fold?.data.kind).toBe('done');
       expect(fold?.data.count).toBe(2);
-      expect(foldLabel(fold!.data)).toBe('2 done');
+      expect(foldLabel(fold!.data)).toBe('2 checkpoints done');
     });
 
     it('keeps commit note cards (about: commit:...) out of all Areas and avoids empty fallback area', () => {

@@ -4,6 +4,7 @@ import { Check, CircleHelp, CornerDownLeft, RotateCcw, X } from 'lucide-react';
 import { Button } from '../../components/ui/button.js';
 import { IconButton } from '../../components/ui/icon-button.js';
 import { Input } from '../../components/ui/input.js';
+import { checkpointErrorText } from '../plan/planLabels.js';
 import type { MilestoneFact, MilestoneState, ProgressFacts, RepoChangeListing, WorkGuidance } from '../../types.js';
 import { AnswerBox } from '../plan/AnswerBox.js';
 import { checkIsFailing, formatAge, verificationLine, type ActiveProposal, type StripTone } from './progressView.js';
@@ -22,7 +23,7 @@ const MINUS = '−';
 
 const Heading = ({ id, children, action }: { id: string; children: string; action?: ReactNode }) => (
   <div className="mb-1.5 flex min-h-6 items-center justify-between gap-2">
-    <h3 id={id} className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{children}</h3>
+    <h3 id={id} className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{children}</h3>
     {action}
   </div>
 );
@@ -64,7 +65,7 @@ export function ReopenForm({ id, title, reason, pending, error, maxLength = LIFE
 function PlanQuestion({ item, onAnswer }: { item: PlanQuestionItem; onAnswer: (id: string, answer: string) => Promise<boolean> }) {
   return (
     <li className="rounded-md border border-border p-2">
-      <p className="text-[11px] text-muted-foreground">{item.context}</p>
+      <p className="text-xs text-muted-foreground">{item.context}</p>
       <p className="mt-0.5 whitespace-pre-wrap break-words">{item.title}</p>
       <div className="mt-1.5 space-y-1.5"><AnswerBox question={item.title} detail={item.detail} onAnswer={(answer) => onAnswer(item.id, answer)} /></div>
     </li>
@@ -166,7 +167,7 @@ export function ProgressPanel(props: ProgressPanelProps) {
           <ul className="space-y-2">
             {questions.map((question) => (
               <li key={question.id} className="rounded-md border border-border p-2">
-                <p className="text-[11px] text-muted-foreground">The AI asked{formatAge(question.timestamp, now) ? ` ${formatAge(question.timestamp, now)}` : ''}:</p>
+                <p className="text-xs text-muted-foreground">The AI asked{formatAge(question.timestamp, now) ? ` ${formatAge(question.timestamp, now)}` : ''}:</p>
                 <p className="mt-0.5 whitespace-pre-wrap break-words">{question.message}</p>
                 {question.options && (
                   <div className="mt-1.5 flex flex-wrap gap-1.5" role="group" aria-label="Suggested answers">
@@ -177,7 +178,7 @@ export function ProgressPanel(props: ProgressPanelProps) {
             ))}
             {props.onAnswer && planQuestions.map((item) => <PlanQuestion key={item.id} item={item} onAnswer={props.onAnswer!} />)}
             {blocked.map((milestone) => (
-              <li key={milestone.id}><span className="state-chip" data-tone="needs">Blocked</span> &ldquo;{milestone.title}&rdquo;: {milestone.blockedReason ?? milestone.unblockCondition ?? 'no reason given'}</li>
+              <li key={milestone.id}><span className="state-chip text-xs!" data-tone="needs">Blocked</span> &ldquo;{milestone.title}&rdquo;: {milestone.blockedReason ?? milestone.unblockCondition ?? 'no reason given'}</li>
             ))}
           </ul>
           {verification && (
@@ -202,14 +203,14 @@ export function ProgressPanel(props: ProgressPanelProps) {
       </div>
       <div className="space-y-4">
         <section aria-labelledby={`${id}-milestones`} ref={milestoneSection}>
-          <Heading id={`${id}-milestones`}>Milestones</Heading>
+          <Heading id={`${id}-milestones`}>Checkpoints</Heading>
           {reopened && (
             <div role="status" className="mb-2 flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted/30 p-2">
               <span>&ldquo;{reopened.title}&rdquo; is reopened.</span>
-              <IconButton label="Tell the AI" icon={<CornerDownLeft />} onClick={() => onFill(`Milestone "${reopened.title}" was reopened: ${reopened.reason}. Please redo it.`)} />
+              <IconButton label="Tell the AI" icon={<CornerDownLeft />} onClick={() => onFill(`Checkpoint "${reopened.title}" was reopened: ${reopened.reason}. Please redo it.`)} />
             </div>
           )}
-          {facts.milestones.length === 0 && <p className="text-muted-foreground">No milestones are planned yet.</p>}
+          {facts.milestones.length === 0 && <p className="text-muted-foreground">No checkpoints are planned yet.</p>}
           <ol className="space-y-2">
             {facts.milestones.map((milestone) => {
               const proposal = proposals.find((candidate) => candidate.milestone.id === milestone.id);
@@ -217,7 +218,7 @@ export function ProgressPanel(props: ProgressPanelProps) {
               return (
                 <li key={milestone.id}>
                   <div className="flex items-start gap-2">
-                    <span className="state-chip mt-0.5 w-24 shrink-0" data-tone={STATE_TONE[milestone.state]}>{STATE_WORD[milestone.state]}</span>
+                    <span className="state-chip mt-0.5 w-24 shrink-0 text-xs!" data-tone={STATE_TONE[milestone.state]}>{STATE_WORD[milestone.state]}</span>
                     <div className="min-w-0 flex-1">
                       <p className="break-words font-medium">{milestone.title}</p>
                       {notes.map((note) => <p key={note} className="break-words text-muted-foreground">{note}</p>)}
@@ -275,7 +276,7 @@ export function ProgressPanel(props: ProgressPanelProps) {
 
       </div>
       {facts.unavailable.length > 0 && (
-        <p className="text-muted-foreground sm:col-span-2">Could not read: {facts.unavailable.map((entry) => `${entry.source} (${entry.reason})`).join('; ')}. Those facts are left out, not counted as zero.</p>
+        <p className="text-muted-foreground sm:col-span-2">Could not read: {facts.unavailable.map((entry) => `${checkpointErrorText(entry.source)} (${checkpointErrorText(entry.reason)})`).join('; ')}. Those facts are left out, not counted as zero.</p>
       )}
     </div>
   );

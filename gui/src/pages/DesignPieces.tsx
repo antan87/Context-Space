@@ -200,7 +200,7 @@ export function DesignPieces() {
         <State name="busy"><StepCheck checked={false} label="Mark a busy step done" title="Saving" disabled={false} busy pressable={false} testId="design-step-busy" onToggle={noop} /></State>
         <State name="disabled"><StepCheck checked={false} label="Mark a locked step done" title="Read only" disabled busy={false} pressable={false} testId="design-step-disabled" onToggle={noop} /></State>
       </Piece>
-      <Piece id="row-surface" name="rowSurface and foldSurface" note="The surfaces of an Area's rows.">
+      <Piece id="row-surface" name="rowSurface and foldSurface" note="Row surfaces on the Board.">
         <State name="Now"><div className={`${rowSurface({ now: true })} w-56 py-2 text-[13px]`}>Now: write the page</div></State>
         <State name="Next up"><div className={`${rowSurface({ now: true })} w-56 py-2 text-[13px]`}>Next up: look at it</div></State>
         <State name="quiet"><div className={`${rowSurface({ now: false })} w-56 py-2 text-[13px]`}>A step, quiet</div></State>

@@ -2,9 +2,11 @@ import { useRef, type Ref } from 'react';
 import { ArrowRight, Check, ChevronDown, MessageCircleQuestion, RefreshCw } from 'lucide-react';
 
 import { ApiError } from '../../lib/api/client.js';
-import { focusText as textOf, focusWord, type Focus } from '../plan/focus.js';
+import { checkpointErrorText, planFocusLine } from '../plan/planLabels.js';
+import { focusText as textOf, type Focus } from '../plan/focus.js';
 import { Button, chipClass, ContextRing, IconButton, Popover, PopoverPopup, questionSurface } from '../../design/index.js';
 import { cn } from '../../lib/utils.js';
+import type { PlanFileView } from '../plan/planFile.js';
 import type { OpenQuestion, ProgressFacts, WorkGuidance } from '../../types.js';
 import { ProgressPanel } from './ProgressPanel.js';
 import { currentMilestoneIndex, factsLine, goalLine, ringMilestones, stripState, type NextAction } from './progressView.js';
@@ -24,7 +26,10 @@ export interface WhereAreWeBarProps {
   /** Questions in the plan that wait for the developer, beside the AI's chat questions. */
   planQuestions?: number;
   toggleRef?: Ref<HTMLButtonElement>;
-  /** What the work is on (`focusOf`): Now when someone said which step, Last worked on for recent work, else Next up. Without one (no plan, or nothing open in it), the older lifecycle's current milestone is named. */
+  /** The plan and its focus come from a separate request from the lifecycle facts. */
+  plan?: Pick<PlanFileView, 'checkpoints' | 'steps'>;
+  planError?: boolean;
+  planLoading?: boolean;
   focus?: Focus | null;
   onToggle: () => void;
   onNext: (action: NextAction) => void;
@@ -34,12 +39,15 @@ export interface WhereAreWeBarProps {
  * Where the work stands, in one line in the chat's toolbar: the ring, what is being worked on now (else the
  * goal), the state, a few checkable facts, and the Next button. The goal is in the tooltip.
  */
-export function WhereAreWeBar({ facts, guidance, action, expanded, panelId, notice, planQuestions = 0, toggleRef, focus, onToggle, onNext }: WhereAreWeBarProps) {
-  const goal = goalLine(guidance, facts);
+export function WhereAreWeBar({ facts, guidance, action, expanded, panelId, notice, planQuestions = 0, toggleRef, plan, planError, planLoading, focus, onToggle, onNext }: WhereAreWeBarProps) {
+  const goal = goalLine(guidance, plan && !planError ? facts : undefined);
   const current = facts.milestones.find((milestone) => milestone.id === facts.currentMilestoneId);
   const focusText = textOf(focus);
-  const openWork = Boolean(focusText);
+  const focusLine = plan || focus || planError || planLoading ? planFocusLine(plan, focus ?? null, planError) : undefined;
+  const openWork = Boolean(focusLine?.word);
   const state = planQuestions > 0 && stripState(facts, openWork).tone !== 'needs' ? { tone: 'needs' as const, label: 'Needs you' } : stripState(facts, openWork);
+  const showState = state.label !== 'No plan yet' && state.label !== focusLine?.label
+    && (state.label !== 'All done' || (!planError && !planLoading));
   const line = factsLine(facts, openWork);
   const tooltip = [goal.full ?? goal.text, ...line].filter(Boolean).join(' · ');
   // "Continue" on the milestone already named as Now says nothing more, so it is one word there.
@@ -54,12 +62,13 @@ export function WhereAreWeBar({ facts, guidance, action, expanded, panelId, noti
         {/* The counts are in the facts line, so the ring is left out of the accessible name. */}
         <ContextRing aria-hidden="true" size={RING_SIZE} milestones={ringMilestones(facts)} currentIndex={currentMilestoneIndex(facts)} />
         <span className="min-w-[4rem] flex-1 truncate text-xs font-medium text-foreground">
-          {focusText ? <><span className="font-normal text-muted-foreground">{focusWord(focus!)} · </span>{focusText}</>
-            : current ? <><span className="font-normal text-muted-foreground">Now · </span>{current.title}</>
-              : goal.text || <span className="font-normal text-muted-foreground">No goal set yet</span>}
+          {focusLine ? <>{focusLine.word && <span className="font-normal text-muted-foreground">{focusLine.word}: </span>}{focusLine.text}</>
+            : goal.text || <span className="font-normal text-muted-foreground">No goal set yet</span>}
         </span>
-        <span className="hidden shrink-0 @[16rem]:inline"><span className="state-chip text-[11px]" data-tone={state.tone}>{state.label}</span></span>
-        <span className="hidden min-w-0 shrink truncate text-[11px] text-muted-foreground @[46rem]:inline">
+        {showState && (
+          <span className="hidden shrink-0 @[16rem]:inline"><span className="state-chip text-xs!" data-tone={state.tone}>{state.label}</span></span>
+        )}
+        <span className="hidden min-w-0 shrink truncate text-xs text-muted-foreground @[46rem]:inline">
           {line.map((fact) => <span key={fact}><span aria-hidden="true"> &middot; </span>{fact}</span>)}
         </span>
         <ChevronDown aria-hidden="true" className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform', expanded && 'rotate-180')} />
@@ -69,7 +78,7 @@ export function WhereAreWeBar({ facts, guidance, action, expanded, panelId, noti
       {action && (
         <span className="hidden min-w-0 max-w-[min(14rem,35%)] shrink @[24rem]:inline-flex">
           <Button
-            size="xs" variant="ghost" className="min-w-0 max-w-full text-foreground" title={action.reason}
+            size="xs" variant="ghost" className="min-w-0 max-w-full text-xs! text-foreground" title={action.reason}
             aria-label={`Next: ${action.label}. ${action.reason}`}
             onClick={() => onNext(action)}
           >
@@ -148,7 +157,7 @@ export function WhereAreWeSummary({ strip }: { strip: WhereAreWe }) {
         <ContextRing aria-hidden="true" size={RING_SIZE} milestones={[]} />
         {factsQuery.isError ? (
           <>
-            <span role="status" className="truncate">Progress is unavailable{factsQuery.error instanceof ApiError ? ` (${factsQuery.error.message})` : ''}.</span>
+            <span role="status" className="truncate">Progress is unavailable{factsQuery.error instanceof ApiError ? ` (${checkpointErrorText(factsQuery.error.message)})` : ''}.</span>
             <Button size="xs" variant="ghost" onClick={() => { void factsQuery.refetch(); }}><RefreshCw aria-hidden="true" />Try again</Button>
           </>
         ) : <span role="status">Loading progress...</span>}
@@ -159,7 +168,7 @@ export function WhereAreWeSummary({ strip }: { strip: WhereAreWe }) {
     <section aria-label="Where are we" ref={anchor} className="@container min-w-0">
       <WhereAreWeBar
         facts={facts} guidance={strip.guidance} action={strip.action} expanded={strip.expanded} panelId={strip.panelId} notice={strip.notice}
-        planQuestions={strip.planQuestions.length} toggleRef={strip.toggleRef} focus={focus}
+        planQuestions={strip.planQuestions.length} toggleRef={strip.toggleRef} plan={strip.plan} planError={strip.planError} planLoading={!strip.plan && !strip.planError} focus={focus}
         onToggle={() => { if (strip.expanded) strip.closePanel(); else strip.openPanel(); }} onNext={strip.runNext}
       />
       <Popover open={strip.expanded} onOpenChange={(open) => { if (!open) strip.closePanel(); }}>
@@ -172,7 +181,7 @@ export function WhereAreWeSummary({ strip }: { strip: WhereAreWe }) {
               acknowledging={strip.acknowledge.isPending}
               onReopen={async (stepId, reason) => {
                 try { await strip.reopen.mutateAsync({ stepId, reason }); return null; }
-                catch (error) { return error instanceof Error ? error.message : 'Could not reopen the milestone.'; }
+                catch (error) { return error instanceof Error ? checkpointErrorText(error.message) : 'Could not reopen the checkpoint.'; }
               }}
               onDismissProposal={strip.dismissProposal}
               onFill={strip.fill} onOpenFile={strip.openFile}
@@ -218,7 +227,7 @@ export function WhereAreWeNotices({ strip }: { strip: WhereAreWe }) {
           onOpenPlan={() => strip.navigate(`/workspaces/${encodeURIComponent(strip.workspace)}/board`)}
         />
       ) : null}
-      {notice && <p aria-hidden="true" className="border-b border-border bg-card px-3 py-1 text-[11px] text-muted-foreground">{notice}</p>}
+      {notice && <p aria-hidden="true" className="border-b border-border bg-card px-3 py-1 text-xs text-muted-foreground">{notice}</p>}
     </>
   );
 }

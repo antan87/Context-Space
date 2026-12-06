@@ -60,7 +60,7 @@ describe('boardCountNav', () => {
         { kind: 'files', count: 3, label: '3 files', actionLabel: 'Show the 3 files' },
         { kind: 'documents', count: 3, label: '3 documents', actionLabel: 'Show the 3 documents' },
         { kind: 'commits', count: 5, label: '5 commits', actionLabel: 'Show the 5 commits' },
-        { kind: 'updates', count: 1, label: '1 update', actionLabel: 'Show the 1 update' },
+        { kind: 'updates', count: 1, label: '1 plan change', actionLabel: 'Show the 1 plan change' },
       ]);
     });
 
@@ -81,7 +81,7 @@ describe('boardCountNav', () => {
         { kind: 'files', count: 1, label: '1 file', actionLabel: 'Show the 1 file' },
         { kind: 'documents', count: 1, label: '1 document', actionLabel: 'Show the 1 document' },
         { kind: 'commits', count: 1, label: '1 commit', actionLabel: 'Show the 1 commit' },
-        { kind: 'updates', count: 2, label: '2 updates', actionLabel: 'Show the 2 updates' },
+        { kind: 'updates', count: 2, label: '2 plan changes', actionLabel: 'Show the 2 plan changes' },
       ]);
     });
   });

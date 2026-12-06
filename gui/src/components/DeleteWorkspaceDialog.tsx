@@ -57,7 +57,7 @@ export function DeleteWorkspaceDialog({
           <DialogTitle className="text-destructive">Delete workspace</DialogTitle>
           <DialogDescription>
             This action cannot be undone. This will force-remove all git worktrees, including uncommitted changes, and delete the entire folder for{' '}
-            <strong className="font-semibold text-foreground">{workspaceName}</strong>: its milestones, verification results, planning notes, knowledge and documents.
+            <strong className="font-semibold text-foreground">{workspaceName}</strong>: its checkpoints, verification results, planning notes, knowledge and documents.
           </DialogDescription>
         </DialogHeader>
         <DialogPanel className="space-y-4">

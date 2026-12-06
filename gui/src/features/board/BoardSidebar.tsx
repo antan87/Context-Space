@@ -249,7 +249,7 @@ export function BoardSidebar({
             )}
             onClick={() => { setFilesMode(false); onModeChange('area'); }}
           >
-            Area
+            Cards
           </button>
           <button type="button" aria-pressed={filesMode} className={cn('min-h-6 flex-1 rounded-md px-2 py-0.5 font-medium', filesMode ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground')} onClick={() => setFilesMode(true)}>Files</button>
         </div>

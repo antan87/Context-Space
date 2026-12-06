@@ -21,7 +21,8 @@ import { useWorkGuidance } from '../../lib/api/queries.js';
 import { cn } from '../../lib/utils.js';
 import { usePageVisible } from '../../lib/usePageVisible.js';
 import { useClockTick } from '../../lib/useClockTick.js';
-import { useAnswerDecision, useChangePlanFile, usePlanFile, useRunCheckpointCheck, useSetPlanNow, useTickPlanStep, type AnswerOptions } from '../plan/planFile.js';
+import { useAnswerDecision, useChangePlanFile, usePlanFile, usePlanReadFailed, useRunCheckpointCheck, useSetPlanNow, useTickPlanStep, type AnswerOptions } from '../plan/planFile.js';
+import { checkpointErrorText } from '../plan/planLabels.js';
 import { focusOf, focusSignature, stableNow, workableKeys } from '../plan/focus.js';
 import { boardNews, useIncomingCommits, useMarkNewsSeen, useRecentCommits, useWhatsNew } from '../plan/whatsNew.js';
 import { isTypingTarget } from '../../app/typingTarget.js';
@@ -962,7 +963,8 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
 
   // The Now line: what is happening, what waits, what is new, and the way to search
   const focus = useMemo(() => focusOf(planView, undefined, clock), [planView, clock]);
-  const nowParts = useMemo(() => nowLineParts({ focus, areas, news: newsView, now: new Date(clock) }), [focus, areas, newsView, clock]);
+  const planError = usePlanReadFailed(workspaceId, plan);
+  const nowParts = useMemo(() => nowLineParts({ plan: planView, planError, focus, areas, news: newsView, now: new Date(clock) }), [planView, planError, focus, areas, newsView, clock]);
   const newsLines = useMemo(() => (newsView && !newsView.empty ? buildNewsLines(newsView, areas, new Date(clock), knowledgeEntries ?? []) : []), [newsView, areas, clock, knowledgeEntries]);
   const markSeen = useMarkNewsSeen(workspaceId);
   const newsAnswerOrigin = useRef<{ areaId: string; key: string } | null>(null);
@@ -2305,7 +2307,7 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
     } catch (err) {
       setStepErrors((prev) => ({
         ...prev,
-        [key]: err instanceof Error ? err.message : 'Could not update step.',
+        [key]: err instanceof Error ? checkpointErrorText(err.message) : 'Could not update step.',
       }));
       return false;
     } finally {
@@ -2796,7 +2798,7 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
                       id="board-overview-flow"
                       className="board-flow"
                       proOptions={{ hideAttribution: true }}
-                      aria-label="Board overview canvas. Arrow keys pan, zero puts the board back in view. Press an area to step into it."
+                      aria-label="Board overview canvas. Arrow keys pan, zero puts the board back in view. Press a card to open it."
                       tabIndex={0}
                       nodes={overviewNodes}
                       edges={overviewLines}
@@ -3137,7 +3139,7 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
                           id="board-area-flow"
                           className="board-flow board-flow-rows"
                           proOptions={{ hideAttribution: true }}
-                          aria-label="Area canvas. Press a step, a folded row or a plus button to open that row."
+                          aria-label="Board card. Press a step, a folded row or a plus button to open that row."
                           tabIndex={0}
                           nodes={areaNodes}
                           edges={areaEdges}

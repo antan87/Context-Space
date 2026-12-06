@@ -673,7 +673,7 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
     await page.locator('#board-area').getByRole('button', { name: 'Add a note' }).locator('visible=true').first().click();
     let dialog = page.getByRole('dialog');
     await dialog.getByPlaceholder('Note title...').fill('Queue sizing');
-    await dialog.getByPlaceholder('Write Markdown, lists, notes, or links...').fill('Start with 4 workers.');
+    await dialog.getByPlaceholder('Ideas, lists or links…').fill('Start with 4 workers.');
     await dialog.getByRole('button', { name: 'Add note' }).click();
     await expect(dialog).toHaveCount(0);
     await expect.poll(async () => (await api(id, 'board')).cards.find((c: any) => c.title === 'Queue sizing')?.body).toBe('Start with 4 workers.');
@@ -684,9 +684,9 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
     await card.dblclick();
     dialog = page.getByRole('dialog');
     await expect(dialog.getByRole('heading', { name: 'Edit note' })).toBeVisible();
-    await dialog.getByPlaceholder('Write Markdown, lists, notes, or links...').fill('Start with 8 workers.');
+    await dialog.getByPlaceholder('Ideas, lists or links…').fill('Start with 8 workers.');
     // moving it: the area a person picks for the note
-    await dialog.getByLabel('Area').selectOption({ label: 'Docs' });
+    await dialog.getByLabel('Attach to', { exact: true }).selectOption({ label: 'Docs' });
     await dialog.getByRole('button', { name: 'Save changes' }).click();
     await expect(dialog).toHaveCount(0);
     await expect.poll(async () => (await api(id, 'board')).cards.find((c: any) => c.title === 'Queue sizing')).toMatchObject({ body: 'Start with 8 workers.', area: `checkpoint:${docs.key}`, rev: 2, updatedBy: 'user' });
@@ -706,7 +706,7 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
     await showStoryCard(page, card); // AS1: the note is shown with the entry that holds it now
     await card.dblclick();
     const dialog = page.getByRole('dialog');
-    const body = dialog.getByPlaceholder('Write Markdown, lists, notes, or links...');
+    const body = dialog.getByPlaceholder('Ideas, lists or links…');
     await expect(body).toHaveValue('Rows are buffered whole.');
     await body.fill('My finding: stream the rows.');
 
@@ -742,7 +742,7 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
     await showStoryCard(page, card); // AS1: the note is shown with the entry that holds it now
     await card.dblclick();
     const dialog = page.getByRole('dialog');
-    const body = dialog.getByPlaceholder('Write Markdown, lists, notes, or links...');
+    const body = dialog.getByPlaceholder('Ideas, lists or links…');
     await body.fill('Body edit that keeps AI pin');
     aiApplies(root, [{ op: 'card.update', id: note.id, body: 'AI pinned and detached', pinned: true, step: null }]);
 
@@ -783,7 +783,7 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
     await expect(conflict).toHaveCount(0);
     await expect(body).toHaveValue('AI moved to Docs and unpinned');
     await expect(dialog.getByRole('checkbox')).not.toBeChecked();
-    await expect(dialog.getByLabel('Area')).toHaveValue(`checkpoint:${docs.key}`);
+    await expect(dialog.getByLabel('Attach to', { exact: true })).toHaveValue(`checkpoint:${docs.key}`);
 
     await body.fill('AI moved to Docs and unpinned + user addendum');
     await dialog.getByRole('button', { name: 'Save changes' }).click();
@@ -810,7 +810,7 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
     await showStoryEntry(page, `row:step:${note.step}`);
     await card.dblclick();
     const dialog = page.getByRole('dialog');
-    const body = dialog.getByPlaceholder('Write Markdown, lists, notes, or links...');
+    const body = dialog.getByPlaceholder('Ideas, lists or links…');
     await body.fill('Keep my text even though step was removed');
     aiApplies(root, [{ op: 'remove', id: note.step, rev: 1 }]);
 
@@ -861,7 +861,7 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
     await showStoryCard(page, card); // AS1: the note is shown with the entry that holds it now
     await card.dblclick();
     const dialog = page.getByRole('dialog');
-    const body = dialog.getByPlaceholder('Write Markdown, lists, notes, or links...');
+    const body = dialog.getByPlaceholder('Ideas, lists or links…');
     await body.fill('CRITICAL UNSAVED USER TEXT');
 
     // AI moves the note to Docs while dialog is open
@@ -924,7 +924,7 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
     await showStoryCard(page, card); // AS1: the note is shown with the entry that holds it now
     await card.dblclick();
     const dialog = page.getByRole('dialog');
-    const body = dialog.getByPlaceholder('Write Markdown, lists, notes, or links...');
+    const body = dialog.getByPlaceholder('Ideas, lists or links…');
     await body.fill('Typed during transient busy');
 
     // Simulate 503 Busy from the server (one request)
@@ -1036,7 +1036,7 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
     await showStoryCard(page, card); // AS1: the note is shown with the entry that holds it now
     await card.dblclick();
     const dialog = page.getByRole('dialog');
-    const areaSelect = dialog.getByLabel('Area');
+    const areaSelect = dialog.getByLabel('Attach to', { exact: true });
     await expect(areaSelect).toHaveValue(`checkpoint:${csv.key}`);
     await areaSelect.selectOption(`checkpoint:${docs.key}`);
 
@@ -1082,7 +1082,7 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
     await card.dblclick();
     const dialog = page.getByRole('dialog');
     const title = dialog.getByPlaceholder('Note title...');
-    const body = dialog.getByPlaceholder('Write Markdown, lists, notes, or links...');
+    const body = dialog.getByPlaceholder('Ideas, lists or links…');
     await expect(title).toHaveValue('Export leaks memory');
     await title.fill('Draft title');
     await body.fill('My updated body');
@@ -1126,7 +1126,7 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
     await showStoryCard(page, card); // AS1: the note is shown with the entry that holds it now
     await card.dblclick();
     const dialog = page.getByRole('dialog');
-    const body = dialog.getByPlaceholder('Write Markdown, lists, notes, or links...');
+    const body = dialog.getByPlaceholder('Ideas, lists or links…');
     await body.fill('Temp draft');
 
     // AI changes only pinned (leaving body at the starting value)
@@ -1384,7 +1384,7 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
     const cardB = page.locator('#board-area').getByRole('article', { name: 'Second note' });
     const dialog = page.getByRole('dialog');
     const title = dialog.getByPlaceholder('Note title...');
-    const body = dialog.getByPlaceholder('Write Markdown, lists, notes, or links...');
+    const body = dialog.getByPlaceholder('Ideas, lists or links…');
     const conflict = dialog.getByTestId('note-conflict');
 
     // Part 1: Note A save settles with 409 after user closes A and opens Note B -> B shows nothing of A's conflict
@@ -1481,7 +1481,7 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
     await card.dblclick();
     const dialog = page.getByRole('dialog');
     const title = dialog.getByPlaceholder('Note title...');
-    const body = dialog.getByPlaceholder('Write Markdown, lists, notes, or links...');
+    const body = dialog.getByPlaceholder('Ideas, lists or links…');
     const pin = dialog.getByRole('checkbox');
     const conflict = dialog.getByTestId('note-conflict');
 
@@ -1547,7 +1547,7 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
     await showStoryCard(page, card); // AS1: the note is shown with the entry that holds it now
     await card.dblclick();
     const dialog = page.getByRole('dialog');
-    const body = dialog.getByPlaceholder('Write Markdown, lists, notes, or links...');
+    const body = dialog.getByPlaceholder('Ideas, lists or links…');
     const conflict = dialog.getByTestId('note-conflict');
 
     await body.fill('Draft hitting conflict');

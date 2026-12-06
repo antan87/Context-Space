@@ -84,6 +84,9 @@ const EM = { narrow: 0.3, wide: 0.9, capital: 0.68, other: 0.54 } as const;
 export const stepsText = (data: { stepsDone: number; stepsTotal: number }) =>
   data.stepsTotal ? `${data.stepsDone} of ${data.stepsTotal} ${data.stepsTotal === 1 ? 'step' : 'steps'}` : 'No steps';
 
+/** Estimate the count's width at --type-board-meta-size (13.5 px). */
+export const stepCountWidth = (text: string) => Math.ceil(textEm(text) * 13.5);
+
 export const waitingText = (waiting: number) =>
   waiting === 1 ? 'Waits for you' : `${waiting} wait for you`;
 
@@ -194,24 +197,24 @@ export type AreaFoldData = {
   expanded: boolean;
   /** What a press on the row does. The layout leaves it out: the board puts it in. */
   onToggle?: () => void;
+  /** When the done cards include the Plan card, only checkpoints count toward checkpoint progress. */
+  doneCheckpointCount?: number;
+  planDone?: boolean;
 };
-/** What the fold row calls itself: "N done", "N more", or "M more · N done" when it holds both, or "K question(s) · ..." when questions fold. */
+/** The fold names any waiting questions, open cards that did not fit, and completed work. */
 export function foldLabel(data: AreaFoldData): string {
   if (data.expanded) return 'Show fewer';
   const parts: string[] = [];
   if (data.waitingCount) {
     parts.push(`${data.waitingCount} ${data.waitingCount === 1 ? 'question' : 'questions'}`);
   }
-  if (data.moreCount) {
-    parts.push(`${data.moreCount} more`);
-  }
-  if (data.doneCount) {
-    parts.push(`${data.doneCount} done`);
-  }
-  if (parts.length > 0) {
-    return parts.join(' · ');
-  }
-  return `${data.count} ${data.kind}`;
+  const doneCards = data.doneCount ?? (data.kind === 'done' ? data.count : 0);
+  const doneCheckpoints = data.doneCheckpointCount ?? doneCards;
+  const moreCards = data.moreCount ?? 0;
+  if (moreCards) parts.push(`${moreCards} more`);
+  if (doneCheckpoints) parts.push(`${doneCheckpoints} ${doneCheckpoints === 1 ? 'checkpoint' : 'checkpoints'} done`);
+  if (data.planDone) parts.push('plan done');
+  return parts.length > 0 ? parts.join(' · ') : `${data.count} more`;
 }
 /** The one last row of the overview that holds the Areas that did not fit. */
 export type AreaFoldNode = Node<AreaFoldData, 'areaFold'>;
@@ -973,11 +976,11 @@ export function buildBoardAreas({
       newsItems.push({ kind: 'notes', count: freshNotes, label, actionLabel: `Show the ${label}` });
     }
     if (freshPlanChanges > 0) {
-      const label = `${freshPlanChanges} ${freshPlanChanges === 1 ? 'update' : 'updates'}`;
+      const label = `${freshPlanChanges} ${freshPlanChanges === 1 ? 'plan change' : 'plan changes'}`;
       newsItems.push({ kind: 'updates', count: freshPlanChanges, label, actionLabel: `Show the ${label}` });
     }
     if (newsItems.length === 0 && p.fresh) {
-      newsItems.push({ kind: 'updates', count: 1, label: '1 update', actionLabel: 'Show the 1 update' });
+      newsItems.push({ kind: 'updates', count: 1, label: '1 change', actionLabel: 'Show the 1 change' });
     }
     const newsSummary = newsItems.length > 0 ? newsItems.map((item) => item.label).join(', ') : undefined;
 
@@ -1253,6 +1256,14 @@ function partitionTiers(areas: BoardArea[]): OverviewTiers {
 /** How many of these are Areas: an answer standing beside its Area is not counted, so a label never says "2 done" for one Area and its answer. */
 const areasIn = (list: readonly BoardArea[]) => list.filter((area) => !area.data.about).length;
 
+function doneFoldLabels(areas: readonly BoardArea[]): Pick<AreaFoldData, 'doneCheckpointCount' | 'planDone'> {
+  const planDone = areas.some(area => area.data.kind === 'plan' && area.data.done);
+  return planDone ? {
+    doneCheckpointCount: areas.filter(area => area.data.kind === 'checkpoint' && area.data.done).length,
+    planDone,
+  } : {};
+}
+
 /**
  * The first `count` of a list of Areas, except that an answer never ends up on the other side of the cut from the Area it is about:
  * when the cut would fall between them, the Area goes too (with its answers), unless that would show nothing.
@@ -1266,6 +1277,17 @@ export function keepAnswersWithTheirArea(list: readonly BoardArea[], count: numb
     n -= 1;
   }
   return list.slice(0, n > 0 ? n : wanted);
+}
+
+/** Counts the work in a fold; finished cards with news can also overflow. */
+function foldedWork(tiers: OverviewTiers, shownNews: number, shownOpen: number) {
+  const hiddenNews = tiers.tier3.slice(shownNews);
+  const finished = [...tiers.tier5, ...hiddenNews.filter(area => area.data.done)];
+  return {
+    ...doneFoldLabels(finished),
+    doneCount: areasIn(finished),
+    moreCount: areasIn(hiddenNews.filter(area => !area.data.done)) + areasIn(tiers.tier4.slice(shownOpen)),
+  };
 }
 
 /**
@@ -1290,7 +1312,7 @@ export function partitionOverviewTiers(areas: BoardArea[]): OverviewTiers {
   const tiers = partitionTiers(areas.filter((area) => !placed.has(area.id)).map((area) => {
     const news = answerNews.get(area.id);
     if (!news || area.data.newsSummary) return area;
-    return { ...area, data: { ...area.data, newsSummary: news.newsSummary ?? '1 update', newestChangeTime: Math.max(area.data.newestChangeTime ?? 0, news.newestChangeTime ?? 0) || Date.now() } };
+    return { ...area, data: { ...area.data, newsSummary: news.newsSummary ?? '1 answer', newestChangeTime: Math.max(area.data.newestChangeTime ?? 0, news.newestChangeTime ?? 0) || Date.now() } };
   }));
   const answersOf = (host: BoardArea) => beside.filter((area) => area.data.about!.id === host.id);
   const withAnswers = (list: BoardArea[]) => list.flatMap((area) => [area, ...answersOf(area)]);
@@ -1381,6 +1403,19 @@ export function miniSecondLine(input: { room: number; stepsPx: number; subtitle?
 }
 
 /**
+ * The small card's second line with its count: "5 of 12 steps". Only where the unit would leave the next step (or the question)
+ * no room does the count stand as "5 of 12"; the card's name keeps the unit.
+ */
+export function miniCountLine(input: { room: number; data: Pick<AreaData, 'stepsDone' | 'stepsTotal'>; subtitle?: string; hasSteps: boolean; other?: number }): ReturnType<typeof miniSecondLine> & { steps: string } {
+  const { data, ...rest } = input;
+  const lineFor = (steps: string) => ({ ...miniSecondLine({ ...rest, stepsPx: stepCountWidth(steps) + 4 }), steps });
+  const full = lineFor(stepsText(data));
+  if (!input.subtitle || full.subtitle || !data.stepsTotal) return full;
+  const short = lineFor(`${data.stepsDone} of ${data.stepsTotal}`);
+  return short.subtitle ? short : full;
+}
+
+/**
  * What the secondary words of a one-line overview row (`BoardAreaRow`) have room to draw.
  * The Area's title and fixed status/counts ("1 question", "7 of 28", focus word, Waiting) claim their room first;
  * secondary words (next step, waiting question, news summary/items, file/answer counts) only show when at least
@@ -1415,7 +1450,7 @@ export function areaRowSecondaryRoom(
   if (hasFocus) fixedPx += Math.ceil(textEm(areaFocusWord(data)) * 12) + 2 + gap;
   if (hasWaitingBadge) fixedPx += 62 + gap;
   if (data.questionItem) fixedPx += Math.ceil(textEm(data.questionItem.label) * 12) + 8 + gap;
-  if (hasSteps) fixedPx += Math.ceil(textEm(`${data.stepsDone} of ${data.stepsTotal}`) * 12) + 4 + gap;
+  if (hasSteps) fixedPx += stepCountWidth(stepsText(data)) + 4 + gap;
   if (hasBar) fixedPx += 48 + gap;
 
   const room = Math.max(0, inner - titlePx - fixedPx - gap);
@@ -1505,6 +1540,7 @@ export function overviewPlan(areas: BoardArea[], size: Size, options: { expanded
   }
 
   const tiers = partitionOverviewTiers(areas);
+  const foldCheckpointCounts = doneFoldLabels(tiers.tier5);
   const miniMaxCols = Math.floor((room.width + AREA_MINI.gap) / (AREA_MINI.minWidth + AREA_MINI.gap));
 
   // If the stage is too narrow for 2 columns of small cards, or too short for a hero card, or no active focus Area with waiting questions, use rows
@@ -1536,11 +1572,10 @@ export function overviewPlan(areas: BoardArea[], size: Size, options: { expanded
       const overflowOpen = overflowWaiting + overflowOtherOpen;
       const overflowDone = hasDone ? tiers.tier5.length : 0;
       const hasFold = overflowOpen + overflowDone > 0;
-      const foldKind: 'done' | 'more' = (overflowOpen === 0 && hasDone) ? 'done' : 'more';
       // The labels count Areas: an answer standing beside its Area is not one
       const waitingAreas = areasIn(tiers.tier2.slice(shutTier2.length));
-      const moreCount = areasIn(tiers.tier3.slice(shutTier3.length)) + areasIn(tiers.tier4.slice(shutTier4.length)) + overflowTier1;
-      const doneCount = hasDone ? areasIn(tiers.tier5) : 0;
+      const { moreCount: otherOpen, doneCount, ...doneLabels } = foldedWork(tiers, shutTier3.length, shutTier4.length);
+      const moreCount = otherOpen + overflowTier1;
       const foldDisplayCount = waitingAreas + moreCount + doneCount || overflowOpen + overflowDone;
 
       const rowItems: { area: BoardArea; tier: 1 | 2 | 3 | 4 | 5 }[] = options.expanded
@@ -1592,8 +1627,9 @@ export function overviewPlan(areas: BoardArea[], size: Size, options: { expanded
           height: AREA_ROW.height,
           measured: { width: colWidth, height: AREA_ROW.height },
           data: {
+            ...doneLabels,
             count: foldDisplayCount,
-            kind: foldKind,
+            kind: waitingAreas + moreCount === 0 && doneCount > 0 ? 'done' : 'more',
             ...(waitingAreas > 0
               ? {
                   waitingCount: waitingAreas,
@@ -1669,11 +1705,9 @@ export function overviewPlan(areas: BoardArea[], size: Size, options: { expanded
     const overflowOpen = overflowWaiting + overflowOtherOpen;
     const overflowDone = hasDone ? tiers.tier5.length : 0;
     const hasFold = overflowOpen + overflowDone > 0;
-    const foldKind: 'done' | 'more' = (overflowOpen === 0 && hasDone) ? 'done' : 'more';
     // The labels count Areas: an answer standing beside its Area is not one
     const waitingAreas = areasIn(tiers.tier2.slice(shutTier2.length));
-    const moreCount = areasIn(tiers.tier3.slice(shutTier3.length)) + areasIn(tiers.tier4.slice(shutTier4.length));
-    const doneCount = hasDone ? areasIn(tiers.tier5) : 0;
+    const { moreCount, doneCount, ...doneLabels } = foldedWork(tiers, shutTier3.length, shutTier4.length);
     const foldDisplayCount = waitingAreas + moreCount + doneCount || overflowOpen + overflowDone;
 
     const colWidth = Math.min(AREA_ROW.maxWidth, room.width);
@@ -1715,8 +1749,9 @@ export function overviewPlan(areas: BoardArea[], size: Size, options: { expanded
         height: AREA_ROW.height,
         measured: { width: colWidth, height: AREA_ROW.height },
         data: {
+          ...doneLabels,
           count: foldDisplayCount,
-          kind: foldKind,
+          kind: waitingAreas + moreCount === 0 && doneCount > 0 ? 'done' : 'more',
           ...(waitingAreas > 0
             ? {
                 waitingCount: waitingAreas,
@@ -1748,7 +1783,7 @@ export function overviewPlan(areas: BoardArea[], size: Size, options: { expanded
         width: foldWidth,
         height: 36,
         measured: { width: foldWidth, height: 36 },
-        data: { count: totalCount, kind: 'done', expanded: false },
+        data: { ...foldCheckpointCounts, count: totalCount, kind: 'done', expanded: false },
         ...FIXED,
       };
       return { form: 'minis', nodes: [foldNode], viewport: { x: 0, y: room.top, zoom: 1 } };
@@ -1799,7 +1834,7 @@ export function overviewPlan(areas: BoardArea[], size: Size, options: { expanded
         width: totalWidth,
         height: foldHeight,
         measured: { width: totalWidth, height: foldHeight },
-        data: { count: totalCount, kind: 'done', expanded: true },
+        data: { ...foldCheckpointCounts, count: totalCount, kind: 'done', expanded: true },
         ...FIXED,
       });
       return { form: 'minis', nodes, viewport: { x: 0, y: room.top, zoom: 1 } };
@@ -1836,7 +1871,7 @@ export function overviewPlan(areas: BoardArea[], size: Size, options: { expanded
       width: totalWidth,
       height: AREA_ROW.height,
       measured: { width: totalWidth, height: AREA_ROW.height },
-      data: { count: totalCount, kind: 'done', expanded: true },
+      data: { ...foldCheckpointCounts, count: totalCount, kind: 'done', expanded: true },
       ...FIXED,
     });
     return { form: 'rows', nodes, viewport: { x: 0, y: room.top, zoom: 1 } };
@@ -2025,6 +2060,7 @@ export function overviewPlan(areas: BoardArea[], size: Size, options: { expanded
           height: foldHeight,
           measured: { width: totalWidth, height: foldHeight },
           data: {
+            ...foldCheckpointCounts,
             count: foldCount,
             kind: foldKind,
             ...(moreCount > 0 && doneCount > 0 ? { moreCount, doneCount } : {}),
@@ -2097,11 +2133,9 @@ export function overviewPlan(areas: BoardArea[], size: Size, options: { expanded
   const overflowOpen = overflowWaiting + overflowOtherOpen;
   const overflowDone = hasDone ? tiers.tier5.length : 0;
   const hasFold = overflowOpen + overflowDone > 0;
-  const foldKind: 'done' | 'more' = (overflowOpen === 0 && hasDone) ? 'done' : 'more';
   // The labels count Areas: an answer standing beside its Area is not one
   const waitingAreas = areasIn(tiers.tier2.slice(shutTier2.length));
-  const moreCount = areasIn(tiers.tier3.slice(shutTier3.length)) + areasIn(tiers.tier4.slice(shutTier4.length));
-  const doneCount = hasDone ? areasIn(tiers.tier5) : 0;
+  const { moreCount, doneCount, ...doneLabels } = foldedWork(tiers, shutTier3.length, shutTier4.length);
   const foldDisplayCount = waitingAreas + moreCount + doneCount || overflowOpen + overflowDone;
 
   const rowItems: { area: BoardArea; tier: 2 | 3 | 4 | 5 }[] = options.expanded
@@ -2145,8 +2179,9 @@ export function overviewPlan(areas: BoardArea[], size: Size, options: { expanded
       height: AREA_ROW.height,
       measured: { width: colWidth, height: AREA_ROW.height },
       data: {
+        ...doneLabels,
         count: foldDisplayCount,
-        kind: foldKind,
+        kind: waitingAreas + moreCount === 0 && doneCount > 0 ? 'done' : 'more',
         ...(waitingAreas > 0
           ? {
               waitingCount: waitingAreas,

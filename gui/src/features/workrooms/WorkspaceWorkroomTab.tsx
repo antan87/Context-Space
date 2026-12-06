@@ -229,8 +229,8 @@ export function WorkspaceWorkroomTab({ ws, showToast }: WorkspaceWorkroomTabProp
           <div className="mt-4 pt-3 border-t border-border/60">
             <div className="flex items-center gap-2 mb-2">
               <Milestone size={13} className="text-primary" />
-              <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
-                Tracked Milestones ({milestones.length})
+              <span className="text-xs font-semibold text-muted-foreground">
+                Tracked checkpoints ({milestones.length})
               </span>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -462,16 +462,16 @@ export function WorkspaceWorkroomTab({ ws, showToast }: WorkspaceWorkroomTabProp
               <button
                 type="button"
                 onClick={() => setShowAdvanced((prev) => !prev)}
-                className="text-[11px] text-muted-foreground hover:text-foreground underline underline-offset-2 transition-colors cursor-pointer"
+                className="min-h-6 text-xs text-muted-foreground hover:text-foreground underline underline-offset-2 transition-colors cursor-pointer"
               >
-                {showAdvanced ? 'Hide Milestone Fields' : '+ Milestone & Evidence'}
+                {showAdvanced ? 'Hide checkpoint fields' : '+ Checkpoint & evidence'}
               </button>
             </div>
 
             {showAdvanced && (
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-2.5 rounded-md border border-border/70 bg-card/50 text-xs">
                 <div>
-                  <label htmlFor="handoff-step" className="text-[10px] font-mono text-muted-foreground uppercase">Milestone ID</label>
+                  <label htmlFor="handoff-step" className="text-xs font-mono text-muted-foreground">Checkpoint ID</label>
                   <Input
                     id="handoff-step"
                     placeholder="e.g. step-1-api-routes"
@@ -481,7 +481,7 @@ export function WorkspaceWorkroomTab({ ws, showToast }: WorkspaceWorkroomTabProp
                   />
                 </div>
                 <div>
-                  <label htmlFor="handoff-status" className="text-[10px] font-mono text-muted-foreground uppercase">Milestone Status</label>
+                  <label htmlFor="handoff-status" className="text-xs font-mono text-muted-foreground">Checkpoint status</label>
                   <select
                     id="handoff-status"
                     value={milestoneStatus}
@@ -495,7 +495,7 @@ export function WorkspaceWorkroomTab({ ws, showToast }: WorkspaceWorkroomTabProp
                   </select>
                 </div>
                 <div>
-                  <label htmlFor="handoff-evidence" className="text-[10px] font-mono text-muted-foreground uppercase">Evidence / Test Output</label>
+                  <label htmlFor="handoff-evidence" className="text-xs font-mono text-muted-foreground">Evidence / Test Output</label>
                   <Input
                     id="handoff-evidence"
                     placeholder="e.g. 12/12 unit tests passing"

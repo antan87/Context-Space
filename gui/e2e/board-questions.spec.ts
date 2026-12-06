@@ -489,7 +489,7 @@ test('the Board index lists answers under Questions in both modes, and in the 42
   await viewAtRest(page);
   const nav = page.getByRole('navigation', { name: 'Board index' });
   await expect(nav.getByRole('heading', { name: /Questions/ })).toBeVisible();
-  await expect(nav.getByRole('heading', { name: /^Areas/ })).toBeVisible();
+  await expect(nav.getByRole('heading', { name: /^Cards/ })).toBeVisible();
   const entry = nav.getByRole('button', { name: /How do we enforce security in this project\?/ }).first();
   await expect(entry).toBeVisible();
   await expect(nav).toContainText('3 parts · 6 code blocks · 2 pictures · Out of date · 2 copies');
@@ -499,7 +499,7 @@ test('the Board index lists answers under Questions in both modes, and in the 42
   await expect(nav).not.toContainText('How are releases made?');
   await nav.getByRole('searchbox').or(nav.getByPlaceholder(/search/i)).first().fill('');
 
-  await nav.getByRole('button', { name: 'Area', exact: true }).click();
+  await nav.getByRole('button', { name: 'Cards', exact: true }).click();
   await expect(nav).toContainText('Questions');
   await expect(nav.getByRole('heading', { name: /How are releases made\?/ })).toBeVisible();
   await nav.getByRole('button', { name: 'Step into How are releases made?' }).click();
@@ -719,7 +719,7 @@ test.describe('beside its Area, at 1440 Board', () => {
     await expect(questionButton(page)).toHaveText('2 questions');
 
     const nav = page.getByRole('navigation', { name: 'Board index' });
-    await nav.getByRole('button', { name: 'Area', exact: true }).click();
+    await nav.getByRole('button', { name: 'Cards', exact: true }).click();
     // Under the Area: one entry for each answer, in the list that follows the Area's own heading
     const under = nav.getByRole('listitem').filter({ hasText: /(How do we enforce security in this project\?|How are releases made\?)\s*\d+ parts?/ });
     await expect(under).toHaveCount(2);

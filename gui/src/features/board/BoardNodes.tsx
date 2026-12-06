@@ -15,7 +15,7 @@ import { CommitNotesContext, noteCountText, notesOfCommit, requestNotesView } fr
 import { BoardActionsContext, BoardReadingContext, firstControl, parseCommitNodeId, pictureSrc } from './boardActions.js';
 import { ANSWER_HOLD_OFF_MS } from './answerHoldOff.js';
 import { fitNewsItems, newsButtonFit } from './boardCountNav.js';
-import { AREA_ROW, areaCountItems, areaCounts, areaFocusWord, areaRowSecondaryRoom, foldLabel, isStepless, MINI_STATUS_LINE, miniSecondLine, miniShowsPicture, stepsText, textEm, waitingText, type AreaData, type AreaFoldNode, type AreaMiniNode, type AreaNode, type AreaRowNode } from './boardAreas.js';
+import { AREA_ROW, areaCountItems, areaCounts, areaFocusWord, areaRowSecondaryRoom, foldLabel, isStepless, MINI_STATUS_LINE, miniCountLine, miniShowsPicture, stepCountWidth, stepsText, textEm, waitingText, type AreaData, type AreaFoldNode, type AreaMiniNode, type AreaNode, type AreaRowNode } from './boardAreas.js';
 import { answerCountWords, codeHeadParts, codeStatus, codeOpenLine, differingLines, readableText, type AnswerCardData } from './questionsArea.js';
 import { answersThatFit, ROW_SIZE, READABLE_ZOOM, type AnswersFit } from './boardRows.js';
 import { BOARD_SIZE, moreText, type AnswerNode, type BoardDecision, type CheckpointData, type CheckpointNode, type CommitNode, type DocumentNode, type LaneNode, type PlaceholderNode, type UncommittedNode } from './boardLayout.js';
@@ -1977,8 +1977,8 @@ export function BoardAreaRow({ id, data, width }: NodeProps<AreaRowNode>) {
       )}
       {!isStepless(data.kind) && data.stepsTotal > 0 && (
         <>
-          <span className={cn('shrink-0 whitespace-nowrap text-xs tabular-nums', isNotStarted ? 'text-muted-foreground/70' : 'text-muted-foreground')}>
-            {data.stepsDone} of {data.stepsTotal}
+          <span className={cn('shrink-0 whitespace-nowrap text-[length:var(--type-board-meta-size)] leading-4 tabular-nums', isNotStarted ? 'text-muted-foreground/70' : 'text-muted-foreground')}>
+            {stepsText(data)}
           </span>
           <span
             aria-hidden="true"
@@ -2010,13 +2010,14 @@ export function BoardAreaMini({ id, data, width, height }: NodeProps<AreaMiniNod
     Boolean(data.tier === 2 && (data.waitingQuestion || data.waitingCount > 0)) ||
     Boolean(data.tier === 3 && (data.newsItems?.length || data.newsSummary));
   const showPicture = Boolean(picture && actions && miniShowsPicture(width ?? 0, height ?? 0, hasStatus));
+  const pictureRoom = showPicture ? 88 : 0; // 80 px preview plus 8 px gap
   const statusLine = (height ?? 0) >= MINI_STATUS_LINE;
   const hasSteps = !isStepless(data.kind) && data.stepsTotal > 0;
   const progress = data.stepsTotal ? (data.stepsDone / data.stepsTotal) * 100 : 0;
   const isNotStarted = !isStepless(data.kind) && data.stepsTotal > 0 && data.stepsDone === 0;
 
   const hasCountButtons = Boolean(data.tier === 3 && data.newsItems && data.newsItems.length > 0 && actions);
-  const newsRoom = Math.max(0, ((width ?? 240) - 26 - (showPicture ? 92 : 0) - (statusLine ? 24 : hasSteps ? Math.ceil(textEm(`${data.stepsDone} of ${data.stepsTotal}`) * 12) + 10 : 0)) * 0.97);
+  const newsRoom = Math.max(0, ((width ?? 240) - 26 - pictureRoom - (statusLine ? 24 : hasSteps ? stepCountWidth(stepsText(data)) + 10 : 0)) * 0.97);
   const newsShown = fitNewsItems(data.newsItems ?? [], newsRoom, newsLabelWidth);
   // "1 question" stands at the end of the card's last line, as a button of its own over room the line keeps free for it; where the card
   // has its buttons for what is new it stands among them
@@ -2029,9 +2030,9 @@ export function BoardAreaMini({ id, data, width, height }: NodeProps<AreaMiniNod
     : (data.tier === 3 ? Math.min(120, newsShown.length > 0 ? newsShown.reduce((sum, item) => sum + newsLabelWidth(item.label) + 4, 0) : Math.ceil(textEm(data.newsSummary ?? '') * 12)) : 0)
       + (!data.done && data.tier !== 2 && data.tier !== 3 && data.current && data.kind !== 'work' ? Math.ceil(textEm(areaFocusWord(data)) * 12) + 8 : 0)
       + (data.tier !== 2 && data.waitingCount > 0 ? 72 : 0);
-  const secondLine = miniSecondLine({
-    room: (width ?? 240) - 24 - (showPicture ? 92 : 0) - (showQuestion ? questionRoom : 0) - (data.tier === 2 && subtitleText ? 10 : 0),
-    stepsPx: Math.ceil(textEm(`${data.stepsDone} of ${data.stepsTotal}`) * 12) + 4,
+  const secondLine = miniCountLine({
+    room: (width ?? 240) - 24 - pictureRoom - (showQuestion ? questionRoom : 0) - (data.tier === 2 && subtitleText ? 10 : 0),
+    data,
     subtitle: subtitleText,
     hasSteps,
     other: otherPx,
@@ -2220,7 +2221,7 @@ export function BoardAreaMini({ id, data, width, height }: NodeProps<AreaMiniNod
         aria-label={areaLabel(data, !secondLine.subtitle ? subtitleText : undefined)}
         title={!secondLine.subtitle && subtitleText ? `${data.title}: ${subtitleText}` : undefined}
         className={cn(
-          'board-area nodrag nopan select-text relative flex h-full w-full items-stretch gap-3 overflow-hidden rounded-xl border bg-card px-3 py-2.5 text-left text-card-foreground shadow-xs',
+          'board-area nodrag nopan select-text relative flex h-full w-full items-stretch gap-2 overflow-hidden rounded-xl border bg-card px-3 py-2.5 text-left text-card-foreground shadow-xs',
           'transition-[transform,box-shadow,border-color] duration-150 ease-out hover:-translate-y-0.5 hover:border-foreground/20 hover:shadow-md',
           'motion-reduce:transition-none motion-reduce:hover:translate-y-0',
           data.current ? 'border-primary/40' : 'border-border/60',
@@ -2249,7 +2250,7 @@ export function BoardAreaMini({ id, data, width, height }: NodeProps<AreaMiniNod
               )}
               {hasSteps && (
                 <>
-                  <span className={cn('shrink-0 whitespace-nowrap text-xs leading-4 tabular-nums', isNotStarted ? 'text-muted-foreground/70' : 'text-muted-foreground')}>{data.stepsDone} of {data.stepsTotal}</span>
+                  <span className={cn('shrink-0 whitespace-nowrap text-[length:var(--type-board-meta-size)] leading-4 tabular-nums', isNotStarted ? 'text-muted-foreground/70' : 'text-muted-foreground')}>{secondLine.steps}</span>
                   {secondLine.bar && (
                     <span aria-hidden="true" data-area-progress="" className="h-1 min-w-8 flex-1 overflow-hidden rounded-full bg-muted-foreground/20">
                       <span className={cn('block h-full rounded-full', data.done ? 'bg-success' : 'bg-primary')} style={{ width: `${progress}%` }} />
@@ -2348,15 +2349,17 @@ export function BoardAreaMini({ id, data, width, height }: NodeProps<AreaMiniNod
 
 /** The last row of the overview: "N done" (or "N more") holds the Areas that did not fit, and opens them on a press. */
 export function BoardAreaFold({ data }: NodeProps<AreaFoldNode>) {
+  const label = foldLabel(data);
   return (
     <button
       type="button"
       aria-expanded={data.expanded}
+      title={label}
       onClick={data.onToggle}
-      className="board-area-fold nodrag nopan relative flex h-full w-full items-center gap-2.5 rounded-lg px-3 text-left text-sm text-muted-foreground transition-colors hover:bg-accent/45 hover:text-foreground"
+      className="board-area-fold nodrag nopan relative flex h-full w-full items-center gap-2.5 rounded-lg px-3 text-left text-[length:var(--type-board-label-size)] leading-4 text-muted-foreground transition-colors hover:bg-accent/45 hover:text-foreground"
     >
       {data.expanded ? <ChevronUp aria-hidden="true" className="size-4 shrink-0" /> : <ChevronDown aria-hidden="true" className="size-4 shrink-0" />}
-      {foldLabel(data)}
+      <span className="min-w-0 line-clamp-2">{label}</span>
     </button>
   );
 }

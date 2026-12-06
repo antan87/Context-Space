@@ -93,7 +93,7 @@ export function areaCountItems(data: AreaData): AreaCountItem[] {
   // The answers about this Area: before the updates, so that where the line is short the updates give way first
   if (data.questionItem) items.push(data.questionItem);
   if (data.updateCount && data.updateCount > 0) {
-    const label = plural(data.updateCount, 'update', 'updates');
+    const label = plural(data.updateCount, 'plan change', 'plan changes');
     items.push({ kind: 'updates', count: data.updateCount, label, actionLabel: `Show the ${label}` });
   }
   return items;

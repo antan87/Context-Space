@@ -1,11 +1,18 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { environmentManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
+import { describe, expect, it, vi } from 'vitest';
 
+import { focusOf } from '../plan/focus.js';
+import { nowLineParts } from '../board/nowLine.js';
+import { progressFactsKey } from '../../lib/api/queries.js';
+import { planFileKey, usePlanFile, usePlanReadFailed, type PlanFileCheckpoint } from '../plan/planFile.js';
 import type { MilestoneFact, ProgressFacts, ScreenEvent, WorkGuidance } from '../../types';
 import { ProgressPanel, ReopenForm, type ProgressPanelProps } from './ProgressPanel';
 import { activeProposals, nextAction } from './progressView';
-import { WhereAreWeBar, type WhereAreWeBarProps } from './WhereAreWeStrip';
+import { WhereAreWeBar, WhereAreWeSummary, type WhereAreWeBarProps } from './WhereAreWeStrip';
+import { useWhereAreWe } from './useWhereAreWe.js';
 
 const milestone = (id: string, state: MilestoneFact['state'], extra: Partial<MilestoneFact> = {}): MilestoneFact =>
   ({ id, title: `Title ${id}`, state, verified: false, reopenCount: 0, waitingOn: [], ...extra });
@@ -42,16 +49,33 @@ describe('WhereAreWeBar', () => {
   const plan = [milestone('a', 'done'), milestone('b', 'in_progress')];
 
   it('shows what is worked on now, the state and the checkable facts in one button that opens the panel, with the goal in its tooltip', () => {
-    const html = bar(facts(plan, { currentMilestoneId: 'b', openQuestions: [{ id: 'q', timestamp: 't', harness: 'c', message: 'm' }], changes: { repos: [], files: 3, additions: 1, deletions: 1 } }));
-    expect(html).toContain('Now · </span>Title b');
-    expect(html).toContain('title="Make invoices load fast · 1 of 2 done · 1 question · 3 files changed"');
+    const step = { key: 'tests', text: 'Add cache tests', done: false };
+    const html = bar(facts(plan, { currentMilestoneId: 'b', openQuestions: [{ id: 'q', timestamp: 't', harness: 'c', message: 'm' }], changes: { repos: [], files: 3, additions: 1, deletions: 1 } }), {
+      plan: { checkpoints: [], steps: [step] },
+      focus: { source: 'set', step, checkpoint: null },
+    });
+    expect(html).toContain('Now: </span>Add cache tests');
+    expect(html).toContain('title="Make invoices load fast · 1 of 2 checkpoints done · 1 question · 3 files changed"');
     expect(html).toContain('data-tone="needs"');
     expect(html).toContain('Needs you');
-    expect(html).toContain('1 of 2 done');
+    expect(html).toContain('1 of 2 checkpoints done');
     expect(html).toContain('1 question');
     expect(html).toContain('3 files changed');
     expect(html).toContain('aria-expanded="false"');
     expect(html).toContain('aria-controls="panel-1"');
+  });
+
+  it.each([
+    ['awaitingTick', { key: 'load', title: 'Load reports', done: false, steps: [{ key: 'read', text: 'Read rows', done: true }], decisions: [] }, 'finish Load reports · its steps are done'],
+    ['emptyFirst', { key: 'import', title: 'Plan the import', done: false, steps: [], decisions: [] }, 'Plan the import · no steps yet'],
+    ['noPlan', null, 'No plan yet'],
+  ] satisfies Array<[string, PlanFileCheckpoint | null, string]>)('describes %s from the loaded plan', (_state, checkpoint, message) => {
+    const loadedPlan = {
+      checkpoints: checkpoint ? [checkpoint, { key: 'export', title: 'Export reports', done: false, steps: [{ key: 'csv', text: 'Write the CSV', done: false }], decisions: [] }] : [],
+      steps: [],
+    };
+    const html = bar(facts(plan, { currentMilestoneId: 'b' }), { plan: loadedPlan, focus: focusOf(loadedPlan) });
+    expect(html).toContain(checkpoint ? `Next up: </span>${message}` : `>${message}</span>`);
   });
 
   it('keeps the ring out of the accessible name and draws the milestones in it', () => {
@@ -61,9 +85,28 @@ describe('WhereAreWeBar', () => {
     expect(html).toContain('class="ring-sun"');
   });
 
-  it('says so when no goal is set, and falls back to the current milestone', () => {
-    expect(bar(facts([]), { guidance: undefined })).toContain('No goal set yet');
-    expect(bar(facts(plan, { currentMilestoneId: 'b' }), { guidance: undefined })).toContain('Title b');
+  it('says so when no goal is set and the plan is still loading', () => {
+    const html = bar(facts(plan, { currentMilestoneId: 'b' }), { guidance: undefined });
+    expect(html).toContain('No goal set yet');
+    expect(html).not.toContain('Now ·');
+    expect(html).not.toContain('Next up:');
+  });
+
+  it('offers to finish a checkpoint whose steps are done and fills the finish prompt', () => {
+    const checkpoint = {
+      key: 'load', title: 'Load reports', done: false, decisions: [],
+      steps: [{ key: 'read', text: 'Read rows', done: true }],
+    };
+    const loadedPlan = { checkpoints: [checkpoint], steps: [] };
+    const focus = focusOf(loadedPlan);
+    const f = facts(plan, { currentMilestoneId: 'b' });
+    const action = nextAction(f, undefined, focus);
+    expect.soft(bar(f, { plan: loadedPlan, focus, action })).toContain('>Finish &#x27;Load reports&#x27;</span>');
+    expect(action).toMatchObject({
+      kind: 'prompt',
+      label: "Finish 'Load reports'",
+      prompt: 'Finish "Load reports": its steps are done. Run its check and tick it.',
+    });
   });
 
   it('shows a Next button only when there is something to do, named with its reason', () => {
@@ -92,6 +135,64 @@ describe('WhereAreWeBar', () => {
     const html = bar(facts([milestone('a', 'in_progress', { title: hostile })], { currentMilestoneId: 'a' }), { guidance: undefined });
     expect(html).not.toContain('<img');
     expect(html).toContain('&lt;img');
+  });
+});
+
+describe('a failed plan read with successful progress facts', () => {
+  it.each(['Board', 'chat'] as const)('shows the plan read error in %s', async (surface) => {
+    const isServer = environmentManager.isServer();
+    environmentManager.setIsServer(() => false);
+    vi.useFakeTimers();
+    const client = new QueryClient();
+    const failedRequests = vi.fn();
+    const progress = facts([milestone('cache', 'in_progress', { title: 'Add cache tests' })], { currentMilestoneId: 'cache' });
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      if (String(url).endsWith('/demo/plan')) {
+        failedRequests();
+        return Response.json({ error: 'Backend read failed' }, { status: 500 });
+      }
+      if (String(url).endsWith('/demo/progress-facts')) return Response.json({ facts: progress });
+      throw new Error(`Unexpected request: ${String(url)}`);
+    });
+    function Surface() {
+      const strip = useWhereAreWe({ workspace: 'demo', active: true, fillPrompt: () => true, openFile: noop });
+      const planQuery = usePlanFile('demo');
+      const planError = usePlanReadFailed('demo', planQuery);
+      if (surface === 'chat') return createElement(WhereAreWeSummary, { strip });
+      const parts = nowLineParts({ plan: planQuery.data, planError, focus: focusOf(planQuery.data), areas: [] });
+      return createElement('span', null, parts.label);
+    }
+    const render = () => renderToStaticMarkup(createElement(QueryClientProvider, { client, children:
+      createElement(MemoryRouter, null, createElement(Surface)),
+    }));
+    try {
+      render(); // Register the queries through the same hooks the UI uses.
+      const plan = client.getQueryCache().find({ queryKey: planFileKey('demo') })!;
+      const facts = client.getQueryCache().find({ queryKey: progressFactsKey('demo') })!;
+      await expect(facts.fetch()).resolves.toEqual(progress);
+      expect.soft(render()).toContain('Loading the plan…');
+
+      const firstRead = expect(plan.fetch()).rejects.toMatchObject({ status: 500 });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(failedRequests).toHaveBeenCalledTimes(1);
+      expect.soft(render()).toContain('Could not read the plan');
+      await vi.advanceTimersByTimeAsync(7_000);
+      await firstRead;
+      expect(failedRequests).toHaveBeenCalledTimes(4);
+
+      const remount = render();
+      void plan.fetch().catch(noop);
+      for (const html of [remount, render()]) {
+        expect.soft(html).toContain('Could not read the plan');
+        expect.soft(html).not.toMatch(/No plan yet|Now ·|Next up:|Next: Continue/);
+      }
+      expect(plan.state).toMatchObject({ status: 'pending', fetchStatus: 'fetching', fetchFailureCount: 0 });
+    } finally {
+      client.clear();
+      fetch.mockRestore();
+      vi.useRealTimers();
+      environmentManager.setIsServer(() => isServer);
+    }
   });
 });
 
@@ -213,7 +314,7 @@ describe('ProgressPanel', () => {
   });
 
   it('says so when there is no plan', () => {
-    expect(panel(facts([]))).toContain('No milestones are planned yet.');
+    expect(panel(facts([]))).toContain('No checkpoints are planned yet.');
   });
 });
 
