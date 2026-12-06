@@ -1,14 +1,16 @@
-import { useEffect } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { FileDiff, FolderGit2, Plus, RefreshCw } from 'lucide-react';
 import type { Feature, WorkspaceStatus } from '../types.js';
 import { Button, Spinner } from '../design/index.js';
+import { cn } from '../lib/utils.js';
 import type { WorktreeTitleOverride } from '../features/worktrees/worktreeStore.js';
 import { HOME_LABEL } from '../features/workspace-shell/destinations.js';
-import { NeedsYouOverview } from '../features/overview/NeedsYouOverview.js';
-import { useNeedsYou, useWorkspaceQuestionStatus } from '../features/overview/needsYou.js';
+import { FinishedLatelyOverview, QuestionsOverview, type QuestionDraftState } from '../features/overview/NeedsYouOverview.js';
+import type { AnswerDraftFocus } from '../features/plan/AnswerBox.js';
+import { summarizeNeeds, useNeedsYou, useWorkspaceQuestionStatus } from '../features/overview/needsYou.js';
 import { WorkspaceCard } from '../features/overview/WorkspaceCard.js';
-import { overviewGreeting, overviewWorkspaces } from '../features/overview/workspaceCards.js';
+import { olderWorkspacesWithChanges, overviewGreeting, overviewWorkspaces } from '../features/overview/workspaceCards.js';
 import type { WorkspacePlaces } from '../features/workspace-shell/workspacePlaces.js';
 import { workspaceTitle } from '../features/overview/workspaceTitle.js';
 import { perfMarkOnce } from '../lib/perfMarks.js';
@@ -53,23 +55,53 @@ export function DashboardPage({
 
   const titleOf = (ws: Feature) => workspaceTitle(ws, customTitles[ws.branchName]?.title);
   const titles = Object.fromEntries(workspaces.map((ws) => [ws.branchName, titleOf(ws)]));
-  const withChanges = workspaces.filter((ws) => (workspaceStatuses[ws.branchName]?.changedFiles ?? 0) > 0);
   const { pathname } = useLocation();
   const now = useClockTick();
   const { openTabs } = useFloatingChat();
   const { assistants: live } = useLiveSessions();
   const recent = overviewWorkspaces(workspaces, places);
+  const olderWithChanges = olderWorkspacesWithChanges(workspaces, recent, workspaceStatuses);
   const needs = useNeedsYou(workspaces.map((workspace) => workspace.branchName));
+  const { hasUrgent } = summarizeNeeds(needs.data?.workspaces ?? []);
+  const questionsKnown = Boolean(needs.data) && !needs.isPending && !needs.isError && !needs.isPlaceholderData;
   const { open } = useChatAttention();
   const questionStatus = useWorkspaceQuestionStatus(needs.data?.workspaces, open);
 
+  // Keep in-progress question drafts, folded disclosure state, and textarea focus across polls that move Questions.
+  const [questionDrafts, setQuestionDrafts] = useState<Record<string, string>>({});
+  const [asideOpen, setAsideOpen] = useState(false);
+  const openAside = useCallback(() => setAsideOpen(true), []);
+  const focusedDraftRef = useRef<AnswerDraftFocus | null>(null);
+  const setDraft = useCallback((key: string, value: string) => {
+    setQuestionDrafts((prev) => {
+      if (!value) {
+        if (!(key in prev)) return prev;
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      }
+      return prev[key] === value ? prev : { ...prev, [key]: value };
+    });
+  }, []);
+  const questionDraftState: QuestionDraftState = {
+    drafts: questionDrafts,
+    setDraft,
+    asideOpen,
+    setAsideOpen,
+    openAside,
+    focusedDraftRef,
+  };
+
   return (
-    <div className="mx-auto max-w-7xl @container space-y-6 px-1 pb-12 pt-1 animate-fade-in">
-      <header className="flex flex-wrap items-center justify-between gap-4 px-1 pt-1">
+    <div className="mx-auto max-w-7xl @container space-y-4 px-1 pb-12 pt-1 animate-fade-in">
+      <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5 px-1 pt-1">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-foreground">{HOME_LABEL}</h1>
-          <h2 className="text-sm font-medium text-foreground">{overviewGreeting(new Date(now).getHours())}</h2>
-          <p className="mt-0.5 text-sm text-muted-foreground">Your workspaces, most recent first.</p>
+          <div className="mt-0.5 flex flex-wrap items-baseline gap-x-1.5 text-sm text-muted-foreground">
+            <h2 className="text-sm font-normal text-muted-foreground">{overviewGreeting(new Date(now).getHours())}</h2>
+            <span aria-hidden="true">·</span>
+            <p>Your workspaces, most recent first.</p>
+          </div>
         </div>
         <Button onClick={onNewWorkspace} size="sm" className="gap-1.5 shadow-sm">
           <Plus size={14} /> New workspace
@@ -90,38 +122,78 @@ export function DashboardPage({
           </Button>
         </div>
       ) : <>
-        <section aria-label="Workspaces" data-workspace-count={totalWorkspaceCount} className="grid gap-3 @2xl:grid-cols-2 @5xl:grid-cols-3">
-          {recent.map((workspace, index) => {
+        {hasUrgent && <QuestionsOverview query={needs} titles={titles} draftState={questionDraftState} />}
+
+        <section
+          aria-label="Workspaces"
+          data-workspace-count={totalWorkspaceCount}
+          className={cn('grid gap-3 @2xl:grid-cols-2', recent.length >= 5 && '@5xl:grid-cols-3')}
+        >
+          {recent.map((workspace) => {
             const { count, inChat, question } = questionStatus(workspace.branchName, workspace.id);
-            return <WorkspaceCard key={workspace.id} workspace={workspace} title={titleOf(workspace)}
-              pathname={pathname} places={places} now={now} first={index === 0} live={live.get(workspace.branchName) ?? live.get(workspace.id)}
-              chatOpen={openTabs.includes(workspace.branchName) || openTabs.includes(workspace.id)}
-              questions={count} question={question} chatWaits={inChat} />;
+            return (
+              <WorkspaceCard
+                key={workspace.id}
+                workspace={workspace}
+                title={titleOf(workspace)}
+                pathname={pathname}
+                places={places}
+                now={now}
+                live={live.get(workspace.branchName) ?? live.get(workspace.id)}
+                chatOpen={openTabs.includes(workspace.branchName) || openTabs.includes(workspace.id)}
+                questions={count}
+                questionsKnown={questionsKnown}
+                question={question}
+                chatWaits={inChat}
+                status={workspaceStatuses[workspace.branchName]}
+                statusesComplete={statusesComplete}
+                statusesError={statusesError}
+              />
+            );
           })}
         </section>
 
-        <NeedsYouOverview query={needs} titles={titles} />
-
-        <section aria-labelledby="review-heading" className="space-y-1.5 rounded-xl border border-border bg-card px-4 py-3 shadow-xs">
-          <h2 id="review-heading" className="text-base font-semibold text-foreground">Changes to review</h2>
-          {statusesError ? <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-destructive">
+        {statusesError && (
+          <div role="alert" className="flex flex-wrap items-center gap-2 rounded-card border border-border bg-card px-4 py-2.5 text-sm text-destructive-foreground">
             Could not check the workspaces for changes.
             <Button size="xs" variant="outline" className="text-xs" onClick={onRetryStatuses}><RefreshCw />Try again</Button>
           </div>
-            : !statusesComplete && !withChanges.length ? <p role="status" className="text-sm text-muted-foreground">Checking {checkedWorkspaceCount} of {workspaces.length} workspaces…</p>
-              : !withChanges.length ? <p className="text-sm text-muted-foreground">No changes waiting for review.</p>
-                : <ul>{withChanges.map((ws) => {
-                  const files = workspaceStatuses[ws.branchName]!.changedFiles;
-                  return <li key={ws.id}>
-                    <Link to={`/workspaces/${encodeURIComponent(ws.branchName)}/changes`} className="flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-sm transition-colors hover:bg-accent/50 focus-visible:outline-2 focus-visible:outline-ring">
-                      <FileDiff aria-hidden="true" className="size-4 shrink-0 text-[var(--state-needs)]" />
-                      <span className="min-w-0 flex-1 truncate" title={titleOf(ws)}>{titleOf(ws)}</span>
-                      <span className="shrink-0 text-xs text-muted-foreground">{files} {files === 1 ? 'file' : 'files'} · Review diffs</span>
-                    </Link>
-                  </li>;
-                })}</ul>}
-        </section>
+        )}
 
+        {!statusesError && !statusesComplete && (
+          <p role="status" className="px-1 text-xs text-muted-foreground">
+            Checking {checkedWorkspaceCount} of {workspaces.length} workspaces…
+          </p>
+        )}
+
+        {olderWithChanges.length > 0 && (
+          <section aria-labelledby="older-review-heading" className="space-y-2 rounded-card border border-border bg-card px-4 py-2.5">
+            <h2 id="older-review-heading" className="text-xs font-medium text-muted-foreground">
+              {olderWithChanges.length === 1
+                ? 'Older workspace with files to review'
+                : `${olderWithChanges.length} older workspaces with files to review`}
+            </h2>
+            <ul className="flex flex-wrap gap-2">
+              {olderWithChanges.map(({ workspace: ws, changedFiles }) => (
+                <li key={ws.id}>
+                  <Link
+                    to={`/workspaces/${encodeURIComponent(ws.branchName)}/changes`}
+                    className="inline-flex min-h-7 items-center gap-1.5 rounded-md border border-warning/35 bg-warning/10 px-2.5 py-1 text-xs font-medium text-warning-foreground transition-colors hover:border-warning/60 hover:bg-warning/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                  >
+                    <FileDiff aria-hidden="true" className="size-3.5 shrink-0" />
+                    <span className="max-w-60 truncate" title={titleOf(ws)}>{titleOf(ws)}</span>
+                    <span aria-hidden="true">·</span>
+                    <span className="shrink-0 tabular-nums">{changedFiles} {changedFiles === 1 ? 'file' : 'files'} to review</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {!hasUrgent && <QuestionsOverview query={needs} titles={titles} draftState={questionDraftState} />}
+
+        <FinishedLatelyOverview query={needs} titles={titles} />
       </>}
     </div>
   );

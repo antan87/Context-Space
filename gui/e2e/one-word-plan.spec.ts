@@ -138,16 +138,16 @@ test('uses Checkpoints in the status popover', async ({ page }) => {
 test('shows one checkpoint progress phrase on Home and the sidebar', async ({ page }) => {
   await page.route('**/api/workspace/demo/plan', route => route.fulfill({ json: { ...plan, steps: [step('Check the plan', true)] } }));
   await page.goto('/#/overview');
-  const card = page.getByRole('region', { name: 'Workspaces', exact: true }).getByRole('link');
+  const card = page.getByRole('region', { name: 'Workspaces', exact: true }).getByRole('article');
   await expect(card.getByText('1 of 2 checkpoints done', { exact: true })).toHaveCount(1);
-  await expect(card.getByText('2 of 3 steps', { exact: true })).toBeVisible();
+  await expect(card.getByText('2 of 3 steps done', { exact: true })).toBeVisible();
   const bar = card.getByRole('progressbar');
   await expect.soft(bar).toHaveAccessibleName('Checkpoint progress');
   await expect.soft(bar).toHaveAttribute('aria-valuenow', '1');
   await expect.soft(bar).toHaveAttribute('aria-valuemax', '2');
   expect.soft(await bar.locator('span').evaluate(fill => fill.style.width)).toBe('50%');
   await expect(card.getByRole('progressbar', { name: 'Step progress' })).toHaveCount(0);
-  await expect(card).not.toContainText(/steps done|1 checkpoint done/);
+  await expect(card).not.toContainText(/1 checkpoint done/);
   const recent = page.getByRole('region', { name: 'Workspace list' }).getByRole('link').filter({ hasText: workspace.name });
   await expect(recent).toContainText('1 of 2 checkpoints done');
 });
@@ -165,14 +165,14 @@ for (const [state, headline] of [
     ] } }));
     await page.route('**/api/workspace/demo/plan', route => route.fulfill({ json: { ...plan, steps: [step('Check the plan', true)] } }));
     await page.goto('/#/overview');
-    const card = page.getByRole('region', { name: 'Workspaces', exact: true }).getByRole('link');
+    const card = page.getByRole('region', { name: 'Workspaces', exact: true }).getByRole('article');
     await expect.soft(card.getByText(headline, { exact: true })).toBeVisible();
     const bar = card.getByRole('progressbar', { name: 'Checkpoint progress' });
     await expect.soft(bar.locator('xpath=preceding-sibling::*[1]')).toHaveText('1 of 2 checkpoints done', { useInnerText: true });
     await expect.soft(card.getByText('1 of 2 checkpoints done', { exact: true })).toBeVisible();
     await expect(bar).toHaveAttribute('aria-valuenow', '1');
     await expect(bar).toHaveAttribute('aria-valuemax', '2');
-    await expect(card.getByText('2 of 3 steps', { exact: true })).toBeVisible();
+    await expect(card.getByText('2 of 3 steps done', { exact: true })).toBeVisible();
   });
 }
 
@@ -181,7 +181,7 @@ test('counts loose steps in the Home headline, bar and workspace header', async 
     steps: [step('Read rows', true), step('Write the CSV', true), step('Send the file', true)],
   }) }));
   await page.goto('/#/overview');
-  const card = page.getByRole('region', { name: 'Workspaces', exact: true }).getByRole('link');
+  const card = page.getByRole('region', { name: 'Workspaces', exact: true }).getByRole('article');
   await expect(card.getByText('3 of 3 steps', { exact: true })).toHaveCount(1);
   const bar = card.getByRole('progressbar', { name: 'Step progress' });
   await expect(bar).toHaveAttribute('aria-valuenow', '3');

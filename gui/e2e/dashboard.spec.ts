@@ -54,13 +54,14 @@ test.describe('Overview workspace cards', () => {
     const cards = page.getByRole('region', { name: 'Workspaces', exact: true });
     const questions = page.getByRole('region', { name: 'Questions for you', exact: true });
     const finished = page.getByRole('region', { name: 'Finished lately', exact: true });
-    const review = page.getByRole('region', { name: 'Changes to review', exact: true });
+    await expect(page.getByRole('region', { name: 'Changes to review' })).toHaveCount(0);
     await expect(cards.getByRole('heading')).toHaveText(['Workspace 0', title, 'Workspace 7', 'Workspace 6', 'Workspace 5', 'Workspace 4']);
     // The full sidebar and Home share plan data. StrictMode can cancel and restart the first read.
     await expect.poll(() => planRequests.includes('work-0')).toBe(true);
     expect(new Set(planRequests).size).toBeLessThan(items.length);
-    const first = cards.getByRole('link').first();
-    await expect.soft(first).toHaveAccessibleName('Workspace 0, Waiting for you · 1 question, 2 of 2 checkpoints done, 1 of 3 steps, 1 question for you');
+    const first = cards.getByRole('article').first();
+    const firstLink = first.getByRole('link').first();
+    await expect.soft(firstLink).toHaveAccessibleName('Workspace 0, Waiting for you · 1 question, 2 of 2 checkpoints done, 1 of 3 steps done, 1 question for you');
     const bar = first.getByRole('progressbar');
     await expect.soft(bar.locator('xpath=preceding-sibling::*[1]')).toHaveText('2 of 2 checkpoints done', { useInnerText: true });
     await expect(first.getByText('2 of 2 checkpoints done', { exact: true })).toBeVisible();
@@ -71,36 +72,47 @@ test.describe('Overview workspace cards', () => {
     await expect(first).toContainText('Track invoice exports');
     await expect(first).not.toContainText('This second line');
     await expect(first).toContainText('Back to: Board · Billing');
-    const chip = first.getByText('1 question for you');
-    expect(await chip.evaluate((el) => {
+    const waitingLabel = first.getByText('Waiting for you · 1 question', { exact: true });
+    expect(await waitingLabel.evaluate((el) => {
       const probe = document.createElement('span');
-      probe.style.color = 'var(--info-foreground)';
+      probe.style.color = 'var(--state-needs)';
       el.appendChild(probe);
       const same = getComputedStyle(el).color === getComputedStyle(probe).color;
       probe.remove();
       return same;
     })).toBe(true);
-    await expect(cards.getByRole('link').nth(1)).toContainText('Last opened yesterday');
-    await expect(first).toHaveAttribute('href', '#/workspaces/work-0/board?area=billing');
+    await expect(cards.getByRole('article').nth(1)).toContainText('Last opened yesterday');
+    await expect(firstLink).toHaveAttribute('href', '#/workspaces/work-0/board?area=billing');
     await expect(questions.getByRole('group', { name: 'Export refunds?' })).toContainText('Workspace 0');
     // The left bar says the same as the card: a plan question that holds up work, with no AI asking in a chat.
     const recentRows = page.getByRole('region', { name: 'Workspace list' }).getByRole('link');
     await expect(first).toContainText('Waiting for you · 1 question');
     await expect(recentRows.filter({ hasText: 'Workspace 0' })).toContainText('Waiting for you · 1 question');
     await expect(recentRows.filter({ hasText: title })).not.toContainText('question');
-    const [cardBox, otherBox, questionsBox, finishedBox, reviewBox] = await Promise.all([
-      cards.boundingBox(), cards.getByRole('link').nth(1).boundingBox(), questions.boundingBox(), finished.boundingBox(), review.boundingBox(),
+    const [cardBox, firstBox, otherBox, questionsBox, finishedBox] = await Promise.all([
+      cards.boundingBox(), first.boundingBox(), cards.getByRole('article').nth(1).boundingBox(), questions.boundingBox(), finished.boundingBox(),
     ]);
-    expect(cardBox!.y + cardBox!.height).toBeLessThan(questionsBox!.y);
-    expect(finishedBox!.y).toBe(questionsBox!.y);
-    expect(finishedBox!.x).toBeGreaterThan(questionsBox!.x);
-    expect(reviewBox!.y).toBeGreaterThan(questionsBox!.y + questionsBox!.height);
-    expect((await first.boundingBox())!.width).toBeGreaterThan(otherBox!.width * 2);
+    // Urgent Questions promote above the Workspaces grid; Finished lately sits full-width below the grid.
+    expect(questionsBox!.y + questionsBox!.height).toBeLessThanOrEqual(cardBox!.y + 1);
+    expect(finishedBox!.y).toBeGreaterThanOrEqual(cardBox!.y + cardBox!.height - 1);
+    expect(Math.abs(finishedBox!.width - questionsBox!.width)).toBeLessThanOrEqual(4);
+    expect(Math.abs(firstBox!.width - otherBox!.width)).toBeLessThanOrEqual(2);
     await page.getByRole('button', { name: 'New workspace' }).focus();
+    // Tab steps through the promoted Questions panel first, then reaches the workspace cards in order.
     await page.keyboard.press('Tab');
-    await expect(first).toBeFocused();
+    await expect(questions.getByRole('link', { name: 'Workspace 0', exact: true })).toBeFocused();
+    let reachedFirstCard = false;
+    for (let stepCount = 0; stepCount < 8; stepCount += 1) {
+      await page.keyboard.press('Tab');
+      if (await firstLink.evaluate((el) => document.activeElement === el)) {
+        reachedFirstCard = true;
+        break;
+      }
+    }
+    expect(reachedFirstCard).toBe(true);
+    await expect(firstLink).toBeFocused();
     await page.keyboard.press('Tab');
-    await expect(cards.getByRole('link').nth(1)).toBeFocused();
+    await expect(cards.getByRole('article').nth(1).getByRole('link').first()).toBeFocused();
     await page.keyboard.press('Shift+Tab');
     await page.keyboard.press('Enter');
     await expect(page).toHaveURL(/#\/workspaces\/work-0\/board(?:\?area=billing)?$/);
@@ -151,8 +163,8 @@ test.describe('Overview workspace cards', () => {
       expect(bounds.truncated).toBe(true);
       expect(bounds.pageFits).toBe(true);
       if (width === 1100) {
-        const links = await cards.getByRole('link').all();
-        const boxes = await Promise.all(links.map((link) => link.boundingBox()));
+        const items = await cards.getByRole('article').all();
+        const boxes = await Promise.all(items.map((item) => item.boundingBox()));
         expect(new Set(boxes.map((box) => box!.x)).size).toBeLessThanOrEqual(2);
       }
     }
@@ -169,15 +181,16 @@ test.describe('Overview workspace cards', () => {
     try {
       await page.goto('/#/overview');
       const cards = page.getByRole('region', { name: 'Workspaces', exact: true });
-      const loading = cards.getByRole('link', { name: /^Workspace 7/ });
+      const cardFor = (heading: string) => cards.getByRole('article').filter({ has: page.getByRole('heading', { name: heading, exact: true }) });
+      const loading = cardFor('Workspace 7');
       await expect(loading).toContainText('Prepare a useful overview');
       await expect(loading.getByRole('status', { name: 'Loading plan' })).toBeVisible();
-      await expect(cards.getByRole('link', { name: /^Workspace 5/ })).toContainText('No plan yet');
-      await expect(page.getByRole('region', { name: 'Questions for you' })).toContainText('Nothing waits for your answer.');
+      await expect(cardFor('Workspace 5')).toContainText('No plan yet');
+      await expect(page.getByRole('region', { name: 'Questions for you' })).toContainText('No questions waiting right now.');
       finishPlan();
       await expect(loading).toContainText('0 of 1 step');
       await expect(loading).toContainText('Next up: Confirm the results');
-      await expect(cards.getByRole('link', { name: /^Workspace 6/ })).toContainText('Could not read the plan', { timeout: 15_000 });
+      await expect(cardFor('Workspace 6')).toContainText('Could not read the plan', { timeout: 15_000 });
       await expect(cards.getByText('Could not read the plan')).toHaveCount(1);
     } finally {
       finishPlan();
@@ -210,16 +223,17 @@ test.describe('Overview workspace cards', () => {
     });
 
     await page.goto('/#/overview');
-    const card = page.getByRole('region', { name: 'Workspaces', exact: true }).getByRole('link', { name: /^Workspace 0/ });
+    const card = page.getByRole('region', { name: 'Workspaces', exact: true }).getByRole('article').filter({ has: page.getByRole('heading', { name: 'Workspace 0', exact: true }) });
+    const cardLink = card.getByRole('link').first();
     const row = page.getByRole('region', { name: 'Workspace list' }).getByRole('link').filter({ hasText: 'Workspace 0' });
-    await expect(card).toHaveAccessibleName(/, 1 question for you$/);
+    await expect(cardLink).toHaveAccessibleName(/, 1 question for you$/);
     await expect(card).toContainText('Waiting for you · 1 question');
     if (!phone) await expect(row).toContainText('Waiting for you · 1 question');
     await expect.poll(() => needsReads).toBeGreaterThan(0);
 
     // The AI asks while the page is open: both say two well before the half-minute read, never one each.
     asked = true;
-    await expect(card).toHaveAccessibleName(/, 2 questions for you$/, { timeout: 12_000 });
+    await expect(cardLink).toHaveAccessibleName(/, 2 questions for you$/, { timeout: 12_000 });
     await expect(card).toContainText('Waiting for you · 2 questions');
     await expect(card).toContainText('Answer in the chat');
     if (phone) await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
@@ -252,14 +266,15 @@ test.describe('Overview workspace cards', () => {
     });
 
     await page.goto('/#/overview');
-    const card = page.getByRole('region', { name: 'Workspaces', exact: true }).getByRole('link', { name: /^Workspace 0/ });
-    await expect(card).toHaveAccessibleName(/, 1 question for you$/);
+    const card = page.getByRole('region', { name: 'Workspaces', exact: true }).getByRole('article').filter({ has: page.getByRole('heading', { name: 'Workspace 0', exact: true }) });
+    const cardLink = card.getByRole('link').first();
+    await expect(cardLink).toHaveAccessibleName(/, 1 question for you$/);
     await expect.poll(() => attentionReads, { timeout: 8_000 }).toBeGreaterThan(1);
     await expect.poll(() => needsReads).toBeGreaterThan(1);
 
     // Answered in the chat: the card lets go well before the half-minute read, not after the earlier answer comes back.
     answered = true;
-    await expect(card).not.toHaveAccessibleName(/question/, { timeout: 8_000 });
+    await expect(cardLink).not.toHaveAccessibleName(/question/, { timeout: 8_000 });
     await expect(card).not.toContainText('Answer in the chat');
   });
 });
@@ -337,15 +352,17 @@ test.describe('Redesigned ContextSpace shell', () => {
     await expect(needs.getByRole('link', { name: /CSV export endpoint.*Its check failed/ })).toHaveAttribute('href', '#/workspaces/feature-x/board');
     await expect(page.getByRole('region', { name: 'Finished lately' })).toContainText('Claude finished “Database query for report rows”: Tests pass');
 
-    const review = page.getByRole('region', { name: 'Changes to review' });
-    await expect(review).toContainText('feature-x3 files · Review diffs');
-    // The card counts what waits (the chat question and the question that holds up work, not the folded one), and
-    // opens the chat where the AI waits.
-    const workspaceCard = page.getByRole('region', { name: 'Workspaces', exact: true }).getByRole('link');
+    await expect(page.getByRole('region', { name: 'Changes to review' })).toHaveCount(0);
+    // The card counts what waits (the chat question and the question that holds up work, not the folded one),
+    // merges the review link into the card footer, and opens the chat where the AI waits.
+    const workspaceCard = page.getByRole('region', { name: 'Workspaces', exact: true }).getByRole('article');
     await expect(workspaceCard).toHaveCount(1);
-    await expect(workspaceCard).toHaveAccessibleName(/, 2 questions for you$/);
-    await expect(workspaceCard).toHaveAttribute('href', '#/workspaces/feature-x/chat');
+    const primaryLink = workspaceCard.getByRole('link', { name: /^feature-x,/ });
+    const reviewLink = workspaceCard.getByRole('link', { name: /3 files to review/ });
+    await expect(primaryLink).toHaveAccessibleName(/, 2 questions for you$/);
+    await expect(primaryLink).toHaveAttribute('href', '#/workspaces/feature-x/chat');
     await expect(workspaceCard).toContainText('Answer in the chat');
+    await expect(reviewLink).toBeVisible();
     // Not the sidebar again: no totals, no card per workspace with Open workspace, no second place to start a session.
     await expect(page.getByRole('region', { name: 'Overview totals' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: /Open workspace/ })).toHaveCount(0);
@@ -360,7 +377,7 @@ test.describe('Redesigned ContextSpace shell', () => {
     await expect(question).toHaveCount(0);
     await expect(chat).toBeVisible();
     await expect(needs.getByRole('link', { name: /CSV export endpoint.*Its check failed/ })).toBeVisible();
-    await review.getByRole('link', { name: /feature-x/ }).click();
+    await reviewLink.click();
     await expect(page.getByRole('region', { name: 'Review', exact: true })).toBeVisible();
     await expect(page).toHaveURL(/#\/workspaces\/feature-x\/board/);
   });
@@ -373,7 +390,7 @@ test.describe('Redesigned ContextSpace shell', () => {
     await expect(needs.getByRole('alert')).toContainText('Could not read the questions.', { timeout: 15_000 });
     fail = false;
     await needs.getByRole('button', { name: 'Try again' }).click();
-    await expect(needs).toContainText('Nothing waits for your answer.');
+    await expect(needs).toContainText('No questions waiting right now.');
   });
 
   test('ov1: calm question card with a long Holds up label never clips the question and keeps half-typed answers across polls', async ({ page }) => {
@@ -469,13 +486,16 @@ test.describe('Overview diffs', () => {
     },
   });
 
-  test('lists only the workspaces with changes to review, and opens their changes', async ({ page }) => {
+  test('lists changes to review directly on dirty cards, not clean ones, and opens their changes', async ({ page }) => {
     await page.goto('/');
-    const review = page.getByRole('region', { name: 'Changes to review' });
-    await expect(review.getByRole('listitem')).toHaveCount(1);
-    await expect(review).not.toContainText('Clean workspace');
-    await expect(page.getByRole('region', { name: 'Workspaces', exact: true }).getByRole('link')).toHaveCount(2);
-    await review.getByRole('link', { name: /feature-x/ }).click();
+    await expect(page.getByRole('region', { name: 'Changes to review' })).toHaveCount(0);
+    const cards = page.getByRole('region', { name: 'Workspaces', exact: true }).getByRole('article');
+    await expect(cards).toHaveCount(2);
+    const dirty = cards.filter({ has: page.getByRole('heading', { name: 'feature-x', exact: true }) });
+    const clean = cards.filter({ has: page.getByRole('heading', { name: 'feature-clean', exact: true }) });
+    await expect(clean).toContainText('Nothing to commit');
+    await expect(clean.getByRole('link', { name: /files? to review/ })).toHaveCount(0);
+    await dirty.getByRole('link', { name: /3 files to review/ }).click();
     await expect(page.getByRole('region', { name: 'Review', exact: true })).toBeVisible();
     await expect(page).toHaveURL(/#\/workspaces\/feature-x\/board/);
   });
@@ -513,11 +533,12 @@ test.describe('Many workspaces', () => {
       }
     });
     await page.goto('/');
-    const review = page.getByRole('region', { name: 'Changes to review' });
-    await expect(page.getByRole('region', { name: 'Workspaces', exact: true }).getByRole('link')).toHaveCount(6);
-    await expect(review).toContainText('Checking 24 of 33 workspaces');
+    await expect(page.getByRole('region', { name: 'Workspaces', exact: true }).getByRole('article')).toHaveCount(6);
+    await expect(page.getByRole('status')).toContainText('Checking 24 of 33 workspaces');
     releaseSecondPage();
-    await expect(review).toContainText('feature-327 files · Review diffs');
+    const older = page.getByRole('region', { name: /Older workspace.*with files to review/i });
+    await expect(older).toContainText('feature-32');
+    await expect(older).toContainText('7 files to review');
     expect(offsets).toContain(0);
     expect(offsets).toContain(24);
   });
