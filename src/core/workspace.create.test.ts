@@ -518,6 +518,8 @@ describe('addRepoToWorkspace rollback', () => {
 
   it('repairs previously shifted legacy worktree originalRepos by repo identity and locks the workspace root from subdirs', async () => {
     const fakeRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'cs-addrepo-shifted-'));
+    const apiOrigin = path.join(fakeRoot, 'src', 'api');
+    const webOrigin = path.join(fakeRoot, 'src', 'web');
     const sdkDir = path.join(fakeRoot, 'sdk');
     await fs.mkdir(sdkDir, { recursive: true });
     const canonicalSdk = await fs.realpath(sdkDir);
@@ -525,7 +527,11 @@ describe('addRepoToWorkspace rollback', () => {
     const nestedSubdir = path.join(workspacePath, 'notes', 'sub');
     await fs.mkdir(apiWorktree, { recursive: true });
     await fs.mkdir(nestedSubdir, { recursive: true });
-    await fs.writeFile(path.join(apiWorktree, '.git'), 'gitdir: /src/api/.git/worktrees/api\n', 'utf-8');
+    await fs.writeFile(
+      path.join(apiWorktree, '.git'),
+      `gitdir: ${path.join(apiOrigin, '.git', 'worktrees', 'api')}\n`,
+      'utf-8',
+    );
 
     try {
       vi.mocked(execa).mockImplementation(async (_cmd: any, args: any, opts: any) => {
@@ -543,7 +549,7 @@ describe('addRepoToWorkspace rollback', () => {
         branchName: 'shifted-ws',
         description: 'shifted',
         repos: [apiWorktree, path.join(workspacePath, 'web')],
-        originalRepos: ['/src/web'],
+        originalRepos: [webOrigin],
         assistants: ['claude'],
         workspacePath,
         createdAt: '2026-07-04T00:00:00.000Z',
@@ -555,7 +561,7 @@ describe('addRepoToWorkspace rollback', () => {
 
       const repaired = JSON.parse(await fs.readFile(path.join(workspacePath, PRIMARY_MANIFEST_FILE), 'utf-8'));
       expect(repaired.repos).toEqual([apiWorktree, path.join(workspacePath, 'web'), path.join(workspacePath, 'sdk')]);
-      expect(repaired.originalRepos).toEqual([path.resolve('/src/api'), '/src/web', canonicalSdk]);
+      expect(repaired.originalRepos).toEqual([apiOrigin, webOrigin, canonicalSdk]);
 
       // Equal-length but reordered originalRepos must also be repaired by repo identity.
       const reorderedDir = path.join(fakeRoot, 'billing');
@@ -564,12 +570,12 @@ describe('addRepoToWorkspace rollback', () => {
       const swappedManifest: Feature = {
         ...repaired,
         repos: [apiWorktree, path.join(workspacePath, 'web')],
-        originalRepos: ['/src/web', '/src/api'],
+        originalRepos: [webOrigin, apiOrigin],
       };
       await fs.writeFile(path.join(workspacePath, PRIMARY_MANIFEST_FILE), JSON.stringify(swappedManifest), 'utf-8');
       await addRepoToWorkspace(workspacePath, reorderedDir);
       const afterSwap = JSON.parse(await fs.readFile(path.join(workspacePath, PRIMARY_MANIFEST_FILE), 'utf-8'));
-      expect(afterSwap.originalRepos).toEqual(['/src/api', '/src/web', canonicalBilling]);
+      expect(afterSwap.originalRepos).toEqual([apiOrigin, webOrigin, canonicalBilling]);
 
       // In-place legacy manifest with two same-basename repos swapped in originalRepos:
       // canonical identity (repos[i]) must win rather than basename matching.

@@ -1907,10 +1907,10 @@ describe('Server API Endpoints Unit Tests', () => {
       expect(feature.projectId).toBe('billing');
       expect(feature.name).toBe('My Quick Fix');
       // Repos stay at their source paths — no join(workspacePath, name) remap.
-      expect(feature.repos).toEqual(['/mock/repo-1']);
+      expect(feature.repos).toEqual([path.resolve('/mock/repo-1')]);
       // Analysis also runs against the source repos.
       const analyzed = vi.mocked(analyzers.analyzeAllRepos).mock.calls[0][0];
-      expect(analyzed[0].path).toBe('/mock/repo-1');
+      expect(analyzed[0].path).toBe(path.resolve('/mock/repo-1'));
 
       // The SSE stream reports the in-place step set.
       const streamResponse = await app.request('/api/workspace/create-stream/my-quick-fix');
