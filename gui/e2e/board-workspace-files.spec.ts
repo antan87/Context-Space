@@ -115,7 +115,7 @@ test('shows the total and the three newest files in the Board Artifacts summary'
 
   const area = node(page, 'files:workspace');
   await expect(area).toBeVisible();
-  await expect(area.getByText('Artifacts')).toBeVisible();
+  await expect(area.getByText('Artifacts', { exact: true })).toBeVisible();
   await expect(area.locator('button.board-area')).toContainText(/Artifacts\s*6/);
   const rows = area.locator('button[data-artifact-title]');
   await expect(rows).toHaveCount(3);
@@ -745,8 +745,9 @@ test('PX1: names overview thumbnails and workspace pictures without folders or e
   await expect(thumb).toHaveAttribute('title', 'dc2-conflict-1440-board-dark · DC2: Add, upload and write documents in place');
 
   const wsThumb = node(page, 'files:workspace').locator('button[data-path="board-pictures/unmentioned.png"]');
-  await expect(wsThumb).toHaveAttribute('aria-label', 'Unmentioned');
-  await expect(wsThumb).toHaveAttribute('title', 'Unmentioned');
+  await expect(wsThumb).toHaveAttribute('data-artifact-title', 'Unmentioned');
+  await expect(wsThumb).toHaveAttribute('aria-label', /^Unmentioned\b/);
+  await expect(wsThumb).toHaveAttribute('title', /^Unmentioned · edited /);
 
   // Opening overview thumbnail opens the picture as itself, in its step, with step-scoped 1 / 2 counter.
   await thumb.click();

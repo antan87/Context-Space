@@ -20,6 +20,8 @@ export interface DocumentPreviewData {
   content?: string;
   size?: number;
   modifiedAt?: string;
+  author?: string;
+  updatedBy?: string;
   revision?: string;
   editable?: boolean;
   readOnlyReason?: string;

@@ -177,7 +177,7 @@ it('saves documents, creates document folders, and moves documents via endpoints
     body: JSON.stringify({ from: 'guide.md', to: 'archive/2026/guide.md' }),
   });
   expect(moveRes.status).toBe(200);
-  expect(await moveRes.json()).toEqual({ from: 'guide.md', to: 'archive/2026/guide.md' });
+  expect(await moveRes.json()).toEqual({ from: 'guide.md', to: 'archive/2026/guide.md', author: 'user' });
   expect(await fs.readFile(path.join(root, 'archive', '2026', 'guide.md'), 'utf-8')).toBe('# Guide content');
   await expect(fs.access(path.join(root, 'guide.md'))).rejects.toThrow();
 

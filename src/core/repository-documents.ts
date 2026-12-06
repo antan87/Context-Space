@@ -4,6 +4,14 @@ import { execa } from 'execa';
 import { resolveFeatureRepoPath } from '../utils/feature.js';
 import { parsePorcelainZ } from '../utils/multi-git.js';
 import { assertNoLinkedPathComponents } from '../resources/fs-safety.js';
+import {
+  artifactPathKey,
+  authorSearchTokens,
+  resolveArtifactAuthorship,
+  resolveRepoCleanGitAuthors,
+  scanSessionArtifactWrites,
+  type AggregatedSessionWrite,
+} from './artifact-authors.js';
 import { humanizeDocumentFilename, isEvidencePath, readDocumentHeadMetadata, type DocumentCatalogItem } from './document-catalog.js';
 import { listReferenceRepositoryFiles } from './repository-reference-files.js';
 import { openableDocumentName, openRootDocumentForStream, repositoryDocumentKind } from './root-documents.js';
@@ -74,17 +82,40 @@ function isInside(root: string, target: string) {
   return relative !== '' && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 }
 
-async function readCandidate({ repo, file, kind }: Candidate, exact: boolean): Promise<RepositoryDocument | null> {
+async function readCandidate(
+  { repo, file, kind }: Candidate,
+  exact: boolean,
+  options: {
+    sessionWrites?: ReadonlyMap<string, AggregatedSessionWrite>;
+    gitAuthorsByRepo?: ReadonlyMap<string, ReadonlyMap<string, string>>;
+  } = {},
+): Promise<RepositoryDocument | null> {
   try {
-    const { handle, size, modifiedAt } = await openRootDocumentForStream(repo.repoPath, file);
+    const { handle, size, modifiedAt, fileStats } = await openRootDocumentForStream(repo.repoPath, file);
     try {
-      const metadata = kind === 'markdown' || kind === 'text' || kind === 'html'
+      const rawMeta = kind === 'markdown' || kind === 'text' || kind === 'html'
         ? await readDocumentHeadMetadata(handle, kind, file)
         : { title: humanizeDocumentFilename(file), excerpt: '' };
+      const { frontmatterAuthor, generated, ...metadata } = rawMeta;
+      const key = artifactPathKey(file);
+      const sessionWrite = options.sessionWrites?.get(`repo:${repo.repoName}:${key}`);
+      const gitAuthor = !frontmatterAuthor && !generated && !sessionWrite
+        ? options.gitAuthorsByRepo?.get(repo.repoName)?.get(key)
+        : undefined;
+      const authorship = resolveArtifactAuthorship({
+        frontmatterAuthor,
+        generated,
+        sessionWrite,
+        gitAuthor,
+        currentFile: fileStats,
+      });
       return {
         repo: repo.repoName, repoPath: repo.repoPath, path: file, name: path.posix.basename(file),
         folder: file.includes('/') ? path.posix.dirname(file) : '',
-        kind, ...metadata, size, modifiedAt, exact, evidence: false, editable: false,
+        kind, ...metadata,
+        ...(authorship.author ? { author: authorship.author } : {}),
+        ...(authorship.updatedBy ? { updatedBy: authorship.updatedBy } : {}),
+        size, modifiedAt, exact, evidence: false, editable: false,
       };
     } finally {
       await handle.close();
@@ -121,26 +152,75 @@ export async function searchRepositoryDocuments(root: string, rawQuery: string, 
     };
   }).sort((a, b) => Number(b.exact) - Number(a.exact) || a.unmatched.length - b.unmatched.length || a.qualifiedPath.localeCompare(b.qualifiedPath));
 
-  let metadataScans = 0;
+  let textMetadataScans = 0;
+  let binaryAuthorScans = 0;
   let metadataScanLimited = false;
-  const eligible = ranked.filter(entry => {
-    if (entry.exact || entry.unmatched.length === 0) return true;
-    if (entry.candidate.kind === 'image' || entry.candidate.kind === 'pdf') return false;
-    if (metadataScans++ < METADATA_SCAN_LIMIT) return true;
-    metadataScanLimited = true;
-    return false;
+  const textEligible: typeof ranked = [];
+  const binaryAuthorCandidates: typeof ranked = [];
+  for (const entry of ranked) {
+    if (entry.exact || entry.unmatched.length === 0) {
+      textEligible.push(entry);
+      continue;
+    }
+    if (entry.candidate.kind === 'image' || entry.candidate.kind === 'pdf') {
+      if (binaryAuthorScans++ < METADATA_SCAN_LIMIT) {
+        binaryAuthorCandidates.push(entry);
+      } else {
+        metadataScanLimited = true;
+      }
+      continue;
+    }
+    if (textMetadataScans++ < METADATA_SCAN_LIMIT) {
+      textEligible.push(entry);
+    } else {
+      metadataScanLimited = true;
+    }
+  }
+  const filesByRepo = new Map<string, string[]>();
+  for (const entry of [...textEligible, ...binaryAuthorCandidates]) {
+    const list = filesByRepo.get(entry.candidate.repo.repoName);
+    if (list) list.push(entry.candidate.file);
+    else filesByRepo.set(entry.candidate.repo.repoName, [entry.candidate.file]);
+  }
+  const [sessionWrites, gitAuthorEntries] = await Promise.all([
+    scanSessionArtifactWrites(root, repos, signal),
+    Promise.all(repos.map(async (repo): Promise<[string, Map<string, string>]> => [
+      repo.repoName,
+      await resolveRepoCleanGitAuthors(repo.repoPath, filesByRepo.get(repo.repoName) ?? [], signal),
+    ])),
+  ]);
+  const gitAuthorsByRepo = new Map<string, Map<string, string>>(gitAuthorEntries);
+
+  // Keep text metadata budget independent of binary candidates; only include PDFs/images
+  // that match the search terms by resolved session or Git author.
+  const matchedBinary = binaryAuthorCandidates.filter(entry => {
+    const key = artifactPathKey(entry.candidate.file);
+    const sessionWrite = sessionWrites.get(`repo:${entry.candidate.repo.repoName}:${key}`);
+    const gitAuthor = !sessionWrite ? gitAuthorsByRepo.get(entry.candidate.repo.repoName)?.get(key) : undefined;
+    const authorText = authorSearchTokens(sessionWrite?.author ?? gitAuthor, sessionWrite?.updatedBy).toLowerCase();
+    return Boolean(authorText) && entry.unmatched.every(term => authorText.includes(term));
   });
+  const eligible = [...textEligible, ...matchedBinary].sort(
+    (a, b) => Number(b.exact) - Number(a.exact) || a.unmatched.length - b.unmatched.length || a.qualifiedPath.localeCompare(b.qualifiedPath),
+  );
+
   for (let i = 0; i < eligible.length; i += CONCURRENCY) {
     const batch = await Promise.all(eligible.slice(i, i + CONCURRENCY).map(async entry => {
-      const item = await readCandidate(entry.candidate, entry.exact);
+      const item = await readCandidate(entry.candidate, entry.exact, {
+        sessionWrites,
+        gitAuthorsByRepo,
+      });
       if (!item) return null;
-      const text = `${item.title}\n${item.excerpt}`.toLowerCase();
+      const authorText = authorSearchTokens(item.author, item.updatedBy);
+      const text = `${item.title}\n${item.excerpt}\n${authorText}`.toLowerCase();
       return entry.exact || entry.unmatched.every(term => text.includes(term)) ? item : null;
     }));
     items.push(...batch.filter(item => item !== null));
-    if (items.length > SEARCH_LIMIT) return { items: items.slice(0, SEARCH_LIMIT), truncated: true, incomplete };
+    if (items.length > SEARCH_LIMIT) break;
   }
-  return { items, truncated: false, incomplete: incomplete || metadataScanLimited };
+  const truncated = items.length > SEARCH_LIMIT;
+  const finalItems = truncated ? items.slice(0, SEARCH_LIMIT) : items;
+  return { items: finalItems, truncated, incomplete: truncated ? incomplete : (incomplete || metadataScanLimited) };
 }
 
 async function changedFiles(repo: ReferenceRepository, signal?: AbortSignal) {
@@ -152,7 +232,11 @@ async function changedFiles(repo: ReferenceRepository, signal?: AbortSignal) {
 }
 
 export async function recentRepositoryDocuments(root: string, signal?: AbortSignal) {
-  const { candidates, incomplete } = await listCandidates(await repositories(root), changedFiles, signal);
+  const repos = await repositories(root);
+  const [{ candidates, incomplete }, sessionWrites] = await Promise.all([
+    listCandidates(repos, changedFiles, signal),
+    scanSessionArtifactWrites(root, repos, signal),
+  ]);
   const dated: Array<{ candidate: Candidate; mtime: number }> = [];
   for (let i = 0; i < candidates.length; i += CONCURRENCY) {
     await Promise.all(candidates.slice(i, i + CONCURRENCY).map(async candidate => {
@@ -168,6 +252,7 @@ export async function recentRepositoryDocuments(root: string, signal?: AbortSign
     }));
   }
   dated.sort((a, b) => b.mtime - a.mtime || a.candidate.repo.repoName.localeCompare(b.candidate.repo.repoName) || a.candidate.file.localeCompare(b.candidate.file));
-  const items = await Promise.all(dated.slice(0, RECENT_LIMIT).map(({ candidate }) => readCandidate(candidate, false)));
+  const items = await Promise.all(dated.slice(0, RECENT_LIMIT).map(({ candidate }) =>
+    readCandidate(candidate, false, { sessionWrites })));
   return { items: items.filter(item => item !== null), incomplete };
 }

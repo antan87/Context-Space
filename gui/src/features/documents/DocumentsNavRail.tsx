@@ -3,6 +3,7 @@ import { ArrowLeft, ChevronDown, FileImage, FileText, Folder, List, PanelLeftClo
 import { Link } from 'react-router-dom';
 import { Button, IconButton, Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from '../../design/index.js';
 import { handleArtifactListKeys, isSkillCopy } from './artifactFiles.js';
+import { artifactAuthorLabel } from './artifactAuthor.js';
 import { AI_ARTIFACTS, REPO_ARTIFACTS, REPO_ARTIFACTS_HINT, WRITTEN_ARTIFACTS, type ArtifactRow } from './artifactGroups.js';
 import { cn } from '../../lib/utils.js';
 import type { DocumentCatalogFolder } from './documentsCatalog.js';
@@ -103,7 +104,7 @@ function NavigationRows({ openDocument, folders, folderCounts, written, recent, 
       <li key={documentRowKey(file)}>
         <Button size="sm" variant="ghost" aria-current={active ? 'page' : undefined}
           data-doc-nav-path={file.path} data-doc-repo={file.repo}
-          title={file.repo ? `${file.repo} · ${file.path}` : file.path}
+          title={[artifactAuthorLabel(file.author), file.repo ? `${file.repo} · ${file.path}` : file.path].filter(Boolean).join(' · ')}
           className={cn(rowClass, active && 'border-l-primary bg-primary/10 font-semibold text-foreground')}
           onClick={event => onFile(file, event.currentTarget)}
         >

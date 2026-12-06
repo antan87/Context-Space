@@ -1,4 +1,5 @@
 import { artifactTitle, isAiArtifact, isSkillCopy } from './artifactFiles.js';
+import { artifactActorName } from './artifactAuthor.js';
 import { searchCatalog, type DocumentCatalog, type DocumentCatalogItem } from './documentsCatalog.js';
 import { documentRowKey, type DocumentRow, type RepositoryDocumentRow } from './repositoryDocuments.js';
 
@@ -30,6 +31,30 @@ export function dedupeSkillResults<T extends ArtifactRow>(items: readonly T[]): 
   });
 }
 
+/**
+ * Shared merge rule for `AGENTS.md` + `CLAUDE.md` across Artifacts cards, Jump to, and Reader:
+ * only show a merged author when both files establish the same author, and take `modifiedAt`
+ * and `updatedBy` from the newer revision so editor and timestamp always match.
+ */
+export function mergeAiInstructionsAuthorship(
+  agents: { author?: string; updatedBy?: string; modifiedAt?: string },
+  claude: { author?: string; updatedBy?: string; modifiedAt?: string },
+): { author?: string; updatedBy?: string; modifiedAt?: string } {
+  const agentsTs = agents.modifiedAt ? (Date.parse(agents.modifiedAt) || 0) : 0;
+  const claudeTs = claude.modifiedAt ? (Date.parse(claude.modifiedAt) || 0) : 0;
+  const newer = claudeTs > agentsTs ? claude : agents;
+  const agentsAuthor = artifactActorName(agents.author)?.toLowerCase();
+  const claudeAuthor = artifactActorName(claude.author)?.toLowerCase();
+  if (!agentsAuthor || agentsAuthor !== claudeAuthor) {
+    return { modifiedAt: newer.modifiedAt };
+  }
+  return {
+    author: agents.author,
+    updatedBy: newer.updatedBy,
+    modifiedAt: newer.modifiedAt,
+  };
+}
+
 export function workspaceArtifactRows(items: readonly DocumentCatalogItem[], names: readonly (string | undefined)[]): ArtifactRow[] {
   const available = unique(items).filter(item => !isSkillCopy(item.path));
   const agents = available.find(item => item.path.toLowerCase() === 'agents.md');
@@ -39,7 +64,12 @@ export function workspaceArtifactRows(items: readonly DocumentCatalogItem[], nam
     const row: ArtifactRow = { ...item, title: artifactTitle(item.path, item.title, names) };
     if (item === agents && claude) {
       row.claudePath = claude.path;
-      if (timestamp(claude) > timestamp(item)) row.modifiedAt = claude.modifiedAt;
+      const merged = mergeAiInstructionsAuthorship(item, claude);
+      if (merged.modifiedAt) row.modifiedAt = merged.modifiedAt;
+      if (merged.author) row.author = merged.author;
+      else delete row.author;
+      if (merged.updatedBy) row.updatedBy = merged.updatedBy;
+      else delete row.updatedBy;
     }
     return [row];
   });

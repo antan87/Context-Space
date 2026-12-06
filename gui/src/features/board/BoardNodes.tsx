@@ -11,6 +11,7 @@ import { useAnswerDecision, useChangePlanFile, type AnswerOptions } from '../pla
 import { suggestedAnswers } from '../plan/planView.js';
 import { plainText } from '../../lib/plainText.js';
 import { agoText } from '../plan/whatsNew.js';
+import { artifactAuthorLabel } from '../documents/artifactAuthor.js';
 import { CommitNotesContext, noteCountText, notesOfCommit, requestNotesView } from './commitNotes.js';
 import { BoardActionsContext, BoardReadingContext, firstControl, parseCommitNodeId, pictureSrc } from './boardActions.js';
 import { ANSWER_HOLD_OFF_MS } from './answerHoldOff.js';
@@ -1584,40 +1585,56 @@ function BoardArtifactsCard({ id, summary, availableHeight }: {
   const actions = useContext(BoardActionsContext);
   const room = availableHeight === undefined ? Infinity : availableHeight - 38;
   const rowHeight = availableHeight === undefined ? 36 : 28;
-  const withAllRows = summary.total <= 3 && summary.total * rowHeight <= room;
-  const rowCount = Math.max(0, Math.min(3, Math.floor((room - (withAllRows ? 0 : 24)) / rowHeight)));
+  const hasAiFooter = summary.ai > 0;
+  const reserve = hasAiFooter ? 28 : 0;
+  const withAllRows = summary.total <= 3 && summary.total * rowHeight + reserve <= room;
+  const rowCount = Math.max(0, Math.min(3, Math.floor((room - (withAllRows ? reserve : 28)) / rowHeight)));
   const rows = summary.rows.slice(0, rowCount);
   const more = summary.total - rows.length;
+  const aiNames = (summary.aiTitles ?? []).slice(0, 3).join(', ');
+  const aiLine = summary.ai > 0 ? `+ ${summary.ai} for the AI${aiNames ? ` (${aiNames})` : ''}` : '';
+  const showFooter = (more > 0 || Boolean(aiLine)) && room >= 24;
   return <div data-board-artifacts=""
     className={cn('pointer-events-auto cursor-pointer nodrag flex h-full w-full flex-col overflow-hidden rounded-card border border-border bg-card px-3', availableHeight === undefined ? 'py-1.5' : 'py-1')}
     onClick={event => brickPress(event, card => card.querySelector('button.board-area'))}>
     <Anchors />
-    <div className="flex items-center justify-between gap-1">
+    <div className="flex items-center justify-between gap-2">
       <button type="button" className="board-area nopan flex min-h-7 min-w-0 items-center gap-1.5 rounded-sm text-left text-sm focus-visible:outline-2 focus-visible:outline-ring"
         onClick={event => actions?.openArea?.(id, event.currentTarget)}>
         <strong className="font-semibold">Artifacts</strong>{' '}
-        <span className="text-muted-foreground">{summary.total}</span>{' '}
-        {summary.ai > 0 && <span className={cn('min-w-0 truncate', AREA_TEXT)}>+ {summary.ai} for the AI</span>}
+        <span className="text-muted-foreground">{summary.total}</span>
+        {!showFooter && aiLine && <span className={cn('min-w-0 truncate', AREA_TEXT)}>{aiLine}</span>}
       </button>
       <button type="button" aria-label="Open Artifacts" title="Open Artifacts" onClick={actions?.openArtifacts}
-        className="nopan grid size-7 shrink-0 place-items-center rounded-sm text-muted-foreground hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring">
-        <ChevronRight className="size-4" aria-hidden="true" />
+        className="nopan inline-flex h-7 shrink-0 items-center gap-0.5 rounded-sm px-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
+        <span>All artifacts</span>
+        <ChevronRight className="size-3.5" aria-hidden="true" />
       </button>
     </div>
-    {rows.map(({ title, path, repo, label, age, picture }) => {
+    {rows.map(({ title, path, repo, label, age, edited, author, picture }) => {
       const Icon = picture ? FileImage : FileText;
+      const authorLabel = artifactAuthorLabel(author);
+      const timeText = edited || (age ? `edited ${age}` : '');
+      const rowLabel = [title, label, authorLabel, timeText].filter(Boolean).join(', ');
       return <button key={JSON.stringify([repo?.name, path])} type="button"
-      data-path={path} data-artifact-title={title} aria-label={title} title={title}
+      data-path={path} data-artifact-title={title} aria-label={rowLabel} title={[title, authorLabel, timeText].filter(Boolean).join(' · ')}
       className={cn('nopan flex w-full min-w-0 items-center gap-2 rounded-sm text-left text-sm hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring', availableHeight === undefined ? 'min-h-9' : 'min-h-7')}
       onClick={event => actions?.openInReader({ path, title, repo }, event.currentTarget)}>
       <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-      <span className="min-w-0 truncate">{title}</span>
-      {label && <span className={cn('max-w-24 truncate rounded-sm bg-muted px-1.5', AREA_TEXT)}>{label}</span>}
-      {age && <span className={cn('ml-auto shrink-0', AREA_TEXT)}>{age}</span>}
+      <span className="min-w-24 flex-1 truncate">{title}</span>
+      {label && <span className={cn('max-w-20 shrink-0 truncate rounded-sm bg-muted px-1.5', AREA_TEXT)}>{label}</span>}
+      {(authorLabel || timeText) && <span className={cn('ml-auto max-w-[48%] shrink truncate whitespace-nowrap', AREA_TEXT)}>
+        {authorLabel && <span className="font-medium text-foreground/85" data-artifact-author="">{authorLabel}</span>}
+        {authorLabel && timeText && ' · '}
+        {timeText}
+      </span>}
     </button>;
     })}
-    {more > 0 && room >= 24 && <button type="button" onClick={actions?.openArtifacts}
-      className={cn('nopan min-h-6 self-start rounded-sm px-1 hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring', AREA_TEXT)}>+{more} more</button>}
+    {showFooter && <div className="mt-1 flex items-center gap-2 border-t border-border/60 pt-1">
+      {more > 0 && <button type="button" onClick={actions?.openArtifacts}
+        className={cn('nopan min-h-6 shrink-0 rounded-sm px-1 hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring', AREA_TEXT)}>+{more} more</button>}
+      {aiLine && <span className={cn('min-w-0 truncate', AREA_TEXT)} title={aiLine}>{aiLine}</span>}
+    </div>}
   </div>;
 }
 

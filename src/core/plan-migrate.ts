@@ -26,6 +26,12 @@
  */
 
 import { DATA_EXPORT, exportHeaderOf, PLAN_EXPORT, recordExport } from './workspace-db/export-records.js';
+import {
+  CONTEXTSPACE_GITIGNORE_MAX_BYTES,
+  ContextSpaceGitignoreCapError,
+  readContextSpaceGitignoreBytesBounded,
+  updateContextSpaceGitignore,
+} from './contextspace-gitignore.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { constants, existsSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
@@ -745,10 +751,25 @@ async function freshMove(root: string, options: MigrateOptions): Promise<Manifes
   };
   for (const rel of MOVED_SOURCES) await snapshot(rel, 'move');
   await snapshot(stateRel, 'copy');
-  await snapshot(IGNORE_REL, 'copy');
-  const ignoreBefore = await fs.readFile(toFs(root, IGNORE_REL), 'utf8').catch((error: unknown) => { if (errorCode(error) === 'ENOENT') return null; throw error; });
-  const ignoreAdded = IGNORE_LINES.filter((line) => !(ignoreBefore ?? '').split(/\r?\n/).includes(line));
+  let ignoreBytes: Buffer | null;
+  try {
+    ignoreBytes = await readContextSpaceGitignoreBytesBounded(root);
+  } catch (error) {
+    if (error instanceof ContextSpaceGitignoreCapError) {
+      throw new MoveRefusedError(`${error.message} Nothing was changed.`);
+    }
+    if (errorCode(error) === 'EISDIR') throw new MoveRefusedError(`${IGNORE_REL} is a folder, not a file. Nothing was changed.`);
+    throw error;
+  }
+  if (ignoreBytes !== null) {
+    sources.push({ path: IGNORE_REL, sha256: sha256(ignoreBytes), bytes: ignoreBytes.length, action: 'copy' });
+  }
+  const ignoreBefore = ignoreBytes !== null ? new TextDecoder('utf-8', { fatal: false, ignoreBOM: true }).decode(ignoreBytes) : null;
+  const ignoreAdded = IGNORE_LINES.filter((line) => !(ignoreBefore ?? '').replace(/^\uFEFF/, '').split(/\r?\n/).includes(line));
   const ignoreText = `${ignoreBefore ?? ''}${ignoreBefore && !ignoreBefore.endsWith('\n') ? '\n' : ''}${ignoreAdded.map((line) => `${line}\n`).join('')}`;
+  if (ignoreAdded.length > 0 && Buffer.byteLength(ignoreText, 'utf8') > CONTEXTSPACE_GITIGNORE_MAX_BYTES) {
+    throw new MoveRefusedError('.contextspace/.gitignore exceeds the 64 KiB safety limit and cannot be safely updated. Nothing was changed.');
+  }
   await readStateFile(found.path); // a state file that cannot be read is refused before anything is built
   await options.afterStep?.('snapshot');
 
@@ -767,6 +788,21 @@ async function freshMove(root: string, options: MigrateOptions): Promise<Manifes
       ].join('\n'), report);
     }
     for (const source of sources) {
+      if (source.path === IGNORE_REL) {
+        let liveBytes: Buffer | null;
+        try {
+          liveBytes = await readContextSpaceGitignoreBytesBounded(root);
+        } catch (error) {
+          if (error instanceof ContextSpaceGitignoreCapError) {
+            throw new MoveRefusedError(`${error.message} Nothing was changed.`);
+          }
+          throw error;
+        }
+        if ((liveBytes ? sha256(liveBytes) : null) !== source.sha256) {
+          throw new MoveRefusedError(`${source.path} changed while the database was being built. Nothing was changed; try again in a moment.`);
+        }
+        continue;
+      }
       if (await hashFile(toFs(root, source.path)) !== source.sha256) {
         throw new MoveRefusedError(`${source.path} changed while the database was being built. Nothing was changed; try again in a moment.`);
       }
@@ -919,31 +955,41 @@ async function continueMove(root: string, manifest: Manifest, options: MigrateOp
   return manifest;
 }
 
-/** Adds the move's lines to `.contextspace/.gitignore` when they are not there yet; idempotent. */
+/** Adds the move's lines to `.contextspace/.gitignore` when they are not there yet; idempotent and lock-coordinated. */
 async function ensureIgnored(root: string, manifest: Manifest): Promise<void> {
   if (!manifest.ignore.added.length) return;
-  const file = toFs(root, IGNORE_REL);
-  const current = await fs.readFile(file, 'utf8').catch((error: unknown) => { if (errorCode(error) === 'ENOENT') return null; throw error; });
-  const lines = (current ?? '').split(/\r?\n/);
-  const missing = manifest.ignore.added.filter((line) => !lines.includes(line));
-  if (!missing.length) return;
-  await atomicWriteFile(file, `${current ?? ''}${current && !current.endsWith('\n') ? '\n' : ''}${missing.map((line) => `${line}\n`).join('')}`);
+  await updateContextSpaceGitignore(root, (current) => {
+    const lines = (current ?? '').split(/\r?\n/);
+    const missing = manifest.ignore.added.filter((line) => !lines.includes(line));
+    if (!missing.length) return undefined;
+    const base = current ?? '';
+    return `${base}${base && !base.endsWith('\n') ? '\n' : ''}${missing.map((line) => `${line}\n`).join('')}`;
+  });
 }
 
 /** Takes the move's lines out of `.contextspace/.gitignore` again: the file as it was when nothing else changed it since, else only those lines. */
-async function restoreIgnored(root: string, manifest: Manifest, copyTrusted = true): Promise<void> {
+async function restoreIgnored(root: string, manifest: Manifest, copyTrusted = true, notes?: string[]): Promise<void> {
   if (!manifest.ignore.added.length) return;
-  const file = toFs(root, IGNORE_REL);
-  const current = await fs.readFile(file).catch((error: unknown) => { if (errorCode(error) === 'ENOENT') return null; throw error; });
-  if (current === null) return;
-  if (copyTrusted && sha256(current) === manifest.ignore.sha256) {
-    if (manifest.ignore.existed) await atomicWriteFile(file, await fs.readFile(archivedFile(root, manifest.archive, IGNORE_REL)));
-    else await unlinkRetry(file);
-    return;
+  try {
+    await updateContextSpaceGitignore(root, async (current) => {
+      if (current === null) return undefined;
+      if (copyTrusted && sha256(Buffer.from(current, 'utf8')) === manifest.ignore.sha256) {
+        if (manifest.ignore.existed) return (await fs.readFile(archivedFile(root, manifest.archive, IGNORE_REL))).toString('utf8');
+        return null;
+      }
+      const lines = current.split('\n');
+      const kept = lines.filter((line) => !manifest.ignore.added.includes(line.replace(/\r$/, '')));
+      if (kept.length !== lines.length) return kept.join('\n');
+      return undefined;
+    });
+  } catch (error) {
+    // If .contextspace/.gitignore grew past the cap externally, leave it in place so rollback can always complete.
+    if (error instanceof ContextSpaceGitignoreCapError) {
+      notes?.push(`${IGNORE_REL} was left in place because it exceeds the 64 KiB safety limit.`);
+      return;
+    }
+    throw error;
   }
-  const lines = current.toString('utf8').split('\n');
-  const kept = lines.filter((line) => !manifest.ignore.added.includes(line.replace(/\r$/, '')));
-  if (kept.length !== lines.length) await atomicWriteFile(file, kept.join('\n'));
 }
 
 /** Removes `name` when it is the same file as `live` (same device and inode): a leftover hard link, not a copy. */
@@ -1229,7 +1275,7 @@ async function rollBack(root: string, manifest: Manifest, options: { by: string;
   // 6. the record out of state.json, and the move's lines out of .contextspace/.gitignore
   result.state = await restoreState(root, manifest, result.notes, !untrustedCopies.has(manifest.state.path));
   await restoreMovedStateRecord(root, manifest, result.notes);
-  await restoreIgnored(root, manifest, !untrustedCopies.has(IGNORE_REL));
+  await restoreIgnored(root, manifest, !untrustedCopies.has(IGNORE_REL), result.notes);
   await options.afterStep?.('state');
 
   // 7. the staging folder into the archive, the archive marked, and the switch cleared last
