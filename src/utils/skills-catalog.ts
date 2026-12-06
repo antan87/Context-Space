@@ -14,7 +14,7 @@ import { load as yamlLoad, dump as yamlDump } from 'js-yaml';
 
 import { slugify } from './slug.js';
 import { resolveResourcePath } from './resources.js';
-import { ALWAYS_ON_SKILL_IDS, LIFECYCLE_SKILL_ID } from '../resources/selection.js';
+import { ALWAYS_ON_SKILL_IDS, LIFECYCLE_SKILL_ID, SHIPPED_CATALOG_SKILL_IDS } from '../resources/selection.js';
 import {
   findUnexpectedSkillRootEntry,
   isSkillLicenseOrNoticeName,
@@ -603,6 +603,14 @@ export async function getAllSkills(
   // (like the user directory below), unless the caller names a home.
   const harnessHomeDir = options.harnessHomeDir ?? (csHome || nfHome ? undefined : os.homedir());
   if (harnessHomeDir) await addHarnessSkills(skillMap, harnessHomeDir, diagnostics);
+
+  // 2b. Optional shipped catalog skills: available out of the box when no harness already provides that id.
+  // A user-saved copy in the library below still overrides either one.
+  for (const id of SHIPPED_CATALOG_SKILL_IDS) {
+    if (skillMap.has(id)) continue;
+    const skill = await loadShippedSkill(id);
+    if (skill) skillMap.set(skill.id, skill);
+  }
 
   // 3. User directory (~/.nexusflow/skills/ and ~/.contextspace/skills/, or isolated custom home)
   const candidateDirs: string[] = (csHome || nfHome)

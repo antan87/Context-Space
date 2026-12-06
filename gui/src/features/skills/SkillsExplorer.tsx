@@ -447,6 +447,7 @@ function SkillDetail({
   addingToLibrary: boolean;
 }) {
   const fromTool = Boolean(skill.source);
+  const builtInContextSpace = !fromTool && !skill.custom;
   return (
     <div className="max-w-3xl space-y-5">
       <div className="flex items-start justify-between gap-4">
@@ -465,7 +466,7 @@ function SkillDetail({
                 Move to quarantine
               </Button>
             </>
-          ) : (
+          ) : builtInContextSpace ? null : (
             <>
               <Button variant="outline" onClick={onMove} title="Move to another category" aria-label="Move to another category">
                 Move to category
@@ -478,7 +479,13 @@ function SkillDetail({
       </div>
 
       <div className="flex flex-wrap gap-2">
-        <Badge variant="outline" className="text-[10px]">{fromTool ? `Built into ${skill.source!.label} · read-only` : 'My library · editable'}</Badge>
+        <Badge variant="outline" className="text-[10px]">
+          {fromTool
+            ? `Built into ${skill.source!.label} · read-only`
+            : builtInContextSpace
+              ? 'Built into ContextSpace · read-only'
+              : 'My library · editable'}
+        </Badge>
         {skill.category && <Badge variant="secondary" className="text-[10px]">{skill.category}</Badge>}
         {skill.tags?.map((tag) => (
           <Badge key={tag} variant="outline" className="text-[10px]">{tag}</Badge>
@@ -504,6 +511,12 @@ function SkillDetail({
           <>
             <dt className="text-muted-foreground">References</dt>
             <dd>{skill.references.map((r) => r.name).join(', ')}</dd>
+          </>
+        )}
+        {skill.scripts && skill.scripts.length > 0 && (
+          <>
+            <dt className="text-muted-foreground">Scripts</dt>
+            <dd>{skill.scripts.map((s) => s.name).join(', ')}</dd>
           </>
         )}
       </dl>
@@ -547,7 +560,31 @@ function SkillFile({ skill }: { skill: SkillItem }) {
               p: (props) => <p {...props} />,
               ul: (props) => <ul className="list-disc pl-5 space-y-1" {...props} />,
               ol: (props) => <ol className="list-decimal pl-5 space-y-1" {...props} />,
-              a: (props) => <a className="underline text-primary" target="_blank" rel="noreferrer" {...props} />,
+              a: ({ href, children, node: _node, ...props }) => {
+                void _node;
+                const safeExternal = typeof href === 'string' && /^https?:\/\//i.test(href);
+                if (safeExternal) {
+                  return <a href={href} className="underline text-primary" target="_blank" rel="noreferrer" {...props}>{children}</a>;
+                }
+                const isRelativePackagePath =
+                  typeof href === 'string'
+                  && href.length > 0
+                  && !href.startsWith('#')
+                  && !href.startsWith('//')
+                  && !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(href);
+                if (!isRelativePackagePath) {
+                  return <span>{children}</span>;
+                }
+                return (
+                  <span className="inline-flex flex-wrap items-baseline gap-1 font-medium text-foreground">
+                    <span>{children}</span>
+                    {String(children) !== href && (
+                      <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-muted-foreground">{href}</code>
+                    )}
+                    <span className="text-xs font-normal text-muted-foreground">(use Open folder)</span>
+                  </span>
+                );
+              },
               code: ({ className, ...props }) => (
                 <code className={`rounded bg-muted px-1 py-0.5 font-mono text-xs ${className ?? ''}`} {...props} />
               ),

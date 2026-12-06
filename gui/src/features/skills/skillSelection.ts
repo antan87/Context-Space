@@ -226,9 +226,11 @@ export function installChanges(
 }
 
 /** What a skill is called by who loads it. The word "global" is not shown to users. */
-export function skillOrigin(skill: Pick<SkillItem, 'source' | 'scope'>): string {
+export function skillOrigin(skill: Pick<SkillItem, 'source' | 'scope'> & { custom?: boolean }): string {
   if (skill.source) return `Built into ${skill.source.label || skill.source.harness}`;
-  return skill.scope === 'workspace' ? 'This workspace only' : 'My library';
+  if (skill.scope === 'workspace') return 'This workspace only';
+  if (skill.custom === false) return 'Built into ContextSpace';
+  return 'My library';
 }
 
 /** Which tools read which workspace skill folder, in the order the folders first appear in the registry. */

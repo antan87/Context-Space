@@ -15,6 +15,13 @@ export type SkillSelection = Pick<WorkspaceSkillsConfig, 'enabledSkills' | 'disa
  */
 export const EXPLAIN_SKILL_ID = 'contextspace-explain';
 export const ALWAYS_ON_SKILL_IDS: readonly string[] = [EXPLAIN_SKILL_ID];
+export const UX_GATES_SKILL_ID = 'ux-gates';
+/**
+ * Optional skills shipped with ContextSpace in `resources/skills/<id>`: loaded into the catalog by `getAllSkills`
+ * so any workspace can pick them (or subscribe to their category) without adding them automatically.
+ * A copy in the user's library with the same id wins.
+ */
+export const SHIPPED_CATALOG_SKILL_IDS: readonly string[] = [UX_GATES_SKILL_ID];
 export const LIFECYCLE_SKILL_ID = 'nexusflow-lifecycle';
 
 export interface SkillExtras {

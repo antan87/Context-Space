@@ -76,6 +76,28 @@ export function SkillPlaybookDialog({
             </div>
           )}
 
+          {skill?.references && skill.references.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 items-center">
+              <span className="text-xs font-semibold text-muted-foreground mr-1">References:</span>
+              {skill.references.map((ref) => (
+                <code key={ref.relativePath} className="text-xs font-mono bg-muted/60 px-1.5 py-0.5 rounded text-foreground">
+                  {ref.name}
+                </code>
+              ))}
+            </div>
+          )}
+
+          {skill?.scripts && skill.scripts.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 items-center">
+              <span className="text-xs font-semibold text-muted-foreground mr-1">Scripts:</span>
+              {skill.scripts.map((script) => (
+                <code key={script.relativePath} className="text-xs font-mono bg-muted/60 px-1.5 py-0.5 rounded text-foreground">
+                  {script.name}
+                </code>
+              ))}
+            </div>
+          )}
+
           <div className="space-y-1.5">
             <div className="flex items-center justify-between text-xs font-semibold text-foreground">
               <span className="flex items-center gap-1.5">
@@ -113,7 +135,7 @@ export function SkillPlaybookDialog({
             ) : extraAction}
           </div>
           <div className="flex items-center gap-2">
-            {onEdit && skill && (
+            {onEdit && skill && skill.custom && (
               <Button variant="outline" size="sm" onClick={() => onEdit(skill)} className="text-xs gap-1.5">
                 <Edit2 className="size-3" />
                 <span>Edit Playbook</span>

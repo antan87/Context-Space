@@ -101,7 +101,7 @@ function SkillRow({
         <Button variant="ghost" size="icon-xs" onClick={onPreview} title="Read the playbook" aria-label={`Read ${title}`}>
           <Eye className="size-3.5" />
         </Button>
-        {onEdit && (
+        {onEdit && skill.custom && (
           <Button variant="ghost" size="icon-xs" onClick={onEdit} title="Edit the playbook" aria-label={`Edit ${title}`}>
             <Edit2 className="size-3" />
           </Button>

@@ -10,6 +10,19 @@ const pdf = {
   id: 'pdf', name: 'pdf', title: 'pdf', category: 'documents', description: 'Read and fill PDFs.', content: '# pdf', custom: false,
   source: { harness: 'claude', label: 'Claude Code', root: '/home/me/.claude/skills' },
 };
+const bundled = {
+  id: 'ux-gates',
+  name: 'ux-gates',
+  title: 'UX gates for bigger UI changes',
+  category: 'workflows',
+  description: 'Two UX gates for bigger UI changes.',
+  content: '# UX gates\n\nRead [the guide](references/user-check.md), [section](#top), [mail](mailto:test@example.com), or [Playwright docs](https://playwright.dev).',
+  custom: false,
+  scope: 'global',
+  sourcePath: '/app/dist/static-resources/skills/ux-gates',
+  references: [{ name: 'user-check.md', relativePath: 'references/user-check.md' }],
+  scripts: [{ name: 'capture.mjs', relativePath: 'scripts/capture.mjs' }],
+};
 
 const workspaces = [
   { repos: [], assistants: [], mode: 'in-place', createdAt: '2026-08-16T00:00:00.000Z', id: 'example', branchName: 'example', name: 'Example work', description: 'Skills test', workspacePath: '/ws/example' },
@@ -32,7 +45,7 @@ async function mockSkills(page: Page, { failSaves = false } = {}): Promise<Seen>
       return route.fulfill({ json: { skill: { ...skill('pdf', 'pdf', 'documents') } } });
     }
     if (url.pathname === '/api/skills' && request.method() === 'GET') {
-      return route.fulfill({ json: { skills: [shared, ops, pdf] } });
+      return route.fulfill({ json: { skills: [shared, ops, bundled, pdf] } });
     }
     if (url.pathname === '/api/skills' && request.method() === 'POST') {
       seen.saves.push(request.postDataJSON());
@@ -79,6 +92,29 @@ test.describe('Skill Library', () => {
     await page.getByRole('button', { name: 'Add pdf to my library' }).click();
 
     await expect.poll(() => seen.imports).toEqual([{ harness: 'claude', id: 'pdf' }]);
+  });
+
+  test('shows bundled ContextSpace skills as read-only with references and scripts and hides mutating buttons', async ({ page }) => {
+    await mockSkills(page);
+    await page.goto('/#/skills');
+
+    await page.getByRole('button', { name: /UX gates for bigger UI changes/ }).click();
+    const detail = page.getByRole('region', { name: 'Skill details' });
+    await expect(detail.getByText('Built into ContextSpace · read-only')).toBeVisible();
+    await expect(detail.getByText('user-check.md', { exact: true })).toBeVisible();
+    await expect(detail.getByText('capture.mjs', { exact: true })).toBeVisible();
+    await expect(detail.getByRole('button', { name: 'Open folder' })).toBeVisible();
+    await expect(detail.getByRole('button', { name: 'Move to another category' })).toHaveCount(0);
+    await expect(detail.getByRole('button', { name: 'Edit skill' })).toHaveCount(0);
+    await expect(detail.getByRole('button', { name: 'Delete skill' })).toHaveCount(0);
+
+    // Relative package links show visible Open folder guidance, unsupported schemes render as plain text, and https stays clickable
+    await expect(detail.getByRole('link', { name: /the guide/ })).toHaveCount(0);
+    await expect(detail.getByText('references/user-check.md', { exact: true })).toBeVisible();
+    await expect(detail.getByText('(use Open folder)', { exact: true })).toBeVisible();
+    await expect(detail.getByRole('link', { name: 'section' })).toHaveCount(0);
+    await expect(detail.getByRole('link', { name: 'mail' })).toHaveCount(0);
+    await expect(detail.getByRole('link', { name: 'Playwright docs' })).toHaveAttribute('href', 'https://playwright.dev');
   });
 
   test('moves a skill to another category by dragging it there', async ({ page }) => {
@@ -171,5 +207,20 @@ test.describe('Skills of one workspace', () => {
     await page.goto('/#/workspaces/example/skills');
     await expect(page.getByRole('heading', { name: 'Workspace Skills & Agents' })).toBeVisible();
     await expect(page.getByText('Shared Skill', { exact: true })).toBeVisible();
+  });
+
+  test('previews a bundled ContextSpace skill with its origin, references, and scripts and no edit button', async ({ page }) => {
+    await mockSkills(page);
+    await page.route('**/api/agents', (route) => route.fulfill({ json: { agents: [] } }));
+    await page.route('**/api/skills/workspace/example', (route) => route.fulfill({ json: { config: { schemaVersion: 2, revision: 1, enabledSkills: [], enabledAgents: [], enabledCategories: [] }, resolvedSkills: [], installedSkills: [] } }));
+    await page.goto('/#/workspaces/example/skills');
+
+    await expect(page.getByRole('button', { name: 'Edit UX gates for bigger UI changes' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Read UX gates for bigger UI changes' }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByText('Built into ContextSpace', { exact: true })).toBeVisible();
+    await expect(dialog.getByText('user-check.md', { exact: true })).toBeVisible();
+    await expect(dialog.getByText('capture.mjs', { exact: true })).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Edit Playbook' })).toHaveCount(0);
   });
 });

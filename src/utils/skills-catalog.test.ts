@@ -177,11 +177,13 @@ describe('Skills Catalog & Frontmatter Utils', () => {
   });
 
   describe('Skills Management', () => {
-    it('should start with an empty skill catalog when no custom skills are saved', async () => {
-      // Only what the product ships for every workspace
-      const skills = (await getAllSkills()).filter((skill) => !skill.alwaysOn);
-      expect(skills).toEqual([]);
-      expect(skills.length).toBe(0);
+    it('should start with an empty custom skill catalog when no custom skills are saved', async () => {
+      const all = await getAllSkills();
+      // Only what the product ships out of the box (always-on and optional catalog skills)
+      const customSkills = all.filter((skill) => skill.custom);
+      expect(customSkills).toEqual([]);
+      expect(all.filter((skill) => skill.alwaysOn).map((skill) => skill.id)).toEqual(['contextspace-explain']);
+      expect(all.filter((skill) => !skill.custom && !skill.alwaysOn).map((skill) => skill.id)).toEqual(['ux-gates']);
       expect(DEFAULT_SKILLS.length).toBe(0);
     });
 

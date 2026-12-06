@@ -331,4 +331,10 @@ describe('a skill every workspace gets', () => {
   it('is on, not left out, when the category is turned off while it was never turned off itself', () => {
     expect(skillStatus(explain, setCategory({ categories: ['workflows'], picks: [], exceptions: [] }, all, 'workflows', false))).toEqual({ on: true, why: 'default' });
   });
+
+  it('labels bundled ContextSpace skills distinctly from user library skills', () => {
+    expect(skillOrigin({ scope: 'global', custom: false })).toBe('Built into ContextSpace');
+    expect(skillOrigin({ scope: 'global', custom: true })).toBe('My library');
+    expect(skillOrigin({ scope: 'workspace', custom: true })).toBe('This workspace only');
+  });
 });
