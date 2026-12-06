@@ -1,5 +1,6 @@
 import { ARTIFACTS_LABEL } from '../workspace-shell/destinations.js';
 import { artifactTitle, isAiArtifact, isSkillCopy } from '../documents/artifactFiles.js';
+import { artifactEditedLabel } from '../documents/artifactAuthor.js';
 import { groupArtifacts } from '../documents/artifactGroups.js';
 import type { DocumentCatalogItem } from '../documents/documentsCatalog.js';
 import type { RepositoryDocumentRow } from '../documents/repositoryDocuments.js';
@@ -28,6 +29,8 @@ export interface GroupedWorkspaceFile {
   group: WorkspaceFileGroup;
   fileType: FileType;
   title?: string;
+  author?: string;
+  updatedBy?: string;
   repo?: { name: string; path: string };
 }
 
@@ -326,6 +329,8 @@ function catalogFile(item: DocumentCatalogItem): GroupedWorkspaceFile {
     ...splitFilePath(item.path),
     path: item.path,
     title: item.title,
+    ...(item.author ? { author: item.author } : {}),
+    ...(item.updatedBy ? { updatedBy: item.updatedBy } : {}),
     modifiedAt: item.modifiedAt,
     size: item.size,
     group,
@@ -403,11 +408,20 @@ export function buildWorkspaceFilesArea(
       artifactSummary: {
         total: summaryFiles.length,
         ai: groups.ai.length,
+        aiTitles: groups.ai.map(item => item.title),
         rows: summaryFiles.slice(0, 3).map(file => ({
           path: file.path, repo: file.repo, title: file.title ?? artifactTitle(file.path, '', []),
           picture: file.group === 'pictures',
           label: file.repo?.name ?? file.folder.split('/').at(-1),
           age: file.modifiedAt ? agoText(file.modifiedAt, nowDate) : '',
+          ...(file.author ? { author: file.author } : {}),
+          ...(file.updatedBy ? { updatedBy: file.updatedBy } : {}),
+          edited: artifactEditedLabel({
+            modifiedAt: file.modifiedAt,
+            updatedBy: file.updatedBy,
+            author: file.author,
+            now: nowDate,
+          }),
         })),
       },
       done: false,

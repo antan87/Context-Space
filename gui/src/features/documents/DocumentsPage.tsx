@@ -38,9 +38,10 @@ import { DocumentViewer, type DocumentViewerNavigation } from '../work-guidance/
 import { ESCAPE_MESSAGE } from '../work-guidance/previewPolicy.js';
 import { isCodeWindowOpen } from '../workspace-shell/codeWindowOpen.js';
 import { artifactTitle, handleArtifactListKeys, isAiArtifact, isSkillCopy } from './artifactFiles.js';
+import { artifactAuthorLabel, artifactEditedLabel, artifactFullCalendarDate } from './artifactAuthor.js';
 import { ARTIFACTS_LABEL } from '../workspace-shell/destinations.js';
 import { DocumentsNavRail, DocumentsNavPopup, AiArtifactGroup, ArtifactSkillsLink } from './DocumentsNavRail.js';
-import { artifactDescription, descriptionParts, groupArtifacts, searchArtifactGroups, REPO_ARTIFACTS, REPO_ARTIFACTS_HINT, withClaudeInstructions, WRITTEN_ARTIFACTS, type ArtifactRow } from './artifactGroups.js';
+import { artifactDescription, descriptionParts, groupArtifacts, mergeAiInstructionsAuthorship, searchArtifactGroups, REPO_ARTIFACTS, REPO_ARTIFACTS_HINT, withClaudeInstructions, WRITTEN_ARTIFACTS, type ArtifactRow } from './artifactGroups.js';
 import { NewDocumentDialog, NewFolderDialog } from './NewDocumentDialog.js';
 import {
   getWorkspaceDocumentDrafts,
@@ -170,6 +171,7 @@ export function DocumentsPage({
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadErrors, setUploadErrors] = useState<string[]>([]);
+  const [authorWarnings, setAuthorWarnings] = useState<string[]>([]);
   const [uploadConflicts, setUploadConflicts] = useState<
     Array<{ id: string; file: File; folder: string; targetPath: string }>
   >([]);
@@ -263,6 +265,7 @@ export function DocumentsPage({
     setIsDraggingFiles(false);
     setUploading(false);
     setUploadErrors([]);
+    setAuthorWarnings([]);
     setUploadConflicts([]);
     setStateWorkspaceKey(workspaceKey);
   }, [stateWorkspaceKey, workspaceKey]);
@@ -335,14 +338,12 @@ export function DocumentsPage({
 
   const readerItem = workspaceOpenPath ? itemByPath.get(workspaceOpenPath) ?? null : null;
   const readerKind: DocumentCatalogKind = readerItem?.kind ?? (openPath ? inferKindFromPath(openPath) : 'text');
+  const isBinaryReaderKind = readerKind === 'image' || readerKind === 'pdf' || readerKind === 'download';
 
   const readerPreviewNeedsFetch = Boolean(
     active
     && stateWorkspaceKey === workspaceKey
-    && openPath
-    && readerKind !== 'image'
-    && readerKind !== 'pdf'
-    && readerKind !== 'download',
+    && openPath,
   );
   const readerPreviewQuery = useQuery<DocumentPreviewData, Error>({
     queryKey: readerRepo
@@ -350,7 +351,7 @@ export function DocumentsPage({
       : ['documents-page-preview', workspaceId, openPath ?? ''],
     queryFn: ({ signal }) =>
       apiFetch<DocumentPreviewData>(
-        `${documentsUrl}/preview?name=${encodeURIComponent(openPath!)}${readerRepo ? `&repo=${encodeURIComponent(readerRepo)}` : ''}`,
+        `${documentsUrl}/preview?name=${encodeURIComponent(openPath!)}${readerRepo ? `&repo=${encodeURIComponent(readerRepo)}` : ''}${isBinaryReaderKind ? '&meta=1' : ''}`,
         { signal },
       ),
     enabled: readerPreviewNeedsFetch,
@@ -364,7 +365,7 @@ export function DocumentsPage({
     queryFn: ({ signal }) => apiFetch<DocumentPreviewData>(
       `${documentsUrl}/preview?name=${encodeURIComponent(claudeItem!.path)}`, { signal },
     ),
-    enabled: readerPreviewNeedsFetch && showClaudeInstructions,
+    enabled: readerPreviewNeedsFetch && !isBinaryReaderKind && showClaudeInstructions,
     staleTime: 30_000,
     retry: false,
   });
@@ -383,22 +384,54 @@ export function DocumentsPage({
     prevReaderMetaRef.current = { path: openPath, modifiedAt: readerItem.modifiedAt };
   }, [readerPreviewNeedsFetch, openPath, readerItem, queryClient, workspaceId]);
 
+  const previewResponseData = readerPreviewQuery.data;
+  const previewResponseUpdatedAt = readerPreviewQuery.dataUpdatedAt;
+  const claudeResponseData = claudePreview.data;
+  const claudeResponseUpdatedAt = claudePreview.dataUpdatedAt;
+
   const readerPreviewData: DocumentPreviewData | null = useMemo(() => {
     if (!openPath) return null;
-    if (readerKind === 'image' || readerKind === 'pdf' || readerKind === 'download') {
+    if (isBinaryReaderKind) {
+      const metaResolved = previewResponseUpdatedAt > 0 && Boolean(previewResponseData);
       return {
         name: openPath,
         kind: readerKind,
-        size: readerItem?.size,
-        modifiedAt: readerItem?.modifiedAt,
+        size: previewResponseData?.size ?? readerItem?.size,
+        modifiedAt: previewResponseData?.modifiedAt ?? readerItem?.modifiedAt,
+        ...(metaResolved
+          ? {
+              ...(previewResponseData?.author ? { author: previewResponseData.author } : {}),
+              ...(previewResponseData?.updatedBy ? { updatedBy: previewResponseData.updatedBy } : {}),
+            }
+          : {
+              ...(readerItem?.author ? { author: readerItem.author } : {}),
+              ...(readerItem?.updatedBy ? { updatedBy: readerItem.updatedBy } : {}),
+            }),
       };
     }
-    const preview = readerPreviewQuery.data;
-    if (preview && showClaudeInstructions && claudePreview.data?.content !== undefined && preview.content !== undefined) {
-      return { ...preview, content: withClaudeInstructions(preview.content, claudePreview.data.content) };
+    if (!previewResponseData) return null;
+    if (showClaudeInstructions) {
+      if (claudeResponseUpdatedAt === 0 || !claudeResponseData) {
+        // Suppress single-source byline until both AGENTS.md and CLAUDE.md resolve.
+        return {
+          ...previewResponseData,
+          author: undefined,
+          updatedBy: undefined,
+        };
+      }
+      const merged = mergeAiInstructionsAuthorship(previewResponseData, claudeResponseData);
+      return {
+        ...previewResponseData,
+        author: merged.author,
+        updatedBy: merged.updatedBy,
+        modifiedAt: merged.modifiedAt ?? previewResponseData.modifiedAt,
+        content: previewResponseData.content !== undefined && claudeResponseData.content !== undefined
+          ? withClaudeInstructions(previewResponseData.content, claudeResponseData.content)
+          : previewResponseData.content,
+      };
     }
-    return preview ?? null;
-  }, [openPath, readerKind, readerItem?.size, readerItem?.modifiedAt, readerPreviewQuery.data, showClaudeInstructions, claudePreview.data]);
+    return previewResponseData;
+  }, [openPath, isBinaryReaderKind, readerKind, readerItem, previewResponseData, previewResponseUpdatedAt, showClaudeInstructions, claudeResponseData, claudeResponseUpdatedAt]);
 
   // Keep the active workspace's editor draft across hide and unmount.
   useLayoutEffect(() => {
@@ -416,6 +449,9 @@ export function DocumentsPage({
       modifiedAt: string;
       title?: string;
       excerpt?: string;
+      author?: string;
+      updatedBy?: string;
+      authorResolved?: boolean;
       editable?: boolean;
     }, replacedPath?: string) => {
       const normalized = normalizeCatalogPath(entry.path);
@@ -427,6 +463,8 @@ export function DocumentsPage({
       queryClient.setQueryData<DocumentCatalog>(documentCatalogKey(workspaceId), (prev) => {
         if (!prev) return prev;
         const prevItem = prev.items.find((i) => i.path === normalized);
+        const author = entry.authorResolved ? entry.author : (entry.author ?? prevItem?.author);
+        const updatedBy = entry.authorResolved ? entry.updatedBy : (entry.updatedBy ?? prevItem?.updatedBy);
         const nextItem: DocumentCatalogItem = {
           path: normalized,
           name: itemName,
@@ -436,6 +474,8 @@ export function DocumentsPage({
           modifiedAt: entry.modifiedAt,
           title: entry.title ?? prevItem?.title ?? artifactTitle(normalized, '', []),
           excerpt: entry.excerpt ?? prevItem?.excerpt ?? '',
+          ...(author ? { author } : {}),
+          ...(updatedBy ? { updatedBy } : {}),
           evidence: prevItem?.evidence ?? false,
           editable: entry.editable ?? prevItem?.editable ?? defaultEditable,
           ...(prevItem?.readOnlyReason ? { readOnlyReason: prevItem.readOnlyReason } : {}),
@@ -518,6 +558,8 @@ export function DocumentsPage({
         modifiedAt: res.modifiedAt,
         revision: res.revision,
         content: res.content,
+        ...(res.author ? { author: res.author } : {}),
+        ...(res.updatedBy ? { updatedBy: res.updatedBy } : {}),
         editable: true,
       });
     },
@@ -641,8 +683,14 @@ export function DocumentsPage({
             kind: saved.kind,
             size: saved.size,
             modifiedAt: saved.modifiedAt,
+            author: saved.author,
+            updatedBy: saved.updatedBy,
+            authorResolved: true,
             editable: true,
           });
+          if (saved.authorWarning) {
+            setAuthorWarnings((prev) => (prev.includes(saved.authorWarning!) ? prev : [...prev, saved.authorWarning!]));
+          }
           void queryClient.invalidateQueries({ queryKey: documentCatalogKey(workspaceId) });
           return saved;
         } catch (error) {
@@ -688,8 +736,14 @@ export function DocumentsPage({
         kind: saved.kind,
         size: saved.size,
         modifiedAt: saved.modifiedAt,
+        author: saved.author,
+        updatedBy: saved.updatedBy,
+        authorResolved: true,
         editable: true,
       });
+      if (saved.authorWarning) {
+        setAuthorWarnings((prev) => (prev.includes(saved.authorWarning!) ? prev : [...prev, saved.authorWarning!]));
+      }
       void queryClient.invalidateQueries({ queryKey: documentCatalogKey(workspaceId) });
 
       const slash = saved.name.lastIndexOf('/');
@@ -738,13 +792,20 @@ export function DocumentsPage({
             createOnly: true,
           });
           uploadedAny = true;
+          queryClient.removeQueries({ queryKey: ['documents-page-preview', workspaceId, uploaded.name] });
           upsertCatalogItem({
             path: uploaded.name,
             kind: uploaded.kind,
             size: uploaded.size,
             modifiedAt: uploaded.modifiedAt,
+            author: uploaded.author,
+            updatedBy: uploaded.updatedBy,
+            authorResolved: true,
             editable: uploaded.kind === 'markdown' || uploaded.kind === 'text' || uploaded.kind === 'html',
           });
+          if (uploaded.authorWarning) {
+            setAuthorWarnings((prev) => (prev.includes(uploaded.authorWarning!) ? prev : [...prev, uploaded.authorWarning!]));
+          }
         } catch (error) {
           const parsed = parseDocumentConflict(error);
           if (parsed?.code === 'ALREADY_EXISTS') {
@@ -793,13 +854,20 @@ export function DocumentsPage({
               name: nextName,
               createOnly: true,
             });
+            queryClient.removeQueries({ queryKey: ['documents-page-preview', workspaceId, uploaded.name] });
             upsertCatalogItem({
               path: uploaded.name,
               kind: uploaded.kind,
               size: uploaded.size,
               modifiedAt: uploaded.modifiedAt,
+              author: uploaded.author,
+              updatedBy: uploaded.updatedBy,
+              authorResolved: true,
               editable: uploaded.kind === 'markdown' || uploaded.kind === 'text' || uploaded.kind === 'html',
             });
+            if (uploaded.authorWarning) {
+              setAuthorWarnings((prev) => (prev.includes(uploaded.authorWarning!) ? prev : [...prev, uploaded.authorWarning!]));
+            }
             void queryClient.invalidateQueries({ queryKey: documentCatalogKey(workspaceId) });
             setUploadConflicts((prev) => prev.filter((item) => item.id !== entry.id));
             setRepoFilter(undefined);
@@ -841,8 +909,14 @@ export function DocumentsPage({
         kind: saved.kind,
         size: saved.size,
         modifiedAt: saved.modifiedAt,
+        author: saved.author,
+        updatedBy: saved.updatedBy,
+        authorResolved: true,
         editable: true,
       });
+      if (saved.authorWarning) {
+        setAuthorWarnings((prev) => (prev.includes(saved.authorWarning!) ? prev : [...prev, saved.authorWarning!]));
+      }
       void queryClient.invalidateQueries({ queryKey: documentCatalogKey(workspaceId) });
       return saved;
     },
@@ -873,18 +947,31 @@ export function DocumentsPage({
         return next;
       });
       queryClient.removeQueries({ queryKey: ['documents-page-preview', workspaceId, res.from] });
-      if (workspaceOpenPath === res.from && isAiArtifact(res.to)) {
+      queryClient.removeQueries({ queryKey: ['documents-page-preview', workspaceId, res.to] });
+      if (res.authorWarning) {
+        setAuthorWarnings((prev) => (prev.includes(res.authorWarning!) ? prev : [...prev, res.authorWarning!]));
+      }
+      if (workspaceOpenPath === res.from) {
         const previous = itemByPath.get(res.from);
-        if (previous) upsertCatalogItem({ ...previous, path: res.to }, res.from);
-        const destinationFolder = res.to.split('/').slice(0, -1).join('/');
-        if (folder && folder !== destinationFolder) setFolder(destinationFolder);
-        if (openerIdentityRef.current?.path === res.from) {
-          readerOpenerRef.current = null;
-          openerIdentityRef.current = { path: res.to, section: 'ai' };
+        if (previous) {
+          upsertCatalogItem({
+            ...previous,
+            path: res.to,
+            author: res.author,
+            updatedBy: res.updatedBy,
+            authorResolved: true,
+          }, res.from);
+        }
+        if (isAiArtifact(res.to)) {
+          const destinationFolder = res.to.split('/').slice(0, -1).join('/');
+          if (folder && folder !== destinationFolder) setFolder(destinationFolder);
+          if (openerIdentityRef.current?.path === res.from) {
+            readerOpenerRef.current = null;
+            openerIdentityRef.current = { path: res.to, section: 'ai' };
+          }
         }
       }
       void queryClient.invalidateQueries({ queryKey: documentCatalogKey(workspaceId) });
-      void queryClient.invalidateQueries({ queryKey: ['documents-page-preview', workspaceId, res.to] });
       if (workspaceOpenPath === res.from) {
         lastOpenPathRef.current = res.to;
         setOpenDocument({ path: res.to });
@@ -1180,7 +1267,21 @@ export function DocumentsPage({
     : undefined;
   const displayTitle = openPath ? (readerItem?.title ?? repoReaderItem?.title
     ?? artifactTitle(openPath, readerPreviewData?.title ?? '', [workspaceId, workspaceName], Boolean(readerRepo))) : undefined;
+  // A resolved network response (dataUpdatedAt > 0) stays authoritative even if a later refetch fails.
+  // For workspace AGENTS.md, wait until catalog establishes whether a CLAUDE.md companion exists
+  // (and if so, until both previews resolve) so a cold open never flashes a single-source byline.
+  const previewAuthoritative = Boolean(readerPreviewNeedsFetch && previewResponseUpdatedAt > 0 && readerPreviewData);
+  const isWorkspaceAgentsPath = Boolean(!readerRepo && openPath && openPath.toLowerCase() === 'agents.md');
+  const waitingForAiCompanionCheck = isWorkspaceAgentsPath && catalogQuery.dataUpdatedAt === 0;
+  const suppressUnmergedAiAuthor = waitingForAiCompanionCheck
+    || (showClaudeInstructions && (previewResponseUpdatedAt === 0 || claudeResponseUpdatedAt === 0));
   const readerModifiedAt = readerPreviewData?.modifiedAt ?? readerItem?.modifiedAt ?? repoReaderItem?.modifiedAt;
+  const readerAuthor = suppressUnmergedAiAuthor
+    ? undefined
+    : (previewAuthoritative ? readerPreviewData?.author : (readerPreviewData?.author ?? readerItem?.author ?? repoReaderItem?.author));
+  const readerUpdatedBy = suppressUnmergedAiAuthor
+    ? undefined
+    : (previewAuthoritative ? readerPreviewData?.updatedBy : (readerPreviewData?.updatedBy ?? readerItem?.updatedBy ?? repoReaderItem?.updatedBy));
   const backLabel = 'All artifacts';
   const resetFilters = () => {
     if (folder || repoFilter || isSearching) enterFolder('', 'crumb');
@@ -1195,19 +1296,28 @@ export function DocumentsPage({
   };
 
   const renderArtifactCard = (item: ArtifactRow, section: string) => {
-    const age = item.modifiedAt ? agoText(item.modifiedAt, nowDate) : '';
+    const edited = artifactEditedLabel({
+      modifiedAt: item.modifiedAt,
+      updatedBy: item.updatedBy,
+      author: item.author,
+      now: nowDate,
+    });
+    const fullDate = artifactFullCalendarDate(item.modifiedAt);
+    const authorLabel = artifactAuthorLabel(item.author);
     const description = artifactDescription(item);
     const group = item.repo || item.folder;
+    const isSkill = isSkillCopy(item.path);
+    const hasFooter = Boolean(isSkill || group || authorLabel);
     const Icon = item.kind === 'image' ? FileImage : FileText;
     return <button key={documentRowKey(item)} type="button" data-doc-path={item.path} data-doc-repo={item.repo}
-      data-doc-card-section={section} title={[item.repo, item.path, item.claudePath].filter(Boolean).join(' · ')}
+      data-doc-card-section={section} title={[authorLabel, item.repo, item.path, item.claudePath].filter(Boolean).join(' · ')}
       className={cn(CARD_SURFACE, 'grid w-full min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-2.5 px-3.5 py-2.5')}
       onClick={event => handleCardClick(item, event.currentTarget)}>
       <Icon aria-hidden="true" className="mt-1 size-4 text-muted-foreground" />
       <span className="min-w-0">
-        <span className="flex items-start justify-between gap-2">
-          <span className="min-w-0 truncate text-sm font-semibold" data-artifact-title="">{item.title}</span>
-          {age && <time dateTime={item.modifiedAt} className="shrink-0 text-xs tabular-nums text-muted-foreground">{age}</time>}
+        <span className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+          <span className="min-w-40 flex-1 truncate text-sm font-semibold" data-artifact-title="">{item.title}</span>
+          {edited && <time dateTime={item.modifiedAt || undefined} title={fullDate || undefined} className="max-w-full truncate text-xs tabular-nums text-muted-foreground">{edited}</time>}
         </span>
         {(section === 'drafts' || (!item.repo && readerDrafts[item.path]?.recovered && readerDrafts[item.path]?.dirty)) && <span className="block text-xs text-muted-foreground">Unsaved draft</span>}
         {description && <span className="mt-0.5 block truncate text-sm text-muted-foreground">
@@ -1215,8 +1325,11 @@ export function DocumentsPage({
             ? <code key={index} className="rounded-sm bg-muted px-1 font-mono text-xs text-foreground">{part.text}</code>
             : part.text)}
         </span>}
-        {isSkillCopy(item.path) && <span className="mt-1.5 inline-block text-xs text-muted-foreground">Skill</span>}
-        {group && !isSkillCopy(item.path) && <span className="mt-1.5 inline-block max-w-full truncate rounded-sm bg-muted px-1.5 align-top text-xs">{group.split('/').at(-1)}</span>}
+        {hasFooter && <span className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+          {isSkill && <span className="text-xs text-muted-foreground">Skill</span>}
+          {group && !isSkill && <span className="max-w-full truncate rounded-sm bg-muted px-1.5 text-xs">{group.split('/').at(-1)}</span>}
+          {authorLabel && <span className="text-xs font-medium text-foreground/85" data-artifact-author="">{authorLabel}</span>}
+        </span>}
         {item.exact && <span className="block text-xs text-muted-foreground">Exact match</span>}
       </span>
     </button>;
@@ -1307,7 +1420,7 @@ export function DocumentsPage({
           {panelActions}
         </div>}
         <div className={cn('flex w-full min-w-0 flex-wrap items-center gap-2', openPath && '@[46rem]:w-auto @[46rem]:flex-nowrap')}>
-          <div className={cn('relative min-w-0 flex-[1_1_9rem]', openPath && '@[46rem]:w-72 @[46rem]:flex-none')}>
+          <div className={cn('relative order-2 min-w-0 basis-full @[34rem]:order-none @[34rem]:basis-auto @[34rem]:flex-[1_1_16rem]', openPath && '@[46rem]:w-80 @[46rem]:flex-none')}>
             <Search
               aria-hidden="true"
               className="pointer-events-none absolute left-2.5 top-1/2 z-10 size-3.5 -translate-y-1/2 text-muted-foreground"
@@ -1325,8 +1438,8 @@ export function DocumentsPage({
                   clearSearch();
                 }
               }}
-              placeholder="Find an artifact by title, words or path"
-              aria-label="Find an artifact by title, words or path"
+              placeholder="Search by title, author or path"
+              aria-label="Search by title, author or path"
               className={cn('w-full pl-8 sm:text-[length:var(--type-ui-size)]', query ? 'pr-7' : 'pr-0.5')}
             />
             {query && (
@@ -1375,8 +1488,30 @@ export function DocumentsPage({
         </div>
       </header>
 
-      {(uploadErrors.length > 0 || uploadConflicts.length > 0) && (
+      {(uploadErrors.length > 0 || uploadConflicts.length > 0 || authorWarnings.length > 0) && (
         <div className="max-h-[25%] shrink-0 overflow-y-auto px-4 pt-3">
+          {authorWarnings.length > 0 && (
+            <Alert variant="warning" role="status" data-testid="author-warning-banner" className="mb-4 py-2.5 text-xs">
+              <AlertTitle className="text-xs font-semibold leading-4 text-foreground">
+                Artifact saved, but author metadata could not be updated
+              </AlertTitle>
+              <AlertDescription className="gap-0.5 text-xs leading-4 text-foreground">
+                {authorWarnings.map((warningMsg, index) => (
+                  <p key={`${index}-${warningMsg}`}>{warningMsg}</p>
+                ))}
+              </AlertDescription>
+              <AlertAction>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setAuthorWarnings([])}
+                >
+                  Dismiss
+                </Button>
+              </AlertAction>
+            </Alert>
+          )}
           {uploadErrors.length > 0 && (
             <Alert variant="error" role="alert" data-testid="upload-error-banner" className="mb-4 py-2.5 text-xs">
               <AlertTitle className="text-xs font-semibold leading-4 text-foreground">
@@ -1581,6 +1716,9 @@ export function DocumentsPage({
             onAskInCLI={!readOnly && askInCLI ? () => askInCLI(askCard({ kind: 'file', title: displayTitle ?? openPath, path: readerRepo ? `${readerRepo}/${openPath}` : openPath })) : undefined}
             title={openPath}
             displayTitle={displayTitle}
+            displayModifiedAt={readerModifiedAt}
+            displayAuthor={readerAuthor}
+            displayUpdatedBy={readerUpdatedBy}
             displayEditedAt={readerModifiedAt ? agoText(readerModifiedAt, nowDate) : undefined}
             focusableTitle={Boolean(readerRepo)}
             preview={readerPreviewData}

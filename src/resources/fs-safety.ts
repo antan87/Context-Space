@@ -111,9 +111,15 @@ export async function assertPathIsNotLink(targetPath: string): Promise<void> {
   }
 }
 
-async function safeRename(source: string, destination: string, renameOnly = false): Promise<void> {
+async function safeRename(
+  source: string,
+  destination: string,
+  renameOnly = false,
+  beforeCommit?: () => Promise<void>,
+): Promise<void> {
   const maxAttempts = 12;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    await beforeCommit?.();
     try {
       await fs.rename(source, destination);
       return;
@@ -124,6 +130,7 @@ async function safeRename(source: string, destination: string, renameOnly = fals
         continue;
       }
       if (!renameOnly && (code === 'EPERM' || code === 'EACCES' || code === 'EBUSY')) {
+        await beforeCommit?.();
         await fs.copyFile(source, destination);
         await fs.unlink(source).catch(() => {});
         return;
@@ -150,8 +157,7 @@ export async function atomicWriteFile(
       // (FAT, some network mounts) refuses chmod, and the save still goes ahead.
       await fs.chmod(tempPath, options.mode).catch((error: unknown) => debugLog('fs-safety', `could not keep the mode of ${filePath}`, error));
     }
-    await beforeCommit?.();
-    await safeRename(tempPath, filePath, options.renameOnly);
+    await safeRename(tempPath, filePath, options.renameOnly, beforeCommit);
   } catch (error) {
     await fs.unlink(tempPath).catch(() => {});
     throw error;

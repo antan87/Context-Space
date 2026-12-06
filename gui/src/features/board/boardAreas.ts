@@ -147,7 +147,18 @@ export type AreaData = {
   artifactSummary?: {
     total: number;
     ai: number;
-    rows: Array<{ path: string; title: string; picture: boolean; repo?: { name: string; path: string }; label?: string; age: string }>;
+    aiTitles?: string[];
+    rows: Array<{
+      path: string;
+      title: string;
+      picture: boolean;
+      repo?: { name: string; path: string };
+      label?: string;
+      age: string;
+      author?: string;
+      updatedBy?: string;
+      edited?: string;
+    }>;
   };
   /** What an answer holds, for the Area of a question. */
   answerCounts?: AnswerCounts;
@@ -1116,7 +1127,7 @@ export function areaCardHeight(data: AreaData): number {
 }
 
 function artifactCardHeight(summary: NonNullable<AreaData['artifactSummary']>) {
-  return 52 + summary.rows.length * 36 + (summary.total > summary.rows.length ? 28 : 0);
+  return 52 + summary.rows.length * 36 + (summary.total > summary.rows.length || summary.ai > 0 ? 36 : 0);
 }
 
 export interface HeroCardOptions {

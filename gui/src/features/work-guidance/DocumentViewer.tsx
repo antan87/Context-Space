@@ -31,6 +31,7 @@ import { cn } from '../../lib/utils';
 import type { ReaderLineTools } from '../board/ReaderLines.js';
 import { DocumentEditor } from '../documents/DocumentEditor.js';
 import { inferKindFromPath } from '../documents/documentsCatalog.js';
+import { artifactAuthorLabel, artifactEditedLabel, artifactFullCalendarDate } from '../documents/artifactAuthor.js';
 import { ShareDocumentMenu, type ShareDocumentMenuProps } from '../documents/ShareDocumentMenu.js';
 import { parseDocumentConflict, type DocumentConflictDetails } from '../documents/documentMutations.js';
 import { isCodeWindowOpen } from '../workspace-shell/codeWindowOpen.js';
@@ -70,6 +71,9 @@ export interface DocumentViewerProps {
   title: string;
   displayTitle?: string;
   displayEditedAt?: string;
+  displayModifiedAt?: string;
+  displayAuthor?: string;
+  displayUpdatedBy?: string;
   focusableTitle?: boolean;
   lineTools?: ReaderLineTools;
   /** Null while the preview request is in flight; `status` is shown in the body instead. */
@@ -164,6 +168,9 @@ export function DocumentViewer({
   title,
   displayTitle,
   displayEditedAt,
+  displayModifiedAt,
+  displayAuthor,
+  displayUpdatedBy,
   focusableTitle,
   preview,
   status,
@@ -868,11 +875,26 @@ export function DocumentViewer({
   };
 
   const folder = (preview?.name ?? title).includes('/') ? (preview?.name ?? title).slice(0, (preview?.name ?? title).lastIndexOf('/') + 1) : '';
+  const resolvedAuthor = displayAuthor ?? preview?.author;
+  const resolvedUpdatedBy = displayUpdatedBy ?? preview?.updatedBy;
+  const resolvedModifiedAt = displayModifiedAt ?? preview?.modifiedAt;
+  const authorLabel = artifactAuthorLabel(resolvedAuthor);
+  const editedLabel = resolvedModifiedAt
+    ? artifactEditedLabel({
+      modifiedAt: resolvedModifiedAt,
+      updatedBy: resolvedUpdatedBy,
+      author: resolvedAuthor,
+      includeDate: true,
+      capitalize: !authorLabel,
+    })
+    : (displayEditedAt ? `${authorLabel ? 'edited' : 'Edited'} ${displayEditedAt}` : '');
+  const editedFullDate = artifactFullCalendarDate(resolvedModifiedAt);
+  const metaTooltip = [authorLabel, editedFullDate ? `edited ${editedFullDate}` : editedLabel, title].filter(Boolean).join(' · ');
   /** A document with nothing to preview (a .docx): the body only offers the download, so the row does too. */
   const noPreview = preview?.kind === 'download' && preview.content === undefined;
-  /** The reader's one row: where the document is, then what can be done with it, as quiet icons. */
+  /** The reader's header: actions and title on row 1 (title wraps below on mobile), full author/date/path line cleanly beneath. */
   const fillChrome = (expandedNow: boolean) => (
-    <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border px-2 text-xs">
+    <div className="flex min-h-9 shrink-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 border-b border-border px-2 py-1 text-xs">
       {backLabel && onClose && !expandedNow && (
         <Button
           ref={inlineCloseRef}
@@ -889,18 +911,27 @@ export function DocumentViewer({
       )}
       {(!expandedNow || !backLabel) && leading}
       {displayTitle ? (
-        <div className="min-w-0 flex-1">
-          <h3 className="truncate font-medium text-foreground focus:outline-none focus-visible:underline focus-visible:underline-offset-4" title={displayTitle} tabIndex={focusableTitle ? -1 : undefined} data-reader-title={focusableTitle ? '' : undefined}>{displayTitle}</h3>
-          <p className="truncate text-xs leading-4 text-muted-foreground" title={title}>
-            <span className="font-mono">{title}</span>{displayEditedAt && ` · edited ${displayEditedAt}`}
+        <>
+          <h3 className="order-3 min-w-0 basis-full truncate font-medium text-foreground focus:outline-none focus-visible:underline focus-visible:underline-offset-4 @[30rem]:order-none @[30rem]:flex-1 @[30rem]:basis-auto" title={displayTitle} tabIndex={focusableTitle ? -1 : undefined} data-reader-title={focusableTitle ? '' : undefined}>{displayTitle}</h3>
+          <p className="order-4 min-w-0 basis-full break-words pb-0.5 text-xs leading-4 text-muted-foreground" title={metaTooltip} data-reader-meta="">
+            {authorLabel && <span className="font-medium text-foreground" data-artifact-author="">{authorLabel}</span>}
+            {editedLabel && <>
+              {authorLabel && ' · '}
+              {resolvedModifiedAt
+                ? <time dateTime={resolvedModifiedAt} title={editedFullDate || undefined}>{editedLabel}</time>
+                : editedLabel}
+            </>}
+            {(authorLabel || editedLabel) && ' · '}
+            <span className="font-mono">{title}</span>
           </p>
-        </div>
+        </>
       ) : (
         <h3 className="min-w-0 flex-1 truncate font-normal focus:outline-none focus-visible:underline focus-visible:underline-offset-4" title={preview?.name ?? title} tabIndex={focusableTitle ? -1 : undefined} data-reader-title={focusableTitle ? '' : undefined}>
           {folder && <span className="text-muted-foreground">{folder}</span>}
           <span className="font-medium text-foreground">{title.slice(folder && title.startsWith(folder) ? folder.length : 0)}</span>
         </h3>
       )}
+      <div className="ml-auto flex shrink-0 items-center gap-1 @[30rem]:ml-0">
       {watching && <span role="img" aria-label="Watching for changes" title="Watching for changes" className="inline-flex shrink-0 text-muted-foreground"><Eye aria-hidden="true" size={13} /></span>}
       {canEdit && !editing && (
         <Button ref={expandedNow ? overlayEditRef : inlineEditRef} size="xs" variant="outline" className="h-7 shrink-0 gap-1 px-2 text-xs" aria-label="Edit document" title="Edit document" onClick={enterEditMode}>
@@ -999,6 +1030,7 @@ export function DocumentViewer({
           <X size={13} />
         </Button>
       )}
+      </div>
     </div>
   );
 

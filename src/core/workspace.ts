@@ -149,6 +149,7 @@ async function scaffoldWorkspaceDir(
       '/.contextspace/analysis-cache.json',
       '/.contextspace/*.lock',
       '/.contextspace/line-notes.json*',
+      '/.contextspace/artifact-authors.json*',
       '/.contextspace-state.json',
       '/.contextspace-running.json',
       '/.contextspace-analysis-cache.json',

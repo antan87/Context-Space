@@ -6,10 +6,17 @@ import { z } from 'zod';
 import { acquireLock, createMutationQueue } from './locks.js';
 import { loadConfig } from './config.js';
 import { loadFeatureConfig, listWorkspaces } from './workspace.js';
-import { readWorkspaceFile, writeWorkspaceFile, resolveWorkspaceFileUrl, workspaceFileExists } from './storage.js';
+import { deleteWorkspaceFile, readWorkspaceFile, writeWorkspaceFile, resolveWorkspaceFileUrl, workspaceFileExists } from './storage.js';
 import { assertNoLinkedPathComponents } from '../resources/fs-safety.js';
 import { loadWorkspaceState } from './workspace-state.js';
 import { planStoreExists } from './plan.js';
+import {
+  artifactPathKey,
+  extractMarkdownAuthorSignals,
+  readArtifactAuthors,
+  recordArtifactWrite,
+  resolveArtifactAuthorship,
+} from './artifact-authors.js';
 
 export const WORK_GUIDANCE_FILE = 'contextspace-work.json';
 /** Retired: refresh removes it. `ctxspace flow --assignment` prints the brief. */
@@ -124,7 +131,12 @@ export async function updateWorkGuidance(workspacePath: string, input: unknown):
   return guidance;
 }
 
-export async function addWorkDocument(workspacePath: string, revision: number, input: unknown): Promise<WorkGuidance> {
+export async function addWorkDocument(
+  workspacePath: string,
+  revision: number,
+  input: unknown,
+  options?: { actor?: string; onAuthorWarning?: (warning: string) => void },
+): Promise<WorkGuidance> {
   const doc = documentInputSchema.parse(input);
   if (doc.url && !['http:', 'https:'].includes(new URL(doc.url).protocol)) throw new Error('Document links must use HTTP or HTTPS.');
   const { guidance } = await mutateGuidance(workspacePath, revision, async (current) => {
@@ -137,8 +149,32 @@ export async function addWorkDocument(workspacePath: string, revision: number, i
     if (doc.url) entry.url = doc.url;
     else {
       entry.filename = `contextspace-document-${id}.md`;
-      await assertNoLinkedPathComponents(workspacePath, path.join(workspacePath, entry.filename));
+      const localTarget = path.join(workspacePath, entry.filename);
+      await assertNoLinkedPathComponents(workspacePath, localTarget);
       await writeWorkspaceFile(workspacePath, feature.id, entry.filename, doc.content!);
+      if (options?.actor) {
+        let fileIdentity: { dev: bigint; ino: bigint } | undefined;
+        try {
+          const stat = await fs.stat(localTarget, { bigint: true });
+          fileIdentity = { dev: stat.dev, ino: stat.ino };
+        } catch {}
+        const signals = extractMarkdownAuthorSignals(doc.content!);
+        try {
+          await recordArtifactWrite(workspacePath, entry.filename, options.actor, {
+            created: true,
+            existingAuthor: signals.frontmatterAuthor,
+            at: now,
+            fileIdentity,
+          });
+        } catch (err) {
+          // Try rolling back the written document first; if the storage adapter cannot delete
+          // or cleanup fails, commit the attachment instead of leaving an unregistered orphan
+          // UUID file, and surface the provenance warning to the caller.
+          const removed = await deleteWorkspaceFile(workspacePath, feature.id, entry.filename).catch(() => false);
+          if (removed) throw err;
+          options.onAuthorWarning?.(err instanceof Error ? err.message : 'Could not save artifact author metadata.');
+        }
+      }
     }
     current.documents.push(entry);
   });
@@ -160,7 +196,17 @@ export function documentLocation(workspacePath: string, featureId: string, doc: 
   return doc.url ?? resolveWorkspaceFileUrl(workspacePath, featureId, doc.filename!);
 }
 
-export async function readWorkDocument(workspacePath: string, id: string): Promise<{ document: WorkDocument; content?: string; location: string }> {
+export async function readWorkDocument(
+  workspacePath: string,
+  id: string,
+): Promise<{
+  document: WorkDocument;
+  content?: string;
+  location: string;
+  modifiedAt?: string;
+  author?: string;
+  updatedBy?: string;
+}> {
   const guidance = await loadWorkGuidance(workspacePath);
   let doc = guidance.documents.find((item) => item.id === id);
   if (!doc) {
@@ -171,8 +217,34 @@ export async function readWorkDocument(workspacePath: string, id: string): Promi
   }
   const feature = await requireFeature(workspacePath);
   if (doc.filename) await assertNoLinkedPathComponents(workspacePath, path.join(workspacePath, doc.filename));
-  return { document: doc, location: documentLocation(workspacePath, feature.id, doc),
-    ...(doc.filename ? { content: await readWorkspaceFile(workspacePath, feature.id, doc.filename) } : {}) };
+  const content = doc.filename ? await readWorkspaceFile(workspacePath, feature.id, doc.filename) : undefined;
+  let author: string | undefined;
+  let updatedBy: string | undefined;
+  if (doc.filename) {
+    const signals = content !== undefined ? extractMarkdownAuthorSignals(content) : {};
+    const stored = await readArtifactAuthors(workspacePath);
+    let currentFile: { dev: bigint; ino: bigint; birthtimeMs: number } | undefined;
+    try {
+      const stat = await fs.stat(path.join(workspacePath, doc.filename), { bigint: true });
+      currentFile = { dev: stat.dev, ino: stat.ino, birthtimeMs: Number(stat.birthtimeMs) };
+    } catch {}
+    const resolved = resolveArtifactAuthorship({
+      frontmatterAuthor: signals.frontmatterAuthor,
+      generated: signals.generated,
+      storeEntry: stored[artifactPathKey(doc.filename)],
+      currentFile,
+    });
+    author = resolved.author;
+    updatedBy = resolved.updatedBy;
+  }
+  return {
+    document: doc,
+    location: documentLocation(workspacePath, feature.id, doc),
+    ...(content !== undefined ? { content } : {}),
+    ...(doc.updatedAt ? { modifiedAt: doc.updatedAt } : {}),
+    ...(author ? { author } : {}),
+    ...(updatedBy ? { updatedBy } : {}),
+  };
 }
 
 export function renderWorkAssignment(guidance: WorkGuidance, location: (doc: WorkDocument) => string = (doc) => doc.url ?? doc.filename ?? doc.id): string {

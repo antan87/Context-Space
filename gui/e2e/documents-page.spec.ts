@@ -351,7 +351,7 @@ test.describe('Documents page', () => {
     await page.goto('/#/workspaces/demo/documents');
     const docs = docsRegion(page);
 
-    const search = docs.getByPlaceholder('Find an artifact by title, words or path');
+    const search = docs.getByPlaceholder('Search by title, author or path');
     await expect(search).toBeVisible();
     await expectPlaceholderFits(search);
 
@@ -676,7 +676,7 @@ test.describe('Documents page', () => {
 
     await page.goto('/#/workspaces/demo/documents');
     const docs = docsRegion(page);
-    const search = docs.getByPlaceholder('Find an artifact by title, words or path');
+    const search = docs.getByPlaceholder('Search by title, author or path');
     await search.fill('SQLite');
     await expect(docs.getByRole('heading', { name: /Found 1/ })).toBeVisible();
     await expect(docs.locator('button[data-doc-path="design/plans/workspace-db.md"]')).toBeVisible();
@@ -755,7 +755,7 @@ test.describe('Documents page', () => {
     await mockCatalogAndPreviews(page);
     await page.goto('/#/workspaces/demo/documents');
     const docs = docsRegion(page);
-    const search = docs.getByPlaceholder('Find an artifact by title, words or path');
+    const search = docs.getByPlaceholder('Search by title, author or path');
     await expect(search).toBeVisible();
 
     // Open reader first so Escape would close it if the hidden page still listened
@@ -767,7 +767,7 @@ test.describe('Documents page', () => {
     await expect(page.getByRole('region', { name: 'Board', exact: true })).toBeVisible();
     await expect(docs).toBeHidden();
 
-    const mountedSearch = page.locator('input[placeholder="Find an artifact by title, words or path"]');
+    const mountedSearch = page.locator('input[placeholder="Search by title, author or path"]');
     const mountedReader = page.locator('[data-documents-reader]');
     await expect(mountedSearch).toHaveCount(1);
     await expect(mountedReader).toHaveCount(0);
@@ -948,7 +948,7 @@ test.describe('Documents page', () => {
     ).toEqual({ tag: 'BUTTON', path: 'PLAN.md' });
 
     // Empty-state Clear search must move focus to the search input rather than dropping to BODY
-    const search = docs.getByPlaceholder('Find an artifact by title, words or path');
+    const search = docs.getByPlaceholder('Search by title, author or path');
     await search.fill('zzzznonexistent12345');
     await expect(docs.getByText('No matching artifacts')).toBeVisible();
     await docs.locator('section[aria-label="Artifacts list"]').getByRole('button', { name: 'Clear search', exact: true }).click();
@@ -1288,7 +1288,7 @@ test.describe('Documents page Split-mode keyboard coordination with CLI Chat', (
       }
 
       const docs = docsRegion(page);
-      const docsSearch = docs.getByPlaceholder('Find an artifact by title, words or path');
+      const docsSearch = docs.getByPlaceholder('Search by title, author or path');
       const resumeSection = page.getByRole('region', { name: 'Continue a conversation' });
       const resumeSearch = resumeSection.getByPlaceholder('Search conversations or harnesses (/)');
       await expect(docs).toBeVisible();
@@ -1361,7 +1361,7 @@ test.describe('Documents page in 420px narrow pane', () => {
     const docsOverflow = await docs.evaluate((el) => el.scrollWidth > el.clientWidth + 1);
     expect(docsOverflow).toBe(false);
 
-    const search = docs.getByPlaceholder('Find an artifact by title, words or path');
+    const search = docs.getByPlaceholder('Search by title, author or path');
     const searchFits = await search.evaluate((el) => (el as HTMLInputElement).scrollWidth <= (el as HTMLInputElement).clientWidth + 1);
     expect(searchFits).toBe(true);
 
@@ -1982,7 +1982,7 @@ test.describe('Documents page authoring and editing (DC2)', () => {
     await page.goto('/#/workspaces/demo/documents');
 
     const docs = docsRegion(page);
-    const search = docs.getByPlaceholder('Find an artifact by title, words or path');
+    const search = docs.getByPlaceholder('Search by title, author or path');
     await search.fill('PLAN');
     await (await aiCard(docs)).click();
     await readerOf(docs).getByRole('button', { name: 'Edit document' }).click();
@@ -3747,7 +3747,7 @@ test.describe('repository documents', () => {
 
   test('shows relative time on repository and workspace artifact cards', async ({ page }) => {
     const docs = await setup(page);
-    for (const [title, ago] of [[/Workspace database in SQLite/, '2 h ago'], [/Migration guide.*ledger-sdk/, '1 h ago']] as const) {
+    for (const [title, ago] of [[/Workspace database in SQLite/, 'edited 2 h ago'], [/Migration guide.*ledger-sdk/, 'edited 1 h ago']] as const) {
       await expect(docs.getByRole('button', { name: title }).getByText(ago, { exact: true })).toBeVisible();
     }
   });

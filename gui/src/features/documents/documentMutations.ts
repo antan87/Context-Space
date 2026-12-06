@@ -85,6 +85,9 @@ export interface DocumentSaveResult {
   modifiedAt: string;
   revision: string;
   content: string;
+  author?: string;
+  updatedBy?: string;
+  authorWarning?: string;
 }
 
 export interface DocumentUploadResult {
@@ -94,6 +97,9 @@ export interface DocumentUploadResult {
   size: number;
   modifiedAt: string;
   revision?: string;
+  author?: string;
+  updatedBy?: string;
+  authorWarning?: string;
 }
 
 export interface DocumentFolderResult {
@@ -103,6 +109,9 @@ export interface DocumentFolderResult {
 export interface DocumentMoveResult {
   from: string;
   to: string;
+  author?: string;
+  updatedBy?: string;
+  authorWarning?: string;
 }
 
 export function isManagedReadOnlyItem(

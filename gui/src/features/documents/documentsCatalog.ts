@@ -1,4 +1,5 @@
 import { isSkillCopy } from './artifactFiles.js';
+import { artifactAuthorSearchText } from './artifactAuthor.js';
 export type DocumentCatalogKind = 'markdown' | 'text' | 'html' | 'pdf' | 'image' | 'download';
 
 export interface DocumentCatalogItem {
@@ -11,6 +12,8 @@ export interface DocumentCatalogItem {
   title: string;
   excerpt: string;
   firstLine?: string;
+  author?: string;
+  updatedBy?: string;
   evidence: boolean;
   editable: boolean;
   readOnlyReason?: string;
@@ -75,6 +78,8 @@ export function cleanDocumentCatalog(raw: unknown): DocumentCatalog {
         title: typeof entry.title === 'string' && entry.title ? entry.title : (slash < 0 ? path : path.slice(slash + 1)),
         excerpt: typeof entry.excerpt === 'string' ? entry.excerpt : '',
         ...(typeof entry.firstLine === 'string' ? { firstLine: entry.firstLine } : {}),
+        ...(typeof entry.author === 'string' && entry.author.trim() ? { author: entry.author.trim() } : {}),
+        ...(typeof entry.updatedBy === 'string' && entry.updatedBy.trim() ? { updatedBy: entry.updatedBy.trim() } : {}),
         evidence: Boolean(entry.evidence),
         editable,
         ...(readOnlyReason ? { readOnlyReason } : {}),
@@ -135,7 +140,8 @@ export function searchCatalog(
     if (!includeEvidence && item.evidence) continue;
     const titleLower = item.title.toLowerCase();
     const excerpt = isSkillCopy(item.path) ? '' : item.excerpt.toLowerCase();
-    const haystack = `${titleLower}\n${excerpt}\n${item.path.toLowerCase()}`;
+    const authorText = artifactAuthorSearchText(item.author, item.updatedBy);
+    const haystack = `${titleLower}\n${excerpt}\n${item.path.toLowerCase()}\n${authorText}`;
     if (!terms.every((term) => haystack.includes(term))) continue;
     const titleHit = terms.every((term) => titleLower.includes(term));
     matches.push({ item, titleHit });

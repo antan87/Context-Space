@@ -9,6 +9,7 @@ import { applyPlanBatch, planBatchSchema, planDbJson } from '../core/plan-db-com
 import { storeOf } from '../core/workspace-db-app.js';
 import { readPlanTextReadOnly } from '../core/plan-file-store.js';
 import { boardActorName } from '../core/board.js';
+import { normalizeMcpArtifactActor } from '../core/artifact-authors.js';
 import { refreshPlanningContext } from '../core/planning-refresh.js';
 
 /** Publish and validate the same input contract used by the core mutations. */
@@ -45,7 +46,7 @@ function planningTool<T extends z.ZodObject>(
 }
 
 const revision = z.number().int().nonnegative();
-const addDocumentSchema = documentInputSchema.safeExtend({ revision });
+const addDocumentSchema = documentInputSchema.safeExtend({ revision, harness: z.string().max(40).optional() });
 const updateDocumentSchema = documentMetadataSchema.extend({ revision, documentId: z.string().uuid() });
 
 export const planTools: NexusFlowTool[] = [
@@ -71,7 +72,19 @@ export const planningTools: NexusFlowTool[] = [
   planningTool('add_work_document',
     'Attach original Markdown/text or an HTTP(S) document link to the workspace, a milestone, or its project. Read get_work_context for guidance.revision. Provide exactly one of content or url. Documents default to draft; mark approved only when the user has approved the requirements. Links are stored, not fetched. Returns document IDs and the updated guidance revision.',
     addDocumentSchema,
-    async ({ revision, ...input }, root) => { await addWorkDocument(root, revision, input); return { ...(await getWorkContext(root)), ...(await refreshPlanningContext(root)) }; }),
+    async ({ revision, harness, ...input }, root) => {
+      const actor = normalizeMcpArtifactActor(harness);
+      let authorWarning: string | undefined;
+      await addWorkDocument(root, revision, input, {
+        actor,
+        onAuthorWarning: (warning) => { authorWarning = warning; },
+      });
+      return {
+        ...(await getWorkContext(root)),
+        ...(await refreshPlanningContext(root)),
+        ...(authorWarning ? { authorWarning } : {}),
+      };
+    }),
   planningTool('update_work_document',
     'Edit an attached source document’s title, role, status, scope, and summary without changing its original content or URL. Read get_work_context for guidance.revision and documentId. Supply the complete metadata; use scope:{} for workspace scope. Use superseded for historical sources. Approval status must reflect the user’s decision. Shared project sources must be edited in their owning workspace.',
     updateDocumentSchema,

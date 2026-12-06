@@ -15,13 +15,14 @@ import { openReferenceTarget } from '../features/workspace-shell/useOpenFileRefe
 import { workspaceBackLabel, type WorkspacePlaces } from '../features/workspace-shell/workspacePlaces.js';
 import { isArchivedWorkspace, jumpTargets, matchesJumpQuery, recentWorkspaces } from './workspaceList.js';
 import { isSkillCopy } from '../features/documents/artifactFiles.js';
+import { artifactAuthorLabel } from '../features/documents/artifactAuthor.js';
 import { AI_ARTIFACTS, artifactDescription } from '../features/documents/artifactGroups.js';
 import { jumpFileResults } from './jumpToFiles.js';
 import { QUICK_SWITCH_OPEN_EVENT, openQuickSwitch } from './quickSwitchEvents.js';
 
 type JumpAction = { id: string; title: string; detail: string } & (
   | { route: string; back?: string }
-  | { target: ReferenceTarget; fullPath: string; exactPath: boolean; combined?: boolean; skill?: boolean }
+  | { target: ReferenceTarget; fullPath: string; exactPath: boolean; combined?: boolean; skill?: boolean; authorLabel?: string }
 );
 
 /** The full sidebar's "Jump to…" field. It only asks; the one QuickSwitch mounted in the sidebar answers. */
@@ -89,14 +90,16 @@ export function QuickSwitch({ workspaces, customTitles, places, statusOf, onOpen
       const skill = isSkillCopy(item.path);
       const fullPath = repo ? `${repo.name}/${item.path}` : item.path;
       const pathDetail = repo ? `${repo.name} · ${item.path}` : item.path;
+      const authorLabel = artifactAuthorLabel(item.author);
       return {
         id: `file:${workspaceId}:${documentRowKey(item)}`,
         title: item.title,
         detail: title === AI_ARTIFACTS && !skill ? artifactDescription(item) || pathDetail : pathDetail,
+        authorLabel,
         combined: Boolean(item.claudePath),
         skill,
         exactPath: item.exactPath,
-        fullPath: item.claudePath ? `${fullPath} · ${item.claudePath}` : fullPath,
+        fullPath: [authorLabel, item.claudePath ? `${fullPath} · ${item.claudePath}` : fullPath].filter(Boolean).join(' · '),
         target: {
           file: item.path,
           viewer: 'reader',
@@ -205,7 +208,11 @@ export function QuickSwitch({ workspaces, customTitles, places, statusOf, onOpen
         <div className={'grid min-w-0 flex-1 items-center gap-x-3 ' + (back ? 'sm:grid-cols-[minmax(0,1fr)_minmax(0,42%)]' : '')}>
           <div className="min-w-0">
             <div className="line-clamp-2 wrap-anywhere text-sm font-medium" title={action.title}>{action.title}</div>
-            <div title={file ? action.fullPath : action.detail} className="mt-0.5 truncate text-xs text-muted-foreground">{file && action.skill && <span>Skill · </span>}{action.detail}</div>
+            <div title={file ? action.fullPath : action.detail} className="mt-0.5 truncate text-xs text-muted-foreground">
+              {file && action.skill && <span>Skill · </span>}
+              {file && action.authorLabel && <><span className="font-medium text-foreground/85" data-artifact-author="">{action.authorLabel}</span>{' · '}</>}
+              {action.detail}
+            </div>
           </div>
           {back && <div className="mt-0.5 wrap-anywhere text-xs text-muted-foreground sm:mt-0 sm:text-right">{back}</div>}
         </div>
@@ -231,7 +238,7 @@ export function QuickSwitch({ workspaces, customTitles, places, statusOf, onOpen
         }
         if (e.key === 'Enter' && selected) { e.preventDefault(); choose(selected); }
       }} role="combobox" aria-expanded="true" aria-controls="quick-results" aria-autocomplete="list" aria-activedescendant={actions[current] ? `quick-result-${current}` : undefined} aria-label={workspace ? "Search pages, workspaces and artifacts" : "Search pages and workspaces"} placeholder="Where do you want to go?" className="h-16 min-w-0 flex-1 bg-transparent text-sm outline-none" /><button onClick={() => dialog.current?.close()} aria-label="Close search" className="grid size-7 place-items-center rounded text-muted-foreground hover:bg-accent"><X size={17} /></button></div>
-      <div ref={results} id="quick-results" role="listbox" aria-label="Destinations" className="max-h-[min(400px,60vh)] overflow-y-auto p-2">
+      <div ref={results} id="quick-results" role="listbox" aria-label="Destinations" className="max-h-[min(540px,70vh)] overflow-y-auto p-2 pb-3">
         {recentActions.length > 0 && (
           <div role="group" aria-labelledby="quick-recent-title">
             <div id="quick-recent-title" className="px-3 pb-1 pt-1.5 text-xs font-semibold text-muted-foreground">Recent</div>

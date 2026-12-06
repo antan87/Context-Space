@@ -2,6 +2,16 @@ import * as fs from 'node:fs/promises';
 import { constants } from 'node:fs';
 import * as path from 'node:path';
 import * as fsSafety from '../resources/fs-safety.js';
+import {
+  MARKDOWN_HEAD_MAX_BYTES,
+  artifactPathKey,
+  parseMarkdownHeader,
+  readArtifactAuthors,
+  resolveArtifactAuthorship,
+  scanSessionArtifactWrites,
+  type CurrentFileStats,
+  type RepoScopePath,
+} from './artifact-authors.js';
 import { documentEditability, listRootDocuments } from './root-documents.js';
 import { readSwitch } from './workspace-db-switch.js';
 
@@ -17,6 +27,8 @@ export interface DocumentCatalogItem {
   title: string;
   excerpt: string;
   firstLine?: string;
+  author?: string;
+  updatedBy?: string;
   evidence: boolean;
   editable: boolean;
   readOnlyReason?: string;
@@ -42,15 +54,23 @@ export interface DocumentCatalog {
 
 export interface BuildDocumentCatalogOptions {
   repoFolders?: readonly string[];
+  repos?: readonly RepoScopePath[];
+  signal?: AbortSignal;
 }
 
-const HEAD_READ_BYTES = 4096;
+const HEAD_READ_BYTES = MARKDOWN_HEAD_MAX_BYTES;
 const MAX_EXTRACTED_DOCS = 300;
 const META_CONCURRENCY = 8;
 const MAX_CACHE_ENTRIES = 2000;
 const EXCERPT_MAX_CHARS = 180;
 
-interface DocumentMetadata { title: string; excerpt: string; firstLine?: string }
+interface DocumentMetadata {
+  title: string;
+  excerpt: string;
+  firstLine?: string;
+  frontmatterAuthor?: string;
+  generated?: boolean;
+}
 
 const metaCache = new Map<string, DocumentMetadata>();
 
@@ -121,26 +141,6 @@ function stripHtmlComments(text: string): string {
   return text.replace(/<!--[\s\S]*?-->/g, ' ').replace(/<!--[\s\S]*$/g, '');
 }
 
-function stripMarkdownFrontmatter(text: string): string {
-  const clean = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
-  if (!/^---[ \t]*\n/.test(clean)) return clean;
-  const firstBreak = clean.indexOf('\n');
-  const rest = clean.slice(firstBreak + 1);
-  const closeMatch = /^---[ \t]*$/m.exec(rest);
-  if (!closeMatch || closeMatch.index === undefined) return clean;
-  const frontmatterBody = rest.slice(0, closeMatch.index);
-  const bodyLines = frontmatterBody.split('\n').map((line) => line.trim()).filter(Boolean);
-  if (
-    bodyLines.length === 0
-    || !/^[a-zA-Z0-9_.-]+\s*:/.test(bodyLines[0]!)
-    || bodyLines.some((line) => /^#{1,6}\s/.test(line))
-  ) {
-    return clean;
-  }
-  const afterClose = rest.slice(closeMatch.index + closeMatch[0].length);
-  return afterClose.replace(/^\n/, '');
-}
-
 const HTML_INLINE_TAGS =
   /<\/?(?:a|abbr|b|bdi|bdo|br|cite|code|data|del|dfn|div|em|hr|i|img|ins|kbd|mark|p|q|rp|rt|ruby|s|samp|section|small|span|strong|sub|summary|sup|time|u|var|wbr)(?:\s+[^>]*)?\/?>/gi;
 
@@ -169,7 +169,8 @@ function stripInlineMarkdown(text: string, keepCode = false): string {
 }
 
 function extractMarkdownMetadata(filePath: string, content: string): DocumentMetadata {
-  const cleaned = stripHtmlComments(stripMarkdownFrontmatter(content));
+  const { body, frontmatterAuthor, generated } = parseMarkdownHeader(content);
+  const cleaned = stripHtmlComments(body);
   const lines = cleaned.split('\n');
   let inFence = false;
   let fenceChar = '';
@@ -227,6 +228,8 @@ function extractMarkdownMetadata(filePath: string, content: string): DocumentMet
     title: title || humanizeDocumentFilename(filePath),
     excerpt: truncateExcerpt(excerptLines.join(' ')),
     ...(firstLine ? { firstLine: truncateExcerpt(firstLine) } : {}),
+    ...(frontmatterAuthor ? { frontmatterAuthor } : {}),
+    ...(generated ? { generated: true } : {}),
   };
 }
 
@@ -335,24 +338,29 @@ export async function readDocumentHeadMetadata(handle: fs.FileHandle, kind: Docu
 async function readHeadMetadata(
   root: string,
   doc: { name: string; kind: DocumentCatalogKind; size: number; modifiedAt: string },
-): Promise<DocumentMetadata> {
+): Promise<{ meta: DocumentMetadata; fileStats?: CurrentFileStats }> {
   const fallback = { title: humanizeDocumentFilename(doc.name), excerpt: '' };
   const target = path.join(root, ...doc.name.split('/'));
-  const cacheKey = `${target}:${doc.size}:${doc.modifiedAt}`;
-  const cached = cacheGet(cacheKey);
-  if (cached) return cached;
 
   let handle: fs.FileHandle | undefined;
   try {
     await fsSafety.assertNoLinkedPathComponents(root, target);
     handle = await fs.open(target, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
-    await fsSafety.assertFileHandleMatchesPath(handle, target);
+    const stat = await fsSafety.assertFileHandleMatchesPath(handle, target);
     await fsSafety.assertNoLinkedPathComponents(root, target);
+    const fileStats: CurrentFileStats = {
+      dev: stat.dev,
+      ino: stat.ino,
+      birthtimeMs: Number(stat.birthtimeMs),
+    };
+    const cacheKey = `${target}:${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
+    const cached = cacheGet(cacheKey);
+    if (cached) return { meta: cached, fileStats };
     const meta = await readDocumentHeadMetadata(handle, doc.kind, doc.name);
     cacheSet(cacheKey, meta);
-    return meta;
+    return { meta, fileStats };
   } catch {
-    return fallback;
+    return { meta: fallback };
   } finally {
     if (handle) {
       await handle.close().catch(() => {});
@@ -405,6 +413,7 @@ export async function buildDocumentCatalog(
   const folderSet = new Set(listing.folders.filter((folder) => !inRepository(folder)));
 
   const metaByPath = new Map<string, DocumentMetadata>();
+  const fileStatsByPath = new Map<string, CurrentFileStats>();
   const textCandidates = rawDocs
     .filter((doc) => {
       if (isEvidencePath(doc.name)) return false;
@@ -414,7 +423,35 @@ export async function buildDocumentCatalog(
     .slice(0, MAX_EXTRACTED_DOCS);
 
   await runBounded(textCandidates, META_CONCURRENCY, async (doc) => {
-    metaByPath.set(doc.name, await readHeadMetadata(root, doc));
+    const { meta, fileStats } = await readHeadMetadata(root, doc);
+    metaByPath.set(doc.name, meta);
+    if (fileStats) fileStatsByPath.set(doc.name, fileStats);
+  });
+
+  const [storedAuthors, sessionWrites] = await Promise.all([
+    readArtifactAuthors(root),
+    scanSessionArtifactWrites(root, options.repos ?? [], options.signal),
+  ]);
+
+  // Also capture inode/birthtime for any remaining docs (e.g. binaries/evidence) that have a store or session entry.
+  const remainingAttributed = rawDocs.filter((doc) => {
+    if (fileStatsByPath.has(doc.name)) return false;
+    const key = artifactPathKey(doc.name);
+    return Boolean(storedAuthors[key] || sessionWrites.has(`ws:${key}`));
+  });
+  await runBounded(remainingAttributed, META_CONCURRENCY, async (doc) => {
+    const target = path.join(root, ...doc.name.split('/'));
+    try {
+      await fsSafety.assertNoLinkedPathComponents(root, target);
+      const stat = await fs.lstat(target, { bigint: true });
+      if (stat.isFile()) {
+        fileStatsByPath.set(doc.name, {
+          dev: stat.dev,
+          ino: stat.ino,
+          birthtimeMs: Number(stat.birthtimeMs),
+        });
+      }
+    } catch {}
   });
 
   const switchedToDb = readSwitch(root) !== null;
@@ -423,6 +460,14 @@ export async function buildDocumentCatalog(
     const evidence = isEvidencePath(doc.name);
     const meta = !evidence ? metaByPath.get(doc.name) : undefined;
     const editability = documentEditability(root, doc.name, { switchedToDb });
+    const key = artifactPathKey(doc.name);
+    const authorship = resolveArtifactAuthorship({
+      frontmatterAuthor: meta?.frontmatterAuthor,
+      generated: meta?.generated,
+      storeEntry: storedAuthors[key],
+      sessionWrite: sessionWrites.get(`ws:${key}`),
+      currentFile: fileStatsByPath.get(doc.name),
+    });
     return {
       path: doc.name,
       name,
@@ -433,6 +478,8 @@ export async function buildDocumentCatalog(
       title: meta?.title ?? humanizeDocumentFilename(doc.name),
       excerpt: meta?.excerpt ?? '',
       ...(meta?.firstLine ? { firstLine: meta.firstLine } : {}),
+      ...(authorship.author ? { author: authorship.author } : {}),
+      ...(authorship.updatedBy ? { updatedBy: authorship.updatedBy } : {}),
       evidence,
       editable: editability.editable,
       ...(editability.readOnlyReason ? { readOnlyReason: editability.readOnlyReason } : {}),

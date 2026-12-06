@@ -1,8 +1,21 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import { constants } from 'node:fs';
 import * as path from 'node:path';
 import { assertFileHandleMatchesPath, assertNoLinkedPathComponents, atomicWriteFile, readFileHandleAtMost } from '../resources/fs-safety.js';
+import {
+  MARKDOWN_HEAD_MAX_BYTES,
+  artifactPathKey,
+  extractMarkdownAuthorSignals,
+  moveArtifactAuthor,
+  readArtifactAuthors,
+  recordArtifactWrite,
+  resolveArtifactAuthorship,
+  scanSessionArtifactWrites,
+  type CurrentFileStats,
+  type RepoScopePath,
+  type ResolvedArtifactAuthorship,
+} from './artifact-authors.js';
 import { acquireLock, createMutationQueue } from './locks.js';
 import { WorkspaceMovedError, readSwitch } from './workspace-db-switch.js';
 
@@ -226,6 +239,7 @@ type ExistingConflictState =
       currentRevision: string | null;
       currentContent?: string;
       currentModifiedAt: string;
+      fileStats: CurrentFileStats;
     };
 
 async function readExistingConflictState(
@@ -257,6 +271,11 @@ async function readExistingConflictState(
     await assertNoLinkedPathComponents(root, target);
     const modifiedAt = (await handle.stat()).mtime.toISOString();
     const mode = Number(stat.mode) & 0o7777;
+    const fileStats: CurrentFileStats = {
+      dev: stat.dev,
+      ino: stat.ino,
+      birthtimeMs: Number(stat.birthtimeMs),
+    };
     const details = format(normalizedName);
     const isText = Boolean(details && (details.kind === 'markdown' || details.kind === 'text' || details.kind === 'html'));
     if (!isText || stat.size > BigInt(MAX_TEXT_BYTES)) {
@@ -265,6 +284,7 @@ async function readExistingConflictState(
         mode,
         currentRevision: null,
         currentModifiedAt: modifiedAt,
+        fileStats,
       };
     }
     const existingBytes = await readFileHandleAtMost(handle, MAX_TEXT_BYTES + 1);
@@ -275,6 +295,7 @@ async function readExistingConflictState(
         mode,
         currentRevision: null,
         currentModifiedAt: modifiedAt,
+        fileStats,
       };
     }
     let currentContent: string;
@@ -289,6 +310,7 @@ async function readExistingConflictState(
       currentRevision: sha256Hex(existingBytes),
       currentContent,
       currentModifiedAt: modifiedAt,
+      fileStats,
     };
   } finally {
     await handle.close().catch(() => {});
@@ -400,6 +422,140 @@ export async function readRootDocument(root: string, name: string, download = fa
 export interface WriteRootDocumentOptions {
   expectedRevision?: string;
   createOnly?: boolean;
+  authoring?: {
+    actor: string;
+    repos?: readonly RepoScopePath[];
+  };
+}
+
+async function resolvePreMutationAuthor(
+  root: string,
+  normalizedName: string,
+  kind: string,
+  preContent: string | undefined,
+  repos: readonly RepoScopePath[] = [],
+  currentFile?: CurrentFileStats,
+): Promise<ResolvedArtifactAuthorship> {
+  const signals = kind === 'markdown' && preContent !== undefined
+    ? extractMarkdownAuthorSignals(preContent)
+    : {};
+  const [stored, sessionWrites] = await Promise.all([
+    readArtifactAuthors(root),
+    scanSessionArtifactWrites(root, repos),
+  ]);
+  const key = artifactPathKey(normalizedName);
+  return resolveArtifactAuthorship({
+    frontmatterAuthor: signals.frontmatterAuthor,
+    generated: signals.generated,
+    storeEntry: stored[key],
+    sessionWrite: sessionWrites.get(`ws:${key}`),
+    currentFile,
+  });
+}
+
+async function readHeadTextForMove(root: string, target: string): Promise<string | undefined> {
+  let handle: fs.FileHandle | undefined;
+  try {
+    await assertNoLinkedPathComponents(root, target);
+    handle = await fs.open(target, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    await assertFileHandleMatchesPath(handle, target);
+    const bytes = await readFileHandleAtMost(handle, MARKDOWN_HEAD_MAX_BYTES);
+    return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+  } catch {
+    return undefined;
+  } finally {
+    if (handle) await handle.close().catch(() => {});
+  }
+}
+
+/**
+ * Atomically writes a new file using OS-level exclusive placement (`link` / `COPYFILE_EXCL`)
+ * so create-only saves and uploads can never replace a file created concurrently during staging.
+ */
+async function writeFileExclusive(
+  root: string,
+  target: string,
+  normalizedName: string,
+  bytes: Uint8Array,
+  mode?: number,
+): Promise<void> {
+  await fs.mkdir(path.dirname(target), { recursive: true });
+  await assertNoLinkedPathComponents(root, target);
+  const tempPath = `${target}.tmp-${process.pid}-${randomUUID()}`;
+  const throwAlreadyExists = async (): Promise<never> => {
+    const live = await readExistingConflictState(root, target, normalizedName).catch((): ExistingConflictState => ({ exists: false }));
+    throw new DocumentConflictError(`A document already exists at "${normalizedName}".`, {
+      code: 'ALREADY_EXISTS',
+      currentRevision: live.exists ? live.currentRevision : null,
+      currentContent: live.exists ? live.currentContent : undefined,
+      currentModifiedAt: live.exists ? live.currentModifiedAt : null,
+    });
+  };
+  try {
+    if (mode === undefined) await fs.writeFile(tempPath, bytes);
+    else {
+      await fs.writeFile(tempPath, bytes, { mode });
+      await fs.chmod(tempPath, mode).catch(() => {});
+    }
+    await assertNoLinkedPathComponents(root, target);
+    try {
+      await fs.link(tempPath, target);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'EEXIST') await throwAlreadyExists();
+      if (!['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'EXDEV', 'ENOSYS', 'EINVAL'].includes(code ?? '')) throw error;
+      try {
+        await fs.copyFile(tempPath, target, constants.COPYFILE_EXCL);
+      } catch (copyErr) {
+        if ((copyErr as NodeJS.ErrnoException).code === 'EEXIST') await throwAlreadyExists();
+        throw copyErr;
+      }
+    }
+  } finally {
+    await fs.unlink(tempPath).catch(() => {});
+  }
+}
+
+/** Moves a file exclusively without replacing a concurrent destination OR unlinking a concurrently replaced source. */
+async function moveFileExclusive(
+  fromTarget: string,
+  toTarget: string,
+  fromNormalized: string,
+  toNormalized: string,
+  expectedFromIdentity: { dev: bigint; ino: bigint },
+): Promise<void> {
+  let linked = false;
+  try {
+    await fs.link(fromTarget, toTarget);
+    linked = true;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'EEXIST') {
+      throw new Error(`A file or folder already exists at "${toNormalized}".`);
+    }
+    if (!['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'EXDEV', 'ENOSYS', 'EINVAL'].includes(code ?? '')) throw error;
+    try {
+      await fs.copyFile(fromTarget, toTarget, constants.COPYFILE_EXCL);
+    } catch (copyErr) {
+      if ((copyErr as NodeJS.ErrnoException).code === 'EEXIST') {
+        throw new Error(`A file or folder already exists at "${toNormalized}".`);
+      }
+      throw copyErr;
+    }
+  }
+
+  // Re-verify the source path still refers to the same inode before unlinking it so a concurrent
+  // atomic save that replaced the source path is never deleted.
+  const currentSource = await fs.lstat(fromTarget, { bigint: true }).catch(() => null);
+  if (!currentSource || currentSource.isSymbolicLink() || !currentSource.isFile()
+    || currentSource.dev !== expectedFromIdentity.dev || currentSource.ino !== expectedFromIdentity.ino) {
+    // Preserve the newly saved source and remove our newly placed destination copy/link.
+    if (linked || currentSource) {
+      await fs.unlink(toTarget).catch(() => {});
+    }
+    throw new Error(`"${fromNormalized}" changed on disk during move.`);
+  }
+  await fs.unlink(fromTarget);
 }
 
 export async function writeRootDocument(
@@ -431,62 +587,148 @@ export async function writeRootDocument(
   }
   refuseStoreFile(root, normalizedName);
 
-  const stat = await withDocumentPathLock(target, () =>
+  const result = await withDocumentPathLock(target, () =>
     withPlanLock(root, [normalizedName], async () => {
       await assertNoLinkedPathComponents(root, target);
       refuseStoreFile(root, normalizedName); // again under the lock, right before the write
+      const checkWritePreconditions = (state: ExistingConflictState) => {
+        if (options?.createOnly && state.exists) {
+          throw new DocumentConflictError(`A document already exists at "${normalizedName}".`, {
+            code: 'ALREADY_EXISTS',
+            currentRevision: state.currentRevision,
+            currentContent: state.currentContent,
+            currentModifiedAt: state.currentModifiedAt,
+          });
+        }
+        if (options?.expectedRevision !== undefined) {
+          const expected = options.expectedRevision.toLowerCase();
+          if (!state.exists) {
+            throw new DocumentConflictError(`"${normalizedName}" was removed or moved on disk while you were editing.`, {
+              code: 'CONFLICT',
+              currentRevision: null,
+              currentContent: '',
+              currentModifiedAt: null,
+            });
+          }
+          if (state.currentRevision !== expected) {
+            throw new DocumentConflictError(`"${normalizedName}" changed on disk while you were editing.`, {
+              code: 'CONFLICT',
+              currentRevision: state.currentRevision,
+              currentContent: state.currentContent,
+              currentModifiedAt: state.currentModifiedAt,
+            });
+          }
+        }
+      };
+
       const existing = await readExistingConflictState(root, target, normalizedName);
-      if (options?.createOnly && existing.exists) {
-        throw new DocumentConflictError(`A document already exists at "${normalizedName}".`, {
-          code: 'ALREADY_EXISTS',
-          currentRevision: existing.currentRevision,
-          currentContent: existing.currentContent,
-          currentModifiedAt: existing.currentModifiedAt,
-        });
-      }
-      if (options?.expectedRevision !== undefined) {
-        const expected = options.expectedRevision.toLowerCase();
-        if (!existing.exists) {
-          throw new DocumentConflictError(`"${normalizedName}" was removed or moved on disk while you were editing.`, {
-            code: 'CONFLICT',
-            currentRevision: null,
-            currentContent: '',
-            currentModifiedAt: null,
-          });
-        }
-        if (existing.currentRevision !== expected) {
-          throw new DocumentConflictError(`"${normalizedName}" changed on disk while you were editing.`, {
-            code: 'CONFLICT',
-            currentRevision: existing.currentRevision,
-            currentContent: existing.currentContent,
-            currentModifiedAt: existing.currentModifiedAt,
-          });
+      checkWritePreconditions(existing);
+      let created = !existing.exists;
+      let priorAuthorship = options?.authoring && existing.exists
+        ? await resolvePreMutationAuthor(root, normalizedName, details.kind, existing.currentContent, options.authoring.repos, existing.fileStats).catch((): ResolvedArtifactAuthorship => ({}))
+        : undefined;
+
+      // Re-verify conflict preconditions immediately before committing the write so an external
+      // editor save during the provenance scan can never be overwritten.
+      let finalExisting = existing;
+      if (options?.authoring && existing.exists) {
+        finalExisting = await readExistingConflictState(root, target, normalizedName);
+        checkWritePreconditions(finalExisting);
+        created = !finalExisting.exists;
+        if (finalExisting.exists && finalExisting.currentRevision !== existing.currentRevision) {
+          const freshSignals = details.kind === 'markdown' && finalExisting.currentContent !== undefined
+            ? extractMarkdownAuthorSignals(finalExisting.currentContent)
+            : {};
+          if (freshSignals.frontmatterAuthor) {
+            priorAuthorship = { ...priorAuthorship, author: freshSignals.frontmatterAuthor };
+          }
         }
       }
-      const mode = existing.exists ? existing.mode : undefined;
+
+      const mode = finalExisting.exists ? finalExisting.mode : undefined;
       await fs.mkdir(path.dirname(target), { recursive: true });
       await assertNoLinkedPathComponents(root, target);
-      // A temp file, then a rename: a reader never sees half a document. The saved file keeps the old one's permission
-      // bits (0600 stays 0600, an executable stays executable). It is a new file, so another hard link to the old one keeps
-      // the old text. On Windows the bits are only the read-only flag, and a rename refused there falls back to copying
-      // over the old file in place.
-      await atomicWriteFile(target, bytes, undefined, { mode });
-      return fs.stat(target);
+      if (options?.createOnly) {
+        await writeFileExclusive(root, target, normalizedName, bytes, mode);
+      } else {
+        // A temp file, then a rename: a reader never sees half a document. Revalidate conflict preconditions
+        // inside `beforeCommit` right before rename (after staging completes) so an external save during
+        // staging cannot be overwritten.
+        await atomicWriteFile(
+          target,
+          bytes,
+          async () => {
+            await assertNoLinkedPathComponents(root, target);
+            const latest = await readExistingConflictState(root, target, normalizedName);
+            checkWritePreconditions(latest);
+            // If the target file was replaced by a different inode (even with identical bytes),
+            // never carry forward the earlier inode's resolved author.
+            if (
+              existing.exists
+              && latest.exists
+              && (latest.fileStats.dev !== existing.fileStats.dev || latest.fileStats.ino !== existing.fileStats.ino)
+            ) {
+              const latestSignals = details.kind === 'markdown' && latest.currentContent !== undefined
+                ? extractMarkdownAuthorSignals(latest.currentContent)
+                : {};
+              priorAuthorship = latestSignals.frontmatterAuthor ? { author: latestSignals.frontmatterAuthor } : undefined;
+            }
+            finalExisting = latest;
+            created = !latest.exists;
+          },
+          { mode, renameOnly: options?.expectedRevision !== undefined },
+        );
+      }
+      const stat = await fs.stat(target, { bigint: true });
+      const modifiedAt = new Date(Number(stat.mtimeMs)).toISOString();
+
+      let authorship: ResolvedArtifactAuthorship = {};
+      let authorWarning: string | undefined;
+      if (options?.authoring) {
+        const newSignals = details.kind === 'markdown' ? extractMarkdownAuthorSignals(content) : {};
+        let recordedEntry;
+        try {
+          recordedEntry = await recordArtifactWrite(root, normalizedName, options.authoring.actor, {
+            created,
+            existingAuthor: created ? newSignals.frontmatterAuthor : priorAuthorship?.author,
+            at: modifiedAt,
+            fileIdentity: { dev: stat.dev, ino: stat.ino },
+            previousFileIdentity: finalExisting.exists ? finalExisting.fileStats : undefined,
+          });
+        } catch (err) {
+          authorWarning = err instanceof Error ? err.message : 'Could not save artifact author metadata.';
+        }
+        authorship = resolveArtifactAuthorship({
+          frontmatterAuthor: newSignals.frontmatterAuthor,
+          generated: newSignals.generated,
+          storeEntry: recordedEntry,
+          currentFile: { dev: stat.dev, ino: stat.ino, birthtimeMs: Number(stat.birthtimeMs) },
+        });
+      }
+      return { size: Number(stat.size), created, modifiedAt, authorship, authorWarning };
     }),
   );
 
   return {
     name: normalizedName,
     ...details,
-    size: stat.size,
-    modifiedAt: stat.mtime.toISOString(),
+    size: result.size,
+    modifiedAt: result.modifiedAt,
     revision: sha256Hex(bytes),
     content,
+    created: result.created,
+    ...(result.authorship.author ? { author: result.authorship.author } : {}),
+    ...(result.authorship.updatedBy ? { updatedBy: result.authorship.updatedBy } : {}),
+    ...(result.authorWarning ? { authorWarning: result.authorWarning } : {}),
   };
 }
 
 export interface UploadRootDocumentOptions {
   createOnly?: boolean;
+  authoring?: {
+    actor: string;
+    repos?: readonly RepoScopePath[];
+  };
 }
 
 export async function uploadRootDocument(
@@ -504,9 +746,10 @@ export async function uploadRootDocument(
   if (bytes.byteLength > limit) {
     throw new Error(`This file exceeds the ${limit / 1024 / 1024} MB upload limit.`);
   }
+  let decodedText: string | undefined;
   if (isText) {
     try {
-      new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+      decodedText = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
     } catch {
       throw new Error('Text, markdown, and HTML files must be valid UTF-8.');
     }
@@ -514,7 +757,7 @@ export async function uploadRootDocument(
   await assertNoLinkedPathComponents(root, target);
   refuseStoreFile(root, normalizedName);
 
-  const stat = await withDocumentPathLock(target, () =>
+  const result = await withDocumentPathLock(target, () =>
     withPlanLock(root, [normalizedName], async () => {
       await assertNoLinkedPathComponents(root, target);
       refuseStoreFile(root, normalizedName);
@@ -527,20 +770,93 @@ export async function uploadRootDocument(
           currentModifiedAt: existing.currentModifiedAt,
         });
       }
-      const mode = existing.exists ? existing.mode : undefined;
+      let created = !existing.exists;
+      let priorAuthorship = options?.authoring && existing.exists
+        ? await resolvePreMutationAuthor(root, normalizedName, details.kind, existing.currentContent, options.authoring.repos, existing.fileStats).catch((): ResolvedArtifactAuthorship => ({}))
+        : undefined;
+      let finalExisting = existing;
+      if (options?.authoring && existing.exists) {
+        finalExisting = await readExistingConflictState(root, target, normalizedName);
+        created = !finalExisting.exists;
+        if (finalExisting.exists && finalExisting.currentRevision !== existing.currentRevision) {
+          const freshSignals = details.kind === 'markdown' && finalExisting.currentContent !== undefined
+            ? extractMarkdownAuthorSignals(finalExisting.currentContent)
+            : {};
+          if (freshSignals.frontmatterAuthor) {
+            priorAuthorship = { ...priorAuthorship, author: freshSignals.frontmatterAuthor };
+          }
+        }
+      }
+      const mode = finalExisting.exists ? finalExisting.mode : undefined;
       await fs.mkdir(path.dirname(target), { recursive: true });
       await assertNoLinkedPathComponents(root, target);
-      await atomicWriteFile(target, bytes, undefined, { mode });
-      return fs.stat(target);
+      if (createOnly) {
+        await writeFileExclusive(root, target, normalizedName, bytes, mode);
+      } else {
+        await atomicWriteFile(
+          target,
+          bytes,
+          async () => {
+            await assertNoLinkedPathComponents(root, target);
+            const latest = await readExistingConflictState(root, target, normalizedName);
+            if (
+              existing.exists
+              && latest.exists
+              && (latest.fileStats.dev !== existing.fileStats.dev || latest.fileStats.ino !== existing.fileStats.ino)
+            ) {
+              const latestSignals = details.kind === 'markdown' && latest.currentContent !== undefined
+                ? extractMarkdownAuthorSignals(latest.currentContent)
+                : {};
+              priorAuthorship = latestSignals.frontmatterAuthor ? { author: latestSignals.frontmatterAuthor } : undefined;
+            }
+            finalExisting = latest;
+            created = !latest.exists;
+          },
+          { mode },
+        );
+      }
+      const stat = await fs.stat(target, { bigint: true });
+      const modifiedAt = new Date(Number(stat.mtimeMs)).toISOString();
+
+      let authorship: ResolvedArtifactAuthorship = {};
+      let authorWarning: string | undefined;
+      if (options?.authoring) {
+        const newSignals = details.kind === 'markdown' && decodedText !== undefined
+          ? extractMarkdownAuthorSignals(decodedText)
+          : {};
+        let recordedEntry;
+        try {
+          recordedEntry = await recordArtifactWrite(root, normalizedName, options.authoring.actor, {
+            created,
+            existingAuthor: created ? newSignals.frontmatterAuthor : priorAuthorship?.author,
+            at: modifiedAt,
+            fileIdentity: { dev: stat.dev, ino: stat.ino },
+            previousFileIdentity: finalExisting.exists ? finalExisting.fileStats : undefined,
+          });
+        } catch (err) {
+          authorWarning = err instanceof Error ? err.message : 'Could not save artifact author metadata.';
+        }
+        authorship = resolveArtifactAuthorship({
+          frontmatterAuthor: newSignals.frontmatterAuthor,
+          generated: newSignals.generated,
+          storeEntry: recordedEntry,
+          currentFile: { dev: stat.dev, ino: stat.ino, birthtimeMs: Number(stat.birthtimeMs) },
+        });
+      }
+      return { size: Number(stat.size), created, modifiedAt, authorship, authorWarning };
     }),
   );
 
   return {
     name: normalizedName,
     ...details,
-    size: stat.size,
-    modifiedAt: stat.mtime.toISOString(),
+    size: result.size,
+    modifiedAt: result.modifiedAt,
     ...(isText ? { revision: sha256Hex(bytes) } : {}),
+    created: result.created,
+    ...(result.authorship.author ? { author: result.authorship.author } : {}),
+    ...(result.authorship.updatedBy ? { updatedBy: result.authorship.updatedBy } : {}),
+    ...(result.authorWarning ? { authorWarning: result.authorWarning } : {}),
   };
 }
 
@@ -562,7 +878,12 @@ export async function createRootFolder(root: string, folder: string) {
   return { folder: normalized };
 }
 
-export async function moveRootDocument(root: string, from: string, to: string) {
+export interface MoveRootDocumentOptions {
+  trackAuthor?: boolean;
+  repos?: readonly RepoScopePath[];
+}
+
+export async function moveRootDocument(root: string, from: string, to: string, options?: MoveRootDocumentOptions) {
   const fromNormalized = from.replace(/\\/g, '/').replace(/^\/+/, '');
   const toNormalized = to.replace(/\\/g, '/').replace(/^\/+/, '');
   const fromTarget = documentPath(root, fromNormalized);
@@ -588,15 +909,16 @@ export async function moveRootDocument(root: string, from: string, to: string) {
     });
     return { from: fromNormalized, to: toNormalized };
   }
-  await withDocumentPathLock([fromTarget, toTarget], () =>
+  const movedMeta = await withDocumentPathLock([fromTarget, toTarget], () =>
     withPlanLock(root, [fromNormalized, toNormalized], async () => {
       await assertNoLinkedPathComponents(root, fromTarget);
       await assertNoLinkedPathComponents(root, toTarget);
       refuseStoreFile(root, fromNormalized);
       refuseStoreFile(root, toNormalized);
+      let fromStat: Awaited<ReturnType<typeof fs.lstat>> & { dev: bigint; ino: bigint; birthtimeMs: bigint };
       try {
-        const stat = await fs.lstat(fromTarget);
-        if (!stat.isFile() || stat.isSymbolicLink()) {
+        fromStat = await fs.lstat(fromTarget, { bigint: true }) as typeof fromStat;
+        if (!fromStat.isFile() || fromStat.isSymbolicLink()) {
           throw new Error(`Document not found: "${fromNormalized}".`);
         }
       } catch (error) {
@@ -611,12 +933,86 @@ export async function moveRootDocument(root: string, from: string, to: string) {
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
       }
+      const fromDetails = format(fromNormalized);
+      const fromHead = options?.trackAuthor && fromDetails?.kind === 'markdown'
+        ? await readHeadTextForMove(root, fromTarget)
+        : undefined;
+      const priorAuthorship = options?.trackAuthor
+        ? await resolvePreMutationAuthor(
+            root,
+            fromNormalized,
+            fromDetails?.kind ?? 'text',
+            fromHead,
+            options.repos,
+            { dev: fromStat.dev, ino: fromStat.ino, birthtimeMs: Number(fromStat.birthtimeMs) },
+          ).catch((): ResolvedArtifactAuthorship => ({}))
+        : undefined;
+
       await fs.mkdir(path.dirname(toTarget), { recursive: true });
+      await assertNoLinkedPathComponents(root, fromTarget);
       await assertNoLinkedPathComponents(root, toTarget);
-      await fs.rename(fromTarget, toTarget);
+      // Re-verify source presence and destination absence right before rename after async provenance scan.
+      try {
+        const recheckFrom = await fs.lstat(fromTarget, { bigint: true });
+        if (!recheckFrom.isFile() || recheckFrom.isSymbolicLink()) {
+          throw new Error(`Document not found: "${fromNormalized}".`);
+        }
+        if (recheckFrom.dev !== fromStat.dev || recheckFrom.ino !== fromStat.ino) {
+          throw new Error(`"${fromNormalized}" changed on disk before it could be moved.`);
+        }
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+          throw new Error(`Document not found: "${fromNormalized}".`);
+        }
+        throw error;
+      }
+      try {
+        await fs.lstat(toTarget);
+        throw new Error(`A file or folder already exists at "${toNormalized}".`);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      }
+      await moveFileExclusive(fromTarget, toTarget, fromNormalized, toNormalized, { dev: fromStat.dev, ino: fromStat.ino });
+
+      let authorship: ResolvedArtifactAuthorship = {};
+      let authorWarning: string | undefined;
+      if (options?.trackAuthor) {
+        const toStat = await fs.stat(toTarget, { bigint: true });
+        const fileStats: CurrentFileStats = {
+          dev: toStat.dev,
+          ino: toStat.ino,
+          birthtimeMs: Number(toStat.birthtimeMs),
+        };
+        let movedEntry;
+        try {
+          movedEntry = await moveArtifactAuthor(root, fromNormalized, toNormalized, priorAuthorship, {
+            at: new Date().toISOString(),
+            fileIdentity: { dev: toStat.dev, ino: toStat.ino },
+            previousFileIdentity: { dev: fromStat.dev, ino: fromStat.ino },
+          });
+        } catch (err) {
+          authorWarning = err instanceof Error ? err.message : 'Could not update artifact author metadata.';
+        }
+        const signals = fromDetails?.kind === 'markdown' && fromHead !== undefined
+          ? extractMarkdownAuthorSignals(fromHead)
+          : {};
+        authorship = resolveArtifactAuthorship({
+          frontmatterAuthor: signals.frontmatterAuthor,
+          generated: signals.generated,
+          storeEntry: movedEntry,
+          currentFile: fileStats,
+        });
+      }
+      return { authorship, authorWarning };
     }),
   );
-  return { from: fromNormalized, to: toNormalized };
+  return {
+    from: fromNormalized,
+    to: toNormalized,
+    ...(movedMeta.authorship.author ? { author: movedMeta.authorship.author } : {}),
+    ...(movedMeta.authorship.updatedBy ? { updatedBy: movedMeta.authorship.updatedBy } : {}),
+    ...(movedMeta.authorWarning ? { authorWarning: movedMeta.authorWarning } : {}),
+  };
 }
 
 export interface PreviewRootDocumentOptions {
@@ -635,6 +1031,11 @@ export async function previewRootDocument(root: string, name: string, options?: 
     const isText = details.kind === 'markdown' || details.kind === 'text' || details.kind === 'html';
     const metaOnly = Boolean(options?.metaOnly) || !isText;
     const editability = documentEditability(root, normalizedName);
+    const fileStats: CurrentFileStats = {
+      dev: stat.dev,
+      ino: stat.ino,
+      birthtimeMs: Number(stat.birthtimeMs),
+    };
 
     if (metaOnly) {
       const modifiedAt = (await handle.stat()).mtime.toISOString();
@@ -646,6 +1047,7 @@ export async function previewRootDocument(root: string, name: string, options?: 
         content: undefined,
         editable: editability.editable,
         ...(editability.readOnlyReason ? { readOnlyReason: editability.readOnlyReason } : {}),
+        fileStats,
       };
     }
 
@@ -670,6 +1072,7 @@ export async function previewRootDocument(root: string, name: string, options?: 
       revision: sha256Hex(bytes),
       editable: editability.editable,
       ...(editability.readOnlyReason ? { readOnlyReason: editability.readOnlyReason } : {}),
+      fileStats,
     };
   } finally {
     await handle.close();
@@ -691,6 +1094,11 @@ export async function openRootDocumentForStream(root: string, name: string) {
       ...details,
       size: Number(stat.size),
       modifiedAt: new Date(Number(stat.mtimeMs)).toISOString(),
+      fileStats: {
+        dev: stat.dev,
+        ino: stat.ino,
+        birthtimeMs: Number(stat.birthtimeMs),
+      } satisfies CurrentFileStats,
     };
   } catch (error) {
     await handle.close().catch(() => {});

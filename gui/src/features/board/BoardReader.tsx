@@ -28,6 +28,7 @@ import { cn } from '../../lib/utils.js';
 import type { DiffViewMode } from '../changes/types.js';
 import type { DocumentPreviewData } from '../work-guidance/DocumentPreview.js';
 import { DocumentViewer } from '../work-guidance/DocumentViewer.js';
+import { artifactAuthorLabel, artifactEditedLabel, artifactFullCalendarDate } from '../documents/artifactAuthor.js';
 import { ESCAPE_MESSAGE } from '../work-guidance/previewPolicy.js';
 import { DiagramFixContext, DiagramFullScreenContext } from '../../components/diagramFixContext.js';
 import { askCard, fileAskCard, type AskLine } from './askText.js';
@@ -147,12 +148,28 @@ export function BoardReader({
     queryKey: ['board-reader', workspaceId, open],
     queryFn: async ({ signal }): Promise<DocumentPreviewData> => {
       const base = `/api/workspace/${encodeURIComponent(workspaceId)}`;
-      if (!source) return apiFetch<DocumentPreviewData>(`${base}/documents/preview?name=${encodeURIComponent(path)}${repo ? `&repo=${encodeURIComponent(repo.name)}` : ''}`, { signal });
-      const read = await apiFetch<{ content?: string }>(`${base}/work/documents/${encodeURIComponent(source)}`, { signal });
+      if (!source) {
+        const metaParam = isHtml ? '&meta=1' : '';
+        return apiFetch<DocumentPreviewData>(
+          `${base}/documents/preview?name=${encodeURIComponent(path)}${metaParam}${repo ? `&repo=${encodeURIComponent(repo.name)}` : ''}`,
+          { signal },
+        );
+      }
+      const read = await apiFetch<{ content?: string; modifiedAt?: string; author?: string; updatedBy?: string }>(
+        `${base}/work/documents/${encodeURIComponent(source)}`,
+        { signal },
+      );
       if (read.content === undefined) throw new Error('This source document is a link, not text.');
-      return { name: path, kind: 'markdown', content: read.content };
+      return {
+        name: path,
+        kind: 'markdown',
+        content: read.content,
+        ...(read.modifiedAt ? { modifiedAt: read.modifiedAt } : {}),
+        ...(read.author ? { author: read.author } : {}),
+        ...(read.updatedBy ? { updatedBy: read.updatedBy } : {}),
+      };
     },
-    enabled: active && !isHtml && !isKnowledge,
+    enabled: active && !isKnowledge,
     staleTime: 0,
     refetchInterval: active ? 5000 : false,
     retry: false,
@@ -552,6 +569,20 @@ export function BoardReader({
     return () => host.removeEventListener('wheel', wheel);
   }, [active, large, maximized, documentWindow, noteOpen, portalHost]);
 
+  const boardAuthorLabel = artifactAuthorLabel(data?.author);
+  const boardEditedLabel = data?.modifiedAt
+    ? artifactEditedLabel({
+      modifiedAt: data.modifiedAt,
+      updatedBy: data.updatedBy,
+      author: data.author,
+      includeDate: true,
+      capitalize: !boardAuthorLabel,
+    })
+    : '';
+  const boardFullDate = artifactFullCalendarDate(data?.modifiedAt);
+  const displayPath = repo ? `${repo.name} · ${path}` : path;
+  const metaTooltip = [boardAuthorLabel, boardFullDate ? `edited ${boardFullDate}` : boardEditedLabel, displayPath].filter(Boolean).join(' · ');
+
   const sectionNode = (
     <section
       aria-label="Reader"
@@ -608,7 +639,17 @@ export function BoardReader({
           >
             {shownTitle}
           </h2>
-          <p className="truncate font-mono text-xs leading-4 text-muted-foreground" title={path}>{repo ? `${repo.name} · ${path}` : path}</p>
+          <p className="truncate text-xs leading-4 text-muted-foreground" title={metaTooltip} data-reader-meta="">
+            {boardAuthorLabel && <span className="font-medium text-foreground" data-artifact-author="">{boardAuthorLabel}</span>}
+            {boardEditedLabel && <>
+              {boardAuthorLabel && ' · '}
+              {data?.modifiedAt
+                ? <time dateTime={data.modifiedAt} title={boardFullDate || undefined}>{boardEditedLabel}</time>
+                : boardEditedLabel}
+            </>}
+            {(boardAuthorLabel || boardEditedLabel) && ' · '}
+            <span className="font-mono">{displayPath}</span>
+          </p>
         </div>
         <div className="order-3 flex flex-wrap items-center gap-1">
           {kind === 'image' && fileUrl && (

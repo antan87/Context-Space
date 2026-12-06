@@ -18,6 +18,16 @@ import {
   writeRootDocument,
 } from '../core/root-documents.js';
 import { buildDocumentCatalog, extractDocumentMetadata } from '../core/document-catalog.js';
+import {
+  artifactPathKey,
+  readArtifactAuthors,
+  resolveArtifactAuthorship,
+  resolveCleanGitDocAuthor,
+  scanSessionArtifactWrites,
+  type ArtifactAuthorEntry,
+  type CurrentFileStats,
+  type RepoScopePath,
+} from '../core/artifact-authors.js';
 import { recentRepositoryDocuments, searchRepositoryDocuments } from '../core/repository-documents.js';
 import { refreshPlanningContext } from '../core/planning-refresh.js';
 import { loadFeatureConfig } from '../core/workspace.js';
@@ -29,18 +39,61 @@ import { DOCUMENT_DRAFT_LIMIT, DraftPathError, StaleDocumentDraftError, deleteDo
 import { getErrorCode } from '../utils/errors.js';
 
 /** The workspace-relative folders that hold a repository's checkout. A repository outside the workspace folder has none. */
-async function repositoryFolders(root: string): Promise<string[]> {
+async function repositoryScope(root: string): Promise<{ repoFolders: string[]; repos: RepoScopePath[] }> {
   try {
     const feature = await loadFeatureConfig(root);
-    if (!feature) return [];
-    return feature.repos.flatMap((repoPath) => {
-      const relative = path.relative(root, resolveFeatureRepoPath(feature, root, repoPath));
-      return relative && !relative.startsWith('..') && !path.isAbsolute(relative) ? [relative.split(path.sep).join('/')] : [];
-    });
+    if (!feature) return { repoFolders: [], repos: [] };
+    const repoFolders: string[] = [];
+    const repos: RepoScopePath[] = [];
+    for (const repoPath of feature.repos) {
+      const resolved = path.resolve(resolveFeatureRepoPath(feature, root, repoPath));
+      repos.push({ repoName: path.basename(repoPath), repoPath: resolved });
+      const relative = path.relative(root, resolved);
+      if (relative && !relative.startsWith('..') && !path.isAbsolute(relative)) {
+        repoFolders.push(relative.split(path.sep).join('/'));
+      }
+    }
+    return { repoFolders, repos };
   } catch {
     // The listing of documents does not depend on the manifest being readable; without it every data file is listed.
-    return [];
+    return { repoFolders: [], repos: [] };
   }
+}
+
+async function resolveWorkspaceArtifactAuthorship(
+  root: string,
+  relPath: string,
+  options: {
+    repo?: string;
+    repoRoot?: string;
+    content?: string;
+    kind?: 'markdown' | 'text' | 'html' | 'pdf' | 'image' | 'download';
+    currentFile?: CurrentFileStats;
+    signal?: AbortSignal;
+  },
+) {
+  const { repos } = await repositoryScope(root);
+  const meta = options.content !== undefined && options.kind
+    ? extractDocumentMetadata(options.kind, relPath, options.content)
+    : undefined;
+  const [stored, sessionWrites] = await Promise.all([
+    options.repo ? Promise.resolve<Record<string, ArtifactAuthorEntry>>({}) : readArtifactAuthors(root),
+    scanSessionArtifactWrites(root, repos, options.signal),
+  ]);
+  const key = artifactPathKey(relPath);
+  const sessionKey = options.repo ? `repo:${options.repo}:${key}` : `ws:${key}`;
+  const sessionWrite = sessionWrites.get(sessionKey);
+  const gitAuthor = options.repo && options.repoRoot && !meta?.frontmatterAuthor && !meta?.generated && !sessionWrite
+    ? await resolveCleanGitDocAuthor(options.repoRoot, relPath, options.signal)
+    : undefined;
+  return resolveArtifactAuthorship({
+    frontmatterAuthor: meta?.frontmatterAuthor,
+    generated: meta?.generated,
+    storeEntry: options.repo ? undefined : stored[key],
+    sessionWrite,
+    gitAuthor,
+    currentFile: options.currentFile,
+  });
 }
 
 /** Mounted behind the server's existing local-origin boundary. */
@@ -72,10 +125,12 @@ export function registerWorkGuidanceRoutes(app: Hono, resolveWorkspace: (id: str
   app.get('/api/workspace/:id/documents', handle(async (root, c) => {
     const folder = c.req.query('folder') ?? '';
     const recursive = c.req.query('recursive') === '1';
-    return listRootDocuments(root, folder, recursive, { repoFolders: await repositoryFolders(root) });
+    const { repoFolders } = await repositoryScope(root);
+    return listRootDocuments(root, folder, recursive, { repoFolders });
   }));
-  app.get('/api/workspace/:id/documents/catalog', handle(async (root) => {
-    return buildDocumentCatalog(root, { repoFolders: await repositoryFolders(root) });
+  app.get('/api/workspace/:id/documents/catalog', handle(async (root, c) => {
+    const { repoFolders, repos } = await repositoryScope(root);
+    return buildDocumentCatalog(root, { repoFolders, repos, signal: c.req.raw.signal });
   }));
   app.get('/api/workspace/:id/documents/repo-search', handle((root, c) => {
     c.header('Cache-Control', 'no-store');
@@ -87,17 +142,31 @@ export function registerWorkGuidanceRoutes(app: Hono, resolveWorkspace: (id: str
   }));
   app.get('/api/workspace/:id/documents/preview', handle(async (root, c) => {
     const repo = c.req.query('repo');
-    const preview = await previewRootDocument(await resolveDocumentRoot(root, repo), c.req.query('name') ?? '', { metaOnly: c.req.query('meta') === '1' });
+    const docRoot = await resolveDocumentRoot(root, repo);
+    const { fileStats, ...preview } = await previewRootDocument(docRoot, c.req.query('name') ?? '', { metaOnly: c.req.query('meta') === '1' });
     const title = extractDocumentMetadata(preview.kind, preview.name, preview.content ?? '').title;
+    const authorship = await resolveWorkspaceArtifactAuthorship(root, preview.name, {
+      repo,
+      repoRoot: repo ? docRoot : undefined,
+      content: preview.content,
+      kind: preview.kind,
+      currentFile: fileStats,
+      signal: c.req.raw.signal,
+    });
+    const authorFields = {
+      ...(authorship.author ? { author: authorship.author } : {}),
+      ...(authorship.updatedBy ? { updatedBy: authorship.updatedBy } : {}),
+    };
     if (repo) {
       return {
         ...preview,
         title,
+        ...authorFields,
         editable: false,
         readOnlyReason: 'Repository files are read-only here — edit them in the repository.',
       };
     }
-    return { ...preview, title };
+    return { ...preview, title, ...authorFields };
   }));
   const documentBodyLimit = bodyLimit({ maxSize: 2_000_000 });
   const draftsPath = '/api/workspace/:id/documents/drafts';
@@ -141,10 +210,13 @@ export function registerWorkGuidanceRoutes(app: Hono, resolveWorkspace: (id: str
       expectedRevision: z.string().regex(/^[a-f0-9]{64}$/i).optional(),
       createOnly: z.boolean().optional(),
     }).parse(await c.req.json());
-    return writeRootDocument(root, input.name, input.content, {
+    const { repos } = await repositoryScope(root);
+    const { created: _created, ...written } = await writeRootDocument(root, input.name, input.content, {
       expectedRevision: input.expectedRevision,
       createOnly: input.createOnly,
+      authoring: { actor: 'user', repos },
     });
+    return written;
   }));
   const uploadBodyLimit = bodyLimit({
     maxSize: 26 * 1024 * 1024,
@@ -173,7 +245,12 @@ export function registerWorkGuidanceRoutes(app: Hono, resolveWorkspace: (id: str
     const targetName = folder ? `${folder}/${uploadedName}` : uploadedName;
     const createOnly = typeof createOnlyRaw === 'string' ? createOnlyRaw !== '0' && createOnlyRaw !== 'false' : true;
     const bytes = new Uint8Array(await fileEntry.arrayBuffer());
-    return uploadRootDocument(root, targetName, bytes, { createOnly });
+    const { repos } = await repositoryScope(root);
+    const { created: _created, ...uploaded } = await uploadRootDocument(root, targetName, bytes, {
+      createOnly,
+      authoring: { actor: 'user', repos },
+    });
+    return uploaded;
   }));
   app.post('/api/workspace/:id/documents/folders', bounded, handle(async (root, c) => {
     const input = z.object({
@@ -186,7 +263,8 @@ export function registerWorkGuidanceRoutes(app: Hono, resolveWorkspace: (id: str
       from: z.string().min(1),
       to: z.string().min(1),
     }).parse(await c.req.json());
-    return moveRootDocument(root, input.from, input.to);
+    const { repos } = await repositoryScope(root);
+    return moveRootDocument(root, input.from, input.to, { trackAuthor: true, repos });
   }));
   app.get('/api/workspace/:id/documents/file', async (c) => {
     let docHandle: fs.FileHandle | undefined;
@@ -258,8 +336,16 @@ export function registerWorkGuidanceRoutes(app: Hono, resolveWorkspace: (id: str
   }));
   app.post('/api/workspace/:id/work/documents', bounded, handle(async (root, c) => {
     const { revision, ...input } = await c.req.json();
-    await addWorkDocument(root, z.number().int().nonnegative().parse(revision), input);
-    return { ...(await getWorkContext(root)), ...(await refreshPlanningContext(root)) };
+    let authorWarning: string | undefined;
+    await addWorkDocument(root, z.number().int().nonnegative().parse(revision), input, {
+      actor: 'user',
+      onAuthorWarning: (warning) => { authorWarning = warning; },
+    });
+    return {
+      ...(await getWorkContext(root)),
+      ...(await refreshPlanningContext(root)),
+      ...(authorWarning ? { authorWarning } : {}),
+    };
   }));
   app.patch('/api/workspace/:id/work/documents/:documentId', bounded, handle(async (root, c) => {
     const { revision, ...input } = await c.req.json();

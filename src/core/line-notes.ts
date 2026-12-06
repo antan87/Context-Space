@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { acquireLock } from './locks.js';
 import { assertNoLinkedPathComponents, atomicWriteFile } from '../resources/fs-safety.js';
 import { assertWorkspaceActive } from './archive-guard.js';
+import { ensureContextSpaceGitignoreEntries } from './contextspace-gitignore.js';
 import { loadFeatureConfig } from './workspace.js';
 
 export const LINE_NOTES_CAP = 500;
@@ -49,11 +50,8 @@ async function change<T>(root: string, apply: (notes: LineNote[]) => T): Promise
     }
     const result = apply(notes);
     // Existing workspaces predate this store: keep local notes (including recovery copies) ignored there too.
-    const ignore = path.join(root, '.contextspace/.gitignore');
-    await assertNoLinkedPathComponents(root, ignore);
-    const ignored = await fs.readFile(ignore, 'utf8').catch(e => { if (e.code === 'ENOENT') return ''; throw e; });
-    if (!ignored.split(/\r?\n/).includes('line-notes.json*')) await atomicWriteFile(ignore, `${ignored}${ignored && !ignored.endsWith('\n') ? '\n' : ''}line-notes.json*\n`, () => assertNoLinkedPathComponents(root, ignore));
-    await atomicWriteFile(file, JSON.stringify({ version: 1, notes }) + '\n', () => assertNoLinkedPathComponents(root, file));
+    await ensureContextSpaceGitignoreEntries(root, ['line-notes.json*']);
+    await atomicWriteFile(file, JSON.stringify({ version: 1, notes }) + '\n', () => assertNoLinkedPathComponents(root, file), { renameOnly: true });
     return result;
   } finally { await release(); }
 }
