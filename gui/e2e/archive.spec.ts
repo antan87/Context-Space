@@ -148,7 +148,7 @@ test('delete says what is lost and offers archive instead', async ({ page }) => 
   await openMenuFor(page.getByRole('button', { name: 'Workspace actions' }), page.getByRole('menuitem', { name: 'Delete workspace…' }));
   await page.getByRole('menuitem', { name: 'Delete workspace…' }).click();
   const remove = page.getByRole('dialog', { name: 'Delete workspace' });
-  await expect(remove).toContainText('milestones, verification results, planning notes, knowledge and documents');
+  await expect(remove).toContainText('checkpoints, verification results, planning notes, knowledge and documents');
   await remove.getByRole('button', { name: 'Archive instead' }).click();
   await expect(remove).toBeHidden();
   await expect(page.getByRole('dialog', { name: 'Archive workspace' })).toBeVisible();

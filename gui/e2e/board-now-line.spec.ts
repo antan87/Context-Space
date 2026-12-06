@@ -242,7 +242,7 @@ for (const size of SIZES) {
         await expect(chip).toContainText(SET_STEP);
       }
       const strip = page.getByRole('region', { name: 'Where are we', exact: true });
-      if (await strip.count()) await expect(strip).toContainText(`Now · ${SET_STEP}`);
+      if (await strip.count()) await expect(strip).toContainText(`Now: ${SET_STEP}`);
       await main(page).click();
       await expect(page.locator('#board-area').getByRole('heading', { name: AREA_TWO, exact: true })).toBeVisible();
       await settled(page, '#board-area');
@@ -253,13 +253,12 @@ for (const size of SIZES) {
       await shot(page, `area-now-${tag}-${size.scheme}`);
     });
 
-    test('with recent work and no mark it says Last worked on everywhere and fits cleanly', async ({ page }) => {
+    test('with recent work the same checkpoint stays focused and the strip names its next step', async ({ page }) => {
       await routeNow(page, {
         changes: [{ at: minutesAgo(3), by: 'claude', action: 'added', kind: 'step', key: 'f2', text: 'F2: Commit, finish and sync back' }],
       });
       await openBoard(page, size.split);
-      await expect(main(page)).toContainText('Last worked on');
-      await expect(main(page)).toContainText(SET_STEP);
+      await expect(main(page)).toContainText(`Next up: ${SET_STEP}`);
       await expect(page.getByTestId('board-now-who')).toHaveCount(0);
       await expect(areaCard(page, AREA_TWO)).toHaveAccessibleName(/\blast worked on\b/);
       const hero = page.locator('#board-overview .react-flow__node-area');
@@ -267,7 +266,7 @@ for (const size of SIZES) {
       // "Next up" is said on the Now line only; the hero card's first row is the same step, without the word
       await expect(hero.locator('button[data-step-key="f1"]')).not.toContainText('Next up');
       const strip = page.getByRole('region', { name: 'Where are we', exact: true });
-      if (await strip.count()) await expect(strip).toContainText(`Last worked on · ${SET_STEP}`);
+      if (await strip.count()) await expect(strip).toContainText(`Next up: ${SET_STEP}`);
       const parts = line(page).locator('button:visible');
       const boxes: Array<{ x: number; y: number; width: number; height: number }> = [];
       for (const part of await parts.all()) {
@@ -583,8 +582,8 @@ test.describe('an idle board does not keep a stale claim', () => {
     await expect(main(page)).not.toContainText('Now');
     await expect(areaCard(page, AREA_TWO)).not.toHaveAccessibleName(/\bnow\b/);
     const strip = page.getByRole('region', { name: 'Where are we', exact: true });
-    await expect(strip).not.toContainText('Now ·');
-    await expect(strip).toContainText('Next up ·');
+    await expect(strip).not.toContainText('Now:');
+    await expect(strip).toContainText('Next up:');
   });
 });
 

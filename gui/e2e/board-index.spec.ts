@@ -73,14 +73,14 @@ test.describe('Board index sidebar', () => {
     const nav = page.getByRole('navigation', { name: 'Board index' });
     // Default category mode has category headers
     await expect(nav.getByRole('heading', { name: /Waiting for you/ })).toBeVisible();
-    await expect(nav.getByRole('heading', { name: /Areas/ })).toBeVisible();
+    await expect(nav.getByRole('heading', { name: /Cards/ })).toBeVisible();
 
     await expect(nav.getByRole('button', { name: 'Category', exact: true })).toHaveAttribute('aria-pressed', 'true');
-    await expect(nav.getByRole('button', { name: 'Area', exact: true })).toHaveAttribute('aria-pressed', 'false');
+    await expect(nav.getByRole('button', { name: 'Cards', exact: true })).toHaveAttribute('aria-pressed', 'false');
 
     // Switch to Area mode
-    await nav.getByRole('button', { name: 'Area', exact: true }).click();
-    await expect(nav.getByRole('button', { name: 'Area', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await nav.getByRole('button', { name: 'Cards', exact: true }).click();
+    await expect(nav.getByRole('button', { name: 'Cards', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await expect(nav.getByRole('heading', { name: /Reports export to CSV/ })).toBeVisible();
     await expect(nav.getByRole('heading', { name: /Report rows load fast/ })).toBeVisible();
 

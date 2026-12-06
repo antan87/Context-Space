@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { PlanFileStep } from '../plan/planFile.js';
 import type { WorkspacePlaces } from '../workspace-shell/workspacePlaces.js';
-import { lastOpenedText, overviewGreeting, overviewWorkspaces, workspaceChips, workspaceHappening, workspacePlanProgress, workspaceStatusLine } from './workspaceCards.js';
+import { workspacePlanProgress } from '../plan/planLabels.js';
+import { lastOpenedText, overviewGreeting, overviewWorkspaces, workspaceChips, workspaceHappening, workspaceStatusLine } from './workspaceCards.js';
 
 const steps: PlanFileStep[] = [
   { key: 'done', text: 'Write the query', done: true },
@@ -41,42 +42,55 @@ describe('workspace cards', () => {
     expect(lastOpenedText(before.getTime(), now)).toBe(`Last opened ${before.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`);
   });
 
-  it('counts completed and total steps, including loose steps, and handles a plan with none', () => {
-    expect(workspacePlanProgress({ checkpoints: [{ steps: steps.slice(0, 2) }], steps: steps.slice(2) }))
-      .toEqual({ done: 1, total: 3, text: '1 of 3 steps done' });
+  it('counts checkpoints first and counts all steps, including loose steps, separately', () => {
+    expect(workspacePlanProgress({ checkpoints: [{ done: false, steps: steps.slice(0, 2) }], steps: steps.slice(2) }))
+      .toEqual({ done: 0, total: 1, text: '0 of 1 checkpoint done', stepText: '1 of 3 steps' });
     expect(workspacePlanProgress({ checkpoints: [], steps: steps.slice(0, 1) }))
-      .toEqual({ done: 1, total: 1, text: '1 of 1 step done' });
+      .toEqual({ done: 1, total: 1, text: '1 of 1 step', stepText: '1 of 1 step' });
     expect(workspacePlanProgress({ checkpoints: [], steps: [] }))
-      .toEqual({ done: 0, total: 0, text: 'No plan yet' });
-    expect(workspacePlanProgress({ checkpoints: [{ steps: [] }, { steps: [] }, { steps: [] }], steps: [] }))
-      .toEqual({ done: 0, total: 0, text: '3 checkpoints, no steps yet' });
-    expect(workspacePlanProgress({ checkpoints: [{ steps: [] }], steps: [] }).text).toBe('1 checkpoint, no steps yet');
+      .toEqual({ done: 0, total: 0, text: 'No plan yet', stepText: undefined });
+    expect(workspacePlanProgress({ checkpoints: [{ done: true, steps: [] }, { done: false, steps: [] }], steps: [] }))
+      .toEqual({ done: 1, total: 2, text: '1 of 2 checkpoints done', stepText: undefined });
+    expect(workspacePlanProgress({ checkpoints: [{ done: true, steps: [] }], steps: [] }).text).toBe('1 of 1 checkpoint done');
   });
 
   it('shows the marked open step, falls back to the first open step, and handles completed plans', () => {
-    expect(workspaceHappening(steps, 'current')).toEqual({ label: 'Now', step: 'Review the report' });
-    expect(workspaceHappening(steps, 'done')).toEqual({ label: 'Next up', step: 'Export results' });
-    expect(workspaceHappening(steps, 'missing')).toEqual({ label: 'Next up', step: 'Export results' });
-    expect(workspaceHappening(steps)).toEqual({ label: 'Next up', step: 'Export results' });
-    expect(workspaceHappening(steps.slice(0, 1), 'done')).toBeUndefined();
+    const at = '2026-10-02T09:00:00.000Z';
+    const clock = Date.parse(at);
+    const plan = { checkpoints: [], steps };
+    const mark = (key: string) => ({ key, by: 'claude', at });
+    expect(workspaceHappening({ ...plan, now: mark('current') }, clock)).toEqual({ word: 'Now', label: 'Now: Review the report', text: 'Review the report' });
+    const next = { word: 'Next up', label: 'Next up: Export results', text: 'Export results' };
+    expect(workspaceHappening({ ...plan, now: mark('done') }, clock)).toEqual(next);
+    expect(workspaceHappening({ ...plan, now: mark('missing') }, clock)).toEqual(next);
+    expect(workspaceHappening(plan, clock)).toEqual(next);
+    expect(workspaceHappening({ ...plan, now: mark('current') }, clock + 25 * 60 * 60 * 1000)).toEqual(next);
+    expect(workspaceHappening({ ...plan, steps: steps.slice(0, 1), now: mark('done') }, clock)).toEqual({ word: null, label: 'All done', text: 'All done' });
   });
 
-  it('uses blue question and green completion chips only when each applies', () => {
-    expect(workspaceChips(1, [{ done: true }, { done: true }], 0)).toEqual([
-      { tone: 'info', text: '1 question for you' }, { tone: 'success', text: 'All 2 checkpoints done' },
-    ]);
-    expect(workspaceChips(3, [{ done: true }, { done: false }], 0)).toEqual([{ tone: 'info', text: '3 questions for you' }]);
-    expect(workspaceChips(0, [{ done: true }], 0)).toEqual([{ tone: 'success', text: '1 checkpoint done' }]);
-    expect(workspaceChips(0, [], 0)).toEqual([]);
+  it('skips an open heading when choosing the next workable step', () => {
+    expect(workspaceHappening({
+      checkpoints: [{ key: 'export', title: 'Export', done: false, decisions: [], steps: [
+        { key: 'heading', text: 'Export', done: false },
+        { key: 'csv', parent: 'heading', text: 'Write the CSV', done: false },
+      ] }],
+      steps: [],
+    })).toEqual({ word: 'Next up', label: 'Next up: Write the CSV', text: 'Write the CSV' });
   });
 
-  it('never says every checkpoint is done beside a step that is still open', () => {
-    // new-canvas-interaction, 4 Dec: all 7 checkpoints ticked, 84 of 327 steps still open.
-    const seven = Array.from({ length: 7 }, () => ({ done: true }));
-    expect(workspaceChips(0, seven, 84)).toEqual([]);
-    expect(workspaceChips(1, seven, 84)).toEqual([{ tone: 'info', text: '1 question for you' }]);
-    expect(workspaceChips(0, seven, 0)).toEqual([{ tone: 'success', text: 'All 7 checkpoints done' }]);
+  it('keeps question chips without a second progress label', () => {
+    expect(workspaceChips(1)).toEqual([{ tone: 'info', text: '1 question for you' }]);
+    expect(workspaceChips(3)).toEqual([{ tone: 'info', text: '3 questions for you' }]);
+    expect(workspaceChips(0)).toEqual([]);
   });
+
+  it('shows the remaining steps as secondary text even when every checkpoint is done', () => {
+    const checkpoints = Array.from({ length: 7 }, () => ({ done: true, steps: [] }));
+    expect(workspacePlanProgress({ checkpoints, steps })).toEqual({
+      done: 7, total: 7, text: '7 of 7 checkpoints done', stepText: '1 of 3 steps',
+    });
+  });
+
 });
 
 describe('workspace status line', () => {
@@ -84,14 +98,16 @@ describe('workspace status line', () => {
   const complete = { checkpoints: [], steps: [...steps, { key: 'finished', text: 'Send the report', done: true }].map(item => ({ ...item, done: true })) };
   const claude = { workspace: 'alpha', targets: ['claude'] };
   it('shows progress, including finished and empty plans', () => {
-    expect(workspaceStatusLine(plan)).toBe('1 of 2 steps done');
-    expect(workspaceStatusLine(complete)).toBe('4 of 4 steps done');
+    expect(workspaceStatusLine(plan)).toBe('1 of 2 steps');
+    expect(workspaceStatusLine(complete)).toBe('4 of 4 steps');
     expect(workspaceStatusLine({ checkpoints: [], steps: [] })).toBe('No plan yet');
-    expect(workspaceStatusLine({ checkpoints: [{ steps: [] }], steps: [] })).toBe('1 checkpoint, no steps yet');
+    expect(workspaceStatusLine({ checkpoints: [{ key: 'export', title: 'Export', done: false, decisions: [], steps: [] }], steps: [] })).toBe('0 of 1 checkpoint done');
     expect(workspaceStatusLine(undefined, { error: true })).toBe('Could not read the plan');
   });
   it('names the working AI and its progress', () => {
     expect(workspaceStatusLine(plan, { live: { ...claude, state: 'working' } })).toBe('Claude working · 1 of 2 steps');
+    const checkpointPlan = { ...plan, checkpoints: [{ key: 'export', title: 'Export', done: false, decisions: [], steps: [] }] };
+    expect(workspaceStatusLine(checkpointPlan, { live: { ...claude, state: 'working' } })).toBe('Claude working · 0 of 1 checkpoint done');
     expect(workspaceStatusLine(undefined, { live: { ...claude, state: 'working' } })).toBe('Claude working');
   });
   it('reports waiting, idle and closing sessions or an open chat', () => {

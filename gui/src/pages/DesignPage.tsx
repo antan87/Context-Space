@@ -121,7 +121,7 @@ export function DesignPage() {
       <header className="space-y-1">
         <h1 className="text-lg font-semibold text-foreground">Design page</h1>
         <p className="max-w-prose text-[13px] text-muted-foreground">
-          Every piece of the design module and every kind of Board card, in each state. The cards are drawn at the Area's zoom ({READABLE_ZOOM}).
+          Every piece of the design module and every kind of Board card, in each state. The cards are drawn at the Board card zoom ({READABLE_ZOOM}).
           Presses here do nothing: the data is made up and nothing is sent to the server.
         </p>
       </header>

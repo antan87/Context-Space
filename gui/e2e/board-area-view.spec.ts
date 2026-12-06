@@ -1139,7 +1139,7 @@ test.describe('a note that was added always shows', () => {
     await page.getByRole('button', { name: /^(Add a note|\+?\s*Note)$/ }).first().click();
     const dialog = page.getByRole('dialog');
     await dialog.getByPlaceholder('Note title...').fill(title);
-    await dialog.getByLabel('Area').selectOption({ label: area });
+    await dialog.getByLabel('Attach to', { exact: true }).selectOption({ label: area });
     if (step) await dialog.getByLabel(/^Step/).selectOption(step);
     await dialog.getByRole('button', { name: 'Add note' }).click();
     await expect(dialog).toHaveCount(0);

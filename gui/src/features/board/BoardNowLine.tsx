@@ -83,7 +83,7 @@ export function BoardNowLine({ workspaceId, active = true, parts, news, newsLine
   const questionText = parts.waiting === 1 ? '1 question waits' : `${parts.waiting} questions wait`;
   const newsLabel = newsButtonLabel(parts.news);
   const compact = level === 3 && parts.news > 0 && Boolean(news);
-  const full = [parts.word, parts.text, parts.area, parts.who].filter(Boolean).join(' · ');
+  const full = [parts.label, parts.area, parts.who].filter(Boolean).join(' · ');
 
   return (
     <div ref={root} role="group" aria-label="Where the work is" data-testid="board-now-line" className={cn('@container flex h-8 shrink-0 items-center border-b border-border/50', compact ? 'gap-0.5 px-1' : 'gap-1 px-2')}>
@@ -100,16 +100,16 @@ export function BoardNowLine({ workspaceId, active = true, parts, news, newsLine
           <span className="truncate">{back.label}</span>
         </button>
       )}
-      {parts.word ? (
-        <button type="button" data-testid="board-now-main" title={full} aria-label={`${parts.word}: ${parts.text}`} onClick={onNow} className={cn(PART, 'min-w-0 shrink justify-start gap-2 overflow-hidden', compact && 'gap-1 px-1')}>
+      {parts.canJump ? (
+        <button type="button" data-testid="board-now-main" title={full} aria-label={parts.label} onClick={onNow} className={cn(PART, 'min-w-0 shrink justify-start gap-2 overflow-hidden', compact && 'gap-1 px-1')}>
           {isNow && <span aria-hidden="true" className="board-now-dot size-2 shrink-0 rounded-full bg-state-now" />}
-          <span className={cn('shrink-0 font-semibold', isNow ? 'text-foreground' : 'text-muted-foreground')}>{parts.word}</span>
+          <span className={cn('shrink-0 font-semibold', isNow ? 'text-foreground' : 'text-muted-foreground')}>{parts.word}: </span>
           <span ref={stepRef} className="min-w-0 truncate font-medium text-foreground" data-testid="board-now-step">{parts.text}</span>
-          {parts.area && level === 0 && <span className="max-w-[16rem] shrink-0 truncate text-xs text-muted-foreground" data-testid="board-now-area">{parts.area}</span>}
+          {parts.area && level === 0 && <span className="max-w-[16rem] shrink-0 truncate text-xs text-muted-foreground" data-testid="board-now-area"> · {parts.area}</span>}
           {parts.who && level < 2 && <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground" data-testid="board-now-who">{parts.who}</span>}
         </button>
       ) : (
-        <span className="min-w-0 truncate px-1.5 text-[13px] text-muted-foreground">Nothing open in the plan</span>
+        <span className="min-w-0 truncate px-1.5 text-[13px] text-muted-foreground">{parts.label}</span>
       )}
       <span className={cn('min-w-0 flex-1', compact && '-mx-0.5')} />
       {parts.waiting > 0 && (

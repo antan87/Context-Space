@@ -279,7 +279,7 @@ test.describe('Board, the Assignment card', () => {
     await form(page).getByLabel('Spec text').fill('# Pricing\n\nFree under 100 rows.');
     await form(page).getByLabel('Summary (optional)').fill('How exports are priced');
     await shot(page, 'add-spec-form');
-    await form(page).getByRole('button', { name: 'Add spec', exact: true }).click();
+    await form(page).getByRole('button', { name: 'Save spec', exact: true }).click();
     await expect(chips(page)).toHaveText(['Export requirements', 'Pricing rules']);
     await expect(form(page)).toHaveCount(0);
     expect(mock.posts).toEqual([{ revision: 1, title: 'Pricing rules', role: 'requirements', status: 'approved', scope: {}, summary: 'How exports are priced', content: '# Pricing\n\nFree under 100 rows.' }]);
@@ -294,7 +294,7 @@ test.describe('Board, the Assignment card', () => {
     await form(page).getByTestId('assignment-spec-file').setInputFiles({ name: 'Billing notes.md', mimeType: 'text/markdown', buffer: Buffer.from('# Billing\n\nInvoices on the 1st.') });
     await expect(form(page).getByLabel('Title')).toHaveValue('Billing notes');
     await expect(form(page).getByLabel('Spec text')).toHaveValue('# Billing\n\nInvoices on the 1st.');
-    await form(page).getByRole('button', { name: 'Add spec', exact: true }).click();
+    await form(page).getByRole('button', { name: 'Save spec', exact: true }).click();
     await expect(chips(page)).toContainText(['Export requirements', 'Billing notes']);
     expect(mock.posts).toHaveLength(1);
     expect(mock.posts[0]).toMatchObject({ title: 'Billing notes', content: '# Billing\n\nInvoices on the 1st.', role: 'requirements', status: 'approved', scope: {} });
@@ -326,7 +326,7 @@ test.describe('Board, the Assignment card', () => {
     // pasted text over the limit is refused when it is added
     await form(page).getByLabel('Title').fill('Too long');
     await form(page).getByLabel('Spec text').fill('b'.repeat(500_001));
-    await form(page).getByRole('button', { name: 'Add spec', exact: true }).click();
+    await form(page).getByRole('button', { name: 'Save spec', exact: true }).click();
     await expect(form(page).getByRole('alert')).toContainText('500,000');
     expect(mock.posts).toEqual([]);
   });
@@ -335,10 +335,10 @@ test.describe('Board, the Assignment card', () => {
     const mock = await routeAssignment(page);
     await openBoard(page);
     await addSpecButton(page).click();
-    await form(page).getByRole('button', { name: 'Add spec', exact: true }).click();
+    await form(page).getByRole('button', { name: 'Save spec', exact: true }).click();
     await expect(form(page).getByRole('alert')).toContainText('Give the spec a title.');
     await form(page).getByLabel('Title').fill('Only a title');
-    await form(page).getByRole('button', { name: 'Add spec', exact: true }).click();
+    await form(page).getByRole('button', { name: 'Save spec', exact: true }).click();
     await expect(form(page).getByRole('alert')).toContainText('Paste the spec text');
     expect(mock.posts).toEqual([]);
   });
@@ -358,15 +358,15 @@ test.describe('Board, the Assignment card', () => {
     await expect(form(page).getByLabel('Spec text')).toHaveValue('Text that must not be lost');
     // someone saved the description meanwhile: the add is refused with the stale revision, and the text stays
     mock.externalSave('Changed by someone');
-    await form(page).getByRole('button', { name: 'Add spec', exact: true }).click();
-    await expect(form(page).getByRole('alert')).toContainText('press Add spec again');
+    await form(page).getByRole('button', { name: 'Save spec', exact: true }).click();
+    await expect(form(page).getByRole('alert')).toContainText('press Save spec again');
     await expect(form(page).getByLabel('Spec text')).toHaveValue('Text that must not be lost');
     await page.reload();
     await expect(card(page)).toBeVisible();
     await addSpecButton(page).click();
     await expect(form(page).getByLabel('Title')).toHaveValue('Draft spec');
     await expect(form(page).getByLabel('Spec text')).toHaveValue('Text that must not be lost');
-    await form(page).getByRole('button', { name: 'Add spec', exact: true }).click();
+    await form(page).getByRole('button', { name: 'Save spec', exact: true }).click();
     await expect(chips(page)).toContainText(['Export requirements', 'Draft spec']);
     expect(mock.posts.at(-1).revision).toBe(2);
   });
@@ -406,7 +406,7 @@ test.describe('Board, the Assignment card', () => {
     await expect(form(page).getByLabel('Spec text')).toHaveValue('# Pasted requirements');
     expect(await page.evaluate(() => Object.keys(localStorage).filter((key) => key.includes('brief-draft.document')))).toEqual([]);
     expect(await page.evaluate(() => Object.keys(sessionStorage).filter((key) => key.includes('brief-draft.document')))).toHaveLength(1);
-    await form(page).getByRole('button', { name: 'Add spec', exact: true }).click();
+    await form(page).getByRole('button', { name: 'Save spec', exact: true }).click();
     await expect(chips(page)).toContainText(['Export requirements', 'Invoice requirements']);
     await page.reload();
     await expect(card(page)).toBeVisible();
@@ -463,7 +463,7 @@ test.describe('Board, the Assignment card', () => {
     await addSpecButton(page).click();
     await form(page).getByLabel('Title').fill('Short spec');
     await form(page).getByLabel('Spec text').fill('Some text');
-    await form(page).getByRole('button', { name: 'Add spec', exact: true }).click();
+    await form(page).getByRole('button', { name: 'Save spec', exact: true }).click();
     await expect(form(page)).toHaveCount(0);
     await expect(panel(page)).toBeVisible();
     await page.keyboard.press('Escape');
@@ -478,7 +478,7 @@ test.describe('Board, the Assignment card', () => {
     await panel(page).getByRole('button', { name: /Add spec/ }).first().click();
     await form(page).getByLabel('Title').fill('Extra spec');
     await form(page).getByLabel('Spec text').fill('Extra text');
-    await form(page).getByRole('button', { name: 'Add spec', exact: true }).click();
+    await form(page).getByRole('button', { name: 'Save spec', exact: true }).click();
     await expect(chips(page)).toContainText(['Export requirements', 'Extra spec']);
     await expect(description(page)).toHaveValue('My new description');
     await panel(page).getByRole('button', { name: 'Save', exact: true }).click();
@@ -537,7 +537,7 @@ test.describe('Board, the Assignment card', () => {
     await addSpecButton(page).click();
     await form(page).getByLabel('Title').fill('Spec A');
     await form(page).getByLabel('Spec text').fill('Body A');
-    await form(page).getByRole('button', { name: 'Add spec', exact: true }).click();
+    await form(page).getByRole('button', { name: 'Save spec', exact: true }).click();
     await expect(form(page).getByLabel('Spec text')).toBeDisabled();
     await expect(form(page).getByLabel('Title')).toBeDisabled();
     await expect(form(page).getByLabel('Summary (optional)')).toBeDisabled();
@@ -568,7 +568,7 @@ test.describe('Board, the Assignment card', () => {
     await add.click();
     await form(page).getByLabel('Title').fill('T');
     await form(page).getByLabel('Spec text').fill('Body');
-    await form(page).getByRole('button', { name: 'Add spec', exact: true }).click();
+    await form(page).getByRole('button', { name: 'Save spec', exact: true }).click();
     await expect(form(page)).toHaveCount(0);
     await expect(add).toBeFocused();
   });
@@ -594,7 +594,7 @@ test.describe('Board, the Assignment card', () => {
     await panel(page).getByRole('button', { name: /Add spec/ }).first().click();
     await form(page).getByLabel('Title').fill('Slow spec');
     await form(page).getByLabel('Spec text').fill('Body');
-    await form(page).getByRole('button', { name: 'Add spec', exact: true }).click();
+    await form(page).getByRole('button', { name: 'Save spec', exact: true }).click();
     await outside.focus();
     await page.keyboard.type(' again');
     await expect(chips(page)).toContainText(['Export requirements', 'Slow spec']);
@@ -616,7 +616,7 @@ test.describe('Board, the Assignment card', () => {
     await panel(page).getByRole('button', { name: /Add spec/ }).first().click();
     await form(page).getByLabel('Title').fill('Late spec');
     await form(page).getByLabel('Spec text').fill('Body');
-    await form(page).getByRole('button', { name: 'Add spec', exact: true }).click();
+    await form(page).getByRole('button', { name: 'Save spec', exact: true }).click();
     // the description is saved while the answer is still on its way: the first PUT meets a revision-only 409 and goes again
     await panel(page).getByRole('button', { name: 'Save', exact: true }).click();
     await expect(panel(page)).toContainText('Description saved.');

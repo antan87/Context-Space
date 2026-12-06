@@ -60,7 +60,7 @@ describe('the story of an Area', () => {
   it('reads top down: why, what waits, open steps, just finished, done earlier, and what belongs to no step', () => {
     const story = areaStory(areaOf({ cards: [note('loose')] }));
     expect(story.groups.map((group) => [group.title, group.entries.map((entry) => entry.id)])).toEqual([
-      ['Why this Area exists', [WHY_ENTRY]],
+      ['About this card', [WHY_ENTRY]],
       ['Waits for you', ['decision:dwhich']],
       ['Open steps', ['row:step:sopen1', 'row:step:shead1', 'row:step:schild', 'row:step:sopen2']],
       ['Just finished', ['row:step:sdone3']],
@@ -73,7 +73,7 @@ describe('the story of an Area', () => {
 
   it('puts Now first when a step of this Area is being worked on, with the next open step after it', () => {
     const story = areaStory(areaOf({ plan: plan({ now: 'sopen2' }) }));
-    expect(story.groups.map((group) => group.title)).toEqual(['Why this Area exists', 'Now', 'Waits for you', 'Open steps', 'Just finished', 'Done earlier']);
+    expect(story.groups.map((group) => group.title)).toEqual(['About this card', 'Now', 'Waits for you', 'Open steps', 'Just finished', 'Done earlier']);
     expect(story.groups.find((group) => group.id === 'now')!.entries.map((entry) => entry.id)).toEqual(['row:step:sopen2']);
     expect(story.groups.find((group) => group.title === 'Open steps')!.entries.map((entry) => entry.id)).toEqual(['row:step:sopen1', 'row:step:shead1', 'row:step:schild']);
     expect(story.arrival).toBe('row:step:sopen2');

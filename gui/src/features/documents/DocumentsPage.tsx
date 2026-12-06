@@ -1230,7 +1230,10 @@ export function DocumentsPage({
   const readerManagedReadOnly = openPath
     ? (readerItem ? isManagedReadOnlyItem(readerItem) : openPath.toLowerCase() === 'agents.md')
     : false;
-  const readerReadOnlyReason = readerPreviewData?.readOnlyReason ?? readerItem?.readOnlyReason;
+  const readOnlyReason = readerPreviewData?.readOnlyReason ?? readerItem?.readOnlyReason;
+  const readerReadOnlyReason = openPath?.toLowerCase() === 'plan.md' && readOnlyReason === 'Managed on the Board database — edit steps on the Board.'
+    ? 'Edit the plan on the Board'
+    : readOnlyReason;
   const showReadOnlyReason = !readOnly && readerReadOnlyReason && (
     readerManagedReadOnly || readerReadOnlyReason === "ContextSpace's own store file cannot be edited directly."
   );

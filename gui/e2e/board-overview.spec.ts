@@ -77,7 +77,7 @@ test.describe('Board', () => {
 
     // Finished area is folded into Tier 5 and opens
     const fold = overview.locator('button.board-area-fold');
-    await expect(fold).toHaveText('1 done');
+    await expect(fold).toHaveText('1 checkpoint done');
     await fold.click();
     const firstArea = overview.locator('button.board-area').filter({ hasText: 'Report rows load fast' });
     await expect(firstArea).toBeVisible();
@@ -254,7 +254,7 @@ test.describe('Board', () => {
     await page.goto('/#/workspaces/demo/board');
     const overview = board(page).locator('#board-overview');
     const fold = overview.locator('button.board-area-fold');
-    await expect(fold).toHaveText('5 done');
+    await expect(fold).toHaveText('5 checkpoints done');
     await fold.click();
     const last = overview.locator('button.board-area').filter({ hasText: 'Release notes' });
     await expect(last).toBeVisible();
@@ -601,7 +601,7 @@ test.describe('Board, areas', () => {
     });
 
     const fold = overview.locator('button.board-area-fold');
-    await expect.poll(async () => fold.textContent(), { timeout: 35_000, intervals: [1000, 2000] }).toBe('1 done');
+    await expect.poll(async () => fold.textContent(), { timeout: 35_000, intervals: [1000, 2000] }).toBe('1 checkpoint done');
     await expect(secondArea).toHaveAttribute('aria-label', /next up/i);
     await expect(page.getByTestId('board-now-main')).toContainText('Step 2.1');
     await fold.click();
@@ -650,8 +650,7 @@ test.describe('Board, areas', () => {
     await expect(heroCard.locator('button[data-step-key="step-3-1"]')).toContainText('Step 3.1');
 
     const nowMain = page.getByTestId('board-now-main');
-    await expect(nowMain).toContainText('Last worked on');
-    await expect(nowMain).toContainText('Step 3.1');
+    await expect(nowMain).toContainText('Next up: Step 3.1');
     await expect(nowMain).toContainText('Third checkpoint');
 
     // A set mark overrides recent work and says Now
@@ -798,7 +797,7 @@ test.describe('Board, a quiet frame and a readable overview', () => {
       if ((await fold.count()) > 0 && (await fold.isVisible())) {
         const foldText = (await fold.textContent()) ?? '';
         const foldMatch = foldText.match(/(\d+)\s+more/);
-        const doneMatch = foldText.match(/(\d+)\s+done/);
+        const doneMatch = foldText.match(/(\d+)\s+checkpoints?\s+done/);
         foldCount = (foldMatch ? parseInt(foldMatch[1]!, 10) : 0) + (doneMatch ? parseInt(doneMatch[1]!, 10) : 0);
       }
       expect(facts.count + foldCount, 'shown Areas plus fold count add up to 11').toBe(11);
@@ -972,7 +971,7 @@ test.describe('Board, a quiet frame and a readable overview', () => {
     await viewAtRest(page);
     const areas = board(page).locator('#board-overview button.board-area');
     const fold = board(page).locator('#board-overview button.board-area-fold');
-    await expect(fold).toHaveText('3 more · 16 done');
+    await expect(fold).toHaveText('3 more · 16 checkpoints done');
     await expect(fold).toHaveAttribute('aria-expanded', 'false');
     await expect(areas).toHaveCount(6);
     expect((await overviewFacts(page)).inside).toBe(true);
@@ -986,7 +985,7 @@ test.describe('Board, a quiet frame and a readable overview', () => {
     await expect(fold).toBeFocused();
     await fold.click();
     await expect(areas).toHaveCount(6);
-    await expect(fold).toHaveText('3 more · 16 done');
+    await expect(fold).toHaveText('3 more · 16 checkpoints done');
     await viewAtRest(page);
     expect((await overviewFacts(page)).inside).toBe(true);
   });
@@ -1201,7 +1200,7 @@ test.describe('Board, a quiet frame and a readable overview', () => {
     await expect(fold).toHaveText('Show fewer');
     await fold.click();
     // The stage has finished Areas folded, and the one under way is not
-    await expect(fold).toHaveText('3 more · 8 done');
+    await expect(fold).toHaveText('3 more · 8 checkpoints done');
     expect(await overview.locator('.react-flow__node-areaMini').count()).toBeLessThan(14);
     await expect(overview.locator('.react-flow__node-area').filter({ hasText: AREAS[8]! })).toHaveCount(1);
     // Re-opening the fold, then resizing to wide where open areas fit clears the open fold
@@ -1211,7 +1210,7 @@ test.describe('Board, a quiet frame and a readable overview', () => {
     await expect(overview.locator('.react-flow__node-area')).toHaveCount(1);
     await page.setViewportSize({ width: 390, height: 756 });
     await viewAtRest(page);
-    await expect(fold).toHaveText('8 done');
+    await expect(fold).toHaveText('8 checkpoints done');
     await expect(fold).toHaveAttribute('aria-expanded', 'false');
     await expect(overview.locator('.react-flow__node-area')).toHaveCount(1);
     await expect(overview.locator('.react-flow__node-areaRow')).toHaveCount(5);
@@ -1420,7 +1419,7 @@ test.describe('Board, a quiet frame and a readable overview', () => {
           visibleTextPx = Math.max(0, spanRect.width - dotPx);
         }
         const stepsSpan = Array.from(node.querySelectorAll<HTMLElement>('span')).find(
-          (s) => !s.querySelector('span') && /^\d+\s+of\s+\d+$/.test(s.textContent?.trim() ?? ''),
+          (s) => !s.querySelector('span') && /^\d+\s+of\s+\d+ steps?$/.test(s.textContent?.trim() ?? ''),
         );
         const questionBtn = node.querySelector<HTMLElement>('button[data-count-kind="question"]');
         let questionClippedByAncestor = false;

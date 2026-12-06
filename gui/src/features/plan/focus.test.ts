@@ -141,6 +141,16 @@ describe('focusOf', () => {
       expect(focus.step).toBeUndefined();
     });
 
+    it('keeps the most recent checkpoint focused when its steps are done', () => {
+      const awaitingTick = plan([
+        checkpoint('c1', [step('s1-heading'), step('s1', false, 's1-heading')]),
+        checkpoint('c2', [step('s2-done', true)], false, [decision('d2')]),
+      ], [], [change('s2-done', 'ticked', 10_000)]);
+      const focus = focusOf(awaitingTick, null, CLOCK);
+      expect(focus).toMatchObject({ source: 'recent', checkpoint: { key: 'c2' } });
+      expect(focus?.step).toBeUndefined();
+    });
+
     it('falls back to today\'s plan order when changes are empty or only in finished checkpoints', () => {
       const onlyFinished = plan([checkpoint('c0', [step('x', true)], true), checkpoint('c1', [step('s1')])], [], [change('x', 'ticked', 10_000)]);
       expect(focusOf(onlyFinished, null, CLOCK)).toMatchObject({ source: 'plan', checkpoint: { key: 'c1' }, step: { key: 's1' } });

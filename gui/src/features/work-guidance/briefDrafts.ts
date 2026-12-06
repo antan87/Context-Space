@@ -199,7 +199,7 @@ function describeStep(step: LifecycleStep): string {
   if (step.dependsOn?.length) details.push(`depends on: ${step.dependsOn.join(', ')}`);
   if (step.requiresVerification) details.push('verified before completing');
   if (step.verificationTimeoutSeconds) details.push(`time limit: ${Math.round(step.verificationTimeoutSeconds / 60)} min`);
-  return [`${step.title.trim() || 'Untitled milestone'}${step.description?.trim() ? ` — ${step.description.trim()}` : ''}`, ...details].join(' · ');
+  return [`${step.title.trim() || 'Untitled checkpoint'}${step.description?.trim() ? ` — ${step.description.trim()}` : ''}`, ...details].join(' · ');
 }
 
 /** What choosing the draft would change in the saved plan. */
@@ -209,11 +209,11 @@ export function stepChanges(draft: LifecycleStep[], saved: LifecycleStep[]): Dra
   const changes: DraftDifference[] = [];
   for (const step of draft) {
     const counterpart = savedById.get(step.id);
-    if (!counterpart) changes.push({ label: step.title.trim() || 'Untitled milestone', draft: describeStep(step), saved: 'Not in the saved plan' });
-    else if (!sameSteps([step], [counterpart])) changes.push({ label: counterpart.title.trim() || 'Untitled milestone', draft: describeStep(step), saved: describeStep(counterpart) });
+    if (!counterpart) changes.push({ label: step.title.trim() || 'Untitled checkpoint', draft: describeStep(step), saved: 'Not in the saved plan' });
+    else if (!sameSteps([step], [counterpart])) changes.push({ label: counterpart.title.trim() || 'Untitled checkpoint', draft: describeStep(step), saved: describeStep(counterpart) });
   }
   for (const step of saved) {
-    if (!draftIds.has(step.id)) changes.push({ label: step.title.trim() || 'Untitled milestone', draft: 'Not in your draft', saved: describeStep(step) });
+    if (!draftIds.has(step.id)) changes.push({ label: step.title.trim() || 'Untitled checkpoint', draft: 'Not in your draft', saved: describeStep(step) });
   }
   return changes;
 }

@@ -37,7 +37,7 @@ function ContextRing({ milestones, size = 24, currentIndex, label, className, ..
     >
       {arcs.map((arc) => (
         <g data-kind={ring.arcs.length ? arc.kind : "ahead"} key={arc.index}>
-          <title>{ring.arcs.length ? arc.label : "No milestones planned"}</title>
+          <title>{ring.arcs.length ? arc.label : "No checkpoints planned"}</title>
           {arc.kind === "done" ? (
             <path className={`ring-arc ring-tone-${arc.tone}`} d={arc.d} />
           ) : (

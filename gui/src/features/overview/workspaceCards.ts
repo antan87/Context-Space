@@ -1,7 +1,9 @@
 import { harnessName } from '../../components/icons/harnessNames.js';
 import type { LiveSessions } from '../chat/liveSessions.js';
 import type { Feature } from '../../types.js';
-import { stepsDone, type PlanFileStep } from '../plan/planFile.js';
+import { focusOf } from '../plan/focus.js';
+import { PLAN_READ_ERROR, planFocusLine, workspacePlanProgress, type PlanProgressInput } from '../plan/planLabels.js';
+import type { PlanFileView } from '../plan/planFile.js';
 import type { WorkspacePlaces } from '../workspace-shell/workspacePlaces.js';
 
 const MAX_CARDS = 6;
@@ -34,44 +36,21 @@ export function lastOpenedText(openedAt: number, now: number): string {
   return `Last opened ${opened.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`;
 }
 
-type PlanSteps = { checkpoints: readonly { steps: PlanFileStep[] }[]; steps: PlanFileStep[] };
-
-export function workspacePlanSteps(plan: PlanSteps): PlanFileStep[] {
-  return [...plan.checkpoints.flatMap(({ steps }) => steps), ...plan.steps];
+export function workspaceHappening(plan: Pick<PlanFileView, 'checkpoints' | 'steps' | 'now' | 'changes'>, clock?: number) {
+  return planFocusLine(plan, focusOf(plan, undefined, clock));
 }
 
-export function workspacePlanProgress(plan: PlanSteps) {
-  const { done, total } = stepsDone({ steps: workspacePlanSteps(plan) });
-  const checkpoints = plan.checkpoints.length;
-  const text = total ? `${done} of ${total} ${total === 1 ? 'step' : 'steps'} done`
-    // A plan of checkpoints without steps yet is still a plan.
-    : checkpoints ? `${checkpoints} ${checkpoints === 1 ? 'checkpoint' : 'checkpoints'}, no steps yet` : 'No plan yet';
-  return { done, total, text };
+export function workspaceChips(questions: number): Array<{ tone: 'info'; text: string }> {
+  return questions > 0 ? [{ tone: 'info', text: `${questions} ${questions === 1 ? 'question' : 'questions'} for you` }] : [];
 }
 
-export function workspaceHappening(steps: readonly PlanFileStep[], nowKey?: string) {
-  const current = steps.find((step) => !step.done && step.key === nowKey);
-  if (current) return { label: 'Now', step: current.text };
-  const next = steps.find((step) => !step.done);
-  return next ? { label: 'Next up', step: next.text } : undefined;
-}
-
-/** "All N checkpoints done" only when nothing in the plan is still open, so it never sits beside an open step. */
-export function workspaceChips(questions: number, checkpoints: readonly { done: boolean }[], openSteps: number) {
-  const chips: Array<{ tone: 'info' | 'success'; text: string }> = [];
-  if (questions > 0) chips.push({ tone: 'info', text: `${questions} ${questions === 1 ? 'question' : 'questions'} for you` });
-  if (openSteps === 0 && checkpoints.length > 0 && checkpoints.every(({ done }) => done)) {
-    chips.push({ tone: 'success', text: checkpoints.length === 1 ? '1 checkpoint done' : `All ${checkpoints.length} checkpoints done` });
-  }
-  return chips;
-}
-
-export function workspaceStatusLine(plan: PlanSteps | undefined, { error, questions, question, live, chatOpen }: {
+export function workspaceStatusLine(plan: PlanProgressInput | undefined, { error, questions, question, live, chatOpen, inlineWorkingProgress = true }: {
   error?: boolean;
   questions?: number;
   question?: string;
   live?: LiveSessions;
   chatOpen?: boolean;
+  inlineWorkingProgress?: boolean;
 } = {}): string {
   const progress = plan && workspacePlanProgress(plan);
   if (questions === 1 && question) return `Waiting for you: ${question}`;
@@ -80,13 +59,13 @@ export function workspaceStatusLine(plan: PlanSteps | undefined, { error, questi
   }
   if (live?.state === 'working') {
     const who = live.targets.map(target => target === 'claude' ? 'Claude' : harnessName(target)).join(' and ') || 'AI';
-    return progress?.total
-      ? `${who} working · ${progress.done} of ${progress.total} ${progress.total === 1 ? 'step' : 'steps'}`
+    return inlineWorkingProgress && progress && progress.total > 0
+      ? `${who} working · ${progress.text}`
       : `${who} working`;
   }
-  if (error) return 'Could not read the plan';
+  if (error) return PLAN_READ_ERROR;
   if (live?.state === 'idle') return 'Chat open';
   if (live?.state === 'closing') return 'Session closing';
-  if (chatOpen && (!progress || (!progress.total && !plan?.checkpoints.length))) return 'Chat open';
+  if (chatOpen && !progress?.total) return 'Chat open';
   return progress?.text ?? 'No plan yet';
 }

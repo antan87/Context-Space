@@ -346,11 +346,11 @@ export function areaStory(area: BoardArea, options: AreaStoryOptions = {}): Area
   const groups: StoryGroup[] = [];
   const add = (id: StoryGroupId, title: string, entries: StoryEntry[]) => { if (entries.length > 0) groups.push({ id, title, entries }); };
 
-  // Why this Area exists: the checkpoint's own lines, its outcome and its check
+  // About this card: the checkpoint's own lines, its outcome and its check
   const hasCheck = area.kind === 'checkpoint' && area.check !== undefined && !area.data.done;
   if (area.detail || area.outcome || hasCheck) {
-    add('why', 'Why this Area exists', [{
-      id: WHY_ENTRY, group: 'why', kind: 'why', state: 'why', title: 'Why this Area exists', items: [],
+    add('why', 'About this card', [{
+      id: WHY_ENTRY, group: 'why', kind: 'why', state: 'why', title: 'About this card', items: [],
       ...(area.detail ? { detail: area.detail } : {}),
       ...(area.outcome ? { outcome: area.outcome } : {}),
       meta: [area.detail ? 'in the plan' : '', area.outcome ? 'its outcome' : '', hasCheck ? 'a check' : ''].filter(Boolean).join(' · '),

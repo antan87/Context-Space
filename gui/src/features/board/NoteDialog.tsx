@@ -314,7 +314,7 @@ export function NoteDialog({
     const theirPinned = Boolean(current.pinned);
     if (theirArea !== area) {
       const label = theirArea ? (areas.find((a) => a.id === theirArea)?.title ?? theirArea) : 'None';
-      notes.push(`Area: ${label}`);
+      notes.push(`Card: ${label}`);
     }
     if (theirStep !== step) {
       const allSteps = areas.flatMap((a) => a.steps ?? []);
@@ -359,7 +359,7 @@ export function NoteDialog({
           <DialogDescription className="text-[13px] text-muted-foreground">
             {isEdit
               ? 'Update the note content, formatting, or pinned status.'
-              : 'Add a calm note to the canvas for markdown documentation, ideas, or links.'}
+              : 'A note on the Board: ideas, links or anything to remember.'}
           </DialogDescription>
         </DialogHeader>
 
@@ -459,6 +459,7 @@ export function NoteDialog({
                   Body
                 </label>
                 <div className="flex items-center gap-1">
+                  <span className="text-xs text-muted-foreground">Font</span>
                   <Button
                     type="button"
                     size="xs"
@@ -507,7 +508,7 @@ export function NoteDialog({
                     setSameAsTheirs(false);
                     setBody(value);
                   }}
-                  placeholder="Write Markdown, lists, notes, or links..."
+                  placeholder="Ideas, lists or links…"
                   maxLength={4000}
                   readOnly={isSubmitting}
                   rows={5}
@@ -516,7 +517,7 @@ export function NoteDialog({
               )}
 
               <div className="flex items-center justify-between text-[12.5px] text-muted-foreground">
-                <span>Markdown supported</span>
+                <span>Lists, links and <strong className="font-semibold">bold</strong> work</span>
                 <span className="tabular-nums">{body.length}/4000</span>
               </div>
             </div>
@@ -529,7 +530,7 @@ export function NoteDialog({
                     htmlFor={areaId}
                     className="text-[13px] font-medium text-foreground"
                   >
-                    Area
+                    Attach to
                   </label>
                   <select
                     id={areaId}
@@ -539,7 +540,7 @@ export function NoteDialog({
                     className="block h-8.5 w-full rounded-lg border border-input bg-background px-2.5 text-[13px] text-foreground outline-none focus-visible:border-ring focus-visible:ring-[2px] focus-visible:ring-ring/20"
                   >
                     {areaMissing && (
-                      <option value={area}>(Removed area)</option>
+                      <option value={area}>(Removed card)</option>
                     )}
                     {areas.map((a) => (
                       <option key={a.id} value={a.id}>
@@ -567,7 +568,7 @@ export function NoteDialog({
                     disabled={isSubmitting || (availableSteps.length === 0 && !step)}
                     className="block h-8.5 w-full rounded-lg border border-input bg-background px-2.5 text-[13px] text-foreground outline-none disabled:opacity-60 focus-visible:border-ring focus-visible:ring-[2px] focus-visible:ring-ring/20"
                   >
-                    <option value="">(None / General Area)</option>
+                    <option value="">No step</option>
                     {stepMissing && (
                       <option value={step}>(Removed step)</option>
                     )}

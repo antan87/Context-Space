@@ -153,6 +153,15 @@ describe('affected e2e specs', () => {
     }
   });
 
+  it('selects plan terminology coverage from the Board, Home and reader', () => {
+    for (const file of [
+      'board/BoardNowLine.tsx', 'board/NoteDialog.tsx', 'board/AssignmentCard.tsx',
+      'overview/workspaceCards.ts', 'documents/DocumentsPage.tsx',
+    ]) {
+      expect(getAffectedSpecs([`gui/src/features/${file}`]), file).toContain('e2e/one-word-plan.spec.ts');
+    }
+  });
+
   it('selects workspace switching coverage for place memory and its router hook', () => {
     for (const name of ['workspacePlaces', 'useWorkspacePlaces']) {
       const specs = getAffectedSpecs(['gui/src/features/workspace-shell/' + name + '.ts']);

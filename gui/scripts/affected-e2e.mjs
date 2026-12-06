@@ -188,7 +188,10 @@ const CODE_WINDOW_SPECS = [
   'e2e/chat-dock.spec.ts',
 ];
 
+const ONE_WORD_PLAN_SPEC = 'e2e/one-word-plan.spec.ts';
+
 const NOW_LINE_SPECS = [
+  ONE_WORD_PLAN_SPEC,
   'e2e/board-now-line.spec.ts',
   'e2e/board-database.spec.ts',
   'e2e/board-knowledge.spec.ts',
@@ -527,7 +530,7 @@ const FOLDER_ROWS = [
     folder: `src/${file.replace(/\.tsx?$/, '')}`,
     path: `gui/src/${file}`,
     bareNames: [path.basename(file).replace(/\.tsx?$/, ''), path.basename(file)],
-    specs: ['e2e/dashboard.spec.ts', 'e2e/one-word-names.spec.ts'],
+    specs: ['e2e/dashboard.spec.ts', 'e2e/one-word-names.spec.ts', ONE_WORD_PLAN_SPEC],
     safety: 'The Overview: workspace cards, the questions list and changes to review; covered by the Overview spec.',
   })),
   ...['workspacePlaces', 'useWorkspacePlaces'].map((name) => ({
@@ -685,6 +688,7 @@ const FOLDER_ROWS = [
     path: 'gui/src/features/board/AssignmentCard.tsx',
     bareNames: ['AssignmentCard', 'AssignmentCard.tsx'],
     specs: [
+      ONE_WORD_PLAN_SPEC,
       'e2e/board-assignment.spec.ts',
       'e2e/board-overview.spec.ts',
       'e2e/board-overview-split.spec.ts',
@@ -774,7 +778,7 @@ const FOLDER_ROWS = [
     folder: 'src/features/board/NoteDialog',
     path: 'gui/src/features/board/NoteDialog.tsx',
     bareNames: ['NoteDialog', 'NoteDialog.tsx'],
-    specs: ['e2e/board-notes.spec.ts', 'e2e/board-area.spec.ts', 'e2e/board-area-view.spec.ts'],
+    specs: [ONE_WORD_PLAN_SPEC, 'e2e/board-notes.spec.ts', 'e2e/board-area.spec.ts', 'e2e/board-area-view.spec.ts'],
     safety: 'Note creation and edit modal; verified by board-notes.spec.ts, board-area.spec.ts, and board-area-view.spec.ts.',
   },
 
@@ -1021,6 +1025,7 @@ const FOLDER_ROWS = [
     path: 'gui/src/features/documents/DocumentsPage.tsx',
     bareNames: ['DocumentsPage', 'DocumentsPage.tsx'],
     specs: [
+      ONE_WORD_PLAN_SPEC,
       'e2e/coherent-artifacts.spec.ts',
       'e2e/one-word-files.spec.ts',
       'e2e/documents-page.spec.ts',

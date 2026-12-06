@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PlanFileView } from '../plan/planFile.js';
+import { workspaceHappening } from '../overview/workspaceCards.js';
 import { focusOf } from '../plan/focus.js';
 import type { WhatsNewView } from '../plan/whatsNew.js';
 import { parseKnowledge } from '../knowledge/knowledgeEntries.js';
@@ -24,7 +25,7 @@ const news = (over: Partial<WhatsNewView> = {}): WhatsNewView => ({
 });
 const partsFor = (p: PlanFileView, n?: WhatsNewView) => {
   const areas = buildBoardAreas({ plan: p, board, news: n });
-  return { areas, parts: nowLineParts({ focus: focusOf(p), areas, news: n }) };
+  return { areas, parts: nowLineParts({ plan: p, focus: focusOf(p), areas, news: n }) };
 };
 
 describe('nowLineParts', () => {
@@ -39,13 +40,13 @@ describe('nowLineParts', () => {
     expect(parts.who).toBeUndefined();
   });
 
-  it('says Last worked on with the open checkpoint where work last happened and its first open step, with no one named', () => {
+  it('says Next up for the first open step in the recent checkpoint, with no one named', () => {
     const recentPlan: PlanFileView = {
       ...plan(null),
       changes: [{ at: iso(4), by: 'claude', action: 'added', kind: 'step', key: 'c', text: 'F2: the Code window' }],
     };
     const { areas, parts } = partsFor(recentPlan);
-    expect(parts).toMatchObject({ word: 'Last worked on', text: 'F2: the Code window', area: 'Second checkpoint' });
+    expect(parts).toMatchObject({ word: 'Next up', text: 'F2: the Code window', area: 'Second checkpoint' });
     expect(parts.who).toBeUndefined();
     expect(nowLineTarget(areas, focusOf(recentPlan))).toEqual({ areaId: 'checkpoint:two', nodeId: 'row:step:c' });
   });
@@ -56,9 +57,58 @@ describe('nowLineParts', () => {
     expect(partsFor(plan(null), news({ empty: true })).parts).toMatchObject({ waiting: 0, news: 0 });
   });
 
-  it('has no word when nothing is open', () => {
-    const done = { ...plan(null), checkpoints: [] };
-    expect(nowLineParts({ focus: focusOf(done), areas: [] })).toMatchObject({ word: null, text: '' });
+  it('agrees on noPlan across Board and Home', () => {
+    const empty = { ...plan(null), checkpoints: [] };
+    expect(workspaceHappening(empty)).toMatchObject({ label: 'No plan yet' });
+    expect(partsFor(empty).parts).toMatchObject({ word: null, label: 'No plan yet' });
+  });
+
+  it('reports a failed plan read as unavailable on the Board', () => {
+    const parts = nowLineParts({ planError: true, focus: null, areas: [] });
+    expect(parts).toMatchObject({ word: null, label: 'Could not read the plan', canJump: false });
+  });
+
+  it('says All done only when the plan has no open checkpoints or steps', () => {
+    const complete = {
+      ...plan(null),
+      checkpoints: plan(null).checkpoints.map(checkpoint => ({
+        ...checkpoint,
+        done: true,
+        steps: checkpoint.steps.map(step => ({ ...step, done: true })),
+      })),
+    };
+    expect(partsFor(complete).parts).toMatchObject({ label: 'All done', canJump: false });
+    expect(partsFor({ ...complete, steps: [{ key: 'loose', text: 'Tidy up the loose ends', done: false }] }).parts)
+      .toMatchObject({ label: 'Next up: Tidy up the loose ends' });
+
+    const reopenedStep = { ...plan(null), checkpoints: plan(null).checkpoints.map(checkpoint => ({ ...checkpoint, done: true })) };
+    expect(partsFor(reopenedStep).parts).toMatchObject({ label: 'Next up: F1: first step', canJump: false });
+  });
+
+  it('does not present a checkpoint without steps as the next step', () => {
+    const emptyCheckpoint = { ...plan(null), checkpoints: [{ ...plan(null).checkpoints[0]!, steps: [] }] };
+    expect(partsFor(emptyCheckpoint).parts).toMatchObject({ word: 'Next up', text: 'First checkpoint · no steps yet' });
+  });
+
+  it.each(['awaitingTick', 'emptyFirst'])('names what the focused checkpoint needs in %s', (state) => {
+    const finished = { key: 'done', title: 'Done one', done: true, steps: [{ key: 'old', text: 'Old', done: true }], decisions: [] };
+    const awaitingTick = { key: 'load', title: 'Load reports', done: false, steps: [{ key: 'read', text: 'Read rows', done: true }], decisions: [] };
+    const empty = { key: 'import', title: 'Plan the import', done: false, steps: [], decisions: [] };
+    const csv = { key: 'csv', text: 'Write the CSV', done: false };
+    const exporting = {
+      key: 'export', title: 'Export reports', done: false, decisions: [],
+      steps: state === 'awaitingTick' ? [csv, { key: 'send', text: 'Send the file', done: false }] : [csv],
+    };
+    const reviewPlan = { ...plan(null), checkpoints: [...(state === 'awaitingTick' ? [awaitingTick] : [finished, empty]), exporting] };
+    const { areas, parts } = partsFor(reviewPlan);
+    const text = state === 'awaitingTick' ? 'finish Load reports · its steps are done' : 'Plan the import · no steps yet';
+    const label = `Next up: ${text}`;
+    expect.soft(parts).toMatchObject({ word: 'Next up', text, label });
+    expect.soft(workspaceHappening(reviewPlan)).toMatchObject({ label });
+    expect(nowLineTarget(areas, focusOf(reviewPlan))).toEqual({
+      areaId: state === 'awaitingTick' ? 'checkpoint:load' : 'checkpoint:import',
+      nodeId: null,
+    });
   });
 
   it('formats the What\'s new accessible label with singular and plural counts', () => {

@@ -72,7 +72,7 @@ describe('stripState', () => {
     const allCheckpoints = facts([milestone('a', 'done'), milestone('b', 'done')]);
     expect(stripState(allCheckpoints, true)).toEqual({ tone: 'idle', label: 'Checkpoints done' });
     expect(factsLine(allCheckpoints, true)).toEqual([]);
-    expect(factsLine(facts([milestone('a', 'done'), milestone('b', 'upcoming')]), true)).toEqual(['1 of 2 done']);
+    expect(factsLine(facts([milestone('a', 'done'), milestone('b', 'upcoming')]), true)).toEqual(['1 of 2 checkpoints done']);
   });
 
   it('does not call an old failure a failing check once the code has changed since', () => {
@@ -95,12 +95,12 @@ describe('factsLine', () => {
       changes: { repos: [], files: 7, additions: 10, deletions: 2 },
       verification: { status: 'pass', freshness: 'fresh' },
     }));
-    expect(line).toEqual(['1 of 3 done', '2 questions', '7 files changed', 'checks passed']);
+    expect(line).toEqual(['1 of 3 checkpoints done', '2 questions', '7 files changed', 'checks passed']);
   });
 
   it('uses the singular for one, and leaves out zeros and checks that never ran', () => {
     expect(factsLine(facts([milestone('a', 'upcoming')], { openQuestions: [question()], changes: { repos: [], files: 1, additions: 1, deletions: 0 } })))
-      .toEqual(['0 of 1 done', '1 question', '1 file changed']);
+      .toEqual(['0 of 1 checkpoint done', '1 question', '1 file changed']);
     expect(factsLine(facts([]))).toEqual([]);
   });
 

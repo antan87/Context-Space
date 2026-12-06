@@ -1,7 +1,5 @@
 /**
- * The one answer to "what is the focus": the step being worked on and the checkpoint it serves. Every part of the app that says
- * Now, Last worked on, or Next up (the Now line, the Area pill, the Now row, the header chip, the chat's progress line, and the
- * Area the board puts the work-in-progress things in) reads it here.
+ * The shared choice of the focused checkpoint and step. The Board also uses it to place work in progress.
  *
  * Someone says which step they work on (`ctxspace plan now`, the app's "Work on this now"): that is `source: 'set'`, and only
  * that is called Now. Without it, or when it is older than a day, the app checks where work last happened in `plan.changes`

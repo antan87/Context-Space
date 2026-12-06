@@ -104,7 +104,7 @@ function Detail({ text, title }: { text: string; title: string }) {
 }
 
 const PILL: Record<StoryEntry['state'], { text: string; variant: 'success' | 'outline' | 'warning' | 'secondary' }> = {
-  why: { text: 'About this Area', variant: 'outline' },
+  why: { text: 'About this card', variant: 'outline' },
   waiting: { text: 'Waits for you', variant: 'warning' },
   current: { text: 'Now', variant: 'secondary' },
   next: { text: 'Open', variant: 'outline' },
@@ -249,7 +249,7 @@ function AreaProgress({ entries }: { entries: StoryEntry[] }) {
   const done = steps.filter((entry) => entry.done).length;
   const all = done === steps.length;
   return <div className="flex shrink-0 items-center gap-3 border-b border-border/60 px-4 py-2">
-    <span role="progressbar" aria-label="Area progress" aria-valuemin={0} aria-valuemax={steps.length} aria-valuenow={done}
+    <span role="progressbar" aria-label="Step progress" aria-valuemin={0} aria-valuemax={steps.length} aria-valuenow={done}
       aria-valuetext={`${done} of ${steps.length} steps done`}
       className="block h-1.5 min-w-16 max-w-[480px] flex-1 overflow-hidden rounded-full bg-muted">
       <span className={cn('block h-full rounded-full', all ? 'bg-success' : 'bg-primary')} style={{ width: `${(done / steps.length) * 100}%` }} />
@@ -497,7 +497,7 @@ export function AreaStoryPanel({ area, story, kept, keptId, onKeep, width, revea
     ? <StoryStep key={viewKey} stepSectionRef={stepSectionRef} area={area} entry={shown} width={Math.max(0, (narrow ? width - 24 : width - STORY_LIST_WIDTH - 48))} peeking={shown.id !== keptId} back={back} files={files} choices={choices} choose={choose} />
     : <div className="p-6 text-[13px] text-muted-foreground">
       {back}
-      <h2 tabIndex={-1} data-row-fallback>Nothing in this Area yet.</h2>
+      <h2 tabIndex={-1} data-row-fallback>Nothing here yet.</h2>
       <p>Add a step or a note from the header.</p>
     </div>;
 
@@ -505,7 +505,7 @@ export function AreaStoryPanel({ area, story, kept, keptId, onKeep, width, revea
     <div ref={storyRef} data-area-story data-columns={narrow ? 1 : 2} className="absolute inset-0 flex min-h-0 flex-col bg-background">
       <AreaProgress entries={story.entries} />
       <div className={cn('grid min-h-0 min-w-0 flex-1', narrow ? 'grid-cols-1' : 'grid-cols-[320px_minmax(0,1fr)]')}>
-        {showList && <nav aria-label="Steps of this Area" className={cn('min-h-0 overflow-y-auto px-2 pb-6 pt-1', !narrow && 'border-r border-border/60')}
+        {showList && <nav aria-label="Steps" className={cn('min-h-0 overflow-y-auto px-2 pb-6 pt-1', !narrow && 'border-r border-border/60')}
           onMouseLeave={() => setPeek(null)}
           onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setPeek(null); }}>
           <div className={cn(narrow && 'mx-auto max-w-[760px]')}>

@@ -7,6 +7,7 @@
 
 import type { MilestoneFact, OpenQuestion, ProgressFacts, ScreenEvent, SessionAssistant, WorkGuidance } from '../../types';
 import type { RingMilestone } from './ringGeometry';
+import { checkpointProgressText, checkpointReadyToFinish } from '../plan/planLabels.js';
 import { focusText, type Focus } from '../plan/focus';
 
 export type NextEvent = Extract<ScreenEvent, { event: 'next' }>;
@@ -68,7 +69,7 @@ export function factsLine(facts: ProgressFacts, openWork = false): string[] {
   const out: string[] = [];
   // "7 of 7 done" beside an open Next up reads as a contradiction; the chip already says the checkpoints are done.
   const allCheckpointsDone = facts.counts.total > 0 && facts.counts.done === facts.counts.total;
-  if (!unavailable(facts, 'milestones') && facts.counts.total > 0 && !(openWork && allCheckpointsDone)) out.push(`${facts.counts.done} of ${facts.counts.total} done`);
+  if (!unavailable(facts, 'milestones') && facts.counts.total > 0 && !(openWork && allCheckpointsDone)) out.push(checkpointProgressText(facts.counts.done, facts.counts.total));
   if (!unavailable(facts, 'questions') && facts.openQuestions.length > 0) out.push(plural(facts.openQuestions.length, 'question'));
   if (!unavailable(facts, 'changes') && facts.changes.files > 0) out.push(`${plural(facts.changes.files, 'file')} changed`);
   if (!unavailable(facts, 'verification')) {
@@ -170,7 +171,7 @@ export function latestNext(events: readonly ScreenEvent[]): NextEvent | undefine
  * then the AI's own suggestion, then whatever the facts say is the obvious step.
  * Returns null when nothing is left to do, so the button is not shown at all.
  */
-export function nextAction(facts: ProgressFacts, suggestion?: NextEvent, focus?: Focus | null): NextAction | null {
+export function nextAction(facts: ProgressFacts, suggestion?: NextEvent, focus?: Focus | null, allowLifecycleFallback = true): NextAction | null {
   const question = facts.openQuestions[0];
   if (question && !unavailable(facts, 'questions')) {
     return { kind: 'panel', section: 'open', label: 'Answer the question', reason: clip(question.message, 140) };
@@ -197,10 +198,17 @@ export function nextAction(facts: ProgressFacts, suggestion?: NextEvent, focus?:
   // What the strip says the work is on (the plan's focus) is where Continue goes; the lifecycle's milestones answer only where the plan has nothing open
   const where = focusText(focus);
   if (focus && where) {
+    if (checkpointReadyToFinish(focus)) {
+      return {
+        kind: 'prompt', source: 'facts', label: `Finish '${where}'`, reason: 'Its steps are done.',
+        prompt: `Finish "${where}": its steps are done. Run its check and tick it.`,
+      };
+    }
     return focus.source === 'set'
       ? { kind: 'prompt', source: 'facts', label: `Continue "${where}"`, reason: 'It is what the work is on.', prompt: `Continue with "${where}".` }
       : { kind: 'prompt', source: 'facts', label: `Start "${where}"`, reason: focus.source === 'recent' ? 'It is next up where work last happened.' : 'It is next up in the plan.', prompt: `Start "${where}".` };
   }
+  if (!allowLifecycleFallback) return null;
   const underway = facts.milestones.find((milestone) => milestone.id === facts.currentMilestoneId && milestone.state === 'in_progress')
     ?? facts.milestones.find((milestone) => milestone.state === 'in_progress');
   if (underway) {

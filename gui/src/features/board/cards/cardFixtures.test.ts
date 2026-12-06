@@ -25,8 +25,8 @@ describe('card fixtures', () => {
   it('still makes the same nodes: the data, the sizes and the reading id of every golden card', () => {
     const nodes = baseFixtures(FIXED_NOW).map((fixture) => [fixture.key, fixture.kind, fixture.props.id, fixture.props.type, fixture.props.data, fixture.props.width, fixture.props.height, fixture.reading]);
     // The hash of the nodes as the golden test wrote them inline before they moved here. Change it only with the snapshots.
-    // AS1: the three step headers left (the steps are read as a story); this is the old hash of the other 41, unchanged.
-    expect(createHash('sha256').update(JSON.stringify(nodes)).digest('hex')).toBe('c2d17038392c9b443ab35dd7fe99bf34a7cf4571319696cbbd90c0c1ebf3ebd7');
+    // The snapshots use "Completed checkpoint" for the completed card's title.
+    expect(createHash('sha256').update(JSON.stringify(nodes)).digest('hex')).toBe('3fdaf9e8f483cde596ecdc6bb1a2e19218feac9baf3b370d0604427c6dd96686');
   });
 
   it('dates every fixture from the clock it is given: the golden test\'s fixed one gives its old times', () => {

@@ -159,7 +159,7 @@ describe('the index lists an answer under its Area as well as under Questions', 
   it('keeps them under Questions in the category mode, without listing them twice', () => {
     const sections = buildBoardNav(areas, { mode: 'category' });
     expect(sections.find((section) => section.title === 'Questions')!.items).toHaveLength(2);
-    expect(sections.find((section) => section.title === 'Areas')!.items.map((item) => item.areaId)).toEqual(['checkpoint:one', 'checkpoint:two']);
+    expect(sections.find((section) => section.title === 'Cards')!.items.map((item) => item.areaId)).toEqual(['checkpoint:one', 'checkpoint:two']);
   });
 });
 

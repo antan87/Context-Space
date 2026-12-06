@@ -13,7 +13,7 @@ describe('ContextRing', () => {
   it('is one labelled image sized as asked, in the logo\'s 200 unit box', () => {
     const html = render([{ state: 'done' }, { state: 'upcoming' }], { size: 28 });
     expect(html).toContain('role="img"');
-    expect(html).toContain('aria-label="1 of 2 milestones done"');
+    expect(html).toContain('aria-label="1 of 2 checkpoints done"');
     expect(html).toContain('width="28"');
     expect(html).toContain('height="28"');
     expect(html).toContain('viewBox="0 0 200 200"');
@@ -32,7 +32,7 @@ describe('ContextRing', () => {
     expect(html).toContain('ring-reopened');
     expect(html).toContain('ring-blocked');
     expect(count(html, 'ring-ahead')).toBe(2);
-    expect(html).toContain('aria-label="0 of 2 milestones done, 1 reopened, 1 blocked"');
+    expect(html).toContain('aria-label="0 of 2 checkpoints done, 1 reopened, 1 blocked"');
   });
 
   it('shows a partial arc by its real fraction, and an active arc without inventing one', () => {
@@ -52,10 +52,10 @@ describe('ContextRing', () => {
 
   it('keeps the logo\'s shape with one dim arc, and says so, when nothing is planned', () => {
     const html = render([]);
-    expect(html).toContain('aria-label="No milestones planned"');
+    expect(html).toContain('aria-label="No checkpoints planned"');
     expect(count(html, '<path')).toBe(1);
     expect(html).toContain('ring-ahead');
-    expect(html).toContain('<title>No milestones planned</title>');
+    expect(html).toContain('<title>No checkpoints planned</title>');
     expect(html).not.toContain('ring-sun');
   });
 

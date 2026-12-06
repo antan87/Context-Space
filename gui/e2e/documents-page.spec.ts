@@ -2258,7 +2258,7 @@ test.describe('Documents page authoring and editing (DC2)', () => {
 
     const reader = docs.locator('[data-documents-reader]');
     await expect(reader.getByRole('button', { name: 'Edit document' })).toHaveCount(0);
-    await expect(reader.getByTestId('reader-readonly-reason')).toContainText('Managed on the Board database — edit steps on the Board.');
+    await expect(reader.getByTestId('reader-readonly-reason')).toHaveText('Edit the plan on the Board');
 
     // Archived workspace hides all creation/upload/edit controls
     await store.install(page, 'old');

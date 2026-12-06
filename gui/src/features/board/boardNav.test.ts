@@ -260,7 +260,7 @@ describe('buildBoardNav', () => {
       const titles = sections.map((s) => s.title);
       expect(titles).toEqual([
         'Waiting for you',
-        'Areas',
+        'Cards',
         'Pictures & pages',
         'Documents',
         'Notes',
@@ -442,7 +442,7 @@ describe('buildBoardNav', () => {
       expect(sections).toHaveLength(1);
       expect(sections[0].items[0].id).toBe('stepin:checkpoint:empty');
       expect(sections[0].items[0].nodeId).toBeNull();
-      expect(sections[0].items[0].subtitle).toBe('Step into area');
+      expect(sections[0].items[0].subtitle).toBe('Open card');
     });
 
     it('shows matched step title and subtitle when an area matches by step and has no matching child cards', () => {
@@ -482,7 +482,7 @@ describe('buildBoardNav', () => {
       expect(sections[0].id).toBe('area:checkpoint:queue');
       expect(sections[0].items).toHaveLength(1);
       expect(sections[0].items[0].title).toBe('Spin up celery worker pool');
-      expect(sections[0].items[0].subtitle).toBe('Matched step · Step into area');
+      expect(sections[0].items[0].subtitle).toBe('Matched step · Open card');
     });
 
     it('shows area title match subtitle when an area matches by title without child matches', () => {
@@ -515,7 +515,7 @@ describe('buildBoardNav', () => {
 
       const sections = buildBoardNav([areaWithNoChildren], { mode: 'area', query: 'Processing' });
       expect(sections).toHaveLength(1);
-      expect(sections[0].items[0].subtitle).toBe('Matched area title · Step into area');
+      expect(sections[0].items[0].subtitle).toBe('Matched card title · Open card');
     });
   });
 });

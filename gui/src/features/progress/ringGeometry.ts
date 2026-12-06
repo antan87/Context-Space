@@ -1,3 +1,5 @@
+import { checkpointProgressText } from '../plan/planLabels.js';
+
 /**
  * Geometry for the Context Ring: the ContextSpace logo's open C cut into one arc
  * per milestone. Pure, so it can be tested without a DOM. The component only
@@ -119,7 +121,7 @@ export function buildRing(
       d: arcPath(from, from - span),
       tone: count === 1 ? 3 : Math.round((index / (count - 1)) * (RING_TONES - 1)),
       ...(kind === 'partial' ? { litFraction: clamp01(milestone.progress!) } : {}),
-      label: `${milestone.title ?? `Milestone ${index + 1}`}: ${STATE_WORDS[milestone.state]}`,
+      label: `${milestone.title ?? `Checkpoint ${index + 1}`}: ${STATE_WORDS[milestone.state]}`,
     };
   });
 
@@ -141,9 +143,9 @@ export function buildRing(
 
 /** A sentence for screen readers: the counts that matter, with zero counts left out. */
 export function describeRing(milestones: readonly RingMilestone[]): string {
-  if (milestones.length === 0) return 'No milestones planned';
+  if (milestones.length === 0) return 'No checkpoints planned';
   const count = (state: RingMilestoneState) => milestones.filter((m) => m.state === state).length;
-  const parts = [`${count('done')} of ${milestones.length} milestones done`];
+  const parts = [checkpointProgressText(count('done'), milestones.length)];
   for (const state of ['reopened', 'in_progress', 'blocked'] as const) {
     if (count(state)) parts.push(`${count(state)} ${STATE_WORDS[state]}`);
   }

@@ -230,11 +230,11 @@ describe('the index', () => {
 
   it('lists answers under Questions, not under Areas, and finds them by their words', () => {
     const sections = buildBoardNav(areas, { mode: 'category' });
-    expect(sections.map((section) => section.title)).toEqual(['Areas', 'Questions']);
+    expect(sections.map((section) => section.title)).toEqual(['Cards', 'Questions']);
     const questions = sections.find((section) => section.title === 'Questions')!;
     expect(questions.items).toHaveLength(1);
     expect(questions.items[0]).toMatchObject({ areaId: 'question:explain/a.md', title: 'How do we enforce security?', subtitle: '2 parts · 2 code blocks · 1 picture · Out of date · 1 copy' });
-    expect(sections.find((section) => section.title === 'Areas')!.items.map((item) => item.areaId)).toEqual(['checkpoint:cp']);
+    expect(sections.find((section) => section.title === 'Cards')!.items.map((item) => item.areaId)).toEqual(['checkpoint:cp']);
     // By the question, the short answer and the name of a part
     for (const query of ['security', 'checked first', 'sign-in']) {
       expect(buildBoardNav(areas, { mode: 'category', query }).some((section) => section.title === 'Questions'), query).toBe(true);

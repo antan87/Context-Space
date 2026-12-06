@@ -144,7 +144,7 @@ async function setup(page: Page, size: { width: number; height: number }, split 
 }
 
 const story = (page: Page) => board(page).locator('[data-area-story]');
-const list = (page: Page) => story(page).getByRole('navigation', { name: 'Steps of this Area' });
+const list = (page: Page) => story(page).getByRole('navigation', { name: 'Steps' });
 const entry = (page: Page, id: string) => story(page).locator(`[data-story-entry="${id}"]`);
 const shownHeading = (page: Page) => story(page).locator('[data-story-step] > header > h2');
 const step = (key: string) => `row:step:${key}`;
@@ -162,7 +162,7 @@ for (const size of SIZES) {
     test('lists the steps by group with counts, whole titles and one quiet line each, and arrives on the next open step', async ({ page }) => {
       await expect(story(page)).toHaveAttribute('data-columns', String(size.columns));
       const heads = await list(page).locator('[role="group"] > div:first-child').allInnerTexts();
-      expect(heads.map((text) => text.replace(/\s+/g, ' ').trim())).toEqual(['Why this Area exists 1', 'Waits for you 1', 'Open steps 4', 'Just finished 1']);
+      expect(heads.map((text) => text.replace(/\s+/g, ' ').trim())).toEqual(['About this card 1', 'Waits for you 1', 'Open steps 4', 'Just finished 1']);
       await expect(list(page).getByRole('button', { name: 'Done earlier' })).toHaveAttribute('aria-expanded', 'false');
       // The whole title, never cut, wrapping to at most 3 lines; its short code beside it
       const finished = entry(page, step(S.db4b));
@@ -310,7 +310,7 @@ for (const { title, done, total } of [
     await expect(story(page).getByText(`${done} of ${total} steps done`, { exact: true })).toBeVisible();
     await expect.soft(story(page).getByRole('navigation', { name: 'Area step rail' })).toHaveCount(0);
     await expect.soft(story(page).locator('[data-story-rail-entry]')).toHaveCount(0);
-    const progress = story(page).getByRole('progressbar', { name: 'Area progress' });
+    const progress = story(page).getByRole('progressbar', { name: 'Step progress' });
     await expect(progress).toBeVisible();
     await expect(progress).toHaveAttribute('aria-valuenow', String(done));
     await expect(progress).toHaveAttribute('aria-valuemax', String(total));

@@ -60,12 +60,13 @@ test.describe('Overview workspace cards', () => {
     await expect.poll(() => planRequests.includes('work-0')).toBe(true);
     expect(new Set(planRequests).size).toBeLessThan(items.length);
     const first = cards.getByRole('link').first();
-    // Both checkpoints are ticked but two steps are still open: no "All 2 checkpoints done" beside them.
-    await expect(first).toHaveAccessibleName('Workspace 0, Waiting for you · 1 question, 1 of 3 steps done, 1 question for you');
-    await expect(first).not.toContainText('checkpoints done');
-    await expect(first.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '1');
-    await expect(first.getByRole('progressbar')).toHaveAttribute('aria-valuemax', '3');
-    await expect(first).toContainText('Now · Check the exported rows');
+    await expect.soft(first).toHaveAccessibleName('Workspace 0, Waiting for you · 1 question, 2 of 2 checkpoints done, 1 of 3 steps, 1 question for you');
+    const bar = first.getByRole('progressbar');
+    await expect.soft(bar.locator('xpath=preceding-sibling::*[1]')).toHaveText('2 of 2 checkpoints done', { useInnerText: true });
+    await expect(first.getByText('2 of 2 checkpoints done', { exact: true })).toBeVisible();
+    await expect.soft(bar).toHaveAttribute('aria-valuenow', '2');
+    await expect(bar).toHaveAttribute('aria-valuemax', '2');
+    await expect(first).toContainText('Now: Check the exported rows');
     await expect(first).toContainText('Last opened 16:51');
     await expect(first).toContainText('Track invoice exports');
     await expect(first).not.toContainText('This second line');
@@ -116,12 +117,12 @@ test.describe('Overview workspace cards', () => {
     await page.goto('/#/guide');
     const rows = page.getByRole('region', { name: 'Workspace list' }).getByRole('link');
     await expect(rows).toHaveCount(items.length);
-    await expect(rows.first()).toContainText('0 of 1 step done');
+    await expect(rows.first().getByText('0 of 1 step', { exact: true })).toBeVisible();
     const last = rows.last();
     const id = await last.getAttribute('data-sidebar-workspace');
     expect(reads).not.toContain(id);
     await last.scrollIntoViewIfNeeded();
-    await expect(last).toContainText('0 of 1 step done');
+    await expect(last.getByText('0 of 1 step', { exact: true })).toBeVisible();
     expect(reads).toContain(id);
 
     const cadenceProbe = reads.filter(read => read === id).length;
@@ -174,8 +175,8 @@ test.describe('Overview workspace cards', () => {
       await expect(cards.getByRole('link', { name: /^Workspace 5/ })).toContainText('No plan yet');
       await expect(page.getByRole('region', { name: 'Questions for you' })).toContainText('Nothing waits for your answer.');
       finishPlan();
-      await expect(loading).toContainText('0 of 1 step done');
-      await expect(loading).toContainText('Next up · Confirm the results');
+      await expect(loading).toContainText('0 of 1 step');
+      await expect(loading).toContainText('Next up: Confirm the results');
       await expect(cards.getByRole('link', { name: /^Workspace 6/ })).toContainText('Could not read the plan', { timeout: 15_000 });
       await expect(cards.getByText('Could not read the plan')).toHaveCount(1);
     } finally {
@@ -284,7 +285,7 @@ test.describe('Redesigned ContextSpace shell', () => {
     },
   });
 
-  test('ov1: keeps workspace attribution, question actions, finished work and changes to review', async ({ page }, testInfo) => {
+  test('ov1: keeps workspace attribution, question actions, finished work and changes to review', async ({ page }) => {
     const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
     const asked: string[] = [];
     const answered: unknown[] = [];
@@ -349,7 +350,6 @@ test.describe('Redesigned ContextSpace shell', () => {
     await expect(page.getByRole('region', { name: 'Overview totals' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: /Open workspace/ })).toHaveCount(0);
     await expect(page.getByText('Assistant launchers')).toHaveCount(0);
-    await page.screenshot({ path: testInfo.outputPath('overview-needs-you.png'), fullPage: true });
 
     await question.getByRole('button', { name: 'Yes, all of them' }).click();
     const box = question.getByRole('textbox', { name: 'Your answer to Should archived reports be exported?' });
