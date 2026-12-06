@@ -101,6 +101,7 @@ describe('deriveWorkspaceSummary', () => {
     expect(deriveWorkspaceSummary({ ...input, verification: ready([{ ...passing, verifiedAt: undefined }]) }).verification).toBe('unknown');
     expect(deriveWorkspaceSummary({ ...input, changes: ready([{ ...changes([])[0], error: 'unreadable' }]) }).verification).toBe('unknown');
     expect(deriveWorkspaceSummary({ ...input, verification: ready([]) }).verification).toBe('idle');
+    expect(deriveWorkspaceSummary({ ...input, verification: ready([]), changes: { state: 'error' } }).verification).toBe('idle');
   });
 
   it('still offers a rerun when the latest test failed', () => {

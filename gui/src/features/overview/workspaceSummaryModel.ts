@@ -99,11 +99,10 @@ export function summaryRepositories(input: Pick<SummaryInput, 'repos' | 'changes
       ? repoTest(proofs.get(name), files) : { state: input.verification.state };
     return { name, path, count: dataOf(files)?.length ?? null, changes: files.state, test };
   });
-  const sources = [input.changes.state, input.verification.state, ...repos.map(repo => repo.changes)];
   const verification = repos.some(repo => repo.test.state === 'failed') ? 'fail'
     : repos.some(repo => repo.test.state === 'stale') ? 'stale'
-      : sources.includes('error') || repos.some(repo => repo.test.state === 'unknown') ? 'unknown'
-        : sources.includes('loading') ? 'loading'
+      : input.verification.state === 'error' || repos.some(repo => repo.test.state === 'error' || repo.test.state === 'unknown') ? 'unknown'
+        : input.verification.state === 'loading' || repos.some(repo => repo.test.state === 'loading') ? 'loading'
           : repos.length === 0 || repos.some(repo => repo.test.state === 'untested') ? 'idle'
             : 'pass';
   return { repos, verification } as const;

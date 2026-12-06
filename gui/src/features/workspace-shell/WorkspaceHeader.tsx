@@ -137,7 +137,7 @@ export function WorkspaceHeader({ workspaceId, className, title, branchName, mod
                 : status === 'fail' ? <AlertCircle aria-hidden="true" size={14} />
                   : status === 'running' ? <Loader2 aria-hidden="true" size={14} className="animate-spin" />
                     : <Circle aria-hidden="true" size={14} />}
-              <span className={(status === 'stale' || status === 'unknown' || status === 'idle') && showVerificationLabel ? 'sr-only lg:not-sr-only lg:whitespace-nowrap lg:text-xs' : 'sr-only'}>{verificationText(verification)}</span>
+              <span className={(status === 'stale' || status === 'unknown') && showVerificationLabel ? 'sr-only lg:not-sr-only lg:whitespace-nowrap lg:text-xs' : 'sr-only'}>{verificationText(verification)}</span>
             </Link>
           )}
           {actions}

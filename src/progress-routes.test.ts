@@ -101,13 +101,22 @@ describe('GET /api/workspace/:id/lifecycle', () => {
     const object = path.join(gitDir, 'objects', blob.slice(0, 2), blob.slice(2));
     await fs.utimes(object, 1000, 1000);
     const objectTime = (await fs.stat(object)).mtimeMs;
-    const indexBytes = await fs.readFile(index);
-    const indexTime = (await fs.stat(index)).mtimeMs;
+    const snapshotFile = async (filePath: string) => {
+      const handle = await fs.open(filePath, 'r');
+      try {
+        const [{ mtimeMs }, bytes] = await Promise.all([handle.stat(), handle.readFile()]);
+        return { mtimeMs, bytes };
+      } finally {
+        await handle.close();
+      }
+    };
+    const indexBefore = await snapshotFile(index);
     const touchTime = Date.now() / 1000 + 5;
     await fs.utimes(tracked, touchTime, touchTime);
     await expectFreshness({ freshness: 'fresh' });
-    expect.soft(await fs.readFile(index)).toEqual(indexBytes);
-    expect.soft((await fs.stat(index)).mtimeMs).toBe(indexTime);
+    const indexAfter = await snapshotFile(index);
+    expect.soft(indexAfter.bytes).toEqual(indexBefore.bytes);
+    expect.soft(indexAfter.mtimeMs).toBe(indexBefore.mtimeMs);
     expect.soft((await fs.stat(object)).mtimeMs).toBe(objectTime);
 
     await git('update-index', '--split-index');

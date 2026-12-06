@@ -356,9 +356,16 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
   });
   const headerVerification = summaryRepositories({ repos: selected?.repos ?? [], changes: summaryChanges, verification: summaryVerification }).verification;
   const reportStatus = lifecycleQuery.isError ? undefined : lifecycleData?.report?.overallStatus;
-  // Older reports can record an aggregate failure without listing individual results.
+  const hasRepoProofs = Boolean(lifecycleData?.repoVerifications?.length || lifecycleData?.report?.repos?.length);
+  // Older reports can record an aggregate pass or failure without listing per-repo proofs.
   const aggregateFailed = reportStatus === 'fail' || reportStatus === 'timeout';
-  const headerStatus = aggregateFailed ? 'fail' : headerVerification;
+  const aggregatePassed = !hasRepoProofs && (reportStatus === 'pass' || reportStatus === 'pass_dirty');
+  const rawHeaderStatus = aggregateFailed ? 'fail' : aggregatePassed ? 'pass' : headerVerification;
+  // On Overview, hide the header check while loading and report a failed /lifecycle read explicitly.
+  // On other workspace tabs, keep the quiet "Not checked yet" icon until a lifecycle payload arrives.
+  const headerStatus = subTab !== 'overview' && !lifecycleData && (rawHeaderStatus === 'loading' || rawHeaderStatus === 'unknown')
+    ? 'idle'
+    : rawHeaderStatus;
   const visitedSections = workspaceMemory(visitedByWorkspace, selected?.branchName ?? '', () => new Set<WorkspaceSection>());
   visitedSections.add(subTab);
 
