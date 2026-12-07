@@ -1,7 +1,8 @@
 /**
  * @module commands/create
  * The main "create workspace" command — the core NexusFlow workflow.
- * Mirrors and enhances the user's existing Create-Workspace.ps1 script.
+ * Supports both interactive guided setup and fully non-interactive flag-driven creation,
+ * including repo-less workspaces (plan, knowledge, documents, and chat only).
  */
 
 import chalk from 'chalk';
@@ -13,7 +14,12 @@ import { confirm, input, select } from '@inquirer/prompts';
 
 import { loadConfig } from '../core/config.js';
 import { scanForRepos } from '../core/scanner.js';
-import { createWorkspace, resolveRepoInfos } from '../core/workspace.js';
+import {
+  assertSafeWorkspaceTarget,
+  createWorkspace,
+  resolveRepoInfos,
+  WorkspaceTargetConflictError,
+} from '../core/workspace.js';
 import { generateContextFiles } from '../generators/index.js';
 import { analyzeAllRepos } from '../analyzers/index.js';
 import { detectAIAssistants } from '../utils/detect-ai.js';
@@ -35,39 +41,122 @@ import {
   promptSelectSkills,
 } from '../utils/prompts.js';
 import { createNewRepo } from '../core/new-repo.js';
-import { loadProjects, slugifyProjectName } from '../core/projects.js';
+import { loadProjects } from '../core/projects.js';
 import { getAllSkills, saveWorkspaceSkillsConfig } from '../utils/skills-catalog.js';
-import type { AIAssistant, Feature, Project, RepoSelection, WorkspaceContext, WorkspaceMode } from '../types.js';
+import type { AIAssistant, Feature, Project, RepoInfo, RepoSelection, WorkspaceContext, WorkspaceMode } from '../types.js';
 import { suggestWorkflow } from '../utils/workflow-advisor.js';
 import { getWorkflowTemplates, saveWorkflowTemplate } from '../utils/workflows.js';
 import { BRAND_NAME, CLI_NAME } from '../core/constants.js';
 import { offerBackupRemote } from './backup-offer.js';
 import { groupFolderNote } from '../utils/workspace-folders.js';
+import { assertInteractiveTty, type TtyStreams } from '../utils/interactive-tty.js';
+import { resolveAndDedupeRepoSpecs, validateAndDedupeRepoPaths } from '../utils/repo-resolver.js';
+import { validateWorkspaceId } from '../utils/git.js';
+import { defaultWorkspaceHarnesses, HARNESS_IDS } from '../harnesses/registry.js';
+
+const CREATE_NON_INTERACTIVE_HINT = `${CLI_NAME} create --branch <name> [--repos <a,b> | --project <id>] [--mode worktree|in-place] [--description "..."] --yes`;
 
 /**
- * Executes the full "create workspace" flow:
- * 1. Pick a registered project (or ad-hoc repos)
+ * Executes the "create workspace" flow (interactive or non-interactive):
+ * 1. Pick a registered project, ad-hoc repos, or start with no repos
  * 2. Pick a work mode (isolated worktree vs in-place)
- * 3. Branch / workspace name
- * 4. Feature description
- * 5. Assistant selection
- * 6. Create the workspace (worktrees only in worktree mode)
- * 7. Generate AI context files
- * 8. Optionally open in editor
+ * 3. Branch / workspace name & description
+ * 4. Assistant, strategy, and skills selection
+ * 5. Create the workspace (worktrees only in worktree mode when repos are included)
+ * 6. Generate AI context files
+ * 7. Optionally open in editor / start assistant session (skipped with --no-open or --yes)
  */
 export interface CreateCommandOptions {
   quick?: boolean;
   flow?: 'quick-fix' | 'feature' | 'epic';
   mode?: WorkspaceMode;
+  project?: string;
+  repos?: string[] | string;
+  branch?: string;
+  description?: string;
+  assistants?: string[] | string;
   strategy?: string;
+  skills?: string[] | string;
   tag?: string[] | string;
   org?: string;
+  yes?: boolean;
+  /** Commander sets `open: false` when `--no-open` is passed. */
+  open?: boolean;
+  /** Test seam for TTY detection; defaults to process.stdin / process.stdout. */
+  tty?: TtyStreams;
+}
+
+/** Splits space-separated and comma-separated CLI list flags into deduplicated non-empty items. */
+export function parseListOption(raw: string[] | string | undefined, options: { preserveAbsolute?: boolean } = {}): string[] {
+  if (raw === undefined) return [];
+  const items = Array.isArray(raw) ? raw : [raw];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of items) {
+    const rawStr = String(item);
+    if (options.preserveAbsolute && path.isAbsolute(rawStr) && !rawStr.includes(',')) {
+      if (rawStr.trim() && !seen.has(rawStr)) {
+        seen.add(rawStr);
+        out.push(rawStr);
+      }
+      continue;
+    }
+    for (const part of rawStr.split(',')) {
+      const value = options.preserveAbsolute && path.isAbsolute(part) ? part : part.trim();
+      if (!value.trim() || seen.has(value)) continue;
+      seen.add(value);
+      out.push(value);
+    }
+  }
+  return out;
 }
 
 export async function createCommand(options: CreateCommandOptions = {}): Promise<void> {
   if (options.flow && !['quick-fix', 'feature', 'epic'].includes(options.flow)) {
     throw new Error('Flow must be quick-fix, feature, or epic.');
   }
+  if (options.quick && options.flow && options.flow !== 'quick-fix') {
+    throw new Error(`Cannot combine --quick with --flow ${options.flow}. Pass either --quick or --flow <preset>.`);
+  }
+  if (options.mode !== undefined && options.mode !== 'worktree' && options.mode !== 'in-place') {
+    throw new Error('Mode must be worktree or in-place.');
+  }
+  if (options.project !== undefined && options.repos !== undefined) {
+    throw new Error('Pass either --project or --repos, not both.');
+  }
+
+  const nonInteractive = Boolean(options.yes);
+  const noOpen = options.open === false || nonInteractive;
+  const requireTty = () => assertInteractiveTty(CREATE_NON_INTERACTIVE_HINT, options.tty);
+
+  if (nonInteractive && !options.branch?.trim()) {
+    throw new Error(
+      `--branch <name> is required with --yes (non-interactive mode). Example:\n  ${CREATE_NON_INTERACTIVE_HINT}`,
+    );
+  }
+  if (!nonInteractive) {
+    // Enforce interactive terminal requirements upfront before scanning, fetching, or writing anything.
+    requireTty();
+  }
+
+  // Validate explicit assistant IDs upfront before creating anything.
+  const knownAssistants = new Set<string>(HARNESS_IDS);
+  let explicitAssistants: AIAssistant[] | undefined;
+  if (options.assistants !== undefined) {
+    const parsed = parseListOption(options.assistants).map((a) => a.toLowerCase());
+    if (parsed.length === 1 && parsed[0] === 'none') {
+      explicitAssistants = [];
+    } else if (parsed.length === 0) {
+      throw new Error(`--assistants cannot be empty (pass "none" for no assistants, or choose from: ${HARNESS_IDS.join(', ')}).`);
+    } else {
+      const unknown = parsed.filter((a) => !knownAssistants.has(a));
+      if (unknown.length > 0) {
+        throw new Error(`Unknown assistant(s): ${unknown.join(', ')}. Available: ${HARNESS_IDS.join(', ')}.`);
+      }
+      explicitAssistants = parsed as AIAssistant[];
+    }
+  }
+
   console.log(
     chalk.bold.cyan(`\n🚀 ${BRAND_NAME} — Start Work\n`),
   );
@@ -79,7 +168,23 @@ export async function createCommand(options: CreateCommandOptions = {}): Promise
   // ── 0. Project selection (when a registry exists) ───────────────────
   const projects = await loadProjects({ quiet: true });
   let project: Project | null = null;
-  if (projects.length > 0) {
+  if (options.project !== undefined) {
+    const wanted = options.project.trim();
+    if (!wanted) {
+      throw new Error('--project cannot be empty.');
+    }
+    const matched = projects.find(
+      (p) => p.id === wanted || p.name.toLowerCase() === wanted.toLowerCase(),
+    );
+    if (!matched) {
+      const available = projects.length > 0
+        ? ` Available: ${projects.map((p) => p.id).join(', ')}.`
+        : ' No projects are registered yet.';
+      throw new Error(`Project "${wanted}" not found.${available}`);
+    }
+    project = matched;
+  } else if (options.repos === undefined && !nonInteractive && projects.length > 0) {
+    requireTty();
     const choice = await select({
       message: 'Start from a project?',
       choices: [
@@ -87,48 +192,90 @@ export async function createCommand(options: CreateCommandOptions = {}): Promise
           name: `${p.name} ${chalk.dim(`(${p.repos.map((r) => path.basename(r.path)).join(', ')})`)}`,
           value: p.id,
         })),
-        { name: 'Ad-hoc — pick repos manually', value: '' },
+        { name: 'Ad-hoc — pick repos manually (or start with none)', value: '' },
       ],
     });
     project = choice ? projects.find((p) => p.id === choice) ?? null : null;
   }
 
   // ── 1. Work mode ─────────────────────────────────────────────────────
-  const mode: WorkspaceMode = options.mode ?? (isQuick ? 'in-place' : isEpic ? 'worktree' : await select({
-    message: 'How do you want to work?',
-    choices: [
-      {
-        name: 'In-place — directly in the source repos (fastest start; ideal for bug fixes and quick tweaks)',
-        value: 'in-place' as WorkspaceMode,
-      },
-      {
-        name: 'Isolated worktrees — a feature branch and worktree per repo (ideal for isolated features & epics)',
-        value: 'worktree' as WorkspaceMode,
-      },
-    ],
-  }));
+  let mode: WorkspaceMode;
+  if (options.mode) {
+    mode = options.mode;
+  } else if (isQuick) {
+    mode = 'in-place';
+  } else if (isEpic) {
+    mode = 'worktree';
+  } else if (nonInteractive) {
+    mode = 'worktree';
+  } else {
+    requireTty();
+    mode = await select({
+      message: 'How do you want to work?',
+      choices: [
+        {
+          name: 'In-place — directly in the source repos (fastest start; ideal for bug fixes and quick tweaks)',
+          value: 'in-place' as WorkspaceMode,
+        },
+        {
+          name: 'Isolated worktrees — a feature branch and worktree per repo (ideal for isolated features & epics)',
+          value: 'worktree' as WorkspaceMode,
+        },
+      ],
+    });
+  }
   const inPlace = mode === 'in-place';
 
   // ── 2. Identity: feature branch, or a plain name for in-place ───────
   let branchName = '';
   let workspaceId = '';
-  if (inPlace) {
+  if (options.branch !== undefined) {
+    const validated = validateWorkspaceId(options.branch, mode);
+    workspaceId = validated.workspaceId;
+    branchName = validated.branchName;
+  } else if (inPlace) {
+    requireTty();
     const workspaceName = await input({
       message: 'Workspace name:',
-      validate: (value) =>
-        slugifyProjectName(value).length > 0 || 'Name needs at least one letter or digit',
+      validate: (value) => {
+        try {
+          validateWorkspaceId(value, 'in-place');
+          return true;
+        } catch (error) {
+          return error instanceof Error ? error.message : 'Invalid workspace name';
+        }
+      },
     });
-    workspaceId = slugifyProjectName(workspaceName);
-    branchName = workspaceId; // populated for display/back-compat; no branch is created
+    const validated = validateWorkspaceId(workspaceName, 'in-place');
+    workspaceId = validated.workspaceId;
+    branchName = validated.branchName; // populated for display/back-compat; no branch is created
   } else {
-    branchName = await promptBranchName();
-    workspaceId = branchName;
+    requireTty();
+    const rawBranch = await promptBranchName();
+    const validated = validateWorkspaceId(rawBranch, 'worktree');
+    branchName = validated.branchName;
+    workspaceId = validated.workspaceId;
   }
 
-  // ── 2.1. Feature description ─────────────────────────────────────────
-  const description = isQuick ? 'Quick bug fix or tweak' : await promptDescription();
+  const workspacePath = await assertSafeWorkspaceTarget(
+    config.workspacesDir,
+    path.resolve(config.workspacesDir, workspaceId),
+  );
 
-  // ── 3-4. Repos: from the project, or scanned and picked ad hoc ───────
+  // ── 2.1. Feature description ─────────────────────────────────────────
+  let description: string;
+  if (options.description !== undefined) {
+    description = options.description.trim();
+  } else if (isQuick) {
+    description = 'Quick bug fix or tweak';
+  } else if (nonInteractive) {
+    description = '';
+  } else {
+    requireTty();
+    description = await promptDescription();
+  }
+
+  // ── 3-4. Repos: from --project, --repos, repo-less, or interactive ───
   let selectedRepos: RepoSelection[];
   if (project) {
     // Re-resolve at create time: the registry's defaultBranch is a snapshot
@@ -136,7 +283,8 @@ export async function createCommand(options: CreateCommandOptions = {}): Promise
     // renamed) — basing a new feature branch on it would be silently wrong.
     const projectSpinner = ora(`Validating repositories of ${project.name}...`).start();
     try {
-      selectedRepos = await resolveRepoInfos(project.repos.map((r) => r.path));
+      const validatedPaths = await validateAndDedupeRepoPaths(project.repos.map((r) => r.path));
+      selectedRepos = await resolveRepoInfos(validatedPaths);
       projectSpinner.succeed(`Repos from ${project.name}: ${selectedRepos.map((r) => r.name).join(', ')}`);
     } catch (error) {
       projectSpinner.fail(
@@ -144,24 +292,44 @@ export async function createCommand(options: CreateCommandOptions = {}): Promise
       );
       throw error;
     }
+  } else if (options.repos !== undefined) {
+    const rawSpecs = parseListOption(options.repos, { preserveAbsolute: true });
+    if (rawSpecs.length === 0 || (rawSpecs.length === 1 && rawSpecs[0]!.toLowerCase() === 'none')) {
+      selectedRepos = [];
+    } else {
+      const { paths: resolvedPaths } = await resolveAndDedupeRepoSpecs(rawSpecs, {
+        devDir: config.devDir,
+        scanDepth: config.scanDepth,
+      });
+      const repoSpinner = ora(`Validating ${resolvedPaths.length} repository(ies)...`).start();
+      try {
+        selectedRepos = await resolveRepoInfos(resolvedPaths);
+        repoSpinner.succeed(`Repos: ${selectedRepos.map((r) => r.name).join(', ')}`);
+      } catch (error) {
+        repoSpinner.fail('One or more repositories could not be validated as git repositories.');
+        throw error;
+      }
+    }
+  } else if (nonInteractive) {
+    selectedRepos = [];
   } else {
     const spinner = ora('Scanning for projects...').start();
 
-    let repos;
+    let repos: RepoInfo[];
     try {
       repos = await scanForRepos(config.devDir, config.scanDepth);
-      spinner.succeed(`Found ${chalk.bold(repos.length)} projects in ${config.devDir}`);
+      if (repos.length > 0) {
+        spinner.succeed(`Found ${chalk.bold(repos.length)} projects in ${config.devDir}`);
+      } else {
+        spinner.info(`No git projects found in ${config.devDir} — you can start with no repos and add them later with "${CLI_NAME} add-repo".`);
+      }
     } catch (error) {
       spinner.fail('Failed to scan for projects');
       throw error;
     }
 
-    if (repos.length === 0) {
-      console.log(chalk.yellow('No git projects found. Check your devDir setting.'));
-      return;
-    }
-
-    selectedRepos = await promptSelectRepos(repos);
+    requireTty();
+    selectedRepos = repos.length > 0 ? await promptSelectRepos(repos) : [];
 
     // ── 4.1. Optionally scaffold brand-new projects ─────────────────────
     while (
@@ -182,20 +350,23 @@ export async function createCommand(options: CreateCommandOptions = {}): Promise
       }
     }
 
-    if (selectedRepos.length === 0) {
-      console.log(chalk.yellow('No projects selected. Exiting.'));
-      return;
+    if (selectedRepos.length > 0) {
+      const validatedPaths = await validateAndDedupeRepoPaths(selectedRepos.map((r) => r.path));
+      selectedRepos = await resolveRepoInfos(validatedPaths);
+      console.log(
+        chalk.dim(`  Selected: ${selectedRepos.map((r) => r.name).join(', ')}`),
+      );
+    } else {
+      console.log(
+        chalk.dim(`  Starting with no repositories — add one later with "${CLI_NAME} add-repo <name-or-path>".`),
+      );
     }
-
-    console.log(
-      chalk.dim(`  Selected: ${selectedRepos.map((r) => r.name).join(', ')}`),
-    );
   }
 
   // ── 4.2. Optionally use existing branches per repo (worktree only) ───
-  const branchOverrides = inPlace
+  const branchOverrides = (inPlace || selectedRepos.length === 0 || nonInteractive)
     ? new Map<string, string>()
-    : await promptRepoBranches(selectedRepos, branchName);
+    : (requireTty(), await promptRepoBranches(selectedRepos, branchName));
   for (const repo of selectedRepos) {
     const override = branchOverrides.get(repo.name);
     if (override) {
@@ -205,94 +376,125 @@ export async function createCommand(options: CreateCommandOptions = {}): Promise
   }
 
   // ── 4.3. Check base repository freshness against remote tracking ───
-  const freshnessSpinner = ora('Checking base repository freshness...').start();
-  try {
-    const reposToCheck = selectedRepos.map((r) => ({
-      path: r.path,
-      branch: r.existingBranch ?? r.defaultBranch,
-    }));
-    const freshnessList = await checkReposFreshness(reposToCheck);
-    const behindRepos = freshnessList.filter((f) => f.status === 'behind');
-    // A failed fetch leaves the cached tracking ref: matching it is not a fresh check, so it is listed with that qualifier.
-    const cachedOnly = (f: RepoFreshness): boolean => f.status === 'up-to-date' && f.error !== undefined;
-    const upToDateRepos = freshnessList.filter((f) => f.status === 'up-to-date' && !cachedOnly(f));
-    // Every repo that is neither up to date nor behind (behind is listed with its count), with what is true of it.
-    const otherRepos = freshnessList.filter((f) => (f.status !== 'up-to-date' && f.status !== 'behind') || cachedOnly(f));
-    const printOthers = (): void => {
-      for (const item of otherRepos) {
-        console.log(chalk.dim(`  • ${item.repoName}: ${freshnessWords(item)}`));
-      }
-    };
+  if (selectedRepos.length > 0) {
+    const freshnessSpinner = ora('Checking base repository freshness...').start();
+    try {
+      const reposToCheck = selectedRepos.map((r) => ({
+        path: r.path,
+        branch: r.existingBranch ?? r.defaultBranch,
+      }));
+      const freshnessList = await checkReposFreshness(reposToCheck);
+      const behindRepos = freshnessList.filter((f) => f.status === 'behind');
+      // A failed fetch leaves the cached tracking ref: matching it is not a fresh check, so it is listed with that qualifier.
+      const cachedOnly = (f: RepoFreshness): boolean => f.status === 'up-to-date' && f.error !== undefined;
+      const upToDateRepos = freshnessList.filter((f) => f.status === 'up-to-date' && !cachedOnly(f));
+      // Every repo that is neither up to date nor behind (behind is listed with its count), with what is true of it.
+      const otherRepos = freshnessList.filter((f) => (f.status !== 'up-to-date' && f.status !== 'behind') || cachedOnly(f));
+      const printOthers = (): void => {
+        for (const item of otherRepos) {
+          console.log(chalk.dim(`  • ${item.repoName}: ${freshnessWords(item)}`));
+        }
+      };
 
-    if (behindRepos.length > 0) {
-      freshnessSpinner.warn(
-        `Detected ${behindRepos.length} repository(ies) behind remote tracking:`,
-      );
-      for (const item of behindRepos) {
-        console.log(
-          chalk.yellow(
-            `  • ${item.repoName} (${item.branch}): ${item.behind} commit(s) behind ${item.trackingBranch}`,
-          ),
+      if (behindRepos.length > 0) {
+        freshnessSpinner.warn(
+          `Detected ${behindRepos.length} repository(ies) behind remote tracking:`,
         );
-      }
-      printOthers();
-      const shouldUpdate = await confirm({
-        message: 'Fast-forward clean base branches to latest remote commits before branching?',
-        default: true,
-      });
-      if (shouldUpdate) {
-        const updateSpinner = ora('Fast-forwarding base branches...').start();
-        const updateResults = await fastForwardRepos(
-          behindRepos.map((r) => ({ path: r.repoPath, branch: r.branch })),
-        );
-        for (const res of updateResults) {
-          if (res.success) {
-            console.log(chalk.green(`  ✔ ${res.repoName}: ${res.message}`));
-          } else {
-            console.log(chalk.yellow(`  ⚠ ${res.repoName}: ${res.message}`));
+        for (const item of behindRepos) {
+          console.log(
+            chalk.yellow(
+              `  • ${item.repoName} (${item.branch}): ${item.behind} commit(s) behind ${item.trackingBranch}`,
+            ),
+          );
+        }
+        printOthers();
+        if (!nonInteractive) {
+          requireTty();
+          const shouldUpdate = await confirm({
+            message: 'Fast-forward clean base branches to latest remote commits before branching?',
+            default: true,
+          });
+          if (shouldUpdate) {
+            const updateSpinner = ora('Fast-forwarding base branches...').start();
+            const updateResults = await fastForwardRepos(
+              behindRepos.map((r) => ({ path: r.repoPath, branch: r.branch })),
+            );
+            for (const res of updateResults) {
+              if (res.success) {
+                console.log(chalk.green(`  ✔ ${res.repoName}: ${res.message}`));
+              } else {
+                console.log(chalk.yellow(`  ⚠ ${res.repoName}: ${res.message}`));
+              }
+            }
+            updateSpinner.succeed('Base branches updated.');
           }
         }
-        updateSpinner.succeed('Base branches updated.');
+      } else if (otherRepos.length === 0) {
+        freshnessSpinner.succeed('Base branches are up to date with remote tracking.');
+      } else if (otherRepos.every((f) => !f.hasRemote) && upToDateRepos.length === 0) {
+        freshnessSpinner.info('No remote to compare base branches with:');
+        printOthers();
+      } else if (upToDateRepos.length === 0) {
+        freshnessSpinner.info('No base branch is up to date with remote tracking:');
+        printOthers();
+      } else {
+        freshnessSpinner.info(`Up to date with remote tracking: ${upToDateRepos.map((f) => f.repoName).join(', ')}. Not up to date:`);
+        printOthers();
       }
-    } else if (otherRepos.length === 0) {
-      freshnessSpinner.succeed('Base branches are up to date with remote tracking.');
-    } else if (otherRepos.every((f) => !f.hasRemote) && upToDateRepos.length === 0) {
-      freshnessSpinner.info('No remote to compare base branches with:');
-      printOthers();
-    } else if (upToDateRepos.length === 0) {
-      freshnessSpinner.info('No base branch is up to date with remote tracking:');
-      printOthers();
-    } else {
-      freshnessSpinner.info(`Up to date with remote tracking: ${upToDateRepos.map((f) => f.repoName).join(', ')}. Not up to date:`);
-      printOthers();
+    } catch {
+      freshnessSpinner.stop();
     }
-  } catch {
-    freshnessSpinner.stop();
   }
 
   // ── 5. Detect and select AI assistants ──────────────────────────────
-  const detectedAI = await detectAIAssistants();
-  const selectedAI = (isQuick && config.defaultAssistant)
-    ? [config.defaultAssistant as AIAssistant]
-    : await promptSelectAI(detectedAI);
+  let detectedAI: Awaited<ReturnType<typeof detectAIAssistants>> | null = null;
+  const ensureDetectedAI = async () => {
+    if (!detectedAI) {
+      detectedAI = await detectAIAssistants();
+    }
+    return detectedAI;
+  };
+  let selectedAI: AIAssistant[];
+  if (explicitAssistants !== undefined) {
+    selectedAI = explicitAssistants;
+  } else if (isQuick && config.defaultAssistant) {
+    selectedAI = [config.defaultAssistant as AIAssistant];
+  } else if (nonInteractive) {
+    const installed = (await ensureDetectedAI()).filter((a) => a.detected).map((a) => a.name);
+    if (installed.length > 0) {
+      selectedAI = installed;
+    } else if (config.defaultAssistant) {
+      selectedAI = [config.defaultAssistant as AIAssistant];
+    } else {
+      selectedAI = defaultWorkspaceHarnesses() as AIAssistant[];
+    }
+  } else {
+    requireTty();
+    selectedAI = await promptSelectAI(await ensureDetectedAI());
+  }
 
   // ── 5.5. Suggest workflow strategy ───────────────────────────────
   const templates = await getWorkflowTemplates();
-  let selectedStrategyId = options.strategy;
+  let selectedStrategyId = options.strategy?.trim();
 
   if (!selectedStrategyId) {
     if (isQuick) {
       selectedStrategyId = 'solo-developer';
     } else if (isEpic) {
       selectedStrategyId = 'epic-multi-slice';
+    } else if (nonInteractive) {
+      selectedStrategyId = 'none';
     } else {
+      requireTty();
       selectedStrategyId = await promptSelectStrategy(templates);
     }
   }
 
   let teamworkInstructions = '';
 
-  if (selectedStrategyId === 'auto') {
+  if (selectedStrategyId === 'none') {
+    teamworkInstructions = '';
+  } else if (selectedStrategyId === 'auto') {
     const workflowSpinner = ora('Suggesting teamwork collaboration strategy...').start();
     try {
       const suggestion = await suggestWorkflow(description, selectedRepos);
@@ -304,6 +506,10 @@ export async function createCommand(options: CreateCommandOptions = {}): Promise
       debugLog('workflow-advisor', 'suggestWorkflow', err);
     }
   } else if (selectedStrategyId === 'create_new') {
+    if (nonInteractive) {
+      throw new Error('--strategy create_new requires interactive input. Pass an existing strategy ID, "auto", or "none".');
+    }
+    requireTty();
     const { name, content } = await promptNewStrategy();
     try {
       const newTemplate = await saveWorkflowTemplate(name, content);
@@ -318,28 +524,52 @@ export async function createCommand(options: CreateCommandOptions = {}): Promise
     if (selectedTemplate) {
       teamworkInstructions = selectedTemplate.content;
       console.log(chalk.green(`  ✔ Selected strategy: ${chalk.bold(selectedTemplate.name)}`));
+    } else if (options.strategy !== undefined) {
+      const available = templates.map((t) => t.id);
+      const hint = available.length > 0 ? ` Available: ${available.join(', ')}, auto, none.` : ' Use "auto" or "none".';
+      throw new Error(`Unknown strategy "${selectedStrategyId}".${hint}`);
     }
   }
 
   // ── 5.6. Select Agent Skills to deploy ──────────────────────────────
   let selectedSkills: string[] = [];
-  if (!isQuick) {
+  let skillsExplicitlyChosen = false;
+  if (options.skills !== undefined) {
+    const requested = parseListOption(options.skills);
+    if (requested.length === 0 || (requested.length === 1 && requested[0]!.toLowerCase() === 'none')) {
+      selectedSkills = [];
+    } else {
+      const catalogSkills = (await getAllSkills()).filter((skill) => !skill.source);
+      const validIds = new Set(catalogSkills.map((s) => s.id));
+      const unknown = requested.filter((id) => !validIds.has(id));
+      if (unknown.length > 0) {
+        const available = catalogSkills.map((s) => s.id);
+        const hint = available.length > 0 ? ` Available: ${available.join(', ')}.` : ' No selectable skills are installed.';
+        throw new Error(`Unknown skill(s): ${unknown.join(', ')}.${hint}`);
+      }
+      selectedSkills = requested;
+    }
+    skillsExplicitlyChosen = true;
+    if (selectedSkills.length > 0) {
+      console.log(chalk.green(`  ✔ Selected ${selectedSkills.length} skill(s) to deploy: ${selectedSkills.join(', ')}`));
+    }
+  } else if (nonInteractive) {
+    selectedSkills = [];
+    skillsExplicitlyChosen = !isQuick;
+  } else if (!isQuick) {
+    requireTty();
     // A skill a harness ships is loaded by that harness everywhere; a workspace never copies it.
     const catalogSkills = (await getAllSkills()).filter((skill) => !skill.source);
     selectedSkills = await promptSelectSkills(catalogSkills);
+    skillsExplicitlyChosen = true;
     if (selectedSkills.length > 0) {
       console.log(chalk.green(`  ✔ Selected ${selectedSkills.length} skill(s) to deploy: ${selectedSkills.join(', ')}`));
     }
   }
 
   // ── 6. Create workspace ─────────────────────────────────────────────
-  const explicitTags: string[] = options.tag
-    ? (Array.isArray(options.tag) ? options.tag : [options.tag])
-        .map((t) => String(t).trim().toLowerCase())
-        .filter(Boolean)
-    : [];
+  const explicitTags: string[] = parseListOption(options.tag).map((t) => t.toLowerCase());
 
-  const workspacePath = path.join(config.workspacesDir, workspaceId);
   const feature: Feature = {
     id: workspaceId,
     flowType: isQuick ? 'quick' : isEpic ? 'epic' : options.flow === 'feature' ? 'feature' : undefined,
@@ -365,23 +595,17 @@ export async function createCommand(options: CreateCommandOptions = {}): Promise
   }
 
   const wsSpinner = ora(
-    inPlace ? 'Registering workspace...' : 'Creating workspace with git worktrees...',
+    selectedRepos.length === 0
+      ? 'Creating workspace...'
+      : inPlace
+        ? 'Registering workspace...'
+        : 'Creating workspace with git worktrees...',
   ).start();
   try {
     let databaseNote: string | undefined;
     await createWorkspace(feature, selectedRepos, (repoName, index, total) => {
       wsSpinner.text = `Creating worktrees… ${repoName} (${index + 1}/${total})`;
-    }, { onNote: (note) => { databaseNote = note; } });
-
-    // The prompt was answered: save the choice even when it is empty, so the workspace gets only the skills the
-    // prompt named as always included, not the default extras from the analysis.
-    if (!isQuick) {
-      await saveWorkspaceSkillsConfig(workspacePath, {
-        enabledSkills: selectedSkills,
-        enabledAgents: [],
-        enabledCategories: [],
-      });
-    }
+    }, { workspacesDir: config.workspacesDir, onNote: (note) => { databaseNote = note; } });
 
     wsSpinner.succeed(`Workspace created at ${chalk.bold(workspacePath)}`);
     if (databaseNote) console.log(chalk.yellow(`  ${databaseNote}`));
@@ -389,9 +613,31 @@ export async function createCommand(options: CreateCommandOptions = {}): Promise
     wsSpinner.fail('Failed to create workspace');
     const message = error instanceof Error ? error.message : String(error);
     console.error(chalk.red(`  ${message}`));
-    console.log(chalk.dim('  Rolled back the partial workspace.'));
+    if (!(error instanceof WorkspaceTargetConflictError)) {
+      console.log(chalk.dim('  Rolled back the partial workspace.'));
+    }
     process.exitCode = 1;
     return;
+  }
+
+  // The prompt (or --skills) was answered: save the choice even when it is empty, so the workspace gets
+  // only the skills always included, not the default extras from analysis.
+  if (skillsExplicitlyChosen) {
+    try {
+      await saveWorkspaceSkillsConfig(workspacePath, {
+        enabledSkills: selectedSkills,
+        enabledAgents: [],
+        enabledCategories: [],
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.log(
+        chalk.yellow(
+          `\n⚠️  Workspace was created at ${workspacePath}, but saving skills configuration failed (${message}).\n` +
+            `   Run "${CLI_NAME} skill" or "${CLI_NAME} refresh" inside the workspace to retry.`,
+        ),
+      );
+    }
   }
 
   // ── 7-8. Analyze projects & generate context ────────────────────────
@@ -405,8 +651,11 @@ export async function createCommand(options: CreateCommandOptions = {}): Promise
         path: path.join(workspacePath, repo.name),
       }));
   try {
-    console.log(chalk.cyan('\nAnalyzing projects...'));
-    const analysis = await analyzeAllRepos(workspaceRepos);
+    let analysis = new Map();
+    if (workspaceRepos.length > 0) {
+      console.log(chalk.cyan('\nAnalyzing projects...'));
+      analysis = await analyzeAllRepos(workspaceRepos);
+    }
 
     const ctx: WorkspaceContext = { feature, repos: workspaceRepos, analysis };
     console.log(chalk.cyan('\nGenerating AI context files...'));
@@ -421,20 +670,22 @@ export async function createCommand(options: CreateCommandOptions = {}): Promise
     );
   }
 
-
   // ── 8. Open in editor ───────────────────────────────────────────────
-  const detectedEditors = await detectEditors();
-  const editor = await promptSelectEditor(detectedEditors);
+  if (!noOpen) {
+    requireTty();
+    const detectedEditors = await detectEditors();
+    const editor = await promptSelectEditor(detectedEditors);
 
-  if (editor) {
-    const editorSpinner = ora(`Opening in ${editor.name}...`).start();
-    try {
-      await openInEditor(editor.command, workspacePath);
-      editorSpinner.succeed(`Opened in ${editor.name}`);
-    } catch {
-      editorSpinner.warn(
-        `Could not open ${editor.name}. Open manually:\n  ${chalk.dim(`cd "${workspacePath}"`)}`,
-      );
+    if (editor) {
+      const editorSpinner = ora(`Opening in ${editor.name}...`).start();
+      try {
+        await openInEditor(editor.command, workspacePath);
+        editorSpinner.succeed(`Opened in ${editor.name}`);
+      } catch {
+        editorSpinner.warn(
+          `Could not open ${editor.name}. Open manually:\n  ${chalk.dim(`cd "${workspacePath}"`)}`,
+        );
+      }
     }
   }
 
@@ -447,11 +698,15 @@ export async function createCommand(options: CreateCommandOptions = {}): Promise
   if (groupNote) console.log(`  ${chalk.dim(groupNote)}`);
   console.log(
     inPlace
-      ? `  ${chalk.dim('Mode:')}   in-place (working directly in the source repos)`
+      ? `  ${chalk.dim('Mode:')}   in-place (${selectedRepos.length > 0 ? 'working directly in the source repos' : 'no repos yet'})`
       : `  ${chalk.dim('Branch:')} ${branchName}`,
   );
-  console.log(`  ${chalk.dim('Repos:')}  ${selectedRepos.map((r) => r.name).join(', ')}`);
-  console.log(`  ${chalk.dim('AI:')}     ${selectedAI.join(', ')}`);
+  console.log(
+    selectedRepos.length > 0
+      ? `  ${chalk.dim('Repos:')}  ${selectedRepos.map((r) => r.name).join(', ')}`
+      : `  ${chalk.dim('Repos:')}  (none yet — add one later with "${CLI_NAME} add-repo <name-or-path>")`,
+  );
+  console.log(`  ${chalk.dim('AI:')}     ${selectedAI.length > 0 ? selectedAI.join(', ') : '(none)'}`);
 
   console.log(
     `\n  ${chalk.dim('To navigate:')} cd "${workspacePath}"`,
@@ -459,13 +714,13 @@ export async function createCommand(options: CreateCommandOptions = {}): Promise
   console.log();
 
   // The notes written here live only in this folder's git history, so offer a place to keep them.
-  // The quick-fix flow is meant to be fast, so it skips the question.
-  await offerBackupRemote(workspacePath, { skip: isQuick });
+  // Quick-fix and non-interactive/no-open runs skip the question.
+  await offerBackupRemote(workspacePath, { skip: isQuick || noOpen, tty: options.tty });
 
   // ── 9. Start AI Assistant Session ───────────────────────────────────
-  if (selectedAI.length > 0) {
+  if (!noOpen && selectedAI.length > 0) {
     const assistant = selectedAI[0];
-    const detected = detectedAI.find((a) => a.name === assistant);
+    const detected = (await ensureDetectedAI()).find((a) => a.name === assistant);
     const label = detected?.displayName ?? assistant;
     // `command` is the single source of truth for a launchable terminal session
     // (see detect-ai.ts). Some assistants are selectable but not launchable this
@@ -479,6 +734,7 @@ export async function createCommand(options: CreateCommandOptions = {}): Promise
         ),
       );
     } else {
+      requireTty();
       const confirmStart = await confirm({
         message: `Do you want to start a session with ${label} inside the workspace now?`,
         default: true,

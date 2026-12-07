@@ -23,6 +23,7 @@ import { clearCustomDomainRegistrations, registerSampleDomainPacks } from './cor
 import { HARNESSES } from './harnesses/registry.js';
 
 import * as newRepo from './core/new-repo.js';
+import * as gitUtils from './utils/git.js';
 import * as orchestration from './orchestration/index.js';
 import * as sessionFinder from './utils/session-finder.js';
 import { ProviderRegistry } from './agent/ProviderRegistry.js';
@@ -1635,6 +1636,12 @@ describe('Server API Endpoints Unit Tests', () => {
   });
 
   describe('POST /api/workspace', () => {
+    beforeEach(() => {
+      vi.spyOn(gitUtils, 'assertGitRepoRoot').mockImplementation(async (p) => path.resolve(p));
+      vi.spyOn(gitUtils, 'detectDefaultBranch').mockResolvedValue('main');
+      vi.spyOn(workspace, 'assertSafeWorkspaceTarget').mockImplementation(async (_root, target) => path.resolve(target));
+    });
+
     it('should complete workspace creation successfully', async () => {
       vi.spyOn(config, 'loadConfig').mockResolvedValue({
         devDir: '/mock',
@@ -1900,10 +1907,10 @@ describe('Server API Endpoints Unit Tests', () => {
       expect(feature.projectId).toBe('billing');
       expect(feature.name).toBe('My Quick Fix');
       // Repos stay at their source paths — no join(workspacePath, name) remap.
-      expect(feature.repos).toEqual(['/mock/repo-1']);
+      expect(feature.repos).toEqual([path.resolve('/mock/repo-1')]);
       // Analysis also runs against the source repos.
       const analyzed = vi.mocked(analyzers.analyzeAllRepos).mock.calls[0][0];
-      expect(analyzed[0].path).toBe('/mock/repo-1');
+      expect(analyzed[0].path).toBe(path.resolve('/mock/repo-1'));
 
       // The SSE stream reports the in-place step set.
       const streamResponse = await app.request('/api/workspace/create-stream/my-quick-fix');
@@ -1911,6 +1918,228 @@ describe('Server API Endpoints Unit Tests', () => {
       expect(text).toContain('"status":"completed"');
       expect(text).toContain('Register Workspace');
       expect(text).not.toContain('Create Git Worktrees');
+    });
+
+    it('creates a repo-less workspace when repos is omitted or empty and labels the workspace step cleanly', async () => {
+      vi.spyOn(config, 'loadConfig').mockResolvedValue({
+        devDir: '/mock',
+        workspacesDir: '/mock/workspaces',
+        storageProvider: 'local',
+      } as any);
+      vi.spyOn(workspace, 'createWorkspace').mockResolvedValue('/mock/workspaces/repoless-notes');
+      vi.spyOn(analyzers, 'analyzeAllRepos').mockResolvedValue(new Map());
+      vi.spyOn(generators, 'generateContextFiles').mockResolvedValue(undefined);
+
+      const response = await app.request('/api/workspace', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'in-place',
+          name: 'Repoless Notes',
+          description: 'Plan before picking repos',
+        }),
+      });
+
+      expect(response.status).toBe(200);
+      const data = await response.json();
+      expect(data.success).toBe(true);
+      expect(data.jobId).toBe('repoless-notes');
+
+      await new Promise((resolve) => setTimeout(resolve, 50));
+
+      const feature = vi.mocked(workspace.createWorkspace).mock.calls[0][0];
+      expect(feature.repos).toEqual([]);
+      expect(feature.originalRepos).toEqual([]);
+      expect(feature.assistants.length).toBeGreaterThan(0);
+
+      const streamResponse = await app.request('/api/workspace/create-stream/repoless-notes');
+      const text = await streamResponse.text();
+      expect(text).toContain('"status":"completed"');
+      expect(text).toContain('"progress":100');
+      expect(text).toContain('Create Workspace');
+      expect(text).toContain('no repositories yet');
+    });
+
+    it('rejects malformed repos, invalid mode, unknown assistants, duplicate repo names, and unsafe names with 400', async () => {
+      vi.spyOn(config, 'loadConfig').mockResolvedValue({
+        devDir: '/mock',
+        workspacesDir: '/mock/workspaces',
+        storageProvider: 'local',
+      } as any);
+
+      const badPayloads = [
+        { branchName: 'ok', repos: 'not-an-array', assistants: ['claude'] },
+        { branchName: 'ok', repos: { path: '/mock/a' }, assistants: ['claude'] },
+        { branchName: 'ok', repos: ['bad-item'], assistants: ['claude'] },
+        { branchName: 'ok', repos: [{ name: 'repo-1' }], assistants: ['claude'] },
+        { branchName: 'ok', repos: [{ name: 'repo-1', path: '/mock/repo-1', defaultBranch: 'bad branch' }], assistants: ['claude'] },
+        { branchName: 'ok', mode: 'bogus', repos: [], assistants: ['claude'] },
+        { branchName: 'ok', description: 123, repos: [], assistants: ['claude'] },
+        { branchName: 'ok', name: 456, repos: [], assistants: ['claude'] },
+        { branchName: 'ok', repos: [], assistants: 'claude' },
+        { branchName: 'ok', repos: [], assistants: ['unknown-ai'] },
+        { mode: 'in-place', name: 'CON', repos: [], assistants: ['claude'] },
+        { branchName: 'feat/a|b', repos: [], assistants: ['claude'] },
+        {
+          branchName: 'dup-repos',
+          repos: [
+            { name: 'api', path: '/mock/team-a/api' },
+            { name: 'api', path: '/mock/team-b/api' },
+          ],
+          assistants: ['claude'],
+        },
+      ];
+
+      for (const payload of badPayloads) {
+        const res = await app.request('/api/workspace', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        expect(res.status, JSON.stringify(payload)).toBe(400);
+      }
+    });
+
+    it('rejects non-git directories, nested repo subdirectories, and canonical symlink escapes outside devDir', async () => {
+      vi.spyOn(config, 'loadConfig').mockResolvedValue({
+        devDir: '/mock/dev',
+        workspacesDir: '/mock/workspaces',
+        storageProvider: 'local',
+      } as any);
+
+      vi.spyOn(gitUtils, 'assertGitRepoRoot').mockRejectedValueOnce(new Error('Path "/mock/dev/plain" is not a git repository.'));
+      const nonGitRes = await app.request('/api/workspace', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'in-place',
+          name: 'Plain test',
+          repos: [{ name: 'plain', path: '/mock/dev/plain' }],
+          assistants: ['claude'],
+        }),
+      });
+      expect(nonGitRes.status).toBe(400);
+      expect((await nonGitRes.json()).error).toMatch(/not a git repository/i);
+
+      // Symlink under devDir whose canonical Git root resolves outside devDir
+      vi.spyOn(gitUtils, 'assertGitRepoRoot').mockResolvedValueOnce(path.resolve('/outside/secret-repo'));
+      const escapeRes = await app.request('/api/workspace', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          branchName: 'feat/escape-link',
+          repos: [{ name: 'secret-repo', path: '/mock/dev/secret-repo' }],
+          assistants: ['claude'],
+        }),
+      });
+      expect(escapeRes.status).toBe(400);
+    });
+
+    it('reports the persisted workspace path and recovery action if saving skills fails after createWorkspace', async () => {
+      vi.spyOn(config, 'loadConfig').mockResolvedValue({
+        devDir: '/mock',
+        workspacesDir: '/mock/workspaces',
+        storageProvider: 'local',
+      } as any);
+      vi.spyOn(workspace, 'createWorkspace').mockResolvedValue('/mock/workspaces/skills-fail-ws');
+      vi.spyOn(skillsCatalog, 'saveWorkspaceSkillsConfig').mockRejectedValueOnce(new Error('disk full'));
+
+      const response = await app.request('/api/workspace', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          branchName: 'skills-fail-ws',
+          repos: [],
+          assistants: ['claude'],
+          enabledSkills: ['review-pr'],
+        }),
+      });
+      expect(response.status).toBe(200);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+
+      const streamRes = await app.request('/api/workspace/create-stream/skills-fail-ws');
+      const text = await streamRes.text();
+      expect(text).toContain('Workspace was created at');
+      expect(text).toContain('ctxspace refresh');
+    });
+
+    it('streams SSE progress cleanly for workspace IDs containing literal % and /', async () => {
+      vi.spyOn(config, 'loadConfig').mockResolvedValue({
+        devDir: '/mock',
+        workspacesDir: '/mock/workspaces',
+        storageProvider: 'local',
+      } as any);
+      vi.spyOn(workspace, 'createWorkspace').mockImplementation(async (f) => f.workspacePath);
+      vi.spyOn(analyzers, 'analyzeAllRepos').mockResolvedValue(new Map());
+      vi.spyOn(generators, 'generateContextFiles').mockResolvedValue(undefined);
+
+      for (const id of ['progress-100%', 'feat/stream-sub']) {
+        const res = await app.request('/api/workspace', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ branchName: id, repos: [], assistants: ['claude'] }),
+        });
+        expect(res.status, id).toBe(200);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+
+        const streamRes = await app.request(`/api/workspace/create-stream/${encodeURIComponent(id)}`);
+        expect(streamRes.status, id).toBe(200);
+        const text = await streamRes.text();
+        expect(text, id).toContain('"status":"completed"');
+      }
+    });
+
+    it('DELETE /api/workspace/:id decodes once so deleting feat%2Ffoo targets feat%2Ffoo and never feat/foo', async () => {
+      vi.spyOn(config, 'loadConfig').mockResolvedValue({
+        devDir: '/mock/dev',
+        workspacesDir: '/mock/workspaces',
+        storageProvider: 'local',
+      } as any);
+      const deleteSpy = vi.spyOn(workspace, 'deleteWorkspace').mockResolvedValue(undefined);
+
+      const res = await app.request(`/api/workspace/${encodeURIComponent('feat%2Ffoo')}`, { method: 'DELETE' });
+      expect(res.status).toBe(200);
+      expect(deleteSpy).toHaveBeenCalledWith(path.resolve('/mock/workspaces', 'feat%2Ffoo'));
+      expect(deleteSpy).not.toHaveBeenCalledWith(path.resolve('/mock/workspaces', 'feat', 'foo'));
+    });
+
+    it('POST /api/workspace/:id/repo enforces Git-root validation and canonical containment within devDir', async () => {
+      vi.spyOn(config, 'loadConfig').mockResolvedValue({
+        devDir: '/mock/dev',
+        workspacesDir: '/mock/workspaces',
+        storageProvider: 'local',
+      } as any);
+      const addSpy = vi.spyOn(workspace, 'addRepoToWorkspace').mockResolvedValue(undefined);
+
+      // Symlink under devDir resolving outside devDir must be rejected with 400 before addRepoToWorkspace
+      vi.spyOn(gitUtils, 'assertGitRepoRoot').mockResolvedValueOnce(path.resolve('/outside/secret'));
+      const escapeRes = await app.request('/api/workspace/my-ws/repo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ repoPath: '/mock/dev/link-to-secret' }),
+      });
+      expect(escapeRes.status).toBe(400);
+      expect(addSpy).not.toHaveBeenCalled();
+
+      // Non-git folder under devDir must be rejected with 400
+      vi.spyOn(gitUtils, 'assertGitRepoRoot').mockRejectedValueOnce(new Error('Path "/mock/dev/plain" is not a git repository.'));
+      const nonGitRes = await app.request('/api/workspace/my-ws/repo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ repoPath: '/mock/dev/plain' }),
+      });
+      expect(nonGitRes.status).toBe(400);
+      expect(addSpy).not.toHaveBeenCalled();
+
+      // Nonexistent child workspace ID beneath an active parent must return 404 (never walk up to parent)
+      vi.spyOn(workspace, 'loadWorkspaceManifest').mockResolvedValueOnce(null);
+      const missingWsRes = await app.request(`/api/workspace/${encodeURIComponent('parent/nonexistent')}/repo`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ repoPath: '/mock/dev/real-repo' }),
+      });
+      expect(missingWsRes.status).toBe(404);
+      expect(addSpy).not.toHaveBeenCalled();
     });
   });
 

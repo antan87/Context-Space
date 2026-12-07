@@ -8,7 +8,7 @@
  */
 
 import { execa } from 'execa';
-import { detectDefaultBranch } from './git.js';
+import { buildNonInteractiveGitFetch, detectDefaultBranch } from './git.js';
 
 export type FreshnessStatus =
   | 'up-to-date'
@@ -199,10 +199,12 @@ export async function checkRepoFreshness(
   // Run fetch if requested and remote is known
   if (options.fetch !== false && remoteName) {
     try {
-      await execa('git', ['fetch', remoteName], {
+      const { env, configArgs } = await buildNonInteractiveGitFetch(repoPath);
+      await execa('git', [...configArgs, 'fetch', remoteName], {
         cwd: repoPath,
         timeout: options.timeoutMs ?? 10000,
-        env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+        stdin: 'ignore',
+        env,
       });
     } catch (err) {
       fetchFailed = true;
@@ -460,10 +462,12 @@ export async function fastForwardBranch(
       const remoteBranchPart = trackingBranch.slice(rName.length + 1);
 
       try {
-        await execa('git', ['fetch', rName, `${remoteBranchPart}:${branch}`], {
+        const { env, configArgs } = await buildNonInteractiveGitFetch(repoPath);
+        await execa('git', [...configArgs, 'fetch', rName, `${remoteBranchPart}:${branch}`], {
           cwd: repoPath,
           timeout: options.timeoutMs ?? 10000,
-          env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+          stdin: 'ignore',
+          env,
         });
       } catch {
         // If git fetch refuses or network is offline, update ref directly since ancestry is verified

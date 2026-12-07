@@ -556,6 +556,8 @@ describe('buildContextContent', () => {
       const content = await buildContextContent(ctx);
 
       expect(content).toContain('no repositories yet');
+      expect(content).toContain('list_available_repos');
+      expect(content).toContain('ctxspace add-repo');
       expect(content).not.toContain('| Repo |');
       expect(content).not.toContain('Each repo above');
     });

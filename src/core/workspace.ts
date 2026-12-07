@@ -13,19 +13,229 @@ import { execa } from 'execa';
 import type { Feature, RepoInfo, RepoSelection, WorkspaceContext } from '../types.js';
 import { isInPlace, normalizeFeature } from '../utils/feature.js';
 import { createWorktree, removeWorktree } from './worktree.js';
-import { detectDefaultBranch } from '../utils/git.js';
+import {
+  assertGitRepoRoot,
+  canonicalizePath,
+  detectDefaultBranch,
+  MAX_WORKSPACE_ID_SEGMENTS,
+  pathIdentityKey,
+} from '../utils/git.js';
 import { fastForwardRepos } from '../utils/repo-freshness.js';
 import { analyzeAllRepos } from '../analyzers/index.js';
 import { generateContextFiles } from '../generators/index.js';
-import { baseFileExists, deleteWorkspaceFiles } from './storage.js';
-import { PRIMARY_MANIFEST_FILE, LEGACY_MANIFEST_FILE, PRIMARY_KNOWLEDGE_FILE, BRAND_CONFIG } from './constants.js';
-import { atomicWriteFile } from '../resources/fs-safety.js';
+import {
+  baseFileExists,
+  deleteWorkspaceFile,
+  deleteWorkspaceFiles,
+  readWorkspaceFile,
+  writeWorkspaceFile,
+} from './storage.js';
+import { GENERATION_LOCK_FILE } from './generation-lock.js';
+import { PRIMARY_MANIFEST_FILE, LEGACY_MANIFEST_FILE, PRIMARY_KNOWLEDGE_FILE, BRAND_CONFIG, CLI_NAME } from './constants.js';
+import {
+  assertNoLinkedPathComponents,
+  assertPathWithin,
+  atomicWriteFile,
+} from '../resources/fs-safety.js';
 import { assertWorkspaceActive } from './archive-guard.js';
+import { acquireLock } from './locks.js';
+import { HARNESSES } from '../harnesses/registry.js';
 import { migrateWorkspace, type MigrateOptions } from './plan-migrate.js';
 import { readSwitch } from './workspace-db-switch.js';
 
 /** Name of the per-workspace manifest file. */
 const MANIFEST_FILE = PRIMARY_MANIFEST_FILE;
+
+/** Exclusive claim file held inside a workspace directory while it is being created or rolled back. */
+const CREATION_LOCK_FILE = '.contextspace-creating.lock';
+
+/** Cross-process mutex filename coordinating overlapping workspace creation claims under a root. */
+const ROOT_CREATE_MUTEX_FILE = '.contextspace-create.lock';
+
+/**
+ * Thrown when workspace creation is rejected BEFORE claiming or mutating the target directory
+ * (occupied folder, nested under an existing/in-progress workspace, linked path, or concurrent claim).
+ */
+export class WorkspaceTargetConflictError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'WorkspaceTargetConflictError';
+  }
+}
+
+async function hasWorkspaceManifest(dirPath: string): Promise<boolean> {
+  for (const file of [PRIMARY_MANIFEST_FILE, LEGACY_MANIFEST_FILE]) {
+    try {
+      const stat = await fs.lstat(path.join(dirPath, file));
+      if (stat.isFile()) return true;
+    } catch {
+      // Missing manifest is normal for non-workspace directories.
+    }
+  }
+  return false;
+}
+
+async function hasWorkspaceCreationClaim(dirPath: string): Promise<boolean> {
+  try {
+    const stat = await fs.lstat(path.join(dirPath, CREATION_LOCK_FILE));
+    return stat.isFile();
+  } catch {
+    return false;
+  }
+}
+
+async function assertNoAncestorWorkspaceOrClaim(
+  workspacePath: string,
+  workspacesDir?: string,
+): Promise<void> {
+  const stopDir = workspacesDir ? path.resolve(workspacesDir) : null;
+  let current = path.dirname(path.resolve(workspacePath));
+  for (let depth = 0; depth < MAX_WORKSPACE_ID_SEGMENTS; depth++) {
+    if (stopDir && pathIdentityKey(current) === pathIdentityKey(stopDir)) {
+      break;
+    }
+    if (await hasWorkspaceCreationClaim(current)) {
+      throw new WorkspaceTargetConflictError(
+        `Cannot create workspace inside "${current}" because a parent workspace is currently being created there. Choose another name.`,
+      );
+    }
+    if (await hasWorkspaceManifest(current)) {
+      throw new WorkspaceTargetConflictError(
+        `Cannot create workspace inside existing workspace "${current}" (workspaces cannot be nested). Choose another name.`,
+      );
+    }
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+}
+
+/**
+ * Verifies that a target workspace path is strictly inside `workspacesDir`, contains no
+ * symlink/junction path components below `workspacesDir`, and is not nested inside an
+ * existing or in-progress workspace.
+ */
+export async function assertSafeWorkspaceTarget(
+  workspacesDir: string,
+  workspacePath: string,
+): Promise<string> {
+  const root = path.resolve(workspacesDir);
+  const target = assertPathWithin(root, workspacePath);
+  if (pathIdentityKey(target) === pathIdentityKey(root)) {
+    throw new WorkspaceTargetConflictError(
+      `Workspace path "${workspacePath}" cannot be the workspaces root itself.`,
+    );
+  }
+  try {
+    await fs.lstat(root);
+    await assertNoLinkedPathComponents(root, target);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+      throw error;
+    }
+  }
+  await assertNoAncestorWorkspaceOrClaim(target, root);
+  return target;
+}
+
+/**
+ * Coordinates cross-process creation claims for overlapping paths (identical targets and
+ * parent/child pairs like `team` vs `team/task`) and atomically claims `workspacePath`
+ * with an exclusive lock file held through completion or rollback.
+ */
+async function claimWorkspaceDir(
+  feature: Feature,
+  workspacesDir?: string,
+): Promise<{ lockPath: string; lockRoot: string }> {
+  const workspacePath = path.resolve(feature.workspacePath);
+  const lockRoot = workspacesDir ? path.resolve(workspacesDir) : path.dirname(workspacePath);
+  try {
+    await fs.mkdir(lockRoot, { recursive: true });
+  } catch (error) {
+    throw new WorkspaceTargetConflictError(error instanceof Error ? error.message : String(error));
+  }
+
+  let releaseRootMutex: () => Promise<void>;
+  try {
+    releaseRootMutex = await acquireLock(path.join(lockRoot, ROOT_CREATE_MUTEX_FILE), {
+      staleMs: 60_000,
+      timeoutMs: 30_000,
+      timeoutMessage: 'Another workspace creation is currently claiming a target path.',
+    });
+  } catch (error) {
+    throw new WorkspaceTargetConflictError(error instanceof Error ? error.message : String(error));
+  }
+
+  try {
+    if (workspacesDir) {
+      await assertSafeWorkspaceTarget(workspacesDir, workspacePath);
+    } else {
+      await assertNoAncestorWorkspaceOrClaim(workspacePath);
+    }
+
+    await fs.mkdir(path.dirname(workspacePath), { recursive: true });
+    if (workspacesDir) {
+      await assertNoLinkedPathComponents(path.resolve(workspacesDir), workspacePath);
+    }
+
+    try {
+      await fs.mkdir(workspacePath);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code !== 'EEXIST') {
+        throw error;
+      }
+      const stat = await fs.lstat(workspacePath);
+      if (stat.isSymbolicLink() || !stat.isDirectory()) {
+        throw new WorkspaceTargetConflictError(
+          `Workspace path already exists and is not a regular directory: ${workspacePath}.`,
+        );
+      }
+      const existing = await fs.readdir(workspacePath);
+      if (existing.length > 0) {
+        if (await hasWorkspaceCreationClaim(workspacePath)) {
+          throw new WorkspaceTargetConflictError(
+            `Workspace directory is already being created: ${workspacePath}.`,
+          );
+        }
+        if (await hasWorkspaceManifest(workspacePath)) {
+          throw new WorkspaceTargetConflictError(
+            `Workspace directory already exists and is not empty: ${workspacePath}. ` +
+              `Remove it first (e.g. '${CLI_NAME} remove ${feature.id}') or choose another name.`,
+          );
+        }
+        throw new WorkspaceTargetConflictError(
+          `Workspace directory already exists and is not empty: ${workspacePath}. ` +
+            `Choose another name (this folder may contain other files or nested workspaces).`,
+        );
+      }
+    }
+
+    const lockPath = path.join(workspacePath, CREATION_LOCK_FILE);
+    let openedLock = false;
+    try {
+      const handle = await fs.open(lockPath, 'wx');
+      openedLock = true;
+      await handle.close();
+    } catch (error) {
+      if (openedLock) {
+        await fs.unlink(lockPath).catch(() => {});
+      }
+      if ((error as NodeJS.ErrnoException)?.code === 'EEXIST') {
+        throw new WorkspaceTargetConflictError(
+          `Workspace directory is already being created: ${workspacePath}.`,
+        );
+      }
+      throw error;
+    }
+
+    return { lockPath, lockRoot };
+  } catch (error) {
+    if (error instanceof WorkspaceTargetConflictError) throw error;
+    throw new WorkspaceTargetConflictError(error instanceof Error ? error.message : String(error));
+  } finally {
+    await releaseRootMutex();
+  }
+}
 
 /**
  * Derives the workspace directory path for a given branch name.
@@ -85,18 +295,39 @@ async function rollbackWorktreeAction(action: WorktreeRollbackAction): Promise<v
 async function rollbackWorkspace(
   workspacePath: string,
   actions: WorktreeRollbackAction[],
+  lockRoot?: string,
 ): Promise<void> {
   for (const action of [...actions].reverse()) {
     await rollbackWorktreeAction(action);
   }
 
-  try {
-    await fs.rm(workspacePath, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-  } catch (error) {
-    console.warn(
-      `Warning: rollback could not fully remove ${workspacePath} — remove it manually:`,
-      error,
-    );
+  const removeDir = async () => {
+    try {
+      await fs.rm(workspacePath, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    } catch (error) {
+      console.warn(
+        `Warning: rollback could not fully remove ${workspacePath} — remove it manually:`,
+        error,
+      );
+    }
+  };
+
+  if (lockRoot) {
+    let release: (() => Promise<void>) | null = null;
+    try {
+      release = await acquireLock(path.join(lockRoot, ROOT_CREATE_MUTEX_FILE), {
+        staleMs: 60_000,
+        timeoutMs: 30_000,
+        timeoutMessage: 'Another workspace creation is currently claiming a target path.',
+      });
+      await removeDir();
+    } catch {
+      await removeDir();
+    } finally {
+      await release?.();
+    }
+  } else {
+    await removeDir();
   }
 }
 
@@ -113,26 +344,6 @@ async function scaffoldWorkspaceDir(
 ): Promise<void> {
   const workspacePath = feature.workspacePath;
   const inPlace = isInPlace(feature);
-
-  // Fail fast if the target already exists and is non-empty, rather than
-  // silently merging into (and later half-rolling-back) an existing directory.
-  try {
-    const existing = await fs.readdir(workspacePath);
-    if (existing.length > 0) {
-      throw new Error(
-        `Workspace directory already exists and is not empty: ${workspacePath}. ` +
-          `Remove it first (e.g. 'nexusflow remove ${feature.id}') or choose another name.`,
-      );
-    }
-  } catch (error) {
-    // A non-existent directory (ENOENT) is the normal, happy path.
-    if (error instanceof Error && error.message.includes('already exists and is not empty')) {
-      throw error;
-    }
-  }
-
-  // Ensure the workspace directory exists.
-  await fs.mkdir(workspacePath, { recursive: true });
 
   // Initialize git repository at workspace root to prevent AI assistants (like Claude)
   // from climbing up to parent git repositories (main/master).
@@ -223,6 +434,8 @@ export interface CreateWorkspaceOptions {
    * user's own checkouts.
    */
   autoUpdateBase?: boolean;
+  /** Configured workspaces root; enables canonical containment & symlink-escape checks. */
+  workspacesDir?: string;
   /** Told, in one line, when the new workspace could not start on the database and stays on files. */
   onNote?: (note: string) => void;
   /** Passed to the move (tests: its own seams, such as `findOlderWriters`). */
@@ -232,8 +445,10 @@ export interface CreateWorkspaceOptions {
 /** The plan a new workspace starts with: its name, what it is for, and an empty Checkpoints heading. */
 function starterPlan(feature: Feature): string {
   // The description is prose: a line that would read as a heading or a plan item gets a backslash in front.
-  const description = feature.description?.trim().replace(/^([ \t]*)(#|[-*+][ \t]*\[)/gm, '$1\\$2');
-  return `# ${feature.name?.trim() || feature.id}\n\n${description ? `${description}\n\n` : ''}## Checkpoints\n`;
+  const rawDescription = typeof feature.description === 'string' ? feature.description.trim() : '';
+  const description = rawDescription.replace(/^([ \t]*)(#|[-*+][ \t]*\[)/gm, '$1\\$2');
+  const title = typeof feature.name === 'string' && feature.name.trim() ? feature.name.trim() : feature.id;
+  return `# ${title}\n\n${description ? `${description}\n\n` : ''}## Checkpoints\n`;
 }
 
 /**
@@ -339,32 +554,60 @@ export async function createWorkspace(
 ): Promise<string> {
   const workspacePath = feature.workspacePath;
 
-  // In-place repos are the user's own checkouts: fast-forward them only on an
-  // explicit request, never as a side effect of creating a workspace.
-  if (isInPlace(feature) && options?.autoUpdateBase === true) {
-    try {
-      await fastForwardRepos(
-        repos.map((r) => ({
-          path: r.path,
-          branch: r.existingBranch ?? r.defaultBranch,
-        })),
+  // Reject duplicate repository names before touching the filesystem or git worktrees.
+  const seenRepoNames = new Map<string, string>();
+  for (const repo of repos) {
+    const nameKey = (repo.name || path.basename(repo.path)).toLowerCase();
+    const existing = seenRepoNames.get(nameKey);
+    if (existing) {
+      throw new WorkspaceTargetConflictError(
+        `Duplicate repository name "${repo.name}": "${existing}" and "${repo.path}" cannot both be added to the same workspace.`,
       );
-    } catch {
-      // Best-effort update
     }
+    seenRepoNames.set(nameKey, repo.path);
   }
 
-  await scaffoldWorkspaceDir(feature, repos);
+  // Atomically claim the workspace target before any mutation or fetch.
+  const { lockPath, lockRoot } = await claimWorkspaceDir(feature, options?.workspacesDir);
 
   const rollbackActions: WorktreeRollbackAction[] = [];
   try {
+    // In-place repos are the user's own checkouts: fast-forward them only on an
+    // explicit request, never as a side effect of creating a workspace.
+    if (isInPlace(feature) && options?.autoUpdateBase === true && repos.length > 0) {
+      try {
+        await fastForwardRepos(
+          repos.map((r) => ({
+            path: r.path,
+            branch: r.existingBranch ?? r.defaultBranch,
+          })),
+        );
+      } catch {
+        // Best-effort update
+      }
+    }
+
+    await scaffoldWorkspaceDir(feature, repos);
+
     if (!isInPlace(feature)) {
       await materializeWorktrees(feature, repos, rollbackActions, onProgress, options);
     }
-    await finalizeWorkspace(feature);
+    // Publish the manifest and retire the creation claim under the same root mutex
+    // that child creators hold when checking ancestors, eliminating any transition gap.
+    const releaseFinalizeMutex = await acquireLock(path.join(lockRoot, ROOT_CREATE_MUTEX_FILE), {
+      staleMs: 60_000,
+      timeoutMs: 30_000,
+      timeoutMessage: 'Another workspace creation is currently updating target locks.',
+    });
+    try {
+      await finalizeWorkspace(feature);
+      await fs.unlink(lockPath).catch(() => {});
+    } finally {
+      await releaseFinalizeMutex();
+    }
   } catch (error) {
-    // In-place mode has no worktrees to roll back; this just removes the dir.
-    await rollbackWorkspace(workspacePath, rollbackActions);
+    // In-place mode has no worktrees to roll back; this just removes the dir we claimed.
+    await rollbackWorkspace(workspacePath, rollbackActions, lockRoot);
     throw error;
   }
 
@@ -388,7 +631,7 @@ export async function listWorkspaces(
   const features: Feature[] = [];
 
   async function scan(dir: string, depth: number) {
-    if (depth > 3) return;
+    if (depth > MAX_WORKSPACE_ID_SEGMENTS + 1) return;
 
     let entries: import('node:fs').Dirent[];
     try {
@@ -692,150 +935,428 @@ export async function deleteWorkspace(
  * @param workspacePath - Absolute path to the workspace directory.
  * @param repoPath - Absolute path to the repository to add.
  */
+async function inferOriginalRepoPath(repoEntry: string, inPlace: boolean): Promise<string> {
+  if (inPlace) return repoEntry;
+  try {
+    const content = await fs.readFile(path.join(repoEntry, '.git'), 'utf-8');
+    const match = content.match(/^gitdir:[ \t]*(.+)[/\\]\.git[/\\]worktrees(?:[/\\]|$)/im);
+    if (match?.[1]) {
+      return path.resolve(repoEntry, match[1]);
+    }
+  } catch {
+    // Fall back to the recorded repo path when not a linked worktree file.
+  }
+  return repoEntry;
+}
+
+function generatedInstructionFiles(): string[] {
+  const files = new Set<string>(['AGENTS.md']);
+  for (const harness of Object.values(HARNESSES)) {
+    if (harness.instructions?.outputFile) {
+      files.add(harness.instructions.outputFile);
+    }
+  }
+  return [...files];
+}
+
+type FileSnapshot =
+  | { state: 'present'; content: string }
+  | { state: 'missing' };
+
+async function snapshotLocalFile(filePath: string): Promise<FileSnapshot> {
+  try {
+    return { state: 'present', content: await fs.readFile(filePath, 'utf-8') };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      return { state: 'missing' };
+    }
+    throw new Error(
+      `Cannot read ${path.basename(filePath)} for safe rollback: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+}
+
+async function snapshotWorkspaceFile(
+  workspacePath: string,
+  featureId: string,
+  relPath: string,
+): Promise<FileSnapshot> {
+  try {
+    const content = await readWorkspaceFile(workspacePath, featureId, relPath);
+    if (typeof content !== 'string') {
+      throw new Error(`Unexpected non-string content reading ${relPath}`);
+    }
+    return { state: 'present', content };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      return { state: 'missing' };
+    }
+    throw new Error(
+      `Cannot read ${relPath} for safe rollback: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+}
+
+async function captureGitIndexTree(workspacePath: string): Promise<string | null> {
+  try {
+    await fs.lstat(path.join(workspacePath, '.git'));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      return null;
+    }
+    throw new Error(
+      `Cannot inspect workspace .git directory for safe rollback: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+
+  const res = await execa('git', ['write-tree'], {
+    cwd: workspacePath,
+    reject: false,
+    stdin: 'ignore',
+  });
+  const sha = res.stdout.trim();
+  if (res.exitCode !== 0 || !/^[0-9a-f]{40,64}$/i.test(sha)) {
+    throw new Error(
+      `Cannot safely add repository while workspace git index is unmerged or unreadable (${res.stderr || 'git write-tree failed'}). Resolve workspace git state first.`,
+    );
+  }
+  return sha;
+}
+
+async function alignOriginalRepos(
+  existingRepos: string[],
+  existingOriginalRepos: string[] | undefined,
+  inPlace: boolean,
+): Promise<string[]> {
+  // In-place workspaces point directly at the source checkouts, so canonical identity
+  // is authoritative even if two legacy entries share a directory basename.
+  if (inPlace) {
+    return Promise.all(existingRepos.map((repoEntry) => inferOriginalRepoPath(repoEntry, true)));
+  }
+
+  // Worktree mode: validate every pairing by canonical identity (via worktree .git pointer
+  // or basename) so both shifted and equal-length reordered legacy arrays are repaired.
+  const inferred = await Promise.all(existingRepos.map((repoEntry) => inferOriginalRepoPath(repoEntry, false)));
+  if (existingOriginalRepos && existingOriginalRepos.length === existingRepos.length) {
+    let allAligned = true;
+    for (let i = 0; i < existingRepos.length; i++) {
+      const repoEntry = existingRepos[i]!;
+      const origEntry = existingOriginalRepos[i]!;
+      const inferredEntry = inferred[i]!;
+      const sameIdentity = inferredEntry !== repoEntry
+        ? pathIdentityKey(await canonicalizePath(origEntry)) === pathIdentityKey(await canonicalizePath(inferredEntry))
+        : (
+            path.basename(origEntry).toLowerCase() === path.basename(repoEntry).toLowerCase()
+            || pathIdentityKey(await canonicalizePath(origEntry)) === pathIdentityKey(await canonicalizePath(repoEntry))
+          );
+      if (!sameIdentity) {
+        allAligned = false;
+        break;
+      }
+    }
+    if (allAligned) return [...existingOriginalRepos];
+  }
+
+  const pool = [...(existingOriginalRepos ?? [])];
+  const used = new Set<number>();
+  const aligned: string[] = [];
+
+  for (let idx = 0; idx < existingRepos.length; idx++) {
+    const repoEntry = existingRepos[idx]!;
+    const inferredEntry = inferred[idx]!;
+    const expectedKey = pathIdentityKey(await canonicalizePath(inferredEntry));
+    const entryName = path.basename(repoEntry).toLowerCase();
+    let matchedIdx = -1;
+
+    for (let i = 0; i < pool.length; i++) {
+      if (used.has(i)) continue;
+      const cand = pool[i]!;
+      const candKey = pathIdentityKey(await canonicalizePath(cand));
+      if (candKey === expectedKey || (inferredEntry === repoEntry && path.basename(cand).toLowerCase() === entryName)) {
+        matchedIdx = i;
+        break;
+      }
+    }
+
+    if (matchedIdx >= 0) {
+      used.add(matchedIdx);
+      aligned.push(pool[matchedIdx]!);
+    } else {
+      aligned.push(inferredEntry);
+    }
+  }
+  return aligned;
+}
+
+/**
+ * Adds a repository to an existing workspace.
+ * Serialized per workspace root so concurrent `add-repo` invocations (including from
+ * subdirectories) cannot lose attachments or overwrite each other's manifests on rollback.
+ *
+ * @param workspacePath - Path to the workspace root (or a directory inside it unless `exactRoot` is true).
+ * @param repoPath - Absolute path to the repository to add.
+ */
 export async function addRepoToWorkspace(
   workspacePath: string,
   repoPath: string,
+  options: { exactRoot?: boolean } = {},
 ): Promise<void> {
-  const feature = await loadFeatureConfig(workspacePath);
-  if (!feature) {
+  const canonicalRepoPath = await assertGitRepoRoot(repoPath);
+  const resolvedRoot = options.exactRoot
+    ? path.resolve(workspacePath)
+    : ((await findWorkspaceRoot(workspacePath)) ?? path.resolve(workspacePath));
+  const initialFeature = await loadWorkspaceManifest(resolvedRoot);
+  if (!initialFeature) {
     throw new Error(`Workspace manifest not found at ${workspacePath}`);
   }
-  assertWorkspaceActive(feature, 'add repositories');
+  const targetWorkspacePath = path.resolve(resolvedRoot);
 
-  const newRepoInfo = await resolveRepoInfo(repoPath);
-  const inPlace = isInPlace(feature);
-  // In-place workspaces reference the source repo directly; worktree
-  // workspaces get a checkout inside the workspace dir.
-  const repoEntry = inPlace ? newRepoInfo.path : path.join(workspacePath, newRepoInfo.name);
+  const lockDir = path.join(targetWorkspacePath, '.contextspace');
+  await fs.mkdir(lockDir, { recursive: true });
+  const releaseLock = await acquireLock(path.join(lockDir, 'workspace-add-repo.lock'), {
+    staleMs: 60_000,
+    timeoutMs: 30_000,
+    timeoutMessage: 'Another add-repo operation is in progress for this workspace.',
+  });
 
-  // Identity is the directory name in both modes: worktrees are checked out
-  // as sibling subdirectories, and the changes/diff views address repos by
-  // name — a second "api" from a different parent dir would collide.
-  if (feature.repos.some((r) => path.basename(r) === newRepoInfo.name)) {
-    throw new Error(`A repository named "${newRepoInfo.name}" is already in the workspace`);
-  }
-
-  const originalRepos = [...feature.repos];
-  const originalOriginalRepos = feature.originalRepos ? [...feature.originalRepos] : undefined;
-  let rollbackAction: WorktreeRollbackAction | null = null;
   try {
-    // 1. Create the worktree (worktree mode only)
-    if (!inPlace) {
-      const { createdBranch } = await createWorktree(
-        newRepoInfo.path,
-        repoEntry,
-        feature.branchName,
-        newRepoInfo.defaultBranch,
-      );
-      rollbackAction = {
-        repoPath: newRepoInfo.path,
-        worktreePath: repoEntry,
-        branchName: feature.branchName,
-        createdBranch,
-      };
+    const feature = await loadWorkspaceManifest(targetWorkspacePath);
+    if (!feature) {
+      throw new Error(`Workspace manifest not found at ${targetWorkspacePath}`);
     }
+    assertWorkspaceActive(feature, 'add repositories');
 
-    // 2. Update manifest
-    if (rollbackAction?.createdBranch) {
-      feature.createdBranches = { ...feature.createdBranches, [newRepoInfo.name]: feature.branchName };
-    }
-    feature.repos.push(repoEntry);
-    if (!feature.originalRepos) {
-      feature.originalRepos = [];
-    }
-    feature.originalRepos.push(repoPath);
-    await saveFeatureConfig(workspacePath, feature);
+    const newRepoInfo = await resolveRepoInfo(canonicalRepoPath);
+    const inPlace = isInPlace(feature);
+    // In-place workspaces reference the source repo directly; worktree
+    // workspaces get a checkout inside the workspace dir.
+    const repoEntry = inPlace ? newRepoInfo.path : path.join(targetWorkspacePath, newRepoInfo.name);
 
-    // 3. Keep editor config in step: worktree mode ignores the new subdir in the
-    // root .gitignore; in both modes, .code-workspace includes the new repo folder.
-    if (!inPlace) {
-      try {
-        const gitignorePath = path.join(workspacePath, '.gitignore');
-        let gitignoreContent = '';
-        try {
-          gitignoreContent = await fs.readFile(gitignorePath, 'utf-8');
-        } catch {}
-
-        const entry = `/${newRepoInfo.name}/`;
-        if (!gitignoreContent.includes(entry)) {
-          gitignoreContent = gitignoreContent.trim() + '\n' + entry + '\n';
-          await fs.writeFile(gitignorePath, gitignoreContent, 'utf-8');
-        }
-      } catch (error) {
-        console.warn('Warning: Failed to update .gitignore:', error);
+    // Reject both canonical path duplicates and colliding directory basenames:
+    // worktrees are checked out as sibling subdirectories, and the changes/diff
+    // views address repos by name — a second "api" from another dir would collide.
+    const newRepoKey = pathIdentityKey(canonicalRepoPath);
+    const existingPaths = [...feature.repos, ...(feature.originalRepos ?? [])];
+    for (const existing of existingPaths) {
+      if (path.basename(existing).toLowerCase() === newRepoInfo.name.toLowerCase()) {
+        throw new Error(`A repository named "${newRepoInfo.name}" is already in the workspace`);
+      }
+      const existingCanonical = await canonicalizePath(existing);
+      if (pathIdentityKey(existingCanonical) === newRepoKey) {
+        throw new Error(`Repository "${newRepoInfo.name}" is already in the workspace`);
       }
     }
 
+    const originalRepos = [...feature.repos];
+    const originalOriginalRepos = feature.originalRepos ? [...feature.originalRepos] : undefined;
+    const originalCreatedBranches = feature.createdBranches ? { ...feature.createdBranches } : undefined;
+    const gitignorePath = path.join(targetWorkspacePath, '.gitignore');
+    const workspaceName = path.basename(targetWorkspacePath);
+    const codeWorkspacePath = path.join(targetWorkspacePath, `${workspaceName}.code-workspace`);
+    const generationLockPath = path.join(targetWorkspacePath, GENERATION_LOCK_FILE);
+    const originalGitignore = await snapshotLocalFile(gitignorePath);
+    const originalCodeWorkspace = await snapshotLocalFile(codeWorkspacePath);
+    const originalGenerationLock = await snapshotLocalFile(generationLockPath);
+    const originalGitIndexTree = await captureGitIndexTree(targetWorkspacePath);
+    const instructionSnapshots = new Map<string, FileSnapshot>();
+    for (const relPath of generatedInstructionFiles()) {
+      instructionSnapshots.set(relPath, await snapshotWorkspaceFile(targetWorkspacePath, feature.id, relPath));
+    }
+    let gitignoreTouched = false;
+    let codeWorkspaceTouched = false;
+    let generationStarted = false;
+    let rollbackAction: WorktreeRollbackAction | null = null;
     try {
-      const workspaceName = path.basename(workspacePath);
-      const codeWorkspacePath = path.join(workspacePath, `${workspaceName}.code-workspace`);
-      interface CodeWorkspaceFolder {
-        path: string;
-        name?: string;
-      }
-      interface CodeWorkspaceFile {
-        folders?: CodeWorkspaceFolder[];
-        settings?: Record<string, unknown>;
-        [key: string]: unknown;
-      }
-      let codeWorkspace: CodeWorkspaceFile;
-      try {
-        codeWorkspace = JSON.parse(await fs.readFile(codeWorkspacePath, 'utf-8'));
-      } catch {
-        codeWorkspace = {
-          folders: [{ path: '.', name: `${workspaceName} (workspace)` }],
-          settings: { 'search.useIgnoreFiles': false },
+      // 1. Create the worktree (worktree mode only)
+      if (!inPlace) {
+        const { createdBranch } = await createWorktree(
+          newRepoInfo.path,
+          repoEntry,
+          feature.branchName,
+          newRepoInfo.defaultBranch,
+        );
+        rollbackAction = {
+          repoPath: newRepoInfo.path,
+          worktreePath: repoEntry,
+          branchName: feature.branchName,
+          createdBranch,
         };
       }
-      const folderPath = inPlace ? newRepoInfo.path : newRepoInfo.name;
-      const existingFolders = codeWorkspace.folders ?? [];
-      if (!existingFolders.some((f) => f.name === newRepoInfo.name || f.path === folderPath)) {
-        codeWorkspace.folders = [
-          ...existingFolders,
-          { path: folderPath, name: newRepoInfo.name },
-        ];
-        await fs.writeFile(codeWorkspacePath, JSON.stringify(codeWorkspace, null, 2) + '\n', 'utf-8');
+
+      // 2. Update manifest — rebuild alignment by repo identity for missing or previously shifted legacy arrays
+      if (rollbackAction?.createdBranch) {
+        feature.createdBranches = { ...feature.createdBranches, [newRepoInfo.name]: feature.branchName };
+      }
+      const alignedOriginalRepos = await alignOriginalRepos(originalRepos, feature.originalRepos, inPlace);
+      feature.repos.push(repoEntry);
+      alignedOriginalRepos.push(canonicalRepoPath);
+      feature.originalRepos = alignedOriginalRepos;
+      await saveFeatureConfig(targetWorkspacePath, feature);
+
+      // 3. Keep editor config in step: worktree mode ignores the new subdir in the
+      // root .gitignore; in both modes, .code-workspace includes the new repo folder.
+      if (!inPlace) {
+        try {
+          let gitignoreContent = originalGitignore.state === 'present' ? originalGitignore.content : '';
+          const entry = `/${newRepoInfo.name}/`;
+          if (!gitignoreContent.includes(entry)) {
+            gitignoreContent = (gitignoreContent ? gitignoreContent.trim() + '\n' : '') + entry + '\n';
+            gitignoreTouched = true;
+            await fs.writeFile(gitignorePath, gitignoreContent, 'utf-8');
+          }
+        } catch (error) {
+          console.warn('Warning: Failed to update .gitignore:', error);
+        }
+      }
+
+      try {
+        interface CodeWorkspaceFolder {
+          path: string;
+          name?: string;
+        }
+        interface CodeWorkspaceFile {
+          folders?: CodeWorkspaceFolder[];
+          settings?: Record<string, unknown>;
+          [key: string]: unknown;
+        }
+        let codeWorkspace: CodeWorkspaceFile;
+        try {
+          codeWorkspace = originalCodeWorkspace.state === 'present'
+            ? JSON.parse(originalCodeWorkspace.content)
+            : {
+                folders: [{ path: '.', name: `${workspaceName} (workspace)` }],
+                settings: { 'search.useIgnoreFiles': false },
+              };
+        } catch {
+          codeWorkspace = {
+            folders: [{ path: '.', name: `${workspaceName} (workspace)` }],
+            settings: { 'search.useIgnoreFiles': false },
+          };
+        }
+        const folderPath = inPlace ? newRepoInfo.path : newRepoInfo.name;
+        const existingFolders = codeWorkspace.folders ?? [];
+        if (!existingFolders.some((f) => f.name === newRepoInfo.name || f.path === folderPath)) {
+          codeWorkspace.folders = [
+            ...existingFolders,
+            { path: folderPath, name: newRepoInfo.name },
+          ];
+          codeWorkspaceTouched = true;
+          await fs.writeFile(codeWorkspacePath, JSON.stringify(codeWorkspace, null, 2) + '\n', 'utf-8');
+        }
+      } catch (error) {
+        console.warn('Warning: Failed to update .code-workspace file:', error);
+      }
+
+      // 4. Re-run analysis, update configs, and repack workspace
+      const allRepos = await Promise.all(feature.repos.map(resolveRepoInfo));
+      const workspaceRepos = inPlace
+        ? allRepos
+        : allRepos.map((repo) => ({
+            ...repo,
+            path: path.join(targetWorkspacePath, repo.name),
+          }));
+      const analysis = await analyzeAllRepos(workspaceRepos);
+      const ctx: WorkspaceContext = {
+        feature,
+        repos: workspaceRepos,
+        analysis,
+      };
+
+      generationStarted = true;
+      await generateContextFiles(ctx, feature.assistants, targetWorkspacePath);
+      if (!inPlace) {
+        await excludeNexusFlowFiles(targetWorkspacePath, feature);
       }
     } catch (error) {
-      console.warn('Warning: Failed to update .code-workspace file:', error);
+      if (rollbackAction) {
+        await rollbackWorktreeAction(rollbackAction);
+      }
+      // Revert manifest and workspace config files back to their pre-add state.
+      feature.repos = originalRepos;
+      if (originalOriginalRepos !== undefined) {
+        feature.originalRepos = originalOriginalRepos;
+      } else {
+        delete feature.originalRepos;
+      }
+      if (originalCreatedBranches !== undefined) {
+        feature.createdBranches = originalCreatedBranches;
+      } else {
+        delete feature.createdBranches;
+      }
+      try {
+        await saveFeatureConfig(targetWorkspacePath, feature);
+      } catch (saveError) {
+        console.warn('Warning: rollback failed to revert workspace manifest:', saveError);
+      }
+      if (gitignoreTouched) {
+        try {
+          if (originalGitignore.state === 'present') {
+            await fs.writeFile(gitignorePath, originalGitignore.content, 'utf-8');
+          } else if (originalGitignore.state === 'missing') {
+            await fs.unlink(gitignorePath).catch(() => {});
+          }
+        } catch (gitignoreError) {
+          console.warn('Warning: rollback failed to revert .gitignore:', gitignoreError);
+        }
+      }
+      if (codeWorkspaceTouched) {
+        try {
+          if (originalCodeWorkspace.state === 'present') {
+            await fs.writeFile(codeWorkspacePath, originalCodeWorkspace.content, 'utf-8');
+          } else if (originalCodeWorkspace.state === 'missing') {
+            await fs.unlink(codeWorkspacePath).catch(() => {});
+          }
+        } catch (cwError) {
+          console.warn('Warning: rollback failed to revert .code-workspace:', cwError);
+        }
+      }
+      if (generationStarted) {
+        for (const [relPath, snap] of instructionSnapshots) {
+          try {
+            if (snap.state === 'present') {
+              await writeWorkspaceFile(targetWorkspacePath, feature.id, relPath, snap.content);
+            } else if (snap.state === 'missing') {
+              await deleteWorkspaceFile(targetWorkspacePath, feature.id, relPath).catch(() => {});
+            }
+          } catch (instError) {
+            console.warn(`Warning: rollback failed to revert ${relPath}:`, instError);
+          }
+        }
+        try {
+          if (originalGenerationLock.state === 'present') {
+            await fs.writeFile(generationLockPath, originalGenerationLock.content, 'utf-8');
+          } else if (originalGenerationLock.state === 'missing') {
+            await fs.unlink(generationLockPath).catch(() => {});
+          }
+        } catch (lockError) {
+          console.warn(`Warning: rollback failed to revert ${GENERATION_LOCK_FILE}:`, lockError);
+        }
+        // Restore the git index to its exact pre-add tree so staged files from a failed commit are rolled back.
+        if (originalGitIndexTree) {
+          try {
+            await execa('git', ['read-tree', originalGitIndexTree], {
+              cwd: targetWorkspacePath,
+              stdin: 'ignore',
+            });
+          } catch (indexError) {
+            console.warn('Warning: rollback failed to restore git index:', indexError);
+          }
+        } else {
+          // No .git existed before generation; if commitWorkspaceArtifacts initialized .git before failing, clear its staged entries.
+          const createdGit = await fs.lstat(path.join(targetWorkspacePath, '.git')).then(() => true, () => false);
+          if (createdGit) {
+            await execa('git', ['read-tree', '--empty'], {
+              cwd: targetWorkspacePath,
+              reject: false,
+              stdin: 'ignore',
+            }).catch(() => {});
+          }
+        }
+      }
+      throw error;
     }
-
-    // 4. Re-run analysis, update configs, and repack workspace
-    const allRepos = await Promise.all(feature.repos.map(resolveRepoInfo));
-    const workspaceRepos = inPlace
-      ? allRepos
-      : allRepos.map((repo) => ({
-          ...repo,
-          path: path.join(workspacePath, repo.name),
-        }));
-    const analysis = await analyzeAllRepos(workspaceRepos);
-    const ctx: WorkspaceContext = {
-      feature,
-      repos: workspaceRepos,
-      analysis,
-    };
-
-    await generateContextFiles(ctx, feature.assistants, workspacePath);
-    if (!inPlace) {
-      await excludeNexusFlowFiles(workspacePath, feature);
-    }
-  } catch (error) {
-    if (rollbackAction) {
-      await rollbackWorktreeAction(rollbackAction);
-    }
-    // Revert manifest back to its state prior to adding this repo
-    feature.repos = originalRepos;
-    if (originalOriginalRepos !== undefined) {
-      feature.originalRepos = originalOriginalRepos;
-    } else {
-      delete feature.originalRepos;
-    }
-    try {
-      await saveFeatureConfig(workspacePath, feature);
-    } catch (saveError) {
-      console.warn('Warning: rollback failed to revert workspace manifest:', saveError);
-    }
-    throw error;
+  } finally {
+    await releaseLock();
   }
 }
 

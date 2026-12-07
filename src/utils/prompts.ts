@@ -110,7 +110,7 @@ export async function promptSelectRepos(repos: RepoInfo[]): Promise<RepoInfo[]> 
   // If there are only a few repos (e.g. <= 10), we can just show a checkbox prompt directly to save time
   if (repos.length <= 10) {
     const toggled = await checkbox({
-      message: 'Select repositories to include in workspace:',
+      message: 'Select repositories to include (optional — press Enter to start with no repos):',
       choices: repos.map((repo) => ({
         name: `${repo.name} ${chalk.dim(`(${repo.path})`)}`,
         value: repo.path,

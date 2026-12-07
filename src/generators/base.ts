@@ -300,7 +300,7 @@ export async function buildContextContent(ctx: WorkspaceContext, workspacePath =
 ${rows.join('\n')}
 
 ${structureRule}${startHint}`
-    : `This workspace has no repositories yet — add one with \`ctxspace add-repo\`.`;
+    : `This workspace has no repositories yet (plan, knowledge, documents, and chat only). When the conversation names a codebase or repository that belongs in this task, check available repos with MCP \`list_available_repos\` and suggest adding it before running \`${CLI_NAME} add-repo <name-or-path>\` (for example: "That sounds like \`ledger-sdk\` — want me to add it?").`;
 
   const freshness = ctx.generation ? `${renderFreshnessBanner(ctx.generation)}\n\n` : '';
 
