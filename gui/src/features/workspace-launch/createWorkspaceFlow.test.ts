@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   deriveWorkspaceName,
+  isValidBranchName,
   resolveWorkspaceName,
   workspaceFormProblem,
   summarizeOptionChanges,
@@ -21,11 +22,13 @@ describe('suggestedBranchName', () => {
     expect(suggestedBranchName('Fix Issue #42 (urgent!)')).toBe('feature/fix-issue-42-urgent');
   });
 
-  it('handles edge cases such as leading/trailing separators and empty inputs', () => {
+  it('handles edge cases such as leading/trailing separators, empty inputs, and reserved Windows names', () => {
     expect(suggestedBranchName('---my--feature---')).toBe('feature/my-feature');
     expect(suggestedBranchName('')).toBe('');
     expect(suggestedBranchName('   ')).toBe('');
     expect(suggestedBranchName('$$$###')).toBe('');
+    expect(suggestedBranchName('CON')).toBe('');
+    expect(suggestedBranchName('NUL')).toBe('');
   });
 });
 
@@ -76,14 +79,14 @@ describe('isWorkspaceFormValid', () => {
     ).toBe(false);
   });
 
-  it('rejects creation when no repositories are selected', () => {
+  it('allows workspace creation without selecting any repositories', () => {
     expect(
       isWorkspaceFormValid({
         workspaceName: 'Valid Name',
         mode: 'in-place',
         selectedRepoCount: 0,
       }),
-    ).toBe(false);
+    ).toBe(true);
 
     expect(
       isWorkspaceFormValid({
@@ -91,7 +94,16 @@ describe('isWorkspaceFormValid', () => {
         mode: 'worktree',
         selectedRepoCount: 0,
       }),
-    ).toBe(false);
+    ).toBe(true);
+
+    expect(
+      isWorkspaceFormValid({
+        workspaceName: '',
+        description: 'Explore SMS payment alerts',
+        mode: 'in-place',
+        selectedRepoCount: 0,
+      }),
+    ).toBe(true);
   });
 
   it('rejects worktree creation if workspace name cannot produce a branch and no branch name is provided', () => {
@@ -124,12 +136,24 @@ describe('deriveWorkspaceName', () => {
     expect(deriveWorkspaceName('  \n \n')).toBe('');
   });
 
-  it('cuts a long line at a word, never mid-word, and leaves no trailing punctuation', () => {
+  it('cuts a long line at a word boundary, trims trailing stop-words, and preserves distinguishing words', () => {
     const name = deriveWorkspaceName('Simplify workspace setup and clarify the navigation, then speed up the plan');
-    expect(name).toBe('Simplify workspace setup and clarify the');
+    expect(name).toBe('Simplify workspace setup and clarify');
     expect(name.length).toBeLessThanOrEqual(48);
+    expect(deriveWorkspaceName('Explore SMS payment alerts and decide whether they belong in notifications or billing.')).toBe(
+      'Explore SMS payment alerts and decide',
+    );
     expect(deriveWorkspaceName('Rework the invoice list so that totals, taxes, and discounts load, fast')).toBe(
       'Rework the invoice list so that totals, taxes',
+    );
+    expect(deriveWorkspaceName('Review the invoices and check tax totals before month-end')).toBe(
+      'Review the invoices and check tax totals before',
+    );
+    expect(deriveWorkspaceName('Review the invoices and check fee totals before month-end')).toBe(
+      'Review the invoices and check fee totals before',
+    );
+    expect(deriveWorkspaceName('Check the payments APIs for refund rounding bugs before release')).toBe(
+      'Check the payments APIs for refund rounding bugs',
     );
   });
 
@@ -151,11 +175,11 @@ describe('resolveWorkspaceName', () => {
 });
 
 describe('workspaceFormProblem', () => {
-  const base = { workspaceName: '', description: '', mode: 'in-place' as const, selectedRepoCount: 1 };
+  const base = { workspaceName: '', description: '', mode: 'in-place' as const, selectedRepoCount: 0 };
 
-  it('asks for a repository first', () => {
-    expect(workspaceFormProblem({ ...base, workspaceName: 'Named', selectedRepoCount: 0 })).toBe('repository');
-    expect(workspaceFormProblem({ ...base, selectedRepoCount: 0 })).toBe('repository');
+  it('does not block creation when no repositories are attached', () => {
+    expect(workspaceFormProblem({ ...base, workspaceName: 'Named', selectedRepoCount: 0 })).toBeNull();
+    expect(workspaceFormProblem({ ...base, description: 'Explore SMS payment alerts', selectedRepoCount: 0 })).toBeNull();
   });
 
   it('needs a name or a description, and either one is enough', () => {
@@ -169,10 +193,15 @@ describe('workspaceFormProblem', () => {
     expect(workspaceFormProblem({ ...base, mode: 'worktree', description: 'Fix invoice rounding' })).toBeNull();
   });
 
-  it('reports a worktree that cannot get a branch, unless one is typed', () => {
+  it('reports a worktree that cannot get a valid branch, unless a valid one is typed', () => {
     expect(workspaceFormProblem({ ...base, mode: 'worktree', description: '###' })).toBe('branch');
+    expect(workspaceFormProblem({ ...base, mode: 'worktree', description: 'Valid', branchName: 'feature/bad branch' })).toBe('branch');
+    expect(workspaceFormProblem({ ...base, mode: 'worktree', description: 'Valid', branchName: 'feature/a..b' })).toBe('branch');
     expect(workspaceFormProblem({ ...base, mode: 'worktree', description: '###', branchName: 'fix/x' })).toBeNull();
     expect(workspaceFormProblem({ ...base, mode: 'in-place', description: '###' })).toBeNull();
+    expect(isValidBranchName('feature/sms-alerts')).toBe(true);
+    expect(isValidBranchName('feature/bad branch')).toBe(false);
+    expect(isValidBranchName('feature/CON')).toBe(false);
   });
 
   it('agrees with isWorkspaceFormValid', () => {
@@ -233,6 +262,12 @@ describe('summarizeOptionChanges', () => {
   it('says "1 category" for one category, and nothing for none', () => {
     expect(summarizeOptionChanges({ ...defaults, categories: 1 })).toEqual(['1 category']);
     expect(summarizeOptionChanges({ ...defaults, categories: 0 })).toEqual([]);
+  });
+
+  it('summarizes explicitly excluded default skills without counting untouched defaults', () => {
+    expect(summarizeOptionChanges({ ...defaults, excludedSkills: 0 })).toEqual([]);
+    expect(summarizeOptionChanges({ ...defaults, excludedSkills: 1 })).toEqual(['1 skill excluded']);
+    expect(summarizeOptionChanges({ ...defaults, excludedSkills: 2 })).toEqual(['2 skills excluded']);
   });
 
   it('ignores existing branches when no worktrees are created', () => {

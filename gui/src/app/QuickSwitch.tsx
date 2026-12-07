@@ -123,7 +123,7 @@ export function QuickSwitch({ workspaces, customTitles, places, statusOf, onOpen
     route,
   }));
   const otherActions = [
-    { title: 'New workspace', detail: 'Start a task with your repos', route: '/new' },
+    { title: 'New workspace', detail: 'Start a task, with or without repos', route: '/new' },
     { title: HOME_LABEL, detail: 'Pick up where you left off', route: '/overview' },
     ...targets,
     { title: 'Projects', detail: 'Manage repositories', route: '/projects' },

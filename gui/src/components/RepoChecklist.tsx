@@ -41,6 +41,15 @@ export function RepoChecklist({
     return repos.filter((r) => r.name.toLowerCase().includes(q) || r.path.toLowerCase().includes(q));
   }, [repos, search]);
 
+  const duplicateNames = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const r of repos) {
+      const key = r.name.toLowerCase();
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return new Set([...counts.entries()].filter(([, n]) => n > 1).map(([name]) => name));
+  }, [repos]);
+
   return (
     <div className={cn('flex flex-col gap-2', className)}>
       <div className="relative">
@@ -64,42 +73,34 @@ export function RepoChecklist({
             {visible.map((repo) => {
               const checked = selectedPaths.includes(repo.path);
               const freshness = freshnessMap?.[repo.path];
+              const showPath = duplicateNames.has(repo.name.toLowerCase());
               return (
                 <li key={repo.path}>
-                  <label className={cn('flex cursor-pointer items-center gap-3 px-3 py-2 hover:bg-accent', checked && 'bg-primary/5')}>
-                    <Checkbox checked={checked} onCheckedChange={() => onToggle(repo)} aria-label={repo.name} />
+                  <label
+                    title={repo.path}
+                    className={cn('flex cursor-pointer items-center gap-3 px-3 py-2 hover:bg-accent', checked && 'bg-primary/5')}
+                  >
+                    <Checkbox
+                      checked={checked}
+                      onCheckedChange={() => onToggle(repo)}
+                      aria-label={showPath ? `${repo.name} (${repo.path})` : repo.name}
+                    />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm font-medium">{repo.name}</span>
-                      <span className="block truncate font-mono text-xs text-muted-foreground">{repo.path}</span>
+                      {showPath && (
+                        <span className="block break-all font-mono text-xs text-muted-foreground">{repo.path}</span>
+                      )}
                     </span>
                     <div className="flex shrink-0 items-center gap-2">
-                      {freshness && (
+                      {freshness && (freshness.status === 'behind' || freshness.status === 'diverged') && (
                         <StatusBadge
-                          tone={
-                            freshness.status === 'up-to-date'
-                              ? 'success'
-                              : freshness.status === 'behind'
-                                ? 'warning'
-                                : freshness.status === 'diverged'
-                                  ? 'danger'
-                                  : freshness.status === 'ahead'
-                                    ? 'info'
-                                    : 'neutral'
-                          }
+                          tone={freshness.status === 'behind' ? 'warning' : 'danger'}
                           title={freshness.message}
                         >
-                          {freshness.status === 'behind'
-                            ? `↓ ${freshness.behind} behind`
-                            : freshness.status === 'up-to-date'
-                              ? 'Up to date'
-                              : freshness.status === 'diverged'
-                                ? 'Diverged'
-                                : freshness.status === 'ahead'
-                                  ? `↑ ${freshness.ahead} ahead`
-                                  : 'Local'}
+                          {freshness.status === 'behind' ? `↓ ${freshness.behind} behind` : 'Diverged'}
                         </StatusBadge>
                       )}
-                      <span className="font-mono text-xs text-muted-foreground">{repo.defaultBranch}</span>
+                      <span className="font-mono text-xs text-muted-foreground">branch: {repo.defaultBranch}</span>
                     </div>
                   </label>
                 </li>

@@ -178,7 +178,14 @@ async function mockFailedCreationStream(page: Page) {
   });
 }
 
-/** Everything beyond the repositories and the task sits under More options, closed until opened. */
+/** Optional repositories sit collapsed until opened (unless linked with ?repo=…). */
+async function openRepositories(page: Page) {
+  const toggle = page.getByRole('button', { name: /Choose repositories|Hide repository list/ });
+  if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+}
+
+/** Everything beyond the task and optional repositories sits under More options, closed until opened. */
 async function openMoreOptions(page: Page) {
   const toggle = page.getByRole('button', { name: /More options/ });
   if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
@@ -281,7 +288,7 @@ test.describe('NexusFlow E2E GUI Tests', () => {
 
     await page.getByLabel('Workspace name').fill('Demo work');
     await openMoreOptions(page);
-    await page.getByRole('radio', { name: /New worktrees/ }).click();
+    await page.getByRole('radio', { name: /New branch & worktree/ }).click();
     await page.getByLabel('Feature branch').fill('feature/demo-work');
     await page.getByLabel('What do you want to do?').fill('Implement the demo flow');
     await page.getByRole('button', { name: 'Create workspace' }).click();
@@ -313,11 +320,12 @@ test.describe('NexusFlow E2E GUI Tests', () => {
     await expect(page.getByText('Standard change', { exact: true })).toHaveCount(0);
     await expect(page.getByText('Epic', { exact: true })).toHaveCount(0);
     await page.screenshot({ path: testInfo.outputPath('new-workspace.png'), fullPage: true });
-    await expect(page.getByRole('radio', { name: /New worktrees/ })).toBeVisible();
+    await expect(page.getByRole('radio', { name: /New branch & worktree/ })).toBeVisible();
+    await openRepositories(page);
     await page.getByRole('checkbox', { name: 'nexus-frontend' }).click();
     await page.getByLabel('Workspace name').fill('Simple start');
     await page.getByLabel('What do you want to do?').fill('Simplify creation');
-    await expect(page.getByText('No skills or agents selected', { exact: false })).toBeVisible();
+    await expect(page.getByText('No extra skills or agents selected', { exact: false })).toBeVisible();
     await page.getByRole('checkbox', { name: 'Select Work lifecycle' }).check();
     // The file listing stays out of the way until asked for: a one-line summary sits by Create.
     const preview = page.getByRole('region', { name: 'What this adds to the workspace' });
@@ -364,6 +372,7 @@ test.describe('NexusFlow E2E GUI Tests', () => {
       await route.fulfill({ json: { success: true, jobId: 'category-start' } });
     });
     await page.goto('/#/new');
+    await openRepositories(page);
     await page.getByRole('checkbox', { name: 'nexus-frontend' }).click();
     await page.getByLabel('Workspace name').fill('Category start');
     await page.getByLabel('What do you want to do?').fill('Start with a category');
@@ -397,6 +406,7 @@ test.describe('NexusFlow E2E GUI Tests', () => {
       await route.fulfill({ json: { success: true, jobId: 'select-all' } });
     });
     await page.goto('/#/new');
+    await openRepositories(page);
     await page.getByRole('checkbox', { name: 'nexus-frontend' }).click();
     await page.getByLabel('Workspace name').fill('Select all');
     await page.getByLabel('What do you want to do?').fill('Pick everything');
@@ -417,13 +427,14 @@ test.describe('NexusFlow E2E GUI Tests', () => {
       await route.fulfill({ json: { success: true, jobId: 'review-api' } });
     });
     await page.goto('/#/new');
+    await openRepositories(page);
     await page.getByRole('checkbox', { name: 'nexus-frontend' }).click();
     await page.getByLabel('Workspace name').fill('Review API');
     await page.getByLabel('What do you want to do?').fill('Review an existing release branch');
     await openMoreOptions(page);
-    await page.getByRole('radio', { name: /New worktrees/ }).click();
+    await page.getByRole('radio', { name: /New branch & worktree/ }).click();
     await expect(page.getByRole('checkbox', { name: 'nexus-frontend' })).toBeChecked();
-    await expect(page.getByRole('radio', { name: /New worktrees/ })).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByRole('radio', { name: /New branch & worktree/ })).toHaveAttribute('aria-checked', 'true');
     await expect(page.getByText('Loading skills...')).toHaveCount(0);
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({ path: testInfo.outputPath('new-workspace-advanced.png'), fullPage: true });
@@ -461,6 +472,7 @@ test.describe('NexusFlow E2E GUI Tests', () => {
     });
 
     await page.goto('/#/new');
+    await openRepositories(page);
     await page.getByRole('checkbox', { name: 'nexus-frontend' }).click();
     await page.getByLabel('Workspace name').fill('Running workspace');
     await page.getByLabel('What do you want to do?').fill('Keep setup progress visible');
@@ -532,6 +544,7 @@ test.describe('NexusFlow E2E GUI Tests', () => {
     });
 
     await page.goto('/#/new');
+    await openRepositories(page);
     await page.getByRole('checkbox', { name: 'nexus-frontend' }).click();
     await page.getByLabel('Workspace name').fill('Missing workspace');
     await page.getByLabel('What do you want to do?').fill('Show a recovery state');
@@ -568,6 +581,7 @@ test.describe('NexusFlow E2E GUI Tests', () => {
     await openMoreOptions(page);
     await expect(page.getByRole('radio', { name: /Reference checkouts/ })).toHaveAttribute('aria-checked', 'true');
     await expect(page.getByLabel('Feature branch')).toBeHidden();
+    await openRepositories(page);
     await page.getByRole('checkbox', { name: 'nexus-frontend' }).click();
     await page.getByLabel('Workspace name').fill('Fix invoices');
     await page.getByLabel('What do you want to do?').fill('Fix invoice rounding issues');
@@ -588,7 +602,7 @@ test.describe('NexusFlow E2E GUI Tests', () => {
     await expect(page.getByRole('button', { name: 'Create workspace' })).toBeInViewport();
   });
 
-  test('creates a workspace from just a name: the keyboard starts on the repositories, Enter submits, the description is optional with a name', async ({ page }) => {
+  test('creates a workspace from just a name with zero repositories: keyboard starts on the goal and Enter submits', async ({ page }) => {
     await mockCompletedCreationStream(page);
     let payload: any = null;
     await page.route('**/api/workspace', async (route) => {
@@ -601,33 +615,129 @@ test.describe('NexusFlow E2E GUI Tests', () => {
 
     const name = page.getByLabel('Workspace name');
     const description = page.getByLabel('What do you want to do?');
-    // The keyboard starts on the first thing to do: choosing repositories.
-    await expect(page.getByLabel('Filter repositories')).toBeFocused();
+    // The keyboard starts on the first thing to do: describing the goal.
+    await expect(description).toBeFocused();
     // The task is asked for first; the name that follows is optional.
     const nameBox = await name.boundingBox();
     const descriptionBox = await description.boundingBox();
     expect(descriptionBox!.y).toBeLessThan(nameBox!.y);
     await expect(page.locator('label', { has: name }).getByText('optional', { exact: true })).toBeVisible();
 
-    // Without a repository the form is not valid, so Enter must not create anything.
-    await name.fill('Quick start');
+    // Without either a goal or a name, Enter explains what is missing and creates nothing.
+    await name.focus();
     await page.keyboard.press('Enter');
     await expect(page.getByRole('heading', { name: 'New workspace' })).toBeVisible();
     expect(payload).toBeNull();
-    // It says what is missing instead of doing nothing, and stops saying it once a repository is chosen.
-    const needsRepo = page.getByRole('alert').filter({ hasText: 'Choose a repository first' });
-    await expect(needsRepo).toBeVisible();
+    const needsTask = page.getByRole('alert').filter({ hasText: 'Say what you want to do, or give the workspace a name' });
+    await expect(needsTask).toBeVisible();
 
-    await page.getByRole('checkbox', { name: 'nexus-frontend' }).click();
-    await expect(needsRepo).toHaveCount(0);
-    await name.focus();
+    // A name alone is enough — no repository required.
+    await name.fill('Quick start');
+    await expect(needsTask).toHaveCount(0);
     await page.keyboard.press('Enter');
 
     await expect.poll(() => payload?.name).toBe('Quick start');
     expect(payload.description).toBe('');
+    expect(payload.repos).toEqual([]);
     // Straight to the workspace: no "Workspace ready" step to click through.
     await expect(page).toHaveURL(/#\/workspaces\/quick-start/);
     await expect(page.getByRole('heading', { name: 'Workspace ready' })).toHaveCount(0);
+  });
+
+  test('supports Back to Home and Cancel return paths, disables Cancel while submitting, and ignores late Create responses after leaving', async ({ page }) => {
+    await page.addInitScript(() => {
+      const NativeEventSource = window.EventSource;
+      class NamedProgressEventSource {
+        static readonly CONNECTING = 0;
+        static readonly OPEN = 1;
+        static readonly CLOSED = 2;
+        readyState = 1;
+        onmessage: ((e: MessageEvent) => void) | null = null;
+        onerror: ((e: Event) => void) | null = null;
+        private listeners = new Map<string, Array<(e: MessageEvent) => void>>();
+        constructor(url: string | URL, init?: EventSourceInit) {
+          if (!String(url).includes('/api/workspace/create-stream/late-cancelled-ws')) {
+            return new NativeEventSource(url, init) as unknown as NamedProgressEventSource;
+          }
+          (window as any).__emitBgTransientError = () => {
+            this.onerror?.(new Event('error'));
+          };
+          (window as any).__emitBgComplete = () => {
+            const ev = { data: JSON.stringify({ status: 'completed', progress: 100, steps: [] }) } as MessageEvent;
+            for (const fn of this.listeners.get('progress') ?? []) fn(ev);
+          };
+        }
+        addEventListener(type: string, cb: (e: MessageEvent) => void) {
+          this.listeners.set(type, [...(this.listeners.get(type) ?? []), cb]);
+        }
+        removeEventListener() {}
+        close() {
+          this.readyState = 2;
+        }
+      }
+      (window as any).EventSource = NamedProgressEventSource;
+    });
+
+    await page.goto('/#/new');
+    await expect(page.getByRole('heading', { name: 'New workspace' })).toBeVisible();
+    await page.getByRole('link', { name: /Back to Home/ }).click();
+    await expect(page).toHaveURL(/#\/overview$/);
+
+    await page.goto('/#/new');
+    await page.getByLabel('What do you want to do?').fill('Draft idea cancelled before submit');
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(page).toHaveURL(/#\/overview$/);
+
+    let resolveCreate!: () => void;
+    const createHeld = new Promise<void>((resolve) => { resolveCreate = resolve; });
+    let completedInBackground = false;
+    await page.route('**/api/workspaces', async (route) => {
+      const list = [
+        {
+          id: 'demo-worktree',
+          branchName: 'demo-worktree',
+          description: 'Implement the demo flow',
+          repos: ['C:\\mock-dev\\nexus-frontend'],
+          assistants: ['claude'],
+          workspacePath: 'C:\\mock-dev\\workspaces\\demo-worktree',
+          createdAt: '2026-08-10T00:00:00.000Z',
+        },
+        ...(completedInBackground ? [{
+          id: 'late-cancelled-ws',
+          branchName: 'late-cancelled-ws',
+          name: 'Draft idea that I leave mid-flight',
+          description: 'Draft idea that I leave mid-flight',
+          repos: [],
+          assistants: [],
+          workspacePath: 'C:\\mock-dev\\workspaces\\late-cancelled-ws',
+          createdAt: '2026-08-11T00:00:00.000Z',
+        }] : []),
+      ];
+      await route.fulfill({ json: list });
+    });
+    await page.route('**/api/workspace', async (route) => {
+      await createHeld;
+      await route.fulfill({ json: { success: true, jobId: 'late-cancelled-ws' } });
+    });
+
+    await page.goto('/#/new');
+    await page.getByLabel('What do you want to do?').fill('Draft idea that I leave mid-flight');
+    await page.getByRole('button', { name: 'Create workspace' }).click();
+    // Cancel is disabled once submission is in flight so it cannot pretend to abort server work.
+    await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeDisabled();
+    await page.getByRole('link', { name: /Back to Home/ }).click();
+    await expect(page).toHaveURL(/#\/overview$/);
+
+    // Resolving the POST while creation is still running stays on Home; transient SSE drops don't close the watcher, and completion refreshes Home.
+    resolveCreate();
+    await expect.poll(() => page.evaluate(() => typeof (window as any).__emitBgComplete)).toBe('function');
+    await page.evaluate(() => (window as any).__emitBgTransientError());
+    await expect(page.getByRole('main').getByRole('heading', { name: 'Draft idea that I leave mid-flight' })).toHaveCount(0);
+    completedInBackground = true;
+    await page.evaluate(() => (window as any).__emitBgComplete());
+    await expect(page).toHaveURL(/#\/overview$/);
+    await expect(page.getByRole('heading', { name: 'Setting up your workspace…' })).toHaveCount(0);
+    await expect(page.getByRole('main').getByRole('heading', { name: 'Draft idea that I leave mid-flight' })).toBeVisible();
   });
 
   test.describe('choosing the harness to start with', () => {
@@ -642,7 +752,7 @@ test.describe('NexusFlow E2E GUI Tests', () => {
       ], { option: true }],
     });
 
-    const pickerOf = (page: Page) => page.getByRole('radiogroup', { name: 'Start with' });
+    const pickerOf = (page: Page) => page.getByRole('radiogroup', { name: 'Default AI tool' });
 
     test('shows each tool with its logo and installed state, and only lets installed ones be chosen', async ({ page }) => {
       await page.goto('/#/new');
@@ -671,6 +781,7 @@ test.describe('NexusFlow E2E GUI Tests', () => {
       });
       await page.goto('/#/new');
       await openMoreOptions(page);
+      await openRepositories(page);
       await page.getByRole('checkbox', { name: 'nexus-frontend' }).click();
       await page.getByLabel('Workspace name').fill('Harness start');
       const codex = pickerOf(page).getByRole('radio', { name: 'Codex', exact: true });
@@ -719,6 +830,7 @@ test.describe('NexusFlow E2E GUI Tests', () => {
       await expect(picker.getByRole('radio', { checked: true })).toHaveCount(0);
       await expect(page.getByRole('button', { name: 'Choose later' })).toHaveCount(0);
 
+      await openRepositories(page);
       await page.getByRole('checkbox', { name: 'nexus-frontend' }).click();
       await page.getByLabel('Workspace name').fill('No harness');
       await page.getByRole('button', { name: 'Create workspace' }).click();
@@ -740,6 +852,7 @@ test.describe('NexusFlow E2E GUI Tests', () => {
       await expect(picker.getByRole('radio', { checked: true })).toHaveCount(0);
       await expect(page.getByRole('button', { name: 'Choose later' })).toHaveCount(0);
 
+      await openRepositories(page);
       await page.getByRole('checkbox', { name: 'nexus-frontend' }).click();
       await page.getByLabel('Workspace name').fill('First with Codex');
       await picker.getByRole('radio', { name: 'Codex', exact: true }).click();
@@ -781,6 +894,7 @@ test.describe('NexusFlow E2E GUI Tests', () => {
       });
       await page.goto('/#/new');
       await openMoreOptions(page);
+      await openRepositories(page);
       await page.getByRole('checkbox', { name: 'nexus-frontend' }).click();
       await page.getByLabel('Workspace name').fill('Never created');
       await pickerOf(page).getByRole('radio', { name: 'Codex', exact: true }).click();
@@ -798,12 +912,12 @@ test.describe('NexusFlow E2E GUI Tests', () => {
       await page.goto('/#/new');
       await openMoreOptions(page);
       await pickerOf(page).getByRole('radio', { name: 'Claude Code', exact: true }).click();
-      const instructions = page.getByRole('region', { name: 'AI harnesses' });
+      const instructions = page.getByRole('region', { name: 'Additional AI instruction files' });
       await expect(instructions.getByText('The tool you start with is always included.')).toBeVisible();
       const chosen = instructions.getByRole('checkbox', { name: /Claude Code/ });
       await expect(chosen).toBeChecked();
       await expect(chosen).toBeDisabled();
-      await expect(instructions.getByRole('checkbox', { name: /OpenAI Codex/ })).toBeEnabled();
+      await expect(instructions.getByRole('checkbox', { name: /Codex/ })).toBeEnabled();
     });
   });
 
@@ -831,22 +945,28 @@ test.describe('NexusFlow E2E GUI Tests', () => {
     await expect.poll(() => suggestBody?.description).toBe('Round every invoice line to two decimals');
   });
 
-  test('shows which repository is selected: in the list, as a chip, and in the pinned bar', async ({ page }) => {
+  test('shows which repository is selected: in the list, as a chip when collapsed, and in the pinned bar', async ({ page }) => {
     await page.goto('/#/new');
     const footer = page.getByTestId('create-footer');
-    await expect(footer).toContainText('No repository selected');
+    await expect(footer).toContainText('No repositories attached');
 
+    await openRepositories(page);
     await page.getByRole('checkbox', { name: 'nexus-frontend' }).click();
-    const chips = page.getByRole('list', { name: 'Selected repositories' });
-    await expect(chips).toContainText('nexus-frontend');
     await expect(footer).toContainText('1 repository');
     await expect(footer).toContainText('nexus-frontend');
+    // While the checklist is open, checked rows aren't duplicated as chips; collapsing shows removable chips.
+    await expect(page.getByRole('list', { name: 'Selected repositories' })).toHaveCount(0);
+    await page.getByRole('button', { name: /Hide repository list/ }).click();
 
-    // A chip removes its repository without finding it in the list again.
+    const chips = page.getByRole('list', { name: 'Selected repositories' });
+    await expect(chips).toContainText('nexus-frontend');
+
+    // A chip removes its repository without opening the list again.
     await chips.getByRole('button', { name: 'Remove nexus-frontend' }).click();
-    await expect(page.getByRole('checkbox', { name: 'nexus-frontend' })).not.toBeChecked();
     await expect(chips).toHaveCount(0);
-    await expect(footer).toContainText('No repository selected');
+    await expect(footer).toContainText('No repositories attached');
+    await openRepositories(page);
+    await expect(page.getByRole('checkbox', { name: 'nexus-frontend' })).not.toBeChecked();
   });
 
   test('the pinned Create bar is solid, so content scrolling under it never shows through', async ({ page }) => {
@@ -878,6 +998,7 @@ test.describe('NexusFlow E2E GUI Tests', () => {
 
     test('names the first few in the pinned bar and counts the rest, with every name one hover away', async ({ page }) => {
       await page.goto('/#/new');
+      await openRepositories(page);
       for (const name of ['shop-api', 'shop-web', 'billing-service-with-a-long-name']) {
         await page.getByRole('checkbox', { name }).click();
       }
@@ -885,9 +1006,11 @@ test.describe('NexusFlow E2E GUI Tests', () => {
       await expect(footer).toContainText('3 repositories');
       await expect(footer).toContainText('shop-api, shop-web +1');
       await expect(footer.locator('p')).toHaveAttribute('title', 'shop-api, shop-web, billing-service-with-a-long-name');
-      await expect(page.getByRole('list', { name: 'Selected repositories' }).getByRole('listitem')).toHaveCount(3);
-      // The one left out stays unticked and is not listed.
+      // The one left out stays unticked.
       await expect(page.getByRole('checkbox', { name: 'docs-site' })).not.toBeChecked();
+      // Collapsing shows all three removable chips.
+      await page.getByRole('button', { name: /Hide repository list/ }).click();
+      await expect(page.getByRole('list', { name: 'Selected repositories' }).getByRole('listitem')).toHaveCount(3);
     });
   });
 
@@ -1035,7 +1158,8 @@ test.describe('NexusFlow E2E GUI Tests', () => {
 
     await page.goto('/#/new');
 
-    // Select api-service repo
+    // Open optional repositories and select api-service repo
+    await openRepositories(page);
     const repoCheckbox = page.getByRole('checkbox', { name: /api-service/i });
     await expect(repoCheckbox).toBeVisible();
     await repoCheckbox.click();
@@ -1087,11 +1211,12 @@ test.describe('NexusFlow E2E GUI Tests', () => {
     });
 
     const listSkills = (page: Page) => page.route('**/api/skills', (route) => route.fulfill({ json: { skills: [
+      { id: 'contextspace-explain', name: 'contextspace-explain', title: 'ContextSpace Explain', description: 'Always-on explain skill', alwaysOn: true },
       { id: 'work-lifecycle', name: 'Work lifecycle', title: 'Work lifecycle', description: 'Workspace guidance' },
       { id: 'code-review', name: 'Code review', title: 'Code review', description: 'Review changes before they merge' },
     ] } }));
 
-    test('only repositories and a description send the default payload; More options is closed until opened', async ({ page }) => {
+    test('only a goal (with optional repositories) sends the default payload; More options is closed until opened and ignores always-on defaults', async ({ page }) => {
       await mockCompletedCreationStream(page);
       await listSkills(page);
       let payload: any = null;
@@ -1099,27 +1224,30 @@ test.describe('NexusFlow E2E GUI Tests', () => {
         payload = route.request().postDataJSON();
         await route.fulfill({ json: { success: true, jobId: 'cache-invoice-lookups' } });
       });
+      const skillsLoaded = page.waitForResponse((res) => res.url().includes('/api/skills') && res.status() === 200);
       await page.setViewportSize({ width: 1280, height: 900 });
       await page.goto('/#/new');
+      await skillsLoaded;
       await expect(page.getByRole('heading', { name: 'New workspace' })).toBeVisible();
 
-      // The main area is the repositories, the task, an optional name and Create: nothing else to read.
+      // The main area leads with the goal, optional name, collapsed repositories, and closed More options.
       const more = page.getByRole('button', { name: /More options/ });
       await expect(more).toHaveAttribute('aria-expanded', 'false');
       await expect(page.getByLabel('Workspace name')).toBeVisible();
       for (const hidden of [
-        page.getByRole('radiogroup', { name: 'Start with' }),
+        page.getByRole('radiogroup', { name: 'Default AI tool' }),
         page.getByRole('radiogroup', { name: 'Work mode' }),
         page.getByLabel('Work type'),
-        page.getByRole('checkbox', { name: /Fast-forward/ }),
         page.getByRole('checkbox', { name: 'Select Work lifecycle' }),
-        page.getByRole('region', { name: 'AI harnesses' }),
+        page.getByRole('region', { name: 'Additional AI instruction files' }),
         page.getByRole('combobox', { name: 'Teamwork strategy' }),
       ]) await expect(hidden).toBeHidden();
-      // The closed button says nothing was changed, and its panel exists for aria-controls to point at.
-      await expect(more).toContainText('The defaults are fine');
+      // Once /api/skills has loaded with an always-on default skill, untouched More options still shows no false "Changed:" badge.
+      await expect(more).toContainText('Defaults are fine');
+      await expect(more).not.toContainText('Changed:');
       await expect(page.locator('#' + (await more.getAttribute('aria-controls'))!)).toBeAttached();
 
+      await openRepositories(page);
       await page.getByRole('checkbox', { name: 'api' }).click();
       await page.getByLabel('What do you want to do?').fill('Cache invoice lookups. Then measure the totals.');
       // Left empty, the name is the first line of the task, and the page says so before Create.
@@ -1146,34 +1274,174 @@ test.describe('NexusFlow E2E GUI Tests', () => {
       await expect(page).toHaveURL(/#\/workspaces\/cache-invoice-lookups/);
     });
 
-    test('More options opens and closes on click, and a Space or Enter press', async ({ page }) => {
+    test('creates a workspace from a fuzzy idea alone with zero repositories attached', async ({ page }) => {
+      await mockCompletedCreationStream(page);
       await listSkills(page);
-      await page.setViewportSize({ width: 1280, height: 900 });
+      let payload: any = null;
+      await page.route('**/api/workspace', async (route) => {
+        payload = route.request().postDataJSON();
+        await route.fulfill({ json: { success: true, jobId: 'explore-sms-alerts' } });
+      });
+      await page.goto('/#/new');
+      await expect(page.getByTestId('create-footer')).toContainText('No repositories attached');
+      await expect(page.getByRole('button', { name: 'Create workspace' })).toBeDisabled();
+
+      await page.getByLabel('What do you want to do?').fill('Explore SMS payment alerts and decide whether they belong in notifications or billing.');
+      await expect(page.getByText('Leave empty to call it Explore SMS payment alerts and decide', { exact: false })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Create workspace' })).toBeEnabled();
+
+      await page.getByRole('button', { name: 'Create workspace' }).click();
+      await expect.poll(() => payload).not.toBeNull();
+      expect(payload).toEqual({
+        workType: 'feature',
+        mode: 'in-place',
+        name: 'Explore SMS payment alerts and decide',
+        description: 'Explore SMS payment alerts and decide whether they belong in notifications or billing.',
+        repos: [],
+        assistants: [],
+        autoUpdateBase: false,
+      });
+    });
+
+    test('selects and deselects a saved repository group with a single click and submits its projectId', async ({ page }) => {
+      let payload: any = null;
+      await page.route('**/api/workspace', async (route) => {
+        payload = route.request().postDataJSON();
+        await route.fulfill({ json: { success: true, jobId: 'ledger-work' } });
+      });
+      await page.route('**/api/projects', (route) => route.fulfill({ json: [
+        {
+          id: 'ledger',
+          name: 'Ledger Platform',
+          description: 'API and web',
+          repos: [
+            { path: 'C:\\mock-dev\\api', defaultBranch: 'main' },
+            { path: 'C:\\mock-dev\\web', defaultBranch: 'main' },
+          ],
+          createdAt: '2026-07-15T00:00:00.000Z',
+          updatedAt: '2026-07-15T00:00:00.000Z',
+        },
+      ] }));
+      await page.goto('/#/new');
+      const pill = page.getByRole('button', { name: /Ledger Platform/ });
+      await expect(pill).toHaveAttribute('aria-pressed', 'false');
+      await pill.click();
+      await expect(pill).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.getByTestId('create-footer')).toContainText('2 repositories');
+      await expect(page.getByTestId('create-footer')).toContainText('api, web');
+
+      // Opening the manual list shows both repositories checked.
+      await openRepositories(page);
+      await expect(page.getByRole('checkbox', { name: 'api' })).toBeChecked();
+      await expect(page.getByRole('checkbox', { name: 'web' })).toBeChecked();
+
+      // Clicking the active group clears it cleanly, and clicking again re-selects it for submission.
+      await pill.click();
+      await expect(pill).toHaveAttribute('aria-pressed', 'false');
+      await expect(page.getByTestId('create-footer')).toContainText('No repositories attached');
+      await pill.click();
+      await page.getByLabel('What do you want to do?').fill('Update ledger endpoints');
+      await page.getByRole('button', { name: 'Create workspace' }).click();
+      await expect.poll(() => payload).not.toBeNull();
+      expect(payload.projectId).toBe('ledger');
+      expect(payload.repos).toHaveLength(2);
+    });
+
+    test('preserves out-of-scan saved group repos when removing one member and blocks Create while a linked project is unresolved', async ({ page }) => {
+      let payload: any = null;
+      await page.route('**/api/workspace', async (route) => {
+        payload = route.request().postDataJSON();
+        await route.fulfill({ json: { success: true, jobId: 'kept-external-repo' } });
+      });
+      await page.route('**/api/projects', (route) => route.fulfill({ json: [
+        {
+          id: 'deep-group',
+          name: 'Deep Group',
+          description: 'Includes a repo outside scanDepth',
+          repos: [
+            { path: 'C:\\mock-dev\\api', defaultBranch: 'main' },
+            { path: 'C:\\mock-dev\\nested\\deep\\external-svc', defaultBranch: 'develop' },
+          ],
+          createdAt: '2026-07-15T00:00:00.000Z',
+          updatedAt: '2026-07-15T00:00:00.000Z',
+        },
+      ] }));
+
+      // Stale ?project= link must block Create until cleared or replaced by navigating to clean /#/new.
+      await page.goto('/#/new?project=does-not-exist');
+      await page.getByLabel('What do you want to do?').fill('Check unresolved project link');
+      await expect(page.getByRole('alert').filter({ hasText: 'does-not-exist' })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Create workspace' })).toBeDisabled();
+      // Same-route sidebar click to /#/new clears the stale project link immediately.
+      await page.getByRole('link', { name: /New workspace/ }).first().click();
+      await expect(page.getByRole('alert').filter({ hasText: 'does-not-exist' })).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Create workspace' })).toBeEnabled();
+
+      // Repeated ?repo= params deduplicate, and editing another repo never silently drops an unresolved ?repo= warning.
+      await page.goto('/#/new?repo=' + encodeURIComponent('C:\\mock-dev\\api') + '&repo=' + encodeURIComponent('C:\\mock-dev\\api') + '&repo=' + encodeURIComponent('C:\\mock-dev\\missing-repo'));
+      await page.getByLabel('What do you want to do?').fill('Check duplicate and missing repo link');
+      await expect(page.getByTestId('create-footer')).toContainText('1 repository');
+      await expect(page.getByRole('alert').filter({ hasText: 'missing-repo' })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Create workspace' })).toBeDisabled();
+      await page.getByRole('checkbox', { name: 'web' }).click();
+      await expect(page.getByRole('alert').filter({ hasText: 'missing-repo' })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Create workspace' })).toBeDisabled();
+      await page.getByRole('button', { name: /Start without it/ }).click();
+      await expect(page.getByRole('button', { name: 'Create workspace' })).toBeEnabled();
+
+      // Combining ?project= with an unresolved ?repo= and editing the group preserves the missing-repo warning until cleared.
+      await page.goto('/#/new?project=deep-group&repo=' + encodeURIComponent('C:\\mock-dev\\missing-repo'));
+      await page.getByLabel('What do you want to do?').fill('Check combined group and missing repo link');
+      await expect(page.getByRole('alert').filter({ hasText: 'missing-repo' })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Create workspace' })).toBeDisabled();
+      await page.getByRole('checkbox', { name: 'web' }).click();
+      await expect(page.getByRole('alert').filter({ hasText: 'missing-repo' })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Create workspace' })).toBeDisabled();
+      await page.getByRole('button', { name: /Start without it/ }).click();
+      await expect(page.getByRole('button', { name: 'Create workspace' })).toBeEnabled();
+
+      // Selecting a saved group with an out-of-scan repo and removing the scanned repo must preserve the out-of-scan repo.
+      await page.getByRole('button', { name: /Hide repository list/ }).click();
+      await page.getByRole('button', { name: /Deep Group/ }).click();
+      await expect(page.getByTestId('create-footer')).toContainText('2 repositories');
+      await page.getByRole('button', { name: 'Remove api' }).click();
+      await expect(page.getByTestId('create-footer')).toContainText('1 repository');
+      await expect(page.getByTestId('create-footer')).toContainText('external-svc');
+
+      await page.getByRole('button', { name: 'Create workspace' }).click();
+      await expect.poll(() => payload).not.toBeNull();
+      expect(payload.repos).toEqual([
+        { name: 'external-svc', path: 'C:\\mock-dev\\nested\\deep\\external-svc', defaultBranch: 'develop' },
+      ]);
+    });
+
+    test('More options opens, auto-scrolls settings above the sticky footer, and closes on click, Space, or Enter', async ({ page }) => {
+      await listSkills(page);
+      await page.setViewportSize({ width: 1100, height: 700 });
       await page.goto('/#/new');
       const more = page.getByRole('button', { name: /More options/ });
       await expect(more).toHaveAttribute('aria-expanded', 'false');
       await more.click();
       await expect(more).toHaveAttribute('aria-expanded', 'true');
-      await expect(page.getByRole('radiogroup', { name: 'Start with' })).toBeVisible();
+      await expect(page.getByRole('radiogroup', { name: 'Default AI tool' })).toBeVisible();
       await expect(page.getByRole('radio', { name: /Reference checkouts/ })).toHaveAttribute('aria-checked', 'true');
       await expect(page.getByLabel('Work type')).toHaveValue('feature');
-      await expect(page.getByRole('checkbox', { name: /Fast-forward/ })).not.toBeChecked();
+      // Repository updates stay hidden when no repositories are attached.
+      await expect(page.getByRole('checkbox', { name: /Fast-forward/ })).toHaveCount(0);
       await expect(page.getByRole('checkbox', { name: 'Select Work lifecycle' })).not.toBeChecked();
       await expect(page.getByRole('combobox', { name: 'Teamwork strategy' })).toContainText('None');
 
-      if (process.env.PLAN_SHOTS_DIR) {
-        await page.getByRole('checkbox', { name: 'api' }).click();
-        await page.getByLabel('What do you want to do?').fill('Cache invoice lookups');
-        await more.evaluate((button) => button.scrollIntoView({ block: 'start' }));
-        await page.waitForTimeout(300);
-        await page.screenshot({ path: `${process.env.PLAN_SHOTS_DIR}/new-workspace-more.png` });
-        await more.evaluate((button) => button.closest('main')?.scrollTo(0, 0));
-      }
+      // Auto-scroll brings AI tool and Git mode cards cleanly above the sticky footer even on a 700px laptop screen.
+      await expect.poll(async () => {
+        const footerBox = await page.getByTestId('create-footer').boundingBox();
+        const gitModeBox = await page.getByRole('radio', { name: /Reference checkouts/ }).boundingBox();
+        return Boolean(footerBox && gitModeBox && gitModeBox.y >= 0 && gitModeBox.y + gitModeBox.height <= footerBox.y + 1);
+      }).toBe(true);
 
       await more.focus();
       await page.keyboard.press('Enter');
       await expect(more).toHaveAttribute('aria-expanded', 'false');
-      await expect(page.getByRole('radiogroup', { name: 'Start with' })).toBeHidden();
+      await expect(page.getByRole('radiogroup', { name: 'Default AI tool' })).toBeHidden();
       await page.keyboard.press('Space');
       await expect(more).toHaveAttribute('aria-expanded', 'true');
     });
@@ -1183,10 +1451,10 @@ test.describe('NexusFlow E2E GUI Tests', () => {
       await page.goto('/#/new');
       const more = page.getByRole('button', { name: /More options/ });
       await more.click();
-      await page.getByRole('radio', { name: /New worktrees/ }).click();
+      await page.getByRole('radio', { name: /New branch & worktree/ }).click();
       await page.getByLabel('Work type').selectOption('bug');
       await page.getByRole('checkbox', { name: 'Select Code review' }).check();
-      await page.getByRole('radiogroup', { name: 'Start with' }).getByRole('radio', { name: 'Codex', exact: true }).click();
+      await page.getByRole('radiogroup', { name: 'Default AI tool' }).getByRole('radio', { name: 'Codex', exact: true }).click();
       await more.click();
       await expect(more).toHaveAttribute('aria-expanded', 'false');
       await expect(more).toContainText('Changed: New worktrees, Bug fix, Starts with Codex, 1 skill');
@@ -1206,8 +1474,9 @@ test.describe('NexusFlow E2E GUI Tests', () => {
       });
       await page.goto('/#/new');
       await openMoreOptions(page);
-      await page.getByRole('radio', { name: /New worktrees/ }).click();
+      await page.getByRole('radio', { name: /New branch & worktree/ }).click();
       await expect(page.getByLabel('Feature branch')).toHaveAttribute('placeholder', 'feature/my-work');
+      await openRepositories(page);
       await page.getByRole('checkbox', { name: 'web' }).click();
       await page.getByLabel('What do you want to do?').fill('Fix invoice rounding');
       await expect(page.getByLabel('Feature branch')).toHaveAttribute('placeholder', 'feature/fix-invoice-rounding');
@@ -1216,7 +1485,7 @@ test.describe('NexusFlow E2E GUI Tests', () => {
       expect(payload).toMatchObject({ mode: 'worktree', name: 'Fix invoice rounding', branchName: 'feature/fix-invoice-rounding', description: 'Fix invoice rounding' });
     });
 
-    test('Create stays off until there is a repository and a task or a name, and says what is missing on Enter', async ({ page }) => {
+    test('Create stays off until there is a task or a name, and says what is missing on Enter', async ({ page }) => {
       let payload: any = null;
       await page.route('**/api/workspace', async (route) => {
         payload = route.request().postDataJSON();
@@ -1224,8 +1493,6 @@ test.describe('NexusFlow E2E GUI Tests', () => {
       });
       await page.goto('/#/new');
       const create = page.getByRole('button', { name: 'Create workspace' });
-      await expect(create).toBeDisabled();
-      await page.getByRole('checkbox', { name: 'api' }).click();
       await expect(create).toBeDisabled();
       // Enter in the name field with nothing to name the workspace from says so, and creates nothing.
       await page.getByLabel('Workspace name').focus();
@@ -1247,35 +1514,87 @@ test.describe('NexusFlow E2E GUI Tests', () => {
       await page.goto('/#/new');
       const more = page.getByRole('button', { name: /More options/ });
       await more.click();
-      await page.getByRole('radio', { name: /New worktrees/ }).click();
+      await page.getByRole('radio', { name: /New branch & worktree/ }).click();
       await more.click();
       await expect(more).toHaveAttribute('aria-expanded', 'false');
 
+      await openRepositories(page);
       await page.getByRole('checkbox', { name: 'api' }).click();
       await page.getByLabel('Workspace name').fill('###');
       const create = page.getByRole('button', { name: 'Create workspace' });
       await expect(create).toBeEnabled();
       await create.click();
 
-      // The field that needs attention is under More options: it opens, takes focus and explains itself.
+      // The field that needs attention is under More options: it opens, takes focus and clears the sticky footer.
       await expect(more).toHaveAttribute('aria-expanded', 'true');
       const branch = page.getByLabel('Feature branch');
+      const branchError = page.getByRole('alert').filter({ hasText: 'need a branch name' });
       await expect(branch).toBeFocused();
       await expect(branch).toHaveAttribute('aria-invalid', 'true');
-      await expect(page.getByRole('alert').filter({ hasText: 'need a branch name' })).toBeVisible();
+      await expect(branchError).toBeVisible();
+      await expect.poll(async () => {
+        const footerBox = await page.getByTestId('create-footer').boundingBox();
+        const branchBox = await branch.boundingBox();
+        const errorBox = await branchError.boundingBox();
+        return Boolean(
+          footerBox && branchBox && errorBox
+          && branchBox.y >= 0 && errorBox.y + errorBox.height <= footerBox.y + 1,
+        );
+      }).toBe(true);
       expect(payload).toBeNull();
 
-      await page.keyboard.type('feature/own-branch');
-      await expect(page.getByRole('alert').filter({ hasText: 'need a branch name' })).toHaveCount(0);
+      // Even with zero repositories attached, an invalid Git branch name is caught before submitting.
+      await page.getByRole('checkbox', { name: 'api' }).click();
+      await expect(page.getByTestId('create-footer')).toContainText('No repositories attached');
+      await branch.fill('feature/bad branch');
+      await create.click();
+      await expect(branch).toBeFocused();
+      await expect(branch).toHaveAttribute('aria-invalid', 'true');
+      await expect(page.getByRole('alert').filter({ hasText: 'valid Git branch name' })).toBeVisible();
+      expect(payload).toBeNull();
+
+      await branch.fill('feature/own-branch');
+      await expect(page.getByRole('alert').filter({ hasText: 'valid Git branch name' })).toHaveCount(0);
       await create.click();
       await expect.poll(() => payload?.branchName).toBe('feature/own-branch');
       expect(payload.name).toBe('###');
+      expect(payload.repos).toEqual([]);
     });
 
     test('with repositories already chosen by the link, the keyboard starts on the task', async ({ page }) => {
       await page.goto('/#/new?repo=' + encodeURIComponent('C:\\mock-dev\\api'));
       await expect(page.getByRole('checkbox', { name: 'api' })).toBeChecked();
       await expect(page.getByLabel('What do you want to do?')).toBeFocused();
+    });
+
+    test('distinguishes duplicate repository names by path, blocks colliding selections, and lets the user resolve them', async ({ page }) => {
+      await page.route('**/api/repos', (route) => route.fulfill({ json: [
+        { name: 'api', path: 'C:\\mock-dev\\team-a\\api', defaultBranch: 'main' },
+        { name: 'api', path: 'C:\\mock-dev\\team-b\\api', defaultBranch: 'main' },
+      ] }));
+      await page.goto('/#/new');
+      await page.getByLabel('What do you want to do?').fill('Pick one of two api checkouts');
+      await openRepositories(page);
+      const teamA = page.getByRole('checkbox', { name: 'api (C:\\mock-dev\\team-a\\api)' });
+      const teamB = page.getByRole('checkbox', { name: 'api (C:\\mock-dev\\team-b\\api)' });
+      await teamA.click();
+      await teamB.click();
+      await expect(page.getByRole('alert').filter({ hasText: 'Two selected repositories share the name api' })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Create workspace' })).toBeDisabled();
+      await page.getByRole('button', { name: /Hide repository list/ }).click();
+      const removeA = page.getByRole('button', { name: 'Remove api (C:\\mock-dev\\team-a\\api)' });
+      const removeB = page.getByRole('button', { name: 'Remove api (C:\\mock-dev\\team-b\\api)' });
+      await expect(removeA).toBeVisible();
+      await expect(removeB).toBeVisible();
+      await removeA.click();
+      const remainingRemove = page.getByRole('button', { name: 'Remove api' });
+      await expect(remainingRemove).toBeFocused();
+      await expect(page.getByRole('button', { name: 'Create workspace' })).toBeEnabled();
+      await remainingRemove.click();
+      await expect(page.getByRole('button', { name: /Choose repositories/ })).toBeFocused();
+      await openRepositories(page);
+      await expect(teamA).not.toBeChecked();
+      await expect(teamB).not.toBeChecked();
     });
   });
 });

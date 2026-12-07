@@ -2141,6 +2141,175 @@ describe('Server API Endpoints Unit Tests', () => {
       expect(missingWsRes.status).toBe(404);
       expect(addSpy).not.toHaveBeenCalled();
     });
+
+    it('POST /api/workspace saves exclusion-only disabledSkills overrides', async () => {
+      vi.spyOn(config, 'loadConfig').mockResolvedValue({
+        devDir: '/mock',
+        workspacesDir: '/mock/workspaces',
+        storageProvider: 'local',
+      } as any);
+      vi.spyOn(workspace, 'createWorkspace').mockResolvedValue(path.resolve('/mock/workspaces', 'exclude-only'));
+      const saveSkillsSpy = vi.spyOn(skillsCatalog, 'saveWorkspaceSkillsConfig').mockResolvedValue({
+        enabledSkills: [],
+        enabledAgents: [],
+        enabledCategories: [],
+        disabledSkills: ['contextspace-explain'],
+      });
+      vi.spyOn(analyzers, 'analyzeAllRepos').mockResolvedValue(new Map());
+      vi.spyOn(generators, 'generateContextFiles').mockResolvedValue(undefined);
+
+      const response = await app.request('/api/workspace', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'in-place',
+          name: 'Exclude Only',
+          description: 'Turn off an always-on skill without enabling others',
+          repos: [],
+          assistants: [],
+          disabledSkills: ['contextspace-explain'],
+        }),
+      });
+
+      expect(response.status).toBe(200);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+
+      expect(saveSkillsSpy).toHaveBeenCalledWith(
+        path.resolve('/mock/workspaces', 'exclude-only'),
+        expect.objectContaining({
+          enabledSkills: [],
+          disabledSkills: ['contextspace-explain'],
+        }),
+      );
+    });
+
+    it('POST /api/workspace rejects invalid worktree branchName even with zero repositories', async () => {
+      vi.spyOn(config, 'loadConfig').mockResolvedValue({
+        devDir: '/mock',
+        workspacesDir: '/mock/workspaces',
+        storageProvider: 'local',
+      } as any);
+
+      const response = await app.request('/api/workspace', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'worktree',
+          name: 'Bad Branch',
+          branchName: 'feature/bad branch',
+          description: 'Invalid branch with zero repos',
+          repos: [],
+          assistants: [],
+        }),
+      });
+
+      expect(response.status).toBe(400);
+      const data = await response.json();
+      expect(data.error).toMatch(/Invalid branch name/i);
+    });
+
+    it('POST /api/workspace creates a deterministic ASCII workspace id for non-ASCII in-place names', async () => {
+      vi.spyOn(config, 'loadConfig').mockResolvedValue({
+        devDir: '/mock',
+        workspacesDir: '/mock/workspaces',
+        storageProvider: 'local',
+      } as any);
+      vi.spyOn(workspace, 'createWorkspace').mockResolvedValue(path.resolve('/mock/workspaces', 'workspace-fallback'));
+      vi.spyOn(analyzers, 'analyzeAllRepos').mockResolvedValue(new Map());
+      vi.spyOn(generators, 'generateContextFiles').mockResolvedValue(undefined);
+
+      const response = await app.request('/api/workspace', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'in-place',
+          name: '請整理付款流程',
+          description: '請整理付款流程',
+          repos: [],
+          assistants: [],
+        }),
+      });
+
+      expect(response.status).toBe(200);
+      const data = await response.json();
+      expect(data.jobId).toMatch(/^workspace-[a-f0-9]{8}$/);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const feature = vi.mocked(workspace.createWorkspace).mock.calls[0][0];
+      expect(feature.name).toBe('請整理付款流程');
+      expect(feature.id).toBe(data.jobId);
+    });
+
+    it('POST /api/workspace rejects duplicate repository names to avoid checkout collisions', async () => {
+      vi.spyOn(config, 'loadConfig').mockResolvedValue({
+        devDir: '/mock',
+        workspacesDir: '/mock/workspaces',
+        storageProvider: 'local',
+      } as any);
+
+      const response = await app.request('/api/workspace', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'in-place',
+          name: 'Dup Repos',
+          description: 'Two repos named api',
+          repos: [
+            { name: 'api', path: '/mock/team-a/api', defaultBranch: 'main' },
+            { name: 'api', path: '/mock/team-b/api', defaultBranch: 'main' },
+          ],
+          assistants: [],
+        }),
+      });
+
+      expect(response.status).toBe(400);
+      const data = await response.json();
+      expect(data.error).toMatch(/Duplicate repository name/i);
+    });
+
+    it('POST /api/workspace returns 409 when a different request collides with a running job id', async () => {
+      vi.spyOn(config, 'loadConfig').mockResolvedValue({
+        devDir: '/mock',
+        workspacesDir: '/mock/workspaces',
+        storageProvider: 'local',
+      } as any);
+      let releaseFirst!: () => void;
+      const held = new Promise<string>((resolve) => {
+        releaseFirst = () => resolve(path.resolve('/mock/workspaces', 'collision-check'));
+      });
+      vi.spyOn(workspace, 'createWorkspace').mockReturnValueOnce(held);
+      vi.spyOn(analyzers, 'analyzeAllRepos').mockResolvedValue(new Map());
+      vi.spyOn(generators, 'generateContextFiles').mockResolvedValue(undefined);
+
+      const first = await app.request('/api/workspace', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'in-place',
+          name: 'Collision Check',
+          description: 'First request about taxes',
+          repos: [],
+          assistants: [],
+        }),
+      });
+      expect(first.status).toBe(200);
+
+      const second = await app.request('/api/workspace', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'in-place',
+          name: 'Collision Check',
+          description: 'First request about taxes',
+          workType: 'bug',
+          repos: [],
+          assistants: [],
+        }),
+      });
+      expect(second.status).toBe(409);
+
+      releaseFirst();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
   });
 
   describe('Workflows Templates API', () => {

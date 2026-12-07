@@ -27,6 +27,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '..
 import { Spinner } from '../components/ui/spinner.js';
 import { RepoChecklist } from '../components/RepoChecklist.js';
 import { ScaffoldRepoInline } from '../components/ScaffoldRepoInline.js';
+import { repoName } from '../lib/status.js';
 import {
   useCreateProject,
   useDeleteProject,
@@ -84,6 +85,23 @@ export function ProjectsPage() {
       repoPaths: project.repos.map((r) => r.path),
     });
   };
+
+  const editingId = form?.editingId ?? null;
+  const editingProject = useMemo(
+    () => (editingId ? (projects.data ?? []).find((p) => p.id === editingId) ?? null : null),
+    [editingId, projects.data],
+  );
+  const dialogRepos = useMemo(() => {
+    const list = [...(repos.data ?? [])];
+    const seen = new Set(list.map((r) => r.path));
+    for (const saved of editingProject?.repos ?? []) {
+      if (!seen.has(saved.path)) {
+        seen.add(saved.path);
+        list.push({ name: repoName(saved.path), path: saved.path, defaultBranch: saved.defaultBranch });
+      }
+    }
+    return list;
+  }, [repos.data, editingProject]);
 
   const toggleRepo = (repo: RepoInfo) => {
     setForm((prev) =>
@@ -251,7 +269,7 @@ export function ProjectsPage() {
             <div>
               <span className="mb-1 block text-sm font-medium">Repositories</span>
               <RepoChecklist
-                repos={repos.data ?? []}
+                repos={dialogRepos}
                 selectedPaths={form?.repoPaths ?? []}
                 onToggle={toggleRepo}
                 loading={repos.isLoading}

@@ -58,19 +58,23 @@ test.describe('keyboard-only primary journey', () => {
     await page.goto('/#/new');
     await expect(page.getByRole('heading', { name: 'New workspace' })).toBeVisible();
 
-    // Everything in the main area is a few Tab presses away: the keyboard starts on the repositories, and
-    // More options (closed) is one stop, so nothing beyond the task has to be tabbed through.
+    // Everything in the main area is a few Tab presses away: the keyboard starts on the goal,
+    // Repositories is collapsed until opened, and More options (closed) is one stop.
     tabPresses = 0;
-    await activate(page, page.getByRole('checkbox', { name: 'api' }), 'Space');
     await tabTo(page, page.getByLabel('What do you want to do?'));
     await page.keyboard.type('Cache invoice lookups');
     await tabTo(page, page.getByLabel('Workspace name'));
     await page.keyboard.type('Invoice speed-up');
+    await activate(page, page.getByRole('button', { name: /Choose repositories/ }), 'Space');
+    await activate(page, page.getByRole('checkbox', { name: 'api' }), 'Space');
     await activate(page, page.getByRole('button', { name: 'Create workspace' }));
-    expect(tabPresses, 'Tab presses from the first stop to Create').toBeLessThanOrEqual(8);
+    expect(tabPresses, 'Tab presses from the first stop to Create').toBeLessThanOrEqual(10);
 
     await expect.poll(() => payload?.name).toBe('Invoice speed-up');
-    expect(payload).toMatchObject({ description: 'Cache invoice lookups' });
+    expect(payload).toMatchObject({
+      description: 'Cache invoice lookups',
+      repos: [{ name: 'api', path: '/dev/api', defaultBranch: 'main' }],
+    });
   });
 
   test('edit the brief, verify, and review changes', async ({ page }) => {

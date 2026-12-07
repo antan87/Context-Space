@@ -1,4 +1,4 @@
-import type { HTMLAttributes, ReactNode } from 'react';
+import { useEffect, useRef, type HTMLAttributes, type ReactNode } from 'react';
 import { ChevronDown, SlidersHorizontal } from 'lucide-react';
 
 import { cn } from '../../lib/utils.js';
@@ -21,8 +21,30 @@ export function MoreOptions({ open, onOpenChange, changes, children }: {
   changes: string[];
   children: ReactNode;
 }) {
+  const sectionRef = useRef<HTMLElement>(null);
+  const wasOpenRef = useRef(open);
+
+  useEffect(() => {
+    let frame: number | undefined;
+    if (open && !wasOpenRef.current) {
+      frame = requestAnimationFrame(() => {
+        const section = sectionRef.current;
+        if (!section) return;
+        if (document.activeElement && section.contains(document.activeElement) && document.activeElement.tagName !== 'BUTTON') {
+          return;
+        }
+        const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+        section.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
+      });
+    }
+    wasOpenRef.current = open;
+    return () => {
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
+  }, [open]);
+
   return (
-    <section className="rounded-xl border border-border bg-card shadow-xs">
+    <section ref={sectionRef} className="scroll-mt-4 rounded-xl border border-border bg-card shadow-xs">
       <h2>
         <button
           type="button"
@@ -34,8 +56,8 @@ export function MoreOptions({ open, onOpenChange, changes, children }: {
           <SlidersHorizontal aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1">
             <span className="block text-sm font-semibold">More options</span>
-            <span className="block truncate text-xs font-normal text-muted-foreground">
-              {changes.length > 0 ? `Changed: ${changes.join(', ')}` : 'Skills, AI tools, branches and more. The defaults are fine.'}
+            <span className="block text-xs font-normal text-muted-foreground">
+              {changes.length > 0 ? `Changed: ${changes.join(', ')}` : 'AI tool, git branches & worktrees, work type, and skills. Defaults are fine.'}
             </span>
           </span>
           <ChevronDown aria-hidden="true" className={cn('size-4 shrink-0 text-muted-foreground transition-transform', open && 'rotate-180')} />

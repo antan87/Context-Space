@@ -1,7 +1,62 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 
 import { API_BASE } from '../apiBase.js';
+
+/**
+ * Watches a workspace-creation SSE stream after the user leaves the New workspace
+ * page so Home refreshes as soon as the job reaches a terminal state (reusing the
+ * same transient-error tolerance as `useCreationStream`).
+ */
+export function watchWorkspaceCreationCompletion(jobId: string, queryClient: QueryClient): () => void {
+  const invalidate = () => {
+    void queryClient.invalidateQueries({ queryKey: ['workspaces'] });
+    void queryClient.invalidateQueries({ queryKey: ['workspaces-status'] });
+  };
+  if (typeof EventSource === 'undefined') {
+    invalidate();
+    return () => {};
+  }
+
+  const source = new EventSource(
+    `${API_BASE}/api/workspace/create-stream/${encodeURIComponent(jobId)}`,
+  );
+  let closed = false;
+  let errorCount = 0;
+
+  const finish = () => {
+    if (closed) return;
+    closed = true;
+    source.close();
+    invalidate();
+  };
+
+  source.addEventListener('progress', (event) => {
+    if (closed) return;
+    errorCount = 0;
+    try {
+      const data = JSON.parse(String((event as MessageEvent).data)) as { status?: string };
+      if (data.status === 'completed' || data.status === 'failed') {
+        finish();
+      }
+    } catch {
+      // Malformed frame — keep listening.
+    }
+  });
+
+  source.onerror = () => {
+    if (closed) return;
+    errorCount += 1;
+    if (source.readyState !== EventSource.CLOSED && errorCount < 5) return;
+    finish();
+  };
+
+  return () => {
+    if (closed) return;
+    closed = true;
+    source.close();
+  };
+}
 
 export interface CreationStep {
   id: string;

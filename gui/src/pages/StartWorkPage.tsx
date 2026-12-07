@@ -1,8 +1,9 @@
 import { HarnessIcon, harnessName } from '../components/icons/HarnessIcon.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
 import { ResourcePreview } from '../features/workspace-launch/ResourcePreview.js';
-import { Check, CircleAlert, FolderGit2, GitBranch, Sparkles, Zap, Boxes, Bot, RefreshCw, Tag } from 'lucide-react';
+import { ArrowLeft, Check, ChevronDown, CircleAlert, FolderGit2, GitBranch, Sparkles, Zap, Boxes, Bot, RefreshCw, Tag } from 'lucide-react';
 
 import { Badge } from '../components/ui/badge.js';
 import { Button } from '../components/ui/button.js';
@@ -48,7 +49,7 @@ import {
   type CreateWorkspacePayload,
 } from '../lib/api/queries.js';
 import { ScaffoldRepoInline } from '../components/ScaffoldRepoInline.js';
-import { useCreationStream, type CreationStep } from '../lib/api/useCreationStream.js';
+import { useCreationStream, watchWorkspaceCreationCompletion, type CreationStep } from '../lib/api/useCreationStream.js';
 import type { RepoInfo, RepoFreshness, WorkspaceMode, WorkGuidance } from '../types.js';
 import { WorkspaceLauncher } from '../features/workspace-launch/WorkspaceLauncher.js';
 import { floatingChatStore } from '../features/chat/floatingChatStore.js';
@@ -69,7 +70,7 @@ import { HarnessPicker } from '../features/workspace-launch/HarnessPicker.js';
 import { MoreOptions, OptionGroup } from '../features/workspace-launch/MoreOptions.js';
 import { SelectedRepos } from '../features/workspace-launch/SelectedRepos.js';
 import { SkillPicker } from '../features/workspace-launch/SkillPicker.js';
-import { isLibrarySkill, onSkillIds, skillStatus, toggleSkill, type SkillChoice } from '../features/skills/skillSelection.js';
+import { isLibrarySkill, skillStatus, toggleSkill, type SkillChoice } from '../features/skills/skillSelection.js';
 
 /** Sentinel select value for ad-hoc repo picking. */
 const AD_HOC = '__ad-hoc__';
@@ -84,13 +85,13 @@ const MODE_OPTIONS: Array<{ value: WorkspaceMode; icon: typeof Zap; title: strin
     value: 'in-place',
     icon: Zap,
     title: 'Reference checkouts',
-    body: 'Read your checkouts as they are; nothing changes them. Prepare a repository for editing to give it its own branch and worktree in this workspace.',
+    body: 'Start read-only so your existing repos stay untouched. Click "Prepare for editing" inside the workspace later to create a branch and worktree.',
   },
   {
     value: 'worktree',
     icon: GitBranch,
-    title: 'New worktrees',
-    body: 'Create a branch and editable worktree for each repository now.',
+    title: 'New branch & worktree',
+    body: 'Create an isolated feature branch and editable worktree for each repo you attach.',
   },
 ];
 
@@ -165,7 +166,9 @@ function StepRow({ step }: { step: CreationStep }) {
 
 export function StartWorkPage() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
+  const chooseReposButtonRef = useRef<HTMLButtonElement>(null);
   const projects = useProjects();
   const repos = useRepos();
   const aiDetect = useAiDetect();
@@ -178,6 +181,13 @@ export function StartWorkPage() {
   const { progress, start, reset } = useCreationStream();
   const creationJobId = searchParams.get('job');
   const openedWorkspace = useRef<string | null>(null);
+  const isMountedRef = useRef(true);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
   // True once this page instance has submitted a workspace itself. A ?job= link
   // opened without submitting (and not from chat) only inspects a past job.
   const [submittedHere, setSubmittedHere] = useState(false);
@@ -191,11 +201,28 @@ export function StartWorkPage() {
   const [description, setDescription] = useState('');
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   // Setup hands over the repositories picked for the first task as ?repo=…
-  const [adHocPaths, setAdHocPaths] = useState<string[]>(() => searchParams.getAll('repo'));
-  // Everything beyond the repositories and the task lives under More options, closed until asked for.
+  const routeProjectParam = searchParams.get('project') ?? AD_HOC;
+  const routeRepoParamsKey = searchParams.getAll('repo').join('\0');
+  const routeLinkKey = `${routeProjectParam}\0${routeRepoParamsKey}`;
+  const prevLinkKeyRef = useRef(routeLinkKey);
+
+  const [adHocPaths, setAdHocPaths] = useState<string[]>(() => [...new Set(searchParams.getAll('repo'))]);
+  // Preserves repo metadata from saved projects (even outside scanDepth) and freshly scaffolded repos before /api/repos refreshes.
+  const [knownReposByPath, setKnownReposByPath] = useState<Record<string, RepoInfo>>({});
+  // Repositories are optional and collapsed until opened (auto-expanded when ?repo=… links here).
+  const [reposOpen, setReposOpen] = useState(() => searchParams.getAll('repo').length > 0);
+
+  // Sync link-supplied ?project= / ?repo= changes during same-route navigation without resetting state on ?job= updates.
+  useEffect(() => {
+    if (prevLinkKeyRef.current === routeLinkKey) return;
+    prevLinkKeyRef.current = routeLinkKey;
+    const nextRepos = [...new Set(searchParams.getAll('repo'))];
+    setProjectId(routeProjectParam);
+    setAdHocPaths(nextRepos);
+    setReposOpen(nextRepos.length > 0);
+  }, [routeLinkKey, routeProjectParam, searchParams]);
+  // Everything beyond the task and optional repositories lives under More options, closed until asked for.
   const [moreOpen, setMoreOpen] = useState(false);
-  // Repositories already chosen by the link (a saved project, or Setup's first task): start on the task instead.
-  const [startsWithRepos] = useState(() => Boolean(searchParams.get('project')) || searchParams.getAll('repo').length > 0);
   const [assistants, setAssistants] = useState<string[]>([]);
   // Empty until the developer picks a harness: nothing is ever preselected.
   const [chosenHarness, setChosenHarness] = useState('');
@@ -222,7 +249,15 @@ export function StartWorkPage() {
   const enabledSkills = skillChoice.picks;
   const enabledCategories = skillChoice.categories;
   const librarySkills = useMemo(() => (skillsQuery.data ?? []).filter(isLibrarySkill), [skillsQuery.data]);
-  const selectedSkillCount = onSkillIds(librarySkills, skillChoice).length;
+  // Only count user-driven additions relative to the default state so untouched or Select-All always-on skills never show "Changed: 1 skill".
+  const pickedSkillCount = useMemo(
+    () => librarySkills.filter((skill) => !skill.alwaysOn && skillStatus(skill, skillChoice).why === 'picked').length,
+    [librarySkills, skillChoice],
+  );
+  const excludedDefaultSkillCount = useMemo(
+    () => librarySkills.filter((skill) => skill.alwaysOn && skillStatus(skill, skillChoice).why === 'left-out').length,
+    [librarySkills, skillChoice],
+  );
   const [enabledAgents, setEnabledAgents] = useState<string[]>([]);
   const [strategyId, setStrategyId] = useState<string>('');
   /** Editable teamwork instructions; prefilled by strategy pick or AI suggestion. */
@@ -237,11 +272,17 @@ export function StartWorkPage() {
   // Enter in the name field was pressed while something was missing: say what, instead of doing nothing.
   const [asked, setAsked] = useState(false);
   // The branch field sits under More options: when it is what stops Create, open it, focus it and explain.
-  const [branchError, setBranchError] = useState<string | null>(null);
+  const [branchValidationShown, setBranchValidationShown] = useState(false);
   const [focusBranch, setFocusBranch] = useState(0);
   const branchInputRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    if (focusBranch > 0) branchInputRef.current?.focus();
+    if (focusBranch <= 0) return;
+    const input = branchInputRef.current;
+    if (!input) return;
+    input.focus();
+    requestAnimationFrame(() => {
+      input.scrollIntoView({ behavior: 'auto', block: 'center' });
+    });
   }, [focusBranch]);
 
   // Tag creation modal state
@@ -343,28 +384,180 @@ export function StartWorkPage() {
     [projects.data, projectId],
   );
 
-  const selectedRepos: RepoInfo[] = useMemo(() => {
-    if (selectedProject) {
-      return selectedProject.repos.map((r) => ({
-        name: repoName(r.path),
-        path: r.path,
-        defaultBranch: r.defaultBranch,
-      }));
-    }
-    return (repos.data ?? []).filter((r) => adHocPaths.includes(r.path));
-  }, [selectedProject, repos.data, adHocPaths]);
+  const scannedRepoMap = useMemo(() => {
+    const map = new Map<string, RepoInfo>();
+    for (const repo of repos.data ?? []) map.set(repo.path, repo);
+    return map;
+  }, [repos.data]);
 
-  // The quick path uses source checkouts, so updating repositories requires an explicit opt-in.
+  const resolvedRepoMap = useMemo(() => {
+    const map = new Map<string, RepoInfo>();
+    for (const repo of Object.values(knownReposByPath)) map.set(repo.path, repo);
+    for (const repo of repos.data ?? []) map.set(repo.path, repo);
+    return map;
+  }, [knownReposByPath, repos.data]);
+
+  const uniqueAdHocPaths = useMemo(() => [...new Set(adHocPaths)], [adHocPaths]);
+
+  const selectedRepos: RepoInfo[] = useMemo(() => {
+    const seen = new Set<string>();
+    const out: RepoInfo[] = [];
+    if (selectedProject) {
+      for (const r of selectedProject.repos) {
+        if (seen.has(r.path)) continue;
+        seen.add(r.path);
+        const scanned = scannedRepoMap.get(r.path);
+        out.push(
+          scanned ?? {
+            name: repoName(r.path),
+            path: r.path,
+            defaultBranch: r.defaultBranch,
+          },
+        );
+      }
+    }
+    for (const p of uniqueAdHocPaths) {
+      if (seen.has(p)) continue;
+      const resolved = resolvedRepoMap.get(p);
+      if (resolved) {
+        seen.add(p);
+        out.push(resolved);
+      }
+    }
+    return out;
+  }, [selectedProject, scannedRepoMap, resolvedRepoMap, uniqueAdHocPaths]);
+
+  // Only keep the projectId association when the selected repos exactly match the saved project (no extra ?repo= composed on top).
+  const hasExtraAdHocBeyondProject = useMemo(() => {
+    if (!selectedProject) return false;
+    const projectPaths = new Set(selectedProject.repos.map((r) => r.path));
+    return uniqueAdHocPaths.some((p) => !projectPaths.has(p));
+  }, [selectedProject, uniqueAdHocPaths]);
+
+  const checklistRepos: RepoInfo[] = useMemo(() => {
+    const list = [...(repos.data ?? [])];
+    const seen = new Set(list.map((r) => r.path));
+    for (const repo of [...selectedRepos, ...Object.values(knownReposByPath)]) {
+      if (!seen.has(repo.path)) {
+        seen.add(repo.path);
+        list.push(repo);
+      }
+    }
+    return list;
+  }, [repos.data, selectedRepos, knownReposByPath]);
+
+  const requestedProjectMissing = projectId !== AD_HOC && !selectedProject;
+  const missingAdHocPaths = useMemo(() => {
+    const projectPaths = new Set((selectedProject?.repos ?? []).map((r) => r.path));
+    return uniqueAdHocPaths.filter((p) => !projectPaths.has(p) && !resolvedRepoMap.has(p));
+  }, [selectedProject, uniqueAdHocPaths, resolvedRepoMap]);
+  const duplicateSelectedGroups = useMemo(() => {
+    const byName = new Map<string, RepoInfo[]>();
+    for (const repo of selectedRepos) {
+      const key = repo.name.toLowerCase();
+      byName.set(key, [...(byName.get(key) ?? []), repo]);
+    }
+    return [...byName.values()].filter((group) => group.length > 1);
+  }, [selectedRepos]);
+  const linkSelectionState: 'loading-project' | 'missing-project' | 'loading-repos' | 'missing-repos' | null =
+    requestedProjectMissing
+      ? (projects.isLoading ? 'loading-project' : 'missing-project')
+      : missingAdHocPaths.length > 0
+        ? (repos.isLoading ? 'loading-repos' : 'missing-repos')
+        : null;
+
+  const preserveRepos = (items: readonly RepoInfo[]) => {
+    if (items.length === 0) return;
+    setKnownReposByPath((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const item of items) {
+        if (!next[item.path]) {
+          next[item.path] = item;
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  };
+
+  const handleToggleProject = (id: string) => {
+    if (projectId === id) {
+      setProjectId(AD_HOC);
+      setAdHocPaths([]);
+      return;
+    }
+    const project = (projects.data ?? []).find((p) => p.id === id);
+    if (project) {
+      preserveRepos(project.repos.map((r) => ({ name: repoName(r.path), path: r.path, defaultBranch: r.defaultBranch })));
+    }
+    setProjectId(id);
+    // Keep saved-group membership in selectedProject so refetches reflect group edits without leaving stale copies behind.
+    setAdHocPaths([]);
+  };
+
+  const handleToggleRepo = (repo: RepoInfo) => {
+    preserveRepos([...selectedRepos, repo]);
+    if (selectedProject) {
+      const currentPaths = [...new Set([...selectedRepos.map((r) => r.path), ...missingAdHocPaths])];
+      const nextPaths = currentPaths.includes(repo.path)
+        ? currentPaths.filter((p) => p !== repo.path)
+        : [...currentPaths, repo.path];
+      setProjectId(AD_HOC);
+      setAdHocPaths(nextPaths);
+      return;
+    }
+    // Preserve any unresolved linked ?project= / ?repo= entries until the user explicitly clears them.
+    setAdHocPaths((prev) =>
+      prev.includes(repo.path) ? prev.filter((p) => p !== repo.path) : [...prev, repo.path],
+    );
+  };
+
+  const handleRemoveRepo = (repo: RepoInfo) => {
+    preserveRepos(selectedRepos);
+    if (selectedProject) {
+      const currentPaths = [...new Set([...selectedRepos.map((r) => r.path), ...missingAdHocPaths])];
+      const nextPaths = currentPaths.filter((p) => p !== repo.path);
+      setProjectId(AD_HOC);
+      setAdHocPaths(nextPaths);
+      return;
+    }
+    setAdHocPaths((prev) => prev.filter((p) => p !== repo.path));
+  };
+
+  const handleScaffoldCreated = (repo: RepoInfo) => {
+    preserveRepos([repo]);
+    // If the user switched to a saved group while scaffolding ran, keep that group intact and leave the new repo available in the manual list.
+    if (projectId !== AD_HOC) return;
+    setAdHocPaths((prev) => (prev.includes(repo.path) ? prev : [...prev, repo.path]));
+  };
+
+  const inPlace = mode === 'in-place';
+  const effectiveTargetBranch = (repo: RepoInfo) =>
+    inPlace ? repo.defaultBranch : (branchOverrides[repo.path]?.trim() || repo.defaultBranch);
+
+  // The quick path uses source checkouts, so updating repositories requires an explicit opt-in scoped to the current repos and target branches.
   const [autoUpdateBase, setAutoUpdateBase] = useState(false);
+  const selectedRepoUpdateKey = useMemo(
+    () =>
+      selectedRepos
+        .map((repo) => `${repo.path}\0${inPlace ? repo.defaultBranch : (branchOverrides[repo.path]?.trim() || repo.defaultBranch)}`)
+        .sort()
+        .join('\n'),
+    [selectedRepos, inPlace, branchOverrides],
+  );
+  useEffect(() => {
+    setAutoUpdateBase(false);
+  }, [selectedRepoUpdateKey]);
   const [pullWarning, setPullWarning] = useState<string | null>(null);
   const pullRepos = usePullRepos();
 
   const reposToCheck = useMemo(() => {
     return selectedRepos.map((r) => ({
       path: r.path,
-      branch: branchOverrides[r.path] || r.defaultBranch,
+      branch: inPlace ? r.defaultBranch : (branchOverrides[r.path]?.trim() || r.defaultBranch),
     }));
-  }, [selectedRepos, branchOverrides]);
+  }, [selectedRepos, inPlace, branchOverrides]);
 
   const freshnessQuery = useReposFreshness(reposToCheck, reposToCheck.length > 0);
 
@@ -410,10 +603,10 @@ export function StartWorkPage() {
     }
   };
 
-  const inPlace = mode === 'in-place';
   // The name is optional: left empty, the workspace is named from what the developer wants to do.
   const effectiveName = resolveWorkspaceName(workspaceName, description);
   const derivedName = workspaceName.trim() ? '' : deriveWorkspaceName(description);
+  const suggestedBranch = suggestedBranchName(effectiveName);
   const worktreeBranch = resolveWorktreeBranch(branchName, effectiveName);
   const problem = workspaceFormProblem({
     workspaceName,
@@ -422,20 +615,28 @@ export function StartWorkPage() {
     branchName,
     selectedRepoCount: selectedRepos.length,
   });
-  // A missing branch is explained when Create is pressed (it lives under More options); the rest keep Create off.
-  const canAttempt = problem === null || problem === 'branch';
-  const shownBranchError = problem === 'branch' ? branchError : null;
+  // A missing or invalid branch is explained when Create is pressed (it lives under More options); unresolved links, duplicate names, or missing task keep Create off.
+  const canAttempt = linkSelectionState === null && duplicateSelectedGroups.length === 0 && (problem === null || problem === 'branch');
+  const shownBranchError = branchValidationShown && problem === 'branch'
+    ? (worktreeBranch
+        ? 'Enter a valid Git branch name (no spaces or special characters like ~ ^ : ? * [ \\ ..).'
+        : 'The new worktrees need a branch name. Type one here.')
+    : null;
   useEffect(() => {
-    if (problem === null) setAsked(false);
-  }, [problem]);
+    if (problem !== 'branch') setBranchValidationShown(false);
+    if (problem === null && linkSelectionState === null && duplicateSelectedGroups.length === 0) setAsked(false);
+  }, [problem, linkSelectionState, duplicateSelectedGroups.length]);
+
+  const effectiveAutoUpdateBase = selectedRepos.length > 0 && autoUpdateBase;
 
   const optionChanges = summarizeOptionChanges({
     mode,
     workType,
-    existingBranches: selectedRepos.filter((repo) => branchOverrides[repo.path]?.trim()).length,
-    autoUpdateBase,
+    existingBranches: inPlace ? 0 : selectedRepos.filter((repo) => branchOverrides[repo.path]?.trim()).length,
+    autoUpdateBase: effectiveAutoUpdateBase,
     categories: enabledCategories.length,
-    skills: selectedSkillCount,
+    skills: pickedSkillCount,
+    excludedSkills: excludedDefaultSkillCount,
     tags: selectedTags.length,
     startHarness: startHarness ? harnessName(startHarness) : '',
     extraAssistants: instructionTargets.length - (startHarness ? 1 : 0),
@@ -481,21 +682,22 @@ export function StartWorkPage() {
   const submittingRef = useRef(false);
 
   const submit = async () => {
-    if (submittingRef.current || createWorkspace.isPending) return;
+    if (submittingRef.current || createWorkspace.isPending || linkSelectionState !== null || duplicateSelectedGroups.length > 0) return;
     if (problem === 'branch') {
-      setBranchError('The new worktrees need a branch name. Type one here.');
+      setBranchValidationShown(true);
       setMoreOpen(true);
       setFocusBranch((count) => count + 1);
       return;
     }
     if (problem) return;
+    const submitHash = window.location.hash;
     submittingRef.current = true;
     setSubmittedHere(true);
     setSubmitError(null);
     const payload: CreateWorkspacePayload = {
       workType,
       mode,
-      projectId: selectedProject?.id,
+      projectId: selectedProject && !hasExtraAdHocBeyondProject ? selectedProject.id : undefined,
       name: effectiveName,
       ...(!inPlace ? { branchName: worktreeBranch } : {}),
       description: description.trim(),
@@ -511,10 +713,16 @@ export function StartWorkPage() {
       enabledAgents: enabledAgents.length > 0 ? enabledAgents : undefined,
       domainPacks: selectedTags.length > 0 ? selectedTags : undefined,
       teamworkInstructions: customInstructions.trim() || undefined,
-      autoUpdateBase,
+      autoUpdateBase: effectiveAutoUpdateBase,
     };
     try {
       const { jobId } = await createWorkspace.mutateAsync(payload);
+      if (!isMountedRef.current || window.location.hash !== submitHash) {
+        // User left while creation was in flight: don't hijack navigation back to /new,
+        // but watch the creation SSE stream until completion so Home refreshes automatically.
+        watchWorkspaceCreationCompletion(jobId, queryClient);
+        return;
+      }
       start(jobId);
       setSearchParams((params) => {
         const next = new URLSearchParams(params);
@@ -522,7 +730,9 @@ export function StartWorkPage() {
         return next;
       }, { replace: true });
     } catch (error) {
-      setSubmitError(error instanceof Error ? error.message : String(error));
+      if (isMountedRef.current && window.location.hash === submitHash) {
+        setSubmitError(error instanceof Error ? error.message : String(error));
+      }
     } finally {
       submittingRef.current = false;
     }
@@ -638,65 +848,21 @@ export function StartWorkPage() {
     <div className="flex min-h-full animate-fade-in flex-col">
       <div className="mx-auto w-full max-w-xl flex-1">
       <header className="mb-5">
+        <Link
+          to="/overview"
+          className="mb-1.5 inline-flex min-h-9 items-center gap-1.5 rounded-md text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <ArrowLeft className="size-3.5" aria-hidden="true" />
+          Back to Home
+        </Link>
         <h1 className="text-xl font-semibold">New workspace</h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Choose your repositories and say what you want to do.
+          Describe what you want to work on, or just name the workspace. Attach repositories now or later.
         </p>
       </header>
 
-      <div className="flex flex-col gap-4">
-        {/* 1. Repositories */}
-        <section aria-labelledby="new-workspace-repos" className={FORM_CARD}>
-          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-            <h2 id="new-workspace-repos" className="text-sm font-semibold">Repositories</h2>
-            {(projects.data ?? []).length > 0 && (
-              <Select value={projectId} onValueChange={(v) => typeof v === 'string' && setProjectId(v)}>
-                <SelectTrigger size="sm" className="w-full sm:w-56" aria-label="Saved project">
-                  <SelectValue>
-                    {selectedProject ? selectedProject.name : 'Choose repositories manually'}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectPopup alignItemWithTrigger={false}>
-                  {(projects.data ?? []).map((p) => (
-                    <SelectItem key={p.id} value={p.id}>
-                      {p.name}
-                    </SelectItem>
-                  ))}
-                  <SelectItem value={AD_HOC}>Choose repositories manually</SelectItem>
-                </SelectPopup>
-              </Select>
-            )}
-          </div>
-          <p className="mt-0.5 text-xs text-muted-foreground">Pick the repositories this work touches.</p>
-          {selectedProject ? (
-            <ul className="mt-2 flex flex-col gap-0.5">
-              {selectedProject.repos.map((r) => (
-                <li key={r.path} className="truncate font-mono text-xs text-muted-foreground">
-                  {r.path}
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <div className="mt-2.5">
-              <RepoChecklist
-                repos={repos.data ?? []}
-                selectedPaths={adHocPaths}
-                onToggle={(repo) =>
-                  setAdHocPaths((prev) =>
-                    prev.includes(repo.path) ? prev.filter((p) => p !== repo.path) : [...prev, repo.path],
-                  )
-                }
-                loading={repos.isLoading}
-                freshnessMap={freshnessMap}
-                autoFocusFilter={!startsWithRepos}
-              />
-              <SelectedRepos repos={selectedRepos} onRemove={(repo) => setAdHocPaths((prev) => prev.filter((path) => path !== repo.path))} />
-              <ScaffoldRepoInline onCreated={(repo) => setAdHocPaths((prev) => [...prev, repo.path])} />
-            </div>
-          )}
-        </section>
-
-        {/* 2. The task, and an optional name for it */}
+      <div className="flex flex-col gap-4 pb-6">
+        {/* 1. The task, and an optional name for it */}
         <div className={cn(FORM_CARD, 'flex flex-col gap-4 py-4')}>
           <div>
             <label className="block">
@@ -704,9 +870,9 @@ export function StartWorkPage() {
               <Textarea
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                placeholder="e.g. Simplify workspace setup and clarify the navigation."
+                placeholder="e.g. Explore SMS payment alerts, or add EUR support across the API and SDK."
                 rows={3}
-                autoFocus={startsWithRepos}
+                autoFocus
                 aria-describedby="new-workspace-task-help"
               />
             </label>
@@ -723,12 +889,12 @@ export function StartWorkPage() {
               <Input
                 value={workspaceName}
                 onChange={(e) => setWorkspaceName(e.target.value)}
-                placeholder={derivedName || 'e.g. Simpler workspace setup'}
+                placeholder={derivedName || 'e.g. SMS payment alerts'}
                 aria-describedby="new-workspace-name-help"
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.nativeEvent.isComposing && !createWorkspace.isPending) {
                     e.preventDefault();
-                    if (problem === null || problem === 'branch') submit();
+                    if (canAttempt) submit();
                     else setAsked(true);
                   }
                 }}
@@ -738,11 +904,142 @@ export function StartWorkPage() {
               {workspaceName.trim()
                 ? 'Shown in your workspace list.'
                 : derivedName
-                  ? <>Leave empty to call it <span className="font-medium text-foreground">{derivedName}</span>.</>
-                  : 'Leave empty to name it from what you want to do.'}
+                  ? <>Leave empty to call it <span className="font-medium text-foreground">{derivedName}</span> — or type a name of your own.</>
+                  : 'Leave empty to name it from your goal.'}
             </p>
           </div>
         </div>
+
+        {/* 2. Optional Repositories */}
+        <section aria-labelledby="new-workspace-repos" className={FORM_CARD}>
+          <div className="flex items-center justify-between gap-2">
+            <h2 id="new-workspace-repos" className="text-sm font-semibold">
+              Repositories
+              <span className="ml-2 text-xs font-normal text-muted-foreground">optional</span>
+            </h2>
+          </div>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            Pick a saved group or individual repos if you already know them.
+          </p>
+
+          <div className="mt-2.5 flex flex-wrap items-center gap-2">
+            {(projects.data ?? []).map((p) => {
+              const active = projectId === p.id;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => handleToggleProject(p.id)}
+                  className={cn(
+                    'inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                    active
+                      ? 'border-primary bg-primary/10 text-primary'
+                      : 'border-border bg-muted/40 text-foreground hover:bg-accent/60',
+                  )}
+                >
+                  {active && <Check className="size-3.5 shrink-0" aria-hidden="true" />}
+                  <span>{p.name}</span>
+                  <span className="text-xs font-normal text-muted-foreground">
+                    {p.repos.length} {p.repos.length === 1 ? 'repo' : 'repos'}
+                  </span>
+                </button>
+              );
+            })}
+            <button
+              ref={chooseReposButtonRef}
+              type="button"
+              aria-expanded={reposOpen}
+              aria-controls="new-workspace-repo-picker"
+              onClick={() => setReposOpen((prev) => !prev)}
+              className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-muted/40 px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-accent/60 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <span>{reposOpen ? 'Hide repository list' : 'Choose repositories'}</span>
+              <ChevronDown
+                aria-hidden="true"
+                className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform', reposOpen && 'rotate-180')}
+              />
+            </button>
+          </div>
+
+          {(linkSelectionState === 'loading-project' || linkSelectionState === 'loading-repos') && (
+            <p role="status" className="mt-2.5 flex items-center gap-2 text-xs text-muted-foreground">
+              <Spinner className="size-3.5" />
+              {linkSelectionState === 'loading-project' ? 'Loading saved repository group…' : 'Loading linked repositories…'}
+            </p>
+          )}
+
+          {linkSelectionState === 'missing-project' && (
+            <div role="alert" className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs">
+              <span className="text-destructive">
+                {projects.isError
+                  ? 'Could not load saved repository groups.'
+                  : `Saved group "${projectId}" could not be found.`}
+              </span>
+              <div className="flex items-center gap-2">
+                <Button type="button" size="xs" variant="outline" onClick={() => void projects.refetch()}>
+                  Retry
+                </Button>
+                <Button type="button" size="xs" variant="ghost" onClick={() => setProjectId(AD_HOC)}>
+                  Start without it
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {linkSelectionState === 'missing-repos' && (
+            <div role="alert" className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs">
+              <span className="text-destructive">
+                {repos.isError
+                  ? 'Could not load linked repositories.'
+                  : `Linked ${missingAdHocPaths.length === 1 ? 'repository was' : 'repositories were'} not found: ${missingAdHocPaths.map(repoName).join(', ')}.`}
+              </span>
+              <div className="flex items-center gap-2">
+                <Button type="button" size="xs" variant="outline" onClick={() => void repos.refetch()}>
+                  Retry
+                </Button>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => setAdHocPaths((prev) => prev.filter((p) => !missingAdHocPaths.includes(p)))}
+                >
+                  Start without {missingAdHocPaths.length === 1 ? 'it' : 'them'}
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {duplicateSelectedGroups.length > 0 && (
+            <div role="alert" className="mt-2.5 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+              {duplicateSelectedGroups.map((group) => (
+                <p key={group[0]!.name.toLowerCase()}>
+                  Two selected repositories share the name <span className="font-mono font-medium">{group[0]!.name}</span> ({group.map((r) => r.path).join(', ')}). Remove one to avoid a collision.
+                </p>
+              ))}
+            </div>
+          )}
+
+          <div id="new-workspace-repo-picker" hidden={!reposOpen} className="mt-2.5">
+            {repos.isError && linkSelectionState !== 'missing-repos' && (
+              <div role="alert" className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs">
+                <span className="text-destructive">Could not scan your repositories folder. You can retry or create a workspace without repositories.</span>
+                <Button type="button" size="xs" variant="outline" onClick={() => void repos.refetch()}>
+                  Retry
+                </Button>
+              </div>
+            )}
+            <RepoChecklist
+              repos={checklistRepos}
+              selectedPaths={selectedRepos.map((repo) => repo.path)}
+              onToggle={handleToggleRepo}
+              loading={repos.isLoading}
+              freshnessMap={freshnessMap}
+            />
+            <ScaffoldRepoInline onCreated={handleScaffoldCreated} />
+          </div>
+          {!reposOpen && <SelectedRepos repos={selectedRepos} onRemove={handleRemoveRepo} fallbackFocusRef={chooseReposButtonRef} />}
+        </section>
 
         {/* 3. Everything else, with its default already chosen */}
         <MoreOptions open={moreOpen} onOpenChange={setMoreOpen} changes={optionChanges}>
@@ -778,7 +1075,14 @@ export function StartWorkPage() {
             <HarnessPicker harnesses={aiDetect.data ?? []} value={startHarness} onChange={setChosenHarness} loading={aiDetect.isLoading} />
           </div>
 
-          <OptionGroup title="Code location" hint="Where your AI tools make their changes.">
+          <OptionGroup
+            title="Git branches & worktrees"
+            hint={
+              selectedRepos.length === 0
+                ? 'Applies once you add repositories to this workspace.'
+                : 'How ContextSpace sets up each selected repository.'
+            }
+          >
             <div className="flex flex-col gap-4">
               <div role="radiogroup" aria-label="Work mode" className="grid gap-3 sm:grid-cols-2" onKeyDown={(e) => {
                 if (['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp'].includes(e.key)) {
@@ -808,9 +1112,15 @@ export function StartWorkPage() {
                       onChange={(e) => setBranchName(e.target.value)}
                       aria-invalid={shownBranchError ? true : undefined}
                       aria-describedby={shownBranchError ? 'new-workspace-branch-error new-workspace-branch-help' : 'new-workspace-branch-help'}
-                      placeholder={suggestedBranchName(effectiveName) || 'feature/my-work'} className="font-mono" />
+                      placeholder={suggestedBranch || 'feature/my-work'} className="font-mono" />
                   </label>
-                  <span id="new-workspace-branch-help" className="mt-1 block text-xs text-muted-foreground">Leave blank to use {suggestedBranchName(effectiveName) || 'a branch based on the workspace name'}.</span>
+                  <span id="new-workspace-branch-help" className="mt-1 block text-xs text-muted-foreground">
+                    {suggestedBranch
+                      ? `Leave blank to use ${suggestedBranch}.`
+                      : effectiveName
+                        ? 'Enter a branch name (cannot derive a valid Git branch from this workspace name).'
+                        : 'Leave blank to use a branch based on the workspace name.'}
+                  </span>
                   {shownBranchError && <p id="new-workspace-branch-error" role="alert" className="mt-1 text-xs text-destructive">{shownBranchError}</p>}
                 </div>
                 {selectedRepos.length > 0 && <details className="rounded-lg border border-border px-3 py-2"
@@ -833,6 +1143,7 @@ export function StartWorkPage() {
             </select>
           </OptionGroup>
 
+          {selectedRepos.length > 0 && (
           <OptionGroup title="Repository updates" hint="Optional: start from the latest code.">
             <label className="flex items-start gap-2 text-xs text-muted-foreground">
               <Checkbox checked={autoUpdateBase} onCheckedChange={(checked) => setAutoUpdateBase(Boolean(checked))}
@@ -840,7 +1151,6 @@ export function StartWorkPage() {
               Fast-forward your clean {inPlace ? 'checkouts' : 'base branches'} from their remotes before creating the workspace (this changes your own checkouts)
             </label>
 
-          {selectedRepos.length > 0 && (
             <div className="mt-3 rounded-lg border border-border bg-card p-3">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-muted-foreground flex items-center gap-1.5">
@@ -866,12 +1176,13 @@ export function StartWorkPage() {
                 {selectedRepos.map((repo) => {
                   const freshness = freshnessMap[repo.path];
                   const isBehind = freshness?.status === 'behind';
+                  const targetBranch = effectiveTargetBranch(repo);
                   return (
                     <li key={repo.path} className="flex items-center justify-between py-1.5">
                       <div className="min-w-0 flex-1 truncate pr-2">
                         <span className="font-medium">{repo.name}</span>
                         <span className="ml-2 font-mono text-[11px] text-muted-foreground">
-                          ({branchOverrides[repo.path] || repo.defaultBranch})
+                          ({targetBranch})
                         </span>
                       </div>
                       <div className="flex shrink-0 items-center gap-2">
@@ -908,12 +1219,7 @@ export function StartWorkPage() {
                             size="sm"
                             variant="ghost"
                             className="h-5 px-1.5 text-[11px] text-warning-foreground hover:text-amber-600"
-                            onClick={() =>
-                              handlePullSingle(
-                                repo.path,
-                                branchOverrides[repo.path] || repo.defaultBranch,
-                              )
-                            }
+                            onClick={() => handlePullSingle(repo.path, targetBranch)}
                             disabled={pullRepos.isPending}
                           >
                             Pull
@@ -928,8 +1234,8 @@ export function StartWorkPage() {
                 <p className="mt-2 text-xs text-warning-foreground">{pullWarning}</p>
               )}
             </div>
-          )}
           </OptionGroup>
+          )}
 
           <SkillPicker
             skills={skillsQuery.data ?? []}
@@ -947,7 +1253,7 @@ export function StartWorkPage() {
                 <span className="text-xs font-normal text-muted-foreground">({selectedTags.length} attached)</span>
               )}
             </>}
-            hint="Tags attach curated skill bundles & standards"
+            hint="Optional domain presets that bundle rules and test commands for a specific area."
             action={
               <Button
                 type="button"
@@ -968,25 +1274,11 @@ export function StartWorkPage() {
                 Loading category tags...
               </div>
             ) : (domainPacksQuery.data ?? []).length === 0 ? (
-              <div className="p-3.5 border border-border rounded-xl bg-card/40 space-y-2">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div>
-                    <p className="text-xs font-semibold text-foreground">No domain tags defined yet</p>
-                    <p className="text-xs text-muted-foreground mt-0.5">
-                      Tags are optional bundles that package skills, rules, and test commands for a domain. You can create a tag now, or select skills directly above.
-                    </p>
-                  </div>
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="outline"
-                    onClick={() => setShowCreateTagModal(true)}
-                    className="text-xs gap-1.5 h-7 shrink-0 text-primary border-primary/40 hover:bg-primary/10"
-                  >
-                    <Tag className="size-3 text-primary" />
-                    + Create Tag
-                  </Button>
-                </div>
+              <div className="rounded-xl border border-border bg-card/40 p-3.5">
+                <p className="text-xs font-semibold text-foreground">No domain tags defined yet</p>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  Tags are optional bundles that package skills, rules, and test commands for a domain. Use <span className="font-medium text-foreground">+ New Tag</span> above to create one, or select skills directly.
+                </p>
               </div>
             ) : (
               <div className="grid gap-2 sm:grid-cols-2">
@@ -1053,9 +1345,9 @@ export function StartWorkPage() {
           </OptionGroup>
 
           <OptionGroup
-            aria-label="AI harnesses"
-            title="AI harnesses"
-            hint="Choose which tools receive workspace instructions. The tool you start with is always included. This does not start a session."
+            aria-label="Additional AI instruction files"
+            title="Additional AI instruction files"
+            hint="Also write workspace instructions for extra AI tools besides your default (does not start a session). The tool you start with is always included."
           >
             <div className="flex flex-wrap gap-3">
               {(aiDetect.data ?? []).map((assistant) => (
@@ -1063,7 +1355,7 @@ export function StartWorkPage() {
                   key={assistant.name}
                   className={cn(
                     'flex cursor-pointer items-center gap-2 rounded-lg border border-border px-3 py-1.5 text-sm',
-                    !assistant.detected && 'opacity-50',
+                    !assistant.detected && 'opacity-70',
                   )}
                 >
                   <Checkbox
@@ -1077,7 +1369,7 @@ export function StartWorkPage() {
                       )
                     }
                   />
-                  <HarnessIcon harness={assistant.name} />{assistant.displayName}{!assistant.detected && <span className="text-xs text-muted-foreground">Not installed</span>}
+                  <HarnessIcon harness={assistant.name} />{harnessName(assistant.name)}{!assistant.detected && <span className="text-xs text-muted-foreground">Not installed</span>}
                 </label>
               ))}
             </div>
@@ -1085,7 +1377,7 @@ export function StartWorkPage() {
 
           <OptionGroup
             title="Teamwork strategy"
-            hint="How several AI agents share the work."
+            hint="Optional multi-agent workflow written to AGENTS.md. Leave as None for standard single-assistant work."
             action={
               <Button size="xs" variant="outline" onClick={suggestStrategy} disabled={suggesting} className="shrink-0">
                 {suggesting ? <Spinner /> : <Sparkles />}
@@ -1160,7 +1452,6 @@ export function StartWorkPage() {
         </MoreOptions>
 
         {submitError && <p role="alert" className="text-sm text-destructive">{submitError}</p>}
-        {asked && problem === 'repository' && <p role="alert" className="text-sm text-destructive">Choose a repository first, then create the workspace.</p>}
         {asked && problem === 'task' && <p role="alert" className="text-sm text-destructive">Say what you want to do, or give the workspace a name.</p>}
 
       </div>
@@ -1175,11 +1466,11 @@ export function StartWorkPage() {
         data-testid="create-footer"
         className="sticky -bottom-3 z-10 -mx-3 mt-5 -mb-3 border-t border-border bg-background px-3 py-3 shadow-[0_-6px_10px_-8px_rgb(0_0_0/0.14)] sm:-bottom-5 sm:-mx-5 sm:-mb-5 sm:px-5 lg:-bottom-6 lg:-mx-6 lg:-mb-6 lg:px-6"
       >
-        <div className="mx-auto flex max-w-xl items-center justify-between gap-4">
+        <div className="mx-auto flex max-w-xl items-center justify-between gap-3">
           <p className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground" title={selectedRepos.map((repo) => repo.name).join(', ')}>
             <FolderGit2 className="size-3.5 shrink-0" />
             {selectedRepos.length === 0 ? (
-              'No repository selected'
+              <span className="truncate">No repositories attached</span>
             ) : (
               <>
                 <span className="shrink-0 font-medium text-foreground">{selectedRepos.length} repositor{selectedRepos.length === 1 ? 'y' : 'ies'}</span>
@@ -1187,10 +1478,15 @@ export function StartWorkPage() {
               </>
             )}
           </p>
-          <Button onClick={submit} disabled={!canAttempt || createWorkspace.isPending}>
-            {createWorkspace.isPending ? <Spinner /> : null}
-            Create workspace
-          </Button>
+          <div className="flex shrink-0 items-center gap-2">
+            <Button type="button" variant="outline" disabled={createWorkspace.isPending} onClick={() => navigate('/overview')}>
+              Cancel
+            </Button>
+            <Button onClick={submit} disabled={!canAttempt || createWorkspace.isPending}>
+              {createWorkspace.isPending ? <Spinner /> : null}
+              Create workspace
+            </Button>
+          </div>
         </div>
       </div>
 

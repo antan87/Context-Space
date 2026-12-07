@@ -116,7 +116,7 @@ export function DashboardPage({
         <div className="rounded-xl border border-dashed border-border bg-card p-8 text-center">
           <FolderGit2 className="mx-auto size-5 text-muted-foreground" />
           <p className="mt-3 text-sm font-medium">No workspaces yet</p>
-          <p className="mt-1 text-xs text-muted-foreground">Choose repositories and describe what you want to do.</p>
+          <p className="mt-1 text-xs text-muted-foreground">Describe what you want to do — attach repositories now or later.</p>
           <Button onClick={onNewWorkspace} size="sm" className="mt-4">
             <Plus size={14} /> Create workspace
           </Button>

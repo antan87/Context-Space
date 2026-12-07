@@ -635,7 +635,7 @@ function SidebarContents({
               </NavLink>
               <NavLink to="/new" aria-label="New workspace" className={({ isActive }) => linkClass(isActive)}>
                 <Plus size={14} />
-                <span className="min-w-0"><span className="block">New workspace</span><span className="block text-xs font-normal text-muted-foreground">Start a task with your repos</span></span>
+                <span className="min-w-0"><span className="block">New workspace</span><span className="block text-xs font-normal text-muted-foreground">Start a task, with or without repos</span></span>
               </NavLink>
             </div>
 
