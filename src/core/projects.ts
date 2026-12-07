@@ -111,10 +111,11 @@ async function resolveProjectRepos(repoPaths: string[]): Promise<ProjectRepo[]> 
   const seenNames = new Set<string>();
   for (const repoPath of unique) {
     const name = path.basename(repoPath);
-    if (seenNames.has(name)) {
+    const key = name.toLowerCase();
+    if (seenNames.has(key)) {
       throw new Error(`Two repositories share the directory name "${name}" — repo names must be unique within a project`);
     }
-    seenNames.add(name);
+    seenNames.add(key);
   }
   return Promise.all(
     unique.map(async (repoPath) => {
@@ -203,7 +204,14 @@ export async function updateProject(
     }
   }
   if (updates.repoPaths) {
-    updated.repos = await resolveProjectRepos(updates.repoPaths);
+    const existingPaths = projects[index].repos.map((r) => path.resolve(r.path));
+    const incomingPaths = updates.repoPaths.map((p) => path.resolve(p));
+    const unchanged =
+      existingPaths.length === incomingPaths.length
+      && existingPaths.every((p, i) => p === incomingPaths[i]);
+    if (!unchanged) {
+      updated.repos = await resolveProjectRepos(updates.repoPaths);
+    }
   }
 
   const next = [...projects];

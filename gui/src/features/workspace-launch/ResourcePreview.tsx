@@ -39,7 +39,14 @@ export function ResourcePreview({ skills, categories, exceptions = [], agents, a
   });
 
   if (skills.length + categories.length + agents.length === 0 && tagCount === 0) {
-    return <p className="text-xs text-muted-foreground">No skills or agents selected: the workspace gets only its generated assistant context.</p>;
+    if (exceptions.length > 0) {
+      return (
+        <p className="text-xs text-muted-foreground">
+          Default workspace setup with {plural(exceptions.length, 'default skill')} excluded.
+        </p>
+      );
+    }
+    return <p className="text-xs text-muted-foreground">No extra skills or agents selected: the workspace gets its built-in defaults and assistant context.</p>;
   }
 
   // A category brings in skills of its own, so once the server has worked them out they are what is counted.

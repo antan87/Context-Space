@@ -295,7 +295,7 @@ test('Sessions tab defaults to conversations and can reveal delegated tasks', as
 test('workspace creation shows harness choices without preselecting a provider', async ({ page }, testInfo) => {
   await page.goto('/#/new');
   await page.getByRole('button', { name: /More options/ }).click();
-  const choices = page.getByRole('region', { name: 'AI harnesses' });
+  const choices = page.getByRole('region', { name: 'Additional AI instruction files' });
   await expect(choices).toBeVisible();
   const checkboxes = choices.getByRole('checkbox');
   await expect(checkboxes).toHaveCount(2);

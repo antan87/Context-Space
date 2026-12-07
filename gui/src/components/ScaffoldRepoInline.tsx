@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { FolderPlus } from 'lucide-react';
 
 import { Button } from './ui/button.js';
@@ -17,6 +17,10 @@ export function ScaffoldRepoInline({ onCreated }: { onCreated: (repo: RepoInfo) 
   const [name, setName] = useState('');
   const [error, setError] = useState<string | null>(null);
   const createRepo = useCreateRepo();
+  const onCreatedRef = useRef(onCreated);
+  useEffect(() => {
+    onCreatedRef.current = onCreated;
+  }, [onCreated]);
 
   const submit = async () => {
     setError(null);
@@ -24,7 +28,7 @@ export function ScaffoldRepoInline({ onCreated }: { onCreated: (repo: RepoInfo) 
       const { repo } = await createRepo.mutateAsync(name.trim());
       setName('');
       setOpen(false);
-      onCreated(repo);
+      onCreatedRef.current(repo);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }

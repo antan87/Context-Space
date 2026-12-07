@@ -1149,6 +1149,7 @@ interface CreationJob {
   steps: JobStep[];
   workspacePath?: string;
   feature?: Feature;
+  requestFingerprint?: string;
   listeners: Set<(event: CreationJobEvent) => void>;
   cleanupTimer?: ReturnType<typeof setTimeout>;
 }
@@ -1162,7 +1163,9 @@ const FINISHED_JOB_TTL_MS = 5 * 60 * 1000;
 function scheduleJobCleanup(jobId: string) {
   const job = creationJobs.get(jobId);
   if (!job || job.cleanupTimer) return;
-  job.cleanupTimer = setTimeout(() => creationJobs.delete(jobId), FINISHED_JOB_TTL_MS);
+  job.cleanupTimer = setTimeout(() => {
+    if (creationJobs.get(jobId) === job) creationJobs.delete(jobId);
+  }, FINISHED_JOB_TTL_MS);
   job.cleanupTimer.unref?.();
 }
 
@@ -1298,7 +1301,12 @@ async function runCreationJob(jobId: string, body: WorkspaceCreationPayload, con
       `${bodyRepos.length === 0 ? 'Workspace created (no repositories yet).' : inPlace ? 'Workspace registered — working in-place in the source repos.' : 'Git worktrees created successfully.'}${databaseNote}`,
     );
 
-    if (Array.isArray(body.enabledSkills) || Array.isArray(body.enabledAgents) || Array.isArray(body.enabledCategories)) {
+    if (
+      Array.isArray(body.enabledSkills)
+      || Array.isArray(body.enabledAgents)
+      || Array.isArray(body.enabledCategories)
+      || Array.isArray(body.disabledSkills)
+    ) {
       try {
         await saveWorkspaceSkillsConfig(workspacePath, {
           enabledSkills: Array.isArray(body.enabledSkills) ? body.enabledSkills : [],
@@ -1402,11 +1410,19 @@ app.post('/api/workspace', async (c) => {
     if (!inPlace && (typeof body.branchName !== 'string' || !body.branchName.trim())) {
       return c.json({ error: 'Missing "branchName" in request body' }, 400);
     }
+    if (!inPlace && !isValidBranchName(body.branchName!)) {
+      return c.json({ error: `Invalid branch name "${body.branchName}".` }, 400);
+    }
 
     let jobId: string;
     try {
+      // Preserve non-ASCII in-place display names by falling back to a deterministic ASCII id
+      // when slugifyProjectName yields empty (while still validating ASCII names like CON via validateWorkspaceId).
+      const candidateName = inPlace
+        ? (slugifyProjectName(body.name!) || `workspace-${createHash('sha256').update(body.name!.trim()).digest('hex').slice(0, 8)}`)
+        : body.branchName!;
       const validated = validateWorkspaceId(
-        inPlace ? body.name! : body.branchName!,
+        candidateName,
         inPlace ? 'in-place' : 'worktree',
       );
       jobId = validated.workspaceId;
@@ -1483,7 +1499,6 @@ app.post('/api/workspace', async (c) => {
         defaultBranch,
       });
     }
-
     const normalizedBody: WorkspaceCreationPayload = {
       ...body,
       branchName: jobId,
@@ -1491,11 +1506,45 @@ app.post('/api/workspace', async (c) => {
       assistants: normalizedAssistants,
     };
 
-    if (creationJobs.has(jobId)) {
-      const existing = creationJobs.get(jobId)!;
-      if (existing.status === 'running') {
-        return c.json({ success: true, jobId, message: 'Job already running' });
+    const requestFingerprint = createHash('sha256')
+      .update(JSON.stringify({
+        mode: inPlace ? 'in-place' : 'worktree',
+        name: body.name ?? '',
+        branchName: jobId,
+        description: body.description ?? '',
+        projectId: body.projectId ?? '',
+        workType: body.workType ?? 'feature',
+        flowType: body.flowType ?? '',
+        autoUpdateBase: body.autoUpdateBase === true,
+        resumption: body.resumption ?? null,
+        assistants: [...normalizedAssistants].sort(),
+        enabledSkills: [...(body.enabledSkills ?? [])].sort(),
+        enabledCategories: [...(body.enabledCategories ?? [])].sort(),
+        disabledSkills: [...(body.disabledSkills ?? [])].sort(),
+        enabledAgents: [...(body.enabledAgents ?? [])].sort(),
+        domainPacks: [...(body.domainPacks ?? [])].sort(),
+        teamworkInstructions: body.teamworkInstructions ?? '',
+        organizationId: body.organizationId ?? '',
+        repos: normalizedRepos
+          .map((r) => ({
+            name: r.name ?? '',
+            path: r.path,
+            defaultBranch: r.defaultBranch ?? '',
+            existingBranch: r.existingBranch ?? '',
+          }))
+          .sort((a, b) => a.path.localeCompare(b.path) || a.name.localeCompare(b.name) || a.defaultBranch.localeCompare(b.defaultBranch) || a.existingBranch.localeCompare(b.existingBranch)),
+      }))
+      .digest('hex');
+
+    const existing = creationJobs.get(jobId);
+    if (existing?.status === 'running') {
+      if (existing.requestFingerprint && existing.requestFingerprint !== requestFingerprint) {
+        return c.json(
+          { error: `A different workspace named "${jobId}" is already being created. Choose a distinct name.` },
+          409,
+        );
       }
+      return c.json({ success: true, jobId, message: 'Job already running' });
     }
 
     const steps: JobStep[] = [
@@ -1517,8 +1566,10 @@ app.post('/api/workspace', async (c) => {
       status: 'running',
       progress: 0,
       steps,
+      requestFingerprint,
       listeners: new Set(),
     };
+    if (existing?.cleanupTimer) clearTimeout(existing.cleanupTimer);
     creationJobs.set(jobId, job);
 
     // Run the job in background

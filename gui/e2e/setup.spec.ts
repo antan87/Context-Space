@@ -170,3 +170,23 @@ test.describe('without repositories', () => {
     await expect(page).toHaveURL(/#\/new$/);
   });
 });
+
+test.describe('with duplicate repository names', () => {
+  test.use({
+    reposData: {
+      data: [
+        { name: 'api', path: '/home/me/dev/team-a/api', defaultBranch: 'main' },
+        { name: 'api', path: '/home/me/dev/team-b/api', defaultBranch: 'main' },
+      ],
+    },
+  });
+
+  test('disambiguates duplicate names by path and hands off the chosen checkout', async ({ page }) => {
+    await firstRun(page);
+    await page.getByRole('button', { name: 'Save and continue' }).click();
+    await expect(page.getByRole('heading', { name: "You're set up" })).toBeVisible();
+    await page.getByRole('checkbox', { name: 'api (/home/me/dev/team-b/api)' }).check();
+    await page.getByRole('button', { name: /Start your first task/ }).click();
+    await expect(page).toHaveURL(/#\/new\?repo=%2Fhome%2Fme%2Fdev%2Fteam-b%2Fapi$/);
+  });
+});

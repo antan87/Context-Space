@@ -37,7 +37,16 @@ export function SkillPicker({
   const groups = categoryGroups(categories, skills, choice.categories);
   const singles = library.filter((skill) => !coveredByCategory(skill, choice));
   const onCount = onSkillIds(library, choice).length;
+  const defaultOnCount = library.filter((skill) => Boolean(skill.alwaysOn) && skillStatus(skill, choice).on).length;
+  const userOnCount = onCount - defaultOnCount;
   const allOn = library.length > 0 && onCount === library.length;
+  const countLabel = userOnCount > 0 && defaultOnCount > 0
+    ? `${userOnCount} added, ${defaultOnCount} default`
+    : userOnCount > 0
+      ? `${userOnCount} selected`
+      : defaultOnCount > 0
+        ? `${defaultOnCount} on by default`
+        : '';
 
   const skillCard = (skill: SkillItem) => {
     const isChecked = skillStatus(skill, choice).on;
@@ -75,7 +84,7 @@ export function SkillPicker({
       icon={<Boxes className="size-4 text-primary" />}
       title={<>
         Skills
-        {onCount > 0 && <span className="text-xs font-normal text-muted-foreground">({onCount} selected)</span>}
+        {countLabel && <span className="text-xs font-normal text-muted-foreground">({countLabel})</span>}
       </>}
       hint="Guides your AI tools can follow. None are needed."
       action={

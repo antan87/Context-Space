@@ -33,7 +33,7 @@ export function HarnessPicker({ harnesses, value, onChange, loading }: {
   return (
     <div>
       <div className="mb-1 flex items-center justify-between gap-3">
-        <span id="harness-picker-label" className="text-sm font-medium">Start with</span>
+        <span id="harness-picker-label" className="text-sm font-medium">Default AI tool</span>
         {value && (
           <button
             type="button"
@@ -49,7 +49,7 @@ export function HarnessPicker({ harnesses, value, onChange, loading }: {
         )}
       </div>
       <p id="harness-picker-hint" className="mb-2 text-xs text-muted-foreground">
-        Opens first on the next screen. Nothing starts until you press it.
+        Optional. Highlighted first after creation and automatically given workspace instructions — leave unselected to choose on the next screen.
       </p>
 
       {loading ? (
@@ -92,7 +92,7 @@ export function HarnessPicker({ harnesses, value, onChange, loading }: {
                   selected ? 'border-primary bg-primary/5 ring-1 ring-primary' : 'border-border bg-card',
                   harness.detected
                     ? 'cursor-pointer hover:border-foreground/25'
-                    : 'cursor-not-allowed opacity-60',
+                    : 'cursor-not-allowed opacity-75',
                 )}
               >
                 <span

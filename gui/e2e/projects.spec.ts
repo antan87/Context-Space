@@ -105,4 +105,53 @@ test.describe('Projects page', () => {
     await expect.poll(() => deletedId).toBe('demo');
     await expect(page.getByRole('heading', { name: 'Demo' })).toBeHidden();
   });
+
+  test('distinguishes an out-of-scan saved repository from a scanned repository with the same name when editing', async ({ page }) => {
+    const outOfScanPath = 'C:\\archive\\team-a\\api';
+    const scannedPath = 'C:\\mock-dev\\team-b\\api';
+    let updatedBody: any = null;
+    const savedProject = {
+      id: 'legacy-api',
+      name: 'Legacy API',
+      description: 'Includes an out-of-scan checkout',
+      repos: [{ path: outOfScanPath, defaultBranch: 'main' }],
+      createdAt: '2026-07-15T00:00:00.000Z',
+      updatedAt: '2026-07-15T00:00:00.000Z',
+    };
+
+    await page.route('**/api/repos', (route) => route.fulfill({
+      json: [{ name: 'api', path: scannedPath, defaultBranch: 'main' }],
+    }));
+    await page.route('**/api/projects**', async (route, request) => {
+      if (request.method() === 'GET') {
+        await route.fulfill({ json: [savedProject] });
+        return;
+      }
+      if (request.method() === 'PUT') {
+        updatedBody = request.postDataJSON();
+        await route.fulfill({
+          json: {
+            ...savedProject,
+            ...updatedBody,
+            repos: (updatedBody.repos as string[]).map((path) => ({ path, defaultBranch: 'main' })),
+          },
+        });
+        return;
+      }
+      await route.fulfill({ status: 405, json: { error: 'Method not allowed' } });
+    });
+
+    await page.goto('/#/projects');
+    await page.getByRole('button', { name: 'Edit Legacy API' }).click();
+    const outOfScanBox = page.getByRole('checkbox', { name: `api (${outOfScanPath})` });
+    const scannedBox = page.getByRole('checkbox', { name: `api (${scannedPath})` });
+    await expect(outOfScanBox).toBeChecked();
+    await expect(scannedBox).not.toBeChecked();
+
+    await outOfScanBox.click();
+    await scannedBox.click();
+    await page.getByRole('button', { name: 'Save changes' }).click();
+    await expect.poll(() => updatedBody).not.toBeNull();
+    expect(updatedBody.repos).toEqual([scannedPath]);
+  });
 });
