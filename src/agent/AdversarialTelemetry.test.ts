@@ -302,7 +302,7 @@ describe('Empirical Adversarial Stress Tests: Milestone 1 Telemetry', () => {
       expect(quotas[0].contextWindow?.utilizationPercent).toBeUndefined();
     });
 
-    it('prevents NaN in AcpCliAdapter when used is NaN or Infinity/Infinity', () => {
+    it('prevents NaN in AcpCliAdapter: NaN or Infinity usage is unknown, never NaN or 0%', () => {
       const adapter = new AcpCliAdapter({
         executable: 'copilot',
         args: [],
@@ -311,7 +311,7 @@ describe('Empirical Adversarial Stress Tests: Milestone 1 Telemetry', () => {
       const quotas: NormalizedRemainingQuota[] = [];
       adapter.on('quota', (q) => quotas.push(q));
 
-      // Test used: NaN with valid size: 1000
+      // used: NaN with a valid size is not a real amount, so nothing is reported (no NaN and no false 0%).
       (adapter as any).handleSessionUpdate({
         sessionId: 'test',
         update: {
@@ -320,15 +320,9 @@ describe('Empirical Adversarial Stress Tests: Milestone 1 Telemetry', () => {
           size: 1000,
         },
       });
+      expect(quotas).toHaveLength(0);
 
-      expect(quotas).toHaveLength(1);
-      // Hardened: usedTokens is 0 and utilizationPercent is 0, never NaN
-      expect(Number.isNaN(quotas[0].contextWindow?.usedTokens)).toBe(false);
-      expect(quotas[0].contextWindow?.usedTokens).toBe(0);
-      expect(Number.isNaN(quotas[0].contextWindow?.utilizationPercent)).toBe(false);
-      expect(quotas[0].contextWindow?.utilizationPercent).toBe(0);
-
-      // Test Infinity / Infinity
+      // Infinity / Infinity is not a real amount either.
       (adapter as any).handleSessionUpdate({
         sessionId: 'test',
         update: {
@@ -337,10 +331,14 @@ describe('Empirical Adversarial Stress Tests: Milestone 1 Telemetry', () => {
           size: Infinity,
         },
       });
-      expect(quotas).toHaveLength(2);
-      expect(Number.isNaN(quotas[1].contextWindow?.usedTokens)).toBe(false);
-      expect(Number.isNaN(quotas[1].contextWindow?.maxTokens)).toBe(false);
-      expect(quotas[1].contextWindow?.utilizationPercent).toBeUndefined();
+      expect(quotas).toHaveLength(0);
+
+      // Real numbers are still reported.
+      (adapter as any).handleSessionUpdate({
+        sessionId: 'test',
+        update: { sessionUpdate: 'usage_update', used: 250, size: 1000 },
+      });
+      expect(quotas).toEqual([{ contextWindow: { usedTokens: 250, maxTokens: 1000, utilizationPercent: 25 } }]);
     });
 
     it('probes negative size or used tokens in usage_update', async () => {

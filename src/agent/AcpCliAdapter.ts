@@ -233,8 +233,11 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
   }
 
   private async connect(cwd: string, requestedSession?: AgentSession): Promise<void> {
+    // The transport this client belongs to; a request from any other (an old or closing one) is refused.
+    let own: AcpTransport | null = null;
     const client: acp.Client = {
       requestPermission: async (params) => {
+        if (this.stopped || !own || this.transport !== own) return { outcome: { outcome: 'cancelled' } };
         if (this.listenerCount('approval_request') > 0) {
           return new Promise<acp.RequestPermissionResponse>((resolve) => {
             const requestId = crypto.randomUUID();
@@ -260,11 +263,22 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
       ...(this.options.harness ? { harness: this.options.harness } : {}),
     });
     this.transport = transport;
+    own = transport;
     this.observeProcess(transport.process);
 
-    void transport.connection.closed.catch((error) => {
-      if (!this.stopped) this.reportConnectionFailure(error);
-    });
+    // A closed connection can't ask for anything more, and only the active one may report a failure.
+    void transport.connection.closed.then(
+      () => {
+        own = null;
+        if (this.transport === transport) this.cancelPendingPermissions();
+      },
+      (error) => {
+        own = null;
+        if (this.transport !== transport) return;
+        this.cancelPendingPermissions();
+        if (!this.stopped) this.reportConnectionFailure(error);
+      },
+    );
 
     const initialized = await withTimeout(transport.connection.initialize({
       protocolVersion: acp.PROTOCOL_VERSION,
@@ -316,8 +330,12 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
       const usageUpdate = update as { used?: unknown; size?: unknown };
       const rawUsed = usageUpdate.used;
       const rawSize = usageUpdate.size;
-      const used = typeof rawUsed === 'number' && Number.isFinite(rawUsed) ? rawUsed : 0;
-      const size = typeof rawSize === 'number' && Number.isFinite(rawSize) ? rawSize : 0;
+      // An amount the agent did not report is unknown, not zero: emitting 0 would show an empty
+      // context window ("0%" or "0 of 0 tokens") when nobody knows how full it is.
+      if (typeof rawUsed !== 'number' || !Number.isFinite(rawUsed)
+        || typeof rawSize !== 'number' || !Number.isFinite(rawSize)) return;
+      const used = rawUsed;
+      const size = rawSize;
       const quota: NormalizedRemainingQuota = {
         contextWindow: {
           usedTokens: used,
@@ -380,6 +398,7 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
     if (this.stopped) return;
     this.stopped = true;
 
+    this.cancelPendingPermissions();
     const transport = this.transport;
     const sessionId = this.sessionId;
     this.transport = null;
@@ -429,11 +448,16 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
     return new Error(`${this.options.label} failed: ${message}`);
   }
 
-  private stopTransport(kill: boolean): void {
+  /** An unanswered permission request ends with its connection: it can't be allowed later. */
+  private cancelPendingPermissions(): void {
     for (const pending of this.pendingPermissions.values()) {
       pending.resolve({ outcome: { outcome: 'cancelled' } });
     }
     this.pendingPermissions.clear();
+  }
+
+  private stopTransport(kill: boolean): void {
+    this.cancelPendingPermissions();
     const child = this.transport?.process ?? null;
     child?.stdin?.end();
     if (kill) killTree(child, { detached: process.platform !== 'win32' });
@@ -446,20 +470,24 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
     if (!pending) return;
     this.pendingPermissions.delete(requestId);
 
+    // One answer covers this one request. A permanent option ("always allow" or "always
+    // reject") would change the agent's rules for later requests, so it is never chosen here.
     if (decision === 'allow') {
-      const allowOption = (['allow_once', 'allow_always'] as acp.PermissionOptionKind[])
-        .map(kind => pending.params.options.find(o => o.kind === kind))
-        .find(Boolean);
-      if (allowOption) {
-        pending.resolve({ outcome: { outcome: 'selected', optionId: allowOption.optionId } });
+      const allowOnce = pending.params.options.find(o => o.kind === 'allow_once');
+      if (allowOnce) {
+        pending.resolve({ outcome: { outcome: 'selected', optionId: allowOnce.optionId } });
         this.emit('system', `Approved tool execution.`);
         return;
       }
+      pending.resolve({ outcome: { outcome: 'cancelled' } });
+      const permanentOnly = pending.params.options.some(o => o.kind === 'allow_always');
+      this.emit('system', permanentOnly
+        ? `Not run: the agent only offered a permanent permission, and Allow covers one request.`
+        : `Not run: the agent did not offer a one-time permission.`);
+      return;
     }
 
-    const rejectOption = (['reject_once', 'reject_always'] as acp.PermissionOptionKind[])
-      .map(kind => pending.params.options.find(o => o.kind === kind))
-      .find(Boolean);
+    const rejectOption = pending.params.options.find(o => o.kind === 'reject_once');
     if (rejectOption) {
       pending.resolve({ outcome: { outcome: 'selected', optionId: rejectOption.optionId } });
     } else {

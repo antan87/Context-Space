@@ -328,6 +328,199 @@ describe('AcpCliAdapter', () => {
       outcome: { outcome: 'selected', optionId: 'opt-allow' },
     });
   });
+
+  describe('a single answer applies to one request only', () => {
+    async function answer(options: acp.PermissionOption[], decision: 'allow' | 'deny') {
+      const { harness, getClient } = makeHarness(makeConnection());
+      await harness.start('C:\\workspace');
+      const system: string[] = [];
+      harness.on('system', (text: string) => system.push(text));
+      harness.on('approval_request', (req) => harness.respondToApproval(req.requestId, decision));
+      const response = await getClient().requestPermission({
+        sessionId: SESSION_ID,
+        options,
+        toolCall: { toolCallId: 'tool', title: 'npm test', kind: 'execute' },
+      });
+      return { response, system };
+    }
+
+    it('never turns Allow into a permanent grant when only allow_always is offered', async () => {
+      const { response, system } = await answer([
+        { optionId: 'always', name: 'Always allow', kind: 'allow_always' },
+        { optionId: 'no', name: 'Reject', kind: 'reject_once' },
+      ], 'allow');
+      expect(response).toEqual({ outcome: { outcome: 'cancelled' } });
+      expect(system.join(' ')).toMatch(/only offered a permanent permission/i);
+    });
+
+    it('picks the one-time option even when it is listed after the permanent one', async () => {
+      const { response } = await answer([
+        { optionId: 'always', name: 'Always allow', kind: 'allow_always' },
+        { optionId: 'once', name: 'Allow once', kind: 'allow_once' },
+      ], 'allow');
+      expect(response).toEqual({ outcome: { outcome: 'selected', optionId: 'once' } });
+    });
+
+    it('never turns Deny into a permanent rule when only reject_always is offered', async () => {
+      const { response } = await answer([
+        { optionId: 'once', name: 'Allow once', kind: 'allow_once' },
+        { optionId: 'never', name: 'Always reject', kind: 'reject_always' },
+      ], 'deny');
+      expect(response).toEqual({ outcome: { outcome: 'cancelled' } });
+    });
+
+    it('denies with the one-time reject option when it is offered', async () => {
+      const { response } = await answer([
+        { optionId: 'never', name: 'Always reject', kind: 'reject_always' },
+        { optionId: 'no', name: 'Reject once', kind: 'reject_once' },
+      ], 'deny');
+      expect(response).toEqual({ outcome: { outcome: 'selected', optionId: 'no' } });
+    });
+
+    it('says so when the agent offers no way to allow at all', async () => {
+      const { response, system } = await answer([
+        { optionId: 'no', name: 'Reject once', kind: 'reject_once' },
+      ], 'allow');
+      expect(response).toEqual({ outcome: { outcome: 'cancelled' } });
+      expect(system.join(' ')).toMatch(/did not offer a one-time permission/i);
+    });
+
+    it('cancels an unanswered request when the agent is stopped, so it cannot be allowed later', async () => {
+      const { harness, getClient } = makeHarness(makeConnection());
+      await harness.start('C:\\workspace');
+      const ids: string[] = [];
+      harness.on('approval_request', (req) => ids.push(req.requestId));
+      const pending = getClient().requestPermission({
+        sessionId: SESSION_ID,
+        options: [{ optionId: 'once', name: 'Allow once', kind: 'allow_once' }],
+        toolCall: { toolCallId: 'tool', title: 'npm test', kind: 'execute' },
+      });
+      await vi.waitFor(() => expect(ids).toHaveLength(1));
+      harness.stop();
+      await expect(pending).resolves.toEqual({ outcome: { outcome: 'cancelled' } });
+      harness.respondToApproval(ids[0], 'allow');
+      await expect(pending).resolves.toEqual({ outcome: { outcome: 'cancelled' } });
+    });
+
+    it('refuses a request that arrives after the agent was stopped, without asking', async () => {
+      const { harness, getClient } = makeHarness(makeConnection());
+      await harness.start('C:\\workspace');
+      const asked: string[] = [];
+      harness.on('approval_request', (req) => {
+        asked.push(req.requestId);
+        harness.respondToApproval(req.requestId, 'allow');
+      });
+      harness.stop();
+      await expect(getClient().requestPermission({
+        sessionId: SESSION_ID,
+        options: [{ optionId: 'once', name: 'Allow once', kind: 'allow_once' }],
+        toolCall: { toolCallId: 'tool', title: 'npm test', kind: 'execute' },
+      })).resolves.toEqual({ outcome: { outcome: 'cancelled' } });
+      expect(asked).toEqual([]);
+    });
+
+    it('cancels an unanswered request when the connection closes, and a late Allow does nothing', async () => {
+      let close!: () => void;
+      const closed = new Promise<void>((resolve) => { close = resolve; });
+      const { harness, getClient } = makeHarness(makeConnection({ closed }));
+      await harness.start('C:\\workspace');
+      const ids: string[] = [];
+      harness.on('approval_request', (req) => ids.push(req.requestId));
+      const pending = getClient().requestPermission({
+        sessionId: SESSION_ID,
+        options: [{ optionId: 'once', name: 'Allow once', kind: 'allow_once' }],
+        toolCall: { toolCallId: 'tool', title: 'npm test', kind: 'execute' },
+      });
+      await vi.waitFor(() => expect(ids).toHaveLength(1));
+      close();
+      await expect(pending).resolves.toEqual({ outcome: { outcome: 'cancelled' } });
+      harness.respondToApproval(ids[0], 'allow');
+      await expect(pending).resolves.toEqual({ outcome: { outcome: 'cancelled' } });
+
+      // A new request after the disconnect is refused without asking.
+      await expect(getClient().requestPermission({
+        sessionId: SESSION_ID,
+        options: [{ optionId: 'once', name: 'Allow once', kind: 'allow_once' }],
+        toolCall: { toolCallId: 'tool', title: 'npm test', kind: 'execute' },
+      })).resolves.toEqual({ outcome: { outcome: 'cancelled' } });
+      expect(ids).toHaveLength(1);
+    });
+
+    it('ignores a failure from an old connection after a restart', async () => {
+      let failOld!: (error: Error) => void;
+      const oldClosed = new Promise<void>((_, reject) => { failOld = reject; });
+      oldClosed.catch(() => {});
+      const connections = [makeConnection({ closed: oldClosed }), makeConnection()];
+      const child = new FakeChild();
+      const harness = new AcpCliAdapter({
+        executable: 'copilot',
+        args: buildCopilotAcpArgs(),
+        label: 'GitHub Copilot CLI',
+        validateSessionId: (id) => id === SESSION_ID,
+        transportFactory: vi.fn(() => ({ process: child as unknown as ChildProcess, connection: connections.shift()! })),
+      });
+      const errors: string[] = [];
+      harness.on('error', (e: unknown) => errors.push(String(e)));
+      await harness.start('C:\\workspace');
+      await harness.start('C:\\workspace');
+      failOld(new Error('old connection broke'));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(errors).toEqual([]);
+    });
+
+    it('uses an answer once and asks again for a repeated request', async () => {
+      const { harness, getClient } = makeHarness(makeConnection());
+      await harness.start('C:\\workspace');
+      const ids: string[] = [];
+      harness.on('approval_request', (req) => ids.push(req.requestId));
+      const request = () => getClient().requestPermission({
+        sessionId: SESSION_ID,
+        options: [{ optionId: 'once', name: 'Allow once', kind: 'allow_once' }],
+        toolCall: { toolCallId: 'tool', title: 'npm test', kind: 'execute' },
+      });
+
+      const first = request();
+      await vi.waitFor(() => expect(ids).toHaveLength(1));
+      const system: string[] = [];
+      harness.on('system', (text: string) => system.push(text));
+      harness.respondToApproval(ids[0], 'allow');
+      harness.respondToApproval(ids[0], 'deny');
+      await expect(first).resolves.toEqual({ outcome: { outcome: 'selected', optionId: 'once' } });
+      expect(system).toEqual(['Approved tool execution.']);
+
+      const second = request();
+      await vi.waitFor(() => expect(ids).toHaveLength(2));
+      expect(ids[1]).not.toBe(ids[0]);
+      harness.respondToApproval(ids[1], 'deny');
+      await expect(second).resolves.toEqual({ outcome: { outcome: 'cancelled' } });
+    });
+  });
+
+  describe('memory use the agent did not report stays unknown', () => {
+    async function quotasFor(update: Record<string, unknown>) {
+      const { harness, getClient } = makeHarness(makeConnection());
+      await harness.start('C:\\workspace');
+      const quotas: NormalizedRemainingQuota[] = [];
+      harness.on('quota', (q: NormalizedRemainingQuota) => quotas.push(q));
+      await getClient().sessionUpdate({
+        sessionId: SESSION_ID,
+        update: { sessionUpdate: 'usage_update', ...update } as any,
+      });
+      return quotas;
+    }
+
+    it('does not report 0% when the amount used is missing', async () => {
+      expect(await quotasFor({ size: 128000 })).toEqual([]);
+    });
+
+    it('does not report 0 of 0 tokens when the window size is missing', async () => {
+      expect(await quotasFor({ used: 32000 })).toEqual([]);
+    });
+
+    it('does not report anything when both are missing', async () => {
+      expect(await quotasFor({ used: 'lots', size: null })).toEqual([]);
+    });
+  });
 });
 
 describe('isSafeAcpSessionId', () => {
