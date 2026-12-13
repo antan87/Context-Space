@@ -197,9 +197,16 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
   private readonly transportFactory: AcpTransportFactory;
 
   private transport: AcpTransport | null = null;
+  /**
+   * Counts the connections started by `start()`. Whatever a connection starts (its connect, a send
+   * made while it was current) remembers its number, and after every wait it acts only if the
+   * number is still the current one: after a restart it ends quietly.
+   */
+  private generation = 0;
   private ready: Promise<void> = Promise.resolve();
   private sessionId: string | null = null;
-  private processing = false;
+  /** The turn now in progress; a turn that ended after a restart is no longer this one. */
+  private currentTurn: object | null = null;
   private stopped = false;
   private reportedProcessFailure = false;
   private acceptAgentMessages = false;
@@ -208,6 +215,8 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
   private readonly pendingPermissions = new Map<string, {
     resolve: (response: acp.RequestPermissionResponse) => void;
     params: acp.RequestPermissionRequest;
+    /** The connection that asked: only its own turn or its own end may cancel the request. */
+    transport: AcpTransport;
   }>();
 
   constructor(options: AcpCliAdapterOptions) {
@@ -219,20 +228,22 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
   public async start(cwd: string, session?: AgentSession): Promise<void> {
     this.stopTransport(false);
     this.stopped = false;
-    this.processing = false;
+    this.currentTurn = null;
     this.reportedProcessFailure = false;
     this.acceptAgentMessages = false;
     this.stderrTail = '';
     this.sessionId = null;
     this.turnProducedMessage = false;
 
-    this.ready = this.connect(cwd, session).catch((error) => {
-      if (!this.stopped) this.reportConnectionFailure(error);
+    const generation = ++this.generation;
+    this.ready = this.connect(cwd, session, generation).catch((error) => {
+      if (!this.stopped && this.generation === generation) this.reportConnectionFailure(error);
     });
     await this.ready;
   }
 
-  private async connect(cwd: string, requestedSession?: AgentSession): Promise<void> {
+  private async connect(cwd: string, requestedSession: AgentSession | undefined, generation: number): Promise<void> {
+    const replaced = () => this.generation !== generation;
     // The transport this client belongs to; a request from any other (an old or closing one) is refused.
     let own: AcpTransport | null = null;
     const client: acp.Client = {
@@ -241,7 +252,7 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
         if (this.listenerCount('approval_request') > 0) {
           return new Promise<acp.RequestPermissionResponse>((resolve) => {
             const requestId = crypto.randomUUID();
-            this.pendingPermissions.set(requestId, { resolve, params });
+            this.pendingPermissions.set(requestId, { resolve, params, transport: own! });
             this.emit('approval_request', {
               requestId,
               tool: params.toolCall?.title || 'ACP action',
@@ -252,7 +263,11 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
         }
         return decideReadOnlyPermission(params);
       },
-      sessionUpdate: async (params) => this.handleSessionUpdate(params),
+      // Only the current connection speaks for the conversation: text or usage from a replaced one is dropped.
+      sessionUpdate: async (params) => {
+        if (replaced() || this.transport !== own) return;
+        this.handleSessionUpdate(params);
+      },
     };
 
     const transport = this.transportFactory({
@@ -264,7 +279,7 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
     });
     this.transport = transport;
     own = transport;
-    this.observeProcess(transport.process);
+    this.observeProcess(transport);
 
     // A closed connection can't ask for anything more, and only the active one may report a failure.
     void transport.connection.closed.then(
@@ -285,6 +300,7 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
       clientCapabilities: {},
       clientInfo: { name: BRAND_NAME, version: '2.0.0' },
     }), 10_000, `${this.options.label} ACP initialization`);
+    if (replaced()) return;
     if (initialized.protocolVersion !== acp.PROTOCOL_VERSION) {
       throw new Error(
         `${this.options.label} negotiated unsupported ACP version ${initialized.protocolVersion}.`,
@@ -298,6 +314,7 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
           cwd,
           mcpServers: [],
         }), 10_000, `${this.options.label} session resume`);
+        if (replaced()) return;
         this.sessionId = requestedSession.id;
       } else {
         this.emit('system', `${this.options.label} cannot resume this ACP session; starting a new one.`);
@@ -310,6 +327,7 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
         10_000,
         `${this.options.label} session creation`,
       );
+      if (replaced()) return;
       const validateSessionId = this.options.validateSessionId ?? isSafeAcpSessionId;
       if (!validateSessionId(created.sessionId)) {
         throw new Error(`${this.options.label} returned an invalid session id.`);
@@ -359,11 +377,17 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
   }
 
   public async send(data: string): Promise<void> {
-    if (this.processing || this.stopped || !data) return;
-    this.processing = true;
+    if (this.currentTurn || this.stopped || !data) return;
+    const turn = {};
+    this.currentTurn = turn;
+    const generation = this.generation;
+    const replaced = () => this.generation !== generation;
+    let turnTransport: AcpTransport | null = null;
 
     try {
       await this.ready;
+      if (replaced()) return;
+      turnTransport = this.transport;
       const connection = this.transport?.connection;
       if (!connection || !this.sessionId || this.stopped) return;
 
@@ -372,6 +396,7 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
         sessionId: this.sessionId,
         prompt: [{ type: 'text', text: data }],
       });
+      if (replaced()) return;
 
       if (result.usage) {
         this.emit('usage', extractAcpUsage(result.usage));
@@ -385,12 +410,18 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
         ));
       }
     } catch (error) {
-      if (!this.stopped && !this.reportedProcessFailure) {
+      if (!this.stopped && !this.reportedProcessFailure && !replaced()) {
         this.emit('error', this.toActionableError(error));
       }
     } finally {
-      this.processing = false;
-      if (!this.stopped) this.emit('idle');
+      // A request is only good during the turn that made it: once the turn is over, nobody
+      // is waiting for an answer, so a late Allow must not run anything. A turn from before a
+      // restart cleans up only its own connection's requests, and leaves the new turn alone.
+      if (turnTransport) this.cancelPendingPermissions(turnTransport);
+      if (this.currentTurn === turn) {
+        this.currentTurn = null;
+        if (!this.stopped) this.emit('idle');
+      }
     }
   }
 
@@ -403,22 +434,24 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
     const sessionId = this.sessionId;
     this.transport = null;
     this.sessionId = null;
-    if (transport) void this.shutdownTransport(transport, this.processing ? sessionId : null);
-    this.processing = false;
+    if (transport) void this.shutdownTransport(transport, this.currentTurn ? sessionId : null);
+    this.currentTurn = null;
     this.emit('close', 0);
   }
 
-  private observeProcess(child: ChildProcess): void {
+  /** Only the current connection's process may report a failure: an old one's exit says nothing about the new one. */
+  private observeProcess(transport: AcpTransport): void {
+    const child = transport.process;
     child.stderr?.on('data', (chunk) => {
       const text = chunk.toString();
-      this.stderrTail = (this.stderrTail + text).slice(-2_000);
+      if (this.transport === transport) this.stderrTail = (this.stderrTail + text).slice(-2_000);
       console.warn(`[${this.options.label} stderr]`, text.trimEnd());
     });
     child.once('error', (error) => {
-      if (!this.stopped) this.reportConnectionFailure(error);
+      if (!this.stopped && this.transport === transport) this.reportConnectionFailure(error);
     });
     child.once('close', (code) => {
-      if (!this.stopped && !this.reportedProcessFailure) {
+      if (!this.stopped && this.transport === transport && !this.reportedProcessFailure) {
         const suffix = this.stderrTail ? `: ${this.stderrTail.trim()}` : '';
         this.reportConnectionFailure(
           new Error(`${this.options.label} ACP process exited with code ${code}${suffix}`),
@@ -432,8 +465,8 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
     this.reportedProcessFailure = true;
     this.emit('error', this.toActionableError(error));
     // An in-flight prompt owns the idle transition in send(). Publishing idle
-    // here would let the server admit a second prompt while processing is true.
-    if (!this.processing) this.emit('idle');
+    // here would let the server admit a second prompt while a turn is running.
+    if (!this.currentTurn) this.emit('idle');
     this.stopTransport(true);
   }
 
@@ -449,11 +482,12 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
   }
 
   /** An unanswered permission request ends with its connection: it can't be allowed later. */
-  private cancelPendingPermissions(): void {
-    for (const pending of this.pendingPermissions.values()) {
+  private cancelPendingPermissions(transport?: AcpTransport): void {
+    for (const [id, pending] of this.pendingPermissions) {
+      if (transport && pending.transport !== transport) continue;
       pending.resolve({ outcome: { outcome: 'cancelled' } });
+      this.pendingPermissions.delete(id);
     }
-    this.pendingPermissions.clear();
   }
 
   private stopTransport(kill: boolean): void {
@@ -465,35 +499,45 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
     this.sessionId = null;
   }
 
+  /**
+   * An answer is identified by its request id alone, and an id is good for one answer: it is
+   * removed before anything else happens, so a repeated, late or old-connection answer finds
+   * nothing and does nothing. The adapter keeps no memory of earlier answers.
+   */
   public respondToApproval(requestId: string, decision: 'allow' | 'deny', _message?: string): void {
     const pending = this.pendingPermissions.get(requestId);
     if (!pending) return;
     this.pendingPermissions.delete(requestId);
 
     // One answer covers this one request. A permanent option ("always allow" or "always
-    // reject") would change the agent's rules for later requests, so it is never chosen here.
-    if (decision === 'allow') {
-      const allowOnce = pending.params.options.find(o => o.kind === 'allow_once');
-      if (allowOnce) {
-        pending.resolve({ outcome: { outcome: 'selected', optionId: allowOnce.optionId } });
-        this.emit('system', `Approved tool execution.`);
-        return;
-      }
-      pending.resolve({ outcome: { outcome: 'cancelled' } });
-      const permanentOnly = pending.params.options.some(o => o.kind === 'allow_always');
-      this.emit('system', permanentOnly
-        ? `Not run: the agent only offered a permanent permission, and Allow covers one request.`
-        : `Not run: the agent did not offer a one-time permission.`);
+    // reject") would change the agent's rules for later requests, so it is never chosen here,
+    // and neither is an id that an option of another kind shares: the agent could not tell them apart.
+    const options = pending.params.options;
+    const instead = 'You can tell the agent what to do instead.';
+    const oneTime = options.find(o => o.kind === (decision === 'allow' ? 'allow_once' : 'reject_once'));
+    const ambiguous = !!oneTime && options.some(o => o.kind !== oneTime.kind && o.optionId === oneTime.optionId);
+
+    if (oneTime && !ambiguous) {
+      pending.resolve({ outcome: { outcome: 'selected', optionId: oneTime.optionId } });
+      this.emit('system', decision === 'allow'
+        ? `Approved tool execution.`
+        : `Denied. That request didn't run. ${instead}`);
       return;
     }
 
-    const rejectOption = pending.params.options.find(o => o.kind === 'reject_once');
-    if (rejectOption) {
-      pending.resolve({ outcome: { outcome: 'selected', optionId: rejectOption.optionId } });
+    pending.resolve({ outcome: { outcome: 'cancelled' } });
+    if (decision === 'allow') {
+      const permanentOnly = options.some(o => o.kind === 'allow_always');
+      this.emit('system', ambiguous
+        ? `Not run: the agent gave its one-time permission the same id as a different option, so the request was cancelled. ${instead}`
+        : permanentOnly
+          ? `Not run: the agent only offered a permanent permission, and Allow covers one request. ${instead}`
+          : `Not run: the agent did not offer a one-time permission. ${instead}`);
     } else {
-      pending.resolve({ outcome: { outcome: 'cancelled' } });
+      this.emit('system', ambiguous
+        ? `Denied: the agent gave its one-time No the same id as a different option, so the request was cancelled and didn't run. ${instead}`
+        : `Denied: the agent offered no one-time No, so the request was cancelled and didn't run. ${instead}`);
     }
-    this.emit('system', `Denied tool execution.`);
   }
 
   private async shutdownTransport(transport: AcpTransport, sessionId: string | null): Promise<void> {

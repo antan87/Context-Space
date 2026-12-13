@@ -496,6 +496,342 @@ describe('AcpCliAdapter', () => {
     });
   });
 
+  describe('an answer covers one request, on the connection that made it', () => {
+    const NO_MESSAGE_LEFT = /tell the agent what to do instead/i;
+    const askFor = (client: acp.Client, options: acp.PermissionOption[]) => client.requestPermission({
+      sessionId: SESSION_ID,
+      options,
+      toolCall: { toolCallId: 'tool', title: 'npm test', kind: 'execute' },
+    });
+    const ONCE: acp.PermissionOption[] = [
+      { optionId: 'once', name: 'Allow once', kind: 'allow_once' },
+      { optionId: 'no', name: 'Reject once', kind: 'reject_once' },
+    ];
+    async function started() {
+      const made = makeHarness(makeConnection());
+      await made.harness.start('C:\\workspace');
+      const ids: string[] = [];
+      const system: string[] = [];
+      made.harness.on('approval_request', (req) => ids.push(req.requestId));
+      made.harness.on('system', (text: string) => system.push(text));
+      return { ...made, ids, system };
+    }
+    const settled = (promise: Promise<unknown>) => Promise.race([
+      promise.then(() => true),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 20)),
+    ]);
+
+    it('does nothing for a second Deny, or an Allow after a Deny, on the same request', async () => {
+      const { harness, getClient, ids, system } = await started();
+      const pending = askFor(getClient(), ONCE);
+      await vi.waitFor(() => expect(ids).toHaveLength(1));
+      harness.respondToApproval(ids[0], 'deny');
+      harness.respondToApproval(ids[0], 'deny');
+      harness.respondToApproval(ids[0], 'allow');
+      await expect(pending).resolves.toEqual({ outcome: { outcome: 'selected', optionId: 'no' } });
+      expect(system).toEqual(["Denied. That request didn't run. You can tell the agent what to do instead."]);
+    });
+
+    it('gives a request the agent repeats after a Deny a new id, and waits for a new answer', async () => {
+      const { harness, getClient, ids, system } = await started();
+      const first = askFor(getClient(), ONCE);
+      await vi.waitFor(() => expect(ids).toHaveLength(1));
+      harness.respondToApproval(ids[0], 'deny');
+      await first;
+
+      const second = askFor(getClient(), ONCE);
+      await vi.waitFor(() => expect(ids).toHaveLength(2));
+      expect(ids[1]).not.toBe(ids[0]);
+      expect(await settled(second)).toBe(false);
+      harness.respondToApproval(ids[0], 'allow');
+      expect(await settled(second)).toBe(false);
+      expect(system).toHaveLength(1);
+
+      harness.respondToApproval(ids[1], 'allow');
+      await expect(second).resolves.toEqual({ outcome: { outcome: 'selected', optionId: 'once' } });
+    });
+
+    it('ignores an answer for a request of an old connection after a reconnect', async () => {
+      const { harness, getClient, ids, system } = await started();
+      const oldClient = getClient();
+      const oldRequest = askFor(oldClient, ONCE);
+      await vi.waitFor(() => expect(ids).toHaveLength(1));
+
+      await harness.start('C:\\workspace');
+      await expect(oldRequest).resolves.toEqual({ outcome: { outcome: 'cancelled' } });
+      harness.respondToApproval(ids[0], 'allow');
+      harness.respondToApproval(ids[0], 'deny');
+      expect(system).toEqual([]);
+
+      // The old connection can't ask for anything more; the new one asks with a new id.
+      await expect(askFor(oldClient, ONCE)).resolves.toEqual({ outcome: { outcome: 'cancelled' } });
+      expect(ids).toHaveLength(1);
+      const fresh = askFor(getClient(), ONCE);
+      await vi.waitFor(() => expect(ids).toHaveLength(2));
+      expect(ids[1]).not.toBe(ids[0]);
+      harness.respondToApproval(ids[0], 'allow');
+      expect(await settled(fresh)).toBe(false);
+    });
+
+    describe('a request still waiting when the turn ends is cancelled', () => {
+      const endings: Array<[string, (connection: AcpConnection) => Promise<acp.PromptResponse>]> = [
+        ['end_turn', async () => ({ stopReason: 'end_turn' })],
+        ['cancelled', async () => ({ stopReason: 'cancelled' })],
+        ['refusal', async () => ({ stopReason: 'refusal' })],
+        ['an error', async () => { throw new Error('agent crashed'); }],
+      ];
+      it.each(endings)('after %s', async (_name, finish) => {
+        let end!: () => void;
+        const turnEnds = new Promise<void>((resolve) => { end = resolve; });
+        const connection = makeConnection({
+          prompt: vi.fn(async () => { await turnEnds; return finish(connection); }),
+        });
+        const made = makeHarness(connection);
+        await made.harness.start('C:\\workspace');
+        const ids: string[] = [];
+        const system: string[] = [];
+        made.harness.on('approval_request', (req) => ids.push(req.requestId));
+        made.harness.on('system', (text: string) => system.push(text));
+        made.harness.on('error', () => {});
+
+        const turn = made.harness.send('run the tests');
+        const pending = askFor(made.getClient(), ONCE);
+        await vi.waitFor(() => expect(ids).toHaveLength(1));
+        end();
+        await turn;
+
+        await expect(pending).resolves.toEqual({ outcome: { outcome: 'cancelled' } });
+        made.harness.respondToApproval(ids[0], 'allow');
+        expect(system.join(' ')).not.toMatch(/Approved tool execution/);
+        expect(system.join(' ')).not.toMatch(/Denied/);
+      });
+    });
+
+    describe('a turn from before a restart leaves the new turn alone', () => {
+      async function twoTurns() {
+        let endA!: () => void;
+        const turnA = new Promise<void>((resolve) => { endA = resolve; });
+        const connA = makeConnection({ prompt: vi.fn(async () => { await turnA; return { stopReason: 'cancelled' as const }; }) });
+        const connB = makeConnection({ prompt: vi.fn(() => new Promise<acp.PromptResponse>(() => {})) });
+        const childA = new FakeChild();
+        const childB = new FakeChild();
+        const clients: acp.Client[] = [];
+        const made = [
+          { process: childA as unknown as ChildProcess, connection: connA },
+          { process: childB as unknown as ChildProcess, connection: connB },
+        ];
+        const harness = new AcpCliAdapter({
+          executable: 'copilot',
+          args: buildCopilotAcpArgs(),
+          label: 'GitHub Copilot CLI',
+          validateSessionId: (id) => id === SESSION_ID,
+          transportFactory: vi.fn((options) => { clients.push(options.client); return made.shift()!; }),
+        });
+        const ids: string[] = [];
+        const idle: number[] = [];
+        const errors: string[] = [];
+        harness.on('approval_request', (req) => ids.push(req.requestId));
+        harness.on('idle', () => idle.push(1));
+        harness.on('error', (e: unknown) => errors.push(String(e)));
+
+        await harness.start('C:\\workspace');
+        void harness.send('first turn');
+        await vi.waitFor(() => expect(connA.prompt).toHaveBeenCalled());
+        await harness.start('C:\\workspace');
+        void harness.send('second turn');
+        await vi.waitFor(() => expect(connB.prompt).toHaveBeenCalled());
+        idle.length = 0;
+        const pending = askFor(clients[1], ONCE);
+        await vi.waitFor(() => expect(ids).toHaveLength(1));
+        return { harness, connB, childA, endA, pending, ids, idle, errors };
+      }
+
+      it('when the old turn settles: its request stays, no idle, and no third turn gets in', async () => {
+        const { harness, connB, endA, pending, ids, idle } = await twoTurns();
+        endA();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(await settled(pending)).toBe(false);
+        expect(idle).toEqual([]);
+        await harness.send('third turn');
+        expect(connB.prompt).toHaveBeenCalledTimes(1);
+        harness.respondToApproval(ids[0], 'allow');
+        await expect(pending).resolves.toEqual({ outcome: { outcome: 'selected', optionId: 'once' } });
+      });
+
+      it.each(['close', 'error'])("when the old process emits %s: no failure, and its request stays", async (event) => {
+        const { harness, childA, pending, ids, errors } = await twoTurns();
+        childA.emit(event, event === 'close' ? 1 : new Error('old process broke'));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(errors).toEqual([]);
+        expect(await settled(pending)).toBe(false);
+        harness.respondToApproval(ids[0], 'allow');
+        await expect(pending).resolves.toEqual({ outcome: { outcome: 'selected', optionId: 'once' } });
+      });
+    });
+
+    describe('whatever an old connection started ends quietly once it was replaced', () => {
+      function deferred<T>() {
+        let resolve!: (value: T) => void;
+        let reject!: (error: Error) => void;
+        const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+        promise.catch(() => {});
+        return { promise, resolve, reject };
+      }
+      async function replaced(oldStage: 'starting' | 'prompting') {
+        const init = deferred<acp.InitializeResponse>();
+        const promptA = deferred<acp.PromptResponse>();
+        const connA = makeConnection({
+          initialize: vi.fn(() => (oldStage === 'starting' ? init.promise : Promise.resolve({ protocolVersion: 1 } as acp.InitializeResponse))),
+          prompt: vi.fn(() => promptA.promise),
+        });
+        const connB = makeConnection({ prompt: vi.fn(() => new Promise<acp.PromptResponse>(() => {})) });
+        const childA = new FakeChild();
+        const childB = new FakeChild();
+        const clients: acp.Client[] = [];
+        const made = [
+          { process: childA as unknown as ChildProcess, connection: connA },
+          { process: childB as unknown as ChildProcess, connection: connB },
+        ];
+        const harness = new AcpCliAdapter({
+          executable: 'copilot',
+          args: buildCopilotAcpArgs(),
+          label: 'GitHub Copilot CLI',
+          validateSessionId: (id) => id === SESSION_ID,
+          transportFactory: vi.fn((options) => { clients.push(options.client); return made.shift()!; }),
+        });
+        const ids: string[] = [];
+        const errors: string[] = [];
+        const sessions: string[] = [];
+        harness.on('approval_request', (req) => ids.push(req.requestId));
+        harness.on('error', (e: unknown) => errors.push(String(e)));
+        harness.on('session', (id: string) => sessions.push(id));
+
+        const startA = harness.start('C:\\workspace');
+        let queued: Promise<void> | undefined;
+        if (oldStage === 'starting') {
+          await vi.waitFor(() => expect(connA.initialize).toHaveBeenCalled());
+          queued = harness.send('queued on the old connection');
+        } else {
+          await startA;
+          void harness.send('old turn');
+          await vi.waitFor(() => expect(connA.prompt).toHaveBeenCalled());
+        }
+        await harness.start('C:\\workspace');
+        void harness.send('new turn');
+        await vi.waitFor(() => expect(connB.prompt).toHaveBeenCalled());
+        const pending = askFor(clients[1], ONCE);
+        await vi.waitFor(() => expect(ids).toHaveLength(1));
+        const still = async () => {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          expect(await settled(pending)).toBe(false);
+          harness.respondToApproval(ids[0], 'allow');
+          await expect(pending).resolves.toEqual({ outcome: { outcome: 'selected', optionId: 'once' } });
+        };
+        return { harness, clients, init, promptA, connA, connB, childB, errors, sessions, queued, startA, still };
+      }
+
+      it('a send queued on the old connection never reaches the replacement', async () => {
+        const { init, connA, connB, errors, queued, startA, still } = await replaced('starting');
+        init.resolve({ protocolVersion: 1 } as acp.InitializeResponse);
+        await queued;
+        await startA;
+        expect(connA.prompt).not.toHaveBeenCalled();
+        expect(connB.prompt).toHaveBeenCalledTimes(1);
+        expect(connB.prompt).toHaveBeenCalledWith(expect.objectContaining({ prompt: [{ type: 'text', text: 'new turn' }] }));
+        expect(errors).toEqual([]);
+        await still();
+      });
+
+      it('text from the old connection never shows up in the replacement turn', async () => {
+        const { harness, clients, errors, still } = await replaced('prompting');
+        const said: string[] = [];
+        harness.on('data', (text: string) => said.push(text));
+        const chunk = (text: string) => ({ sessionId: SESSION_ID, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } } as acp.SessionNotification);
+        await clients[0].sessionUpdate(chunk('from the old connection'));
+        await clients[1].sessionUpdate(chunk('from the new connection'));
+        expect(said).toEqual(['from the new connection']);
+        expect(errors).toEqual([]);
+        await still();
+      });
+
+      it('an old connection that fails to start does not tear down the replacement', async () => {
+        const { init, childB, errors, sessions, startA, still } = await replaced('starting');
+        init.reject(new Error('ACP connection closed'));
+        await startA;
+        expect(errors).toEqual([]);
+        expect(childB.stdin.end).not.toHaveBeenCalled();
+        await still();
+        // Nor does an old connection that starts fine announce its session over the new one's.
+        expect(sessions).toEqual([SESSION_ID]);
+      });
+
+      it('an old prompt that fails stays quiet while the replacement runs', async () => {
+        const { promptA, errors, still } = await replaced('prompting');
+        promptA.reject(new Error('ACP connection closed'));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(errors).toEqual([]);
+        await still();
+      });
+    });
+
+    describe('missing or odd options', () => {
+      const opt = (kind: acp.PermissionOptionKind, optionId = kind): acp.PermissionOption => ({ optionId, name: kind, kind });
+      const ALWAYS = new Set(['allow_always', 'reject_always']);
+      type Case = [string, acp.PermissionOption[], { allow: string | null; deny: string | null }];
+      const cases: Case[] = [
+        ['no options at all', [], { allow: null, deny: null }],
+        ['only reject_always', [opt('reject_always')], { allow: null, deny: null }],
+        ['only allow_always', [opt('allow_always')], { allow: null, deny: null }],
+        ['both permanent options', [opt('allow_always'), opt('reject_always')], { allow: null, deny: null }],
+        ['only a one-time reject', [opt('reject_once')], { allow: null, deny: 'reject_once' }],
+        ['allow_once and reject_once sharing one id', [opt('allow_once', 'x'), opt('reject_once', 'x')], { allow: null, deny: null }],
+        ['a one-time option sharing its id with a permanent one', [
+          opt('allow_always', 'same-a'), opt('allow_once', 'same-a'), opt('reject_always', 'same-r'), opt('reject_once', 'same-r'),
+        ], { allow: null, deny: null }],
+        ['only a one-time allow', [opt('allow_once')], { allow: 'allow_once', deny: null }],
+        ['reversed order', [opt('reject_always'), opt('allow_always'), opt('reject_once'), opt('allow_once')],
+          { allow: 'allow_once', deny: 'reject_once' }],
+        ['duplicate kinds', [
+          opt('allow_always', 'aa1'), opt('allow_once', 'ao1'), opt('allow_once', 'ao2'), opt('allow_always', 'aa2'),
+          opt('reject_always', 'ra1'), opt('reject_once', 'ro1'), opt('reject_once', 'ro2'), opt('reject_always', 'ra2'),
+        ], { allow: 'ao1', deny: 'ro1' }],
+      ];
+      const decisions = ['allow', 'deny'] as const;
+      const table = cases.flatMap(([name, options, expected]) => decisions.map((decision) => (
+        [name, decision, options, expected[decision]] as const
+      )));
+
+      it.each(table)('%s, answered %s: never a permanent option', async (_name, decision, options, expectedId) => {
+        const { harness, getClient, ids, system } = await started();
+        const pending = askFor(getClient(), options);
+        await vi.waitFor(() => expect(ids).toHaveLength(1));
+        harness.respondToApproval(ids[0], decision);
+        const response = await pending;
+
+        if (expectedId === null) {
+          expect(response).toEqual({ outcome: { outcome: 'cancelled' } });
+        } else {
+          expect(response).toEqual({ outcome: { outcome: 'selected', optionId: expectedId } });
+        }
+        if (response.outcome.outcome === 'selected') {
+          const chosen = options.find((o) => o.optionId === (response.outcome as { optionId: string }).optionId);
+          expect(chosen && ALWAYS.has(chosen.kind)).toBe(false);
+        }
+        expect(system).toHaveLength(1);
+        if (decision === 'deny' || expectedId === null) expect(system[0]).toMatch(NO_MESSAGE_LEFT);
+        if (decision === 'allow' && expectedId === null) expect(system[0]).toMatch(/^Not run: /);
+        if (decision === 'deny' && expectedId !== null) expect(system[0]).toMatch(/^Denied\. That request didn't run\./);
+        if (decision === 'deny' && expectedId === null) expect(system[0]).toMatch(/^Denied: .*cancelled and didn't run/);
+        expect(system[0]).not.toMatch(/Nothing ran/);
+      });
+    });
+
+    it('is shared by the Copilot adapter, which has no permission path of its own', () => {
+      expect(CopilotAcpAdapter.prototype.respondToApproval).toBe(AcpCliAdapter.prototype.respondToApproval);
+      expect(Object.getOwnPropertyNames(CopilotAcpAdapter.prototype)).toEqual(['constructor']);
+    });
+  });
+
   describe('memory use the agent did not report stays unknown', () => {
     async function quotasFor(update: Record<string, unknown>) {
       const { harness, getClient } = makeHarness(makeConnection());
