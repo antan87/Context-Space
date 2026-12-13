@@ -13,6 +13,7 @@ import { execa } from 'execa';
 import type { Feature, RepoInfo, RepoSelection, WorkspaceContext } from '../types.js';
 import { isInPlace, normalizeFeature } from '../utils/feature.js';
 import { createWorktree, removeWorktree } from './worktree.js';
+import { syncWorkspaceWorktreeSkills } from './worktree-skills.js';
 import {
   assertGitRepoRoot,
   canonicalizePath,
@@ -523,6 +524,7 @@ async function finalizeWorkspace(feature: Feature): Promise<void> {
   await saveFeatureConfig(feature.workspacePath, feature);
   if (!isInPlace(feature)) {
     await excludeNexusFlowFiles(feature.workspacePath, feature);
+    await syncWorkspaceWorktreeSkills(feature.workspacePath, feature);
   }
 }
 
