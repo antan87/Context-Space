@@ -50,7 +50,10 @@ export type AgentEvent =
   | 'usage'
   | 'quota'
   | 'approval_request'
-  | 'file_changed';
+  | 'file_changed'
+  | 'activity'
+  | 'history'
+  | 'history_end';
 
 export interface ToolApprovalRequest {
   requestId: string;
@@ -62,7 +65,7 @@ export interface ToolApprovalRequest {
 export interface AgentHarness extends NodeJS.EventEmitter {
   start(cwd: string, session?: AgentSession): Promise<void>;
   send(data: string, executionProfile?: AgentExecutionProfile): Promise<void>;
-  stop(): void;
+  stop(): void | Promise<void>;
   respondToApproval?(requestId: string, decision: 'allow' | 'deny', message?: string): void;
 }
 

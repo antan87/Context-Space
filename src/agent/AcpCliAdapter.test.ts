@@ -9,7 +9,9 @@ import {
   decideReadOnlyPermission,
   extractAcpUsage,
   isSafeAcpSessionId,
+  type AcpActivity,
   type AcpConnection,
+  type AcpHistoryEntry,
   type AcpTransportFactory,
 } from './AcpCliAdapter.js';
 import type { NormalizedUsage, NormalizedRemainingQuota } from '../harness/types.js';
@@ -1047,6 +1049,856 @@ describe('AcpCliAdapter usage and quota events', () => {
     expect(quotas[0].contextWindow?.utilizationPercent).toBeUndefined();
     expect(quotas[0].contextWindow?.usedTokens).toBe(0);
     expect(quotas[0].contextWindow?.maxTokens).toBe(0);
+  });
+});
+
+describe('AcpCliAdapter activity events', () => {
+  it('emits activity for tool_call and merges partial tool_call_update updates', async () => {
+    let client: acp.Client;
+    const connection = makeConnection({
+      prompt: vi.fn(async (): Promise<acp.PromptResponse> => {
+        await client.sessionUpdate({
+          sessionId: SESSION_ID,
+          update: {
+            sessionUpdate: 'tool_call',
+            toolCallId: 'tc-1',
+            title: 'Edit file',
+            kind: 'edit',
+            status: 'in_progress',
+            locations: [{ path: 'src/a.ts', line: 10 }],
+          },
+        });
+        await client.sessionUpdate({
+          sessionId: SESSION_ID,
+          update: {
+            sessionUpdate: 'tool_call_update',
+            toolCallId: 'tc-1',
+            status: 'completed',
+          },
+        });
+        return { stopReason: 'end_turn' };
+      }),
+    });
+
+    const fixture = makeHarness(connection);
+    const activities: AcpActivity[] = [];
+    const errors: string[] = [];
+    fixture.harness.on('activity', (act: AcpActivity) => activities.push(act));
+    fixture.harness.on('error', (err: Error) => errors.push(err.message));
+
+    const start = fixture.harness.start('C:\\workspace');
+    client = fixture.getClient();
+    await start;
+    await fixture.harness.send('Edit a file');
+
+    expect(activities).toEqual([
+      {
+        id: 'tc-1',
+        title: 'Edit file',
+        kind: 'edit',
+        status: 'in_progress',
+        paths: ['src/a.ts'],
+      },
+      {
+        id: 'tc-1',
+        title: 'Edit file',
+        kind: 'edit',
+        status: 'completed',
+        paths: ['src/a.ts'],
+      },
+    ]);
+    // A turn that produced activity is not treated as an empty response even without text.
+    expect(errors).toEqual([]);
+  });
+
+  it('defaults missing kind/status/locations and replaces paths when locations are updated', async () => {
+    let client: acp.Client;
+    const connection = makeConnection({
+      prompt: vi.fn(async (): Promise<acp.PromptResponse> => {
+        await client.sessionUpdate({
+          sessionId: SESSION_ID,
+          update: {
+            sessionUpdate: 'tool_call',
+            toolCallId: 'tc-2',
+            title: 'Run step',
+          },
+        });
+        await client.sessionUpdate({
+          sessionId: SESSION_ID,
+          update: {
+            sessionUpdate: 'tool_call_update',
+            toolCallId: 'tc-2',
+            kind: 'execute',
+            status: 'failed',
+            locations: [{ path: 'src/b.ts' }, { path: 'src/c.ts' }],
+          },
+        });
+        // locations: null preserves paths; locations: [] replaces paths with empty array.
+        await client.sessionUpdate({
+          sessionId: SESSION_ID,
+          update: {
+            sessionUpdate: 'tool_call_update',
+            toolCallId: 'tc-2',
+            locations: null,
+          },
+        });
+        await client.sessionUpdate({
+          sessionId: SESSION_ID,
+          update: {
+            sessionUpdate: 'tool_call_update',
+            toolCallId: 'tc-2',
+            locations: [],
+          },
+        });
+        return { stopReason: 'end_turn' };
+      }),
+    });
+
+    const fixture = makeHarness(connection);
+    const activities: AcpActivity[] = [];
+    fixture.harness.on('activity', (act: AcpActivity) => activities.push(act));
+
+    const start = fixture.harness.start('C:\\workspace');
+    client = fixture.getClient();
+    await start;
+    await fixture.harness.send('Run step');
+
+    expect(activities).toEqual([
+      { id: 'tc-2', title: 'Run step', kind: 'other', status: 'pending', paths: [] },
+      { id: 'tc-2', title: 'Run step', kind: 'execute', status: 'failed', paths: ['src/b.ts', 'src/c.ts'] },
+      { id: 'tc-2', title: 'Run step', kind: 'execute', status: 'failed', paths: ['src/b.ts', 'src/c.ts'] },
+      { id: 'tc-2', title: 'Run step', kind: 'execute', status: 'failed', paths: [] },
+    ]);
+  });
+
+  it('ignores tool_call_update for an unknown id when it has no title, and accepts one with a title', async () => {
+    let client: acp.Client;
+    const connection = makeConnection({
+      prompt: vi.fn(async (): Promise<acp.PromptResponse> => {
+        await client.sessionUpdate({
+          sessionId: SESSION_ID,
+          update: {
+            sessionUpdate: 'tool_call_update',
+            toolCallId: 'unknown-no-title',
+            status: 'completed',
+          },
+        });
+        return { stopReason: 'end_turn' };
+      }),
+    });
+
+    const fixture = makeHarness(connection);
+    const activities: AcpActivity[] = [];
+    const errors: string[] = [];
+    fixture.harness.on('activity', (act: AcpActivity) => activities.push(act));
+    fixture.harness.on('error', (err: Error) => errors.push(err.message));
+
+    const start = fixture.harness.start('C:\\workspace');
+    client = fixture.getClient();
+    await start;
+    await fixture.harness.send('Only unknown update');
+
+    expect(activities).toEqual([]);
+    // An ignored update does not count as a recognizable response.
+    expect(errors).toEqual([
+      'GitHub Copilot CLI ended without a recognizable response. Update the harness and try again.',
+    ]);
+
+    // Now send a tool_call_update for an unknown id WITH a title.
+    await client.sessionUpdate({
+      sessionId: SESSION_ID,
+      update: {
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'unknown-with-title',
+        title: 'Created from update',
+        kind: 'read',
+        status: 'completed',
+      },
+    });
+    expect(activities).toEqual([
+      {
+        id: 'unknown-with-title',
+        title: 'Created from update',
+        kind: 'read',
+        status: 'completed',
+        paths: [],
+      },
+    ]);
+  });
+
+  it('ignores non-string paths, unknown kinds, and caps paths at 50 per call', async () => {
+    const fixture = makeHarness(makeConnection());
+    await fixture.harness.start('C:\\workspace');
+    const activities: AcpActivity[] = [];
+    fixture.harness.on('activity', (act: AcpActivity) => activities.push(act));
+
+    const locations = [
+      { path: 123 },
+      { path: null },
+      null,
+      {},
+      ...Array.from({ length: 65 }, (_, i) => ({ path: `src/file-${i}.ts` })),
+    ];
+
+    await fixture.getClient().sessionUpdate({
+      sessionId: SESSION_ID,
+      update: {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'tc-cap',
+        title: 'Many files',
+        kind: 'made_up_kind' as any,
+        locations: locations as any,
+      },
+    });
+
+    expect(activities).toHaveLength(1);
+    expect(activities[0].kind).toBe('other');
+    expect(activities[0].paths).toHaveLength(50);
+    expect(activities[0].paths[0]).toBe('src/file-0.ts');
+    expect(activities[0].paths[49]).toBe('src/file-49.ts');
+  });
+
+  it('clears the activity map when a turn ends and when the connection is replaced', async () => {
+    let client!: acp.Client;
+    let turnCount = 0;
+    const connectionA = makeConnection({
+      prompt: vi.fn(async (): Promise<acp.PromptResponse> => {
+        turnCount += 1;
+        if (turnCount === 1) {
+          await client.sessionUpdate({
+            sessionId: SESSION_ID,
+            update: {
+              sessionUpdate: 'tool_call',
+              toolCallId: 'tc-shared',
+              title: 'First turn call',
+              kind: 'read',
+              status: 'in_progress',
+            },
+          });
+        } else {
+          await client.sessionUpdate({
+            sessionId: SESSION_ID,
+            update: {
+              sessionUpdate: 'tool_call_update',
+              toolCallId: 'tc-shared',
+              status: 'completed',
+            },
+          });
+          await client.sessionUpdate({
+            sessionId: SESSION_ID,
+            update: {
+              sessionUpdate: 'agent_message_chunk',
+              content: { type: 'text', text: 'Done' },
+            },
+          });
+        }
+        return { stopReason: 'end_turn' };
+      }),
+    });
+    const connectionB = makeConnection();
+    const clients: acp.Client[] = [];
+    const conns = [connectionA, connectionB];
+    const harness = new AcpCliAdapter({
+      executable: 'copilot',
+      args: buildCopilotAcpArgs(),
+      label: 'GitHub Copilot CLI',
+      validateSessionId: (id) => id === SESSION_ID,
+      transportFactory: vi.fn((options) => {
+        clients.push(options.client);
+        return { process: new FakeChild() as unknown as ChildProcess, connection: conns.shift()! };
+      }),
+    });
+
+    const activities: AcpActivity[] = [];
+    harness.on('activity', (act: AcpActivity) => activities.push(act));
+
+    const startA = harness.start('C:\\workspace');
+    client = clients[0];
+    await startA;
+
+    await harness.send('Turn 1');
+    expect(activities).toHaveLength(1);
+
+    // Turn 2 sends a titleless update for 'tc-shared': must be ignored because map cleared at end of Turn 1.
+    await harness.send('Turn 2');
+    expect(activities).toHaveLength(1);
+
+    // Replace connection: old connection updates are dropped, and new connection does not inherit old map.
+    await harness.start('C:\\workspace');
+    await clients[0].sessionUpdate({
+      sessionId: SESSION_ID,
+      update: {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'tc-old-conn',
+        title: 'Stale',
+      },
+    });
+    await clients[1].sessionUpdate({
+      sessionId: SESSION_ID,
+      update: {
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'tc-shared',
+        status: 'completed',
+      },
+    });
+    expect(activities).toHaveLength(1);
+  });
+});
+
+describe('AcpCliAdapter history replay on session/load', () => {
+  it('emits history events during session/load and history_end afterwards without emitting data or activity', async () => {
+    let client!: acp.Client;
+    const connection = makeConnection({
+      loadSession: vi.fn(async () => {
+        await client.sessionUpdate({
+          sessionId: SESSION_ID,
+          update: {
+            sessionUpdate: 'user_message_chunk',
+            content: { type: 'text', text: 'What is in foo.ts?' },
+          },
+        });
+        await client.sessionUpdate({
+          sessionId: SESSION_ID,
+          update: {
+            sessionUpdate: 'agent_thought_chunk',
+            content: { type: 'text', text: 'Let me read it.' },
+          },
+        });
+        await client.sessionUpdate({
+          sessionId: SESSION_ID,
+          update: {
+            sessionUpdate: 'tool_call',
+            toolCallId: 'hist-tc-1',
+            title: 'Read foo.ts',
+            kind: 'read',
+            status: 'in_progress',
+            locations: [{ path: 'foo.ts' }],
+          },
+        });
+        await client.sessionUpdate({
+          sessionId: SESSION_ID,
+          update: {
+            sessionUpdate: 'tool_call_update',
+            toolCallId: 'hist-tc-1',
+            status: 'completed',
+          },
+        });
+        await client.sessionUpdate({
+          sessionId: SESSION_ID,
+          update: {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: 'It exports bar.' },
+          },
+        });
+        return {};
+      }),
+    });
+
+    const fixture = makeHarness(connection);
+    const history: AcpHistoryEntry[] = [];
+    const data: string[] = [];
+    const activities: AcpActivity[] = [];
+    const events: string[] = [];
+    fixture.harness.on('history', (entry: AcpHistoryEntry) => {
+      history.push(entry);
+      events.push('history');
+    });
+    fixture.harness.on('history_end', () => events.push('history_end'));
+    fixture.harness.on('session', () => events.push('session'));
+    fixture.harness.on('data', (text: string) => data.push(text));
+    fixture.harness.on('activity', (act: AcpActivity) => activities.push(act));
+
+    const start = fixture.harness.start('C:\\workspace', { id: SESSION_ID, resume: true });
+    client = fixture.getClient();
+    await start;
+
+    expect(history).toEqual([
+      { role: 'user', text: 'What is in foo.ts?' },
+      { role: 'thought', text: 'Let me read it.' },
+      {
+        role: 'activity',
+        activity: {
+          id: 'hist-tc-1',
+          title: 'Read foo.ts',
+          kind: 'read',
+          status: 'in_progress',
+          paths: ['foo.ts'],
+        },
+      },
+      {
+        role: 'activity',
+        activity: {
+          id: 'hist-tc-1',
+          title: 'Read foo.ts',
+          kind: 'read',
+          status: 'completed',
+          paths: ['foo.ts'],
+        },
+      },
+      { role: 'agent', text: 'It exports bar.' },
+    ]);
+    expect(events).toEqual(['history', 'history', 'history', 'history', 'history', 'history_end', 'session']);
+    expect(data).toEqual([]);
+    expect(activities).toEqual([]);
+
+    // Replayed activity ids are cleared once load finishes, so a titleless update in a live turn is ignored.
+    await client.sessionUpdate({
+      sessionId: SESSION_ID,
+      update: {
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'hist-tc-1',
+        status: 'failed',
+      },
+    });
+    expect(activities).toEqual([]);
+  });
+
+  it('emits history_end when session/load replays nothing', async () => {
+    const fixture = makeHarness(makeConnection());
+    const history: AcpHistoryEntry[] = [];
+    let ended = 0;
+    fixture.harness.on('history', (entry: AcpHistoryEntry) => history.push(entry));
+    fixture.harness.on('history_end', () => { ended += 1; });
+
+    await fixture.harness.start('C:\\workspace', { id: SESSION_ID, resume: true });
+
+    expect(history).toEqual([]);
+    expect(ended).toBe(1);
+  });
+
+  it('emits no history or history_end when creating a new session', async () => {
+    const fixture = makeHarness(makeConnection());
+    const history: AcpHistoryEntry[] = [];
+    let ended = 0;
+    fixture.harness.on('history', (entry: AcpHistoryEntry) => history.push(entry));
+    fixture.harness.on('history_end', () => { ended += 1; });
+
+    await fixture.harness.start('C:\\workspace');
+
+    expect(history).toEqual([]);
+    expect(ended).toBe(0);
+  });
+
+  it('drops replayed history and suppresses history_end from a replaced connection', async () => {
+    let finishLoadA!: () => void;
+    const loadA = new Promise<void>((resolve) => { finishLoadA = resolve; });
+    const clients: acp.Client[] = [];
+    const connA = makeConnection({
+      loadSession: vi.fn(async () => {
+        await clients[0].sessionUpdate({
+          sessionId: SESSION_ID,
+          update: { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'old-1' } },
+        });
+        await loadA;
+        await clients[0].sessionUpdate({
+          sessionId: SESSION_ID,
+          update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'old-2' } },
+        });
+        return {};
+      }),
+    });
+    const connB = makeConnection();
+    const conns = [connA, connB];
+    const harness = new AcpCliAdapter({
+      executable: 'copilot',
+      args: buildCopilotAcpArgs(),
+      label: 'GitHub Copilot CLI',
+      validateSessionId: (id) => id === SESSION_ID,
+      transportFactory: vi.fn((options) => {
+        clients.push(options.client);
+        return { process: new FakeChild() as unknown as ChildProcess, connection: conns.shift()! };
+      }),
+    });
+
+    const history: AcpHistoryEntry[] = [];
+    let ended = 0;
+    harness.on('history', (entry: AcpHistoryEntry) => history.push(entry));
+    harness.on('history_end', () => { ended += 1; });
+
+    const startA = harness.start('C:\\workspace', { id: SESSION_ID, resume: true });
+    await vi.waitFor(() => expect(connA.loadSession).toHaveBeenCalled());
+
+    await harness.start('C:\\workspace');
+    finishLoadA();
+    await startA;
+
+    expect(history).toEqual([{ role: 'user', text: 'old-1' }]);
+    expect(ended).toBe(0);
+  });
+
+  it('does not emit history_end or session when stopped while session/load is pending, or when load fails', async () => {
+    let finishLoad!: () => void;
+    const loadPending = new Promise<void>((resolve) => { finishLoad = resolve; });
+    const loadSession = vi.fn(async () => {
+      await loadPending;
+      return {};
+    });
+    const fixture = makeHarness(makeConnection({ loadSession }));
+    const events: string[] = [];
+    fixture.harness.on('history_end', () => events.push('history_end'));
+    fixture.harness.on('session', () => events.push('session'));
+    fixture.harness.on('close', () => events.push('close'));
+
+    const start = fixture.harness.start('C:\\workspace', { id: SESSION_ID, resume: true });
+    await vi.waitFor(() => expect(loadSession).toHaveBeenCalled());
+    const stopping = fixture.harness.stop();
+    finishLoad();
+    await start;
+    fixture.child.emit('exit', 0);
+    await stopping;
+
+    expect(events).toEqual(['close']);
+
+    const failing = makeHarness(makeConnection({
+      loadSession: vi.fn().mockRejectedValue(new Error('load failed')),
+    }));
+    let failEnded = 0;
+    const errors: string[] = [];
+    failing.harness.on('history_end', () => { failEnded += 1; });
+    failing.harness.on('error', (err: Error) => errors.push(err.message));
+
+    await failing.harness.start('C:\\workspace', { id: SESSION_ID, resume: true });
+    expect(failEnded).toBe(0);
+    expect(errors).toEqual(['GitHub Copilot CLI failed: load failed']);
+  });
+});
+
+describe('AcpCliAdapter stop() lifecycle', () => {
+  it.each(['exit', 'close'] as const)('waits for child %s event before settling', async (eventName) => {
+    const { harness, child } = makeHarness(makeConnection());
+    await harness.start('C:\\workspace');
+
+    let settled = false;
+    const stopPromise = harness.stop().then(() => { settled = true; });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(settled).toBe(false);
+
+    child.emit(eventName, 0);
+    await stopPromise;
+    expect(settled).toBe(true);
+  });
+
+  it('settles immediately if the process has already exited or was never started', async () => {
+    const unstarted = makeHarness(makeConnection());
+    const unstartedStop = unstarted.harness.stop();
+    expect(unstartedStop).toBeInstanceOf(Promise);
+    await expect(unstartedStop).resolves.toBeUndefined();
+
+    const exitedByCode = makeHarness(makeConnection());
+    await exitedByCode.harness.start('C:\\workspace');
+    exitedByCode.child.exitCode = 0;
+    const codeStop = exitedByCode.harness.stop();
+    expect(codeStop).toBeInstanceOf(Promise);
+    await expect(codeStop).resolves.toBeUndefined();
+
+    const exitedByEvent = makeHarness(makeConnection());
+    await exitedByEvent.harness.start('C:\\workspace');
+    exitedByEvent.child.emit('exit', 0);
+    const eventStop = exitedByEvent.harness.stop();
+    expect(eventStop).toBeInstanceOf(Promise);
+    await expect(eventStop).resolves.toBeUndefined();
+  });
+
+  it('returns the exact same promise when stop() is called twice', async () => {
+    const { harness, child } = makeHarness(makeConnection());
+    await harness.start('C:\\workspace');
+
+    const first = harness.stop();
+    const second = harness.stop();
+    expect(first).toBeInstanceOf(Promise);
+    expect(second).toBe(first);
+
+    child.emit('exit', 0);
+    await first;
+    expect(harness.stop()).toBe(first);
+  });
+
+  it('settles after 5 seconds and emits error if the process never exits', async () => {
+    vi.useFakeTimers();
+    try {
+      const { harness } = makeHarness(makeConnection());
+      await harness.start('C:\\workspace');
+      const errors: string[] = [];
+      harness.on('error', (err: Error) => errors.push(err.message));
+
+      let settled = false;
+      const stopPromise = harness.stop().then(() => { settled = true; });
+
+      await vi.advanceTimersByTimeAsync(4999);
+      expect(settled).toBe(false);
+      expect(errors).toEqual([]);
+
+      await vi.advanceTimersByTimeAsync(1);
+      await stopPromise;
+      expect(settled).toBe(true);
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toMatch(/did not stop/i);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps shutdown order: cancel pending permissions, cancel turn, close stdin, force-kill after 500ms', async () => {
+    vi.useFakeTimers();
+    const killSpy = vi.spyOn(process, 'kill').mockImplementation(() => true);
+    try {
+      const events: string[] = [];
+      let finishPrompt!: (response: acp.PromptResponse) => void;
+      const connection = makeConnection({
+        prompt: vi.fn(() => new Promise<acp.PromptResponse>((resolve) => {
+          finishPrompt = resolve;
+        })),
+        cancel: vi.fn(async () => {
+          await new Promise<void>((r) => setTimeout(r, 10));
+          events.push('cancel_turn');
+        }),
+        close: vi.fn(async () => {
+          events.push('close_connection');
+        }),
+      });
+      const { harness, child, getClient } = makeHarness(connection);
+      child.pid = 999999;
+      child.stdin.end = vi.fn(() => { events.push('stdin_end'); });
+      harness.on('approval_request', () => {});
+
+      await harness.start('C:\\workspace');
+      const sending = harness.send('Long turn');
+      await vi.waitFor(() => expect(connection.prompt).toHaveBeenCalled());
+
+      const pendingApproval = getClient().requestPermission({
+        sessionId: SESSION_ID,
+        options: [{ optionId: 'once', name: 'Allow once', kind: 'allow_once' }],
+        toolCall: { toolCallId: 'tc-perm', title: 'Run cmd', kind: 'execute' },
+      });
+      void pendingApproval.then(() => events.push('cancel_pending'));
+
+      const stopPromise = harness.stop();
+      expect(stopPromise).toBeInstanceOf(Promise);
+      // Pending permissions cancel immediately; stdin closes only after cancel_turn finishes.
+      await vi.advanceTimersByTimeAsync(0);
+      expect(events).toEqual(['cancel_pending']);
+      expect(killSpy).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(10);
+      expect(events).toEqual(['cancel_pending', 'cancel_turn', 'stdin_end', 'close_connection']);
+      expect(killSpy).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(499);
+      expect(killSpy).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(killSpy).toHaveBeenCalled();
+
+      child.emit('exit', 0);
+      await stopPromise;
+      finishPrompt({ stopReason: 'cancelled' });
+      await sending;
+    } finally {
+      killSpy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it('awaits real ACP subprocess exit on stop()', async () => {
+    const fixturePath = fileURLToPath(new URL('./fixtures/fake-acp-agent.mjs', import.meta.url));
+    const harness = new AcpCliAdapter({
+      executable: process.execPath,
+      args: [fixturePath],
+      label: 'Fake ACP',
+      validateSessionId: (id) => id === SESSION_ID,
+    });
+
+    await harness.start(process.cwd());
+    await harness.send('hello');
+    const child = (harness as unknown as { transport: { process: ChildProcess } }).transport.process;
+    const stopPromise = harness.stop();
+    expect(stopPromise).toBeInstanceOf(Promise);
+    await stopPromise;
+    expect(child.exitCode !== null || child.signalCode !== null).toBe(true);
+  });
+
+  it('waits when child.exitCode is undefined, settles immediately on signalCode, and survives synchronous cancel/close/stdin throws', async () => {
+    const undefExit = makeHarness(makeConnection());
+    delete (undefExit.child as { exitCode?: number | null }).exitCode;
+    await undefExit.harness.start('C:\\workspace');
+    let undefSettled = false;
+    const undefStop = undefExit.harness.stop().then(() => { undefSettled = true; });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(undefSettled).toBe(false);
+    undefExit.child.emit('exit', 0);
+    await undefStop;
+    expect(undefSettled).toBe(true);
+
+    const signaled = makeHarness(makeConnection());
+    await signaled.harness.start('C:\\workspace');
+    (signaled.child as { signalCode?: string | null }).signalCode = 'SIGTERM';
+    await expect(signaled.harness.stop()).resolves.toBeUndefined();
+
+    const throwingConn = makeConnection({
+      prompt: vi.fn(() => new Promise<acp.PromptResponse>(() => {})),
+      cancel: vi.fn(() => { throw new Error('sync cancel throw'); }),
+      close: vi.fn(() => { throw new Error('sync close throw'); }),
+    });
+    const throwing = makeHarness(throwingConn);
+    throwing.child.stdin.end = vi.fn(() => { throw new Error('sync stdin throw'); });
+    await throwing.harness.start('C:\\workspace');
+    void throwing.harness.send('turn');
+    await vi.waitFor(() => expect(throwingConn.prompt).toHaveBeenCalled());
+
+    const throwingStop = throwing.harness.stop();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    throwing.child.emit('exit', 0);
+    await expect(throwingStop).resolves.toBeUndefined();
+  });
+
+  it('waits for both A and B to exit when restarted while A is still shutting down and stop() is called while B initializes', async () => {
+    let resolveInitB!: (res: acp.InitializeResponse) => void;
+    const initB = new Promise<acp.InitializeResponse>((resolve) => { resolveInitB = resolve; });
+    const connA = makeConnection();
+    const connB = makeConnection({
+      initialize: vi.fn(() => initB),
+    });
+    const childA = new FakeChild();
+    const childB = new FakeChild();
+    const transports = [
+      { process: childA as unknown as ChildProcess, connection: connA },
+      { process: childB as unknown as ChildProcess, connection: connB },
+    ];
+    const harness = new AcpCliAdapter({
+      executable: 'copilot',
+      args: buildCopilotAcpArgs(),
+      label: 'GitHub Copilot CLI',
+      validateSessionId: (id) => id === SESSION_ID,
+      transportFactory: vi.fn(() => transports.shift()!),
+    });
+
+    await harness.start('C:\\workspace');
+    const stopA = harness.stop();
+
+    // Restart while A is still shutting down (has not exited yet), then stop while B initializes.
+    const startB = harness.start('C:\\workspace');
+    await vi.waitFor(() => expect(connB.initialize).toHaveBeenCalled());
+
+    let stopBSettled = false;
+    const stopB = harness.stop().then(() => { stopBSettled = true; });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(stopBSettled).toBe(false);
+
+    // B exits first: stop() must still wait for A.
+    childB.emit('exit', 0);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(stopBSettled).toBe(false);
+
+    // Once A also exits, stop() settles.
+    childA.emit('exit', 0);
+    await stopB;
+    expect(stopBSettled).toBe(true);
+
+    resolveInitB({ protocolVersion: 1 } as acp.InitializeResponse);
+    await startB;
+    await stopA;
+  });
+
+  it('waits for child exit on stop() after session/load is rejected', async () => {
+    const connection = makeConnection({
+      loadSession: vi.fn().mockRejectedValue(new Error('load failed')),
+    });
+    const { harness, child } = makeHarness(connection);
+    const errors: string[] = [];
+    harness.on('error', (err: Error) => errors.push(err.message));
+
+    await harness.start('C:\\workspace', { id: SESSION_ID, resume: true });
+    expect(errors).toEqual(['GitHub Copilot CLI failed: load failed']);
+
+    let settled = false;
+    const stopPromise = harness.stop().then(() => { settled = true; });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(settled).toBe(false);
+
+    child.emit('exit', 0);
+    await stopPromise;
+    expect(settled).toBe(true);
+  });
+
+  it('does not emit an error when an old shutdown timeout fires after a newer connection has started', async () => {
+    vi.useFakeTimers();
+    try {
+      const childA = new FakeChild();
+      const childB = new FakeChild();
+      const transports = [
+        { process: childA as unknown as ChildProcess, connection: makeConnection() },
+        { process: childB as unknown as ChildProcess, connection: makeConnection() },
+      ];
+      const harness = new AcpCliAdapter({
+        executable: 'copilot',
+        args: buildCopilotAcpArgs(),
+        label: 'GitHub Copilot CLI',
+        validateSessionId: (id) => id === SESSION_ID,
+        transportFactory: vi.fn(() => transports.shift()!),
+      });
+      const errors: string[] = [];
+      const sessions: string[] = [];
+      harness.on('error', (err: Error) => errors.push(err.message));
+      harness.on('session', (id: string) => sessions.push(id));
+
+      await harness.start('C:\\workspace');
+      const stopA = harness.stop();
+
+      await vi.advanceTimersByTimeAsync(1_000);
+      await harness.start('C:\\workspace');
+      expect(sessions).toEqual([SESSION_ID, SESSION_ID]);
+
+      // Advance past A's 5-second stop timeout while B is running and A still hasn't exited.
+      await vi.advanceTimersByTimeAsync(4_000);
+      await stopA;
+      expect(errors).toEqual([]);
+
+      childA.emit('exit', 0);
+      childB.emit('exit', 0);
+      await harness.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('emits one timeout error when an older replaced process fails to exit within 5 seconds of stop()', async () => {
+    vi.useFakeTimers();
+    try {
+      const childA = new FakeChild();
+      const childB = new FakeChild();
+      const transports = [
+        { process: childA as unknown as ChildProcess, connection: makeConnection() },
+        { process: childB as unknown as ChildProcess, connection: makeConnection() },
+      ];
+      const harness = new AcpCliAdapter({
+        executable: 'copilot',
+        args: buildCopilotAcpArgs(),
+        label: 'GitHub Copilot CLI',
+        validateSessionId: (id) => id === SESSION_ID,
+        transportFactory: vi.fn(() => transports.shift()!),
+      });
+      const errors: string[] = [];
+      harness.on('error', (err: Error) => errors.push(err.message));
+
+      await harness.start('C:\\workspace');
+      await harness.start('C:\\workspace');
+
+      let settled = false;
+      const stopPromise = harness.stop().then(() => { settled = true; });
+      childB.emit('exit', 0);
+
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect(settled).toBe(false);
+      expect(errors).toEqual([]);
+
+      await vi.advanceTimersByTimeAsync(1);
+      await stopPromise;
+      expect(settled).toBe(true);
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toMatch(/did not stop/i);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

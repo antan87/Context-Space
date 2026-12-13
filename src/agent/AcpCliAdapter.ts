@@ -45,6 +45,53 @@ export interface AcpCliAdapterOptions {
   transportFactory?: AcpTransportFactory;
 }
 
+export type AcpActivityStatus = 'pending' | 'in_progress' | 'completed' | 'failed';
+
+export interface AcpActivity {
+  id: string;
+  title: string;
+  kind: acp.ToolKind;
+  status: AcpActivityStatus;
+  paths: string[];
+}
+
+export type AcpHistoryEntry =
+  | { role: 'user' | 'agent' | 'thought'; text: string }
+  | { role: 'activity'; activity: AcpActivity };
+
+const MAX_ACTIVITY_PATHS = 50;
+const STOP_WAIT_TIMEOUT_MS = 5_000;
+const ACP_TOOL_KINDS = new Set<acp.ToolKind>([
+  'read', 'edit', 'delete', 'move', 'search', 'execute', 'think', 'fetch', 'switch_mode', 'other',
+]);
+const ACP_TOOL_STATUSES = new Set<AcpActivityStatus>([
+  'pending', 'in_progress', 'completed', 'failed',
+]);
+
+function normalizeToolKind(raw: unknown): acp.ToolKind | undefined {
+  return typeof raw === 'string' && ACP_TOOL_KINDS.has(raw as acp.ToolKind)
+    ? (raw as acp.ToolKind)
+    : undefined;
+}
+
+function normalizeToolStatus(raw: unknown): AcpActivityStatus | undefined {
+  return typeof raw === 'string' && ACP_TOOL_STATUSES.has(raw as AcpActivityStatus)
+    ? (raw as AcpActivityStatus)
+    : undefined;
+}
+
+function extractActivityPaths(locations: unknown): string[] {
+  if (!Array.isArray(locations)) return [];
+  const paths: string[] = [];
+  for (const loc of locations) {
+    if (loc && typeof loc === 'object' && typeof (loc as { path?: unknown }).path === 'string') {
+      paths.push((loc as { path: string }).path);
+      if (paths.length >= MAX_ACTIVITY_PATHS) break;
+    }
+  }
+  return paths;
+}
+
 class FluentAcpConnection implements AcpConnection {
   private readonly connection: acp.ClientConnection;
   public readonly closed: Promise<void>;
@@ -208,10 +255,15 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
   /** The turn now in progress; a turn that ended after a restart is no longer this one. */
   private currentTurn: object | null = null;
   private stopped = false;
+  private stopPromise: Promise<void> | null = null;
   private reportedProcessFailure = false;
   private acceptAgentMessages = false;
+  private replayingHistory = false;
   private turnProducedMessage = false;
   private stderrTail = '';
+  private readonly activities = new Map<string, AcpActivity>();
+  private readonly liveProcesses = new Set<ChildProcess>();
+  private readonly processExitWaiters = new Set<() => void>();
   private readonly pendingPermissions = new Map<string, {
     resolve: (response: acp.RequestPermissionResponse) => void;
     params: acp.RequestPermissionRequest;
@@ -228,9 +280,12 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
   public async start(cwd: string, session?: AgentSession): Promise<void> {
     this.stopTransport(false);
     this.stopped = false;
+    this.stopPromise = null;
     this.currentTurn = null;
     this.reportedProcessFailure = false;
     this.acceptAgentMessages = false;
+    this.replayingHistory = false;
+    this.activities.clear();
     this.stderrTail = '';
     this.sessionId = null;
     this.turnProducedMessage = false;
@@ -243,7 +298,7 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
   }
 
   private async connect(cwd: string, requestedSession: AgentSession | undefined, generation: number): Promise<void> {
-    const replaced = () => this.generation !== generation;
+    const replaced = () => this.generation !== generation || this.stopped;
     // The transport this client belongs to; a request from any other (an old or closing one) is refused.
     let own: AcpTransport | null = null;
     const client: acp.Client = {
@@ -307,15 +362,25 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
       );
     }
 
+    let loadedSession = false;
     if (requestedSession?.resume) {
       if (initialized.agentCapabilities?.loadSession) {
-        await withTimeout(transport.connection.loadSession({
-          sessionId: requestedSession.id,
-          cwd,
-          mcpServers: [],
-        }), 10_000, `${this.options.label} session resume`);
+        this.replayingHistory = true;
+        try {
+          await withTimeout(transport.connection.loadSession({
+            sessionId: requestedSession.id,
+            cwd,
+            mcpServers: [],
+          }), 10_000, `${this.options.label} session resume`);
+        } finally {
+          if (!replaced()) {
+            this.replayingHistory = false;
+            this.activities.clear();
+          }
+        }
         if (replaced()) return;
         this.sessionId = requestedSession.id;
+        loadedSession = true;
       } else {
         this.emit('system', `${this.options.label} cannot resume this ACP session; starting a new one.`);
       }
@@ -335,14 +400,16 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
       this.sessionId = created.sessionId;
     }
 
-    // session/load replays history by protocol design. The renderer already has
-    // its persisted transcript, so only forward chunks from subsequent turns.
+    // session/load replays history via `history` + `history_end` events instead of `data`,
+    // so live turns only forward chunks from subsequent turns.
     this.acceptAgentMessages = true;
-    this.emit('session', this.sessionId);
+    if (loadedSession) this.emit('history_end');
+    if (!replaced()) this.emit('session', this.sessionId);
   }
 
   private handleSessionUpdate(params: acp.SessionNotification): void {
-    const update = params.update;
+    const update = params?.update;
+    if (!update) return;
 
     if (update.sessionUpdate === 'usage_update') {
       const usageUpdate = update as { used?: unknown; size?: unknown };
@@ -366,14 +433,83 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
     }
 
     if (
+      (this.replayingHistory || this.acceptAgentMessages)
+      && (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update')
+    ) {
+      const activity = this.upsertActivity(update);
+      if (!activity) return;
+      const snapshot: AcpActivity = { ...activity, paths: [...activity.paths] };
+      if (this.replayingHistory) {
+        this.emit('history', { role: 'activity', activity: snapshot } satisfies AcpHistoryEntry);
+      } else {
+        this.turnProducedMessage = true;
+        this.emit('activity', snapshot);
+      }
+      return;
+    }
+
+    const content = (update as { content?: unknown }).content as { type?: unknown; text?: unknown } | undefined;
+    const text = content?.type === 'text' && typeof content.text === 'string' && content.text.length > 0
+      ? content.text
+      : null;
+    if (!text) return;
+
+    if (this.replayingHistory) {
+      if (update.sessionUpdate === 'user_message_chunk') {
+        this.emit('history', { role: 'user', text } satisfies AcpHistoryEntry);
+      } else if (update.sessionUpdate === 'agent_message_chunk') {
+        this.emit('history', { role: 'agent', text } satisfies AcpHistoryEntry);
+      } else if (update.sessionUpdate === 'agent_thought_chunk') {
+        this.emit('history', { role: 'thought', text } satisfies AcpHistoryEntry);
+      }
+      return;
+    }
+
+    if (
       this.acceptAgentMessages
       && (update.sessionUpdate === 'agent_message_chunk' || update.sessionUpdate === 'agent_thought_chunk')
-      && update.content.type === 'text'
-      && update.content.text
     ) {
       this.turnProducedMessage = true;
-      this.emit('data', update.content.text);
+      this.emit('data', text);
     }
+  }
+
+  private upsertActivity(
+    update: Extract<acp.SessionUpdate, { sessionUpdate: 'tool_call' | 'tool_call_update' }>,
+  ): AcpActivity | null {
+    const rawId = (update as { toolCallId?: unknown }).toolCallId;
+    if (typeof rawId !== 'string' || !rawId) return null;
+
+    const rawTitle = (update as { title?: unknown }).title;
+    const rawKind = (update as { kind?: unknown }).kind;
+    const rawStatus = (update as { status?: unknown }).status;
+    const rawLocations = (update as { locations?: unknown }).locations;
+
+    if (update.sessionUpdate === 'tool_call') {
+      const activity: AcpActivity = {
+        id: rawId,
+        title: typeof rawTitle === 'string' ? rawTitle : '',
+        kind: normalizeToolKind(rawKind) ?? 'other',
+        status: normalizeToolStatus(rawStatus) ?? 'pending',
+        paths: extractActivityPaths(rawLocations),
+      };
+      this.activities.set(rawId, activity);
+      return activity;
+    }
+
+    const existing = this.activities.get(rawId);
+    const hasTitle = typeof rawTitle === 'string' && rawTitle.length > 0;
+    if (!existing && !hasTitle) return null;
+
+    const activity: AcpActivity = {
+      id: rawId,
+      title: hasTitle ? (rawTitle as string) : existing!.title,
+      kind: normalizeToolKind(rawKind) ?? existing?.kind ?? 'other',
+      status: normalizeToolStatus(rawStatus) ?? existing?.status ?? 'pending',
+      paths: Array.isArray(rawLocations) ? extractActivityPaths(rawLocations) : [...(existing?.paths ?? [])],
+    };
+    this.activities.set(rawId, activity);
+    return activity;
   }
 
   public async send(data: string): Promise<void> {
@@ -392,6 +528,7 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
       if (!connection || !this.sessionId || this.stopped) return;
 
       this.turnProducedMessage = false;
+      this.activities.clear();
       const result = await connection.prompt({
         sessionId: this.sessionId,
         prompt: [{ type: 'text', text: data }],
@@ -418,6 +555,7 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
       // is waiting for an answer, so a late Allow must not run anything. A turn from before a
       // restart cleans up only its own connection's requests, and leaves the new turn alone.
       if (turnTransport) this.cancelPendingPermissions(turnTransport);
+      if (!replaced()) this.activities.clear();
       if (this.currentTurn === turn) {
         this.currentTurn = null;
         if (!this.stopped) this.emit('idle');
@@ -425,23 +563,42 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
     }
   }
 
-  public stop(): void {
-    if (this.stopped) return;
+  public stop(): Promise<void> {
+    if (this.stopPromise) return this.stopPromise;
     this.stopped = true;
+    const stopGeneration = this.generation;
 
     this.cancelPendingPermissions();
     const transport = this.transport;
-    const sessionId = this.sessionId;
+    const sessionId = this.currentTurn ? this.sessionId : null;
     this.transport = null;
     this.sessionId = null;
-    if (transport) void this.shutdownTransport(transport, this.currentTurn ? sessionId : null);
     this.currentTurn = null;
+    this.replayingHistory = false;
+    this.activities.clear();
+
+    this.pruneExitedProcesses();
+    const targets = new Set(this.liveProcesses);
+
+    this.stopPromise = this.shutdownProcesses(transport, sessionId, targets, stopGeneration);
     this.emit('close', 0);
+    return this.stopPromise;
   }
 
   /** Only the current connection's process may report a failure: an old one's exit says nothing about the new one. */
   private observeProcess(transport: AcpTransport): void {
     const child = transport.process;
+    if (!this.hasProcessExited(child)) {
+      this.liveProcesses.add(child);
+    }
+    const markExited = () => {
+      child.removeListener('exit', markExited);
+      child.removeListener('close', markExited);
+      this.liveProcesses.delete(child);
+      for (const notify of this.processExitWaiters) notify();
+    };
+    child.once('exit', markExited);
+    child.once('close', markExited);
     child.stderr?.on('data', (chunk) => {
       const text = chunk.toString();
       if (this.transport === transport) this.stderrTail = (this.stderrTail + text).slice(-2_000);
@@ -540,19 +697,117 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
     }
   }
 
-  private async shutdownTransport(transport: AcpTransport, sessionId: string | null): Promise<void> {
-    if (sessionId) {
-      await Promise.race([
-        transport.connection.cancel({ sessionId }).catch(() => {}),
-        new Promise<void>((resolve) => setTimeout(resolve, 250)),
-      ]);
+  private hasProcessExited(child: ChildProcess): boolean {
+    return child.exitCode != null || (child as { signalCode?: string | null }).signalCode != null;
+  }
+
+  private pruneExitedProcesses(): void {
+    for (const child of this.liveProcesses) {
+      if (this.hasProcessExited(child)) {
+        this.liveProcesses.delete(child);
+      }
     }
-    transport.process.stdin?.end();
-    void transport.connection.close().catch(() => {});
-    const forceKill = setTimeout(
-      () => killTree(transport.process, { detached: process.platform !== 'win32', gracePeriodMs: 250 }),
-      500,
-    );
-    forceKill.unref?.();
+  }
+
+  private closeTransportResources(transport: AcpTransport): void {
+    try {
+      transport.process.stdin?.end();
+    } catch {}
+    try {
+      void Promise.resolve(transport.connection.close()).catch(() => {});
+    } catch {}
+  }
+
+  private shutdownProcesses(
+    transport: AcpTransport | null,
+    sessionId: string | null,
+    targets: Set<ChildProcess>,
+    stopGeneration: number,
+  ): Promise<void> {
+    if (targets.size === 0) {
+      if (transport) this.closeTransportResources(transport);
+      return Promise.resolve();
+    }
+
+    let settled = false;
+    let forceKill: ReturnType<typeof setTimeout> | undefined;
+    let exitTimeout: ReturnType<typeof setTimeout> | undefined;
+
+    return new Promise<void>((resolve) => {
+      const cleanup = () => {
+        this.processExitWaiters.delete(checkDone);
+        if (forceKill) clearTimeout(forceKill);
+        if (exitTimeout) clearTimeout(exitTimeout);
+      };
+
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve();
+      };
+
+      const hasPendingTargets = () => {
+        this.pruneExitedProcesses();
+        for (const proc of targets) {
+          if (this.liveProcesses.has(proc)) return true;
+        }
+        return false;
+      };
+
+      const checkDone = () => {
+        if (!hasPendingTargets()) finish();
+      };
+
+      this.processExitWaiters.add(checkDone);
+
+      exitTimeout = setTimeout(() => {
+        if (settled) return;
+        const stillCurrentShutdown = this.generation === stopGeneration && this.stopped;
+        if (stillCurrentShutdown && this.listenerCount('error') > 0) {
+          this.emit(
+            'error',
+            new Error(`${this.options.label} ACP process did not stop within ${STOP_WAIT_TIMEOUT_MS}ms.`),
+          );
+        }
+        finish();
+      }, STOP_WAIT_TIMEOUT_MS);
+      exitTimeout.unref?.();
+
+      void (async () => {
+        if (transport) {
+          if (sessionId) {
+            let cancelTimer: ReturnType<typeof setTimeout> | undefined;
+            const cancelPromise = (() => {
+              try {
+                return Promise.resolve(transport.connection.cancel({ sessionId })).catch(() => {});
+              } catch {
+                return Promise.resolve();
+              }
+            })();
+            await Promise.race([
+              cancelPromise,
+              new Promise<void>((r) => {
+                cancelTimer = setTimeout(r, 250);
+                cancelTimer.unref?.();
+              }),
+            ]).finally(() => {
+              if (cancelTimer) clearTimeout(cancelTimer);
+            });
+          }
+          this.closeTransportResources(transport);
+        }
+        if (settled) return;
+        forceKill = setTimeout(() => {
+          this.pruneExitedProcesses();
+          for (const proc of targets) {
+            if (this.liveProcesses.has(proc)) {
+              killTree(proc, { detached: process.platform !== 'win32', gracePeriodMs: 250 });
+            }
+          }
+        }, 500);
+        forceKill.unref?.();
+      })();
+    });
   }
 }
