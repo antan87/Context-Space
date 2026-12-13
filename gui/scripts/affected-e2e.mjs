@@ -160,6 +160,7 @@ const READER_SPECS = [
 
 const CODE_WINDOW_SPECS = [
   'e2e/board-code-window.spec.ts',
+  'e2e/review-beside-chat.spec.ts',
   'e2e/board-review-page.spec.ts',
   'e2e/board-commits.spec.ts',
   'e2e/board-commit-list.spec.ts',
@@ -650,6 +651,28 @@ const FOLDER_ROWS = [
     bareNames: ['reviewHistory', 'reviewHistory.ts'],
     specs: CODE_WINDOW_SPECS,
     safety: 'Session-scoped Review history token state machine (used by App.tsx and CodeWindowSlot.tsx); verified by reviewHistory.test.ts and all Review/CodeWindow specs.',
+  },
+
+  {
+    folder: 'src/features/changes/OpenFilePane',
+    path: 'gui/src/features/changes/OpenFilePane.tsx',
+    bareNames: ['OpenFilePane', 'OpenFilePane.tsx'],
+    specs: CODE_WINDOW_SPECS,
+    safety: 'One open file of the Review panel (its diff or file view, kept mounted behind the tabs); verified by all Review/CodeWindow specs and review-beside-chat.',
+  },
+  {
+    folder: 'src/features/changes/visibleMatch',
+    path: 'gui/src/features/changes/visibleMatch.ts',
+    bareNames: ['visibleMatch', 'visibleMatch.ts'],
+    specs: CODE_WINDOW_SPECS,
+    safety: 'Whether a Find box, menu or dialog on screen owns a key (open files that are not shown are skipped); verified by all Review/CodeWindow specs and review-beside-chat.',
+  },
+  {
+    folder: 'src/features/changes/reviewScope',
+    path: 'gui/src/features/changes/reviewScope.ts',
+    bareNames: ['reviewScope', 'reviewScope.ts'],
+    specs: CODE_WINDOW_SPECS,
+    safety: 'Pure repository scope, repo line, tab labels and tab row of the Review panel; verified by reviewScope.test.ts and all Review/CodeWindow specs.',
   },
 
   // Now line

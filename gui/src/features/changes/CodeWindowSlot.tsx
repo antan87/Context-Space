@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from 'react';
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { goToWorkspace, parseWorkspacePath } from '../chat/chatRoute.js';
-import { invalidateReferenceIntent, referenceRequestIsCurrent, openCodeWindow, useCodeWindowRequest } from '../workspace-shell/openRequests.js';
+import { invalidateReferenceIntent, referenceRequestIsCurrent, openCodeWindow, useCodeWindowRequest, useCodeWindowReopens } from '../workspace-shell/openRequests.js';
 import {
   buildReviewHistoryState,
   createReviewToken,
@@ -30,6 +30,8 @@ type ReviewEntry = {
   locationKey: string | null;
   idx: number | null;
   target: string;
+  /** Set when parked: the history key of the chat's entry right after it, so Show Review goes back only from that very entry. */
+  chatKey?: string | null;
 };
 
 type PendingBack = {
@@ -74,14 +76,15 @@ function isOnReviewEntry(
   return true;
 }
 
-function didPopBackwardFrom(
+/** The history was walked (Back or Forward) away from the entry: the entry itself is still there, so it stays alive. */
+function didPopAwayFrom(
   live: WindowHistorySnapshot,
   entry: ReviewEntry,
   navigationType: string,
 ): boolean {
   if (navigationType !== 'POP') return false;
   if (entry.idx === null || live.idx === null) return false;
-  return live.idx < entry.idx;
+  return live.idx !== entry.idx;
 }
 
 function isAtPendingBackOrigin(live: WindowHistorySnapshot, pending: PendingBack): boolean {
@@ -96,7 +99,7 @@ function isAtPendingBackOrigin(live: WindowHistorySnapshot, pending: PendingBack
  * in the Board, a path pressed in the terminal, or the old `/changes` link): then the window loads, and afterwards it stays
  * mounted, hidden while closed, so the file and its scroll are kept.
  */
-export function CodeWindowSlot({ ws, cover, sectionProps, showToast, askAI, askInCLI, returnTo, onOpenStep }: Pick<WindowProps, 'cover' | 'sectionProps' | 'showToast' | 'askAI' | 'askInCLI' | 'returnTo' | 'onOpenStep'> & { ws: Feature }) {
+export function CodeWindowSlot({ ws, cover, sectionProps, showToast, askAI, askInCLI, returnTo, onOpenStep, chatPlacement, onShowChat }: Pick<WindowProps, 'cover' | 'sectionProps' | 'showToast' | 'askAI' | 'askInCLI' | 'returnTo' | 'onOpenStep' | 'chatPlacement' | 'onShowChat'> & { ws: Feature }) {
   const workspace = ws.branchName;
   const request = useCodeWindowRequest(workspace);
   const navigate = useNavigate();
@@ -127,6 +130,8 @@ export function CodeWindowSlot({ ws, cover, sectionProps, showToast, askAI, askI
   }, [shown]);
 
   const reviewEntryRef = useRef<ReviewEntry | null>(null);
+  /** The entry of a Review that made way for the chat: "Show Review" walks back to it instead of adding a second one. */
+  const parkedEntryRef = useRef<ReviewEntry | null>(null);
   const backInFlightRef = useRef<PendingBack | null>(null);
   const backTimerRef = useRef<number | null>(null);
 
@@ -171,6 +176,26 @@ export function CodeWindowSlot({ ws, cover, sectionProps, showToast, askAI, askI
     clearBackTimer();
   }, [clearBackTimer]);
 
+  // "Show Review" on a page that has only the chat: the parked Review comes back as it was. Its history entry sits one step behind
+  // the chat's, so the way there is Back, which opens it through the same path as Browser Back. No new entry is added.
+  const reopens = useCodeWindowReopens(workspace);
+  const handledReopens = useRef(reopens);
+  useEffect(() => {
+    if (reopens === handledReopens.current) return;
+    handledReopens.current = reopens;
+    const current = shownRef.current;
+    if (!current.everOpened || current.open) return;
+    const parked = parkedEntryRef.current;
+    const live = readWindowHistory();
+    parkedEntryRef.current = null;
+    if (parked && parked.idx !== null && live.idx === parked.idx + 1 && parked.chatKey != null && live.key === parked.chatKey && isActiveReviewEntry({ __review: { workspace, token: parked.token } }, workspace)) {
+      navigate(-1);
+      return;
+    }
+    if (parked) retireReviewToken(parked.token);
+    setShown((latest) => (latest.everOpened && !latest.open ? { ...latest, open: true } : latest));
+  }, [reopens, workspace, navigate]);
+
   useEffect(() => {
     const onPopState = () => {
       const live = readWindowHistory();
@@ -203,7 +228,7 @@ export function CodeWindowSlot({ ws, cover, sectionProps, showToast, askAI, askI
       if (!shownRef.current.open) return;
       const entry = reviewEntryRef.current;
       if (!entry || isOnReviewEntry(live, entry, workspace)) return;
-      if (!(entry.idx !== null && live.idx !== null && live.idx < entry.idx)) {
+      if (!(entry.idx !== null && live.idx !== null && live.idx !== entry.idx)) {
         retireReviewToken(entry.token);
       }
       reviewEntryRef.current = null;
@@ -220,7 +245,7 @@ export function CodeWindowSlot({ ws, cover, sectionProps, showToast, askAI, askI
 
     if (oldLink) {
       if (reviewEntryRef.current && !isOnReviewEntry(live, reviewEntryRef.current, workspace)) {
-        if (!didPopBackwardFrom(live, reviewEntryRef.current, navigationType)) {
+        if (!didPopAwayFrom(live, reviewEntryRef.current, navigationType)) {
           retireReviewToken(reviewEntryRef.current.token);
         }
         reviewEntryRef.current = null;
@@ -256,7 +281,7 @@ export function CodeWindowSlot({ ws, cover, sectionProps, showToast, askAI, askI
           setActiveReviewSession({ workspace, token: tracked.token, locationKey: live.key ?? locationKey });
           return;
         }
-        if (!didPopBackwardFrom(live, tracked, navigationType)) {
+        if (!didPopAwayFrom(live, tracked, navigationType)) {
           retireReviewToken(tracked.token);
         }
         reviewEntryRef.current = null;
@@ -323,7 +348,7 @@ export function CodeWindowSlot({ ws, cover, sectionProps, showToast, askAI, askI
     }
 
     if (reviewEntryRef.current) {
-      if (!didPopBackwardFrom(live, reviewEntryRef.current, navigationType)) {
+      if (!didPopAwayFrom(live, reviewEntryRef.current, navigationType)) {
         retireReviewToken(reviewEntryRef.current.token);
       }
       reviewEntryRef.current = null;
@@ -339,7 +364,8 @@ export function CodeWindowSlot({ ws, cover, sectionProps, showToast, askAI, askI
     }
   }, [oldLink, shown.open, shown.id, backSettledTick, workspace, locationKey, pathname, search, navigationType, navigate, clearBackTimer, startBack]);
 
-  const close = useCallback(() => {
+  /** `keepEntry`: Review is only making way for the chat, so its history entry stays alive and Browser Back from the chat opens it again. */
+  const close = useCallback((options?: { keepEntry?: boolean }) => {
     if (!shownRef.current.open || backInFlightRef.current) return;
     invalidateReferenceIntent();
 
@@ -353,7 +379,9 @@ export function CodeWindowSlot({ ws, cover, sectionProps, showToast, askAI, askI
     }
 
     if (entry) {
-      if (!didPopBackwardFrom(live, entry, 'POP')) {
+      if (options?.keepEntry) parkedEntryRef.current = { ...entry, chatKey: live.key };
+      // Review closes with the person on a page ahead of its entry (the chat Ask AI went to): the entry is retired. Behind it, it is where they came back from.
+      else if (!(entry.idx !== null && live.idx !== null && live.idx < entry.idx)) {
         retireReviewToken(entry.token);
       }
       reviewEntryRef.current = null;
@@ -385,6 +413,8 @@ export function CodeWindowSlot({ ws, cover, sectionProps, showToast, askAI, askI
         askAI={askAI}
         returnTo={returnTo}
         onOpenStep={onOpenStep}
+        chatPlacement={chatPlacement}
+        onShowChat={onShowChat}
         onClose={close}
       />
     </Suspense>

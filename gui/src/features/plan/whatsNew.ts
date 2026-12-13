@@ -415,7 +415,7 @@ export function useIncomingCommits(workspace: string | null, options: { enabled?
   return { ...query, checking };
 }
 
-export function useRecentCommits(workspace: string | null) {
+export function useRecentCommits(workspace: string | null, options: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: recentCommitsKey(workspace),
     queryFn: async ({ signal }) => {
@@ -423,7 +423,7 @@ export function useRecentCommits(workspace: string | null) {
       if (typeof recent?.at !== 'string' || !Array.isArray(recent.commits)) throw new Error('the commits came back in a form this version of the app does not read');
       return recent;
     },
-    enabled: Boolean(workspace),
+    enabled: Boolean(workspace) && options.enabled !== false,
     staleTime: 30_000,
     // The Board does without it (it keeps what the news lists), so a failure is not retried or shown
     retry: false,

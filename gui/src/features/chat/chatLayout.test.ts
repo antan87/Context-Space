@@ -75,6 +75,41 @@ describe('chatLayout', () => {
   });
 });
 
+describe('the whole width Review asks for', () => {
+  it('hides the chat for this Review only: nothing is saved, and showing the chat ends it', async () => {
+    const { chatLayout, storage } = await load();
+    const listener = vi.fn();
+    chatLayout.subscribe(listener);
+    chatLayout.setReviewFull(true);
+    expect(chatLayout.get().hidden).toBe(true);
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(storage.data.has(KEY)).toBe(false);
+    chatLayout.setReviewFull(false);
+    expect(chatLayout.get().hidden).toBe(false);
+    chatLayout.setReviewFull(true);
+    chatLayout.setHidden(false);
+    expect(chatLayout.get().hidden).toBe(false);
+    chatLayout.setReviewFull(false);
+    expect(chatLayout.get().hidden).toBe(false);
+  });
+
+  it('leaves a chat the person hid themselves hidden when Review lets go', async () => {
+    const { chatLayout, storage } = await load();
+    chatLayout.setHidden(true);
+    chatLayout.setReviewFull(true);
+    chatLayout.setReviewFull(false);
+    expect(chatLayout.get().hidden).toBe(true);
+    expect(JSON.parse(storage.data.get(KEY)!).hidden).toBe(true);
+  });
+
+  it('saves the width and the person\'s own choice, never Review\'s', async () => {
+    const { chatLayout, storage } = await load();
+    chatLayout.setReviewFull(true);
+    chatLayout.setPercent(40);
+    expect(JSON.parse(storage.data.get(KEY)!)).toEqual({ hidden: false, percent: 40 });
+  });
+});
+
 describe('fittingChatPercent', () => {
   it('holds the saved share back so the panel, divider and rail fit, and gives it back on a wider body', async () => {
     const { fittingChatPercent } = await load();
@@ -84,5 +119,28 @@ describe('fittingChatPercent', () => {
     expect(fittingChatPercent(50, 1044)).toBe(50);
     expect(fittingChatPercent(75, 0)).toBe(75);
     expect(fittingChatPercent(Number.NaN, 1044)).toBe(50);
+  });
+});
+
+describe('reviewChatPlacement', () => {
+  it('puts Review beside the chat when there is room and the chat is shown', async () => {
+    const { reviewChatPlacement, hasRoomBeside, CHAT_LAYOUT } = await load();
+    expect(reviewChatPlacement(hasRoomBeside(CHAT_LAYOUT.besideMinPx), false)).toBe('beside');
+  });
+
+  it('gives Review the whole width while the chat is hidden, and keeps that choice when the chat comes back', async () => {
+    const { reviewChatPlacement, chatLayout } = await load();
+    chatLayout.setHidden(true);
+    expect(reviewChatPlacement(true, chatLayout.get().hidden)).toBe('hidden');
+    chatLayout.setHidden(false);
+    expect(reviewChatPlacement(true, chatLayout.get().hidden)).toBe('beside');
+    expect(chatLayout.get().percent).toBe(50);
+  });
+
+  it('shows one pane at a time where the two do not fit, whether or not the chat was hidden', async () => {
+    const { reviewChatPlacement, hasRoomBeside, CHAT_LAYOUT } = await load();
+    expect(hasRoomBeside(CHAT_LAYOUT.besideMinPx - 1)).toBe(false);
+    expect(reviewChatPlacement(false, false)).toBe('apart');
+    expect(reviewChatPlacement(false, true)).toBe('apart');
   });
 });

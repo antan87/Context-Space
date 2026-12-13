@@ -237,6 +237,27 @@ export function setCodeWindowOpen(workspace: string, open: boolean): void {
   if (open) openWindows.add(workspace); else openWindows.delete(workspace);
   for (const listener of openListeners) listener();
 }
+const mountedWindows = new Set<string>();
+/** The Code window says it exists (it stays mounted, hidden, once opened), so a narrow page can offer the way back to it. */
+export function setCodeWindowMounted(workspace: string, mounted: boolean): void {
+  if (mounted === mountedWindows.has(workspace)) return;
+  if (mounted) mountedWindows.add(workspace); else mountedWindows.delete(workspace);
+  for (const listener of openListeners) listener();
+}
+/** True while the Code window of the workspace has been opened and is closed for now, with its file and place kept. */
+export function useCodeWindowParked(workspace: string): boolean {
+  return useSyncExternalStore((listener) => { openListeners.add(listener); return () => { openListeners.delete(listener); }; }, () => mountedWindows.has(workspace) && !openWindows.has(workspace), () => false);
+}
+const reopenCounts = new Map<string, number>();
+const reopenListeners = new Set<() => void>();
+/** Brings back the Code window that was parked (closed with its file and place kept) exactly as it was: no new request, so nothing is asked of it again. */
+export function reopenParkedCodeWindow(workspace: string): void {
+  reopenCounts.set(workspace, (reopenCounts.get(workspace) ?? 0) + 1);
+  for (const listener of reopenListeners) listener();
+}
+export function useCodeWindowReopens(workspace: string): number {
+  return useSyncExternalStore((listener) => { reopenListeners.add(listener); return () => { reopenListeners.delete(listener); }; }, () => reopenCounts.get(workspace) ?? 0, () => 0);
+}
 export function useCodeWindowOpen(workspace: string): boolean {
   return useSyncExternalStore((listener) => { openListeners.add(listener); return () => { openListeners.delete(listener); }; }, () => openWindows.has(workspace), () => false);
 }

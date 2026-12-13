@@ -106,7 +106,8 @@ import { toErrorMessage } from '../lib/errors.js';
 import { SessionHistory } from '../features/sessions/SessionHistory.js';
 import { useFloatingChat } from '../features/chat/floatingChatStore.js';
 import { ChatDockSlot } from '../features/chat/ChatDockSlot.js';
-import { CHAT_LAYOUT, chatLayout, fittingChatPercent, hasRoomBeside, useChatLayout } from '../features/chat/chatLayout.js';
+import { CHAT_LAYOUT, chatLayout, fittingChatPercent, hasRoomBeside, reviewChatPlacement, useChatLayout } from '../features/chat/chatLayout.js';
+import { focusChatTerminal } from '../features/chat/focusChat.js';
 import { useElementWidth } from '../lib/useElementWidth.js';
 import { WorkspaceTabs } from '../features/workspace-home/WorkspaceTabs.js';
 import { useRunningTerminals } from '../features/chat/useRunningTerminals.js';
@@ -119,7 +120,7 @@ import { summaryRepositories, summarySource } from '../features/overview/workspa
 import { useRepoChanges } from '../features/changes/useRepoChanges.js';
 import { workspaceTitle } from '../features/overview/workspaceTitle.js';
 import type { WorktreeTitleOverride } from '../features/worktrees/worktreeStore.js';
-import { boardOverviewRequests, openBoardStep, showBoardOverview, useCodeWindowOpen } from '../features/workspace-shell/openRequests.js';
+import { boardOverviewRequests, openBoardStep, reopenParkedCodeWindow, showBoardOverview, useCodeWindowOpen, useCodeWindowParked } from '../features/workspace-shell/openRequests.js';
 import type { CommitStepLink } from '../features/board/commitContext.js';
 
 type SubTab = WorkspaceSection;
@@ -211,6 +212,8 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
   const layout = useChatLayout();
   const runningTerminals = useRunningTerminals();
   const [body, setBody] = useState<HTMLDivElement | null>(null);
+  // The panel beside the chat: Review lies over it, so the two stay side by side.
+  const [panelEl, setPanelEl] = useState<HTMLDivElement | null>(null);
   const bodyWidth = useElementWidth(body);
   const roomBeside = hasRoomBeside(bodyWidth);
   // The Board keeps its share of the width; the chat takes what is left beside the divider and the rail. The saved share is held
@@ -348,6 +351,17 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
   const repositoryQuery = useWorkspaceRepositories(selected?.branchName ?? null);
   const liveRepositories = repositoryQuery.data;
   const codeOpen = useCodeWindowOpen(selectedBranch ?? '');
+  const reviewParked = useCodeWindowParked(selectedBranch ?? '');
+  const reviewPlacement = reviewChatPlacement(roomBeside, layout.hidden);
+  // Review beside the chat while it is open and there is room; otherwise it has the page to itself.
+  const reviewBeside = codeOpen && !archived && reviewPlacement === 'beside';
+  const showChatFromReview = useCallback(() => {
+    if (!selectedBranch) return;
+    if (roomBeside) chatLayout.setHidden(false);
+    // Also from the Terminal view: Review's entry stays behind a new one, so Browser Back returns to the parked Review
+    else onSelectTab(selectedBranch, 'chat');
+    focusChatTerminal(selectedBranch);
+  }, [selectedBranch, roomBeside, onSelectTab]);
   const { query: changesQuery } = useRepoChanges(selectedBranch ?? '', { enabled: Boolean(selectedBranch) && !archived, paused: codeOpen, retry: summaryRetry });
   const summaryChanges = summarySource(changesQuery);
   const summaryVerification = summarySource({
@@ -759,12 +773,15 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
     if (!selected) return null;
     const st = workspaceStatuses[selected.branchName];
     const totalChangedFiles = st?.changedFiles ?? 0;
-    const showPanel = subTab !== 'chat';
+    const showPanel = subTab !== 'chat' || reviewBeside;
     // The plan is the workspace's home. A running session shows beside it when there is room; with none running, the
     // plan has the sessions beside it instead, so starting one is a click.
     const runningCount = (runningTerminals.data ?? []).filter((terminal) => terminal.workspace === selected.branchName && terminal.state === 'running').length;
     const sessionRunning = runningCount > 0;
-    const showChat = !archived && (subTab === 'chat' || (roomBeside && !layout.hidden && (subTab !== 'plan' || sessionRunning)));
+    // Review over the Terminal view with no chat beside it (full width, or no room) covers the chat slot: it counts as off screen, so
+    // the dock is hidden (no Tab into it) and does not mark a question seen.
+    const chatCovered = codeOpen && !reviewBeside;
+    const showChat = !archived && ((subTab === 'chat' && !chatCovered) || reviewBeside || (roomBeside && !layout.hidden && (subTab !== 'plan' || sessionRunning)));
     const sessionsOnPlan = !archived && subTab === 'plan' && !showChat;
 
     const panelActions = <>
@@ -1001,7 +1018,9 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
             <CodeWindowSlot
               key={selected.branchName}
               ws={selected}
-              cover={body}
+              cover={reviewBeside && panelEl ? panelEl : body}
+              chatPlacement={reviewPlacement}
+              onShowChat={showChatFromReview}
               sectionProps={changesProps as never}
               showToast={showToast}
               askInCLI={askInCLI}
@@ -1014,10 +1033,10 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
             />
           )}
           {showPanel && (
-          <div className="relative flex min-w-0 flex-1 flex-col" style={{ flex: showChat ? `0 0 ${100 - chatPercent}%` : '1 1 100%' }}>
+          <div ref={setPanelEl} className="relative flex min-w-0 flex-1 flex-col" style={{ flex: showChat ? `0 0 ${100 - chatPercent}%` : '1 1 100%' }}>
             {/* What is open, and the way back to the chat, which is always one click: the cross, or the rail item again.
                 Code, Docs and the Board carry these in their own toolbars or corners, so each spends no row on a title. */}
-            {subTab !== 'board' && subTab !== 'documents' && (
+            {subTab !== 'board' && subTab !== 'documents' && subTab !== 'chat' && (
             <div className="z-10 flex shrink-0 items-center gap-0.5 border-b border-border/60 bg-background/95 px-6 py-1.5 backdrop-blur">
               {/* The overview is named here. Other panels have headings in their content, with the same region name. */}
               {sessionsOnPlan ? <WorkspaceTabs workspace={selected.branchName} />
@@ -1469,9 +1488,16 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
             />
           )}
           {showChat && (
-            <div className="h-full min-h-0 min-w-0" style={{ flex: showPanel ? '1 1 0%' : '1 1 100%' }}>
+            <div className="flex h-full min-h-0 min-w-0 flex-col" style={{ flex: showPanel ? '1 1 0%' : '1 1 100%' }}>
+              {/* Where Review and the chat do not fit side by side, the chat has the page and Review waits, one press away. */}
+              {subTab === 'chat' && !roomBeside && reviewParked && !codeOpen && (
+                <div data-testid="review-parked" className="flex shrink-0 items-center gap-2 border-b border-border bg-muted/30 px-3 py-1.5 text-xs">
+                  <span className="min-w-0 flex-1 truncate text-muted-foreground">Review is open, with your file and place kept</span>
+                  <Button size="sm" variant="outline" className="shrink-0" onClick={() => reopenParkedCodeWindow(selected.branchName)}>Show Review</Button>
+                </div>
+              )}
               {/* The chat is not rendered here: it lives above the router and sits over this box, so it stays alive. */}
-              <ChatDockSlot />
+              <div className="min-h-0 flex-1"><ChatDockSlot /></div>
             </div>
           )}
           <WorkspaceRail

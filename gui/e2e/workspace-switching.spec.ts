@@ -160,6 +160,8 @@ for (const chatView of ['full-screen Chat', 'Chat beside Docs'] as const) {
     const review = page.getByRole('region', { name: 'Review', exact: true });
     await review.getByRole('button', { name: /^Commits(?: \d+)?$/ }).click();
     await expect(review.getByTestId('commit-subject')).toHaveText(subject);
+    // Beside the chat Review is narrow and the list opens over the commit: choose the commit in it, as a person would
+    if (chatView === 'Chat beside Docs') await review.getByRole('region', { name: 'Commits' }).getByTestId('commit-tree-item').filter({ hasText: CREDIT_NOTE_SHA.slice(0, 7) }).click();
     await review.getByTestId('commit-steps').getByRole('button', { name: /Check credit note totals/ }).click();
 
     const creditNoteArea = page.getByRole('region', { name: SECOND_AREA, exact: true });

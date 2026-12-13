@@ -47,22 +47,38 @@ function load(): ChatLayoutState {
   }
 }
 
-let current: ChatLayoutState = load();
+let saved: ChatLayoutState = load();
+/**
+ * Review asked for the whole width for as long as it is open. Never saved: closing Review, another workspace or a reload give the chat back
+ * as the person had it. It reads as `hidden`, so every part of the page treats the chat as hidden meanwhile.
+ */
+let reviewFull = false;
+let current: ChatLayoutState = { ...saved };
 const listeners = new Set<() => void>();
 
-function update(next: ChatLayoutState) {
+function publish() {
+  const next = { hidden: saved.hidden || reviewFull, percent: saved.percent };
   if (next.hidden === current.hidden && next.percent === current.percent) return;
   current = next;
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(current)); } catch { /* Storage can be unavailable. */ }
   for (const listener of listeners) listener();
+}
+
+function update(next: ChatLayoutState) {
+  if (next.hidden === saved.hidden && next.percent === saved.percent) return;
+  saved = next;
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(saved)); } catch { /* Storage can be unavailable. */ }
+  publish();
 }
 
 export const chatLayout = {
   get: () => current,
   subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
-  setHidden: (hidden: boolean) => update({ ...current, hidden }),
-  toggleHidden: () => update({ ...current, hidden: !current.hidden }),
-  setPercent: (percent: number) => update({ ...current, percent: clampChatPercent(percent) }),
+  /** Showing the chat also ends Review's whole-width choice; hiding it is the person's own, saved choice. */
+  setHidden: (hidden: boolean) => { if (!hidden) reviewFull = false; update({ ...saved, hidden }); publish(); },
+  toggleHidden: () => chatLayout.setHidden(!current.hidden),
+  setPercent: (percent: number) => update({ ...saved, percent: clampChatPercent(percent) }),
+  /** Review's "Full width": for this open Review only, not remembered. */
+  setReviewFull: (full: boolean) => { reviewFull = full; publish(); },
 };
 
 export function useChatLayout(): ChatLayoutState {
@@ -82,4 +98,14 @@ export function fittingChatPercent(percent: number, bodyPx: number): number {
   if (!(bodyPx > 0)) return clampChatPercent(percent);
   const room = Math.floor(((bodyPx - CHAT_LAYOUT.panelMinPx - CHAT_LAYOUT.edgePx) / bodyPx) * 100);
   return Math.max(CHAT_LAYOUT.minPercent, Math.min(clampChatPercent(percent), room));
+}
+
+/**
+ * How the Review panel and the chat share the screen: `beside` (side by side), `hidden` (the person gave Review the whole width, one
+ * button brings the chat back) or `apart` (no room for two, so one shows at a time and one button switches).
+ */
+export type ReviewChatPlacement = 'beside' | 'hidden' | 'apart';
+
+export function reviewChatPlacement(roomBeside: boolean, hidden: boolean): ReviewChatPlacement {
+  return !roomBeside ? 'apart' : hidden ? 'hidden' : 'beside';
 }

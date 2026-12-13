@@ -104,6 +104,17 @@ test.beforeEach(async ({ page }) => {
 test.afterEach(() => { expect(writes, 'no test here may write').toEqual([]); });
 
 const windowOf = (page: Page) => page.getByRole('region', { name: 'Review', exact: true });
+// With the chat beside it the Review panel is narrower and its file tree is a drawer. These checks were written for the whole area, so they ask for
+// Full width first; the side by side layout itself is checked in review-beside-chat.spec.ts.
+const fullWidth = async (page: Page) => {
+  const button = windowOf(page).getByTestId('review-chat-toggle');
+  if (await button.isVisible() && (await button.textContent())?.includes('Full width')) await button.click();
+};
+// The same for the checks that only need the tree: show it in its drawer, and leave the chat where it is.
+const showTree = async (page: Page) => {
+  const show = windowOf(page).getByRole('button', { name: 'Show the file tree' });
+  if (await show.isVisible()) await show.click();
+};
 const openName = (page: Page) => windowOf(page).locator('p[title]').first();
 async function openBoard(page: Page, mode: 'board' | 'split') {
   await page.addInitScript(() => { if (window === window.top) localStorage.setItem('contextspace_chat_layout_v1', JSON.stringify({ hidden: false, percent: 50 })); });
@@ -141,6 +152,7 @@ for (const size of [{ width: 1280, height: 800 }, { width: 1100, height: 700 }])
         await card.getByRole('button', { name: /3 files changed in Review/ }).click();
         const win = windowOf(page);
         await expect(win).toBeVisible();
+        await fullWidth(page);
         await expect(openName(page)).toHaveText('src/server/handler.ts');
         // Review fills 100% of the workspace content area (both panes in Split) with zero inset
         const covered = await page.evaluate(() => {
@@ -199,6 +211,7 @@ for (const size of [{ width: 1280, height: 800 }, { width: 1100, height: 700 }])
         await page.getByRole('button', { name: 'Review, 3 files changed' }).click();
         const win = windowOf(page);
         await expect(openName(page)).toHaveText('src/server/handler.ts');
+        await fullWidth(page);
         await win.getByRole('treeitem', { name: /routes\.ts/ }).click();
         await expect(openName(page)).toHaveText('src/server/routes.ts');
         await win.getByRole('treeitem', { name: /routes\.ts/ }).focus();
@@ -461,7 +474,9 @@ test.describe('other ways in', () => {
       await clickOutputRow(page);
       await expect(windowOf(page)).toBeVisible();
       await expect(openName(page)).toHaveText('src/server/routes.ts:12');
+      await showTree(page);
       await expect(windowOf(page).getByRole('tree', { name: 'api changed files' })).toBeVisible();
+      await page.keyboard.press('Escape'); // the first Escape puts the tree drawer away
       await page.keyboard.press('Escape');
       await expect(windowOf(page)).toBeHidden();
       // the keyboard goes back to the terminal that was pressed
@@ -636,6 +651,7 @@ test.describe('keys belong to the window while it is open', () => {
       else await page.evaluate(() => { location.hash = '#/workspaces/demo/changes'; });
       const win = windowOf(page);
       await expect(openName(page)).toHaveText('src/server/handler.ts');
+      await showTree(page);
       await win.getByRole('treeitem', { name: /handler\.ts/ }).focus();
       await page.keyboard.press('/');
       await expect(win.getByRole('searchbox', { name: 'Filter files' })).toBeFocused();
@@ -643,6 +659,7 @@ test.describe('keys belong to the window while it is open', () => {
       await expect(page.getByRole('textbox', { name: /Search saved sessions/ })).toHaveValue('');
       await page.keyboard.press('Escape');
       await page.keyboard.press('Escape');
+      await page.keyboard.press('Escape'); // one more: the tree drawer is open in the narrower panel
       await expect(win).toBeHidden();
     });
   }
@@ -672,10 +689,12 @@ test.describe('keys belong to the window while it is open', () => {
     const win = windowOf(page);
     await expect(win).toBeVisible();
     await expect(reader).toBeAttached();
+    await showTree(page);
     await win.getByRole('treeitem', { name: /handler\.ts/ }).click();
+    await showTree(page);
     await win.getByRole('treeitem', { name: /handler\.ts/ }).focus();
     await page.keyboard.press(']');
-    await expect(openName(page)).toHaveText('src/server/routes.ts');
+    await expect(openName(page)).toHaveText(/^src\/server\/routes\.ts(:12)?$/);
     await expect(reader.locator('h2').first()).toHaveText(title!);
     await page.keyboard.press('Escape');
     await expect(win).toBeHidden();

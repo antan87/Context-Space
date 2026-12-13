@@ -156,6 +156,13 @@ test.describe('full-frame sizing, chrome and naming across viewports', () => {
       await reviewBtn.click();
       const review = reviewRegion(page);
       await expect(review).toBeVisible();
+      // The top bar is one row with the chat beside Review too, not only after Full width.
+      const besideBar = await review.getByRole('toolbar', { name: 'Review' }).evaluate((element) => ({ height: element.getBoundingClientRect().height, overflow: element.scrollWidth - element.clientWidth }));
+      expect(besideBar.height, 'one-row top bar beside the chat').toBeLessThanOrEqual(48);
+      expect(besideBar.overflow).toBeLessThanOrEqual(1);
+      // With the chat beside it Review is narrower (review-beside-chat.spec.ts checks that); this check is about the whole area, so ask for Full width.
+      const fullWidth = review.getByTestId('review-chat-toggle');
+      if (layout.split && (await fullWidth.textContent())?.includes('Full width')) await fullWidth.click();
 
       // Fills cover space completely with zero border/radius/shadow and leaves WorkspaceHeader uncovered above
       const metrics = await page.evaluate(() => {

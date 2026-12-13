@@ -7,9 +7,10 @@ import { useClockTick } from '../../lib/useClockTick.js';
 import { agoText } from '../plan/whatsNew.js';
 import { placeLineNote, type LineNote, type LineRange } from '../board/lineNotes.js';
 import { monacoSelectionLines } from './codeLineNotes.js';
+import { visibleMatch } from './visibleMatch.js';
 
 const button = 'min-h-6 min-w-6 rounded border border-border bg-background px-2 text-xs text-foreground hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring';
-const ownsKey = () => document.querySelector('[role="dialog"], [data-slot="menu-popup"], .find-widget.visible, .monaco-menu-container, .suggest-widget.visible, .parameter-hints-widget.visible');
+const ownsKey = () => visibleMatch('[role="dialog"], [data-slot="menu-popup"], .find-widget.visible, .monaco-menu-container, .suggest-widget.visible, .parameter-hints-widget.visible');
 export interface CodeFileLineNotesProps {
   editor: monaco.editor.IStandaloneCodeEditor; workspace: string; path: string; repo?: string;
   content: string; active: boolean; openNoteId?: string; request?: number;

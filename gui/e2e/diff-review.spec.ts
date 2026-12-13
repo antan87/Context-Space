@@ -103,6 +103,8 @@ test('opens working-tree markdown rendered from Review and omits the action on c
   await page.getByRole('button', { name: 'Workspace actions' }).click();
   await page.getByRole('menuitem', { name: /^Review/ }).click();
   const review = page.getByRole('region', { name: 'Review', exact: true });
+  // The chat sits beside Review at this size; this check is about the rendered markdown action, so it asks for Full width first.
+  await review.getByTestId('review-chat-toggle').click();
   const rendered = review.getByRole('button', { name: 'Read rendered' });
   await review.getByRole('treeitem', { name: /demo\.ts/ }).click();
   await expect(rendered).toHaveCount(0);

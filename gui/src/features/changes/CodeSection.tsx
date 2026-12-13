@@ -1,6 +1,6 @@
 import { type ReviewOrigin } from './reviewHistory.js';
 import type { LineRange } from '../board/lineNotes.js';
-import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   ArrowDownUp, ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, ExternalLink, FileCode, GitCommitHorizontal, ListTree,
@@ -8,12 +8,10 @@ import {
 } from 'lucide-react';
 import { MAX_CODE_FONT_SIZE, MIN_CODE_FONT_SIZE, stepCodeFontSize, useCodeFontSize } from './codeFontSize.js';
 import { apiFetch } from '../../lib/api/client.js';
-import { perfMark } from '../../lib/perfMarks.js';
-import { safeCopyToClipboard } from '../../lib/clipboard.js';
 import { cn } from '../../lib/utils.js';
 import { useElementWidth } from '../../lib/useElementWidth.js';
 import { usePageVisible } from '../../lib/usePageVisible.js';
-import { useConfig } from '../../lib/api/queries.js';
+import { useConfig, useWorkspaceRepositories } from '../../lib/api/queries.js';
 import type { Feature } from '../../types.js';
 import { Button, Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from '../../design/index.js';
 import { usePaneHotkey } from '../terminal/usePaneHotkey.js';
@@ -25,8 +23,9 @@ import { inferKindFromPath } from '../documents/documentsCatalog.js';
 import { CommitReviewPanel } from './CommitReviewPanel.js';
 import { FinishPanel } from './FinishPanel.js';
 import { ChangesetSymbolNavigator } from './ChangesetSymbolNavigator.js';
-import { DiffErrorBoundary } from './DiffErrorBoundary.js';
-import { PluggableDiffViewer } from './PluggableDiffViewer.js';
+import { visibleMatch } from './visibleMatch.js';
+import { OpenFilePane, fileKey, type OpenFile } from './OpenFilePane.js';
+import { buildRepoScope, isUnchangedFile, repoCountText, repoDescription, repoLineParts, tabLabels, withTab } from './reviewScope.js';
 import { FileTree, buildCompactedTree, filterTreeFiles, flattenTreeFiles, getAllDirectoryPaths } from './FileTree.js';
 import { fileTypeGlyph } from './fileTypeGlyph.js';
 import { plusMinusText, totalLine } from './changeSummary.js';
@@ -34,9 +33,7 @@ import { useCommitDraft } from './commitDraftStore.js';
 import type { DiffViewMode } from '../cockpit/cockpitStore.js';
 import { OPENED_UNLISTED, withOpenedFile } from './openedFileRow.js';
 import { getEditorLabel, openInVsCodeAtLine } from './adapters/ExternalDiffLauncher.js';
-import { disposeChangesetModelsAfterEditors } from './utils/changesetModelStore.js';
 import { globalChangesetSymbolIndex, useChangesetSymbolStore, type ChangesetSymbol, type RawAstSymbol } from './utils/changesetSymbolIndex.js';
-import { omittedNotice } from './utils/omittedContent.js';
 import { recentCommitsKey, refreshIncomingCommits, useIncomingCommits, useRecentCommits } from '../plan/whatsNew.js';
 import { useFeedConnected } from '../progress/useScreenFeed.js';
 import type { CommitStepLink } from '../board/commitContext.js';
@@ -46,8 +43,6 @@ import { CommitsList, CommitsMain } from './CommitsView.js';
 import { useCommitDetail } from './commitData.js';
 import { buildCommitRepoGroups, flattenRepoGroupCommits } from './commitListModel.js';
 import { applyCodeRequest, newestRecentCommit, sameCommit, type CommitOpen, type CommitRef, type CommitsModeState } from './commitsMode.js';
-
-const MonacoFileViewer = lazy(() => import('./adapters/MonacoFileViewer.js').then((module) => ({ default: module.MonacoFileViewer })));
 
 /** Sidebar width limits: the file names stay readable, and the tree never crowds out the code it selects. */
 const TREE_MIN_PX = 160;
@@ -61,22 +56,10 @@ const NARROW_PX = 620;
 type Mode = 'changes' | 'files';
 interface CodeFile { file: string; type: string; additions?: number; deletions?: number; size?: number; mtimeMs?: number }
 interface CodeRepo { repoName: string; repoPath: string; files: CodeFile[]; error?: string }
-interface FileDiff {
-  diff: string;
-  fileContent?: string;
-  originalContent?: string;
-  symbols?: RawAstSymbol[];
-  contentOmitted?: 'binary' | 'too-large';
-  diffOmitted?: boolean;
-}
+type Selection = OpenFile;
 
-/** The open file. `jump` grows with every request to show it, so asking for the same line twice still scrolls. */
-interface Selection extends RepoFile {
-  line?: number;
-  jump: number;
-  /** Opened by name (a link, a definition jump) rather than from the tree, so it stays open while unlisted. */
-  pinned: boolean;
-}
+/** How many open files keep their tab (and their place in the file); opening one more lets go of the one used longest ago. */
+const MAX_TABS = 8;
 
 type Notice = Exclude<CodeRequest, { kind: 'file' }>;
 
@@ -102,6 +85,13 @@ export interface CodeSectionProps {
   onAskInCLI?: (path: string, range: LineRange) => void | Promise<unknown>;
   /** Back-to-Board control placed at the left of the Review toolbar. */
   backAction?: ReactNode;
+  /**
+   * Lets the window ask this section to take a step back before it closes: closing an unchanged file that was opened from a diff
+   * returns to that diff. The step answers true when it did something.
+   */
+  registerBackStep?: (step: (() => boolean) | null) => void;
+  /** Whether Back now goes to the diff an unchanged file was opened from (the button then names the change, not where Review was opened from). */
+  onBackToChange?: (backsToChange: boolean) => void;
   /** Breadcrumb trail shown next to Back when the viewport allows. */
   breadcrumb?: ReactNode;
   /** Optional active Board area title for context. */
@@ -118,7 +108,6 @@ export interface CodeSectionProps {
   onShownCommit?: (commit: CommitRef | null) => void;
 }
 
-const fileKey = (repoName: string, file: string) => `${repoName}\0${file}`;
 const sameFile = (a: RepoFile | null | undefined, b: RepoFile | null | undefined) => Boolean(a && b && a.repoName === b.repoName && a.file === b.file);
 
 function readTreeWidth(): number {
@@ -165,9 +154,15 @@ export function CodeSection(props: CodeSectionProps) {
   const [loading, setLoading] = useState(false);
   const [revision, setRevision] = useState(0);
   const [selection, setSelection] = useState<Selection | null>(null);
-  // The file the loaded diff belongs to travels with it, so a late answer for another file is never shown.
-  const [diff, setDiff] = useState<{ target: RepoFile; data: FileDiff } | null>(null);
-  const [diffError, setDiffError] = useState('');
+  // Every file opened, as a tab; the one on screen is `selection`. Each stays mounted behind it, so going back finds its place.
+  const [tabs, setTabs] = useState<Selection[]>([]);
+  // What each open file's diff said when it was read (empty for a file with no change), for telling a changed file from one that is not.
+  const [diffTexts, setDiffTexts] = useState<Record<string, string>>({});
+  const reportDiff = useCallback((key: string, text: string | null) => {
+    if (text !== null) setDiffTexts((previous) => (previous[key] === text ? previous : { ...previous, [key]: text }));
+  }, []);
+  const [reposOpen, setReposOpen] = useState(false);
+  const liveRepositories = useWorkspaceRepositories(workspace).data;
   const [notice, setNotice] = useState<Notice | null>(null);
   const [finishOpen, setFinishOpen] = useState(false);
   // What the person unticked in the commit form lives here, not in the form: the form closes whenever a file is opened.
@@ -190,7 +185,7 @@ export function CodeSection(props: CodeSectionProps) {
   const width = useElementWidth(sectionElement);
   const narrow = width > 0 && width < NARROW_PX;
   // Beside the chat in a small window the toolbar keeps one row: short labels, and Finish moves into the menu.
-  const compactToolbar = width > 0 && width < 560;
+  const compactToolbar = width > 0 && width < 760;
   const [drawerOpen, setDrawerOpen] = useState(false);
   const drawerToggleRef = useRef<HTMLButtonElement>(null);
   const drawerCloseFocusRef = useRef<'toggle' | null>(null);
@@ -248,7 +243,9 @@ export function CodeSection(props: CodeSectionProps) {
         // In Files the listing is every file, so a file missing from it is gone. In Changes a missing file
         // was only committed or reverted, and stays open to show what it is now.
         if (mode === 'files') {
-          setSelection((current) => (current && !current.pinned && !changes.some((repo) => repo.repoName === current.repoName && repo.files.some((file) => file.file === current.file)) ? null : current));
+          const listed = (open: RepoFile) => changes.some((repo) => repo.repoName === open.repoName && repo.files.some((file) => file.file === open.file));
+          setSelection((current) => (current && !current.pinned && !listed(current) ? null : current));
+          setTabs((current) => { const kept = current.filter((tab) => tab.pinned || listed(tab)); return kept.length === current.length ? current : kept; });
         }
       })
       .catch((error) => { if (!cancelled) setListError(error instanceof Error ? error.message : 'Could not list the files.'); })
@@ -339,6 +336,9 @@ export function CodeSection(props: CodeSectionProps) {
     });
   };
 
+  const cameFrom = useRef(new Map<string, string>());
+  /** Set when a closed tab hands over to another file: once that file is on screen the keyboard goes into it. */
+  const focusShownFile = useRef(false);
   const openFile = (target: RepoFile, options: { line?: number; pinned?: boolean; preserveIntent?: boolean } = {}) => {
     if (!options.preserveIntent) invalidateReferenceIntent();
     jumpCounter.current += 1;
@@ -347,12 +347,42 @@ export function CodeSection(props: CodeSectionProps) {
     setFinishOpen(false);
     setCommits((current) => (current.open ? { ...current, open: false } : current));
     if (commit.open) patchCommit({ open: false });
-    if (!sameFile(target, selection)) setDiffError('');
-    setSelection({ repoName: target.repoName, repoPath: target.repoPath, file: target.file, lineNoteId: target.lineNoteId, line: options.line, jump: jumpCounter.current, pinned: options.pinned ?? false });
+    // Where each file was opened from, so closing it goes back there and not to whichever tab is next to it.
+    if (selection && !sameFile(selection, target)) cameFrom.current.set(fileKey(target.repoName, target.file), fileKey(selection.repoName, selection.file));
+    // A file that is already open is gone back to as it was left, unless a line is asked for.
+    const open = tabs.find((tab) => sameFile(tab, target));
+    const keepPlace = Boolean(open && options.line === undefined && target.lineNoteId === undefined && options.pinned === undefined);
+    if (keepPlace && open) {
+      setSelection(open);
+    } else {
+      const next: Selection = { repoName: target.repoName, repoPath: target.repoPath, file: target.file, lineNoteId: target.lineNoteId, line: options.line, jump: jumpCounter.current, pinned: options.pinned ?? false };
+      setSelection(next);
+      setTabs((current) => withTab(current, next, MAX_TABS));
+    }
     revealInTree(target);
   };
 
-  const supersedeReference = () => { invalidateReferenceIntent(); setNotice(null); };
+  /** Closes a tab. When it is the one on screen, the file beside it comes forward. */
+  const closeTab = (tab: Selection) => {
+    const index = tabs.findIndex((entry) => sameFile(entry, tab));
+    if (index < 0) return;
+    const rest = tabs.filter((entry) => !sameFile(entry, tab));
+    setTabs(rest);
+    setDiffTexts((previous) => { const others = { ...previous }; delete others[fileKey(tab.repoName, tab.file)]; return others; });
+    const closedKey = fileKey(tab.repoName, tab.file);
+    const originKey = cameFrom.current.get(closedKey);
+    cameFrom.current.delete(closedKey);
+    if (sameFile(selection, tab)) {
+      const origin = rest.find((entry) => fileKey(entry.repoName, entry.file) === originKey);
+      setSelection(origin ?? rest[Math.min(index, rest.length - 1)] ?? null);
+      // The keyboard goes into the file that comes forward, not to the button that closed the one before.
+      if (rest.length > 0) focusShownFile.current = true;
+    }
+  };
+
+
+  // Nothing is set when there is no notice: a state update here, in the capture phase of a keystroke, would draw the form again before the typed text reaches it.
+  const supersedeReference = () => { invalidateReferenceIntent(); if (notice) setNotice(null); };
   // Only an activation of a form button supersedes a pending reference; Tab, arrows, Escape and mere focus must leave the notice's choices alone.
   const activation = {
     onPointerDownCapture: supersedeReference,
@@ -417,14 +447,15 @@ export function CodeSection(props: CodeSectionProps) {
   const onShownCommit = props.onShownCommit;
   const shownCommit = commitsOpen ? commits.commit : null;
   useEffect(() => { onShownCommit?.(shownCommit); }, [onShownCommit, shownCommit]);
-  const commitDetail = useCommitDetail(workspace, commitsShown ? commits.commit : null);
+  // A parked Review (closed for the chat) keeps its commits' keys and what was read, so the editor is not drawn again: only the fetching stops.
+  const commitDetail = useCommitDetail(workspace, commitsOpen ? commits.commit : null, { enabled: commitsShown });
   const expandedDiffers = Boolean(
-    commitsShown && expandedCommit && (!commits.commit || !sameCommit(expandedCommit, commits.commit)),
+    commitsOpen && expandedCommit && (!commits.commit || !sameCommit(expandedCommit, commits.commit)),
   );
-  const separateExpandedDetail = useCommitDetail(workspace, expandedDiffers ? expandedCommit : null);
+  const separateExpandedDetail = useCommitDetail(workspace, expandedDiffers ? expandedCommit : null, { enabled: commitsShown });
   const expandedDetail = expandedDiffers ? separateExpandedDetail : commitDetail;
-  const recentQuery = useRecentCommits(commitsShown ? workspace : null);
-  const commitNotes = useCommitNotes(commitsShown ? workspace : null);
+  const recentQuery = useRecentCommits(commitsOpen ? workspace : null, { enabled: commitsShown });
+  const commitNotes = useCommitNotes(commitsOpen ? workspace : null);
   const recent = recentQuery.data;
   const feedConnected = useFeedConnected(workspace, commitsShown && visible);
   const hasPendingPrs = Boolean(recent?.commits.some((repo) => repo.prsPending));
@@ -627,31 +658,10 @@ export function CodeSection(props: CodeSectionProps) {
 
   // ─── The open file ─────────────────────────────────────────────────────────
   const selectedEntry = selection ? repos.find((repo) => repo.repoName === selection.repoName)?.files.find((file) => file.file === selection.file) : undefined;
-  const selectedVersion = selectedEntry ? [selectedEntry.type, selectedEntry.additions, selectedEntry.deletions, selectedEntry.size, selectedEntry.mtimeMs].join(':') : '';
-  const selectedRepo = selection?.repoName;
-  const selectedFile = selection?.file;
-  const selectedRepoPath = selection?.repoPath;
-  useEffect(() => {
-    if (!active || !selectedRepo || !selectedFile) return;
-    let cancelled = false;
-    void apiFetch<FileDiff>(`${base}/changes/diff?${new URLSearchParams({ repo: selectedRepo, file: selectedFile })}`)
-      .then((result) => {
-        if (cancelled) return;
-        perfMark('cs:diff-ready', { panel: 'code', repo: selectedRepo, file: selectedFile });
-        setDiffError('');
-        const target = { repoName: selectedRepo, repoPath: selectedRepoPath ?? '', file: selectedFile };
-        setDiff((previous) => (previous && sameFile(previous.target, target) && previous.data.diff === result.diff && previous.data.fileContent === result.fileContent && previous.data.originalContent === result.originalContent ? previous : { target, data: result }));
-      })
-      .catch((error) => { if (!cancelled) setDiffError(error instanceof Error ? error.message : 'Could not open the file.'); });
-    return () => { cancelled = true; };
-  }, [active, base, selectedRepo, selectedFile, selectedRepoPath, selectedVersion]);
-
-  // Editor models belong to the file on screen; they go when it does.
-  useEffect(() => {
-    if (!selectedRepo || !selectedFile) return;
-    const owned = { repoName: selectedRepo, file: selectedFile, repoPath: selectedRepoPath };
-    return () => disposeChangesetModelsAfterEditors([owned]);
-  }, [selectedRepo, selectedFile, selectedRepoPath]);
+  const versionOf = useCallback((open: RepoFile) => {
+    const entry = repos.find((repo) => repo.repoName === open.repoName)?.files.find((file) => file.file === open.file);
+    return entry ? [entry.type, entry.additions, entry.deletions, entry.size, entry.mtimeMs].join(':') : '';
+  }, [repos]);
 
   /** A definition jump or a symbol: the repository and path are known, so it opens directly. */
   const openDefinition = (repoName: string, filePath: string, line?: number) => {
@@ -730,9 +740,11 @@ export function CodeSection(props: CodeSectionProps) {
     if (!event.altKey || event.metaKey || event.ctrlKey) return;
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
     const target = event.target instanceof Element ? event.target : null;
+    // The chat sits beside Review now: Alt+Arrow typed in its terminal is the shell's, not a step to the next file.
+    if (target?.closest('.xterm')) return;
     if (target?.closest('.find-widget, [role="dialog"], [role="alertdialog"], [role="menu"], [data-slot="menu-popup"]')) return;
     if (target && !target.closest('.xterm, .monaco-editor') && target.closest('input, textarea, select, [contenteditable="true"]')) return;
-    if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [data-slot="menu-popup"], .find-widget.visible')) return;
+    if (visibleMatch('[role="dialog"], [role="alertdialog"], [role="menu"], [data-slot="menu-popup"], .find-widget.visible')) return;
     event.preventDefault();
     if (commitsOpen) stepCommitFile(event.key === 'ArrowDown' ? 1 : -1);
     else step(event.key === 'ArrowDown' ? 1 : -1);
@@ -742,7 +754,7 @@ export function CodeSection(props: CodeSectionProps) {
   usePaneHotkey((event) => {
     if (event.metaKey || event.ctrlKey || event.altKey || (event.key !== '[' && event.key !== ']')) return;
     if (event.target instanceof Element && event.target.closest('.monaco-editor, .find-widget, [role="dialog"], [role="alertdialog"], [role="menu"], [data-slot="menu-popup"]')) return;
-    if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [data-slot="menu-popup"], .find-widget.visible')) return;
+    if (visibleMatch('[role="dialog"], [role="alertdialog"], [role="menu"], [data-slot="menu-popup"], .find-widget.visible')) return;
     event.preventDefault();
     // In Commits, [ and ] move between the commits in the list; in Changes and Files, between files.
     if (commitsOpen) stepCommit(event.key === ']' ? 1 : -1);
@@ -769,8 +781,6 @@ export function CodeSection(props: CodeSectionProps) {
 
   // Narrow (beside the chat in a small window): the code takes the width and the tree opens over it.
   const mainView = commitsOpen ? 'commits' : commit.open ? 'commit' : finishOpen ? 'finish' : 'file';
-  const shownDiff = diff && selection && sameFile(diff.target, selection) ? diff.data : null;
-  const fileNotice = omittedNotice(shownDiff && (shownDiff.contentOmitted || shownDiff.diffOmitted) ? { content: shownDiff.contentOmitted, diff: shownDiff.diffOmitted } : undefined);
   const treeAsDrawer = narrow && (selection !== null || mainView !== 'file');
   const treeVisible = narrow ? !treeAsDrawer || drawerOpen : !treeHidden;
   const toggleTree = () => {
@@ -947,15 +957,60 @@ export function CodeSection(props: CodeSectionProps) {
   ) : tree;
   const fileName = selection?.file.split('/').at(-1) ?? '';
   const fileFolder = selection ? selection.file.slice(0, selection.file.length - fileName.length) : '';
+  // One scope feeds the tree, the tabs, the line above the open file and the count of repositories.
+  const scope = useMemo(() => buildRepoScope(repos, liveRepositories), [repos, liveRepositories]);
+  const labels = useMemo(() => tabLabels(tabs), [tabs]);
+  const repoParts = selection ? repoLineParts(selection.file, scope.find((repo) => repo.name === selection.repoName), selection.repoName) : { head: '', branch: '', tail: '' };
+  const selectionUnchanged = selection ? isUnchangedFile(selectedEntry?.type, diffTexts[fileKey(selection.repoName, selection.file)]) === true : false;
+  useEffect(() => {
+    if (!focusShownFile.current || !selection) return undefined;
+    focusShownFile.current = false;
+    const frame = requestAnimationFrame(() => {
+      const pane = sectionElement?.querySelector<HTMLElement>('[data-open-file][data-visible="true"]');
+      (pane?.querySelector<HTMLElement>('.monaco-editor textarea') ?? pane)?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [selection, sectionElement]);
+  // Back, with an unchanged file open that came from another file: close it and return there, rather than leaving Review.
+  const backStepRef = useRef<() => boolean>(() => false);
+  const onBackToChange = props.onBackToChange;
+  const reportedBack = useRef(false);
+  useLayoutEffect(() => {
+    const originOf = () => {
+      if (!selection || !selectionUnchanged || mainView !== 'file') return null;
+      const origin = cameFrom.current.get(fileKey(selection.repoName, selection.file));
+      // Only a diff is a place to go back to: a file opened from another file you were only reading leaves Review as Back always did
+      const from = origin ? tabs.find((entry) => fileKey(entry.repoName, entry.file) === origin) : undefined;
+      const fromEntry = from ? repos.find((repo) => repo.repoName === from.repoName)?.files.find((file) => file.file === from.file) : undefined;
+      return origin && from && !isUnchangedFile(fromEntry?.type, diffTexts[origin]) ? origin : null;
+    };
+    backStepRef.current = () => {
+      if (!selection || !originOf()) return false;
+      closeTab(selection);
+      return true;
+    };
+    const backs = originOf() !== null;
+    if (backs !== reportedBack.current) { reportedBack.current = backs; onBackToChange?.(backs); }
+  });
+  const registerBackStep = props.registerBackStep;
+  useEffect(() => {
+    registerBackStep?.(() => backStepRef.current());
+    return () => registerBackStep?.(null);
+  }, [registerBackStep]);
   const canReadRendered = selectedEntry && selectedEntry.type !== 'deleted' && selectedEntry.type !== 'unchanged'
     && inferKindFromPath(selectedEntry.file) === 'markdown';
 
+  const noticeEl = notice ? <ReferenceNotice notice={notice} editorLabel={editorLabel}
+            onChoose={(candidate) => { if (notice.kind === 'ambiguous') { setNotice(null); openReferenceTarget(workspace, candidate, notice.line, notice.opener, navigate); } }}
+            onSearch={(text) => { setMode('files'); if (narrow) setDrawerOpen(true); else setTreeHidden(false); changeQuery(text); }}
+            onOpenInEditor={(path) => openInVsCodeAtLine('', path, notice.line ?? 1, 1, defaultEditor)}
+            onDismiss={() => { invalidateReferenceIntent(); setNotice(null); }} /> : null;
   return (
     <section ref={setSectionElement} tabIndex={-1} aria-label="Workspace code" className="flex h-full min-h-0 min-w-0 flex-col bg-background outline-hidden">
       <div
         role="toolbar"
         aria-label="Review"
-        className="flex h-12 min-w-0 shrink-0 items-center gap-1 overflow-hidden border-b border-border bg-card px-2 @[34rem]:gap-2 @[34rem]:px-3 select-none"
+        className="flex min-h-12 min-w-0 shrink-0 flex-wrap items-center gap-x-1 gap-y-1 border-b border-border bg-card px-1.5 py-1 @[34rem]:gap-x-2 @[34rem]:px-3 @[30rem]:px-2 select-none"
       >
         {props.backAction}
         {props.breadcrumb}
@@ -965,15 +1020,15 @@ export function CodeSection(props: CodeSectionProps) {
         </Button>
         <div role="group" aria-label="Show" className="inline-flex h-8 shrink-0 items-center rounded-md bg-muted/60 p-0.5">
           <button type="button" aria-pressed={!commitsOpen && mode === 'changes'} onClick={() => switchMode('changes')}
-            className={cn('inline-flex h-7 items-center gap-1 whitespace-nowrap rounded px-1.5 @[36rem]:px-2 text-xs', !commitsOpen && mode === 'changes' ? 'bg-background font-medium text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground')}>
+            className={cn('inline-flex h-7 items-center gap-1 whitespace-nowrap rounded px-1 @[36rem]:px-2 text-xs', !commitsOpen && mode === 'changes' ? 'bg-background font-medium text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground')}>
             Not committed{changedFiles !== undefined && changedFiles > 0 ? <span className="hidden @[36rem]:inline tabular-nums text-muted-foreground">{changedFiles}</span> : null}
           </button>
           <button type="button" aria-pressed={commitsOpen} onClick={showCommits}
-            className={cn('inline-flex h-7 items-center whitespace-nowrap rounded px-1.5 @[36rem]:px-2 text-xs', commitsOpen ? 'bg-background font-medium text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground')}>
+            className={cn('inline-flex h-7 items-center whitespace-nowrap rounded px-1 @[36rem]:px-2 text-xs', commitsOpen ? 'bg-background font-medium text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground')}>
             Commits
           </button>
           <button type="button" aria-pressed={!commitsOpen && mode === 'files'} onClick={() => switchMode('files')}
-            className={cn('inline-flex h-7 items-center whitespace-nowrap rounded px-1.5 @[36rem]:px-2 text-xs', !commitsOpen && mode === 'files' ? 'bg-background font-medium text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground')}>
+            className={cn('inline-flex h-7 items-center whitespace-nowrap rounded px-1 @[36rem]:px-2 text-xs', !commitsOpen && mode === 'files' ? 'bg-background font-medium text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground')}>
             Repo files
           </button>
         </div>
@@ -983,7 +1038,8 @@ export function CodeSection(props: CodeSectionProps) {
           <Button size="sm" variant={mainView === 'commit' ? 'secondary' : 'outline'} disabled={changedFiles === 0} aria-pressed={mainView === 'commit'}
             aria-label="Review & commit" title="Review the changes and commit them" className="px-2 @[34rem]:px-2.5" {...activation}
             onClick={() => toggleForm('commit')}>
-            <GitCommitHorizontal className="hidden @[30rem]:block size-3.5" />{compactToolbar ? 'Commit' : 'Review & commit'}
+            {/* In a very narrow pane the button is its icon (the name and tooltip stay), so the bar keeps one row */}
+            <GitCommitHorizontal className="block @[30rem]:hidden @[40rem]:block size-3.5" /><span className="hidden @[30rem]:inline">{compactToolbar ? 'Commit' : 'Review & commit'}</span>
           </Button>
           {!compactToolbar && (
             <Button size="sm" variant={mainView === 'finish' ? 'secondary' : 'ghost'} aria-pressed={mainView === 'finish'} {...activation}
@@ -1012,7 +1068,7 @@ export function CodeSection(props: CodeSectionProps) {
             </MenuPopup>
           </Menu>
           </>)}
-          {props.panelActions && <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-border" />}
+          {props.panelActions && <span aria-hidden="true" className="mx-0.5 hidden h-4 w-px bg-border @[32rem]:block" />}
           {props.panelActions}
         </div>
       </div>
@@ -1023,6 +1079,8 @@ export function CodeSection(props: CodeSectionProps) {
         </p>
       )}
 
+      {/* With only the list on screen (a narrow panel, nothing open) the notice about a path being looked for sits above the list. */}
+      {narrow && !treeAsDrawer && noticeEl}
       <div className="relative flex min-h-0 min-w-0 flex-1">
         {treeVisible && !treeAsDrawer && (
           <>
@@ -1056,12 +1114,8 @@ export function CodeSection(props: CodeSectionProps) {
         )}
 
         {!(narrow && !treeAsDrawer) && (
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          {notice && <ReferenceNotice notice={notice} editorLabel={editorLabel}
-            onChoose={(candidate) => { if (notice.kind === 'ambiguous') { setNotice(null); openReferenceTarget(workspace, candidate, notice.line, notice.opener, navigate); } }}
-            onSearch={(text) => { setMode('files'); if (narrow) setDrawerOpen(true); else setTreeHidden(false); changeQuery(text); }}
-            onOpenInEditor={(path) => openInVsCodeAtLine('', path, notice.line ?? 1, 1, defaultEditor)}
-            onDismiss={() => { invalidateReferenceIntent(); setNotice(null); }} />}
+        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+          {noticeEl}
           {props.syncResults && ws.mode !== 'in-place' && (
             <ResultBanner title="Sync results" onDismiss={() => props.setSyncResults(null)}
               rows={props.syncResults.map((result) => ({ key: result.repoName, ok: result.success, text: result.success ? `Synced (${result.message})` : `Conflict: ${result.message}` }))} />
@@ -1091,8 +1145,49 @@ export function CodeSection(props: CodeSectionProps) {
             </div>
           )}
 
+          {!commitsOpen && (tabs.length > 0 || scope.length > 1) && (
+            <div data-testid="review-tabs" className="flex shrink-0 items-stretch border-b border-border bg-muted/20">
+              <div role="group" aria-label="Open files" className="flex min-w-0 flex-1 items-stretch overflow-x-auto [scrollbar-width:none]">
+                {tabs.map((tab, index) => {
+                  const current = sameFile(tab, selection) && mainView === 'file';
+                  const label = labels[index]!;
+                  return (
+                    <div key={fileKey(tab.repoName, tab.file)} data-open-tab={tab.file} data-open-tab-repo={tab.repoName}
+                      className={cn('relative flex shrink-0 items-stretch border-r border-border', current ? 'bg-background' : 'hover:bg-accent/50')}>
+                      {current && <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 bg-primary" />}
+                      <button type="button" aria-current={current ? 'true' : undefined} title={label.title}
+                        className="flex min-h-10 max-w-44 min-w-0 flex-col items-start justify-center px-2.5 py-1 text-left outline-none focus-visible:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                        onClick={() => openFile(tab)}>
+                        <span className="max-w-full truncate text-xs leading-4 text-muted-foreground">{label.repo}</span>
+                        <span className={cn('max-w-full truncate text-xs leading-4', current ? 'font-medium text-foreground' : 'text-foreground/80')}>{label.name}</span>
+                      </button>
+                      <button type="button" aria-label={`Close ${label.name} from ${label.repo}`} title="Close this tab"
+                        className="my-auto mr-1 grid size-6 shrink-0 place-items-center rounded text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                        onClick={() => closeTab(tab)}>
+                        <X className="size-3" aria-hidden="true" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+              {scope.length > 1 && (
+                <button type="button" data-testid="review-repo-count" aria-expanded={reposOpen} aria-controls="review-repos"
+                  className="shrink-0 border-l border-border px-2.5 text-xs text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                  onClick={() => setReposOpen((value) => !value)}>
+                  {repoCountText(scope.length)}
+                </button>
+              )}
+            </div>
+          )}
+          {!commitsOpen && reposOpen && scope.length > 1 && (
+            <ul id="review-repos" aria-label="Repositories shown" className="shrink-0 space-y-0.5 border-b border-border bg-muted/10 px-3 py-1.5 text-xs">
+              {scope.map((repo) => <li key={repo.name} className="truncate" title={repoDescription(repo)}><span className="font-medium text-foreground">{repo.name}</span><span className="text-muted-foreground">{repoDescription(repo).slice(repo.name.length)}</span></li>)}
+            </ul>
+          )}
           {mainView === 'commits' ? (
             <CommitsMain
+              // A commit asked for again (the card, a marker) opens fresh, at its top: Review stays mounted while closed, so it would keep the old place
+              key={revealCommitSeq}
               workspace={workspace}
               commit={commits.commit}
               detail={commitDetail}
@@ -1126,14 +1221,30 @@ export function CodeSection(props: CodeSectionProps) {
             <div className="min-h-0 flex-1 overflow-auto p-3" onPointerDownCapture={supersedeReference} onKeyDownCapture={supersedeReference} onInputCapture={supersedeReference}>
               <FinishPanel ws={ws} onClose={() => setFinishOpen(false)} onGitChanged={gitChanged} />
             </div>
-          ) : !selection ? (
-            <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground">
-              <FileCode className="size-8 opacity-35" aria-hidden="true" />
-              <p className="text-xs">Choose a file to see its code and what changed.</p>
-              <p className="text-[11px]">Paths in the chat open here. <kbd className="font-mono">Alt+↓</kbd> steps through files, <kbd className="font-mono">/</kbd> filters them.</p>
-            </div>
-          ) : (
-            <>
+          ) : null}
+          {/* The open files stay mounted, one over another, whatever the main view: going back to one finds its place as it was left. */}
+          <div className={cn('flex min-h-0 min-w-0 flex-1 flex-col', mainView !== 'file' && 'invisible absolute inset-0 pointer-events-none')} inert={mainView !== 'file' ? true : undefined}>
+            {!selection ? (
+              <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground">
+                <FileCode className="size-8 opacity-35" aria-hidden="true" />
+                <p className="text-xs">Choose a file to see its code and what changed.</p>
+                <p className="text-xs">Paths in the chat open here. <kbd className="font-mono">Alt+↓</kbd> steps through files, <kbd className="font-mono">/</kbd> filters them.</p>
+              </div>
+            ) : (
+              <>
+              {/* Which file, in which repository, going to which branch, in which worktree: one line, from the same scope as the tree and the tabs. */}
+              <div className="flex h-7 shrink-0 items-center gap-2 border-b border-border/60 px-2.5">
+                {/* The file, the repository and "worktree" are never cut; the branch name is the part that gives way, its whole name in the tooltip. */}
+                <span data-testid="review-repo-line" className="flex min-w-0 flex-1 whitespace-pre text-xs">
+                  <span className="shrink-0 font-medium text-foreground">{fileName}</span>
+                  <span className={cn('text-muted-foreground', repoParts.branch ? 'shrink-0' : 'min-w-0 truncate')}>{repoParts.head.slice(fileName.length)}</span>
+                  {repoParts.branch && <span className="min-w-0 truncate text-muted-foreground" title={repoParts.branch}>{repoParts.branch}</span>}
+                  {repoParts.tail && <span className="shrink-0 text-muted-foreground">{repoParts.tail}</span>}
+                </span>
+                {selectionUnchanged && (
+                  <span data-testid="review-not-changed" title="No uncommitted change in this file. It is open to read." className="shrink-0 rounded border border-border px-1.5 text-xs text-muted-foreground">Not changed</span>
+                )}
+              </div>
               <div className="flex h-8 shrink-0 items-center gap-1 border-b border-border pl-2.5 pr-1">
                 <p className="min-w-0 flex-1 truncate text-xs" title={`${selection.repoName}/${selection.file}`}>
                   <span className="text-muted-foreground">{repos.length > 1 ? `${selection.repoName}/` : ''}{fileFolder}</span>
@@ -1168,61 +1279,33 @@ export function CodeSection(props: CodeSectionProps) {
                   <ExternalLink className="size-3.5" />
                 </Button>
               </div>
-              <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-                {diffError ? (
-                  <p role="alert" className="p-3 text-xs text-destructive">
-                    {diffError} <button type="button" className="underline" onClick={() => setRevision((value) => value + 1)}>Retry</button>
-                  </p>
-                ) : !shownDiff ? (
-                  <p role="status" className="flex items-center gap-1.5 p-3 text-xs text-muted-foreground"><Loader2 className="size-3 animate-spin" aria-hidden="true" />Opening {fileName}…</p>
-                ) : (
-                  <>
-                    {fileNotice && <p role="note" className="shrink-0 border-b border-border bg-muted/30 px-3 py-1.5 text-[11px] text-muted-foreground">{fileNotice}</p>}
-                    {shownDiff.diff && !shownDiff.diffOmitted && !selection.lineNoteId ? (
-                      <DiffErrorBoundary key={`${workspace}/${selection.repoName}/${selection.file}`} filePath={selection.file} fallbackContent={shownDiff.diff}>
-                        <PluggableDiffViewer
-                          filePath={selection.file}
-                          repoName={selection.repoName}
-                          repoPath={selection.repoPath}
-                          patchText={shownDiff.diff}
-                          fullFileContent={shownDiff.fileContent}
-                          fullOriginalContent={shownDiff.originalContent}
-                          preExtractedSymbols={shownDiff.symbols}
-                          defaultEditor={defaultEditor}
-                          viewMode={viewMode}
-                          onToggleViewMode={() => setUserViewMode(viewMode === 'side-by-side' ? 'unified' : 'side-by-side')}
-                          initialTargetLine={selection.line}
-                          fillContainer
-                          onOpenFile={openDefinition}
-                          onSelectSymbol={(symbol) => openDefinition(symbol.repoName, symbol.filePath, symbol.lineNumber)}
-                          onNextFile={currentIndex >= 0 && currentIndex < ordered.length - 1 ? () => step(1) : undefined}
-                          onPrevFile={currentIndex > 0 ? () => step(-1) : undefined}
-                          showToast={showToast}
-                          onRequestRefine={async (hunk, feedback) => {
-                            const where = `${selection.repoName}/${selection.file} at line ${hunk.startLineModified}`;
-                            // The session gets one short line to send; the clipboard keeps the whole hunk
-                            if (props.onAskAI && await props.onAskAI(`Regarding ${where}: ${feedback} `)) return;
-                            const prompt = [`Regarding ${where}.`, feedback, 'Selected diff hunk:', hunk.patchHeader, ...hunk.lines].join('\n');
-                            if (!await safeCopyToClipboard(prompt)) throw new Error('Could not copy the request. Check clipboard permissions.');
-                            showToast?.(props.onAskAI ? 'No AI session is open to take it, so the request is copied. Paste it into a session.' : 'Request copied. Paste it into the CLI chat.', props.onAskAI ? 'info' : 'success');
-                          }}
-                        />
-                      </DiffErrorBoundary>
-                    ) : shownDiff.fileContent !== undefined ? (
-                      <div className="min-h-0 flex-1">
-                        <Suspense fallback={<p role="status" className="p-3 text-xs text-muted-foreground">Opening the viewer…</p>}>
-                          <MonacoFileViewer filePath={selection.file} repoName={selection.repoName} repoPath={selection.repoPath}
-                            notesWorkspaceId={workspace} active={active} openNoteId={selection.lineNoteId} onAskInCLI={props.onAskInCLI} content={shownDiff.fileContent} targetLine={selection.line} jumpKey={selection.jump} onOpenFile={openDefinition} />
-                        </Suspense>
-                      </div>
-                    ) : !fileNotice ? (
-                      <p className="p-3 text-xs text-muted-foreground">This file is empty.</p>
-                    ) : null}
-                  </>
-                )}
-              </div>
-            </>
-          )}
+              </>
+            )}
+            <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+              {tabs.map((tab) => (
+                <OpenFilePane
+                  key={fileKey(tab.repoName, tab.file)}
+                  base={base}
+                  workspace={workspace}
+                  file={tab}
+                  visible={sameFile(tab, selection) && mainView === 'file'}
+                  active={active}
+                  version={versionOf(tab)}
+                  defaultEditor={defaultEditor}
+                  viewMode={viewMode}
+                  onToggleViewMode={() => setUserViewMode(viewMode === 'side-by-side' ? 'unified' : 'side-by-side')}
+                  onNextFile={currentIndex >= 0 && currentIndex < ordered.length - 1 ? () => step(1) : undefined}
+                  onPrevFile={currentIndex > 0 ? () => step(-1) : undefined}
+                  onOpenDefinition={openDefinition}
+                  onAskAI={props.onAskAI}
+                  onAskInCLI={props.onAskInCLI}
+                  showToast={showToast}
+                  onDiff={reportDiff}
+                  onRetry={() => setRevision((value) => value + 1)}
+                />
+              ))}
+            </div>
+          </div>
         </div>
         )}
       </div>
