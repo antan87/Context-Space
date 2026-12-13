@@ -591,6 +591,27 @@ describe('MCP tools', () => {
     expect(content.hasCollisions).toBe(false);
   });
 
+  it.each(['review', 'readonly'] as const)('only runs saved checks under a %s ceiling', async (roleCeiling) => {
+    const tool = findTool('verify_workspace')!;
+    const ctx = { config: mockConfig, workspacePath: '/dev/workspaces/feat-test', roleCeiling };
+    for (const args of [{ command: 'custom-check' }, { filter: 'test.ts' }, { filter: '' }]) {
+      const result = await tool.handler(args, ctx);
+      expect(result).toMatchObject({
+        isError: true,
+        content: [{ text: expect.stringMatching(/only runs saved checks.*Omit command and filter/i) }],
+      });
+    }
+    expect(verifyCore.verifyWorkspace).not.toHaveBeenCalled();
+
+    vi.mocked(workspace.loadFeatureConfig).mockResolvedValue({ id: 'feat-test' } as any);
+    vi.mocked(verifyCore.verifyWorkspace).mockResolvedValue({ overallStatus: 'pass' } as any);
+    const result = await tool.handler({ repoName: 'api' }, ctx);
+    expect(result.isError).toBeFalsy();
+    expect(verifyCore.verifyWorkspace).toHaveBeenCalledWith(ctx.workspacePath, expect.objectContaining({
+      repoName: 'api', command: undefined, filter: undefined,
+    }));
+  });
+
   it('executes verify_workspace tool handler successfully', async () => {
     const tool = findTool('verify_workspace');
     expect(tool).toBeDefined();
@@ -618,7 +639,7 @@ describe('MCP tools', () => {
     });
 
     const result = await tool!.handler(
-      { filter: 'test.ts' },
+      { filter: 'test.ts', command: 'npm test' },
       { config: mockConfig, workspacePath: '/dev/workspaces/feat-test' },
     );
 

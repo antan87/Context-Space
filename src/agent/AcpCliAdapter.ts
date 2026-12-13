@@ -4,8 +4,11 @@ import { EventEmitter } from 'node:events';
 import { Readable, Writable } from 'node:stream';
 
 import { killTree } from './CliAdapterBase.js';
-import type { AgentHarness } from './ProviderRegistry.js';
+import type { AgentExecutionProfile, AgentHarness } from './ProviderRegistry.js';
 import type { AgentSession } from './session.js';
+import type { AgentRole } from '../mcp/tools.js';
+import { acpMcpProcessEnv, acpMcpSessionMeta, getAcpMcpServer } from './acp-mcp-config.js';
+import { checkAntigravityReviewRegistrations } from './antigravity-mcp.js';
 import type { NormalizedUsage, NormalizedRemainingQuota } from '../harness/types.js';
 import { BRAND_NAME } from '../core/constants.js';
 
@@ -31,6 +34,7 @@ export interface AcpTransportOptions {
   client: acp.Client;
   /** The AI tool's name, given to it as CTXSPACE_HARNESS so `ctxspace plan` records which tool made a change. */
   harness?: string;
+  mcpRole?: AgentRole;
 }
 
 export type AcpTransportFactory = (options: AcpTransportOptions) => AcpTransport;
@@ -40,6 +44,8 @@ export interface AcpCliAdapterOptions {
   args: string[];
   label: string;
   harness?: string;
+  /** Existing integrations that deliberately provide no MCP surface can opt out. */
+  contextSpaceMcp?: false;
   loginCommand?: string;
   validateSessionId?: (id: string) => boolean;
   transportFactory?: AcpTransportFactory;
@@ -146,7 +152,12 @@ class FluentAcpConnection implements AcpConnection {
 export function createAcpTransport(options: AcpTransportOptions): AcpTransport {
   const child = spawn(options.executable, options.args, {
     cwd: options.cwd,
-    env: { ...process.env, FORCE_COLOR: '0', ...(options.harness ? { CTXSPACE_HARNESS: options.harness } : {}) },
+    env: {
+      ...process.env,
+      FORCE_COLOR: '0',
+      ...(options.harness ? { CTXSPACE_HARNESS: options.harness } : {}),
+      ...(options.mcpRole ? acpMcpProcessEnv(options.harness, options.mcpRole) : {}),
+    },
     detached: process.platform !== 'win32',
     // npm installs expose a .cmd shim on Windows. All argv here is provider
     // configuration; user prompts and session ids travel inside ACP JSON.
@@ -277,7 +288,11 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
     this.transportFactory = options.transportFactory ?? createAcpTransport;
   }
 
-  public async start(cwd: string, session?: AgentSession): Promise<void> {
+  public async start(
+    cwd: string,
+    session?: AgentSession,
+    executionProfile: AgentExecutionProfile = 'review',
+  ): Promise<void> {
     this.stopTransport(false);
     this.stopped = false;
     this.stopPromise = null;
@@ -291,14 +306,30 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
     this.turnProducedMessage = false;
 
     const generation = ++this.generation;
-    this.ready = this.connect(cwd, session, generation).catch((error) => {
+    const role = executionProfile === 'workspace-write' ? 'developer' : 'review';
+    this.ready = this.connect(cwd, session, generation, role).catch((error) => {
       if (!this.stopped && this.generation === generation) this.reportConnectionFailure(error);
     });
     await this.ready;
   }
 
-  private async connect(cwd: string, requestedSession: AgentSession | undefined, generation: number): Promise<void> {
+  private async connect(
+    cwd: string,
+    requestedSession: AgentSession | undefined,
+    generation: number,
+    role: AgentRole,
+  ): Promise<void> {
     const replaced = () => this.generation !== generation || this.stopped;
+    const mcpRole = this.options.contextSpaceMcp === false ? undefined : role;
+    if (this.options.harness === 'antigravity' && role === 'review') {
+      await checkAntigravityReviewRegistrations(this.options.executable, cwd);
+      if (replaced()) return;
+    }
+    const sessionConfig = {
+      cwd,
+      mcpServers: mcpRole ? [getAcpMcpServer(cwd, mcpRole)] : [],
+      ...(mcpRole ? acpMcpSessionMeta(this.options.harness) : {}),
+    };
     // The transport this client belongs to; a request from any other (an old or closing one) is refused.
     let own: AcpTransport | null = null;
     const client: acp.Client = {
@@ -331,6 +362,7 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
       cwd,
       client,
       ...(this.options.harness ? { harness: this.options.harness } : {}),
+      ...(mcpRole ? { mcpRole } : {}),
     });
     this.transport = transport;
     own = transport;
@@ -369,8 +401,7 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
         try {
           await withTimeout(transport.connection.loadSession({
             sessionId: requestedSession.id,
-            cwd,
-            mcpServers: [],
+            ...sessionConfig,
           }), 10_000, `${this.options.label} session resume`);
         } finally {
           if (!replaced()) {
@@ -388,7 +419,7 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
 
     if (!this.sessionId) {
       const created = await withTimeout(
-        transport.connection.newSession({ cwd, mcpServers: [] }),
+        transport.connection.newSession(sessionConfig),
         10_000,
         `${this.options.label} session creation`,
       );

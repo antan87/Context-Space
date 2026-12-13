@@ -15,11 +15,14 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
   .onRequest(acp.methods.agent.session.new, () => ({ sessionId: SESSION_ID }))
   .onRequest(acp.methods.agent.session.load, () => ({}))
   .onRequest(acp.methods.agent.session.prompt, async ({ params, client }) => {
+    const text = params.prompt[0]?.text === 'argv'
+      ? JSON.stringify(process.argv.slice(2))
+      : 'real ACP response';
     await client.notify(acp.methods.client.session.update, {
       sessionId: params.sessionId,
       update: {
         sessionUpdate: 'agent_message_chunk',
-        content: { type: 'text', text: 'real ACP response' },
+        content: { type: 'text', text },
       },
     });
     return { stopReason: 'end_turn' };

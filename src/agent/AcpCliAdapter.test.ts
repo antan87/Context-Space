@@ -1,8 +1,12 @@
 import type * as acp from '@agentclientprotocol/sdk';
 import type { ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it, vi } from 'vitest';
+import { execa } from 'execa';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   AcpCliAdapter,
@@ -16,6 +20,10 @@ import {
 } from './AcpCliAdapter.js';
 import type { NormalizedUsage, NormalizedRemainingQuota } from '../harness/types.js';
 import { buildCopilotAcpArgs, CopilotAcpAdapter } from './CopilotAcpAdapter.js';
+import { getLocalMcpServerConfig } from './mcp-config.js';
+import { MCP_ROLE_CEILING_CAPABILITY, MCP_ROLE_CEILING_ENV } from '../core/constants.js';
+
+vi.mock('execa', { spy: true });
 
 const SESSION_ID = '123e4567-e89b-12d3-a456-426614174000';
 
@@ -103,6 +111,145 @@ describe('read-only ACP permissions', () => {
   });
 });
 
+describe('Antigravity ACP', () => {
+  let home: string;
+  let registry: string;
+
+  beforeEach(() => {
+    home = mkdtempSync(path.join(tmpdir(), 'acp-agy-'));
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('USERPROFILE', home);
+    registry = path.join(home, '.gemini', 'config', 'mcp_config.json');
+    mkdirSync(path.dirname(registry), { recursive: true });
+    vi.mocked(execa).mockResolvedValue({ stdout: '[]' } as Awaited<ReturnType<typeof execa>>);
+  });
+
+  afterEach(() => {
+    vi.mocked(execa).mockReset();
+    vi.unstubAllEnvs();
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  function writeRegistration(ceilingAware: boolean, env?: Record<string, string>, file = registry, name = 'contextspace-mcp') {
+    // A stdio server fixture only responds to MCP initialize. The capability
+    // comes from the child process environment, as in the production server.
+    const script = `
+      const readline = require('node:readline');
+      readline.createInterface({ input: process.stdin }).on('line', line => {
+        const request = JSON.parse(line);
+        if (request.method !== 'initialize') return;
+        const capabilities = ${ceilingAware}
+          ? { experimental: { '${MCP_ROLE_CEILING_CAPABILITY}': { role: process.env.${MCP_ROLE_CEILING_ENV} } } }
+          : {};
+        console.log(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: {
+          capabilities, protocolVersion: request.params.protocolVersion,
+          serverInfo: { name: 'contextspace-mcp', version: 'test' },
+        } }));
+      });
+    `;
+    mkdirSync(path.dirname(file), { recursive: true });
+    // A renamed entry is recognised by the package.json above its entry script.
+    mkdirSync(path.join(home, 'engine', 'dist'), { recursive: true });
+    writeFileSync(path.join(home, 'engine', 'package.json'), JSON.stringify({ name: '@mrpatronz/nexusflow', version: '9.9.9' }));
+    writeFileSync(file, JSON.stringify({
+      // Extra args after -e only reach process.argv; they make a renamed entry
+      // look like a real ContextSpace launch (entry script, then `mcp run`).
+      mcpServers: { [name]: { command: process.execPath, args: ['-e', script, path.join(home, 'engine', 'dist', 'index.js'), 'mcp', 'run'], env } },
+    }));
+  }
+
+  function makeAntigravity(transportFactory?: AcpTransportFactory) {
+    const harness = new AcpCliAdapter({
+      executable: process.execPath,
+      args: [fileURLToPath(new URL('./fixtures/fake-acp-agent.mjs', import.meta.url)), 'acp'],
+      label: 'Antigravity',
+      harness: 'antigravity',
+      transportFactory,
+    });
+    const error = vi.fn();
+    harness.on('error', error);
+    return { harness, error };
+  }
+
+  it.each(['missing registry', 'unrelated server'])('starts a reviewer with no ContextSpace registration (%s) and passes no profile argument', async (scenario) => {
+    if (scenario === 'unrelated server') {
+      writeFileSync(registry, JSON.stringify({ mcpServers: { external: { command: 'external-test-only' } } }));
+    }
+    const { harness, error } = makeAntigravity();
+    const output = vi.fn();
+    harness.on('data', output);
+    try {
+      await harness.start(home);
+      await harness.send('argv');
+      expect(error).not.toHaveBeenCalled();
+      expect(output).toHaveBeenCalledWith('["acp"]');
+    } finally {
+      await harness.stop();
+    }
+  });
+
+  it('starts a reviewer with a ceiling-aware registration', async () => {
+    writeRegistration(true);
+    const connection = makeConnection();
+    const { harness, error } = makeAntigravity(() => ({
+      process: new FakeChild() as unknown as ChildProcess, connection,
+    }));
+    try {
+      await harness.start(home);
+      expect(error).not.toHaveBeenCalled();
+      expect(connection.newSession).toHaveBeenCalledOnce();
+    } finally {
+      await harness.stop();
+    }
+  });
+
+  it.each(['old server', 'ceiling override', 'invalid registry', 'workspace alias', 'plugin server'])(
+    'refuses a reviewer with an unverified registration (%s)',
+    async (issue) => {
+      if (issue === 'old server') writeRegistration(false);
+      if (issue === 'ceiling override') writeRegistration(true, { [MCP_ROLE_CEILING_ENV]: 'developer' });
+      if (issue === 'invalid registry') writeFileSync(registry, '{');
+      if (issue === 'workspace alias') {
+        writeRegistration(false, undefined, path.join(home, '.agents', 'mcp_config.json'), 'alias');
+      }
+      if (issue === 'plugin server') {
+        const plugin = path.join(home, 'plugin');
+        writeRegistration(false, undefined, path.join(plugin, 'mcp_config.json'));
+        vi.mocked(execa).mockResolvedValueOnce({
+          stdout: JSON.stringify([{ enabled: true, path: plugin }]),
+        } as Awaited<ReturnType<typeof execa>>);
+      }
+      const factory = vi.fn();
+      const { harness, error } = makeAntigravity(factory);
+      try {
+        await harness.start(home, { id: SESSION_ID, resume: true });
+        expect(factory).not.toHaveBeenCalled();
+        expect(error).toHaveBeenCalledExactlyOnceWith(new Error(
+          'Antigravity failed: Update ContextSpace and replace its Antigravity MCP registration with the current ctxspace mcp run command, then try the reviewer again.',
+        ));
+      } finally {
+        await harness.stop();
+      }
+    },
+  );
+
+  it('starts a builder with an old registration', async () => {
+    writeRegistration(false);
+    const connection = makeConnection();
+    const { harness, error } = makeAntigravity(() => ({
+      process: new FakeChild() as unknown as ChildProcess, connection,
+    }));
+    try {
+      await harness.start(home, undefined, 'workspace-write');
+      expect(error).not.toHaveBeenCalled();
+      expect(connection.newSession).toHaveBeenCalledOnce();
+      expect(execa).not.toHaveBeenCalled();
+    } finally {
+      await harness.stop();
+    }
+  });
+});
+
 describe('AcpCliAdapter', () => {
   it('exchanges a streamed turn with a real ACP subprocess', async () => {
     const fixturePath = fileURLToPath(new URL('./fixtures/fake-acp-agent.mjs', import.meta.url));
@@ -149,7 +296,15 @@ describe('AcpCliAdapter', () => {
 
     expect(sessions).toEqual([SESSION_ID]);
     expect(output).toEqual(['Hello from Copilot']);
-    expect(connection.newSession).toHaveBeenCalledWith({ cwd: 'C:\\workspace', mcpServers: [] });
+    expect(connection.newSession).toHaveBeenCalledWith({
+      cwd: 'C:\\workspace',
+      mcpServers: [{
+        name: 'contextspace-session',
+        ...getLocalMcpServerConfig('C:\\workspace', 'review'),
+        env: expect.arrayContaining([{ name: MCP_ROLE_CEILING_ENV, value: 'review' }]),
+      }],
+    });
+    expect(fixture.factory).toHaveBeenCalledWith(expect.objectContaining({ mcpRole: 'review' }));
     expect(connection.prompt).toHaveBeenCalledWith({
       sessionId: SESSION_ID,
       prompt: [{ type: 'text', text: 'Explain this repo' }],
@@ -174,15 +329,20 @@ describe('AcpCliAdapter', () => {
     const output: string[] = [];
     fixture.harness.on('data', (text) => output.push(text));
 
-    const start = fixture.harness.start('C:\\workspace', { id: SESSION_ID, resume: true });
+    const start = fixture.harness.start('C:\\workspace', { id: SESSION_ID, resume: true }, 'workspace-write');
     client = fixture.getClient();
     await start;
 
     expect(connection.loadSession).toHaveBeenCalledWith({
       sessionId: SESSION_ID,
       cwd: 'C:\\workspace',
-      mcpServers: [],
+      mcpServers: [{
+        name: 'contextspace-session',
+        ...getLocalMcpServerConfig('C:\\workspace', 'developer'),
+        env: expect.arrayContaining([{ name: MCP_ROLE_CEILING_ENV, value: 'developer' }]),
+      }],
     });
+    expect(fixture.factory).toHaveBeenCalledWith(expect.objectContaining({ mcpRole: 'developer' }));
     expect(connection.newSession).not.toHaveBeenCalled();
     expect(output).toEqual([]);
   });

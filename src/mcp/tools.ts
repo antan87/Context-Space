@@ -75,6 +75,7 @@ export interface ToolContext {
   workspacePath: string;
   /** The workspace this server was started for (`mcp run <path>`), if any. */
   boundWorkspacePath?: string;
+  roleCeiling?: AgentRole;
 }
 
 /** MCP tool call result. */
@@ -1321,6 +1322,10 @@ export const tools: NexusFlowTool[] = [
       },
     },
     handler: async (args, ctx) => {
+      if ((ctx.roleCeiling === 'review' || ctx.roleCeiling === 'readonly')
+        && (Object.hasOwn(args, 'command') || Object.hasOwn(args, 'filter'))) {
+        return errorResult('verify_workspace only runs saved checks under a review or readonly ceiling. Omit command and filter.');
+      }
       try {
         await requireWorkspace(ctx);
         const report = await verifyWorkspace(ctx.workspacePath, {
@@ -1533,25 +1538,27 @@ export const ROLE_TOOL_PERMISSIONS: Record<AgentRole, string[]> = {
   full: ['*'],
 };
 
+function roleAllowsTool(role: AgentRole | undefined, name: string): boolean {
+  if (name === 'read_workroom' && role !== 'readonly' && role !== 'review') return false;
+  if (!role) return true;
+  const permitted = ROLE_TOOL_PERMISSIONS[role];
+  return permitted.includes('*') || permitted.includes(name);
+}
+
 /** Returns the tools enabled for the given config and role/surface filters. */
 export function enabledTools(
   config: NexusFlowConfig,
   role?: AgentRole | string,
   allowList?: string[],
   denyList?: string[],
+  ceiling?: AgentRole,
 ): NexusFlowTool[] {
   if (role !== undefined && !isAgentRole(role)) return [];
   return tools.filter((t) => {
     if (t.enabled && !t.enabled(config)) return false;
-    if (t.name === 'read_workroom' && role !== 'readonly' && role !== 'review') return false;
+    if (!roleAllowsTool(role, t.name) || (ceiling && !roleAllowsTool(ceiling, t.name))) return false;
     if (denyList && denyList.includes(t.name)) return false;
     if (allowList && allowList.length > 0 && !allowList.includes(t.name) && !allowList.includes('*')) return false;
-    if (role && ROLE_TOOL_PERMISSIONS[role]) {
-      const permitted = ROLE_TOOL_PERMISSIONS[role];
-      if (!permitted.includes('*') && !permitted.includes(t.name)) {
-        return false;
-      }
-    }
     return true;
   });
 }

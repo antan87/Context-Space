@@ -23,7 +23,7 @@ export function getLocalCliEntry(distIndexOverride?: string): string {
 
   if (!fs.existsSync(distIndex)) {
     throw new Error(
-      `${BRAND_NAME} CLI entrypoint not found at ${distIndex}. Run "npm run build" to compile before starting SDK sessions.`,
+      `${BRAND_NAME} CLI entrypoint not found at ${distIndex}. Run "npm run build:backend" before starting agent sessions.`,
     );
   }
 
@@ -31,7 +31,7 @@ export function getLocalCliEntry(distIndexOverride?: string): string {
 }
 
 /**
- * Constructs a local MCP server configuration object for Claude or Codex harnesses.
+ * Constructs a local MCP server configuration for an agent session.
  */
 export function getLocalMcpServerConfig(
   workspacePath: string,

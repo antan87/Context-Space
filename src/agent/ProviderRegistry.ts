@@ -63,7 +63,7 @@ export interface ToolApprovalRequest {
 }
 
 export interface AgentHarness extends NodeJS.EventEmitter {
-  start(cwd: string, session?: AgentSession): Promise<void>;
+  start(cwd: string, session?: AgentSession, executionProfile?: AgentExecutionProfile): Promise<void>;
   send(data: string, executionProfile?: AgentExecutionProfile): Promise<void>;
   stop(): void | Promise<void>;
   respondToApproval?(requestId: string, decision: 'allow' | 'deny', message?: string): void;
