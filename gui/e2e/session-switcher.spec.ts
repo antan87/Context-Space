@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { test, expect } from './fixtures';
+import { test, expect, rememberTerminalChoices } from './fixtures';
 import { planFile } from './planData';
 
 /**
@@ -18,6 +18,7 @@ test.use({ workspacesData: [names.map(workspace), { option: true }], viewport: {
 let sentToShell: string[] = [];
 
 test.beforeEach(async ({ page }) => {
+  await rememberTerminalChoices(page, [...names, 'long']);
   sentToShell = [];
   await page.route('**/api/terminals/bootstrap', (route) => route.fulfill({ json: { token: 'test-token', expiresAt: Date.now() + 300_000 } }));
   await page.route('**/api/terminals/*/status', (route) => {
@@ -252,4 +253,11 @@ test.describe('a session with a long name', () => {
     await session(page, 'long').hover();
     expect(await clipped()).toBe(false);
   });
+});
+
+test('opens the workspace conversation when no terminal was chosen', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('contextspace_floating_chat_state_v1', '{}'));
+  await page.goto('/#/workspaces/alpha/chat');
+  await expect(page.getByRole('region', { name: 'Conversation', exact: true })).toBeVisible();
+  await expect(page.locator('.xterm')).toHaveCount(0);
 });

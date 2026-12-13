@@ -1,4 +1,4 @@
-import { test, expect } from './fixtures';
+import { test, expect, chooseTerminal } from './fixtures';
 import type { Page } from '@playwright/test';
 import { board, minutesAgo, PING, stepIntoArea, STREAM_HEAD, workspace, workspaceNav, showStoryCard } from './boardHelpers';
 import { boardFile, boardFileCard, boardNote, checkpoint, planFile, step, whatsNew } from './planData';
@@ -465,6 +465,7 @@ test('Ask AI under 1000 px lands in chat with Review closed and Back returns to 
   // Under 1000 px: Ask AI navigates to /chat, closes Review without popping /chat, and Back returns to Board
   await page.setViewportSize({ width: 850, height: 700 });
   await page.goto('/#/workspaces/demo/chat');
+  await chooseTerminal(page);
   await expect(page.getByTestId('terminal-pane')).toBeVisible();
   await expect(page.getByTestId('terminal-pane').getByTestId('terminal-state')).toHaveText('Running');
   await workspaceNav(page).getByRole('link', { name: 'Board' }).click();
@@ -480,11 +481,12 @@ test('Ask AI under 1000 px lands in chat with Review closed and Back returns to 
   await dialog.getByRole('textbox').fill('make it shorter');
   await dialog.getByRole('button', { name: 'Send to AI' }).click();
 
-  await expect.poll(() => typed.join('')).toContain('make it shorter');
+  const draft = page.getByRole('textbox', { name: 'Draft for a new conversation' });
+  await expect(draft).toHaveValue(/make it shorter/);
   await page.waitForTimeout(250);
   await expect(page).toHaveURL(/#\/workspaces\/demo\/chat$/);
   await expect(win).toBeHidden();
-  await expect(page.getByTestId('terminal-pane')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Conversation', exact: true })).toBeVisible();
 
   await page.goBack();
   await expect(page).toHaveURL(/#\/workspaces\/demo\/board$/);
@@ -492,13 +494,13 @@ test('Ask AI under 1000 px lands in chat with Review closed and Back returns to 
   await page.goForward();
   await expect(page).toHaveURL(/#\/workspaces\/demo\/chat$/);
 
-  // >= 1000 px (chat beside): Ask AI keeps Split on Board, closes Review, and sends to terminal
+  // >= 1000 px (chat beside): Ask AI keeps Split on Board, closes Review, and shows the draft
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/#/workspaces/demo/overview');
   await workspaceNav(page).getByRole('link', { name: 'Board' }).click();
   await expect(page).toHaveURL(/#\/workspaces\/demo\/board$/);
   await page.getByTestId('view-mode-split').click();
-  await expect(page.getByTestId('terminal-pane').getByTestId('terminal-state')).toHaveText('Running');
+  await expect(page.getByRole('region', { name: 'Conversation', exact: true })).toBeVisible();
   const idxBeforeReview = await page.evaluate(() => window.history.state?.idx);
 
   await page.getByTestId('board-code-button').click();
@@ -516,10 +518,11 @@ test('Ask AI under 1000 px lands in chat with Review closed and Back returns to 
   await dialog.getByRole('textbox').fill('keep beside');
   await dialog.getByRole('button', { name: 'Send to AI' }).click();
 
-  await expect.poll(() => typed.join('')).toContain('keep beside');
+  await expect(draft).toHaveValue(/keep beside/);
+  expect(typed).toEqual([]);
   await expect(win).toBeHidden();
   await expect(page).toHaveURL(/#\/workspaces\/demo\/board$/);
-  await expect(page.getByTestId('terminal-pane')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Conversation', exact: true })).toBeVisible();
   await expect(page.getByTestId('board-code-button')).not.toBeFocused();
   await expect.poll(() => page.evaluate(() => ({
     idx: window.history.state?.idx,

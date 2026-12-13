@@ -1,0 +1,99 @@
+import type { Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
+import { streamSSE } from 'hono/streaming';
+import { ArchivedWorkspaceError, assertWorkspaceActive } from '../core/archive-guard.js';
+import { loadWorkspaceManifest } from '../core/workspace.js';
+import { dashboardSessionAccess, hasDashboardSession, trustedDashboardRequest } from '../terminal/routes.js';
+import { ConversationError, Conversations } from '../agent/conversations.js';
+
+const route = '/api/workspace/:id/conversation';
+const maxMessageLength = 100_000;
+
+export function registerConversationRoutes(
+  app: Hono,
+  resolveWorkspace: (id: string) => Promise<string | null>,
+  conversations: Conversations,
+  access = dashboardSessionAccess,
+): void {
+  app.use(route, async (c, next) => {
+    c.header('Cache-Control', 'no-store');
+    if (!trustedDashboardRequest(c) || !hasDashboardSession(c, access)) {
+      return c.json({ error: 'Conversation access requires the local ContextSpace window.' }, 403);
+    }
+    await next();
+  });
+
+  app.get(route, async (c) => {
+    const cwd = await resolveWorkspace(c.req.param('id'));
+    if (!cwd) return c.json({ error: 'Workspace unavailable.' }, 404);
+
+    const initial = conversations.get(cwd);
+    return streamSSE(c, async (stream) => {
+      let dirty = true;
+      let snapshot = initial;
+      let wake: (() => void) | undefined;
+      const unsubscribe = conversations.subscribe(cwd, () => {
+        dirty = true;
+        snapshot = conversations.get(cwd);
+        wake?.();
+      });
+      stream.onAbort(() => wake?.());
+      // Coalesce bursts of token updates. Reconnects always start with a complete snapshot.
+      try {
+        while (!stream.aborted) {
+          if (dirty) {
+            dirty = false;
+            await stream.writeSSE({ data: JSON.stringify(snapshot) });
+            await stream.sleep(40);
+          } else {
+            await new Promise<void>((resolve) => {
+              const timeout = setTimeout(() => {
+                wake = undefined;
+                resolve();
+              }, 15_000);
+              wake = () => {
+                clearTimeout(timeout);
+                wake = undefined;
+                resolve();
+              };
+            });
+            if (!dirty && !stream.aborted) await stream.write(': keep-alive\n\n');
+          }
+        }
+      } finally {
+        unsubscribe();
+      }
+    });
+  });
+
+  app.post(route, bodyLimit({ maxSize: 650_000 }), async (c) => {
+    const body = await c.req.json().catch(() => null);
+    const cwd = await resolveWorkspace(c.req.param('id'));
+    if (body?.action === 'stop' && typeof body.id === 'string') {
+      if (cwd && typeof body.turnId === 'string') await conversations.stopTurn(cwd, body.id, body.turnId);
+      return c.json({});
+    }
+    if (!cwd) return c.json({ error: 'Workspace unavailable.' }, 404);
+    try {
+      assertWorkspaceActive(await loadWorkspaceManifest(cwd), 'start assistant sessions');
+      if (body?.action === 'start' && (body.agent === 'claude' || body.agent === 'codex')
+        && (body.id === null || typeof body.id === 'string')) {
+        return c.json({ id: conversations.start(cwd, body.agent, body.id) }, 202);
+      }
+      if (typeof body?.id !== 'string') return c.json({ error: 'Choose a conversation.' }, 400);
+      if (body.action === 'send' && typeof body.text === 'string' && body.text.trim() && body.text.length <= maxMessageLength) {
+        conversations.send(cwd, body.id, body.text);
+        return c.json({}, 202);
+      }
+      if (body.action === 'model' && typeof body.value === 'string') {
+        await conversations.changeModel(cwd, body.id, body.value);
+        return c.json({});
+      }
+      return c.json({ error: 'Invalid conversation action.' }, 400);
+    } catch (error) {
+      if (error instanceof ArchivedWorkspaceError) return c.json({ error: error.message }, 409);
+      if (error instanceof ConversationError) return c.json({ error: error.message }, error.status);
+      return c.json({ error: error instanceof Error ? error.message : String(error) }, 502);
+    }
+  });
+}

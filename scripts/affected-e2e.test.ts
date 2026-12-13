@@ -638,29 +638,15 @@ describe('affected e2e specs', () => {
     expect(usesDesignPieces("import { Pill } from '../design/index.js';", ROW_PIECE_NAMES, ROW_PIECE_FILES)).toBe(false);
   });
 
-  it('maps Composer (DS6) to its exact spec list, and only the note dialog imports it', () => {
-    const row = FOLDER_SPECS.find((entry) => entry.path === 'gui/src/design/Composer.tsx');
-    expect(row).toBeDefined();
-    // The expected list is written out here on its own: a spec lost from the row, or one added to it, fails this test
-    expect(row!.specs).toEqual([
-      'e2e/board-notes.spec.ts',
-      'e2e/board-area.spec.ts',
-      'e2e/board-area-view.spec.ts',
-      'e2e/design-page.spec.ts',
-    ]);
-    expect(getAffectedSpecs([row!.path])).toEqual([
-      'e2e/board-notes.spec.ts',
-      'e2e/board-area.spec.ts',
-      'e2e/board-area-view.spec.ts',
-      'e2e/design-page.spec.ts',
-    ]);
-    expect(getAffectedSpecs(['gui/src/design/Composer.tsx'])).not.toEqual(['e2e']);
+  it('runs all of e2e for Composer (DS6), because the conversation in every workspace draws it', () => {
+    expect(FOLDER_SPECS.find((entry) => entry.path === 'gui/src/design/Composer.tsx')).toBeUndefined();
+    expect(getAffectedSpecs(['gui/src/design/Composer.tsx'])).toEqual(['e2e']);
     expect(getAffectedSpecs(['gui/src/design/index.ts'])).toEqual(['e2e']);
-    // Safe only while nothing else draws it: a second user needs its specs added to the row
     const users = sourceFiles('gui/src').filter((file) => usesDesignPieces(readFileSync(file, 'utf8'), ['Composer'])).sort();
     expect(users).toEqual([
       'gui/src/design/index.ts',
       'gui/src/features/board/NoteDialog.tsx',
+      'gui/src/features/chat/ConversationPane.tsx',
       'gui/src/pages/DesignPieces.tsx',
     ]);
     expect(usesDesignPieces("import { Composer } from '../../design/index.js';", ['Composer'])).toBe(true);
@@ -693,9 +679,11 @@ describe('affected e2e specs', () => {
     // The pieces and the cards the page draws have its spec on their rows (lists written out in each piece's own test above)
     for (const path of [
       'gui/src/design/CardFrame.tsx', 'gui/src/design/Pill.tsx', 'gui/src/design/Mark.tsx', 'gui/src/design/FreshDot.tsx', 'gui/src/design/StepCheck.tsx',
-      'gui/src/design/RowSurface.tsx', 'gui/src/design/Composer.tsx', 'gui/src/features/board/cards/cardParts.tsx', 'gui/src/features/board/cards/NoteCard.tsx',
+      'gui/src/design/RowSurface.tsx', 'gui/src/features/board/cards/cardParts.tsx', 'gui/src/features/board/cards/NoteCard.tsx',
       'gui/src/features/board/cards/FileCard.tsx', 'gui/src/features/board/rows/RowHead.tsx', 'gui/src/features/board/rows/RowControls.tsx',
     ]) expect(getAffectedSpecs([path]), path).toContain('e2e/design-page.spec.ts');
+    // Composer runs all of e2e, the design page included
+    expect(getAffectedSpecs(['gui/src/design/Composer.tsx'])).toEqual(['e2e']);
     // The page's files are imported only where they should be: DesignPage by App.tsx, DesignPieces by DesignPage
     const files = sourceFiles('gui/src');
     expect(files.filter((file) => /from\s+['"][^'"]*\/DesignPage(?:\.js)?['"]|import\(\s*['"][^'"]*\/DesignPage(?:\.js)?['"]/.test(readFileSync(file, 'utf8'))).sort()).toEqual(['gui/src/App.tsx']);

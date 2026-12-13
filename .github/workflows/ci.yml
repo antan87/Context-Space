@@ -138,6 +138,18 @@ jobs:
           PLAYWRIGHT_WORKERS: ${{ matrix.os == 'windows-latest' && '1' || '2' }}
         run: npx playwright test --shard=${{ matrix.shard }}
 
+      - name: Run conversation E2E tests
+        if: matrix.os == 'ubuntu-latest' && matrix.shard == '1/4'
+        working-directory: gui
+        env:
+          GUI_DIST: ${{ runner.temp }}/conversation-gui
+          CONVERSATION_TEST_SCRATCH: ${{ runner.temp }}
+          RUN_CONVERSATION_SERVER: '1'
+          PLAYWRIGHT_HTML_OPEN: never
+        run: |
+          npm run build -- --outDir "$GUI_DIST"
+          npx playwright test --config playwright.conversation.config.ts --workers=1 --output "${RUNNER_TEMP}/conversation-results"
+
   desktop-macos-terminal:
     runs-on: macos-latest
     steps:

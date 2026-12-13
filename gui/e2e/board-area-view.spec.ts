@@ -521,7 +521,7 @@ test.describe('focus while an Area answer saves', () => {
     const changed = 'Should we bring Code and Docs back?';
     const heading = page.getByRole('heading', { name: changed, exact: true });
     try {
-      const ask = page.getByRole('button', { name: 'Ask about this', exact: true });
+      const ask = page.getByRole('button', { name: `Ask in chat about "${LONG}"`, exact: true });
       await ask.focus();
       await expect(ask).toBeFocused();
       tracker.setDecisions([decision(changed, { suggested: ['Yes', 'No'] }), TWO()[1]!]);
@@ -538,7 +538,12 @@ test.describe('focus while an Area answer saves', () => {
   test('focus on Ask about this follows the saved answer to the next question card', async ({ page }) => {
     const { tracker, release, next } = await startAnswer(page);
     try {
-      const ask = page.getByRole('button', { name: 'Ask about this', exact: true });
+      const ask = page.getByRole('button', { name: `Ask in chat about "${LONG}"`, exact: true });
+      await expect(ask).toHaveAttribute('title', `Ask in chat about "${LONG}"`);
+      await expect(ask).toHaveText('Ask');
+      const askBox = await ask.boundingBox();
+      expect(askBox!.width).toBeGreaterThanOrEqual(24);
+      expect(askBox!.height).toBeGreaterThanOrEqual(24);
       await ask.focus();
       await expect(ask).toBeFocused();
     } finally {

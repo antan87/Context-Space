@@ -83,6 +83,8 @@ export interface ArchiveOptions {
   keepBranches?: boolean;
   /** Also delete merged branches on `origin` (decision A: off by default). */
   deleteRemoteBranches?: boolean;
+  /** Stop app-owned workspace activity before returning worktrees. */
+  beforeArchive?: () => Promise<void>;
 }
 
 /** What archive does with one feature branch, locally and on `origin`. */
@@ -525,6 +527,7 @@ export async function archiveWorkspace(workspacePath: string, options: ArchiveOp
     return report;
   }
 
+  await options.beforeArchive?.();
   const startedAt = new Date().toISOString();
   const journal: ArchiveRunRepo[] = report.repos.map((repo) => ({
     ...toRecord(repo),

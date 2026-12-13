@@ -106,15 +106,14 @@ import { toErrorMessage } from '../lib/errors.js';
 import { SessionHistory } from '../features/sessions/SessionHistory.js';
 import { useFloatingChat } from '../features/chat/floatingChatStore.js';
 import { ChatDockSlot } from '../features/chat/ChatDockSlot.js';
-import { CHAT_LAYOUT, chatLayout, fittingChatPercent, hasRoomBeside, reviewChatPlacement, useChatLayout } from '../features/chat/chatLayout.js';
-import { focusChatTerminal } from '../features/chat/focusChat.js';
+import { CHAT_LAYOUT, chatLayout, fittingChatPercent, hasRoomBeside, reviewChatPlacement, useChatLayout, workspaceViewMode } from '../features/chat/chatLayout.js';
+import { focusWorkspaceChat } from '../features/chat/focusChat.js';
 import { useElementWidth } from '../lib/useElementWidth.js';
 import { WorkspaceTabs } from '../features/workspace-home/WorkspaceTabs.js';
 import { useRunningTerminals } from '../features/chat/useRunningTerminals.js';
 import { WorkspaceSkillsTab } from '../features/skills/WorkspaceSkillsTab.js';
 import { ChatMarkdown } from '../components/ChatMarkdown.js';
 import { CodeWindowSlot } from '../features/changes/CodeWindowSlot.js';
-import { fillPromptForWorkspace } from '../features/terminal/promptFill.js';
 import { WorkspaceSummary } from '../features/overview/WorkspaceSummary.js';
 import { summaryRepositories, summarySource } from '../features/overview/workspaceSummaryModel.js';
 import { useRepoChanges } from '../features/changes/useRepoChanges.js';
@@ -207,7 +206,7 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
     if (selectedBranch) perfMark('cs:ws-header', { id: selectedBranch, tab: subTab });
   }, [selectedBranch, subTab]);
   const selectedMode = selected?.mode ?? 'worktree';
-  const { open: openChat, activeTab, splitTab, setSplitTab } = useFloatingChat();
+  const { openCli: openChat, openDraft, modes: chatModes, activeTab, splitTab, setSplitTab } = useFloatingChat();
   // The chat is the centre of the screen. Other parts open as a panel beside it when there is room, and by themselves when not.
   const layout = useChatLayout();
   const runningTerminals = useRunningTerminals();
@@ -248,6 +247,35 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
     if (selectedBranchName && subTab !== 'board') boardOverviewRequests.discard(selectedBranchName);
   }, [selectedBranchName, subTab]);
 
+  const askInChat = useCallback(async (message: string) => {
+    if (!selected) return false;
+    if (roomBeside) chatLayout.setHidden(false);
+    openDraft(selected.branchName, message, !roomBeside);
+    focusWorkspaceChat(selected.branchName);
+    return true;
+  }, [selected, roomBeside, openDraft]);
+
+  const askInCLI = useCallback((context: string | AskLine, range?: LineRange) => {
+    if (isAskLine(context)) return askInChat(context.line);
+    return askInChat(range ? pointAndAskText(context, range.line, range.endLine) : `Regarding ${context}: `);
+  }, [askInChat]);
+
+  const [isLegacy, setIsLegacy] = useState(false);
+  const [migrating, setMigrating] = useState(false);
+  const summaryRetry = subTab === 'overview' && !archived ? false : undefined;
+  const lifecycleQuery = useWorkspaceLifecycle(selected?.branchName ?? null, { retry: summaryRetry });
+  const lifecycleData = lifecycleQuery.data;
+  const repositoryQuery = useWorkspaceRepositories(selected?.branchName ?? null);
+  const liveRepositories = repositoryQuery.data;
+  const codeOpen = useCodeWindowOpen(selectedBranch ?? '');
+  const reviewParked = useCodeWindowParked(selectedBranch ?? '');
+  const reviewPlacement = reviewChatPlacement(roomBeside, layout.hidden);
+  // Review beside the chat while it is open and there is room; otherwise it has the page to itself.
+  const reviewBeside = codeOpen && !archived && reviewPlacement === 'beside';
+  // Review over the Terminal view with no chat beside it (full width, or no room) covers the chat slot: it counts as off screen, so
+  // the dock is hidden (no Tab into it) and does not mark a question seen.
+  const chatCovered = codeOpen && !reviewBeside;
+
   const handleModeChange = useCallback((mode: 'board' | 'split' | 'terminal') => {
     if (!selected) return;
     if (mode === 'board') {
@@ -258,44 +286,10 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
       chatLayout.setHidden(false);
       onSelectTab(selected.branchName, 'board');
     } else if (mode === 'terminal') {
+      if (subTab === 'chat' && !codeOpen) return;
       onSelectTab(selected.branchName, 'chat');
     }
-  }, [selected, roomBeside, onSelectTab]);
-
-  /**
-   * Types a line into the active AI session, showing the chat first. Resolves true when a session took it, false after two seconds
-   * with none that can (nothing open, disconnected, or a plain shell, which is never typed into).
-   */
-  const sendToSession = useCallback((promptText: string, assistantOnly = false): Promise<boolean> => {
-    if (!selected) return Promise.resolve(false);
-
-    if (!roomBeside) {
-      onSelectTab(selected.branchName, 'chat');
-    } else {
-      if (layout.hidden || (subTab !== 'board' && subTab !== 'documents')) {
-        chatLayout.setHidden(false);
-        if (subTab !== 'board' && subTab !== 'documents') {
-          onSelectTab(selected.branchName, 'board');
-        }
-      }
-    }
-
-    return new Promise<boolean>((resolve) => {
-      const start = Date.now();
-      const tryFill = () => {
-        const filled = fillPromptForWorkspace(selected.branchName, promptText, { assistantOnly });
-        if (filled) resolve(true);
-        else if (Date.now() - start < 2000) setTimeout(tryFill, 50);
-        else resolve(false);
-      };
-      tryFill();
-    });
-  }, [selected, roomBeside, layout.hidden, subTab, onSelectTab]);
-
-  const askInCLI = useCallback((context: string | AskLine, range?: LineRange) => {
-    if (isAskLine(context)) return sendToSession(context.line);
-    return sendToSession(range ? pointAndAskText(context, range.line, range.endLine) : `Regarding ${context}: `);
-  }, [sendToSession]);
+  }, [selected, roomBeside, onSelectTab, subTab, codeOpen]);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -342,25 +336,12 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [handleModeChange, subTab]);
-
-  const [isLegacy, setIsLegacy] = useState(false);
-  const [migrating, setMigrating] = useState(false);
-  const summaryRetry = subTab === 'overview' && !archived ? false : undefined;
-  const lifecycleQuery = useWorkspaceLifecycle(selected?.branchName ?? null, { retry: summaryRetry });
-  const lifecycleData = lifecycleQuery.data;
-  const repositoryQuery = useWorkspaceRepositories(selected?.branchName ?? null);
-  const liveRepositories = repositoryQuery.data;
-  const codeOpen = useCodeWindowOpen(selectedBranch ?? '');
-  const reviewParked = useCodeWindowParked(selectedBranch ?? '');
-  const reviewPlacement = reviewChatPlacement(roomBeside, layout.hidden);
-  // Review beside the chat while it is open and there is room; otherwise it has the page to itself.
-  const reviewBeside = codeOpen && !archived && reviewPlacement === 'beside';
   const showChatFromReview = useCallback(() => {
     if (!selectedBranch) return;
     if (roomBeside) chatLayout.setHidden(false);
     // Also from the Terminal view: Review's entry stays behind a new one, so Browser Back returns to the parked Review
     else onSelectTab(selectedBranch, 'chat');
-    focusChatTerminal(selectedBranch);
+    focusWorkspaceChat(selectedBranch);
   }, [selectedBranch, roomBeside, onSelectTab]);
   const { query: changesQuery } = useRepoChanges(selectedBranch ?? '', { enabled: Boolean(selectedBranch) && !archived, paused: codeOpen, retry: summaryRetry });
   const summaryChanges = summarySource(changesQuery);
@@ -778,9 +759,6 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
     // plan has the sessions beside it instead, so starting one is a click.
     const runningCount = (runningTerminals.data ?? []).filter((terminal) => terminal.workspace === selected.branchName && terminal.state === 'running').length;
     const sessionRunning = runningCount > 0;
-    // Review over the Terminal view with no chat beside it (full width, or no room) covers the chat slot: it counts as off screen, so
-    // the dock is hidden (no Tab into it) and does not mark a question seen.
-    const chatCovered = codeOpen && !reviewBeside;
     const showChat = !archived && ((subTab === 'chat' && !chatCovered) || reviewBeside || (roomBeside && !layout.hidden && (subTab !== 'plan' || sessionRunning)));
     const sessionsOnPlan = !archived && subTab === 'plan' && !showChat;
 
@@ -796,12 +774,7 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
       {!archived && <IconButton size="sm" label="Close this panel and give the chat the whole screen" icon={<X />} onClick={() => onSelectTab(selected.branchName, 'chat')} />}
     </>;
 
-    const currentMode: 'board' | 'split' | 'terminal' | null =
-      subTab === 'chat'
-        ? 'terminal'
-        : subTab === 'board'
-          ? (!roomBeside || layout.hidden ? 'board' : 'split')
-          : null;
+    const currentMode = workspaceViewMode(subTab, { roomBeside, chatHidden: layout.hidden, chatCovered });
 
     const PanelTitle = subTab === 'overview' ? 'h2' : 'p';
     const sectionLabel = archived && subTab === 'overview' ? ARCHIVED_RECORD_LABEL : SECTION_LABELS[subTab];
@@ -872,7 +845,7 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
                   <button
                     type="button"
                     data-testid="view-mode-terminal"
-                    aria-label="Terminal"
+                    aria-label="Chat"
                     aria-pressed={currentMode === 'terminal'}
                     onClick={() => handleModeChange('terminal')}
                     className={cn(
@@ -881,10 +854,10 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
                         ? 'bg-background text-foreground shadow-xs font-semibold'
                         : 'text-muted-foreground hover:text-foreground hover:bg-muted/40'
                     )}
-                    title="Terminal (Ctrl+3)"
+                    title="Chat (Ctrl+3)"
                   >
                     <span aria-hidden="true">◧</span>
-                    <span className="sr-only sm:not-sr-only">Terminal</span>
+                    <span className="sr-only sm:not-sr-only">Chat</span>
                   </button>
                 </div>
               )}
@@ -1024,8 +997,8 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
               sectionProps={changesProps as never}
               showToast={showToast}
               askInCLI={askInCLI}
-              askAI={(message) => sendToSession(message, true)}
-              returnTo={subTab === 'chat' ? 'terminal' : subTab === 'overview' ? 'overview' : 'board'}
+              askAI={askInChat}
+              returnTo={subTab === 'chat' ? chatModes[selected.branchName] === 'cli' ? 'terminal' : 'conversation' : subTab === 'overview' ? 'overview' : 'board'}
               onOpenStep={(step: CommitStepLink) => {
                 openBoardStep(selected.branchName, step);
                 if (subTab !== 'board') onSelectTab(selected.branchName, 'board');

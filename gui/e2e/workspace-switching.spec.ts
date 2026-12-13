@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { test, expect } from './fixtures';
+import { test, expect, chooseTerminal } from './fixtures';
 import { FLOATING_CHAT_STORAGE_KEY } from '../src/brand.js';
 import type { CommitDetail } from '../src/features/board/commitContext';
 import { checkpoint, planFile, step } from './planData';
@@ -86,7 +86,7 @@ test('switches from a Board step to chat and back to the same Area and step', as
   // The explicit chat action opens Chat even when Beta's remembered place is its Board.
   await dock(page).getByRole('button', { name: 'Resume chat for Billing assistant' }).press('Enter');
   await expect(page).toHaveURL(/#\/workspaces\/beta\/chat$/);
-  await expect(page.getByRole('region', { name: 'CLI Chat', exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Conversation', exact: true })).toBeVisible();
 
   await row(page, 'alpha').click();
   await expect(page).toHaveURL(/#\/workspaces\/alpha\/board$/);
@@ -143,6 +143,7 @@ for (const chatView of ['full-screen Chat', 'Chat beside Docs'] as const) {
       await page.getByRole('menuitem', { name: /^Review/ }).click();
     } else {
       await page.getByTestId('view-mode-split').click();
+      await chooseTerminal(page);
       const nav = page.getByRole('navigation', { name: 'Workspace', exact: true });
       await nav.getByRole('link', { name: 'Artifacts', exact: true }).click();
       await expect(page).toHaveURL(/#\/workspaces\/alpha\/documents$/);
@@ -222,7 +223,7 @@ test('quick switch lists Recent first, returns there on Enter, and searches all 
   await openAlphaArea(page);
   await dock(page).getByRole('button', { name: 'Resume chat for Billing assistant' }).press('Enter');
   await expect(page).toHaveURL(/#\/workspaces\/beta\/chat$/);
-  await expect(page.getByRole('region', { name: 'CLI Chat', exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Conversation', exact: true })).toBeVisible();
   await expect(row(page, 'beta')).toHaveAttribute('href', '#/workspaces/beta/chat');
   await page.goto('/#/guide');
 

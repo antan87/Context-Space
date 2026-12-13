@@ -572,4 +572,181 @@ test.describe('the plan in the chat', () => {
     expect(planMsgMetrics.sw).toBeLessThanOrEqual(planMsgMetrics.cw + 1);
     expect(planMsgMetrics.sh).toBeLessThanOrEqual(planMsgMetrics.ch + 1);
   });
+
+  async function openConversation(page: Page, options: { facts?: ReturnType<typeof factsBody> | (() => ReturnType<typeof factsBody>); agent?: 'claude' | 'codex' } = {}) {
+    const sent: unknown[] = [];
+    const agent = options.agent ?? 'claude';
+    const snapshot = {
+      id: 'conv-1',
+      agent,
+      status: 'ready',
+      entries: [{ kind: 'user', text: 'Let us check the cache plan.' }],
+      commands: null,
+      model: { current: 'sonnet', options: [{ value: 'sonnet', label: 'Sonnet' }] },
+      memoryTokens: null,
+    };
+    await page.route('**/api/terminals/bootstrap', (route) => route.fulfill({ json: { token: 'test-token', expiresAt: Date.now() + 300_000 } }));
+    await page.route('**/api/workspace/feature-x/progress-facts', (route) => route.fulfill({ json: typeof options.facts === 'function' ? options.facts() : options.facts ?? factsBody() }));
+    await page.route('**/api/workspace/feature-x/conversation', (route) => {
+      if (route.request().method() === 'POST') {
+        sent.push(route.request().postDataJSON());
+        return route.fulfill({ json: { ok: true } });
+      }
+      return route.fallback();
+    });
+    await page.addInitScript((initial) => {
+      const originalFetch = window.fetch.bind(window);
+      window.fetch = (input, init) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
+        if (method === 'GET' && url.includes('/api/workspace/feature-x/conversation')) {
+          const stream = new ReadableStream({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(initial)}\n\n`));
+              init?.signal?.addEventListener('abort', () => {
+                try { controller.close(); } catch { /* already closed */ }
+              });
+            },
+          });
+          return Promise.resolve(new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } }));
+        }
+        return originalFetch(input, init);
+      };
+    }, snapshot);
+    await page.goto('/#/workspaces/feature-x/chat');
+    await expect(page.getByRole('region', { name: 'Conversation', exact: true })).toBeVisible();
+    return { sent };
+  }
+
+  test('in the conversation, shows the plan strip, asks a plan question above the chat, and records the answer in the plan', async ({ page }) => {
+    const changes = await routePlan(page, planFile({
+      checkpoints: [checkpoint('Add cache tests', { decisions: [decision('Should the cache expire at midnight?')] })],
+      changes: [{ at: minutesAgo(3), by: 'codex', action: 'added', kind: 'decision', key: 'should-the-cache-expire-at-midnight', text: 'Should the cache expire at midnight?' }],
+    }));
+    await openConversation(page);
+    const conversation = page.getByRole('region', { name: 'Conversation', exact: true });
+    const question = conversation.getByRole('group', { name: 'A question in the plan waits for your answer' });
+    await expect(question).toContainText('Codex asked 3 min ago · holds up Add cache tests');
+    await expect(question).toContainText('Should the cache expire at midnight?');
+    await expect(conversation.getByRole('region', { name: 'Where are we', exact: true })).toContainText('Needs you');
+    await question.getByLabel('Your answer to Should the cache expire at midnight?').fill('No, after an hour');
+    await question.getByRole('button', { name: 'Answer' }).click();
+    await expect.poll(() => changes).toEqual([{ change: { type: 'answer', key: 'should-the-cache-expire-at-midnight', answer: 'No, after an hour', expected: 'Should the cache expire at midnight?' } }]);
+  });
+
+  test('in the conversation, a reply answers the same question in the plan so it is not asked again', async ({ page }) => {
+    let acknowledged = 0;
+    let planReads = 0;
+    const plan = (status: 'todo' | 'done') => planFile({
+      checkpoints: [checkpoint('Add cache tests', { decisions: [decision('Which cache backend should we use?', { done: status === 'done' })] })],
+      changes: [{ at: minutesAgo(3), by: 'claude', action: 'added', kind: 'decision', key: 'which-cache-backend-should-we-use', text: 'Which cache backend should we use?' }],
+    });
+    await page.route('**/api/workspace/feature-x/input-requests/acknowledge', async (route) => {
+      acknowledged++;
+      await route.fulfill({ json: { acknowledged: 1, planAnswered: ['Which cache backend should we use?'] } });
+    });
+    await page.route('**/api/workspace/feature-x/plan', (route) => {
+      planReads++;
+      return route.fulfill({ json: plan(acknowledged ? 'done' : 'todo') });
+    });
+    const { sent } = await openConversation(page, { facts: () => factsBody({ question: acknowledged === 0 }), agent: 'claude' });
+    const conversation = page.getByRole('region', { name: 'Conversation', exact: true });
+    const answerBar = conversation.getByRole('group', { name: 'The AI is waiting for your answer' });
+    await expect(answerBar).toContainText('Holds up Add cache tests');
+    const readsBefore = planReads;
+
+    await answerBar.getByRole('button', { name: 'Redis', exact: true }).click();
+    const messageBox = conversation.getByRole('textbox', { name: 'Message', exact: true });
+    await expect(messageBox).toHaveValue('Redis');
+    await conversation.getByRole('button', { name: 'Send', exact: true }).click();
+    await expect.poll(() => sent).toEqual([{ id: 'conv-1', action: 'send', text: 'Redis' }]);
+    await expect.poll(() => acknowledged).toBe(1);
+    await expect.poll(() => planReads).toBeGreaterThan(readsBefore);
+    await expect(answerBar).toHaveCount(0);
+    await expect(conversation.getByRole('group', { name: 'A question in the plan waits for your answer' })).toHaveCount(0);
+  });
+
+  test('in the conversation, says what the AI closed and reopens it from there', async ({ page }) => {
+    await page.addInitScript(() => { if (window !== window.top) return; if (!sessionStorage.getItem('reloaded')) window.localStorage.removeItem('contextspace.strip.seen-closes.feature-x'); });
+    const changes = await routePlan(page, planFile({
+      checkpoints: [checkpoint('Cache invoice lookups', { done: true })],
+      changes: [{ at: minutesAgo(4), by: 'claude', action: 'ticked', kind: 'checkpoint', key: 'cache-invoice-lookups', text: 'Cache invoice lookups' }],
+    }));
+    await openConversation(page);
+    const conversation = page.getByRole('region', { name: 'Conversation', exact: true });
+    const closed = conversation.getByRole('group', { name: 'What the AI closed' });
+    await expect(closed).toContainText('Claude finished “Cache invoice lookups” · 4 min ago');
+    await closed.getByRole('button', { name: 'Reopen "Cache invoice lookups"' }).click();
+    await closed.getByLabel('Why does “Cache invoice lookups” need rework?').fill('Misses the expiry case');
+    await closed.getByRole('button', { name: 'Reopen it' }).click();
+    await expect.poll(() => changes).toEqual([{ change: { type: 'reopen', key: 'cache-invoice-lookups', reason: 'Misses the expiry case', expected: 'Cache invoice lookups' } }]);
+    await closed.getByRole('button', { name: 'Got it' }).click();
+    await expect(closed).toHaveCount(0);
+    await page.evaluate(() => sessionStorage.setItem('reloaded', '1'));
+    const planRead = page.waitForResponse('**/api/workspace/feature-x/plan');
+    await page.reload();
+    await planRead;
+    await expect(conversation.getByRole('region', { name: 'Where are we', exact: true })).toContainText('All done');
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await expect(conversation.getByRole('group', { name: 'What the AI closed' })).toHaveCount(0);
+  });
+
+  test('in the conversation, closes the Progress details popover when leaving the chat and sanitizes filled prompts', async ({ page }) => {
+    await routePlan(page, planFile({ checkpoints: [checkpoint('Add cache tests')] }));
+    const dirtyFacts = factsBody({ question: true });
+    dirtyFacts.facts.openQuestions = [{
+      id: 'q-dirty',
+      timestamp: '2026-10-02T11:00:00.000Z',
+      harness: 'claude',
+      message: 'Which command should run?',
+      options: ['Use\r\nRedis\u202e\x1b[31m'],
+    }];
+    await openConversation(page, { facts: dirtyFacts, agent: 'claude' });
+    const conversation = page.getByRole('region', { name: 'Conversation', exact: true });
+
+    // Suggested answer text is sanitized (no raw CR/LF, control escapes, or bidi overrides) before filling the composer.
+    await conversation.getByRole('group', { name: 'Suggested answers' }).getByRole('button').first().click();
+    await expect(conversation.getByRole('textbox', { name: 'Message', exact: true })).toHaveValue('Use Redis [31m');
+
+    // Opening Progress details and then navigating away (hiding the kept-mounted ConversationPane) must close the portaled popover,
+    // and returning must not reopen it.
+    await conversation.getByRole('region', { name: 'Where are we', exact: true }).getByRole('button', { expanded: false }).click();
+    await expect(page.getByRole('region', { name: 'Progress details' })).toBeVisible();
+    await page.evaluate(() => { location.hash = '#/overview'; });
+    await expect(conversation).toBeHidden();
+    await expect(page.getByRole('region', { name: 'Progress details' })).toHaveCount(0);
+    await page.evaluate(() => { location.hash = '#/workspaces/feature-x/chat'; });
+    await expect(conversation).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Progress details' })).toHaveCount(0);
+  });
+
+  test('in the conversation, picking a suggested answer and pressing Enter sends it and answers the question', async ({ page }) => {
+    let acknowledged = 0;
+    await page.route('**/api/workspace/feature-x/input-requests/acknowledge', async (route) => {
+      acknowledged++;
+      await route.fulfill({ json: { acknowledged: 1, planAnswered: [] } });
+    });
+    const { sent } = await openConversation(page, { facts: () => factsBody({ question: acknowledged === 0 }), agent: 'claude' });
+    const conversation = page.getByRole('region', { name: 'Conversation', exact: true });
+    const answerBar = conversation.getByRole('group', { name: 'The AI is waiting for your answer' });
+    await answerBar.getByRole('button', { name: 'Redis', exact: true }).click();
+    const messageBox = conversation.getByRole('textbox', { name: 'Message', exact: true });
+    await expect(messageBox).toHaveValue('Redis');
+    await expect(messageBox).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect.poll(() => sent).toEqual([{ id: 'conv-1', action: 'send', text: 'Redis' }]);
+    await expect.poll(() => acknowledged).toBe(1);
+    await expect(answerBar).toHaveCount(0);
+  });
+
+  test('in the conversation, picking a suggested answer before starting a conversation says to start one first', async ({ page }) => {
+    await page.route('**/api/workspace/feature-x/progress-facts', (route) => route.fulfill({ json: factsBody({ question: true }) }));
+    await page.goto('/#/workspaces/feature-x/chat');
+    const conversation = page.getByRole('region', { name: 'Conversation', exact: true });
+    await expect(conversation.getByRole('button', { name: 'Start Claude conversation' })).toBeVisible();
+    const answerBar = conversation.getByRole('group', { name: 'The AI is waiting for your answer' });
+    await answerBar.getByRole('button', { name: 'Redis', exact: true }).click();
+    await expect(conversation.getByRole('region', { name: 'Where are we', exact: true }).getByRole('status')).toHaveText(/start a conversation first/i);
+    await expect(conversation.getByRole('region', { name: 'Where are we', exact: true }).getByRole('status')).toHaveText(/nothing was added/i);
+  });
 });

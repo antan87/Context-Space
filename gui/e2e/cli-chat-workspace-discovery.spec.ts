@@ -1,4 +1,4 @@
-import { test, expect } from './fixtures';
+import { test, expect, chooseTerminal } from './fixtures';
 import { planFile } from './planData';
 
 /**
@@ -7,7 +7,7 @@ import { planFile } from './planData';
  * Two independent defects used to hide workspaces from anyone picking one to
  * start a CLI session:
  *
- *   1. The "Choose a workspace for CLI chat" empty state rendered
+ *   1. The "Choose a workspace for chat" empty state rendered
  *      `workspaces.slice(0, 5)` and offered no search field, so a sixth
  *      workspace onward was simply unreachable from that screen.
  *   2. The search field inside a menu popup could not be typed into (first seen
@@ -59,10 +59,10 @@ function sessionLink(page: import('@playwright/test').Page, branch: string) {
 /** Open the CLI chat on a workspace and close its only session, so the empty state shows. */
 async function openEmptyCliChat(page: import('@playwright/test').Page, first = 'alpha') {
   await page.goto(`/#/workspaces/${first}/chat`);
-  const chat = page.getByRole('region', { name: 'CLI Chat' });
+  const chat = page.getByRole('region', { name: 'Workspace chat' });
   await sessionLink(page, first).focus();
   await page.keyboard.press('Delete');
-  await expect(chat.getByRole('heading', { name: 'Choose a workspace for CLI chat' })).toBeVisible();
+  await expect(chat.getByRole('heading', { name: 'Choose a workspace for chat' })).toBeVisible();
   return chat;
 }
 
@@ -83,7 +83,7 @@ test('the empty CLI chat state reaches every workspace, not just the first five'
 test('the empty CLI chat state can be searched without opening the header menu', async ({ page }) => {
   const chat = await openEmptyCliChat(page);
 
-  const search = chat.getByRole('searchbox', { name: 'Search workspaces for CLI chat' });
+  const search = chat.getByRole('searchbox', { name: 'Search workspaces for chat' });
   await expect(search).toBeVisible();
   await search.pressSequentially('golf');
 
@@ -94,7 +94,7 @@ test('the empty CLI chat state can be searched without opening the header menu',
 test('a search that matches nothing says so instead of listing everything', async ({ page }) => {
   const chat = await openEmptyCliChat(page);
 
-  const search = chat.getByRole('searchbox', { name: 'Search workspaces for CLI chat' });
+  const search = chat.getByRole('searchbox', { name: 'Search workspaces for chat' });
   await search.pressSequentially('zzzz');
 
   // The on-screen copy; the status region carries the spoken one (tested below).
@@ -130,6 +130,7 @@ test.describe('the search field in the terminal pane menu', () => {
 
   async function openPaneMenu(page: import('@playwright/test').Page) {
     await page.goto('/#/workspaces/alpha/chat');
+    await chooseTerminal(page);
     const chat = page.getByRole('region', { name: 'CLI Chat' });
     await expect(chat.getByTestId('terminal-state')).toHaveText('Running');
     await chat.getByRole('button', { name: 'Pane options' }).click();
@@ -177,12 +178,13 @@ test.describe('the search field in the terminal pane menu', () => {
 test('opening a workspace from the empty state keeps keyboard focus on its session', async ({ page }) => {
   const chat = await openEmptyCliChat(page);
 
-  await chat.getByRole('searchbox', { name: 'Search workspaces for CLI chat' }).pressSequentially('golf');
+  await chat.getByRole('searchbox', { name: 'Search workspaces for chat' }).pressSequentially('golf');
   await page.keyboard.press('Tab');
   await expect(workspaceButton(chat, 'golf')).toBeFocused();
   await page.keyboard.press('Enter');
 
   await expect(sessionLink(page, 'golf')).toBeFocused();
+  await expect(page.getByRole('region', { name: 'Conversation', exact: true })).toBeVisible();
 });
 
 test('filtering the picker is announced to screen readers', async ({ page }) => {
@@ -194,7 +196,7 @@ test('filtering the picker is announced to screen readers', async ({ page }) => 
   await expect(status).toHaveAttribute('role', 'status');
   await expect(status).toHaveText('');
 
-  const search = chat.getByRole('searchbox', { name: 'Search workspaces for CLI chat' });
+  const search = chat.getByRole('searchbox', { name: 'Search workspaces for chat' });
   await search.pressSequentially('golf');
   await expect(status).toHaveText('1 workspace matches');
 
@@ -215,7 +217,7 @@ test.describe('with more workspaces than the first page shows', () => {
 
   test('revealing more workspaces moves focus to the first new one', async ({ page }) => {
     const chat = await openEmptyCliChat(page, many[0]!.branchName);
-    const group = chat.getByRole('group', { name: 'Workspaces available for CLI chat' });
+    const group = chat.getByRole('group', { name: 'Workspaces available for chat' });
     await expect(group.getByRole('button')).toHaveCount(12);
 
     // Thirty workspaces: one click reveals the rest and removes the button

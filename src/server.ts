@@ -15,6 +15,8 @@ import { registerViewRoutes } from './http/view-routes.js';
 import { registerBoardRoutes } from './http/board-routes.js';
 import { registerNeedsYouRoute } from './http/needs-you-routes.js';
 import { registerMcpRoutes } from './http/mcp-routes.js';
+import { registerConversationRoutes } from './http/conversation-routes.js';
+import { Conversations } from './agent/conversations.js';
 import { extractAstSymbols, type ExtractedSymbol } from './services/symbolService.js';
 import { looksBinary, MAX_VIEWABLE_FILE_BYTES, readRepositoryFileForView, RepositoryFileAccessError, resolveRepositoryFileForLaunch, type OmittedReason } from './services/repository-file.js';
 /**
@@ -232,6 +234,7 @@ const guiPath = path.join(__dirname, 'gui');
 export const app = new Hono();
 
 const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app });
+const conversations = new Conversations(undefined, undefined, () => path.join(getConfigDir(), 'conversations'));
 
 function hasTrustedLocalOrigin(origin: string | undefined): boolean {
   if (!origin) return false;
@@ -1668,7 +1671,12 @@ app.delete('/api/workspace/:id', async (c) => {
     const config = await loadConfig();
     const workspacePath = resolveWorkspacePath(config.workspacesDir, id);
 
-    await deleteWorkspace(workspacePath);
+    const cwd = await fs.realpath(workspacePath).catch(() => workspacePath);
+    await conversations.whileClosingWorkspace(cwd, async () => {
+      await conversations.endWorkspace(cwd);
+      await deleteWorkspace(workspacePath);
+      await conversations.endWorkspace(cwd, true);
+    });
     return c.json({ success: true });
   } catch (error) {
     return errorResponse(c, error);
@@ -1683,7 +1691,9 @@ app.post('/api/workspace/:id/archive', async (c) => {
     const config = await loadConfig();
     const workspacePath = resolveWorkspacePath(config.workspacesDir, id);
     if (!(await loadFeatureConfig(workspacePath))) return c.json({ error: `Workspace "${id}" not found.` }, 404);
-    const report = await archiveWorkspace(workspacePath, {
+    const cwd = await fs.realpath(workspacePath).catch(() => workspacePath);
+    const run = () => archiveWorkspace(workspacePath, {
+      beforeArchive: () => conversations.endWorkspace(cwd),
       park: body.park === true,
       dryRun: body.dryRun === true,
       keepBranches: body.keepBranches === true,
@@ -1691,6 +1701,8 @@ app.post('/api/workspace/:id/archive', async (c) => {
       // A preview may skip fetching when the caller fetched moments ago; archive itself always fetches.
       fetch: body.dryRun === true && body.fetch === false ? false : undefined,
     });
+    // A preview changes nothing, so it neither ends the conversation nor holds it while the repositories are checked.
+    const report = body.dryRun === true ? await run() : await conversations.whileClosingWorkspace(cwd, run);
     if (!report.dryRun && !report.alreadyArchived && !report.ready) return c.json({ ...report, error: report.blockers.join(' ') }, 409);
     if (report.errors.length > 0) return c.json({ ...report, error: report.errors.join(' ') }, 500);
     return c.json(report);
@@ -2924,6 +2936,13 @@ registerNeedsYouRoute(app, async (id) => {
   return resolveExactWorkspaceById(config.workspacesDir, id);
 });
 registerMcpRoutes(app);
+registerConversationRoutes(app, async (id) => {
+  const config = await loadConfig();
+  return resolveExactWorkspaceById(config.workspacesDir, id).catch((error) => {
+    if (error instanceof PathAccessError) return null;
+    throw error;
+  });
+}, conversations);
 
 // 13c-1. Get active workspace lifecycle and sister branch fleet
 app.get('/api/workspace/:id/lifecycle', async (c) => {
@@ -5097,19 +5116,20 @@ export function startServer(
     }) as http.Server;
 
     injectWebSocket(server);
-    const stopTerminals = () => {
+    const stopSessions = () => {
       terminalManager.dispose();
-      void drainDbWrites().then(() => process.exit(0));
+      void Promise.allSettled([conversations.dispose(), drainDbWrites()]).then(() => process.exit(0));
     };
-    process.on('SIGTERM', stopTerminals);
-    process.on('SIGINT', stopTerminals);
+    process.on('SIGTERM', stopSessions);
+    process.on('SIGINT', stopSessions);
     server.once('close', () => {
-      process.removeListener('SIGTERM', stopTerminals);
-      process.removeListener('SIGINT', stopTerminals);
+      process.removeListener('SIGTERM', stopSessions);
+      process.removeListener('SIGINT', stopSessions);
     });
 
     server.on('close', () => {
       terminalManager.dispose();
+      void conversations.dispose();
       void workroomManager.stopOrLeave().catch((error) => {
         console.error('[workroom] failed to stop with the dashboard:', error instanceof Error ? error.message : String(error));
       });

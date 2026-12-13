@@ -50,17 +50,22 @@ const DEFAULT_STATE: FloatingChatState = {
   focusRequest: 0,
 };
 
+// The old modes field was also written by ordinary workspace navigation.
+let terminalChoices: string[] = [];
+
 function loadState(): FloatingChatState {
   try {
     const raw = localStorage.getItem(FLOATING_CHAT_STORAGE_KEY) ?? localStorage.getItem(LEGACY_FLOATING_CHAT_STORAGE_KEY);
     if (!raw) return DEFAULT_STATE;
     const parsed = JSON.parse(raw);
+    terminalChoices = Array.isArray(parsed.terminalChoices)
+      ? parsed.terminalChoices.filter((id: unknown): id is string => typeof id === 'string') : [];
     // Saved state from the floating window also holds its position, size and open flags. They are ignored.
     return {
       drafts: {},
       harnesses: Object.fromEntries(Object.entries(parsed.harnesses ?? {}).filter(([, value]) => typeof value === 'string')) as Record<string, string>,
       terminalLaunches: {},
-      modes: Object.fromEntries(Object.entries(parsed.modes ?? {}).filter(([, mode]) => mode === 'cli' || mode === 'chat')) as Record<string, 'cli' | 'chat'>,
+      modes: Object.fromEntries(terminalChoices.map((id) => [id, 'cli' as const])),
       openTabs: Array.isArray(parsed.openTabs) ? [...new Set<string>(parsed.openTabs.filter((t: unknown): t is string => typeof t === 'string'))] : [],
       activeTab: typeof parsed.activeTab === 'string' ? parsed.activeTab : null,
       splitTab: typeof parsed.splitTab === 'string' && parsed.splitTab !== parsed.activeTab ? parsed.splitTab : null,
@@ -78,7 +83,10 @@ const listeners = new Set<() => void>();
 
 function notify() {
   try {
-    localStorage.setItem(FLOATING_CHAT_STORAGE_KEY, JSON.stringify({ ...currentState, terminalLaunches: {}, drafts: {}, focusRequest: 0 }));
+    localStorage.setItem(FLOATING_CHAT_STORAGE_KEY, JSON.stringify({
+      openTabs: currentState.openTabs, activeTab: currentState.activeTab, splitTab: currentState.splitTab,
+      splitRatio: currentState.splitRatio, harnesses: currentState.harnesses, terminalChoices,
+    }));
   } catch {
     // Non-fatal if localStorage is unavailable
   }
@@ -140,14 +148,22 @@ export const floatingChatStore = {
       return { ...prev, terminalLaunches };
     });
   },
-  setMode: (branchName: string, mode: 'cli' | 'chat') => updateState(prev => (prev.modes[branchName] === mode ? prev : { ...prev, modes: { ...prev.modes, [branchName]: mode } })),
+  setMode: (branchName: string, mode: 'cli' | 'chat') => {
+    if (currentState.modes[branchName] === mode && terminalChoices.includes(branchName) === (mode === 'cli')) return;
+    terminalChoices = terminalChoices.filter((id) => id !== branchName);
+    if (mode === 'cli') terminalChoices.push(branchName);
+    updateState(prev => ({ ...prev, modes: { ...prev.modes, [branchName]: mode } }));
+  },
   setHarness: (branchName: string, harness: string) => updateState(prev => (prev.harnesses[branchName] === harness ? prev : { ...prev, harnesses: { ...prev.harnesses, [branchName]: harness } })),
-  openDraft: (branchName: string, text: string) => {
-    floatingChatStore.open(branchName);
-    floatingChatStore.setMode(branchName, 'chat');
-    updateState((prev) => ({ ...prev, drafts: {
+  openDraft: (branchName: string, text: string, focus = true) => {
+    if (focus) floatingChatStore.openConversation(branchName);
+    else floatingChatStore.reveal(branchName);
+    updateState((prev) => ({ ...prev, modes: { ...prev.modes, [branchName]: 'chat' }, drafts: {
       ...prev.drafts,
-      [branchName]: { id: crypto.randomUUID(), text },
+      [branchName]: {
+        id: crypto.randomUUID(),
+        text: prev.drafts[branchName] ? `${prev.drafts[branchName].text}\n\n${text}` : text,
+      },
     } }));
   },
 
@@ -159,6 +175,8 @@ export const floatingChatStore = {
       return { ...prev, drafts };
     });
   },
+
+  openConversation: (branchName: string) => floatingChatStore.open(branchName, 'chat'),
 
   openCli: (branchName: string) => floatingChatStore.open(branchName, 'cli'),
 

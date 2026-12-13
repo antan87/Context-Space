@@ -1,0 +1,423 @@
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
+import { ArrowRight, BookOpen, Ellipsis, Terminal } from 'lucide-react';
+
+import type { ConversationCommand } from '../../../../src/agent/conversation-types.js';
+import { ChatMarkdown } from '../../components/ChatMarkdown.js';
+import { HarnessIcon } from '../../components/icons/HarnessIcon.js';
+import {
+  Button, Composer, IconButton, Menu, MenuItem, MenuPopup, MenuTrigger,
+  Popover, PopoverPopup, PopoverTrigger, Select, SelectItem, SelectPopup, SelectTrigger, SelectValue,
+} from '../../design/index.js';
+import { useWorkspaceRepositories } from '../../lib/api/queries.js';
+import { repoName } from '../../lib/status.js';
+import type { Feature } from '../../types.js';
+import { WhereAreWeNotices, WhereAreWeSummary } from '../progress/WhereAreWeStrip.js';
+import { useWhereAreWe } from '../progress/useWhereAreWe.js';
+import { dashboardSessionFetch } from '../terminal/client.js';
+import { toPromptText } from '../terminal/promptFill.js';
+import { useOpenFileReference } from '../workspace-shell/useOpenFileReference.js';
+import { conversationDraftState, moveConversationDraft, subscribeToDrafts, updateConversationDrafts } from './conversationDrafts.js';
+import { streamConversation } from './conversationStream.js';
+import { conversationAvailability, conversationTitle, type ConversationViewState } from './conversationViewState.js';
+
+const agentName = { claude: 'Claude', codex: 'Codex' };
+const activityLabel = { pending: 'Queued', in_progress: 'Running', completed: 'Done', failed: 'Failed', stopped: 'Stopped' };
+function CommandList({ commands }: { commands: ConversationCommand[] | null }) {
+  const groups = [
+    { kind: 'workspace', label: 'Workspace skills' },
+    { kind: 'command', label: 'Agent commands' },
+    { kind: 'plugin', label: 'Plugins' },
+  ] as const;
+  return (
+    <Popover>
+      <PopoverTrigger render={<Button type="button" size="sm" variant="ghost" className="shrink-0" />}>
+        <BookOpen className="size-4" aria-hidden="true" /> Skills
+      </PopoverTrigger>
+      <PopoverPopup side="top" className="max-h-72 w-80 max-w-[calc(100vw-32px)] overflow-auto p-3">
+        {!commands && <p className="text-sm text-muted-foreground">The agent has not reported its skills and commands yet.</p>}
+        {commands && groups.map(({ kind, label }) => {
+          const rows = commands.filter((command) => command.kind === kind);
+          return (
+            <section key={kind} aria-label={label} className="mb-3 last:mb-0">
+              <h3 className="mb-1 text-xs font-semibold">{label}</h3>
+              {rows.length ? (
+                <ul className="space-y-2">
+                  {rows.map((command, index) => (
+                    <li key={index} className="text-xs">
+                      <code className="break-all">{command.invocation}</code>
+                      {command.clash && <span className="ml-2 text-muted-foreground">Name clash</span>}
+                      <p className="text-muted-foreground">{command.description}</p>
+                    </li>
+                  ))}
+                </ul>
+              ) : <p className="text-xs text-muted-foreground">None reported</p>}
+            </section>
+          );
+        })}
+      </PopoverPopup>
+    </Popover>
+  );
+}
+
+export function ConversationPane({ workspace, active, onTerminal, incomingDraft, onDraftSeen }: {
+  workspace: Feature;
+  active: boolean;
+  onTerminal: () => void;
+  incomingDraft?: { id: string; text: string };
+  onDraftSeen: (id: string) => void;
+}) {
+  const path = `/api/workspace/${encodeURIComponent(workspace.branchName)}/conversation`;
+  const workspaceKey = workspace.workspacePath || workspace.branchName;
+  const [view, setView] = useState<ConversationViewState & { known: boolean }>({ snapshot: null, connection: 'connecting', known: false });
+  const [picker, setPicker] = useState<{ previous: string }>();
+  const { drafts, saved } = useSyncExternalStore(subscribeToDrafts, () => conversationDraftState(workspaceKey));
+  const draftSeen = useRef<string>(undefined);
+  const [pending, setPending] = useState(false);
+  const request = useRef(false);
+  const [error, setError] = useState('');
+  const messages = useRef<HTMLDivElement>(null);
+  const follow = useRef(true);
+  const composer = useRef<HTMLTextAreaElement>(null);
+  const replyRef = useRef<((target: string) => void) | null>(null);
+  const openFile = useOpenFileReference(workspace.branchName, workspace.workspacePath, workspace.repos);
+  const { snapshot, connection, known } = view;
+  const { canSend, canStop, ended } = conversationAvailability(view);
+  const choosing = picker?.previous === snapshot?.id && picker !== undefined;
+  const selecting = (!snapshot && known) || choosing;
+  const repos = useWorkspaceRepositories(active ? workspace.branchName : null).data;
+  const firstMessage = snapshot?.entries.find((entry) => entry.kind === 'user');
+  const name = snapshot ? agentName[snapshot.agent] : '';
+  const title = snapshot ? conversationTitle(firstMessage?.kind === 'user' ? firstMessage.text : undefined, name, ended) : 'Conversation';
+  const draftInputId = useId();
+  const draftHintId = useId();
+  const workingStatusId = useId();
+  const draftKey = !selecting && snapshot && !ended ? snapshot.id : 'unassigned';
+  const draft = drafts[draftKey]?.text ?? '';
+  const pickerSession = selecting ? `${workspaceKey}:${snapshot?.id ?? 'none'}` : null;
+  const [waitingQuestionSession, setWaitingQuestionSession] = useState<string | null>(null);
+  if (pickerSession && (draft || incomingDraft) && waitingQuestionSession !== pickerSession) {
+    setWaitingQuestionSession(pickerSession);
+  } else if (waitingQuestionSession !== null && (!pickerSession || (!active && !draft && !incomingDraft))) {
+    setWaitingQuestionSession(null);
+  }
+  const showWaitingQuestion = Boolean(draft || incomingDraft || (pickerSession && waitingQuestionSession === pickerSession));
+
+  const fillPrompt = (text: string) => {
+    const data = toPromptText(text);
+    if (!data || connection !== 'open' || !snapshot || ended || selecting) return false;
+    updateConversationDrafts(workspaceKey, (current) => ({
+      ...current,
+      [draftKey]: {
+        text: current[draftKey]?.text ? `${current[draftKey].text}\n\n${data}` : data,
+        recipient: name,
+      },
+    }));
+    requestAnimationFrame(() => composer.current?.focus({ preventScroll: true }));
+    return true;
+  };
+  const strip = useWhereAreWe({
+    workspace: workspace.branchName,
+    active,
+    fillPrompt,
+    fillUnavailableNotice: known && (!snapshot || ended || selecting)
+      ? 'Start a conversation first. Nothing was added.'
+      : undefined,
+    replyRef,
+    openFile: (reference) => { void openFile(reference); },
+  });
+
+  function editDraft(text: string) {
+    updateConversationDrafts(workspaceKey, (current) => {
+      const next = { ...current };
+      if (text) next[draftKey] = { text, recipient: draftKey === 'unassigned' ? undefined : name };
+      else delete next[draftKey];
+      return next;
+    });
+  }
+
+  useEffect(() => {
+    if (!active || !incomingDraft || !known || incomingDraft.id === draftSeen.current) return;
+    draftSeen.current = incomingDraft.id;
+    updateConversationDrafts(workspaceKey, (current) => {
+      const previous = current[draftKey]?.text;
+      return {
+        ...current,
+        [draftKey]: {
+          text: previous ? `${previous}\n\n${incomingDraft.text}` : incomingDraft.text,
+          recipient: draftKey === 'unassigned' ? undefined : name,
+        },
+      };
+    });
+    onDraftSeen(incomingDraft.id);
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body && composer.current?.getClientRects().length) {
+        composer.current.focus({ preventScroll: true });
+      }
+    });
+  }, [active, known, incomingDraft, draftKey, name, onDraftSeen, workspaceKey]);
+
+  useEffect(() => {
+    if (!active) {
+      setView((previous) => (!previous.known && previous.connection === 'connecting'
+        ? previous
+        : { ...previous, connection: 'connecting', known: false }));
+      return;
+    }
+    const controller = new AbortController();
+    let retry: ReturnType<typeof setTimeout>;
+    const connect = async () => {
+      try {
+        await streamConversation(path, controller.signal, (snapshot) => {
+          if (!controller.signal.aborted) setView({ snapshot, connection: 'open', known: true });
+        });
+      } finally {
+        if (!controller.signal.aborted) {
+          setView((previous) => ({ ...previous, connection: 'offline' }));
+          retry = setTimeout(() => void connect().catch(() => undefined), 1000);
+        }
+      }
+    };
+    void connect().catch(() => undefined);
+    return () => {
+      controller.abort();
+      clearTimeout(retry);
+    };
+  }, [active, path]);
+
+  function chooseAgain() {
+    if (snapshot) setPicker({ previous: snapshot.id });
+    setError('');
+  }
+
+  useLayoutEffect(() => {
+    if (active && messages.current && follow.current) messages.current.scrollTop = messages.current.scrollHeight;
+  }, [active, snapshot]);
+
+  useEffect(() => {
+    if (canSend && document.activeElement === document.body && (active && !selecting)) {
+      composer.current?.focus({ preventScroll: true });
+    }
+  }, [active, canSend, selecting]);
+
+  async function act(body: Record<string, unknown>, after?: (result: Record<string, unknown> | null) => void) {
+    if (request.current) return;
+    request.current = true;
+    setPending(true);
+    setError('');
+    try {
+      const response = await dashboardSessionFetch(path, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: snapshot?.id ?? null, ...body }),
+      });
+      const result = await response.json().catch(() => null) as Record<string, unknown> | null;
+      if (!response.ok) {
+        throw new Error(typeof result?.error === 'string' ? result.error : 'The app could not reach the conversation.');
+      }
+      after?.(result);
+    } catch (reason) {
+      // The stream keeps the latest state even if the request lost its connection.
+      setError(reason instanceof Error ? reason.message : 'The app could not reach the conversation.');
+    } finally {
+      request.current = false;
+      setPending(false);
+    }
+  }
+
+  function send(event: FormEvent) {
+    event.preventDefault();
+    if (!canSend || pending || !draft.trim()) return;
+    const text = draft;
+    const target = snapshot?.agent;
+    follow.current = true;
+    void act({ action: 'send', text }, () => {
+      if (target) replyRef.current?.(target);
+      updateConversationDrafts(workspaceKey, (current) => {
+        if (current[draftKey]?.text !== text) return current;
+        const next = { ...current };
+        delete next[draftKey];
+        return next;
+      });
+    });
+  }
+
+  const recovery = Object.entries(drafts).filter(([id]) => id !== draftKey || ended);
+  function recover(id: string) {
+    updateConversationDrafts(workspaceKey, (current) => moveConversationDraft(current, id, draftKey, name));
+  }
+  const recoverableDrafts = recovery.map(([id, { text, recipient }]) => (
+    <details key={id} className="rounded-card border border-border px-3 py-2 text-sm" open={ended}>
+      <summary>{recipient ? `Unsent draft for ${recipient}` : 'Unsent question'}</summary>
+      <p className="mt-2 whitespace-pre-wrap break-words">{text}</p>
+      {canSend && !selecting && <Button type="button" size="sm" variant="outline" onClick={() => recover(id)}>Use in this conversation</Button>}
+    </details>
+  ));
+
+  return (
+    <section aria-label="Conversation" className="flex h-full min-h-0 min-w-0 flex-col bg-card">
+      <header className="shrink-0 border-b border-border px-4 py-3">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="min-w-0 truncate text-base font-semibold">
+            {selecting ? 'New conversation' : title}
+          </h2>
+          <Menu>
+            <MenuTrigger render={<IconButton label="Conversation options" icon={<Ellipsis />} />} />
+            <MenuPopup align="end">
+              {snapshot && !selecting && !ended && (
+                <MenuItem disabled={pending || !canSend} onClick={chooseAgain}>
+                  New conversation
+                </MenuItem>
+              )}
+              <MenuItem onClick={onTerminal}><Terminal className="size-4" /> Open terminal</MenuItem>
+            </MenuPopup>
+          </Menu>
+        </div>
+        {snapshot && !selecting && <p className="text-xs font-medium text-state-ai">{name}</p>}
+        <div data-testid="conversation-location" className="mt-1 break-words text-xs text-muted-foreground">
+          {repos?.length ? repos.map((repo) => (
+            <p key={repo.path} title={repo.path}>
+              {repo.name} · {repo.branch?.replace(/^refs\/heads\//, '') ?? 'Detached'} · {repo.editable ? 'worktree' : 'read-only checkout'}
+            </p>
+          )) : workspace.repos.map((repo) => <p key={repo}>{repoName(repo)}</p>)}
+          {!repos?.length && !workspace.repos.length && 'No repository'}
+        </div>
+      </header>
+      <div className="shrink-0 border-b border-border px-2.5 py-1.5">
+        <WhereAreWeSummary strip={strip} />
+      </div>
+      <div className="shrink-0">
+        <WhereAreWeNotices strip={strip} />
+      </div>
+
+      {selecting ? (
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6">
+          <div className="mx-auto max-w-lg space-y-4">
+            <h3 className="text-sm font-semibold">Choose an agent</h3>
+            {showWaitingQuestion && (
+              <div className="space-y-1.5">
+                <label htmlFor={draftInputId} className="block text-xs font-medium text-muted-foreground">Your question</label>
+                <Composer id={draftInputId} ref={composer} value={draft} onChange={editDraft} maxLength={100_000}
+                  data-conversation-composer="" aria-label="Draft for a new conversation" aria-describedby={draftHintId}
+                  placeholder="Your unsent question" rows={3} className="min-h-24" />
+                <p id={draftHintId} className="text-xs text-muted-foreground">
+                  Pick Claude or Codex to start. Your question goes into the message box; nothing is sent yet.
+                </p>
+              </div>
+            )}
+            <div className="grid gap-2" role="group" aria-label="Agent">
+              {(['claude', 'codex'] as const).map((id) => (
+                <Button key={id} type="button" variant="outline" data-conversation-agent="" aria-label={`Start ${agentName[id]} conversation`}
+                  className="h-auto min-h-12 justify-start gap-3 rounded-card px-3 py-2 text-left shadow-none"
+                  disabled={pending || connection !== 'open'}
+                  onClick={() => void act({ action: 'start', agent: id, id: picker?.previous ?? null }, (result) => {
+                    if (typeof result?.id === 'string') {
+                      const conversationId = result.id;
+                      updateConversationDrafts(workspaceKey, (current) => moveConversationDraft(current, 'unassigned', conversationId, agentName[id]));
+                    }
+                    setPicker(undefined);
+                    follow.current = true;
+                  })}>
+                  <HarnessIcon harness={id} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-semibold">{agentName[id]}</span>
+                    <span className="block whitespace-normal text-xs font-normal text-muted-foreground">Choose a model in chat</span>
+                  </span>
+                  <ArrowRight className="size-4 text-muted-foreground" aria-hidden="true" />
+                </Button>
+              ))}
+            </div>
+            {recoverableDrafts}
+            {choosing && <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => setPicker(undefined)}>Back</Button>}
+          </div>
+        </div>
+      ) : (
+        <>
+          <div ref={messages} onScroll={(event) => {
+            const box = event.currentTarget;
+            follow.current = box.scrollHeight - box.clientHeight - box.scrollTop < 48;
+          }} className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
+            <div className="mx-auto max-w-[72ch] space-y-4">
+              {!snapshot && !known && <p role="status" className="text-sm text-muted-foreground">Opening conversation…</p>}
+              {snapshot?.entries.map((entry, index) => {
+                if (entry.kind === 'activity') return (
+                  <div key={index} className="rounded-card border border-border px-3 py-2 text-xs">
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                      <span className="min-w-0 break-words font-medium">{entry.title || 'Agent activity'}</span>
+                      <span className="text-muted-foreground">{activityLabel[entry.status]}</span>
+                    </div>
+                    {entry.paths.length > 0 && <p className="mt-1 break-all font-mono text-muted-foreground">{entry.paths.join(' · ')}</p>}
+                  </div>
+                );
+                if (entry.kind === 'notice') return <p key={index} className="break-words text-sm text-muted-foreground">{entry.text}</p>;
+                return (
+                  <article key={index} aria-label={entry.kind === 'user' ? 'You' : name}
+                    className={entry.kind === 'user' ? 'rounded-card bg-muted px-3 py-2' : 'px-1'}>
+                    <p className="mb-1 text-xs font-semibold">{entry.kind === 'user' ? 'You' : name}</p>
+                    {entry.kind === 'agent'
+                      ? <ChatMarkdown content={entry.text} onCard />
+                      : <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{entry.text}</p>}
+                  </article>
+                );
+              })}
+              {ended && (
+                <div className="space-y-2">
+                  <p role="status" className="text-sm text-muted-foreground">This conversation ended.</p>
+                  <Button type="button" size="sm" disabled={connection !== 'open' || pending} onClick={chooseAgain}>New conversation</Button>
+                </div>
+              )}
+              {connection === 'open' && snapshot?.status === 'starting' && <p role="status" className="text-sm text-muted-foreground">Starting {name}…</p>}
+              {connection === 'open' && snapshot?.status === 'working' && (
+                <p id={workingStatusId} role="status" className="text-xs text-muted-foreground">
+                  {name} is working. You can write your next message now. Press Stop to interrupt.
+                </p>
+              )}
+              {recoverableDrafts}
+              {connection === 'open' && snapshot?.status === 'stopping' && <p role="status" className="text-xs text-muted-foreground">Stopping {name}…</p>}
+            </div>
+          </div>
+          {snapshot && !ended && (
+            <form className="shrink-0 px-4 pb-4" onSubmit={send} aria-label="Send a message">
+              <div className="mx-auto max-w-[72ch]">
+                <div className="mb-1 flex flex-wrap items-center justify-between gap-x-2">
+                  <p className="text-xs text-muted-foreground">Memory · {snapshot.memoryTokens === null ? 'Unknown' : `${snapshot.memoryTokens.toLocaleString()} tokens`}</p>
+                  <CommandList commands={snapshot.commands} />
+                </div>
+                <div className="rounded-card border border-border bg-background px-2 py-1">
+                  <Composer ref={composer} value={draft} onChange={editDraft} maxLength={100_000}
+                    data-conversation-composer="" aria-label="Message" placeholder={`Write to ${name}`}
+                    aria-describedby={connection === 'open' && snapshot?.status === 'working' ? workingStatusId : undefined}
+                    rows={2} className="min-h-12 resize-none border-0 px-2 py-1.5 focus-visible:ring-2 focus-visible:ring-ring"
+                    onKeyDown={(event) => {
+                      if (event.key !== 'Enter' || event.shiftKey || event.altKey || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+                      event.preventDefault();
+                      if (!canSend || pending || !draft.trim()) return;
+                      event.currentTarget.form?.requestSubmit();
+                    }} />
+                  <div className="flex flex-wrap items-center justify-end gap-2 pb-1">
+                    {snapshot.model && (
+                      <Select value={snapshot.model.current} disabled={!canSend || pending} onValueChange={(value) => {
+                        if (value !== null) void act({ action: 'model', value });
+                      }}>
+                        <SelectTrigger aria-label="Model" variant="ghost" size="sm" className="mr-auto max-w-full min-w-0 text-xs sm:text-xs">
+                          <SelectValue>{snapshot.model.options.find((item) => item.value === snapshot.model?.current)?.label ?? snapshot.model.current}</SelectValue>
+                        </SelectTrigger>
+                        <SelectPopup side="top" alignItemWithTrigger={false}>
+                          {snapshot.model.options.map(({ value, label }) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
+                        </SelectPopup>
+                      </Select>
+                    )}
+                    {snapshot.status === 'working' || snapshot.status === 'stopping'
+                      ? <Button type="button" size="sm" variant="outline" disabled={!canStop || pending} onClick={() => void act({ action: 'stop', turnId: snapshot.turnId })}>Stop</Button>
+                      : <Button type="submit" size="sm" disabled={!canSend || pending || !draft.trim()}>Send</Button>}
+                  </div>
+                </div>
+              </div>
+            </form>
+          )}
+        </>
+      )}
+      {connection === 'offline' && <p role="status" className="shrink-0 px-4 pb-2 text-xs text-muted-foreground">Conversation disconnected. Reconnecting…</p>}
+      {!saved && <p role="alert" className="px-4 pb-2 text-xs text-destructive">The app could not save this draft for restart.</p>}
+      {error && <p role="alert" className="shrink-0 break-words px-4 pb-2 text-xs text-destructive">{error}</p>}
+    </section>
+  );
+}

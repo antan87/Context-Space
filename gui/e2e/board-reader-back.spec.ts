@@ -1,6 +1,6 @@
 import { routeWorkspaceDocumentReferences, showStoryCard } from './boardHelpers';
 import type { Page } from '@playwright/test';
-import { test, expect } from './fixtures';
+import { test, expect, rememberTerminalChoices } from './fixtures';
 import { boardFile, boardFileCard, checkpoint, planFile, step, whatsNew } from './planData';
 
 /**
@@ -34,6 +34,7 @@ const DOCS: Record<string, string> = {
 
 let writes: string[] = [];
 test.beforeEach(async ({ page }) => {
+  await rememberTerminalChoices(page, ['demo']);
   writes = [];
   await routeWorkspaceDocumentReferences(page, () => [...Object.keys(DOCS), 'board-pictures/export.png', 'board-pictures/other.png', 'docs/board-pictures/other.png'], workspace.workspacePath);
   await page.route('**/api/terminals/bootstrap', (route) => route.fulfill({ json: { token: 't', expiresAt: Date.now() + 300_000 } }));
@@ -562,4 +563,11 @@ test.describe('reader layout readiness', () => {
     await expect(reader(page).getByRole('group', { name: 'Item navigation' })).toBeVisible();
     expect(await reader(page).evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   });
+});
+
+test('opens the workspace conversation when no terminal was chosen', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('contextspace_floating_chat_state_v1', '{}'));
+  await page.goto('/#/workspaces/demo/chat');
+  await expect(page.getByRole('region', { name: 'Conversation', exact: true })).toBeVisible();
+  await expect(page.locator('.xterm')).toHaveCount(0);
 });

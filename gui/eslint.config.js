@@ -33,7 +33,6 @@ export const LEGACY_UI_IMPORTERS = [
   'src/features/changes/FinishPanel.tsx',
   'src/features/changes/PluggableDiffViewer.tsx',
   'src/features/chat/ChatAttentionCards.tsx',
-  'src/features/chat/ChatDock.tsx',
   'src/features/chat/ChatHome.tsx',
   'src/features/chat/WorkspaceServicesControl.tsx',
   'src/features/guide/GettingStartedPage.tsx',

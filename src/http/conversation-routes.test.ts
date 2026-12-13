@@ -1,0 +1,219 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Hono } from 'hono';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { delimiter, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { AcpCliAdapter } from '../agent/AcpCliAdapter.js';
+import { Conversations, conversationExecutableEnv } from '../agent/conversations.js';
+import { TerminalAccess } from '../terminal/routes.js';
+import { registerConversationRoutes } from './conversation-routes.js';
+
+const route = '/api/workspace/demo/conversation';
+let cwd: string;
+let app: Hono;
+let conversations: Conversations;
+let access: TerminalAccess;
+let sessionHeaders: Record<string, string>;
+const fixture = fileURLToPath(new URL('../agent/fixtures/fake-acp-agent.mjs', import.meta.url));
+
+beforeEach(async () => {
+  cwd = await mkdtemp(join(tmpdir(), 'conversation-'));
+  for (const harness of ['.claude', '.agents']) {
+    const dir = join(cwd, harness, 'skills', 'grill-me');
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, 'SKILL.md'), '---\nname: grill-me\ndescription: Interview the user about a design.\n---\n');
+  }
+  access = new TerminalAccess();
+  const { owner, token } = access.bootstrap();
+  sessionHeaders = { cookie: `contextspace_terminal_owner=${owner}`, 'x-contextspace-terminal': token, 'sec-fetch-site': 'same-origin' };
+  conversations = new Conversations((agent) => new AcpCliAdapter({
+    executable: process.execPath, args: [fixture, '--conversation-fixture', agent],
+    label: agent, harness: agent,
+  }), undefined, () => cwd);
+  app = new Hono();
+  registerConversationRoutes(app, async (id) => id === 'demo' ? cwd : null, conversations, access);
+});
+
+afterEach(async () => {
+  await conversations.dispose();
+  await rm(cwd, { force: true, recursive: true });
+});
+
+const post = (body: object, url = route) => app.request(url, {
+  method: 'POST', headers: { ...sessionHeaders, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+});
+
+async function start(agent: 'claude' | 'codex', id: string | null = null) {
+  const response = await post({ action: 'start', agent, id });
+  expect(response.status).toBe(202);
+  const started = (await response.json()).id as string;
+  await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'), { timeout: 5_000 });
+  return started;
+}
+
+describe('workspace conversation API', () => {
+  it.each(['claude', 'codex'] as const)('streams %s activities and memory, stops a turn, and sends again in the same session', async (agent) => {
+    const id = await start(agent);
+    expect(conversations.get(cwd)?.memoryTokens).toBeNull();
+    await vi.waitFor(() => expect(conversations.get(cwd)?.commands).toHaveLength(3));
+    const skill = conversations.get(cwd)?.commands?.find((command) => command.kind === 'workspace');
+    expect(skill).toMatchObject({ invocation: agent === 'claude' ? '/grill-me' : '$grill-me', clash: true });
+    expect((await post({ action: 'model', id, value: 'unknown' })).status).toBe(400);
+    expect((await post({ action: 'model', id, value: 'fast' })).ok).toBe(true);
+    expect(conversations.get(cwd)?.model?.current).toBe('fast');
+    expect((await post({ action: 'send', id, text: 'Wait here' })).status).toBe(202);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.entries).toContainEqual(
+      expect.objectContaining({ kind: 'activity', status: 'in_progress' }),
+    ));
+    expect(conversations.get(cwd)?.memoryTokens).toBe(1432);
+    expect((await post({ action: 'send', id, text: 'Overlapping message' })).status).toBe(409);
+    expect((await post({ action: 'start', id, agent })).status).toBe(409);
+    expect((await post({ action: 'stop', id, turnId: conversations.get(cwd)?.turnId })).ok).toBe(true);
+    expect(conversations.get(cwd)).toMatchObject({ id, status: 'ready' });
+    expect(conversations.get(cwd)?.entries).toContainEqual(expect.objectContaining({ kind: 'activity', status: 'stopped' }));
+    expect((await post({ action: 'send', id, text: 'Continue' })).status).toBe(202);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'), { timeout: 3_000 });
+    expect(conversations.get(cwd)?.entries).toContainEqual({
+      kind: 'agent', text: 'The draft stays with the conversation. I used the selected model.',
+    });
+    const stream = await app.request(route, { headers: sessionHeaders });
+    const reader = stream.body!.getReader();
+    const { value } = await reader.read();
+    const line = new TextDecoder().decode(value).split('\n').find((row) => row.startsWith('data: '));
+    expect(JSON.parse(line!.slice(6))).toEqual(conversations.get(cwd));
+    await reader.cancel();
+  });
+
+  it('refuses unknown workspaces, overlapping starts and stale mutations', async () => {
+    expect((await post({ action: 'start', id: null, agent: 'claude' }, route.replace('demo', 'missing'))).status).toBe(404);
+    const first = await start('claude');
+    expect((await post({ action: 'start', id: null, agent: 'codex' })).status).toBe(409);
+    const second = await start('codex', first);
+    expect(second).not.toBe(first);
+    expect((await post({ action: 'send', id: first, text: 'Old window' })).status).toBe(409);
+    expect(conversations.get(cwd)?.entries).toEqual([]);
+  });
+
+  it('ends visibly when the adapter cannot start, allowing a new conversation', async () => {
+    await conversations.dispose();
+    conversations = new Conversations(() => { throw new Error('Bridge unavailable'); });
+    app = new Hono();
+    registerConversationRoutes(app, async () => cwd, conversations, access);
+    const response = await post({ action: 'start', id: null, agent: 'claude' });
+    expect(response.status).toBe(202);
+    await vi.waitFor(() => expect(conversations.get(cwd)).toMatchObject({
+      status: 'ended', entries: [{ kind: 'notice', text: 'Bridge unavailable' }],
+    }));
+  });
+
+  it('closes an unresponsive agent after waiting and leaves the conversation visibly ended', async () => {
+    await conversations.dispose();
+    conversations = new Conversations((agent) => new AcpCliAdapter({
+      executable: process.execPath, args: [fixture, '--conversation-fixture', agent, '--ignore-cancel'],
+      label: agent, contextSpaceMcp: false,
+    }), 50);
+    app = new Hono();
+    registerConversationRoutes(app, async () => cwd, conversations, access);
+    const id = await start('claude');
+    expect((await post({ action: 'send', id, text: 'Wait here' })).status).toBe(202);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.entries).toContainEqual(
+      expect.objectContaining({ kind: 'activity', status: 'in_progress' }),
+    ));
+    expect((await post({ action: 'stop', id, turnId: conversations.get(cwd)?.turnId })).ok).toBe(true);
+    expect(conversations.get(cwd)?.status).toBe('ended');
+    expect(conversations.get(cwd)?.entries.at(-1)).toMatchObject({ kind: 'notice', text: 'The agent did not finish stopping.' });
+    await start('codex', id);
+  });
+});
+
+describe('round 1 regressions', () => {
+  it('uses the installed CLIs and surfaces setup when the programs cannot be used', async () => {
+    const bin = join(cwd, 'bin');
+    const bundled = join(cwd, 'node_modules', '.bin');
+    await mkdir(bin);
+    await mkdir(bundled, { recursive: true });
+    const suffix = process.platform === 'win32' ? '.cmd' : '';
+    const command = (exit: number, output = '') => suffix
+      ? `@echo off\r\n${output ? `echo ${output}\r\n` : ''}exit /b ${exit}\r\n`
+      : `#!/bin/sh\n${output ? `echo '${output}'\n` : ''}exit ${exit}\n`;
+    const claude = join(bin, 'claude' + suffix);
+    const codex = join(bin, 'codex' + suffix);
+    await writeFile(claude, command(0, '{"loggedIn":true}'), { mode: 0o700 });
+    await writeFile(codex, command(0), { mode: 0o700 });
+    await writeFile(join(bundled, 'codex' + suffix), command(0), { mode: 0o700 });
+    const env = { PATH: [bundled, bin].join(delimiter) };
+    expect(conversationExecutableEnv('claude', env)).toMatchObject({ CLAUDE_CODE_EXECUTABLE: claude });
+    expect(conversationExecutableEnv('codex', env)).toMatchObject({ CODEX_PATH: codex });
+    await writeFile(codex, command(1));
+    expect(() => conversationExecutableEnv('codex', env)).toThrow('not signed in');
+    await rm(codex);
+    // Empty candidate paths must be tested without consulting the test runner's user profile.
+    expect(() => conversationExecutableEnv('codex', env, cwd)).toThrow('not found on PATH');
+  });
+
+  it('rejects reads and starts without the dashboard session boundary', async () => {
+    const headers = { ...sessionHeaders, origin: 'http://localhost:3479' };
+    const read = await app.request('http://localhost:3470' + route, { headers });
+    await read.body?.cancel();
+    expect(read.status).toBe(403);
+    expect((await app.request(route, { headers: { 'sec-fetch-site': 'same-origin' } })).status).toBe(403);
+    expect((await app.request(route, { method: 'POST', headers, body: JSON.stringify({ action: 'start', id: null, agent: 'claude' }) })).status).toBe(403);
+  });
+
+  it('ignores a delayed Stop from the preceding turn', async () => {
+    const id = await start('claude');
+    await post({ action: 'send', id, text: 'First prompt' });
+    const first = conversations.get(cwd)?.turnId;
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    await post({ action: 'send', id, text: 'Wait here' });
+    expect((await post({ action: 'stop', id, turnId: first })).ok).toBe(true);
+    expect(conversations.get(cwd)?.status).toBe('working');
+  });
+
+  it('remembers an ended conversation in a fresh service', async () => {
+    const id = await start('claude');
+    await conversations.dispose();
+    expect(new Conversations(undefined, undefined, () => cwd).get(cwd)).toMatchObject({ id, status: 'ended' });
+  });
+
+  it('ends a working conversation on archive and forgets it on delete', async () => {
+    const id = await start('claude');
+    await post({ action: 'send', id, text: 'Wait here' });
+    await vi.waitFor(() => expect(conversations.get(cwd)?.entries).toContainEqual(
+      expect.objectContaining({ kind: 'activity', status: 'in_progress' }),
+    ));
+    await conversations.endWorkspace(cwd);
+    await writeFile(join(cwd, 'contextspace.json'), JSON.stringify({ archivedAt: '2026-12-13T00:00:00.000Z' }));
+    expect((await post({ action: 'start', id, agent: 'codex' })).status).toBe(409);
+    expect(conversations.get(cwd)).toMatchObject({ id, status: 'ended' });
+    expect(conversations.get(cwd)?.entries).toContainEqual(expect.objectContaining({ kind: 'activity', status: 'stopped' }));
+    expect((await post({ action: 'stop', id, turnId: 'stale' })).ok).toBe(true);
+    await conversations.endWorkspace(cwd, true);
+    expect(conversations.get(cwd)).toBeNull();
+  });
+
+  it('waits for the replaced adapter to close during shutdown', async () => {
+    const id = await start('claude');
+    let release!: () => void;
+    const close = new Promise<void>((resolve) => { release = resolve; });
+    const original = AcpCliAdapter.prototype.stop;
+    const spy = vi.spyOn(AcpCliAdapter.prototype, 'stop').mockImplementation(async function (this: AcpCliAdapter) {
+      await close;
+      await original.call(this);
+    });
+    try {
+      conversations.start(cwd, 'codex', id);
+      const drained = vi.fn();
+      const disposal = conversations.dispose().then(drained);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      expect(drained).not.toHaveBeenCalled();
+      release();
+      await disposal;
+    } finally {
+      release();
+      await spy.mock.results[0]?.value;
+      spy.mockRestore();
+    }
+  });
+});

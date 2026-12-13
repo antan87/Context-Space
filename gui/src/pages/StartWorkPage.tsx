@@ -240,7 +240,7 @@ export function StartWorkPage() {
       autoNavigate: !isDirectReplay,
       startHarness,
       onChooseHarness: (id, harness) => floatingChatStore.setHarness(id, harness),
-      onOpenCli: (id) => floatingChatStore.openCli(id),
+      onOpenCli: (id) => floatingChatStore.openConversation(id),
       onNavigate: (url) => navigate(url),
     });
   }, [progress.status, progress.workspaceId, navigate, isDirectReplay, startHarness]);
@@ -793,7 +793,7 @@ export function StartWorkPage() {
               <Button
                 className="w-full min-w-0 whitespace-normal sm:w-auto"
                 onClick={() => {
-                  floatingChatStore.openCli(displayedProgress.workspaceId!);
+                  floatingChatStore.openConversation(displayedProgress.workspaceId!);
                   navigate(`/workspaces/${encodeURIComponent(displayedProgress.workspaceId!)}`);
                 }}
               >

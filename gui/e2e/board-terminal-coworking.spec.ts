@@ -90,6 +90,8 @@ test.describe('Board & Terminal Unified Co-Working', () => {
     await expect(page.getByTestId('chat-dock-slot')).toBeVisible();
     await expect(page.getByRole('region', { name: 'Board' })).toBeVisible();
 
+    await expect(page.getByRole('region', { name: 'Conversation', exact: true })).toBeVisible();
+
     // 2. Switch to Board mode (100% full viewport)
     await boardBtn.click();
     await expect(boardBtn).toHaveAttribute('aria-pressed', 'true');
@@ -188,12 +190,9 @@ test.describe('Board & Terminal Unified Co-Working', () => {
     await expect(splitBtn).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByTestId('chat-dock-slot')).toBeVisible();
 
-    // The terminal should receive the prefilled prompt over the wire and be focused
-    await expect.poll(() => typedInputs.at(-1)).toBe('About the board note "Architecture note" (card 00000000-0000-4000-8000-000000000001; board_read shows it): ');
-    const terminalPane = page.getByTestId('terminal-pane');
-    await expect(terminalPane).toBeVisible();
-    await expect(page.locator('.xterm-helper-textarea')).toBeFocused();
-    await expect(page.locator('.xterm-rows')).toContainText('About the board note "Architecture note"');
+    // The draft stays visible beside the Board.
+    await expect.poll(() => page.getByRole('textbox', { name: 'Draft for a new conversation' }).inputValue()).toContain('About the board note "Architecture note": ');
+    expect(typedInputs).toEqual([]);
 
     // Return to board mode and test "Ask in CLI ↗" on the decision card
     await boardBtn.click();
@@ -209,8 +208,8 @@ test.describe('Board & Terminal Unified Co-Working', () => {
 
     await expect(splitBtn).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByTestId('chat-dock-slot')).toBeVisible();
-    await expect.poll(() => typedInputs.at(-1)).toBe('About the plan question "Which time zone should export timestamps use?" (Reports export to CSV): ');
-    await expect(page.locator('.xterm-helper-textarea')).toBeFocused();
+    await expect.poll(() => page.getByRole('textbox', { name: 'Draft for a new conversation' }).inputValue()).toContain('About the plan question "Which time zone should export timestamps use?" (Reports export to CSV): ');
+    expect(typedInputs).toEqual([]);
   });
 
   test('"Ask in CLI" in the reader of a picture file types a line that names the card and the path, and never presses Enter', async ({ page }) => {
@@ -226,8 +225,8 @@ test.describe('Board & Terminal Unified Co-Working', () => {
     const reader = page.getByRole('region', { name: 'Reader', exact: true });
     await expect(reader).toBeVisible();
     await reader.getByRole('button', { name: /Ask in CLI/ }).click();
-    await expect.poll(() => typedInputs.at(-1)).toBe('About board-pictures/export.png (board card "Export screen", 00000000-0000-4000-8000-000000000002): ');
-    expect(typedInputs.join('')).not.toMatch(/[\r\n]/);
+    await expect.poll(() => page.getByRole('textbox', { name: 'Draft for a new conversation' }).inputValue()).toContain('About "Export screen" (board-pictures/export.png): ');
+    expect(typedInputs).toEqual([]);
   });
 
   test('"Ask in CLI" on a compact picture card types the card\'s line, leaves the press alone, and is reached and used from the keyboard', async ({ page }) => {
@@ -245,8 +244,8 @@ test.describe('Board & Terminal Unified Co-Working', () => {
     const box = (await ask.boundingBox())!;
     expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(24);
     await ask.click();
-    await expect.poll(() => typedInputs.at(-1)).toBe('About board-pictures/export.png (board card "Export screen", 00000000-0000-4000-8000-000000000002): ');
-    expect(typedInputs.join('')).not.toMatch(/[\r\n]/);
+    await expect.poll(() => page.getByRole('textbox', { name: 'Draft for a new conversation' }).inputValue()).toContain('About "Export screen" (board-pictures/export.png): ');
+    expect(typedInputs).toEqual([]);
     // The action opened nothing: the reader is not there
     await expect(page.getByRole('region', { name: 'Reader', exact: true })).toHaveCount(0);
 
@@ -258,8 +257,8 @@ test.describe('Board & Terminal Unified Co-Working', () => {
     await expect(ask).toBeFocused();
     await expect(ask).toHaveCSS('opacity', '1');
     await page.keyboard.press('Enter');
-    await expect.poll(() => typedInputs.at(-1)).toBe('About board-pictures/export.png (board card "Export screen", 00000000-0000-4000-8000-000000000002): ');
-    expect(typedInputs.join('')).not.toMatch(/[\r\n]/);
+    await expect.poll(() => page.getByRole('textbox', { name: 'Draft for a new conversation' }).inputValue()).toContain('About "Export screen" (board-pictures/export.png): ');
+    expect(typedInputs).toEqual([]);
 
     // A press on the card (not on the action) still opens the reader
     await page.getByTestId('view-mode-board').click();
@@ -283,8 +282,8 @@ test.describe('Board & Terminal Unified Co-Working', () => {
     const box = (await ask.boundingBox())!;
     expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(24);
     await ask.click();
-    await expect.poll(() => typedInputs.at(-1)).toBe('About commit a111111 "feat: add CSV writer" in NexusFlow: ');
-    expect(typedInputs.join('')).not.toMatch(/[\r\n]/);
+    await expect.poll(() => page.getByRole('textbox', { name: 'Draft for a new conversation' }).inputValue()).toContain('About commit a111111 "feat: add CSV writer" in NexusFlow: ');
+    expect(typedInputs).toEqual([]);
     await expect(page.getByRole('region', { name: 'Review', exact: true })).toHaveCount(0);
 
     // Keyboard: Tab from the subject button reaches the action; Enter asks again
@@ -294,7 +293,7 @@ test.describe('Board & Terminal Unified Co-Working', () => {
     await page.keyboard.press('Tab');
     await expect(ask).toBeFocused();
     await page.keyboard.press('Enter');
-    await expect.poll(() => typedInputs.at(-1)).toBe('About commit a111111 "feat: add CSV writer" in NexusFlow: ');
+    await expect.poll(() => page.getByRole('textbox', { name: 'Draft for a new conversation' }).inputValue()).toContain('About commit a111111 "feat: add CSV writer" in NexusFlow: ');
 
     // A press on the card opens the commit in Review, as before
     await page.getByTestId('view-mode-board').click();
@@ -317,7 +316,7 @@ test.describe('Board & Terminal Unified Co-Working', () => {
     await showStoryCard(page, card);
     await card.hover();
     await card.getByRole('button', { name: 'Ask in CLI about Repository migration guide' }).click();
-    await expect.poll(() => typedInputs.at(-1)).toBe('About ledger-sdk/docs/MIGRATION.md ("Repository migration guide"): ');
+    await expect.poll(() => page.getByRole('textbox', { name: 'Draft for a new conversation' }).inputValue()).toContain('About "Repository migration guide" (ledger-sdk/docs/MIGRATION.md): ');
   });
 
   test('"Ask in CLI" on the compact document row and picture card of the Artifacts Area types the path (no board card id), and a press still opens the reader', async ({ page }) => {
@@ -333,7 +332,7 @@ test.describe('Board & Terminal Unified Co-Working', () => {
 
     for (const [id, label, line] of [
       ['wsfile:brief.md', 'Ask in CLI about brief.md', 'About brief.md: '],
-      ['wsfile:shots/pic.png', 'Ask in CLI about pic', 'About shots/pic.png ("pic"): '],
+      ['wsfile:shots/pic.png', 'Ask in CLI about pic', 'About "pic" (shots/pic.png): '],
     ] as const) {
       await page.getByTestId('view-mode-board').click();
       typedInputs.length = 0;
@@ -347,8 +346,8 @@ test.describe('Board & Terminal Unified Co-Working', () => {
       const box = (await ask.boundingBox())!;
       expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(24);
       await ask.click();
-      await expect.poll(() => typedInputs.at(-1)).toBe(line);
-      expect(typedInputs.join('')).not.toMatch(/[\r\n]/);
+      await expect.poll(() => page.getByRole('textbox', { name: 'Draft for a new conversation' }).inputValue()).toContain(line);
+      expect(typedInputs).toEqual([]);
       await expect(page.getByRole('region', { name: 'Reader', exact: true })).toHaveCount(0);
 
       // A press on the card (not on the action) still opens the reader
@@ -358,7 +357,7 @@ test.describe('Board & Terminal Unified Co-Working', () => {
       // Ask from the reader: no board card id either
       typedInputs.length = 0;
       await page.getByRole('region', { name: 'Reader', exact: true }).getByRole('button', { name: /Ask in CLI/ }).click();
-      await expect.poll(() => typedInputs.at(-1)).toBe(line);
+      await expect.poll(() => page.getByRole('textbox', { name: 'Draft for a new conversation' }).inputValue()).toContain(line);
       await page.getByTestId('view-mode-board').click();
       await page.getByRole('region', { name: 'Reader', exact: true }).getByRole('button', { name: 'Close', exact: true }).click();
       await expect(page.getByRole('region', { name: 'Reader', exact: true })).toHaveCount(0);

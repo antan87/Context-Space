@@ -190,8 +190,14 @@ export function Diagram({ source, card = false, cardZoom = 1, code, cut = false 
           onClick={(event) => {
             const button = event.currentTarget;
             void Promise.resolve(onFix(error)).then(() => {
-              const active = document.activeElement;
-              if (button.isConnected && !button.closest('[inert]') && (active === button || active?.closest('.xterm'))) button.focus({ preventScroll: true });
+              const restore = () => {
+                const active = document.activeElement;
+                if (button.isConnected && !button.closest('[inert]') && (active === button || active?.closest('.xterm, [data-conversation-composer], [data-conversation-agent]'))) {
+                  button.focus({ preventScroll: true });
+                }
+              };
+              restore();
+              requestAnimationFrame(() => requestAnimationFrame(restore));
             });
           }}>Ask the AI to fix it</button>}
       </>}

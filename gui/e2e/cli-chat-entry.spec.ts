@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { test, expect } from './fixtures';
+import { test, expect, chooseTerminal } from './fixtures';
 import { planFile } from './planData';
 
 const alpha = { id: 'alpha', branchName: 'alpha', description: 'Alpha workspace', repos: [], assistants: [], workspacePath: '/tmp/alpha', createdAt: '2026-09-24T00:00:00Z' };
@@ -18,7 +18,7 @@ test.beforeEach(async ({ page }) => {
   await page.route('**/api/workspace/*/plan', route => route.fulfill({ json: planFile() }));
 });
 
-test('workspace actions open the selected CLI chat without starting a session', async ({ page }) => {
+test('workspace actions and Resume chat open the conversation without starting a terminal', async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem('contextspace_floating_chat_state_v1', JSON.stringify({ modes: { alpha: 'chat' } }));
     localStorage.setItem('ctxspace_workspace_places_v1', JSON.stringify([{ route: '/workspaces/alpha/chat', openedAt: Date.now() }]));
@@ -32,7 +32,7 @@ test('workspace actions open the selected CLI chat without starting a session', 
   await page.getByRole('region', { name: 'Workspaces', exact: true })
     .getByRole('link', { name: /^alpha,/ }).click();
 
-  const chat = page.getByRole('region', { name: 'CLI Chat' });
+  const chat = page.getByRole('region', { name: 'Conversation', exact: true });
   await expect(chat).toBeVisible();
   await expect(session(page, 'alpha')).toHaveAttribute('aria-current', 'page');
   await expect(chat.getByRole('button', { name: 'Chat', exact: true })).toHaveCount(0);
@@ -44,10 +44,13 @@ test('workspace actions open the selected CLI chat without starting a session', 
   await page.locator('aside.context-sidebar').getByRole('button', { name: 'Resume chat for beta' }).press('Enter');
   await expect(session(page, 'beta')).toHaveAttribute('aria-current', 'page');
   await expect(chat.getByRole('button', { name: 'Chat', exact: true })).toHaveCount(0);
+  await expect(chat).toBeVisible();
+  await expect(page.locator('.xterm')).toHaveCount(0);
+  await chooseTerminal(page);
   await expect(launches).toEqual([]);
 });
 
-test('creation from chat returns to the new workspace in CLI mode', async ({ page }) => {
+test('creation from chat opens the new workspace conversation', async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem('contextspace_floating_chat_state_v1', JSON.stringify({ modes: { beta: 'chat' } }));
   });
@@ -59,20 +62,20 @@ test('creation from chat returns to the new workspace in CLI mode', async ({ pag
 
   // With every session closed the chat offers the workspaces to choose from.
   await page.goto('/#/workspaces/alpha/chat');
-  const picker = page.getByRole('region', { name: 'CLI Chat' });
+  const picker = page.getByRole('region', { name: 'Workspace chat' });
   await session(page, 'alpha').focus();
   await page.keyboard.press('Delete');
-  await expect(picker.getByRole('heading', { name: 'Choose a workspace for CLI chat' })).toBeVisible();
-  await picker.getByRole('button', { name: 'Create workspace for CLI chat' }).click();
+  await expect(picker.getByRole('heading', { name: 'Choose a workspace for chat' })).toBeVisible();
+  await picker.getByRole('button', { name: 'Create workspace for chat' }).click();
   await expect(page).toHaveURL(/#\/new\?from=chat$/);
 
   await page.goto('/#/new?from=chat&job=create-beta');
   // The new workspace opens on its chat.
   await expect(page).toHaveURL(/#\/workspaces\/beta(\/chat)?$/);
-  const chat = page.getByRole('region', { name: 'CLI Chat' });
+  const chat = page.getByRole('region', { name: 'Conversation', exact: true });
   await expect(chat).toBeVisible();
   await expect(session(page, 'beta')).toHaveAttribute('aria-current', 'page');
   // It waits on the start screen: nothing is started for the developer.
-  await expect(chat.getByRole('region', { name: 'Start a CLI session' })).toBeVisible();
+  await expect(chat.getByRole('button', { name: 'Start Claude conversation' })).toBeVisible();
   await expect(chat.getByTestId('terminal-state')).toHaveCount(0);
 });

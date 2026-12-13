@@ -280,9 +280,19 @@ describe('saved state', () => {
     store.openDraft('beta', 'text');
     const saved = JSON.parse(storage.data.get(FLOATING_CHAT_STORAGE_KEY)!);
     expect(saved.openTabs).toEqual(['alpha', 'beta']);
-    expect(saved.focusRequest).toBe(0);
-    expect(saved.terminalLaunches).toEqual({});
-    expect(saved.drafts).toEqual({});
+    expect(saved).not.toHaveProperty('focusRequest');
+    expect(saved).not.toHaveProperty('terminalLaunches');
+    expect(saved).not.toHaveProperty('drafts');
+  });
+
+  it('remembers only an explicit terminal choice and still opens the conversation when asked', async () => {
+    const first = await load();
+    first.floatingChatStore.openCli('legacy');
+    first.floatingChatStore.setMode('chosen', 'cli');
+    const second = await load({ [FLOATING_CHAT_STORAGE_KEY]: first.storage.data.get(FLOATING_CHAT_STORAGE_KEY)! });
+    expect(second.floatingChatStore.getState().modes).toEqual({ chosen: 'cli' });
+    second.floatingChatStore.openConversation('chosen');
+    expect(second.floatingChatStore.getState().modes.chosen).toBe('chat');
   });
 
   it('comes back with its tabs after a reload, without asking to look', async () => {
@@ -304,7 +314,7 @@ describe('saved state', () => {
     expect(state.activeTab).toBe('beta');
     expect(state.splitTab).toBeNull();
     expect(state.splitRatio).toBe(50);
-    expect(state.modes).toEqual({ alpha: 'cli' });
+    expect(state.modes).toEqual({});
     expect(state.harnesses).toEqual({ alpha: 'claude' });
     expect(Object.keys(state).sort()).toEqual(['activeTab', 'drafts', 'focusRequest', 'harnesses', 'modes', 'openTabs', 'splitRatio', 'splitTab', 'terminalLaunches']);
   });

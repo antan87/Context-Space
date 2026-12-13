@@ -133,9 +133,8 @@ export function OpenFilePane({ base, workspace, file, visible, active, version, 
                 showToast={showToast}
                 onRequestRefine={async (hunk, feedback) => {
                   const where = `${file.repoName}/${file.file} at line ${hunk.startLineModified}`;
-                  // The session gets one short line to send; the clipboard keeps the whole hunk
-                  if (onAskAI && await onAskAI(`Regarding ${where}: ${feedback} `)) return;
                   const prompt = [`Regarding ${where}.`, feedback, 'Selected diff hunk:', hunk.patchHeader, ...hunk.lines].join('\n');
+                  if (onAskAI && await onAskAI(prompt)) return;
                   if (!await safeCopyToClipboard(prompt)) throw new Error('Could not copy the request. Check clipboard permissions.');
                   showToast?.(onAskAI ? 'No AI session is open to take it, so the request is copied. Paste it into a session.' : 'Request copied. Paste it into the CLI chat.', onAskAI ? 'info' : 'success');
                 }}

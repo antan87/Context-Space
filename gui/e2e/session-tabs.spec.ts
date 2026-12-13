@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { test, expect } from './fixtures';
+import { test, expect, chooseTerminal } from './fixtures';
 
 /**
  * More than one CLI in one workspace: every running terminal has a session tab, another tool starts from the +
@@ -58,6 +58,7 @@ const panes = (page: Page) => page.getByTestId('terminal-pane').filter({ visible
 test('every running CLI of the workspace gets one tab, named after its tool', async ({ page }) => {
   const server = await mockServer(page, [terminal('t-claude', 'claude', 'Claude Code'), terminal('t-codex', 'codex', 'Codex')]);
   await page.goto('/#/workspaces/feature-x/chat');
+  await chooseTerminal(page);
   await expect(sessionTabs(page)).toHaveCount(2);
   await expect(sessionTabs(page).nth(0)).toHaveAccessibleName(/^Claude Code, /);
   await expect(sessionTabs(page).nth(1)).toHaveAccessibleName(/^Codex, /);
@@ -75,6 +76,7 @@ test('every running CLI of the workspace gets one tab, named after its tool', as
 test('the + starts another tool in a tab of its own, beside the one that runs', async ({ page }) => {
   const server = await mockServer(page, [terminal('t-claude', 'claude', 'Claude Code')]);
   await page.goto('/#/workspaces/feature-x/chat');
+  await chooseTerminal(page);
   await expect(sessionTabs(page)).toHaveCount(1);
   await chatOf(page).getByRole('button', { name: 'Start another CLI' }).click();
   await page.getByRole('menuitem', { name: 'Start Codex' }).click();
@@ -91,6 +93,7 @@ test('the + starts another tool in a tab of its own, beside the one that runs', 
 test('two sessions show side by side, in tab order, and back to one', async ({ page }) => {
   await mockServer(page, [terminal('t-claude', 'claude', 'Claude Code'), terminal('t-codex', 'codex', 'Codex')]);
   await page.goto('/#/workspaces/feature-x/chat');
+  await chooseTerminal(page);
   await expect(sessionTabs(page)).toHaveCount(2);
   await sessionTabs(page).nth(1).click();
   const toggle = chatOf(page).getByRole('button', { name: 'Show two sessions side by side' });
@@ -107,6 +110,7 @@ test('two sessions show side by side, in tab order, and back to one', async ({ p
 test('closing a running session asks first and ends only that one; saying no keeps it', async ({ page }) => {
   const server = await mockServer(page, [terminal('t-claude', 'claude', 'Claude Code'), terminal('t-codex', 'codex', 'Codex')]);
   await page.goto('/#/workspaces/feature-x/chat');
+  await chooseTerminal(page);
   await expect(sessionTabs(page)).toHaveCount(2);
   await expect(panes(page).getByTestId('terminal-state')).toHaveText('Running');
   await sessionTabs(page).nth(1).focus();
@@ -125,6 +129,7 @@ test('closing a running session asks first and ends only that one; saying no kee
 test('a session that cannot be ended keeps its tab and says why, instead of coming back later', async ({ page }) => {
   const server = await mockServer(page, [terminal('t-claude', 'claude', 'Claude Code'), terminal('t-codex', 'codex', 'Codex')], { failStop: true });
   await page.goto('/#/workspaces/feature-x/chat');
+  await chooseTerminal(page);
   await expect(sessionTabs(page)).toHaveCount(2);
   page.once('dialog', (dialog) => void dialog.accept());
   await sessionTabs(page).nth(1).focus();
@@ -137,8 +142,16 @@ test('a session that cannot be ended keeps its tab and says why, instead of comi
 test('a workspace whose terminals cannot be listed says so and does not wait forever', async ({ page }) => {
   await mockServer(page, [], { failStatus: true });
   await page.goto('/#/workspaces/feature-x/chat');
+  await chooseTerminal(page);
   await expect(panes(page).getByRole('alert')).toContainText('The terminal service did not answer');
   await expect(panes(page).getByText('Looking for running sessions…')).toHaveCount(0);
   await expect(panes(page).getByText('Checking which CLI tools are installed…')).toHaveCount(0);
   await expect(panes(page).getByRole('button', { name: 'Refresh the CLI tools' })).toBeVisible();
+});
+
+test('running CLI sessions do not replace the default conversation', async ({ page }) => {
+  await mockServer(page, [terminal('t-claude', 'claude', 'Claude Code')]);
+  await page.goto('/#/workspaces/feature-x/chat');
+  await expect(page.getByRole('region', { name: 'Conversation', exact: true })).toBeVisible();
+  await expect(panes(page)).toHaveCount(0);
 });

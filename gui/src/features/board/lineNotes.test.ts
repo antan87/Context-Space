@@ -13,10 +13,11 @@ describe('line note placement', () => {
     const { placeLineNote } = await import('./lineNotes.js');
     expect(placeLineNote(anchor, text)).toEqual(expected);
   });
-  it.each([[12, 12, 'line 12'], [12, 18, 'lines 12-18']])('terminal text %i..%i never submits', async (line, endLine, label) => {
+  it.each([[12, 12, 'line 12'], [12, 18, 'lines 12-18']])('terminal text %i..%i uses plain wording and never submits', async (line, endLine, label) => {
     const { pointAndAskText } = await import('./lineNotes.js');
     const text = pointAndAskText('NexusFlow/src/x.ts', line, endLine);
-    expect(text).toBe(`About NexusFlow/src/x.ts ${label} (when you answer, also pin a short answer to these lines with annotate_document): `);
+    expect(text).toBe(`About NexusFlow/src/x.ts ${label} (when you answer, also pin a short answer to these lines): `);
+    expect(text).not.toContain('annotate_document');
     expect(text).not.toMatch(/[\r\n]/);
     expect(pointAndAskText('a\n\rb', line, endLine)).not.toMatch(/[\r\n]/);
   });

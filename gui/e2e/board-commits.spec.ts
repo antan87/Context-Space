@@ -445,7 +445,7 @@ test.describe('Commit cards open the Code window on that commit', () => {
     await commitButtonOf(page, 'Add CSV stream formatter').click();
     const subject = commitHeader(page).getByTestId('commit-subject');
     await expect(subject).toHaveText('Add CSV stream formatter');
-    const chat = page.getByRole('region', { name: 'CLI Chat' });
+    const chat = page.getByRole('region', { name: 'Conversation', exact: true });
     const toggle = win(page).getByTestId('review-chat-toggle');
 
     await toggle.click();

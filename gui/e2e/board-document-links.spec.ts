@@ -1,4 +1,4 @@
-import { test, expect, type Page } from './fixtures';
+import { test, expect, chooseTerminal, type Page } from './fixtures';
 import { showStoryCard } from './boardHelpers';
 import { boardFile, boardFileCard, boardNote, checkpoint, planFile, step, whatsNew } from './planData';
 
@@ -111,6 +111,7 @@ const fullWidth = async (page: Page) => {
   if (await toggle.isVisible() && (await toggle.getAttribute('aria-label')) === 'Full width') await toggle.click();
 };
 async function clickDocument(page: Page, row = 0) {
+  await chooseTerminal(page);
   const pane = page.getByTestId('terminal-pane');
   await expect(pane.getByTestId('terminal-state')).toHaveText('Running');
   const cell = await pane.locator('.xterm-screen').evaluate((element, index) => {
@@ -416,7 +417,7 @@ test('correction leaving a docked second workspace cancels its deferred reader n
   await page.addInitScript(()=>{
     if(window!==window.top)return;
     localStorage.setItem('contextspace_chat_layout_v1',JSON.stringify({hidden:false,percent:50}));
-    localStorage.setItem('contextspace_floating_chat_state_v1',JSON.stringify({openTabs:['demo','other'],activeTab:'demo',splitTab:'other',splitRatio:50,modes:{demo:'cli',other:'cli'},harnesses:{},terminalLaunches:{},drafts:{}}));
+    localStorage.setItem('contextspace_floating_chat_state_v1',JSON.stringify({openTabs:['demo','other'],activeTab:'demo',splitTab:'other',splitRatio:50,terminalChoices:['demo','other'],harnesses:{},terminalLaunches:{},drafts:{}}));
   });
   try {
     await page.goto('/#/workspaces/demo/chat');

@@ -357,7 +357,7 @@ const ANSWER_BUTTON = `${chipClass()} text-[13.5px]`;
 const GHOST_BUTTON = 'nodrag nopan inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded-md px-2 text-[13.5px] text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1';
 
 /** Asks about the question in the CLI; the question without its marks. */
-function AskInCliButton({ question, checkpoint }: { question: string; checkpoint?: string }) {
+function AskInCliButton({ question, checkpoint, onAsk }: { question: string; checkpoint?: string; onAsk?: () => void }) {
   const actions = useContext(BoardActionsContext);
   if (!actions?.askInCLI || actions.readOnly) return null;
   const plain = plainText(question) || question;
@@ -366,6 +366,7 @@ function AskInCliButton({ question, checkpoint }: { question: string; checkpoint
       type="button"
       onClick={(e) => {
         e.stopPropagation();
+        onAsk?.();
         actions.askInCLI?.(askCard({ kind: 'question', question, checkpoint }));
       }}
       className="btn-ask-card nodrag nopan inline-flex h-6 min-h-[24px] items-center gap-1 rounded px-2 text-[12px] text-muted-foreground hover:text-foreground hover:bg-background/80 transition-colors cursor-pointer"
@@ -541,7 +542,7 @@ function CompactDecisionCard(props: WaitingDecisionCardProps) {
               {displayError && <p role="alert" title={displayError} className="max-h-24 overflow-y-auto break-words text-sm text-destructive">{displayError}</p>}
             </div>
             <DialogFooter variant="bare" className="shrink-0 pt-3">
-              <AskInCliButton question={decision.question} checkpoint={props.checkpoint} />
+              <AskInCliButton question={decision.question} checkpoint={props.checkpoint} onAsk={() => setOpen(false)} />
               <DialogClose render={<Button type="button" variant="ghost" size="sm" />}>Close</DialogClose>
             </DialogFooter>
           </DialogPopup>

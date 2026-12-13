@@ -1,3 +1,4 @@
+import { Conversations } from './agent/conversations.js';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 import * as fsSync from 'node:fs';
@@ -1095,6 +1096,7 @@ describe('Server API Endpoints Unit Tests', () => {
     });
 
     it('archives with a report, and answers a blocked archive with 409 and its blockers', async () => {
+      vi.mocked(fs.realpath).mockImplementation(async (candidate) => path.resolve(String(candidate)));
       vi.spyOn(config, 'loadConfig').mockResolvedValue({ workspacesDir: '/mock/workspaces' } as any);
       vi.spyOn(workspace, 'loadFeatureConfig').mockResolvedValue({ id: 'ws', repos: [], assistants: [] } as any);
       const base = {
@@ -1114,7 +1116,30 @@ describe('Server API Endpoints Unit Tests', () => {
 
       const done = await post({ park: true });
       expect(done.status).toBe(200);
-      expect(archive.archiveWorkspace).toHaveBeenLastCalledWith(path.resolve('/mock/workspaces', 'ws'), { park: true, dryRun: false, keepBranches: false, deleteRemoteBranches: false, fetch: undefined });
+      expect(archive.archiveWorkspace).toHaveBeenLastCalledWith(path.resolve('/mock/workspaces', 'ws'), { beforeArchive: expect.any(Function), park: true, dryRun: false, keepBranches: false, deleteRemoteBranches: false, fetch: undefined });
+    });
+
+    it('checks an archive preview without closing the workspace\'s conversation, and closes it for the real archive', async () => {
+      vi.mocked(fs.realpath).mockImplementation(async (candidate) => path.resolve(String(candidate)));
+      vi.spyOn(config, 'loadConfig').mockResolvedValue({ workspacesDir: '/mock/workspaces' } as any);
+      vi.spyOn(workspace, 'loadFeatureConfig').mockResolvedValue({ id: 'ws', repos: [], assistants: [] } as any);
+      const closing = vi.spyOn(Conversations.prototype, 'whileClosingWorkspace');
+      const base = {
+        workspacePath: '/mock/workspaces/ws', workspaceId: 'ws', alreadyArchived: false,
+        repos: [], kept: [], notes: [], errors: [], archived: false, branches: [], ready: true, blockers: [],
+      };
+      vi.mocked(archive.archiveWorkspace)
+        .mockResolvedValueOnce({ ...base, dryRun: true })
+        .mockResolvedValueOnce({ ...base, dryRun: false, archived: true, archivedAt: 'now' });
+      const post = (body: object) => app.request('/api/workspace/ws/archive', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      });
+
+      expect((await post({ dryRun: true })).status).toBe(200);
+      expect(closing).not.toHaveBeenCalled();
+      expect((await post({})).status).toBe(200);
+      expect(closing).toHaveBeenCalledTimes(1);
+      closing.mockRestore();
     });
 
     it('returns 404 for an unknown workspace instead of archiving', async () => {

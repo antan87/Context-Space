@@ -67,7 +67,7 @@ const isField = (target: EventTarget | null) => target instanceof HTMLElement
   && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.closest('.xterm') !== null);
 
 /** Anything open that takes Escape for itself: a menu, a dialog, the editor's find box, suggestions or context menu. */
-const OWNS_ESCAPE = '[data-slot="menu-popup"], [role="dialog"], [role="menu"], .find-widget.visible, .monaco-menu-container, .suggest-widget.visible, .parameter-hints-widget.visible';
+const OWNS_ESCAPE = '[data-slot="menu-popup"], [data-slot="select-popup"], [data-slot="popover-popup"], [aria-label="Conversation"] [aria-expanded="true"], [role="dialog"], [role="menu"], .find-widget.visible, .monaco-menu-container, .suggest-widget.visible, .parameter-hints-widget.visible';
 
 /**
  * The Review page over the workspace content (full-frame below WorkspaceHeader in Board, Split and phone widths).
@@ -198,7 +198,7 @@ export default function CodeWindow({ workspaceFile, commitOpen, fileRequestId, a
       if (!sent) skipFocusReturn.current = false;
     }
     if (sent) {
-      // The person should see the terminal: the AI's reply is there, and the keyboard is in it
+      // The person should see the draft in the chat.
       onClose();
     }
     return sent;
@@ -206,9 +206,10 @@ export default function CodeWindow({ workspaceFile, commitOpen, fileRequestId, a
 
   const askLines = useCallback(async (path: string, range: LineRange) => {
     skipFocusReturn.current = true;
-    // The shared path reveals the terminal even when there is no session yet. Uncover it in either case.
-    try { return Boolean(await askInCLI?.(path, range)); }
-    finally { onClose(); }
+    const drafted = Boolean(await askInCLI?.(path, range));
+    if (drafted) onClose();
+    else skipFocusReturn.current = false;
+    return drafted;
   }, [askInCLI, onClose]);
 
   const openStep = useCallback((step: CommitStepLink) => {

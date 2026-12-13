@@ -1,5 +1,5 @@
 import type { Page, Route } from '@playwright/test';
-import { expect, test } from './fixtures';
+import { expect, test, chooseTerminal } from './fixtures';
 import { checkpoint, decision, planFile } from './planData';
 
 const branch = 'feat/invoice-currency';
@@ -127,13 +127,15 @@ test('answers the owner’s three questions and opens the Board and Review', asy
   await expect(page).toHaveURL(/\/board$/);
 });
 
-test('shows the full header check warning on Overview with chat docked at 1440px', async ({ page }) => {
+for (const mode of ['Conversation', 'CLI Chat'] as const) {
+test(`shows the full header check warning on Overview with ${mode} docked at 1440px`, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.addInitScript(() => {
     localStorage.setItem('contextspace_chat_layout_v1', JSON.stringify({ hidden: false, percent: 50 }));
   });
   await page.goto(url);
-  const chat = page.getByRole('region', { name: 'CLI Chat', exact: true });
+  if (mode === 'CLI Chat') await chooseTerminal(page);
+  const chat = page.getByRole('region', { name: mode, exact: true });
   await expect(chat).toBeVisible();
   await expect(left(page).getByText('Tests need a rerun in ledger-sdk')).toBeVisible();
 
@@ -156,6 +158,7 @@ test('shows the full header check warning on Overview with chat docked at 1440px
   await expect(chat).toBeVisible();
   await expect(check).toHaveCount(0);
 });
+}
 
 test('keeps the header check warning in mobile text at 420px with only the icon showing', async ({ page }) => {
   await page.setViewportSize({ width: 420, height: 800 });
@@ -286,6 +289,15 @@ test('puts a waiting chat question first and opens the chat to answer it', async
   await expect(page).toHaveURL(/\/chat$/);
 });
 
+test('Open chat in Overview reveals the conversation even with a saved terminal choice', async ({ page }) => {
+  await page.addInitScript(id => localStorage.setItem('contextspace_floating_chat_state_v1', JSON.stringify({ terminalChoices: [id] })), branch);
+  await page.route('**/api/workspace/*/questions?waiting=1', json({ openQuestions: [chatQuestion] }));
+  await page.goto(url);
+  await activity(page).getByRole('button', { name: 'Open chat', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Conversation', exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'CLI Chat', exact: true })).toBeHidden();
+});
+
 test('answers a plan decision with the observed revision', async ({ page }) => {
   const item = decision(questionText, { rev: 7, suggested: ['Only open ones'] });
   const waiting = planFile({ ...plan, decisions: [item], waiting: [item.key], dbId: 'lab', store: 'database' });
@@ -400,7 +412,7 @@ if (shots) {
       await expect(summary(page).getByRole('heading', { name: goal })).toBeVisible();
       await expect(repoSection(page).getByText(/^npm test passed/)).toBeAttached();
       await expect(activity(page).getByText(/^Claude chat/)).toBeVisible();
-      if (width === 1440) await expect(page.getByRole('region', { name: 'CLI Chat', exact: true })).toBeVisible();
+      if (width === 1440) await expect(page.getByRole('region', { name: 'Conversation', exact: true })).toBeVisible();
       await page.evaluate(() => document.fonts.ready);
       await page.screenshot({ path: `${shots}/${name}.png`, animations: 'disabled' });
       if (width === 1600) {

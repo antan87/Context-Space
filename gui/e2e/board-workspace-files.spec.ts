@@ -1,4 +1,4 @@
-import { test, expect } from './fixtures';
+import { test, expect, chooseTerminal } from './fixtures';
 import {
   board,
   boardEvent,
@@ -1326,6 +1326,7 @@ test('PX1 regression: unmatched repository and unindexed pictures from Files, te
 
   // 3. Terminal link to unindexed picture opens via documentRequest without .png and shows folder footer.
   await page.getByTestId('view-mode-split').click();
+  await chooseTerminal(page);
   const pane = page.getByTestId('terminal-pane');
   await expect(pane.getByTestId('terminal-state')).toHaveText('Running');
   const cell = await pane.locator('.xterm-screen').evaluate((element) => {

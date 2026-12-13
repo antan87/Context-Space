@@ -1,10 +1,10 @@
 /**
- * Puts the keyboard in the terminal of a workspace's chat after Show chat. The terminal of the session that is selected in the deck gets it
- * (not the first one on the page). It is asked once, after the chat has had a frame to appear, and only while the keyboard is still where
+ * Puts the keyboard in the workspace conversation or selected terminal after Show chat.
+ * It is asked once, after the chat has had a frame to appear, and only while the keyboard is still where
  * the press of the button left it (on that button, on the page, or in Review that has just made way): if the person has put it anywhere
  * else meanwhile, a field, another button or the terminal itself, it is left there.
  */
-export function focusChatTerminal(workspace: string): void {
+export function focusWorkspaceChat(workspace: string): void {
   const pressed = document.activeElement;
   requestAnimationFrame(() => requestAnimationFrame(() => {
     const active = document.activeElement;
@@ -12,8 +12,9 @@ export function focusChatTerminal(workspace: string): void {
     if (!whereItWasLeft) return;
     const pane = document.querySelector<HTMLElement>(`[data-workspace-pane="${CSS.escape(workspace)}"]`);
     if (!pane || pane.getClientRects().length === 0) return;
-    const input = pane.querySelector<HTMLElement>('[data-testid="terminal-pane"][data-primary="true"] .xterm-helper-textarea')
-      ?? pane.querySelector<HTMLElement>('.xterm-helper-textarea');
+    const inputs = pane.querySelectorAll<HTMLElement>('[data-conversation-agent], [data-testid="terminal-pane"][data-primary="true"] .xterm-helper-textarea');
+    const draft = pane.querySelector<HTMLElement>('[data-conversation-composer]');
+    const input = draft?.getClientRects().length ? draft : [...inputs].find((element) => element.getClientRects().length > 0);
     input?.focus({ preventScroll: true });
   }));
 }

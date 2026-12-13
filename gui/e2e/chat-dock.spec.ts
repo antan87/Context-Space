@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { test, expect } from './fixtures';
+import { test, expect, rememberTerminalChoices, chooseTerminal } from './fixtures';
 import { planFile } from './planData';
 import { openMenuFor } from './menus';
 
@@ -19,6 +19,7 @@ test.use({ workspacesData: [[...names.map((name) => workspace(name)), workspace(
 let attaches: Record<string, number> = {};
 
 test.beforeEach(async ({ page }) => {
+  await rememberTerminalChoices(page, names);
   attaches = {};
   await page.route('**/api/terminals/bootstrap', (route) => route.fulfill({ json: { token: 'test-token', expiresAt: Date.now() + 300_000 } }));
   await page.route('**/api/terminals/*/status', (route) => {
@@ -53,7 +54,10 @@ const openChat = async (page: Page, name: string) => {
 };
 /** Opens a chat from the sidebar's Resume button, which asks the dock to show it, so the dock moves the address itself. */
 const addChat = async (page: Page, name: string) => {
+  await settled(page);
   await sidebar(page).getByRole('button', { name: `Resume chat for ${name}` }).press('Enter');
+  await expect(page.locator(`[data-workspace-pane="${name}"]`).getByRole('region', { name: 'Conversation', exact: true })).toBeVisible();
+  await chooseTerminal(page);
   // The address moves at once, but the page takes a moment to catch up with it. A link clicked in between is judged
   // against the old location and replaces the history entry instead of adding one, so wait until the page shows it.
   await expect(session(page, name)).toHaveAttribute('aria-current', 'page', { timeout: 20_000 });
@@ -104,7 +108,7 @@ test.describe('the chat is the centre of a workspace', () => {
       await page.goto(`/#/workspaces/alpha/${section}`);
       await expect(chatOf(page)).toBeHidden();
     }
-    await page.getByRole('button', { name: 'Terminal', exact: true }).click();
+    await page.getByRole('button', { name: 'Chat', exact: true }).click();
     await expect(chatOf(page)).toBeVisible();
   });
 
@@ -117,7 +121,7 @@ test.describe('the chat is the centre of a workspace', () => {
     await expect(chatOf(page)).toBeHidden();
     await workspaceNav(page).getByRole('link', { name: 'Skills' }).click();
     await expect(page).toHaveURL(/\/skills$/);
-    await page.getByRole('button', { name: 'Terminal', exact: true }).click();
+    await page.getByRole('button', { name: 'Chat', exact: true }).click();
 
     await expect(chatOf(page).getByTestId('terminal-state')).toHaveText('Running');
     // Still one connection: the terminal was never torn down and reattached.
@@ -424,4 +428,11 @@ test.describe('a menu opened over the chat stays above it', () => {
     // Visible and clickable: nothing sits on top of it.
     await item.click({ trial: true });
   });
+});
+
+test('opens the workspace conversation when no terminal was chosen', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('contextspace_floating_chat_state_v1', '{}'));
+  await page.goto('/#/workspaces/alpha/chat');
+  await expect(page.getByRole('region', { name: 'Conversation', exact: true })).toBeVisible();
+  await expect(page.locator('.xterm')).toHaveCount(0);
 });

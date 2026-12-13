@@ -39,6 +39,12 @@ let asking = false;
 
 test.beforeEach(async ({ page }) => {
   writes = []; asking = false;
+  // These existing cases exercise Review with a terminal the user has chosen.
+  await page.addInitScript(() => {
+    localStorage.setItem('contextspace_floating_chat_state_v1', JSON.stringify({
+      openTabs: ['demo'], activeTab: 'demo', terminalChoices: ['demo'],
+    }));
+  });
   await page.route('**/api/terminals/bootstrap', (route) => route.fulfill({ json: { token: 'test-token', expiresAt: Date.now() + 300_000 } }));
   await page.route('**/api/terminals/*/status', (route) => {
     const id = route.request().url().split('/api/terminals/')[1]!.split('/')[0]!;
@@ -295,7 +301,7 @@ test.describe('960x700, one pane at a time', () => {
 
   test('a question that comes while the chat is off screen shows one line with Show chat', async ({ page }) => {
     asking = true;
-    await page.addInitScript(() => localStorage.setItem('contextspace_floating_chat_state_v1', JSON.stringify({ openTabs: ['demo'], activeTab: 'demo', modes: { demo: 'cli' } })));
+    await page.addInitScript(() => localStorage.setItem('contextspace_floating_chat_state_v1', JSON.stringify({ openTabs: ['demo'], activeTab: 'demo', terminalChoices: ['demo'] })));
     await openReview(page, 'board');
     const line = page.getByTestId('review-waiting');
     await expect(line).toContainText('Claude Code is waiting for your answer');
@@ -442,7 +448,7 @@ test.describe('after review 2', () => {
 
   /** Review opened from a path printed in the Terminal view (the page is /chat), with the chat beside it or, when narrow, alone. */
   async function openReviewFromTerminal(page: Page) {
-    await page.addInitScript(() => localStorage.setItem('contextspace_floating_chat_state_v1', JSON.stringify({ openTabs: ['demo'], activeTab: 'demo', modes: { demo: 'cli' } })));
+    await page.addInitScript(() => localStorage.setItem('contextspace_floating_chat_state_v1', JSON.stringify({ openTabs: ['demo'], activeTab: 'demo', terminalChoices: ['demo'] })));
     await page.route('**/api/workspace/*/files/reference?*', (route) => route.fulfill({ json: { status: 'found', target: { origin: { kind: 'repository', repoName: 'api', repoPath: '/tmp/api' }, file: 'src/server/handler.ts', viewer: 'code' } } }));
     await page.routeWebSocket('**/ws/terminal', (socket) => {
       socket.onMessage((message) => {
@@ -646,6 +652,30 @@ test.describe('after review 2', () => {
     await page.getByTestId('review-parked').getByRole('button', { name: 'Show Review' }).click();
     await expect(review(page)).toBeVisible();
     await expect(page).toHaveURL(/#\/workspaces\/demo\/chat$/);
+  });
+
+  test('clicking Chat closes Review opened beside Chat on the chat route', async ({ page }) => {
+    await page.addInitScript(() => { if (window === window.top) localStorage.setItem('contextspace_chat_layout_v1', JSON.stringify({ hidden: false, percent: 50 })); });
+    await page.route('**/api/workspace/demo/files/reference?*', (route) => route.fulfill({
+      json: { status: 'found', target: { origin: { kind: 'repository', repoName: 'api', repoPath: '/tmp/api' }, file: 'src/server/handler.ts', viewer: 'code' } },
+    }));
+    await page.goto('/#/workspaces/demo/chat');
+    const pane = chat(page).getByTestId('terminal-pane');
+    await expect(pane.getByTestId('terminal-state')).toHaveText('Running');
+    const line = pane.locator('.xterm-rows').getByText('src/server/handler.ts:12');
+    await expect(line).toBeVisible();
+    const { x, y, height } = (await line.boundingBox())!;
+    await page.mouse.move(x + 80, y + height / 2);
+    await expect(pane.locator('.xterm-cursor-pointer')).toHaveCount(1);
+    await page.mouse.click(x + 80, y + height / 2);
+
+    await expect(page).toHaveURL(/#\/workspaces\/demo\/chat$/);
+    await expect(review(page)).toBeVisible();
+    await expect(chat(page)).toBeVisible();
+
+    await page.getByRole('group', { name: 'View mode', exact: true }).getByRole('button', { name: 'Chat', exact: true }).click();
+    await expect(review(page)).toBeHidden();
+    await expect(chat(page)).toBeVisible();
   });
 
   test('narrowing Review at once puts the reading place at the top of a line that has become shorter, and widening brings the row back', async ({ page }) => {

@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { test, expect } from './fixtures';
+import { test, expect, chooseTerminal } from './fixtures';
 import { checkpoint, planFile, step } from './planData';
 
 /**
@@ -68,6 +68,7 @@ test('shows the running sessions beside the plan, named after their tool, and br
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/home-running.png` });
   await session.click();
   await expect(page).toHaveURL(/#\/workspaces\/feature-x\/chat$/);
+  await chooseTerminal(page);
   await expect(page.getByRole('tab', { name: /^Claude Code, / })).toBeVisible();
   await expect.poll(() => server.attached).toContain('t-claude');
   expect(server.created).toEqual([]);
@@ -76,6 +77,7 @@ test('shows the running sessions beside the plan, named after their tool, and br
 test('continues a saved conversation from the chat, where sessions start', async ({ page }) => {
   const server = await mockServer(page, { saved: true });
   await page.goto('/#/workspaces/feature-x/chat');
+  await chooseTerminal(page);
   const chat = page.getByRole('region', { name: 'CLI Chat', exact: true });
   const saved = chat.getByRole('region', { name: 'Continue a conversation' }).getByTestId('resume-session-row').filter({ hasText: 'Plan the CSV export' });
   await saved.getByRole('button', { name: 'Continue', exact: true }).click();
@@ -86,7 +88,7 @@ test('continues a saved conversation from the chat, where sessions start', async
 test('Board is reached from the view mode control, and old chat and session links still open', async ({ page }) => {
   await mockServer(page, { running: [terminal('t-claude', 'claude')] });
   await page.goto('/#/workspaces/feature-x/chat');
-  await expect(page.getByRole('region', { name: 'CLI Chat', exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Conversation', exact: true })).toBeVisible();
   await page.getByTestId('view-mode-board').click();
   await expect(page).toHaveURL(/#\/workspaces\/feature-x\/board$/);
   await expect(page.getByRole('region', { name: 'Board', exact: true })).toBeVisible();

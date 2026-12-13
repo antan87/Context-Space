@@ -14,6 +14,10 @@ declare global {
     getServerPort: () => Promise<number>;
     /** Opens the OS folder chooser; resolves to null when cancelled. Absent in older desktop builds. */
     pickDirectory?: (defaultPath?: string) => Promise<string | null>;
+    conversationDrafts?: {
+      read: (workspace: string) => string | null;
+      write: (workspace: string, value: string) => boolean;
+    };
     updates?: {
       getStatus: () => Promise<ContextSpaceDesktopUpdateState>;
       check: () => Promise<ContextSpaceDesktopUpdateState>;

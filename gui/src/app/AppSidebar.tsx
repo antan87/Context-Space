@@ -211,7 +211,7 @@ function SidebarContents({
   const { pathname } = useLocation();
   const titleOf = (workspace: Feature) => workspaceTitle(workspace, customTitles?.[workspace.branchName]?.title);
   const { theme, setTheme, colorTheme, setColorTheme } = useTheme();
-  const { openTabs, removeTab, openCli } = useFloatingChat();
+  const { openTabs, removeTab, openConversation } = useFloatingChat();
   const apple = useMemo(() => isApplePlatform(), []);
   const modifierName = sessionModifierName(apple);
 
@@ -748,7 +748,7 @@ function SidebarContents({
                           question={workspace.archivedAt ? undefined : question}
                           changed={workspaceStatuses[branchName]?.changedFiles ?? 0}
                           onSelect={() => onSelectWorkspace?.(branchName)}
-                          onResume={() => { openCli(branchName); onSelectWorkspace?.(branchName); }}
+                          onResume={() => { openConversation(branchName); onSelectWorkspace?.(branchName); }}
                           onUnpin={tab ? () => unpinWorkspace(tab) : undefined}
                           onKeyDown={tab ? event => unpinOnDelete(event, tab) : undefined}
                         >

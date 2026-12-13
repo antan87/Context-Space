@@ -205,7 +205,8 @@ test.describe('Board cards', () => {
     // Only the pane icons separate Archived from the story list (the progress line takes no keyboard stop).
     const first = area.locator('[data-story-entry][tabindex="0"]');
     await first.focus();
-    const paneIcons = await area.locator('header').getByRole('button', { name: /chat|Close this panel/ }).count();
+    // The pane's own icons, not the open step's quiet "Ask in chat about …", which sits after the story list
+    const paneIcons = await area.locator('header').getByRole('button', { name: /^(?!Ask in chat about ).*(chat|Close this panel)/ }).count();
     expect(paneIcons).toBeGreaterThan(0);
     for (let icon = 0; icon < paneIcons; icon += 1) await page.keyboard.press('Shift+Tab');
     await page.keyboard.press('Shift+Tab');

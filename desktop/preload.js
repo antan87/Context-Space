@@ -1,6 +1,10 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 const bridgeApi = {
+  conversationDrafts: {
+    read: (workspace) => ipcRenderer.sendSync('conversation:drafts', workspace),
+    write: (workspace, value) => ipcRenderer.sendSync('conversation:drafts', workspace, value) === true,
+  },
   getServerPort: () => ipcRenderer.invoke('get-server-port'),
   pickDirectory: (defaultPath) => ipcRenderer.invoke('dialog:pick-directory', typeof defaultPath === 'string' ? defaultPath : undefined),
   updates: {

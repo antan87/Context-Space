@@ -3,7 +3,7 @@
  * the news, in the reader, read only. Everything is faked, and every write is refused: nothing in this file may write.
  */
 import type { Locator, Page } from '@playwright/test';
-import { test, expect } from './fixtures';
+import { test, expect, chooseTerminal } from './fixtures';
 import { boardFile, boardNote, checkpoint, planFile, step, whatsNew } from './planData';
 
 const workspace = {
@@ -357,6 +357,7 @@ test('a knowledge file that cannot be read says so, with a way to try again', as
 test('a terminal path to the knowledge file opens the same reader, titled Knowledge', async ({ page }) => {
   const state = await routeKnowledge(page, { terminal: 'contextspace-knowledge.md' });
   await openBoard(page, true);
+  await chooseTerminal(page);
   const pane = page.getByTestId('terminal-pane');
   await expect(pane.getByTestId('terminal-state')).toHaveText('Running');
   const cell = await pane.locator('.xterm-screen').evaluate((element) => {

@@ -5,20 +5,23 @@ import { askCard, askText, boardCardId, isAskLine, type AskCard } from './askTex
 const hasBreak = (line: string) => Array.from(line).some((c) => c.charCodeAt(0) < 32 || c === '\u2028' || c === '\u2029');
 
 describe('askText', () => {
-  it('names a note by title and card id', () => {
-    expect(askText({ kind: 'note', id: 'card-7', title: 'Export rules' })).toBe('About the board note "Export rules" (card card-7; board_read shows it): ');
+  it('names a note by title without internal commands', () => {
+    expect(askText({ kind: 'note', id: 'card-7', title: 'Export rules' })).toBe('About the board note "Export rules": ');
   });
   it('falls back from a note title to the start of its text, then to the kind', () => {
-    expect(askText({ kind: 'note', id: 'n1', title: '  ', text: 'First words of the body' })).toBe('About the board note "First words of the body" (card n1; board_read shows it): ');
-    expect(askText({ kind: 'note', id: 'n1', title: ' ', text: '  ' })).toBe('About this board note (card n1; board_read shows it): ');
+    expect(askText({ kind: 'note', id: 'n1', title: '  ', text: 'First words of the body' })).toBe('About the board note "First words of the body": ');
+    expect(askText({ kind: 'note', id: 'n1', title: ' ', text: '  ' })).toBe('About this board note: ');
   });
-  it('names a file or picture by its workspace path, so the CLI can open it', () => {
-    expect(askText({ kind: 'file', id: 'f1', title: 'Login screen', path: 'board-pictures/login.png' })).toBe('About board-pictures/login.png (board card "Login screen", f1): ');
-    expect(askText({ kind: 'file', id: 'f1', title: '', path: 'a/b.md' })).toBe('About a/b.md (board card f1): ');
+  it('names a file or picture by title and workspace path without internal card ids', () => {
+    expect(askText({ kind: 'file', id: 'f1', title: 'Login screen', path: 'board-pictures/login.png' })).toBe('About "Login screen" (board-pictures/login.png): ');
+    expect(askText({ kind: 'file', id: '00000000-0000-4000-8000-000000000002', title: 'Export screen', path: 'board-pictures/export.png' }))
+      .toBe('About "Export screen" (board-pictures/export.png): ');
+    expect(askText({ kind: 'file', id: 'f1', title: '', path: 'a/b.md' })).toBe('About a/b.md: ');
   });
-  it('names a reader view with no card by its path alone', () => {
+  it('names a reader view with no card by title and path, or path alone', () => {
     expect(askText({ kind: 'file', path: 'explain/x.md', title: 'explain/x.md' })).toBe('About explain/x.md: ');
-    expect(askText({ kind: 'file', path: 'explain/x.md', title: 'How do we save?' })).toBe('About explain/x.md ("How do we save?"): ');
+    expect(askText({ kind: 'file', path: 'explain/x.md', title: 'How do we save?' })).toBe('About "How do we save?" (explain/x.md): ');
+    expect(askText({ kind: 'file', path: '  ', title: 'Export screen' })).toBe('About "Export screen": ');
     expect(askText({ kind: 'file', path: '  ' })).toBe('About this file: ');
   });
   it('names a commit by short sha, subject and repository', () => {
@@ -29,9 +32,11 @@ describe('askText', () => {
     expect(askText({ kind: 'question', question: 'Which **time zone** for `export`?', checkpoint: 'Reports' })).toBe("About the plan question \"Which time zone for 'export'?\" (Reports): ");
     expect(askText({ kind: 'question', question: '  ' })).toBe('About the plan question: ');
   });
-  it('names a plan step by its title, its Area and its id, so the CLI can read it whole', () => {
+  it('names a plan step by its title and its Area without internal commands', () => {
+    expect(askText({ kind: 'step', id: 'store-the-draft', title: 'Store the draft', checkpoint: 'Drafts' }))
+      .toBe('About the plan step "Store the draft" in Drafts: ');
     expect(askText({ kind: 'step', id: 's7k2qv', title: 'DB4b: a **picture** linked to its step', checkpoint: 'The board\'s data' }))
-      .toBe('About the plan step "DB4b: a picture linked to its step" in The board\'s data (s7k2qv; ctxspace plan s7k2qv shows it): ');
+      .toBe('About the plan step "DB4b: a picture linked to its step" in The board\'s data: ');
     expect(askText({ kind: 'step', title: 'Tidy up' })).toBe('About the plan step "Tidy up": ');
   });
 
@@ -44,13 +49,14 @@ describe('askText', () => {
   });
   it('keeps quotes and backticks from breaking the line', () => {
     const line = askText({ kind: 'note', id: 'n', title: 'say "hi" and `ls`' });
-    expect(line).toBe("About the board note \"say 'hi' and 'ls'\" (card n; board_read shows it): ");
+    expect(line).toBe("About the board note \"say 'hi' and 'ls'\": ");
   });
   const nasty = 'a\nb\rc\u2028d\u2029e\u0000f\u001bg\td';
   const cards: AskCard[] = [
     { kind: 'note', id: nasty, title: nasty, text: nasty },
     { kind: 'file', id: nasty, title: nasty, path: nasty },
     { kind: 'commit', sha: nasty, subject: nasty, repo: nasty },
+    { kind: 'step', id: nasty, title: nasty, checkpoint: nasty },
     { kind: 'question', question: nasty, checkpoint: nasty },
   ];
   it.each(cards.map((card) => [card.kind, card] as const))('never puts a line break or control character in a %s line, so the CLI never sends early', (_kind, card) => {
@@ -69,8 +75,8 @@ describe('boardCardId', () => {
     expect(boardCardId('00000000-0000-4000-8000-000000000002')).toBe('00000000-0000-4000-8000-000000000002');
     for (const id of ['wsfile:board-pictures/x.png', 'wsfile:step:s:a.md', 'document:abc', 'qcard:q1.md#1', 'file:pic', '', undefined]) expect(boardCardId(id)).toBeUndefined();
   });
-  it('a generated file asks as "About <path> ("<title>")", with no card id', () => {
-    expect(askText({ kind: 'file', id: boardCardId('wsfile:board-pictures/x.png'), title: 'x.png', path: 'board-pictures/x.png' })).toBe('About board-pictures/x.png ("x.png"): ');
+  it('a generated file asks as "About "<title>" (<path>)", with no card id', () => {
+    expect(askText({ kind: 'file', id: boardCardId('wsfile:board-pictures/x.png'), title: 'x.png', path: 'board-pictures/x.png' })).toBe('About "x.png" (board-pictures/x.png): ');
   });
   it('the file card and the reader share the file prompt helper and send only a real card id', () => {
     const source = readFileSync(new URL('askText.ts', import.meta.url), 'utf8');
@@ -103,7 +109,7 @@ describe('the callers', () => {
   });
   it('the page types an AskLine as it is, and still wraps a plain string', () => {
     const page = readFileSync(new URL('../../pages/WorkspacesPage.tsx', import.meta.url), 'utf8');
-    expect(page).toContain('if (isAskLine(context)) return sendToSession(context.line);');
+    expect(page).toContain('if (isAskLine(context)) return askInChat(context.line);');
     expect(page).toContain('`Regarding ${context}: `');
   });
 });

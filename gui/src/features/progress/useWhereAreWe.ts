@@ -20,6 +20,8 @@ export interface WhereAreWeProps {
   active: boolean;
   /** Types text into the chat prompt without sending it. False when the chat is not connected. */
   fillPrompt: (text: string) => boolean;
+  /** Notice shown when fillPrompt returns false; defaults to the disconnected-chat message. */
+  fillUnavailableNotice?: string;
   /** Set by the strip: called with the CLI's target when the developer sends a line to it in this chat. */
   replyRef?: { current: ((target: string) => void) | null };
   openFile: (reference: { path: string; line?: number }) => void;
@@ -30,11 +32,12 @@ export interface WhereAreWeProps {
  * suggestions and reveals, and the panel's state. The summary sits in the chat's toolbar and the notices
  * above it, so the chat keeps two bars above its content.
  */
-export function useWhereAreWe({ workspace, active, fillPrompt, replyRef, openFile }: WhereAreWeProps) {
+export function useWhereAreWe({ workspace, active, fillPrompt, fillUnavailableNotice, replyRef, openFile }: WhereAreWeProps) {
   const panelId = useId();
   const toggleRef = useRef<HTMLButtonElement>(null);
   const navigate = useNavigate();
   const [expanded, setExpanded] = useState(false);
+  if (!active && expanded) setExpanded(false);
   const [section, setSection] = useState<'open' | 'milestones'>();
   const [notice, setNotice] = useState('');
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
@@ -107,7 +110,9 @@ export function useWhereAreWe({ workspace, active, fillPrompt, replyRef, openFil
   const proposals = useMemo(() => (facts ? activeProposals(feed.events, facts, dismissed) : []), [facts, feed.events, dismissed]);
 
   const fill = (text: string) => {
-    setNotice(fillPrompt(text) ? 'Added to the chat prompt. Press Enter to send it.' : 'The chat is not connected, so nothing was added.');
+    setNotice(fillPrompt(text)
+      ? 'Added to the chat prompt. Press Enter to send it.'
+      : fillUnavailableNotice ?? 'The chat is not connected, so nothing was added.');
   };
   const openPanel = (focus?: 'open' | 'milestones') => { setSection(focus); setExpanded(true); };
   const closePanel = () => { setExpanded(false); toggleRef.current?.focus(); };

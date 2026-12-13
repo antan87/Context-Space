@@ -17,6 +17,7 @@ export interface AcpConnection {
   newSession(params: acp.NewSessionRequest): Promise<acp.NewSessionResponse>;
   loadSession(params: acp.LoadSessionRequest): Promise<acp.LoadSessionResponse>;
   prompt(params: acp.PromptRequest): Promise<acp.PromptResponse>;
+  setConfigOption?(params: acp.SetSessionConfigOptionRequest): Promise<acp.SetSessionConfigOptionResponse>;
   cancel(params: acp.CancelNotification): Promise<void>;
   close(): Promise<void>;
   readonly closed: Promise<void>;
@@ -35,6 +36,7 @@ export interface AcpTransportOptions {
   /** The AI tool's name, given to it as CTXSPACE_HARNESS so `ctxspace plan` records which tool made a change. */
   harness?: string;
   mcpRole?: AgentRole;
+  env?: NodeJS.ProcessEnv;
 }
 
 export type AcpTransportFactory = (options: AcpTransportOptions) => AcpTransport;
@@ -138,6 +140,10 @@ class FluentAcpConnection implements AcpConnection {
     return this.request(acp.methods.agent.session.prompt, params);
   }
 
+  public setConfigOption(params: acp.SetSessionConfigOptionRequest): Promise<acp.SetSessionConfigOptionResponse> {
+    return this.request(acp.methods.agent.session.setConfigOption, params);
+  }
+
   public async cancel(params: acp.CancelNotification): Promise<void> {
     await this.connection.agent.notify(acp.methods.agent.session.cancel, params);
   }
@@ -154,7 +160,9 @@ export function createAcpTransport(options: AcpTransportOptions): AcpTransport {
     cwd: options.cwd,
     env: {
       ...process.env,
+      ...options.env,
       FORCE_COLOR: '0',
+      ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
       ...(options.harness ? { CTXSPACE_HARNESS: options.harness } : {}),
       ...(options.mcpRole ? acpMcpProcessEnv(options.harness, options.mcpRole) : {}),
     },
@@ -399,10 +407,11 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
       if (initialized.agentCapabilities?.loadSession) {
         this.replayingHistory = true;
         try {
-          await withTimeout(transport.connection.loadSession({
+          const loaded = await withTimeout(transport.connection.loadSession({
             sessionId: requestedSession.id,
             ...sessionConfig,
           }), 10_000, `${this.options.label} session resume`);
+          if (!replaced() && loaded.configOptions) this.emit('config', loaded.configOptions);
         } finally {
           if (!replaced()) {
             this.replayingHistory = false;
@@ -429,6 +438,7 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
         throw new Error(`${this.options.label} returned an invalid session id.`);
       }
       this.sessionId = created.sessionId;
+      if (created.configOptions) this.emit('config', created.configOptions);
     }
 
     // session/load replays history via `history` + `history_end` events instead of `data`,
@@ -442,10 +452,20 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
     const update = params?.update;
     if (!update) return;
 
+    if (update.sessionUpdate === 'available_commands_update') {
+      this.emit('commands', update.availableCommands);
+      return;
+    }
+    if (update.sessionUpdate === 'config_option_update') {
+      this.emit('config', update.configOptions);
+      return;
+    }
+
     if (update.sessionUpdate === 'usage_update') {
       const usageUpdate = update as { used?: unknown; size?: unknown };
       const rawUsed = usageUpdate.used;
       const rawSize = usageUpdate.size;
+      this.emit('memory', typeof rawUsed === 'number' && Number.isFinite(rawUsed) && rawUsed >= 0 ? rawUsed : null);
       // An amount the agent did not report is unknown, not zero: emitting 0 would show an empty
       // context window ("0%" or "0 of 0 tokens") when nobody knows how full it is.
       if (typeof rawUsed !== 'number' || !Number.isFinite(rawUsed)
@@ -502,6 +522,27 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
     ) {
       this.turnProducedMessage = true;
       this.emit('data', text);
+      if (update.sessionUpdate === 'agent_message_chunk') this.emit('message', text);
+    }
+  }
+
+  public async setConfigOption(configId: string, value: string): Promise<void> {
+    const connection = this.transport?.connection;
+    if (!connection?.setConfigOption || !this.sessionId || this.currentTurn) {
+      throw new Error('The conversation is not ready to change models.');
+    }
+    const result = await withTimeout(
+      connection.setConfigOption({ sessionId: this.sessionId, configId, value }),
+      10_000, `${this.options.label} model selection`,
+    );
+    if (this.transport?.connection === connection) this.emit('config', result.configOptions);
+  }
+
+  /** Cancel a prompt without closing the session. The caller waits for send() to settle. */
+  public async cancelTurn(): Promise<void> {
+    if (this.currentTurn && this.transport && this.sessionId) {
+      this.cancelPendingPermissions(this.transport);
+      await this.transport.connection.cancel({ sessionId: this.sessionId });
     }
   }
 
@@ -651,6 +692,7 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
   private reportConnectionFailure(error: unknown): void {
     if (this.reportedProcessFailure) return;
     this.reportedProcessFailure = true;
+    this.emit('connection_error');
     this.emit('error', this.toActionableError(error));
     // An in-flight prompt owns the idle transition in send(). Publishing idle
     // here would let the server admit a second prompt while a turn is running.

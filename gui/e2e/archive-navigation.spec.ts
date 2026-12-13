@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { test, expect } from './fixtures';
+import { test, expect, chooseTerminal } from './fixtures';
 import { planFile } from './planData';
 import { openMenuFor } from './menus';
 import { WORKSPACE_PLACES_KEY } from '../src/features/workspace-shell/workspacePlaces.js';
@@ -111,6 +111,8 @@ test('an open session is reached from an archived record at its remembered chat'
   await mockShells(page);
   // Opening the chat makes the workspace an open session, which then stays in the sidebar on every page.
   await page.goto('/#/workspaces/live/chat');
+  await expect(page.getByRole('region', { name: 'Conversation', exact: true })).toBeVisible();
+  await chooseTerminal(page);
   const sidebar = sidebarOf(page);
   await expect(sidebar.locator('[data-sidebar-session="live"]')).toBeVisible();
 

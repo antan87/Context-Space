@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { test, expect } from './fixtures';
+import { test, expect, rememberTerminalChoices } from './fixtures';
 import { boardFile, boardFileCard, checkpoint, planFile, step } from './planData';
 
 /**
@@ -21,6 +21,7 @@ const LAYOUT_KEY = 'contextspace_chat_layout_v1';
 const CHAT_KEY = 'contextspace_floating_chat_state_v1';
 
 test.beforeEach(async ({ page }) => {
+  await rememberTerminalChoices(page, ['alpha', 'beta']);
   // The chat shows beside other parts here, unlike the fixture's default.
   // Seeded once per tab, over the fixture's default, so a reload keeps whatever the page saved.
   await page.addInitScript((key) => {
@@ -64,7 +65,7 @@ const RAIL = 64;
 
 test.describe('the app opens on the chat', () => {
   test('on the chat you were last in', async ({ page }) => {
-    await page.addInitScript((key) => localStorage.setItem(key, JSON.stringify({ openTabs: ['alpha', 'beta'], activeTab: 'beta', modes: {} })), CHAT_KEY);
+    await page.addInitScript((key) => localStorage.setItem(key, JSON.stringify({ openTabs: ['alpha', 'beta'], activeTab: 'beta', modes: {}, terminalChoices: ['alpha', 'beta'] })), CHAT_KEY);
     await page.goto('/');
     await expect(page).toHaveURL(/#\/workspaces\/beta\/chat$/);
     await expect(chatOf(page)).toBeVisible();
@@ -276,7 +277,7 @@ test.describe('the chat is central, with other parts beside it', () => {
     await page.goto('/#/workspaces/alpha/board');
     await expect(chatOf(page)).toBeVisible();
     const beside = await boxOf(chatOf(page));
-    await page.getByRole('button', { name: 'Terminal', exact: true }).click();
+    await page.getByRole('button', { name: 'Chat', exact: true }).click();
     await expect(page).toHaveURL(/#\/workspaces\/alpha\/chat$/);
     await expect.poll(async () => (await boxOf(chatOf(page))).width).toBeGreaterThan(beside.width + 100);
     // All of it, except the rail at the edge.
@@ -325,7 +326,7 @@ test.describe('the chat is central, with other parts beside it', () => {
     await expect(page.getByRole('region', { name: 'Board', exact: true })).toBeVisible();
     await expect(chatOf(page)).toBeHidden();
     await expect(page.getByRole('separator', { name: 'Resize the workspace panes' })).toHaveCount(0);
-    await page.getByRole('button', { name: 'Terminal', exact: true }).click();
+    await page.getByRole('button', { name: 'Chat', exact: true }).click();
     await expect(chatOf(page)).toBeVisible();
   });
 
@@ -454,7 +455,7 @@ test.describe('the rail beside the panel opens the parts, and the header is one 
     await expect(history).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(page.getByRole('region', { name: 'Session history', exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Terminal', exact: true }).click();
+    await page.getByRole('button', { name: 'Chat', exact: true }).click();
     await expect(page).toHaveURL(/#\/workspaces\/alpha\/chat$/);
   });
 
@@ -485,4 +486,11 @@ test.describe('the rail beside the panel opens the parts, and the header is one 
     await expect(page.getByRole('region', { name: 'Workspace overview', exact: true })).toBeVisible();
     await expect(destinations(page).getByRole('link', { name: 'Overview' })).toHaveAttribute('aria-current', 'page');
   });
+});
+
+test('opens the workspace conversation when no terminal was chosen', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('contextspace_floating_chat_state_v1', '{}'));
+  await page.goto('/#/workspaces/alpha/chat');
+  await expect(page.getByRole('region', { name: 'Conversation', exact: true })).toBeVisible();
+  await expect(page.locator('.xterm')).toHaveCount(0);
 });

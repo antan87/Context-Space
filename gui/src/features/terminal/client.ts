@@ -27,6 +27,22 @@ export async function terminalToken(): Promise<string> {
   }
   return bootstrap;
 }
+export async function dashboardSessionFetch(path: string, init?: RequestInit): Promise<Response> {
+  const request = async (token: string) => {
+    const headers = new Headers(init?.headers);
+    headers.set('x-contextspace-terminal', token);
+    return fetch(`${API_BASE}${path}`, { credentials: 'include', ...init, headers });
+  };
+  const token = await terminalToken();
+  const response = await request(token);
+  if (response.status !== 403) return response;
+  await response.body?.cancel();
+  if (await terminalToken() === token) {
+    bootstrap = undefined;
+    expires = 0;
+  }
+  return request(await terminalToken());
+}
 export function terminalRequest<T>(workspace: string, action: string, body: object = {}): Promise<T> {
   return terminalPost<T>(`${encodeURIComponent(workspace)}/${action}`, body);
 }
@@ -35,15 +51,12 @@ export async function runningTerminals(): Promise<RunningTerminal[]> {
   return (await terminalPost<{ sessions: RunningTerminal[] }>('running')).sessions;
 }
 async function terminalPost<T>(path: string, body: object = {}): Promise<T> {
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const token = await terminalToken();
-    const response = await fetch(`${API_BASE}/api/terminals/${path}`, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json', 'x-contextspace-terminal': token }, body: JSON.stringify(body) });
-    const result = await response.json();
-    if (response.status === 403 && attempt === 0) { bootstrap = undefined; expires = 0; continue; }
-    if (!response.ok) throw new Error(result.error || 'Terminal request failed.');
-    return result as T;
-  }
-  throw new Error('Terminal authorization expired. Reconnect.');
+  const response = await dashboardSessionFetch(`/api/terminals/${path}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || 'Terminal request failed.');
+  return result as T;
 }
 export function terminalSocketUrl() {
   const url = new URL('/ws/terminal', API_BASE || window.location.origin);

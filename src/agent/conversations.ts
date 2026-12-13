@@ -1,0 +1,331 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { delimiter, dirname, join, normalize } from 'node:path';
+import type { AvailableCommand, SessionConfigOption } from '@agentclientprotocol/sdk';
+import { AcpCliAdapter, createAcpTransport, type AcpActivity } from './AcpCliAdapter.js';
+import type { ToolApprovalRequest } from './ProviderRegistry.js';
+import { classifyConversationCommands, readWorkspaceSkillDescriptions } from './conversation-commands.js';
+import type { ConversationAgent, ConversationSnapshot } from './conversation-types.js';
+
+import { detectClaudeCliStatus, detectCodexCliStatus, findExecutable, getAugmentedPath } from './cliAvailability.js';
+
+const require = createRequire(import.meta.url);
+const labels = { claude: 'Claude', codex: 'Codex' };
+const CANCEL_TIMEOUT = 5_000;
+
+export function conversationExecutableEnv(agent: ConversationAgent, env: NodeJS.ProcessEnv = process.env, home?: string): NodeJS.ProcessEnv {
+  // npm scripts prepend dependencies' .bin directories, including our SDK's
+  // Codex binary. A user-installed npm CLI is exposed through the global bin.
+  const path = getAugmentedPath(env, process.platform, home).split(delimiter)
+    .filter((directory) => !/(^|[\\/])node_modules[\\/]\.bin[\\/]?$/i.test(normalize(directory)))
+    .join(delimiter);
+  const cliEnv = { ...env, PATH: path };
+  const name = agent === 'claude' ? 'claude' : 'codex';
+  const executable = findExecutable(name, cliEnv);
+  const detect = agent === 'claude' ? detectClaudeCliStatus : detectCodexCliStatus;
+  const status = detect({ env: cliEnv, hasBinary: executable !== null });
+  if (!executable || !status.usable) throw new Error(status.message);
+  return { PATH: path, [agent === 'claude' ? 'CLAUDE_CODE_EXECUTABLE' : 'CODEX_PATH']: executable };
+}
+
+function createAdapter(agent: ConversationAgent): AcpCliAdapter {
+  const env = conversationExecutableEnv(agent);
+  const entry = agent === 'claude'
+    ? join(dirname(require.resolve('@agentclientprotocol/claude-agent-acp/package.json')), 'dist', 'index.js')
+    : require.resolve('@agentclientprotocol/codex-acp');
+  return new AcpCliAdapter({
+    executable: process.execPath,
+    args: [entry],
+    label: labels[agent],
+    harness: agent,
+    transportFactory: (options) => createAcpTransport({ ...options, env }),
+    loginCommand: agent === 'claude' ? 'claude /login' : 'codex login',
+  });
+}
+
+interface Conversation {
+  snapshot: ConversationSnapshot;
+  adapter?: AcpCliAdapter;
+  turn?: Promise<void>;
+  close?: Promise<void>;
+  canReceive?: boolean;
+  modelConfigId?: string;
+}
+
+export class ConversationError extends Error {
+  constructor(message: string, readonly status: 400 | 409) {
+    super(message);
+  }
+}
+
+export class Conversations {
+  private readonly sessions = new Map<string, Conversation>();
+  private readonly listeners = new Map<string, Set<() => void>>();
+  private readonly closing = new Map<Promise<void>, string>();
+  private readonly ending = new Set<string>();
+  private disposed = false;
+
+  constructor(
+    private readonly makeAdapter = createAdapter,
+    private readonly cancelTimeout = CANCEL_TIMEOUT,
+    private readonly recordsDir?: () => string,
+  ) {}
+
+  get(cwd: string): ConversationSnapshot | null {
+    const live = this.sessions.get(cwd)?.snapshot;
+    if (live) return live;
+    const record = this.recordPath(cwd);
+    if (!record) return null;
+    try {
+      const { id, agent } = JSON.parse(readFileSync(record, 'utf8'));
+      if (typeof id === 'string' && (agent === 'claude' || agent === 'codex')) {
+        return { id, agent, status: 'ended', entries: [], commands: null, model: null, memoryTokens: null };
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+    return null;
+  }
+
+  private recordPath(cwd: string): string | undefined {
+    return this.recordsDir && join(this.recordsDir(), createHash('sha256').update(cwd).digest('hex') + '.json');
+  }
+
+  subscribe(cwd: string, listener: () => void): () => void {
+    const listeners = this.listeners.get(cwd) ?? new Set();
+    this.listeners.set(cwd, listeners);
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+      if (!listeners.size) this.listeners.delete(cwd);
+    };
+  }
+
+  private publish(cwd: string): void {
+    for (const listener of this.listeners.get(cwd) ?? []) listener();
+  }
+
+  start(cwd: string, agent: ConversationAgent, previous: string | null): string {
+    if (this.disposed) throw new ConversationError('The app is shutting down.', 409);
+    if (this.ending.has(cwd)) throw new ConversationError('The workspace is closing.', 409);
+    const old = this.sessions.get(cwd);
+    const current = this.get(cwd);
+    if ((current?.id ?? null) !== previous || (current && !['ready', 'ended'].includes(current.status))) {
+      throw new ConversationError('The conversation changed. Wait for it to be ready and try again.', 409);
+    }
+    const session: Conversation = {
+      snapshot: { id: randomUUID(), agent, status: 'starting', entries: [], commands: null, model: null, memoryTokens: null },
+    };
+    const record = this.recordPath(cwd);
+    if (record) {
+      mkdirSync(dirname(record), { recursive: true, mode: 0o700 });
+      const temporary = record + '.' + session.snapshot.id;
+      writeFileSync(temporary, JSON.stringify({ id: session.snapshot.id, agent }), { mode: 0o600 });
+      renameSync(temporary, record);
+    }
+    this.sessions.set(cwd, session);
+    this.publish(cwd);
+    void this.connect(cwd, session, old);
+    return session.snapshot.id;
+  }
+
+  private async connect(cwd: string, session: Conversation, old?: Conversation): Promise<void> {
+    const view = session.snapshot;
+    const notify = () => this.publish(cwd);
+    const notice = (text: string) => {
+      view.entries.push({ kind: 'notice', text });
+      notify();
+    };
+
+    try {
+      if (old) await this.close(cwd, old);
+      const skills = await readWorkspaceSkillDescriptions(cwd, view.agent);
+      if (this.disposed || view.status !== 'starting' || this.sessions.get(cwd) !== session) return;
+      const adapter = this.makeAdapter(view.agent);
+      session.adapter = adapter;
+      session.canReceive = true;
+      adapter.on('connection_error', () => {
+        this.markEnded(session);
+      });
+      adapter.on('error', (error: Error) => notice(error.message));
+      adapter.on('system', notice);
+      adapter.on('approval_request', ({ requestId }: ToolApprovalRequest) => adapter.respondToApproval(requestId, 'deny'));
+      adapter.on('commands', (commands: AvailableCommand[]) => {
+        if (!session.canReceive) return;
+        view.commands = classifyConversationCommands(commands, view.agent, skills);
+        notify();
+      });
+      adapter.on('config', (options: SessionConfigOption[]) => {
+        if (!session.canReceive) return;
+        const config = options.find((option) => option.type === 'select' && (option.category === 'model' || option.id === 'model'));
+        if (config?.type !== 'select') return;
+        session.modelConfigId = config.id;
+        view.model = {
+          current: config.currentValue,
+          options: config.options.flatMap((option) => 'options' in option ? option.options : [option])
+            .map(({ value, name }) => ({ value, label: name })),
+        };
+        notify();
+      });
+      adapter.on('memory', (used: number | null) => {
+        if (!session.canReceive) return;
+        view.memoryTokens = used;
+        notify();
+      });
+      adapter.on('message', (text: string) => {
+        if (!session.canReceive || view.status !== 'working') return;
+        const last = view.entries.at(-1);
+        if (last?.kind === 'agent') last.text += text;
+        else view.entries.push({ kind: 'agent', text });
+        notify();
+      });
+      const activities = new Map<string, number>();
+      adapter.on('activity', ({ title, id, status, paths }: AcpActivity) => {
+        if (!session.canReceive || view.status !== 'working') return;
+        // Only tool calls in this turn may update the existing row.
+        const index = activities.get(id) ?? view.entries.length;
+        activities.set(id, index);
+        view.entries[index] = { kind: 'activity', id, title, status, paths };
+        notify();
+      });
+      adapter.on('idle', () => activities.clear());
+      await adapter.start(cwd, undefined, 'workspace-write');
+      if (view.status === 'starting' && !this.disposed) {
+        view.status = 'ready';
+        notify();
+      }
+    } catch (error) {
+      this.markEnded(session);
+      notice(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  private requireReady(cwd: string, id: string): Conversation {
+    const session = this.sessions.get(cwd);
+    if (this.ending.has(cwd) || !session || session.snapshot.id !== id || session.snapshot.status !== 'ready') {
+      throw new ConversationError('The conversation is not ready. Try again when it is ready.', 409);
+    }
+    return session;
+  }
+
+  send(cwd: string, id: string, text: string): void {
+    const session = this.requireReady(cwd, id);
+    const adapter = session.adapter!;
+    const view = session.snapshot;
+    view.status = 'working';
+    view.turnId = randomUUID();
+    view.entries.push({ kind: 'user', text });
+    this.publish(cwd);
+    session.turn = adapter.send(text).finally(() => {
+      if (view.status === 'working') {
+        this.finishActivities(view);
+        view.status = 'ready';
+        this.publish(cwd);
+      }
+    });
+  }
+
+  async changeModel(cwd: string, id: string, value: string): Promise<void> {
+    const session = this.requireReady(cwd, id);
+    const view = session.snapshot;
+    if (!session.modelConfigId || !view.model?.options.some((option) => option.value === value)) {
+      throw new ConversationError('Choose a model reported by the agent.', 400);
+    }
+    view.status = 'changing-model';
+    this.publish(cwd);
+    try {
+      await session.adapter!.setConfigOption(session.modelConfigId, value);
+    } finally {
+      if (view.status === 'changing-model') view.status = 'ready';
+      this.publish(cwd);
+    }
+  }
+
+  async stopTurn(cwd: string, id: string, turnId: string): Promise<void> {
+    const session = this.sessions.get(cwd);
+    if (!session || session.snapshot.id !== id) return;
+    const view = session.snapshot;
+    if (view.status !== 'working' || view.turnId !== turnId) return;
+    view.status = 'stopping';
+    this.publish(cwd);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        Promise.all([session.adapter!.cancelTurn(), session.turn]),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('The agent did not finish stopping.')), this.cancelTimeout);
+        }),
+      ]);
+      if (view.status === 'stopping') view.status = 'ready';
+    } catch {
+      try {
+        await this.close(cwd, session);
+        view.entries.push({ kind: 'notice', text: 'The agent did not finish stopping.' });
+      } catch {
+        view.entries.push({ kind: 'notice', text: 'The app could not confirm that the agent stopped. Check the agent process before starting again.' });
+      }
+      this.markEnded(session);
+    } finally {
+      clearTimeout(timer);
+      this.finishActivities(view);
+      this.publish(cwd);
+    }
+  }
+
+  private finishActivities(view: ConversationSnapshot): void {
+    for (const entry of view.entries) {
+      if (entry.kind === 'activity' && (entry.status === 'pending' || entry.status === 'in_progress')) entry.status = 'stopped';
+    }
+  }
+
+  private markEnded(session: Conversation): void {
+    session.canReceive = false;
+    session.snapshot.status = 'ended';
+    this.finishActivities(session.snapshot);
+  }
+
+  async endWorkspace(cwd: string, forget = false): Promise<void> {
+    const session = this.sessions.get(cwd);
+    if (session) {
+      this.markEnded(session);
+      this.publish(cwd);
+      void this.close(cwd, session).catch(() => undefined);
+    }
+    await Promise.all([...this.closing].filter(([, workspace]) => workspace === cwd).map(([close]) => close));
+    if (forget) {
+      const record = this.recordPath(cwd);
+      if (record) rmSync(record, { force: true });
+      this.sessions.delete(cwd);
+      this.publish(cwd);
+    }
+  }
+
+  async whileClosingWorkspace<T>(cwd: string, operation: () => Promise<T>): Promise<T> {
+    if (this.ending.has(cwd)) throw new ConversationError('The workspace is closing.', 409);
+    this.ending.add(cwd);
+    try {
+      return await operation();
+    } finally {
+      this.ending.delete(cwd);
+    }
+  }
+
+  private close(cwd: string, session: Conversation): Promise<void> {
+    session.canReceive = false;
+    if (!session.close) {
+      const close = Promise.resolve().then(() => session.adapter?.stop());
+      this.closing.set(close, cwd);
+      session.close = close.finally(() => this.closing.delete(close));
+    }
+    return session.close;
+  }
+
+  async dispose(): Promise<void> {
+    this.disposed = true;
+    await Promise.allSettled([
+      ...[...this.sessions].map(([cwd, session]) => this.close(cwd, session)),
+      ...this.closing.keys(),
+    ]);
+  }
+}

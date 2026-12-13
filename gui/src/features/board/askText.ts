@@ -1,6 +1,6 @@
 /**
- * The line "Ask in CLI" types into the active AI session for a card: one short line that names the card, so the AI can find and read it
- * (a card id for `board_read`, a workspace path it can open, a commit it can show). It is only typed; the person presses Enter.
+ * The line "Ask about this" puts into the chat for a board card or plan item: one short plain line
+ * that names the item without internal ids or commands. It is only filled in; the person presses Send.
  */
 export type AskCard =
   | { kind: 'note'; id?: string; title?: string; text?: string }
@@ -39,16 +39,14 @@ export function askText(card: AskCard): string {
   switch (card.kind) {
     case 'note': {
       const title = words(card.title) || words(card.text, 60);
-      const id = card.id ? token(card.id) : '';
       const what = title ? `the board note "${title}"` : 'this board note';
-      return `About ${what}${id ? ` (card ${id}; board_read shows it)` : ''}: `;
+      return `About ${what}: `;
     }
     case 'file': {
-      const path = token(card.path) || 'this file';
+      const path = token(card.path);
       const title = words(card.title);
-      const id = card.id ? token(card.id) : '';
-      const parts = id ? `board card ${title ? `"${title}", ` : ''}${id}` : title && title !== path ? `"${title}"` : '';
-      return `About ${path}${parts ? ` (${parts})` : ''}: `;
+      if (title && title !== path) return `About "${title}"${path ? ` (${path})` : ''}: `;
+      return `About ${path || 'this file'}: `;
     }
     case 'commit': {
       const sha = token(card.sha).slice(0, 7);
@@ -58,9 +56,8 @@ export function askText(card: AskCard): string {
     }
     case 'step': {
       const title = words(card.title.replace(/[*_#]/g, ''), 100);
-      const id = card.id ? token(card.id) : '';
       const checkpoint = words(card.checkpoint);
-      return `About the plan step "${title}"${checkpoint ? ` in ${checkpoint}` : ''}${id ? ` (${id}; ctxspace plan ${id} shows it)` : ''}: `;
+      return `About the plan step "${title}"${checkpoint ? ` in ${checkpoint}` : ''}: `;
     }
     case 'question': {
       const question = words(card.question.replace(/[*_#]/g, ''), 100);
