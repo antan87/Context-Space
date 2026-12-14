@@ -52,6 +52,38 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
     if (agent) {
       cancelled = false;
       const prompt = params.prompt[0]?.text;
+      const fileChange = prompt?.includes('change the file');
+      const sandbox = prompt?.includes('more access');
+      const mcpTool = agent === 'claude' && prompt?.includes('use the tool');
+      if (fileChange || sandbox || mcpTool || prompt?.includes('run the tests') || prompt?.includes('permanent only')) {
+        const toolCall = fileChange ? {
+          toolCallId: 'edit', kind: 'edit', title: 'Edit files',
+          locations: [{ path: 'src/chat/draft.ts' }, { path: 'src/chat/draft.test.ts' }],
+        } : sandbox ? {
+          toolCallId: 'sandbox', kind: 'other', title: 'Additional sandbox permissions',
+          locations: [{ path: '/tmp/draft-cache' }],
+          rawInput: { permissions: { fileSystem: { write: ['/tmp/draft-cache'] }, network: { enabled: true } } },
+        } : mcpTool ? {
+          toolCallId: 'mcp', name: 'mcp__slack__send_message', kind: 'other', title: 'slack: send_message',
+          rawInput: { channel: 'demo', text: 'Draft ready for review' },
+        } : { toolCallId: 'tests', kind: 'execute', title: 'Bash', rawInput: { command: 'npm test -- sleep.test.ts' } };
+        const allowId = sandbox ? 'allow_permissions_turn' : 'once';
+        const options = [
+          { optionId: 'always', kind: 'allow_always', name: 'Always allow' },
+          { optionId: 'deny', kind: 'reject_once', name: 'Deny' },
+        ];
+        if (!prompt.includes('permanent only')) {
+          options.unshift({ optionId: allowId, kind: 'allow_once', name: sandbox ? 'Yes, grant these permissions for this turn' : 'Allow once' });
+        }
+        const { outcome } = await client.request(acp.methods.client.session.requestPermission, {
+          sessionId: SESSION_ID,
+          toolCall,
+          options,
+        });
+        if (outcome.outcome === 'cancelled') return { stopReason: 'cancelled' };
+        await reply(client, outcome.optionId === allowId ? 'It ran.' : 'It did not run.');
+        return { stopReason: 'end_turn' };
+      }
       await reply(client, 'I found where the draft is saved.');
       await update(client, {
         sessionUpdate: 'tool_call', toolCallId: 'draft', title: 'Read the draft store',

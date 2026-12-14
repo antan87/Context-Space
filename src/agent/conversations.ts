@@ -3,10 +3,10 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node
 import { createRequire } from 'node:module';
 import { delimiter, dirname, join, normalize } from 'node:path';
 import type { AvailableCommand, SessionConfigOption } from '@agentclientprotocol/sdk';
-import { AcpCliAdapter, createAcpTransport, type AcpActivity } from './AcpCliAdapter.js';
-import type { ToolApprovalRequest } from './ProviderRegistry.js';
+import { AcpCliAdapter, createAcpTransport, type AcpActivity, type AcpApprovalRequest } from './AcpCliAdapter.js';
+import { describePermission } from './describe-permission.js';
 import { classifyConversationCommands, readWorkspaceSkillDescriptions } from './conversation-commands.js';
-import type { ConversationAgent, ConversationSnapshot } from './conversation-types.js';
+import type { ConversationAgent, ConversationPermission, ConversationSnapshot } from './conversation-types.js';
 
 import { detectClaudeCliStatus, detectCodexCliStatus, findExecutable, getAugmentedPath } from './cliAvailability.js';
 
@@ -147,10 +147,23 @@ export class Conversations {
       session.canReceive = true;
       adapter.on('connection_error', () => {
         this.markEnded(session);
+        notify();
       });
       adapter.on('error', (error: Error) => notice(error.message));
-      adapter.on('system', notice);
-      adapter.on('approval_request', ({ requestId }: ToolApprovalRequest) => adapter.respondToApproval(requestId, 'deny'));
+      adapter.on('system', (text: string, context?: { approvalRequestId: string }) => {
+        if (!context?.approvalRequestId) notice(text);
+      });
+      adapter.on('approval_request', ({ requestId, request, earlierTool }: AcpApprovalRequest) => {
+        if (!session.canReceive || view.status !== 'working') {
+          adapter.respondToApproval(requestId, 'deny');
+          return;
+        }
+        view.entries.push({
+          kind: 'permission', requestId, status: 'waiting',
+          ...describePermission(request, earlierTool),
+        });
+        notify();
+      });
       adapter.on('commands', (commands: AvailableCommand[]) => {
         if (!session.canReceive) return;
         view.commands = classifyConversationCommands(commands, view.agent, skills);
@@ -219,11 +232,29 @@ export class Conversations {
     this.publish(cwd);
     session.turn = adapter.send(text).finally(() => {
       if (view.status === 'working') {
-        this.finishActivities(view);
+        this.finishEntries(view);
         view.status = 'ready';
         this.publish(cwd);
       }
     });
+  }
+
+  answerPermission(cwd: string, id: string, requestId: string, decision: 'allow' | 'deny'): void {
+    const session = this.sessions.get(cwd);
+    const view = session?.snapshot;
+    const entry = view?.entries.find((entry): entry is ConversationPermission =>
+      entry.kind === 'permission' && entry.requestId === requestId && entry.status === 'waiting');
+    if (this.ending.has(cwd) || view?.id !== id || view.status !== 'working' || !session?.adapter || !entry) {
+      throw new ConversationError('This permission request is no longer waiting for an answer.', 409);
+    }
+    if (decision === 'allow' && entry.unknown) {
+      throw new ConversationError('This permission request does not describe what would be allowed.', 409);
+    }
+    // The adapter removes the request synchronously before settling it.
+    const result = session.adapter.respondToApproval(requestId, decision);
+    if (!result) throw new ConversationError('This permission request is no longer waiting for an answer.', 409);
+    Object.assign(entry, result);
+    this.publish(cwd);
   }
 
   async changeModel(cwd: string, id: string, value: string): Promise<void> {
@@ -248,6 +279,7 @@ export class Conversations {
     const view = session.snapshot;
     if (view.status !== 'working' || view.turnId !== turnId) return;
     view.status = 'stopping';
+    this.stopPermissions(view);
     this.publish(cwd);
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -268,12 +300,19 @@ export class Conversations {
       this.markEnded(session);
     } finally {
       clearTimeout(timer);
-      this.finishActivities(view);
+      this.finishEntries(view);
       this.publish(cwd);
     }
   }
 
-  private finishActivities(view: ConversationSnapshot): void {
+  private stopPermissions(view: ConversationSnapshot): void {
+    for (const entry of view.entries) {
+      if (entry.kind === 'permission' && entry.status === 'waiting') entry.status = 'stopped';
+    }
+  }
+
+  private finishEntries(view: ConversationSnapshot): void {
+    this.stopPermissions(view);
     for (const entry of view.entries) {
       if (entry.kind === 'activity' && (entry.status === 'pending' || entry.status === 'in_progress')) entry.status = 'stopped';
     }
@@ -282,7 +321,7 @@ export class Conversations {
   private markEnded(session: Conversation): void {
     session.canReceive = false;
     session.snapshot.status = 'ended';
-    this.finishActivities(session.snapshot);
+    this.finishEntries(session.snapshot);
   }
 
   async endWorkspace(cwd: string, forget = false): Promise<void> {
@@ -312,7 +351,10 @@ export class Conversations {
   }
 
   private close(cwd: string, session: Conversation): Promise<void> {
-    session.canReceive = false;
+    if (session.snapshot.status !== 'ended') {
+      this.markEnded(session);
+      if (this.sessions.get(cwd) === session) this.publish(cwd);
+    }
     if (!session.close) {
       const close = Promise.resolve().then(() => session.adapter?.stop());
       this.closing.set(close, cwd);

@@ -85,6 +85,11 @@ export function registerConversationRoutes(
         conversations.send(cwd, body.id, body.text);
         return c.json({}, 202);
       }
+      if (body.action === 'permission' && typeof body.requestId === 'string'
+        && (body.decision === 'allow' || body.decision === 'deny')) {
+        conversations.answerPermission(cwd, body.id, body.requestId, body.decision);
+        return c.json({});
+      }
       if (body.action === 'model' && typeof body.value === 'string') {
         await conversations.changeModel(cwd, body.id, body.value);
         return c.json({});

@@ -50,16 +50,16 @@ async function showAgentPicker(page: Page) {
   await page.getByRole('menuitem', { name: 'New conversation' }).click();
 }
 
-async function startClaude(page: Page) {
+async function startConversation(page: Page, agent = 'Claude') {
   await page.goto('/#/workspaces/demo/chat');
   const conversation = conversationFor(page);
-  const picker = conversation.getByRole('button', { name: 'Start Claude conversation' });
+  const picker = conversation.getByRole('button', { name: `Start ${agent} conversation` });
   const newConversation = conversation.getByRole('button', { name: 'New conversation', exact: true });
   await expect(picker.or(modelFor(page)).or(newConversation)).toBeVisible();
   if (await newConversation.isVisible()) await newConversation.click();
   else if (await modelFor(page).isVisible()) await showAgentPicker(page);
   await picker.click();
-  await expect(modelFor(page)).toHaveText('Opus 5.5');
+  await expect(modelFor(page)).toHaveText(agent === 'Claude' ? 'Opus 5.5' : 'GPT-6.2 Sol');
 }
 
 test('Claude and Codex stream, change model, stop, and restore the app conversation', async ({ page }) => {
@@ -154,7 +154,7 @@ test('ignores a legacy CLI selection and shows an unsent draft after reload', as
   await page.goto('/#/workspaces/demo/chat');
   const conversation = page.getByRole('region', { name: 'Conversation', exact: true });
   await expect(conversation).toBeVisible();
-  await startClaude(page);
+  await startConversation(page);
   const draft = messageFor(page);
   await draft.fill('Still typing');
   await page.reload();
@@ -174,7 +174,7 @@ test('ignores a legacy CLI selection and shows an unsent draft after reload', as
 });
 
 test('a stale picker closes and drafts require explicit recovery for the new agent', async ({ page, context }) => {
-  await startClaude(page);
+  await startConversation(page);
   await messageFor(page).fill('For Claude only');
   await showAgentPicker(page);
   await expect(conversationFor(page).getByRole('button', { name: 'Start Codex conversation' })).toBeVisible();
@@ -203,7 +203,7 @@ test('a stale picker closes and drafts require explicit recovery for the new age
 
 test('Escape dismisses each conversation popup and keeps Review usable', async ({ page }) => {
   await page.setViewportSize({ width: 1100, height: 700 });
-  await startClaude(page);
+  await startConversation(page);
   await page.goto('/#/workspaces/demo/board');
   await page.getByRole('button', { name: 'Review', exact: true }).click();
   const review = page.getByRole('region', { name: 'Review', exact: true });
@@ -225,7 +225,7 @@ test('Escape dismisses each conversation popup and keeps Review usable', async (
 });
 
 test('a crashed agent leaves one ended notice, stopped activity and a direct restart', async ({ page }) => {
-  await startClaude(page);
+  await startConversation(page);
   await messageFor(page).fill('End the conversation');
   const conversation = conversationFor(page);
   await conversation.getByRole('button', { name: 'Send' }).click();
@@ -277,7 +277,7 @@ test('a question asked before starting moves into the new conversation message b
 });
 
 test('Ask about this lands in a running conversation when clicked before the first snapshot arrives', async ({ page }) => {
-  await startClaude(page);
+  await startConversation(page);
   await page.setViewportSize({ width: 960, height: 700 });
   let delayed = false;
   await page.route('**/api/workspace/demo/conversation', async (request) => {
@@ -306,7 +306,7 @@ test('Ask about this lands in a running conversation when clicked before the fir
 });
 
 test('Ask about this waits across a transient initial disconnect and lands in the running conversation', async ({ page }) => {
-  await startClaude(page);
+  await startConversation(page);
   await page.setViewportSize({ width: 960, height: 700 });
   let failedOnce = false;
   await page.route('**/api/workspace/demo/conversation', async (request) => {
@@ -359,7 +359,7 @@ test('Ask about this with no conversation and delayed first snapshot focuses the
 });
 
 test('Enter sends, Shift+Enter adds a new line, Ctrl+Enter sends, and IME or disabled Send never sends', async ({ page }) => {
-  await startClaude(page);
+  await startConversation(page);
   const conversation = conversationFor(page);
   const message = messageFor(page);
   await message.focus();
@@ -482,7 +482,7 @@ test('top bar calls the chat view Chat, opens the conversation, and keeps it mar
 
 test('while the agent works, the status line explains drafting and Enter sends nothing and loses nothing', async ({ page }) => {
   await page.setViewportSize({ width: 1100, height: 700 });
-  await startClaude(page);
+  await startConversation(page);
   const conversation = conversationFor(page);
   const message = messageFor(page);
 
@@ -611,4 +611,156 @@ test('Ask about this uses plain wording and titles the conversation by topic', a
   await expect(conversation.getByRole('heading', { level: 2 })).toHaveText('Store the draft');
   await expect(conversation.locator('header').getByText('Claude', { exact: true })).toBeVisible();
   await expect(page.getByTestId('view-mode-terminal')).toHaveAttribute('aria-pressed', 'true');
+});
+
+const permissionFor = (page: Page) => conversationFor(page).getByRole('article', { name: /^Claude (?:asks|asked) to run a command$/ });
+
+async function requestPermission(page: Page, prompt = 'Please run the tests', agent = 'Claude') {
+  await startConversation(page, agent);
+  await messageFor(page).fill(prompt);
+  await conversationFor(page).getByRole('button', { name: 'Send' }).click();
+}
+
+test.describe('chat permission', () => {
+  test.use({ actionTimeout: 5_000 });
+
+  test.afterEach(async ({ page }, testInfo) => {
+    if (testInfo.status === testInfo.expectedStatus) return;
+    const stop = conversationFor(page).getByRole('button', { name: 'Stop', exact: true });
+    if (await stop.isVisible()) {
+      await stop.click();
+      await expect(modelFor(page)).toBeEnabled();
+    }
+  });
+
+  test('shows all Codex file-change locations', async ({ page }) => {
+    await requestPermission(page, 'Please change the file', 'Codex');
+    const card = conversationFor(page).getByRole('article', { name: 'Codex asks to change 2 files' });
+    await expect(card).toContainText('src/chat/draft.ts');
+    await expect(card).toContainText('src/chat/draft.test.ts');
+    await card.getByRole('button', { name: 'Allow once' }).click();
+    const answered = conversationFor(page).getByRole('article', { name: 'Codex asked to change 2 files' });
+    await expect(answered.getByText('Allowed once.')).toBeVisible();
+  });
+
+  test('names a Claude MCP tool and allows it once', async ({ page }) => {
+    await requestPermission(page, 'Please use the tool');
+    const card = conversationFor(page).getByRole('article', { name: 'Claude asks to use a tool' });
+    await expect(card).toContainText('slack: send_message');
+    await expect(card).toContainText('channel: demo');
+    await expect(card).toContainText('text: Draft ready for review');
+    await expect(card).not.toContainText('{"channel"');
+    await card.getByRole('button', { name: 'Allow once', exact: true }).click();
+    const answered = conversationFor(page).getByRole('article', { name: 'Claude asked to use a tool' });
+    await expect(answered.getByText('Allowed once.')).toBeVisible();
+    await expect(conversationFor(page).getByText('It ran.', { exact: true })).toBeVisible();
+  });
+
+  test('shows the Codex sandbox grant duration before and after Allow', async ({ page }) => {
+    await requestPermission(page, 'Please ask for more access', 'Codex');
+    const card = conversationFor(page).getByRole('article', { name: 'Codex asks for more access' });
+    await expect(card.getByText('Only for the rest of this answer.')).toBeVisible();
+    await expect(card).toContainText('Read and write: /tmp/draft-cache');
+    await expect(card).toContainText('Internet access');
+    await expect(card).not.toContainText('Network access:');
+    await expect(card.getByRole('button', { name: 'Allow once', exact: true })).toHaveCount(0);
+    await card.getByRole('button', { name: 'Allow for this answer', exact: true }).click();
+    const answered = conversationFor(page).getByRole('article', { name: 'Codex asked for more access' });
+    await expect(answered.getByText('Allowed until Codex finishes this answer.')).toBeVisible();
+    await expect(conversationFor(page).getByText('It ran.', { exact: true })).toBeVisible();
+  });
+
+  test('shows waiting status while a permission needs an answer', async ({ page }) => {
+    await requestPermission(page);
+    const conversation = conversationFor(page);
+    const turnStatus = conversation.getByRole('status').filter({ hasText: /^Claude is (working|waiting)/ });
+    await expect(turnStatus).toHaveText('Claude is waiting for your answer above.');
+    await permissionFor(page).getByRole('button', { name: 'Deny' }).click();
+    await expect(conversation.getByText('Claude is waiting for your answer above.')).toHaveCount(0);
+  });
+
+  test('keeps the permission card static on hover', async ({ page }) => {
+    await requestPermission(page);
+    const card = permissionFor(page);
+    await card.hover({ position: { x: 5, y: 5 } });
+    await expect(card).toHaveCSS('translate', 'none');
+    await expect(card).toHaveCSS('box-shadow', 'none');
+    await expect(card).not.toHaveCSS('cursor', 'pointer');
+    await card.getByRole('button', { name: 'Deny' }).click();
+    await expect(modelFor(page)).toBeEnabled();
+  });
+
+  test('allows one run and shows one result', async ({ page }) => {
+    await requestPermission(page);
+    const card = permissionFor(page);
+    await expect(card.getByText('Claude asks to run a command')).toBeVisible();
+    await expect(card.getByText('npm test -- sleep.test.ts', { exact: true })).toBeVisible();
+    await expect(card.getByText('Only this once.')).toBeVisible();
+    await card.getByRole('button', { name: 'Allow once' }).click();
+    await expect(card.getByText('Claude asked to run a command')).toBeVisible();
+    await expect(card.getByText('Allowed once.')).toBeVisible();
+    await expect(messageFor(page)).toBeFocused();
+    await expect(conversationFor(page).getByText('It ran.', { exact: true })).toBeVisible();
+    await expect(conversationFor(page).getByText('Approved tool execution.', { exact: true })).toHaveCount(0);
+  });
+
+  test('denies the request and preserves the draft and focus', async ({ page }) => {
+    await requestPermission(page);
+    const message = messageFor(page);
+    await message.fill('What about the restart case?');
+    const card = permissionFor(page);
+    await expect(card).toBeVisible();
+    await expect(message).toBeFocused();
+    await card.getByRole('button', { name: 'Deny' }).click();
+    await expect(card.getByText('You said no. It did not run.')).toBeVisible();
+    await expect(message).toHaveValue('What about the restart case?');
+    await expect(message).toBeFocused();
+    const conversation = conversationFor(page);
+    await expect(conversation.getByText('It did not run.', { exact: true })).toBeVisible();
+    await expect(conversation.getByText(/Denied\. That request didn't run/)).toHaveCount(0);
+  });
+
+  test('offers only Deny for a permanent-only request', async ({ page }) => {
+    await requestPermission(page, 'permanent only');
+    const card = permissionFor(page);
+    await expect(card.getByText("Claude can't ask to be allowed just once, so nothing has run. You can tell Claude what to do instead.")).toBeVisible();
+    await expect(card.getByRole('button', { name: 'Allow once' })).toHaveCount(0);
+    await card.getByRole('button', { name: 'Deny' }).click();
+    await expect(card.getByText('You said no. It did not run.')).toBeVisible();
+  });
+
+  test('stops a waiting request and returns to ready', async ({ page }) => {
+    await requestPermission(page);
+    const card = permissionFor(page);
+    await expect(card.getByRole('button', { name: 'Allow once' })).toBeVisible();
+    await conversationFor(page).getByRole('button', { name: 'Stop' }).click();
+    await expect(card.getByText('Stopped before you answered. It did not run.')).toBeVisible();
+    await expect(modelFor(page)).toBeEnabled();
+  });
+
+  test('restores a waiting request after reload and lets it be answered', async ({ page }) => {
+    await requestPermission(page);
+    const allow = permissionFor(page).getByRole('button', { name: 'Allow once' });
+    await expect(allow).toBeVisible();
+    await page.reload();
+    await allow.click();
+    await expect(permissionFor(page).getByText('Allowed once.')).toBeVisible();
+    await expect(conversationFor(page).getByText('It ran.', { exact: true })).toBeVisible();
+  });
+
+  test('sends one answer on a double click', async ({ page }) => {
+    let answers = 0;
+    await page.route('**/api/workspace/demo/conversation', async (route) => {
+      if (route.request().method() === 'POST' && route.request().postDataJSON().action === 'permission') {
+        answers++;
+        // Keep the first answer in flight through the second click.
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+      await route.fallback();
+    });
+    await requestPermission(page);
+    await permissionFor(page).getByRole('button', { name: 'Allow once' }).dblclick();
+    await expect(conversationFor(page).getByText('It ran.', { exact: true })).toHaveCount(1);
+    expect(answers).toBe(1);
+  });
 });

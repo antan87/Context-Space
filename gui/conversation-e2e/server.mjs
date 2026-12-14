@@ -17,7 +17,7 @@ const root = await mkdtemp(join(process.env.CONVERSATION_TEST_SCRATCH ?? tmpdir(
 const configHome = join(root, 'config');
 process.env.CONTEXTSPACE_HOME = configHome;
 process.env.NEXUSFLOW_HOME = configHome;
-process.env.PM2_HOME = '/tmp/snc-pm';
+if (!process.env.PM2_HOME?.startsWith('/tmp/')) process.env.PM2_HOME = '/tmp/snc-pm';
 const workspace = join(root, 'workspaces', 'demo');
 await mkdir(configHome, { recursive: true });
 await writeFile(join(configHome, 'config.json'), JSON.stringify({

@@ -16,6 +16,7 @@ import { useWhereAreWe } from '../progress/useWhereAreWe.js';
 import { dashboardSessionFetch } from '../terminal/client.js';
 import { toPromptText } from '../terminal/promptFill.js';
 import { useOpenFileReference } from '../workspace-shell/useOpenFileReference.js';
+import { ConversationPermissionCard } from './ConversationPermissionCard.js';
 import { conversationDraftState, moveConversationDraft, subscribeToDrafts, updateConversationDrafts } from './conversationDrafts.js';
 import { streamConversation } from './conversationStream.js';
 import { conversationAvailability, conversationTitle, type ConversationViewState } from './conversationViewState.js';
@@ -91,6 +92,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
   const draftInputId = useId();
   const draftHintId = useId();
   const workingStatusId = useId();
+  const waitingForPermission = snapshot?.entries.some(entry => entry.kind === 'permission' && entry.status === 'waiting');
   const draftKey = !selecting && snapshot && !ended ? snapshot.id : 'unassigned';
   const draft = drafts[draftKey]?.text ?? '';
   const pickerSession = selecting ? `${workspaceKey}:${snapshot?.id ?? 'none'}` : null;
@@ -199,20 +201,37 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
     }
   }, [active, canSend, selecting]);
 
+  async function postAction(body: Record<string, unknown>) {
+    const response = await dashboardSessionFetch(path, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: snapshot?.id ?? null, ...body }),
+    });
+    const result = await response.json().catch(() => null) as Record<string, unknown> | null;
+    if (!response.ok) {
+      throw new Error(typeof result?.error === 'string' ? result.error : 'The app could not reach the conversation.');
+    }
+    return result;
+  }
+
+  async function answerPermission(requestId: string, decision: 'allow' | 'deny'): Promise<boolean> {
+    setError('');
+    try {
+      await postAction({ action: 'permission', requestId, decision });
+      composer.current?.focus({ preventScroll: true });
+      return true;
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'The app could not reach the conversation.');
+      return false;
+    }
+  }
+
   async function act(body: Record<string, unknown>, after?: (result: Record<string, unknown> | null) => void) {
     if (request.current) return;
     request.current = true;
     setPending(true);
     setError('');
     try {
-      const response = await dashboardSessionFetch(path, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: snapshot?.id ?? null, ...body }),
-      });
-      const result = await response.json().catch(() => null) as Record<string, unknown> | null;
-      if (!response.ok) {
-        throw new Error(typeof result?.error === 'string' ? result.error : 'The app could not reach the conversation.');
-      }
+      const result = await postAction(body);
       after?.(result);
     } catch (reason) {
       // The stream keeps the latest state even if the request lost its connection.
@@ -342,6 +361,11 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
             <div className="mx-auto max-w-[72ch] space-y-4">
               {!snapshot && !known && <p role="status" className="text-sm text-muted-foreground">Opening conversation…</p>}
               {snapshot?.entries.map((entry, index) => {
+                if (entry.kind === 'permission') return (
+                  <ConversationPermissionCard key={entry.requestId} entry={entry} agent={snapshot.agent} name={name}
+                    disabled={connection !== 'open' || snapshot.status !== 'working'}
+                    onAnswer={(decision) => answerPermission(entry.requestId, decision)} />
+                );
                 if (entry.kind === 'activity') return (
                   <div key={index} className="rounded-card border border-border px-3 py-2 text-xs">
                     <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
@@ -373,7 +397,9 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
               {connection === 'open' && snapshot?.status === 'starting' && <p role="status" className="text-sm text-muted-foreground">Starting {name}…</p>}
               {connection === 'open' && snapshot?.status === 'working' && (
                 <p id={workingStatusId} role="status" className="text-xs text-muted-foreground">
-                  {name} is working. You can write your next message now. Press Stop to interrupt.
+                  {waitingForPermission
+                    ? `${name} is waiting for your answer above.`
+                    : `${name} is working. You can write your next message now. Press Stop to interrupt.`}
                 </p>
               )}
               {recoverableDrafts}

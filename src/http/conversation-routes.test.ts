@@ -85,6 +85,23 @@ describe('workspace conversation API', () => {
     await reader.cancel();
   });
 
+  it('validates, answers and rejects stale permission requests', async () => {
+    const id = await start('claude');
+    const answer = { action: 'permission', id, requestId: 'unknown', decision: 'allow' };
+    expect((await post({ ...answer, decision: 'always' })).status).toBe(400);
+    expect((await post(answer)).status).toBe(409);
+    expect((await post({ action: 'send', id, text: 'Run: run the tests' })).status).toBe(202);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.entries).toContainEqual(
+      expect.objectContaining({ kind: 'permission', status: 'waiting' }),
+    ));
+    const entry = conversations.get(cwd)?.entries.find((entry) => entry.kind === 'permission');
+    if (entry?.kind !== 'permission') throw new Error('Missing permission');
+    const request = { ...answer, requestId: entry.requestId };
+    expect((await post({ ...request, id: 'other-conversation' })).status).toBe(409);
+    expect((await post(request)).status).toBe(200);
+    expect((await post(request)).status).toBe(409);
+  });
+
   it('refuses unknown workspaces, overlapping starts and stale mutations', async () => {
     expect((await post({ action: 'start', id: null, agent: 'claude' }, route.replace('demo', 'missing'))).status).toBe(404);
     const first = await start('claude');

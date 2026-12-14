@@ -4,13 +4,22 @@ import { EventEmitter } from 'node:events';
 import { Readable, Writable } from 'node:stream';
 
 import { killTree } from './CliAdapterBase.js';
-import type { AgentExecutionProfile, AgentHarness } from './ProviderRegistry.js';
+import type { AgentExecutionProfile, AgentHarness, ToolApprovalRequest } from './ProviderRegistry.js';
 import type { AgentSession } from './session.js';
 import type { AgentRole } from '../mcp/tools.js';
 import { acpMcpProcessEnv, acpMcpSessionMeta, getAcpMcpServer } from './acp-mcp-config.js';
 import { checkAntigravityReviewRegistrations } from './antigravity-mcp.js';
 import type { NormalizedUsage, NormalizedRemainingQuota } from '../harness/types.js';
 import { BRAND_NAME } from '../core/constants.js';
+
+export interface AcpApprovalRequest extends ToolApprovalRequest {
+  request: acp.RequestPermissionRequest;
+  earlierTool?: Pick<AcpActivity, 'title' | 'kind' | 'paths'>;
+}
+
+export type AcpApprovalResult =
+  | { status: 'allowed' | 'denied' }
+  | { status: 'not-run'; text: string };
 
 export interface AcpConnection {
   initialize(params: acp.InitializeRequest): Promise<acp.InitializeResponse>;
@@ -351,8 +360,10 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
               requestId,
               tool: params.toolCall?.title || 'ACP action',
               input: params.toolCall?.rawInput ? (params.toolCall.rawInput as Record<string, unknown>) : { options: params.options },
-              description: params.toolCall?.kind,
-            });
+              description: params.toolCall?.kind ?? undefined,
+              request: params,
+              earlierTool: this.activities.get(params.toolCall?.toolCallId),
+            } satisfies AcpApprovalRequest);
           });
         }
         return decideReadOnlyPermission(params);
@@ -734,10 +745,11 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
    * removed before anything else happens, so a repeated, late or old-connection answer finds
    * nothing and does nothing. The adapter keeps no memory of earlier answers.
    */
-  public respondToApproval(requestId: string, decision: 'allow' | 'deny', _message?: string): void {
+  public respondToApproval(requestId: string, decision: 'allow' | 'deny', _message?: string): AcpApprovalResult | undefined {
     const pending = this.pendingPermissions.get(requestId);
     if (!pending) return;
     this.pendingPermissions.delete(requestId);
+    const noticeContext = { approvalRequestId: requestId };
 
     // One answer covers this one request. A permanent option ("always allow" or "always
     // reject") would change the agent's rules for later requests, so it is never chosen here,
@@ -751,23 +763,25 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
       pending.resolve({ outcome: { outcome: 'selected', optionId: oneTime.optionId } });
       this.emit('system', decision === 'allow'
         ? `Approved tool execution.`
-        : `Denied. That request didn't run. ${instead}`);
-      return;
+        : `Denied. That request didn't run. ${instead}`, noticeContext);
+      return { status: decision === 'allow' ? 'allowed' : 'denied' };
     }
 
     pending.resolve({ outcome: { outcome: 'cancelled' } });
     if (decision === 'allow') {
       const permanentOnly = options.some(o => o.kind === 'allow_always');
-      this.emit('system', ambiguous
+      const text = ambiguous
         ? `Not run: the agent gave its one-time permission the same id as a different option, so the request was cancelled. ${instead}`
         : permanentOnly
           ? `Not run: the agent only offered a permanent permission, and Allow covers one request. ${instead}`
-          : `Not run: the agent did not offer a one-time permission. ${instead}`);
-    } else {
-      this.emit('system', ambiguous
-        ? `Denied: the agent gave its one-time No the same id as a different option, so the request was cancelled and didn't run. ${instead}`
-        : `Denied: the agent offered no one-time No, so the request was cancelled and didn't run. ${instead}`);
+          : `Not run: the agent did not offer a one-time permission. ${instead}`;
+      this.emit('system', text, noticeContext);
+      return { status: 'not-run', text };
     }
+    this.emit('system', ambiguous
+      ? `Denied: the agent gave its one-time No the same id as a different option, so the request was cancelled and didn't run. ${instead}`
+      : `Denied: the agent offered no one-time No, so the request was cancelled and didn't run. ${instead}`, noticeContext);
+    return { status: 'denied' };
   }
 
   private hasProcessExited(child: ChildProcess): boolean {

@@ -491,6 +491,41 @@ describe('AcpCliAdapter', () => {
     });
   });
 
+  it('passes the permission payload and finds the earlier activity by tool call id', async () => {
+    let finish!: (response: acp.PromptResponse) => void;
+    const connection = makeConnection({
+      prompt: vi.fn(() => new Promise<acp.PromptResponse>(resolve => { finish = resolve; })),
+    });
+    const { harness, getClient } = makeHarness(connection);
+    await harness.start('C:\\workspace');
+    const sending = harness.send('Look up a document');
+    await vi.waitFor(() => expect(connection.prompt).toHaveBeenCalled());
+
+    const client = getClient();
+    for (const [toolCallId, title] of [['selected', 'docs: lookup'], ['other', 'docs: write']]) {
+      await client.sessionUpdate({
+        sessionId: SESSION_ID,
+        update: { sessionUpdate: 'tool_call', toolCallId, title, kind: 'execute', status: 'pending' },
+      });
+    }
+    const request: acp.RequestPermissionRequest = {
+      sessionId: SESSION_ID,
+      toolCall: { toolCallId: 'selected', kind: 'execute' },
+      options: [{ kind: 'reject_once', optionId: 'decline', name: 'Decline' }],
+      _meta: { is_mcp_tool_approval: true },
+    };
+    const seen = vi.fn(({ requestId }: { requestId: string }) => harness.respondToApproval(requestId, 'deny'));
+    harness.on('approval_request', seen);
+    await client.requestPermission(request);
+    finish({ stopReason: 'end_turn' });
+    await sending;
+
+    expect(seen).toHaveBeenCalledWith(expect.objectContaining({
+      request,
+      earlierTool: expect.objectContaining({ title: 'docs: lookup', kind: 'execute' }),
+    }));
+  });
+
   describe('a single answer applies to one request only', () => {
     async function answer(options: acp.PermissionOption[], decision: 'allow' | 'deny') {
       const { harness, getClient } = makeHarness(makeConnection());
