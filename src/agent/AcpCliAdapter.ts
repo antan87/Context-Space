@@ -31,6 +31,7 @@ export interface AcpConnection {
   newSession(params: acp.NewSessionRequest): Promise<acp.NewSessionResponse>;
   loadSession(params: acp.LoadSessionRequest): Promise<acp.LoadSessionResponse>;
   prompt(params: acp.PromptRequest): Promise<acp.PromptResponse>;
+  setSessionMode?(params: acp.SetSessionModeRequest): Promise<acp.SetSessionModeResponse>;
   setConfigOption?(params: acp.SetSessionConfigOptionRequest): Promise<acp.SetSessionConfigOptionResponse>;
   cancel(params: acp.CancelNotification): Promise<void>;
   close(): Promise<void>;
@@ -71,6 +72,8 @@ export interface AcpCliAdapterOptions {
   contextSpaceMcp?: false;
   /** Advertise ACP form elicitation and accept `elicitation/create` requests. */
   formElicitation?: boolean;
+  /** Switch supported asking modes to workspace editing for this session. */
+  acceptWorkspaceEdits?: boolean;
   loginCommand?: string;
   validateSessionId?: (id: string) => boolean;
   transportFactory?: AcpTransportFactory;
@@ -92,6 +95,10 @@ export type AcpHistoryEntry =
 
 const MAX_ACTIVITY_PATHS = 50;
 const STOP_WAIT_TIMEOUT_MS = 5_000;
+const WORKSPACE_EDIT_MODES = new Map([
+  ['claude', { from: 'default', to: 'acceptEdits' }],
+  ['codex', { from: 'read-only', to: 'workspace-write' }],
+]);
 const ACP_TOOL_KINDS = new Set<acp.ToolKind>([
   'read', 'edit', 'delete', 'move', 'search', 'execute', 'think', 'fetch', 'switch_mode', 'other',
 ]);
@@ -173,6 +180,10 @@ class FluentAcpConnection implements AcpConnection {
 
   public prompt(params: acp.PromptRequest): Promise<acp.PromptResponse> {
     return this.request(acp.methods.agent.session.prompt, params);
+  }
+
+  public setSessionMode(params: acp.SetSessionModeRequest): Promise<acp.SetSessionModeResponse> {
+    return this.request(acp.methods.agent.session.setMode, params);
   }
 
   public setConfigOption(params: acp.SetSessionConfigOptionRequest): Promise<acp.SetSessionConfigOptionResponse> {
@@ -478,6 +489,7 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
     }
 
     let loadedSession = false;
+    let modes: acp.SessionModeState | null | undefined;
     if (requestedSession?.resume) {
       if (initialized.agentCapabilities?.loadSession) {
         this.replayingHistory = true;
@@ -486,6 +498,7 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
             sessionId: requestedSession.id,
             ...sessionConfig,
           }), 10_000, `${this.options.label} session resume`);
+          modes = loaded.modes;
           if (!replaced() && loaded.configOptions) this.emit('config', loaded.configOptions);
         } finally {
           if (!replaced()) {
@@ -513,8 +526,27 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
         throw new Error(`${this.options.label} returned an invalid session id.`);
       }
       this.sessionId = created.sessionId;
+      modes = created.modes;
       if (created.configOptions) this.emit('config', created.configOptions);
     }
+
+    if (replaced()) return;
+    const editMode = this.options.acceptWorkspaceEdits && WORKSPACE_EDIT_MODES.get(this.options.harness ?? '');
+    if (transport.connection.setSessionMode && editMode && modes?.currentModeId === editMode.from
+      && modes.availableModes.some(({ id }) => id === editMode.to)) {
+      try {
+        await withTimeout(
+          transport.connection.setSessionMode({ sessionId: this.sessionId, modeId: editMode.to }),
+          10_000,
+          `${this.options.label} session mode change`,
+        );
+      } catch {
+        if (!replaced() && this.transport === transport) {
+          this.emit('system', `Could not switch ${this.options.label} to accept workspace edits.`);
+        }
+      }
+    }
+    if (replaced() || this.transport !== transport) return;
 
     // session/load replays history via `history` + `history_end` events instead of `data`,
     // so live turns only forward chunks from subsequent turns.

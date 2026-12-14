@@ -621,6 +621,13 @@ async function requestPermission(page: Page, prompt = 'Please run the tests', ag
   await conversationFor(page).getByRole('button', { name: 'Send' }).click();
 }
 
+test('a fresh Claude chat accepts workspace edits without a permission card', async ({ page }) => {
+  await requestPermission(page, 'Please change the file');
+  const conversation = conversationFor(page);
+  await expect(conversation.getByText('Workspace edit accepted in acceptEdits mode.')).toBeVisible();
+  await expect(conversation.getByRole('article', { name: /Claude (asks|asked) to change/ })).toHaveCount(0);
+});
+
 test.describe('chat permission', () => {
   test.use({ actionTimeout: 5_000 });
 
@@ -633,11 +640,11 @@ test.describe('chat permission', () => {
     }
   });
 
-  test('shows all Codex file-change locations', async ({ page }) => {
-    await requestPermission(page, 'Please change the file', 'Codex');
+  test('shows all Codex file-change locations outside the workspace', async ({ page }) => {
+    await requestPermission(page, 'Please change the file outside the workspace', 'Codex');
     const card = conversationFor(page).getByRole('article', { name: 'Codex asks to change 2 files' });
-    await expect(card).toContainText('src/chat/draft.ts');
-    await expect(card).toContainText('src/chat/draft.test.ts');
+    await expect(card).toContainText(/outside-workspace[\\/]draft\.ts/);
+    await expect(card).toContainText(/outside-workspace[\\/]draft\.test\.ts/);
     await card.getByRole('button', { name: 'Allow once' }).click();
     const answered = conversationFor(page).getByRole('article', { name: 'Codex asked to change 2 files' });
     await expect(answered.getByText('Allowed once.')).toBeVisible();

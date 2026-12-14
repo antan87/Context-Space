@@ -15,6 +15,7 @@ import {
   extractAcpUsage,
   isSafeAcpSessionId,
   type AcpActivity,
+  type AcpCliAdapterOptions,
   type AcpConnection,
   type AcpHistoryEntry,
   type AcpTransportFactory,
@@ -53,7 +54,7 @@ function makeConnection(overrides: Partial<AcpConnection> = {}): AcpConnection {
   };
 }
 
-function makeHarness(connection: AcpConnection) {
+function makeHarness(connection: AcpConnection, options?: Partial<AcpCliAdapterOptions>) {
   const child = new FakeChild();
   let client: acp.Client | undefined;
   const factory: AcpTransportFactory = vi.fn((options) => {
@@ -67,9 +68,129 @@ function makeHarness(connection: AcpConnection) {
     loginCommand: 'copilot login',
     validateSessionId: (id) => id === SESSION_ID,
     transportFactory: factory,
+    ...options,
   });
   return { harness, child, factory, getClient: () => client! };
 }
+
+describe('conversation workspace edit mode', () => {
+  function makeSession(
+    agent: string,
+    currentModeId?: string,
+    targets: string[] = ['acceptEdits', 'workspace-write'],
+    acceptWorkspaceEdits = true,
+  ) {
+    const modes = currentModeId === undefined ? undefined : {
+      currentModeId,
+      availableModes: [...new Set([currentModeId, ...targets])].map((id) => ({
+        id, name: id, description: id,
+      })),
+    };
+    const setSessionMode = vi.fn().mockResolvedValue({});
+    const overrides = {
+      newSession: vi.fn().mockResolvedValue({ sessionId: SESSION_ID, modes }),
+      loadSession: vi.fn().mockResolvedValue({ modes }),
+      setSessionMode,
+    };
+    const connection = makeConnection(overrides);
+    const options = { harness: agent, label: agent === 'claude' ? 'Claude' : 'Codex', acceptWorkspaceEdits };
+    const { harness, getClient } = makeHarness(connection, options);
+    const session = vi.fn();
+    const system = vi.fn();
+    harness.on('session', session);
+    harness.on('system', system);
+    return { harness, getClient, connection, setSessionMode, session, system };
+  }
+
+  it.each([
+    ['claude', 'default', 'acceptEdits'],
+    ['codex', 'read-only', 'workspace-write'],
+  ])('switches %s from %s to %s before announcing a new session', async (agent, from, to) => {
+    const { harness, setSessionMode, session } = makeSession(agent, from, [to]);
+    await harness.start('C:\\workspace', undefined, 'workspace-write');
+    expect(setSessionMode).toHaveBeenCalledExactlyOnceWith({ sessionId: SESSION_ID, modeId: to });
+    expect(setSessionMode).toHaveBeenCalledBefore(session);
+    expect(session).toHaveBeenCalledExactlyOnceWith(SESSION_ID);
+  });
+
+  it.each([
+    ['claude', 'plan'],
+    ['claude', 'auto'],
+    ['claude', 'bypassPermissions'],
+    ['claude', 'acceptEdits'],
+    ['codex', 'agent'],
+    ['codex', 'agent-full-access'],
+    ['codex', 'workspace-write'],
+    ['other', 'default'],
+    ['claude', 'read-only'],
+    ['codex', 'default'],
+    ['claude', undefined],
+  ])('does not request a mode change for %s in %s', async (agent, currentModeId) => {
+    const { harness, setSessionMode, session } = makeSession(agent, currentModeId);
+    await harness.start('C:\\workspace', undefined, 'workspace-write');
+    expect(setSessionMode).not.toHaveBeenCalled();
+    expect(session).toHaveBeenCalledExactlyOnceWith(SESSION_ID);
+  });
+
+  it('does not request a mode that the agent did not offer', async () => {
+    const { harness, setSessionMode } = makeSession('codex', 'read-only', ['agent']);
+    await harness.start('C:\\workspace', undefined, 'workspace-write');
+    expect(setSessionMode).not.toHaveBeenCalled();
+  });
+
+  it('does not request a mode change for a non-conversation adapter', async () => {
+    const { harness, setSessionMode } = makeSession('claude', 'default', ['acceptEdits'], false);
+    await harness.start('C:\\workspace', undefined, 'workspace-write');
+    expect(setSessionMode).not.toHaveBeenCalled();
+  });
+
+  it('switches the mode reported by a resumed session', async () => {
+    const { harness, connection, setSessionMode, session } = makeSession('claude', 'default', ['acceptEdits']);
+    await harness.start('C:\\workspace', { id: SESSION_ID, resume: true }, 'workspace-write');
+    expect(connection.loadSession).toHaveBeenCalledOnce();
+    expect(connection.newSession).not.toHaveBeenCalled();
+    expect(setSessionMode).toHaveBeenCalledExactlyOnceWith({ sessionId: SESSION_ID, modeId: 'acceptEdits' });
+    expect(setSessionMode).toHaveBeenCalledBefore(session);
+  });
+
+  it.each(['rejection', 'timeout'])('starts and accepts prompts after a mode change %s', async (failure) => {
+    vi.useFakeTimers();
+    try {
+      const { harness, getClient, connection, setSessionMode, session, system } = makeSession('claude', 'default', ['acceptEdits']);
+      if (failure === 'rejection') setSessionMode.mockRejectedValue(new Error('Mode denied'));
+      else setSessionMode.mockImplementation(() => new Promise(() => {}));
+      const permission = vi.fn(({ requestId }) => harness.respondToApproval(requestId, 'deny'));
+      harness.on('approval_request', permission);
+      vi.mocked(connection.prompt).mockImplementation(async () => {
+        expect(await getClient().requestPermission({
+          sessionId: SESSION_ID,
+          toolCall: { toolCallId: 'edit', kind: 'edit' },
+          options: [{ optionId: 'deny', name: 'Deny', kind: 'reject_once' }],
+        })).toEqual({ outcome: { outcome: 'selected', optionId: 'deny' } });
+        await getClient().sessionUpdate({
+          sessionId: SESSION_ID,
+          update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Edit skipped.' } },
+        });
+        return { stopReason: 'end_turn' };
+      });
+
+      const start = harness.start('C:\\workspace', undefined, 'workspace-write');
+      await vi.advanceTimersByTimeAsync(0);
+      if (failure === 'timeout') {
+        expect(session).not.toHaveBeenCalled();
+        await vi.advanceTimersToNextTimerAsync();
+      }
+      await start;
+      expect(setSessionMode).toHaveBeenCalledOnce();
+      expect(system).toHaveBeenCalledExactlyOnceWith('Could not switch Claude to accept workspace edits.');
+      expect(session).toHaveBeenCalledExactlyOnceWith(SESSION_ID);
+      await harness.send('Edit a file');
+      expect(permission).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
 
 describe('Copilot ACP profile', () => {
   it('starts stdio ACP with only read/search tools and no remote or MCP surface', () => {

@@ -42,6 +42,7 @@ const fake = fileURLToPath(new URL('../../src/agent/fixtures/fake-acp-agent.mjs'
 const conversations = new Conversations((agent) => new AcpCliAdapter({
   executable: process.execPath, args: [fake, '--conversation-fixture', agent],
   harness: agent, label: agent, contextSpaceMcp: false, formElicitation: true,
+  acceptWorkspaceEdits: true,
 }), undefined, () => join(configHome, 'conversations'));
 const server = new Hono();
 console.log(`Conversation test PID ${process.pid}`);

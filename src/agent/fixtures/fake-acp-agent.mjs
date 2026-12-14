@@ -1,10 +1,17 @@
 import * as acp from '@agentclientprotocol/sdk';
+import { resolve } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { setTimeout as wait } from 'node:timers/promises';
 
 const SESSION_ID = '123e4567-e89b-12d3-a456-426614174000';
 const fixtureIndex = process.argv.indexOf('--conversation-fixture');
 const agent = fixtureIndex >= 0 ? process.argv[fixtureIndex + 1] : null;
+const editModes = agent === 'claude' ? ['default', 'acceptEdits'] : ['read-only', 'workspace-write'];
+let currentModeId = editModes[0];
+const modes = () => ({
+  currentModeId,
+  availableModes: editModes.map((id) => ({ id, name: id, description: id })),
+});
 let model = 'default';
 let cancelled = false;
 const configOptions = () => [{
@@ -41,13 +48,20 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
       availableCommands: [skill, skill, { name: 'grill-me', description: 'Agent interview command' },
         { name: 'tools:format', description: 'Format a document' }],
     });
-    return { sessionId: SESSION_ID, configOptions: configOptions() };
+    return { sessionId: SESSION_ID, configOptions: configOptions(), modes: modes() };
+  })
+  .onRequest(acp.methods.agent.session.setMode, ({ params }) => {
+    if (params.sessionId !== SESSION_ID || !editModes.includes(params.modeId)) {
+      throw acp.RequestError.invalidParams();
+    }
+    currentModeId = params.modeId;
+    return {};
   })
   .onRequest(acp.methods.agent.session.setConfigOption, ({ params }) => {
     model = params.value;
     return { configOptions: configOptions() };
   })
-  .onRequest(acp.methods.agent.session.load, () => ({}))
+  .onRequest(acp.methods.agent.session.load, () => agent ? { modes: modes() } : ({}))
   .onRequest(acp.methods.agent.session.prompt, async ({ params, client }) => {
     if (agent) {
       cancelled = false;
@@ -331,12 +345,19 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
         return { stopReason: 'end_turn' };
       }
       const fileChange = prompt?.includes('change the file');
+      const outsideWorkspace = prompt?.includes('outside the workspace');
+      if (fileChange && !outsideWorkspace && currentModeId === editModes[1]) {
+        await reply(client, `Workspace edit accepted in ${currentModeId} mode.`);
+        return { stopReason: 'end_turn' };
+      }
       const sandbox = prompt?.includes('more access');
       const mcpTool = agent === 'claude' && prompt?.includes('use the tool');
       if (fileChange || sandbox || mcpTool || prompt?.includes('run the tests') || prompt?.includes('permanent only')) {
         const toolCall = fileChange ? {
           toolCallId: 'edit', kind: 'edit', title: 'Edit files',
-          locations: [{ path: 'src/chat/draft.ts' }, { path: 'src/chat/draft.test.ts' }],
+          locations: ['draft.ts', 'draft.test.ts'].map((name) => ({
+            path: outsideWorkspace ? resolve('..', 'outside-workspace', name) : `src/chat/${name}`,
+          })),
         } : sandbox ? {
           toolCallId: 'sandbox', kind: 'other', title: 'Additional sandbox permissions',
           locations: [{ path: '/tmp/draft-cache' }],

@@ -41,6 +41,7 @@ function createAdapter(agent: ConversationAgent): AcpCliAdapter {
     label: labels[agent],
     harness: agent,
     formElicitation: true,
+    acceptWorkspaceEdits: true,
     transportFactory: (options) => createAcpTransport({ ...options, env }),
     loginCommand: agent === 'claude' ? 'claude /login' : 'codex login',
   });
