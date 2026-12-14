@@ -3,10 +3,11 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node
 import { createRequire } from 'node:module';
 import { delimiter, dirname, join, normalize } from 'node:path';
 import type { AvailableCommand, SessionConfigOption } from '@agentclientprotocol/sdk';
-import { AcpCliAdapter, createAcpTransport, type AcpActivity, type AcpApprovalRequest } from './AcpCliAdapter.js';
+import { AcpCliAdapter, createAcpTransport, type AcpActivity, type AcpApprovalRequest, type AcpQuestionRequest } from './AcpCliAdapter.js';
 import { describePermission } from './describe-permission.js';
+import { describeQuestion, formatQuestionAnswer, validateQuestionAnswer } from './describe-question.js';
 import { classifyConversationCommands, readWorkspaceSkillDescriptions } from './conversation-commands.js';
-import type { ConversationAgent, ConversationPermission, ConversationSnapshot } from './conversation-types.js';
+import type { ConversationAgent, ConversationPermission, ConversationQuestion, ConversationSnapshot } from './conversation-types.js';
 
 import { detectClaudeCliStatus, detectCodexCliStatus, findExecutable, getAugmentedPath } from './cliAvailability.js';
 
@@ -39,6 +40,7 @@ function createAdapter(agent: ConversationAgent): AcpCliAdapter {
     args: [entry],
     label: labels[agent],
     harness: agent,
+    formElicitation: true,
     transportFactory: (options) => createAcpTransport({ ...options, env }),
     loginCommand: agent === 'claude' ? 'claude /login' : 'codex login',
   });
@@ -54,7 +56,7 @@ interface Conversation {
 }
 
 export class ConversationError extends Error {
-  constructor(message: string, readonly status: 400 | 409) {
+  constructor(message: string, readonly status: 400 | 409, readonly field?: string) {
     super(message);
   }
 }
@@ -164,6 +166,25 @@ export class Conversations {
         });
         notify();
       });
+      adapter.on('question_request', ({ requestId, request }: AcpQuestionRequest) => {
+        if (!session.canReceive || view.status !== 'working') {
+          adapter.respondToQuestion(requestId, { action: 'decline' });
+          return;
+        }
+        view.entries.push({
+          kind: 'question', requestId, status: 'waiting',
+          ...describeQuestion(request),
+        });
+        notify();
+      });
+      adapter.on('question_withdrawn', (requestId: string) => {
+        if (!session.canReceive) return;
+        const entry = view.entries.find((candidate): candidate is ConversationQuestion =>
+          candidate.kind === 'question' && candidate.requestId === requestId && candidate.status === 'waiting');
+        if (!entry) return;
+        entry.status = 'withdrawn';
+        notify();
+      });
       adapter.on('commands', (commands: AvailableCommand[]) => {
         if (!session.canReceive) return;
         view.commands = classifyConversationCommands(commands, view.agent, skills);
@@ -257,6 +278,38 @@ export class Conversations {
     this.publish(cwd);
   }
 
+  answerQuestion(
+    cwd: string,
+    id: string,
+    requestId: string,
+    decision: 'accept' | 'decline',
+    content?: unknown,
+  ): void {
+    const session = this.sessions.get(cwd);
+    const view = session?.snapshot;
+    const entry = view?.entries.find((candidate): candidate is ConversationQuestion =>
+      candidate.kind === 'question' && candidate.requestId === requestId && candidate.status === 'waiting');
+    if (this.ending.has(cwd) || view?.id !== id || view.status !== 'working' || !session?.adapter || !entry) {
+      throw new ConversationError('This question is no longer waiting for an answer.', 409);
+    }
+    if (decision === 'decline') {
+      if (!session.adapter.respondToQuestion(requestId, { action: 'decline' })) {
+        throw new ConversationError('This question is no longer waiting for an answer.', 409);
+      }
+      entry.status = 'skipped';
+      this.publish(cwd);
+      return;
+    }
+    const validated = validateQuestionAnswer(entry, content);
+    if (!validated.ok) throw new ConversationError(validated.error, 400, validated.field);
+    if (!session.adapter.respondToQuestion(requestId, { action: 'accept', content: validated.content })) {
+      throw new ConversationError('This question is no longer waiting for an answer.', 409);
+    }
+    entry.status = 'answered';
+    entry.answer = formatQuestionAnswer(entry, validated.content);
+    this.publish(cwd);
+  }
+
   async changeModel(cwd: string, id: string, value: string): Promise<void> {
     const session = this.requireReady(cwd, id);
     const view = session.snapshot;
@@ -307,7 +360,9 @@ export class Conversations {
 
   private stopPermissions(view: ConversationSnapshot): void {
     for (const entry of view.entries) {
-      if (entry.kind === 'permission' && entry.status === 'waiting') entry.status = 'stopped';
+      if ((entry.kind === 'permission' || entry.kind === 'question') && entry.status === 'waiting') {
+        entry.status = 'stopped';
+      }
     }
   }
 

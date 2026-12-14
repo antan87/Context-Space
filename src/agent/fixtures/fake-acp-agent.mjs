@@ -52,6 +52,284 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
     if (agent) {
       cancelled = false;
       const prompt = params.prompt[0]?.text;
+      if (prompt?.includes('ask withdraw')) {
+        const controller = new AbortController();
+        let timer;
+        const timeoutPromise = new Promise((resolve) => {
+          timer = setTimeout(() => {
+            controller.abort();
+            resolve(null);
+          }, 600);
+        });
+        const requestPromise = client.request(acp.methods.client.elicitation.create, {
+          mode: 'form',
+          sessionId: SESSION_ID,
+          message: 'Confirm the optional cleanup?',
+          requestedSchema: {
+            type: 'object',
+            properties: {
+              cleanup: {
+                type: 'string',
+                oneOf: [
+                  { const: 'yes', title: 'Run cleanup' },
+                  { const: 'no', title: 'Skip cleanup' },
+                ],
+              },
+            },
+            required: ['cleanup'],
+          },
+        }, { cancellationSignal: controller.signal });
+        void requestPromise.catch(() => {});
+        const response = await Promise.race([requestPromise, timeoutPromise]);
+        clearTimeout(timer);
+        if (response === null) {
+          await reply(client, 'Continuing without waiting for an answer.');
+          await wait(700);
+          if (cancelled) return { stopReason: 'cancelled' };
+          return { stopReason: 'end_turn' };
+        }
+        if (response.action === 'cancel') {
+          await reply(client, 'Cancelled.');
+          return { stopReason: 'cancelled' };
+        }
+        if (response.action === 'decline') {
+          await reply(client, 'Skipped.');
+          return { stopReason: 'end_turn' };
+        }
+        await reply(client, `You chose ${String(response.content?.cleanup ?? '')}.`);
+        return { stopReason: 'end_turn' };
+      }
+      if (
+        prompt?.includes('ask me')
+        || prompt?.includes('ask a form')
+        || prompt?.includes('ask multi other')
+        || prompt?.includes('ask codex other')
+        || prompt?.includes('ask other')
+        || prompt?.includes('ask secret')
+        || prompt?.includes('ask rules')
+        || prompt?.includes('ask datetime')
+        || prompt?.includes('ask nested')
+      ) {
+        const isSecretPrompt = prompt.includes('ask secret');
+        const elicitation = prompt.includes('ask a form') ? {
+          mode: 'form',
+          sessionId: SESSION_ID,
+          message: 'Configure the test run before I start.',
+          requestedSchema: {
+            type: 'object',
+            properties: {
+              branch: {
+                type: 'string',
+                title: 'Branch name',
+                description: 'Name for the new test branch.',
+              },
+              targets: {
+                type: 'array',
+                title: 'Targets',
+                description: 'Pick one or more environments.',
+                items: {
+                  anyOf: [
+                    { const: 'linux', title: 'Linux' },
+                    { const: 'macos', title: 'macOS' },
+                    { const: 'windows', title: 'Windows' },
+                  ],
+                },
+              },
+            },
+            required: ['branch'],
+          },
+        } : prompt.includes('ask multi other') ? {
+          mode: 'form',
+          sessionId: SESSION_ID,
+          toolCallId: 'ask-multi-other',
+          message: 'Which platforms should we target?',
+          requestedSchema: {
+            type: 'object',
+            properties: {
+              question_0: {
+                type: 'array',
+                title: 'Platforms',
+                items: {
+                  anyOf: [
+                    { const: 'Linux', title: 'Linux' },
+                    { const: 'macOS', title: 'macOS' },
+                    { const: 'Windows', title: 'Windows' },
+                  ],
+                },
+              },
+              question_0_custom: {
+                type: 'string',
+                title: 'Other',
+                description: 'Type your own answer to add to your selection above (optional).',
+              },
+            },
+          },
+        } : prompt.includes('ask codex other') ? {
+          mode: 'form',
+          sessionId: SESSION_ID,
+          toolCallId: 'ask-codex-other',
+          message: 'Codex needs your input to continue.',
+          requestedSchema: {
+            type: 'object',
+            properties: {
+              q1: {
+                title: 'Which database should we migrate first?',
+                description: 'Database',
+                type: 'string',
+                oneOf: [
+                  { const: 'SQLite', title: 'SQLite', description: 'Embedded store' },
+                  { const: 'Postgres', title: 'Postgres' },
+                  {
+                    const: 'None of the above',
+                    title: 'None of the above',
+                    description: 'Provide a different answer in the note field.',
+                  },
+                ],
+                _meta: { codex: { isOther: true, isSecret: false } },
+              },
+              q1_note: {
+                type: 'string',
+                title: 'Additional answer or note',
+                _meta: { codex: { questionId: 'q1', role: 'user_note', isSecret: false } },
+              },
+            },
+            required: ['q1'],
+          },
+        } : prompt.includes('ask secret') ? {
+          mode: 'form',
+          sessionId: SESSION_ID,
+          toolCallId: 'ask-secret',
+          message: 'Codex needs your input to continue.',
+          requestedSchema: {
+            type: 'object',
+            properties: {
+              api_token: {
+                type: 'string',
+                title: 'API token',
+                description: 'Paste the deployment token.',
+                _meta: { codex: { isOther: false, isSecret: true } },
+              },
+            },
+            required: ['api_token'],
+          },
+        } : prompt.includes('ask rules') ? {
+          mode: 'form',
+          sessionId: SESSION_ID,
+          toolCallId: 'ask-rules',
+          message: 'Enter release branch details.',
+          requestedSchema: {
+            type: 'object',
+            properties: {
+              branch: {
+                type: 'string',
+                title: 'Branch name',
+                description: 'Must start with feat/.',
+                pattern: '^feat/.+$',
+                minLength: 3,
+              },
+              contact: {
+                type: 'string',
+                title: 'Contact email',
+                format: 'email',
+              },
+            },
+            required: ['branch', 'contact'],
+          },
+        } : prompt.includes('ask datetime') ? {
+          mode: 'form',
+          sessionId: SESSION_ID,
+          toolCallId: 'ask-datetime',
+          message: 'Schedule the deployment window.',
+          requestedSchema: {
+            type: 'object',
+            properties: {
+              deploy_at: {
+                type: 'string',
+                title: 'Deploy at',
+                format: 'date-time',
+                default: '2026-12-14T15:30:00Z',
+              },
+            },
+            required: ['deploy_at'],
+          },
+        } : prompt.includes('ask other') ? {
+          mode: 'form',
+          sessionId: SESSION_ID,
+          toolCallId: 'ask-other',
+          message: 'Which test runner should I configure?',
+          requestedSchema: {
+            type: 'object',
+            properties: {
+              question_0: {
+                type: 'string',
+                title: 'Test runner',
+                oneOf: [
+                  { const: 'Vitest', title: 'Vitest', description: 'Fast Vite-native runner' },
+                  { const: 'Playwright', title: 'Playwright', description: 'End-to-end browser tests' },
+                ],
+              },
+              question_0_custom: {
+                type: 'string',
+                title: 'Other',
+                description: 'Type your own answer, or add a note to the option you chose above (optional).',
+              },
+            },
+          },
+        } : prompt.includes('ask nested') ? {
+          mode: 'form',
+          sessionId: SESSION_ID,
+          message: 'Provide structured deployment settings.',
+          requestedSchema: {
+            type: 'object',
+            properties: {
+              config: {
+                type: 'object',
+                title: 'Deployment config',
+                properties: { region: { type: 'string' } },
+              },
+            },
+            required: ['config'],
+          },
+        } : {
+          mode: 'form',
+          sessionId: SESSION_ID,
+          message: 'Which storage backend should we use?',
+          requestedSchema: {
+            type: 'object',
+            properties: {
+              storage: {
+                type: 'string',
+                oneOf: [
+                  { const: 'sqlite', title: 'SQLite' },
+                  { const: 'postgres', title: 'PostgreSQL' },
+                  { const: 'memory', title: 'In-memory' },
+                ],
+              },
+            },
+            required: ['storage'],
+          },
+        };
+        const response = await client.request(acp.methods.client.elicitation.create, elicitation);
+        if (response.action === 'cancel') {
+          await reply(client, 'Cancelled.');
+          return { stopReason: 'cancelled' };
+        }
+        if (response.action === 'decline') {
+          await reply(client, 'Skipped.');
+          return { stopReason: 'end_turn' };
+        }
+        if (isSecretPrompt) {
+          const secret = typeof response.content?.api_token === 'string' ? response.content.api_token : '';
+          await reply(client, `Secret received (${secret.length} chars).`);
+          return { stopReason: 'end_turn' };
+        }
+        const entries = Object.entries(response.content ?? {});
+        const summary = entries.length === 1
+          ? (Array.isArray(entries[0][1]) ? entries[0][1].join(', ') : String(entries[0][1]))
+          : entries.map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(', ') : String(v)}`).join('; ');
+        await reply(client, `You chose ${summary}.`);
+        return { stopReason: 'end_turn' };
+      }
       const fileChange = prompt?.includes('change the file');
       const sandbox = prompt?.includes('more access');
       const mcpTool = agent === 'claude' && prompt?.includes('use the tool');

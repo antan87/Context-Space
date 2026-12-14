@@ -104,3 +104,161 @@ describe('conversation permissions', () => {
     expect(respond).not.toHaveBeenCalled();
   });
 });
+
+describe('conversation questions', () => {
+  const choiceRequest = {
+    requestId: 'q1',
+    request: {
+      mode: 'form' as const,
+      sessionId: 'sess-1',
+      message: 'Pick a storage backend',
+      requestedSchema: {
+        type: 'object' as const,
+        properties: {
+          storage: {
+            type: 'string' as const,
+            oneOf: [
+              { const: 'sqlite', title: 'SQLite' },
+              { const: 'pg', title: 'PostgreSQL' },
+            ],
+          },
+        },
+        required: ['storage'],
+      },
+    },
+  };
+
+  it('records an accepted answer once, rejects invalid answers with 400 while staying waiting, and rejects a second answer with 409', () => {
+    const respond = vi.spyOn(adapter, 'respondToQuestion').mockReturnValue(true);
+    adapter.emit('question_request', choiceRequest);
+    expect(conversations.get(cwd)).toMatchObject({
+      status: 'working',
+      entries: [
+        { kind: 'user' },
+        { kind: 'question', requestId: 'q1', message: 'Pick a storage backend', answerable: true, status: 'waiting' },
+      ],
+    });
+
+    let invalidError: unknown;
+    try {
+      conversations.answerQuestion(cwd, id, 'q1', 'accept', { storage: 'mysql' });
+    } catch (err) {
+      invalidError = err;
+    }
+    expect(invalidError).toBeInstanceOf(ConversationError);
+    expect((invalidError as ConversationError).status).toBe(400);
+    expect(respond).not.toHaveBeenCalled();
+
+    conversations.answerQuestion(cwd, id, 'q1', 'accept', { storage: 'sqlite' });
+    expect(respond).toHaveBeenCalledExactlyOnceWith('q1', { action: 'accept', content: { storage: 'sqlite' } });
+    expect(conversations.get(cwd)?.entries[1]).toMatchObject({
+      kind: 'question', requestId: 'q1', status: 'answered', answer: 'SQLite',
+    });
+
+    let secondError: unknown;
+    try {
+      conversations.answerQuestion(cwd, id, 'q1', 'accept', { storage: 'pg' });
+    } catch (err) {
+      secondError = err;
+    }
+    expect(secondError).toBeInstanceOf(ConversationError);
+    expect((secondError as ConversationError).status).toBe(409);
+  });
+
+  it('records a declined question as skipped and refuses accept on an unanswerable schema', () => {
+    const respond = vi.spyOn(adapter, 'respondToQuestion').mockReturnValue(true);
+    adapter.emit('question_request', {
+      requestId: 'q-nested',
+      request: {
+        mode: 'form',
+        sessionId: 'sess-1',
+        message: 'Nested settings',
+        requestedSchema: { type: 'object', properties: { nested: { type: 'object' } } },
+      },
+    });
+    expect(conversations.get(cwd)?.entries[1]).toMatchObject({
+      kind: 'question', requestId: 'q-nested', answerable: false, status: 'waiting',
+    });
+    expect(() => conversations.answerQuestion(cwd, id, 'q-nested', 'accept', {})).toThrow(ConversationError);
+    expect(respond).not.toHaveBeenCalled();
+    conversations.answerQuestion(cwd, id, 'q-nested', 'decline');
+    expect(respond).toHaveBeenCalledExactlyOnceWith('q-nested', { action: 'decline' });
+    expect(conversations.get(cwd)?.entries[1]).toMatchObject({ kind: 'question', status: 'skipped' });
+  });
+
+  it.each(['stop', 'end', 'dispose', 'finish', 'disconnect'] as const)('stops waiting questions on %s', async (action) => {
+    const respond = vi.spyOn(adapter, 'respondToQuestion');
+    adapter.emit('question_request', choiceRequest);
+    if (action === 'stop') await conversations.stopTurn(cwd, id, conversations.get(cwd)!.turnId!);
+    if (action === 'end') await conversations.endWorkspace(cwd);
+    if (action === 'dispose') await conversations.dispose();
+    if (action === 'finish') finishTurn();
+    if (action === 'disconnect') adapter.emit('connection_error', new Error('Disconnected'));
+    await vi.waitFor(() => expect(conversations.get(cwd)?.entries).toMatchObject([
+      { kind: 'user' },
+      { kind: 'question', requestId: 'q1', status: 'stopped' },
+    ]));
+    expect(() => conversations.answerQuestion(cwd, id, 'q1', 'accept', { storage: 'sqlite' })).toThrow(ConversationError);
+    expect(respond).not.toHaveBeenCalled();
+  });
+
+  it('settles a waiting question as withdrawn when withdrawn by the agent and rejects late answers with 409', async () => {
+    const respond = vi.spyOn(adapter, 'respondToQuestion').mockReturnValue(true);
+    adapter.emit('question_request', choiceRequest);
+    adapter.emit('question_withdrawn', 'q1');
+
+    expect(conversations.get(cwd)?.entries[1]).toMatchObject({
+      kind: 'question', requestId: 'q1', status: 'withdrawn',
+    });
+
+    let lateError: unknown;
+    try {
+      conversations.answerQuestion(cwd, id, 'q1', 'accept', { storage: 'sqlite' });
+    } catch (err) {
+      lateError = err;
+    }
+    expect(lateError).toBeInstanceOf(ConversationError);
+    expect((lateError as ConversationError).status).toBe(409);
+    expect(respond).not.toHaveBeenCalled();
+
+    finishTurn();
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    expect(conversations.get(cwd)?.entries[1]).toMatchObject({
+      kind: 'question', requestId: 'q1', status: 'withdrawn',
+    });
+  });
+
+  it('forwards secret answers to the adapter without storing the secret in the entry or snapshot', () => {
+    const respond = vi.spyOn(adapter, 'respondToQuestion').mockReturnValue(true);
+    adapter.emit('question_request', {
+      requestId: 'q-secret',
+      request: {
+        mode: 'form',
+        sessionId: 'sess-1',
+        message: 'Codex needs your input to continue.',
+        requestedSchema: {
+          type: 'object',
+          properties: {
+            api_token: {
+              type: 'string',
+              title: 'API token',
+              _meta: { codex: { isOther: false, isSecret: true } },
+            },
+          },
+          required: ['api_token'],
+        },
+      },
+    });
+
+    const secretValue = 'sk-super-secret-value-9876';
+    conversations.answerQuestion(cwd, id, 'q-secret', 'accept', { api_token: secretValue });
+    expect(respond).toHaveBeenCalledExactlyOnceWith('q-secret', {
+      action: 'accept',
+      content: { api_token: secretValue },
+    });
+    expect(conversations.get(cwd)?.entries[1]).toMatchObject({
+      kind: 'question', requestId: 'q-secret', status: 'answered', answer: 'Answer sent',
+    });
+    expect(JSON.stringify(conversations.get(cwd))).not.toContain(secretValue);
+  });
+});

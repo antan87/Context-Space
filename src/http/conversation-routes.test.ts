@@ -29,7 +29,7 @@ beforeEach(async () => {
   sessionHeaders = { cookie: `contextspace_terminal_owner=${owner}`, 'x-contextspace-terminal': token, 'sec-fetch-site': 'same-origin' };
   conversations = new Conversations((agent) => new AcpCliAdapter({
     executable: process.execPath, args: [fixture, '--conversation-fixture', agent],
-    label: agent, harness: agent,
+    label: agent, harness: agent, formElicitation: true,
   }), undefined, () => cwd);
   app = new Hono();
   registerConversationRoutes(app, async (id) => id === 'demo' ? cwd : null, conversations, access);
@@ -100,6 +100,96 @@ describe('workspace conversation API', () => {
     expect((await post({ ...request, id: 'other-conversation' })).status).toBe(409);
     expect((await post(request)).status).toBe(200);
     expect((await post(request)).status).toBe(409);
+  });
+
+  it('validates, answers, declines and rejects invalid or stale question answers', async () => {
+    const id = await start('claude');
+    expect((await post({ action: 'answer', id, requestId: 'unknown', decision: 'accept', content: {} })).status).toBe(409);
+    expect((await post({ action: 'answer', id, requestId: 'unknown', decision: 'maybe' })).status).toBe(400);
+
+    // Single-choice question: bad inputs get 400 while staying waiting; valid answer gets 200; second gets 409.
+    expect((await post({ action: 'send', id, text: 'Please ask me' })).status).toBe(202);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.entries).toContainEqual(
+      expect.objectContaining({ kind: 'question', status: 'waiting' }),
+    ));
+    const single = conversations.get(cwd)?.entries.find((e) => e.kind === 'question');
+    if (single?.kind !== 'question') throw new Error('Missing question');
+
+    expect((await post({ action: 'answer', id, requestId: single.requestId, decision: 'accept', content: { storage: 123 } })).status).toBe(400);
+    expect((await post({ action: 'answer', id, requestId: single.requestId, decision: 'accept', content: { storage: 'oracle' } })).status).toBe(400);
+    expect((await post({ action: 'answer', id, requestId: single.requestId, decision: 'accept', content: { storage: 'sqlite', extra: 'x' } })).status).toBe(400);
+    expect((await post({ action: 'answer', id, requestId: single.requestId, decision: 'accept', content: {} })).status).toBe(400);
+    expect((await post({ action: 'answer', id: 'other-conv', requestId: single.requestId, decision: 'accept', content: { storage: 'sqlite' } })).status).toBe(409);
+
+    expect((await post({ action: 'answer', id, requestId: single.requestId, decision: 'accept', content: { storage: 'sqlite' } })).status).toBe(200);
+    expect((await post({ action: 'answer', id, requestId: single.requestId, decision: 'accept', content: { storage: 'postgres' } })).status).toBe(409);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    expect(conversations.get(cwd)?.entries).toContainEqual({ kind: 'agent', text: 'You chose sqlite.' });
+
+    // Decline path on form question.
+    expect((await post({ action: 'send', id, text: 'Please ask a form' })).status).toBe(202);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.entries).toContainEqual(
+      expect.objectContaining({ kind: 'question', status: 'waiting', message: 'Configure the test run before I start.' }),
+    ));
+    const form = conversations.get(cwd)?.entries.findLast((e) => e.kind === 'question');
+    if (form?.kind !== 'question') throw new Error('Missing form question');
+    expect((await post({ action: 'answer', id, requestId: form.requestId, decision: 'accept', content: { branch: 'a'.repeat(4001) } })).status).toBe(400);
+    expect((await post({ action: 'answer', id, requestId: form.requestId, decision: 'decline' })).status).toBe(200);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    expect(conversations.get(cwd)?.entries).toContainEqual({ kind: 'agent', text: 'Skipped.' });
+  });
+
+  it('settles a withdrawn question over ACP while the turn continues and returns 409 for a late answer', async () => {
+    const id = await start('codex');
+    expect((await post({ action: 'send', id, text: 'Please ask withdraw' })).status).toBe(202);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.entries).toContainEqual(
+      expect.objectContaining({ kind: 'question', status: 'waiting' }),
+    ), { timeout: 3_000 });
+    const entry = conversations.get(cwd)?.entries.find((e) => e.kind === 'question');
+    if (entry?.kind !== 'question') throw new Error('Missing withdrawn question');
+
+    await vi.waitFor(() => expect(conversations.get(cwd)?.entries).toContainEqual(
+      { kind: 'agent', text: 'Continuing without waiting for an answer.' },
+    ), { timeout: 3_000 });
+    expect(conversations.get(cwd)?.status).toBe('working');
+    expect(entry.status).toBe('withdrawn');
+    expect((await post({ action: 'answer', id, requestId: entry.requestId, decision: 'accept', content: { cleanup: 'yes' } })).status).toBe(409);
+
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'), { timeout: 3_000 });
+    expect(entry.status).toBe('withdrawn');
+  });
+
+  it('omits secret answers from the conversation snapshot and enforces pattern/format rules on the route', async () => {
+    const id = await start('codex');
+    expect((await post({ action: 'send', id, text: 'Please ask secret' })).status).toBe(202);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.entries).toContainEqual(
+      expect.objectContaining({ kind: 'question', status: 'waiting' }),
+    ), { timeout: 3_000 });
+    const secretEntry = conversations.get(cwd)?.entries.find((e) => e.kind === 'question');
+    if (secretEntry?.kind !== 'question') throw new Error('Missing secret question');
+
+    const secretValue = 'sk-live-secret-999';
+    expect((await post({ action: 'answer', id, requestId: secretEntry.requestId, decision: 'accept', content: { api_token: secretValue } })).status).toBe(200);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'), { timeout: 3_000 });
+    expect(secretEntry).toMatchObject({ status: 'answered', answer: 'Answer sent' });
+    expect(conversations.get(cwd)?.entries).toContainEqual({ kind: 'agent', text: 'Secret received (18 chars).' });
+    expect(JSON.stringify(conversations.get(cwd))).not.toContain(secretValue);
+
+    expect((await post({ action: 'send', id, text: 'Please ask rules' })).status).toBe(202);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.entries).toContainEqual(
+      expect.objectContaining({ kind: 'question', status: 'waiting', message: 'Enter release branch details.' }),
+    ), { timeout: 3_000 });
+    const rulesEntry = conversations.get(cwd)?.entries.findLast((e) => e.kind === 'question');
+    if (rulesEntry?.kind !== 'question') throw new Error('Missing rules question');
+
+    expect((await post({ action: 'answer', id, requestId: rulesEntry.requestId, decision: 'accept', content: { branch: 'main', contact: 'dev@example.com' } })).status).toBe(400);
+    expect((await post({ action: 'answer', id, requestId: rulesEntry.requestId, decision: 'accept', content: { branch: 'feat/fix1', contact: 'not-an-email' } })).status).toBe(400);
+    expect(rulesEntry.status).toBe('waiting');
+    expect((await post({ action: 'answer', id, requestId: rulesEntry.requestId, decision: 'accept', content: { branch: 'feat/fix1', contact: 'dev@example.com' } })).status).toBe(200);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'), { timeout: 3_000 });
+    expect(conversations.get(cwd)?.entries).toContainEqual({
+      kind: 'agent', text: 'You chose branch: feat/fix1; contact: dev@example.com.',
+    });
   });
 
   it('refuses unknown workspaces, overlapping starts and stale mutations', async () => {

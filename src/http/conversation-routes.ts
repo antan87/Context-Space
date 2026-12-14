@@ -90,6 +90,11 @@ export function registerConversationRoutes(
         conversations.answerPermission(cwd, body.id, body.requestId, body.decision);
         return c.json({});
       }
+      if (body.action === 'answer' && typeof body.requestId === 'string'
+        && (body.decision === 'accept' || body.decision === 'decline')) {
+        conversations.answerQuestion(cwd, body.id, body.requestId, body.decision, body.content);
+        return c.json({});
+      }
       if (body.action === 'model' && typeof body.value === 'string') {
         await conversations.changeModel(cwd, body.id, body.value);
         return c.json({});
@@ -97,7 +102,9 @@ export function registerConversationRoutes(
       return c.json({ error: 'Invalid conversation action.' }, 400);
     } catch (error) {
       if (error instanceof ArchivedWorkspaceError) return c.json({ error: error.message }, 409);
-      if (error instanceof ConversationError) return c.json({ error: error.message }, error.status);
+      if (error instanceof ConversationError) {
+        return c.json({ error: error.message, ...(error.field ? { field: error.field } : {}) }, error.status);
+      }
       return c.json({ error: error instanceof Error ? error.message : String(error) }, 502);
     }
   });

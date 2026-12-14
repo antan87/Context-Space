@@ -17,12 +17,21 @@ import { dashboardSessionFetch } from '../terminal/client.js';
 import { toPromptText } from '../terminal/promptFill.js';
 import { useOpenFileReference } from '../workspace-shell/useOpenFileReference.js';
 import { ConversationPermissionCard } from './ConversationPermissionCard.js';
+import { ConversationQuestionCard, type QuestionAnswerContent, type QuestionAnswerResult } from './ConversationQuestionCard.js';
 import { conversationDraftState, moveConversationDraft, subscribeToDrafts, updateConversationDrafts } from './conversationDrafts.js';
 import { streamConversation } from './conversationStream.js';
 import { conversationAvailability, conversationTitle, type ConversationViewState } from './conversationViewState.js';
 
 const agentName = { claude: 'Claude', codex: 'Codex' };
 const activityLabel = { pending: 'Queued', in_progress: 'Running', completed: 'Done', failed: 'Failed', stopped: 'Stopped' };
+
+class ConversationActionError extends Error {
+  field?: string;
+  constructor(message: string, field?: string) {
+    super(message);
+    this.field = field;
+  }
+}
 function CommandList({ commands }: { commands: ConversationCommand[] | null }) {
   const groups = [
     { kind: 'workspace', label: 'Workspace skills' },
@@ -92,7 +101,9 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
   const draftInputId = useId();
   const draftHintId = useId();
   const workingStatusId = useId();
-  const waitingForPermission = snapshot?.entries.some(entry => entry.kind === 'permission' && entry.status === 'waiting');
+  const waitingForAnswer = snapshot?.entries.some(
+    entry => (entry.kind === 'permission' || entry.kind === 'question') && entry.status === 'waiting',
+  );
   const draftKey = !selecting && snapshot && !ended ? snapshot.id : 'unassigned';
   const draft = drafts[draftKey]?.text ?? '';
   const pickerSession = selecting ? `${workspaceKey}:${snapshot?.id ?? 'none'}` : null;
@@ -208,7 +219,10 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
     });
     const result = await response.json().catch(() => null) as Record<string, unknown> | null;
     if (!response.ok) {
-      throw new Error(typeof result?.error === 'string' ? result.error : 'The app could not reach the conversation.');
+      throw new ConversationActionError(
+        typeof result?.error === 'string' ? result.error : 'The app could not reach the conversation.',
+        typeof result?.field === 'string' ? result.field : undefined,
+      );
     }
     return result;
   }
@@ -222,6 +236,29 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'The app could not reach the conversation.');
       return false;
+    }
+  }
+
+  async function answerQuestion(
+    requestId: string,
+    decision: 'accept' | 'decline',
+    content?: QuestionAnswerContent,
+  ): Promise<QuestionAnswerResult> {
+    setError('');
+    try {
+      await postAction({
+        action: 'answer',
+        requestId,
+        decision,
+        ...(content !== undefined ? { content } : {}),
+      });
+      composer.current?.focus({ preventScroll: true });
+      return { ok: true };
+    } catch (reason) {
+      const message = reason instanceof Error ? reason.message : 'The app could not reach the conversation.';
+      const field = reason instanceof ConversationActionError ? reason.field : undefined;
+      if (!field) setError(message);
+      return { ok: false, error: message, field };
     }
   }
 
@@ -366,6 +403,11 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
                     disabled={connection !== 'open' || snapshot.status !== 'working'}
                     onAnswer={(decision) => answerPermission(entry.requestId, decision)} />
                 );
+                if (entry.kind === 'question') return (
+                  <ConversationQuestionCard key={entry.requestId} entry={entry} agent={snapshot.agent} name={name}
+                    disabled={connection !== 'open' || snapshot.status !== 'working'}
+                    onAnswer={(decision, content) => answerQuestion(entry.requestId, decision, content)} />
+                );
                 if (entry.kind === 'activity') return (
                   <div key={index} className="rounded-card border border-border px-3 py-2 text-xs">
                     <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
@@ -397,7 +439,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
               {connection === 'open' && snapshot?.status === 'starting' && <p role="status" className="text-sm text-muted-foreground">Starting {name}…</p>}
               {connection === 'open' && snapshot?.status === 'working' && (
                 <p id={workingStatusId} role="status" className="text-xs text-muted-foreground">
-                  {waitingForPermission
+                  {waitingForAnswer
                     ? `${name} is waiting for your answer above.`
                     : `${name} is working. You can write your next message now. Press Stop to interrupt.`}
                 </p>

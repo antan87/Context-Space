@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   AcpCliAdapter,
+  createAcpTransport,
   decideReadOnlyPermission,
   extractAcpUsage,
   isSafeAcpSessionId,
@@ -2094,6 +2095,255 @@ describe('AcpCliAdapter stop() lifecycle', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('advertises form elicitation on initialize only when formElicitation is enabled', async () => {
+    const defaultConn = makeConnection();
+    const defaultFixture = makeHarness(defaultConn);
+    await defaultFixture.harness.start('C:\\workspace');
+    expect(defaultConn.initialize).toHaveBeenCalledWith(expect.objectContaining({
+      clientCapabilities: {},
+    }));
+    await defaultFixture.harness.stop();
+
+    const formConn = makeConnection();
+    let client: acp.Client | undefined;
+    const formHarness = new AcpCliAdapter({
+      executable: 'fake',
+      args: [],
+      label: 'Fake',
+      formElicitation: true,
+      validateSessionId: (id) => id === SESSION_ID,
+      transportFactory: (options) => {
+        client = options.client;
+        return { process: new FakeChild() as unknown as ChildProcess, connection: formConn };
+      },
+    });
+    await formHarness.start('C:\\workspace');
+    expect(formConn.initialize).toHaveBeenCalledWith(expect.objectContaining({
+      clientCapabilities: { elicitation: { form: {} } },
+    }));
+    // URL mode is never advertised and always declined, even when listening.
+    formHarness.on('question_request', () => {});
+    await expect(client!.createElicitation!({
+      mode: 'url',
+      sessionId: SESSION_ID,
+      elicitationId: 'e1',
+      url: 'https://example.com/auth',
+      message: 'Sign in',
+    })).resolves.toEqual({ action: 'decline' });
+    await formHarness.stop();
+  });
+
+  it('declines form elicitations without a listener, answers once with a listener, and cancels pending questions on stop', async () => {
+    const connection = makeConnection();
+    let client: acp.Client | undefined;
+    const harness = new AcpCliAdapter({
+      executable: 'fake',
+      args: [],
+      label: 'Fake',
+      formElicitation: true,
+      validateSessionId: (id) => id === SESSION_ID,
+      transportFactory: (options) => {
+        client = options.client;
+        return { process: new FakeChild() as unknown as ChildProcess, connection };
+      },
+    });
+    await harness.start('C:\\workspace');
+
+    const formReq: acp.CreateElicitationRequest = {
+      mode: 'form',
+      sessionId: SESSION_ID,
+      message: 'Pick one',
+      requestedSchema: { type: 'object', properties: { pick: { type: 'string', enum: ['a', 'b'] } } },
+    };
+
+    // No listener -> decline immediately.
+    await expect(client!.createElicitation!(formReq)).resolves.toEqual({ action: 'decline' });
+
+    // With listener -> answers once, second response returns false.
+    const received: string[] = [];
+    harness.on('question_request', ({ requestId }) => { received.push(requestId); });
+    const firstPromise = client!.createElicitation!(formReq);
+    expect(received).toHaveLength(1);
+    expect(harness.respondToQuestion(received[0], { action: 'accept', content: { pick: 'a' } })).toBe(true);
+    expect(harness.respondToQuestion(received[0], { action: 'decline' })).toBe(false);
+    await expect(firstPromise).resolves.toEqual({ action: 'accept', content: { pick: 'a' } });
+
+    // Pending question is cancelled on stop().
+    const secondPromise = client!.createElicitation!(formReq);
+    expect(received).toHaveLength(2);
+    await harness.stop();
+    await expect(secondPromise).resolves.toEqual({ action: 'cancel' });
+    expect(harness.respondToQuestion(received[1], { action: 'accept', content: { pick: 'b' } })).toBe(false);
+  });
+
+  it('cancels pending questions on cancelTurn, transport close, and start replace', async () => {
+    const clients: acp.Client[] = [];
+    const closeResolvers: Array<() => void> = [];
+    let releasePrompt: (() => void) | undefined;
+    const makeConn = () => {
+      let resolveClose!: () => void;
+      const closed = new Promise<void>((resolve) => { resolveClose = resolve; });
+      closeResolvers.push(resolveClose);
+      return makeConnection({
+        closed,
+        prompt: vi.fn().mockImplementation(() => new Promise((resolve) => {
+          releasePrompt = () => resolve({ stopReason: 'cancelled' });
+        })),
+      });
+    };
+    const harness = new AcpCliAdapter({
+      executable: 'fake',
+      args: [],
+      label: 'Fake',
+      formElicitation: true,
+      validateSessionId: (id) => id === SESSION_ID,
+      transportFactory: (options) => {
+        clients.push(options.client);
+        return { process: new FakeChild() as unknown as ChildProcess, connection: makeConn() };
+      },
+    });
+    const received: string[] = [];
+    harness.on('question_request', ({ requestId }) => { received.push(requestId); });
+
+    const formReq: acp.CreateElicitationRequest = {
+      mode: 'form',
+      sessionId: SESSION_ID,
+      message: 'Pick one',
+      requestedSchema: { type: 'object', properties: { pick: { type: 'string', enum: ['a', 'b'] } } },
+    };
+
+    // 1. cancelTurn cancels pending question during an active turn.
+    await harness.start('C:\\workspace');
+    const turn = harness.send('ask');
+    const q1 = clients[0].createElicitation!(formReq);
+    await harness.cancelTurn();
+    await expect(q1).resolves.toEqual({ action: 'cancel' });
+    expect(harness.respondToQuestion(received[0], { action: 'accept', content: { pick: 'a' } })).toBe(false);
+    releasePrompt?.();
+    await turn;
+
+    // 2. start() replace cancels pending question from previous transport, and old transport cannot ask again.
+    const q2 = clients[0].createElicitation!(formReq);
+    await harness.start('C:\\workspace');
+    await expect(q2).resolves.toEqual({ action: 'cancel' });
+    await expect(clients[0].createElicitation!(formReq)).resolves.toEqual({ action: 'cancel' });
+
+    // 3. transport connection close cancels pending question.
+    const q3 = clients[1].createElicitation!(formReq);
+    closeResolvers[1]();
+    await expect(q3).resolves.toEqual({ action: 'cancel' });
+
+    await harness.stop();
+  });
+
+  it('withdraws a pending question immediately when its request abort signal fires', async () => {
+    const connection = makeConnection();
+    let client: {
+      createElicitation?: (
+        params: acp.CreateElicitationRequest,
+        signal?: AbortSignal,
+      ) => acp.MaybePromise<acp.CreateElicitationResponse>;
+    } | undefined;
+    const harness = new AcpCliAdapter({
+      executable: 'fake',
+      args: [],
+      label: 'Fake',
+      formElicitation: true,
+      validateSessionId: (id) => id === SESSION_ID,
+      transportFactory: (options) => {
+        client = options.client;
+        return { process: new FakeChild() as unknown as ChildProcess, connection };
+      },
+    });
+    await harness.start('C:\\workspace');
+
+    const received: string[] = [];
+    const withdrawn: string[] = [];
+    harness.on('question_request', ({ requestId }) => { received.push(requestId); });
+    harness.on('question_withdrawn', (requestId: string) => { withdrawn.push(requestId); });
+
+    const formReq: acp.CreateElicitationRequest = {
+      mode: 'form',
+      sessionId: SESSION_ID,
+      message: 'Confirm?',
+      requestedSchema: { type: 'object', properties: { pick: { type: 'string', enum: ['a', 'b'] } } },
+    };
+
+    const preAborted = new AbortController();
+    preAborted.abort();
+    await expect(client!.createElicitation!(formReq, preAborted.signal)).resolves.toEqual({ action: 'cancel' });
+    expect(received).toHaveLength(0);
+
+    const controller = new AbortController();
+    const pending = client!.createElicitation!(formReq, controller.signal);
+    expect(received).toHaveLength(1);
+
+    controller.abort();
+    await expect(pending).resolves.toEqual({ action: 'cancel' });
+    expect(withdrawn).toEqual([received[0]]);
+    expect(harness.respondToQuestion(received[0], { action: 'accept', content: { pick: 'a' } })).toBe(false);
+
+    await harness.stop();
+  });
+
+  it('distinguishes real $/cancel_request withdrawal from abrupt subprocess exit over FluentAcpConnection', async () => {
+    const fixturePath = fileURLToPath(new URL('./fixtures/fake-acp-agent.mjs', import.meta.url));
+    const harness = new AcpCliAdapter({
+      executable: process.execPath,
+      args: [fixturePath, '--conversation-fixture', 'codex'],
+      label: 'Codex',
+      contextSpaceMcp: false,
+      formElicitation: true,
+    });
+    const received: string[] = [];
+    const withdrawn: string[] = [];
+    harness.on('question_request', ({ requestId }) => { received.push(requestId); });
+    harness.on('question_withdrawn', (requestId: string) => { withdrawn.push(requestId); });
+    harness.on('error', () => {});
+
+    await harness.start(process.cwd());
+
+    // 1. Real $/cancel_request from fake agent emits question_withdrawn.
+    await harness.send('Please ask withdraw');
+    expect(received).toHaveLength(1);
+    expect(withdrawn).toEqual([received[0]]);
+
+    // 2. Abrupt subprocess crash while a question waits must NOT emit question_withdrawn.
+    let childProcess: ChildProcess | undefined;
+    const crashingHarness = new AcpCliAdapter({
+      executable: process.execPath,
+      args: [fixturePath, '--conversation-fixture', 'codex'],
+      label: 'Codex',
+      contextSpaceMcp: false,
+      formElicitation: true,
+      transportFactory: (options) => {
+        const transport = createAcpTransport(options);
+        childProcess = transport.process;
+        return transport;
+      },
+    });
+    const crashReceived: string[] = [];
+    const crashWithdrawn: string[] = [];
+    const connectionErrors: number[] = [];
+    crashingHarness.on('question_request', ({ requestId }) => { crashReceived.push(requestId); });
+    crashingHarness.on('question_withdrawn', (requestId: string) => { crashWithdrawn.push(requestId); });
+    crashingHarness.on('connection_error', () => { connectionErrors.push(1); });
+    crashingHarness.on('error', () => {});
+
+    await crashingHarness.start(process.cwd());
+    const turn = crashingHarness.send('Please ask me');
+    await vi.waitFor(() => expect(crashReceived).toHaveLength(1), { timeout: 3_000 });
+    childProcess?.kill('SIGKILL');
+    await turn;
+
+    await vi.waitFor(() => expect(connectionErrors.length).toBeGreaterThanOrEqual(1), { timeout: 3_000 });
+    expect(crashWithdrawn).toEqual([]);
+    expect(crashingHarness.respondToQuestion(crashReceived[0], { action: 'accept', content: { storage: 'sqlite' } })).toBe(false);
+
+    await harness.stop();
+    await crashingHarness.stop();
   });
 });
 

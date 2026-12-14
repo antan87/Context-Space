@@ -17,6 +17,11 @@ export interface AcpApprovalRequest extends ToolApprovalRequest {
   earlierTool?: Pick<AcpActivity, 'title' | 'kind' | 'paths'>;
 }
 
+export interface AcpQuestionRequest {
+  requestId: string;
+  request: acp.CreateElicitationRequest;
+}
+
 export type AcpApprovalResult =
   | { status: 'allowed' | 'denied' }
   | { status: 'not-run'; text: string };
@@ -37,11 +42,18 @@ export interface AcpTransport {
   connection: AcpConnection;
 }
 
+export interface AcpAdapterClient extends Omit<acp.Client, 'createElicitation'> {
+  createElicitation?(
+    params: acp.CreateElicitationRequest,
+    signal?: AbortSignal,
+  ): acp.MaybePromise<acp.CreateElicitationResponse>;
+}
+
 export interface AcpTransportOptions {
   executable: string;
   args: string[];
   cwd: string;
-  client: acp.Client;
+  client: AcpAdapterClient;
   /** The AI tool's name, given to it as CTXSPACE_HARNESS so `ctxspace plan` records which tool made a change. */
   harness?: string;
   mcpRole?: AgentRole;
@@ -57,6 +69,8 @@ export interface AcpCliAdapterOptions {
   harness?: string;
   /** Existing integrations that deliberately provide no MCP surface can opt out. */
   contextSpaceMcp?: false;
+  /** Advertise ACP form elicitation and accept `elicitation/create` requests. */
+  formElicitation?: boolean;
   loginCommand?: string;
   validateSessionId?: (id: string) => boolean;
   transportFactory?: AcpTransportFactory;
@@ -113,11 +127,23 @@ class FluentAcpConnection implements AcpConnection {
   private readonly connection: acp.ClientConnection;
   public readonly closed: Promise<void>;
 
-  constructor(client: acp.Client, stream: acp.Stream) {
+  constructor(client: AcpAdapterClient, stream: acp.Stream) {
     const app = acp.client({ name: BRAND_NAME })
       .onRequest(acp.methods.client.session.requestPermission, ({ params }) => (
         client.requestPermission(params)
       ))
+      .onRequest(acp.methods.client.elicitation.create, ({ params, signal }) => {
+        if (!client.createElicitation) return { action: 'decline' };
+        const requestAbort = new AbortController();
+        const forwardAbort = () => {
+          // Forward only per-request withdrawal ($/cancel_request), not whole-connection close.
+          if (!this.connection.signal.aborted) requestAbort.abort(signal.reason);
+        };
+        if (signal.aborted) forwardAbort();
+        else signal.addEventListener('abort', forwardAbort, { once: true });
+        return Promise.resolve(client.createElicitation(params, requestAbort.signal))
+          .finally(() => signal.removeEventListener('abort', forwardAbort));
+      })
       .onNotification(acp.methods.client.session.update, ({ params }) => (
         client.sessionUpdate(params)
       ));
@@ -298,6 +324,12 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
     /** The connection that asked: only its own turn or its own end may cancel the request. */
     transport: AcpTransport;
   }>();
+  private readonly pendingQuestions = new Map<string, {
+    resolve: (response: acp.CreateElicitationResponse) => void;
+    cleanup?: () => void;
+    /** The connection that asked: only its own turn or its own end may cancel the request. */
+    transport: AcpTransport;
+  }>();
 
   constructor(options: AcpCliAdapterOptions) {
     super();
@@ -349,7 +381,7 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
     };
     // The transport this client belongs to; a request from any other (an old or closing one) is refused.
     let own: AcpTransport | null = null;
-    const client: acp.Client = {
+    const client: AcpAdapterClient = {
       requestPermission: async (params) => {
         if (this.stopped || !own || this.transport !== own) return { outcome: { outcome: 'cancelled' } };
         if (this.listenerCount('approval_request') > 0) {
@@ -367,6 +399,34 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
           });
         }
         return decideReadOnlyPermission(params);
+      },
+      createElicitation: async (params, signal) => {
+        if (this.stopped || !own || this.transport !== own || signal?.aborted) return { action: 'cancel' };
+        if (params.mode !== 'form' || !this.options.formElicitation || this.listenerCount('question_request') === 0) {
+          return { action: 'decline' };
+        }
+        return new Promise<acp.CreateElicitationResponse>((resolve) => {
+          const requestId = crypto.randomUUID();
+          const requestTransport = own!;
+          const onAbort = () => {
+            const pending = this.pendingQuestions.get(requestId);
+            if (!pending) return;
+            this.pendingQuestions.delete(requestId);
+            pending.cleanup?.();
+            pending.resolve({ action: 'cancel' });
+            if (this.transport === requestTransport && !this.stopped) {
+              this.emit('question_withdrawn', requestId);
+            }
+          };
+          const cleanup = signal ? () => signal.removeEventListener('abort', onAbort) : undefined;
+          this.pendingQuestions.set(requestId, { resolve, cleanup, transport: requestTransport });
+          signal?.addEventListener('abort', onAbort, { once: true });
+          this.emit('question_request', {
+            requestId,
+            request: params,
+          } satisfies AcpQuestionRequest);
+          if (signal?.aborted) onAbort();
+        });
       },
       // Only the current connection speaks for the conversation: text or usage from a replaced one is dropped.
       sessionUpdate: async (params) => {
@@ -391,19 +451,23 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
     void transport.connection.closed.then(
       () => {
         own = null;
-        if (this.transport === transport) this.cancelPendingPermissions();
+        if (this.transport === transport) {
+          this.cancelPendingPermissions();
+          this.cancelPendingQuestions();
+        }
       },
       (error) => {
         own = null;
         if (this.transport !== transport) return;
         this.cancelPendingPermissions();
+        this.cancelPendingQuestions();
         if (!this.stopped) this.reportConnectionFailure(error);
       },
     );
 
     const initialized = await withTimeout(transport.connection.initialize({
       protocolVersion: acp.PROTOCOL_VERSION,
-      clientCapabilities: {},
+      clientCapabilities: this.options.formElicitation ? { elicitation: { form: {} } } : {},
       clientInfo: { name: BRAND_NAME, version: '2.0.0' },
     }), 10_000, `${this.options.label} ACP initialization`);
     if (replaced()) return;
@@ -553,6 +617,7 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
   public async cancelTurn(): Promise<void> {
     if (this.currentTurn && this.transport && this.sessionId) {
       this.cancelPendingPermissions(this.transport);
+      this.cancelPendingQuestions(this.transport);
       await this.transport.connection.cancel({ sessionId: this.sessionId });
     }
   }
@@ -637,7 +702,10 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
       // A request is only good during the turn that made it: once the turn is over, nobody
       // is waiting for an answer, so a late Allow must not run anything. A turn from before a
       // restart cleans up only its own connection's requests, and leaves the new turn alone.
-      if (turnTransport) this.cancelPendingPermissions(turnTransport);
+      if (turnTransport) {
+        this.cancelPendingPermissions(turnTransport);
+        this.cancelPendingQuestions(turnTransport);
+      }
       if (!replaced()) this.activities.clear();
       if (this.currentTurn === turn) {
         this.currentTurn = null;
@@ -652,6 +720,7 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
     const stopGeneration = this.generation;
 
     this.cancelPendingPermissions();
+    this.cancelPendingQuestions();
     const transport = this.transport;
     const sessionId = this.currentTurn ? this.sessionId : null;
     this.transport = null;
@@ -731,8 +800,19 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
     }
   }
 
+  /** An unanswered question ends with its connection: it can't be answered later. */
+  private cancelPendingQuestions(transport?: AcpTransport): void {
+    for (const [id, pending] of this.pendingQuestions) {
+      if (transport && pending.transport !== transport) continue;
+      pending.cleanup?.();
+      pending.resolve({ action: 'cancel' });
+      this.pendingQuestions.delete(id);
+    }
+  }
+
   private stopTransport(kill: boolean): void {
     this.cancelPendingPermissions();
+    this.cancelPendingQuestions();
     const child = this.transport?.process ?? null;
     child?.stdin?.end();
     if (kill) killTree(child, { detached: process.platform !== 'win32' });
@@ -782,6 +862,16 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
       ? `Denied: the agent gave its one-time No the same id as a different option, so the request was cancelled and didn't run. ${instead}`
       : `Denied: the agent offered no one-time No, so the request was cancelled and didn't run. ${instead}`, noticeContext);
     return { status: 'denied' };
+  }
+
+  /** Answers a pending form elicitation once, removing it before resolving. */
+  public respondToQuestion(requestId: string, response: acp.CreateElicitationResponse): boolean {
+    const pending = this.pendingQuestions.get(requestId);
+    if (!pending) return false;
+    this.pendingQuestions.delete(requestId);
+    pending.cleanup?.();
+    pending.resolve(response);
+    return true;
   }
 
   private hasProcessExited(child: ChildProcess): boolean {

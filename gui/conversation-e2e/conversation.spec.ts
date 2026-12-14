@@ -764,3 +764,326 @@ test.describe('chat permission', () => {
     expect(answers).toBe(1);
   });
 });
+
+const questionFor = (page: Page, agent: 'Claude' | 'Codex' = 'Claude') =>
+  conversationFor(page).getByRole('article', { name: new RegExp(`^${agent} (?:asks|asked)$`) });
+
+async function requestQuestion(page: Page, prompt: string, agent: 'Claude' | 'Codex' = 'Claude') {
+  await startConversation(page, agent);
+  await messageFor(page).fill(prompt);
+  await conversationFor(page).getByRole('button', { name: 'Send' }).click();
+}
+
+test.describe('chat question', () => {
+  test.use({ actionTimeout: 5_000 });
+
+  test.afterEach(async ({ page }, testInfo) => {
+    if (testInfo.status === testInfo.expectedStatus) return;
+    const stop = conversationFor(page).getByRole('button', { name: 'Stop', exact: true });
+    if (await stop.isVisible()) {
+      await stop.click();
+      await expect(modelFor(page)).toBeEnabled();
+    }
+  });
+
+  test('single choice answers with one click, shows ✓ label, preserves draft and focus', async ({ page }) => {
+    await requestQuestion(page, 'Please ask me');
+    const conversation = conversationFor(page);
+    const message = messageFor(page);
+    await message.fill('Keep this draft');
+    const card = questionFor(page);
+    await expect(card.getByText('Claude asks', { exact: true })).toBeVisible();
+    await expect(card.getByText('Which storage backend should we use?')).toBeVisible();
+    const turnStatus = conversation.getByRole('status').filter({ hasText: /^Claude is (working|waiting)/ });
+    await expect(turnStatus).toHaveText('Claude is waiting for your answer above.');
+    await expect(message).toBeFocused();
+
+    await card.getByRole('button', { name: 'SQLite', exact: true }).click();
+    await expect(card.getByText('Claude asked', { exact: true })).toBeVisible();
+    await expect(card.getByText('✓ SQLite', { exact: true })).toBeVisible();
+    await expect(card.getByRole('button', { name: 'SQLite', exact: true })).toHaveCount(0);
+    await expect(conversation.getByText('You chose sqlite.', { exact: true })).toBeVisible();
+    await expect(message).toHaveValue('Keep this draft');
+    await expect(message).toBeFocused();
+  });
+
+  test('form checks required field, ignores Enter in multi-field input, sends both values and shows them', async ({ page }) => {
+    await requestQuestion(page, 'Please ask a form');
+    const conversation = conversationFor(page);
+    const message = messageFor(page);
+    await message.fill('Form draft');
+    const card = questionFor(page);
+    await expect(card.getByText('Configure the test run before I start.')).toBeVisible();
+
+    await card.getByRole('button', { name: 'Send answer', exact: true }).click();
+    const branchInput = card.getByRole('textbox', { name: /Branch name/ });
+    await expect(branchInput).toBeFocused();
+    await expect(card.getByRole('alert')).toBeVisible();
+    await expect(card.getByRole('button', { name: 'Send answer', exact: true })).toBeVisible();
+
+    await branchInput.fill('feat/chat');
+    await branchInput.press('Enter');
+    await expect(card.getByRole('button', { name: 'Send answer', exact: true })).toBeVisible();
+
+    await card.getByRole('checkbox', { name: 'Linux' }).click();
+    await card.getByRole('checkbox', { name: 'macOS' }).click();
+    await card.getByRole('button', { name: 'Send answer', exact: true }).click();
+
+    await expect(card.getByRole('status')).toContainText('✓ Branch name: feat/chat');
+    await expect(card.getByRole('status')).toContainText('Targets: Linux, macOS');
+    await expect(conversation.getByText('You chose branch: feat/chat; targets: linux, macos.', { exact: true })).toBeVisible();
+    await expect(message).toHaveValue('Form draft');
+    await expect(message).toBeFocused();
+  });
+
+  test('Other text is sent for a choice plus custom answer question', async ({ page }) => {
+    await requestQuestion(page, 'Please ask other');
+    const conversation = conversationFor(page);
+    const message = messageFor(page);
+    await message.fill('Other draft');
+    const card = questionFor(page);
+    await expect(card.getByRole('button', { name: /Vitest/ })).toBeVisible();
+    await expect(card.getByRole('button', { name: /Playwright/ })).toBeVisible();
+
+    const otherInput = card.getByRole('textbox', { name: /Other/ });
+    await otherInput.fill('Node test runner');
+    await card.getByRole('button', { name: 'Send answer', exact: true }).click();
+
+    await expect(card.getByText('✓ Node test runner', { exact: true })).toBeVisible();
+    await expect(conversation.getByText('You chose Node test runner.', { exact: true })).toBeVisible();
+    await expect(message).toHaveValue('Other draft');
+    await expect(message).toBeFocused();
+  });
+
+  test('Skip shows You skipped this question. and preserves draft', async ({ page }) => {
+    await requestQuestion(page, 'Please ask me');
+    const conversation = conversationFor(page);
+    const message = messageFor(page);
+    await message.fill('Skip draft');
+    const card = questionFor(page);
+    await card.getByRole('button', { name: 'Skip', exact: true }).click();
+
+    await expect(card.getByText('You skipped this question.', { exact: true })).toBeVisible();
+    await expect(conversation.getByText('Skipped.', { exact: true })).toBeVisible();
+    await expect(message).toHaveValue('Skip draft');
+    await expect(message).toBeFocused();
+  });
+
+  test('nested schema offers only Skip', async ({ page }) => {
+    await requestQuestion(page, 'Please ask nested');
+    const conversation = conversationFor(page);
+    const message = messageFor(page);
+    await message.fill('Nested draft');
+    const card = questionFor(page);
+    await expect(card.getByText("This question can't be answered here. Skip it, then write your answer in the message box.")).toBeVisible();
+    await expect(card.getByRole('button', { name: 'Send answer' })).toHaveCount(0);
+    await card.getByRole('button', { name: 'Skip', exact: true }).click();
+
+    await expect(card.getByText('You skipped this question.', { exact: true })).toBeVisible();
+    await expect(conversation.getByText('Skipped.', { exact: true })).toBeVisible();
+    await expect(message).toHaveValue('Nested draft');
+  });
+
+  test('Stop while waiting shows Stopped before you answered.', async ({ page }) => {
+    await requestQuestion(page, 'Please ask me');
+    const message = messageFor(page);
+    await message.fill('Stop draft');
+    const card = questionFor(page);
+    await expect(card.getByRole('button', { name: 'SQLite', exact: true })).toBeVisible();
+    await conversationFor(page).getByRole('button', { name: 'Stop', exact: true }).click();
+
+    await expect(card.getByText('Stopped before you answered.', { exact: true })).toBeVisible();
+    await expect(modelFor(page)).toBeEnabled();
+    await expect(message).toHaveValue('Stop draft');
+  });
+
+  test('reload while waiting keeps the question answerable', async ({ page }) => {
+    await requestQuestion(page, 'Please ask me');
+    const message = messageFor(page);
+    await message.fill('Reload draft');
+    const choice = questionFor(page).getByRole('button', { name: 'PostgreSQL', exact: true });
+    await expect(choice).toBeVisible();
+    await page.reload();
+
+    await choice.click();
+    await expect(questionFor(page).getByText('✓ PostgreSQL', { exact: true })).toBeVisible();
+    await expect(conversationFor(page).getByText('You chose postgres.', { exact: true })).toBeVisible();
+    await expect(message).toHaveValue('Reload draft');
+  });
+
+  test('sends one answer on a double click', async ({ page }) => {
+    let answers = 0;
+    await page.route('**/api/workspace/demo/conversation', async (route) => {
+      if (route.request().method() === 'POST' && route.request().postDataJSON().action === 'answer') {
+        answers++;
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+      await route.fallback();
+    });
+    await requestQuestion(page, 'Please ask me');
+    await questionFor(page).getByRole('button', { name: 'In-memory', exact: true }).dblclick();
+    await expect(conversationFor(page).getByText('You chose memory.', { exact: true })).toHaveCount(1);
+    expect(answers).toBe(1);
+  });
+
+  test('withdrawn question settles immediately without ✓ while the turn continues', async ({ page }) => {
+    await requestQuestion(page, 'Please ask withdraw', 'Codex');
+    const conversation = conversationFor(page);
+    const card = questionFor(page, 'Codex');
+
+    await expect(card.getByText('Confirm the optional cleanup?')).toBeVisible();
+    await expect(card.getByText('The question was withdrawn.', { exact: true })).toBeVisible();
+    await expect(conversation.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
+    await expect(card.getByRole('button', { name: 'Run cleanup', exact: true })).toHaveCount(0);
+    await expect(card.getByText(/✓/)).toHaveCount(0);
+    await expect(conversation.getByText('Continuing without waiting for an answer.', { exact: true })).toBeVisible();
+    await expect(modelFor(page)).toBeEnabled();
+    await expect(card.getByText('The question was withdrawn.', { exact: true })).toBeVisible();
+  });
+
+  test('secret question masks input, shows ✓ Answer sent, and never exposes the secret after reload', async ({ page }) => {
+    const secretValue = 'top-secret-token-42';
+    await requestQuestion(page, 'Please ask secret', 'Codex');
+    const conversation = conversationFor(page);
+    const card = questionFor(page, 'Codex');
+    const secretInput = card.getByLabel(/API token/);
+    await expect(secretInput).toBeVisible();
+    await expect(secretInput).toHaveAttribute('type', 'password');
+
+    await secretInput.fill(secretValue);
+    await card.getByRole('button', { name: 'Send answer', exact: true }).click();
+
+    await expect(card.getByText('✓ Answer sent', { exact: true })).toBeVisible();
+    await expect(conversation.getByText(`Secret received (${secretValue.length} chars).`, { exact: true })).toBeVisible();
+    await expect(conversation).not.toContainText(secretValue);
+
+    await page.reload();
+    await expect(questionFor(page, 'Codex').getByText('✓ Answer sent', { exact: true })).toBeVisible();
+    await expect(conversationFor(page)).not.toContainText(secretValue);
+  });
+
+  test('schema rules show inline errors next to refused fields and accept fixed values', async ({ page }) => {
+    await requestQuestion(page, 'Please ask rules');
+    const conversation = conversationFor(page);
+    const card = questionFor(page);
+    const branchInput = card.getByRole('textbox', { name: /Branch name/ });
+    const emailInput = card.getByRole('textbox', { name: /Contact email/ });
+
+    await branchInput.fill('main');
+    await emailInput.fill('not-an-email');
+    await card.getByRole('button', { name: 'Send answer', exact: true }).click();
+
+    await expect(branchInput).toBeFocused();
+    await expect(branchInput).toHaveAttribute('aria-invalid', 'true');
+    await expect(emailInput).toHaveAttribute('aria-invalid', 'true');
+    await expect(card.getByRole('alert')).toHaveCount(2);
+    await expect(card.getByRole('button', { name: 'Send answer', exact: true })).toBeVisible();
+
+    await branchInput.fill('feat/fix1');
+    await card.getByRole('button', { name: 'Send answer', exact: true }).click();
+    await expect(emailInput).toBeFocused();
+    await expect(card.getByRole('alert')).toHaveCount(1);
+
+    await emailInput.fill('dev@example.com');
+    await card.getByRole('button', { name: 'Send answer', exact: true }).click();
+
+    await expect(card.getByRole('status')).toContainText('✓ Branch name: feat/fix1');
+    await expect(card.getByRole('status')).toContainText('Contact email: dev@example.com');
+    await expect(conversation.getByText('You chose branch: feat/fix1; contact: dev@example.com.', { exact: true })).toBeVisible();
+  });
+
+  test('choosing a Claude option selects it without closing the card so a note can be added', async ({ page }) => {
+    await requestQuestion(page, 'Please ask other');
+    const conversation = conversationFor(page);
+    const card = questionFor(page);
+    const vitest = card.getByRole('button', { name: /Vitest/ });
+    const otherInput = card.getByRole('textbox', { name: /Other/ });
+
+    await vitest.click();
+    await expect(vitest).toHaveAttribute('aria-pressed', 'true');
+    await expect(otherInput).toBeVisible();
+    await expect(card.getByRole('button', { name: 'Send answer', exact: true })).toBeVisible();
+
+    await otherInput.fill('run in watch mode');
+    await card.getByRole('button', { name: 'Send answer', exact: true }).click();
+
+    await expect(card.getByRole('status')).toContainText('✓ Test runner: Vitest');
+    await expect(card.getByRole('status')).toContainText('Other: run in watch mode');
+    await expect(conversation.getByText('You chose question_0: Vitest; question_0_custom: run in watch mode.', { exact: true })).toBeVisible();
+  });
+
+  test('Claude multi-select with Other sends chosen options and custom text together', async ({ page }) => {
+    await requestQuestion(page, 'Please ask multi other');
+    const conversation = conversationFor(page);
+    const card = questionFor(page);
+
+    await card.getByRole('checkbox', { name: 'Linux' }).click();
+    await card.getByRole('checkbox', { name: 'macOS' }).click();
+    await card.getByRole('textbox', { name: /Other/ }).fill('FreeBSD');
+    await card.getByRole('button', { name: 'Send answer', exact: true }).click();
+
+    await expect(card.getByRole('status')).toContainText('✓ Platforms: Linux, macOS');
+    await expect(card.getByRole('status')).toContainText('Other: FreeBSD');
+    await expect(conversation.getByText('You chose question_0: Linux, macOS; question_0_custom: FreeBSD.', { exact: true })).toBeVisible();
+  });
+
+  test('Codex None of the above with note sends both values together', async ({ page }) => {
+    await requestQuestion(page, 'Please ask codex other', 'Codex');
+    const conversation = conversationFor(page);
+    const card = questionFor(page, 'Codex');
+
+    await card.getByRole('radio', { name: /None of the above/ }).click();
+    await card.getByRole('textbox', { name: /Additional answer or note/ }).fill('DuckDB');
+    await card.getByRole('button', { name: 'Send answer', exact: true }).click();
+
+    await expect(card.getByRole('status')).toContainText('✓ Which database should we migrate first?: None of the above');
+    await expect(card.getByRole('status')).toContainText('Additional answer or note: DuckDB');
+    await expect(conversation.getByText('You chose q1: None of the above; q1_note: DuckDB.', { exact: true })).toBeVisible();
+  });
+
+  test('date-time field prefills default and submits RFC 3339 accepted by the server', async ({ page }) => {
+    await requestQuestion(page, 'Please ask datetime');
+    const conversation = conversationFor(page);
+    const card = questionFor(page);
+    const input = card.getByLabel(/Deploy at/);
+    await expect(input).toHaveAttribute('type', 'datetime-local');
+    await expect(input).toHaveValue(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/);
+
+    await input.fill('2026-12-15T09:45');
+    await card.getByRole('button', { name: 'Send answer', exact: true }).click();
+
+    await expect(card.getByRole('status')).toContainText(/^✓ 2026-12-15T09:45:00(?:Z|[+-]\d{2}:\d{2})$/);
+    await expect(conversation.getByText(/^You chose 2026-12-15T09:45:00(?:Z|[+-]\d{2}:\d{2})\.$/)).toBeVisible();
+  });
+
+  test('server 400 field refusal renders inline and focuses the field on single-choice cards', async ({ page }) => {
+    let refusedOnce = false;
+    await page.route('**/api/workspace/demo/conversation', async (route) => {
+      if (
+        !refusedOnce
+        && route.request().method() === 'POST'
+        && route.request().postDataJSON().action === 'answer'
+      ) {
+        refusedOnce = true;
+        await route.fulfill({
+          status: 400,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'Server refused this choice.', field: 'storage' }),
+        });
+        return;
+      }
+      await route.fallback();
+    });
+    await requestQuestion(page, 'Please ask me');
+    const card = questionFor(page);
+    const sqlite = card.getByRole('button', { name: 'SQLite', exact: true });
+    await sqlite.click();
+
+    await expect(card.getByRole('alert')).toHaveText('Server refused this choice.');
+    await expect(sqlite).toBeFocused();
+
+    await sqlite.click();
+    await expect(card.getByText('✓ SQLite', { exact: true })).toBeVisible();
+    await expect(card.getByRole('alert')).toHaveCount(0);
+  });
+});
