@@ -1,6 +1,6 @@
 import { CliAdapterBase } from './CliAdapterBase.js';
 import { isValidSessionUuid, type AgentSession } from './session.js';
-import { findExecutable } from './cliAvailability.js';
+import { resolveInstalledAgent } from './cliAvailability.js';
 import type { AgentExecutionProfile } from './ProviderRegistry.js';
 import type { NormalizedUsage } from '../harness/types.js';
 
@@ -154,10 +154,10 @@ export function buildCodexTurnArgs(
 }
 
 export class CodexCliAdapter extends CliAdapterBase {
-  protected readonly binary: string;
+  protected override readonly installed = resolveInstalledAgent('codex');
+  protected readonly binary = this.installed.executable ?? 'codex';
   protected readonly label = 'Codex CLI';
   protected override readonly harness = 'codex';
-  protected readonly useShell: boolean;
   protected readonly promptViaStdin = true;
 
   private requestedSession: AgentSession | undefined;
@@ -167,12 +167,6 @@ export class CodexCliAdapter extends CliAdapterBase {
   private sawAssistantMessage = false;
   private acknowledgedThisTurn = false;
   private turnFinished = false;
-
-  constructor() {
-    super();
-    this.binary = findExecutable('codex') ?? 'codex';
-    this.useShell = process.platform === 'win32' && /\.(cmd|bat)$/i.test(this.binary);
-  }
 
   public start(cwd: string, session?: AgentSession): Promise<void> {
     // The renderer sends start and the first input as adjacent WebSocket

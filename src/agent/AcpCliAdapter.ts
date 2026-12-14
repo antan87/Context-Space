@@ -11,6 +11,7 @@ import { acpMcpProcessEnv, acpMcpSessionMeta, getAcpMcpServer } from './acp-mcp-
 import { checkAntigravityReviewRegistrations } from './antigravity-mcp.js';
 import type { NormalizedUsage, NormalizedRemainingQuota } from '../harness/types.js';
 import { BRAND_NAME } from '../core/constants.js';
+import { formatInstalledAgentError } from './cliAvailability.js';
 
 export interface AcpApprovalRequest extends ToolApprovalRequest {
   request: acp.RequestPermissionRequest;
@@ -813,6 +814,10 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
   }
 
   private toActionableError(error: unknown): Error {
+    if (this.options.harness === 'claude' || this.options.harness === 'codex') {
+      const formatted = formatInstalledAgentError(this.options.harness, error);
+      if (formatted) return new Error(formatted);
+    }
     const message = error instanceof Error ? error.message : String(error);
     if (/auth(?:entication)?[_ -]?required|not authenticated|not logged in|unauthorized/i.test(message)) {
       const action = this.options.loginCommand

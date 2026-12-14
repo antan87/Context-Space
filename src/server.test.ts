@@ -954,6 +954,18 @@ describe('Server API Endpoints Unit Tests', () => {
         getProvider.mockRestore();
       }
     });
+
+    it('Astra 2 honors the Claude executable override for desktop transfer', () => {
+      const getProvider = vi.spyOn(ProviderRegistry, 'getProvider').mockReturnValue(undefined);
+      try {
+        const platform = process.platform === 'win32' ? 'win32' : 'darwin';
+        expect(canOfferClaudeDesktopTransfer(platform, 'x64', {
+          PATH: '', CLAUDE_CODE_EXECUTABLE: process.execPath,
+        })).toBe(true);
+      } finally {
+        getProvider.mockRestore();
+      }
+    });
   });
 
   describe('POST /api/workspace/:id/resume', () => {
@@ -2421,9 +2433,10 @@ describe('Server API Endpoints Unit Tests', () => {
       expect(JSON.stringify(calledArgs)).toContain('Check for timeouts');
     });
 
-    it('uses non-interactive codex exec with the prompt on stdin', async () => {
+    it('Astra 2 uses the resolved Codex command and non-interactive exec with the prompt on stdin', async () => {
+      const executable = '/tools & agents/codex';
       vi.mocked(detectAi.detectAIAssistants).mockResolvedValue([
-        { name: 'codex', displayName: 'OpenAI Codex', detected: true, command: 'codex' }
+        { name: 'codex', displayName: 'OpenAI Codex', detected: true, command: executable }
       ]);
       vi.mocked(execa).mockResolvedValue({
         exitCode: 0,
@@ -2442,9 +2455,32 @@ describe('Server API Endpoints Unit Tests', () => {
         string[],
         { input?: string },
       ];
-      expect(command).toBe('codex');
+      expect(command).toBe(executable);
       expect(args).toEqual(['exec', '--color', 'never', '-']);
       expect(options?.input).toContain('Rules');
+    });
+
+    it('Astra 2 passes a resolved Claude script and the prompt as separate arguments', async () => {
+      const script = '/tools & agents/claude.js';
+      vi.mocked(detectAi.detectAIAssistants).mockResolvedValue([
+        {
+          name: 'claude', displayName: 'Claude Code', detected: true, command: process.execPath,
+          launch: { args: [script], path: '/tools & agents' },
+        },
+      ]);
+      vi.mocked(execa).mockResolvedValue({ exitCode: 0, stdout: 'Review result' } as any);
+
+      const response = await app.request('/api/workflows/templates/test-id/analyze', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content: 'Rules', assistant: 'claude' }),
+      });
+
+      expect(response.status).toBe(200);
+      expect(execa).toHaveBeenCalledWith(
+        process.execPath, [script, '-p', expect.stringContaining('Rules')],
+        expect.objectContaining({ shell: false, env: expect.objectContaining({ PATH: '/tools & agents' }) }),
+      );
     });
 
     describe('POST /api/workspace/suggest-workflow', () => {

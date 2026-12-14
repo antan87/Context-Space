@@ -23,6 +23,7 @@ import {
 import { generateContextFiles } from '../generators/index.js';
 import { analyzeAllRepos } from '../analyzers/index.js';
 import { detectAIAssistants } from '../utils/detect-ai.js';
+import { withCleanPathEnv } from '../agent/cliAvailability.js';
 import { detectEditors } from '../utils/detect-editors.js';
 import { openInEditor } from '../utils/open-editor.js';
 import { debugLog } from '../utils/debug.js';
@@ -745,15 +746,17 @@ export async function createCommand(options: CreateCommandOptions = {}): Promise
 
         const sessionCwd = getSessionCwd(feature);
         try {
-          await execa(launchCmd, [], {
+          const launch = detected.launch;
+          await execa(launchCmd, launch?.args ?? [], {
             cwd: sessionCwd,
             stdio: 'inherit',
-            shell: process.platform === 'win32',
+            shell: !launch && process.platform === 'win32',
+            ...(launch && { env: withCleanPathEnv(process.env, launch.path), extendEnv: false }),
           });
           console.log(chalk.green(`\n👋 Exited ${label} session.`));
         } catch {
           console.log(
-            chalk.yellow(`\n⚠️  Could not start ${label}. Please start it manually:\n  ${chalk.dim(`cd "${sessionCwd}" && ${launchCmd}`)}`)
+            chalk.yellow(`\n⚠️  Could not start ${label}. Open a terminal in ${sessionCwd} and start it manually.`)
           );
         }
       }

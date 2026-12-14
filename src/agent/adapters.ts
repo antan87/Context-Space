@@ -217,29 +217,8 @@ ProviderRegistry.register({
   createInstance: () => new CopilotAcpAdapter()
 });
 
-const claudeSdkStatus = cachedStatus(() => {
-  const hasCredential = Boolean(
-    process.env.ANTHROPIC_API_KEY ||
-    process.env.ANTHROPIC_AUTH_TOKEN ||
-    process.env.CLAUDE_CODE_OAUTH_TOKEN ||
-    process.env.CLAUDE_CODE_USE_BEDROCK === '1' ||
-    process.env.AWS_ACCESS_KEY_ID ||
-    process.env.CLAUDE_CODE_USE_VERTEX === '1' ||
-    process.env.GOOGLE_APPLICATION_CREDENTIALS ||
-    process.env.CLAUDE_CODE_USE_FOUNDRY === '1'
-  );
-  if (hasCredential) return { usable: true };
-  return claudeCliStatus();
-});
-
-const codexSdkStatus = cachedStatus(() => {
-  const hasCredential = Boolean(
-    process.env.OPENAI_API_KEY ||
-    process.env.CODEX_API_KEY
-  );
-  if (hasCredential) return { usable: true };
-  return codexCliStatus();
-});
+const claudeSdkStatus = cachedStatus(() => detectClaudeCliStatus({ sdk: true }));
+const codexSdkStatus = cachedStatus(() => detectCodexCliStatus({ sdk: true }));
 
 ProviderRegistry.register({
   id: 'claude-sdk',

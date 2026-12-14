@@ -46,6 +46,17 @@ describe('getUserCandidatePaths', () => {
     expect(paths).toContain('C:\\Users\\test\\AppData\\Local\\Microsoft\\WindowsApps');
   });
 
+  it('Astra fine tuning includes Windows native Claude and Codex installation directories', () => {
+    const paths = getUserCandidatePaths('win32', {
+      USERPROFILE: 'C:\\Users\\dev',
+      LOCALAPPDATA: 'D:\\AppData',
+    });
+    expect(paths).toEqual(expect.arrayContaining([
+      'C:\\Users\\dev\\.local\\bin',
+      'D:\\AppData\\Programs\\OpenAI\\Codex\\bin',
+    ]));
+  });
+
   it('scans nvm versions when directory exists', async () => {
     const nvmVersionsDir = path.join(tmpDir, '.nvm', 'versions', 'node');
     const v20 = path.join(nvmVersionsDir, 'v20.0.0', 'bin');

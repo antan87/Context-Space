@@ -1,6 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { findExecutable, getAugmentedPath } from '../utils/user-paths.js';
+import { resolveInstalledAgent } from '../agent/cliAvailability.js';
 import { CLI_HARNESSES, harnessPromptArgs, isCliHarnessId, type CliHarnessId } from '../utils/cli-harnesses.js';
 
 export type TerminalTarget = 'shell' | CliHarnessId;
@@ -62,11 +63,25 @@ export function resolveLaunch(target: string, sessionId?: string, baseEnv = term
   env.CTXSPACE_HARNESS = target;
   const harness = CLI_HARNESSES[target];
   let file: string | null | undefined;
-  for (const binary of ('terminalBinaries' in harness ? harness.terminalBinaries : [harness.binary])) {
-    file = findExecutable(binary, env, platform);
-    if (file) break;
+  let missingMessage: string | undefined;
+  let launchArgs: string[] = [];
+  let batchFile = false;
+  if (target === 'claude' || target === 'codex') {
+    const resolved = resolveInstalledAgent(target, { env, platform, augmentPath: false });
+    file = resolved.launch?.command;
+    launchArgs = resolved.launch?.args ?? [];
+    batchFile = resolved.launch?.shell ?? false;
+    missingMessage = resolved.status.message;
+    env.PATH = resolved.path;
+    if (platform === 'win32') env.Path = resolved.path;
+  } else {
+    for (const binary of ('terminalBinaries' in harness ? harness.terminalBinaries : [harness.binary])) {
+      file = findExecutable(binary, env, platform);
+      if (file) break;
+    }
+    batchFile = platform === 'win32' && Boolean(file && !/\.exe$/i.test(file));
   }
-  if (!file) throw new Error(`${harness.name} is not installed or is not on PATH. Install it, then refresh the terminal list.`);
+  if (!file) throw new Error(missingMessage ?? `${harness.name} is not installed or is not on PATH. Install it, then refresh the terminal list.`);
   let args: string[] = [];
   if (sessionId) {
     if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(sessionId)) throw new Error('Invalid saved session ID.');
@@ -74,7 +89,8 @@ export function resolveLaunch(target: string, sessionId?: string, baseEnv = term
   } else if (prompt) {
     args = harnessPromptArgs(target, prompt) ?? [];
   }
-  if (platform === 'win32' && !/\.exe$/i.test(file)) {
+  args = [...launchArgs, ...args];
+  if (batchFile) {
     // npm shims cannot be passed directly to CreateProcess. PowerShell's call
     // operator receives server-resolved, single-quoted literals, never raw input.
     const quote = (s: string) => `'${s.replaceAll("'", "''")}'`;

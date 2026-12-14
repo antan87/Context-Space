@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AcpCliAdapter } from '../agent/AcpCliAdapter.js';
+import { setAppRootsForTests } from '../agent/cliAvailability.js';
 import { Conversations, conversationExecutableEnv } from '../agent/conversations.js';
 import { TerminalAccess } from '../terminal/routes.js';
 import { registerConversationRoutes } from './conversation-routes.js';
@@ -235,9 +236,12 @@ describe('workspace conversation API', () => {
 });
 
 describe('round 1 regressions', () => {
-  it('uses the installed CLIs and surfaces setup when the programs cannot be used', async () => {
+  it('uses the installed CLIs and surfaces setup when the programs cannot be used', async ({ onTestFinished }) => {
     const bin = join(cwd, 'bin');
-    const bundled = join(cwd, 'node_modules', '.bin');
+    const appRoot = join(cwd, 'app');
+    const bundled = join(appRoot, 'node_modules', '.bin');
+    setAppRootsForTests([appRoot]);
+    onTestFinished(() => setAppRootsForTests(null));
     await mkdir(bin);
     await mkdir(bundled, { recursive: true });
     const suffix = process.platform === 'win32' ? '.cmd' : '';

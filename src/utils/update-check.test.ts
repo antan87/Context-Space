@@ -1,7 +1,26 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 
-import { isNewerVersion, engineUpdateAdvice, printUpdateBanner } from './update-check.js';
+import { execa } from 'execa';
+import { getToolsStatus, isNewerVersion, engineUpdateAdvice, printUpdateBanner } from './update-check.js';
 import { GITHUB_RELEASE_PAGE_URL } from '../core/constants.js';
+
+vi.mock('execa');
+
+it('Astra 2 uses the installed Claude override when checking the CLI version', async () => {
+  vi.stubEnv('CLAUDE_CODE_EXECUTABLE', process.execPath);
+  vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 404 })));
+  vi.mocked(execa).mockImplementation((command: string) => Promise.resolve(
+    command === process.execPath ? { exitCode: 0, stdout: '2.1.400' } : { exitCode: 1 },
+  ) as never);
+  try {
+    expect((await getToolsStatus(true)).find(({ id }) => id === 'claude')).toMatchObject({
+      installed: true, currentVersion: '2.1.400',
+    });
+  } finally {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  }
+});
 
 describe('isNewerVersion', () => {
   it('detects higher major/minor/patch', () => {

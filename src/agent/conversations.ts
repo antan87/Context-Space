@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { delimiter, dirname, join, normalize } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { AvailableCommand, SessionConfigOption } from '@agentclientprotocol/sdk';
 import { AcpCliAdapter, createAcpTransport, type AcpActivity, type AcpApprovalRequest, type AcpQuestionRequest } from './AcpCliAdapter.js';
 import { describePermission } from './describe-permission.js';
@@ -9,25 +9,20 @@ import { describeQuestion, formatQuestionAnswer, validateQuestionAnswer } from '
 import { classifyConversationCommands, readWorkspaceSkillDescriptions } from './conversation-commands.js';
 import type { ConversationAgent, ConversationPermission, ConversationQuestion, ConversationSnapshot } from './conversation-types.js';
 
-import { detectClaudeCliStatus, detectCodexCliStatus, findExecutable, getAugmentedPath } from './cliAvailability.js';
+import { resolveInstalledAgent } from './cliAvailability.js';
 
 const require = createRequire(import.meta.url);
 const labels = { claude: 'Claude', codex: 'Codex' };
 const CANCEL_TIMEOUT = 5_000;
 
 export function conversationExecutableEnv(agent: ConversationAgent, env: NodeJS.ProcessEnv = process.env, home?: string): NodeJS.ProcessEnv {
-  // npm scripts prepend dependencies' .bin directories, including our SDK's
-  // Codex binary. A user-installed npm CLI is exposed through the global bin.
-  const path = getAugmentedPath(env, process.platform, home).split(delimiter)
-    .filter((directory) => !/(^|[\\/])node_modules[\\/]\.bin[\\/]?$/i.test(normalize(directory)))
-    .join(delimiter);
-  const cliEnv = { ...env, PATH: path };
-  const name = agent === 'claude' ? 'claude' : 'codex';
-  const executable = findExecutable(name, cliEnv);
-  const detect = agent === 'claude' ? detectClaudeCliStatus : detectCodexCliStatus;
-  const status = detect({ env: cliEnv, hasBinary: executable !== null });
+  const { executable, path, status } = resolveInstalledAgent(agent, { env, home, requireUsable: true });
   if (!executable || !status.usable) throw new Error(status.message);
-  return { PATH: path, [agent === 'claude' ? 'CLAUDE_CODE_EXECUTABLE' : 'CODEX_PATH']: executable };
+  return {
+    PATH: path,
+    ...(process.platform === 'win32' ? { Path: path } : {}),
+    [agent === 'claude' ? 'CLAUDE_CODE_EXECUTABLE' : 'CODEX_PATH']: executable,
+  };
 }
 
 function createAdapter(agent: ConversationAgent): AcpCliAdapter {

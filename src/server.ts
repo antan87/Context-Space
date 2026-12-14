@@ -110,7 +110,8 @@ import {
   launchTargetIdForEditorCommand,
   launchWorkspaceTarget,
 } from './utils/workspace-launch.js';
-import { buildHarnessCliCommand, buildHarnessContinueCommand, isBinaryOnPath, launchWorkspaceTerminal, SUPPORTED_ASSISTANTS } from './utils/terminal-launch.js';
+import { buildHarnessCliCommand, buildHarnessContinueCommand, launchWorkspaceTerminal, SUPPORTED_ASSISTANTS } from './utils/terminal-launch.js';
+import { resolveInstalledAgent, withCleanPathEnv } from './agent/cliAvailability.js';
 import { openInEditor } from './utils/open-editor.js';
 import {
   canOpenCodexSessionInWorkspace,
@@ -303,7 +304,7 @@ export function canOfferClaudeDesktopTransfer(
       const provider = ProviderRegistry.getProvider('claude-cli');
       if (provider?.isConfigured()) return true;
     } catch {}
-    return isBinaryOnPath('claude');
+    return resolveInstalledAgent('claude', { platform, env }).launch !== null;
   },
 ): boolean {
   const supportedPlatform = platform === 'darwin' || (platform === 'win32' && architecture === 'x64');
@@ -1076,7 +1077,7 @@ app.get('/api/workspaces/status', async (c) => {
 app.get('/api/ai-detect', async (c) => {
   try {
     const assistants = await detectAIAssistants();
-    return c.json(assistants);
+    return c.json(assistants.map(({ name, displayName, detected, command }) => ({ name, displayName, detected, command })));
   } catch (error) {
     return errorResponse(c, error);
   }
@@ -3830,7 +3831,6 @@ app.post('/api/workflows/templates/:id/analyze', async (c) => {
     }
 
     const selectedAssistant = assistant || 'antigravity';
-    let command = '';
     let args: string[] = [];
     let commandInput = '';
 
@@ -3858,12 +3858,9 @@ and suffix it with:
       }, 400);
     }
 
-    command = target.command;
-    if (command === 'claude') {
+    if (target.name === 'claude') {
       args = ['-p', prompt];
-    } else if (command === 'agy') {
-      args = [prompt];
-    } else if (command === 'codex') {
+    } else if (target.name === 'codex') {
       // Captured stdio cannot host the interactive TUI. `codex exec` is the
       // supported non-interactive surface and reuses the user's CLI login.
       args = ['exec', '--color', 'never', '-'];
@@ -3872,10 +3869,11 @@ and suffix it with:
       args = [prompt];
     }
 
-    const result = await execa(command, args, {
+    const result = await execa(target.command, [...(target.launch?.args ?? []), ...args], {
       input: commandInput,
       shell: false,
-      reject: false
+      reject: false,
+      ...(target.launch && { env: withCleanPathEnv(process.env, target.launch.path), extendEnv: false }),
     });
 
     if (result.exitCode !== 0) {

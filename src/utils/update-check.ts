@@ -260,6 +260,7 @@ export function printUpdateBanner(status: UpdateStatus): void {
 
 import { execa } from 'execa';
 import { PROBE_TIMEOUT_MS } from './probe.js';
+import { resolveInstalledAgent, withCleanPathEnv } from '../agent/cliAvailability.js';
 
 export interface ToolUpdateStatus {
   id: string;
@@ -317,10 +318,13 @@ export async function getToolsStatus(force = false): Promise<ToolUpdateStatus[]>
       npmPackage: '@anthropic-ai/claude-code',
       updateCmd: 'npm install -g @anthropic-ai/claude-code',
       getCurrent: async () => {
+        const { launch, path } = resolveInstalledAgent('claude');
+        if (!launch || launch.shell) return '';
         try {
-          const res = await execa('claude', ['--version'], {
+          const res = await execa(launch.command, [...launch.args, '--version'], {
             reject: false,
-            shell: process.platform === 'win32',
+            env: withCleanPathEnv(process.env, path),
+            extendEnv: false,
             timeout: PROBE_TIMEOUT_MS,
           });
           if (res.exitCode === 0) return res.stdout.trim();

@@ -2,7 +2,7 @@ import { CliAdapterBase } from './CliAdapterBase.js';
 import { buildClaudeTurnArgs, isValidSessionUuid, type AgentSession } from './session.js';
 import type { AgentExecutionProfile } from './ProviderRegistry.js';
 import type { NormalizedUsage, NormalizedRemainingQuota } from '../harness/types.js';
-import { findExecutable } from '../utils/user-paths.js';
+import { resolveInstalledAgent } from './cliAvailability.js';
 
 export type ClaudeOutputEvent =
   | { type: 'session'; id: string }
@@ -230,13 +230,10 @@ export class ClaudeJsonlDecoder {
 }
 
 export class ClaudeCliAdapter extends CliAdapterBase {
-  protected override readonly binary = findExecutable('claude') ?? 'claude';
+  protected override readonly installed = resolveInstalledAgent('claude');
+  protected override readonly binary = this.installed.executable ?? 'claude';
   protected readonly label = 'claude CLI';
   protected override readonly harness = 'claude';
-  // On Windows, claude is an npm .cmd shim requiring shell: true.
-  // On POSIX, running via /bin/sh strips the environment and drops NVM/local binaries,
-  // so spawn directly with the augmented PATH.
-  protected override readonly useShell = process.platform === 'win32';
   protected readonly promptViaStdin = true;
   protected readonly advanceFirstTurnOnDispatch = false;
 

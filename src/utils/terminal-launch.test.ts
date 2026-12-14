@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   buildHarnessCliCommand,
   buildHarnessContinueCommand,
@@ -10,13 +10,24 @@ import {
 } from './terminal-launch.js';
 import { execa, execaSync } from 'execa';
 import { TERMINAL_TITLE_PREFIX } from '../core/constants.js';
+import { findExecutable, resolveInstalledAgent } from '../agent/cliAvailability.js';
 
 vi.mock('execa');
+vi.mock('../agent/cliAvailability.js', { spy: true });
 
 describe('terminal-launch utility', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.stubEnv('CLAUDE_CODE_EXECUTABLE', undefined);
+    vi.stubEnv('CODEX_PATH', undefined);
+    vi.mocked(findExecutable).mockReturnValue(null);
+    vi.mocked(resolveInstalledAgent).mockImplementation((agent) => {
+      const executable = `/Tools & Agents/${agent}`;
+      return { executable, launch: { command: executable, args: [], shell: false }, path: '', status: { usable: true } };
+    });
   });
+
+  afterEach(() => vi.unstubAllEnvs());
 
   describe('escaping helpers', () => {
     it('escapes single quotes for PowerShell', () => {
@@ -53,8 +64,8 @@ describe('terminal-launch utility', () => {
   describe('buildHarnessCliCommand', () => {
     it('builds start commands for known assistants', () => {
       expect(buildHarnessCliCommand('antigravity')).toBe('agy');
-      expect(buildHarnessCliCommand('claude')).toBe('claude');
-      expect(buildHarnessCliCommand('codex')).toBe('codex');
+      expect(buildHarnessCliCommand('claude', undefined, 'linux')).toBe("'/Tools & Agents/claude'");
+      expect(buildHarnessCliCommand('codex', undefined, 'linux')).toBe("'/Tools & Agents/codex'");
       expect(buildHarnessCliCommand('copilot')).toBe('copilot');
       expect(buildHarnessCliCommand('cursor')).toBe('cursor-agent');
       expect(buildHarnessCliCommand('pi')).toBe('pi');
@@ -67,8 +78,8 @@ describe('terminal-launch utility', () => {
     it('builds resume commands when a valid UUID or safe session ID is provided', () => {
       const uuid = '3a14e9f7-628b-4d51-87b4-1065a7df4921';
       expect(buildHarnessCliCommand('antigravity', uuid)).toBe(`agy --conversation ${uuid}`);
-      expect(buildHarnessCliCommand('claude', uuid)).toBe(`claude --resume ${uuid}`);
-      expect(buildHarnessCliCommand('codex', uuid)).toBe(`codex resume ${uuid}`);
+      expect(buildHarnessCliCommand('claude', uuid, 'linux')).toBe(`'/Tools & Agents/claude' '--resume' '${uuid}'`);
+      expect(buildHarnessCliCommand('codex', uuid, 'linux')).toBe(`'/Tools & Agents/codex' 'resume' '${uuid}'`);
       expect(buildHarnessCliCommand('copilot', uuid)).toBe(`copilot --resume ${uuid}`);
       expect(buildHarnessCliCommand('cursor', uuid)).toBe(`cursor-agent --resume ${uuid}`);
       expect(buildHarnessCliCommand('pi', uuid)).toBe(`pi --session ${uuid}`);
@@ -85,6 +96,54 @@ describe('terminal-launch utility', () => {
 
     it('throws on unsupported assistant', () => {
       expect(() => buildHarnessCliCommand('unsupported-ai')).toThrow('Unsupported assistant');
+    });
+
+    describe.each(['linux', 'win32'] as const)('interactive commands on %s', (platform) => {
+      const sessionId = 'session-123';
+
+      it.each([
+        { agent: 'claude', resume: '--resume' },
+        { agent: 'codex', resume: 'resume' },
+      ])('uses the bare $agent command when the install is on PATH', ({ agent, resume }) => {
+        const entrypoint = platform === 'win32' ? `C:\\Tools\\${agent}.cmd` : `/tools/${agent}`;
+        vi.mocked(findExecutable).mockReturnValue(entrypoint);
+
+        expect(buildHarnessCliCommand(agent, undefined, platform)).toBe(agent);
+        expect(buildHarnessCliCommand(agent, sessionId, platform)).toBe(`${agent} ${resume} ${sessionId}`);
+        expect(buildHarnessContinueCommand(agent, platform)).toBe(`${agent} ${resume}`);
+        expect(resolveInstalledAgent).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        { agent: 'claude', resume: '--resume' },
+        { agent: 'codex', resume: 'resume' },
+      ])('uses the bare $agent command when the install is missing', ({ agent, resume }) => {
+        vi.mocked(resolveInstalledAgent).mockReturnValue({
+          executable: null, launch: null, path: '',
+          status: { usable: false, setupIssue: 'missing-cli', message: `Install ${agent}` },
+        });
+
+        expect(buildHarnessCliCommand(agent, undefined, platform)).toBe(agent);
+        expect(buildHarnessCliCommand(agent, sessionId, platform)).toBe(`${agent} ${resume} ${sessionId}`);
+        expect(buildHarnessContinueCommand(agent, platform)).toBe(`${agent} ${resume}`);
+      });
+
+      it.each([
+        { agent: 'claude', override: 'CLAUDE_CODE_EXECUTABLE', resume: '--resume' },
+        { agent: 'codex', override: 'CODEX_PATH', resume: 'resume' },
+      ])('quotes the absolute $agent override even when it is on PATH', ({ agent, override, resume }) => {
+        const executable = platform === 'win32' ? `C:\\Bob's Tools\\${agent}.exe` : `/Bob's Tools/${agent}`;
+        const quotedCommand = platform === 'win32' ? `& 'C:\\Bob''s Tools\\${agent}.exe'` : `'/Bob'\\''s Tools/${agent}'`;
+        vi.stubEnv(override, executable);
+        vi.mocked(findExecutable).mockReturnValue(executable);
+        vi.mocked(resolveInstalledAgent).mockReturnValue({
+          executable, launch: { command: executable, args: [], shell: false }, path: '', status: { usable: true },
+        });
+
+        expect(buildHarnessCliCommand(agent, undefined, platform)).toBe(quotedCommand);
+        expect(buildHarnessCliCommand(agent, sessionId, platform)).toBe(`${quotedCommand} '${resume}' '${sessionId}'`);
+        expect(buildHarnessContinueCommand(agent, platform)).toBe(`${quotedCommand} '${resume}'`);
+      });
     });
   });
 
@@ -180,7 +239,7 @@ describe('terminal-launch utility', () => {
       expect(mockUnref).toHaveBeenCalled();
     });
 
-    it('launches Terminal.app on macOS via osascript with ANSI title', async () => {
+    it('Astra 2 launches Terminal.app with the resolved Codex command and resume arguments', async () => {
       const mockUnref = vi.fn();
       vi.mocked(execa).mockReturnValue({ unref: mockUnref, catch: vi.fn() } as any);
 
@@ -190,12 +249,13 @@ describe('terminal-launch utility', () => {
       }, 'darwin');
 
       expect(res.success).toBe(true);
-      expect(res.command).toBe('codex resume 3a14e9f7-628b-4d51-87b4-1065a7df4921');
+      expect(res.command).toBe("'/Tools & Agents/codex' 'resume' '3a14e9f7-628b-4d51-87b4-1065a7df4921'");
       expect(execa).toHaveBeenCalledWith(
         '/usr/bin/osascript',
-        ['-e', expect.stringContaining('tell application "Terminal"')],
+        ['-e', expect.stringContaining("'/Tools & Agents/codex' 'resume' '3a14e9f7-628b-4d51-87b4-1065a7df4921'")],
         expect.objectContaining({ detached: true, stdio: 'ignore' }),
       );
+      expect(vi.mocked(execa).mock.calls[0]?.[1]?.[1]).toContain('tell application "Terminal" to do script');
       expect(mockUnref).toHaveBeenCalled();
     });
 
@@ -213,10 +273,10 @@ describe('terminal-launch utility', () => {
       }, 'linux');
 
       expect(res.success).toBe(true);
-      expect(res.command).toBe('claude');
+      expect(res.command).toBe("'/Tools & Agents/claude'");
       expect(execa).toHaveBeenCalledWith(
         'xfce4-terminal',
-        ['--tab', '--working-directory', '/home/user/workspace', '--title', `${TERMINAL_TITLE_PREFIX} workspace [claude]`, '-e', expect.stringContaining('claude; exec bash')],
+        ['--tab', '--working-directory', '/home/user/workspace', '--title', `${TERMINAL_TITLE_PREFIX} workspace [claude]`, '-e', expect.stringMatching(/\/Tools & Agents\/claude.*; exec bash/)],
         expect.objectContaining({ detached: true, stdio: 'ignore' }),
       );
       expect(mockUnref).toHaveBeenCalled();
