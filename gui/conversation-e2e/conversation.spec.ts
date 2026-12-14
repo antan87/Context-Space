@@ -78,6 +78,11 @@ test('Claude and Codex stream, change model, stop, and restore the app conversat
   await expect(model).toHaveText('Opus 5.5');
   await expect(conversation.getByRole('heading', { level: 2 })).toHaveText('New conversation');
   await expect(conversation.locator('header').getByText('Claude', { exact: true })).toBeVisible();
+  // The agent shows by its icon beside its name, in the header and on its replies
+  const agentIcon = conversation.getByTestId('conversation-agent').locator('svg');
+  await expect(agentIcon).toHaveCount(1);
+  await expect(agentIcon).toHaveAttribute('aria-hidden', 'true');
+  const claudeIcon = await agentIcon.innerHTML();
   await expect(conversation.getByText('Memory · Unknown')).toBeVisible();
   await model.click();
   await page.getByRole('option', { name: 'Sonnet 5.5' }).click();
@@ -96,6 +101,9 @@ test('Claude and Codex stream, change model, stop, and restore the app conversat
   await conversation.getByRole('button', { name: 'Send' }).click();
   await expect(conversation.getByText('I found where the draft is saved.')).toBeVisible();
   await expect(conversation.getByText('Read the draft store')).toBeVisible();
+  const claudeReply = conversation.getByRole('article', { name: 'Claude' }).first();
+  expect(await claudeReply.locator('p').first().locator('svg').innerHTML()).toBe(claudeIcon);
+  await expect(conversation.getByRole('article', { name: 'You' }).first().locator('svg')).toHaveCount(0);
   await expect(conversation.getByText('Running', { exact: true })).toBeVisible();
   await expect(conversation.getByText(/Memory · 1[,.]?432 tokens/)).toBeVisible();
   await conversation.getByRole('button', { name: 'Stop' }).click();
@@ -125,6 +133,10 @@ test('Claude and Codex stream, change model, stop, and restore the app conversat
   await message.fill('Follow up with Codex');
   await conversation.getByRole('button', { name: 'Send' }).click();
   await expect(conversation.getByText('The draft stays with the conversation. I used the selected model.')).toBeVisible();
+  // Codex has its own icon, not Claude's
+  const codexIcon = await conversation.getByTestId('conversation-agent').locator('svg').innerHTML();
+  expect(codexIcon).not.toBe(claudeIcon);
+  expect(await conversation.getByRole('article', { name: 'Codex' }).first().locator('p').first().locator('svg').innerHTML()).toBe(codexIcon);
   await expect(page.locator('.xterm')).toHaveCount(0);
   await conversation.getByRole('button', { name: 'Conversation options' }).click();
   await page.getByRole('menuitem', { name: 'Open terminal' }).click();

@@ -271,7 +271,11 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
             </MenuPopup>
           </Menu>
         </div>
-        {snapshot && !selecting && <p className="text-xs font-medium text-state-ai">{name}</p>}
+        {snapshot && !selecting && (
+          <p data-testid="conversation-agent" className="flex items-center gap-1.5 text-xs font-medium text-state-ai">
+            <HarnessIcon harness={snapshot.agent} className="size-3.5 shrink-0" />{name}
+          </p>
+        )}
         <div data-testid="conversation-location" className="mt-1 break-words text-xs text-muted-foreground">
           {repos?.length ? repos.map((repo) => (
             <p key={repo.path} title={repo.path}>
@@ -351,7 +355,9 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
                 return (
                   <article key={index} aria-label={entry.kind === 'user' ? 'You' : name}
                     className={entry.kind === 'user' ? 'rounded-card bg-muted px-3 py-2' : 'px-1'}>
-                    <p className="mb-1 text-xs font-semibold">{entry.kind === 'user' ? 'You' : name}</p>
+                    {entry.kind === 'user'
+                      ? <p className="mb-1 text-xs font-semibold">You</p>
+                      : <p className="mb-1 flex items-center gap-1.5 text-xs font-semibold">{snapshot && <HarnessIcon harness={snapshot.agent} className="size-3.5 shrink-0" />}{name}</p>}
                     {entry.kind === 'agent'
                       ? <ChatMarkdown content={entry.text} onCard />
                       : <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{entry.text}</p>}
