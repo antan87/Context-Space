@@ -191,6 +191,7 @@ export interface ConversationSnapshot {
   entries: ConversationEntry[];
   commands: ConversationCommand[] | null;
   model: ConversationModel | null;
+  modeName: string | null;
   turnId?: string;
   memoryTokens: number | null;
 }

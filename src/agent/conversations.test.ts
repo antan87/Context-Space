@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { RequestPermissionRequest } from '@agentclientprotocol/sdk';
 import { AcpCliAdapter } from './AcpCliAdapter.js';
 import { ConversationError, Conversations } from './conversations.js';
@@ -19,6 +20,14 @@ const prompt = {
     options: [{ kind: 'allow_once', optionId: 'once', name: 'Yes' }],
   } satisfies Pick<RequestPermissionRequest, 'toolCall' | 'options'>,
 };
+
+function fakeAgent(agent: string) {
+  return new AcpCliAdapter({
+    executable: process.execPath,
+    args: [fileURLToPath(new URL('./fixtures/fake-acp-agent.mjs', import.meta.url)), '--conversation-fixture', agent],
+    label: 'Fake', contextSpaceMcp: false,
+  });
+}
 
 beforeEach(async () => {
   cwd = await mkdtemp(join(tmpdir(), 'conversation-permissions-'));
@@ -121,6 +130,20 @@ describe('conversation models and memory', () => {
     expect(conversations.get(cwd)?.memoryTokens).toBe(0);
   });
 
+  it('publishes the reported mode name, updates it over ACP, and omits it for a session without modes', async () => {
+    const live = new Conversations((agent) => fakeAgent(agent === 'claude' ? agent : 'no-modes'));
+    try {
+      const liveId = live.start(cwd, 'claude', null);
+      await vi.waitFor(() => expect(live.get(cwd)).toMatchObject({ status: 'ready', modeName: 'Ask before edits' }));
+      live.send(cwd, liveId, 'Report Auto mode');
+      await vi.waitFor(() => expect(live.get(cwd)).toMatchObject({ status: 'ready', modeName: 'Auto' }));
+      live.start(cwd, 'codex', liveId);
+      await vi.waitFor(() => expect(live.get(cwd)).toMatchObject({ status: 'ready', modeName: null }));
+    } finally {
+      await live.dispose();
+    }
+  });
+
   it('ignores a late model acknowledgement after the conversation closes', async () => {
     adapter.emit('config', config('default'));
     vi.spyOn(adapter, 'setConfigOption').mockRejectedValue(new Error('Model change timed out'));
@@ -140,6 +163,29 @@ describe('conversation models and memory', () => {
 });
 
 describe('conversation permissions', () => {
+  it('retires a permission withdrawn over ACP and rejects a late Allow while the turn continues', async () => {
+    const harness = fakeAgent('codex');
+    const live = new Conversations(() => harness);
+    try {
+      const liveId = live.start(cwd, 'codex', null);
+      await vi.waitFor(() => expect(live.get(cwd)?.status).toBe('ready'));
+      live.send(cwd, liveId, 'Withdraw permission');
+      const findCard = () => live.get(cwd)?.entries.find((entry) => entry.kind === 'permission');
+      await vi.waitFor(() => expect(findCard()?.status).toBe('waiting'));
+      await vi.waitFor(() => expect(live.get(cwd)?.entries).toContainEqual({
+        kind: 'agent', text: 'Continuing without permission.',
+      }));
+      const card = findCard()!;
+      expect(live.get(cwd)?.status).toBe('working');
+      expect(() => live.answerPermission(cwd, liveId, card.requestId, 'allow'))
+        .toThrow(expect.objectContaining({ status: 409, message: 'This permission request is no longer waiting for an answer.' }));
+      expect(card.status).toBe('stopped');
+      expect(harness.respondToApproval(card.requestId, 'allow')).toBeUndefined();
+    } finally {
+      await live.dispose();
+    }
+  });
+
   it.each([
     { decision: 'allow', result: { status: 'allowed' } },
     { decision: 'deny', result: { status: 'denied' } },

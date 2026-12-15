@@ -84,7 +84,7 @@ export class Conversations {
     try {
       const { id, agent } = JSON.parse(readFileSync(record, 'utf8'));
       if (typeof id === 'string' && (agent === 'claude' || agent === 'codex')) {
-        return { id, agent, status: 'ended', entries: [], commands: null, model: null, memoryTokens: null };
+        return { id, agent, status: 'ended', entries: [], commands: null, model: null, modeName: null, memoryTokens: null };
       }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
@@ -119,7 +119,7 @@ export class Conversations {
       throw new ConversationError('The conversation changed. Wait for it to be ready and try again.', 409);
     }
     const session: Conversation = {
-      snapshot: { id: randomUUID(), agent, status: 'starting', entries: [], commands: null, model: null, memoryTokens: null },
+      snapshot: { id: randomUUID(), agent, status: 'starting', entries: [], commands: null, model: null, modeName: null, memoryTokens: null },
       failedModelChanges: new Map(),
     };
     const record = this.recordPath(cwd);
@@ -167,6 +167,14 @@ export class Conversations {
           kind: 'permission', requestId, status: 'waiting',
           ...describePermission(request, earlierTool),
         });
+        notify();
+      });
+      adapter.on('approval_withdrawn', (requestId: string) => {
+        if (!session.canReceive) return;
+        const entry = view.entries.find((candidate): candidate is ConversationPermission =>
+          candidate.kind === 'permission' && candidate.requestId === requestId && candidate.status === 'waiting');
+        if (!entry) return;
+        entry.status = 'stopped';
         notify();
       });
       adapter.on('question_request', ({ requestId, request }: AcpQuestionRequest) => {
@@ -221,6 +229,11 @@ export class Conversations {
       adapter.on('memory', (used: number | null) => {
         if (!session.canReceive) return;
         view.memoryTokens = used;
+        notify();
+      });
+      adapter.on('mode', (name: string | null) => {
+        if (!session.canReceive) return;
+        view.modeName = name;
         notify();
       });
       adapter.on('message', (text: string) => {

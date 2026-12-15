@@ -44,7 +44,11 @@ export interface AcpTransport {
   connection: AcpConnection;
 }
 
-export interface AcpAdapterClient extends Omit<acp.Client, 'createElicitation'> {
+export interface AcpAdapterClient extends Omit<acp.Client, 'requestPermission' | 'createElicitation'> {
+  requestPermission(
+    params: acp.RequestPermissionRequest,
+    signal?: AbortSignal,
+  ): acp.MaybePromise<acp.RequestPermissionResponse>;
   createElicitation?(
     params: acp.CreateElicitationRequest,
     signal?: AbortSignal,
@@ -138,20 +142,12 @@ class FluentAcpConnection implements AcpConnection {
 
   constructor(client: AcpAdapterClient, stream: acp.Stream) {
     const app = acp.client({ name: BRAND_NAME })
-      .onRequest(acp.methods.client.session.requestPermission, ({ params }) => (
-        client.requestPermission(params)
+      .onRequest(acp.methods.client.session.requestPermission, ({ params, signal }) => (
+        this.withRequestWithdrawal(signal, (withdrawal) => client.requestPermission(params, withdrawal))
       ))
       .onRequest(acp.methods.client.elicitation.create, ({ params, signal }) => {
         if (!client.createElicitation) return { action: 'decline' };
-        const requestAbort = new AbortController();
-        const forwardAbort = () => {
-          // Forward only per-request withdrawal ($/cancel_request), not whole-connection close.
-          if (!this.connection.signal.aborted) requestAbort.abort(signal.reason);
-        };
-        if (signal.aborted) forwardAbort();
-        else signal.addEventListener('abort', forwardAbort, { once: true });
-        return Promise.resolve(client.createElicitation(params, requestAbort.signal))
-          .finally(() => signal.removeEventListener('abort', forwardAbort));
+        return this.withRequestWithdrawal(signal, (withdrawal) => client.createElicitation!(params, withdrawal));
       })
       .onNotification(acp.methods.client.session.update, ({ params }) => (
         client.sessionUpdate(params)
@@ -159,6 +155,21 @@ class FluentAcpConnection implements AcpConnection {
 
     this.connection = app.connect(stream);
     this.closed = this.connection.closed;
+  }
+
+  private async withRequestWithdrawal<T>(signal: AbortSignal, handle: (withdrawal: AbortSignal) => acp.MaybePromise<T>): Promise<T> {
+    const requestAbort = new AbortController();
+    const forwardAbort = () => {
+      // Forward only per-request withdrawal ($/cancel_request), not whole-connection close.
+      if (!this.connection.signal.aborted) requestAbort.abort(signal.reason);
+    };
+    if (signal.aborted) forwardAbort();
+    else signal.addEventListener('abort', forwardAbort, { once: true });
+    try {
+      return await handle(requestAbort.signal);
+    } finally {
+      signal.removeEventListener('abort', forwardAbort);
+    }
   }
 
   private async request<Method extends acp.AgentRequestMethod>(
@@ -235,20 +246,13 @@ export function createAcpTransport(options: AcpTransportOptions): AcpTransport {
 }
 
 /**
- * NexusFlow's first ACP surface is deliberately read-only. Tool visibility is
- * also restricted by each harness' startup flags, but permission requests are
- * boundary input and must still be checked independently.
+ * Without a listener, reject only the current request or cancel it.
  */
 export function decideReadOnlyPermission(
   params: acp.RequestPermissionRequest,
 ): acp.RequestPermissionResponse {
-  // `toolCall.kind` is presentation metadata, not an authorization claim.
-  // In particular, an outside-workspace path can still be labelled `read`.
-  // Normal reads under the session cwd do not need escalation; every request
-  // that reaches this callback is therefore rejected fail-closed.
-  const option = (['reject_once', 'reject_always'] as acp.PermissionOptionKind[])
-    .map((kind) => params.options.find((candidate) => candidate.kind === kind))
-    .find(Boolean);
+  const option = params.options.find((candidate, index) => candidate.kind === 'reject_once'
+    && !params.options.some((other, otherIndex) => otherIndex !== index && other.optionId === candidate.optionId));
 
   return option
     ? { outcome: { outcome: 'selected', optionId: option.optionId } }
@@ -336,6 +340,7 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
   private readonly pendingPermissions = new Map<string, {
     resolve: (response: acp.RequestPermissionResponse) => void;
     params: acp.RequestPermissionRequest;
+    cleanup?: () => void;
     /** The connection that asked: only its own turn or its own end may cancel the request. */
     transport: AcpTransport;
   }>();
@@ -396,13 +401,39 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
     };
     // The transport this client belongs to; a request from any other (an old or closing one) is refused.
     let own: AcpTransport | null = null;
+    let modes: acp.SessionModeState | null | undefined;
+    let modeUpdate: { sessionId: string; currentModeId: string } | undefined;
+    const getCurrentModeId = () => modeUpdate && modeUpdate.sessionId === this.sessionId
+      ? modeUpdate.currentModeId : modes?.currentModeId;
+    const publishMode = () => {
+      const currentModeId = getCurrentModeId();
+      this.emit('mode', modes?.availableModes.find(({ id }) => id === currentModeId)?.name ?? null);
+    };
+    const updateMode = (sessionId: string, currentModeId: string) => {
+      if (this.sessionId && sessionId !== this.sessionId) return;
+      modeUpdate = { sessionId, currentModeId };
+      if (this.acceptAgentMessages) publishMode();
+    };
     const client: AcpAdapterClient = {
-      requestPermission: async (params) => {
-        if (this.stopped || !own || this.transport !== own) return { outcome: { outcome: 'cancelled' } };
+      requestPermission: async (params, signal) => {
+        const requestTransport = own;
+        if (this.stopped || !requestTransport || this.transport !== requestTransport || signal?.aborted) {
+          return { outcome: { outcome: 'cancelled' } };
+        }
         if (this.listenerCount('approval_request') > 0) {
           return new Promise<acp.RequestPermissionResponse>((resolve) => {
             const requestId = crypto.randomUUID();
-            this.pendingPermissions.set(requestId, { resolve, params, transport: own! });
+            const onAbort = () => {
+              const pending = this.takePendingPermission(requestId);
+              if (!pending) return;
+              pending.resolve({ outcome: { outcome: 'cancelled' } });
+              if (this.transport === requestTransport && !this.stopped) {
+                this.emit('approval_withdrawn', requestId);
+              }
+            };
+            const cleanup = signal ? () => signal.removeEventListener('abort', onAbort) : undefined;
+            this.pendingPermissions.set(requestId, { resolve, params, cleanup, transport: requestTransport });
+            signal?.addEventListener('abort', onAbort, { once: true });
             this.emit('approval_request', {
               requestId,
               tool: params.toolCall?.title || 'ACP action',
@@ -411,6 +442,7 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
               request: params,
               earlierTool: this.activities.get(params.toolCall?.toolCallId),
             } satisfies AcpApprovalRequest);
+            if (signal?.aborted) onAbort();
           });
         }
         return decideReadOnlyPermission(params);
@@ -445,7 +477,19 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
       },
       // Only the current connection speaks for the conversation: text or usage from a replaced one is dropped.
       sessionUpdate: async (params) => {
-        if (replaced() || this.transport !== own) return;
+        if (replaced() || !own || this.transport !== own) return;
+        const { update } = params;
+        if (update.sessionUpdate === 'current_mode_update') {
+          updateMode(params.sessionId, update.currentModeId);
+          return;
+        }
+        if (update.sessionUpdate === 'config_option_update') {
+          if (this.sessionId && params.sessionId !== this.sessionId) return;
+          const mode = update.configOptions.find((option) => option.type === 'select' && option.category === 'mode');
+          if (mode?.type === 'select') updateMode(params.sessionId, mode.currentValue);
+          this.emit('config', update.configOptions);
+          return;
+        }
         this.handleSessionUpdate(params);
       },
     };
@@ -493,7 +537,6 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
     }
 
     let loadedSession = false;
-    let modes: acp.SessionModeState | null | undefined;
     if (requestedSession?.resume) {
       if (initialized.agentCapabilities?.loadSession) {
         this.replayingHistory = true;
@@ -538,14 +581,22 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
     const editMode = this.options.acceptWorkspaceEdits && WORKSPACE_EDIT_MODES.get(this.options.harness ?? '');
     if (transport.connection.setSessionMode && editMode && modes?.currentModeId === editMode.from
       && modes.availableModes.some(({ id }) => id === editMode.to)) {
+      const sessionId = this.sessionId;
+      const previousUpdate = modeUpdate;
+      let reportedFailure = false;
       try {
-        await withTimeout(
-          transport.connection.setSessionMode({ sessionId: this.sessionId, modeId: editMode.to }),
-          10_000,
-          `${this.options.label} session mode change`,
-        );
+        // The timeout releases startup, but the current session can still receive an acknowledgement.
+        const acknowledgement = transport.connection.setSessionMode({ sessionId, modeId: editMode.to }).then(() => {
+          if (replaced() || own !== transport || this.transport !== transport || this.sessionId !== sessionId) return;
+          if (modeUpdate === previousUpdate) updateMode(sessionId, editMode.to);
+          if (reportedFailure && getCurrentModeId() === editMode.to) {
+            this.emit('system', `${this.options.label} switched to accept workspace edits after all.`);
+          }
+        });
+        await withTimeout(acknowledgement, 10_000, `${this.options.label} session mode change`);
       } catch {
-        if (!replaced() && this.transport === transport) {
+        if (!replaced() && own === transport && this.transport === transport) {
+          reportedFailure = true;
           this.emit('system', `Could not switch ${this.options.label} to accept workspace edits.`);
         }
       }
@@ -555,6 +606,7 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
     // session/load replays history via `history` + `history_end` events instead of `data`,
     // so live turns only forward chunks from subsequent turns.
     this.acceptAgentMessages = true;
+    publishMode();
     if (loadedSession) this.emit('history_end');
     if (!replaced()) this.emit('session', this.sessionId);
   }
@@ -567,11 +619,6 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
       this.emit('commands', update.availableCommands);
       return;
     }
-    if (update.sessionUpdate === 'config_option_update') {
-      this.emit('config', update.configOptions);
-      return;
-    }
-
     if (update.sessionUpdate === 'usage_update') {
       const usageUpdate = update as { used?: unknown; size?: unknown };
       const rawUsed = usageUpdate.used;
@@ -845,9 +892,17 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
   private cancelPendingPermissions(transport?: AcpTransport): void {
     for (const [id, pending] of this.pendingPermissions) {
       if (transport && pending.transport !== transport) continue;
+      this.takePendingPermission(id);
       pending.resolve({ outcome: { outcome: 'cancelled' } });
-      this.pendingPermissions.delete(id);
     }
+  }
+
+  private takePendingPermission(requestId: string) {
+    const pending = this.pendingPermissions.get(requestId);
+    if (!pending) return;
+    this.pendingPermissions.delete(requestId);
+    pending.cleanup?.();
+    return pending;
   }
 
   /** An unanswered question ends with its connection: it can't be answered later. */
@@ -876,9 +931,8 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
    * nothing and does nothing. The adapter keeps no memory of earlier answers.
    */
   public respondToApproval(requestId: string, decision: 'allow' | 'deny', _message?: string): AcpApprovalResult | undefined {
-    const pending = this.pendingPermissions.get(requestId);
+    const pending = this.takePendingPermission(requestId);
     if (!pending) return;
-    this.pendingPermissions.delete(requestId);
     const noticeContext = { approvalRequestId: requestId };
 
     // One answer covers this one request. A permanent option ("always allow" or "always

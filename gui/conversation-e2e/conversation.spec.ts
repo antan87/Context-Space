@@ -318,7 +318,8 @@ for (const { agent, previous, selected } of [
 
       await expect(model).toHaveText(selected);
       await expect(followUp).toBeVisible();
-      await expect(failure).toHaveCount(0);
+      // When the retry failed first, its own notice was corrected and the earlier timeout remains in history.
+      await expect(failure).toHaveCount(acknowledgementFirst ? 0 : 1);
       expect(await readReconnectedModel(page, token)).toBe('fast');
       await page.reload();
       await expect(model).toHaveText(selected);
@@ -399,6 +400,7 @@ test('Escape dismisses each conversation popup and keeps Review usable', async (
   for (const { trigger, body } of popups) {
     for (const settled of [false, true]) {
       await trigger.click();
+      await expect(trigger).toHaveAttribute('aria-expanded', 'true');
       if (settled) await expect(body).toBeVisible();
       await page.keyboard.press('Escape');
       await expect(body).toBeHidden();
@@ -1293,4 +1295,30 @@ test.describe('chat question', () => {
     await expect(card.getByText('✓ SQLite', { exact: true })).toBeVisible();
     await expect(card.getByRole('alert')).toHaveCount(0);
   });
+});
+
+test('shows the reported mode beside memory, updates it, and hides an unlisted mode', async ({ page }) => {
+  await startConversation(page);
+  const conversation = conversationFor(page);
+  const mode = conversation.getByTitle('The agent decides which steps need your OK.');
+  await expect(conversation.getByText('Memory · Unknown', { exact: true }).locator('..')).toContainText('· Accept workspace edits');
+  await expect(mode).toHaveText('Accept workspace edits');
+  await send(page, 'Report Auto mode');
+  await expect(mode).toHaveText('Auto');
+  await expect(conversation.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0);
+  await send(page, 'Report an unlisted mode');
+  await expect(mode).toHaveCount(0);
+  await expect(conversation.getByText('Memory · Unknown', { exact: true }).locator('..')).toHaveText('Memory · Unknown');
+});
+
+test('removes Allow when the agent withdraws a permission and keeps working', async ({ page }) => {
+  await startConversation(page, 'Codex');
+  await send(page, 'Withdraw permission');
+  const conversation = conversationFor(page);
+  const card = conversation.getByRole('article', { name: /Codex ask(s|ed) to run a command/ });
+  await expect(card.getByRole('button', { name: 'Allow once', exact: true })).toBeVisible();
+  await expect(card.getByRole('status')).toHaveText('Stopped before you answered. It did not run.');
+  await expect(card.getByRole('button')).toHaveCount(0);
+  await expect(conversation.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
+  await expect(conversation.getByText('Continuing without permission.', { exact: true })).toBeVisible();
 });

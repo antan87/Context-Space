@@ -28,6 +28,9 @@ import { MCP_ROLE_CEILING_CAPABILITY, MCP_ROLE_CEILING_ENV } from '../core/const
 vi.mock('execa', { spy: true });
 
 const SESSION_ID = '123e4567-e89b-12d3-a456-426614174000';
+const permission = (toolCallId: string, options: acp.PermissionOption[]): acp.RequestPermissionRequest => ({
+  sessionId: SESSION_ID, toolCall: { toolCallId, kind: 'execute' }, options,
+});
 
 class FakeChild extends EventEmitter {
   stdin = { end: vi.fn() };
@@ -126,12 +129,12 @@ describe('conversation workspace edit mode', () => {
     };
     const connection = makeConnection(overrides);
     const options = { harness: agent, label: agent === 'claude' ? 'Claude' : 'Codex', acceptWorkspaceEdits };
-    const { harness, getClient } = makeHarness(connection, options);
+    const { harness, child, getClient } = makeHarness(connection, options);
     const session = vi.fn();
     const system = vi.fn();
     harness.on('session', session);
     harness.on('system', system);
-    return { harness, getClient, connection, setSessionMode, session, system };
+    return { harness, child, getClient, connection, setSessionMode, session, system };
   }
 
   it.each([
@@ -222,6 +225,101 @@ describe('conversation workspace edit mode', () => {
       vi.useRealTimers();
     }
   });
+
+  it.each(['config update first', 'acknowledgement first'] as const)(
+    'reports a late workspace edit switch with the %s',
+    async (order) => {
+      vi.useFakeTimers();
+      const { harness, child, getClient, connection, setSessionMode, system } = makeSession('claude', 'default', ['acceptEdits']);
+      const acknowledgement = Promise.withResolvers<acp.SetSessionModeResponse>();
+      setSessionMode.mockReturnValue(acknowledgement.promise);
+      vi.mocked(connection.prompt).mockImplementation(async () => {
+        await getClient().sessionUpdate({
+          sessionId: SESSION_ID,
+          update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Done' } },
+        });
+        return { stopReason: 'end_turn' };
+      });
+      const mode = vi.fn();
+      harness.on('mode', mode);
+      const reportMode = () => getClient().sessionUpdate({
+        sessionId: SESSION_ID,
+        update: {
+          sessionUpdate: 'config_option_update',
+          configOptions: [{
+            id: 'permission-mode', type: 'select', category: 'mode', name: 'Permission mode',
+            currentValue: 'acceptEdits',
+            options: [{ value: 'acceptEdits', name: 'Accept edits' }],
+          }],
+        },
+      });
+      const acknowledge = async () => {
+        acknowledgement.resolve({});
+        await vi.advanceTimersByTimeAsync(0);
+      };
+      try {
+        const start = harness.start('/workspace', undefined, 'workspace-write');
+        await vi.advanceTimersByTimeAsync(10_000);
+        await start;
+        expect(mode).toHaveBeenLastCalledWith('default');
+        expect(system).toHaveBeenCalledExactlyOnceWith('Could not switch Claude to accept workspace edits.');
+
+        if (order === 'config update first') await reportMode();
+        else await acknowledge();
+        expect.soft(mode).toHaveBeenLastCalledWith('acceptEdits');
+
+        if (order === 'config update first') await acknowledge();
+        else await reportMode();
+        await harness.send('Keep working');
+        expect.soft(mode).toHaveBeenLastCalledWith('acceptEdits');
+        expect(system.mock.calls).toEqual([
+          ['Could not switch Claude to accept workspace edits.'],
+          ['Claude switched to accept workspace edits after all.'],
+        ]);
+      } finally {
+        vi.useRealTimers();
+        child.exitCode = 0;
+        await harness.stop();
+      }
+    },
+  );
+
+  it.each(['the agent reports Auto', 'the session stops', 'the agent rejects the switch'] as const)(
+    'keeps the mode and failure notice when %s after the switch times out',
+    async (outcome) => {
+      vi.useFakeTimers();
+      const { harness, child, getClient, setSessionMode, system } = makeSession('claude', 'default', ['acceptEdits', 'auto']);
+      const acknowledgement = Promise.withResolvers<acp.SetSessionModeResponse>();
+      setSessionMode.mockReturnValue(acknowledgement.promise);
+      const mode = vi.fn();
+      harness.on('mode', mode);
+      try {
+        const start = harness.start('/workspace', undefined, 'workspace-write');
+        await vi.advanceTimersByTimeAsync(10_000);
+        await start;
+
+        if (outcome === 'the agent reports Auto') {
+          await getClient().sessionUpdate({
+            sessionId: SESSION_ID,
+            update: { sessionUpdate: 'current_mode_update', currentModeId: 'auto' },
+          });
+        } else if (outcome === 'the session stops') {
+          child.exitCode = 0;
+          await harness.stop();
+        }
+        if (outcome === 'the agent rejects the switch') acknowledgement.reject(new Error('Mode denied'));
+        else acknowledgement.resolve({});
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(mode).toHaveBeenLastCalledWith(outcome === 'the agent reports Auto' ? 'auto' : 'default');
+        expect(system).toHaveBeenCalledExactlyOnceWith('Could not switch Claude to accept workspace edits.');
+      } finally {
+        vi.useRealTimers();
+        child.exitCode = 0;
+        await harness.stop();
+      }
+    },
+  );
 });
 
 describe('Copilot ACP profile', () => {
@@ -262,6 +360,43 @@ describe('read-only ACP permissions', () => {
       toolCall: { toolCallId: 'tool', kind: 'edit' },
       options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_always' }],
     })).toEqual({ outcome: { outcome: 'cancelled' } });
+  });
+
+  it.each([
+    ['only permanent rejection', [{ optionId: 'reject', name: 'Always reject', kind: 'reject_always' }]],
+    ['a conflicting id', [...options, { optionId: 'reject', name: 'Always allow', kind: 'allow_always' }]],
+    ['a duplicated id', [...options, options[1]]],
+  ] satisfies [string, acp.PermissionOption[]][])('cancels a listener-free request with %s', async (_label, choices) => {
+    const { harness, getClient } = makeHarness(makeConnection());
+    await harness.start(process.cwd());
+    await expect(getClient().requestPermission(permission('test', choices))).resolves.toEqual({
+      outcome: { outcome: 'cancelled' },
+    });
+  });
+
+  it('uses an unambiguous one-time rejection when an earlier choice has a conflicting id', () => {
+    expect(decideReadOnlyPermission(permission('test', [
+      ...options,
+      { optionId: 'reject', name: 'Always allow', kind: 'allow_always' },
+      { optionId: 'safe', name: 'Reject this time', kind: 'reject_once' },
+    ]))).toEqual({ outcome: { outcome: 'selected', optionId: 'safe' } });
+  });
+
+  it('answers two simultaneous permission requests in reverse order', async () => {
+    const { harness, getClient } = makeHarness(makeConnection());
+    await harness.start(process.cwd());
+    const ids: string[] = [];
+    harness.on('approval_request', ({ requestId }) => ids.push(requestId));
+    const first = getClient().requestPermission(permission('first', options));
+    const second = getClient().requestPermission(permission('second', [
+      { optionId: 'second-allow', name: 'Allow once', kind: 'allow_once' },
+    ]));
+    expect(ids).toHaveLength(2);
+    expect(harness.respondToApproval(ids[1], 'allow')).toEqual({ status: 'allowed' });
+    await expect(second).resolves.toEqual({ outcome: { outcome: 'selected', optionId: 'second-allow' } });
+    expect(harness.respondToApproval(ids[0], 'deny')).toEqual({ status: 'denied' });
+    await expect(first).resolves.toEqual({ outcome: { outcome: 'selected', optionId: 'reject' } });
+    expect(harness.respondToApproval(ids[1], 'allow')).toBeUndefined();
   });
 });
 

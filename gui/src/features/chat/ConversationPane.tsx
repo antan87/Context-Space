@@ -505,7 +505,12 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
               <div className="mx-auto max-w-[72ch]">
                 {earlierMessages.length > 0 && <div className="mb-1 max-h-36 overflow-auto">{earlierMessages}</div>}
                 <div className="mb-1 flex flex-wrap items-center justify-between gap-x-2">
-                  <p className="text-xs text-muted-foreground">Memory · {snapshot.memoryTokens === null ? 'Unknown' : `${snapshot.memoryTokens.toLocaleString()} tokens`}</p>
+                  <p className="text-xs text-muted-foreground">
+                    <span>Memory · {snapshot.memoryTokens === null ? 'Unknown' : `${snapshot.memoryTokens.toLocaleString()} tokens`}</span>
+                    {snapshot.modeName && (
+                      <> · <span title="The agent decides which steps need your OK.">{snapshot.modeName}</span></>
+                    )}
+                  </p>
                   <CommandList commands={snapshot.commands} />
                 </div>
                 <div className="rounded-card border border-border bg-background px-2 py-1">

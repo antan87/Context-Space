@@ -7,10 +7,12 @@ const SESSION_ID = '123e4567-e89b-12d3-a456-426614174000';
 const fixtureIndex = process.argv.indexOf('--conversation-fixture');
 const agent = fixtureIndex >= 0 ? process.argv[fixtureIndex + 1] : null;
 const editModes = agent === 'claude' ? ['default', 'acceptEdits'] : ['read-only', 'workspace-write'];
+const modeNames = ['Ask before edits', 'Accept workspace edits', 'Auto'];
+const autoMode = agent === 'claude' ? 'auto' : 'agent';
 let currentModeId = editModes[0];
-const modes = () => ({
+const modes = () => agent === 'no-modes' ? undefined : ({
   currentModeId,
-  availableModes: editModes.map((id) => ({ id, name: id, description: id })),
+  availableModes: [...editModes, autoMode].map((id, index) => ({ id, name: modeNames[index], description: modeNames[index] })),
 });
 let model = 'default';
 let cancelled = false;
@@ -88,6 +90,35 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
     if (agent) {
       cancelled = false;
       const prompt = params.prompt[0]?.text;
+      if (prompt === 'Report Auto mode' || prompt === 'Report an unlisted mode') {
+        currentModeId = prompt === 'Report Auto mode' ? autoMode : 'unlisted';
+        await update(client, { sessionUpdate: 'current_mode_update', currentModeId });
+        await reply(client, 'Mode update sent.');
+        return { stopReason: 'end_turn' };
+      }
+      if (prompt === 'Withdraw permission') {
+        const controller = new AbortController();
+        let timer;
+        const withdrawal = new Promise((resolve) => {
+          timer = setTimeout(() => {
+            controller.abort();
+            resolve();
+          }, 600);
+        });
+        try {
+          const permission = client.request(acp.methods.client.session.requestPermission, {
+            sessionId: SESSION_ID,
+            toolCall: { toolCallId: 'withdraw', kind: 'execute', title: 'Bash', rawInput: { command: 'npm test -- draft.test.ts' } },
+            options: [{ optionId: 'once', kind: 'allow_once', name: 'Allow once' }],
+          }, { cancellationSignal: controller.signal });
+          await Promise.race([permission, withdrawal]);
+        } finally {
+          clearTimeout(timer);
+        }
+        await reply(client, 'Continuing without permission.');
+        await wait(1000);
+        return { stopReason: cancelled ? 'cancelled' : 'end_turn' };
+      }
       if (prompt === 'Delay next model acknowledgement') {
         nextModelChange = 'late';
         await reply(client, 'Model change fixture ready.');
