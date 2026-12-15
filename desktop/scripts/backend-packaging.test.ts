@@ -264,6 +264,19 @@ describe('desktop backend packaging without bundled agent binaries', () => {
       repoRoot, backendDir: interrupted, skipBuild: true, run: () => { throw new Error('install interrupted'); },
     })).toThrow('install interrupted');
     expect(() => mod.prepareBackend({ repoRoot, backendDir: interrupted, skipBuild: true, run: stubInstall })).not.toThrow();
+
+    if (process.platform !== 'win32') {
+      const markerTarget = path.join(tmpRoot, '.contextspace-backend-stage');
+      const linkedStage = path.join(tmpRoot, 'linked-stage');
+      await fs.writeFile(markerTarget, 'ContextSpace backend stage\n');
+      await fs.mkdir(linkedStage);
+      const markerLink = path.join(linkedStage, '.contextspace-backend-stage');
+      await fs.symlink(markerTarget, markerLink);
+
+      expect(() => mod.prepareBackend({ repoRoot, backendDir: linkedStage, skipBuild: true, run: stubInstall }))
+        .toThrow(/Refusing --out-dir/);
+      await expect(fs.readlink(markerLink)).resolves.toBe(markerTarget);
+    }
   });
 
   it.skipIf(process.platform === 'win32' || (typeof process.getuid === 'function' && process.getuid() === 0))(

@@ -42,10 +42,10 @@ export function detachChild(child: DetachableChild | null | undefined): void {
 export const SUPPORTED_ASSISTANTS = new Set(Object.keys(CLI_HARNESSES));
 
 /**
- * Escapes a string for PowerShell single-quoted string literal (' -> '')
+ * Escapes PowerShell's straight and typographic single-quote delimiters.
  */
 export function escapePsSingleQuote(str: string): string {
-  return str.replace(/'/g, "''");
+  return str.replace(/['‘’‚‛]/g, '$&$&');
 }
 
 /**
@@ -238,14 +238,20 @@ export async function launchWorkspaceTerminal(
 
     // Method 2: cmd.exe start
     try {
+      // cmd expands only this base64 token. The resolved executable and its
+      // arguments stay inside the encoded PowerShell script.
+      if (!/^[A-Za-z0-9+/]+={0,2}$/.test(encodedCmd)) {
+        throw new Error('Invalid encoded PowerShell command.');
+      }
       const child = execa(
         'cmd.exe',
-        ['/c', 'start', '""', shellBin, '-ExecutionPolicy', 'Bypass', '-NoExit', '-EncodedCommand', encodedCmd],
+        ['/d', '/c', 'start', '""', shellBin, '-ExecutionPolicy', 'Bypass', '-NoExit', '-EncodedCommand', '%CONTEXTSPACE_TERMINAL_ENCODED_COMMAND%'],
         {
           detached: true,
           stdio: 'ignore',
           shell: false,
           windowsHide: false,
+          env: { CONTEXTSPACE_TERMINAL_ENCODED_COMMAND: encodedCmd },
         },
       );
       detachChild(child);

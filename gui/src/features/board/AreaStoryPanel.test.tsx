@@ -2,6 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ReactFlowProvider } from '@xyflow/react';
+import { defaultTreeAdapter, parseFragment, type DefaultTreeAdapterTypes as HtmlTree } from 'parse5';
 import { describe, expect, it } from 'vitest';
 
 import { AreaStoryPanel } from './AreaStoryPanel.js';
@@ -38,6 +39,12 @@ const AREA: BoardArea = {
   items: [],
   planItems: { steps: [], decisions: [], waitingKeys: [] },
 } as unknown as BoardArea;
+
+// Read the parsed DOM's text nodes in this Node-only test.
+function textContent(node: HtmlTree.Node): string {
+  if (defaultTreeAdapter.isTextNode(node)) return node.value;
+  return 'childNodes' in node ? node.childNodes.map(textContent).join('') : '';
+}
 
 function renderStory(entry: StoryEntry, actions: BoardActions = ACTIONS): string {
   const story: AreaStoryView = {
@@ -98,7 +105,7 @@ describe('AreaStoryPanel Ask button', () => {
     expect(buttonHtml).toContain('lucide-message-square');
     expect(buttonHtml).not.toContain('lucide-terminal');
     // One short visible word beside the icon; the accessible name says what it asks about and starts with that word.
-    expect(buttonHtml.replace(/<[^>]+>/g, '').trim()).toBe('Ask');
+    expect(textContent(parseFragment(buttonHtml)).trim()).toBe('Ask');
     // Placed after "Work on this now".
     expect(html.indexOf(buttonHtml)).toBeGreaterThan(html.indexOf('data-testid="story-step-now"'));
   });
@@ -143,7 +150,7 @@ describe('AreaStoryPanel Ask button', () => {
     expect(buttonHtml).toContain('title="Ask in chat about &quot;Which time zone?&quot;"');
     expect(buttonHtml).toContain('h-7');
     expect(buttonHtml).toContain('lucide-message-square');
-    expect(buttonHtml.replace(/<[^>]+>/g, '').trim()).toBe('Ask');
+    expect(textContent(parseFragment(buttonHtml)).trim()).toBe('Ask');
     expect(html).not.toContain('Ask about this');
   });
 

@@ -32,6 +32,7 @@ describe('terminal-launch utility', () => {
   describe('escaping helpers', () => {
     it('escapes single quotes for PowerShell', () => {
       expect(escapePsSingleQuote("C:\\Bob's Workspace\\repo")).toBe("C:\\Bob''s Workspace\\repo");
+      expect(escapePsSingleQuote('C:\\‘Bob’s Workspace’\\repo')).toBe('C:\\‘‘Bob’’s Workspace’’\\repo');
     });
 
     it('escapes single quotes for POSIX shell', () => {
@@ -210,8 +211,13 @@ describe('terminal-launch utility', () => {
       );
     });
 
-    it('falls back to cmd.exe start when Start-Process fails on Windows', async () => {
+    it('falls back to cmd.exe start with the resolved harness inside the encoded script', async () => {
       const mockUnref = vi.fn();
+      const executable = "C:\\Bob’s & Tools %LOCALAPPDATA%\\codex.exe";
+      vi.stubEnv('CODEX_PATH', executable);
+      vi.mocked(resolveInstalledAgent).mockReturnValue({
+        executable, launch: { command: executable, args: [], shell: false }, path: '', status: { usable: true },
+      });
       vi.mocked(execaSync).mockImplementation((_cmd: any, args?: any) => {
         if (Array.isArray(args) && args[0] === 'wt.exe') return { exitCode: 1 } as any;
         if (Array.isArray(args) && args[0] === 'pwsh.exe') return { exitCode: 0 } as any;
@@ -225,17 +231,23 @@ describe('terminal-launch utility', () => {
       });
 
       const res = await launchWorkspaceTerminal("C:\\workspaces\\bob's-app", {
-        assistant: 'antigravity',
+        assistant: 'codex',
         sessionId: '3a14e9f7-628b-4d51-87b4-1065a7df4921',
       }, 'win32');
 
       expect(res.success).toBe(true);
-      expect(res.command).toBe('agy --conversation 3a14e9f7-628b-4d51-87b4-1065a7df4921');
+      expect(res.command).toBe("& 'C:\\Bob’’s & Tools %LOCALAPPDATA%\\codex.exe' 'resume' '3a14e9f7-628b-4d51-87b4-1065a7df4921'");
       expect(execa).toHaveBeenCalledWith(
         'cmd.exe',
-        ['/c', 'start', '""', 'pwsh.exe', '-ExecutionPolicy', 'Bypass', '-NoExit', '-EncodedCommand', expect.any(String)],
-        expect.objectContaining({ detached: true, shell: false, windowsHide: false }),
+        ['/d', '/c', 'start', '""', 'pwsh.exe', '-ExecutionPolicy', 'Bypass', '-NoExit', '-EncodedCommand', '%CONTEXTSPACE_TERMINAL_ENCODED_COMMAND%'],
+        expect.objectContaining({
+          detached: true, shell: false, windowsHide: false,
+          env: { CONTEXTSPACE_TERMINAL_ENCODED_COMMAND: expect.stringMatching(/^[A-Za-z0-9+/]+={0,2}$/) },
+        }),
       );
+      const fallback = vi.mocked(execa).mock.calls.find(([command]) => command === 'cmd.exe');
+      const payload = (fallback?.[2] as { env: Record<string, string> }).env.CONTEXTSPACE_TERMINAL_ENCODED_COMMAND;
+      expect(Buffer.from(payload, 'base64').toString('utf16le')).toContain(res.command);
       expect(mockUnref).toHaveBeenCalled();
     });
 

@@ -1,8 +1,14 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 
 // A real shell is a process: starting, ending or exiting it takes longer than the default 5 s on a loaded runner (Windows ConPTY
 // especially), and a slow start says nothing about the code under test.
 const SHELL_STATE = { timeout: 20_000 };
+
+async function openTerminal(page: Page) {
+  const conversation = page.getByRole('region', { name: 'Conversation', exact: true });
+  await conversation.getByRole('button', { name: 'Conversation options' }).click();
+  await page.getByRole('menuitem', { name: 'Open terminal', exact: true }).click(SHELL_STATE);
+}
 
 test('one real shell survives window changes and reload, then stops explicitly', async ({ page }, testInfo) => {
   test.setTimeout(90_000);
@@ -37,6 +43,7 @@ test('one real shell survives window changes and reload, then stops explicitly',
   const chat = page.getByRole('region', { name: 'CLI Chat', exact: true });
   const pane = page.getByTestId('terminal-pane').filter({ visible: true }).first();
   const sessionTabs = chat.getByRole('tablist', { name: 'CLI sessions' }).getByRole('tab');
+  await openTerminal(page);
   await pane.getByRole('group', { name: 'CLI tools' }).getByRole('button', { name: 'Start Shell', exact: true }).click();
   await expect(pane.getByTestId('terminal-state')).toHaveText('Running', SHELL_STATE);
   const openPaneOptions = () => pane.getByRole('button', { name: 'Pane options' }).click();
@@ -57,14 +64,17 @@ test('one real shell survives window changes and reload, then stops explicitly',
   const command = process.platform === 'win32' ? "$env:CS_KEEP='42'; Write-Output ('CS_' + 'STARTED')" : 'export CS_KEEP=42; echo CS_STARTED';
   await run(pane, command);
   await expect(pane.locator('.xterm-accessibility-tree')).toContainText('CS_STARTED');
-  // Review opens over both panes while the terminal stays mounted underneath it, then closes back to the shell.
+  // Review opens beside the terminal and can take the full width without stopping the shell.
   await page.getByRole('button', { name: 'Workspace actions', exact: true }).click();
   await page.getByRole('menuitem', { name: /^Review/ }).click();
   await expect(review).toBeVisible();
   await expect(code).toBeVisible();
   await expect(page).toHaveURL(/\/workspaces\/terminal-test\/board$/);
-  const reviewBox = (await review.boundingBox())!;
+  await expect(pane).toBeVisible();
   const paneBox = (await pane.boundingBox())!;
+  await review.getByRole('button', { name: 'Full width', exact: true }).click();
+  await expect(pane).toBeHidden();
+  const reviewBox = (await review.boundingBox())!;
   expect(reviewBox.x).toBeLessThanOrEqual(paneBox.x + 1);
   expect(reviewBox.y).toBeLessThanOrEqual(paneBox.y + 1);
   expect(reviewBox.x + reviewBox.width).toBeGreaterThanOrEqual(paneBox.x + paneBox.width - 2);
@@ -136,13 +146,18 @@ test('one real shell survives window changes and reload, then stops explicitly',
   await page.getByTestId('view-mode-split').click();
   await expect(board).toBeVisible();
   const workspacesSheet = page.getByRole('dialog', { name: 'Workspaces', exact: true });
-  await page.getByRole('button', { name: 'Show workspaces (z)' }).click();
+  const showWorkspaces = page.getByRole('button', { name: 'Show workspaces (z)' });
+  await showWorkspaces.click();
   await expect(workspacesSheet).toBeVisible();
   // The card's actions show on hover or focus; the sheet's other workspace is hovered first, as a person would.
   await workspacesSheet.locator('[data-sidebar-workspace="terminal-other"]').hover();
   await workspacesSheet.getByRole('button', { name: 'Resume chat for terminal-other' }).click();
-  await expect(page.getByTestId('terminal-pane').filter({ visible: true }).first().getByRole('region', { name: 'Start a CLI session' })).toBeVisible();
   await expect(workspacesSheet).not.toBeAttached();
+  await expect(showWorkspaces).toBeFocused();
+  await expect(page).toHaveURL(/\/workspaces\/terminal-other\/board$/);
+  await expect(page.getByRole('region', { name: 'Conversation', exact: true })).toBeVisible();
+  await openTerminal(page);
+  await expect(page.getByTestId('terminal-pane').filter({ visible: true }).first().getByRole('region', { name: 'Start a CLI session' })).toBeVisible();
   await page.locator('aside[data-sidebar="rail"] [data-sidebar-session="terminal-test"]').click();
   await expect(page).toHaveURL(/\/workspaces\/terminal-test\/board$/);
   await expect(board).toBeVisible();
@@ -190,6 +205,7 @@ test('two real shells work in one workspace at once, side by side, and both come
   const screenOf = (index: number) => panes.nth(index).locator('.xterm-accessibility-tree');
   const readable = async (index: number) => { await panes.nth(index).getByRole('button', { name: 'Pane options' }).click(); await page.getByRole('menuitem', { name: /Screen reader mode/ }).click(); };
 
+  await openTerminal(page);
   await panes.first().getByRole('group', { name: 'CLI tools' }).getByRole('button', { name: 'Start Shell', exact: true }).click();
   await expect(panes.first().getByTestId('terminal-state')).toHaveText('Running', SHELL_STATE);
   await readable(0);
@@ -245,6 +261,7 @@ test('a shell that quits on its own is labeled exited', async ({ page }) => {
   });
   await page.goto('/#/workspaces/terminal-test/chat');
   const pane = page.getByTestId('terminal-pane').filter({ visible: true }).first();
+  await openTerminal(page);
   await pane.getByRole('group', { name: 'CLI tools' }).getByRole('button', { name: 'Start Shell', exact: true }).click();
   await expect(pane.getByTestId('terminal-state')).toHaveText('Running', SHELL_STATE);
   await pane.locator('.xterm-helper-textarea').focus();

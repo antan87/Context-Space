@@ -5,7 +5,7 @@
 // electron-builder then ships desktop/backend as an extraResource, and main.js
 // runs backend/dist/desktop-server.js via Electron-as-Node.
 import { execSync } from 'node:child_process';
-import { existsSync, rmSync, mkdirSync, cpSync, copyFileSync, chmodSync, statSync, lstatSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { constants, closeSync, existsSync, fstatSync, openSync, rmSync, mkdirSync, cpSync, copyFileSync, chmodSync, statSync, lstatSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findBundledAgentPackages, pruneBundledAgentPackages } from './bundled-agent-packages.mjs';
@@ -48,6 +48,29 @@ function isLegacyStage(repoRoot, backendDir) {
   }
 }
 
+function hasStageMarker(marker) {
+  const noFollow = constants.O_NOFOLLOW ?? 0;
+  let fd;
+  try {
+    // Nonblocking open lets fstat reject a FIFO without waiting for a writer.
+    fd = openSync(marker, constants.O_RDONLY | noFollow | (constants.O_NONBLOCK ?? 0));
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) return false;
+    if (!noFollow) {
+      // On platforms without O_NOFOLLOW, require the directory entry to name
+      // the same regular file that was opened, then read the descriptor.
+      const entry = lstatSync(marker);
+      if (!entry.isFile() || entry.dev !== stat.dev || entry.ino !== stat.ino) return false;
+    }
+    return readFileSync(fd, 'utf8') === stageMarkerContents;
+  } catch (error) {
+    if (['ENOENT', 'ELOOP', 'EISDIR'].includes(error.code)) return false;
+    throw error;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
 function validateOutput(repoRoot, backendDir) {
   const reject = (reason) => { throw new Error(`Refusing --out-dir "${backendDir}": ${reason}`); };
   const source = realpathSync(repoRoot);
@@ -71,9 +94,7 @@ function validateOutput(repoRoot, backendDir) {
   if (entries.length === 0) return;
   const allowed = [stageMarker, 'dist', 'node_modules', 'package.json', 'package-lock.json'];
   if (entries.some((entry) => !allowed.includes(entry))) reject('choose an empty or previously staged folder');
-  const marker = path.join(backendDir, stageMarker);
-  if (entries.includes(stageMarker) && lstatSync(marker).isFile()
-    && readFileSync(marker, 'utf8') === stageMarkerContents) return;
+  if (hasStageMarker(path.join(backendDir, stageMarker))) return;
 
   // Recognize completed stages created before the marker was added.
   if (isLegacyStage(repoRoot, backendDir)) return;

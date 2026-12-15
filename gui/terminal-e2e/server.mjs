@@ -24,5 +24,5 @@ const other = path.join(root, 'workspaces', 'terminal-other');
 await mkdir(other);
 await writeFile(path.join(other, 'contextspace.json'), JSON.stringify({ id: 'terminal-other', branchName: 'terminal-other', workspacePath: other, repos: [], assistants: [], createdAt: new Date().toISOString() }));
 const { startServer } = await import('../../dist/server.js');
-await startServer(4187, { strictPort: true });
+await startServer(Number(process.env.TERMINAL_E2E_PORT ?? '4187'), { strictPort: true });
 process.on('exit', () => rmSync(root, { recursive: true, force: true }));
