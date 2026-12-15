@@ -9,6 +9,7 @@ import type { AgentSession } from './session.js';
 import type { AgentRole } from '../mcp/tools.js';
 import { applyAcpMcpProcessEnv, getAcpMcpServer } from './acp-mcp-config.js';
 import { CHAT_HARNESSES, getAdapterHooks, type ConversationAgent } from './acp/catalogue.js';
+import { planPermission, preparePermission, type PermissionPlan } from './acp/requests.js';
 import type { ChatRole, LookupContext } from './acp/types.js';
 import type { NormalizedUsage, NormalizedRemainingQuota } from '../harness/types.js';
 import { BRAND_NAME } from '../core/constants.js';
@@ -16,6 +17,7 @@ import { BRAND_NAME } from '../core/constants.js';
 export interface AcpApprovalRequest extends ToolApprovalRequest {
   request: acp.RequestPermissionRequest;
   earlierTool?: Pick<AcpActivity, 'title' | 'kind' | 'paths'>;
+  card: ReturnType<typeof preparePermission>['card'];
 }
 
 export interface AcpQuestionRequest {
@@ -268,8 +270,7 @@ export function createAcpTransport(options: AcpTransportOptions): AcpTransport {
 export function decideReadOnlyPermission(
   params: acp.RequestPermissionRequest,
 ): acp.RequestPermissionResponse {
-  const option = params.options.find((candidate, index) => candidate.kind === 'reject_once'
-    && !params.options.some((other, otherIndex) => otherIndex !== index && other.optionId === candidate.optionId));
+  const option = planPermission(params, undefined, false).deny;
 
   return option
     ? { outcome: { outcome: 'selected', optionId: option.optionId } }
@@ -356,7 +357,7 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
   private readonly processExitWaiters = new Set<() => void>();
   private readonly pendingPermissions = new Map<string, {
     resolve: (response: acp.RequestPermissionResponse) => void;
-    params: acp.RequestPermissionRequest;
+    plan: PermissionPlan;
     cleanup?: () => void;
     /** The connection that asked: only its own turn or its own end may cancel the request. */
     transport: AcpTransport;
@@ -445,6 +446,8 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
           return { outcome: { outcome: 'cancelled' } };
         }
         if (this.listenerCount('approval_request') > 0) {
+          const earlierTool = this.activities.get(params.toolCall?.toolCallId);
+          const { plan, card } = preparePermission(params, hooks, earlierTool);
           return new Promise<acp.RequestPermissionResponse>((resolve) => {
             const requestId = crypto.randomUUID();
             const onAbort = () => {
@@ -456,7 +459,7 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
               }
             };
             const cleanup = signal ? () => signal.removeEventListener('abort', onAbort) : undefined;
-            this.pendingPermissions.set(requestId, { resolve, params, cleanup, transport: requestTransport });
+            this.pendingPermissions.set(requestId, { resolve, plan, cleanup, transport: requestTransport });
             signal?.addEventListener('abort', onAbort, { once: true });
             this.emit('approval_request', {
               requestId,
@@ -464,7 +467,8 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
               input: params.toolCall?.rawInput ? (params.toolCall.rawInput as Record<string, unknown>) : { options: params.options },
               description: params.toolCall?.kind ?? undefined,
               request: params,
-              earlierTool: this.activities.get(params.toolCall?.toolCallId),
+              earlierTool,
+              card,
             } satisfies AcpApprovalRequest);
             if (signal?.aborted) onAbort();
           });
@@ -961,16 +965,11 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
     if (!pending) return;
     const noticeContext = { approvalRequestId: requestId };
 
-    // One answer covers this one request. A permanent option ("always allow" or "always
-    // reject") would change the agent's rules for later requests, so it is never chosen here,
-    // and neither is an id that an option of another kind shares: the agent could not tell them apart.
-    const options = pending.params.options;
     const instead = 'You can tell the agent what to do instead.';
-    const oneTime = options.find(o => o.kind === (decision === 'allow' ? 'allow_once' : 'reject_once'));
-    const ambiguous = !!oneTime && options.some(o => o.kind !== oneTime.kind && o.optionId === oneTime.optionId);
+    const option = pending.plan[decision];
 
-    if (oneTime && !ambiguous) {
-      pending.resolve({ outcome: { outcome: 'selected', optionId: oneTime.optionId } });
+    if (option) {
+      pending.resolve({ outcome: { outcome: 'selected', optionId: option.optionId } });
       this.emit('system', decision === 'allow'
         ? `Approved tool execution.`
         : `Denied. That request didn't run. ${instead}`, noticeContext);
@@ -979,18 +978,11 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
 
     pending.resolve({ outcome: { outcome: 'cancelled' } });
     if (decision === 'allow') {
-      const permanentOnly = options.some(o => o.kind === 'allow_always');
-      const text = ambiguous
-        ? `Not run: the agent gave its one-time permission the same id as a different option, so the request was cancelled. ${instead}`
-        : permanentOnly
-          ? `Not run: the agent only offered a permanent permission, and Allow covers one request. ${instead}`
-          : `Not run: the agent did not offer a one-time permission. ${instead}`;
+      const text = `Not run: ${pending.plan.unavailableReason} ${instead}`;
       this.emit('system', text, noticeContext);
       return { status: 'not-run', text };
     }
-    this.emit('system', ambiguous
-      ? `Denied: the agent gave its one-time No the same id as a different option, so the request was cancelled and didn't run. ${instead}`
-      : `Denied: the agent offered no one-time No, so the request was cancelled and didn't run. ${instead}`, noticeContext);
+    this.emit('system', `Denied: ${pending.plan.denyUnavailableReason}, so the request was cancelled and didn't run. ${instead}`, noticeContext);
     return { status: 'denied' };
   }
 

@@ -31,7 +31,7 @@ vi.mock('node:child_process', { spy: true });
 
 const SESSION_ID = '123e4567-e89b-12d3-a456-426614174000';
 const permission = (toolCallId: string, options: acp.PermissionOption[]): acp.RequestPermissionRequest => ({
-  sessionId: SESSION_ID, toolCall: { toolCallId, kind: 'execute' }, options,
+  sessionId: SESSION_ID, toolCall: { toolCallId, kind: 'execute', rawInput: { command: 'npm test' } }, options,
 });
 
 class FakeChild extends EventEmitter {
@@ -771,7 +771,7 @@ describe('AcpCliAdapter', () => {
         { kind: 'allow_once', optionId: 'opt-allow' },
         { kind: 'reject_once', optionId: 'opt-deny' },
       ],
-      toolCall: { title: 'Terminal Command', kind: 'execute' } as any,
+      toolCall: { title: 'Terminal Command', kind: 'execute', rawInput: { command: 'npm test' } } as any,
     } as any);
 
     const response = await permissionPromise;
@@ -818,7 +818,7 @@ describe('AcpCliAdapter', () => {
   });
 
   describe('a single answer applies to one request only', () => {
-    async function answer(options: acp.PermissionOption[], decision: 'allow' | 'deny') {
+    async function answer(options: acp.PermissionOption[], decision: 'allow' | 'deny', rawInput: unknown = { command: 'npm test' }) {
       const { harness, getClient } = makeHarness(makeConnection());
       await harness.start('C:\\workspace');
       const system: string[] = [];
@@ -827,10 +827,18 @@ describe('AcpCliAdapter', () => {
       const response = await getClient().requestPermission({
         sessionId: SESSION_ID,
         options,
-        toolCall: { toolCallId: 'tool', title: 'npm test', kind: 'execute' },
+        toolCall: { toolCallId: 'tool', title: 'npm test', kind: 'execute', rawInput },
       });
       return { response, system };
     }
+
+    it('cancels a direct Allow when the operation is unknown', async () => {
+      const { response, system } = await answer([
+        { optionId: 'once', name: 'Allow once', kind: 'allow_once' },
+      ], 'allow', {});
+      expect(response).toEqual({ outcome: { outcome: 'cancelled' } });
+      expect(system.join(' ')).toMatch(/did not describe what would be allowed/i);
+    });
 
     it('never turns Allow into a permanent grant when only allow_always is offered', async () => {
       const { response, system } = await answer([
@@ -964,7 +972,7 @@ describe('AcpCliAdapter', () => {
       const request = () => getClient().requestPermission({
         sessionId: SESSION_ID,
         options: [{ optionId: 'once', name: 'Allow once', kind: 'allow_once' }],
-        toolCall: { toolCallId: 'tool', title: 'npm test', kind: 'execute' },
+        toolCall: { toolCallId: 'tool', title: 'npm test', kind: 'execute', rawInput: { command: 'npm test' } },
       });
 
       const first = request();
@@ -989,7 +997,7 @@ describe('AcpCliAdapter', () => {
     const askFor = (client: acp.Client, options: acp.PermissionOption[]) => client.requestPermission({
       sessionId: SESSION_ID,
       options,
-      toolCall: { toolCallId: 'tool', title: 'npm test', kind: 'execute' },
+      toolCall: { toolCallId: 'tool', title: 'npm test', kind: 'execute', rawInput: { command: 'npm test' } },
     });
     const ONCE: acp.PermissionOption[] = [
       { optionId: 'once', name: 'Allow once', kind: 'allow_once' },
@@ -1273,6 +1281,8 @@ describe('AcpCliAdapter', () => {
         ['both permanent options', [opt('allow_always'), opt('reject_always')], { allow: null, deny: null }],
         ['only a one-time reject', [opt('reject_once')], { allow: null, deny: 'reject_once' }],
         ['allow_once and reject_once sharing one id', [opt('allow_once', 'x'), opt('reject_once', 'x')], { allow: null, deny: null }],
+        ['duplicate one-time ids', [opt('allow_once'), opt('allow_once'), opt('reject_once'), opt('reject_once')],
+          { allow: null, deny: null }],
         ['a one-time option sharing its id with a permanent one', [
           opt('allow_always', 'same-a'), opt('allow_once', 'same-a'), opt('reject_always', 'same-r'), opt('reject_once', 'same-r'),
         ], { allow: null, deny: null }],

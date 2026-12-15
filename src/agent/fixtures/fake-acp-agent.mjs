@@ -455,7 +455,25 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
       }
       const sandbox = prompt?.includes('more access');
       const mcpTool = profile.mcpToolPrompt && prompt?.includes('use the tool');
-      if (fileChange || sandbox || mcpTool || prompt?.includes('run the tests') || prompt?.includes('permanent only')) {
+      if (prompt === 'Ask for two permissions') {
+        const outcomes = await Promise.all(['first', 'second'].map(async (id) => {
+          const { outcome } = await client.request(acp.methods.client.session.requestPermission, {
+            sessionId: SESSION_ID,
+            toolCall: { toolCallId: id, kind: 'execute', rawInput: { command: `echo ${id}` } },
+            options: [
+              { kind: 'allow_once', optionId: `${id}-allow`, name: 'Allow' },
+              { kind: 'reject_once', optionId: `${id}-deny`, name: 'No' },
+            ],
+          });
+          return outcome.outcome === 'selected' ? outcome.optionId : 'cancelled';
+        }));
+        await reply(client, outcomes.join(', '));
+        return { stopReason: 'end_turn' };
+      }
+      const conflicting = prompt === 'Ask with conflicting ids';
+      const unknown = prompt === 'Ask for an unknown action';
+      const permanent = prompt?.includes('permanent only');
+      if (fileChange || sandbox || mcpTool || conflicting || unknown || permanent || prompt?.includes('run the tests')) {
         const toolCall = fileChange ? {
           toolCallId: 'edit', kind: 'edit', title: 'Edit files',
           locations: ['draft.ts', 'draft.test.ts'].map((name) => ({
@@ -468,10 +486,18 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
         } : mcpTool ? {
           toolCallId: 'mcp', name: 'mcp__slack__send_message', kind: 'other', title: 'slack: send_message',
           rawInput: { channel: 'demo', text: 'Draft ready for review' },
-        } : { toolCallId: 'tests', kind: 'execute', title: 'Bash', rawInput: { command: 'npm test -- sleep.test.ts' } };
-        const allow = sandbox ? profile.sandboxAllow : profile.permissionOptions[0];
-        const options = profile.permissionOptions.slice(1);
-        if (!prompt.includes('permanent only')) options.unshift(allow);
+        } : unknown ? { toolCallId: 'unknown', kind: 'execute', title: 'Run command' }
+          : { toolCallId: 'tests', kind: 'execute', title: 'Bash', rawInput: { command: 'npm test -- sleep.test.ts' } };
+        const allow = sandbox ? {
+          ...profile.sandboxAllow,
+          ...(prompt.includes('strict review') && profile.sandboxAllowScope === 'turn'
+            ? { optionId: 'allow_permissions_turn_strict_auto_review' } : {}),
+        } : profile.permissionOptions[0];
+        const options = permanent ? [
+          { kind: 'allow_always', optionId: 'always', name: 'Always allow' },
+          { kind: 'reject_always', optionId: 'never', name: 'Always reject' },
+        ] : [allow, ...profile.permissionOptions.slice(1)];
+        if (conflicting) options.push({ ...allow, kind: 'allow_always' });
         const { outcome } = await client.request(acp.methods.client.session.requestPermission, {
           sessionId: SESSION_ID,
           toolCall,

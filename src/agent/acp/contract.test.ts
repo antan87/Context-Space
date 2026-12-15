@@ -180,6 +180,61 @@ describe.each(Object.keys(CHAT_HARNESSES).filter(isConversationAgent))('%s ACP c
     answer(permanent.requestId, 'allow');
     await ready();
     expect(permanent.status).toBe('not-run');
+    expect(view().entries.at(-1)).toBe(permanent);
+  });
+
+  it('does not offer Allow when its id conflicts with a permanent option', async () => {
+    await start();
+    conversations.send(cwd, id, 'Ask with conflicting ids');
+    const card = await request('permission');
+    expect(card).toMatchObject({ operation: 'command', unknown: false, allowOnce: false });
+    conversations.answerPermission(cwd, id, card.requestId, 'allow');
+    await ready();
+    expect(card).toMatchObject({ status: 'not-run', text: expect.stringContaining('same id') });
+    expect(view().entries.at(-1)).toBe(card);
+  });
+
+  it('only offers No for an unknown action', async () => {
+    await start();
+    conversations.send(cwd, id, 'Ask for an unknown action');
+    const card = await request('permission');
+    expect(card).toMatchObject({ unknown: true, allowOnce: false });
+    expect(() => conversations.answerPermission(cwd, id, card.requestId, 'allow')).toThrow();
+    expect(card.status).toBe('waiting');
+    conversations.answerPermission(cwd, id, card.requestId, 'deny');
+    await ready();
+    expect(card.status).toBe('denied');
+    expect(view().entries.at(-1)).toMatchObject({ kind: 'agent', text: 'It did not run.' });
+  });
+
+  it.each(['Please ask for more access', 'Please ask for more access in strict review'])(
+    'sends the scoped approval for "%s"', async (prompt) => {
+      await start();
+      conversations.send(cwd, id, prompt);
+      const card = await request('permission');
+      expect(card).toMatchObject({ operation: 'access', allowOnce: true, scope: profile.sandboxAllowScope });
+      conversations.answerPermission(cwd, id, card.requestId, 'allow');
+      await ready();
+      expect(view().entries.at(-1)).toMatchObject({ kind: 'agent', text: 'It ran.' });
+    },
+  );
+
+  it('settles parallel permissions out of order and ignores a stale answer', async () => {
+    await start();
+    conversations.send(cwd, id, 'Ask for two permissions');
+    const [first, second] = await vi.waitFor(() => {
+      const cards = view().entries.filter((entry) => entry.kind === 'permission' && entry.status === 'waiting');
+      expect(cards).toHaveLength(2);
+      return cards;
+    });
+    expect(first.detail).toBe('echo first');
+    expect(second.detail).toBe('echo second');
+    conversations.answerPermission(cwd, id, second.requestId, 'allow');
+    expect(() => conversations.answerPermission(cwd, id, second.requestId, 'deny')).toThrow();
+    expect(first.status).toBe('waiting');
+    conversations.answerPermission(cwd, id, first.requestId, 'deny');
+    await ready();
+    expect(view().entries.at(-1)).toMatchObject({ kind: 'agent', text: 'first-deny, second-allow' });
   });
 
   it('settles withdrawn requests while the turn is still active', async () => {

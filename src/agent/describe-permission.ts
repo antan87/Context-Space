@@ -5,7 +5,7 @@ import type { ConversationPermission } from './conversation-types.js';
 export { permissionHeading } from './conversation-types.js';
 
 type PermissionDescription = Pick<ConversationPermission,
-  'operation' | 'detailKind' | 'detail' | 'fileCount' | 'command' | 'allowOnce' | 'scope' | 'unknown'>;
+  'operation' | 'detailKind' | 'detail' | 'fileCount' | 'command' | 'unknown'>;
 
 type AccessLevel = 'none' | 'read' | 'write';
 
@@ -198,9 +198,9 @@ function networkHost(input: Record<string, unknown>, title: string | undefined):
 }
 
 export function describePermission(
-  request: Pick<RequestPermissionRequest, 'toolCall' | 'options' | '_meta'>,
+  request: Pick<RequestPermissionRequest, 'toolCall' | '_meta'>,
   earlierTool?: Pick<AcpActivity, 'title' | 'kind' | 'paths'>,
-  turnLongAllowIds: readonly string[] = [],
+  turnAccess = false,
 ): PermissionDescription {
   const call = request.toolCall;
   const input = record(call.rawInput);
@@ -214,8 +214,6 @@ export function describePermission(
     ...pathsFrom([input.file_path, input.path]), ...pathsFrom(earlierTool?.paths),
   ])];
 
-  const allow = request.options.find(option => option.kind === 'allow_once');
-  const scope = allow && turnLongAllowIds.includes(allow.optionId) ? 'turn' : 'once';
   const fallback = title ?? 'ACP action';
   const server = inlineText(input.server) ?? inlineText(input.serverName);
   const tool = inlineText(input.tool) ?? inlineText(input.toolName);
@@ -353,8 +351,7 @@ export function describePermission(
   ): PermissionDescription {
     const safeDetails = detailKind === 'command' ? details : details.map(flattenLineBreaks);
     return {
-      operation, detail: safeDetails.join('\n') || fallback, detailKind, scope,
-      unknown: safeDetails.length === 0, allowOnce: Boolean(allow && safeDetails.length),
+      operation, detail: safeDetails.join('\n') || fallback, detailKind, unknown: safeDetails.length === 0,
       ...(extraCommand ? { command: extraCommand } : {}),
     };
   }
@@ -390,7 +387,7 @@ export function describePermission(
   if (task && (name === 'Agent' || name === 'Task')) {
     return describe('tool', [name, task]);
   }
-  if (scope === 'turn' || input.permissions != null) {
+  if (turnAccess || input.permissions != null) {
     return describe('access', safeAccessDetails);
   }
   if (host) {
