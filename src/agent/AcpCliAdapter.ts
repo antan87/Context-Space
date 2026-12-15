@@ -812,6 +812,8 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
         this.emit('error', new Error(
           `${this.options.label} ended without a recognizable response. Update the harness and try again.`,
         ));
+      } else if (result.stopReason === 'end_turn') {
+        this.emit('reply_complete');
       }
     } catch (error) {
       if (!this.stopped && !this.reportedProcessFailure && !replaced()) {

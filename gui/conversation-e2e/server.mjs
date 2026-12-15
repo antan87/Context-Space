@@ -40,16 +40,21 @@ for (const harness of ['.claude', '.agents']) {
 }
 
 const fake = fileURLToPath(new URL('../../src/agent/fixtures/fake-acp-agent.mjs', import.meta.url));
+const fakeArgs = (agent) => [fake, '--profile', join(dirname(fake), 'acp-profiles', agent + '.json')];
 const lookup = {
   env: { CODEX_CONFIG: '{}' },
   resolveInstalled: () => ({
     executable: fake, launch: { command: process.execPath, args: [fake], shell: false },
     path: process.env.PATH ?? '', status: { usable: true },
   }),
+  resolveDirect: () => ({
+    launch: { command: process.execPath, args: fakeArgs('antigravity'), shell: false },
+    path: process.env.PATH ?? '',
+  }),
   probe: async () => ({ exitCode: 0, stdout: '{"loggedIn":true}' }),
 };
 const conversations = new Conversations((agent) => prepareConversationAdapter(agent, {
-  ...lookup, bridgeArgs: [fake, '--profile', join(dirname(fake), 'acp-profiles', agent + '.json')],
+  ...lookup, bridgeArgs: fakeArgs(agent),
 }, 1_000), undefined, () => join(configHome, 'conversations'));
 const server = new Hono();
 console.log(`Conversation test PID ${process.pid}`);

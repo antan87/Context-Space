@@ -10,12 +10,16 @@ import { CHAT_HARNESSES, isConversationAgent } from './catalogue.js';
 import type { ConversationEntry } from '../conversation-types.js';
 import { MCP_ADAPTER_SERVER_NAME, MCP_ROLE_CEILING_ENV } from '../../core/constants.js';
 
+vi.mock('../antigravity-mcp.js', () => ({ checkAntigravityReviewRegistrations: vi.fn() }));
+
 const fake = fileURLToPath(new URL('../fixtures/fake-acp-agent.mjs', import.meta.url));
 interface ContractProfile {
   modes: { name: string }[];
   editModeId: string;
   modelOptions: { value: string; name: string }[];
-  loginProbe: { exitCode: number; stdout: string };
+  loginProbe?: { exitCode: number; stdout: string };
+  capabilityProbe?: { exitCode: number; stdout: string };
+  quotaReply?: string;
   sandboxAllowScope: 'once' | 'turn';
   sessionMetadata?: Record<string, unknown>;
   disabledRegistrations: string[];
@@ -36,14 +40,25 @@ describe.each(Object.keys(CHAT_HARNESSES).filter(isConversationAgent))('%s ACP c
       executable: fake, launch: { command: process.execPath, args: [fake], shell: false },
       path: '', status: { usable: true },
     }));
-    const probe = vi.fn(async () => profile.loginProbe);
+    const resolveDirect = vi.fn(() => ({
+      launch: { command: process.execPath, args: [fake, '--profile', profilePath, ...args], shell: false },
+      path: '',
+    }));
+    const probe = vi.fn(async () => (profile.capabilityProbe ?? profile.loginProbe)!);
     const result = await prepareConversationAdapter(agent, {
       env: { CODEX_CONFIG: JSON.stringify(codexConfig) },
       resolveInstalled,
+      resolveDirect,
       probe,
       bridgeArgs: [fake, '--profile', profilePath, ...args],
     }, 250);
-    expect(resolveInstalled).toHaveBeenCalledExactlyOnceWith(agent, expect.anything());
+    if (profile.capabilityProbe) {
+      expect(resolveDirect).toHaveBeenCalledExactlyOnceWith('agy', expect.anything());
+      expect(probe).toHaveBeenCalledWith(expect.anything(), ['acp', '--help']);
+      expect(resolveInstalled).not.toHaveBeenCalled();
+    } else {
+      expect(resolveInstalled).toHaveBeenCalledExactlyOnceWith(agent, expect.anything());
+    }
     expect(probe).toHaveBeenCalledOnce();
     return result;
   }
@@ -206,6 +221,36 @@ describe.each(Object.keys(CHAT_HARNESSES).filter(isConversationAgent))('%s ACP c
     expect(view().memoryTokens).toBeNull();
     await say('Report zero usage');
     expect(view().memoryTokens).toBe(0);
+  });
+
+  it.runIf(Boolean(profile.quotaReply))('replaces an exact streamed quota reply when the turn ends', async () => {
+    await start();
+    conversations.send(cwd, id, 'Report quota');
+    await vi.waitFor(() => expect(view().entries.at(-1)).toMatchObject({
+      kind: 'agent', text: profile.quotaReply!.slice(0, 11),
+    }), { interval: 10 });
+    await ready();
+    expect(view().entries).toEqual([
+      { kind: 'user', text: 'Report quota' },
+      { kind: 'notice', text: 'Antigravity reached its individual quota. Try again when the limit resets.' },
+    ]);
+    await say('Discuss quota');
+    expect(view().entries.at(-1)).toMatchObject({
+      kind: 'agent', text: `${profile.quotaReply} is a message the CLI can return.`,
+    });
+  });
+
+  it.runIf(agent === 'antigravity')('turns ACP authentication and missing-session errors into chat guidance', async () => {
+    conversations = new Conversations(() => open('--signed-out'));
+    conversations.start(cwd, agent, null);
+    await vi.waitFor(() => expect(view()).toMatchObject({
+      status: 'ended', entries: [{ kind: 'notice', text: 'Antigravity is not signed in. Sign in with `agy`, then try again.' }],
+    }));
+    adapter = await open('--session-missing');
+    const errors = vi.fn();
+    adapter.on('error', errors);
+    await adapter.start(cwd, { id: sessionId, resume: true }, 'workspace-write');
+    expect(errors).toHaveBeenCalledExactlyOnceWith(new Error('This Antigravity session could not be found.'));
   });
 
   it('stops a turn with a pending form and can answer again in the same session', async () => {

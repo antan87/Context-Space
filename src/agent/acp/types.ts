@@ -1,4 +1,4 @@
-import type { AgentLaunch, ResolveInstalledAgentOptions, resolveInstalledAgent } from '../cliAvailability.js';
+import type { AgentLaunch, ResolveInstalledAgentOptions, resolveDirectExecutable, resolveInstalledAgent } from '../cliAvailability.js';
 
 export type ChatRole = 'developer' | 'review';
 
@@ -20,12 +20,14 @@ export type Found =
 export interface ProbeResult {
   exitCode: number | null;
   stdout: string;
+  stderr?: string;
   error?: string;
 }
 
 export interface LookupContext extends Pick<ResolveInstalledAgentOptions,
   'env' | 'platform' | 'arch' | 'fs' | 'home' | 'appRoots' | 'augmentPath'> {
   resolveInstalled?: typeof resolveInstalledAgent;
+  resolveDirect?: typeof resolveDirectExecutable;
   probe?: (launch: Launch, args: string[]) => Promise<ProbeResult>;
   bridgeArgs?: string[];
 }

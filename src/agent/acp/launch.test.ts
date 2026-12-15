@@ -143,6 +143,6 @@ it('can resolve a direct executable without widening the installed-agent resolve
   expect(resolveDirectExecutable(binary, {
     env: { PATH: home, PATHEXT: '.EXE' }, augmentPath: false,
   })).toEqual({ path: home, launch: { command: executable, args: [], shell: false } });
-  expect(isConversationAgent('antigravity')).toBe(false);
+  expect(isConversationAgent('antigravity')).toBe(true);
   expect(isConversationAgent('toString')).toBe(false);
 });

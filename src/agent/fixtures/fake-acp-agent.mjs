@@ -12,7 +12,7 @@ const modes = () => profile && !process.argv.includes('--no-modes')
   ? { currentModeId, availableModes: profile.modes }
   : undefined;
 let sessionDelivery;
-let model = 'default';
+let model = profile?.initialModel ?? 'default';
 let cancelled = false;
 let nextModelChange;
 let releaseModelAcknowledgement;
@@ -37,6 +37,7 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
     agentCapabilities: { loadSession: true },
   }))
   .onRequest(acp.methods.agent.session.new, async ({ client, params }) => {
+    if (process.argv.includes('--signed-out')) throw new acp.RequestError(-32000, 'Authentication required');
     if (!profile) return { sessionId: SESSION_ID };
     sessionDelivery = { operation: 'new', ...params };
     await update(client, {
@@ -83,6 +84,7 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
     return acknowledgement;
   })
   .onRequest(acp.methods.agent.session.load, ({ params }) => {
+    if (process.argv.includes('--session-missing')) throw new acp.RequestError(-32002, 'Session not found');
     sessionDelivery = { operation: 'load', ...params };
     return profile ? { modes: modes() } : {};
   })
@@ -90,6 +92,13 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
     if (profile) {
       cancelled = false;
       const prompt = params.prompt[0]?.text;
+      if (profile.quotaReply && (prompt === 'Report quota' || prompt === 'Discuss quota')) {
+        await reply(client, profile.quotaReply.slice(0, 11));
+        await wait(100);
+        await reply(client, profile.quotaReply.slice(11));
+        if (prompt === 'Discuss quota') await reply(client, ' is a message the CLI can return.');
+        return { stopReason: 'end_turn' };
+      }
       if (prompt === 'Report session delivery') {
         await reply(client, JSON.stringify({
           ...sessionDelivery,
@@ -477,7 +486,7 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
         sessionUpdate: 'tool_call', toolCallId: 'draft', title: 'Read the draft store',
         kind: 'read', status: 'in_progress', locations: [{ path: 'src/chat/draft.ts' }],
       });
-      await update(client, { sessionUpdate: 'usage_update', used: 1432, size: 10000 });
+      await update(client, { sessionUpdate: 'usage_update', used: 1432, size: profile.contextWindow ?? 10000 });
       if (prompt === 'End the conversation') {
         await wait(250);
         process.exit(1);

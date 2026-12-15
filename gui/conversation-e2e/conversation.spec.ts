@@ -1,4 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
 import { boardFile, checkpoint, planFile, step, whatsNew } from '../e2e/planData';
 
 const route = '/api/workspace/demo/conversation';
@@ -88,7 +90,8 @@ async function startConversation(page: Page, agent = 'Claude') {
   if (await newConversation.isVisible()) await newConversation.click();
   else if (await modelFor(page).isVisible()) await showAgentPicker(page);
   await picker.click();
-  await expect(modelFor(page)).toHaveText(agent === 'Claude' ? 'Opus 5.5' : 'GPT-6.2 Sol');
+  const initialModels: Record<string, string> = { Claude: 'Opus 5.5', Codex: 'GPT-6.2 Sol', Antigravity: 'Gemini 4 Neon' };
+  await expect(modelFor(page)).toHaveText(initialModels[agent]);
 }
 
 test('Claude and Codex stream, change model, stop, and restore the app conversation', async ({ page }) => {
@@ -411,8 +414,8 @@ test('Escape dismisses each conversation popup and keeps Review usable', async (
   }
 });
 
-test('a crashed agent leaves one ended notice and recovers the unsent draft when restarted', async ({ page }) => {
-  await startConversation(page);
+for (const agent of ['Claude', 'Antigravity']) test(`${agent} leaves one ended notice and recovers the unsent draft when restarted`, async ({ page }) => {
+  await startConversation(page, agent);
   const message = messageFor(page);
   await message.fill('End the conversation');
   let allowSend!: () => void;
@@ -434,7 +437,7 @@ test('a crashed agent leaves one ended notice and recovers the unsent draft when
   await expect(conversation.getByText('Still typing when the agent stopped', { exact: true })).toBeVisible();
   await conversation.getByRole('button', { name: 'New conversation', exact: true }).click();
   await expect(conversation.getByRole('button', { name: 'Start Codex conversation' })).toBeVisible();
-  await conversation.getByRole('button', { name: 'Start Claude conversation' }).click();
+  await conversation.getByRole('button', { name: `Start ${agent} conversation` }).click();
   await expect(message).toHaveValue('Still typing when the agent stopped');
 });
 
@@ -1343,14 +1346,15 @@ test('the picker and conversation work at 420 pixels', async ({ page }) => {
 
 test('retry loads the server order, skips an unavailable agent and focuses the first available choice', async ({ page }) => {
   let requests = 0;
-  await page.route('**/api/workspace/picker/conversation/agents', async (request) => {
+  await page.route('**/api/workspace/picker/conversation/agents*', async (request) => {
     if (++requests === 1) return request.fulfill({ status: 503 });
     const intercepted = request.request();
     const response = await request.fetch({ headers: { ...await intercepted.allHeaders(), origin: new URL(intercepted.url()).origin } });
     expect(response.ok()).toBe(true);
     const [claude, codex] = await response.json();
+    const rechecked = new URL(intercepted.url()).searchParams.has('refresh') && requests > 2;
     return request.fulfill({ response, json: [
-      { ...claude, installed: false, problem: 'Claude was not found.', recoveryCommand: 'npm install -g @anthropic-ai/claude-code' },
+      rechecked ? claude : { ...claude, installed: false, problem: 'Claude was not found.', recoveryCommand: 'npm install -g @anthropic-ai/claude-code' },
       codex,
       { id: 'pi', name: 'Third agent', installed: true },
       { id: 'fourth', name: 'Fourth agent', installed: true, permissionNote: 'Uses your settings.' },
@@ -1360,12 +1364,13 @@ test('retry loads the server order, skips an unavailable agent and focuses the f
   const conversation = conversationFor(page);
   await expect(conversation.getByRole('alert')).toHaveText('Could not load agents.');
   await conversation.getByRole('button', { name: 'Retry' }).press('Enter');
-  const choices = conversation.getByRole('group', { name: 'Agent' }).getByRole('button');
+  const choices = conversation.getByRole('group', { name: 'Agent' }).getByRole('button', { name: /^Start / });
   await expect(choices).toHaveCount(4);
   const [claude, codex, third, fourth] = await choices.all();
   await expect(claude).toHaveAccessibleName('Start Claude conversation');
   await expect(claude).toBeDisabled();
   await expect(claude).toContainText('Claude was not found.');
+  await expect(claude).not.toContainText('Choose a model in chat');
   await expect(claude.locator('code')).toHaveText('npm install -g @anthropic-ai/claude-code');
   await expect(codex).toHaveAccessibleName('Start Codex conversation');
   await expect(codex).toBeFocused();
@@ -1377,7 +1382,58 @@ test('retry loads the server order, skips an unavailable agent and focuses the f
   await expect(fourth).toContainText('Uses your settings.');
   await expect(fourth.locator('svg')).toHaveCount(2);
   expect(requests).toBe(2);
+  await conversation.getByRole('button', { name: 'Check again', exact: true }).click();
+  await expect(claude).toBeEnabled();
+  await expect(claude).toContainText('Choose a model in chat');
+  await expect(conversation.getByRole('button', { name: 'Check again', exact: true })).toHaveCount(0);
+  expect(requests).toBe(3);
 });
+
+for (const scene of [
+  { width: 1100, height: 800, theme: 'light', view: 'board', name: '1100-split-light' },
+  { width: 420, height: 800, theme: 'dark', view: 'chat', name: '420-dark' },
+] as const) {
+  test(`Antigravity picker and conversation at ${scene.name}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scene.theme });
+    await page.setViewportSize({ width: scene.width, height: scene.height });
+    await page.goto(`/#/workspaces/demo/${scene.view}`);
+    const conversation = conversationFor(page);
+    if (scene.view === 'board') await expect(page.getByRole('region', { name: 'Board', exact: true })).toBeVisible();
+    const start = conversation.getByRole('button', { name: 'Start Antigravity conversation' });
+    const restart = conversation.getByRole('button', { name: 'New conversation', exact: true });
+    await expect(start.or(restart).or(modelFor(page))).toBeVisible();
+    if (await restart.isVisible()) await restart.click();
+    else if (await modelFor(page).isVisible()) await showAgentPicker(page);
+    const choices = conversation.getByRole('group', { name: 'Agent' }).getByRole('button', { name: /^Start / });
+    await expect(choices).toHaveCount(3);
+    await expect(choices.nth(0)).toHaveAccessibleName('Start Claude conversation');
+    await expect(choices.nth(1)).toHaveAccessibleName('Start Codex conversation');
+    await expect(choices.nth(2)).toHaveAccessibleName('Start Antigravity conversation');
+    await expect(start).toBeEnabled();
+    await expect(start.locator('img')).toBeVisible();
+    await expect(start).toContainText('Antigravity uses your own Antigravity settings. With "always proceed" it runs commands without asking.');
+    const scratch = process.env.CONVERSATION_TEST_SCRATCH;
+    const pictures = scratch && join(scratch, 'pics');
+    if (pictures) {
+      await mkdir(pictures, { recursive: true });
+      await page.screenshot({ path: join(pictures, `picker-${scene.name}.png`), animations: 'disabled' });
+    }
+
+    await start.click();
+    await expect(modelFor(page)).toHaveText('Gemini 4 Neon');
+    await selectModel(page, 'Gemini 4 Hydrogen');
+    await expect(modelFor(page)).toHaveText('Gemini 4 Hydrogen');
+    await send(page, 'Where is the draft saved?');
+    await expect(conversation.getByText('The draft stays with the conversation.', { exact: true })).toBeVisible();
+    await expect(conversation.getByTestId('conversation-agent').locator('img')).toBeVisible();
+    if (pictures) await page.screenshot({ path: join(pictures, `conversation-${scene.name}.png`), animations: 'disabled' });
+
+    await send(page, 'Report quota');
+    await expect(conversation.getByText('Antigravity reached its individual quota. Try again when the limit resets.')).toHaveCount(1);
+    await expect(conversation.getByText('Individual quota reached', { exact: true })).toHaveCount(0);
+    await expect(messageFor(page)).toBeEnabled();
+  });
+}
 
 test('a failed start keeps the unsent draft and leaves legacy drafts available for recovery', async ({ page }) => {
   const workspaces = await (await page.request.get('/api/workspaces')).json();

@@ -26,7 +26,7 @@ function inspectInWorker(): Promise<ChatAgentInfo[]> {
     const deadline = setTimeout(() => {
       reject(new Error('Agent installation check timed out.'));
       void worker.terminate();
-    }, cacheDuration);
+    }, 7_000);
     worker.once('message', resolve);
     worker.once('error', reject);
     worker.once('exit', () => {
@@ -36,11 +36,11 @@ function inspectInWorker(): Promise<ChatAgentInfo[]> {
   });
 }
 
-export function cacheChatAgents(inspect = inspectInWorker): () => Promise<ChatAgentInfo[]> {
+export function cacheChatAgents(inspect = inspectInWorker): (refresh?: boolean) => Promise<ChatAgentInfo[]> {
   let expires = 0;
   let result: Promise<ChatAgentInfo[]> | undefined;
-  return () => {
-    if (!result || Date.now() >= expires) {
+  return (refresh = false) => {
+    if (!result || Date.now() >= expires || (refresh && expires !== Infinity)) {
       expires = Infinity; // Share an in-flight check across requests.
       result = inspect().then((agents) => {
         expires = Date.now() + cacheDuration;

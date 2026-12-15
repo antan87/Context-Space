@@ -47,7 +47,7 @@ const post = (body: object, url = route) => app.request(url, {
   method: 'POST', headers: { ...sessionHeaders, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
 });
 
-async function start(agent: 'claude' | 'codex', id: string | null = null) {
+async function start(agent: 'claude' | 'codex' | 'antigravity', id: string | null = null) {
   const response = await post({ action: 'start', agent, id });
   expect(response.status).toBe(202);
   const started = (await response.json()).id as string;
@@ -82,7 +82,7 @@ describe('workspace conversation API', () => {
     expect(list).toHaveBeenCalledOnce();
   });
 
-  it.each(['constructor', 'antigravity', 'invented'])('rejects %s as a start agent', async (agent) => {
+  it.each(['constructor', 'invented'])('rejects %s as a start agent', async (agent) => {
     expect((await post({ action: 'start', id: null, agent })).status).toBe(400);
     expect(conversations.get(cwd)).toBeNull();
   });
@@ -102,7 +102,11 @@ describe('workspace conversation API', () => {
         bridgeArgs: [fixture],
         resolveInstalled: () => ({ executable: fixture,
           launch: { command: process.execPath, args: [], shell: false }, path: '', status: { usable: true } }),
-        probe: async () => { throw new Error('The picker must skip sign-in probes'); },
+        resolveDirect: () => ({ launch: { command: process.execPath, args: [], shell: false }, path: '' }),
+        probe: async (_launch, args) => {
+          expect(args).toEqual(['acp', '--help']);
+          return { exitCode: 0, stdout: '' };
+        },
       }));
       const picker = new Hono();
       registerConversationRoutes(picker, async (id) => id === 'demo' ? cwd : null, conversations, access, cacheChatAgents(inspect));
@@ -114,6 +118,8 @@ describe('workspace conversation API', () => {
         expect(await response.json()).toEqual([
           { id: 'claude', name: 'Claude', installed: true },
           { id: 'codex', name: 'Codex', installed: true },
+          { id: 'antigravity', name: 'Antigravity', installed: true,
+            permissionNote: 'Antigravity uses your own Antigravity settings. With "always proceed" it runs commands without asking.' },
           { id: 'third', name: 'Third agent', installed: true },
           { id: 'fourth', name: 'Fourth agent', installed: false, problem: 'Fourth agent was not found.',
             recoveryCommand: 'install-fourth', permissionNote: 'Uses your settings.' },
@@ -121,9 +127,12 @@ describe('workspace conversation API', () => {
       }
       expect(inspect).toHaveBeenCalledOnce();
       expect(find).toHaveBeenCalledWith(expect.anything(), false);
+      const refresh = () => picker.request(route + '/agents?refresh=1', { headers: sessionHeaders });
+      expect((await Promise.all([refresh(), refresh()])).every(({ ok }) => ok)).toBe(true);
+      expect(inspect).toHaveBeenCalledTimes(2);
       clock.mockReturnValue(5_101);
       expect((await request()).ok).toBe(true);
-      expect(inspect).toHaveBeenCalledTimes(2);
+      expect(inspect).toHaveBeenCalledTimes(3);
     } finally {
       delete catalogue.third;
       delete catalogue.fourth;
@@ -373,10 +382,10 @@ describe('round 1 regressions', () => {
     expect(conversations.get(cwd)?.status).toBe('working');
   });
 
-  it('remembers an ended conversation in a fresh service', async () => {
-    const id = await start('claude');
+  it.each([['claude', 'Claude'], ['antigravity', 'Antigravity']] as const)('remembers an ended %s conversation in a fresh service', async (agent, agentName) => {
+    const id = await start(agent);
     await conversations.dispose();
-    expect(new Conversations(undefined, undefined, () => cwd).get(cwd)).toMatchObject({ id, agentName: 'Claude', status: 'ended' });
+    expect(new Conversations(undefined, undefined, () => cwd).get(cwd)).toMatchObject({ id, agentName, status: 'ended' });
   });
 
   it('ends a working conversation on archive and forgets it on delete', async () => {

@@ -253,8 +253,23 @@ export class Conversations {
     view.status = 'working';
     view.turnId = randomUUID();
     view.entries.push({ kind: 'user', text });
+    const replyStart = view.entries.length;
     this.publish(cwd);
+    const quotaReply = CHAT_HARNESSES[view.agent].quotaReply;
+    const replaceQuotaReply = () => {
+      if (view.status !== 'working') return;
+      const messages = view.entries.slice(replyStart).flatMap((entry, index) =>
+        entry.kind === 'agent' ? [{ index: replyStart + index, text: entry.text }] : []);
+      const notice = quotaReply?.(messages.map(({ text }) => text).join(''));
+      if (!notice) return;
+      const last = messages.pop();
+      if (!last) return;
+      view.entries[last.index] = { kind: 'notice', text: notice };
+      for (const { index } of messages.reverse()) view.entries.splice(index, 1);
+    };
+    if (quotaReply) adapter.once('reply_complete', replaceQuotaReply);
     session.turn = adapter.send(text).finally(() => {
+      adapter.off('reply_complete', replaceQuotaReply);
       if (view.status === 'working') {
         this.finishEntries(view);
         view.status = 'ready';

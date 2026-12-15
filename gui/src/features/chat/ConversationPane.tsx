@@ -435,40 +435,49 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                 <Button type="button" size="sm" variant="outline" data-conversation-agent=""
                   onClick={() => {
                     pane.current?.focus({ preventScroll: true });
-                    void agents.refetch();
+                    void agents.checkAgain();
                   }}>Retry</Button>
               </div>
             )}
             {agents.isFetching && !agents.data && <p role="status" className="text-sm text-muted-foreground">Checking installed agents…</p>}
             {!agents.isError && agents.data && <div className="grid gap-2" role="group" aria-label="Agent">
               {agents.data.map(({ id, name, installed, problem, recoveryCommand, permissionNote }) => (
-                <Button key={id} type="button" variant="outline" data-conversation-agent="" aria-label={`Start ${name} conversation`}
-                  aria-describedby={`${agentDetailsId}-${id}`}
-                  className={`h-auto min-h-12 justify-start gap-3 rounded-card px-3 py-2 text-left shadow-none ${installed ? '' : 'disabled:opacity-100'}`}
-                  disabled={!installed || pending || connection !== 'open'}
-                  onClick={() => void act({ action: 'start', agent: id, id: picker?.previous ?? null }, (result) => {
-                    if (typeof result?.id === 'string') {
-                      const conversationId = result.id;
-                      const agent = { agentId: id, recipient: name };
-                      updateConversationDrafts(workspaceKey, (current) => (!snapshot || ended)
-                        ? restartConversationDraft(current, conversationId, agent, snapshot?.id)
-                        : moveConversationDraft(current, 'unassigned', conversationId, agent));
-                    }
-                    setPicker(undefined);
-                    follow.current = true;
-                  })}>
-                  <HarnessIcon harness={id} className="size-4 shrink-0" />
-                  <span className="min-w-0 flex-1">
-                    <span className="block font-semibold">{name}</span>
-                    <span id={`${agentDetailsId}-${id}`} className="block whitespace-normal text-xs font-normal text-muted-foreground">
-                      <span className="block">Choose a model in chat</span>
-                      {!installed && problem && <span className="block">{problem}</span>}
-                      {!installed && recoveryCommand && <code className="block whitespace-pre-wrap break-words">{recoveryCommand}</code>}
-                      {permissionNote && <span className="block">{permissionNote}</span>}
+                <div key={id}>
+                  <Button type="button" variant="outline" data-conversation-agent="" aria-label={`Start ${name} conversation`}
+                    aria-describedby={`${agentDetailsId}-${id}`}
+                    className={`h-auto min-h-12 w-full justify-start gap-3 rounded-card px-3 py-2 text-left shadow-none ${installed ? '' : 'disabled:opacity-100'}`}
+                    disabled={!installed || pending || connection !== 'open'}
+                    onClick={() => void act({ action: 'start', agent: id, id: picker?.previous ?? null }, (result) => {
+                      if (typeof result?.id === 'string') {
+                        const conversationId = result.id;
+                        const agent = { agentId: id, recipient: name };
+                        updateConversationDrafts(workspaceKey, (current) => (!snapshot || ended)
+                          ? restartConversationDraft(current, conversationId, agent, snapshot?.id)
+                          : moveConversationDraft(current, 'unassigned', conversationId, agent));
+                      }
+                      setPicker(undefined);
+                      follow.current = true;
+                    })}>
+                    <HarnessIcon harness={id} className="size-4 shrink-0" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block font-semibold">{name}</span>
+                      <span id={`${agentDetailsId}-${id}`} className="block whitespace-normal text-xs font-normal text-muted-foreground">
+                        {installed && <span className="block">Choose a model in chat</span>}
+                        {!installed && problem && <span className="block">{problem}</span>}
+                        {!installed && recoveryCommand && <code className="block whitespace-pre-wrap break-words">{recoveryCommand}</code>}
+                        {installed && permissionNote && <span className="block">{permissionNote}</span>}
+                      </span>
                     </span>
-                  </span>
-                  {installed && <ArrowRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />}
-                </Button>
+                    {installed && <ArrowRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />}
+                  </Button>
+                  {!installed && (
+                    <Button type="button" size="sm" variant="ghost" disabled={agents.isFetching}
+                      onClick={() => {
+                        pane.current?.focus({ preventScroll: true });
+                        void agents.checkAgain();
+                      }}>Check again</Button>
+                  )}
+                </div>
               ))}
             </div>}
             {recoverableDrafts}

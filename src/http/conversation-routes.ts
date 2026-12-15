@@ -32,7 +32,7 @@ export function registerConversationRoutes(
       return c.json({ error: 'Workspace unavailable.' }, 404);
     }
     try {
-      return c.json(await listAgents());
+      return c.json(await listAgents(c.req.query('refresh') === '1'));
     } catch {
       return c.json({ error: 'Could not check which agents are installed. Try again.' }, 503);
     }

@@ -3,7 +3,7 @@ import type { CliStatus, InstalledAgent } from '../cliAvailability.js';
 import { resolveInstalledAgent, withCleanPathEnv } from '../cliAvailability.js';
 import type { Found, Launch, LookupContext, ProbeResult } from './types.js';
 
-function runProbe(launch: Launch, args: string[]): Promise<ProbeResult> {
+export function runProbe(launch: Launch, args: string[]): Promise<ProbeResult> {
   const command = launch.shell ? `"${launch.command}"` : launch.command;
   return new Promise((resolve) => {
     execFile(command, [...launch.args, ...args], {
@@ -13,14 +13,14 @@ function runProbe(launch: Launch, args: string[]): Promise<ProbeResult> {
       killSignal: 'SIGKILL',
       windowsHide: true,
       shell: launch.shell,
-    }, (error, stdout) => {
+    }, (error, stdout, stderr) => {
       const exitCode = error ? (typeof error.code === 'number' ? error.code : null) : 0;
-      resolve({ exitCode, stdout, error: error && exitCode === null ? error.message : undefined });
+      resolve({ exitCode, stdout, stderr, error: error && exitCode === null ? error.message : undefined });
     });
   });
 }
 
-function failed(status: CliStatus): Found {
+export function failed(status: CliStatus): Found {
   return {
     ok: false,
     failure: {
