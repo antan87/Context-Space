@@ -41,7 +41,7 @@ export interface CodeWindowProps {
   sectionProps: SectionProps;
   showToast?: (message: string, type?: 'success' | 'error' | 'info') => void;
   /** Types a line into the AI session; true when one took it. */
-  askAI: (message: string) => Promise<boolean>;
+  askAI: (message: string, onSaved?: () => void) => Promise<boolean>;
   askInCLI?: (path: string, range: LineRange) => void | Promise<unknown>;
   /** How Review and the chat share the screen: side by side, Review alone by choice, or one at a time where they do not fit. */
   chatPlacement: ReviewChatPlacement;
@@ -189,11 +189,11 @@ export default function CodeWindow({ workspaceFile, commitOpen, fileRequestId, a
     };
   }, [open, goBack]);
 
-  const ask = useCallback(async (message: string) => {
+  const ask = useCallback(async (message: string, onSaved?: () => void) => {
     skipFocusReturn.current = true;
     let sent = false;
     try {
-      sent = await askAI(message);
+      sent = await askAI(message, onSaved);
     } finally {
       if (!sent) skipFocusReturn.current = false;
     }

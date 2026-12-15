@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'url';
 import { createInterface } from 'node:readline';
 import updaterPackage from 'electron-updater';
 import { buildContextMenuTemplate } from './lib/context-menu.js';
-import { conversationDraftsReply } from './lib/conversation-drafts.js';
+import { draftsReply } from './lib/conversation-drafts.js';
 import { externalLinkTarget, isAppShellNavigation, isTrustedIpcEvent } from './lib/security.js';
 import { applySpellCheckerPolicy, spellCheckerEnabled } from './lib/spellcheck.js';
 import { configureDesktopUserData } from './lib/upgrade.js';
@@ -135,12 +135,12 @@ function registerDialogIpc() {
   });
 }
 
-function registerConversationDraftIpc() {
-  ipcMain.on('conversation:drafts', (event, workspace, value) => {
+function registerDraftIpc() {
+  ipcMain.on('workspace:drafts', (event, kind, workspace, changes, recoveries) => {
     // Electron replies on the first assignment to returnValue, so assign it once.
     event.returnValue = isTrustedIpcEvent(event, mainWindow, assignedPort)
-      ? conversationDraftsReply(path.join(app.getPath('userData'), 'conversation-drafts'), workspace, value,
-        (code) => diag(`[desktop] Conversation drafts: ${code}`))
+      ? draftsReply(app.getPath('userData'), kind, workspace, changes,
+        (code) => diag(`[desktop] Drafts: ${code}`), recoveries)
       : null;
   });
 }
@@ -489,7 +489,7 @@ function stopBackend() {
 
 app.whenReady().then(() => {
   registerDialogIpc();
-  registerConversationDraftIpc();
+  registerDraftIpc();
   configureAutoUpdater();
   void createWindow();
 });

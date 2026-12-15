@@ -6,8 +6,10 @@ import { safeCopyToClipboard } from '../../lib/clipboard.js';
 import { cn } from '../../lib/utils.js';
 import type { LineRange } from '../board/lineNotes.js';
 import type { RepoFile } from '../workspace-shell/openRequests.js';
+import { LineNoteRecoveryWithoutDiff } from './LineNoteRecovery.js';
 import { DiffErrorBoundary } from './DiffErrorBoundary.js';
 import { PluggableDiffViewer } from './PluggableDiffViewer.js';
+import { prepareReviewDiff } from './reviewDiff.js';
 import type { DiffViewMode } from '../cockpit/cockpitStore.js';
 import { disposeChangesetModelsAfterEditors } from './utils/changesetModelStore.js';
 import { omittedNotice } from './utils/omittedContent.js';
@@ -38,6 +40,8 @@ const sameFile = (a: RepoFile | null | undefined, b: RepoFile | null | undefined
 interface OpenFilePaneProps {
   base: string;
   workspace: string;
+  draftWorkspace: string;
+  legacyDraftWorkspace: string;
   file: OpenFile;
   /** The pane on screen. The others stay mounted, out of sight and out of the keyboard's way, so each keeps its scroll, its line and its place in the change. */
   visible: boolean;
@@ -51,7 +55,7 @@ interface OpenFilePaneProps {
   onNextFile?: () => void;
   onPrevFile?: () => void;
   onOpenDefinition: (repoName: string, filePath: string, line?: number) => void;
-  onAskAI?: (message: string) => Promise<boolean>;
+  onAskAI?: (message: string, onSaved?: () => void) => Promise<boolean>;
   onAskInCLI?: (path: string, range: LineRange) => void | Promise<unknown>;
   showToast?: (message: string, type?: 'success' | 'error' | 'info') => void;
   /** Tells what the file turned out to be: its diff (empty for a file with no change), or null while there is nothing to say. */
@@ -60,8 +64,8 @@ interface OpenFilePaneProps {
 }
 
 /** One open file: reads its diff, shows it (or the file itself when nothing changed), and keeps everything the viewer holds while hidden. */
-export function OpenFilePane({ base, workspace, file, visible, active, version, defaultEditor, viewMode, onToggleViewMode, onNextFile, onPrevFile, onOpenDefinition, onAskAI, onAskInCLI, showToast, onDiff, onRetry }: OpenFilePaneProps) {
-  const [diff, setDiff] = useState<{ target: RepoFile; data: FileDiff } | null>(null);
+export function OpenFilePane({ base, workspace, draftWorkspace, legacyDraftWorkspace, file, visible, active, version, defaultEditor, viewMode, onToggleViewMode, onNextFile, onPrevFile, onOpenDefinition, onAskAI, onAskInCLI, showToast, onDiff, onRetry }: OpenFilePaneProps) {
+  const [diff, setDiff] = useState<{ target: RepoFile; data: FileDiff; revision: string } | null>(null);
   const [error, setError] = useState('');
   const key = fileKey(file.repoName, file.file);
   const reportRef = useRef(onDiff);
@@ -69,18 +73,21 @@ export function OpenFilePane({ base, workspace, file, visible, active, version, 
 
   useEffect(() => {
     if (!active || !visible) return;
-    let cancelled = false;
-    void apiFetch<FileDiff>(`${base}/changes/diff?${new URLSearchParams({ repo: file.repoName, file: file.file })}`)
-      .then((result) => {
-        if (cancelled) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    void apiFetch<FileDiff>(`${base}/changes/diff?${new URLSearchParams({ repo: file.repoName, file: file.file })}`, { signal })
+      .then((result) => prepareReviewDiff(result, signal))
+      .then((loaded) => {
+        if (signal.aborted || !loaded) return;
+        const result = loaded.data;
         perfMark('cs:diff-ready', { panel: 'code', repo: file.repoName, file: file.file });
         setError('');
         const target = { repoName: file.repoName, repoPath: file.repoPath, file: file.file };
-        setDiff((previous) => (previous && sameFile(previous.target, target) && previous.data.diff === result.diff && previous.data.fileContent === result.fileContent && previous.data.originalContent === result.originalContent ? previous : { target, data: result }));
+        setDiff((previous) => (previous && sameFile(previous.target, target) && previous.data.diff === result.diff && previous.data.fileContent === result.fileContent && previous.data.originalContent === result.originalContent ? previous : { target, ...loaded }));
         reportRef.current(key, result.diff ?? '');
       })
-      .catch((failure) => { if (!cancelled) setError(failure instanceof Error ? failure.message : 'Could not open the file.'); });
-    return () => { cancelled = true; };
+      .catch((failure) => { if (!signal.aborted) setError(failure instanceof Error ? failure.message : 'Could not open the file.'); });
+    return () => controller.abort();
   }, [active, visible, base, file.repoName, file.file, file.repoPath, version, key]);
 
   // The editor's models belong to the file; they go when its tab is closed.
@@ -110,6 +117,10 @@ export function OpenFilePane({ base, workspace, file, visible, active, version, 
         <p role="status" className="flex items-center gap-1.5 p-3 text-xs text-muted-foreground"><Loader2 className="size-3 animate-spin" aria-hidden="true" />Opening {fileName}…</p>
       ) : (
         <>
+          {!shown.diff && diff && (
+            <LineNoteRecoveryWithoutDiff workspace={draftWorkspace} legacyWorkspace={legacyDraftWorkspace}
+              file={{ repo: file.repoPath || file.repoName, path: file.file }} revision={diff.revision} />
+          )}
           {notice && <p role="note" className="shrink-0 border-b border-border bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground">{notice}</p>}
           {shown.diff && !shown.diffOmitted && !file.lineNoteId ? (
             <DiffErrorBoundary key={`${workspace}/${file.repoName}/${file.file}`} filePath={file.file} fallbackContent={shown.diff}>
@@ -118,6 +129,9 @@ export function OpenFilePane({ base, workspace, file, visible, active, version, 
                 repoName={file.repoName}
                 repoPath={file.repoPath}
                 patchText={shown.diff}
+                draftWorkspace={draftWorkspace}
+                legacyDraftWorkspace={legacyDraftWorkspace}
+                draftRevision={diff?.revision}
                 fullFileContent={shown.fileContent}
                 fullOriginalContent={shown.originalContent}
                 preExtractedSymbols={shown.symbols}
@@ -131,11 +145,12 @@ export function OpenFilePane({ base, workspace, file, visible, active, version, 
                 onNextFile={onNextFile}
                 onPrevFile={onPrevFile}
                 showToast={showToast}
-                onRequestRefine={async (hunk, feedback) => {
+                onRequestRefine={async (hunk, feedback, onSaved) => {
                   const where = `${file.repoName}/${file.file} at line ${hunk.startLineModified}`;
                   const prompt = [`Regarding ${where}.`, feedback, 'Selected diff hunk:', hunk.patchHeader, ...hunk.lines].join('\n');
-                  if (onAskAI && await onAskAI(prompt)) return;
+                  if (onAskAI && await onAskAI(prompt, onSaved)) return;
                   if (!await safeCopyToClipboard(prompt)) throw new Error('Could not copy the request. Check clipboard permissions.');
+                  onSaved();
                   showToast?.(onAskAI ? 'No AI session is open to take it, so the request is copied. Paste it into a session.' : 'Request copied. Paste it into the CLI chat.', onAskAI ? 'info' : 'success');
                 }}
               />

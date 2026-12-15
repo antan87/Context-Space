@@ -2140,6 +2140,25 @@ describe('Server API Endpoints Unit Tests', () => {
       expect(deleteSpy).not.toHaveBeenCalledWith(path.resolve('/mock/workspaces', 'feat', 'foo'));
     });
 
+    it('returns the deleted workspace creation identity only after delete succeeds', async () => {
+      vi.spyOn(config, 'loadConfig').mockResolvedValue({
+        workspacesDir: '/mock/workspaces',
+      } as any);
+      const workspacePath = path.resolve('/mock/workspaces', 'reports');
+      const manifest = { branchName: 'reports', workspacePath, createdAt: '2026-10-01T00:00:00Z' };
+      vi.spyOn(workspace, 'loadWorkspaceManifest').mockResolvedValue(manifest as any);
+      const remove = vi.spyOn(workspace, 'deleteWorkspace')
+        .mockRejectedValueOnce(new Error('Cannot delete this workspace'))
+        .mockResolvedValueOnce(undefined);
+
+      const failed = await app.request('/api/workspace/reports', { method: 'DELETE' });
+      expect(failed.status).toBe(500);
+      expect(await failed.json()).not.toHaveProperty('deletedWorkspace');
+      const deleted = await app.request('/api/workspace/reports', { method: 'DELETE' });
+      expect(await deleted.json()).toEqual({ success: true, deletedWorkspace: manifest });
+      expect(remove).toHaveBeenLastCalledWith(workspacePath);
+    });
+
     it('POST /api/workspace/:id/repo enforces Git-root validation and canonical containment within devDir', async () => {
       vi.spyOn(config, 'loadConfig').mockResolvedValue({
         devDir: '/mock/dev',

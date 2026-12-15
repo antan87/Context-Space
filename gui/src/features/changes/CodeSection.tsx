@@ -1,3 +1,4 @@
+import { workspaceDraftKeys } from '../../lib/draftStorage.js';
 import { type ReviewOrigin } from './reviewHistory.js';
 import type { LineRange } from '../board/lineNotes.js';
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
@@ -81,7 +82,7 @@ export interface CodeSectionProps {
    * Sends a request about a change to the AI session. Resolves true when it was typed into a session; false when there is
    * none to take it (nothing open, disconnected, or a plain shell), and then the request is copied instead.
    */
-  onAskAI?: (message: string) => Promise<boolean>;
+  onAskAI?: (message: string, onSaved?: () => void) => Promise<boolean>;
   onAskInCLI?: (path: string, range: LineRange) => void | Promise<unknown>;
   /** Back-to-Board control placed at the left of the Review toolbar. */
   backAction?: ReactNode;
@@ -131,6 +132,7 @@ function readTreeWidth(): number {
 export function CodeSection(props: CodeSectionProps) {
   const { ws, active, showToast } = props;
   const workspace = ws.branchName;
+  const { current: draftWorkspace, legacy: legacyDraftWorkspace } = workspaceDraftKeys(ws);
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const base = `/api/workspace/${encodeURIComponent(workspace)}`;
@@ -1284,9 +1286,11 @@ export function CodeSection(props: CodeSectionProps) {
             <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
               {tabs.map((tab) => (
                 <OpenFilePane
-                  key={fileKey(tab.repoName, tab.file)}
+                  key={JSON.stringify([draftWorkspace, tab.repoPath, tab.repoName, tab.file])}
                   base={base}
                   workspace={workspace}
+                  draftWorkspace={draftWorkspace}
+                  legacyDraftWorkspace={legacyDraftWorkspace}
                   file={tab}
                   visible={sameFile(tab, selection) && mainView === 'file'}
                   active={active}

@@ -3,12 +3,14 @@ import { ArrowRight, BookOpen, Ellipsis, Terminal } from 'lucide-react';
 
 import type { ConversationCommand } from '../../../../src/agent/conversation-types.js';
 import { ChatMarkdown } from '../../components/ChatMarkdown.js';
+import { DraftRecovery } from '../../components/DraftRecovery.js';
 import { HarnessIcon } from '../../components/icons/HarnessIcon.js';
 import {
   Button, Composer, IconButton, Menu, MenuItem, MenuPopup, MenuTrigger,
   Popover, PopoverPopup, PopoverTrigger, Select, SelectItem, SelectPopup, SelectTrigger, SelectValue,
 } from '../../design/index.js';
 import { useWorkspaceRepositories } from '../../lib/api/queries.js';
+import { DRAFT_LENGTH_MESSAGE, isDraftRecovery, MAX_DRAFT_LENGTH, withoutDraft, workspaceDraftKeys } from '../../lib/draftStorage.js';
 import { repoName } from '../../lib/status.js';
 import type { Feature } from '../../types.js';
 import { WhereAreWeNotices, WhereAreWeSummary } from '../progress/WhereAreWeStrip.js';
@@ -18,7 +20,7 @@ import { toPromptText } from '../terminal/promptFill.js';
 import { useOpenFileReference } from '../workspace-shell/useOpenFileReference.js';
 import { ConversationPermissionCard } from './ConversationPermissionCard.js';
 import { ConversationQuestionCard, type QuestionAnswerContent, type QuestionAnswerResult } from './ConversationQuestionCard.js';
-import { conversationDraftState, moveConversationDraft, subscribeToDrafts, updateConversationDrafts } from './conversationDrafts.js';
+import { conversationDraftState, moveConversationDraft, restartConversationDraft, subscribeToDrafts, updateConversationDrafts } from './conversationDrafts.js';
 import { streamConversation } from './conversationStream.js';
 import { conversationAvailability, conversationTitle, type ConversationViewState } from './conversationViewState.js';
 
@@ -69,18 +71,20 @@ function CommandList({ commands }: { commands: ConversationCommand[] | null }) {
   );
 }
 
-export function ConversationPane({ workspace, active, onTerminal, incomingDraft, onDraftSeen }: {
+export function ConversationPane({ workspace, active, onTerminal, incomingDraft: queuedDraft, onDraftSeen }: {
   workspace: Feature;
   active: boolean;
   onTerminal: () => void;
-  incomingDraft?: { id: string; text: string };
-  onDraftSeen: (id: string) => void;
+  incomingDraft?: { id: string; text: string; workspaceKey?: string };
+  onDraftSeen: (id: string, saved: boolean) => void;
 }) {
   const path = `/api/workspace/${encodeURIComponent(workspace.branchName)}/conversation`;
-  const workspaceKey = workspace.workspacePath || workspace.branchName;
+  const { current: workspaceKey, legacy: legacyKey } = workspaceDraftKeys(workspace);
+  const incomingDraft = queuedDraft?.workspaceKey === workspaceKey ? queuedDraft : undefined;
   const [view, setView] = useState<ConversationViewState & { known: boolean }>({ snapshot: null, connection: 'connecting', known: false });
   const [picker, setPicker] = useState<{ previous: string }>();
   const { drafts, saved } = useSyncExternalStore(subscribeToDrafts, () => conversationDraftState(workspaceKey));
+  const legacy = useSyncExternalStore(subscribeToDrafts, () => conversationDraftState(legacyKey));
   const draftSeen = useRef<string>(undefined);
   const [pending, setPending] = useState(false);
   const request = useRef(false);
@@ -118,13 +122,20 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
   const fillPrompt = (text: string) => {
     const data = toPromptText(text);
     if (!data || connection !== 'open' || !snapshot || ended || selecting) return false;
-    updateConversationDrafts(workspaceKey, (current) => ({
-      ...current,
-      [draftKey]: {
-        text: current[draftKey]?.text ? `${current[draftKey].text}\n\n${data}` : data,
-        recipient: name,
-      },
-    }));
+    let tooLong = false;
+    updateConversationDrafts(workspaceKey, (current) => {
+      const previous = current[draftKey]?.text;
+      const nextText = previous ? `${previous}\n\n${data}` : data;
+      if (nextText.length > MAX_DRAFT_LENGTH) {
+        tooLong = true;
+        return current;
+      }
+      return { ...current, [draftKey]: { text: nextText, recipient: name } };
+    });
+    if (tooLong) {
+      setError(DRAFT_LENGTH_MESSAGE);
+      return false;
+    }
     requestAnimationFrame(() => composer.current?.focus({ preventScroll: true }));
     return true;
   };
@@ -140,6 +151,11 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
   });
 
   function editDraft(text: string) {
+    if (text.length > MAX_DRAFT_LENGTH) {
+      setError(DRAFT_LENGTH_MESSAGE);
+      return;
+    }
+    if (error === DRAFT_LENGTH_MESSAGE) setError('');
     updateConversationDrafts(workspaceKey, (current) => {
       const next = { ...current };
       if (text) next[draftKey] = { text, recipient: draftKey === 'unassigned' ? undefined : name };
@@ -151,17 +167,24 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
   useEffect(() => {
     if (!active || !incomingDraft || !known || incomingDraft.id === draftSeen.current) return;
     draftSeen.current = incomingDraft.id;
-    updateConversationDrafts(workspaceKey, (current) => {
+    let tooLong = false;
+    const persisted = updateConversationDrafts(workspaceKey, (current) => {
       const previous = current[draftKey]?.text;
+      const text = previous ? `${previous}\n\n${incomingDraft.text}` : incomingDraft.text;
+      if (text.length > MAX_DRAFT_LENGTH) {
+        tooLong = true;
+        return current;
+      }
       return {
         ...current,
         [draftKey]: {
-          text: previous ? `${previous}\n\n${incomingDraft.text}` : incomingDraft.text,
+          text,
           recipient: draftKey === 'unassigned' ? undefined : name,
         },
       };
     });
-    onDraftSeen(incomingDraft.id);
+    if (tooLong) setError(DRAFT_LENGTH_MESSAGE);
+    onDraftSeen(incomingDraft.id, persisted && !tooLong);
     requestAnimationFrame(() => {
       if (document.activeElement === document.body && composer.current?.getClientRects().length) {
         composer.current.focus({ preventScroll: true });
@@ -282,30 +305,50 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
   function send(event: FormEvent) {
     event.preventDefault();
     if (!canSend || pending || !draft.trim()) return;
+    const sent = drafts[draftKey];
     const text = draft;
     const target = snapshot?.agent;
     follow.current = true;
     void act({ action: 'send', text }, () => {
       if (target) replyRef.current?.(target);
-      updateConversationDrafts(workspaceKey, (current) => {
-        if (current[draftKey]?.text !== text) return current;
-        const next = { ...current };
-        delete next[draftKey];
-        return next;
-      });
+      updateConversationDrafts(workspaceKey, (current) => withoutDraft(current, draftKey, sent));
     });
   }
 
-  const recovery = Object.entries(drafts).filter(([id]) => id !== draftKey || ended);
-  function recover(id: string) {
-    updateConversationDrafts(workspaceKey, (current) => moveConversationDraft(current, id, draftKey, name));
+  function recover(source: string, id: string, text: string) {
+    if ((draft ? draft.length + 2 : 0) + text.length > MAX_DRAFT_LENGTH) {
+      setError(DRAFT_LENGTH_MESSAGE);
+      return;
+    }
+    if (source === workspaceKey) {
+      updateConversationDrafts(workspaceKey, (current) => moveConversationDraft(current, id, draftKey, name));
+      return;
+    }
+    const original = legacy.drafts[id];
+    const persisted = updateConversationDrafts(workspaceKey, (current) => ({
+      ...current,
+      [draftKey]: { text: current[draftKey]?.text ? `${current[draftKey].text}\n\n${text}` : text, recipient: name },
+    }));
+    if (persisted) updateConversationDrafts(source, (current) => withoutDraft(current, id, original));
   }
-  const recoverableDrafts = recovery.map(([id, { text, recipient }]) => (
-    <details key={id} className="rounded-card border border-border px-3 py-2 text-sm" open={ended}>
-      <summary>{recipient ? `Unsent draft for ${recipient}` : 'Unsent question'}</summary>
+  const recoverableDrafts = [
+    ...Object.entries(drafts).filter(([id]) => !isDraftRecovery(id) && (id !== draftKey || ended))
+      .map(([id, value]) => ({ source: workspaceKey, id, ...value })),
+    ...Object.entries(legacy.drafts).map(([id, value]) => ({ source: legacyKey, id, ...value })),
+  ].map(({ source, id, text, recipient }) => (
+    <details key={JSON.stringify([source, id])} className="rounded-card border border-border px-3 py-2 text-sm" open={ended}>
+      <summary>{recipient ? `Unsent draft for ${recipient}` : 'Unsent question'}{source === legacyKey ? ' (earlier workspace)' : ''}</summary>
       <p className="mt-2 whitespace-pre-wrap break-words">{text}</p>
-      {canSend && !selecting && <Button type="button" size="sm" variant="outline" onClick={() => recover(id)}>Use in this conversation</Button>}
+      {snapshot && !ended && !selecting && <Button type="button" size="sm" variant="outline" onClick={() => recover(source, id, text)}>Use in this conversation</Button>}
     </details>
+  ));
+  const earlierMessages = Object.entries(drafts).filter(([id]) => isDraftRecovery(id)).map(([id, earlier]) => (
+    <DraftRecovery key={id} label="Your earlier unsent message" text={earlier.text}
+      restoreBlocked={draft ? 'Clear the message box to restore the earlier draft' : undefined}
+      restore={() => updateConversationDrafts(workspaceKey, (current) =>
+        current[draftKey] || current[id] !== earlier ? current : moveConversationDraft(current, id, draftKey, name))}
+      discard={() => updateConversationDrafts(workspaceKey, (current) => withoutDraft(current, id, earlier))}
+      copyError="Could not copy the message." />
   ));
 
   return (
@@ -355,7 +398,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
             {showWaitingQuestion && (
               <div className="space-y-1.5">
                 <label htmlFor={draftInputId} className="block text-xs font-medium text-muted-foreground">Your question</label>
-                <Composer id={draftInputId} ref={composer} value={draft} onChange={editDraft} maxLength={100_000}
+                <Composer id={draftInputId} ref={composer} value={draft} onChange={editDraft}
                   data-conversation-composer="" aria-label="Draft for a new conversation" aria-describedby={draftHintId}
                   placeholder="Your unsent question" rows={3} className="min-h-24" />
                 <p id={draftHintId} className="text-xs text-muted-foreground">
@@ -371,7 +414,9 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
                   onClick={() => void act({ action: 'start', agent: id, id: picker?.previous ?? null }, (result) => {
                     if (typeof result?.id === 'string') {
                       const conversationId = result.id;
-                      updateConversationDrafts(workspaceKey, (current) => moveConversationDraft(current, 'unassigned', conversationId, agentName[id]));
+                      updateConversationDrafts(workspaceKey, (current) => (!snapshot || ended)
+                        ? restartConversationDraft(current, conversationId, agentName[id], snapshot?.id)
+                        : moveConversationDraft(current, 'unassigned', conversationId, agentName[id]));
                     }
                     setPicker(undefined);
                     follow.current = true;
@@ -386,6 +431,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
               ))}
             </div>
             {recoverableDrafts}
+            {earlierMessages}
             {choosing && <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => setPicker(undefined)}>Back</Button>}
           </div>
         </div>
@@ -445,18 +491,20 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
                 </p>
               )}
               {recoverableDrafts}
+              {(!snapshot || ended) && earlierMessages}
               {connection === 'open' && snapshot?.status === 'stopping' && <p role="status" className="text-xs text-muted-foreground">Stopping {name}…</p>}
             </div>
           </div>
           {snapshot && !ended && (
             <form className="shrink-0 px-4 pb-4" onSubmit={send} aria-label="Send a message">
               <div className="mx-auto max-w-[72ch]">
+                {earlierMessages.length > 0 && <div className="mb-1 max-h-36 overflow-auto">{earlierMessages}</div>}
                 <div className="mb-1 flex flex-wrap items-center justify-between gap-x-2">
                   <p className="text-xs text-muted-foreground">Memory · {snapshot.memoryTokens === null ? 'Unknown' : `${snapshot.memoryTokens.toLocaleString()} tokens`}</p>
                   <CommandList commands={snapshot.commands} />
                 </div>
                 <div className="rounded-card border border-border bg-background px-2 py-1">
-                  <Composer ref={composer} value={draft} onChange={editDraft} maxLength={100_000}
+                  <Composer ref={composer} value={draft} onChange={editDraft}
                     data-conversation-composer="" aria-label="Message" placeholder={`Write to ${name}`}
                     aria-describedby={connection === 'open' && snapshot?.status === 'working' ? workingStatusId : undefined}
                     rows={2} className="min-h-12 resize-none border-0 px-2 py-1.5 focus-visible:ring-2 focus-visible:ring-ring"
@@ -490,7 +538,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
         </>
       )}
       {connection === 'offline' && <p role="status" className="shrink-0 px-4 pb-2 text-xs text-muted-foreground">Conversation disconnected. Reconnecting…</p>}
-      {!saved && <p role="alert" className="px-4 pb-2 text-xs text-destructive">The app could not save this draft for restart.</p>}
+      {(!saved || !legacy.saved) && <p role="alert" className="px-4 pb-2 text-xs text-destructive">The app could not save this draft for restart.</p>}
       {error && <p role="alert" className="shrink-0 break-words px-4 pb-2 text-xs text-destructive">{error}</p>}
     </section>
   );

@@ -161,6 +161,7 @@ const READER_SPECS = [
 const CODE_WINDOW_SPECS = [
   'e2e/board-code-window.spec.ts',
   'e2e/review-beside-chat.spec.ts',
+  'e2e/unsent-drafts.spec.ts',
   'e2e/board-review-page.spec.ts',
   'e2e/board-commits.spec.ts',
   'e2e/board-commit-list.spec.ts',

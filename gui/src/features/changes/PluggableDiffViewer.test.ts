@@ -109,7 +109,7 @@ describe('PluggableDiffViewer & Diff Adapters', () => {
     expect(plain).not.toContain('Ask AI');
     const withRefine = renderToStaticMarkup(createElement(PluggableDiffViewer, {
       filePath: 'src/index.ts', repoName: 'nexusflow', patchText: samplePatch,
-      onRequestRefine: () => undefined, onPrevFile: () => undefined,
+      draftWorkspace: '/workspace', draftRevision: 'test-revision', onRequestRefine: () => undefined, onPrevFile: () => undefined,
     }));
     expect(withRefine).toContain('Ask AI');
     // At the first change, the previous button goes to the previous file instead of doing nothing.

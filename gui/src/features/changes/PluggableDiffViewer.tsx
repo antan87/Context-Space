@@ -17,7 +17,8 @@ import {
   MoreHorizontal,
 } from 'lucide-react';
 import { cn } from '../../lib/utils.js';
-import { Menu, MenuCheckboxItem, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from '../../components/ui/menu.js';
+import { Button, Composer, Dialog, DialogDescription, DialogPopup, DialogTitle, IconButton, Menu, MenuCheckboxItem, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from '../../design/index.js';
+import { DRAFT_LENGTH_MESSAGE, MAX_DRAFT_LENGTH } from '../../lib/draftStorage.js';
 import type { DiffViewMode, DiffHunkAction } from './types.js';
 import {
   parseUnifiedDiff,
@@ -32,10 +33,16 @@ import { FallbackDiffAdapter } from './adapters/FallbackDiffAdapter.js';
 import { openInVsCodeAtLine, getEditorLabel } from './adapters/ExternalDiffLauncher.js';
 import { ChangesetSymbolNavigator } from './ChangesetSymbolNavigator.js';
 import {
+  clearSentLineNoteDraft, describeNote, earlierLineNoteDrafts, editLineNoteDraft, lineNoteAnchor, lineNoteDraftKey,
+  partitionLineNoteDrafts, restoreLineNoteDraft, useLineNoteDrafts, type LineNoteAnchor,
+} from './lineNoteDrafts.js';
+import {
   globalChangesetSymbolIndex,
   type ChangesetSymbol,
   type RawAstSymbol,
 } from './utils/changesetSymbolIndex.js';
+
+import { LineNoteRecovery } from './LineNoteRecovery.js';
 
 const MonacoDiffAdapter = lazy(() => import('./adapters/MonacoDiffAdapter.js').then((module) => ({ default: module.MonacoDiffAdapter })));
 
@@ -44,6 +51,9 @@ export interface PluggableDiffViewerProps {
   repoName: string;
   repoPath?: string;
   patchText: string;
+  draftWorkspace?: string;
+  legacyDraftWorkspace?: string;
+  draftRevision?: string;
   fullFileContent?: string;
   fullOriginalContent?: string;
   defaultEditor?: string | null;
@@ -54,7 +64,7 @@ export interface PluggableDiffViewerProps {
   onToggleViewMode?: () => void;
   showToast?: (message: string, type?: 'success' | 'error' | 'info') => void;
   onHunkAction?: (action: DiffHunkAction) => Promise<void> | void;
-  onRequestRefine?: (action: DiffHunkAction, feedback: string) => Promise<void> | void;
+  onRequestRefine?: (action: DiffHunkAction, feedback: string, onSaved: () => void) => Promise<void> | void;
   onOpenFile?: (repoName: string, filePath: string, line?: number) => void;
   onSelectSymbol?: (symbol: ChangesetSymbol) => void;
   onNextFile?: () => void;
@@ -67,6 +77,9 @@ export const PluggableDiffViewer: React.FC<PluggableDiffViewerProps> = ({
   repoName,
   repoPath = '',
   patchText,
+  draftWorkspace = '',
+  legacyDraftWorkspace = '',
+  draftRevision,
   fullFileContent,
   fullOriginalContent,
   defaultEditor,
@@ -92,8 +105,8 @@ export const PluggableDiffViewer: React.FC<PluggableDiffViewerProps> = ({
   const [engine, setEngine] = useState<'monaco' | 'fallback'>('monaco');
   const [activeHunkIndex, setActiveHunkIndex] = useState(0);
   const [hunkStates, setHunkStates] = useState<Record<string, 'accepted' | 'rejected' | 'refining'>>({});
-  const [refineModalOpen, setRefineModalOpen] = useState(false);
-  const [refineFeedback, setRefineFeedback] = useState('');
+  const [refineTarget, setRefineTarget] = useState<LineNoteAnchor | null>(null);
+  const [sendingNote, setSendingNote] = useState<LineNoteAnchor | null>(null);
   const [symbolsOpen, setSymbolsOpen] = useState(false);
   const [realTargetLine, setRealTargetLine] = useState<number | undefined>(initialTargetLine);
   const [realTargetOrigLine, setRealTargetOrigLine] = useState<number | undefined>(undefined);
@@ -104,7 +117,30 @@ export const PluggableDiffViewer: React.FC<PluggableDiffViewerProps> = ({
   // Parse diff into original and modified buffers and hunk metadata
   const parsed = useMemo(() => parseUnifiedDiff(patchText), [patchText]);
   const hunks = parsed.hunks;
-  const currentHunk = hunks[activeHunkIndex] || null;
+  const currentHunk = hunks[activeHunkIndex] ?? hunks[0] ?? null;
+  const draftFile = { repo: repoPath || repoName, path: filePath };
+  const draftState = useLineNoteDrafts(draftWorkspace);
+  const legacyState = useLineNoteDrafts(legacyDraftWorkspace);
+  const draftUnsaved = !draftState.saved || !legacyState.saved;
+  const anchors = draftRevision ? hunks.map((hunk) => lineNoteAnchor(draftFile, draftRevision, hunk)) : [];
+  const activeAnchor = currentHunk && anchors[currentHunk.hunkIndex];
+  const refineKey = refineTarget && lineNoteDraftKey(refineTarget);
+  const refineIndex = refineKey ? anchors.findIndex((anchor) => lineNoteDraftKey(anchor) === refineKey) : -1;
+  const refineDraft = refineKey ? draftState.drafts[refineKey] : undefined;
+  const refineFeedback = refineDraft?.text ?? '';
+  const fileDrafts = partitionLineNoteDrafts(draftState.drafts, draftFile, draftRevision ?? '');
+  const legacyDrafts = partitionLineNoteDrafts(legacyState.drafts, draftFile, '');
+  const earlierNotes = earlierLineNoteDrafts(draftState.drafts, draftFile);
+  const recovery = [
+    ...earlierNotes.map(([key, draft]) => ({
+      key, draft, source: draftWorkspace,
+      target: anchors.find((anchor) => lineNoteDraftKey(anchor) === lineNoteDraftKey(draft.anchor)) ?? activeAnchor,
+    })),
+    ...fileDrafts.older.map((draft) => ({ key: lineNoteDraftKey(draft.anchor), draft, source: draftWorkspace, target: activeAnchor })),
+    ...[...legacyDrafts.current, ...legacyDrafts.older].map((draft) => ({
+      key: lineNoteDraftKey(draft.anchor), draft, source: legacyDraftWorkspace, target: activeAnchor,
+    })),
+  ];
 
   // Index symbols of this file in the global changeset symbol index
   const [fileSymbols, setFileSymbols] = useState<ChangesetSymbol[]>([]);
@@ -234,23 +270,27 @@ export const PluggableDiffViewer: React.FC<PluggableDiffViewerProps> = ({
   }, [currentHunk, activeHunkIndex, showToast, onHunkAction, handleNextHunk]);
 
   const askButton = useRef<HTMLButtonElement>(null);
-  /** Closing the form gives the keyboard back to the button that opened it (and does nothing if the window has closed meanwhile). */
-  const closeRefineModal = () => {
-    setRefineModalOpen(false);
-    requestAnimationFrame(() => askButton.current?.focus({ preventScroll: true }));
+  const noteOpener = useRef<HTMLButtonElement>(null);
+  const noteInput = useRef<HTMLTextAreaElement>(null);
+  const [noteTooLong, setNoteTooLong] = useState(false);
+  const openRefineModal = (anchor: LineNoteAnchor, opener: HTMLButtonElement) => {
+    noteOpener.current = opener;
+    setNoteTooLong(false);
+    setRefineTarget(anchor);
   };
-  const handleOpenRefineModal = () => {
-    setRefineFeedback('');
-    setRefineModalOpen(true);
-  };
-
+  const closeRefineModal = () => setRefineTarget(null);
   const handleConfirmRefine = async () => {
-    if (!currentHunk || !refineFeedback.trim() || !onRequestRefine) return;
+    const hunk = hunks[refineIndex];
+    if (!refineTarget || !hunk || !refineDraft?.text.trim() || !onRequestRefine || sendingNote) return;
+    setSendingNote(refineTarget);
     try {
-      await onRequestRefine({ ...currentHunk, type: 'refine' }, refineFeedback.trim());
-      closeRefineModal();
+      await onRequestRefine({ ...hunk, type: 'refine' }, refineDraft.text.trim(),
+        () => clearSentLineNoteDraft(draftWorkspace, refineDraft));
+      setRefineTarget((current) => current === refineTarget ? null : current);
     } catch (error) {
       showToast?.(error instanceof Error ? error.message : 'Could not send the request.', 'error');
+    } finally {
+      setSendingNote(null);
     }
   };
 
@@ -397,10 +437,11 @@ export const PluggableDiffViewer: React.FC<PluggableDiffViewerProps> = ({
           <span className="px-1.5 text-muted-foreground">No changed lines to show</span>
         )}
         <div className="ml-auto flex shrink-0 items-center gap-0.5">
-          {onRequestRefine && currentHunk && (
-            <button ref={askButton} type="button" className={toolbarButton} onClick={handleOpenRefineModal} title="Ask the AI to change this part">
+          {onRequestRefine && activeAnchor && (
+            <Button ref={askButton} type="button" size="sm" variant="ghost" className={toolbarButton}
+              onClick={(event) => openRefineModal(activeAnchor, event.currentTarget)} aria-label="Ask AI" title="Ask the AI to change this part">
               <MessageSquare className="size-3.5" /><span className="hidden md:inline">Ask AI</span>
-            </button>
+            </Button>
           )}
           <button type="button" className={cn(toolbarButton, viewMode === 'side-by-side' && 'bg-accent text-foreground')} onClick={toggleViewMode}
             aria-pressed={viewMode === 'side-by-side'} aria-label="Side by side" title={viewMode === 'side-by-side' ? 'Show the change inline' : 'Show the change side by side'}>
@@ -455,6 +496,38 @@ export const PluggableDiffViewer: React.FC<PluggableDiffViewerProps> = ({
         </div>
       )}
 
+      {draftUnsaved && !refineTarget && <p role="status" className="shrink-0 px-2 py-1 text-xs">The draft change could not be saved for restart.</p>}
+      {onRequestRefine && draftRevision && (fileDrafts.current.length > 0 || recovery.length > 0) && (
+        <div className="shrink-0 max-h-36 overflow-y-auto">
+          {fileDrafts.current.map(({ anchor }) => {
+            const key = lineNoteDraftKey(anchor);
+            const index = anchors.findIndex((candidate) => lineNoteDraftKey(candidate) === key);
+            if (index < 0) return null;
+            return (
+              <div key={key} className="flex flex-wrap items-center gap-x-2 border-b border-border px-2 py-1 text-xs">
+                <p className="min-w-0 break-all">{describeNote(anchor)}</p>
+                <Button type="button" size="sm" variant="ghost" onClick={(event) => {
+                  handleSelectHunk(index);
+                  openRefineModal(anchor, event.currentTarget);
+                }}>Resume</Button>
+              </div>
+            );
+          })}
+          {recovery.map(({ key, draft, source, target }) => (
+            <LineNoteRecovery key={JSON.stringify([source, key])} entryKey={key} workspace={source} draft={draft}
+              legacy={source !== draftWorkspace}
+              restoreBlocked={Boolean(target && draftState.drafts[lineNoteDraftKey(target)])}
+              restore={target ? (opener) => {
+                if (draft.text.length > MAX_DRAFT_LENGTH) showToast?.(DRAFT_LENGTH_MESSAGE, 'error');
+                else if (restoreLineNoteDraft(draftWorkspace, draft.anchor, target, source, key)) {
+                  if (target !== activeAnchor) handleSelectHunk(anchors.indexOf(target));
+                  openRefineModal(target, opener);
+                }
+              } : undefined} />
+          ))}
+        </div>
+      )}
+
       {/* ─── CENTER DIFF CANVAS ──────────────────────────────────────────────── */}
       <div className={cn(fillContainer ? 'flex min-h-0 flex-1 flex-col' : 'p-2')}>
         {engine === 'monaco' ? (
@@ -492,58 +565,51 @@ export const PluggableDiffViewer: React.FC<PluggableDiffViewerProps> = ({
       </div>
 
       {/* ─── REFINE PROMPT MODAL ────────────────────────────────────────────── */}
-      {refineModalOpen && (
-        <div role="dialog" aria-modal="true" aria-label="Ask AI about this change" onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); closeRefineModal(); } }} className="fixed inset-0 z-[120] flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in">
-          <div className="w-full max-w-md rounded-xl border border-border bg-card p-4 shadow-2xl space-y-3">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <MessageSquare size={16} className="text-primary" />
-                <h3 className="text-xs font-bold text-foreground">
-                  Ask AI about change {activeHunkIndex + 1} in {filePath.split('/').at(-1)}
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={closeRefineModal}
-                className="p-1 rounded text-muted-foreground hover:text-foreground hover:bg-accent"
-              >
-                <X size={14} />
-              </button>
-            </div>
-
-            <p className="text-[11px] text-muted-foreground">
-              Say what this part should do. It goes to your AI session; with none open, it is copied for you to paste.
+      <Dialog open={Boolean(refineTarget && refineIndex >= 0)} onOpenChange={(open) => { if (!open) closeRefineModal(); }}>
+        <DialogPopup className="max-w-md space-y-3 bg-card p-4" showCloseButton={false} bottomStickOnMobile={false}
+          initialFocus={noteInput} finalFocus={() => noteOpener.current?.isConnected ? noteOpener.current : askButton.current}>
+          <div className="flex items-center justify-between">
+            <DialogTitle className="sr-only">Ask AI about this change</DialogTitle>
+            <p className="flex items-center gap-2 text-sm font-semibold">
+              <MessageSquare size={16} className="text-primary" />
+              Ask AI about change {refineIndex + 1} in {filePath.split('/').at(-1)}
             </p>
-
-            <textarea
-              value={refineFeedback}
-              onChange={(e) => setRefineFeedback(e.target.value)}
-              placeholder="e.g. Ensure null safety when calculating vacation debt..."
-              rows={3}
-              autoFocus
-              className="w-full rounded-lg border border-border bg-background px-3 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-hidden focus:ring-1 focus:ring-primary resize-none"
-            />
-
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-border/60">
-              <button
-                type="button"
-                onClick={closeRefineModal}
-                className="px-3 py-1 text-xs text-muted-foreground hover:text-foreground hover:bg-accent rounded-lg"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={!refineFeedback.trim()}
-                onClick={() => void handleConfirmRefine()}
-                className="px-3 py-1 text-xs font-semibold text-primary-foreground bg-primary hover:bg-primary/90 disabled:opacity-50 rounded-lg transition-colors"
-              >
-                Send to AI
-              </button>
-            </div>
+            <IconButton label="Close note" icon={<X size={14} />} onClick={closeRefineModal} />
           </div>
-        </div>
-      )}
+          <DialogDescription className="text-xs">
+            Say what this part should do. It goes to your AI session; with none open, it is copied for you to paste.
+          </DialogDescription>
+          <Composer
+            ref={noteInput}
+            value={refineFeedback}
+            onChange={(text) => {
+              setNoteTooLong(text.length > MAX_DRAFT_LENGTH);
+              if (refineTarget && text.length <= MAX_DRAFT_LENGTH) editLineNoteDraft(draftWorkspace, refineTarget, text);
+            }}
+            aria-label="Say what this part should do"
+            placeholder="e.g. Ensure null safety when calculating vacation debt..."
+            rows={3}
+            disabled={Boolean(sendingNote)}
+            className="min-h-0 resize-none"
+          />
+          {refineTarget && earlierNotes.filter(([, draft]) => lineNoteDraftKey(draft.anchor) === refineKey)
+            .map(([key, draft]) => <LineNoteRecovery key={key} entryKey={key} workspace={draftWorkspace} draft={draft}
+              restoreBlocked={Boolean(refineDraft) || Boolean(sendingNote)}
+              restore={() => {
+                if (draft.text.length > MAX_DRAFT_LENGTH) showToast?.(DRAFT_LENGTH_MESSAGE, 'error');
+                else restoreLineNoteDraft(draftWorkspace, draft.anchor, refineTarget, draftWorkspace, key);
+              }} />)}
+          {noteTooLong && <p role="alert" className="text-xs">{DRAFT_LENGTH_MESSAGE}</p>}
+          {draftUnsaved && <p role="status" className="text-xs text-muted-foreground">
+            The draft change could not be saved for restart.
+          </p>}
+          <div className="flex items-center justify-end gap-2 border-t border-border/60 pt-2">
+            <Button type="button" size="sm" variant="ghost" onClick={closeRefineModal}>Cancel</Button>
+            <Button type="button" size="sm" disabled={!refineFeedback.trim() || Boolean(sendingNote)}
+              onClick={() => void handleConfirmRefine()}>Send to AI</Button>
+          </div>
+        </DialogPopup>
+      </Dialog>
     </div>
   );
 };

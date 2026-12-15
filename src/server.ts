@@ -1673,12 +1673,18 @@ app.delete('/api/workspace/:id', async (c) => {
     const workspacePath = resolveWorkspacePath(config.workspacesDir, id);
 
     const cwd = await fs.realpath(workspacePath).catch(() => workspacePath);
-    await conversations.whileClosingWorkspace(cwd, async () => {
+    const deletedWorkspace = await conversations.whileClosingWorkspace(cwd, async () => {
+      const feature = await loadWorkspaceManifest(workspacePath);
       await conversations.endWorkspace(cwd);
       await deleteWorkspace(workspacePath);
       await conversations.endWorkspace(cwd, true);
+      return {
+        workspacePath: feature?.workspacePath || workspacePath,
+        branchName: feature?.branchName || id,
+        createdAt: feature?.createdAt,
+      };
     });
-    return c.json({ success: true });
+    return c.json({ success: true, deletedWorkspace });
   } catch (error) {
     return errorResponse(c, error);
   }

@@ -224,15 +224,31 @@ test('Escape dismisses each conversation popup and keeps Review usable', async (
   }
 });
 
-test('a crashed agent leaves one ended notice, stopped activity and a direct restart', async ({ page }) => {
+test('a crashed agent leaves one ended notice and recovers the unsent draft when restarted', async ({ page }) => {
   await startConversation(page);
-  await messageFor(page).fill('End the conversation');
+  const message = messageFor(page);
+  await message.fill('End the conversation');
+  let allowSend!: () => void;
+  const sending = new Promise<void>((resolve) => { allowSend = resolve; });
+  await page.route('**/api/workspace/demo/conversation', async (request) => {
+    if (request.request().method() === 'POST' && request.request().postDataJSON().action === 'send') await sending;
+    return request.fallback();
+  });
   const conversation = conversationFor(page);
   await conversation.getByRole('button', { name: 'Send' }).click();
+  try {
+    await message.fill('Still typing when the agent stopped');
+  } finally {
+    allowSend();
+  }
   await expect(conversation.getByText('Stopped', { exact: true })).toBeVisible();
   await expect(conversation.getByText('This conversation ended.', { exact: true })).toHaveCount(1);
+  await page.reload();
+  await expect(conversation.getByText('Still typing when the agent stopped', { exact: true })).toBeVisible();
   await conversation.getByRole('button', { name: 'New conversation', exact: true }).click();
   await expect(conversation.getByRole('button', { name: 'Start Codex conversation' })).toBeVisible();
+  await conversation.getByRole('button', { name: 'Start Claude conversation' }).click();
+  await expect(message).toHaveValue('Still typing when the agent stopped');
 });
 
 test('disconnecting the feed no longer says the agent is working', async ({ page }) => {

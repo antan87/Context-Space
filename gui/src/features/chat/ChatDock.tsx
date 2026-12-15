@@ -1,3 +1,4 @@
+import { workspaceDraftKeys } from '../../lib/draftStorage.js';
 import { TerminalWorkspace } from '../terminal/TerminalWorkspace.js';
 import { useState, useRef, useCallback, useMemo, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -310,8 +311,8 @@ export function ChatDock({ workspaces }: ChatDockProps) {
                 </div>}
                 {!ws ? <div role="status" className="space-y-2 p-4 text-xs text-muted-foreground"><p>This workspace is unavailable. It may have been removed or is still loading.</p><Button size="xs" variant="outline" onClick={() => removeTab(branchName)}>Close unavailable tab</Button></div> : <>
                   <div className={cn('min-h-0 flex-1', terminal && 'hidden')}>
-                    <ConversationPane workspace={ws} active={onScreen && shown && !terminal} onTerminal={() => setMode(branchName, 'cli')}
-                      incomingDraft={drafts[branchName]} onDraftSeen={(id) => consumeDraft(branchName, id)} />
+                    <ConversationPane key={workspaceDraftKeys(ws).current} workspace={ws} active={onScreen && shown && !terminal} onTerminal={() => setMode(branchName, 'cli')}
+                      incomingDraft={drafts[branchName]} onDraftSeen={(id, saved) => consumeDraft(branchName, id, saved)} />
                   </div>
                   {terminals.includes(branchName) && <div className={cn('min-h-0 flex-1 flex-col', terminal ? 'flex' : 'hidden')}>
                     <div className="flex shrink-0 justify-end border-b border-border px-2">

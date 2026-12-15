@@ -1,3 +1,5 @@
+import { createDraftStore, MAX_DRAFT_LENGTH } from '../../lib/draftStorage.js';
+
 export interface ConversationDraft {
   text: string;
   recipient?: string;
@@ -5,73 +7,33 @@ export interface ConversationDraft {
 
 export type ConversationDrafts = Record<string, ConversationDraft>;
 
-const keyFor = (workspace: string) => `contextspace:conversation-drafts:${workspace}`;
-
-function readConversationDrafts(workspace: string): ConversationDrafts {
-  try {
-    const raw = sessionStorage.getItem(keyFor(workspace))
-      ?? window.contextspaceBridge?.conversationDrafts?.read(workspace);
-    return raw ? JSON.parse(raw) as ConversationDrafts : {};
-  } catch {
-    return {};
-  }
-}
-
-function storeConversationDrafts(workspace: string, drafts: ConversationDrafts): boolean {
-  const raw = JSON.stringify(drafts);
-  const desktop = window.contextspaceBridge?.conversationDrafts;
-  try {
-    if (desktop?.write(workspace, raw)) {
-      sessionStorage.removeItem(keyFor(workspace));
-      return true;
-    }
-    sessionStorage.setItem(keyFor(workspace), raw);
-    return !desktop;
-  } catch {
-    return false;
-  }
-}
-
-interface DraftState {
-  drafts: ConversationDrafts;
-  saved: boolean;
-}
-
-const workspaces = new Map<string, DraftState>();
-const listeners = new Set<() => void>();
-
-export function subscribeToDrafts(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
-}
-
-export function conversationDraftState(workspace: string): DraftState {
-  let state = workspaces.get(workspace);
-  if (!state) {
-    state = { drafts: readConversationDrafts(workspace), saved: true };
-    workspaces.set(workspace, state);
-  }
-  return state;
-}
+export const {
+  state: conversationDraftState,
+  subscribe: subscribeToDrafts,
+  update: updateConversationDrafts,
+  drop: dropConversationDrafts,
+} = createDraftStore<ConversationDraft>('conversation');
 
 export function moveConversationDraft(
   current: ConversationDrafts, from: string, to: string, recipient?: string,
 ): ConversationDrafts {
   const saved = current[from];
   if (!saved?.text || from === to) return current;
-  const next = { ...current };
-  delete next[from];
   const previous = current[to]?.text;
-  next[to] = { text: previous ? `${previous}\n\n${saved.text}` : saved.text, recipient };
+  const text = previous ? `${previous}\n\n${saved.text}` : saved.text;
+  if (text.length > MAX_DRAFT_LENGTH) return current;
+  const next = { ...current, [to]: { text, recipient } };
+  delete next[from];
   return next;
 }
 
-export function updateConversationDrafts(
-  workspace: string, update: (current: ConversationDrafts) => ConversationDrafts,
-): void {
-  const { drafts } = conversationDraftState(workspace);
-  const next = update(drafts);
-  if (next === drafts) return;
-  workspaces.set(workspace, { drafts: next, saved: storeConversationDrafts(workspace, next) });
-  for (const listener of listeners) listener();
+/** A restart can reuse the ended conversation's draft when it keeps the recipient. */
+export function restartConversationDraft(
+  current: ConversationDrafts, to: string, recipient: string, previousId?: string,
+): ConversationDrafts {
+  if (current.unassigned?.text) return moveConversationDraft(current, 'unassigned', to, recipient);
+  if (current[to]?.text) return current;
+  return previousId && current[previousId]?.recipient === recipient
+    ? moveConversationDraft(current, previousId, to, recipient)
+    : current;
 }

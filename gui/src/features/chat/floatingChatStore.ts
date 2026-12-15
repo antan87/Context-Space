@@ -29,7 +29,7 @@ export interface FloatingChatState {
   modes: Record<string, 'cli' | 'chat'>;
   harnesses: Record<string, string>;
   terminalLaunches: Record<string, TerminalLaunch>;
-  drafts: Record<string, { id: string; text: string }>;
+  drafts: Record<string, { id: string; text: string; workspaceKey?: string; receipts: Array<() => void> }>;
   /**
    * Goes up each time something asks to see a chat. The dock answers by going to
    * that workspace's chat, so a call from anywhere in the app lands on the screen.
@@ -155,25 +155,33 @@ export const floatingChatStore = {
     updateState(prev => ({ ...prev, modes: { ...prev.modes, [branchName]: mode } }));
   },
   setHarness: (branchName: string, harness: string) => updateState(prev => (prev.harnesses[branchName] === harness ? prev : { ...prev, harnesses: { ...prev.harnesses, [branchName]: harness } })),
-  openDraft: (branchName: string, text: string, focus = true) => {
+  openDraft: (branchName: string, text: string, focus = true, workspaceKey?: string, onSaved?: () => void) => {
     if (focus) floatingChatStore.openConversation(branchName);
     else floatingChatStore.reveal(branchName);
-    updateState((prev) => ({ ...prev, modes: { ...prev.modes, [branchName]: 'chat' }, drafts: {
-      ...prev.drafts,
-      [branchName]: {
-        id: crypto.randomUUID(),
-        text: prev.drafts[branchName] ? `${prev.drafts[branchName].text}\n\n${text}` : text,
-      },
-    } }));
+    updateState((prev) => {
+      const queued = prev.drafts[branchName];
+      const prior = queued?.workspaceKey === workspaceKey ? queued : undefined;
+      return { ...prev, modes: { ...prev.modes, [branchName]: 'chat' }, drafts: {
+        ...prev.drafts,
+        [branchName]: {
+          id: crypto.randomUUID(),
+          text: prior ? `${prior.text}\n\n${text}` : text,
+          workspaceKey,
+          receipts: [...(prior?.receipts ?? []), ...(onSaved ? [onSaved] : [])],
+        },
+      } };
+    });
   },
 
-  consumeDraft: (branchName: string, id: string) => {
+  consumeDraft: (branchName: string, id: string, saved = false) => {
+    const draft = currentState.drafts[branchName];
+    if (draft?.id !== id) return;
     updateState((prev) => {
-      if (prev.drafts[branchName]?.id !== id) return prev;
       const drafts = { ...prev.drafts };
       delete drafts[branchName];
       return { ...prev, drafts };
     });
+    if (saved) for (const receipt of draft.receipts) receipt();
   },
 
   openConversation: (branchName: string) => floatingChatStore.open(branchName, 'chat'),

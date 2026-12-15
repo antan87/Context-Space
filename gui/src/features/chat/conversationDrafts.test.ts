@@ -1,13 +1,26 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import type { ConversationDraft, ConversationDrafts } from './conversationDrafts.js';
+
+function setupDesktop() {
+  const desktop = new Map<string, ConversationDrafts>();
+  vi.stubGlobal('window', { contextspaceBridge: { drafts: {
+    read: (_kind: string, key: string) => desktop.has(key) ? JSON.stringify(desktop.get(key)) : null,
+    write: (_kind: string, key: string, changes: Record<string, ConversationDraft | null>) => {
+      const drafts = { ...desktop.get(key) };
+      for (const [id, draft] of Object.entries(changes)) {
+        if (draft) drafts[id] = draft;
+        else delete drafts[id];
+      }
+      desktop.set(key, drafts);
+      return true;
+    },
+  } } });
+}
 
 afterEach(() => vi.unstubAllGlobals());
 
 it('restores a desktop draft with its original recipient after changing origin', async () => {
-  const desktop = new Map<string, string>();
-  vi.stubGlobal('window', { contextspaceBridge: { conversationDrafts: {
-    read: (key: string) => desktop.get(key) ?? null,
-    write: (key: string, value: string) => { desktop.set(key, value); return true; },
-  } } });
+  setupDesktop();
   const session = () => ({ getItem: () => null, removeItem: vi.fn() });
   vi.stubGlobal('sessionStorage', session());
   const firstPort = await import('./conversationDrafts.js');
@@ -33,4 +46,34 @@ it('moves an unassigned draft into a started conversation without touching draft
   expect(moveConversationDraft({ earlier: current.earlier }, 'unassigned', 'started-1', 'Claude')).toEqual({
     earlier: current.earlier,
   });
+});
+
+it('restores a draft in a restarted conversation with a new id and the same agent', async () => {
+  vi.resetModules();
+  setupDesktop();
+  vi.stubGlobal('sessionStorage', { getItem: () => null, removeItem: vi.fn() });
+  const first = await import('./conversationDrafts.js');
+  first.updateConversationDrafts('/ws/a', () => ({
+    old: { text: 'Still typing', recipient: 'Claude' },
+    other: { text: 'Different conversation', recipient: 'Codex' },
+  }));
+  vi.resetModules();
+  const next = await import('./conversationDrafts.js');
+  const previous = next.conversationDraftState('/ws/a').drafts;
+  expect(next.restartConversationDraft(previous, 'new', 'Claude', 'old')).toEqual({
+    new: { text: 'Still typing', recipient: 'Claude' },
+    other: { text: 'Different conversation', recipient: 'Codex' },
+  });
+  expect(next.restartConversationDraft(previous, 'new', 'Claude')).toBe(previous);
+  expect(next.restartConversationDraft(previous, 'new', 'Claude', 'other')).toBe(previous);
+  expect(next.restartConversationDraft(previous, 'new', 'Unknown')).toBe(previous);
+  expect(next.restartConversationDraft({ ...previous, earlier: previous.old }, 'new', 'Claude'))
+    .toMatchObject({ old: previous.old, earlier: previous.old });
+  expect(next.conversationDraftState('/ws/b').drafts).toEqual({});
+});
+
+it('does not send an orphaned draft to a new conversation just because the agent matches', async () => {
+  const { restartConversationDraft } = await import('./conversationDrafts.js');
+  const previous = { old: { text: 'For a conversation whose owner is unknown', recipient: 'Claude' } };
+  expect(restartConversationDraft(previous, 'fresh', 'Claude')).toBe(previous);
 });

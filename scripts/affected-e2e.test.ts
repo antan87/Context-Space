@@ -646,6 +646,7 @@ describe('affected e2e specs', () => {
     expect(users).toEqual([
       'gui/src/design/index.ts',
       'gui/src/features/board/NoteDialog.tsx',
+      'gui/src/features/changes/PluggableDiffViewer.tsx',
       'gui/src/features/chat/ConversationPane.tsx',
       'gui/src/pages/DesignPieces.tsx',
     ]);

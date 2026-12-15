@@ -1,3 +1,4 @@
+import { workspaceDraftKeys } from '../lib/draftStorage.js';
 import { isAskLine, type AskLine } from '../features/board/askText.js';
 import { pointAndAskText, type LineRange } from '../features/board/lineNotes.js';
 import { lazy, Suspense, useState, useEffect, useCallback, type ComponentProps } from 'react';
@@ -247,10 +248,10 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
     if (selectedBranchName && subTab !== 'board') boardOverviewRequests.discard(selectedBranchName);
   }, [selectedBranchName, subTab]);
 
-  const askInChat = useCallback(async (message: string) => {
+  const askInChat = useCallback(async (message: string, onSaved?: () => void) => {
     if (!selected) return false;
     if (roomBeside) chatLayout.setHidden(false);
-    openDraft(selected.branchName, message, !roomBeside);
+    openDraft(selected.branchName, message, !roomBeside, workspaceDraftKeys(selected).current, onSaved);
     focusWorkspaceChat(selected.branchName);
     return true;
   }, [selected, roomBeside, openDraft]);
