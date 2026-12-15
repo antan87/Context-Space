@@ -75,6 +75,7 @@ export interface AcpCliAdapterOptions {
   formElicitation?: boolean;
   /** Switch supported asking modes to workspace editing for this session. */
   acceptWorkspaceEdits?: boolean;
+  modelSelectionTimeoutMs?: number;
   loginCommand?: string;
   validateSessionId?: (id: string) => boolean;
   transportFactory?: AcpTransportFactory;
@@ -318,6 +319,8 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
   private generation = 0;
   private ready: Promise<void> = Promise.resolve();
   private sessionId: string | null = null;
+  private configRequest = 0;
+  private acknowledgedConfigRequest = 0;
   /** The turn now in progress; a turn that ended after a restart is no longer this one. */
   private currentTurn: object | null = null;
   private stopped = false;
@@ -635,15 +638,25 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
   }
 
   public async setConfigOption(configId: string, value: string): Promise<void> {
-    const connection = this.transport?.connection;
+    const transport = this.transport;
+    const connection = transport?.connection;
     if (!connection?.setConfigOption || !this.sessionId || this.currentTurn) {
       throw new Error('The conversation is not ready to change models.');
     }
-    const result = await withTimeout(
-      connection.setConfigOption({ sessionId: this.sessionId, configId, value }),
-      10_000, `${this.options.label} model selection`,
-    );
-    if (this.transport?.connection === connection) this.emit('config', result.configOptions);
+    const request = ++this.configRequest;
+    let waiting = true;
+    // The timeout releases the caller. ACP can still acknowledge the request later.
+    const acknowledgement = connection.setConfigOption({ sessionId: this.sessionId, configId, value }).then((result) => {
+      if (this.transport === transport && request > this.acknowledgedConfigRequest) {
+        this.acknowledgedConfigRequest = request;
+        this.emit('config', result.configOptions, waiting ? undefined : value);
+      }
+    });
+    try {
+      await withTimeout(acknowledgement, this.options.modelSelectionTimeoutMs ?? 10_000, `${this.options.label} model selection`);
+    } finally {
+      waiting = false;
+    }
   }
 
   /** Cancel a prompt without closing the session. The caller waits for send() to settle. */

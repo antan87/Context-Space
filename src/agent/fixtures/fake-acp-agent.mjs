@@ -14,8 +14,10 @@ const modes = () => ({
 });
 let model = 'default';
 let cancelled = false;
-const configOptions = () => [{
-  id: 'model', category: 'model', type: 'select', name: 'Model', currentValue: model,
+let nextModelChange;
+let releaseModelAcknowledgement;
+const configOptions = (currentValue = model) => [{
+  id: 'model', category: 'model', type: 'select', name: 'Model', currentValue,
   options: [
     { value: 'default', name: agent === 'claude' ? 'Opus 5.5' : 'GPT-6.2 Sol' },
     { value: 'fast', name: agent === 'claude' ? 'Sonnet 5.5' : 'GPT-6.2 Swift' },
@@ -57,15 +59,66 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
     currentModeId = params.modeId;
     return {};
   })
-  .onRequest(acp.methods.agent.session.setConfigOption, ({ params }) => {
+  .onRequest(acp.methods.agent.session.setConfigOption, async ({ params, client }) => {
+    const outcome = nextModelChange;
+    nextModelChange = undefined;
+    if (outcome === 'reject' || outcome === 'reject-after-acknowledgement') {
+      await update(client, { sessionUpdate: 'config_option_update', configOptions: configOptions(params.value) });
+      if (outcome === 'reject-after-acknowledgement') {
+        releaseModelAcknowledgement();
+        releaseModelAcknowledgement = undefined;
+        // Queue the original successful response before rejecting the retry.
+        await wait(0);
+      } else {
+        await wait(500);
+      }
+      throw acp.RequestError.invalidParams();
+    }
+    if (outcome === 'timeout') return new Promise(() => {});
+    if (outcome === 'keep') return { configOptions: configOptions() };
     model = params.value;
-    return { configOptions: configOptions() };
+    const acknowledgement = { configOptions: configOptions() };
+    if (outcome === 'late') {
+      await new Promise((resolve) => { releaseModelAcknowledgement = resolve; });
+    }
+    return acknowledgement;
   })
   .onRequest(acp.methods.agent.session.load, () => agent ? { modes: modes() } : ({}))
   .onRequest(acp.methods.agent.session.prompt, async ({ params, client }) => {
     if (agent) {
       cancelled = false;
       const prompt = params.prompt[0]?.text;
+      if (prompt === 'Delay next model acknowledgement') {
+        nextModelChange = 'late';
+        await reply(client, 'Model change fixture ready.');
+        return { stopReason: 'end_turn' };
+      }
+      if (prompt === 'Reject retry after releasing model acknowledgement') {
+        nextModelChange = 'reject-after-acknowledgement';
+        await reply(client, 'Model retry fixture ready.');
+        return { stopReason: 'end_turn' };
+      }
+      if (prompt === 'Release model acknowledgement') {
+        if (!releaseModelAcknowledgement) throw acp.RequestError.invalidParams();
+        releaseModelAcknowledgement();
+        releaseModelAcknowledgement = undefined;
+        // Let the ACP handler queue its response before reporting release.
+        await wait(0);
+        await reply(client, 'Model acknowledgement released.');
+        return { stopReason: 'end_turn' };
+      }
+      if (prompt === 'Reject next model change' || prompt === 'Time out next model change'
+        || prompt === 'Keep current model on next change') {
+        nextModelChange = prompt === 'Reject next model change' ? 'reject'
+          : prompt === 'Time out next model change' ? 'timeout' : 'keep';
+        await reply(client, 'Model change fixture ready.');
+        return { stopReason: 'end_turn' };
+      }
+      if (prompt === 'Report zero usage') {
+        await update(client, { sessionUpdate: 'usage_update', used: 0, size: 10000 });
+        await reply(client, 'Reported zero usage.');
+        return { stopReason: 'end_turn' };
+      }
       if (prompt?.includes('ask withdraw')) {
         const controller = new AbortController();
         let timer;

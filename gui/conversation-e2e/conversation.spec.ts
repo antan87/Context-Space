@@ -44,6 +44,34 @@ const conversationFor = (page: Page) => page.getByRole('region', { name: 'Conver
 const modelFor = (page: Page) => conversationFor(page).getByRole('combobox', { name: 'Model' });
 const messageFor = (page: Page) => conversationFor(page).getByRole('textbox', { name: 'Message', exact: true });
 const optionsFor = (page: Page) => conversationFor(page).getByRole('button', { name: 'Conversation options' });
+const send = async (page: Page, text: string) => {
+  await messageFor(page).fill(text);
+  await conversationFor(page).getByRole('button', { name: 'Send', exact: true }).click();
+};
+const selectModel = async (page: Page, label: string) => {
+  await modelFor(page).click();
+  await page.getByRole('option', { name: label, exact: true }).click();
+};
+
+async function readReconnectedModel(page: Page, token: string) {
+  return page.evaluate(async ({ path, token }) => {
+    const response = await fetch(path, { headers: { 'x-contextspace-terminal': token } });
+    if (!response.ok || !response.body) throw new Error(`Could not reconnect (${response.status})`);
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    try {
+      let buffer = '';
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) throw new Error('Stream closed before the initial snapshot');
+        buffer += value;
+        const newline = buffer.indexOf('\n');
+        if (newline !== -1) return JSON.parse(buffer.slice(0, newline).replace(/^data: /, '')).model.current;
+      }
+    } finally {
+      await reader.cancel();
+    }
+  }, { path: route, token });
+}
 
 async function showAgentPicker(page: Page) {
   await optionsFor(page).click();
@@ -85,6 +113,7 @@ test('Claude and Codex stream, change model, stop, and restore the app conversat
   const claudeIcon = await agentIcon.innerHTML();
   await expect(conversation.getByText('Memory · Unknown')).toBeVisible();
   await model.click();
+  await expect(page.getByRole('option')).toHaveText(['Opus 5.5', 'Sonnet 5.5']);
   await page.getByRole('option', { name: 'Sonnet 5.5' }).click();
   await expect(model).toHaveText('Sonnet 5.5');
 
@@ -145,6 +174,161 @@ test('Claude and Codex stream, change model, stop, and restore the app conversat
   await terminal.getByRole('button', { name: 'Conversation', exact: true }).click();
   await expect(conversation.getByRole('article', { name: 'Codex' }).first()).toBeVisible();
 });
+
+test('model and memory follow agent reports, including zero usage', async ({ page }) => {
+  await startConversation(page);
+  const conversation = conversationFor(page);
+  const model = modelFor(page);
+  await expect(conversation.getByText('Memory · Unknown', { exact: true })).toBeVisible();
+  await messageFor(page).fill('Keep current model on next change');
+  await conversation.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(conversation.getByText('Model change fixture ready.', { exact: true })).toBeVisible();
+  await model.click();
+  const response = page.waitForResponse((response) =>
+    response.url().endsWith(route) && response.request().method() === 'POST'
+    && response.request().postDataJSON().action === 'model',
+  );
+  await page.getByRole('option', { name: 'Sonnet 5.5', exact: true }).click();
+  expect((await response).ok()).toBe(true);
+  await expect(model).toBeEnabled();
+  await expect(model).toHaveText('Opus 5.5');
+
+  await messageFor(page).fill('Report zero usage');
+  await conversation.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(conversation.getByText('Memory · 0 tokens', { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(conversation.getByText('Memory · 0 tokens', { exact: true })).toBeVisible();
+  await expect(model).toHaveText('Opus 5.5');
+});
+
+for (const { agent, previous, selected } of [
+  { agent: 'Claude', previous: 'Opus 5.5', selected: 'Sonnet 5.5' },
+  { agent: 'Codex', previous: 'GPT-6.2 Sol', selected: 'GPT-6.2 Swift' },
+]) {
+  for (const outcome of ['Reject', 'Time out']) {
+    test(`${agent}: ${outcome} a model change without losing the previous model or draft`, async ({ page }) => {
+      await startConversation(page, agent);
+      const conversation = conversationFor(page);
+      const model = modelFor(page);
+      const message = messageFor(page);
+      await send(page, `${outcome} next model change`);
+      await expect(conversation.getByText('Model change fixture ready.', { exact: true })).toBeVisible();
+
+      await message.fill('Continue here with my unsent draft');
+      await selectModel(page, selected);
+      await expect(model).toBeDisabled();
+      const notice = conversation.getByText(`Couldn't switch to ${selected}; still using ${previous}.`, { exact: true });
+      await expect(notice).toBeVisible();
+      await expect(conversation.getByRole('alert')).toHaveCount(0);
+      await expect(model).toBeEnabled();
+      await expect(model).toHaveText(previous);
+      await expect(message).toHaveValue('Continue here with my unsent draft');
+
+      await page.reload();
+      await expect(model).toHaveText(previous);
+      await expect(message).toHaveValue('Continue here with my unsent draft');
+      await expect(notice).toBeVisible();
+    });
+  }
+
+  for (const superseded of [false, true]) {
+    test(`${agent}: ${superseded ? 'ignores a superseded' : 'applies a'} late model acknowledgement`, async ({ page }) => {
+      const request = page.waitForRequest((request) =>
+        request.url().endsWith(route) && request.method() === 'GET',
+      );
+      await startConversation(page, agent);
+      const token = await (await request).headerValue('x-contextspace-terminal');
+      if (!token) throw new Error('Missing dashboard session token');
+      const conversation = conversationFor(page);
+      const model = modelFor(page);
+      const failure = conversation.getByText(`Couldn't switch to ${selected}; still using ${previous}.`, { exact: true });
+      const followUp = conversation.getByText(`Switched to ${selected} after all.`, { exact: true });
+
+      await send(page, 'Delay next model acknowledgement');
+      await expect(conversation.getByText('Model change fixture ready.', { exact: true })).toBeVisible();
+      await selectModel(page, selected);
+      await expect(failure).toBeVisible();
+      await expect(model).toHaveText(previous);
+      if (superseded) {
+        await selectModel(page, previous);
+        await expect(model).toBeEnabled();
+      }
+
+      await send(page, 'Release model acknowledgement');
+      await expect(conversation.getByText('Model acknowledgement released.', { exact: true })).toBeVisible();
+      const expected = superseded ? previous : selected;
+      await expect(model).toHaveText(expected);
+      if (superseded) {
+        await expect(followUp).toHaveCount(0);
+        await expect(failure).toBeVisible();
+      } else {
+        await expect(followUp).toBeVisible();
+        await expect(failure).toHaveCount(0);
+      }
+      expect(await readReconnectedModel(page, token)).toBe(superseded ? 'default' : 'fast');
+      await page.reload();
+      await expect(model).toHaveText(expected);
+      await expect(superseded ? failure : followUp).toBeVisible();
+
+      await send(page, 'Continue with the current model');
+      await expect(conversation.getByText(superseded
+        ? 'The draft stays with the conversation.'
+        : 'The draft stays with the conversation. I used the selected model.', { exact: true })).toBeVisible();
+    });
+  }
+
+  for (const acknowledgementFirst of [true, false]) {
+    test(`${agent}: keeps the original model change when its acknowledgement arrives ${acknowledgementFirst ? 'before' : 'after'} the retry rejection`, async ({ page }) => {
+      const request = page.waitForRequest((request) =>
+        request.url().endsWith(route) && request.method() === 'GET',
+      );
+      await startConversation(page, agent);
+      const token = await (await request).headerValue('x-contextspace-terminal');
+      if (!token) throw new Error('Missing dashboard session token');
+      const conversation = conversationFor(page);
+      const model = modelFor(page);
+      const failure = conversation.getByText(`Couldn't switch to ${selected}; still using ${previous}.`, { exact: true });
+      const followUp = conversation.getByText(`Switched to ${selected} after all.`, { exact: true });
+
+      await send(page, 'Delay next model acknowledgement');
+      await expect(conversation.getByText('Model change fixture ready.', { exact: true })).toBeVisible();
+      await selectModel(page, selected);
+      await expect(failure).toBeVisible();
+      await expect(model).toHaveText(previous);
+
+      await send(page, acknowledgementFirst
+        ? 'Reject retry after releasing model acknowledgement'
+        : 'Reject next model change');
+      await expect(conversation.getByText(acknowledgementFirst
+        ? 'Model retry fixture ready.'
+        : 'Model change fixture ready.', { exact: true })).toHaveCount(acknowledgementFirst ? 1 : 2);
+      const rejection = page.waitForResponse((response) =>
+        response.url().endsWith(route) && response.request().method() === 'POST'
+        && response.request().postDataJSON().action === 'model',
+      );
+      await selectModel(page, selected);
+      expect((await rejection).status()).toBe(502);
+      await expect(model).toBeEnabled();
+
+      if (!acknowledgementFirst) {
+        await expect(model).toHaveText(previous);
+        await send(page, 'Release model acknowledgement');
+        await expect(conversation.getByText('Model acknowledgement released.', { exact: true })).toBeVisible();
+      }
+
+      await expect(model).toHaveText(selected);
+      await expect(followUp).toBeVisible();
+      await expect(failure).toHaveCount(0);
+      expect(await readReconnectedModel(page, token)).toBe('fast');
+      await page.reload();
+      await expect(model).toHaveText(selected);
+      await expect(followUp).toBeVisible();
+
+      await send(page, 'Continue with the current model');
+      await expect(conversation.getByText('The draft stays with the conversation. I used the selected model.', { exact: true })).toBeVisible();
+    });
+  }
+}
 
 test('ignores a legacy CLI selection and shows an unsent draft after reload', async ({ page }) => {
   await page.addInitScript(() => {

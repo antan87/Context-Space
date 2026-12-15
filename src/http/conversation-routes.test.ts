@@ -53,6 +53,18 @@ async function start(agent: 'claude' | 'codex', id: string | null = null) {
   return started;
 }
 
+async function readReconnectedSnapshot() {
+  const stream = await app.request(route, { headers: sessionHeaders });
+  const reader = stream.body!.getReader();
+  try {
+    const { value } = await reader.read();
+    const line = new TextDecoder().decode(value).split('\n').find((row) => row.startsWith('data: '));
+    return JSON.parse(line!.slice(6));
+  } finally {
+    await reader.cancel();
+  }
+}
+
 describe('workspace conversation API', () => {
   it.each(['claude', 'codex'] as const)('streams %s activities and memory, stops a turn, and sends again in the same session', async (agent) => {
     const id = await start(agent);
@@ -78,13 +90,44 @@ describe('workspace conversation API', () => {
     expect(conversations.get(cwd)?.entries).toContainEqual({
       kind: 'agent', text: 'The draft stays with the conversation. I used the selected model.',
     });
-    const stream = await app.request(route, { headers: sessionHeaders });
-    const reader = stream.body!.getReader();
-    const { value } = await reader.read();
-    const line = new TextDecoder().decode(value).split('\n').find((row) => row.startsWith('data: '));
-    expect(JSON.parse(line!.slice(6))).toEqual(conversations.get(cwd));
-    await reader.cancel();
+    expect(await readReconnectedSnapshot()).toEqual(conversations.get(cwd));
   });
+
+  it('streams only reported choices, the acknowledged model, and unknown or zero usage on reconnect', async () => {
+    const id = await start('claude');
+    expect(await readReconnectedSnapshot()).toMatchObject({
+      memoryTokens: null,
+      model: { current: 'default', options: [
+        { value: 'default', label: 'Opus 5.5' }, { value: 'fast', label: 'Sonnet 5.5' },
+      ] },
+    });
+    expect((await post({ action: 'send', id, text: 'Keep current model on next change' })).status).toBe(202);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    expect((await post({ action: 'model', id, value: 'fast' })).status).toBe(200);
+    expect(await readReconnectedSnapshot()).toMatchObject({ model: { current: 'default' } });
+
+    expect((await post({ action: 'send', id, text: 'Report zero usage' })).status).toBe(202);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    expect((await post({ action: 'model', id, value: 'fast' })).status).toBe(200);
+    expect(await readReconnectedSnapshot()).toMatchObject({ memoryTokens: 0, model: { current: 'fast' } });
+  });
+
+  it.each(['Reject', 'Time out'])('refuses a second change and streams a notice when the agent will %s', async (outcome) => {
+    const id = await start('claude');
+    expect((await post({ action: 'send', id, text: `${outcome} next model change` })).status).toBe(202);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    const first = post({ action: 'model', id, value: 'fast' });
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('changing-model'));
+    expect((await post({ action: 'model', id, value: 'default' })).status).toBe(409);
+    const response = await first;
+    expect(response.status).toBe(502);
+    const message = "Couldn't switch to Sonnet 5.5; still using Opus 5.5.";
+    expect(await response.json()).toEqual({ error: message, reported: true });
+    const snapshot = await readReconnectedSnapshot();
+    expect(snapshot).toMatchObject({ status: 'ready', model: { current: 'default' } });
+    expect(snapshot.entries.filter((entry: { kind: string }) => entry.kind === 'notice'))
+      .toEqual([{ kind: 'notice', text: message }]);
+  }, 16_000);
 
   it('validates, answers and rejects stale permission requests', async () => {
     const id = await start('claude');

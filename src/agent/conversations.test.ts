@@ -38,6 +38,107 @@ afterEach(async () => {
   await rm(cwd, { force: true, recursive: true });
 });
 
+describe('conversation models and memory', () => {
+  const config = (currentValue: string) => [{
+    id: 'agent-model', category: 'model', type: 'select', name: 'Model', currentValue,
+    options: [{ group: 'reported', name: 'Reported', options: [
+      { value: 'default', name: 'Standard' },
+      { value: 'fast', name: 'Fast' },
+    ] }],
+  }];
+
+  beforeEach(async () => {
+    finishTurn();
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+  });
+
+  it('accepts only reported models and keeps the acknowledged model while a change is pending', async () => {
+    const setConfig = vi.spyOn(adapter, 'setConfigOption').mockImplementation(async () => {
+      expect(conversations.get(cwd)?.model?.current).toBe('default');
+      await expect(conversations.changeModel(cwd, id, 'default')).rejects.toMatchObject({ status: 409 });
+      adapter.emit('config', config('default'));
+    });
+    expect(conversations.get(cwd)?.model).toBeNull();
+    adapter.emit('config', config('default'));
+    expect(conversations.get(cwd)?.model).toEqual({ current: 'default', options: [
+      { value: 'default', label: 'Standard' }, { value: 'fast', label: 'Fast' },
+    ] });
+    await expect(conversations.changeModel(cwd, id, 'unreported')).rejects.toMatchObject({ status: 400 });
+    await conversations.changeModel(cwd, id, 'fast');
+    expect(setConfig).toHaveBeenCalledExactlyOnceWith('agent-model', 'fast');
+    expect(conversations.get(cwd)).toMatchObject({ status: 'ready', model: { current: 'default' } });
+  });
+
+  it.each(['rejected', 'timed out'])('keeps the previous model and records a notice when a change is %s', async (outcome) => {
+    adapter.emit('config', config('default'));
+    const failure = new Error(`Model change ${outcome}`);
+    let pendingModel: string | undefined;
+    const setConfig = vi.spyOn(adapter, 'setConfigOption').mockImplementationOnce(async () => {
+      adapter.emit('config', config('fast'));
+      pendingModel = conversations.get(cwd)?.model?.current;
+      throw failure;
+    }).mockImplementationOnce(async () => { adapter.emit('config', config('fast')); });
+
+    await expect(conversations.changeModel(cwd, id, 'fast')).rejects.toMatchObject({ status: 502, cause: failure });
+    expect(pendingModel).toBe('default');
+    expect(conversations.get(cwd)).toMatchObject({
+      status: 'ready',
+      model: { current: 'default' },
+      entries: [
+        { kind: 'user', text: 'Check the tests' },
+        { kind: 'notice', text: "Couldn't switch to Fast; still using Standard." },
+      ],
+    });
+    await conversations.changeModel(cwd, id, 'fast');
+    expect(conversations.get(cwd)?.model?.current).toBe('fast');
+    expect(setConfig).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows a new notice when the same change fails again after more of the conversation', async () => {
+    adapter.emit('config', config('default'));
+    vi.spyOn(adapter, 'setConfigOption').mockRejectedValue(new Error('Model change rejected'));
+    const notice = { kind: 'notice', text: "Couldn't switch to Fast; still using Standard." };
+
+    await expect(conversations.changeModel(cwd, id, 'fast')).rejects.toMatchObject({ status: 502 });
+    await expect(conversations.changeModel(cwd, id, 'fast')).rejects.toMatchObject({ status: 502 });
+    expect(conversations.get(cwd)?.entries).toEqual([{ kind: 'user', text: 'Check the tests' }, notice]);
+
+    conversations.send(cwd, id, 'Keep going');
+    adapter.emit('message', 'Done.');
+    finishTurn();
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    await expect(conversations.changeModel(cwd, id, 'fast')).rejects.toMatchObject({ status: 502 });
+
+    expect(conversations.get(cwd)?.entries).toEqual([
+      { kind: 'user', text: 'Check the tests' }, notice,
+      { kind: 'user', text: 'Keep going' }, { kind: 'agent', text: 'Done.' }, notice,
+    ]);
+  });
+
+  it('keeps missing memory distinct from a reported zero', () => {
+    expect(conversations.get(cwd)?.memoryTokens).toBeNull();
+    adapter.emit('memory', 0);
+    expect(conversations.get(cwd)?.memoryTokens).toBe(0);
+  });
+
+  it('ignores a late model acknowledgement after the conversation closes', async () => {
+    adapter.emit('config', config('default'));
+    vi.spyOn(adapter, 'setConfigOption').mockRejectedValue(new Error('Model change timed out'));
+    await expect(conversations.changeModel(cwd, id, 'fast')).rejects.toMatchObject({ status: 502 });
+    await conversations.endWorkspace(cwd);
+
+    adapter.emit('config', config('fast'), 'fast');
+    expect(conversations.get(cwd)).toMatchObject({
+      status: 'ended',
+      model: { current: 'default' },
+      entries: [
+        { kind: 'user' },
+        { kind: 'notice', text: "Couldn't switch to Fast; still using Standard." },
+      ],
+    });
+  });
+});
+
 describe('conversation permissions', () => {
   it.each([
     { decision: 'allow', result: { status: 'allowed' } },

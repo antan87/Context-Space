@@ -73,6 +73,38 @@ function makeHarness(connection: AcpConnection, options?: Partial<AcpCliAdapterO
   return { harness, child, factory, getClient: () => client! };
 }
 
+describe('late model selection responses', () => {
+  it.each(['rejection', 'success after stop'])('ignores a late %s', async (outcome) => {
+    const response = Promise.withResolvers<acp.SetSessionConfigOptionResponse>();
+    const connection = makeConnection({ setConfigOption: () => response.promise });
+    const { harness, child } = makeHarness(connection, { modelSelectionTimeoutMs: 100 });
+    const config = vi.fn();
+    harness.on('config', config);
+    await harness.start('/workspace');
+
+    vi.useFakeTimers();
+    try {
+      const timedOut = expect(harness.setConfigOption('model', 'fast')).rejects.toThrow('timed out');
+      await vi.advanceTimersByTimeAsync(100);
+      await timedOut;
+
+      if (outcome === 'rejection') {
+        response.reject(new Error('Model rejected'));
+      } else {
+        child.exitCode = 0;
+        await harness.stop();
+        response.resolve({ configOptions: [] });
+      }
+      await vi.advanceTimersByTimeAsync(0);
+      expect(config).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+      child.exitCode = 0;
+      await harness.stop();
+    }
+  });
+});
+
 describe('conversation workspace edit mode', () => {
   function makeSession(
     agent: string,

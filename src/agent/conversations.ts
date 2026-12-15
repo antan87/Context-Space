@@ -49,12 +49,18 @@ interface Conversation {
   close?: Promise<void>;
   canReceive?: boolean;
   modelConfigId?: string;
+  pendingModel?: { configId: string; model: NonNullable<ConversationSnapshot['model']> };
+  failedModelChanges: Map<string, { previous: string; notice: { kind: 'notice'; text: string } }>;
 }
 
 export class ConversationError extends Error {
   constructor(message: string, readonly status: 400 | 409, readonly field?: string) {
     super(message);
   }
+}
+
+export class ModelChangeError extends Error {
+  readonly status = 502;
 }
 
 export class Conversations {
@@ -114,6 +120,7 @@ export class Conversations {
     }
     const session: Conversation = {
       snapshot: { id: randomUUID(), agent, status: 'starting', entries: [], commands: null, model: null, memoryTokens: null },
+      failedModelChanges: new Map(),
     };
     const record = this.recordPath(cwd);
     if (record) {
@@ -186,16 +193,29 @@ export class Conversations {
         view.commands = classifyConversationCommands(commands, view.agent, skills);
         notify();
       });
-      adapter.on('config', (options: SessionConfigOption[]) => {
+      adapter.on('config', (options: SessionConfigOption[], lateModelValue?: string) => {
         if (!session.canReceive) return;
         const config = options.find((option) => option.type === 'select' && (option.category === 'model' || option.id === 'model'));
         if (config?.type !== 'select') return;
-        session.modelConfigId = config.id;
-        view.model = {
+        const model = {
           current: config.currentValue,
           options: config.options.flatMap((option) => 'options' in option ? option.options : [option])
             .map(({ value, name }) => ({ value, label: name })),
         };
+        if (view.status === 'changing-model' && lateModelValue === undefined) {
+          session.pendingModel = { configId: config.id, model };
+          return;
+        }
+        session.modelConfigId = config.id;
+        view.model = model;
+        if (lateModelValue !== undefined) {
+          const failure = session.failedModelChanges.get(lateModelValue);
+          if (failure && model.current !== failure.previous) {
+            const label = model.options.find((option) => option.value === model.current)?.label ?? model.current;
+            failure.notice.text = `Switched to ${label} after all.`;
+          }
+          session.failedModelChanges.delete(lateModelValue);
+        }
         notify();
       });
       adapter.on('memory', (used: number | null) => {
@@ -309,14 +329,42 @@ export class Conversations {
   async changeModel(cwd: string, id: string, value: string): Promise<void> {
     const session = this.requireReady(cwd, id);
     const view = session.snapshot;
-    if (!session.modelConfigId || !view.model?.options.some((option) => option.value === value)) {
+    const previous = view.model;
+    const choice = previous?.options.find((option) => option.value === value);
+    if (!session.modelConfigId || !previous || !choice) {
       throw new ConversationError('Choose a model reported by the agent.', 400);
     }
     view.status = 'changing-model';
     this.publish(cwd);
     try {
       await session.adapter!.setConfigOption(session.modelConfigId, value);
+      session.failedModelChanges.clear();
+      // Config updates can arrive before ACP acknowledges the request.
+      if (view.status === 'changing-model' && session.pendingModel) {
+        session.modelConfigId = session.pendingModel.configId;
+        view.model = session.pendingModel.model;
+      }
+    } catch (cause) {
+      const current = view.model ?? previous;
+      const currentLabel = current.options.find((option) => option.value === current.current)?.label ?? current.current;
+      if (current.current === value && current.current !== previous.current) {
+        // The original request already reached the selected model and corrected its notice.
+        throw new ModelChangeError(`Couldn't confirm the retry. Still using ${currentLabel}.`, { cause });
+      }
+      const text = `Couldn't switch to ${choice.label}; still using ${currentLabel}.`;
+      const failure = session.failedModelChanges.get(value);
+      // Reuse the notice only while it is still the last line; otherwise the new failure would be out of sight.
+      if (failure && view.entries.at(-1) === failure.notice) {
+        failure.previous = current.current;
+        failure.notice.text = text;
+      } else {
+        const notice = { kind: 'notice', text } as const;
+        session.failedModelChanges.set(value, { previous: current.current, notice });
+        view.entries.push(notice);
+      }
+      throw new ModelChangeError(text, { cause });
     } finally {
+      delete session.pendingModel;
       if (view.status === 'changing-model') view.status = 'ready';
       this.publish(cwd);
     }

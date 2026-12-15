@@ -4,7 +4,7 @@ import { streamSSE } from 'hono/streaming';
 import { ArchivedWorkspaceError, assertWorkspaceActive } from '../core/archive-guard.js';
 import { loadWorkspaceManifest } from '../core/workspace.js';
 import { dashboardSessionAccess, hasDashboardSession, trustedDashboardRequest } from '../terminal/routes.js';
-import { ConversationError, Conversations } from '../agent/conversations.js';
+import { ConversationError, Conversations, ModelChangeError } from '../agent/conversations.js';
 
 const route = '/api/workspace/:id/conversation';
 const maxMessageLength = 100_000;
@@ -102,6 +102,7 @@ export function registerConversationRoutes(
       return c.json({ error: 'Invalid conversation action.' }, 400);
     } catch (error) {
       if (error instanceof ArchivedWorkspaceError) return c.json({ error: error.message }, 409);
+      if (error instanceof ModelChangeError) return c.json({ error: error.message, reported: true }, error.status);
       if (error instanceof ConversationError) {
         return c.json({ error: error.message, ...(error.field ? { field: error.field } : {}) }, error.status);
       }

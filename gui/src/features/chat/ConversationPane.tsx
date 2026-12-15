@@ -29,9 +29,11 @@ const activityLabel = { pending: 'Queued', in_progress: 'Running', completed: 'D
 
 class ConversationActionError extends Error {
   field?: string;
-  constructor(message: string, field?: string) {
+  readonly reported: boolean;
+  constructor(message: string, field?: string, reported = false) {
     super(message);
     this.field = field;
+    this.reported = reported;
   }
 }
 function CommandList({ commands }: { commands: ConversationCommand[] | null }) {
@@ -245,6 +247,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
       throw new ConversationActionError(
         typeof result?.error === 'string' ? result.error : 'The app could not reach the conversation.',
         typeof result?.field === 'string' ? result.field : undefined,
+        result?.reported === true,
       );
     }
     return result;
@@ -295,7 +298,9 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
       after?.(result);
     } catch (reason) {
       // The stream keeps the latest state even if the request lost its connection.
-      setError(reason instanceof Error ? reason.message : 'The app could not reach the conversation.');
+      if (!(reason instanceof ConversationActionError && reason.reported)) {
+        setError(reason instanceof Error ? reason.message : 'The app could not reach the conversation.');
+      }
     } finally {
       request.current = false;
       setPending(false);
