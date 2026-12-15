@@ -23,6 +23,20 @@ await writeFile(path.join(workspace, 'contextspace.json'), JSON.stringify({ id: 
 const other = path.join(root, 'workspaces', 'terminal-other');
 await mkdir(other);
 await writeFile(path.join(other, 'contextspace.json'), JSON.stringify({ id: 'terminal-other', branchName: 'terminal-other', workspacePath: other, repos: [], assistants: [], createdAt: new Date().toISOString() }));
-const { startServer } = await import('../../dist/server.js');
+const { app, startServer } = await import('../../dist/server.js');
+if (process.env.GUI_DIST) {
+  const { Hono } = await import('hono');
+  const { serveStatic } = await import('@hono/node-server/serve-static');
+  const assets = new Hono();
+  assets.get('*', serveStatic({ root: path.resolve(process.env.GUI_DIST), index: 'index.html' }));
+  const backend = app.fetch.bind(app);
+  app.fetch = async (request, ...args) => {
+    if (request.method === 'GET' && !new URL(request.url).pathname.startsWith('/api/')) {
+      const response = await assets.fetch(request);
+      if (response.status !== 404) return response;
+    }
+    return backend(request, ...args);
+  };
+}
 await startServer(Number(process.env.TERMINAL_E2E_PORT ?? '4187'), { strictPort: true });
 process.on('exit', () => rmSync(root, { recursive: true, force: true }));

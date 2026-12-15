@@ -23,7 +23,6 @@ export const LEGACY_UI_IMPORTERS = [
   'src/app/UpdateNotice.tsx',
   'src/components/ArchiveWorkspaceDialog.tsx',
   'src/components/DeleteWorkspaceDialog.tsx',
-  'src/components/Diagram.tsx',
   'src/components/RepoChecklist.tsx',
   'src/components/ScaffoldRepoInline.tsx',
   'src/features/board/BoardKnowledge.tsx',

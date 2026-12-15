@@ -182,9 +182,19 @@ export interface ConversationModel {
   options: { value: string; label: string }[];
 }
 
+export interface ChatAgentInfo {
+  id: string;
+  name: string;
+  installed: boolean;
+  problem?: string;
+  recoveryCommand?: string;
+  permissionNote?: string;
+}
+
 export interface ConversationSnapshot {
   id: string;
   agent: string;
+  agentName: string;
   status: 'starting' | 'ready' | 'working' | 'stopping' | 'changing-model' | 'ended';
   entries: ConversationEntry[];
   commands: ConversationCommand[] | null;

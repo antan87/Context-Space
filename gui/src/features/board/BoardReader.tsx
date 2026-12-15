@@ -128,7 +128,10 @@ export function BoardReader({
   const covering = large || covers;
   const { path, source, repo } = target;
   const fixDiagram = useMemo(() => !readOnly && !source && !repo && isQuestionFile(path) && onAskInCLI
-    ? (error: string) => onAskInCLI(diagramFixRequest({ path, question: target.title, heading: target.heading }, error))
+    ? (error: string) => onAskInCLI({
+      line: `Regarding ${diagramFixRequest({ path, question: target.title, heading: target.heading }, error)}: `,
+      preserveFocus: true,
+    })
     : undefined, [readOnly, source, repo, path, onAskInCLI, target.title, target.heading]);
   // Knowledge is read as entries, not as a document: the target says so, and so does a link to the knowledge file of the workspace
   const isKnowledge = Boolean(target.knowledge) || (!source && !repo && !target.commit && isKnowledgeFile(path, workspacePath));

@@ -81,7 +81,7 @@ async function mockDraftWorkspace(page: Page, state: { changed?: boolean; waitFo
     if (state.waitForConversation) await state.waitForConversation;
     const id = new URL(route.request().url()).pathname.split('/')[3];
     return route.fulfill({ contentType: 'text/event-stream', body: `data: ${JSON.stringify({
-      id: `conversation-${id}`, agent: 'claude', status: 'ready',
+      id: `conversation-${id}`, agent: 'claude', agentName: 'Claude', status: 'ready',
       entries: [], commands: null, model: null, memoryTokens: null,
     })}\n\n` });
   });

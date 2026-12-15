@@ -1,12 +1,12 @@
-import type { Hono } from 'hono';
+import type { Hono, MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { streamSSE } from 'hono/streaming';
 import { ArchivedWorkspaceError, assertWorkspaceActive } from '../core/archive-guard.js';
 import { loadWorkspaceManifest } from '../core/workspace.js';
 import { dashboardSessionAccess, hasDashboardSession, trustedDashboardRequest } from '../terminal/routes.js';
 import { ConversationError, Conversations, ModelChangeError } from '../agent/conversations.js';
-
 import { isConversationAgent } from '../agent/acp/catalogue.js';
+import { cacheChatAgents } from '../agent/acp/installation.js';
 
 const route = '/api/workspace/:id/conversation';
 const maxMessageLength = 100_000;
@@ -16,13 +16,26 @@ export function registerConversationRoutes(
   resolveWorkspace: (id: string) => Promise<string | null>,
   conversations: Conversations,
   access = dashboardSessionAccess,
+  listAgents = cacheChatAgents(),
 ): void {
-  app.use(route, async (c, next) => {
+  const requireDashboard: MiddlewareHandler = async (c, next) => {
     c.header('Cache-Control', 'no-store');
     if (!trustedDashboardRequest(c) || !hasDashboardSession(c, access)) {
       return c.json({ error: 'Conversation access requires the local ContextSpace window.' }, 403);
     }
     await next();
+  };
+  app.use(route, requireDashboard);
+
+  app.get(`${route}/agents`, requireDashboard, async (c) => {
+    if (!await resolveWorkspace(c.req.param('id'))) {
+      return c.json({ error: 'Workspace unavailable.' }, 404);
+    }
+    try {
+      return c.json(await listAgents());
+    } catch {
+      return c.json({ error: 'Could not check which agents are installed. Try again.' }, 503);
+    }
   });
 
   app.get(route, async (c) => {
@@ -78,8 +91,10 @@ export function registerConversationRoutes(
     if (!cwd) return c.json({ error: 'Workspace unavailable.' }, 404);
     try {
       assertWorkspaceActive(await loadWorkspaceManifest(cwd), 'start assistant sessions');
-      if (body?.action === 'start' && isConversationAgent(body.agent)
-        && (body.id === null || typeof body.id === 'string')) {
+      if (body?.action === 'start') {
+        if (!isConversationAgent(body.agent) || (body.id !== null && typeof body.id !== 'string')) {
+          return c.json({ error: 'Invalid conversation agent or conversation ID.' }, 400);
+        }
         return c.json({ id: conversations.start(cwd, body.agent, body.id) }, 202);
       }
       if (typeof body?.id !== 'string') return c.json({ error: 'Choose a conversation.' }, 400);

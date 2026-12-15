@@ -23,8 +23,8 @@ import { ConversationQuestionCard, type QuestionAnswerContent, type QuestionAnsw
 import { conversationDraftState, moveConversationDraft, restartConversationDraft, subscribeToDrafts, updateConversationDrafts } from './conversationDrafts.js';
 import { streamConversation } from './conversationStream.js';
 import { conversationAvailability, conversationTitle, type ConversationViewState } from './conversationViewState.js';
+import { useConversationAgents } from './useConversationAgents.js';
 
-const agentName: Readonly<Record<string, string>> = { claude: 'Claude', codex: 'Codex' };
 const activityLabel = { pending: 'Queued', in_progress: 'Running', completed: 'Done', failed: 'Failed', stopped: 'Stopped' };
 
 class ConversationActionError extends Error {
@@ -92,6 +92,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
   const request = useRef(false);
   const [error, setError] = useState('');
   const messages = useRef<HTMLDivElement>(null);
+  const pane = useRef<HTMLElement>(null);
   const follow = useRef(true);
   const composer = useRef<HTMLTextAreaElement>(null);
   const replyRef = useRef<((target: string) => void) | null>(null);
@@ -100,17 +101,21 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
   const { canSend, canStop, ended } = conversationAvailability(view);
   const choosing = picker?.previous === snapshot?.id && picker !== undefined;
   const selecting = (!snapshot && known) || choosing;
+  const agents = useConversationAgents(path, active && selecting);
   const repos = useWorkspaceRepositories(active ? workspace.branchName : null).data;
   const firstMessage = snapshot?.entries.find((entry) => entry.kind === 'user');
-  const name = snapshot ? (Object.hasOwn(agentName, snapshot.agent) ? agentName[snapshot.agent] : snapshot.agent) : '';
+  const name = snapshot?.agentName ?? snapshot?.agent ?? '';
   const title = snapshot ? conversationTitle(firstMessage?.kind === 'user' ? firstMessage.text : undefined, name, ended) : 'Conversation';
   const draftInputId = useId();
   const draftHintId = useId();
+  const agentDetailsId = useId();
   const workingStatusId = useId();
   const waitingForAnswer = snapshot?.entries.some(
     entry => (entry.kind === 'permission' || entry.kind === 'question') && entry.status === 'waiting',
   );
   const draftKey = !selecting && snapshot && !ended ? snapshot.id : 'unassigned';
+  const draftAgentId = draftKey === 'unassigned' ? undefined : snapshot?.agent;
+  const draftRecipient = draftAgentId ? name : undefined;
   const draft = drafts[draftKey]?.text ?? '';
   const pickerSession = selecting ? `${workspaceKey}:${snapshot?.id ?? 'none'}` : null;
   const [waitingQuestionSession, setWaitingQuestionSession] = useState<string | null>(null);
@@ -132,7 +137,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
         tooLong = true;
         return current;
       }
-      return { ...current, [draftKey]: { text: nextText, recipient: name } };
+      return { ...current, [draftKey]: { text: nextText, agentId: draftAgentId, recipient: draftRecipient } };
     });
     if (tooLong) {
       setError(DRAFT_LENGTH_MESSAGE);
@@ -160,7 +165,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
     if (error === DRAFT_LENGTH_MESSAGE) setError('');
     updateConversationDrafts(workspaceKey, (current) => {
       const next = { ...current };
-      if (text) next[draftKey] = { text, recipient: draftKey === 'unassigned' ? undefined : name };
+      if (text) next[draftKey] = { text, agentId: draftAgentId, recipient: draftRecipient };
       else delete next[draftKey];
       return next;
     });
@@ -181,18 +186,20 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
         ...current,
         [draftKey]: {
           text,
-          recipient: draftKey === 'unassigned' ? undefined : name,
+          agentId: draftAgentId,
+          recipient: draftRecipient,
         },
       };
     });
     if (tooLong) setError(DRAFT_LENGTH_MESSAGE);
     onDraftSeen(incomingDraft.id, persisted && !tooLong);
     requestAnimationFrame(() => {
-      if (document.activeElement === document.body && composer.current?.getClientRects().length) {
+      const focused = document.activeElement;
+      if ((focused === document.body || focused === pane.current) && composer.current?.getClientRects().length) {
         composer.current.focus({ preventScroll: true });
       }
     });
-  }, [active, known, incomingDraft, draftKey, name, onDraftSeen, workspaceKey]);
+  }, [active, known, incomingDraft, draftKey, draftAgentId, draftRecipient, onDraftSeen, workspaceKey]);
 
   useEffect(() => {
     if (!active) {
@@ -231,8 +238,15 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
     if (active && messages.current && follow.current) messages.current.scrollTop = messages.current.scrollHeight;
   }, [active, snapshot]);
 
+  useLayoutEffect(() => {
+    if (!active || !selecting || document.activeElement !== pane.current) return;
+    const target = composer.current ?? pane.current?.querySelector<HTMLElement>('[data-conversation-agent]:not(:disabled)');
+    target?.focus({ preventScroll: true });
+  }, [active, selecting, agents.data, agents.isError, agents.isFetching, connection, pending, showWaitingQuestion]);
+
   useEffect(() => {
-    if (canSend && document.activeElement === document.body && (active && !selecting)) {
+    const focused = document.activeElement;
+    if (canSend && active && !selecting && (focused === document.body || focused === pane.current)) {
       composer.current?.focus({ preventScroll: true });
     }
   }, [active, canSend, selecting]);
@@ -325,14 +339,15 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
       setError(DRAFT_LENGTH_MESSAGE);
       return;
     }
+    const agent = { agentId: draftAgentId, recipient: draftRecipient };
     if (source === workspaceKey) {
-      updateConversationDrafts(workspaceKey, (current) => moveConversationDraft(current, id, draftKey, name));
+      updateConversationDrafts(workspaceKey, (current) => moveConversationDraft(current, id, draftKey, agent));
       return;
     }
     const original = legacy.drafts[id];
     const persisted = updateConversationDrafts(workspaceKey, (current) => ({
       ...current,
-      [draftKey]: { text: current[draftKey]?.text ? `${current[draftKey].text}\n\n${text}` : text, recipient: name },
+      [draftKey]: { text: current[draftKey]?.text ? `${current[draftKey].text}\n\n${text}` : text, ...agent },
     }));
     if (persisted) updateConversationDrafts(source, (current) => withoutDraft(current, id, original));
   }
@@ -351,13 +366,16 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
     <DraftRecovery key={id} label="Your earlier unsent message" text={earlier.text}
       restoreBlocked={draft ? 'Clear the message box to restore the earlier draft' : undefined}
       restore={() => updateConversationDrafts(workspaceKey, (current) =>
-        current[draftKey] || current[id] !== earlier ? current : moveConversationDraft(current, id, draftKey, name))}
+        current[draftKey] || current[id] !== earlier ? current
+          : moveConversationDraft(current, id, draftKey, { agentId: draftAgentId, recipient: draftRecipient }))}
       discard={() => updateConversationDrafts(workspaceKey, (current) => withoutDraft(current, id, earlier))}
       copyError="Could not copy the message." />
   ));
 
   return (
-    <section aria-label="Conversation" className="flex h-full min-h-0 min-w-0 flex-col bg-card">
+    <section ref={pane} aria-label="Conversation" tabIndex={-1}
+      data-conversation-picker={selecting || !known ? '' : undefined}
+      className="flex h-full min-h-0 min-w-0 flex-col bg-card">
       <header className="shrink-0 border-b border-border px-4 py-3">
         <div className="flex items-center justify-between gap-2">
           <h2 className="min-w-0 truncate text-base font-semibold">
@@ -407,34 +425,52 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                   data-conversation-composer="" aria-label="Draft for a new conversation" aria-describedby={draftHintId}
                   placeholder="Your unsent question" rows={3} className="min-h-24" />
                 <p id={draftHintId} className="text-xs text-muted-foreground">
-                  Pick Claude or Codex to start. Your question goes into the message box; nothing is sent yet.
+                  Pick an agent to start. Your question goes into the message box; nothing is sent yet.
                 </p>
               </div>
             )}
-            <div className="grid gap-2" role="group" aria-label="Agent">
-              {(['claude', 'codex'] as const).map((id) => (
-                <Button key={id} type="button" variant="outline" data-conversation-agent="" aria-label={`Start ${agentName[id]} conversation`}
-                  className="h-auto min-h-12 justify-start gap-3 rounded-card px-3 py-2 text-left shadow-none"
-                  disabled={pending || connection !== 'open'}
+            {agents.isError && !agents.isFetching && (
+              <div className="space-y-2">
+                <p role="alert" className="text-sm text-destructive">Could not load agents.</p>
+                <Button type="button" size="sm" variant="outline" data-conversation-agent=""
+                  onClick={() => {
+                    pane.current?.focus({ preventScroll: true });
+                    void agents.refetch();
+                  }}>Retry</Button>
+              </div>
+            )}
+            {agents.isFetching && !agents.data && <p role="status" className="text-sm text-muted-foreground">Checking installed agents…</p>}
+            {!agents.isError && agents.data && <div className="grid gap-2" role="group" aria-label="Agent">
+              {agents.data.map(({ id, name, installed, problem, recoveryCommand, permissionNote }) => (
+                <Button key={id} type="button" variant="outline" data-conversation-agent="" aria-label={`Start ${name} conversation`}
+                  aria-describedby={`${agentDetailsId}-${id}`}
+                  className={`h-auto min-h-12 justify-start gap-3 rounded-card px-3 py-2 text-left shadow-none ${installed ? '' : 'disabled:opacity-100'}`}
+                  disabled={!installed || pending || connection !== 'open'}
                   onClick={() => void act({ action: 'start', agent: id, id: picker?.previous ?? null }, (result) => {
                     if (typeof result?.id === 'string') {
                       const conversationId = result.id;
+                      const agent = { agentId: id, recipient: name };
                       updateConversationDrafts(workspaceKey, (current) => (!snapshot || ended)
-                        ? restartConversationDraft(current, conversationId, agentName[id], snapshot?.id)
-                        : moveConversationDraft(current, 'unassigned', conversationId, agentName[id]));
+                        ? restartConversationDraft(current, conversationId, agent, snapshot?.id)
+                        : moveConversationDraft(current, 'unassigned', conversationId, agent));
                     }
                     setPicker(undefined);
                     follow.current = true;
                   })}>
-                  <HarnessIcon harness={id} />
+                  <HarnessIcon harness={id} className="size-4 shrink-0" />
                   <span className="min-w-0 flex-1">
-                    <span className="block font-semibold">{agentName[id]}</span>
-                    <span className="block whitespace-normal text-xs font-normal text-muted-foreground">Choose a model in chat</span>
+                    <span className="block font-semibold">{name}</span>
+                    <span id={`${agentDetailsId}-${id}`} className="block whitespace-normal text-xs font-normal text-muted-foreground">
+                      <span className="block">Choose a model in chat</span>
+                      {!installed && problem && <span className="block">{problem}</span>}
+                      {!installed && recoveryCommand && <code className="block whitespace-pre-wrap break-words">{recoveryCommand}</code>}
+                      {permissionNote && <span className="block">{permissionNote}</span>}
+                    </span>
                   </span>
-                  <ArrowRight className="size-4 text-muted-foreground" aria-hidden="true" />
+                  {installed && <ArrowRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />}
                 </Button>
               ))}
-            </div>
+            </div>}
             {recoverableDrafts}
             {earlierMessages}
             {choosing && <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => setPicker(undefined)}>Back</Button>}

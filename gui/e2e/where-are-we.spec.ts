@@ -579,6 +579,7 @@ test.describe('the plan in the chat', () => {
     const snapshot = {
       id: 'conv-1',
       agent,
+      agentName: agent === 'claude' ? 'Claude' : 'Codex',
       status: 'ready',
       entries: [{ kind: 'user', text: 'Let us check the cache plan.' }],
       commands: null,

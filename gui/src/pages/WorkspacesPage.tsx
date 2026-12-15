@@ -248,16 +248,16 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
     if (selectedBranchName && subTab !== 'board') boardOverviewRequests.discard(selectedBranchName);
   }, [selectedBranchName, subTab]);
 
-  const askInChat = useCallback(async (message: string, onSaved?: () => void) => {
+  const askInChat = useCallback(async (message: string, onSaved?: () => void, preserveFocus = false) => {
     if (!selected) return false;
     if (roomBeside) chatLayout.setHidden(false);
     openDraft(selected.branchName, message, !roomBeside, workspaceDraftKeys(selected).current, onSaved);
-    focusWorkspaceChat(selected.branchName);
+    if (!preserveFocus) focusWorkspaceChat(selected.branchName);
     return true;
   }, [selected, roomBeside, openDraft]);
 
   const askInCLI = useCallback((context: string | AskLine, range?: LineRange) => {
-    if (isAskLine(context)) return askInChat(context.line);
+    if (isAskLine(context)) return askInChat(context.line, undefined, context.preserveFocus);
     return askInChat(range ? pointAndAskText(context, range.line, range.endLine) : `Regarding ${context}: `);
   }, [askInChat]);
 

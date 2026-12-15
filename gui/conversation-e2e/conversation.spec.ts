@@ -11,6 +11,7 @@ async function installMocks(page: Page) {
     return pathname === route
       || pathname === '/api/workspace/beta/conversation'
       || pathname === '/api/workspace/gamma/conversation'
+      || pathname === '/api/workspace/picker-draft/conversation'
       || pathname === '/api/terminals/bootstrap'
       ? request.fallback() : request.fulfill({ status: 403 });
   });
@@ -441,7 +442,7 @@ test('disconnecting the feed no longer says the agent is working', async ({ page
   await page.route('**/api/workspace/demo/conversation', (request) => request.fulfill({
     contentType: 'text/event-stream',
     body: `data: ${JSON.stringify({
-      id: 'offline-example', agent: 'claude', status: 'working', turnId: 'earlier',
+      id: 'offline-example', agent: 'claude', agentName: 'Claude', status: 'working', turnId: 'earlier',
       model: null, memoryTokens: null, commands: null,
       entries: [{ kind: 'agent', text: 'This part of the reply arrived.' }],
     })}\n\n`,
@@ -738,7 +739,7 @@ test('a waiting question before picking an agent explains what happens next', as
   await expect(preStartDraft).toBeFocused();
   const label = conversation.getByText('Your question', { exact: true });
   await expect(label).toBeVisible();
-  const hint = conversation.getByText('Pick Claude or Codex to start. Your question goes into the message box; nothing is sent yet.');
+  const hint = conversation.getByText('Pick an agent to start. Your question goes into the message box; nothing is sent yet.');
   await expect(hint).toBeVisible();
   await expect(conversation.getByRole('button', { name: 'Send', exact: true })).toHaveCount(0);
 
@@ -1338,4 +1339,76 @@ test('the picker and conversation work at 420 pixels', async ({ page }) => {
   await expect(modelFor(page)).toHaveText('GPT-6.2 Sol');
   await send(page, 'Where is the draft saved?');
   await expect(conversation.getByText('The draft stays with the conversation.', { exact: true })).toBeVisible();
+});
+
+test('retry loads the server order, skips an unavailable agent and focuses the first available choice', async ({ page }) => {
+  let requests = 0;
+  await page.route('**/api/workspace/picker/conversation/agents', async (request) => {
+    if (++requests === 1) return request.fulfill({ status: 503 });
+    const intercepted = request.request();
+    const response = await request.fetch({ headers: { ...await intercepted.allHeaders(), origin: new URL(intercepted.url()).origin } });
+    expect(response.ok()).toBe(true);
+    const [claude, codex] = await response.json();
+    return request.fulfill({ response, json: [
+      { ...claude, installed: false, problem: 'Claude was not found.', recoveryCommand: 'npm install -g @anthropic-ai/claude-code' },
+      codex,
+      { id: 'pi', name: 'Third agent', installed: true },
+      { id: 'fourth', name: 'Fourth agent', installed: true, permissionNote: 'Uses your settings.' },
+    ] });
+  });
+  await page.goto('/#/workspaces/picker/chat');
+  const conversation = conversationFor(page);
+  await expect(conversation.getByRole('alert')).toHaveText('Could not load agents.');
+  await conversation.getByRole('button', { name: 'Retry' }).press('Enter');
+  const choices = conversation.getByRole('group', { name: 'Agent' }).getByRole('button');
+  await expect(choices).toHaveCount(4);
+  const [claude, codex, third, fourth] = await choices.all();
+  await expect(claude).toHaveAccessibleName('Start Claude conversation');
+  await expect(claude).toBeDisabled();
+  await expect(claude).toContainText('Claude was not found.');
+  await expect(claude.locator('code')).toHaveText('npm install -g @anthropic-ai/claude-code');
+  await expect(codex).toHaveAccessibleName('Start Codex conversation');
+  await expect(codex).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(third).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(fourth).toBeFocused();
+  await expect(fourth).toHaveAccessibleName('Start Fourth agent conversation');
+  await expect(fourth).toContainText('Uses your settings.');
+  await expect(fourth.locator('svg')).toHaveCount(2);
+  expect(requests).toBe(2);
+});
+
+test('a failed start keeps the unsent draft and leaves legacy drafts available for recovery', async ({ page }) => {
+  const workspaces = await (await page.request.get('/api/workspaces')).json();
+  const workspace = workspaces.find(({ branchName }: { branchName: string }) => branchName === 'picker-draft');
+  await page.addInitScript(({ workspacePath, createdAt }) => {
+    const prefix = 'contextspace:conversation-drafts:';
+    const key = prefix + JSON.stringify([workspacePath, createdAt]);
+    if (sessionStorage.getItem(key) === null) {
+      sessionStorage.setItem(key, JSON.stringify({ unassigned: { text: 'Keep my question' } }));
+      sessionStorage.setItem(prefix + workspacePath, JSON.stringify({
+        earlier: { text: 'A draft from an earlier workspace', recipient: 'Codex' },
+      }));
+    }
+  }, workspace);
+  const path = '**/api/workspace/picker-draft/conversation';
+  await page.route(path, (request) => request.request().method() === 'POST'
+    ? request.fulfill({ status: 502, json: { error: 'Could not start the agent.' } })
+    : request.fallback());
+  await page.goto('/#/workspaces/picker-draft/chat');
+  const conversation = conversationFor(page);
+  const draft = conversation.getByRole('textbox', { name: 'Draft for a new conversation' });
+  await expect(draft).toHaveValue('Keep my question');
+  const start = conversation.getByRole('button', { name: 'Start Claude conversation' });
+  await start.click();
+  await expect(conversation.getByRole('alert')).toHaveText('Could not start the agent.');
+  await expect(draft).toHaveValue('Keep my question');
+  await page.unroute(path);
+  await start.click();
+  await expect(modelFor(page)).toHaveText('Opus 5.5');
+  await expect(messageFor(page)).toHaveValue('Keep my question');
+  await expect(conversation.getByRole('article', { name: 'You' })).toHaveCount(0);
+  await conversation.getByText('Unsent draft for Codex (earlier workspace)').click();
+  await expect(conversation.getByText('A draft from an earlier workspace')).toBeVisible();
 });

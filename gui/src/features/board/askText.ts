@@ -10,7 +10,10 @@ export type AskCard =
   | { kind: 'step'; id?: string; title: string; checkpoint?: string };
 
 /** What a caller hands to `askInCLI` to type a finished line as it is (a plain string is still "Regarding …"). */
-export interface AskLine { readonly line: string }
+export interface AskLine {
+  readonly line: string;
+  readonly preserveFocus?: boolean;
+}
 export const isAskLine = (value: unknown): value is AskLine => typeof value === 'object' && value !== null && typeof (value as AskLine).line === 'string';
 
 /** The id of a card `board_read` can show: a real board card has a uuid. A generated card (`wsfile:…`, `document:…`, an answer card) has an id the board file does not know, so it is not named. */

@@ -109,7 +109,7 @@ describe('the callers', () => {
   });
   it('the page types an AskLine as it is, and still wraps a plain string', () => {
     const page = readFileSync(new URL('../../pages/WorkspacesPage.tsx', import.meta.url), 'utf8');
-    expect(page).toContain('if (isAskLine(context)) return askInChat(context.line);');
+    expect(page).toContain('if (isAskLine(context)) return askInChat(context.line, undefined, context.preserveFocus);');
     expect(page).toContain('`Regarding ${context}: `');
   });
 });

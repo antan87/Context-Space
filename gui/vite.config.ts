@@ -36,7 +36,7 @@ export default defineConfig({
   plugins: [react(), tailwindcss(), monacoSubpathPlugin(), diagramFramePlugin(__dirname)],
   server: {
     proxy: {
-      '^/api/workspace/[^/]+/conversation$': { target: 'http://127.0.0.1:3000', changeOrigin: false },
+      '^/api/workspace/[^/]+/conversation(?:/agents)?$': { target: 'http://127.0.0.1:3000', changeOrigin: false },
       '/api/terminals': { target: 'http://127.0.0.1:3000', changeOrigin: false },
       '/ws/terminal': { target: 'http://127.0.0.1:3000', changeOrigin: false, ws: true },
     },

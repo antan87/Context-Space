@@ -1180,6 +1180,46 @@ test('E4 fix1 Mermaid diagnostic goes to the terminal without submitting and foc
   expect(await noSideways(page)).toBe(true);
 });
 
+test('Board Fix keeps focus while the chat draft and delayed agent choices arrive', async ({ page }) => {
+  let releaseSnapshot!: () => void;
+  const snapshot = new Promise<void>((resolve) => { releaseSnapshot = resolve; });
+  let releaseAgents!: () => void;
+  const agents = new Promise<void>((resolve) => { releaseAgents = resolve; });
+  await page.route('**/api/workspace/demo/conversation', async (route) => {
+    await snapshot;
+    return route.fallback();
+  });
+  await page.route('**/api/workspace/demo/conversation/agents', async (route) => {
+    await agents;
+    return route.fallback();
+  });
+
+  try {
+    const card = await diagramAnswer(page, 'flowchart TD\nA[Save (draft)] --> B[End]');
+    await card.getByRole('button', { name: 'Read the diagram' }).click();
+    const fix = readerOf(page).getByRole('button', { name: 'Ask the AI to fix it' });
+    await fix.click();
+    const conversation = page.getByRole('region', { name: 'Conversation', exact: true });
+    await expect(conversation).toBeVisible();
+    // Let the chat reveal's deferred focus run while its fallback is the only target.
+    await page.evaluate(() => new Promise<void>((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    }));
+    await expect.soft(fix, 'Focus while the first chat snapshot is pending').toBeFocused({ timeout: 500 });
+
+    releaseSnapshot();
+    const draft = conversation.getByRole('textbox', { name: 'Draft for a new conversation' });
+    await expect(draft).toHaveValue(/Mermaid says: Parse error on line 2/);
+    await expect(conversation.getByText('Checking installed agents…')).toBeVisible();
+    releaseAgents();
+    await expect(conversation.getByRole('button', { name: 'Start Claude conversation' })).toBeVisible();
+    await expect(fix).toBeFocused();
+  } finally {
+    releaseSnapshot();
+    releaseAgents();
+  }
+});
+
 test('E4 fix1 a broken diagram in another document has no repair button', async ({ page }) => {
   const broken = 'flowchart TD\nA[Save (draft)] --> B[End]';
   await routeWorkspaceDocumentReferences(page, () => [OTHER.path, 'docs/diagram.md'], workspace.workspacePath);

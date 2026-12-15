@@ -53,7 +53,8 @@ export class Conversations {
     try {
       const { id, agent } = JSON.parse(readFileSync(record, 'utf8'));
       if (typeof id === 'string' && isConversationAgent(agent)) {
-        return { id, agent, status: 'ended', entries: [], commands: null, model: null, modeName: null, memoryTokens: null };
+        return { id, agent, agentName: CHAT_HARNESSES[agent].name, status: 'ended',
+          entries: [], commands: null, model: null, modeName: null, memoryTokens: null };
       }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
@@ -88,7 +89,8 @@ export class Conversations {
       throw new ConversationError('The conversation changed. Wait for it to be ready and try again.', 409);
     }
     const session: Conversation = {
-      snapshot: { id: randomUUID(), agent, status: 'starting', entries: [], commands: null, model: null, modeName: null, memoryTokens: null },
+      snapshot: { id: randomUUID(), agent, agentName: CHAT_HARNESSES[agent].name, status: 'starting',
+        entries: [], commands: null, model: null, modeName: null, memoryTokens: null },
       failedModelChanges: new Map(),
     };
     const record = this.recordPath(cwd);

@@ -5,6 +5,9 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AcpCliAdapter } from '../agent/AcpCliAdapter.js';
+import { CHAT_HARNESSES } from '../agent/acp/catalogue.js';
+import { cacheChatAgents, inspectChatAgents } from '../agent/acp/installation.js';
+import type { ChatHarness } from '../agent/acp/types.js';
 import { Conversations } from '../agent/conversations.js';
 import { TerminalAccess } from '../terminal/routes.js';
 import { registerConversationRoutes } from './conversation-routes.js';
@@ -65,6 +68,79 @@ async function readReconnectedSnapshot() {
 }
 
 describe('workspace conversation API', () => {
+  it('guards catalogue reads with both the local dashboard origin and a session', async () => {
+    const list = vi.fn(async () => []);
+    const picker = new Hono();
+    registerConversationRoutes(picker, async () => cwd, conversations, access, list);
+    const url = 'http://localhost:3496' + route + '/agents';
+    expect((await picker.request(url, { headers: { 'sec-fetch-site': 'same-origin' } })).status).toBe(403);
+    expect((await picker.request(url, { headers: { ...sessionHeaders, origin: 'http://localhost:3497' } })).status).toBe(403);
+    expect(list).not.toHaveBeenCalled();
+    const response = await picker.request(url, { headers: sessionHeaders });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
+    expect(list).toHaveBeenCalledOnce();
+  });
+
+  it.each(['constructor', 'antigravity', 'invented'])('rejects %s as a start agent', async (agent) => {
+    expect((await post({ action: 'start', id: null, agent })).status).toBe(400);
+    expect(conversations.get(cwd)).toBeNull();
+  });
+
+  it('serves the ordered catalogue, including new entries, and briefly caches installation only', async () => {
+    const catalogue: Record<string, ChatHarness> = CHAT_HARNESSES;
+    const find = vi.fn(async () => ({ ok: false as const, failure: {
+      issue: 'missing-cli' as const, message: 'Fourth agent was not found.', recoveryCommand: 'install-fourth',
+    } }));
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(100);
+    Object.assign(catalogue, {
+      third: { ...CHAT_HARNESSES.claude, name: 'Third agent' },
+      fourth: { ...CHAT_HARNESSES.codex, name: 'Fourth agent', permissionNote: 'Uses your settings.', find },
+    });
+    try {
+      const inspect = vi.fn(() => inspectChatAgents({
+        bridgeArgs: [fixture],
+        resolveInstalled: () => ({ executable: fixture,
+          launch: { command: process.execPath, args: [], shell: false }, path: '', status: { usable: true } }),
+        probe: async () => { throw new Error('The picker must skip sign-in probes'); },
+      }));
+      const picker = new Hono();
+      registerConversationRoutes(picker, async (id) => id === 'demo' ? cwd : null, conversations, access, cacheChatAgents(inspect));
+      const request = () => picker.request(route + '/agents', { headers: sessionHeaders });
+      expect((await picker.request('/api/workspace/missing/conversation/agents', { headers: sessionHeaders })).status).toBe(404);
+      expect(inspect).not.toHaveBeenCalled();
+      const responses = await Promise.all([request(), request()]);
+      for (const response of responses) {
+        expect(await response.json()).toEqual([
+          { id: 'claude', name: 'Claude', installed: true },
+          { id: 'codex', name: 'Codex', installed: true },
+          { id: 'third', name: 'Third agent', installed: true },
+          { id: 'fourth', name: 'Fourth agent', installed: false, problem: 'Fourth agent was not found.',
+            recoveryCommand: 'install-fourth', permissionNote: 'Uses your settings.' },
+        ]);
+      }
+      expect(inspect).toHaveBeenCalledOnce();
+      expect(find).toHaveBeenCalledWith(expect.anything(), false);
+      clock.mockReturnValue(5_101);
+      expect((await request()).ok).toBe(true);
+      expect(inspect).toHaveBeenCalledTimes(2);
+    } finally {
+      delete catalogue.third;
+      delete catalogue.fourth;
+      clock.mockRestore();
+    }
+  });
+
+  it('recovers after a failed installation check', async () => {
+    const inspect = vi.fn<() => Promise<[]>>().mockRejectedValueOnce(new Error('private path')).mockResolvedValue([]);
+    const picker = new Hono();
+    registerConversationRoutes(picker, async () => cwd, conversations, access, cacheChatAgents(inspect));
+    const first = await picker.request(route + '/agents', { headers: sessionHeaders });
+    expect(first.status).toBe(503);
+    expect(await first.text()).not.toContain('private path');
+    expect((await picker.request(route + '/agents', { headers: sessionHeaders })).ok).toBe(true);
+  });
+
   it.each(['claude', 'codex'] as const)('streams %s activities and memory, stops a turn, and sends again in the same session', async (agent) => {
     const id = await start(agent);
     expect(conversations.get(cwd)?.memoryTokens).toBeNull();
@@ -300,7 +376,7 @@ describe('round 1 regressions', () => {
   it('remembers an ended conversation in a fresh service', async () => {
     const id = await start('claude');
     await conversations.dispose();
-    expect(new Conversations(undefined, undefined, () => cwd).get(cwd)).toMatchObject({ id, status: 'ended' });
+    expect(new Conversations(undefined, undefined, () => cwd).get(cwd)).toMatchObject({ id, agentName: 'Claude', status: 'ended' });
   });
 
   it('ends a working conversation on archive and forgets it on delete', async () => {

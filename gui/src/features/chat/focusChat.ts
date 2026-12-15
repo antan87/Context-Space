@@ -12,9 +12,9 @@ export function focusWorkspaceChat(workspace: string): void {
     if (!whereItWasLeft) return;
     const pane = document.querySelector<HTMLElement>(`[data-workspace-pane="${CSS.escape(workspace)}"]`);
     if (!pane || pane.getClientRects().length === 0) return;
-    const inputs = pane.querySelectorAll<HTMLElement>('[data-conversation-agent], [data-testid="terminal-pane"][data-primary="true"] .xterm-helper-textarea');
+    const inputs = pane.querySelectorAll<HTMLElement>('[data-conversation-agent]:not(:disabled), [data-testid="terminal-pane"][data-primary="true"] .xterm-helper-textarea');
     const draft = pane.querySelector<HTMLElement>('[data-conversation-composer]');
     const input = draft?.getClientRects().length ? draft : [...inputs].find((element) => element.getClientRects().length > 0);
-    input?.focus({ preventScroll: true });
+    (input ?? pane.querySelector<HTMLElement>('[data-conversation-picker]'))?.focus({ preventScroll: true });
   }));
 }

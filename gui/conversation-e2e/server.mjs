@@ -8,6 +8,7 @@ import { Hono } from 'hono';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { prepareConversationAdapter } from '../../dist/agent/AcpCliAdapter.js';
+import { cacheChatAgents, inspectChatAgents } from '../../dist/agent/acp/installation.js';
 import { Conversations } from '../../dist/agent/conversations.js';
 import { registerTerminalRoutes } from '../../dist/terminal/routes.js';
 import { registerConversationRoutes } from '../../dist/http/conversation-routes.js';
@@ -23,7 +24,7 @@ await mkdir(configHome, { recursive: true });
 await writeFile(join(configHome, 'config.json'), JSON.stringify({
   version: '1.0.0', devDir: root, workspacesDir: dirname(workspace), storageProvider: 'local',
 }));
-const workspaces = new Map(['demo', 'beta', 'gamma'].map((id) => [id, join(dirname(workspace), id)]));
+const workspaces = new Map(['demo', 'beta', 'gamma', 'picker', 'picker-draft'].map((id) => [id, join(dirname(workspace), id)]));
 for (const [id, cwd] of workspaces) {
   await mkdir(cwd, { recursive: true });
   await writeFile(join(cwd, 'contextspace.json'), JSON.stringify({
@@ -39,20 +40,23 @@ for (const harness of ['.claude', '.agents']) {
 }
 
 const fake = fileURLToPath(new URL('../../src/agent/fixtures/fake-acp-agent.mjs', import.meta.url));
-const conversations = new Conversations((agent) => prepareConversationAdapter(agent, {
+const lookup = {
   env: { CODEX_CONFIG: '{}' },
   resolveInstalled: () => ({
     executable: fake, launch: { command: process.execPath, args: [fake], shell: false },
     path: process.env.PATH ?? '', status: { usable: true },
   }),
   probe: async () => ({ exitCode: 0, stdout: '{"loggedIn":true}' }),
-  bridgeArgs: [fake, '--profile', join(dirname(fake), 'acp-profiles', agent + '.json')],
+};
+const conversations = new Conversations((agent) => prepareConversationAdapter(agent, {
+  ...lookup, bridgeArgs: [fake, '--profile', join(dirname(fake), 'acp-profiles', agent + '.json')],
 }, 1_000), undefined, () => join(configHome, 'conversations'));
 const server = new Hono();
 console.log(`Conversation test PID ${process.pid}`);
 const { app } = await import('../../dist/server.js');
 registerTerminalRoutes(server, () => () => new Response(null, { status: 501 }), async () => workspace);
-registerConversationRoutes(server, async (id) => workspaces.get(id) ?? null, conversations);
+registerConversationRoutes(server, async (id) => workspaces.get(id) ?? null, conversations, undefined,
+  cacheChatAgents(() => inspectChatAgents({ ...lookup, bridgeArgs: [fake] })));
 server.get('*', serveStatic({ root: resolve(process.env.GUI_DIST), index: 'index.html' }));
 server.route('/', app);
 
