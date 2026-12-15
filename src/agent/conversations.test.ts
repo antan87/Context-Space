@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { RequestPermissionRequest } from '@agentclientprotocol/sdk';
 import { AcpCliAdapter } from './AcpCliAdapter.js';
@@ -21,10 +21,11 @@ const prompt = {
   } satisfies Pick<RequestPermissionRequest, 'toolCall' | 'options'>,
 };
 
-function fakeAgent(agent: string) {
+function fakeAgent(agent: string, ...args: string[]) {
+  const fake = fileURLToPath(new URL('./fixtures/fake-acp-agent.mjs', import.meta.url));
   return new AcpCliAdapter({
     executable: process.execPath,
-    args: [fileURLToPath(new URL('./fixtures/fake-acp-agent.mjs', import.meta.url)), '--conversation-fixture', agent],
+    args: [fake, '--profile', join(dirname(fake), 'acp-profiles', agent + '.json'), ...args],
     label: 'Fake', contextSpaceMcp: false,
   });
 }
@@ -131,7 +132,7 @@ describe('conversation models and memory', () => {
   });
 
   it('publishes the reported mode name, updates it over ACP, and omits it for a session without modes', async () => {
-    const live = new Conversations((agent) => fakeAgent(agent === 'claude' ? agent : 'no-modes'));
+    const live = new Conversations((agent) => fakeAgent(agent, ...(agent === 'claude' ? [] : ['--no-modes'])));
     try {
       const liveId = live.start(cwd, 'claude', null);
       await vi.waitFor(() => expect(live.get(cwd)).toMatchObject({ status: 'ready', modeName: 'Ask before edits' }));
@@ -408,4 +409,26 @@ describe('conversation questions', () => {
     });
     expect(JSON.stringify(conversations.get(cwd))).not.toContain(secretValue);
   });
+});
+
+it('does not open a session when discovery completes after the workspace closes', async () => {
+  const otherCwd = await mkdtemp(join(tmpdir(), 'conversation-discovery-'));
+  let resolveDiscovery!: (adapter: AcpCliAdapter) => void;
+  const discovery = new Promise<AcpCliAdapter>((resolve) => { resolveDiscovery = resolve; });
+  const makeAdapter = vi.fn(() => discovery);
+  const pending = new Conversations(makeAdapter);
+  const unopened = fakeAgent('claude');
+  const start = vi.spyOn(unopened, 'start');
+  try {
+    pending.start(otherCwd, 'claude', null);
+    await vi.waitFor(() => expect(makeAdapter).toHaveBeenCalledOnce());
+    await pending.endWorkspace(otherCwd);
+    resolveDiscovery(unopened);
+    await discovery;
+    expect(start).not.toHaveBeenCalled();
+    expect(pending.get(otherCwd)?.status).toBe('ended');
+  } finally {
+    await pending.dispose();
+    await rm(otherCwd, { force: true, recursive: true });
+  }
 });

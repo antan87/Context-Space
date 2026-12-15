@@ -1,5 +1,3 @@
-export type ConversationAgent = 'claude' | 'codex';
-
 export interface ConversationCommand {
   invocation: string;
   description: string;
@@ -186,7 +184,7 @@ export interface ConversationModel {
 
 export interface ConversationSnapshot {
   id: string;
-  agent: ConversationAgent;
+  agent: string;
   status: 'starting' | 'ready' | 'working' | 'stopping' | 'changing-model' | 'ended';
   entries: ConversationEntry[];
   commands: ConversationCommand[] | null;

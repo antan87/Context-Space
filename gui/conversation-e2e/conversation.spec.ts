@@ -1322,3 +1322,20 @@ test('removes Allow when the agent withdraws a permission and keeps working', as
   await expect(conversation.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
   await expect(conversation.getByText('Continuing without permission.', { exact: true })).toBeVisible();
 });
+
+test('the picker and conversation work at 420 pixels', async ({ page }) => {
+  await page.setViewportSize({ width: 420, height: 800 });
+  await page.goto('/#/workspaces/demo/chat');
+  const conversation = conversationFor(page);
+  const claude = conversation.getByRole('button', { name: 'Start Claude conversation' });
+  const codex = conversation.getByRole('button', { name: 'Start Codex conversation' });
+  const restart = conversation.getByRole('button', { name: 'New conversation', exact: true });
+  await expect(codex.or(modelFor(page)).or(restart)).toBeVisible();
+  if (await restart.isVisible()) await restart.click();
+  else if (await modelFor(page).isVisible()) await showAgentPicker(page);
+  await expect(claude).toBeVisible();
+  await codex.click();
+  await expect(modelFor(page)).toHaveText('GPT-6.2 Sol');
+  await send(page, 'Where is the draft saved?');
+  await expect(conversation.getByText('The draft stays with the conversation.', { exact: true })).toBeVisible();
+});

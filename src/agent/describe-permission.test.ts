@@ -1,6 +1,11 @@
 import type { RequestPermissionRequest } from '@agentclientprotocol/sdk';
 import { describe, expect, it } from 'vitest';
-import { describePermission, permissionHeading } from './describe-permission.js';
+import { codex } from './acp/harnesses/codex.js';
+import { describePermission as describeRequest, permissionHeading } from './describe-permission.js';
+
+function describePermission(request: Parameters<typeof describeRequest>[0], earlierTool?: Parameters<typeof describeRequest>[1]) {
+  return describeRequest(request, earlierTool, codex.turnLongAllowIds);
+}
 
 describe('describePermission', () => {
   it.each<{

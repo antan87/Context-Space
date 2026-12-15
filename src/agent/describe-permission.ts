@@ -200,6 +200,7 @@ function networkHost(input: Record<string, unknown>, title: string | undefined):
 export function describePermission(
   request: Pick<RequestPermissionRequest, 'toolCall' | 'options' | '_meta'>,
   earlierTool?: Pick<AcpActivity, 'title' | 'kind' | 'paths'>,
+  turnLongAllowIds: readonly string[] = [],
 ): PermissionDescription {
   const call = request.toolCall;
   const input = record(call.rawInput);
@@ -214,8 +215,7 @@ export function describePermission(
   ])];
 
   const allow = request.options.find(option => option.kind === 'allow_once');
-  const scope = allow?.optionId === 'allow_permissions_turn'
-    || allow?.optionId === 'allow_permissions_turn_strict_auto_review' ? 'turn' : 'once';
+  const scope = allow && turnLongAllowIds.includes(allow.optionId) ? 'turn' : 'once';
   const fallback = title ?? 'ACP action';
   const server = inlineText(input.server) ?? inlineText(input.serverName);
   const tool = inlineText(input.tool) ?? inlineText(input.toolName);

@@ -2,11 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AcpCliAdapter } from '../agent/AcpCliAdapter.js';
-import { setAppRootsForTests } from '../agent/cliAvailability.js';
-import { Conversations, conversationExecutableEnv } from '../agent/conversations.js';
+import { Conversations } from '../agent/conversations.js';
 import { TerminalAccess } from '../terminal/routes.js';
 import { registerConversationRoutes } from './conversation-routes.js';
 
@@ -29,7 +28,7 @@ beforeEach(async () => {
   const { owner, token } = access.bootstrap();
   sessionHeaders = { cookie: `contextspace_terminal_owner=${owner}`, 'x-contextspace-terminal': token, 'sec-fetch-site': 'same-origin' };
   conversations = new Conversations((agent) => new AcpCliAdapter({
-    executable: process.execPath, args: [fixture, '--conversation-fixture', agent],
+    executable: process.execPath, args: [fixture, '--profile', join(dirname(fixture), 'acp-profiles', agent + '.json')],
     label: agent, harness: agent, formElicitation: true,
   }), undefined, () => cwd);
   app = new Hono();
@@ -261,7 +260,7 @@ describe('workspace conversation API', () => {
   it('closes an unresponsive agent after waiting and leaves the conversation visibly ended', async () => {
     await conversations.dispose();
     conversations = new Conversations((agent) => new AcpCliAdapter({
-      executable: process.execPath, args: [fixture, '--conversation-fixture', agent, '--ignore-cancel'],
+      executable: process.execPath, args: [fixture, '--profile', join(dirname(fixture), 'acp-profiles', agent + '.json'), '--ignore-cancel'],
       label: agent, contextSpaceMcp: false,
     }), 50);
     app = new Hono();
@@ -279,33 +278,6 @@ describe('workspace conversation API', () => {
 });
 
 describe('round 1 regressions', () => {
-  it('uses the installed CLIs and surfaces setup when the programs cannot be used', async ({ onTestFinished }) => {
-    const bin = join(cwd, 'bin');
-    const appRoot = join(cwd, 'app');
-    const bundled = join(appRoot, 'node_modules', '.bin');
-    setAppRootsForTests([appRoot]);
-    onTestFinished(() => setAppRootsForTests(null));
-    await mkdir(bin);
-    await mkdir(bundled, { recursive: true });
-    const suffix = process.platform === 'win32' ? '.cmd' : '';
-    const command = (exit: number, output = '') => suffix
-      ? `@echo off\r\n${output ? `echo ${output}\r\n` : ''}exit /b ${exit}\r\n`
-      : `#!/bin/sh\n${output ? `echo '${output}'\n` : ''}exit ${exit}\n`;
-    const claude = join(bin, 'claude' + suffix);
-    const codex = join(bin, 'codex' + suffix);
-    await writeFile(claude, command(0, '{"loggedIn":true}'), { mode: 0o700 });
-    await writeFile(codex, command(0), { mode: 0o700 });
-    await writeFile(join(bundled, 'codex' + suffix), command(0), { mode: 0o700 });
-    const env = { PATH: [bundled, bin].join(delimiter) };
-    expect(conversationExecutableEnv('claude', env)).toMatchObject({ CLAUDE_CODE_EXECUTABLE: claude });
-    expect(conversationExecutableEnv('codex', env)).toMatchObject({ CODEX_PATH: codex });
-    await writeFile(codex, command(1));
-    expect(() => conversationExecutableEnv('codex', env)).toThrow('not signed in');
-    await rm(codex);
-    // Empty candidate paths must be tested without consulting the test runner's user profile.
-    expect(() => conversationExecutableEnv('codex', env, cwd)).toThrow('not found on PATH');
-  });
-
   it('rejects reads and starts without the dashboard session boundary', async () => {
     const headers = { ...sessionHeaders, origin: 'http://localhost:3479' };
     const read = await app.request('http://localhost:3470' + route, { headers });

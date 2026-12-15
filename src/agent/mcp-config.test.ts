@@ -1,6 +1,7 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { getLocalCliEntry, getLocalMcpServerConfig } from './mcp-config.js';
-import { acpMcpProcessEnv, acpMcpSessionMeta } from './acp-mcp-config.js';
+import { applyAcpMcpProcessEnv } from './acp-mcp-config.js';
+import { CHAT_HARNESSES } from './acp/catalogue.js';
 import { MCP_ROLE_CEILING_ENV } from '../core/constants.js';
 
 describe('Local MCP Server Config Helper', () => {
@@ -25,11 +26,11 @@ describe('Local MCP Server Config Helper', () => {
   });
 
   it('disallows only the registered ContextSpace names in Claude session options', () => {
-    expect(acpMcpSessionMeta('claude')).toEqual({
-      _meta: { claudeCode: { options: {
+    expect(CHAT_HARNESSES.claude.mcp?.sessionMeta?.()).toEqual({
+      claudeCode: { options: {
         disallowedTools: ['mcp__contextspace-mcp', 'mcp__nexusflow-mcp', 'mcp__contextspace', 'mcp__nexusflow'],
         mcpServersDelivery: 'argv',
-      } } },
+      } },
     });
   });
 
@@ -40,25 +41,21 @@ describe('Local MCP Server Config Helper', () => {
       'mcp_servers.nexusflow': { command: 'ctxspace' },
       mcp_servers: { external: { command: 'other' } },
     };
-    vi.stubEnv('CODEX_CONFIG', JSON.stringify(config));
-    try {
-      const env = acpMcpProcessEnv('codex', 'review');
-      expect(env[MCP_ROLE_CEILING_ENV]).toBe('review');
-      const actual = JSON.parse(env.CODEX_CONFIG!);
-      const disabled = { command: process.execPath, args: ['--version'], enabled: false };
-      expect(actual).toEqual({
-        model: 'custom',
-        mcp_servers: {
-          ...config.mcp_servers,
-          'contextspace-mcp': disabled,
-          'nexusflow-mcp': disabled,
-          contextspace: disabled,
-          nexusflow: disabled,
-        },
-      });
-      expect(JSON.parse(process.env.CODEX_CONFIG!)).toEqual(config);
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    const input = { CODEX_CONFIG: JSON.stringify(config), [MCP_ROLE_CEILING_ENV]: 'developer' };
+    const env = applyAcpMcpProcessEnv(input, 'review', CHAT_HARNESSES.codex.mcp?.processEnv);
+    expect(env[MCP_ROLE_CEILING_ENV]).toBe('review');
+    const actual = JSON.parse(env.CODEX_CONFIG!);
+    const disabled = { command: process.execPath, args: ['--version'], enabled: false };
+    expect(actual).toEqual({
+      model: 'custom',
+      mcp_servers: {
+        ...config.mcp_servers,
+        'contextspace-mcp': disabled,
+        'nexusflow-mcp': disabled,
+        contextspace: disabled,
+        nexusflow: disabled,
+      },
+    });
+    expect(JSON.parse(input.CODEX_CONFIG)).toEqual(config);
   });
 });

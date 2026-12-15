@@ -21,6 +21,7 @@ import * as path from 'node:path';
 import { posix, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findExecutable, getAugmentedPath, type FindExecutableFs } from '../utils/user-paths.js';
+import { HARNESSES } from '../harnesses/registry.js';
 export { findExecutable, getAugmentedPath };
 
 export type InstalledAgent = 'claude' | 'codex';
@@ -369,7 +370,7 @@ function resolveNodeCommand(
 }
 
 function resolveAgentLaunch(
-  agent: InstalledAgent,
+  agent: InstalledAgent | undefined,
   foundPath: string,
   cliEnv: NodeJS.ProcessEnv,
   platform: NodeJS.Platform,
@@ -420,11 +421,24 @@ function findAgentExecutableAndLaunch(
       found = findExecutable(explicitCandidate, cliEnv, platform, fsOps);
     }
   } else {
-    found = findExecutable(agent, cliEnv, platform, fsOps);
+    found = findExecutable(HARNESSES[agent].binary, cliEnv, platform, fsOps);
   }
 
   if (!found) return null;
   return resolveAgentLaunch(agent, found, cliEnv, platform, arch, fsOps);
+}
+
+/** Resolve a CLI that speaks ACP directly using the same ordered PATH and shim handling. */
+export function resolveDirectExecutable(binary: string, options: ResolveInstalledAgentOptions = {}):
+  { launch: AgentLaunch; path: string } | null {
+  const platform = options.platform ?? process.platform;
+  const env = options.env ?? process.env;
+  const fs = options.fs ?? defaultCliLookupFs;
+  const path = getInstalledCliPath(env, options.home, platform, options.augmentPath !== false, options.appRoots);
+  const cliEnv = withCleanPathEnv(env, path, platform);
+  const found = findExecutable(binary, cliEnv, platform, fs);
+  const resolved = found && resolveAgentLaunch(undefined, found, cliEnv, platform, options.arch ?? process.arch, fs);
+  return resolved ? { launch: resolved.launch, path } : null;
 }
 
 /**
@@ -510,7 +524,8 @@ export function resolveInstalledAgent(
  * guidance for missing, too-old, or signed-out installations. Returns null when
  * the error is unrelated so callers can preserve the original message.
  */
-export function formatInstalledAgentError(agent: InstalledAgent, error: unknown): string | null {
+export function classifyInstalledAgentError(agent: InstalledAgent, error: unknown):
+  { issue: 'outdated' | 'missing-cli' | 'signed-out'; message: string } | undefined {
   const message = error instanceof Error ? error.message : String(error);
   const code = typeof error === 'object' && error !== null && 'code' in error
     ? String((error as { code?: unknown }).code ?? '')
@@ -521,7 +536,7 @@ export function formatInstalledAgentError(agent: InstalledAgent, error: unknown)
     if (
       /is too old|unknown option '--initialize-fields|minimum .*version|requires .*claude code \d/i.test(message)
     ) {
-      return 'Your installed Claude Code is too old. Update Claude Code, then try again.';
+      return { issue: 'outdated', message: 'Your installed Claude Code is too old. Update Claude Code, then try again.' };
     }
     if (
       !isMissingCwd && (
@@ -529,18 +544,18 @@ export function formatInstalledAgentError(agent: InstalledAgent, error: unknown)
         || /\bENOENT\b|Native CLI binary for .* not found|Claude(?: Code)? (?:native binary|executable|cli) (?:was )?not found|claude(?: code)?(?: cli)? (?:was )?not found|'claude' is not recognized/i.test(message)
       )
     ) {
-      return 'Claude Code was not found on PATH. Install Claude Code, then try again.';
+      return { issue: 'missing-cli', message: 'Claude Code was not found on PATH. Install Claude Code, then try again.' };
     }
     if (/auth(?:entication)?[_ -]?required|not authenticated|not logged in|unauthorized/i.test(message)) {
-      return 'Claude Code is not signed in. Sign in with `claude /login`, then try again.';
+      return { issue: 'signed-out', message: 'Claude Code is not signed in. Sign in with `claude /login`, then try again.' };
     }
-    return null;
+    return undefined;
   }
 
   if (
     /is too old|unrecognized subcommand|unknown (?:option|flag)|unexpected argument|update codex|minimum .*version/i.test(message)
   ) {
-    return 'Your installed Codex is too old. Update Codex, then try again.';
+    return { issue: 'outdated', message: 'Your installed Codex is too old. Update Codex, then try again.' };
   }
   if (
     !isMissingCwd && (
@@ -548,12 +563,16 @@ export function formatInstalledAgentError(agent: InstalledAgent, error: unknown)
       || /\bENOENT\b|Unable to locate Codex CLI binaries|codex(?: cli)? (?:was )?not found|'codex' is not recognized/i.test(message)
     )
   ) {
-    return 'Codex was not found on PATH. Install Codex, then try again.';
+    return { issue: 'missing-cli', message: 'Codex was not found on PATH. Install Codex, then try again.' };
   }
   if (/auth(?:entication)?[_ -]?required|not authenticated|not logged in|unauthorized/i.test(message)) {
-    return 'Codex is not signed in. Sign in with `codex login`, then try again.';
+    return { issue: 'signed-out', message: 'Codex is not signed in. Sign in with `codex login`, then try again.' };
   }
-  return null;
+  return undefined;
+}
+
+export function formatInstalledAgentError(agent: InstalledAgent, error: unknown): string | null {
+  return classifyInstalledAgentError(agent, error)?.message ?? null;
 }
 
 export function hasExplicitPathEnv(env: NodeJS.ProcessEnv | undefined, platform: NodeJS.Platform = process.platform): boolean {
@@ -585,6 +604,19 @@ function runLoginProbe(launch: AgentLaunch, args: string[], env: NodeJS.ProcessE
   });
 }
 
+export function hasClaudeAuthEnv(env: NodeJS.ProcessEnv): boolean {
+  return Boolean(
+    env.ANTHROPIC_API_KEY
+    || env.ANTHROPIC_AUTH_TOKEN
+    || env.CLAUDE_CODE_OAUTH_TOKEN
+    || env.CLAUDE_CODE_USE_BEDROCK === '1'
+    || env.AWS_ACCESS_KEY_ID
+    || env.CLAUDE_CODE_USE_VERTEX === '1'
+    || env.GOOGLE_APPLICATION_CREDENTIALS
+    || env.CLAUDE_CODE_USE_FOUNDRY === '1'
+  );
+}
+
 /**
  * Whether `claude` can be driven in print mode.
  *
@@ -605,16 +637,7 @@ export function detectClaudeCliStatus(options: ClaudeDetectOptions = {}): CliSta
     };
   }
 
-  if (
-    env.ANTHROPIC_API_KEY
-    || env.ANTHROPIC_AUTH_TOKEN
-    || env.CLAUDE_CODE_OAUTH_TOKEN
-    || env.CLAUDE_CODE_USE_BEDROCK === '1'
-    || env.AWS_ACCESS_KEY_ID
-    || env.CLAUDE_CODE_USE_VERTEX === '1'
-    || env.GOOGLE_APPLICATION_CREDENTIALS
-    || env.CLAUDE_CODE_USE_FOUNDRY === '1'
-  ) return { usable: true };
+  if (hasClaudeAuthEnv(env)) return { usable: true };
 
   let authStatus = options.authStatus;
   if (!authStatus) {
@@ -670,6 +693,10 @@ export function detectAntigravityCliStatus(options: DetectOptions = {}): CliStat
     };
 }
 
+export function hasCodexAuthEnv(env: NodeJS.ProcessEnv): boolean {
+  return Boolean(env.OPENAI_API_KEY || env.CODEX_API_KEY);
+}
+
 /**
  * Whether Codex can run non-interactively with the user's existing CLI login.
  * `codex login status` is the supported auth probe and does not expose or copy
@@ -689,9 +716,7 @@ export function detectCodexCliStatus(options: CodexDetectOptions = {}): CliStatu
     };
   }
 
-  if (env.OPENAI_API_KEY || env.CODEX_API_KEY) {
-    return { usable: true };
-  }
+  if (hasCodexAuthEnv(env)) return { usable: true };
 
   let loginStatus = options.loginStatus;
   if (!loginStatus) {

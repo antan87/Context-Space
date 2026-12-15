@@ -1,0 +1,277 @@
+import { readFileSync } from 'node:fs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { prepareConversationAdapter, type AcpCliAdapter } from '../AcpCliAdapter.js';
+import { Conversations } from '../conversations.js';
+import { CHAT_HARNESSES, isConversationAgent } from './catalogue.js';
+import type { ConversationEntry } from '../conversation-types.js';
+import { MCP_ADAPTER_SERVER_NAME, MCP_ROLE_CEILING_ENV } from '../../core/constants.js';
+
+const fake = fileURLToPath(new URL('../fixtures/fake-acp-agent.mjs', import.meta.url));
+interface ContractProfile {
+  modes: { name: string }[];
+  editModeId: string;
+  modelOptions: { value: string; name: string }[];
+  loginProbe: { exitCode: number; stdout: string };
+  sandboxAllowScope: 'once' | 'turn';
+  sessionMetadata?: Record<string, unknown>;
+  disabledRegistrations: string[];
+}
+const sessionId = '123e4567-e89b-12d3-a456-426614174000';
+const codexConfig = { model: 'fixture', mcp_servers: { external: { command: 'external' } } };
+
+describe.each(Object.keys(CHAT_HARNESSES).filter(isConversationAgent))('%s ACP contract', (agent) => {
+  const profilePath = fileURLToPath(new URL(`../fixtures/acp-profiles/${agent}.json`, import.meta.url));
+  const profile: ContractProfile = JSON.parse(readFileSync(profilePath, 'utf8'));
+  let cwd: string;
+  let conversations: Conversations;
+  let id: string;
+  let adapter: AcpCliAdapter | undefined;
+
+  async function open(...args: string[]) {
+    const resolveInstalled = vi.fn(() => ({
+      executable: fake, launch: { command: process.execPath, args: [fake], shell: false },
+      path: '', status: { usable: true },
+    }));
+    const probe = vi.fn(async () => profile.loginProbe);
+    const result = await prepareConversationAdapter(agent, {
+      env: { CODEX_CONFIG: JSON.stringify(codexConfig) },
+      resolveInstalled,
+      probe,
+      bridgeArgs: [fake, '--profile', profilePath, ...args],
+    }, 250);
+    expect(resolveInstalled).toHaveBeenCalledExactlyOnceWith(agent, expect.anything());
+    expect(probe).toHaveBeenCalledOnce();
+    return result;
+  }
+
+  beforeEach(async () => {
+    cwd = await mkdtemp(join(tmpdir(), 'acp-contract-'));
+    conversations = new Conversations(() => open());
+  });
+
+  afterEach(async () => {
+    await conversations.dispose();
+    await adapter?.stop();
+    adapter = undefined;
+    await rm(cwd, { force: true, recursive: true });
+  });
+
+  const view = () => conversations.get(cwd)!;
+  const ready = () => vi.waitFor(() => expect(view()?.status).toBe('ready'), { timeout: 3_000 });
+  async function start() {
+    id = conversations.start(cwd, agent, null);
+    await ready();
+  }
+
+  async function say(prompt: string) {
+    conversations.send(cwd, id, prompt);
+    await ready();
+  }
+
+  async function request<K extends 'permission' | 'question'>(kind: K): Promise<Extract<ConversationEntry, { kind: K }>> {
+    return vi.waitFor(() => {
+      const entry = view().entries.findLast((entry) => entry.kind === kind && entry.status === 'waiting');
+      expect(entry).toBeDefined();
+      return entry as Extract<ConversationEntry, { kind: K }>;
+    });
+  }
+
+  it('starts in workspace-edit mode and reports an answer and activity', async () => {
+    await start();
+    expect(view()).toMatchObject({ agent, modeName: profile.modes[1].name, memoryTokens: null });
+    await say('Please change the file');
+    expect(view().entries.at(-1)).toMatchObject({ kind: 'agent', text: `Workspace edit accepted in ${profile.editModeId} mode.` });
+    await say('Where is the draft saved?');
+    expect(view().entries).toContainEqual(expect.objectContaining({ kind: 'activity', status: 'completed' }));
+    expect(view().entries.at(-1)).toMatchObject({ kind: 'agent', text: expect.stringContaining('The draft stays') });
+    expect(view().memoryTokens).toBe(1432);
+  });
+
+  it('displays the latest reported mode and leaves an unknown mode unnamed', async () => {
+    await start();
+    await say('Report Auto mode');
+    expect(view().modeName).toBe(profile.modes[2].name);
+    await say('Report an unlisted mode');
+    expect(view().modeName).toBeNull();
+  });
+
+  it('keeps an alternate mode reported before the initial session response', async () => {
+    conversations = new Conversations(() => open('--report-alternate-mode-on-start'));
+    await start();
+    expect(view().modeName).toBe(profile.modes[2].name);
+    conversations.send(cwd, id, 'Please change the file');
+    const edit = await request('permission');
+    expect(edit.operation).toBe('edit');
+    conversations.answerPermission(cwd, id, edit.requestId, 'deny');
+    await ready();
+    expect(view().entries.at(-1)).toMatchObject({ kind: 'agent', text: 'It did not run.' });
+  });
+
+  it('keeps a reviewer in asking mode even when workspace edits are enabled', async () => {
+    adapter = await open();
+    const errors = vi.fn();
+    const mode = vi.fn();
+    adapter.on('error', errors);
+    adapter.on('mode', mode);
+    await adapter.start(cwd, undefined, 'review');
+    expect(errors).not.toHaveBeenCalled();
+    expect(mode).toHaveBeenLastCalledWith(profile.modes[0].name);
+  });
+
+  it('uses only reported models and corrects a timeout notice when the acknowledgement arrives', async () => {
+    await start();
+    const [initial, fast] = profile.modelOptions;
+    expect(view().model).toEqual({ current: initial.value, options: profile.modelOptions.map(({ value, name }) => ({ value, label: name })) });
+    await expect(conversations.changeModel(cwd, id, 'unreported')).rejects.toMatchObject({ status: 400 });
+    await conversations.changeModel(cwd, id, fast.value);
+    expect(view().model?.current).toBe(fast.value);
+    await say('Delay next model acknowledgement');
+    await expect(conversations.changeModel(cwd, id, initial.value)).rejects.toMatchObject({ status: 502 });
+    expect(view().model?.current).toBe(fast.value);
+    await say('Release model acknowledgement');
+    expect(view().model?.current).toBe(initial.value);
+    expect(view().entries).toContainEqual({ kind: 'notice', text: `Switched to ${initial.name} after all.` });
+  });
+
+  it('allows one request, does not reuse an Allow, and declines permanent options', async () => {
+    await start();
+    const answer = (requestId: string, choice: 'allow' | 'deny') => conversations.answerPermission(cwd, id, requestId, choice);
+    conversations.send(cwd, id, 'Please run the tests');
+    const first = await request('permission');
+    expect(first).toMatchObject({ allowOnce: true, scope: 'once' });
+    answer(first.requestId, 'allow');
+    expect(() => answer(first.requestId, 'allow')).toThrow();
+    await ready();
+    expect(first.status).toBe('allowed');
+    expect(view().entries.at(-1)).toMatchObject({ kind: 'agent', text: 'It ran.' });
+
+    conversations.send(cwd, id, 'Please ask for more access');
+    const second = await request('permission');
+    expect(second).toMatchObject({ allowOnce: true, scope: profile.sandboxAllowScope });
+    expect(second.requestId).not.toBe(first.requestId);
+    expect(() => answer(first.requestId, 'allow')).toThrow();
+    answer(second.requestId, 'deny');
+    await ready();
+    expect(second.status).toBe('denied');
+    expect(view().entries.at(-1)).toMatchObject({ kind: 'agent', text: 'It did not run.' });
+
+    conversations.send(cwd, id, 'Please ask for permanent only');
+    const permanent = await request('permission');
+    expect(permanent.allowOnce).toBe(false);
+    answer(permanent.requestId, 'allow');
+    await ready();
+    expect(permanent.status).toBe('not-run');
+  });
+
+  it('settles withdrawn requests while the turn is still active', async () => {
+    await start();
+    conversations.send(cwd, id, 'Withdraw permission');
+    const permission = await request('permission');
+    await vi.waitFor(() => expect(permission.status).toBe('stopped'));
+    expect(view().status).toBe('working');
+    expect(() => conversations.answerPermission(cwd, id, permission.requestId, 'allow')).toThrow();
+    await ready();
+
+    conversations.send(cwd, id, 'Please ask withdraw');
+    const question = await request('question');
+    await vi.waitFor(() => expect(question.status).toBe('withdrawn'));
+    expect(view().status).toBe('working');
+    expect(() => conversations.answerQuestion(cwd, id, question.requestId, 'decline')).toThrow();
+    await ready();
+  }, 8_000);
+
+  it('validates form answers and accepts each answer only once', async () => {
+    await start();
+    conversations.send(cwd, id, 'Please ask a form');
+    const question = await request('question');
+    expect(question).toMatchObject({ answerable: true, fields: [
+      expect.objectContaining({ key: 'branch', kind: 'text', required: true }),
+      expect.objectContaining({ key: 'targets', kind: 'multi-choice' }),
+    ] });
+    expect(() => conversations.answerQuestion(cwd, id, question.requestId, 'accept', { targets: ['linux'] })).toThrow();
+    const content = { branch: 'feat/example', targets: ['linux', 'macos'] };
+    conversations.answerQuestion(cwd, id, question.requestId, 'accept', content);
+    expect(() => conversations.answerQuestion(cwd, id, question.requestId, 'accept', content)).toThrow();
+    await ready();
+    expect(question.status).toBe('answered');
+    expect(view().entries.at(-1)).toMatchObject({ kind: 'agent', text: 'You chose branch: feat/example; targets: linux, macos.' });
+  });
+
+  it('distinguishes unknown memory from reported zero', async () => {
+    await start();
+    expect(view().memoryTokens).toBeNull();
+    await say('Report zero usage');
+    expect(view().memoryTokens).toBe(0);
+  });
+
+  it('stops a turn with a pending form and can answer again in the same session', async () => {
+    await start();
+    conversations.send(cwd, id, 'Please ask me');
+    const question = await request('question');
+    await conversations.stopTurn(cwd, id, view().turnId!);
+    expect(question.status).toBe('stopped');
+    expect(view().status).toBe('ready');
+    await say('Where is the draft saved?');
+    expect(view().entries.at(-1)).toMatchObject({ kind: 'agent', text: expect.stringContaining('The draft stays') });
+    await conversations.endWorkspace(cwd);
+    expect(view().status).toBe('ended');
+  });
+
+  it('stops a waiting turn through ACP cancellation and keeps the session ready', async () => {
+    conversations = new Conversations(() => open(), 1_000);
+    await start();
+    conversations.send(cwd, id, 'Wait here');
+    await vi.waitFor(() => expect(view().entries).toContainEqual(expect.objectContaining({
+      kind: 'activity', title: 'Read the draft store', status: 'in_progress',
+    })));
+
+    // The fake agent completes this prompt only after receiving session/cancel.
+    await conversations.stopTurn(cwd, id, view().turnId!);
+    expect(view().status).toBe('ready');
+    expect(view().entries).toContainEqual(expect.objectContaining({
+      kind: 'activity', title: 'Read the draft store', status: 'stopped',
+    }));
+    await say('Where is the draft saved?');
+    expect(view().entries.at(-1)).toMatchObject({ kind: 'agent', text: expect.stringContaining('The draft stays') });
+  });
+
+  it.each([
+    { operation: 'new', role: 'developer', executionProfile: 'workspace-write' },
+    { operation: 'load', role: 'review', executionProfile: 'review' },
+  ] as const)('delivers capped MCP on session/$operation for $role', async ({ operation, role, executionProfile }) => {
+    adapter = await open();
+    const errors = vi.fn();
+    const onMessage = vi.fn();
+    adapter.on('error', errors);
+    adapter.on('message', onMessage);
+    await adapter.start(cwd, operation === 'load' ? { id: sessionId, resume: true } : undefined, executionProfile);
+    await adapter.send('Report session delivery');
+    expect(errors).not.toHaveBeenCalled();
+    const delivery = JSON.parse(onMessage.mock.calls[0][0]);
+    expect(delivery).toMatchObject({
+      operation, role, harness: agent,
+      mcpServers: [{
+        name: `${MCP_ADAPTER_SERVER_NAME}-session`,
+        command: process.execPath,
+        args: [expect.stringMatching(/dist[/\\]index\.js$/), 'mcp', 'run', cwd, '--role', role],
+        env: expect.arrayContaining([{ name: MCP_ROLE_CEILING_ENV, value: role }]),
+      }],
+    });
+    expect(delivery._meta).toEqual(profile.sessionMetadata);
+    expect(JSON.parse(delivery.codexConfig)).toEqual({
+      ...codexConfig,
+      mcp_servers: {
+        ...codexConfig.mcp_servers,
+        ...Object.fromEntries(profile.disabledRegistrations.map((name) => [
+          name, { command: process.execPath, args: ['--version'], enabled: false },
+        ])),
+      },
+    });
+    await adapter.stop();
+    expect(() => process.kill(delivery.pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }));
+  });
+});

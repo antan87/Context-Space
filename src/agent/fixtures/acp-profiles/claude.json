@@ -1,0 +1,91 @@
+{
+  "modes": [
+    {
+      "id": "default",
+      "name": "Ask before edits",
+      "description": "Ask before edits"
+    },
+    {
+      "id": "acceptEdits",
+      "name": "Accept workspace edits",
+      "description": "Accept workspace edits"
+    },
+    {
+      "id": "auto",
+      "name": "Auto",
+      "description": "Auto"
+    }
+  ],
+  "editModeId": "acceptEdits",
+  "alternateModeId": "auto",
+  "modelOptions": [
+    {
+      "value": "default",
+      "name": "Opus 5.5"
+    },
+    {
+      "value": "fast",
+      "name": "Sonnet 5.5"
+    }
+  ],
+  "commands": [
+    {
+      "name": "grill-me",
+      "description": "Interview the user about a design. (user)"
+    },
+    {
+      "name": "grill-me",
+      "description": "Interview the user about a design. (user)"
+    },
+    {
+      "name": "grill-me",
+      "description": "Agent interview command"
+    },
+    {
+      "name": "tools:format",
+      "description": "Format a document"
+    }
+  ],
+  "permissionOptions": [
+    {
+      "optionId": "once",
+      "kind": "allow_once",
+      "name": "Allow once"
+    },
+    {
+      "optionId": "always",
+      "kind": "allow_always",
+      "name": "Always allow"
+    },
+    {
+      "optionId": "deny",
+      "kind": "reject_once",
+      "name": "Deny"
+    }
+  ],
+  "sandboxAllow": {
+    "optionId": "once",
+    "kind": "allow_once",
+    "name": "Yes, grant these permissions for this turn"
+  },
+  "mcpToolPrompt": true,
+  "sandboxAllowScope": "once",
+  "loginProbe": {
+    "exitCode": 0,
+    "stdout": "{\"loggedIn\":true}"
+  },
+  "disabledRegistrations": [],
+  "sessionMetadata": {
+    "claudeCode": {
+      "options": {
+        "disallowedTools": [
+          "mcp__contextspace-mcp",
+          "mcp__nexusflow-mcp",
+          "mcp__contextspace",
+          "mcp__nexusflow"
+        ],
+        "mcpServersDelivery": "argv"
+      }
+    }
+  }
+}

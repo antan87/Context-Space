@@ -1,29 +1,24 @@
 import * as acp from '@agentclientprotocol/sdk';
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { setTimeout as wait } from 'node:timers/promises';
 
 const SESSION_ID = '123e4567-e89b-12d3-a456-426614174000';
-const fixtureIndex = process.argv.indexOf('--conversation-fixture');
-const agent = fixtureIndex >= 0 ? process.argv[fixtureIndex + 1] : null;
-const editModes = agent === 'claude' ? ['default', 'acceptEdits'] : ['read-only', 'workspace-write'];
-const modeNames = ['Ask before edits', 'Accept workspace edits', 'Auto'];
-const autoMode = agent === 'claude' ? 'auto' : 'agent';
-let currentModeId = editModes[0];
-const modes = () => agent === 'no-modes' ? undefined : ({
-  currentModeId,
-  availableModes: [...editModes, autoMode].map((id, index) => ({ id, name: modeNames[index], description: modeNames[index] })),
-});
+const profileIndex = process.argv.indexOf('--profile');
+const profile = profileIndex < 0 ? null : JSON.parse(readFileSync(process.argv[profileIndex + 1], 'utf8'));
+let currentModeId = profile?.modes[0].id;
+const modes = () => profile && !process.argv.includes('--no-modes')
+  ? { currentModeId, availableModes: profile.modes }
+  : undefined;
+let sessionDelivery;
 let model = 'default';
 let cancelled = false;
 let nextModelChange;
 let releaseModelAcknowledgement;
 const configOptions = (currentValue = model) => [{
   id: 'model', category: 'model', type: 'select', name: 'Model', currentValue,
-  options: [
-    { value: 'default', name: agent === 'claude' ? 'Opus 5.5' : 'GPT-6.2 Sol' },
-    { value: 'fast', name: agent === 'claude' ? 'Sonnet 5.5' : 'GPT-6.2 Swift' },
-  ],
+  options: profile.modelOptions,
 }];
 const update = (client, payload) => client.notify(acp.methods.client.session.update, {
   sessionId: SESSION_ID, update: payload,
@@ -41,21 +36,23 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
     protocolVersion: params.protocolVersion,
     agentCapabilities: { loadSession: true },
   }))
-  .onRequest(acp.methods.agent.session.new, async ({ client }) => {
-    if (!agent) return { sessionId: SESSION_ID };
-    const skill = {
-      name: agent === 'codex' ? '$grill-me' : 'grill-me',
-      description: agent === 'codex' ? 'Interview the user about a design.' : 'Interview the user about a design. (user)',
-    };
+  .onRequest(acp.methods.agent.session.new, async ({ client, params }) => {
+    if (!profile) return { sessionId: SESSION_ID };
+    sessionDelivery = { operation: 'new', ...params };
     await update(client, {
       sessionUpdate: 'available_commands_update',
-      availableCommands: [skill, skill, { name: 'grill-me', description: 'Agent interview command' },
-        { name: 'tools:format', description: 'Format a document' }],
+      availableCommands: profile.commands,
     });
+    if (process.argv.includes('--report-alternate-mode-on-start')) {
+      await update(client, { sessionUpdate: 'current_mode_update', currentModeId: profile.alternateModeId });
+      const response = { sessionId: SESSION_ID, configOptions: configOptions(), modes: modes() };
+      currentModeId = profile.alternateModeId;
+      return response;
+    }
     return { sessionId: SESSION_ID, configOptions: configOptions(), modes: modes() };
   })
   .onRequest(acp.methods.agent.session.setMode, ({ params }) => {
-    if (params.sessionId !== SESSION_ID || !editModes.includes(params.modeId)) {
+    if (params.sessionId !== SESSION_ID || !profile?.modes.some(({ id }) => id === params.modeId)) {
       throw acp.RequestError.invalidParams();
     }
     currentModeId = params.modeId;
@@ -85,13 +82,26 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
     }
     return acknowledgement;
   })
-  .onRequest(acp.methods.agent.session.load, () => agent ? { modes: modes() } : ({}))
+  .onRequest(acp.methods.agent.session.load, ({ params }) => {
+    sessionDelivery = { operation: 'load', ...params };
+    return profile ? { modes: modes() } : {};
+  })
   .onRequest(acp.methods.agent.session.prompt, async ({ params, client }) => {
-    if (agent) {
+    if (profile) {
       cancelled = false;
       const prompt = params.prompt[0]?.text;
+      if (prompt === 'Report session delivery') {
+        await reply(client, JSON.stringify({
+          ...sessionDelivery,
+          pid: process.pid,
+          harness: process.env.CTXSPACE_HARNESS,
+          role: process.env.CTXSPACE_MCP_ROLE_CEILING,
+          codexConfig: process.env.CODEX_CONFIG,
+        }));
+        return { stopReason: 'end_turn' };
+      }
       if (prompt === 'Report Auto mode' || prompt === 'Report an unlisted mode') {
-        currentModeId = prompt === 'Report Auto mode' ? autoMode : 'unlisted';
+        currentModeId = prompt === 'Report Auto mode' ? profile.alternateModeId : 'unlisted';
         await update(client, { sessionUpdate: 'current_mode_update', currentModeId });
         await reply(client, 'Mode update sent.');
         return { stopReason: 'end_turn' };
@@ -430,12 +440,12 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
       }
       const fileChange = prompt?.includes('change the file');
       const outsideWorkspace = prompt?.includes('outside the workspace');
-      if (fileChange && !outsideWorkspace && currentModeId === editModes[1]) {
+      if (fileChange && !outsideWorkspace && currentModeId === profile.editModeId) {
         await reply(client, `Workspace edit accepted in ${currentModeId} mode.`);
         return { stopReason: 'end_turn' };
       }
       const sandbox = prompt?.includes('more access');
-      const mcpTool = agent === 'claude' && prompt?.includes('use the tool');
+      const mcpTool = profile.mcpToolPrompt && prompt?.includes('use the tool');
       if (fileChange || sandbox || mcpTool || prompt?.includes('run the tests') || prompt?.includes('permanent only')) {
         const toolCall = fileChange ? {
           toolCallId: 'edit', kind: 'edit', title: 'Edit files',
@@ -450,21 +460,16 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
           toolCallId: 'mcp', name: 'mcp__slack__send_message', kind: 'other', title: 'slack: send_message',
           rawInput: { channel: 'demo', text: 'Draft ready for review' },
         } : { toolCallId: 'tests', kind: 'execute', title: 'Bash', rawInput: { command: 'npm test -- sleep.test.ts' } };
-        const allowId = sandbox ? 'allow_permissions_turn' : 'once';
-        const options = [
-          { optionId: 'always', kind: 'allow_always', name: 'Always allow' },
-          { optionId: 'deny', kind: 'reject_once', name: 'Deny' },
-        ];
-        if (!prompt.includes('permanent only')) {
-          options.unshift({ optionId: allowId, kind: 'allow_once', name: sandbox ? 'Yes, grant these permissions for this turn' : 'Allow once' });
-        }
+        const allow = sandbox ? profile.sandboxAllow : profile.permissionOptions[0];
+        const options = profile.permissionOptions.slice(1);
+        if (!prompt.includes('permanent only')) options.unshift(allow);
         const { outcome } = await client.request(acp.methods.client.session.requestPermission, {
           sessionId: SESSION_ID,
           toolCall,
           options,
         });
         if (outcome.outcome === 'cancelled') return { stopReason: 'cancelled' };
-        await reply(client, outcome.optionId === allowId ? 'It ran.' : 'It did not run.');
+        await reply(client, outcome.optionId === allow.optionId ? 'It ran.' : 'It did not run.');
         return { stopReason: 'end_turn' };
       }
       await reply(client, 'I found where the draft is saved.');

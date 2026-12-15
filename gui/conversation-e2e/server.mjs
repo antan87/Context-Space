@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { Hono } from 'hono';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
-import { AcpCliAdapter } from '../../dist/agent/AcpCliAdapter.js';
+import { prepareConversationAdapter } from '../../dist/agent/AcpCliAdapter.js';
 import { Conversations } from '../../dist/agent/conversations.js';
 import { registerTerminalRoutes } from '../../dist/terminal/routes.js';
 import { registerConversationRoutes } from '../../dist/http/conversation-routes.js';
@@ -39,11 +39,15 @@ for (const harness of ['.claude', '.agents']) {
 }
 
 const fake = fileURLToPath(new URL('../../src/agent/fixtures/fake-acp-agent.mjs', import.meta.url));
-const conversations = new Conversations((agent) => new AcpCliAdapter({
-  executable: process.execPath, args: [fake, '--conversation-fixture', agent],
-  harness: agent, label: agent, contextSpaceMcp: false, formElicitation: true,
-  acceptWorkspaceEdits: true, modelSelectionTimeoutMs: 1_000,
-}), undefined, () => join(configHome, 'conversations'));
+const conversations = new Conversations((agent) => prepareConversationAdapter(agent, {
+  env: { CODEX_CONFIG: '{}' },
+  resolveInstalled: () => ({
+    executable: fake, launch: { command: process.execPath, args: [fake], shell: false },
+    path: process.env.PATH ?? '', status: { usable: true },
+  }),
+  probe: async () => ({ exitCode: 0, stdout: '{"loggedIn":true}' }),
+  bridgeArgs: [fake, '--profile', join(dirname(fake), 'acp-profiles', agent + '.json')],
+}, 1_000), undefined, () => join(configHome, 'conversations'));
 const server = new Hono();
 console.log(`Conversation test PID ${process.pid}`);
 const { app } = await import('../../dist/server.js');

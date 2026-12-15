@@ -2600,7 +2600,7 @@ describe('AcpCliAdapter stop() lifecycle', () => {
     const fixturePath = fileURLToPath(new URL('./fixtures/fake-acp-agent.mjs', import.meta.url));
     const harness = new AcpCliAdapter({
       executable: process.execPath,
-      args: [fixturePath, '--conversation-fixture', 'codex'],
+      args: [fixturePath, '--profile', fileURLToPath(new URL('./fixtures/acp-profiles/codex.json', import.meta.url))],
       label: 'Codex',
       contextSpaceMcp: false,
       formElicitation: true,
@@ -2622,7 +2622,7 @@ describe('AcpCliAdapter stop() lifecycle', () => {
     let childProcess: ChildProcess | undefined;
     const crashingHarness = new AcpCliAdapter({
       executable: process.execPath,
-      args: [fixturePath, '--conversation-fixture', 'codex'],
+      args: [fixturePath, '--profile', fileURLToPath(new URL('./fixtures/acp-profiles/codex.json', import.meta.url))],
       label: 'Codex',
       contextSpaceMcp: false,
       formElicitation: true,

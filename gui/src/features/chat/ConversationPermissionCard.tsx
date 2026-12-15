@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from 'react';
-import { permissionHeading, type ConversationAgent, type ConversationPermission } from '../../../../src/agent/conversation-types.js';
+import { permissionHeading, type ConversationPermission } from '../../../../src/agent/conversation-types.js';
 import { HarnessIcon } from '../../components/icons/HarnessIcon.js';
 import { Button } from '../../design/index.js';
 
@@ -10,7 +10,7 @@ const answerText = {
 
 export function ConversationPermissionCard({ entry, agent, name, disabled, onAnswer }: {
   entry: ConversationPermission;
-  agent: ConversationAgent;
+  agent: string;
   name: string;
   disabled: boolean;
   onAnswer: (decision: 'allow' | 'deny') => Promise<boolean>;

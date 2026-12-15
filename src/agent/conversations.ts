@@ -1,49 +1,18 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import type { AvailableCommand, SessionConfigOption } from '@agentclientprotocol/sdk';
-import { AcpCliAdapter, createAcpTransport, type AcpActivity, type AcpApprovalRequest, type AcpQuestionRequest } from './AcpCliAdapter.js';
+import { prepareConversationAdapter, type AcpCliAdapter, type AcpActivity, type AcpApprovalRequest, type AcpQuestionRequest } from './AcpCliAdapter.js';
 import { describePermission } from './describe-permission.js';
 import { describeQuestion, formatQuestionAnswer, validateQuestionAnswer } from './describe-question.js';
 import { classifyConversationCommands, readWorkspaceSkillDescriptions } from './conversation-commands.js';
-import type { ConversationAgent, ConversationPermission, ConversationQuestion, ConversationSnapshot } from './conversation-types.js';
+import type { ConversationPermission, ConversationQuestion, ConversationSnapshot } from './conversation-types.js';
+import { CHAT_HARNESSES, isConversationAgent, type ConversationAgent } from './acp/catalogue.js';
 
-import { resolveInstalledAgent } from './cliAvailability.js';
-
-const require = createRequire(import.meta.url);
-const labels = { claude: 'Claude', codex: 'Codex' };
 const CANCEL_TIMEOUT = 5_000;
 
-export function conversationExecutableEnv(agent: ConversationAgent, env: NodeJS.ProcessEnv = process.env, home?: string): NodeJS.ProcessEnv {
-  const { executable, path, status } = resolveInstalledAgent(agent, { env, home, requireUsable: true });
-  if (!executable || !status.usable) throw new Error(status.message);
-  return {
-    PATH: path,
-    ...(process.platform === 'win32' ? { Path: path } : {}),
-    [agent === 'claude' ? 'CLAUDE_CODE_EXECUTABLE' : 'CODEX_PATH']: executable,
-  };
-}
-
-function createAdapter(agent: ConversationAgent): AcpCliAdapter {
-  const env = conversationExecutableEnv(agent);
-  const entry = agent === 'claude'
-    ? join(dirname(require.resolve('@agentclientprotocol/claude-agent-acp/package.json')), 'dist', 'index.js')
-    : require.resolve('@agentclientprotocol/codex-acp');
-  return new AcpCliAdapter({
-    executable: process.execPath,
-    args: [entry],
-    label: labels[agent],
-    harness: agent,
-    formElicitation: true,
-    acceptWorkspaceEdits: true,
-    transportFactory: (options) => createAcpTransport({ ...options, env }),
-    loginCommand: agent === 'claude' ? 'claude /login' : 'codex login',
-  });
-}
-
 interface Conversation {
-  snapshot: ConversationSnapshot;
+  snapshot: ConversationSnapshot & { agent: ConversationAgent };
   adapter?: AcpCliAdapter;
   turn?: Promise<void>;
   close?: Promise<void>;
@@ -71,7 +40,7 @@ export class Conversations {
   private disposed = false;
 
   constructor(
-    private readonly makeAdapter = createAdapter,
+    private readonly makeAdapter: (agent: ConversationAgent) => AcpCliAdapter | Promise<AcpCliAdapter> = prepareConversationAdapter,
     private readonly cancelTimeout = CANCEL_TIMEOUT,
     private readonly recordsDir?: () => string,
   ) {}
@@ -83,7 +52,7 @@ export class Conversations {
     if (!record) return null;
     try {
       const { id, agent } = JSON.parse(readFileSync(record, 'utf8'));
-      if (typeof id === 'string' && (agent === 'claude' || agent === 'codex')) {
+      if (typeof id === 'string' && isConversationAgent(agent)) {
         return { id, agent, status: 'ended', entries: [], commands: null, model: null, modeName: null, memoryTokens: null };
       }
     } catch (error) {
@@ -137,6 +106,7 @@ export class Conversations {
 
   private async connect(cwd: string, session: Conversation, old?: Conversation): Promise<void> {
     const view = session.snapshot;
+    const isStarting = () => !this.disposed && view.status === 'starting' && this.sessions.get(cwd) === session;
     const notify = () => this.publish(cwd);
     const notice = (text: string) => {
       view.entries.push({ kind: 'notice', text });
@@ -146,8 +116,9 @@ export class Conversations {
     try {
       if (old) await this.close(cwd, old);
       const skills = await readWorkspaceSkillDescriptions(cwd, view.agent);
-      if (this.disposed || view.status !== 'starting' || this.sessions.get(cwd) !== session) return;
-      const adapter = this.makeAdapter(view.agent);
+      if (!isStarting()) return;
+      const adapter = await this.makeAdapter(view.agent);
+      if (!isStarting()) return;
       session.adapter = adapter;
       session.canReceive = true;
       adapter.on('connection_error', () => {
@@ -165,7 +136,7 @@ export class Conversations {
         }
         view.entries.push({
           kind: 'permission', requestId, status: 'waiting',
-          ...describePermission(request, earlierTool),
+          ...describePermission(request, earlierTool, CHAT_HARNESSES[view.agent].turnLongAllowIds),
         });
         notify();
       });
@@ -254,11 +225,12 @@ export class Conversations {
       });
       adapter.on('idle', () => activities.clear());
       await adapter.start(cwd, undefined, 'workspace-write');
-      if (view.status === 'starting' && !this.disposed) {
+      if (isStarting()) {
         view.status = 'ready';
         notify();
       }
     } catch (error) {
+      if (!isStarting()) return;
       this.markEnded(session);
       notice(error instanceof Error ? error.message : String(error));
     }

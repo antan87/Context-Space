@@ -4,7 +4,6 @@ import {
   matchesQuestionPattern,
   questionFormatError,
   questionHeading,
-  type ConversationAgent,
   type ConversationQuestion,
   type ConversationQuestionField,
 } from '../../../../src/agent/conversation-types.js';
@@ -105,7 +104,7 @@ function validateTextValue(
 
 export function ConversationQuestionCard({ entry, agent, name, disabled, onAnswer }: {
   entry: ConversationQuestion;
-  agent: ConversationAgent;
+  agent: string;
   name: string;
   disabled: boolean;
   onAnswer: (decision: 'accept' | 'decline', content?: QuestionAnswerContent) => Promise<QuestionAnswerResult>;

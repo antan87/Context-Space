@@ -11,7 +11,7 @@ import { CodexAdapter } from './codex.js';
 import { AuthRequiredError } from './interface.js';
 import type { HarnessEvent } from './types.js';
 import { AcpCliAdapter, type AcpConnection } from '../agent/AcpCliAdapter.js';
-import { conversationExecutableEnv } from '../agent/conversations.js';
+import { CHAT_HARNESSES } from '../agent/acp/catalogue.js';
 import { ClaudeCliAdapter } from '../agent/ClaudeCliAdapter.js';
 import { CodexCliAdapter } from '../agent/CodexCliAdapter.js';
 import { ProviderRegistry } from '../agent/adapters.js';
@@ -582,20 +582,29 @@ describe('CodexAdapter installed executable resolution', () => {
 });
 
 describe('Shared lookup, provider status, CLI adapters, and ACP error messages', () => {
-  it('conversationExecutableEnv gives plain install and sign-in messages for Claude and Codex', async () => {
+  it('ACP lookup gives plain install and sign-in messages for Claude and Codex', async () => {
     const emptyEnv = {
       PATH: [bundledBin, emptyBin].join(path.delimiter),
       CLAUDE_CODE_EXECUTABLE: path.join(emptyBin, 'missing-claude'),
       CODEX_PATH: path.join(emptyBin, 'missing-codex'),
     };
-    expect(() => conversationExecutableEnv('claude', emptyEnv, emptyBin)).toThrow(/Install Claude Code/i);
-    expect(() => conversationExecutableEnv('codex', emptyEnv, emptyBin)).toThrow(/Install Codex/i);
+    const lookup = { home: emptyBin, augmentPath: false };
+    await expect(CHAT_HARNESSES.claude.find({ ...lookup, env: emptyEnv }, true)).resolves.toMatchObject({
+      ok: false, failure: { message: expect.stringMatching(/Install Claude Code/i) },
+    });
+    await expect(CHAT_HARNESSES.codex.find({ ...lookup, env: emptyEnv }, true)).resolves.toMatchObject({
+      ok: false, failure: { message: expect.stringMatching(/Install Codex/i) },
+    });
 
     await writeFakeCli(installedBin, 'claude', 1, '{"loggedIn":false}');
     await writeFakeCli(installedBin, 'codex', 1);
     const signedOutEnv = { PATH: installedBin };
-    expect(() => conversationExecutableEnv('claude', signedOutEnv, emptyBin)).toThrow(/claude \/login/i);
-    expect(() => conversationExecutableEnv('codex', signedOutEnv, emptyBin)).toThrow(/codex login/i);
+    await expect(CHAT_HARNESSES.claude.find({ ...lookup, env: signedOutEnv }, true)).resolves.toMatchObject({
+      ok: false, failure: { message: expect.stringMatching(/claude \/login/i) },
+    });
+    await expect(CHAT_HARNESSES.codex.find({ ...lookup, env: signedOutEnv }, true)).resolves.toMatchObject({
+      ok: false, failure: { message: expect.stringMatching(/codex login/i) },
+    });
   });
 
   it('claude-sdk and codex-sdk providers are not configured when binaries are missing even with API keys set', () => {
@@ -930,20 +939,27 @@ describe('seq9vp fix round 1 regressions', () => {
     const otherSignedOutClaude = await writeFakeSdkCli(installedBin, 'claude', 1, '{"loggedIn":false}');
     const otherSignedOutCodex = await writeFakeSdkCli(installedBin, 'codex', 1);
 
-    // 1. conversationExecutableEnv honors CLAUDE_CODE_EXECUTABLE & CODEX_PATH outside PATH and does not replace them with PATH installs
-    const claudeConvEnv = conversationExecutableEnv(
-      'claude',
-      { PATH: installedBin, CLAUDE_CODE_EXECUTABLE: customClaude },
-      emptyBin,
-    );
+    // 1. ACP lookup honors overrides outside PATH, including for its sign-in probes.
+    const lookup = { home: emptyBin, augmentPath: false };
+    // The Windows .exe fixtures are placeholders with simulated probe results.
+    const probe = process.platform === 'win32' ? async ({ command }: { command: string }) => {
+      const result = nativeProbeResults.get(command);
+      if (!result) throw new Error(`Unexpected probe command: ${command}`);
+      return { exitCode: result.status, stdout: result.stdout };
+    } : undefined;
+    const claude = await CHAT_HARNESSES.claude.find({
+      ...lookup, probe, env: { PATH: installedBin, CLAUDE_CODE_EXECUTABLE: customClaude },
+    }, true);
+    if (!claude.ok) throw new Error(claude.failure.message);
+    const claudeConvEnv = claude.launch.env;
     expect(claudeConvEnv.CLAUDE_CODE_EXECUTABLE).toBe(customClaude);
     expect(claudeConvEnv.CLAUDE_CODE_EXECUTABLE).not.toBe(otherSignedOutClaude);
 
-    const codexConvEnv = conversationExecutableEnv(
-      'codex',
-      { PATH: installedBin, CODEX_PATH: customCodex },
-      emptyBin,
-    );
+    const codex = await CHAT_HARNESSES.codex.find({
+      ...lookup, probe, env: { PATH: installedBin, CODEX_PATH: customCodex },
+    }, true);
+    if (!codex.ok) throw new Error(codex.failure.message);
+    const codexConvEnv = codex.launch.env;
     expect(codexConvEnv.CODEX_PATH).toBe(customCodex);
     expect(codexConvEnv.CODEX_PATH).not.toBe(otherSignedOutCodex);
 

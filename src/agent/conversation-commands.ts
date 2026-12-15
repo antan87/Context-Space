@@ -2,13 +2,15 @@ import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { AvailableCommand } from '@agentclientprotocol/sdk';
 import { parseSkillMarkdown } from '../utils/skills-catalog.js';
-import type { ConversationAgent, ConversationCommand } from './conversation-types.js';
+import { HARNESSES } from '../harnesses/registry.js';
+import { CHAT_HARNESSES, type ConversationAgent } from './acp/catalogue.js';
+import type { ConversationCommand } from './conversation-types.js';
 
 const normalize = (description: string) =>
   description.replace(/\s*\((?:project|user|plugin)\)$/, '').replace(/\s+/g, ' ').trim();
 
 export async function readWorkspaceSkillDescriptions(cwd: string, agent: ConversationAgent): Promise<Map<string, string[]>> {
-  const root = join(cwd, agent === 'claude' ? '.claude' : '.agents', 'skills');
+  const root = join(cwd, HARNESSES[agent].skills.workspaceFolder);
   const dirs = await readdir(root).catch(() => []);
   const skills = await Promise.all(dirs.map(async (dir) => {
     const raw = await readFile(join(root, dir, 'SKILL.md'), 'utf8').catch(() => '');
@@ -26,6 +28,7 @@ export function classifyConversationCommands(
   agent: ConversationAgent,
   workspace: Map<string, string[]>,
 ): ConversationCommand[] {
+  const { skillPrefix } = CHAT_HARNESSES[agent];
   const rows = new Map<string, { name: string; command: ConversationCommand }>();
   for (const { name: raw, description, _meta } of commands) {
     if (typeof raw !== 'string' || typeof description !== 'string') continue;
@@ -34,7 +37,7 @@ export function classifyConversationCommands(
     const plugin = name.includes(':') || /\(plugin\)$/.test(description) || _meta?.kind === 'plugin';
     // Claude sometimes advertises an identical workspace and user skill as a
     // single command tagged "(user)". The matching installed skill owns that row.
-    const skill = !plugin && (agent === 'claude' || raw.startsWith('$'))
+    const skill = !plugin && (skillPrefix === '/' || raw.startsWith(skillPrefix))
       && workspace.get(name)?.includes(normalize(description));
     const kind = skill ? 'workspace' : plugin ? 'plugin' : 'command';
     const invocation = `${raw.startsWith('$') ? '$' : '/'}${name}`;

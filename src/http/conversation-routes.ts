@@ -6,6 +6,8 @@ import { loadWorkspaceManifest } from '../core/workspace.js';
 import { dashboardSessionAccess, hasDashboardSession, trustedDashboardRequest } from '../terminal/routes.js';
 import { ConversationError, Conversations, ModelChangeError } from '../agent/conversations.js';
 
+import { isConversationAgent } from '../agent/acp/catalogue.js';
+
 const route = '/api/workspace/:id/conversation';
 const maxMessageLength = 100_000;
 
@@ -76,7 +78,7 @@ export function registerConversationRoutes(
     if (!cwd) return c.json({ error: 'Workspace unavailable.' }, 404);
     try {
       assertWorkspaceActive(await loadWorkspaceManifest(cwd), 'start assistant sessions');
-      if (body?.action === 'start' && (body.agent === 'claude' || body.agent === 'codex')
+      if (body?.action === 'start' && isConversationAgent(body.agent)
         && (body.id === null || typeof body.id === 'string')) {
         return c.json({ id: conversations.start(cwd, body.agent, body.id) }, 202);
       }

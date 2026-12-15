@@ -27,30 +27,10 @@ export function getAcpMcpServer(workspacePath: string, role: AgentRole): McpServ
   };
 }
 
-export function acpMcpSessionMeta(harness: string | undefined) {
-  if (harness !== 'claude') return {};
-  return {
-    _meta: { claudeCode: { options: {
-      disallowedTools: REGISTERED_SERVER_NAMES.map((name) => `mcp__${name}`),
-      mcpServersDelivery: 'argv',
-    } } },
-  };
-}
-
-export function acpMcpProcessEnv(harness: string | undefined, role: AgentRole): NodeJS.ProcessEnv {
-  const env = { [MCP_ROLE_CEILING_ENV]: role };
-  if (harness !== 'codex') return env;
-  // Codex drops the parent's environment when starting registered MCP
-  // servers. Disable ContextSpace registrations at session config precedence.
-  const config = JSON.parse(process.env.CODEX_CONFIG || '{}');
-  const mcpServers = { ...config.mcp_servers };
-  for (const name of REGISTERED_SERVER_NAMES) {
-    // Codex requires a valid transport even for a disabled entry. Supply an
-    // inert command so this also works when the name was never registered.
-    mcpServers[name] = { command: process.execPath, args: ['--version'], enabled: false };
-    for (const key of Object.keys(config)) {
-      if (key === `mcp_servers.${name}` || key.startsWith(`mcp_servers.${name}.`)) delete config[key];
-    }
-  }
-  return { ...env, CODEX_CONFIG: JSON.stringify({ ...config, mcp_servers: mcpServers }) };
+export function applyAcpMcpProcessEnv(
+  env: NodeJS.ProcessEnv,
+  role: AgentRole,
+  processEnv?: (env: NodeJS.ProcessEnv) => NodeJS.ProcessEnv,
+): NodeJS.ProcessEnv {
+  return { ...(processEnv ? processEnv(env) : env), [MCP_ROLE_CEILING_ENV]: role };
 }

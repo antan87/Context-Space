@@ -7,11 +7,11 @@ import { killTree } from './CliAdapterBase.js';
 import type { AgentExecutionProfile, AgentHarness, ToolApprovalRequest } from './ProviderRegistry.js';
 import type { AgentSession } from './session.js';
 import type { AgentRole } from '../mcp/tools.js';
-import { acpMcpProcessEnv, acpMcpSessionMeta, getAcpMcpServer } from './acp-mcp-config.js';
-import { checkAntigravityReviewRegistrations } from './antigravity-mcp.js';
+import { applyAcpMcpProcessEnv, getAcpMcpServer } from './acp-mcp-config.js';
+import { CHAT_HARNESSES, getAdapterHooks, type ConversationAgent } from './acp/catalogue.js';
+import type { ChatRole, LookupContext } from './acp/types.js';
 import type { NormalizedUsage, NormalizedRemainingQuota } from '../harness/types.js';
 import { BRAND_NAME } from '../core/constants.js';
-import { formatInstalledAgentError } from './cliAvailability.js';
 
 export interface AcpApprovalRequest extends ToolApprovalRequest {
   request: acp.RequestPermissionRequest;
@@ -64,14 +64,33 @@ export interface AcpTransportOptions {
   harness?: string;
   mcpRole?: AgentRole;
   env?: NodeJS.ProcessEnv;
+  shell?: boolean;
 }
 
 export type AcpTransportFactory = (options: AcpTransportOptions) => AcpTransport;
+
+export async function prepareConversationAdapter(
+  agent: ConversationAgent,
+  lookup: LookupContext = {},
+  modelSelectionTimeoutMs?: number,
+): Promise<AcpCliAdapter> {
+  const harness = CHAT_HARNESSES[agent];
+  const found = await harness.find(lookup, true);
+  if (!found.ok) throw new Error(found.failure.message);
+  const { command, args, env, shell } = found.launch;
+  return new AcpCliAdapter({
+    executable: command, args, env, shell,
+    label: harness.name, harness: agent, loginCommand: harness.loginCommand,
+    formElicitation: true, acceptWorkspaceEdits: true, modelSelectionTimeoutMs,
+  });
+}
 
 export interface AcpCliAdapterOptions {
   executable: string;
   args: string[];
   label: string;
+  env?: NodeJS.ProcessEnv;
+  shell?: boolean;
   harness?: string;
   /** Existing integrations that deliberately provide no MCP surface can opt out. */
   contextSpaceMcp?: false;
@@ -101,10 +120,6 @@ export type AcpHistoryEntry =
 
 const MAX_ACTIVITY_PATHS = 50;
 const STOP_WAIT_TIMEOUT_MS = 5_000;
-const WORKSPACE_EDIT_MODES = new Map([
-  ['claude', { from: 'default', to: 'acceptEdits' }],
-  ['codex', { from: 'read-only', to: 'workspace-write' }],
-]);
 const ACP_TOOL_KINDS = new Set<acp.ToolKind>([
   'read', 'edit', 'delete', 'move', 'search', 'execute', 'think', 'fetch', 'switch_mode', 'other',
 ]);
@@ -215,20 +230,22 @@ class FluentAcpConnection implements AcpConnection {
 
 /** Start an ACP subprocess using NDJSON over stdio and the current fluent SDK. */
 export function createAcpTransport(options: AcpTransportOptions): AcpTransport {
+  const env = {
+    ...process.env,
+    ...options.env,
+    FORCE_COLOR: '0',
+    ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
+    ...(options.harness ? { CTXSPACE_HARNESS: options.harness } : {}),
+  };
   const child = spawn(options.executable, options.args, {
     cwd: options.cwd,
-    env: {
-      ...process.env,
-      ...options.env,
-      FORCE_COLOR: '0',
-      ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
-      ...(options.harness ? { CTXSPACE_HARNESS: options.harness } : {}),
-      ...(options.mcpRole ? acpMcpProcessEnv(options.harness, options.mcpRole) : {}),
-    },
+    env: options.mcpRole
+      ? applyAcpMcpProcessEnv(env, options.mcpRole, getAdapterHooks(options.harness)?.mcp?.processEnv)
+      : env,
     detached: process.platform !== 'win32',
     // npm installs expose a .cmd shim on Windows. All argv here is provider
     // configuration; user prompts and session ids travel inside ACP JSON.
-    shell: process.platform === 'win32' && /\.(cmd|bat)$/i.test(options.executable),
+    shell: options.shell ?? (process.platform === 'win32' && /\.(cmd|bat)$/i.test(options.executable)),
     stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
   });
@@ -386,18 +403,25 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
     cwd: string,
     requestedSession: AgentSession | undefined,
     generation: number,
-    role: AgentRole,
+    role: ChatRole,
   ): Promise<void> {
     const replaced = () => this.generation !== generation || this.stopped;
     const mcpRole = this.options.contextSpaceMcp === false ? undefined : role;
-    if (this.options.harness === 'antigravity' && role === 'review') {
-      await checkAntigravityReviewRegistrations(this.options.executable, cwd);
+    const hooks = getAdapterHooks(this.options.harness);
+    if (role === 'review' && hooks?.mcp?.beforeReviewer) {
+      await hooks.mcp.beforeReviewer({
+        command: this.options.executable,
+        args: this.options.args,
+        env: { ...process.env, ...this.options.env },
+        shell: this.options.shell ?? false,
+      }, cwd);
       if (replaced()) return;
     }
+    const sessionMeta = mcpRole ? hooks?.mcp?.sessionMeta?.() : undefined;
     const sessionConfig = {
       cwd,
       mcpServers: mcpRole ? [getAcpMcpServer(cwd, mcpRole)] : [],
-      ...(mcpRole ? acpMcpSessionMeta(this.options.harness) : {}),
+      ...(sessionMeta ? { _meta: sessionMeta } : {}),
     };
     // The transport this client belongs to; a request from any other (an old or closing one) is refused.
     let own: AcpTransport | null = null;
@@ -497,6 +521,8 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
     const transport = this.transportFactory({
       executable: this.options.executable,
       args: [...this.options.args],
+      ...(this.options.env ? { env: this.options.env } : {}),
+      ...(this.options.shell === undefined ? {} : { shell: this.options.shell }),
       cwd,
       client,
       ...(this.options.harness ? { harness: this.options.harness } : {}),
@@ -578,9 +604,9 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
     }
 
     if (replaced()) return;
-    const editMode = this.options.acceptWorkspaceEdits && WORKSPACE_EDIT_MODES.get(this.options.harness ?? '');
-    if (transport.connection.setSessionMode && editMode && modes?.currentModeId === editMode.from
-      && modes.availableModes.some(({ id }) => id === editMode.to)) {
+    const editMode = role === 'developer' && this.options.acceptWorkspaceEdits && hooks?.editMode;
+    if (transport.connection.setSessionMode && editMode && getCurrentModeId() === editMode.from
+      && modes?.availableModes.some(({ id }) => id === editMode.to)) {
       const sessionId = this.sessionId;
       const previousUpdate = modeUpdate;
       let reportedFailure = false;
@@ -789,7 +815,7 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
       }
     } catch (error) {
       if (!this.stopped && !this.reportedProcessFailure && !replaced()) {
-        this.emit('error', this.toActionableError(error));
+        this.emit('error', this.toActionableError(error, 'prompt'));
       }
     } finally {
       // A request is only good during the turn that made it: once the turn is over, nobody
@@ -866,18 +892,16 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
     if (this.reportedProcessFailure) return;
     this.reportedProcessFailure = true;
     this.emit('connection_error');
-    this.emit('error', this.toActionableError(error));
+    this.emit('error', this.toActionableError(error, 'connection'));
     // An in-flight prompt owns the idle transition in send(). Publishing idle
     // here would let the server admit a second prompt while a turn is running.
     if (!this.currentTurn) this.emit('idle');
     this.stopTransport(true);
   }
 
-  private toActionableError(error: unknown): Error {
-    if (this.options.harness === 'claude' || this.options.harness === 'codex') {
-      const formatted = formatInstalledAgentError(this.options.harness, error);
-      if (formatted) return new Error(formatted);
-    }
+  private toActionableError(error: unknown, operation: string): Error {
+    const failure = getAdapterHooks(this.options.harness)?.explainError?.(error, operation);
+    if (failure) return new Error(failure.message);
     const message = error instanceof Error ? error.message : String(error);
     if (/auth(?:entication)?[_ -]?required|not authenticated|not logged in|unauthorized/i.test(message)) {
       const action = this.options.loginCommand

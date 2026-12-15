@@ -1,0 +1,52 @@
+import type { AgentLaunch, ResolveInstalledAgentOptions, resolveInstalledAgent } from '../cliAvailability.js';
+
+export type ChatRole = 'developer' | 'review';
+
+export interface Launch extends AgentLaunch {
+  env: NodeJS.ProcessEnv;
+}
+
+export type Failure = {
+  issue: 'missing-cli' | 'outdated' | 'signed-out' | 'probe-failed'
+    | 'session-missing' | 'session-busy' | 'quota' | 'mcp-unavailable';
+  message: string;
+  recoveryCommand?: string;
+};
+
+export type Found =
+  | { ok: true; launch: Launch }
+  | { ok: false; failure: Failure };
+
+export interface ProbeResult {
+  exitCode: number | null;
+  stdout: string;
+  error?: string;
+}
+
+export interface LookupContext extends Pick<ResolveInstalledAgentOptions,
+  'env' | 'platform' | 'arch' | 'fs' | 'home' | 'appRoots' | 'augmentPath'> {
+  resolveInstalled?: typeof resolveInstalledAgent;
+  probe?: (launch: Launch, args: string[]) => Promise<ProbeResult>;
+  bridgeArgs?: string[];
+}
+
+export interface ChatHarness {
+  name: string;
+  loginCommand: string;
+  permissionNote?: string;
+
+  find(ctx: LookupContext, checkSignIn: boolean): Promise<Found>;
+
+  editMode?: { from: string; to: string };
+  skillPrefix: '/' | '$';
+  turnLongAllowIds?: readonly string[];
+
+  mcp?: {
+    sessionMeta?(): Record<string, unknown>;
+    processEnv?(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv;
+    beforeReviewer?(launch: Launch, cwd: string): Promise<void>;
+  };
+
+  explainError?(error: unknown, operation: string): Failure | undefined;
+  quotaReply?(completeReply: string): string | undefined;
+}

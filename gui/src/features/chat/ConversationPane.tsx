@@ -24,7 +24,7 @@ import { conversationDraftState, moveConversationDraft, restartConversationDraft
 import { streamConversation } from './conversationStream.js';
 import { conversationAvailability, conversationTitle, type ConversationViewState } from './conversationViewState.js';
 
-const agentName = { claude: 'Claude', codex: 'Codex' };
+const agentName: Readonly<Record<string, string>> = { claude: 'Claude', codex: 'Codex' };
 const activityLabel = { pending: 'Queued', in_progress: 'Running', completed: 'Done', failed: 'Failed', stopped: 'Stopped' };
 
 class ConversationActionError extends Error {
@@ -102,7 +102,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
   const selecting = (!snapshot && known) || choosing;
   const repos = useWorkspaceRepositories(active ? workspace.branchName : null).data;
   const firstMessage = snapshot?.entries.find((entry) => entry.kind === 'user');
-  const name = snapshot ? agentName[snapshot.agent] : '';
+  const name = snapshot ? (Object.hasOwn(agentName, snapshot.agent) ? agentName[snapshot.agent] : snapshot.agent) : '';
   const title = snapshot ? conversationTitle(firstMessage?.kind === 'user' ? firstMessage.text : undefined, name, ended) : 'Conversation';
   const draftInputId = useId();
   const draftHintId = useId();
