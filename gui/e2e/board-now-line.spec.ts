@@ -5,7 +5,7 @@
  */
 import fs from 'node:fs';
 import type { Page } from '@playwright/test';
-import { test, expect } from './fixtures';
+import { test, expect, chooseTerminal } from './fixtures';
 import { showStoryEntry } from './boardHelpers';
 import { boardFile, boardNote, decision, planFile, whatsNew } from './planData';
 
@@ -548,6 +548,7 @@ test.describe('"/" with no session open', () => {
   test('in Split goes to the chat\'s search when the keyboard is in the chat\'s list, and not behind a dialog', async ({ page }) => {
     await routeNow(page);
     await openBoard(page, true);
+    await chooseTerminal(page);
     const chatSearch = page.getByPlaceholder('Search conversations or harnesses (/)');
     await expect(chatSearch).toBeVisible();
     // the keyboard on the list's own heading: the chat's search

@@ -5,11 +5,12 @@ import { buildCompactedTree, flattenTreeFiles } from './FileTree.js';
 import type { CommitRef } from './commitsMode.js';
 
 /** The commit as the server describes it, from the same read-only route the Board's commit cards always used. */
-export function useCommitDetail(workspace: string, commit: CommitRef | null) {
+/** `enabled: false` keeps the commit's key and what was read, so a parked Review still has its commit to draw: only the fetching stops. */
+export function useCommitDetail(workspace: string, commit: CommitRef | null, options: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: ['board-commit', workspace, commit?.repo, commit?.sha],
     queryFn: ({ signal }) => apiFetch<CommitDetail>(`/api/workspace/${encodeURIComponent(workspace)}/commits/${encodeURIComponent(commit!.repo)}/${encodeURIComponent(commit!.sha)}`, { signal }),
-    enabled: Boolean(commit),
+    enabled: Boolean(commit) && options.enabled !== false,
     retry: false,
     // A commit's files and text never change, but whether it is pushed (and its forge link) does, also by a push from the terminal
     // that the app is not told about: read it again each time it is shown. Cached data stays on screen while it is read, so nothing moves.

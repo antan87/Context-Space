@@ -1,4 +1,4 @@
-import { test, expect, type Page } from './fixtures';
+import { test, expect, chooseTerminal, type Page } from './fixtures';
 import { showStoryEntry } from './boardHelpers';
 import { boardFile, boardLink, checkpoint, planFile, step, whatsNew } from './planData';
 
@@ -542,6 +542,7 @@ test('opening Review from Terminal labels Back button and breadcrumb Terminal an
 
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/#/workspaces/demo/chat');
+  await chooseTerminal(page);
   const pane = page.getByTestId('terminal-pane');
   await expect(pane.getByTestId('terminal-state')).toHaveText('Running');
   const cell = await pane.locator('.xterm-screen').evaluate((element) => {

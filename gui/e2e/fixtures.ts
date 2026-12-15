@@ -1,5 +1,22 @@
-import { test as base, expect, type Route } from '@playwright/test';
+import { test as base, expect, type Page, type Route } from '@playwright/test';
 import { boardFile, planFile, whatsNew } from './planData';
+
+export async function rememberTerminalChoices(page: Page, workspaces: string[]) {
+  await page.addInitScript(ids => {
+    const key = 'contextspace_floating_chat_state_v1';
+    if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({ terminalChoices: ids }));
+  }, workspaces);
+}
+
+export async function chooseTerminal(page: Page) {
+  const terminal = page.getByRole('region', { name: 'CLI Chat', exact: true });
+  const conversation = page.getByRole('region', { name: 'Conversation', exact: true });
+  await expect(terminal.or(conversation)).toBeVisible();
+  if (await terminal.isVisible()) return;
+  await conversation.getByRole('button', { name: 'Conversation options' }).click();
+  await page.getByRole('menuitem', { name: 'Open terminal' }).click();
+  await expect(terminal).toBeVisible();
+}
 
 export type MockDataOptions = {
   configData: any;
@@ -207,6 +224,14 @@ export const test = base.extend<MockDataOptions & { setupMocks: void }>({
         } }),
       });
     });
+    // Keep chat reads in the fixture, including when a terminal test opens the conversation first.
+    await page.route('**/api/workspace/*/conversation', (route) =>
+      route.fulfill({ contentType: 'text/event-stream', body: 'data: null\n\n' }),
+    );
+    await page.route('**/api/workspace/*/conversation/agents', json([
+      { id: 'claude', name: 'Claude', installed: true },
+      { id: 'codex', name: 'Codex', installed: true },
+    ]));
     await page.route('**/api/workspace/*/screen-events**', async (route) =>
       route.fulfill({ status: 200, contentType: 'text/event-stream', body: 'event: ping\ndata: {}\n\n' }),
     );

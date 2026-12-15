@@ -12,7 +12,13 @@ import {
   type SDKUserMessage,
   type SessionStore,
 } from "@anthropic-ai/claude-agent-sdk";
-import { detectClaudeCliStatus } from "../agent/cliAvailability.js";
+import {
+  formatInstalledAgentError,
+  hasExplicitPathEnv,
+  mergeEnvWithPath,
+  resolveInstalledAgent,
+  type AgentLaunch,
+} from "../agent/cliAvailability.js";
 import {
   type HarnessAdapter,
   type SessionHandle,
@@ -143,26 +149,27 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
   }
 
   async start(spec: StartSpec): Promise<SessionHandle> {
-    const auth = await this.authStatus(spec.workspace, spec.env);
-    if (!auth.configured) {
-      throw new AuthRequiredError(this.vendor, auth.message ?? "Authentication required");
-    }
-    return this.spawn(spec);
+    const resolved = this.resolveExecutable(spec);
+    return this.spawn(spec, {}, resolved);
   }
 
   async resume(spec: ResumeSpec): Promise<SessionHandle> {
-    const auth = await this.authStatus(spec.workspace, spec.env);
-    if (!auth.configured) {
-      throw new AuthRequiredError(this.vendor, auth.message ?? "Authentication required");
-    }
-    return this.spawn(spec, {
-      resume: spec.sessionId,
-      forkSession: spec.mode === "fork", // audit-preserving retries => mode:"fork"
-    });
+    const resolved = this.resolveExecutable(spec);
+    return this.spawn(
+      spec,
+      {
+        resume: spec.sessionId,
+        forkSession: spec.mode === "fork", // audit-preserving retries => mode:"fork"
+      },
+      resolved,
+    );
   }
 
-  async authStatus(_workspace?: WorkspaceRef, env?: Record<string, string>): Promise<AuthStatus> {
-    const mergedEnv = env ? { ...process.env, ...env } : process.env;
+  async authStatus(
+    _workspace?: WorkspaceRef,
+    env?: Record<string, string>,
+  ): Promise<AuthStatus> {
+    const mergedEnv = env ? mergeEnvWithPath(process.env, env) : process.env;
     const hasApiKey = Boolean(mergedEnv.ANTHROPIC_API_KEY);
     const hasAuthToken = Boolean(mergedEnv.ANTHROPIC_AUTH_TOKEN);
     const hasOAuth = Boolean(mergedEnv.CLAUDE_CODE_OAUTH_TOKEN);
@@ -199,8 +206,13 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
       };
     }
 
-    const cliStatus = detectClaudeCliStatus({ env: mergedEnv });
-    if (cliStatus.usable) {
+    const resolved = resolveInstalledAgent("claude", {
+      env: mergedEnv,
+      sdk: true,
+      augmentPath: !hasExplicitPathEnv(env),
+      requireUsable: true,
+    });
+    if (resolved.status.usable) {
       return {
         configured: true,
         method: "subscription-oauth",
@@ -212,7 +224,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
       configured: false,
       method: "unauthenticated",
       message:
-        cliStatus.message ??
+        resolved.status.message ??
         "No Anthropic API key, Claude Code credentials, or CLI login detected.",
     };
   }
@@ -229,9 +241,29 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
 
   // ── internals ──────────────────────────────────────────────────────────
 
+  private resolveExecutable(spec: BaseSpec): { launch: AgentLaunch; env: NodeJS.ProcessEnv } {
+    const nativeOptions = spec.nativeOptions as Partial<Options> | undefined;
+    const env = mergeEnvWithPath(nativeOptions?.env ?? process.env, spec.env);
+    const resolved = resolveInstalledAgent("claude", {
+      env,
+      sdk: true,
+      augmentPath: !hasExplicitPathEnv(spec.env) && !hasExplicitPathEnv(nativeOptions?.env),
+      explicitExecutable: nativeOptions?.pathToClaudeCodeExecutable,
+      requireUsable: true,
+    });
+    if (!resolved.launch || !resolved.status.usable) {
+      throw new AuthRequiredError(this.vendor, resolved.status.message ?? "Authentication required");
+    }
+    return {
+      launch: resolved.launch,
+      env: mergeEnvWithPath(env, { PATH: resolved.path }),
+    };
+  }
+
   private spawn(
     spec: BaseSpec,
-    overrides: Partial<Options> = {},
+    overrides: Partial<Options>,
+    resolved: { launch: AgentLaunch; env: NodeJS.ProcessEnv },
   ): SessionHandle {
     const out = new Pushable<HarnessEvent>();
     let disposed = false;
@@ -338,6 +370,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     void this.pump({
       spec,
       overrides,
+      resolved,
       userInput,
       safePush,
       out,
@@ -390,6 +423,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
   private async pump(args: {
     spec: BaseSpec;
     overrides: Partial<Options>;
+    resolved: { launch: AgentLaunch; env: NodeJS.ProcessEnv };
     userInput: Pushable<SDKUserMessage>;
     safePush: (ev: HarnessEvent) => void;
     out: Pushable<HarnessEvent>;
@@ -400,7 +434,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     abortController: AbortController;
     isDisposed: () => boolean;
   }): Promise<void> {
-    const { spec, overrides, userInput, safePush, out, canUseTool, abortController, isDisposed } = args;
+    const { spec, overrides, resolved, userInput, safePush, out, canUseTool, abortController, isDisposed } = args;
     try {
       const options: Options = {
         cwd: spec.workspace.rootPath,
@@ -408,17 +442,20 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
         permissionMode: spec.permissionMode ?? "acceptEdits",
         maxTurns: spec.maxTurns,
         model: spec.model,
-        // Spike 1 finding: Agent SDK env REPLACES process.env, so callers must spread parent process.env.
-        env: spec.env ? { ...process.env, ...spec.env } : undefined,
         mcpServers: spec.mcpServers,
         canUseTool,
         includePartialMessages: true, // enables stream_event deltas below
         sessionStore: this.sessionStore,
         abortController,
         ...overrides,
-        // ESCAPE HATCH — deliberately last, wins over everything above.
+        // Preserve native settings while using the same launch environment as the auth probe.
         ...(spec.nativeOptions as Partial<Options>),
+        pathToClaudeCodeExecutable: resolved.launch.command,
+        env: resolved.env,
       };
+      if (resolved.launch.args.length > 0) {
+        options.executableArgs = [...(options.executableArgs ?? []), ...resolved.launch.args];
+      }
 
       const queryHandle = this.queryFn({
         prompt: userInput,
@@ -433,10 +470,12 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
         this.mapMessage(msg, safePush, messageArgs);
       }
     } catch (err) {
+      const formatted = formatInstalledAgentError("claude", err);
+      const finalErr = formatted ? new Error(formatted) : err;
       try {
-        args.rejectId(err instanceof Error ? err : new Error(String(err)));
+        args.rejectId(finalErr instanceof Error ? finalErr : new Error(String(finalErr)));
       } catch {}
-      safePush({ type: "turn_failed", error: serializeError(err), fatal: true });
+      safePush({ type: "turn_failed", error: serializeError(finalErr), fatal: true });
       try {
         out.end();
       } catch {}

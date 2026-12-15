@@ -299,8 +299,9 @@ export class MultiAgentOrchestrator extends EventEmitter {
 
         void (async () => {
           try {
-            await adapter.start(targetCwd);
-            await adapter.send(spec.prompt, spec.executionProfile ?? 'review');
+            const executionProfile = spec.executionProfile ?? 'review';
+            await adapter.start(targetCwd, undefined, executionProfile);
+            await adapter.send(spec.prompt, executionProfile);
           } catch (err) {
             status.status = 'failed';
             status.error = toErrorMessage(err);

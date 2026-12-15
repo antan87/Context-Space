@@ -1,3 +1,4 @@
+import { workspaceDraftKeys } from '../../lib/draftStorage.js';
 import { TerminalWorkspace } from '../terminal/TerminalWorkspace.js';
 import { useState, useRef, useCallback, useMemo, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -9,7 +10,7 @@ import {
   FolderGit2,
   MessageSquare,
 } from 'lucide-react';
-import { Button } from '../../components/ui/button.js';
+import { Button } from '../../design/index.js';
 import { cn } from '../../lib/utils.js';
 import type { Feature } from '../../types.js';
 import { useFloatingChat, CHAT_GEOMETRY } from './floatingChatStore.js';
@@ -21,6 +22,7 @@ import { useChatDockSlot, useDockRect } from './dockPlacement.js';
 import { browserPath, goToWorkspace, parseWorkspacePath, showsChatFor } from './chatRoute.js';
 import { useRunningTerminals, RUNNING_TERMINALS_KEY } from './useRunningTerminals.js';
 import { computeMountedWorkspaces } from './chatMountedWorkspaces.js';
+import { ConversationPane } from './ConversationPane.js';
 
 function shallowEqualArrays(a: readonly string[], b: readonly string[]): boolean {
   if (a === b) return true;
@@ -36,8 +38,7 @@ interface ChatDockProps {
 }
 
 /**
- * The CLI chat, docked as the centre of the workspace screen. It lives above the
- * router, so every open workspace's terminal keeps running, keeps its scrollback
+ * The workspace chat lives above the router. An opened terminal keeps running, keeps its scrollback
  * and keeps its unsent text while the user reads a plan or reviews changes. It is
  * only shown over the slot the Chat destination provides; everywhere else it is
  * hidden, not unmounted.
@@ -50,7 +51,11 @@ export function ChatDock({ workspaces }: ChatDockProps) {
     splitTab,
     splitRatio,
     focusRequest,
-    openCli,
+    open,
+    modes,
+    setMode,
+    drafts,
+    consumeDraft,
     removeTab,
     setSplitTab,
     setSplitRatio,
@@ -66,6 +71,9 @@ export function ChatDock({ workspaces }: ChatDockProps) {
 
   const [pickerQuery, setPickerQuery] = useState('');
   const [pickerVisibleCount, setPickerVisibleCount] = useState(12);
+  const [openedTerminals, setOpenedTerminals] = useState<string[]>([]);
+  const terminals = openTabs.filter((tab) => modes[tab] === 'cli' || openedTerminals.includes(tab));
+  if (!shallowEqualArrays(openedTerminals, terminals)) setOpenedTerminals(terminals);
   const dockRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const splitDragRef = useRef(false);
@@ -138,7 +146,7 @@ export function ChatDock({ workspaces }: ChatDockProps) {
   const queryClient = useQueryClient();
   useEffect(() => {
     if (!onScreen || !attentive) return;
-    const shown = new Set([activeTab, showSplit ? splitTab : null].filter((value): value is string => Boolean(value)));
+    const shown = new Set([activeTab, showSplit ? splitTab : null].filter((value): value is string => !!value));
     for (const request of pending) {
       if (shown.has(request.workspaceId)) attentionStore.markSeen(request.workspaceId, request.id);
     }
@@ -146,8 +154,8 @@ export function ChatDock({ workspaces }: ChatDockProps) {
 
   // What a terminal printed while its chat was away is unread until the chat is on screen again.
   useEffect(() => {
-    if (onScreen) sessionActivity.markSeen([activeTab, showSplit ? splitTab : null]);
-  }, [onScreen, activeTab, splitTab, showSplit]);
+    if (onScreen) sessionActivity.markSeen([activeTab, showSplit ? splitTab : null].filter((tab) => tab && modes[tab] === 'cli'));
+  }, [onScreen, activeTab, splitTab, showSplit, modes]);
   // A chat that is closed leaves nothing behind, so reopening it starts clean.
   useEffect(() => { sessionActivity.prune(openTabs); }, [openTabs]);
 
@@ -209,7 +217,7 @@ export function ChatDock({ workspaces }: ChatDockProps) {
     <div
       ref={dockRef}
       style={rect ? { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` } : { display: 'none' }}
-      role="region" aria-label="CLI Chat"
+      role="region" aria-label={activeTab && modes[activeTab] === 'cli' ? 'CLI Chat' : 'Workspace chat'}
       className="fixed z-10 flex flex-col overflow-hidden bg-card"
     >
       {splitTab && !wideEnough && onScreen && <p className="border-b border-border px-3 py-1 text-xs text-muted-foreground">Showing two workspaces is paused. Make the chat pane wider to resume it.</p>}
@@ -221,7 +229,7 @@ export function ChatDock({ workspaces }: ChatDockProps) {
               <MessageSquare className="size-6 text-primary" />
             </div>
             <div className="shrink-0 space-y-1">
-              <h3 className="text-sm font-semibold text-foreground">Choose a workspace for CLI chat</h3>
+              <h3 className="text-sm font-semibold text-foreground">Choose a workspace for chat</h3>
               <p className="max-w-xs text-xs text-muted-foreground">
                 Open an existing workspace or create one. A session starts only when you choose to start or resume it.
               </p>
@@ -234,7 +242,7 @@ export function ChatDock({ workspaces }: ChatDockProps) {
                 <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
                 <input
                   type="search"
-                  aria-label="Search workspaces for CLI chat"
+                  aria-label="Search workspaces for chat"
                   placeholder="Search workspaces..."
                   value={pickerQuery}
                   onChange={(event) => { setPickerQuery(event.target.value); setPickerVisibleCount(12); }}
@@ -251,18 +259,18 @@ export function ChatDock({ workspaces }: ChatDockProps) {
                 <p aria-hidden="true" className="py-2 text-xs text-muted-foreground">No workspaces match "{pickerQueryTrimmed}"</p>
               ) : (
                 <>
-                  <div ref={pickerListRef} className="flex flex-col gap-1.5" role="group" aria-label="Workspaces available for CLI chat">
+                  <div ref={pickerListRef} className="flex flex-col gap-1.5" role="group" aria-label="Workspaces available for chat">
                     {pickerVisible.map((ws) => (
                       <Button
                         key={ws.branchName}
                         variant="outline"
                         size="sm"
-                        onClick={() => { focusOpenedSession.current = ws.branchName; openCli(ws.branchName); setPickerQuery(''); }}
+                        onClick={() => { focusOpenedSession.current = ws.branchName; open(ws.branchName, 'chat'); setPickerQuery(''); }}
                         className="h-7 justify-start gap-1.5 text-xs"
                       >
                         <FolderGit2 className="size-3 shrink-0" aria-hidden="true" />
                         <span className="truncate">{ws.branchName}</span>
-                        {ws.description && <span className="truncate text-[10px] font-normal text-muted-foreground">{ws.description}</span>}
+                        {ws.description && <span className="truncate text-xs font-normal text-muted-foreground">{ws.description}</span>}
                       </Button>
                     ))}
                   </div>
@@ -274,7 +282,7 @@ export function ChatDock({ workspaces }: ChatDockProps) {
                   )}
                 </>
               )}
-              <Button variant="outline" size="sm" onClick={() => navigate('/new?from=chat')} className="h-7 gap-1.5 text-xs"><Plus className="size-3" />Create workspace for CLI chat</Button>
+              <Button variant="outline" size="sm" onClick={() => navigate('/new?from=chat')} className="h-7 gap-1.5 text-xs"><Plus className="size-3" />Create workspace for chat</Button>
             </div>
           </div>
         ) : (
@@ -286,6 +294,7 @@ export function ChatDock({ workspaces }: ChatDockProps) {
             const isSecondary = showSplit && branchName === splitTab;
             const shown = isPrimary || isSecondary;
             const isMounted = shown || mountedWorkspaces.includes(branchName);
+            const terminal = modes[branchName] === 'cli';
 
             if (!isMounted) return null;
 
@@ -297,19 +306,28 @@ export function ChatDock({ workspaces }: ChatDockProps) {
                 style={shown ? { order: isPrimary ? 1 : 3, flex: showSplit ? isPrimary ? `0 0 ${splitRatio}%` : '1 1 0%' : '1 1 100%' } : undefined}
               >
                 {isSecondary && <div className="flex shrink-0 items-center justify-end gap-2 border-b border-border px-2 py-1">
-                  <span className="min-w-0 truncate text-[10px] text-muted-foreground" title={branchName}>{branchName}</span>
+                  <span className="min-w-0 truncate text-xs text-muted-foreground" title={branchName}>{branchName}</span>
                   <Button size="xs" variant="ghost" aria-label="Undock this workspace" onClick={() => setSplitTab(null)}><X className="size-3" /></Button>
                 </div>}
                 {!ws ? <div role="status" className="space-y-2 p-4 text-xs text-muted-foreground"><p>This workspace is unavailable. It may have been removed or is still loading.</p><Button size="xs" variant="outline" onClick={() => removeTab(branchName)}>Close unavailable tab</Button></div> : <>
-                  <div className="min-h-0 flex-1">
-                    <TerminalWorkspace workspace={branchName} workspacePath={ws.workspacePath} repoPaths={ws.repos} active={onScreen && shown} launch={terminalLaunches[branchName]} consumeLaunch={id => consumeTerminalLaunch(branchName, id)}
-                      onStatusChange={(status) => {
-                        sessionActivity.setStatus(branchName, status);
-                        // A CLI that starts or stops shows in the sidebar at once, not at the next read.
-                        void queryClient.invalidateQueries({ queryKey: RUNNING_TERMINALS_KEY });
-                      }}
-                      onBackgroundOutput={() => sessionActivity.markUnread(branchName)} />
+                  <div className={cn('min-h-0 flex-1', terminal && 'hidden')}>
+                    <ConversationPane key={workspaceDraftKeys(ws).current} workspace={ws} active={onScreen && shown && !terminal} onTerminal={() => setMode(branchName, 'cli')}
+                      incomingDraft={drafts[branchName]} onDraftSeen={(id, saved) => consumeDraft(branchName, id, saved)} />
                   </div>
+                  {terminals.includes(branchName) && <div className={cn('min-h-0 flex-1 flex-col', terminal ? 'flex' : 'hidden')}>
+                    <div className="flex shrink-0 justify-end border-b border-border px-2">
+                      <Button type="button" size="sm" variant="ghost" onClick={() => setMode(branchName, 'chat')}>Conversation</Button>
+                    </div>
+                    <div className="min-h-0 flex-1">
+                      <TerminalWorkspace workspace={branchName} workspacePath={ws.workspacePath} repoPaths={ws.repos} active={onScreen && shown && terminal} launch={terminalLaunches[branchName]} consumeLaunch={id => consumeTerminalLaunch(branchName, id)}
+                        onStatusChange={(status) => {
+                          sessionActivity.setStatus(branchName, status);
+                          // A CLI that starts or stops shows in the sidebar at once, not at the next read.
+                          void queryClient.invalidateQueries({ queryKey: RUNNING_TERMINALS_KEY });
+                        }}
+                        onBackgroundOutput={() => sessionActivity.markUnread(branchName)} />
+                    </div>
+                  </div>}
                 </>}
               </div>
             );

@@ -138,7 +138,7 @@ export function WorkspaceSummary({
       && term.target === assistant && (!session || term.sessionId === session.id));
     if (terminal) floatingChatStore.showTerminal(id, terminal.id, terminal.target);
     else if (session) floatingChatStore.openTerminal(id, session.assistant, session.id, session.recordedCwd ?? session.workspacePath);
-    else floatingChatStore.openCli(id);
+    else floatingChatStore.openConversation(id);
     onChat();
   };
 
@@ -224,13 +224,18 @@ export function WorkspaceSummary({
             {!view.remaining.length && !view.remainingIssues.length && <Row><p className={muted}>Nothing left to do here.</p></Row>}
           </Section>
           <Section title="Recent activity">
-            {view.activity.map(activity => <Row key={activity.kind} action={activity.kind === 'chat' &&
-              <Button size="sm" variant="outline" className={actionClass} onClick={() => showChat(activity.session.assistant, activity.session)}>
-                {view.questions.some(item => item.kind === 'chat' && item.question.harness === activity.session.assistant) ? 'Open chat' : 'Resume'}
-              </Button>}>
-              <p>{activity.title}</p>
-              {activity.detail && <p className={muted}>{activity.detail}</p>}
-            </Row>)}
+            {view.activity.map(activity => {
+              const awaitingReply = activity.kind === 'chat' && view.questions.some(item =>
+                item.kind === 'chat' && item.question.harness === activity.session.assistant);
+              return <Row key={activity.kind} action={activity.kind === 'chat' &&
+                <Button size="sm" variant="outline" className={actionClass}
+                  onClick={() => awaitingReply ? showChat() : showChat(activity.session.assistant, activity.session)}>
+                  {awaitingReply ? 'Open chat' : 'Resume'}
+                </Button>}>
+                <p>{activity.title}</p>
+                {activity.detail && <p className={muted}>{activity.detail}</p>}
+              </Row>;
+            })}
             {activityIssues.map(issue => <SourceIssue key={issue.source} issue={issue} />)}
             {!view.activity.length && !activityIssues.length && <Row><p className={muted}>No recent activity.</p></Row>}
           </Section>

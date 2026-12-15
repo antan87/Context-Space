@@ -10,9 +10,19 @@ const Menu = MenuPrimitive.Root;
 
 const MenuPortal = MenuPrimitive.Portal;
 
-function MenuTrigger({ className, children, ...props }: MenuPrimitive.Trigger.Props) {
+function MenuTrigger({ className, children, onKeyDown, ...props }: MenuPrimitive.Trigger.Props) {
   return (
-    <MenuPrimitive.Trigger className={className} data-slot="menu-trigger" {...props}>
+    <MenuPrimitive.Trigger
+      className={className}
+      data-slot="menu-trigger"
+      {...props}
+      onKeyDown={(event) => {
+        if ((event.key === "ArrowUp" || event.key === "ArrowDown") && (event.altKey || event.ctrlKey || event.metaKey)) {
+          event.preventBaseUIHandler();
+        }
+        onKeyDown?.(event);
+      }}
+    >
       {children}
     </MenuPrimitive.Trigger>
   );

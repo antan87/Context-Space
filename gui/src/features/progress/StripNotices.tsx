@@ -74,7 +74,7 @@ export function AiClosedBar({ workspace, entry, title, more, onReopen, onSeen, o
   const when = whenText(entry.at);
   const canReopen = entry.action !== 'reopened';
   return (
-    <div role="group" aria-label="What the AI closed" className="border-t border-border bg-card px-3 py-1.5">
+    <div role="group" aria-label="What the AI closed" className="border-b border-border bg-card px-3 py-1.5">
       <div className="flex items-center gap-2 text-[12px]">
         <ListChecks aria-hidden="true" className="size-4 shrink-0 text-[var(--state-done)]" />
         <p className="min-w-0 flex-1 truncate" title={entry.note ? `${title}: ${entry.note}` : title}>

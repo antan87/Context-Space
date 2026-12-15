@@ -1,5 +1,5 @@
 import { devices, type Locator, type Page } from '@playwright/test';
-import { test, expect } from './fixtures';
+import { test, expect, chooseTerminal } from './fixtures';
 import { showStoryCard } from './boardHelpers';
 import { boardFile, boardFileCard, checkpoint, planFile, step, whatsNew } from './planData';
 import type { LineNote } from '../src/features/board/lineNotes';
@@ -64,8 +64,8 @@ for (const [file, from, to, title] of [['sample.ts', 2, 3, 'Sample code'], ['gui
     await select(reader(page), from, to);
     await reader(page).getByRole('button', { name: 'Ask', exact: true }).click();
     const end = file === 'guide.md' ? 4 : to;
-    await expect.poll(() => state.typed.join('')).toBe(`About ${file} lines ${from}-${end} (when you answer, also pin a short answer to these lines with annotate_document): `);
-    expect(state.typed.join('')).not.toMatch(/[\r\n]/);
+    await expect(page.getByRole('textbox', { name: 'Draft for a new conversation' })).toHaveValue(`About ${file} lines ${from}-${end} (when you answer, also pin a short answer to these lines): `);
+    expect(state.typed).toEqual([]);
   });
 }
 test('marker opens a note, polling preserves it, and Done saves and hides it', async ({ page }) => {
@@ -175,7 +175,7 @@ test('Code window and dialogs keep reader keys; Alt+Enter asks after they close'
     await page.evaluate(() => document.getElementById('pa1-key-guard')!.remove());
   }
   await page.keyboard.press('Alt+Enter');
-  await expect.poll(() => state.typed.join('')).toBe('About sample.ts lines 2-3 (when you answer, also pin a short answer to these lines with annotate_document): ');
+  await expect(page.getByRole('textbox', { name: 'Draft for a new conversation' })).toHaveValue('About sample.ts lines 2-3 (when you answer, also pin a short answer to these lines): ');
 });
 
 test('copying selected code keeps source newlines and excludes margin controls', async ({ page }) => {
@@ -234,8 +234,8 @@ for (const repo of [true, false]) test(`Code note opens ${repo ? 'repository' : 
   const state = await setupCodeNotes(page, { repo });
   await selectMonaco(page);
   await page.getByRole('button', { name: 'Ask about lines 2-3', exact: true }).click();
-  await expect.poll(() => state.typed.join('')).toBe(`About ${repo ? 'demo-repo/src/values.ts' : 'sample.ts'} lines 2-3 (when you answer, also pin a short answer to these lines with annotate_document): `);
-  expect(state.typed.join('')).not.toMatch(/[\r\n]/);
+  await expect(page.getByRole('textbox', { name: 'Draft for a new conversation' })).toHaveValue(`About ${repo ? 'demo-repo/src/values.ts' : 'sample.ts'} lines 2-3 (when you answer, also pin a short answer to these lines): `);
+  expect(state.typed).toEqual([]);
   await expect(page.locator('[data-code-window-backdrop]:not([hidden])')).toHaveCount(0);
 });
 test('Code note uses file view even when the file has a diff; moved marker and changed anchor', async ({ page }) => {
@@ -330,12 +330,12 @@ test('Code note time ages while selection remains open', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Ask about lines 2-3', exact: true })).toBeVisible();
 });
 
-test('Code Ask uncovers the terminal when no session is running', async ({ page }) => {
+test('Code Ask shows a draft when no conversation is running', async ({ page }) => {
   const state = await setupCodeNotes(page, { repo: false, noTerminal: true });
   await selectMonaco(page);
   await page.getByRole('button', { name: 'Ask about lines 2-3', exact: true }).click();
   await expect(page.locator('[data-code-window-backdrop]:not([hidden])')).toHaveCount(0);
-  await expect(page.getByText('Start a CLI', { exact: true })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Draft for a new conversation' })).toHaveValue(/About sample.ts lines 2-3/);
   expect(state.typed).toEqual([]);
 });
 
@@ -361,7 +361,7 @@ for (const markdown of [false, true]) test(`Reader ${markdown ? 'Markdown' : 'pl
   const line = markdown ? 3 : 2;
   const endLine = markdown ? 4 : 3;
   const note = sample(markdown ? { path: 'guide.md', line, endLine, anchor: 'First paragraph.\nStill the first block.' } : {});
-  const state = await setup(page, { notes: [note] });
+  await setup(page, { notes: [note] });
   await open(page, markdown ? 'Source guide' : 'Sample code');
   const marker = reader(page).getByRole('button', { name: `Note from codex on lines ${line}-${endLine}`, exact: true });
   await expectReceivesPointer(marker);
@@ -372,13 +372,14 @@ for (const markdown of [false, true]) test(`Reader ${markdown ? 'Markdown' : 'pl
   const ask = reader(page).getByRole('button', { name: 'Ask', exact: true });
   await expectReceivesPointer(ask);
   await ask.click();
-  await expect.poll(() => state.typed.join('')).toBe(`About ${note.path} lines ${line}-${endLine} (when you answer, also pin a short answer to these lines with annotate_document): `);
+  await expect(page.getByRole('textbox', { name: 'Draft for a new conversation' })).toHaveValue(`About ${note.path} lines ${line}-${endLine} (when you answer, also pin a short answer to these lines): `);
 });
 
 test('reader Escape leaves a focused Split terminal alone while its note stays open', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const state = await setup(page, { notes: [sample()] });
   await page.getByTestId('view-mode-split').click();
+  await chooseTerminal(page);
   await open(page);
   await reader(page).getByRole('button', { name: 'Note from codex on lines 2-3', exact: true }).click();
   const terminal = page.locator('.xterm-helper-textarea');

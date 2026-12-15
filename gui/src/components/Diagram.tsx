@@ -3,7 +3,7 @@ import { Copy } from 'lucide-react';
 import { drawDiagram, diagramAlt, diagramCardLayout, diagramReaderLayout, diagramProblem, diagramScrollHint, type DiagramDrawing } from '../lib/diagram.js';
 import { DIAGRAM_RESOURCE_REASON } from '../lib/diagramSafety.js';
 import { copyPictureToClipboard } from '../lib/clipboard.js';
-import { Button } from './ui/button.js';
+import { Button } from '../design/index.js';
 import { DiagramFixContext, DiagramFullScreenContext } from './diagramFixContext.js';
 import { isAppDark, watchEditorTheme } from '../lib/editorTheme.js';
 
@@ -187,13 +187,7 @@ export function Diagram({ source, card = false, cardZoom = 1, code, cut = false 
         {problem?.sourceLine !== undefined && <p data-diagram-error-line className="my-1 whitespace-pre-wrap break-words font-mono text-[12px] leading-5 text-muted-foreground [overflow-wrap:anywhere]">{problem.sourceLine}</p>}
         {problem?.detail && <p className="my-1 whitespace-normal break-words text-[12px] leading-5 text-muted-foreground [overflow-wrap:anywhere]">{problem.detail}</p>}
         {onFix && <button type="button" className="nodrag nopan min-h-6 cursor-pointer rounded border border-border px-2 py-1 text-[12px] leading-4 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
-          onClick={(event) => {
-            const button = event.currentTarget;
-            void Promise.resolve(onFix(error)).then(() => {
-              const active = document.activeElement;
-              if (button.isConnected && !button.closest('[inert]') && (active === button || active?.closest('.xterm'))) button.focus({ preventScroll: true });
-            });
-          }}>Ask the AI to fix it</button>}
+          onClick={() => void onFix(error)}>Ask the AI to fix it</button>}
       </>}
     </>}
     {result && 'url' in result ? <>

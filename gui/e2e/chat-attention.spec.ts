@@ -33,7 +33,7 @@ async function chatState(page: Page, state: { tabs?: string[] } = {}) {
   const tabs = state.tabs ?? ['alpha', 'beta'];
   await page.addInitScript(([key, value]) => localStorage.setItem(key as string, value as string), [CHAT_KEY, JSON.stringify({
     openTabs: tabs, activeTab: tabs[0],
-    modes: Object.fromEntries(tabs.map(tab => [tab, 'cli'])),
+    terminalChoices: tabs,
   })]);
 }
 
@@ -59,7 +59,7 @@ test.beforeEach(async ({ page }) => {
   await page.addInitScript((key) => {
     if (!localStorage.getItem(key)) {
       localStorage.setItem(key, JSON.stringify({
-        openTabs: ['alpha', 'beta'], activeTab: 'alpha', modes: { alpha: 'cli', beta: 'cli' },
+        openTabs: ['alpha', 'beta'], activeTab: 'alpha', terminalChoices: ['alpha', 'beta'],
       }));
     }
   }, CHAT_KEY);
@@ -242,5 +242,49 @@ test.describe('chat off screen', () => {
     await expect(alerts.getByRole('button', { name: 'Open chat' })).toHaveCount(4, { timeout: 12_000 });
     await expect(alerts).toContainText('1 more chat is waiting');
     await expect(page).toHaveTitle(/^\(5\) /);
+  });
+});
+
+test.describe('with default conversation (no terminal chosen)', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.addInitScript((key) => {
+      localStorage.setItem(key, JSON.stringify({ openTabs: ['alpha', 'beta'], activeTab: 'alpha' }));
+    }, CHAT_KEY);
+  });
+
+  test('Open chat on the waiting card opens the conversation and clears the alert', async ({ page }) => {
+    await page.goto('/#/overview');
+    requests.push(ask('beta', 'Which cache backend should we use?'));
+
+    const alerts = alertsOf(page);
+    await expect(alerts).toContainText('beta is waiting for you', { timeout: 12_000 });
+    await expect(page).toHaveTitle(/^\(1\) /);
+
+    await alerts.getByRole('button', { name: 'Open chat' }).click();
+
+    await expect(page.getByRole('region', { name: 'Conversation', exact: true })).toBeVisible();
+    await expect(chatOf(page)).toHaveCount(0);
+    await expect(alerts).toHaveCount(0);
+    await expect(page).not.toHaveTitle(/^\(\d+\) /);
+  });
+
+  test('looking at the conversation marks the waiting request seen and keeps it cleared', async ({ page }) => {
+    await page.goto(CHAT_PAGE);
+    await page.bringToFront();
+    await expect(page.getByRole('region', { name: 'Conversation', exact: true })).toBeVisible();
+    await expect(session(page, 'alpha')).toHaveAttribute('aria-current', 'page');
+    expect(await page.evaluate(() => document.hasFocus())).toBe(true);
+
+    requests.push(ask('alpha', 'Proceed with the refactor?'));
+    await nextPoll();
+    await nextPoll();
+
+    await expect(session(page, 'alpha')).toContainText(`${WAITING}: Proceed with the refactor?`);
+    await expect(page).not.toHaveTitle(/^\(\d+\) /);
+
+    await page.goto('/#/overview');
+    await nextPoll();
+    await expect(alertsOf(page)).toHaveCount(0);
+    await expect(page).not.toHaveTitle(/^\(\d+\) /);
   });
 });

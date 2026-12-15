@@ -1,4 +1,7 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import * as fs from 'node:fs/promises';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import { ClaudeCodeAdapter } from './claude.js';
 import { CodexAdapter } from './codex.js';
 import type {
@@ -11,6 +14,37 @@ import type {
 import type { AgentEvent } from '../agent/ProviderRegistry.js';
 
 describe('Harness Contract Test Suite (Issue #174)', () => {
+  let fakeBinDir = '';
+  let savedPath: string | undefined;
+  let savedWinPath: string | undefined;
+
+  beforeAll(async () => {
+    // Hermetic stub CLIs on PATH so mocked SDK contract tests run identically on
+    // CI hosts without Claude Code or Codex installed.
+    fakeBinDir = await fs.mkdtemp(path.join(os.tmpdir(), 'cs-contract-bin-'));
+    const suffix = process.platform === 'win32' ? '.exe' : '';
+    // The SDK calls are mocked and use API keys, so Windows needs only the native path fixture.
+    const body = process.platform === 'win32' ? '' : '#!/bin/sh\nexit 0\n';
+    for (const name of ['claude', 'codex']) {
+      const target = path.join(fakeBinDir, name + suffix);
+      await fs.writeFile(target, body, { mode: 0o755 });
+      if (process.platform !== 'win32') await fs.chmod(target, 0o755);
+    }
+    savedPath = process.env.PATH;
+    savedWinPath = process.env.Path;
+    const nextPath = [fakeBinDir, savedPath ?? savedWinPath ?? ''].filter(Boolean).join(path.delimiter);
+    process.env.PATH = nextPath;
+    if (process.platform === 'win32') process.env.Path = nextPath;
+  });
+
+  afterAll(async () => {
+    if (savedPath === undefined) delete process.env.PATH;
+    else process.env.PATH = savedPath;
+    if (savedWinPath === undefined) delete process.env.Path;
+    else process.env.Path = savedWinPath;
+    if (fakeBinDir) await fs.rm(fakeBinDir, { recursive: true, force: true });
+  });
+
   describe('ClaudeCodeAdapter Contract', () => {
     it('resolves lazy sessionId and normalizes stream events and usage', async () => {
       async function* fakeQuery() {

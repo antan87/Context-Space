@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import type { TerminalInfo } from '../src/features/terminal/client';
-import { test, expect } from './fixtures';
+import { test, expect, chooseTerminal } from './fixtures';
 
 const feature = {
   id: 'feature-x',
@@ -613,6 +613,7 @@ test('hidden pane finishing Connect does not steal focus when reopened later', a
     // Returning to the chat must not retroactively yank focus to the status paragraph.
     const resumeBtn = page.locator('aside.context-sidebar').getByRole('button', { name: 'Resume chat for feature-x' });
     await resumeBtn.press('Enter');
+    await chooseTerminal(page);
     await expect(chat).toBeVisible();
     await expect(chat.getByTestId('mcp-tools-status')).toContainText('Connected. Sessions already running get the tools when they start again.');
     await expect(chat.getByTestId('mcp-tools-status').locator('p')).not.toBeFocused();

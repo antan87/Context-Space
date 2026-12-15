@@ -728,7 +728,7 @@ export function TerminalPane({ workspace, active, launch, consumeLaunch, onOpenF
       (connectBtnRef.current ?? mcpStatusRef.current ?? staleSummaryRef.current)?.focus();
     }
   }, [connectMcp.isPending, mcpView, active, terminal, busy]);
-  return <div className="flex h-full min-h-0 flex-col" data-testid="terminal-pane">
+  return <div className="flex h-full min-h-0 flex-col" data-testid="terminal-pane" data-primary={primary ? "true" : "false"}>
     {/* One toolbar for the pane. Session history, saved usage and the terminal
         tools used to occupy three further bordered rows; they are now
         popovers, and the transport state is a dot with a tooltip rather than a

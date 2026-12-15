@@ -160,6 +160,8 @@ const READER_SPECS = [
 
 const CODE_WINDOW_SPECS = [
   'e2e/board-code-window.spec.ts',
+  'e2e/review-beside-chat.spec.ts',
+  'e2e/unsent-drafts.spec.ts',
   'e2e/board-review-page.spec.ts',
   'e2e/board-commits.spec.ts',
   'e2e/board-commit-list.spec.ts',
@@ -483,20 +485,9 @@ const ROW_SURFACE_SPECS = [
 ];
 
 /**
- * The text field (DS6), `design/Composer.tsx`: the body of the note dialog (`features/board/NoteDialog.tsx`), its only user.
- * Audited both ways. Break-it: with a Composer that reports an empty string on every change, and with one that ignores `onChange`,
- * board-notes failed (it types into the body and checks the saved note and the kept draft) while board-area and board-area-view passed; with a
- * Composer that draws nothing, board-area and board-area-view passed too (they only open the dialog, or fill the title, and press "Add note").
- * Grep for the dialog (`Edit note`, `New note`, `Add a note`, `Add note`, `Note title`, the body placeholder `Write Markdown, lists, notes, or links...`)
- * found board-notes, board-area, board-area-view, and board-questions and board-workspace-files (which only assert there is no "Add a note" button).
- * So the row lists board-notes, plus board-area and board-area-view, the two specs that open the dialog, kept by hand although they did not fail.
+ * The text field (DS6), `design/Composer.tsx`, has no row: besides the note dialog it is the message box of the conversation, which
+ * is the chat in every workspace, so a change to it runs all of e2e.
  */
-const COMPOSER_SPECS = [
-  'e2e/board-notes.spec.ts',
-  'e2e/board-area.spec.ts',
-  'e2e/board-area-view.spec.ts',
-  DESIGN_PAGE_SPEC,
-];
 
 const WORKSPACE_SWITCHING_SPECS = [
   'e2e/one-word-names.spec.ts',
@@ -650,6 +641,28 @@ const FOLDER_ROWS = [
     bareNames: ['reviewHistory', 'reviewHistory.ts'],
     specs: CODE_WINDOW_SPECS,
     safety: 'Session-scoped Review history token state machine (used by App.tsx and CodeWindowSlot.tsx); verified by reviewHistory.test.ts and all Review/CodeWindow specs.',
+  },
+
+  {
+    folder: 'src/features/changes/OpenFilePane',
+    path: 'gui/src/features/changes/OpenFilePane.tsx',
+    bareNames: ['OpenFilePane', 'OpenFilePane.tsx'],
+    specs: CODE_WINDOW_SPECS,
+    safety: 'One open file of the Review panel (its diff or file view, kept mounted behind the tabs); verified by all Review/CodeWindow specs and review-beside-chat.',
+  },
+  {
+    folder: 'src/features/changes/visibleMatch',
+    path: 'gui/src/features/changes/visibleMatch.ts',
+    bareNames: ['visibleMatch', 'visibleMatch.ts'],
+    specs: CODE_WINDOW_SPECS,
+    safety: 'Whether a Find box, menu or dialog on screen owns a key (open files that are not shown are skipped); verified by all Review/CodeWindow specs and review-beside-chat.',
+  },
+  {
+    folder: 'src/features/changes/reviewScope',
+    path: 'gui/src/features/changes/reviewScope.ts',
+    bareNames: ['reviewScope', 'reviewScope.ts'],
+    specs: CODE_WINDOW_SPECS,
+    safety: 'Pure repository scope, repo line, tab labels and tab row of the Review panel; verified by reviewScope.test.ts and all Review/CodeWindow specs.',
   },
 
   // Now line
@@ -938,14 +951,6 @@ const FOLDER_ROWS = [
     bareNames: ['RowSurface', 'RowSurface.tsx'],
     specs: ROW_SURFACE_SPECS,
     safety: 'The Now / Next up step surface, the folded row and chips, including the Artifacts filters. The piece tests and browser specs cover these controls.',
-  },
-  // The Composer (DS6)
-  {
-    folder: 'src/design/Composer',
-    path: 'gui/src/design/Composer.tsx',
-    bareNames: ['Composer', 'Composer.tsx'],
-    specs: COMPOSER_SPECS,
-    safety: 'The note dialog\'s body field; only features/board/NoteDialog.tsx imports it (design/index.ts, which exports it, is APP_WIDE); board-notes failed when it dropped typed text or ignored onChange; verified by pieces.test.tsx and those specs.',
   },
   // The design page (DS7)
   {

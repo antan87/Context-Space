@@ -23,6 +23,7 @@ export class CopilotAcpAdapter extends AcpCliAdapter {
       args: buildCopilotAcpArgs(),
       label: 'GitHub Copilot CLI',
       harness: 'copilot',
+      contextSpaceMcp: false,
       loginCommand: 'copilot login',
       validateSessionId: (id) => isValidSessionUuid(id) || isSafeAcpSessionId(id),
       transportFactory,

@@ -1,0 +1,434 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { RequestPermissionRequest } from '@agentclientprotocol/sdk';
+import { AcpCliAdapter } from './AcpCliAdapter.js';
+import { ConversationError, Conversations } from './conversations.js';
+
+let cwd: string;
+let conversations: Conversations;
+let adapter: AcpCliAdapter;
+let finishTurn: () => void;
+let id: string;
+
+const prompt = {
+  requestId: 'first',
+  request: {
+    toolCall: { toolCallId: 'first', kind: 'execute', title: 'Bash', rawInput: { command: 'npm test' } },
+    options: [{ kind: 'allow_once', optionId: 'once', name: 'Yes' }],
+  } satisfies Pick<RequestPermissionRequest, 'toolCall' | 'options'>,
+};
+
+function fakeAgent(agent: string, ...args: string[]) {
+  const fake = fileURLToPath(new URL('./fixtures/fake-acp-agent.mjs', import.meta.url));
+  return new AcpCliAdapter({
+    executable: process.execPath,
+    args: [fake, '--profile', join(dirname(fake), 'acp-profiles', agent + '.json'), ...args],
+    label: 'Fake', contextSpaceMcp: false,
+  });
+}
+
+beforeEach(async () => {
+  cwd = await mkdtemp(join(tmpdir(), 'conversation-permissions-'));
+  adapter = new AcpCliAdapter({ executable: '', args: [], label: 'Fake', contextSpaceMcp: false });
+  vi.spyOn(adapter, 'start').mockResolvedValue(undefined);
+  vi.spyOn(adapter, 'send').mockImplementation(() => new Promise<void>((resolve) => { finishTurn = resolve; }));
+  vi.spyOn(adapter, 'cancelTurn').mockImplementation(async () => { finishTurn(); });
+  vi.spyOn(adapter, 'stop').mockImplementation(async () => { finishTurn(); });
+  conversations = new Conversations(() => adapter);
+  id = conversations.start(cwd, 'claude', null);
+  await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+  conversations.send(cwd, id, 'Check the tests');
+});
+
+afterEach(async () => {
+  await conversations.dispose();
+  await rm(cwd, { force: true, recursive: true });
+});
+
+describe('conversation models and memory', () => {
+  const config = (currentValue: string) => [{
+    id: 'agent-model', category: 'model', type: 'select', name: 'Model', currentValue,
+    options: [{ group: 'reported', name: 'Reported', options: [
+      { value: 'default', name: 'Standard' },
+      { value: 'fast', name: 'Fast' },
+    ] }],
+  }];
+
+  beforeEach(async () => {
+    finishTurn();
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+  });
+
+  it('accepts only reported models and keeps the acknowledged model while a change is pending', async () => {
+    const setConfig = vi.spyOn(adapter, 'setConfigOption').mockImplementation(async () => {
+      expect(conversations.get(cwd)?.model?.current).toBe('default');
+      await expect(conversations.changeModel(cwd, id, 'default')).rejects.toMatchObject({ status: 409 });
+      adapter.emit('config', config('default'));
+    });
+    expect(conversations.get(cwd)?.model).toBeNull();
+    adapter.emit('config', config('default'));
+    expect(conversations.get(cwd)?.model).toEqual({ current: 'default', options: [
+      { value: 'default', label: 'Standard' }, { value: 'fast', label: 'Fast' },
+    ] });
+    await expect(conversations.changeModel(cwd, id, 'unreported')).rejects.toMatchObject({ status: 400 });
+    await conversations.changeModel(cwd, id, 'fast');
+    expect(setConfig).toHaveBeenCalledExactlyOnceWith('agent-model', 'fast');
+    expect(conversations.get(cwd)).toMatchObject({ status: 'ready', model: { current: 'default' } });
+  });
+
+  it.each(['rejected', 'timed out'])('keeps the previous model and records a notice when a change is %s', async (outcome) => {
+    adapter.emit('config', config('default'));
+    const failure = new Error(`Model change ${outcome}`);
+    let pendingModel: string | undefined;
+    const setConfig = vi.spyOn(adapter, 'setConfigOption').mockImplementationOnce(async () => {
+      adapter.emit('config', config('fast'));
+      pendingModel = conversations.get(cwd)?.model?.current;
+      throw failure;
+    }).mockImplementationOnce(async () => { adapter.emit('config', config('fast')); });
+
+    await expect(conversations.changeModel(cwd, id, 'fast')).rejects.toMatchObject({ status: 502, cause: failure });
+    expect(pendingModel).toBe('default');
+    expect(conversations.get(cwd)).toMatchObject({
+      status: 'ready',
+      model: { current: 'default' },
+      entries: [
+        { kind: 'user', text: 'Check the tests' },
+        { kind: 'notice', text: "Couldn't switch to Fast; still using Standard." },
+      ],
+    });
+    await conversations.changeModel(cwd, id, 'fast');
+    expect(conversations.get(cwd)?.model?.current).toBe('fast');
+    expect(setConfig).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows a new notice when the same change fails again after more of the conversation', async () => {
+    adapter.emit('config', config('default'));
+    vi.spyOn(adapter, 'setConfigOption').mockRejectedValue(new Error('Model change rejected'));
+    const notice = { kind: 'notice', text: "Couldn't switch to Fast; still using Standard." };
+
+    await expect(conversations.changeModel(cwd, id, 'fast')).rejects.toMatchObject({ status: 502 });
+    await expect(conversations.changeModel(cwd, id, 'fast')).rejects.toMatchObject({ status: 502 });
+    expect(conversations.get(cwd)?.entries).toEqual([{ kind: 'user', text: 'Check the tests' }, notice]);
+
+    conversations.send(cwd, id, 'Keep going');
+    adapter.emit('message', 'Done.');
+    finishTurn();
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    await expect(conversations.changeModel(cwd, id, 'fast')).rejects.toMatchObject({ status: 502 });
+
+    expect(conversations.get(cwd)?.entries).toEqual([
+      { kind: 'user', text: 'Check the tests' }, notice,
+      { kind: 'user', text: 'Keep going' }, { kind: 'agent', text: 'Done.' }, notice,
+    ]);
+  });
+
+  it('keeps missing memory distinct from a reported zero', () => {
+    expect(conversations.get(cwd)?.memoryTokens).toBeNull();
+    adapter.emit('memory', 0);
+    expect(conversations.get(cwd)?.memoryTokens).toBe(0);
+  });
+
+  it('publishes the reported mode name, updates it over ACP, and omits it for a session without modes', async () => {
+    const live = new Conversations((agent) => fakeAgent(agent, ...(agent === 'claude' ? [] : ['--no-modes'])));
+    try {
+      const liveId = live.start(cwd, 'claude', null);
+      await vi.waitFor(() => expect(live.get(cwd)).toMatchObject({ status: 'ready', modeName: 'Ask before edits' }));
+      live.send(cwd, liveId, 'Report Auto mode');
+      await vi.waitFor(() => expect(live.get(cwd)).toMatchObject({ status: 'ready', modeName: 'Auto' }));
+      live.start(cwd, 'codex', liveId);
+      await vi.waitFor(() => expect(live.get(cwd)).toMatchObject({ status: 'ready', modeName: null }));
+    } finally {
+      await live.dispose();
+    }
+  });
+
+  it('ignores a late model acknowledgement after the conversation closes', async () => {
+    adapter.emit('config', config('default'));
+    vi.spyOn(adapter, 'setConfigOption').mockRejectedValue(new Error('Model change timed out'));
+    await expect(conversations.changeModel(cwd, id, 'fast')).rejects.toMatchObject({ status: 502 });
+    await conversations.endWorkspace(cwd);
+
+    adapter.emit('config', config('fast'), 'fast');
+    expect(conversations.get(cwd)).toMatchObject({
+      status: 'ended',
+      model: { current: 'default' },
+      entries: [
+        { kind: 'user' },
+        { kind: 'notice', text: "Couldn't switch to Fast; still using Standard." },
+      ],
+    });
+  });
+});
+
+describe('conversation permissions', () => {
+  it('retires a permission withdrawn over ACP and rejects a late Allow while the turn continues', async () => {
+    const harness = fakeAgent('codex');
+    const live = new Conversations(() => harness);
+    try {
+      const liveId = live.start(cwd, 'codex', null);
+      await vi.waitFor(() => expect(live.get(cwd)?.status).toBe('ready'));
+      live.send(cwd, liveId, 'Withdraw permission');
+      const findCard = () => live.get(cwd)?.entries.find((entry) => entry.kind === 'permission');
+      await vi.waitFor(() => expect(findCard()?.status).toBe('waiting'));
+      await vi.waitFor(() => expect(live.get(cwd)?.entries).toContainEqual({
+        kind: 'agent', text: 'Continuing without permission.',
+      }));
+      const card = findCard()!;
+      expect(live.get(cwd)?.status).toBe('working');
+      expect(() => live.answerPermission(cwd, liveId, card.requestId, 'allow'))
+        .toThrow(expect.objectContaining({ status: 409, message: 'This permission request is no longer waiting for an answer.' }));
+      expect(card.status).toBe('stopped');
+      expect(harness.respondToApproval(card.requestId, 'allow')).toBeUndefined();
+    } finally {
+      await live.dispose();
+    }
+  });
+
+  it.each([
+    { decision: 'allow', result: { status: 'allowed' } },
+    { decision: 'deny', result: { status: 'denied' } },
+    { decision: 'allow', result: { status: 'not-run', text: 'Not run: permission was ambiguous.' } },
+  ] as const)('records $result.status once and keeps unrelated notices', ({ decision, result }) => {
+    const respond = vi.spyOn(adapter, 'respondToApproval').mockImplementation((requestId) => {
+      adapter.emit('system', 'Adapter answer', { approvalRequestId: requestId });
+      return result;
+    });
+    adapter.emit('approval_request', prompt);
+    expect(conversations.get(cwd)).toMatchObject({ status: 'working', entries: [
+      { kind: 'user' },
+      { kind: 'permission', requestId: 'first', operation: 'command', detail: 'npm test', status: 'waiting', allowOnce: true },
+    ] });
+    expect(respond).not.toHaveBeenCalled();
+    conversations.answerPermission(cwd, id, 'first', decision);
+    expect(() => conversations.answerPermission(cwd, id, 'first', decision)).toThrow(ConversationError);
+    expect(respond).toHaveBeenCalledExactlyOnceWith('first', decision);
+    adapter.emit('system', 'Unrelated notice');
+    expect(conversations.get(cwd)?.entries).toMatchObject([
+      { kind: 'user' },
+      { kind: 'permission', ...result },
+      { kind: 'notice', text: 'Unrelated notice' },
+    ]);
+  });
+
+  it('refuses a direct Allow for an unknown action while still accepting Deny', () => {
+    const respond = vi.spyOn(adapter, 'respondToApproval').mockReturnValue({ status: 'denied' });
+    adapter.emit('approval_request', {
+      requestId: 'first',
+      request: {
+        toolCall: { toolCallId: 'unknown', kind: 'execute', title: 'Run command' },
+        options: [{ kind: 'allow_once', optionId: 'once', name: 'Yes' }],
+      },
+    });
+    expect(() => conversations.answerPermission(cwd, id, 'first', 'allow')).toThrow(ConversationError);
+    expect(respond).not.toHaveBeenCalled();
+    conversations.answerPermission(cwd, id, 'first', 'deny');
+    expect(respond).toHaveBeenCalledExactlyOnceWith('first', 'deny');
+  });
+
+  it.each(['stop', 'end', 'dispose', 'finish', 'disconnect'] as const)('stops every waiting request on %s', async (action) => {
+    const respond = vi.spyOn(adapter, 'respondToApproval');
+    adapter.emit('approval_request', prompt);
+    adapter.emit('approval_request', {
+      requestId: 'second',
+      request: {
+        toolCall: { toolCallId: 'second', kind: 'edit', rawInput: { file_path: 'src/draft.ts' } },
+        options: [{ kind: 'allow_always', optionId: 'always', name: 'Always' }],
+      },
+    });
+    if (action === 'stop') await conversations.stopTurn(cwd, id, conversations.get(cwd)!.turnId!);
+    if (action === 'end') await conversations.endWorkspace(cwd);
+    if (action === 'dispose') await conversations.dispose();
+    if (action === 'finish') finishTurn();
+    if (action === 'disconnect') adapter.emit('connection_error', new Error('Disconnected'));
+    await vi.waitFor(() => expect(conversations.get(cwd)?.entries).toMatchObject([
+      { kind: 'user' },
+      { kind: 'permission', requestId: 'first', status: 'stopped' },
+      { kind: 'permission', requestId: 'second', operation: 'edit', detail: 'src/draft.ts', allowOnce: false, status: 'stopped' },
+    ]));
+    expect(() => conversations.answerPermission(cwd, id, 'first', 'allow')).toThrow(ConversationError);
+    expect(respond).not.toHaveBeenCalled();
+  });
+});
+
+describe('conversation questions', () => {
+  const choiceRequest = {
+    requestId: 'q1',
+    request: {
+      mode: 'form' as const,
+      sessionId: 'sess-1',
+      message: 'Pick a storage backend',
+      requestedSchema: {
+        type: 'object' as const,
+        properties: {
+          storage: {
+            type: 'string' as const,
+            oneOf: [
+              { const: 'sqlite', title: 'SQLite' },
+              { const: 'pg', title: 'PostgreSQL' },
+            ],
+          },
+        },
+        required: ['storage'],
+      },
+    },
+  };
+
+  it('records an accepted answer once, rejects invalid answers with 400 while staying waiting, and rejects a second answer with 409', () => {
+    const respond = vi.spyOn(adapter, 'respondToQuestion').mockReturnValue(true);
+    adapter.emit('question_request', choiceRequest);
+    expect(conversations.get(cwd)).toMatchObject({
+      status: 'working',
+      entries: [
+        { kind: 'user' },
+        { kind: 'question', requestId: 'q1', message: 'Pick a storage backend', answerable: true, status: 'waiting' },
+      ],
+    });
+
+    let invalidError: unknown;
+    try {
+      conversations.answerQuestion(cwd, id, 'q1', 'accept', { storage: 'mysql' });
+    } catch (err) {
+      invalidError = err;
+    }
+    expect(invalidError).toBeInstanceOf(ConversationError);
+    expect((invalidError as ConversationError).status).toBe(400);
+    expect(respond).not.toHaveBeenCalled();
+
+    conversations.answerQuestion(cwd, id, 'q1', 'accept', { storage: 'sqlite' });
+    expect(respond).toHaveBeenCalledExactlyOnceWith('q1', { action: 'accept', content: { storage: 'sqlite' } });
+    expect(conversations.get(cwd)?.entries[1]).toMatchObject({
+      kind: 'question', requestId: 'q1', status: 'answered', answer: 'SQLite',
+    });
+
+    let secondError: unknown;
+    try {
+      conversations.answerQuestion(cwd, id, 'q1', 'accept', { storage: 'pg' });
+    } catch (err) {
+      secondError = err;
+    }
+    expect(secondError).toBeInstanceOf(ConversationError);
+    expect((secondError as ConversationError).status).toBe(409);
+  });
+
+  it('records a declined question as skipped and refuses accept on an unanswerable schema', () => {
+    const respond = vi.spyOn(adapter, 'respondToQuestion').mockReturnValue(true);
+    adapter.emit('question_request', {
+      requestId: 'q-nested',
+      request: {
+        mode: 'form',
+        sessionId: 'sess-1',
+        message: 'Nested settings',
+        requestedSchema: { type: 'object', properties: { nested: { type: 'object' } } },
+      },
+    });
+    expect(conversations.get(cwd)?.entries[1]).toMatchObject({
+      kind: 'question', requestId: 'q-nested', answerable: false, status: 'waiting',
+    });
+    expect(() => conversations.answerQuestion(cwd, id, 'q-nested', 'accept', {})).toThrow(ConversationError);
+    expect(respond).not.toHaveBeenCalled();
+    conversations.answerQuestion(cwd, id, 'q-nested', 'decline');
+    expect(respond).toHaveBeenCalledExactlyOnceWith('q-nested', { action: 'decline' });
+    expect(conversations.get(cwd)?.entries[1]).toMatchObject({ kind: 'question', status: 'skipped' });
+  });
+
+  it.each(['stop', 'end', 'dispose', 'finish', 'disconnect'] as const)('stops waiting questions on %s', async (action) => {
+    const respond = vi.spyOn(adapter, 'respondToQuestion');
+    adapter.emit('question_request', choiceRequest);
+    if (action === 'stop') await conversations.stopTurn(cwd, id, conversations.get(cwd)!.turnId!);
+    if (action === 'end') await conversations.endWorkspace(cwd);
+    if (action === 'dispose') await conversations.dispose();
+    if (action === 'finish') finishTurn();
+    if (action === 'disconnect') adapter.emit('connection_error', new Error('Disconnected'));
+    await vi.waitFor(() => expect(conversations.get(cwd)?.entries).toMatchObject([
+      { kind: 'user' },
+      { kind: 'question', requestId: 'q1', status: 'stopped' },
+    ]));
+    expect(() => conversations.answerQuestion(cwd, id, 'q1', 'accept', { storage: 'sqlite' })).toThrow(ConversationError);
+    expect(respond).not.toHaveBeenCalled();
+  });
+
+  it('settles a waiting question as withdrawn when withdrawn by the agent and rejects late answers with 409', async () => {
+    const respond = vi.spyOn(adapter, 'respondToQuestion').mockReturnValue(true);
+    adapter.emit('question_request', choiceRequest);
+    adapter.emit('question_withdrawn', 'q1');
+
+    expect(conversations.get(cwd)?.entries[1]).toMatchObject({
+      kind: 'question', requestId: 'q1', status: 'withdrawn',
+    });
+
+    let lateError: unknown;
+    try {
+      conversations.answerQuestion(cwd, id, 'q1', 'accept', { storage: 'sqlite' });
+    } catch (err) {
+      lateError = err;
+    }
+    expect(lateError).toBeInstanceOf(ConversationError);
+    expect((lateError as ConversationError).status).toBe(409);
+    expect(respond).not.toHaveBeenCalled();
+
+    finishTurn();
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    expect(conversations.get(cwd)?.entries[1]).toMatchObject({
+      kind: 'question', requestId: 'q1', status: 'withdrawn',
+    });
+  });
+
+  it('forwards secret answers to the adapter without storing the secret in the entry or snapshot', () => {
+    const respond = vi.spyOn(adapter, 'respondToQuestion').mockReturnValue(true);
+    adapter.emit('question_request', {
+      requestId: 'q-secret',
+      request: {
+        mode: 'form',
+        sessionId: 'sess-1',
+        message: 'Codex needs your input to continue.',
+        requestedSchema: {
+          type: 'object',
+          properties: {
+            api_token: {
+              type: 'string',
+              title: 'API token',
+              _meta: { codex: { isOther: false, isSecret: true } },
+            },
+          },
+          required: ['api_token'],
+        },
+      },
+    });
+
+    const secretValue = 'sk-super-secret-value-9876';
+    conversations.answerQuestion(cwd, id, 'q-secret', 'accept', { api_token: secretValue });
+    expect(respond).toHaveBeenCalledExactlyOnceWith('q-secret', {
+      action: 'accept',
+      content: { api_token: secretValue },
+    });
+    expect(conversations.get(cwd)?.entries[1]).toMatchObject({
+      kind: 'question', requestId: 'q-secret', status: 'answered', answer: 'Answer sent',
+    });
+    expect(JSON.stringify(conversations.get(cwd))).not.toContain(secretValue);
+  });
+});
+
+it('does not open a session when discovery completes after the workspace closes', async () => {
+  const otherCwd = await mkdtemp(join(tmpdir(), 'conversation-discovery-'));
+  let resolveDiscovery!: (adapter: AcpCliAdapter) => void;
+  const discovery = new Promise<AcpCliAdapter>((resolve) => { resolveDiscovery = resolve; });
+  const makeAdapter = vi.fn(() => discovery);
+  const pending = new Conversations(makeAdapter);
+  const unopened = fakeAgent('claude');
+  const start = vi.spyOn(unopened, 'start');
+  try {
+    pending.start(otherCwd, 'claude', null);
+    await vi.waitFor(() => expect(makeAdapter).toHaveBeenCalledOnce());
+    await pending.endWorkspace(otherCwd);
+    resolveDiscovery(unopened);
+    await discovery;
+    expect(start).not.toHaveBeenCalled();
+    expect(pending.get(otherCwd)?.status).toBe('ended');
+  } finally {
+    await pending.dispose();
+    await rm(otherCwd, { force: true, recursive: true });
+  }
+});

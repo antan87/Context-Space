@@ -64,6 +64,8 @@ export const MonacoDiffAdapter: React.FC<MonacoDiffAdapterProps> = ({
   const [fontSize] = useCodeFontSize();
   const containerRef = useRef<HTMLDivElement>(null);
   const editorInstanceRef = useRef<monaco.editor.IStandaloneDiffEditor | null>(null);
+  /** Keeps the line at the top of the page as the place to return to when the width changes; set while the editor lives. */
+  const rememberPlaceRef = useRef<{ begin: () => void; end: () => void } | null>(null);
   const decorationCollectionRef = useRef<monaco.editor.IEditorDecorationsCollection | null>(null);
   const modelsRef = useRef<{
     original: monaco.editor.ITextModel | null;
@@ -136,8 +138,10 @@ export const MonacoDiffAdapter: React.FC<MonacoDiffAdapterProps> = ({
     lastJumpKeyRef.current = jumpKey;
 
     const modifiedEditor = editorInstanceRef.current.getModifiedEditor();
-    modifiedEditor.revealLineInCenter(targetLine);
+    rememberPlaceRef.current?.begin();
     modifiedEditor.setPosition({ lineNumber: targetLine, column: 1 });
+    modifiedEditor.revealLineInCenter(targetLine, monaco.editor.ScrollType.Immediate);
+    rememberPlaceRef.current?.end();
     // Scrolling to a line does not take the focus: a path clicked in the terminal must leave the keyboard there.
 
     // Flash highlight on the target line
@@ -183,6 +187,11 @@ export const MonacoDiffAdapter: React.FC<MonacoDiffAdapterProps> = ({
     let diffEditor: monaco.editor.IStandaloneDiffEditor | null = null;
     let cursorSub: monaco.IDisposable | null = null;
     let updateSub: monaco.IDisposable | null = null;
+    let scrollSub: monaco.IDisposable | null = null;
+    let layoutSub: monaco.IDisposable | null = null;
+    let resizeWatch: ResizeObserver | null = null;
+    let sizeSub: monaco.IDisposable | null = null;
+    let removeInputWatch: (() => void) | null = null;
 
     try {
       diffEditor = monaco.editor.createDiffEditor(containerRef.current, {
@@ -224,6 +233,72 @@ export const MonacoDiffAdapter: React.FC<MonacoDiffAdapterProps> = ({
 
       // Track cursor changes to sync active hunk and line
       const modifiedEditor = diffEditor.getModifiedEditor();
+
+      // The line at the top of the panel stays there when the panel gets wider or narrower (the chat beside it comes or goes, the view
+      // switches between side by side and inline): lines wrap differently then, and the editor alone would keep the pixel, not the line.
+      let anchor: { line: number; inside: number } | null = null;
+      let settledWidth = modifiedEditor.getLayoutInfo().width;
+      // A panel that is hidden (Review closed behind the chat) has no width, and the lines wrap into nothing: nothing seen then counts, and
+      // when it is shown again the line goes back to where it was.
+      const isHidden = () => (containerRef.current?.clientWidth ?? 0) === 0;
+      // The place to keep is where the person or the app last took the page: the wheel, the keys, a drag of the scrollbar, "Next change", a
+      // note's jump. A scroll counts while the page is the person's (from their last press, key or wheel until the width changes or the
+      // panel is hidden) and the editor has not just changed size: when the width changes, Monaco moves the page itself to fit the new
+      // wrapping (it can clamp it near the end), and that is not a place anyone chose.
+      let personScrolling = false;
+      const remember = () => {
+        if (isHidden()) return;
+        const line = modifiedEditor.getVisibleRanges()[0]?.startLineNumber;
+        if (line) anchor = { line, inside: modifiedEditor.getScrollTop() - modifiedEditor.getTopForLineNumber(line) };
+      };
+      // The app's own jumps: the page is theirs from before the jump (its scroll events must not be put back) until it is read after it
+      rememberPlaceRef.current = { begin: () => { personScrolling = true; }, end: remember };
+      const container = containerRef.current;
+      const onPerson = () => { personScrolling = true; remember(); };
+      const personEvents = ['wheel', 'keydown', 'keyup', 'touchmove'] as const;
+      // Before the editor's own handling of the same event (it stops the wheel and the keys there): the scroll events that follow are read below
+      personEvents.forEach((name) => container.addEventListener(name, onPerson, { capture: true, passive: true }));
+      container.addEventListener('pointerdown', onPerson, { capture: true, passive: true });
+      removeInputWatch = () => {
+        personEvents.forEach((name) => container.removeEventListener(name, onPerson, { capture: true }));
+        container.removeEventListener('pointerdown', onPerson, { capture: true });
+      };
+      // Whatever moves the page when it is not the person's (the diff editor keeps its two sides in step after a width change, Monaco clamps)
+      // is put back to the kept line, a few times at most for one change of size.
+      let putBacks = 0;
+      scrollSub = modifiedEditor.onDidScrollChange((change) => {
+        if (!change.scrollTopChanged) return;
+        if (personScrolling) {
+          if (!change.scrollHeightChanged && modifiedEditor.getLayoutInfo().width === settledWidth) remember();
+        } else if (putBacks < 4) {
+          putBacks += 1;
+          keepAnchor();
+        }
+      });
+      const keepAnchor = () => { if (anchor && !isHidden() && modifiedEditor.getModel()) {
+        // The saved offset is kept for the way back, but a line that is now shorter than it is read from its top, not past its end
+        const top = modifiedEditor.getTopForLineNumber(anchor.line);
+        const height = modifiedEditor.getBottomForLineNumber(anchor.line) - top;
+        modifiedEditor.setScrollTop(top + (anchor.inside > height ? 0 : anchor.inside));
+      } };
+      layoutSub = modifiedEditor.onDidLayoutChange((info) => {
+        if (isHidden() || info.width === settledWidth) return;
+        settledWidth = info.width;
+        personScrolling = false;
+        putBacks = 0;
+        keepAnchor();
+      });
+      sizeSub = modifiedEditor.onDidContentSizeChange((size) => {
+        if (size.contentHeightChanged) keepAnchor();
+      });
+      resizeWatch = new ResizeObserver(() => {
+        if (isHidden()) { personScrolling = false; return; }
+        settledWidth = modifiedEditor.getLayoutInfo().width;
+        putBacks = 0;
+        keepAnchor();
+      });
+      resizeWatch.observe(containerRef.current);
+
       cursorSub = modifiedEditor.onDidChangeCursorPosition((e) => {
         onLineSelectRef.current?.(e.position.lineNumber);
       });
@@ -235,16 +310,20 @@ export const MonacoDiffAdapter: React.FC<MonacoDiffAdapterProps> = ({
           const key = `${filePath}:${currentTarget}:${jumpNonceRef.current ?? 0}`;
           if (lastDiffLayoutKeyRef.current !== key) {
             lastDiffLayoutKeyRef.current = key;
-            modifiedEditor.revealLineInCenter(currentTarget);
+            personScrolling = true;
             modifiedEditor.setPosition({ lineNumber: currentTarget, column: 1 });
+            modifiedEditor.revealLineInCenter(currentTarget, monaco.editor.ScrollType.Immediate);
+            remember();
           }
         }
       });
 
       // If an initial targetLine is supplied, reveal it immediately after mounting
       if (targetLine && targetLine > 0) {
-        modifiedEditor.revealLineInCenter(targetLine);
+        personScrolling = true;
         modifiedEditor.setPosition({ lineNumber: targetLine, column: 1 });
+        modifiedEditor.revealLineInCenter(targetLine, monaco.editor.ScrollType.Immediate);
+        remember();
       }
     } catch (err) {
       console.error('[MonacoDiffAdapter] Error initializing diff editor:', err);
@@ -254,6 +333,12 @@ export const MonacoDiffAdapter: React.FC<MonacoDiffAdapterProps> = ({
     return () => {
       stopWatchingTheme();
       updateSub?.dispose();
+      scrollSub?.dispose();
+      layoutSub?.dispose();
+      resizeWatch?.disconnect();
+      sizeSub?.dispose();
+      removeInputWatch?.();
+      rememberPlaceRef.current = null;
       cursorSub?.dispose();
       openerDisposable?.dispose();
       diffEditor?.dispose();

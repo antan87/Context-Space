@@ -20,6 +20,7 @@ import * as path from 'node:path';
 import { execa } from 'execa';
 import { parse as parseToml } from 'smol-toml';
 
+import { hasExplicitPathEnv, resolveInstalledAgent } from '../agent/cliAvailability.js';
 import { BRAND_CONFIG, CLI_NAME, ENGINE_NPM_PACKAGE } from './constants.js';
 import { lastingLauncherPath } from './lasting-runtime.js';
 import { HARNESSES, type McpHarnessId } from '../harnesses/registry.js';
@@ -136,7 +137,13 @@ interface Context {
   home: string;
   platform: NodeJS.Platform;
   run: CommandRunner;
-  find: (name: string) => string | null;
+  find: (target: AgentTarget) => CommandLaunch | null;
+}
+
+interface CommandLaunch {
+  file: string;
+  args: string[];
+  env: NodeJS.ProcessEnv;
 }
 
 function contextOf(options: AgentMcpOptions): Context {
@@ -144,13 +151,23 @@ function contextOf(options: AgentMcpOptions): Context {
   const home = options.home ?? os.homedir();
   const platform = options.platform ?? process.platform;
   // A desktop app often starts with a narrower PATH than the user's shell.
+  const augmentPath = !hasExplicitPathEnv(options.env, platform);
   const searchEnv = { ...env, PATH: getAugmentedPath(env, platform, home) };
   return {
     env: searchEnv,
     home,
     platform,
     run: options.run ?? defaultRunner,
-    find: options.findBinary ?? ((name) => findExecutable(name, searchEnv, platform)),
+    find(target) {
+      if (!options.findBinary && (target.id === 'claude' || target.id === 'codex')) {
+        const { launch, path } = resolveInstalledAgent(target.id, { env, home, platform, augmentPath });
+        if (!launch) return null;
+        const launchEnv = { ...env, PATH: path, ...(platform === 'win32' ? { Path: path } : {}) };
+        return { file: launch.command, args: launch.args, env: launchEnv };
+      }
+      const file = (options.findBinary ?? ((name) => findExecutable(name, searchEnv, platform)))(target.binary);
+      return file ? { file, args: [], env: searchEnv } : null;
+    },
   };
 }
 
@@ -165,7 +182,7 @@ interface AgentTarget {
   unsupported?(ctx: Context): Promise<string | null>;
   /** What a named server is set to run, when the config says. Used to spot a registration that runs the npm package. */
   readDefinition?(ctx: Context, name: string): Promise<{ command?: unknown; args?: unknown } | undefined>;
-  register(ctx: Context, binaryPath: string, definition: McpServerDefinition): Promise<{ how: string }>;
+  register(ctx: Context, launch: CommandLaunch, definition: McpServerDefinition): Promise<{ how: string }>;
   /** What registering would do, for a dry run. Defaults to the agent's own `mcp add`. */
   plan?(ctx: Context): string;
 }
@@ -193,8 +210,8 @@ async function readJsonDefinition(file: string, name: string): Promise<{ command
   return parsed?.mcpServers?.[name];
 }
 
-async function runAdd(ctx: Context, binaryPath: string, args: string[], label: string): Promise<{ how: string }> {
-  const outcome = await ctx.run(binaryPath, args, ctx.env);
+async function runAdd(ctx: Context, launch: CommandLaunch, args: string[], label: string): Promise<{ how: string }> {
+  const outcome = await ctx.run(launch.file, [...launch.args, ...args], launch.env);
   if (outcome.exitCode !== 0) {
     const detail = (outcome.stderr || outcome.stdout).trim().split('\n').filter(Boolean).slice(-2).join(' ');
     throw new Error(`${label} exited with code ${outcome.exitCode ?? 'unknown'}${detail ? `: ${detail}` : ''}`);
@@ -318,9 +335,9 @@ async function staleRegistration(target: AgentTarget, ctx: Context, name: string
   return {};
 }
 
-async function inspectTarget(target: AgentTarget, ctx: Context): Promise<AgentMcpStatus> {
+async function inspectTarget(target: AgentTarget, ctx: Context, launch: CommandLaunch | null): Promise<AgentMcpStatus> {
   const base = { id: target.id, name: target.name, configPath: target.configPath(ctx) };
-  if (!ctx.find(target.binary)) return { ...base, status: { state: 'not-installed' } };
+  if (!launch) return { ...base, status: { state: 'not-installed' } };
 
   const reason = await target.unsupported?.(ctx);
   if (reason) return { ...base, status: { state: 'unsupported', reason } };
@@ -341,7 +358,7 @@ async function inspectTarget(target: AgentTarget, ctx: Context): Promise<AgentMc
 /** Whether each supported agent is installed and has the server. Reads config files only. */
 export async function inspectAgentMcp(options: AgentMcpOptions = {}): Promise<AgentMcpStatus[]> {
   const ctx = contextOf(options);
-  return Promise.all(TARGETS.map((target) => inspectTarget(target, ctx)));
+  return Promise.all(TARGETS.map((target) => inspectTarget(target, ctx, ctx.find(target))));
 }
 
 /**
@@ -356,7 +373,8 @@ export async function registerAgentMcp(options: AgentMcpOptions = {}): Promise<A
 
   for (const target of TARGETS) {
     if (only && !only.has(target.id)) continue;
-    const { status } = await inspectTarget(target, ctx);
+    const launch = ctx.find(target);
+    const { status } = await inspectTarget(target, ctx, launch);
     const done = (outcome: AgentMcpOutcome) => results.push({ id: target.id, name: target.name, outcome });
 
     switch (status.state) {
@@ -367,15 +385,15 @@ export async function registerAgentMcp(options: AgentMcpOptions = {}): Promise<A
       case 'missing': break;
     }
 
-    const binaryPath = ctx.find(target.binary)!;
     if (options.dryRun) {
       done({ result: 'would-add', how: target.plan?.(ctx) ?? `${target.binary} mcp add` });
       continue;
     }
     try {
-      const { how } = await target.register(ctx, binaryPath, definition);
+      if (!launch) continue;
+      const { how } = await target.register(ctx, launch, definition);
       // Trust the config, not the exit code: a CLI can report success and change nothing.
-      const after = await inspectTarget(target, ctx);
+      const after = await inspectTarget(target, ctx, launch);
       if (after.status.state === 'registered') done({ result: 'added', how });
       else done({ result: 'failed', reason: `${how} finished but ${target.name} still does not list the server` });
     } catch (error) {

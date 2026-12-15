@@ -40,9 +40,11 @@ export function getUserCandidatePaths(
     );
   } else if (isWin) {
     if (env.APPDATA) candidates.push(p.join(env.APPDATA, 'npm'));
+    candidates.push(p.join(env.USERPROFILE || homeDir, '.local', 'bin'));
     if (env.LOCALAPPDATA) {
       candidates.push(
         p.join(env.LOCALAPPDATA, 'Programs'),
+        p.join(env.LOCALAPPDATA, 'Programs', 'OpenAI', 'Codex', 'bin'),
         p.join(env.LOCALAPPDATA, 'Microsoft', 'WindowsApps'),
       );
     }
@@ -117,39 +119,84 @@ export function getAugmentedPath(
   return [...existingDirs, ...extraDirs].join(pathSep);
 }
 
+export interface FindExecutableFs {
+  statSync(filePath: string): { isFile(): boolean };
+  accessSync?(filePath: string, mode?: number): void;
+}
+
+const defaultFindExecutableFs: FindExecutableFs = {
+  statSync: (filePath) => fsSync.statSync(filePath),
+  accessSync: (filePath, mode) => fsSync.accessSync(filePath, mode),
+};
+
+function readEnvInsensitive(env: NodeJS.ProcessEnv, key: string, caseInsensitive: boolean): string | undefined {
+  if (env[key] !== undefined) return env[key];
+  if (!caseInsensitive) return undefined;
+  const lower = key.toLowerCase();
+  for (const [k, v] of Object.entries(env)) {
+    if (k.toLowerCase() === lower && v !== undefined) return v;
+  }
+  return undefined;
+}
+
+function windowsExecutableExtensions(env: NodeJS.ProcessEnv): string[] {
+  const raw = readEnvInsensitive(env, 'PATHEXT', true) ?? '.EXE;.CMD;.BAT;.COM';
+  const normalized = [
+    ...new Set(
+      raw
+        .split(';')
+        .map((ext) => ext.trim())
+        .filter(Boolean)
+        .map((ext) => (ext.startsWith('.') ? ext : `.${ext}`).toLowerCase()),
+    ),
+  ];
+  const rank = (ext: string): number => {
+    if (ext === '.exe') return 0;
+    if (ext === '.cmd') return 1;
+    if (ext === '.bat') return 2;
+    if (ext === '.com') return 3;
+    return 4;
+  };
+  return normalized.sort((a, b) => rank(a) - rank(b));
+}
+
 /**
  * Resolves an executable on PATH the way a shell would, honoring PATHEXT on
- * Windows and file permissions on POSIX.
+ * Windows (preferring `.exe`, then `.cmd`/`.bat`, and never picking npm's
+ * extensionless POSIX shell shims) and file permissions on POSIX.
  */
 export function findExecutable(
   name: string,
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
+  fsOps: FindExecutableFs = defaultFindExecutableFs,
 ): string | null {
   const isWin = platform === 'win32';
-  const pathValue = env.PATH ?? env.Path ?? '';
+  const pathValue = env.PATH ?? env.Path ?? readEnvInsensitive(env, 'PATH', isWin) ?? '';
   if (!pathValue) return null;
 
   const separator = isWin ? ';' : ':';
   const p = isWin ? path.win32 : path.posix;
-  const extensions = isWin
-    ? (env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean)
-    : [];
+  const extensions = isWin ? windowsExecutableExtensions(env) : [];
+  const lowerName = name.toLowerCase();
+  const hasWinExt = isWin && (
+    extensions.some((ext) => lowerName.endsWith(ext))
+    || /\.(exe|cmd|bat|com)$/i.test(lowerName)
+  );
 
   for (const dir of pathValue.split(separator).filter(Boolean)) {
     const cleanDir = dir.replace(/^"|"$/g, '').trim();
     if (!cleanDir) continue;
-    const base = p.join(cleanDir, name);
-    const candidates = [
-      base,
-      ...extensions.map((ext) => base + (ext.startsWith('.') ? ext : `.${ext}`).toLowerCase()),
-    ];
+    const base = p.resolve(cleanDir, name);
+    const candidates = isWin
+      ? (hasWinExt ? [base] : extensions.map((ext) => base + ext))
+      : [base];
     for (const candidate of candidates) {
       try {
-        const stat = fsSync.statSync(candidate);
+        const stat = fsOps.statSync(candidate);
         if (stat.isFile()) {
           if (!isWin) {
-            fsSync.accessSync(candidate, fsSync.constants.X_OK);
+            fsOps.accessSync?.(candidate, fsSync.constants.X_OK);
           }
           return candidate;
         }

@@ -871,6 +871,7 @@ describe('Empirical Adversarial Challenge: Quota, Rate-Limit & Retry Handling', 
         prompt: 'test sdk quota',
         workspace: { workspaceId: 'ws-1', rootPath: '/workspace' },
         env: { ANTHROPIC_API_KEY: 'test-key' },
+        nativeOptions: { pathToClaudeCodeExecutable: process.execPath },
       });
 
       const events: any[] = [];

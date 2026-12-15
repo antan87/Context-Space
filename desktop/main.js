@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'url';
 import { createInterface } from 'node:readline';
 import updaterPackage from 'electron-updater';
 import { buildContextMenuTemplate } from './lib/context-menu.js';
+import { draftsReply } from './lib/conversation-drafts.js';
 import { externalLinkTarget, isAppShellNavigation, isTrustedIpcEvent } from './lib/security.js';
 import { applySpellCheckerPolicy, spellCheckerEnabled } from './lib/spellcheck.js';
 import { configureDesktopUserData } from './lib/upgrade.js';
@@ -131,6 +132,16 @@ function registerDialogIpc() {
       defaultPath: typeof defaultPath === 'string' && path.isAbsolute(defaultPath) ? defaultPath : undefined,
     });
     return result.canceled ? null : result.filePaths[0] ?? null;
+  });
+}
+
+function registerDraftIpc() {
+  ipcMain.on('workspace:drafts', (event, kind, workspace, changes, recoveries) => {
+    // Electron replies on the first assignment to returnValue, so assign it once.
+    event.returnValue = isTrustedIpcEvent(event, mainWindow, assignedPort)
+      ? draftsReply(app.getPath('userData'), kind, workspace, changes,
+        (code) => diag(`[desktop] Drafts: ${code}`), recoveries)
+      : null;
   });
 }
 
@@ -478,6 +489,7 @@ function stopBackend() {
 
 app.whenReady().then(() => {
   registerDialogIpc();
+  registerDraftIpc();
   configureAutoUpdater();
   void createWindow();
 });

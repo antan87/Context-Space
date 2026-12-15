@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { test, expect } from "./fixtures";
+import { test, expect, chooseTerminal } from "./fixtures";
 import {
   boardFile,
   boardFileCard,
@@ -930,6 +930,7 @@ test.describe('Board, reader', () => {
       await page.setViewportSize({ width: 1280, height: 800 });
       await openBoard(page, [boardFileCard(3, 'long.html', { title: 'Long HTML' })], { [boardId(3)]: { x: 800, y: 240 } }, 'default');
       await page.getByTestId('view-mode-split').click();
+      await chooseTerminal(page);
       const chat = page.getByRole('region', { name: 'CLI Chat', exact: true });
       await expect(chat).toBeVisible();
       await (await openerShown(page, 'Long HTML')).click();

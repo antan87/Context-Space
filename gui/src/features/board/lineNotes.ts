@@ -8,7 +8,7 @@ export function sourceLineRange(position: { start: { line: number }; end: { line
   return position ? { line: position.start.line, endLine: position.end.line } : null;
 }
 export function pointAndAskText(path: string, line: number, endLine: number): string {
-  return `About ${Array.from(path, c => { const n = c.charCodeAt(0); return n < 32 || n >= 127 && n <= 159 ? ' ' : c; }).join('')} ${line === endLine ? `line ${line}` : `lines ${line}-${endLine}`} (when you answer, also pin a short answer to these lines with annotate_document): `;
+  return `About ${Array.from(path, c => { const n = c.charCodeAt(0); return n < 32 || n >= 127 && n <= 159 ? ' ' : c; }).join('')} ${line === endLine ? `line ${line}` : `lines ${line}-${endLine}`} (when you answer, also pin a short answer to these lines): `;
 }
 export function placeLineNote(note: Pick<LineNote, 'line' | 'endLine' | 'anchor' | 'anchorCut'>, text: string): LineRange & { status: 'same' | 'moved' | 'changed' } {
   const lines = text.replace(/\r\n/g, '\n').split('\n');

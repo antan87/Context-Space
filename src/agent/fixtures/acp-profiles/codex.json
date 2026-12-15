@@ -1,0 +1,83 @@
+{
+  "modes": [
+    {
+      "id": "read-only",
+      "name": "Ask before edits",
+      "description": "Ask before edits"
+    },
+    {
+      "id": "workspace-write",
+      "name": "Accept workspace edits",
+      "description": "Accept workspace edits"
+    },
+    {
+      "id": "agent",
+      "name": "Auto",
+      "description": "Auto"
+    }
+  ],
+  "editModeId": "workspace-write",
+  "alternateModeId": "agent",
+  "modelOptions": [
+    {
+      "value": "default",
+      "name": "GPT-6.2 Sol"
+    },
+    {
+      "value": "fast",
+      "name": "GPT-6.2 Swift"
+    }
+  ],
+  "commands": [
+    {
+      "name": "$grill-me",
+      "description": "Interview the user about a design."
+    },
+    {
+      "name": "$grill-me",
+      "description": "Interview the user about a design."
+    },
+    {
+      "name": "grill-me",
+      "description": "Agent interview command"
+    },
+    {
+      "name": "tools:format",
+      "description": "Format a document"
+    }
+  ],
+  "permissionOptions": [
+    {
+      "optionId": "once",
+      "kind": "allow_once",
+      "name": "Allow once"
+    },
+    {
+      "optionId": "always",
+      "kind": "allow_always",
+      "name": "Always allow"
+    },
+    {
+      "optionId": "deny",
+      "kind": "reject_once",
+      "name": "Deny"
+    }
+  ],
+  "sandboxAllow": {
+    "optionId": "allow_permissions_turn",
+    "kind": "allow_once",
+    "name": "Yes, grant these permissions for this turn"
+  },
+  "mcpToolPrompt": false,
+  "sandboxAllowScope": "turn",
+  "loginProbe": {
+    "exitCode": 0,
+    "stdout": ""
+  },
+  "disabledRegistrations": [
+    "contextspace-mcp",
+    "nexusflow-mcp",
+    "contextspace",
+    "nexusflow"
+  ]
+}

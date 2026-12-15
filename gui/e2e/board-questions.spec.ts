@@ -889,24 +889,12 @@ test('answer news opens its Area and Escape returns to its line', async ({ page 
   await expect(line).toBeFocused();
 });
 
-test('refresh sends the request through Ask in CLI without submitting', async ({ page }) => {
-  const typed: string[] = [];
-  await page.route('**/api/terminals/*/status', (route) => route.fulfill({ json: { available: true, sessions: [{ id: 'term-demo', workspace: 'demo', target: 'shell', label: 'bash', cwd: '/tmp/demo', state: 'running' }], targets: [{ id: 'shell', name: 'Shell', available: true, reason: null }] } }));
-  await page.routeWebSocket('**/ws/terminal', (socket) => {
-    socket.onMessage((message) => {
-      const parsed = JSON.parse(String(message));
-      if (parsed.type === 'input') typed.push(parsed.data);
-      if (parsed.type === 'attach') {
-        socket.send(JSON.stringify({ type: 'ready', terminal: { id: parsed.id, workspace: parsed.workspace, target: 'shell', label: 'bash', cwd: '/tmp/demo', state: 'running' }, truncated: false }));
-        socket.send(JSON.stringify({ type: 'replayed' }));
-      }
-    });
-  });
+test('refresh shows the full request as a conversation draft', async ({ page }) => {
   await stepIntoAnswer(page);
   await board(page).getByRole('button', { name: 'Refresh this answer' }).click();
   const request = 'Refresh the answer explain/how-do-we-enforce-security.md ("How do we enforce security in this project?"): these copies no longer match: NexusFlow/src/core/secrets.ts:3-4 (changed), NexusFlow/src/core/old.ts:1 (gone). Follow the contextspace-explain skill and run ctxspace explain until all copies match.';
-  await expect.poll(() => typed.at(-1)).toBe(`Regarding ${request}: `);
-  expect(typed.join('')).not.toContain('\r');
+  await expect(page.getByRole('textbox', { name: 'Draft for a new conversation' })).toHaveValue(`Regarding ${request}: `);
+  await expect(page.locator('.xterm')).toHaveCount(0);
 });
 
 test('a matching answer has no refresh button', async ({ page }) => {
@@ -1177,17 +1165,59 @@ test('E4 fix1 Mermaid diagnostic goes to the terminal without submitting and foc
   await fix.click();
   const prefix = `Regarding Fix the diagram in ${OTHER.path} ("${OTHER.question}"), part "Request path": Mermaid says: `;
   const suffix = '. Follow the diagram rules of the contextspace-explain skill.: ';
-  await expect.poll(() => typed.at(-1)).toMatch(/Mermaid says: Parse error on line 2: Expecting .*got 'PS'/);
-  const sent = typed.at(-1)!;
+  const draft = page.getByRole('textbox', { name: 'Draft for a new conversation' });
+  await expect(draft).toHaveValue(/Mermaid says: Parse error on line 2: Expecting .*got 'PS'/);
+  const sent = await draft.inputValue();
   expect(sent.startsWith(prefix)).toBe(true);
   expect(sent.endsWith(suffix)).toBe(true);
   const error = sent.slice(prefix.length, -suffix.length);
   expect(error.length).toBeLessThanOrEqual(200);
   expect(error).not.toContain('---^');
   expect(error).not.toContain('Save (draft)');
-  expect(typed.join('')).not.toMatch(/[\r\n]/);
+  expect(sent).not.toMatch(/[\r\n]/);
+  expect(typed).toEqual([]);
   await expect(fix).toBeFocused();
   expect(await noSideways(page)).toBe(true);
+});
+
+test('Board Fix keeps focus while the chat draft and delayed agent choices arrive', async ({ page }) => {
+  let releaseSnapshot!: () => void;
+  const snapshot = new Promise<void>((resolve) => { releaseSnapshot = resolve; });
+  let releaseAgents!: () => void;
+  const agents = new Promise<void>((resolve) => { releaseAgents = resolve; });
+  await page.route('**/api/workspace/demo/conversation', async (route) => {
+    await snapshot;
+    return route.fallback();
+  });
+  await page.route('**/api/workspace/demo/conversation/agents', async (route) => {
+    await agents;
+    return route.fallback();
+  });
+
+  try {
+    const card = await diagramAnswer(page, 'flowchart TD\nA[Save (draft)] --> B[End]');
+    await card.getByRole('button', { name: 'Read the diagram' }).click();
+    const fix = readerOf(page).getByRole('button', { name: 'Ask the AI to fix it' });
+    await fix.click();
+    const conversation = page.getByRole('region', { name: 'Conversation', exact: true });
+    await expect(conversation).toBeVisible();
+    // Let the chat reveal's deferred focus run while its fallback is the only target.
+    await page.evaluate(() => new Promise<void>((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    }));
+    await expect.soft(fix, 'Focus while the first chat snapshot is pending').toBeFocused({ timeout: 500 });
+
+    releaseSnapshot();
+    const draft = conversation.getByRole('textbox', { name: 'Draft for a new conversation' });
+    await expect(draft).toHaveValue(/Mermaid says: Parse error on line 2/);
+    await expect(conversation.getByText('Checking installed agents…')).toBeVisible();
+    releaseAgents();
+    await expect(conversation.getByRole('button', { name: 'Start Claude conversation' })).toBeVisible();
+    await expect(fix).toBeFocused();
+  } finally {
+    releaseSnapshot();
+    releaseAgents();
+  }
 });
 
 test('E4 fix1 a broken diagram in another document has no repair button', async ({ page }) => {

@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process';
 // be produced silently again.
 import { existsSync, chmodSync, statSync } from 'node:fs';
 import path from 'node:path';
+import { findBundledAgentPackages } from './bundled-agent-packages.mjs';
 
 /**
  * @param {{ appOutDir: string, packager: any, electronPlatformName: string }} context
@@ -42,6 +43,16 @@ export default async function verifyBackend(context) {
         `  missing: ${missing.join(', ')}\n` +
         '  The app would launch with a dead backend. Check desktop/scripts/prepare-backend.mjs ' +
         'and build.extraResources.',
+    );
+  }
+
+  const bundledAgents = findBundledAgentPackages(path.join(backendDir, 'node_modules'));
+  if (bundledAgents.length > 0) {
+    throw new Error(
+      `[verify-backend] bundled agent binaries must not ship in the desktop backend at ${backendDir}\n` +
+        `  forbidden: ${bundledAgents.map((entry) => entry.relativePath).join(', ')}\n` +
+        '  The desktop app uses the user-installed Claude Code and Codex CLIs. ' +
+        'Check desktop/scripts/prepare-backend.mjs.',
     );
   }
   // node-pty 1.1.0's Darwin npm tarball records spawn-helper as 0644. The

@@ -2,11 +2,68 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { describe, expect, it } from 'vitest';
-
-import { resolveMcpExecutionRole, resolveMcpWorkspacePath, startMcpServer } from './server.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { getDefaultConfig } from '../core/config.js';
+import { MCP_ROLE_CEILING_CAPABILITY, MCP_ROLE_CEILING_ENV } from '../core/constants.js';
+import { createMcpServer, resolveMcpExecutionRole, resolveMcpWorkspacePath, startMcpServer } from './server.js';
+import { AGENT_ROLES, enabledTools } from './tools.js';
 
 describe('MCP server execution policy', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('fails closed on an invalid ceiling', () => {
+    vi.stubEnv(MCP_ROLE_CEILING_ENV, '');
+    expect(() => createMcpServer({ role: 'interactive' })).toThrow(/invalid MCP execution role/i);
+  });
+
+  it.each(AGENT_ROLES)('applies the review ceiling when a server starts as %s', async (role) => {
+    vi.stubEnv(MCP_ROLE_CEILING_ENV, 'review');
+    const server = createMcpServer({ role, allowList: ['*'] });
+    const client = new Client({ name: 'ceiling-test', version: '1' });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    try {
+      await server.connect(serverTransport);
+      await client.connect(clientTransport);
+      expect(client.getServerCapabilities()?.experimental?.[MCP_ROLE_CEILING_CAPABILITY]).toEqual({ role: 'review' });
+      const { tools } = await client.listTools();
+      const config = getDefaultConfig();
+      const reviewNames = enabledTools(config, 'review').map((tool) => tool.name);
+      expect(tools.map((tool) => tool.name)).toEqual(enabledTools(config, role)
+        .map((tool) => tool.name).filter((name) => reviewNames.includes(name)));
+      const denied = await client.callTool({ name: 'change_plan', arguments: {} });
+      expect(denied).toMatchObject({
+        isError: true,
+        content: [{ text: 'Tool not found or denied by execution policy: change_plan' }],
+      });
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
+  it('keeps the existing interactive list and dispatch with no ceiling', async () => {
+    vi.stubEnv(MCP_ROLE_CEILING_ENV, undefined);
+    const server = createMcpServer({ role: 'interactive' });
+    const client = new Client({ name: 'no-ceiling-test', version: '1' });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    try {
+      await server.connect(serverTransport);
+      await client.connect(clientTransport);
+      expect(client.getServerCapabilities()?.experimental?.[MCP_ROLE_CEILING_CAPABILITY]).toBeUndefined();
+      const { tools } = await client.listTools();
+      expect(tools.map((tool) => tool.name)).toEqual(enabledTools(getDefaultConfig(), 'interactive').map((tool) => tool.name));
+      expect(tools.map((tool) => tool.name)).toContain('change_plan');
+      // Invalid arguments reach schema validation, which runs before any workspace change.
+      const result = await client.callTool({ name: 'change_plan', arguments: {} });
+      expect(result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('ops') }] });
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
   it('rejects an unknown runtime role before starting a transport', async () => {
     await expect(startMcpServer({ role: 'reviewer' })).rejects.toThrow(/invalid MCP execution role/i);
   });

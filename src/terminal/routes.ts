@@ -80,22 +80,27 @@ export class TerminalAccess {
   }
 }
 
+export const dashboardSessionAccess = new TerminalAccess();
+
+export function trustedDashboardRequest(c: Context): boolean {
+  const origin = c.req.header('origin');
+  // Same-origin fetch may omit Origin. Fetch Metadata is set by the browser.
+  return origin ? trustedTerminalOrigin(origin, c.req.url) : c.req.header('sec-fetch-site') === 'same-origin';
+}
+
+export function hasDashboardSession(c: Context, access: TerminalAccess): boolean {
+  return access.validate(getCookie(c, COOKIE), c.req.header(HEADER));
+}
+
 export const terminalManager = new TerminalManager();
-export function registerTerminalRoutes(app: Hono, upgrade: UpgradeWebSocket, resolveWorkspace: (id: string) => Promise<string | null>, manager = terminalManager) {
-  const access = new TerminalAccess();
+export function registerTerminalRoutes(app: Hono, upgrade: UpgradeWebSocket, resolveWorkspace: (id: string) => Promise<string | null>, manager = terminalManager, access = dashboardSessionAccess) {
   manager.setOwnerActiveChecker?.((owner) => access.isActive(owner) || manager.hasAttached(owner));
-  const boundary = (c: Context) => {
-    const origin = c.req.header('origin');
-    // Same-origin fetch need not send Origin; Fetch Metadata plus our custom
-    // header supplies a browser-only boundary. Cross-origin dev uses an exact opt-in.
-    return origin ? trustedTerminalOrigin(origin, c.req.url) : c.req.header('sec-fetch-site') === 'same-origin';
-  };
   app.use('/api/terminals/*', bodyLimit({ maxSize: 16_384 }));
   app.use('/api/terminals/*', async (c, next) => {
     c.header('Cache-Control', 'no-store');
-    if (!boundary(c) || !c.req.header(HEADER)) return c.json({ error: 'Terminal access requires the local ContextSpace window.' }, 403);
+    if (!trustedDashboardRequest(c) || !c.req.header(HEADER)) return c.json({ error: 'Terminal access requires the local ContextSpace window.' }, 403);
     if (c.req.path === '/api/terminals/bootstrap') return next();
-    if (!access.validate(getCookie(c, COOKIE), c.req.header(HEADER))) return c.json({ error: 'Terminal access expired. Reconnect from ContextSpace.' }, 403);
+    if (!hasDashboardSession(c, access)) return c.json({ error: 'Terminal access expired. Reconnect from ContextSpace.' }, 403);
     return next();
   });
   app.post('/api/terminals/bootstrap', c => {

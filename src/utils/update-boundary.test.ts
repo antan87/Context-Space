@@ -4,9 +4,13 @@ import { GITHUB_RELEASE_API_URL } from '../core/constants.js';
 
 vi.mock('execa', () => ({ execa: vi.fn(async () => ({ exitCode: 0, stdout: '1.0.0' })) }));
 vi.mock('../core/config.js', () => ({ loadConfig: vi.fn(async () => ({})), saveConfig: vi.fn(async () => {}) }));
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+});
 
 it('toolchain checks read ContextSpace from its release and the other tools from the public registry, and cache the result', async () => {
+  vi.stubEnv('CLAUDE_CODE_EXECUTABLE', process.execPath);
   const requests: { url: string; body: unknown }[] = [];
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, options) => {
     requests.push({ url: String(url), body: options?.body ?? null });

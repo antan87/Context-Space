@@ -1,0 +1,91 @@
+{
+  "modes": [
+    {
+      "id": "default",
+      "name": "Default",
+      "description": "Ask before edits and commands, per your permission settings."
+    },
+    {
+      "id": "accept-edits",
+      "name": "Accept edits",
+      "description": "Approve file edits in the workspace without asking."
+    },
+    {
+      "id": "plan",
+      "name": "Plan",
+      "description": "Plan carefully before executing a task."
+    }
+  ],
+  "editModeId": "accept-edits",
+  "alternateModeId": "plan",
+  "initialModel": "gemini-4-neon",
+  "modelOptions": [
+    {
+      "value": "gemini-4-neon",
+      "name": "Gemini 4 Neon"
+    },
+    {
+      "value": "gemini-4-carbon",
+      "name": "Gemini 4 Carbon"
+    },
+    {
+      "value": "gemini-4-hydrogen",
+      "name": "Gemini 4 Hydrogen"
+    },
+    {
+      "value": "gemini-pro-orchestrator-neon",
+      "name": "Orchestrator (Neon)"
+    },
+    {
+      "value": "gemini-pro-orchestrator",
+      "name": "Orchestrator (Carbon)"
+    },
+    {
+      "value": "gemini-pro-orchestrator-argon",
+      "name": "Orchestrator (Argon)"
+    },
+    {
+      "value": "claude-opus-5-5",
+      "name": "Claude Opus 5.5"
+    },
+    {
+      "value": "claude-sonnet-5-5",
+      "name": "Claude Sonnet 5.5"
+    }
+  ],
+  "commands": [
+    {
+      "name": "plan",
+      "description": "Plan carefully before executing a task."
+    },
+    {
+      "name": "grill-me",
+      "description": "Interview me to align on a plan."
+    }
+  ],
+  "permissionOptions": [
+    {
+      "optionId": "allow_once",
+      "kind": "allow_once",
+      "name": "Allow"
+    },
+    {
+      "optionId": "reject_once",
+      "kind": "reject_once",
+      "name": "Deny"
+    }
+  ],
+  "sandboxAllow": {
+    "optionId": "allow_once",
+    "kind": "allow_once",
+    "name": "Allow"
+  },
+  "sandboxAllowScope": "once",
+  "contextWindow": 1048576,
+  "capabilityProbe": {
+    "exitCode": 0,
+    "stdout": "Usage: agy acp [flags]"
+  },
+  "disabledRegistrations": [],
+  "quotaReply": "Individual quota reached"
+}

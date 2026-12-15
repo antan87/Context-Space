@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test } from './fixtures';
+import { expect, test, chooseTerminal, rememberTerminalChoices } from './fixtures';
 import type { Locator, Page } from '@playwright/test';
 import { serve } from '@hono/node-server';
 import * as fs from 'node:fs/promises';
@@ -436,14 +436,17 @@ test.describe('Documents page', () => {
       }
 
       await expect(page).toHaveURL(/#\/workspaces\/demo\/documents$/);
-      const chat = page.getByRole('region', { name: 'CLI Chat', exact: true });
+      const chat = page.getByRole('region', { name: 'Conversation', exact: true });
       await expect(chat).toBeVisible();
-      await expect.poll(() => sent.join('')).toContain(`About ${title}`);
+      await expect(chat.getByRole('textbox', { name: 'Draft for a new conversation' })).toHaveValue(
+        expanded ? `About "draft ask" (${title}): ` : `About "Plan" (${title}): `,
+      );
+      expect(sent).toEqual([]);
       await expect(overlay).toHaveCount(0);
       await expect(reader).toBeVisible();
       if (expanded) {
         await expect(reader.getByTestId('document-editor').locator('textarea')).toHaveValue(draft);
-        await expect(chat.locator('.xterm-helper-textarea')).toBeFocused();
+
       }
     });
   }
@@ -1019,6 +1022,7 @@ test.describe('Documents page in 1100x700 Split mode', () => {
     });
     await mockCatalogAndPreviews(page);
 
+    await rememberTerminalChoices(page, ['demo']);
     await page.goto('/#/workspaces/demo/documents');
     const docs = docsRegion(page);
     const chat = page.getByRole('region', { name: 'CLI Chat', exact: true });
@@ -1109,6 +1113,7 @@ for (const size of [{ width: 1100, height: 700 }, { width: 1280, height: 800 }])
       await page.route('**/api/workspace/demo/documents/preview?*', route => route.fulfill({
         json: { name: 'PLAN.md', kind: 'markdown', size: content.length, modifiedAt: hoursAgo(1), content },
       }));
+      await rememberTerminalChoices(page, ['demo']);
       await page.goto('/#/workspaces/demo/documents');
       const docs = docsRegion(page);
       await expect(page.getByRole('region', { name: 'CLI Chat', exact: true })).toBeVisible();
@@ -1153,6 +1158,7 @@ for (const size of [{ width: 1100, height: 700 }, { width: 1280, height: 800 }])
         json: { name: 'PLAN.md', kind: 'markdown', size: content.length, modifiedAt: hoursAgo(1), content },
       }));
 
+      await rememberTerminalChoices(page, ['demo']);
       await page.goto('/#/workspaces/demo/documents');
       const docs = docsRegion(page);
       await expect(page.getByRole('region', { name: 'CLI Chat', exact: true })).toBeVisible();
@@ -1193,6 +1199,7 @@ test.describe('Documents page Split-mode keyboard coordination with CLI Chat', (
       localStorage.setItem('contextspace_chat_layout_v1', JSON.stringify({ hidden: false, percent: 48 }));
     });
     await mockCatalogAndPreviews(page);
+    await rememberTerminalChoices(page, ['demo']);
     await page.goto('/#/workspaces/demo/documents');
     const docs = docsRegion(page);
     const reader = readerOf(docs);
@@ -1219,6 +1226,7 @@ test.describe('Documents page Split-mode keyboard coordination with CLI Chat', (
       localStorage.setItem('contextspace_chat_layout_v1', JSON.stringify({ hidden: false, percent: 48 }));
     });
     await createMutableDocsStore().install(page);
+    await rememberTerminalChoices(page, ['demo']);
     await page.goto('/#/workspaces/demo/documents');
     const docs = docsRegion(page);
     const reader = readerOf(docs);
@@ -1281,8 +1289,10 @@ test.describe('Documents page Split-mode keyboard coordination with CLI Chat', (
 
       if (entry === 'direct') {
         await page.goto('/#/workspaces/demo/documents');
+        await chooseTerminal(page);
       } else {
         await page.goto('/#/workspaces/demo/overview');
+        await chooseTerminal(page);
         await expect(page.getByRole('region', { name: 'Continue a conversation' })).toBeVisible();
         await workspaceNav(page).getByRole('link', { name: 'Artifacts', exact: true }).click();
       }
@@ -2319,6 +2329,7 @@ test.describe('Documents page DC2 typing isolation in Split mode', () => {
     const store = createMutableDocsStore();
     await store.install(page);
     await page.goto('/#/workspaces/demo/documents');
+    await chooseTerminal(page);
 
     const docs = docsRegion(page);
     const resumeSection = page.getByRole('region', { name: 'Continue a conversation' });
@@ -2571,6 +2582,7 @@ test.describe('Documents page DC2 fix1 regressions', () => {
 
     const store = createMutableDocsStore();
     await store.install(page, 'demo');
+    await rememberTerminalChoices(page, ['demo']);
     await page.goto('/#/workspaces/demo/documents');
 
     const docs = docsRegion(page);
@@ -3469,6 +3481,7 @@ test.describe('DC3 document sharing', () => {
     });
     await stubShareClipboardAndPrint(page);
     await mockSharablePlan(page);
+    await rememberTerminalChoices(page, ['demo']);
     await page.goto('/#/workspaces/demo/documents');
     const docs = docsRegion(page);
     const reader = readerOf(docs);

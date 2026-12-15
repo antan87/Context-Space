@@ -7,6 +7,7 @@ import { execa, execaSync } from 'execa';
 import * as path from 'node:path';
 
 import { isValidSessionId } from '../agent/session.js';
+import { findExecutable, getInstalledCliPath, resolveInstalledAgent, withCleanPathEnv } from '../agent/cliAvailability.js';
 import { TERMINAL_TITLE_PREFIX, TERMINAL_DEFAULT_TITLE } from '../core/constants.js';
 import { CLI_HARNESSES, isCliHarnessId } from './cli-harnesses.js';
 
@@ -41,10 +42,10 @@ export function detachChild(child: DetachableChild | null | undefined): void {
 export const SUPPORTED_ASSISTANTS = new Set(Object.keys(CLI_HARNESSES));
 
 /**
- * Escapes a string for PowerShell single-quoted string literal (' -> '')
+ * Escapes PowerShell's straight and typographic single-quote delimiters.
  */
 export function escapePsSingleQuote(str: string): string {
-  return str.replace(/'/g, "''");
+  return str.replace(/['‘’‚‛]/g, '$&$&');
 }
 
 /**
@@ -70,26 +71,50 @@ export function isBinaryOnPath(bin: string): boolean {
 /**
  * Builds the interactive CLI command string for starting or resuming a harness session.
  */
-export function buildHarnessCliCommand(assistant: string, sessionId?: string): string {
+export function buildHarnessCliCommand(assistant: string, sessionId?: string, platform = process.platform): string {
   const normalized = assistant.trim().toLowerCase();
   if (!isCliHarnessId(normalized)) {
     throw new Error(`Unsupported assistant for terminal launch: "${assistant}".`);
   }
 
-  if (sessionId) {
-    if (!isValidSessionId(sessionId)) {
-      throw new Error('Invalid session format.');
-    }
-    return [CLI_HARNESSES[normalized].binary, ...CLI_HARNESSES[normalized].resumeArgs(sessionId)].join(' ');
+  if (sessionId && !isValidSessionId(sessionId)) {
+    throw new Error('Invalid session format.');
   }
 
-  return CLI_HARNESSES[normalized].binary;
+  const args = sessionId ? CLI_HARNESSES[normalized].resumeArgs(sessionId) : [];
+  return formatHarnessLaunch(normalized, args, platform);
 }
 
-export function buildHarnessContinueCommand(assistant: string): string {
+export function buildHarnessContinueCommand(assistant: string, platform = process.platform): string {
   const normalized = assistant.trim().toLowerCase();
   if (!isCliHarnessId(normalized)) throw new Error(`Unsupported assistant for terminal launch: "${assistant}".`);
-  return [CLI_HARNESSES[normalized].binary, ...CLI_HARNESSES[normalized].continueArgs].join(' ');
+  return formatHarnessLaunch(normalized, CLI_HARNESSES[normalized].continueArgs, platform);
+}
+
+function formatHarnessLaunch(assistant: keyof typeof CLI_HARNESSES, args: readonly string[], platform: NodeJS.Platform): string {
+  const binary = CLI_HARNESSES[assistant].binary;
+  const plainCommand = [binary, ...args].join(' ');
+  if (assistant !== 'claude' && assistant !== 'codex') {
+    return plainCommand;
+  }
+
+  const env = process.env;
+  const override = assistant === 'claude' ? env.CLAUDE_CODE_EXECUTABLE : env.CODEX_PATH;
+  if (!override?.trim()) {
+    // Check the existing PATH without the app's own shims or additional install directories.
+    const shellPath = getInstalledCliPath(env, undefined, platform, false);
+    if (findExecutable(binary, withCleanPathEnv(env, shellPath, platform), platform)) return plainCommand;
+  }
+
+  // Interactive terminals let the CLI handle sign-in and missing commands.
+  const { launch } = resolveInstalledAgent(assistant, { env, platform });
+  if (!launch) return plainCommand;
+
+  const argv = [launch.command, ...launch.args, ...args];
+  if (platform === 'win32') {
+    return `& ${argv.map((arg) => `'${escapePsSingleQuote(arg)}'`).join(' ')}`;
+  }
+  return argv.map((arg) => `'${escapePosixSingleQuote(arg)}'`).join(' ');
 }
 
 /**
@@ -158,7 +183,7 @@ export async function launchWorkspaceTerminal(
   if (options.command) {
     cmdToRun = sanitizeTerminalCommand(options.command);
   } else if (options.assistant) {
-    cmdToRun = buildHarnessCliCommand(options.assistant, options.sessionId);
+    cmdToRun = buildHarnessCliCommand(options.assistant, options.sessionId, platform);
   }
 
   const terminalTitle = formatTerminalTitle(workspacePath, options, platform);
@@ -213,14 +238,20 @@ export async function launchWorkspaceTerminal(
 
     // Method 2: cmd.exe start
     try {
+      // cmd expands only this base64 token. The resolved executable and its
+      // arguments stay inside the encoded PowerShell script.
+      if (!/^[A-Za-z0-9+/]+={0,2}$/.test(encodedCmd)) {
+        throw new Error('Invalid encoded PowerShell command.');
+      }
       const child = execa(
         'cmd.exe',
-        ['/c', 'start', '""', shellBin, '-ExecutionPolicy', 'Bypass', '-NoExit', '-EncodedCommand', encodedCmd],
+        ['/d', '/c', 'start', '""', shellBin, '-ExecutionPolicy', 'Bypass', '-NoExit', '-EncodedCommand', '%CONTEXTSPACE_TERMINAL_ENCODED_COMMAND%'],
         {
           detached: true,
           stdio: 'ignore',
           shell: false,
           windowsHide: false,
+          env: { CONTEXTSPACE_TERMINAL_ENCODED_COMMAND: encodedCmd },
         },
       );
       detachChild(child);
@@ -259,20 +290,23 @@ export async function launchWorkspaceTerminal(
       ? `${titleEscape}cd '${escapedWs}' && ${cmdToRun}; exec bash`
       : `${titleEscape}cd '${escapedWs}'; exec bash`;
 
+    const terminalScript = `${titleEscape}${cmdToRun ? cmdToRun + '; ' : ''}exec bash`;
+    const terminalCommand = `bash -c '${escapePosixSingleQuote(terminalScript)}'`;
+
     const linuxTerminals = [
-      { bin: 'ptyxis', args: ['--tab', '--working-directory', workspacePath, '-T', terminalTitle, '--', 'bash', '-c', `${titleEscape}${cmdToRun ? cmdToRun + '; ' : ''}exec bash`] },
-      { bin: 'gnome-terminal', args: ['--tab', '--working-directory', workspacePath, '--title', terminalTitle, '--', 'bash', '-c', `${titleEscape}${cmdToRun ? cmdToRun + '; ' : ''}exec bash`] },
-      { bin: 'kgx', args: ['--working-directory', workspacePath, '-T', terminalTitle, '-e', `bash -c "${titleEscape}${cmdToRun ? cmdToRun + '; ' : ''}exec bash"`] },
-      { bin: 'konsole', args: ['--new-tab', '--workdir', workspacePath, '-p', `tabtitle=${terminalTitle}`, '-e', 'bash', '-c', `${titleEscape}${cmdToRun ? cmdToRun + '; ' : ''}exec bash`] },
-      { bin: 'xfce4-terminal', args: ['--tab', '--working-directory', workspacePath, '--title', terminalTitle, '-e', `bash -c "${titleEscape}${cmdToRun ? cmdToRun + '; ' : ''}exec bash"`] },
-      { bin: 'tilix', args: ['--new-tab', '--working-directory', workspacePath, '-e', `bash -c "${titleEscape}${cmdToRun ? cmdToRun + '; ' : ''}exec bash"`] },
-      { bin: 'terminator', args: ['--new-tab', '--working-directory', workspacePath, '-e', `bash -c "${titleEscape}${cmdToRun ? cmdToRun + '; ' : ''}exec bash"`] },
-      { bin: 'alacritty', args: ['--working-directory', workspacePath, '--title', terminalTitle, '-e', 'bash', '-c', `${titleEscape}${cmdToRun ? cmdToRun + '; ' : ''}exec bash`] },
-      { bin: 'kitty', args: ['--directory', workspacePath, '--title', terminalTitle, 'bash', '-c', `${titleEscape}${cmdToRun ? cmdToRun + '; ' : ''}exec bash`] },
-      { bin: 'foot', args: ['-D', workspacePath, '--title', terminalTitle, 'bash', '-c', `${titleEscape}${cmdToRun ? cmdToRun + '; ' : ''}exec bash`] },
-      { bin: 'wezterm', args: ['start', '--cwd', workspacePath, '--', 'bash', '-c', `${titleEscape}${cmdToRun ? cmdToRun + '; ' : ''}exec bash`] },
-      { bin: 'ghostty', args: [`--working-directory=${workspacePath}`, '-e', 'bash', '-c', `${titleEscape}${cmdToRun ? cmdToRun + '; ' : ''}exec bash`] },
-      { bin: 'x-terminal-emulator', args: ['--working-directory', workspacePath, '--', 'bash', '-c', `${titleEscape}${cmdToRun ? cmdToRun + '; ' : ''}exec bash`] },
+      { bin: 'ptyxis', args: ['--tab', '--working-directory', workspacePath, '-T', terminalTitle, '--', 'bash', '-c', terminalScript] },
+      { bin: 'gnome-terminal', args: ['--tab', '--working-directory', workspacePath, '--title', terminalTitle, '--', 'bash', '-c', terminalScript] },
+      { bin: 'kgx', args: ['--working-directory', workspacePath, '-T', terminalTitle, '-e', terminalCommand] },
+      { bin: 'konsole', args: ['--new-tab', '--workdir', workspacePath, '-p', `tabtitle=${terminalTitle}`, '-e', 'bash', '-c', terminalScript] },
+      { bin: 'xfce4-terminal', args: ['--tab', '--working-directory', workspacePath, '--title', terminalTitle, '-e', terminalCommand] },
+      { bin: 'tilix', args: ['--new-tab', '--working-directory', workspacePath, '-e', terminalCommand] },
+      { bin: 'terminator', args: ['--new-tab', '--working-directory', workspacePath, '-e', terminalCommand] },
+      { bin: 'alacritty', args: ['--working-directory', workspacePath, '--title', terminalTitle, '-e', 'bash', '-c', terminalScript] },
+      { bin: 'kitty', args: ['--directory', workspacePath, '--title', terminalTitle, 'bash', '-c', terminalScript] },
+      { bin: 'foot', args: ['-D', workspacePath, '--title', terminalTitle, 'bash', '-c', terminalScript] },
+      { bin: 'wezterm', args: ['start', '--cwd', workspacePath, '--', 'bash', '-c', terminalScript] },
+      { bin: 'ghostty', args: [`--working-directory=${workspacePath}`, '-e', 'bash', '-c', terminalScript] },
+      { bin: 'x-terminal-emulator', args: ['--working-directory', workspacePath, '--', 'bash', '-c', terminalScript] },
       { bin: 'x-terminal-emulator', args: ['-e', 'bash', '-c', bashScript] },
       { bin: 'xterm', args: ['-title', terminalTitle, '-e', 'bash', '-c', bashScript] },
     ];

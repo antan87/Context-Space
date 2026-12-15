@@ -11,6 +11,14 @@ import {
   type ThreadOptions,
 } from "@openai/codex-sdk";
 import {
+  detectCodexCliStatus,
+  formatInstalledAgentError,
+  type AgentLaunch,
+  hasExplicitPathEnv,
+  mergeEnvWithPath,
+  resolveInstalledAgent,
+} from "../agent/cliAvailability.js";
+import {
   type HarnessAdapter,
   type SessionHandle,
   type SessionSummary,
@@ -58,7 +66,6 @@ function mapPatchKind(rawKind?: string): PatchKind {
 export class CodexAdapter implements HarnessAdapter {
   readonly vendor = "codex" as const;
   private clientOpts: NonNullable<ConstructorParameters<typeof Codex>[0]>;
-  private client: Codex;
   private clientFactory?: (opts: ConstructorParameters<typeof Codex>[0]) => Codex;
 
   constructor(
@@ -67,28 +74,59 @@ export class CodexAdapter implements HarnessAdapter {
   ) {
     this.clientOpts = clientOpts ?? {};
     this.clientFactory = clientFactory;
-    this.client = clientFactory ? clientFactory(this.clientOpts) : new Codex(this.clientOpts);
   }
 
-  private getClient(spec: StartSpec | ResumeSpec): Codex {
-    const apiKey =
-      spec.env?.OPENAI_API_KEY ??
-      spec.env?.CODEX_API_KEY ??
-      this.clientOpts.apiKey;
-
-    let env: Record<string, string> | undefined = this.clientOpts.env;
-    if (spec.env) {
-      const combined: Record<string, string> = {};
-      for (const [k, v] of Object.entries(process.env)) {
-        if (v !== undefined) combined[k] = v;
-      }
-      if (this.clientOpts.env) {
-        Object.assign(combined, this.clientOpts.env);
-      }
-      Object.assign(combined, spec.env);
-      env = combined;
+  private resolveExecutable(spec: StartSpec | ResumeSpec): {
+    executable: string;
+    launch: AgentLaunch;
+    env: Record<string, string>;
+    apiKey?: string;
+  } {
+    const mergedRaw = mergeEnvWithPath(this.clientOpts.env ?? process.env, spec.env);
+    const combined: Record<string, string> = {};
+    for (const [k, v] of Object.entries(mergedRaw)) {
+      if (v !== undefined) combined[k] = v;
     }
 
+    const hasExplicitPath =
+      hasExplicitPathEnv(this.clientOpts.env) || hasExplicitPathEnv(spec.env);
+
+    const resolved = resolveInstalledAgent("codex", {
+      env: combined,
+      sdk: true,
+      augmentPath: !hasExplicitPath,
+      explicitExecutable: this.clientOpts.codexPathOverride,
+    });
+    if (!resolved.launch) {
+      throw new Error(
+        resolved.status.message ?? "Codex was not found on PATH. Install Codex, then try again.",
+      );
+    }
+    const cleanPath = resolved.path;
+
+    if (process.platform === "win32") {
+      for (const key of Object.keys(combined)) {
+        if (key.toLowerCase() === "path") delete combined[key];
+      }
+      combined.Path = cleanPath;
+    }
+    combined.PATH = cleanPath;
+
+    return {
+      executable: resolved.launch.command, launch: resolved.launch, env: combined,
+      apiKey: this.effectiveApiKey(spec.env, combined),
+    };
+  }
+
+  private effectiveApiKey(sessionEnv: NodeJS.ProcessEnv | undefined, mergedEnv: NodeJS.ProcessEnv): string | undefined {
+    return this.clientOpts.apiKey || sessionEnv?.OPENAI_API_KEY || sessionEnv?.CODEX_API_KEY
+      || mergedEnv.OPENAI_API_KEY || mergedEnv.CODEX_API_KEY;
+  }
+
+  private getClient(
+    spec: StartSpec | ResumeSpec,
+    resolved: { executable: string; env: Record<string, string>; apiKey?: string },
+  ): Codex {
     const config: Record<string, unknown> = {
       ...(this.clientOpts.config as Record<string, unknown> | undefined),
     };
@@ -99,8 +137,9 @@ export class CodexAdapter implements HarnessAdapter {
 
     const options: CodexOptions = {
       ...this.clientOpts,
-      ...(apiKey ? { apiKey } : {}),
-      ...(env ? { env } : {}),
+      codexPathOverride: resolved.executable,
+      apiKey: resolved.apiKey,
+      env: resolved.env,
       ...(Object.keys(config).length > 0
         ? { config: config as unknown as NonNullable<CodexOptions['config']> }
         : {}),
@@ -110,11 +149,12 @@ export class CodexAdapter implements HarnessAdapter {
   }
 
   async start(spec: StartSpec): Promise<SessionHandle> {
-    const auth = await this.authStatus(spec.workspace, spec.env);
+    const resolved = this.resolveExecutable(spec);
+    const auth = this.checkAuth(resolved.env, resolved.apiKey, resolved.launch);
     if (!auth.configured) {
       throw new AuthRequiredError(this.vendor, auth.message ?? "Authentication required");
     }
-    const client = this.getClient(spec);
+    const client = this.getClient(spec, resolved);
 
     const sandboxMode: SandboxMode =
       spec.permissionMode === "acceptEdits" ||
@@ -137,10 +177,6 @@ export class CodexAdapter implements HarnessAdapter {
   }
 
   async resume(spec: ResumeSpec): Promise<SessionHandle> {
-    const auth = await this.authStatus(spec.workspace, spec.env);
-    if (!auth.configured) {
-      throw new AuthRequiredError(this.vendor, auth.message ?? "Authentication required");
-    }
     if (spec.mode === "fork") {
       // Known asymmetry: no native fork. Emulate later via NexusFlow-side
       // history replay onto a fresh thread. Until then, degrade loudly.
@@ -150,7 +186,12 @@ export class CodexAdapter implements HarnessAdapter {
         "no native fork; emulate via history replay (Phase 3)",
       );
     }
-    const client = this.getClient(spec);
+    const resolved = this.resolveExecutable(spec);
+    const auth = this.checkAuth(resolved.env, resolved.apiKey, resolved.launch);
+    if (!auth.configured) {
+      throw new AuthRequiredError(this.vendor, auth.message ?? "Authentication required");
+    }
+    const client = this.getClient(spec, resolved);
 
     const sandboxMode: SandboxMode =
       spec.permissionMode === "acceptEdits" ||
@@ -170,28 +211,48 @@ export class CodexAdapter implements HarnessAdapter {
     return this.spawn(spec, thread);
   }
 
-  async authStatus(_workspace?: WorkspaceRef, env?: Record<string, string>): Promise<AuthStatus> {
-    const hasApiKey = Boolean(
-      env?.OPENAI_API_KEY ??
-      process.env.OPENAI_API_KEY ??
-      env?.CODEX_API_KEY ??
-      process.env.CODEX_API_KEY
-    );
+  async authStatus(
+    _workspace?: WorkspaceRef,
+    env?: Record<string, string>,
+  ): Promise<AuthStatus> {
+    const mergedEnv = mergeEnvWithPath(this.clientOpts.env ?? process.env, env);
+    return this.checkAuth(mergedEnv, this.effectiveApiKey(env, mergedEnv), undefined, !hasExplicitPathEnv(this.clientOpts.env) && !hasExplicitPathEnv(env));
+  }
 
+  private checkAuth(mergedEnv: NodeJS.ProcessEnv, apiKey: string | undefined, launch?: AgentLaunch, augmentPath = false): AuthStatus {
     // Probe Codex CLI authentication file
-    const codexHome = env?.CODEX_HOME || process.env.CODEX_HOME || path.join(os.homedir(), ".codex");
+    const codexHome = mergedEnv.CODEX_HOME || path.join(os.homedir(), ".codex");
     const authFile = path.join(codexHome, "auth.json");
-    const hasChatGptSignin = fs.existsSync(authFile);
+    const hasAuthFile = fs.existsSync(authFile);
 
-    if (hasApiKey) {
+    if (apiKey) {
       return {
         configured: true,
         method: "api-key",
-        hasApiKeyFallback: hasChatGptSignin,
+        hasApiKeyFallback: hasAuthFile,
       };
     }
 
-    if (hasChatGptSignin) {
+    if (hasAuthFile) {
+      return {
+        configured: true,
+        method: "chatgpt-signin",
+        hasApiKeyFallback: false,
+      };
+    }
+
+    // Keyring-backed or host-managed logins have no local auth.json; defer to
+    // `codex login status` via the shared lookup.
+    const status = launch
+      ? detectCodexCliStatus({ env: mergedEnv, launch, hasBinary: true })
+      : resolveInstalledAgent("codex", {
+        env: mergedEnv,
+        sdk: true,
+        augmentPath,
+        explicitExecutable: this.clientOpts.codexPathOverride,
+        requireUsable: true,
+      }).status;
+    if (status.usable) {
       return {
         configured: true,
         method: "chatgpt-signin",
@@ -203,7 +264,8 @@ export class CodexAdapter implements HarnessAdapter {
       configured: false,
       method: "unauthenticated",
       message:
-        "No OpenAI API key or Codex CLI authentication found (~/.codex/auth.json). Run 'codex login' or set OPENAI_API_KEY.",
+        status.message ??
+        "Codex is not signed in. Sign in with `codex login` or set OPENAI_API_KEY.",
     };
   }
 
@@ -332,10 +394,12 @@ export class CodexAdapter implements HarnessAdapter {
       }
       return true;
     } catch (err) {
+      const formatted = formatInstalledAgentError("codex", err);
+      const finalErr = formatted ? new Error(formatted) : err;
       try {
-        rejectId(err instanceof Error ? err : new Error(String(err)));
+        rejectId(finalErr instanceof Error ? finalErr : new Error(String(finalErr)));
       } catch {}
-      safePush({ type: "turn_failed", error: serializeError(err), fatal: true });
+      safePush({ type: "turn_failed", error: serializeError(finalErr), fatal: true });
       try {
         out.end();
       } catch {}

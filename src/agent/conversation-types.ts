@@ -1,0 +1,205 @@
+export interface ConversationCommand {
+  invocation: string;
+  description: string;
+  kind: 'workspace' | 'command' | 'plugin';
+  clash: boolean;
+}
+
+export interface ConversationPermission {
+  kind: 'permission';
+  requestId: string;
+  operation: 'command' | 'edit' | 'tool' | 'access' | 'network' | 'other';
+  detailKind: 'command' | 'text';
+  detail: string;
+  fileCount?: number;
+  command?: string;
+  allowOnce: boolean;
+  scope: 'once' | 'turn';
+  unknown: boolean;
+  status: 'waiting' | 'allowed' | 'denied' | 'not-run' | 'stopped';
+  text?: string;
+}
+
+const permissionAction: Record<Exclude<ConversationPermission['operation'], 'edit'>, string> = {
+  command: 'to run a command',
+  tool: 'to use a tool',
+  access: 'for more access',
+  network: 'to reach the internet',
+  other: 'for permission',
+};
+
+export function permissionHeading(
+  entry: Pick<ConversationPermission, 'operation' | 'status' | 'fileCount' | 'detail' | 'unknown'>,
+  name: string,
+): string {
+  const verb = entry.status === 'waiting' ? 'asks' : 'asked';
+  if (entry.operation === 'edit') {
+    const count = entry.fileCount ?? (entry.unknown ? 0 : entry.detail.split('\n').filter(Boolean).length);
+    return `${name} ${verb} to change ${count > 1 ? `${count} files` : 'a file'}`;
+  }
+  return `${name} ${verb} ${permissionAction[entry.operation]}`;
+}
+
+export interface ConversationQuestionChoice {
+  value: string;
+  label: string;
+  description?: string;
+}
+
+export interface ConversationQuestionField {
+  key: string;
+  kind: 'choice' | 'multi-choice' | 'text' | 'number' | 'integer' | 'boolean';
+  title?: string;
+  description?: string;
+  required: boolean;
+  choices?: ConversationQuestionChoice[];
+  defaultValue?: string | number | boolean | string[];
+  minLength?: number;
+  maxLength?: number;
+  pattern?: string;
+  minimum?: number;
+  maximum?: number;
+  minItems?: number;
+  maxItems?: number;
+  format?: 'email' | 'uri' | 'date' | 'date-time';
+  /** True when the agent marks the field secret (e.g. Codex isSecret); must be masked and never stored. */
+  secret?: boolean;
+  /** Present when this free-text field is the "Other" companion of a choice/multi-choice field. */
+  customAnswerFor?: string;
+}
+
+export interface ConversationQuestion {
+  kind: 'question';
+  requestId: string;
+  message: string;
+  fields: ConversationQuestionField[];
+  answerable: boolean;
+  status: 'waiting' | 'answered' | 'skipped' | 'stopped' | 'withdrawn';
+  answer?: string;
+}
+
+export const MAX_QUESTION_PATTERN_LENGTH = 500;
+
+export function isValidQuestionPattern(pattern: string): boolean {
+  if (pattern.length > MAX_QUESTION_PATTERN_LENGTH) return false;
+  try {
+    new RegExp(pattern);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function matchesQuestionPattern(pattern: string, value: string): boolean {
+  if (pattern.length > MAX_QUESTION_PATTERN_LENGTH) return false;
+  try {
+    return new RegExp(pattern).test(value);
+  } catch {
+    return false;
+  }
+}
+
+function isRealCalendarDate(year: number, month: number, day: number): boolean {
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+
+export function isValidQuestionFormat(
+  format: NonNullable<ConversationQuestionField['format']>,
+  value: string,
+): boolean {
+  if (format === 'email') {
+    if (!value || value.length > 254 || /[\s\u0000-\u001f\u007f]/.test(value) || value.includes('..')) return false;
+    const at = value.indexOf('@');
+    if (at <= 0 || at !== value.lastIndexOf('@') || at > 64) return false;
+    const local = value.slice(0, at);
+    const domain = value.slice(at + 1);
+    if (local.startsWith('.') || local.endsWith('.') || !/^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+$/.test(local)) return false;
+    if (domain.length > 253 || !domain.includes('.') || domain.startsWith('.') || domain.endsWith('.')) return false;
+    return domain.split('.').every((label) => /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(label));
+  }
+  if (format === 'uri') {
+    if (!value || /[\s\u0000-\u001f\u007f]/.test(value)) return false;
+    try {
+      const parsed = new URL(value);
+      return parsed.protocol.length > 1;
+    } catch {
+      return false;
+    }
+  }
+  if (format === 'date') {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+    if (!match) return false;
+    return isRealCalendarDate(Number(match[1]), Number(match[2]), Number(match[3]));
+  }
+  if (format === 'date-time') {
+    const match = /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:[Zz]|([+-])(\d{2}):(\d{2}))$/.exec(value);
+    if (!match) return false;
+    if (!isRealCalendarDate(Number(match[1]), Number(match[2]), Number(match[3]))) return false;
+    const hour = Number(match[4]);
+    const minute = Number(match[5]);
+    const second = Number(match[6]);
+    if (hour > 23 || minute > 59 || second > 60) return false;
+    if (match[7]) {
+      const offsetHour = Number(match[8]);
+      const offsetMinute = Number(match[9]);
+      if (offsetHour > 23 || offsetMinute > 59) return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+export function questionFormatError(format: NonNullable<ConversationQuestionField['format']>): string {
+  switch (format) {
+    case 'email':
+      return 'Enter a valid email address.';
+    case 'uri':
+      return 'Enter a valid URL.';
+    case 'date':
+      return 'Enter a valid date (YYYY-MM-DD).';
+    case 'date-time':
+      return 'Enter a valid date and time.';
+  }
+}
+
+export function questionHeading(
+  entry: Pick<ConversationQuestion, 'status'>,
+  name: string,
+): string {
+  return `${name} ${entry.status === 'waiting' ? 'asks' : 'asked'}`;
+}
+
+export type ConversationEntry =
+  | ConversationPermission
+  | ConversationQuestion
+  | { kind: 'user' | 'agent' | 'notice'; text: string }
+  | { kind: 'activity'; id: string; title: string; status: 'pending' | 'in_progress' | 'completed' | 'failed' | 'stopped'; paths: string[] };
+
+export interface ConversationModel {
+  current: string;
+  options: { value: string; label: string }[];
+}
+
+export interface ChatAgentInfo {
+  id: string;
+  name: string;
+  installed: boolean;
+  problem?: string;
+  recoveryCommand?: string;
+  permissionNote?: string;
+}
+
+export interface ConversationSnapshot {
+  id: string;
+  agent: string;
+  agentName: string;
+  status: 'starting' | 'ready' | 'working' | 'stopping' | 'changing-model' | 'ended';
+  entries: ConversationEntry[];
+  commands: ConversationCommand[] | null;
+  model: ConversationModel | null;
+  modeName: string | null;
+  turnId?: string;
+  memoryTokens: number | null;
+}

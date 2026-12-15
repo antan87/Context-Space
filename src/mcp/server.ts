@@ -12,7 +12,7 @@ import { format } from 'node:util';
 import { loadConfig } from '../core/config.js';
 import type { NexusFlowConfig } from '../types.js';
 import { enabledTools, isAgentRole, type AgentRole, type ToolContext } from './tools.js';
-import { MCP_SERVER_NAME } from '../core/constants.js';
+import { MCP_ROLE_CEILING_CAPABILITY, MCP_ROLE_CEILING_ENV, MCP_SERVER_NAME } from '../core/constants.js';
 import { toErrorMessage, getErrorCode } from '../utils/errors.js';
 
 export interface McpServerOptions {
@@ -51,6 +51,7 @@ export async function resolveMcpWorkspacePath(
   config: NexusFlowConfig,
   args: Record<string, unknown> | undefined,
   role?: AgentRole,
+  ceiling?: AgentRole,
 ): Promise<string> {
   const workspaceId = args && typeof args.workspaceId === 'string' && args.workspaceId.length > 0
     ? args.workspaceId
@@ -62,7 +63,7 @@ export async function resolveMcpWorkspacePath(
   const target = await resolveWorkspaceId(workspaceId, config);
   if (!explicit) return target;
   if (target === await fs.realpath(explicit).catch(() => path.resolve(explicit))) return explicit;
-  if (role && CROSS_WORKSPACE_ROLES.has(role)) return target;
+  if (role && CROSS_WORKSPACE_ROLES.has(role) && (!ceiling || CROSS_WORKSPACE_ROLES.has(ceiling))) return target;
   throw new Error(
     `This MCP server is bound to workspace "${path.basename(path.resolve(explicit))}" with role "${role ?? 'readonly'}", `
     + `which cannot act on workspace "${workspaceId}". Omit workspaceId, or use that workspace's own session.`,
@@ -103,14 +104,12 @@ export function routeConsoleToStderr(): void {
   console.debug = toStderr;
 }
 
-export async function startMcpServer(optionsOrWorkspacePath?: string | McpServerOptions) {
-  routeConsoleToStderr();
-  const options: McpServerOptions = typeof optionsOrWorkspacePath === 'string'
-    ? { workspacePath: optionsOrWorkspacePath }
-    : optionsOrWorkspacePath ?? {};
-
+export function createMcpServer(options: McpServerOptions = {}): Server {
   const { workspacePath, allowList, denyList } = options;
   const role = resolveMcpExecutionRole(options.role);
+  const rawCeiling = process.env[MCP_ROLE_CEILING_ENV];
+  const ceiling = rawCeiling === undefined ? undefined : resolveMcpExecutionRole(rawCeiling);
+  const availableTools = (config: NexusFlowConfig) => enabledTools(config, role, allowList, denyList, ceiling);
 
   const server = new Server(
     {
@@ -120,6 +119,7 @@ export async function startMcpServer(optionsOrWorkspacePath?: string | McpServer
     {
       capabilities: {
         tools: {},
+        ...(ceiling ? { experimental: { [MCP_ROLE_CEILING_CAPABILITY]: { role: ceiling } } } : {}),
       },
     },
   );
@@ -127,7 +127,7 @@ export async function startMcpServer(optionsOrWorkspacePath?: string | McpServer
   server.setRequestHandler(ListToolsRequestSchema, async () => {
     const config = await loadConfig();
     return {
-      tools: enabledTools(config, role, allowList, denyList).map((t) => ({
+      tools: availableTools(config).map((t) => ({
         name: t.name,
         description: t.description,
         inputSchema: t.inputSchema,
@@ -140,8 +140,7 @@ export async function startMcpServer(optionsOrWorkspacePath?: string | McpServer
     const { name, arguments: args } = request.params;
     const config = await loadConfig();
 
-    const available = enabledTools(config, role, allowList, denyList);
-    const tool = available.find((t) => t.name === name);
+    const tool = availableTools(config).find((t) => t.name === name);
     if (!tool) {
       return {
         content: [{ type: 'text', text: `Tool not found or denied by execution policy: ${name}` }],
@@ -151,7 +150,7 @@ export async function startMcpServer(optionsOrWorkspacePath?: string | McpServer
 
     let resolvedWorkspacePath: string;
     try {
-      resolvedWorkspacePath = await resolveMcpWorkspacePath(workspacePath, config, args as Record<string, unknown> | undefined, role);
+      resolvedWorkspacePath = await resolveMcpWorkspacePath(workspacePath, config, args as Record<string, unknown> | undefined, role, ceiling);
     } catch (error) {
       return {
         content: [{ type: 'text', text: toErrorMessage(error) }],
@@ -159,10 +158,22 @@ export async function startMcpServer(optionsOrWorkspacePath?: string | McpServer
       };
     }
 
-    const ctx: ToolContext = { config, workspacePath: resolvedWorkspacePath, ...(workspacePath ? { boundWorkspacePath: workspacePath } : {}) };
+    const ctx: ToolContext = {
+      config,
+      workspacePath: resolvedWorkspacePath,
+      ...(workspacePath ? { boundWorkspacePath: workspacePath } : {}),
+      ...(ceiling ? { roleCeiling: ceiling } : {}),
+    };
     return tool.handler((args ?? {}) as Record<string, unknown>, ctx) as unknown as ServerResult;
   });
 
-  const transport = new StdioServerTransport();
-  await server.connect(transport);
+  return server;
+}
+
+export async function startMcpServer(optionsOrWorkspacePath?: string | McpServerOptions) {
+  routeConsoleToStderr();
+  const options = typeof optionsOrWorkspacePath === 'string'
+    ? { workspacePath: optionsOrWorkspacePath }
+    : optionsOrWorkspacePath;
+  await createMcpServer(options).connect(new StdioServerTransport());
 }

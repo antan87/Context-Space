@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { test, expect } from './fixtures';
+import { test, expect, chooseTerminal } from './fixtures';
 import { planFile } from './planData';
 
 /**
@@ -165,7 +165,8 @@ test.describe('the sidebar width', () => {
 });
 
 test.describe('the chat beside a resized sidebar', () => {
-  test('keeps filling the space the sidebar leaves', async ({ page }) => {
+  for (const mode of ['Conversation', 'CLI Chat'] as const) {
+  test(`${mode} keeps filling the space the sidebar leaves`, async ({ page }) => {
     await page.routeWebSocket('**/ws/terminal', (socket) => {
       socket.onMessage((message) => {
         const parsed = JSON.parse(String(message));
@@ -176,7 +177,8 @@ test.describe('the chat beside a resized sidebar', () => {
       });
     });
     await page.goto('/#/workspaces/alpha/chat');
-    const chat = page.getByRole('region', { name: 'CLI Chat', exact: true });
+    if (mode === 'CLI Chat') await chooseTerminal(page);
+    const chat = page.getByRole('region', { name: mode, exact: true });
     const slot = page.getByTestId('chat-dock-slot');
     await expect(chat).toBeVisible();
     const box = async (locator: Locator) => { const b = (await locator.boundingBox())!; return { x: Math.round(b.x), width: Math.round(b.width) }; };
@@ -189,4 +191,5 @@ test.describe('the chat beside a resized sidebar', () => {
     expect(after.x - before.x).toBe(110);
     expect(before.width - after.width).toBe(110);
   });
+  }
 });

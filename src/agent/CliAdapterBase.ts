@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { spawn, type ChildProcess } from 'node:child_process';
 import type { AgentExecutionProfile } from './ProviderRegistry.js';
-import { getAugmentedPath } from '../utils/user-paths.js';
+import { formatInstalledAgentError, getInstalledCliPath, type ResolvedInstalledAgent } from './cliAvailability.js';
 import { getErrorCode } from '../utils/errors.js';
 
 /**
@@ -10,11 +10,7 @@ import { getErrorCode } from '../utils/errors.js';
  * the turn ends. Subclasses supply the binary, the per-turn args, how the
  * prompt is delivered.
  *
- * Prompt delivery differs per CLI: `claude` is an npm `.cmd` shim that needs
- * `shell: true` on Windows, and under a shell an argv prompt would be split on
- * spaces, so its prompt goes over stdin. `agy` is a native binary that reads
- * the prompt from argv and needs no shell (argv is passed literally, so no
- * quoting hazard).
+ * Claude and Codex read the prompt over stdin. Antigravity receives it in argv.
  */
 export abstract class CliAdapterBase extends EventEmitter {
   protected cwd: string = '';
@@ -30,8 +26,7 @@ export abstract class CliAdapterBase extends EventEmitter {
   protected abstract readonly label: string;
   /** The AI tool's name, given to it as CTXSPACE_HARNESS so `ctxspace plan` records which tool made a change. */
   protected readonly harness?: string;
-  /** Spawn through a shell (needed to resolve a `.cmd` shim on Windows). */
-  protected readonly useShell: boolean = false;
+  protected readonly installed?: ResolvedInstalledAgent;
   /** Pipe the prompt to stdin (true) vs. include it in argv via buildArgs (false). */
   protected readonly promptViaStdin: boolean = false;
   /**
@@ -102,7 +97,7 @@ export abstract class CliAdapterBase extends EventEmitter {
   protected buildEnv(): NodeJS.ProcessEnv {
     const env: NodeJS.ProcessEnv = { ...process.env, FORCE_COLOR: '0' }; // Strip colors for easier parsing
     if (this.harness) env.CTXSPACE_HARNESS = this.harness;
-    const augmented = getAugmentedPath(env);
+    const augmented = this.installed?.path ?? getInstalledCliPath(env);
     env.PATH = augmented;
     if (process.platform === 'win32') {
       env.Path = augmented;
@@ -112,9 +107,11 @@ export abstract class CliAdapterBase extends EventEmitter {
 
   /** Kept as a seam so lifecycle tests can exercise process failures without a real CLI. */
   protected spawnProcess(args: string[]): ChildProcess {
-    return spawn(this.binary, args, {
+    const launch = this.installed?.launch;
+    const command = launch?.command ?? this.binary;
+    return spawn(launch?.shell ? `"${command}"` : command, [...(launch?.args ?? []), ...args], {
       cwd: this.cwd,
-      shell: this.useShell,
+      shell: launch?.shell ?? false,
       detached: process.platform !== 'win32',
       env: this.buildEnv(),
     });
@@ -161,10 +158,16 @@ export abstract class CliAdapterBase extends EventEmitter {
       if (turnError) {
         this.emit('error', turnError);
       } else if (startError) {
-        this.emit('error', new Error(`Failed to start ${this.label}: ${startError.message}`));
+        const formatted = (this.harness === 'claude' || this.harness === 'codex')
+          ? formatInstalledAgentError(this.harness, startError)
+          : null;
+        this.emit('error', new Error(formatted ?? `Failed to start ${this.label}: ${startError.message}`));
       } else if (!this.stopped && code !== 0 && !producedOutput) {
         // A non-zero exit after an intentional stop is expected, not an error.
-        this.emit('error', new Error(`${this.label} exited with code ${code}${stderrTail ? `: ${stderrTail.trim()}` : ''}`));
+        const formatted = (this.harness === 'claude' || this.harness === 'codex') && stderrTail
+          ? formatInstalledAgentError(this.harness, stderrTail)
+          : null;
+        this.emit('error', new Error(formatted ?? `${this.label} exited with code ${code}${stderrTail ? `: ${stderrTail.trim()}` : ''}`));
       }
       // Turn separation is the GUI's concern — do not inject stray output here,
       // or a failed turn would spawn an empty bubble on the client.

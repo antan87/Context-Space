@@ -10,6 +10,7 @@ export default defineConfig({
       '**/scratch/**',
       '**/gui/e2e/**',
       '**/gui/terminal-e2e/**',
+      '**/gui/conversation-e2e/**',
       '**/desktop/*.js',
       '**/desktop/e2e/**'
     ],

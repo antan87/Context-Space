@@ -4,16 +4,36 @@ import { EventEmitter } from 'node:events';
 import { Readable, Writable } from 'node:stream';
 
 import { killTree } from './CliAdapterBase.js';
-import type { AgentHarness } from './ProviderRegistry.js';
+import type { AgentExecutionProfile, AgentHarness, ToolApprovalRequest } from './ProviderRegistry.js';
 import type { AgentSession } from './session.js';
+import type { AgentRole } from '../mcp/tools.js';
+import { applyAcpMcpProcessEnv, getAcpMcpServer } from './acp-mcp-config.js';
+import { CHAT_HARNESSES, getAdapterHooks, type ConversationAgent } from './acp/catalogue.js';
+import type { ChatRole, LookupContext } from './acp/types.js';
 import type { NormalizedUsage, NormalizedRemainingQuota } from '../harness/types.js';
 import { BRAND_NAME } from '../core/constants.js';
+
+export interface AcpApprovalRequest extends ToolApprovalRequest {
+  request: acp.RequestPermissionRequest;
+  earlierTool?: Pick<AcpActivity, 'title' | 'kind' | 'paths'>;
+}
+
+export interface AcpQuestionRequest {
+  requestId: string;
+  request: acp.CreateElicitationRequest;
+}
+
+export type AcpApprovalResult =
+  | { status: 'allowed' | 'denied' }
+  | { status: 'not-run'; text: string };
 
 export interface AcpConnection {
   initialize(params: acp.InitializeRequest): Promise<acp.InitializeResponse>;
   newSession(params: acp.NewSessionRequest): Promise<acp.NewSessionResponse>;
   loadSession(params: acp.LoadSessionRequest): Promise<acp.LoadSessionResponse>;
   prompt(params: acp.PromptRequest): Promise<acp.PromptResponse>;
+  setSessionMode?(params: acp.SetSessionModeRequest): Promise<acp.SetSessionModeResponse>;
+  setConfigOption?(params: acp.SetSessionConfigOptionRequest): Promise<acp.SetSessionConfigOptionResponse>;
   cancel(params: acp.CancelNotification): Promise<void>;
   close(): Promise<void>;
   readonly closed: Promise<void>;
@@ -24,42 +44,147 @@ export interface AcpTransport {
   connection: AcpConnection;
 }
 
+export interface AcpAdapterClient extends Omit<acp.Client, 'requestPermission' | 'createElicitation'> {
+  requestPermission(
+    params: acp.RequestPermissionRequest,
+    signal?: AbortSignal,
+  ): acp.MaybePromise<acp.RequestPermissionResponse>;
+  createElicitation?(
+    params: acp.CreateElicitationRequest,
+    signal?: AbortSignal,
+  ): acp.MaybePromise<acp.CreateElicitationResponse>;
+}
+
 export interface AcpTransportOptions {
   executable: string;
   args: string[];
   cwd: string;
-  client: acp.Client;
+  client: AcpAdapterClient;
   /** The AI tool's name, given to it as CTXSPACE_HARNESS so `ctxspace plan` records which tool made a change. */
   harness?: string;
+  mcpRole?: AgentRole;
+  env?: NodeJS.ProcessEnv;
+  shell?: boolean;
 }
 
 export type AcpTransportFactory = (options: AcpTransportOptions) => AcpTransport;
+
+export async function prepareConversationAdapter(
+  agent: ConversationAgent,
+  lookup: LookupContext = {},
+  modelSelectionTimeoutMs?: number,
+): Promise<AcpCliAdapter> {
+  const harness = CHAT_HARNESSES[agent];
+  const found = await harness.find(lookup, true);
+  if (!found.ok) throw new Error(found.failure.message);
+  const { command, args, env, shell } = found.launch;
+  return new AcpCliAdapter({
+    executable: command, args, env, shell,
+    label: harness.name, harness: agent, loginCommand: harness.loginCommand,
+    formElicitation: true, acceptWorkspaceEdits: true, modelSelectionTimeoutMs,
+  });
+}
 
 export interface AcpCliAdapterOptions {
   executable: string;
   args: string[];
   label: string;
+  env?: NodeJS.ProcessEnv;
+  shell?: boolean;
   harness?: string;
+  /** Existing integrations that deliberately provide no MCP surface can opt out. */
+  contextSpaceMcp?: false;
+  /** Advertise ACP form elicitation and accept `elicitation/create` requests. */
+  formElicitation?: boolean;
+  /** Switch supported asking modes to workspace editing for this session. */
+  acceptWorkspaceEdits?: boolean;
+  modelSelectionTimeoutMs?: number;
   loginCommand?: string;
   validateSessionId?: (id: string) => boolean;
   transportFactory?: AcpTransportFactory;
+}
+
+export type AcpActivityStatus = 'pending' | 'in_progress' | 'completed' | 'failed';
+
+export interface AcpActivity {
+  id: string;
+  title: string;
+  kind: acp.ToolKind;
+  status: AcpActivityStatus;
+  paths: string[];
+}
+
+export type AcpHistoryEntry =
+  | { role: 'user' | 'agent' | 'thought'; text: string }
+  | { role: 'activity'; activity: AcpActivity };
+
+const MAX_ACTIVITY_PATHS = 50;
+const STOP_WAIT_TIMEOUT_MS = 5_000;
+const ACP_TOOL_KINDS = new Set<acp.ToolKind>([
+  'read', 'edit', 'delete', 'move', 'search', 'execute', 'think', 'fetch', 'switch_mode', 'other',
+]);
+const ACP_TOOL_STATUSES = new Set<AcpActivityStatus>([
+  'pending', 'in_progress', 'completed', 'failed',
+]);
+
+function normalizeToolKind(raw: unknown): acp.ToolKind | undefined {
+  return typeof raw === 'string' && ACP_TOOL_KINDS.has(raw as acp.ToolKind)
+    ? (raw as acp.ToolKind)
+    : undefined;
+}
+
+function normalizeToolStatus(raw: unknown): AcpActivityStatus | undefined {
+  return typeof raw === 'string' && ACP_TOOL_STATUSES.has(raw as AcpActivityStatus)
+    ? (raw as AcpActivityStatus)
+    : undefined;
+}
+
+function extractActivityPaths(locations: unknown): string[] {
+  if (!Array.isArray(locations)) return [];
+  const paths: string[] = [];
+  for (const loc of locations) {
+    if (loc && typeof loc === 'object' && typeof (loc as { path?: unknown }).path === 'string') {
+      paths.push((loc as { path: string }).path);
+      if (paths.length >= MAX_ACTIVITY_PATHS) break;
+    }
+  }
+  return paths;
 }
 
 class FluentAcpConnection implements AcpConnection {
   private readonly connection: acp.ClientConnection;
   public readonly closed: Promise<void>;
 
-  constructor(client: acp.Client, stream: acp.Stream) {
+  constructor(client: AcpAdapterClient, stream: acp.Stream) {
     const app = acp.client({ name: BRAND_NAME })
-      .onRequest(acp.methods.client.session.requestPermission, ({ params }) => (
-        client.requestPermission(params)
+      .onRequest(acp.methods.client.session.requestPermission, ({ params, signal }) => (
+        this.withRequestWithdrawal(signal, (withdrawal) => client.requestPermission(params, withdrawal))
       ))
+      .onRequest(acp.methods.client.elicitation.create, ({ params, signal }) => {
+        if (!client.createElicitation) return { action: 'decline' };
+        return this.withRequestWithdrawal(signal, (withdrawal) => client.createElicitation!(params, withdrawal));
+      })
       .onNotification(acp.methods.client.session.update, ({ params }) => (
         client.sessionUpdate(params)
       ));
 
     this.connection = app.connect(stream);
     this.closed = this.connection.closed;
+  }
+
+  private async withRequestWithdrawal<T>(signal: AbortSignal, handle: (withdrawal: AbortSignal) => acp.MaybePromise<T>): Promise<T> {
+    const requestAbort = new AbortController();
+    const forwardAbort = () => {
+      // Forward only per-request withdrawal ($/cancel_request), not whole-connection close.
+      if (!this.connection.signal.aborted) requestAbort.abort(signal.reason);
+    };
+    if (signal.aborted) forwardAbort();
+    else signal.addEventListener('abort', forwardAbort, { once: true });
+    try {
+      return await handle(requestAbort.signal);
+    } finally {
+      signal.removeEventListener('abort', forwardAbort);
+    }
   }
 
   private async request<Method extends acp.AgentRequestMethod>(
@@ -85,6 +210,14 @@ class FluentAcpConnection implements AcpConnection {
     return this.request(acp.methods.agent.session.prompt, params);
   }
 
+  public setSessionMode(params: acp.SetSessionModeRequest): Promise<acp.SetSessionModeResponse> {
+    return this.request(acp.methods.agent.session.setMode, params);
+  }
+
+  public setConfigOption(params: acp.SetSessionConfigOptionRequest): Promise<acp.SetSessionConfigOptionResponse> {
+    return this.request(acp.methods.agent.session.setConfigOption, params);
+  }
+
   public async cancel(params: acp.CancelNotification): Promise<void> {
     await this.connection.agent.notify(acp.methods.agent.session.cancel, params);
   }
@@ -97,13 +230,22 @@ class FluentAcpConnection implements AcpConnection {
 
 /** Start an ACP subprocess using NDJSON over stdio and the current fluent SDK. */
 export function createAcpTransport(options: AcpTransportOptions): AcpTransport {
+  const env = {
+    ...process.env,
+    ...options.env,
+    FORCE_COLOR: '0',
+    ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
+    ...(options.harness ? { CTXSPACE_HARNESS: options.harness } : {}),
+  };
   const child = spawn(options.executable, options.args, {
     cwd: options.cwd,
-    env: { ...process.env, FORCE_COLOR: '0', ...(options.harness ? { CTXSPACE_HARNESS: options.harness } : {}) },
+    env: options.mcpRole
+      ? applyAcpMcpProcessEnv(env, options.mcpRole, getAdapterHooks(options.harness)?.mcp?.processEnv)
+      : env,
     detached: process.platform !== 'win32',
     // npm installs expose a .cmd shim on Windows. All argv here is provider
     // configuration; user prompts and session ids travel inside ACP JSON.
-    shell: process.platform === 'win32' && /\.(cmd|bat)$/i.test(options.executable),
+    shell: options.shell ?? (process.platform === 'win32' && /\.(cmd|bat)$/i.test(options.executable)),
     stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
   });
@@ -121,20 +263,13 @@ export function createAcpTransport(options: AcpTransportOptions): AcpTransport {
 }
 
 /**
- * NexusFlow's first ACP surface is deliberately read-only. Tool visibility is
- * also restricted by each harness' startup flags, but permission requests are
- * boundary input and must still be checked independently.
+ * Without a listener, reject only the current request or cancel it.
  */
 export function decideReadOnlyPermission(
   params: acp.RequestPermissionRequest,
 ): acp.RequestPermissionResponse {
-  // `toolCall.kind` is presentation metadata, not an authorization claim.
-  // In particular, an outside-workspace path can still be labelled `read`.
-  // Normal reads under the session cwd do not need escalation; every request
-  // that reaches this callback is therefore rejected fail-closed.
-  const option = (['reject_once', 'reject_always'] as acp.PermissionOptionKind[])
-    .map((kind) => params.options.find((candidate) => candidate.kind === kind))
-    .find(Boolean);
+  const option = params.options.find((candidate, index) => candidate.kind === 'reject_once'
+    && !params.options.some((other, otherIndex) => otherIndex !== index && other.optionId === candidate.optionId));
 
   return option
     ? { outcome: { outcome: 'selected', optionId: option.optionId } }
@@ -197,17 +332,40 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
   private readonly transportFactory: AcpTransportFactory;
 
   private transport: AcpTransport | null = null;
+  /**
+   * Counts the connections started by `start()`. Whatever a connection starts (its connect, a send
+   * made while it was current) remembers its number, and after every wait it acts only if the
+   * number is still the current one: after a restart it ends quietly.
+   */
+  private generation = 0;
   private ready: Promise<void> = Promise.resolve();
   private sessionId: string | null = null;
-  private processing = false;
+  private configRequest = 0;
+  private acknowledgedConfigRequest = 0;
+  /** The turn now in progress; a turn that ended after a restart is no longer this one. */
+  private currentTurn: object | null = null;
   private stopped = false;
+  private stopPromise: Promise<void> | null = null;
   private reportedProcessFailure = false;
   private acceptAgentMessages = false;
+  private replayingHistory = false;
   private turnProducedMessage = false;
   private stderrTail = '';
+  private readonly activities = new Map<string, AcpActivity>();
+  private readonly liveProcesses = new Set<ChildProcess>();
+  private readonly processExitWaiters = new Set<() => void>();
   private readonly pendingPermissions = new Map<string, {
     resolve: (response: acp.RequestPermissionResponse) => void;
     params: acp.RequestPermissionRequest;
+    cleanup?: () => void;
+    /** The connection that asked: only its own turn or its own end may cancel the request. */
+    transport: AcpTransport;
+  }>();
+  private readonly pendingQuestions = new Map<string, {
+    resolve: (response: acp.CreateElicitationResponse) => void;
+    cleanup?: () => void;
+    /** The connection that asked: only its own turn or its own end may cancel the request. */
+    transport: AcpTransport;
   }>();
 
   constructor(options: AcpCliAdapterOptions) {
@@ -216,75 +374,214 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
     this.transportFactory = options.transportFactory ?? createAcpTransport;
   }
 
-  public async start(cwd: string, session?: AgentSession): Promise<void> {
+  public async start(
+    cwd: string,
+    session?: AgentSession,
+    executionProfile: AgentExecutionProfile = 'review',
+  ): Promise<void> {
     this.stopTransport(false);
     this.stopped = false;
-    this.processing = false;
+    this.stopPromise = null;
+    this.currentTurn = null;
     this.reportedProcessFailure = false;
     this.acceptAgentMessages = false;
+    this.replayingHistory = false;
+    this.activities.clear();
     this.stderrTail = '';
     this.sessionId = null;
     this.turnProducedMessage = false;
 
-    this.ready = this.connect(cwd, session).catch((error) => {
-      if (!this.stopped) this.reportConnectionFailure(error);
+    const generation = ++this.generation;
+    const role = executionProfile === 'workspace-write' ? 'developer' : 'review';
+    this.ready = this.connect(cwd, session, generation, role).catch((error) => {
+      if (!this.stopped && this.generation === generation) this.reportConnectionFailure(error);
     });
     await this.ready;
   }
 
-  private async connect(cwd: string, requestedSession?: AgentSession): Promise<void> {
-    const client: acp.Client = {
-      requestPermission: async (params) => {
+  private async connect(
+    cwd: string,
+    requestedSession: AgentSession | undefined,
+    generation: number,
+    role: ChatRole,
+  ): Promise<void> {
+    const replaced = () => this.generation !== generation || this.stopped;
+    const mcpRole = this.options.contextSpaceMcp === false ? undefined : role;
+    const hooks = getAdapterHooks(this.options.harness);
+    if (role === 'review' && hooks?.mcp?.beforeReviewer) {
+      await hooks.mcp.beforeReviewer({
+        command: this.options.executable,
+        args: this.options.args,
+        env: { ...process.env, ...this.options.env },
+        shell: this.options.shell ?? false,
+      }, cwd);
+      if (replaced()) return;
+    }
+    const sessionMeta = mcpRole ? hooks?.mcp?.sessionMeta?.() : undefined;
+    const sessionConfig = {
+      cwd,
+      mcpServers: mcpRole ? [getAcpMcpServer(cwd, mcpRole)] : [],
+      ...(sessionMeta ? { _meta: sessionMeta } : {}),
+    };
+    // The transport this client belongs to; a request from any other (an old or closing one) is refused.
+    let own: AcpTransport | null = null;
+    let modes: acp.SessionModeState | null | undefined;
+    let modeUpdate: { sessionId: string; currentModeId: string } | undefined;
+    const getCurrentModeId = () => modeUpdate && modeUpdate.sessionId === this.sessionId
+      ? modeUpdate.currentModeId : modes?.currentModeId;
+    const publishMode = () => {
+      const currentModeId = getCurrentModeId();
+      this.emit('mode', modes?.availableModes.find(({ id }) => id === currentModeId)?.name ?? null);
+    };
+    const updateMode = (sessionId: string, currentModeId: string) => {
+      if (this.sessionId && sessionId !== this.sessionId) return;
+      modeUpdate = { sessionId, currentModeId };
+      if (this.acceptAgentMessages) publishMode();
+    };
+    const client: AcpAdapterClient = {
+      requestPermission: async (params, signal) => {
+        const requestTransport = own;
+        if (this.stopped || !requestTransport || this.transport !== requestTransport || signal?.aborted) {
+          return { outcome: { outcome: 'cancelled' } };
+        }
         if (this.listenerCount('approval_request') > 0) {
           return new Promise<acp.RequestPermissionResponse>((resolve) => {
             const requestId = crypto.randomUUID();
-            this.pendingPermissions.set(requestId, { resolve, params });
+            const onAbort = () => {
+              const pending = this.takePendingPermission(requestId);
+              if (!pending) return;
+              pending.resolve({ outcome: { outcome: 'cancelled' } });
+              if (this.transport === requestTransport && !this.stopped) {
+                this.emit('approval_withdrawn', requestId);
+              }
+            };
+            const cleanup = signal ? () => signal.removeEventListener('abort', onAbort) : undefined;
+            this.pendingPermissions.set(requestId, { resolve, params, cleanup, transport: requestTransport });
+            signal?.addEventListener('abort', onAbort, { once: true });
             this.emit('approval_request', {
               requestId,
               tool: params.toolCall?.title || 'ACP action',
               input: params.toolCall?.rawInput ? (params.toolCall.rawInput as Record<string, unknown>) : { options: params.options },
-              description: params.toolCall?.kind,
-            });
+              description: params.toolCall?.kind ?? undefined,
+              request: params,
+              earlierTool: this.activities.get(params.toolCall?.toolCallId),
+            } satisfies AcpApprovalRequest);
+            if (signal?.aborted) onAbort();
           });
         }
         return decideReadOnlyPermission(params);
       },
-      sessionUpdate: async (params) => this.handleSessionUpdate(params),
+      createElicitation: async (params, signal) => {
+        if (this.stopped || !own || this.transport !== own || signal?.aborted) return { action: 'cancel' };
+        if (params.mode !== 'form' || !this.options.formElicitation || this.listenerCount('question_request') === 0) {
+          return { action: 'decline' };
+        }
+        return new Promise<acp.CreateElicitationResponse>((resolve) => {
+          const requestId = crypto.randomUUID();
+          const requestTransport = own!;
+          const onAbort = () => {
+            const pending = this.pendingQuestions.get(requestId);
+            if (!pending) return;
+            this.pendingQuestions.delete(requestId);
+            pending.cleanup?.();
+            pending.resolve({ action: 'cancel' });
+            if (this.transport === requestTransport && !this.stopped) {
+              this.emit('question_withdrawn', requestId);
+            }
+          };
+          const cleanup = signal ? () => signal.removeEventListener('abort', onAbort) : undefined;
+          this.pendingQuestions.set(requestId, { resolve, cleanup, transport: requestTransport });
+          signal?.addEventListener('abort', onAbort, { once: true });
+          this.emit('question_request', {
+            requestId,
+            request: params,
+          } satisfies AcpQuestionRequest);
+          if (signal?.aborted) onAbort();
+        });
+      },
+      // Only the current connection speaks for the conversation: text or usage from a replaced one is dropped.
+      sessionUpdate: async (params) => {
+        if (replaced() || !own || this.transport !== own) return;
+        const { update } = params;
+        if (update.sessionUpdate === 'current_mode_update') {
+          updateMode(params.sessionId, update.currentModeId);
+          return;
+        }
+        if (update.sessionUpdate === 'config_option_update') {
+          if (this.sessionId && params.sessionId !== this.sessionId) return;
+          const mode = update.configOptions.find((option) => option.type === 'select' && option.category === 'mode');
+          if (mode?.type === 'select') updateMode(params.sessionId, mode.currentValue);
+          this.emit('config', update.configOptions);
+          return;
+        }
+        this.handleSessionUpdate(params);
+      },
     };
 
     const transport = this.transportFactory({
       executable: this.options.executable,
       args: [...this.options.args],
+      ...(this.options.env ? { env: this.options.env } : {}),
+      ...(this.options.shell === undefined ? {} : { shell: this.options.shell }),
       cwd,
       client,
       ...(this.options.harness ? { harness: this.options.harness } : {}),
+      ...(mcpRole ? { mcpRole } : {}),
     });
     this.transport = transport;
-    this.observeProcess(transport.process);
+    own = transport;
+    this.observeProcess(transport);
 
-    void transport.connection.closed.catch((error) => {
-      if (!this.stopped) this.reportConnectionFailure(error);
-    });
+    // A closed connection can't ask for anything more, and only the active one may report a failure.
+    void transport.connection.closed.then(
+      () => {
+        own = null;
+        if (this.transport === transport) {
+          this.cancelPendingPermissions();
+          this.cancelPendingQuestions();
+        }
+      },
+      (error) => {
+        own = null;
+        if (this.transport !== transport) return;
+        this.cancelPendingPermissions();
+        this.cancelPendingQuestions();
+        if (!this.stopped) this.reportConnectionFailure(error);
+      },
+    );
 
     const initialized = await withTimeout(transport.connection.initialize({
       protocolVersion: acp.PROTOCOL_VERSION,
-      clientCapabilities: {},
+      clientCapabilities: this.options.formElicitation ? { elicitation: { form: {} } } : {},
       clientInfo: { name: BRAND_NAME, version: '2.0.0' },
     }), 10_000, `${this.options.label} ACP initialization`);
+    if (replaced()) return;
     if (initialized.protocolVersion !== acp.PROTOCOL_VERSION) {
       throw new Error(
         `${this.options.label} negotiated unsupported ACP version ${initialized.protocolVersion}.`,
       );
     }
 
+    let loadedSession = false;
     if (requestedSession?.resume) {
       if (initialized.agentCapabilities?.loadSession) {
-        await withTimeout(transport.connection.loadSession({
-          sessionId: requestedSession.id,
-          cwd,
-          mcpServers: [],
-        }), 10_000, `${this.options.label} session resume`);
+        this.replayingHistory = true;
+        try {
+          const loaded = await withTimeout(transport.connection.loadSession({
+            sessionId: requestedSession.id,
+            ...sessionConfig,
+          }), 10_000, `${this.options.label} session resume`);
+          modes = loaded.modes;
+          if (!replaced() && loaded.configOptions) this.emit('config', loaded.configOptions);
+        } finally {
+          if (!replaced()) {
+            this.replayingHistory = false;
+            this.activities.clear();
+          }
+        }
+        if (replaced()) return;
         this.sessionId = requestedSession.id;
+        loadedSession = true;
       } else {
         this.emit('system', `${this.options.label} cannot resume this ACP session; starting a new one.`);
       }
@@ -292,32 +589,73 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
 
     if (!this.sessionId) {
       const created = await withTimeout(
-        transport.connection.newSession({ cwd, mcpServers: [] }),
+        transport.connection.newSession(sessionConfig),
         10_000,
         `${this.options.label} session creation`,
       );
+      if (replaced()) return;
       const validateSessionId = this.options.validateSessionId ?? isSafeAcpSessionId;
       if (!validateSessionId(created.sessionId)) {
         throw new Error(`${this.options.label} returned an invalid session id.`);
       }
       this.sessionId = created.sessionId;
+      modes = created.modes;
+      if (created.configOptions) this.emit('config', created.configOptions);
     }
 
-    // session/load replays history by protocol design. The renderer already has
-    // its persisted transcript, so only forward chunks from subsequent turns.
+    if (replaced()) return;
+    const editMode = role === 'developer' && this.options.acceptWorkspaceEdits && hooks?.editMode;
+    if (transport.connection.setSessionMode && editMode && getCurrentModeId() === editMode.from
+      && modes?.availableModes.some(({ id }) => id === editMode.to)) {
+      const sessionId = this.sessionId;
+      const previousUpdate = modeUpdate;
+      let reportedFailure = false;
+      try {
+        // The timeout releases startup, but the current session can still receive an acknowledgement.
+        const acknowledgement = transport.connection.setSessionMode({ sessionId, modeId: editMode.to }).then(() => {
+          if (replaced() || own !== transport || this.transport !== transport || this.sessionId !== sessionId) return;
+          if (modeUpdate === previousUpdate) updateMode(sessionId, editMode.to);
+          if (reportedFailure && getCurrentModeId() === editMode.to) {
+            this.emit('system', `${this.options.label} switched to accept workspace edits after all.`);
+          }
+        });
+        await withTimeout(acknowledgement, 10_000, `${this.options.label} session mode change`);
+      } catch {
+        if (!replaced() && own === transport && this.transport === transport) {
+          reportedFailure = true;
+          this.emit('system', `Could not switch ${this.options.label} to accept workspace edits.`);
+        }
+      }
+    }
+    if (replaced() || this.transport !== transport) return;
+
+    // session/load replays history via `history` + `history_end` events instead of `data`,
+    // so live turns only forward chunks from subsequent turns.
     this.acceptAgentMessages = true;
-    this.emit('session', this.sessionId);
+    publishMode();
+    if (loadedSession) this.emit('history_end');
+    if (!replaced()) this.emit('session', this.sessionId);
   }
 
   private handleSessionUpdate(params: acp.SessionNotification): void {
-    const update = params.update;
+    const update = params?.update;
+    if (!update) return;
 
+    if (update.sessionUpdate === 'available_commands_update') {
+      this.emit('commands', update.availableCommands);
+      return;
+    }
     if (update.sessionUpdate === 'usage_update') {
       const usageUpdate = update as { used?: unknown; size?: unknown };
       const rawUsed = usageUpdate.used;
       const rawSize = usageUpdate.size;
-      const used = typeof rawUsed === 'number' && Number.isFinite(rawUsed) ? rawUsed : 0;
-      const size = typeof rawSize === 'number' && Number.isFinite(rawSize) ? rawSize : 0;
+      this.emit('memory', typeof rawUsed === 'number' && Number.isFinite(rawUsed) && rawUsed >= 0 ? rawUsed : null);
+      // An amount the agent did not report is unknown, not zero: emitting 0 would show an empty
+      // context window ("0%" or "0 of 0 tokens") when nobody knows how full it is.
+      if (typeof rawUsed !== 'number' || !Number.isFinite(rawUsed)
+        || typeof rawSize !== 'number' || !Number.isFinite(rawSize)) return;
+      const used = rawUsed;
+      const size = rawSize;
       const quota: NormalizedRemainingQuota = {
         contextWindow: {
           usedTokens: used,
@@ -330,30 +668,139 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
     }
 
     if (
+      (this.replayingHistory || this.acceptAgentMessages)
+      && (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update')
+    ) {
+      const activity = this.upsertActivity(update);
+      if (!activity) return;
+      const snapshot: AcpActivity = { ...activity, paths: [...activity.paths] };
+      if (this.replayingHistory) {
+        this.emit('history', { role: 'activity', activity: snapshot } satisfies AcpHistoryEntry);
+      } else {
+        this.turnProducedMessage = true;
+        this.emit('activity', snapshot);
+      }
+      return;
+    }
+
+    const content = (update as { content?: unknown }).content as { type?: unknown; text?: unknown } | undefined;
+    const text = content?.type === 'text' && typeof content.text === 'string' && content.text.length > 0
+      ? content.text
+      : null;
+    if (!text) return;
+
+    if (this.replayingHistory) {
+      if (update.sessionUpdate === 'user_message_chunk') {
+        this.emit('history', { role: 'user', text } satisfies AcpHistoryEntry);
+      } else if (update.sessionUpdate === 'agent_message_chunk') {
+        this.emit('history', { role: 'agent', text } satisfies AcpHistoryEntry);
+      } else if (update.sessionUpdate === 'agent_thought_chunk') {
+        this.emit('history', { role: 'thought', text } satisfies AcpHistoryEntry);
+      }
+      return;
+    }
+
+    if (
       this.acceptAgentMessages
       && (update.sessionUpdate === 'agent_message_chunk' || update.sessionUpdate === 'agent_thought_chunk')
-      && update.content.type === 'text'
-      && update.content.text
     ) {
       this.turnProducedMessage = true;
-      this.emit('data', update.content.text);
+      this.emit('data', text);
+      if (update.sessionUpdate === 'agent_message_chunk') this.emit('message', text);
     }
   }
 
+  public async setConfigOption(configId: string, value: string): Promise<void> {
+    const transport = this.transport;
+    const connection = transport?.connection;
+    if (!connection?.setConfigOption || !this.sessionId || this.currentTurn) {
+      throw new Error('The conversation is not ready to change models.');
+    }
+    const request = ++this.configRequest;
+    let waiting = true;
+    // The timeout releases the caller. ACP can still acknowledge the request later.
+    const acknowledgement = connection.setConfigOption({ sessionId: this.sessionId, configId, value }).then((result) => {
+      if (this.transport === transport && request > this.acknowledgedConfigRequest) {
+        this.acknowledgedConfigRequest = request;
+        this.emit('config', result.configOptions, waiting ? undefined : value);
+      }
+    });
+    try {
+      await withTimeout(acknowledgement, this.options.modelSelectionTimeoutMs ?? 10_000, `${this.options.label} model selection`);
+    } finally {
+      waiting = false;
+    }
+  }
+
+  /** Cancel a prompt without closing the session. The caller waits for send() to settle. */
+  public async cancelTurn(): Promise<void> {
+    if (this.currentTurn && this.transport && this.sessionId) {
+      this.cancelPendingPermissions(this.transport);
+      this.cancelPendingQuestions(this.transport);
+      await this.transport.connection.cancel({ sessionId: this.sessionId });
+    }
+  }
+
+  private upsertActivity(
+    update: Extract<acp.SessionUpdate, { sessionUpdate: 'tool_call' | 'tool_call_update' }>,
+  ): AcpActivity | null {
+    const rawId = (update as { toolCallId?: unknown }).toolCallId;
+    if (typeof rawId !== 'string' || !rawId) return null;
+
+    const rawTitle = (update as { title?: unknown }).title;
+    const rawKind = (update as { kind?: unknown }).kind;
+    const rawStatus = (update as { status?: unknown }).status;
+    const rawLocations = (update as { locations?: unknown }).locations;
+
+    if (update.sessionUpdate === 'tool_call') {
+      const activity: AcpActivity = {
+        id: rawId,
+        title: typeof rawTitle === 'string' ? rawTitle : '',
+        kind: normalizeToolKind(rawKind) ?? 'other',
+        status: normalizeToolStatus(rawStatus) ?? 'pending',
+        paths: extractActivityPaths(rawLocations),
+      };
+      this.activities.set(rawId, activity);
+      return activity;
+    }
+
+    const existing = this.activities.get(rawId);
+    const hasTitle = typeof rawTitle === 'string' && rawTitle.length > 0;
+    if (!existing && !hasTitle) return null;
+
+    const activity: AcpActivity = {
+      id: rawId,
+      title: hasTitle ? (rawTitle as string) : existing!.title,
+      kind: normalizeToolKind(rawKind) ?? existing?.kind ?? 'other',
+      status: normalizeToolStatus(rawStatus) ?? existing?.status ?? 'pending',
+      paths: Array.isArray(rawLocations) ? extractActivityPaths(rawLocations) : [...(existing?.paths ?? [])],
+    };
+    this.activities.set(rawId, activity);
+    return activity;
+  }
+
   public async send(data: string): Promise<void> {
-    if (this.processing || this.stopped || !data) return;
-    this.processing = true;
+    if (this.currentTurn || this.stopped || !data) return;
+    const turn = {};
+    this.currentTurn = turn;
+    const generation = this.generation;
+    const replaced = () => this.generation !== generation;
+    let turnTransport: AcpTransport | null = null;
 
     try {
       await this.ready;
+      if (replaced()) return;
+      turnTransport = this.transport;
       const connection = this.transport?.connection;
       if (!connection || !this.sessionId || this.stopped) return;
 
       this.turnProducedMessage = false;
+      this.activities.clear();
       const result = await connection.prompt({
         sessionId: this.sessionId,
         prompt: [{ type: 'text', text: data }],
       });
+      if (replaced()) return;
 
       if (result.usage) {
         this.emit('usage', extractAcpUsage(result.usage));
@@ -365,41 +812,76 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
         this.emit('error', new Error(
           `${this.options.label} ended without a recognizable response. Update the harness and try again.`,
         ));
+      } else if (result.stopReason === 'end_turn') {
+        this.emit('reply_complete');
       }
     } catch (error) {
-      if (!this.stopped && !this.reportedProcessFailure) {
-        this.emit('error', this.toActionableError(error));
+      if (!this.stopped && !this.reportedProcessFailure && !replaced()) {
+        this.emit('error', this.toActionableError(error, 'prompt'));
       }
     } finally {
-      this.processing = false;
-      if (!this.stopped) this.emit('idle');
+      // A request is only good during the turn that made it: once the turn is over, nobody
+      // is waiting for an answer, so a late Allow must not run anything. A turn from before a
+      // restart cleans up only its own connection's requests, and leaves the new turn alone.
+      if (turnTransport) {
+        this.cancelPendingPermissions(turnTransport);
+        this.cancelPendingQuestions(turnTransport);
+      }
+      if (!replaced()) this.activities.clear();
+      if (this.currentTurn === turn) {
+        this.currentTurn = null;
+        if (!this.stopped) this.emit('idle');
+      }
     }
   }
 
-  public stop(): void {
-    if (this.stopped) return;
+  public stop(): Promise<void> {
+    if (this.stopPromise) return this.stopPromise;
     this.stopped = true;
+    const stopGeneration = this.generation;
 
+    this.cancelPendingPermissions();
+    this.cancelPendingQuestions();
     const transport = this.transport;
-    const sessionId = this.sessionId;
+    const sessionId = this.currentTurn ? this.sessionId : null;
     this.transport = null;
     this.sessionId = null;
-    if (transport) void this.shutdownTransport(transport, this.processing ? sessionId : null);
-    this.processing = false;
+    this.currentTurn = null;
+    this.replayingHistory = false;
+    this.activities.clear();
+
+    this.pruneExitedProcesses();
+    const targets = new Set(this.liveProcesses);
+
+    this.stopPromise = this.shutdownProcesses(transport, sessionId, targets, stopGeneration);
     this.emit('close', 0);
+    return this.stopPromise;
   }
 
-  private observeProcess(child: ChildProcess): void {
+  /** Only the current connection's process may report a failure: an old one's exit says nothing about the new one. */
+  private observeProcess(transport: AcpTransport): void {
+    const child = transport.process;
+    if (!this.hasProcessExited(child)) {
+      this.liveProcesses.add(child);
+    }
+    const markExited = () => {
+      child.removeListener('exit', markExited);
+      child.removeListener('close', markExited);
+      this.liveProcesses.delete(child);
+      for (const notify of this.processExitWaiters) notify();
+    };
+    child.once('exit', markExited);
+    child.once('close', markExited);
     child.stderr?.on('data', (chunk) => {
       const text = chunk.toString();
-      this.stderrTail = (this.stderrTail + text).slice(-2_000);
+      if (this.transport === transport) this.stderrTail = (this.stderrTail + text).slice(-2_000);
       console.warn(`[${this.options.label} stderr]`, text.trimEnd());
     });
     child.once('error', (error) => {
-      if (!this.stopped) this.reportConnectionFailure(error);
+      if (!this.stopped && this.transport === transport) this.reportConnectionFailure(error);
     });
     child.once('close', (code) => {
-      if (!this.stopped && !this.reportedProcessFailure) {
+      if (!this.stopped && this.transport === transport && !this.reportedProcessFailure) {
         const suffix = this.stderrTail ? `: ${this.stderrTail.trim()}` : '';
         this.reportConnectionFailure(
           new Error(`${this.options.label} ACP process exited with code ${code}${suffix}`),
@@ -411,14 +893,17 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
   private reportConnectionFailure(error: unknown): void {
     if (this.reportedProcessFailure) return;
     this.reportedProcessFailure = true;
-    this.emit('error', this.toActionableError(error));
+    this.emit('connection_error');
+    this.emit('error', this.toActionableError(error, 'connection'));
     // An in-flight prompt owns the idle transition in send(). Publishing idle
-    // here would let the server admit a second prompt while processing is true.
-    if (!this.processing) this.emit('idle');
+    // here would let the server admit a second prompt while a turn is running.
+    if (!this.currentTurn) this.emit('idle');
     this.stopTransport(true);
   }
 
-  private toActionableError(error: unknown): Error {
+  private toActionableError(error: unknown, operation: string): Error {
+    const failure = getAdapterHooks(this.options.harness)?.explainError?.(error, operation);
+    if (failure) return new Error(failure.message);
     const message = error instanceof Error ? error.message : String(error);
     if (/auth(?:entication)?[_ -]?required|not authenticated|not logged in|unauthorized/i.test(message)) {
       const action = this.options.loginCommand
@@ -429,11 +914,36 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
     return new Error(`${this.options.label} failed: ${message}`);
   }
 
-  private stopTransport(kill: boolean): void {
-    for (const pending of this.pendingPermissions.values()) {
+  /** An unanswered permission request ends with its connection: it can't be allowed later. */
+  private cancelPendingPermissions(transport?: AcpTransport): void {
+    for (const [id, pending] of this.pendingPermissions) {
+      if (transport && pending.transport !== transport) continue;
+      this.takePendingPermission(id);
       pending.resolve({ outcome: { outcome: 'cancelled' } });
     }
-    this.pendingPermissions.clear();
+  }
+
+  private takePendingPermission(requestId: string) {
+    const pending = this.pendingPermissions.get(requestId);
+    if (!pending) return;
+    this.pendingPermissions.delete(requestId);
+    pending.cleanup?.();
+    return pending;
+  }
+
+  /** An unanswered question ends with its connection: it can't be answered later. */
+  private cancelPendingQuestions(transport?: AcpTransport): void {
+    for (const [id, pending] of this.pendingQuestions) {
+      if (transport && pending.transport !== transport) continue;
+      pending.cleanup?.();
+      pending.resolve({ action: 'cancel' });
+      this.pendingQuestions.delete(id);
+    }
+  }
+
+  private stopTransport(kill: boolean): void {
+    this.cancelPendingPermissions();
+    this.cancelPendingQuestions();
     const child = this.transport?.process ?? null;
     child?.stdin?.end();
     if (kill) killTree(child, { detached: process.platform !== 'win32' });
@@ -441,46 +951,170 @@ export class AcpCliAdapter extends EventEmitter implements AgentHarness {
     this.sessionId = null;
   }
 
-  public respondToApproval(requestId: string, decision: 'allow' | 'deny', _message?: string): void {
-    const pending = this.pendingPermissions.get(requestId);
+  /**
+   * An answer is identified by its request id alone, and an id is good for one answer: it is
+   * removed before anything else happens, so a repeated, late or old-connection answer finds
+   * nothing and does nothing. The adapter keeps no memory of earlier answers.
+   */
+  public respondToApproval(requestId: string, decision: 'allow' | 'deny', _message?: string): AcpApprovalResult | undefined {
+    const pending = this.takePendingPermission(requestId);
     if (!pending) return;
-    this.pendingPermissions.delete(requestId);
+    const noticeContext = { approvalRequestId: requestId };
 
+    // One answer covers this one request. A permanent option ("always allow" or "always
+    // reject") would change the agent's rules for later requests, so it is never chosen here,
+    // and neither is an id that an option of another kind shares: the agent could not tell them apart.
+    const options = pending.params.options;
+    const instead = 'You can tell the agent what to do instead.';
+    const oneTime = options.find(o => o.kind === (decision === 'allow' ? 'allow_once' : 'reject_once'));
+    const ambiguous = !!oneTime && options.some(o => o.kind !== oneTime.kind && o.optionId === oneTime.optionId);
+
+    if (oneTime && !ambiguous) {
+      pending.resolve({ outcome: { outcome: 'selected', optionId: oneTime.optionId } });
+      this.emit('system', decision === 'allow'
+        ? `Approved tool execution.`
+        : `Denied. That request didn't run. ${instead}`, noticeContext);
+      return { status: decision === 'allow' ? 'allowed' : 'denied' };
+    }
+
+    pending.resolve({ outcome: { outcome: 'cancelled' } });
     if (decision === 'allow') {
-      const allowOption = (['allow_once', 'allow_always'] as acp.PermissionOptionKind[])
-        .map(kind => pending.params.options.find(o => o.kind === kind))
-        .find(Boolean);
-      if (allowOption) {
-        pending.resolve({ outcome: { outcome: 'selected', optionId: allowOption.optionId } });
-        this.emit('system', `Approved tool execution.`);
-        return;
-      }
+      const permanentOnly = options.some(o => o.kind === 'allow_always');
+      const text = ambiguous
+        ? `Not run: the agent gave its one-time permission the same id as a different option, so the request was cancelled. ${instead}`
+        : permanentOnly
+          ? `Not run: the agent only offered a permanent permission, and Allow covers one request. ${instead}`
+          : `Not run: the agent did not offer a one-time permission. ${instead}`;
+      this.emit('system', text, noticeContext);
+      return { status: 'not-run', text };
     }
-
-    const rejectOption = (['reject_once', 'reject_always'] as acp.PermissionOptionKind[])
-      .map(kind => pending.params.options.find(o => o.kind === kind))
-      .find(Boolean);
-    if (rejectOption) {
-      pending.resolve({ outcome: { outcome: 'selected', optionId: rejectOption.optionId } });
-    } else {
-      pending.resolve({ outcome: { outcome: 'cancelled' } });
-    }
-    this.emit('system', `Denied tool execution.`);
+    this.emit('system', ambiguous
+      ? `Denied: the agent gave its one-time No the same id as a different option, so the request was cancelled and didn't run. ${instead}`
+      : `Denied: the agent offered no one-time No, so the request was cancelled and didn't run. ${instead}`, noticeContext);
+    return { status: 'denied' };
   }
 
-  private async shutdownTransport(transport: AcpTransport, sessionId: string | null): Promise<void> {
-    if (sessionId) {
-      await Promise.race([
-        transport.connection.cancel({ sessionId }).catch(() => {}),
-        new Promise<void>((resolve) => setTimeout(resolve, 250)),
-      ]);
+  /** Answers a pending form elicitation once, removing it before resolving. */
+  public respondToQuestion(requestId: string, response: acp.CreateElicitationResponse): boolean {
+    const pending = this.pendingQuestions.get(requestId);
+    if (!pending) return false;
+    this.pendingQuestions.delete(requestId);
+    pending.cleanup?.();
+    pending.resolve(response);
+    return true;
+  }
+
+  private hasProcessExited(child: ChildProcess): boolean {
+    return child.exitCode != null || (child as { signalCode?: string | null }).signalCode != null;
+  }
+
+  private pruneExitedProcesses(): void {
+    for (const child of this.liveProcesses) {
+      if (this.hasProcessExited(child)) {
+        this.liveProcesses.delete(child);
+      }
     }
-    transport.process.stdin?.end();
-    void transport.connection.close().catch(() => {});
-    const forceKill = setTimeout(
-      () => killTree(transport.process, { detached: process.platform !== 'win32', gracePeriodMs: 250 }),
-      500,
-    );
-    forceKill.unref?.();
+  }
+
+  private closeTransportResources(transport: AcpTransport): void {
+    try {
+      transport.process.stdin?.end();
+    } catch {}
+    try {
+      void Promise.resolve(transport.connection.close()).catch(() => {});
+    } catch {}
+  }
+
+  private shutdownProcesses(
+    transport: AcpTransport | null,
+    sessionId: string | null,
+    targets: Set<ChildProcess>,
+    stopGeneration: number,
+  ): Promise<void> {
+    if (targets.size === 0) {
+      if (transport) this.closeTransportResources(transport);
+      return Promise.resolve();
+    }
+
+    let settled = false;
+    let forceKill: ReturnType<typeof setTimeout> | undefined;
+    let exitTimeout: ReturnType<typeof setTimeout> | undefined;
+
+    return new Promise<void>((resolve) => {
+      const cleanup = () => {
+        this.processExitWaiters.delete(checkDone);
+        if (forceKill) clearTimeout(forceKill);
+        if (exitTimeout) clearTimeout(exitTimeout);
+      };
+
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve();
+      };
+
+      const hasPendingTargets = () => {
+        this.pruneExitedProcesses();
+        for (const proc of targets) {
+          if (this.liveProcesses.has(proc)) return true;
+        }
+        return false;
+      };
+
+      const checkDone = () => {
+        if (!hasPendingTargets()) finish();
+      };
+
+      this.processExitWaiters.add(checkDone);
+
+      exitTimeout = setTimeout(() => {
+        if (settled) return;
+        const stillCurrentShutdown = this.generation === stopGeneration && this.stopped;
+        if (stillCurrentShutdown && this.listenerCount('error') > 0) {
+          this.emit(
+            'error',
+            new Error(`${this.options.label} ACP process did not stop within ${STOP_WAIT_TIMEOUT_MS}ms.`),
+          );
+        }
+        finish();
+      }, STOP_WAIT_TIMEOUT_MS);
+      exitTimeout.unref?.();
+
+      void (async () => {
+        if (transport) {
+          if (sessionId) {
+            let cancelTimer: ReturnType<typeof setTimeout> | undefined;
+            const cancelPromise = (() => {
+              try {
+                return Promise.resolve(transport.connection.cancel({ sessionId })).catch(() => {});
+              } catch {
+                return Promise.resolve();
+              }
+            })();
+            await Promise.race([
+              cancelPromise,
+              new Promise<void>((r) => {
+                cancelTimer = setTimeout(r, 250);
+                cancelTimer.unref?.();
+              }),
+            ]).finally(() => {
+              if (cancelTimer) clearTimeout(cancelTimer);
+            });
+          }
+          this.closeTransportResources(transport);
+        }
+        if (settled) return;
+        forceKill = setTimeout(() => {
+          this.pruneExitedProcesses();
+          for (const proc of targets) {
+            if (this.liveProcesses.has(proc)) {
+              killTree(proc, { detached: process.platform !== 'win32', gracePeriodMs: 250 });
+            }
+          }
+        }, 500);
+        forceKill.unref?.();
+      })();
+    });
   }
 }

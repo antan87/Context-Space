@@ -1,7 +1,31 @@
 import * as acp from '@agentclientprotocol/sdk';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { Readable, Writable } from 'node:stream';
+import { setTimeout as wait } from 'node:timers/promises';
 
 const SESSION_ID = '123e4567-e89b-12d3-a456-426614174000';
+const profileIndex = process.argv.indexOf('--profile');
+const profile = profileIndex < 0 ? null : JSON.parse(readFileSync(process.argv[profileIndex + 1], 'utf8'));
+let currentModeId = profile?.modes[0].id;
+const modes = () => profile && !process.argv.includes('--no-modes')
+  ? { currentModeId, availableModes: profile.modes }
+  : undefined;
+let sessionDelivery;
+let model = profile?.initialModel ?? 'default';
+let cancelled = false;
+let nextModelChange;
+let releaseModelAcknowledgement;
+const configOptions = (currentValue = model) => [{
+  id: 'model', category: 'model', type: 'select', name: 'Model', currentValue,
+  options: profile.modelOptions,
+}];
+const update = (client, payload) => client.notify(acp.methods.client.session.update, {
+  sessionId: SESSION_ID, update: payload,
+});
+const reply = (client, text) => update(client, {
+  sessionUpdate: 'agent_message_chunk', content: { type: 'text', text },
+});
 const stream = acp.ndJsonStream(
   Writable.toWeb(process.stdout),
   Readable.toWeb(process.stdin),
@@ -12,19 +36,488 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
     protocolVersion: params.protocolVersion,
     agentCapabilities: { loadSession: true },
   }))
-  .onRequest(acp.methods.agent.session.new, () => ({ sessionId: SESSION_ID }))
-  .onRequest(acp.methods.agent.session.load, () => ({}))
+  .onRequest(acp.methods.agent.session.new, async ({ client, params }) => {
+    if (process.argv.includes('--signed-out')) throw new acp.RequestError(-32000, 'Authentication required');
+    if (!profile) return { sessionId: SESSION_ID };
+    sessionDelivery = { operation: 'new', ...params };
+    await update(client, {
+      sessionUpdate: 'available_commands_update',
+      availableCommands: profile.commands,
+    });
+    if (process.argv.includes('--report-alternate-mode-on-start')) {
+      await update(client, { sessionUpdate: 'current_mode_update', currentModeId: profile.alternateModeId });
+      const response = { sessionId: SESSION_ID, configOptions: configOptions(), modes: modes() };
+      currentModeId = profile.alternateModeId;
+      return response;
+    }
+    return { sessionId: SESSION_ID, configOptions: configOptions(), modes: modes() };
+  })
+  .onRequest(acp.methods.agent.session.setMode, ({ params }) => {
+    if (params.sessionId !== SESSION_ID || !profile?.modes.some(({ id }) => id === params.modeId)) {
+      throw acp.RequestError.invalidParams();
+    }
+    currentModeId = params.modeId;
+    return {};
+  })
+  .onRequest(acp.methods.agent.session.setConfigOption, async ({ params, client }) => {
+    const outcome = nextModelChange;
+    nextModelChange = undefined;
+    if (outcome === 'reject' || outcome === 'reject-after-acknowledgement') {
+      await update(client, { sessionUpdate: 'config_option_update', configOptions: configOptions(params.value) });
+      if (outcome === 'reject-after-acknowledgement') {
+        releaseModelAcknowledgement();
+        releaseModelAcknowledgement = undefined;
+        // Queue the original successful response before rejecting the retry.
+        await wait(0);
+      } else {
+        await wait(500);
+      }
+      throw acp.RequestError.invalidParams();
+    }
+    if (outcome === 'timeout') return new Promise(() => {});
+    if (outcome === 'keep') return { configOptions: configOptions() };
+    model = params.value;
+    const acknowledgement = { configOptions: configOptions() };
+    if (outcome === 'late') {
+      await new Promise((resolve) => { releaseModelAcknowledgement = resolve; });
+    }
+    return acknowledgement;
+  })
+  .onRequest(acp.methods.agent.session.load, ({ params }) => {
+    if (process.argv.includes('--session-missing')) throw new acp.RequestError(-32002, 'Session not found');
+    sessionDelivery = { operation: 'load', ...params };
+    return profile ? { modes: modes() } : {};
+  })
   .onRequest(acp.methods.agent.session.prompt, async ({ params, client }) => {
+    if (profile) {
+      cancelled = false;
+      const prompt = params.prompt[0]?.text;
+      if (profile.quotaReply && (prompt === 'Report quota' || prompt === 'Discuss quota')) {
+        await reply(client, profile.quotaReply.slice(0, 11));
+        await wait(100);
+        await reply(client, profile.quotaReply.slice(11));
+        if (prompt === 'Discuss quota') await reply(client, ' is a message the CLI can return.');
+        return { stopReason: 'end_turn' };
+      }
+      if (prompt === 'Report session delivery') {
+        await reply(client, JSON.stringify({
+          ...sessionDelivery,
+          pid: process.pid,
+          harness: process.env.CTXSPACE_HARNESS,
+          role: process.env.CTXSPACE_MCP_ROLE_CEILING,
+          codexConfig: process.env.CODEX_CONFIG,
+        }));
+        return { stopReason: 'end_turn' };
+      }
+      if (prompt === 'Report Auto mode' || prompt === 'Report an unlisted mode') {
+        currentModeId = prompt === 'Report Auto mode' ? profile.alternateModeId : 'unlisted';
+        await update(client, { sessionUpdate: 'current_mode_update', currentModeId });
+        await reply(client, 'Mode update sent.');
+        return { stopReason: 'end_turn' };
+      }
+      if (prompt === 'Withdraw permission') {
+        const controller = new AbortController();
+        let timer;
+        const withdrawal = new Promise((resolve) => {
+          timer = setTimeout(() => {
+            controller.abort();
+            resolve();
+          }, 600);
+        });
+        try {
+          const permission = client.request(acp.methods.client.session.requestPermission, {
+            sessionId: SESSION_ID,
+            toolCall: { toolCallId: 'withdraw', kind: 'execute', title: 'Bash', rawInput: { command: 'npm test -- draft.test.ts' } },
+            options: [{ optionId: 'once', kind: 'allow_once', name: 'Allow once' }],
+          }, { cancellationSignal: controller.signal });
+          await Promise.race([permission, withdrawal]);
+        } finally {
+          clearTimeout(timer);
+        }
+        await reply(client, 'Continuing without permission.');
+        await wait(1000);
+        return { stopReason: cancelled ? 'cancelled' : 'end_turn' };
+      }
+      if (prompt === 'Delay next model acknowledgement') {
+        nextModelChange = 'late';
+        await reply(client, 'Model change fixture ready.');
+        return { stopReason: 'end_turn' };
+      }
+      if (prompt === 'Reject retry after releasing model acknowledgement') {
+        nextModelChange = 'reject-after-acknowledgement';
+        await reply(client, 'Model retry fixture ready.');
+        return { stopReason: 'end_turn' };
+      }
+      if (prompt === 'Release model acknowledgement') {
+        if (!releaseModelAcknowledgement) throw acp.RequestError.invalidParams();
+        releaseModelAcknowledgement();
+        releaseModelAcknowledgement = undefined;
+        // Let the ACP handler queue its response before reporting release.
+        await wait(0);
+        await reply(client, 'Model acknowledgement released.');
+        return { stopReason: 'end_turn' };
+      }
+      if (prompt === 'Reject next model change' || prompt === 'Time out next model change'
+        || prompt === 'Keep current model on next change') {
+        nextModelChange = prompt === 'Reject next model change' ? 'reject'
+          : prompt === 'Time out next model change' ? 'timeout' : 'keep';
+        await reply(client, 'Model change fixture ready.');
+        return { stopReason: 'end_turn' };
+      }
+      if (prompt === 'Report zero usage') {
+        await update(client, { sessionUpdate: 'usage_update', used: 0, size: 10000 });
+        await reply(client, 'Reported zero usage.');
+        return { stopReason: 'end_turn' };
+      }
+      if (prompt?.includes('ask withdraw')) {
+        const controller = new AbortController();
+        let timer;
+        const timeoutPromise = new Promise((resolve) => {
+          timer = setTimeout(() => {
+            controller.abort();
+            resolve(null);
+          }, 600);
+        });
+        const requestPromise = client.request(acp.methods.client.elicitation.create, {
+          mode: 'form',
+          sessionId: SESSION_ID,
+          message: 'Confirm the optional cleanup?',
+          requestedSchema: {
+            type: 'object',
+            properties: {
+              cleanup: {
+                type: 'string',
+                oneOf: [
+                  { const: 'yes', title: 'Run cleanup' },
+                  { const: 'no', title: 'Skip cleanup' },
+                ],
+              },
+            },
+            required: ['cleanup'],
+          },
+        }, { cancellationSignal: controller.signal });
+        void requestPromise.catch(() => {});
+        const response = await Promise.race([requestPromise, timeoutPromise]);
+        clearTimeout(timer);
+        if (response === null) {
+          await reply(client, 'Continuing without waiting for an answer.');
+          await wait(700);
+          if (cancelled) return { stopReason: 'cancelled' };
+          return { stopReason: 'end_turn' };
+        }
+        if (response.action === 'cancel') {
+          await reply(client, 'Cancelled.');
+          return { stopReason: 'cancelled' };
+        }
+        if (response.action === 'decline') {
+          await reply(client, 'Skipped.');
+          return { stopReason: 'end_turn' };
+        }
+        await reply(client, `You chose ${String(response.content?.cleanup ?? '')}.`);
+        return { stopReason: 'end_turn' };
+      }
+      if (
+        prompt?.includes('ask me')
+        || prompt?.includes('ask a form')
+        || prompt?.includes('ask multi other')
+        || prompt?.includes('ask codex other')
+        || prompt?.includes('ask other')
+        || prompt?.includes('ask secret')
+        || prompt?.includes('ask rules')
+        || prompt?.includes('ask datetime')
+        || prompt?.includes('ask nested')
+      ) {
+        const isSecretPrompt = prompt.includes('ask secret');
+        const elicitation = prompt.includes('ask a form') ? {
+          mode: 'form',
+          sessionId: SESSION_ID,
+          message: 'Configure the test run before I start.',
+          requestedSchema: {
+            type: 'object',
+            properties: {
+              branch: {
+                type: 'string',
+                title: 'Branch name',
+                description: 'Name for the new test branch.',
+              },
+              targets: {
+                type: 'array',
+                title: 'Targets',
+                description: 'Pick one or more environments.',
+                items: {
+                  anyOf: [
+                    { const: 'linux', title: 'Linux' },
+                    { const: 'macos', title: 'macOS' },
+                    { const: 'windows', title: 'Windows' },
+                  ],
+                },
+              },
+            },
+            required: ['branch'],
+          },
+        } : prompt.includes('ask multi other') ? {
+          mode: 'form',
+          sessionId: SESSION_ID,
+          toolCallId: 'ask-multi-other',
+          message: 'Which platforms should we target?',
+          requestedSchema: {
+            type: 'object',
+            properties: {
+              question_0: {
+                type: 'array',
+                title: 'Platforms',
+                items: {
+                  anyOf: [
+                    { const: 'Linux', title: 'Linux' },
+                    { const: 'macOS', title: 'macOS' },
+                    { const: 'Windows', title: 'Windows' },
+                  ],
+                },
+              },
+              question_0_custom: {
+                type: 'string',
+                title: 'Other',
+                description: 'Type your own answer to add to your selection above (optional).',
+              },
+            },
+          },
+        } : prompt.includes('ask codex other') ? {
+          mode: 'form',
+          sessionId: SESSION_ID,
+          toolCallId: 'ask-codex-other',
+          message: 'Codex needs your input to continue.',
+          requestedSchema: {
+            type: 'object',
+            properties: {
+              q1: {
+                title: 'Which database should we migrate first?',
+                description: 'Database',
+                type: 'string',
+                oneOf: [
+                  { const: 'SQLite', title: 'SQLite', description: 'Embedded store' },
+                  { const: 'Postgres', title: 'Postgres' },
+                  {
+                    const: 'None of the above',
+                    title: 'None of the above',
+                    description: 'Provide a different answer in the note field.',
+                  },
+                ],
+                _meta: { codex: { isOther: true, isSecret: false } },
+              },
+              q1_note: {
+                type: 'string',
+                title: 'Additional answer or note',
+                _meta: { codex: { questionId: 'q1', role: 'user_note', isSecret: false } },
+              },
+            },
+            required: ['q1'],
+          },
+        } : prompt.includes('ask secret') ? {
+          mode: 'form',
+          sessionId: SESSION_ID,
+          toolCallId: 'ask-secret',
+          message: 'Codex needs your input to continue.',
+          requestedSchema: {
+            type: 'object',
+            properties: {
+              api_token: {
+                type: 'string',
+                title: 'API token',
+                description: 'Paste the deployment token.',
+                _meta: { codex: { isOther: false, isSecret: true } },
+              },
+            },
+            required: ['api_token'],
+          },
+        } : prompt.includes('ask rules') ? {
+          mode: 'form',
+          sessionId: SESSION_ID,
+          toolCallId: 'ask-rules',
+          message: 'Enter release branch details.',
+          requestedSchema: {
+            type: 'object',
+            properties: {
+              branch: {
+                type: 'string',
+                title: 'Branch name',
+                description: 'Must start with feat/.',
+                pattern: '^feat/.+$',
+                minLength: 3,
+              },
+              contact: {
+                type: 'string',
+                title: 'Contact email',
+                format: 'email',
+              },
+            },
+            required: ['branch', 'contact'],
+          },
+        } : prompt.includes('ask datetime') ? {
+          mode: 'form',
+          sessionId: SESSION_ID,
+          toolCallId: 'ask-datetime',
+          message: 'Schedule the deployment window.',
+          requestedSchema: {
+            type: 'object',
+            properties: {
+              deploy_at: {
+                type: 'string',
+                title: 'Deploy at',
+                format: 'date-time',
+                default: '2026-12-14T15:30:00Z',
+              },
+            },
+            required: ['deploy_at'],
+          },
+        } : prompt.includes('ask other') ? {
+          mode: 'form',
+          sessionId: SESSION_ID,
+          toolCallId: 'ask-other',
+          message: 'Which test runner should I configure?',
+          requestedSchema: {
+            type: 'object',
+            properties: {
+              question_0: {
+                type: 'string',
+                title: 'Test runner',
+                oneOf: [
+                  { const: 'Vitest', title: 'Vitest', description: 'Fast Vite-native runner' },
+                  { const: 'Playwright', title: 'Playwright', description: 'End-to-end browser tests' },
+                ],
+              },
+              question_0_custom: {
+                type: 'string',
+                title: 'Other',
+                description: 'Type your own answer, or add a note to the option you chose above (optional).',
+              },
+            },
+          },
+        } : prompt.includes('ask nested') ? {
+          mode: 'form',
+          sessionId: SESSION_ID,
+          message: 'Provide structured deployment settings.',
+          requestedSchema: {
+            type: 'object',
+            properties: {
+              config: {
+                type: 'object',
+                title: 'Deployment config',
+                properties: { region: { type: 'string' } },
+              },
+            },
+            required: ['config'],
+          },
+        } : {
+          mode: 'form',
+          sessionId: SESSION_ID,
+          message: 'Which storage backend should we use?',
+          requestedSchema: {
+            type: 'object',
+            properties: {
+              storage: {
+                type: 'string',
+                oneOf: [
+                  { const: 'sqlite', title: 'SQLite' },
+                  { const: 'postgres', title: 'PostgreSQL' },
+                  { const: 'memory', title: 'In-memory' },
+                ],
+              },
+            },
+            required: ['storage'],
+          },
+        };
+        const response = await client.request(acp.methods.client.elicitation.create, elicitation);
+        if (response.action === 'cancel') {
+          await reply(client, 'Cancelled.');
+          return { stopReason: 'cancelled' };
+        }
+        if (response.action === 'decline') {
+          await reply(client, 'Skipped.');
+          return { stopReason: 'end_turn' };
+        }
+        if (isSecretPrompt) {
+          const secret = typeof response.content?.api_token === 'string' ? response.content.api_token : '';
+          await reply(client, `Secret received (${secret.length} chars).`);
+          return { stopReason: 'end_turn' };
+        }
+        const entries = Object.entries(response.content ?? {});
+        const summary = entries.length === 1
+          ? (Array.isArray(entries[0][1]) ? entries[0][1].join(', ') : String(entries[0][1]))
+          : entries.map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(', ') : String(v)}`).join('; ');
+        await reply(client, `You chose ${summary}.`);
+        return { stopReason: 'end_turn' };
+      }
+      const fileChange = prompt?.includes('change the file');
+      const outsideWorkspace = prompt?.includes('outside the workspace');
+      if (fileChange && !outsideWorkspace && currentModeId === profile.editModeId) {
+        await reply(client, `Workspace edit accepted in ${currentModeId} mode.`);
+        return { stopReason: 'end_turn' };
+      }
+      const sandbox = prompt?.includes('more access');
+      const mcpTool = profile.mcpToolPrompt && prompt?.includes('use the tool');
+      if (fileChange || sandbox || mcpTool || prompt?.includes('run the tests') || prompt?.includes('permanent only')) {
+        const toolCall = fileChange ? {
+          toolCallId: 'edit', kind: 'edit', title: 'Edit files',
+          locations: ['draft.ts', 'draft.test.ts'].map((name) => ({
+            path: outsideWorkspace ? resolve('..', 'outside-workspace', name) : `src/chat/${name}`,
+          })),
+        } : sandbox ? {
+          toolCallId: 'sandbox', kind: 'other', title: 'Additional sandbox permissions',
+          locations: [{ path: '/tmp/draft-cache' }],
+          rawInput: { permissions: { fileSystem: { write: ['/tmp/draft-cache'] }, network: { enabled: true } } },
+        } : mcpTool ? {
+          toolCallId: 'mcp', name: 'mcp__slack__send_message', kind: 'other', title: 'slack: send_message',
+          rawInput: { channel: 'demo', text: 'Draft ready for review' },
+        } : { toolCallId: 'tests', kind: 'execute', title: 'Bash', rawInput: { command: 'npm test -- sleep.test.ts' } };
+        const allow = sandbox ? profile.sandboxAllow : profile.permissionOptions[0];
+        const options = profile.permissionOptions.slice(1);
+        if (!prompt.includes('permanent only')) options.unshift(allow);
+        const { outcome } = await client.request(acp.methods.client.session.requestPermission, {
+          sessionId: SESSION_ID,
+          toolCall,
+          options,
+        });
+        if (outcome.outcome === 'cancelled') return { stopReason: 'cancelled' };
+        await reply(client, outcome.optionId === allow.optionId ? 'It ran.' : 'It did not run.');
+        return { stopReason: 'end_turn' };
+      }
+      await reply(client, 'I found where the draft is saved.');
+      await update(client, {
+        sessionUpdate: 'tool_call', toolCallId: 'draft', title: 'Read the draft store',
+        kind: 'read', status: 'in_progress', locations: [{ path: 'src/chat/draft.ts' }],
+      });
+      await update(client, { sessionUpdate: 'usage_update', used: 1432, size: profile.contextWindow ?? 10000 });
+      if (prompt === 'End the conversation') {
+        await wait(250);
+        process.exit(1);
+      }
+      if (prompt === 'Wait here') {
+        while (!cancelled) await wait(25);
+        return { stopReason: 'cancelled' };
+      }
+      await wait(750);
+      if (cancelled) return { stopReason: 'cancelled' };
+      await update(client, { sessionUpdate: 'tool_call_update', toolCallId: 'draft', status: 'completed' });
+      await reply(client, model === 'fast'
+        ? 'The draft stays with the conversation. I used the selected model.'
+        : 'The draft stays with the conversation.');
+      return { stopReason: 'end_turn' };
+    }
+    const text = params.prompt[0]?.text === 'argv'
+      ? JSON.stringify(process.argv.slice(2))
+      : 'real ACP response';
     await client.notify(acp.methods.client.session.update, {
       sessionId: params.sessionId,
       update: {
         sessionUpdate: 'agent_message_chunk',
-        content: { type: 'text', text: 'real ACP response' },
+        content: { type: 'text', text },
       },
     });
     return { stopReason: 'end_turn' };
   })
-  .onNotification(acp.methods.agent.session.cancel, () => {});
+  .onNotification(acp.methods.agent.session.cancel, () => {
+    if (!process.argv.includes('--ignore-cancel')) cancelled = true;
+  });
 
 const connection = app.connect(stream);
 await connection.closed;

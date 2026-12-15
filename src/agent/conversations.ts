@@ -1,0 +1,474 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import type { AvailableCommand, SessionConfigOption } from '@agentclientprotocol/sdk';
+import { prepareConversationAdapter, type AcpCliAdapter, type AcpActivity, type AcpApprovalRequest, type AcpQuestionRequest } from './AcpCliAdapter.js';
+import { describePermission } from './describe-permission.js';
+import { describeQuestion, formatQuestionAnswer, validateQuestionAnswer } from './describe-question.js';
+import { classifyConversationCommands, readWorkspaceSkillDescriptions } from './conversation-commands.js';
+import type { ConversationPermission, ConversationQuestion, ConversationSnapshot } from './conversation-types.js';
+import { CHAT_HARNESSES, isConversationAgent, type ConversationAgent } from './acp/catalogue.js';
+
+const CANCEL_TIMEOUT = 5_000;
+
+interface Conversation {
+  snapshot: ConversationSnapshot & { agent: ConversationAgent };
+  adapter?: AcpCliAdapter;
+  turn?: Promise<void>;
+  close?: Promise<void>;
+  canReceive?: boolean;
+  modelConfigId?: string;
+  pendingModel?: { configId: string; model: NonNullable<ConversationSnapshot['model']> };
+  failedModelChanges: Map<string, { previous: string; notice: { kind: 'notice'; text: string } }>;
+}
+
+export class ConversationError extends Error {
+  constructor(message: string, readonly status: 400 | 409, readonly field?: string) {
+    super(message);
+  }
+}
+
+export class ModelChangeError extends Error {
+  readonly status = 502;
+}
+
+export class Conversations {
+  private readonly sessions = new Map<string, Conversation>();
+  private readonly listeners = new Map<string, Set<() => void>>();
+  private readonly closing = new Map<Promise<void>, string>();
+  private readonly ending = new Set<string>();
+  private disposed = false;
+
+  constructor(
+    private readonly makeAdapter: (agent: ConversationAgent) => AcpCliAdapter | Promise<AcpCliAdapter> = prepareConversationAdapter,
+    private readonly cancelTimeout = CANCEL_TIMEOUT,
+    private readonly recordsDir?: () => string,
+  ) {}
+
+  get(cwd: string): ConversationSnapshot | null {
+    const live = this.sessions.get(cwd)?.snapshot;
+    if (live) return live;
+    const record = this.recordPath(cwd);
+    if (!record) return null;
+    try {
+      const { id, agent } = JSON.parse(readFileSync(record, 'utf8'));
+      if (typeof id === 'string' && isConversationAgent(agent)) {
+        return { id, agent, agentName: CHAT_HARNESSES[agent].name, status: 'ended',
+          entries: [], commands: null, model: null, modeName: null, memoryTokens: null };
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+    return null;
+  }
+
+  private recordPath(cwd: string): string | undefined {
+    return this.recordsDir && join(this.recordsDir(), createHash('sha256').update(cwd).digest('hex') + '.json');
+  }
+
+  subscribe(cwd: string, listener: () => void): () => void {
+    const listeners = this.listeners.get(cwd) ?? new Set();
+    this.listeners.set(cwd, listeners);
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+      if (!listeners.size) this.listeners.delete(cwd);
+    };
+  }
+
+  private publish(cwd: string): void {
+    for (const listener of this.listeners.get(cwd) ?? []) listener();
+  }
+
+  start(cwd: string, agent: ConversationAgent, previous: string | null): string {
+    if (this.disposed) throw new ConversationError('The app is shutting down.', 409);
+    if (this.ending.has(cwd)) throw new ConversationError('The workspace is closing.', 409);
+    const old = this.sessions.get(cwd);
+    const current = this.get(cwd);
+    if ((current?.id ?? null) !== previous || (current && !['ready', 'ended'].includes(current.status))) {
+      throw new ConversationError('The conversation changed. Wait for it to be ready and try again.', 409);
+    }
+    const session: Conversation = {
+      snapshot: { id: randomUUID(), agent, agentName: CHAT_HARNESSES[agent].name, status: 'starting',
+        entries: [], commands: null, model: null, modeName: null, memoryTokens: null },
+      failedModelChanges: new Map(),
+    };
+    const record = this.recordPath(cwd);
+    if (record) {
+      mkdirSync(dirname(record), { recursive: true, mode: 0o700 });
+      const temporary = record + '.' + session.snapshot.id;
+      writeFileSync(temporary, JSON.stringify({ id: session.snapshot.id, agent }), { mode: 0o600 });
+      renameSync(temporary, record);
+    }
+    this.sessions.set(cwd, session);
+    this.publish(cwd);
+    void this.connect(cwd, session, old);
+    return session.snapshot.id;
+  }
+
+  private async connect(cwd: string, session: Conversation, old?: Conversation): Promise<void> {
+    const view = session.snapshot;
+    const isStarting = () => !this.disposed && view.status === 'starting' && this.sessions.get(cwd) === session;
+    const notify = () => this.publish(cwd);
+    const notice = (text: string) => {
+      view.entries.push({ kind: 'notice', text });
+      notify();
+    };
+
+    try {
+      if (old) await this.close(cwd, old);
+      const skills = await readWorkspaceSkillDescriptions(cwd, view.agent);
+      if (!isStarting()) return;
+      const adapter = await this.makeAdapter(view.agent);
+      if (!isStarting()) return;
+      session.adapter = adapter;
+      session.canReceive = true;
+      adapter.on('connection_error', () => {
+        this.markEnded(session);
+        notify();
+      });
+      adapter.on('error', (error: Error) => notice(error.message));
+      adapter.on('system', (text: string, context?: { approvalRequestId: string }) => {
+        if (!context?.approvalRequestId) notice(text);
+      });
+      adapter.on('approval_request', ({ requestId, request, earlierTool }: AcpApprovalRequest) => {
+        if (!session.canReceive || view.status !== 'working') {
+          adapter.respondToApproval(requestId, 'deny');
+          return;
+        }
+        view.entries.push({
+          kind: 'permission', requestId, status: 'waiting',
+          ...describePermission(request, earlierTool, CHAT_HARNESSES[view.agent].turnLongAllowIds),
+        });
+        notify();
+      });
+      adapter.on('approval_withdrawn', (requestId: string) => {
+        if (!session.canReceive) return;
+        const entry = view.entries.find((candidate): candidate is ConversationPermission =>
+          candidate.kind === 'permission' && candidate.requestId === requestId && candidate.status === 'waiting');
+        if (!entry) return;
+        entry.status = 'stopped';
+        notify();
+      });
+      adapter.on('question_request', ({ requestId, request }: AcpQuestionRequest) => {
+        if (!session.canReceive || view.status !== 'working') {
+          adapter.respondToQuestion(requestId, { action: 'decline' });
+          return;
+        }
+        view.entries.push({
+          kind: 'question', requestId, status: 'waiting',
+          ...describeQuestion(request),
+        });
+        notify();
+      });
+      adapter.on('question_withdrawn', (requestId: string) => {
+        if (!session.canReceive) return;
+        const entry = view.entries.find((candidate): candidate is ConversationQuestion =>
+          candidate.kind === 'question' && candidate.requestId === requestId && candidate.status === 'waiting');
+        if (!entry) return;
+        entry.status = 'withdrawn';
+        notify();
+      });
+      adapter.on('commands', (commands: AvailableCommand[]) => {
+        if (!session.canReceive) return;
+        view.commands = classifyConversationCommands(commands, view.agent, skills);
+        notify();
+      });
+      adapter.on('config', (options: SessionConfigOption[], lateModelValue?: string) => {
+        if (!session.canReceive) return;
+        const config = options.find((option) => option.type === 'select' && (option.category === 'model' || option.id === 'model'));
+        if (config?.type !== 'select') return;
+        const model = {
+          current: config.currentValue,
+          options: config.options.flatMap((option) => 'options' in option ? option.options : [option])
+            .map(({ value, name }) => ({ value, label: name })),
+        };
+        if (view.status === 'changing-model' && lateModelValue === undefined) {
+          session.pendingModel = { configId: config.id, model };
+          return;
+        }
+        session.modelConfigId = config.id;
+        view.model = model;
+        if (lateModelValue !== undefined) {
+          const failure = session.failedModelChanges.get(lateModelValue);
+          if (failure && model.current !== failure.previous) {
+            const label = model.options.find((option) => option.value === model.current)?.label ?? model.current;
+            failure.notice.text = `Switched to ${label} after all.`;
+          }
+          session.failedModelChanges.delete(lateModelValue);
+        }
+        notify();
+      });
+      adapter.on('memory', (used: number | null) => {
+        if (!session.canReceive) return;
+        view.memoryTokens = used;
+        notify();
+      });
+      adapter.on('mode', (name: string | null) => {
+        if (!session.canReceive) return;
+        view.modeName = name;
+        notify();
+      });
+      adapter.on('message', (text: string) => {
+        if (!session.canReceive || view.status !== 'working') return;
+        const last = view.entries.at(-1);
+        if (last?.kind === 'agent') last.text += text;
+        else view.entries.push({ kind: 'agent', text });
+        notify();
+      });
+      const activities = new Map<string, number>();
+      adapter.on('activity', ({ title, id, status, paths }: AcpActivity) => {
+        if (!session.canReceive || view.status !== 'working') return;
+        // Only tool calls in this turn may update the existing row.
+        const index = activities.get(id) ?? view.entries.length;
+        activities.set(id, index);
+        view.entries[index] = { kind: 'activity', id, title, status, paths };
+        notify();
+      });
+      adapter.on('idle', () => activities.clear());
+      await adapter.start(cwd, undefined, 'workspace-write');
+      if (isStarting()) {
+        view.status = 'ready';
+        notify();
+      }
+    } catch (error) {
+      if (!isStarting()) return;
+      this.markEnded(session);
+      notice(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  private requireReady(cwd: string, id: string): Conversation {
+    const session = this.sessions.get(cwd);
+    if (this.ending.has(cwd) || !session || session.snapshot.id !== id || session.snapshot.status !== 'ready') {
+      throw new ConversationError('The conversation is not ready. Try again when it is ready.', 409);
+    }
+    return session;
+  }
+
+  send(cwd: string, id: string, text: string): void {
+    const session = this.requireReady(cwd, id);
+    const adapter = session.adapter!;
+    const view = session.snapshot;
+    view.status = 'working';
+    view.turnId = randomUUID();
+    view.entries.push({ kind: 'user', text });
+    const replyStart = view.entries.length;
+    this.publish(cwd);
+    const quotaReply = CHAT_HARNESSES[view.agent].quotaReply;
+    const replaceQuotaReply = () => {
+      if (view.status !== 'working') return;
+      const messages = view.entries.slice(replyStart).flatMap((entry, index) =>
+        entry.kind === 'agent' ? [{ index: replyStart + index, text: entry.text }] : []);
+      const notice = quotaReply?.(messages.map(({ text }) => text).join(''));
+      if (!notice) return;
+      const last = messages.pop();
+      if (!last) return;
+      view.entries[last.index] = { kind: 'notice', text: notice };
+      for (const { index } of messages.reverse()) view.entries.splice(index, 1);
+    };
+    if (quotaReply) adapter.once('reply_complete', replaceQuotaReply);
+    session.turn = adapter.send(text).finally(() => {
+      adapter.off('reply_complete', replaceQuotaReply);
+      if (view.status === 'working') {
+        this.finishEntries(view);
+        view.status = 'ready';
+        this.publish(cwd);
+      }
+    });
+  }
+
+  answerPermission(cwd: string, id: string, requestId: string, decision: 'allow' | 'deny'): void {
+    const session = this.sessions.get(cwd);
+    const view = session?.snapshot;
+    const entry = view?.entries.find((entry): entry is ConversationPermission =>
+      entry.kind === 'permission' && entry.requestId === requestId && entry.status === 'waiting');
+    if (this.ending.has(cwd) || view?.id !== id || view.status !== 'working' || !session?.adapter || !entry) {
+      throw new ConversationError('This permission request is no longer waiting for an answer.', 409);
+    }
+    if (decision === 'allow' && entry.unknown) {
+      throw new ConversationError('This permission request does not describe what would be allowed.', 409);
+    }
+    // The adapter removes the request synchronously before settling it.
+    const result = session.adapter.respondToApproval(requestId, decision);
+    if (!result) throw new ConversationError('This permission request is no longer waiting for an answer.', 409);
+    Object.assign(entry, result);
+    this.publish(cwd);
+  }
+
+  answerQuestion(
+    cwd: string,
+    id: string,
+    requestId: string,
+    decision: 'accept' | 'decline',
+    content?: unknown,
+  ): void {
+    const session = this.sessions.get(cwd);
+    const view = session?.snapshot;
+    const entry = view?.entries.find((candidate): candidate is ConversationQuestion =>
+      candidate.kind === 'question' && candidate.requestId === requestId && candidate.status === 'waiting');
+    if (this.ending.has(cwd) || view?.id !== id || view.status !== 'working' || !session?.adapter || !entry) {
+      throw new ConversationError('This question is no longer waiting for an answer.', 409);
+    }
+    if (decision === 'decline') {
+      if (!session.adapter.respondToQuestion(requestId, { action: 'decline' })) {
+        throw new ConversationError('This question is no longer waiting for an answer.', 409);
+      }
+      entry.status = 'skipped';
+      this.publish(cwd);
+      return;
+    }
+    const validated = validateQuestionAnswer(entry, content);
+    if (!validated.ok) throw new ConversationError(validated.error, 400, validated.field);
+    if (!session.adapter.respondToQuestion(requestId, { action: 'accept', content: validated.content })) {
+      throw new ConversationError('This question is no longer waiting for an answer.', 409);
+    }
+    entry.status = 'answered';
+    entry.answer = formatQuestionAnswer(entry, validated.content);
+    this.publish(cwd);
+  }
+
+  async changeModel(cwd: string, id: string, value: string): Promise<void> {
+    const session = this.requireReady(cwd, id);
+    const view = session.snapshot;
+    const previous = view.model;
+    const choice = previous?.options.find((option) => option.value === value);
+    if (!session.modelConfigId || !previous || !choice) {
+      throw new ConversationError('Choose a model reported by the agent.', 400);
+    }
+    view.status = 'changing-model';
+    this.publish(cwd);
+    try {
+      await session.adapter!.setConfigOption(session.modelConfigId, value);
+      session.failedModelChanges.clear();
+      // Config updates can arrive before ACP acknowledges the request.
+      if (view.status === 'changing-model' && session.pendingModel) {
+        session.modelConfigId = session.pendingModel.configId;
+        view.model = session.pendingModel.model;
+      }
+    } catch (cause) {
+      const current = view.model ?? previous;
+      const currentLabel = current.options.find((option) => option.value === current.current)?.label ?? current.current;
+      if (current.current === value && current.current !== previous.current) {
+        // The original request already reached the selected model and corrected its notice.
+        throw new ModelChangeError(`Couldn't confirm the retry. Still using ${currentLabel}.`, { cause });
+      }
+      const text = `Couldn't switch to ${choice.label}; still using ${currentLabel}.`;
+      const failure = session.failedModelChanges.get(value);
+      // Reuse the notice only while it is still the last line; otherwise the new failure would be out of sight.
+      if (failure && view.entries.at(-1) === failure.notice) {
+        failure.previous = current.current;
+        failure.notice.text = text;
+      } else {
+        const notice = { kind: 'notice', text } as const;
+        session.failedModelChanges.set(value, { previous: current.current, notice });
+        view.entries.push(notice);
+      }
+      throw new ModelChangeError(text, { cause });
+    } finally {
+      delete session.pendingModel;
+      if (view.status === 'changing-model') view.status = 'ready';
+      this.publish(cwd);
+    }
+  }
+
+  async stopTurn(cwd: string, id: string, turnId: string): Promise<void> {
+    const session = this.sessions.get(cwd);
+    if (!session || session.snapshot.id !== id) return;
+    const view = session.snapshot;
+    if (view.status !== 'working' || view.turnId !== turnId) return;
+    view.status = 'stopping';
+    this.stopPermissions(view);
+    this.publish(cwd);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        Promise.all([session.adapter!.cancelTurn(), session.turn]),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('The agent did not finish stopping.')), this.cancelTimeout);
+        }),
+      ]);
+      if (view.status === 'stopping') view.status = 'ready';
+    } catch {
+      try {
+        await this.close(cwd, session);
+        view.entries.push({ kind: 'notice', text: 'The agent did not finish stopping.' });
+      } catch {
+        view.entries.push({ kind: 'notice', text: 'The app could not confirm that the agent stopped. Check the agent process before starting again.' });
+      }
+      this.markEnded(session);
+    } finally {
+      clearTimeout(timer);
+      this.finishEntries(view);
+      this.publish(cwd);
+    }
+  }
+
+  private stopPermissions(view: ConversationSnapshot): void {
+    for (const entry of view.entries) {
+      if ((entry.kind === 'permission' || entry.kind === 'question') && entry.status === 'waiting') {
+        entry.status = 'stopped';
+      }
+    }
+  }
+
+  private finishEntries(view: ConversationSnapshot): void {
+    this.stopPermissions(view);
+    for (const entry of view.entries) {
+      if (entry.kind === 'activity' && (entry.status === 'pending' || entry.status === 'in_progress')) entry.status = 'stopped';
+    }
+  }
+
+  private markEnded(session: Conversation): void {
+    session.canReceive = false;
+    session.snapshot.status = 'ended';
+    this.finishEntries(session.snapshot);
+  }
+
+  async endWorkspace(cwd: string, forget = false): Promise<void> {
+    const session = this.sessions.get(cwd);
+    if (session) {
+      this.markEnded(session);
+      this.publish(cwd);
+      void this.close(cwd, session).catch(() => undefined);
+    }
+    await Promise.all([...this.closing].filter(([, workspace]) => workspace === cwd).map(([close]) => close));
+    if (forget) {
+      const record = this.recordPath(cwd);
+      if (record) rmSync(record, { force: true });
+      this.sessions.delete(cwd);
+      this.publish(cwd);
+    }
+  }
+
+  async whileClosingWorkspace<T>(cwd: string, operation: () => Promise<T>): Promise<T> {
+    if (this.ending.has(cwd)) throw new ConversationError('The workspace is closing.', 409);
+    this.ending.add(cwd);
+    try {
+      return await operation();
+    } finally {
+      this.ending.delete(cwd);
+    }
+  }
+
+  private close(cwd: string, session: Conversation): Promise<void> {
+    if (session.snapshot.status !== 'ended') {
+      this.markEnded(session);
+      if (this.sessions.get(cwd) === session) this.publish(cwd);
+    }
+    if (!session.close) {
+      const close = Promise.resolve().then(() => session.adapter?.stop());
+      this.closing.set(close, cwd);
+      session.close = close.finally(() => this.closing.delete(close));
+    }
+    return session.close;
+  }
+
+  async dispose(): Promise<void> {
+    this.disposed = true;
+    await Promise.allSettled([
+      ...[...this.sessions].map(([cwd, session]) => this.close(cwd, session)),
+      ...this.closing.keys(),
+    ]);
+  }
+}

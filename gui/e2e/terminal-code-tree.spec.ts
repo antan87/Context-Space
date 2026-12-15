@@ -38,14 +38,22 @@ const openReview = async (page: Page) => {
   await page.getByRole('menuitem', { name: /^Review/ }).click();
   await expect(review(page)).toBeVisible();
 };
-// Review is a window laid over both panes (07deb74): the terminal stays mounted under it, so it is covered, not hidden.
-const expectReviewCovers = async (page: Page, pane: Locator) => {
+// The chat now sits beside Review. These checks are about Review over both panes, so they ask for Full width, and bring the chat back before leaving;
+// the side by side layout itself is checked in review-beside-chat.spec.ts.
+const fullWidth = async (page: Page) => {
+  const toggle = review(page).getByTestId('review-chat-toggle');
+  if ((await toggle.getAttribute('aria-label')) === 'Full width') await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-label', 'Show chat');
+};
+const showChat = async (page: Page) => {
+  await review(page).getByTestId('review-chat-toggle').click();
+  await expect(page.getByRole('region', { name: 'CLI Chat', exact: true })).toBeVisible();
+};
+// Beside the chat, not over it: the two boxes share no area.
+const expectReviewBesideChat = async (page: Page, pane: Locator) => {
   const window = (await review(page).boundingBox())!;
-  const covered = (await pane.boundingBox())!;
-  expect(window.x).toBeLessThanOrEqual(covered.x + 1);
-  expect(window.y).toBeLessThanOrEqual(covered.y + 1);
-  expect(window.x + window.width).toBeGreaterThanOrEqual(covered.x + covered.width - 2);
-  expect(window.y + window.height).toBeGreaterThanOrEqual(covered.y + covered.height - 2);
+  const chat = (await pane.boundingBox())!;
+  expect(window.x + window.width <= chat.x + 2 || chat.x + chat.width <= window.x + 2, 'Review and the chat share no area').toBe(true);
 };
 const returnToTerminal = async (page: Page) => {
   await review(page).getByRole('button', { name: /^Back to the (Terminal|Board)$/ }).click();
@@ -68,7 +76,8 @@ test('opens Review from the workspace menu with changed and repository files, th
   // One panel beside the chat, not a second panel inside it.
   await expect(chat.getByRole('region', { name: 'Workspace code' })).toHaveCount(0);
   await expect(review(page)).toBeVisible();
-  await expectReviewCovers(page, chat);
+  await expectReviewBesideChat(page, chat);
+  await fullWidth(page);
   await expect(code.getByRole('tree', { name: 'repo changed files' })).toBeVisible();
   await expect(code.getByRole('treeitem', { name: 'src/nested' })).toHaveAttribute('aria-expanded', 'true');
   await code.getByRole('treeitem', { name: /changed\.ts/ }).click();
@@ -77,6 +86,11 @@ test('opens Review from the workspace menu with changed and repository files, th
   await expect(code.getByRole('tree', { name: 'repo files' }).getByRole('treeitem', { name: /clean\.ts/ })).toBeVisible();
   await code.getByRole('treeitem', { name: /clean\.ts/ }).click();
   await expect(openFileName(page)).toHaveText('src/nested/clean.ts');
+  await showChat(page);
+  // Back first closes the unchanged file and returns to the diff it was opened from; the next Back leaves Review
+  await review(page).getByRole('button', { name: 'Back to the change', exact: true }).click();
+  await expect(review(page)).toBeVisible();
+  await expect(openFileName(page)).toHaveText('src/nested/changed.ts');
   await returnToTerminal(page);
   await expect(chat.getByTestId('terminal-pane')).toBeVisible();
   await expect(page).toHaveURL(/\/workspaces\/feature-x\/board$/);
@@ -536,12 +550,14 @@ test('opens Review by keyboard from the terminal and steps files with Alt+Arrow'
 
   // Alt+Arrow walks the changed files.
   const code = codeSection(page);
+  await fullWidth(page);
   await code.getByRole('treeitem', { name: /alpha\.ts/ }).click();
   await expect(openFileName(page)).toHaveText('src/alpha.ts');
   await page.keyboard.press('Alt+ArrowDown');
   await expect(openFileName(page)).toHaveText('src/beta.ts');
   await page.keyboard.press('Alt+ArrowUp');
   await expect(openFileName(page)).toHaveText('src/alpha.ts');
+  await showChat(page);
   await returnToTerminal(page);
   await expect(pane).toBeVisible();
 });
@@ -624,9 +640,11 @@ test('Review fills both panes and returns to the same terminal share', async ({ 
   const chat = page.getByRole('region', { name: 'CLI Chat', exact: true });
   const before = (await chat.boundingBox())!;
   await openReview(page);
+  await expectReviewBesideChat(page, chat);
+  await fullWidth(page);
   const full = (await review(page).boundingBox())!;
   expect(full.width).toBeGreaterThan(before.width + 200);
-  await expectReviewCovers(page, chat);
+  await showChat(page);
   await returnToTerminal(page);
   expect((await chat.boundingBox())!.width).toBeCloseTo(before.width, 0);
 });

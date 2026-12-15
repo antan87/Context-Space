@@ -10,6 +10,7 @@ import { generateCursorConfig } from './cursor.js';
 import { buildContextContent } from './base.js';
 import { ensureWorkGuidance, WORK_ASSIGNMENT_FILE } from '../core/work-guidance.js';
 import { generateSkills } from './skills-generator.js';
+import { syncWorkspaceWorktreeSkills } from '../core/worktree-skills.js';
 import { resolveResourceLockPath } from '../resources/materializer.js';
 import { deleteWorkspaceFile, readWorkspaceFile, writeWorkspaceFile, workspaceFileExists } from '../core/storage.js';
 import {
@@ -241,6 +242,7 @@ export async function generateContextFiles(
       generatedOutputs.push({ path: output.path, source: resourceCatalog, location: 'local' });
     }
     resourcesRefreshed = true;
+    await syncWorkspaceWorktreeSkills(workspacePath, ctx.feature);
   } finally {
     if (options.instructionsOnly) {
       await writeGenerationLock(workspacePath, generation, generatedOutputs, {

@@ -1,4 +1,4 @@
-import { test, expect } from './fixtures';
+import { test, expect, rememberTerminalChoices } from './fixtures';
 import { planFile } from './planData';
 
 /**
@@ -84,7 +84,7 @@ test('Resume chat and Unpin are reachable by keyboard on the workspace card', as
   expect((await resume.boundingBox())!.height).toBeGreaterThanOrEqual(24);
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(/#\/workspaces\/beta\/chat$/);
-  await expect(page.getByRole('region', { name: 'CLI Chat', exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Conversation', exact: true })).toBeVisible();
 
   const unpin = sidebar(page).getByRole('button', { name: 'Unpin beta' });
   await unpin.focus();
@@ -106,7 +106,7 @@ test('hovering a workspace keeps the next card in place and exposes Resume chat 
   expect((await gamma.boundingBox())!.y).toBe(before);
   await resume.click();
   await expect(page).toHaveURL(/#\/workspaces\/beta\/chat$/);
-  await expect(page.getByRole('region', { name: 'CLI Chat', exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Conversation', exact: true })).toBeVisible();
 });
 
 test('a non-current workspace card fits its content without reserving an action row', async ({ page }) => {
@@ -283,4 +283,15 @@ test('the current card follows the same open tab state at 1100 and 1440', async 
     await expect(resume).toBeInViewport();
     await expect(unpin).toHaveCount(0);
   }
+});
+
+test('Resume chat opens the conversation even when a terminal choice was remembered', async ({ page }) => {
+  await rememberTerminalChoices(page, ['beta']);
+  await page.goto('/#/workspaces/alpha/plan');
+  const resume = sidebar(page).getByRole('button', { name: 'Resume chat for beta' });
+  await resume.focus();
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/#\/workspaces\/beta\/chat$/);
+  await expect(page.getByRole('region', { name: 'Conversation', exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'CLI Chat', exact: true })).toHaveCount(0);
 });

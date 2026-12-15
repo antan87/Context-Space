@@ -1,4 +1,4 @@
-import { test, expect } from './fixtures';
+import { test, expect, chooseTerminal } from './fixtures';
 
 const feature = {
   id: 'review', branchName: 'review', description: 'Review changes', mode: 'worktree',
@@ -11,8 +11,8 @@ test.use({ workspacesData: [feature], workspacesStatusData: {
   review: { id: 'review', branchName: 'review', changedFiles: 1, dirtyRepos: 1, syncStatus: 'up-to-date', runningServices: 0 },
 } });
 
-test('reviews the actual worktree, switches diff mode, and copies Ask AI feedback when no AI is connected', async ({ page, context, baseURL }) => {
-  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(baseURL!).origin });
+for (const startInTerminal of [false, true]) {
+test(`reviews the worktree and keeps the full Ask AI draft from ${startInTerminal ? 'a chosen terminal' : 'the default conversation'}`, async ({ page }) => {
   const json = (body: unknown) => ({ contentType: 'application/json', body: JSON.stringify(body) });
   await page.route('**/api/workspace/review/lifecycle', route => route.fulfill(json({ lifecycle: { steps: [] }, report: null })));
   await page.route('**/api/workspace/review/changes', route => route.fulfill(json({ changes: [{ repoName: 'app', repoPath: feature.repos[0], files: [{ file: 'demo.ts', type: 'modified', additions: 1, deletions: 1 }] }] })));
@@ -20,7 +20,17 @@ test('reviews the actual worktree, switches diff mode, and copies Ask AI feedbac
   await page.route('**/api/workspace/review/changes/diff?*', route => route.fulfill(json({ diff, fileContent: 'export const answer = 2;\n', originalContent: 'export const answer = 1;\n', symbols: [] })));
   await page.route('**/api/terminals/review/status', route => route.fulfill({ json: { available: true, sessions: [], targets: [] } }));
   await page.routeWebSocket('**/ws/terminal', socket => socket.close());
+  let openFeed!: () => void;
+  const feed = new Promise<void>(resolve => { openFeed = resolve; });
+  if (!startInTerminal) await page.route('**/api/workspace/review/conversation', async route => {
+    await feed;
+    await route.fulfill({ contentType: 'text/event-stream', body: 'data: null\n\n' }).catch(() => undefined);
+  });
+  page.once('close', openFeed);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.addInitScript(() => localStorage.setItem('contextspace_chat_layout_v1', JSON.stringify({ hidden: false, percent: 50 })));
   await page.goto('/#/workspaces/review/overview');
+  if (startInTerminal) await chooseTerminal(page);
   await expect(page.getByRole('heading', { level: 1, name: 'review' })).toBeVisible();
   // The one workspace header reports the changes and links to where they are reviewed.
   await page.getByRole('button', { name: 'Workspace actions' }).click();
@@ -29,15 +39,24 @@ test('reviews the actual worktree, switches diff mode, and copies Ask AI feedbac
   await expect(page).toHaveURL(/\/board/);
   const code = page.getByRole('region', { name: 'Review', exact: true });
   await expect(code).toBeVisible();
-  await expect(code.getByRole('button', { name: 'Repo files', exact: true })).toBeVisible();
-  await code.getByRole('treeitem', { name: /demo\.ts/ }).click();
+  const files = code.getByRole('button', { name: 'Repo files', exact: true });
+  await expect(files).toBeVisible();
+  const file = code.getByRole('treeitem', { name: /demo\.ts/ });
+  // Beside the chat the tree may be folded with the only changed file already open; never click Repo files
+  // here, which loads an unmocked tree.
+  const opened = code.getByRole('button', { name: 'app demo.ts', exact: true });
+  await expect(opened.or(file).first()).toBeVisible();
+  if (await file.isVisible()) await file.click();
+  await expect(opened).toBeVisible();
   const diffToolbar = code.getByRole('toolbar', { name: 'Diff' });
   const sideBySide = diffToolbar.getByRole('button', { name: 'Side by side' });
-  await expect(sideBySide).toHaveAttribute('aria-pressed', 'true');
+  // Beside the chat Review may start inline (it picks side by side only when wide); the button flips either way.
+  const start = await sideBySide.getAttribute('aria-pressed');
+  const other = start === 'true' ? 'false' : 'true';
   await sideBySide.click();
-  await expect(sideBySide).toHaveAttribute('aria-pressed', 'false');
+  await expect(sideBySide).toHaveAttribute('aria-pressed', other);
   await sideBySide.click();
-  await expect(sideBySide).toHaveAttribute('aria-pressed', 'true');
+  await expect(sideBySide).toHaveAttribute('aria-pressed', start!);
   // Accepting a change needs a caller that can apply it; the review does not offer it.
   await diffToolbar.getByRole('button', { name: 'More diff options' }).click();
   // Only an open menu can show that the item is absent, and only one that has opened can be closed by Escape.
@@ -49,12 +68,12 @@ test('reviews the actual worktree, switches diff mode, and copies Ask AI feedbac
   await diffToolbar.getByRole('button', { name: 'Ask AI', exact: true }).click();
   await page.getByPlaceholder('e.g. Ensure null safety when calculating vacation debt...').fill('Use answer 3 instead.');
   await page.getByRole('button', { name: 'Send to AI', exact: true }).click();
-  await expect(page.getByRole('region', { name: 'CLI Chat' })).toBeVisible();
-  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain('Use answer 3 instead.');
-  const request = await page.evaluate(() => navigator.clipboard.readText());
-  expect(request).toContain('Use answer 3 instead.');
-  expect(request).toContain('app/demo.ts');
-  expect(request).toContain('+export const answer = 2;');
+  const conversation = page.getByRole('region', { name: 'Conversation', exact: true });
+  await expect(conversation).toBeVisible();
+  await expect(code).toBeHidden();
+  openFeed();
+  const draft = conversation.getByRole('textbox', { name: 'Draft for a new conversation' });
+  await expect(draft).toHaveValue(/app\/demo\.ts[\s\S]*Use answer 3 instead\.[\s\S]*\+export const answer = 2;/);
   const references = await page.evaluate(async () => {
     // Exercise the provider's search against real Monaco text models.
     const monaco = await import('/node_modules/monaco-editor/esm/vs/editor/editor.api.js');
@@ -70,6 +89,7 @@ test('reviews the actual worktree, switches diff mode, and copies Ask AI feedbac
   });
   expect(references).toEqual([1, 20]);
 });
+}
 
 test('opens working-tree markdown rendered from Review and omits the action on code and deleted markdown', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -103,6 +123,8 @@ test('opens working-tree markdown rendered from Review and omits the action on c
   await page.getByRole('button', { name: 'Workspace actions' }).click();
   await page.getByRole('menuitem', { name: /^Review/ }).click();
   const review = page.getByRole('region', { name: 'Review', exact: true });
+  // The chat sits beside Review at this size; this check is about the rendered markdown action, so it asks for Full width first.
+  await review.getByTestId('review-chat-toggle').click();
   const rendered = review.getByRole('button', { name: 'Read rendered' });
   await review.getByRole('treeitem', { name: /demo\.ts/ }).click();
   await expect(rendered).toHaveCount(0);

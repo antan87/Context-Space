@@ -1,3 +1,4 @@
+import { Conversations } from './agent/conversations.js';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 import * as fsSync from 'node:fs';
@@ -953,6 +954,18 @@ describe('Server API Endpoints Unit Tests', () => {
         getProvider.mockRestore();
       }
     });
+
+    it('Astra 2 honors the Claude executable override for desktop transfer', () => {
+      const getProvider = vi.spyOn(ProviderRegistry, 'getProvider').mockReturnValue(undefined);
+      try {
+        const platform = process.platform === 'win32' ? 'win32' : 'darwin';
+        expect(canOfferClaudeDesktopTransfer(platform, 'x64', {
+          PATH: '', CLAUDE_CODE_EXECUTABLE: process.execPath,
+        })).toBe(true);
+      } finally {
+        getProvider.mockRestore();
+      }
+    });
   });
 
   describe('POST /api/workspace/:id/resume', () => {
@@ -1095,6 +1108,7 @@ describe('Server API Endpoints Unit Tests', () => {
     });
 
     it('archives with a report, and answers a blocked archive with 409 and its blockers', async () => {
+      vi.mocked(fs.realpath).mockImplementation(async (candidate) => path.resolve(String(candidate)));
       vi.spyOn(config, 'loadConfig').mockResolvedValue({ workspacesDir: '/mock/workspaces' } as any);
       vi.spyOn(workspace, 'loadFeatureConfig').mockResolvedValue({ id: 'ws', repos: [], assistants: [] } as any);
       const base = {
@@ -1114,7 +1128,30 @@ describe('Server API Endpoints Unit Tests', () => {
 
       const done = await post({ park: true });
       expect(done.status).toBe(200);
-      expect(archive.archiveWorkspace).toHaveBeenLastCalledWith(path.resolve('/mock/workspaces', 'ws'), { park: true, dryRun: false, keepBranches: false, deleteRemoteBranches: false, fetch: undefined });
+      expect(archive.archiveWorkspace).toHaveBeenLastCalledWith(path.resolve('/mock/workspaces', 'ws'), { beforeArchive: expect.any(Function), park: true, dryRun: false, keepBranches: false, deleteRemoteBranches: false, fetch: undefined });
+    });
+
+    it('checks an archive preview without closing the workspace\'s conversation, and closes it for the real archive', async () => {
+      vi.mocked(fs.realpath).mockImplementation(async (candidate) => path.resolve(String(candidate)));
+      vi.spyOn(config, 'loadConfig').mockResolvedValue({ workspacesDir: '/mock/workspaces' } as any);
+      vi.spyOn(workspace, 'loadFeatureConfig').mockResolvedValue({ id: 'ws', repos: [], assistants: [] } as any);
+      const closing = vi.spyOn(Conversations.prototype, 'whileClosingWorkspace');
+      const base = {
+        workspacePath: '/mock/workspaces/ws', workspaceId: 'ws', alreadyArchived: false,
+        repos: [], kept: [], notes: [], errors: [], archived: false, branches: [], ready: true, blockers: [],
+      };
+      vi.mocked(archive.archiveWorkspace)
+        .mockResolvedValueOnce({ ...base, dryRun: true })
+        .mockResolvedValueOnce({ ...base, dryRun: false, archived: true, archivedAt: 'now' });
+      const post = (body: object) => app.request('/api/workspace/ws/archive', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      });
+
+      expect((await post({ dryRun: true })).status).toBe(200);
+      expect(closing).not.toHaveBeenCalled();
+      expect((await post({})).status).toBe(200);
+      expect(closing).toHaveBeenCalledTimes(1);
+      closing.mockRestore();
     });
 
     it('returns 404 for an unknown workspace instead of archiving', async () => {
@@ -2103,6 +2140,25 @@ describe('Server API Endpoints Unit Tests', () => {
       expect(deleteSpy).not.toHaveBeenCalledWith(path.resolve('/mock/workspaces', 'feat', 'foo'));
     });
 
+    it('returns the deleted workspace creation identity only after delete succeeds', async () => {
+      vi.spyOn(config, 'loadConfig').mockResolvedValue({
+        workspacesDir: '/mock/workspaces',
+      } as any);
+      const workspacePath = path.resolve('/mock/workspaces', 'reports');
+      const manifest = { branchName: 'reports', workspacePath, createdAt: '2026-10-01T00:00:00Z' };
+      vi.spyOn(workspace, 'loadWorkspaceManifest').mockResolvedValue(manifest as any);
+      const remove = vi.spyOn(workspace, 'deleteWorkspace')
+        .mockRejectedValueOnce(new Error('Cannot delete this workspace'))
+        .mockResolvedValueOnce(undefined);
+
+      const failed = await app.request('/api/workspace/reports', { method: 'DELETE' });
+      expect(failed.status).toBe(500);
+      expect(await failed.json()).not.toHaveProperty('deletedWorkspace');
+      const deleted = await app.request('/api/workspace/reports', { method: 'DELETE' });
+      expect(await deleted.json()).toEqual({ success: true, deletedWorkspace: manifest });
+      expect(remove).toHaveBeenLastCalledWith(workspacePath);
+    });
+
     it('POST /api/workspace/:id/repo enforces Git-root validation and canonical containment within devDir', async () => {
       vi.spyOn(config, 'loadConfig').mockResolvedValue({
         devDir: '/mock/dev',
@@ -2396,9 +2452,10 @@ describe('Server API Endpoints Unit Tests', () => {
       expect(JSON.stringify(calledArgs)).toContain('Check for timeouts');
     });
 
-    it('uses non-interactive codex exec with the prompt on stdin', async () => {
+    it('Astra 2 uses the resolved Codex command and non-interactive exec with the prompt on stdin', async () => {
+      const executable = '/tools & agents/codex';
       vi.mocked(detectAi.detectAIAssistants).mockResolvedValue([
-        { name: 'codex', displayName: 'OpenAI Codex', detected: true, command: 'codex' }
+        { name: 'codex', displayName: 'OpenAI Codex', detected: true, command: executable }
       ]);
       vi.mocked(execa).mockResolvedValue({
         exitCode: 0,
@@ -2417,9 +2474,32 @@ describe('Server API Endpoints Unit Tests', () => {
         string[],
         { input?: string },
       ];
-      expect(command).toBe('codex');
+      expect(command).toBe(executable);
       expect(args).toEqual(['exec', '--color', 'never', '-']);
       expect(options?.input).toContain('Rules');
+    });
+
+    it('Astra 2 passes a resolved Claude script and the prompt as separate arguments', async () => {
+      const script = '/tools & agents/claude.js';
+      vi.mocked(detectAi.detectAIAssistants).mockResolvedValue([
+        {
+          name: 'claude', displayName: 'Claude Code', detected: true, command: process.execPath,
+          launch: { args: [script], path: '/tools & agents' },
+        },
+      ]);
+      vi.mocked(execa).mockResolvedValue({ exitCode: 0, stdout: 'Review result' } as any);
+
+      const response = await app.request('/api/workflows/templates/test-id/analyze', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content: 'Rules', assistant: 'claude' }),
+      });
+
+      expect(response.status).toBe(200);
+      expect(execa).toHaveBeenCalledWith(
+        process.execPath, [script, '-p', expect.stringContaining('Rules')],
+        expect.objectContaining({ shell: false, env: expect.objectContaining({ PATH: '/tools & agents' }) }),
+      );
     });
 
     describe('POST /api/workspace/suggest-workflow', () => {

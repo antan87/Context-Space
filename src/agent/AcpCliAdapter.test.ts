@@ -1,21 +1,38 @@
 import type * as acp from '@agentclientprotocol/sdk';
 import type { ChildProcess } from 'node:child_process';
+import * as childProcess from 'node:child_process';
 import { EventEmitter } from 'node:events';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it, vi } from 'vitest';
+import { execa } from 'execa';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   AcpCliAdapter,
+  createAcpTransport,
   decideReadOnlyPermission,
   extractAcpUsage,
   isSafeAcpSessionId,
+  type AcpActivity,
+  type AcpCliAdapterOptions,
   type AcpConnection,
+  type AcpHistoryEntry,
   type AcpTransportFactory,
 } from './AcpCliAdapter.js';
 import type { NormalizedUsage, NormalizedRemainingQuota } from '../harness/types.js';
 import { buildCopilotAcpArgs, CopilotAcpAdapter } from './CopilotAcpAdapter.js';
+import { getLocalMcpServerConfig } from './mcp-config.js';
+import { MCP_ROLE_CEILING_CAPABILITY, MCP_ROLE_CEILING_ENV } from '../core/constants.js';
+
+vi.mock('execa', { spy: true });
+vi.mock('node:child_process', { spy: true });
 
 const SESSION_ID = '123e4567-e89b-12d3-a456-426614174000';
+const permission = (toolCallId: string, options: acp.PermissionOption[]): acp.RequestPermissionRequest => ({
+  sessionId: SESSION_ID, toolCall: { toolCallId, kind: 'execute' }, options,
+});
 
 class FakeChild extends EventEmitter {
   stdin = { end: vi.fn() };
@@ -42,7 +59,7 @@ function makeConnection(overrides: Partial<AcpConnection> = {}): AcpConnection {
   };
 }
 
-function makeHarness(connection: AcpConnection) {
+function makeHarness(connection: AcpConnection, options?: Partial<AcpCliAdapterOptions>) {
   const child = new FakeChild();
   let client: acp.Client | undefined;
   const factory: AcpTransportFactory = vi.fn((options) => {
@@ -56,9 +73,256 @@ function makeHarness(connection: AcpConnection) {
     loginCommand: 'copilot login',
     validateSessionId: (id) => id === SESSION_ID,
     transportFactory: factory,
+    ...options,
   });
   return { harness, child, factory, getClient: () => client! };
 }
+
+describe('late model selection responses', () => {
+  it.each(['rejection', 'success after stop'])('ignores a late %s', async (outcome) => {
+    const response = Promise.withResolvers<acp.SetSessionConfigOptionResponse>();
+    const connection = makeConnection({ setConfigOption: () => response.promise });
+    const { harness, child } = makeHarness(connection, { modelSelectionTimeoutMs: 100 });
+    const config = vi.fn();
+    harness.on('config', config);
+    await harness.start('/workspace');
+
+    vi.useFakeTimers();
+    try {
+      const timedOut = expect(harness.setConfigOption('model', 'fast')).rejects.toThrow('timed out');
+      await vi.advanceTimersByTimeAsync(100);
+      await timedOut;
+
+      if (outcome === 'rejection') {
+        response.reject(new Error('Model rejected'));
+      } else {
+        child.exitCode = 0;
+        await harness.stop();
+        response.resolve({ configOptions: [] });
+      }
+      await vi.advanceTimersByTimeAsync(0);
+      expect(config).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+      child.exitCode = 0;
+      await harness.stop();
+    }
+  });
+});
+
+describe('conversation workspace edit mode', () => {
+  function makeSession(
+    agent: string,
+    currentModeId?: string,
+    targets: string[] = ['acceptEdits', 'workspace-write'],
+    acceptWorkspaceEdits = true,
+  ) {
+    const modes = currentModeId === undefined ? undefined : {
+      currentModeId,
+      availableModes: [...new Set([currentModeId, ...targets])].map((id) => ({
+        id, name: id, description: id,
+      })),
+    };
+    const setSessionMode = vi.fn().mockResolvedValue({});
+    const overrides = {
+      newSession: vi.fn().mockResolvedValue({ sessionId: SESSION_ID, modes }),
+      loadSession: vi.fn().mockResolvedValue({ modes }),
+      setSessionMode,
+    };
+    const connection = makeConnection(overrides);
+    const options = { harness: agent, label: agent === 'claude' ? 'Claude' : 'Codex', acceptWorkspaceEdits };
+    const { harness, child, getClient } = makeHarness(connection, options);
+    const session = vi.fn();
+    const system = vi.fn();
+    harness.on('session', session);
+    harness.on('system', system);
+    return { harness, child, getClient, connection, setSessionMode, session, system };
+  }
+
+  it.each([
+    ['claude', 'default', 'acceptEdits'],
+    ['codex', 'read-only', 'workspace-write'],
+  ])('switches %s from %s to %s before announcing a new session', async (agent, from, to) => {
+    const { harness, setSessionMode, session } = makeSession(agent, from, [to]);
+    await harness.start('C:\\workspace', undefined, 'workspace-write');
+    expect(setSessionMode).toHaveBeenCalledExactlyOnceWith({ sessionId: SESSION_ID, modeId: to });
+    expect(setSessionMode).toHaveBeenCalledBefore(session);
+    expect(session).toHaveBeenCalledExactlyOnceWith(SESSION_ID);
+  });
+
+  it.each([
+    ['claude', 'plan'],
+    ['claude', 'auto'],
+    ['claude', 'bypassPermissions'],
+    ['claude', 'acceptEdits'],
+    ['codex', 'agent'],
+    ['codex', 'agent-full-access'],
+    ['codex', 'workspace-write'],
+    ['other', 'default'],
+    ['claude', 'read-only'],
+    ['codex', 'default'],
+    ['claude', undefined],
+  ])('does not request a mode change for %s in %s', async (agent, currentModeId) => {
+    const { harness, setSessionMode, session } = makeSession(agent, currentModeId);
+    await harness.start('C:\\workspace', undefined, 'workspace-write');
+    expect(setSessionMode).not.toHaveBeenCalled();
+    expect(session).toHaveBeenCalledExactlyOnceWith(SESSION_ID);
+  });
+
+  it('does not request a mode that the agent did not offer', async () => {
+    const { harness, setSessionMode } = makeSession('codex', 'read-only', ['agent']);
+    await harness.start('C:\\workspace', undefined, 'workspace-write');
+    expect(setSessionMode).not.toHaveBeenCalled();
+  });
+
+  it('does not request a mode change for a non-conversation adapter', async () => {
+    const { harness, setSessionMode } = makeSession('claude', 'default', ['acceptEdits'], false);
+    await harness.start('C:\\workspace', undefined, 'workspace-write');
+    expect(setSessionMode).not.toHaveBeenCalled();
+  });
+
+  it('switches the mode reported by a resumed session', async () => {
+    const { harness, connection, setSessionMode, session } = makeSession('claude', 'default', ['acceptEdits']);
+    await harness.start('C:\\workspace', { id: SESSION_ID, resume: true }, 'workspace-write');
+    expect(connection.loadSession).toHaveBeenCalledOnce();
+    expect(connection.newSession).not.toHaveBeenCalled();
+    expect(setSessionMode).toHaveBeenCalledExactlyOnceWith({ sessionId: SESSION_ID, modeId: 'acceptEdits' });
+    expect(setSessionMode).toHaveBeenCalledBefore(session);
+  });
+
+  it.each(['rejection', 'timeout'])('starts and accepts prompts after a mode change %s', async (failure) => {
+    vi.useFakeTimers();
+    try {
+      const { harness, getClient, connection, setSessionMode, session, system } = makeSession('claude', 'default', ['acceptEdits']);
+      if (failure === 'rejection') setSessionMode.mockRejectedValue(new Error('Mode denied'));
+      else setSessionMode.mockImplementation(() => new Promise(() => {}));
+      const permission = vi.fn(({ requestId }) => harness.respondToApproval(requestId, 'deny'));
+      harness.on('approval_request', permission);
+      vi.mocked(connection.prompt).mockImplementation(async () => {
+        expect(await getClient().requestPermission({
+          sessionId: SESSION_ID,
+          toolCall: { toolCallId: 'edit', kind: 'edit' },
+          options: [{ optionId: 'deny', name: 'Deny', kind: 'reject_once' }],
+        })).toEqual({ outcome: { outcome: 'selected', optionId: 'deny' } });
+        await getClient().sessionUpdate({
+          sessionId: SESSION_ID,
+          update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Edit skipped.' } },
+        });
+        return { stopReason: 'end_turn' };
+      });
+
+      const start = harness.start('C:\\workspace', undefined, 'workspace-write');
+      await vi.advanceTimersByTimeAsync(0);
+      if (failure === 'timeout') {
+        expect(session).not.toHaveBeenCalled();
+        await vi.advanceTimersToNextTimerAsync();
+      }
+      await start;
+      expect(setSessionMode).toHaveBeenCalledOnce();
+      expect(system).toHaveBeenCalledExactlyOnceWith('Could not switch Claude to accept workspace edits.');
+      expect(session).toHaveBeenCalledExactlyOnceWith(SESSION_ID);
+      await harness.send('Edit a file');
+      expect(permission).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(['config update first', 'acknowledgement first'] as const)(
+    'reports a late workspace edit switch with the %s',
+    async (order) => {
+      vi.useFakeTimers();
+      const { harness, child, getClient, connection, setSessionMode, system } = makeSession('claude', 'default', ['acceptEdits']);
+      const acknowledgement = Promise.withResolvers<acp.SetSessionModeResponse>();
+      setSessionMode.mockReturnValue(acknowledgement.promise);
+      vi.mocked(connection.prompt).mockImplementation(async () => {
+        await getClient().sessionUpdate({
+          sessionId: SESSION_ID,
+          update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Done' } },
+        });
+        return { stopReason: 'end_turn' };
+      });
+      const mode = vi.fn();
+      harness.on('mode', mode);
+      const reportMode = () => getClient().sessionUpdate({
+        sessionId: SESSION_ID,
+        update: {
+          sessionUpdate: 'config_option_update',
+          configOptions: [{
+            id: 'permission-mode', type: 'select', category: 'mode', name: 'Permission mode',
+            currentValue: 'acceptEdits',
+            options: [{ value: 'acceptEdits', name: 'Accept edits' }],
+          }],
+        },
+      });
+      const acknowledge = async () => {
+        acknowledgement.resolve({});
+        await vi.advanceTimersByTimeAsync(0);
+      };
+      try {
+        const start = harness.start('/workspace', undefined, 'workspace-write');
+        await vi.advanceTimersByTimeAsync(10_000);
+        await start;
+        expect(mode).toHaveBeenLastCalledWith('default');
+        expect(system).toHaveBeenCalledExactlyOnceWith('Could not switch Claude to accept workspace edits.');
+
+        if (order === 'config update first') await reportMode();
+        else await acknowledge();
+        expect.soft(mode).toHaveBeenLastCalledWith('acceptEdits');
+
+        if (order === 'config update first') await acknowledge();
+        else await reportMode();
+        await harness.send('Keep working');
+        expect.soft(mode).toHaveBeenLastCalledWith('acceptEdits');
+        expect(system.mock.calls).toEqual([
+          ['Could not switch Claude to accept workspace edits.'],
+          ['Claude switched to accept workspace edits after all.'],
+        ]);
+      } finally {
+        vi.useRealTimers();
+        child.exitCode = 0;
+        await harness.stop();
+      }
+    },
+  );
+
+  it.each(['the agent reports Auto', 'the session stops', 'the agent rejects the switch'] as const)(
+    'keeps the mode and failure notice when %s after the switch times out',
+    async (outcome) => {
+      vi.useFakeTimers();
+      const { harness, child, getClient, setSessionMode, system } = makeSession('claude', 'default', ['acceptEdits', 'auto']);
+      const acknowledgement = Promise.withResolvers<acp.SetSessionModeResponse>();
+      setSessionMode.mockReturnValue(acknowledgement.promise);
+      const mode = vi.fn();
+      harness.on('mode', mode);
+      try {
+        const start = harness.start('/workspace', undefined, 'workspace-write');
+        await vi.advanceTimersByTimeAsync(10_000);
+        await start;
+
+        if (outcome === 'the agent reports Auto') {
+          await getClient().sessionUpdate({
+            sessionId: SESSION_ID,
+            update: { sessionUpdate: 'current_mode_update', currentModeId: 'auto' },
+          });
+        } else if (outcome === 'the session stops') {
+          child.exitCode = 0;
+          await harness.stop();
+        }
+        if (outcome === 'the agent rejects the switch') acknowledgement.reject(new Error('Mode denied'));
+        else acknowledgement.resolve({});
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(mode).toHaveBeenLastCalledWith(outcome === 'the agent reports Auto' ? 'auto' : 'default');
+        expect(system).toHaveBeenCalledExactlyOnceWith('Could not switch Claude to accept workspace edits.');
+      } finally {
+        vi.useRealTimers();
+        child.exitCode = 0;
+        await harness.stop();
+      }
+    },
+  );
+});
 
 describe('Copilot ACP profile', () => {
   it('starts stdio ACP with only read/search tools and no remote or MCP surface', () => {
@@ -98,6 +362,182 @@ describe('read-only ACP permissions', () => {
       toolCall: { toolCallId: 'tool', kind: 'edit' },
       options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_always' }],
     })).toEqual({ outcome: { outcome: 'cancelled' } });
+  });
+
+  it.each([
+    ['only permanent rejection', [{ optionId: 'reject', name: 'Always reject', kind: 'reject_always' }]],
+    ['a conflicting id', [...options, { optionId: 'reject', name: 'Always allow', kind: 'allow_always' }]],
+    ['a duplicated id', [...options, options[1]]],
+  ] satisfies [string, acp.PermissionOption[]][])('cancels a listener-free request with %s', async (_label, choices) => {
+    const { harness, getClient } = makeHarness(makeConnection());
+    await harness.start(process.cwd());
+    await expect(getClient().requestPermission(permission('test', choices))).resolves.toEqual({
+      outcome: { outcome: 'cancelled' },
+    });
+  });
+
+  it('uses an unambiguous one-time rejection when an earlier choice has a conflicting id', () => {
+    expect(decideReadOnlyPermission(permission('test', [
+      ...options,
+      { optionId: 'reject', name: 'Always allow', kind: 'allow_always' },
+      { optionId: 'safe', name: 'Reject this time', kind: 'reject_once' },
+    ]))).toEqual({ outcome: { outcome: 'selected', optionId: 'safe' } });
+  });
+
+  it('answers two simultaneous permission requests in reverse order', async () => {
+    const { harness, getClient } = makeHarness(makeConnection());
+    await harness.start(process.cwd());
+    const ids: string[] = [];
+    harness.on('approval_request', ({ requestId }) => ids.push(requestId));
+    const first = getClient().requestPermission(permission('first', options));
+    const second = getClient().requestPermission(permission('second', [
+      { optionId: 'second-allow', name: 'Allow once', kind: 'allow_once' },
+    ]));
+    expect(ids).toHaveLength(2);
+    expect(harness.respondToApproval(ids[1], 'allow')).toEqual({ status: 'allowed' });
+    await expect(second).resolves.toEqual({ outcome: { outcome: 'selected', optionId: 'second-allow' } });
+    expect(harness.respondToApproval(ids[0], 'deny')).toEqual({ status: 'denied' });
+    await expect(first).resolves.toEqual({ outcome: { outcome: 'selected', optionId: 'reject' } });
+    expect(harness.respondToApproval(ids[1], 'allow')).toBeUndefined();
+  });
+});
+
+describe('Antigravity ACP', () => {
+  let home: string;
+  let registry: string;
+
+  beforeEach(() => {
+    home = mkdtempSync(path.join(tmpdir(), 'acp-agy-'));
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('USERPROFILE', home);
+    registry = path.join(home, '.gemini', 'config', 'mcp_config.json');
+    mkdirSync(path.dirname(registry), { recursive: true });
+    vi.mocked(execa).mockResolvedValue({ stdout: '[]' } as Awaited<ReturnType<typeof execa>>);
+  });
+
+  afterEach(() => {
+    vi.mocked(execa).mockReset();
+    vi.unstubAllEnvs();
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  function writeRegistration(ceilingAware: boolean, env?: Record<string, string>, file = registry, name = 'contextspace-mcp') {
+    // A stdio server fixture only responds to MCP initialize. The capability
+    // comes from the child process environment, as in the production server.
+    const script = `
+      const readline = require('node:readline');
+      readline.createInterface({ input: process.stdin }).on('line', line => {
+        const request = JSON.parse(line);
+        if (request.method !== 'initialize') return;
+        const capabilities = ${ceilingAware}
+          ? { experimental: { '${MCP_ROLE_CEILING_CAPABILITY}': { role: process.env.${MCP_ROLE_CEILING_ENV} } } }
+          : {};
+        console.log(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: {
+          capabilities, protocolVersion: request.params.protocolVersion,
+          serverInfo: { name: 'contextspace-mcp', version: 'test' },
+        } }));
+      });
+    `;
+    mkdirSync(path.dirname(file), { recursive: true });
+    // A renamed entry is recognised by the package.json above its entry script.
+    mkdirSync(path.join(home, 'engine', 'dist'), { recursive: true });
+    writeFileSync(path.join(home, 'engine', 'package.json'), JSON.stringify({ name: '@mrpatronz/nexusflow', version: '9.9.9' }));
+    writeFileSync(file, JSON.stringify({
+      // Extra args after -e only reach process.argv; they make a renamed entry
+      // look like a real ContextSpace launch (entry script, then `mcp run`).
+      mcpServers: { [name]: { command: process.execPath, args: ['-e', script, path.join(home, 'engine', 'dist', 'index.js'), 'mcp', 'run'], env } },
+    }));
+  }
+
+  function makeAntigravity(transportFactory?: AcpTransportFactory) {
+    const harness = new AcpCliAdapter({
+      executable: process.execPath,
+      args: [fileURLToPath(new URL('./fixtures/fake-acp-agent.mjs', import.meta.url)), 'acp'],
+      label: 'Antigravity',
+      harness: 'antigravity',
+      transportFactory,
+    });
+    const error = vi.fn();
+    harness.on('error', error);
+    return { harness, error };
+  }
+
+  it.each(['missing registry', 'unrelated server'])('starts a reviewer with no ContextSpace registration (%s) and passes no profile argument', async (scenario) => {
+    if (scenario === 'unrelated server') {
+      writeFileSync(registry, JSON.stringify({ mcpServers: { external: { command: 'external-test-only' } } }));
+    }
+    const { harness, error } = makeAntigravity();
+    const output = vi.fn();
+    harness.on('data', output);
+    try {
+      await harness.start(home);
+      await harness.send('argv');
+      expect(error).not.toHaveBeenCalled();
+      expect(output).toHaveBeenCalledWith('["acp"]');
+    } finally {
+      await harness.stop();
+    }
+  });
+
+  it('starts a reviewer with a ceiling-aware registration', async () => {
+    writeRegistration(true);
+    const connection = makeConnection();
+    const { harness, error } = makeAntigravity(() => ({
+      process: new FakeChild() as unknown as ChildProcess, connection,
+    }));
+    try {
+      await harness.start(home);
+      expect(error).not.toHaveBeenCalled();
+      expect(connection.newSession).toHaveBeenCalledOnce();
+    } finally {
+      await harness.stop();
+    }
+  });
+
+  it.each(['old server', 'ceiling override', 'invalid registry', 'workspace alias', 'plugin server'])(
+    'refuses a reviewer with an unverified registration (%s)',
+    async (issue) => {
+      if (issue === 'old server') writeRegistration(false);
+      if (issue === 'ceiling override') writeRegistration(true, { [MCP_ROLE_CEILING_ENV]: 'developer' });
+      if (issue === 'invalid registry') writeFileSync(registry, '{');
+      if (issue === 'workspace alias') {
+        writeRegistration(false, undefined, path.join(home, '.agents', 'mcp_config.json'), 'alias');
+      }
+      if (issue === 'plugin server') {
+        const plugin = path.join(home, 'plugin');
+        writeRegistration(false, undefined, path.join(plugin, 'mcp_config.json'));
+        vi.mocked(execa).mockResolvedValueOnce({
+          stdout: JSON.stringify([{ enabled: true, path: plugin }]),
+        } as Awaited<ReturnType<typeof execa>>);
+      }
+      const factory = vi.fn();
+      const { harness, error } = makeAntigravity(factory);
+      try {
+        await harness.start(home, { id: SESSION_ID, resume: true });
+        expect(factory).not.toHaveBeenCalled();
+        expect(error).toHaveBeenCalledExactlyOnceWith(new Error(
+          'Antigravity failed: Update ContextSpace and replace its Antigravity MCP registration with the current ctxspace mcp run command, then try the reviewer again.',
+        ));
+      } finally {
+        await harness.stop();
+      }
+    },
+  );
+
+  it('starts a builder with an old registration', async () => {
+    writeRegistration(false);
+    const connection = makeConnection();
+    const { harness, error } = makeAntigravity(() => ({
+      process: new FakeChild() as unknown as ChildProcess, connection,
+    }));
+    try {
+      await harness.start(home, undefined, 'workspace-write');
+      expect(error).not.toHaveBeenCalled();
+      expect(connection.newSession).toHaveBeenCalledOnce();
+      expect(execa).not.toHaveBeenCalled();
+    } finally {
+      await harness.stop();
+    }
   });
 });
 
@@ -147,7 +587,15 @@ describe('AcpCliAdapter', () => {
 
     expect(sessions).toEqual([SESSION_ID]);
     expect(output).toEqual(['Hello from Copilot']);
-    expect(connection.newSession).toHaveBeenCalledWith({ cwd: 'C:\\workspace', mcpServers: [] });
+    expect(connection.newSession).toHaveBeenCalledWith({
+      cwd: 'C:\\workspace',
+      mcpServers: [{
+        name: 'contextspace-session',
+        ...getLocalMcpServerConfig('C:\\workspace', 'review'),
+        env: expect.arrayContaining([{ name: MCP_ROLE_CEILING_ENV, value: 'review' }]),
+      }],
+    });
+    expect(fixture.factory).toHaveBeenCalledWith(expect.objectContaining({ mcpRole: 'review' }));
     expect(connection.prompt).toHaveBeenCalledWith({
       sessionId: SESSION_ID,
       prompt: [{ type: 'text', text: 'Explain this repo' }],
@@ -172,15 +620,20 @@ describe('AcpCliAdapter', () => {
     const output: string[] = [];
     fixture.harness.on('data', (text) => output.push(text));
 
-    const start = fixture.harness.start('C:\\workspace', { id: SESSION_ID, resume: true });
+    const start = fixture.harness.start('C:\\workspace', { id: SESSION_ID, resume: true }, 'workspace-write');
     client = fixture.getClient();
     await start;
 
     expect(connection.loadSession).toHaveBeenCalledWith({
       sessionId: SESSION_ID,
       cwd: 'C:\\workspace',
-      mcpServers: [],
+      mcpServers: [{
+        name: 'contextspace-session',
+        ...getLocalMcpServerConfig('C:\\workspace', 'developer'),
+        env: expect.arrayContaining([{ name: MCP_ROLE_CEILING_ENV, value: 'developer' }]),
+      }],
     });
+    expect(fixture.factory).toHaveBeenCalledWith(expect.objectContaining({ mcpRole: 'developer' }));
     expect(connection.newSession).not.toHaveBeenCalled();
     expect(output).toEqual([]);
   });
@@ -326,6 +779,570 @@ describe('AcpCliAdapter', () => {
     expect(requests[0].tool).toBe('Terminal Command');
     expect(response).toEqual({
       outcome: { outcome: 'selected', optionId: 'opt-allow' },
+    });
+  });
+
+  it('passes the permission payload and finds the earlier activity by tool call id', async () => {
+    let finish!: (response: acp.PromptResponse) => void;
+    const connection = makeConnection({
+      prompt: vi.fn(() => new Promise<acp.PromptResponse>(resolve => { finish = resolve; })),
+    });
+    const { harness, getClient } = makeHarness(connection);
+    await harness.start('C:\\workspace');
+    const sending = harness.send('Look up a document');
+    await vi.waitFor(() => expect(connection.prompt).toHaveBeenCalled());
+
+    const client = getClient();
+    for (const [toolCallId, title] of [['selected', 'docs: lookup'], ['other', 'docs: write']]) {
+      await client.sessionUpdate({
+        sessionId: SESSION_ID,
+        update: { sessionUpdate: 'tool_call', toolCallId, title, kind: 'execute', status: 'pending' },
+      });
+    }
+    const request: acp.RequestPermissionRequest = {
+      sessionId: SESSION_ID,
+      toolCall: { toolCallId: 'selected', kind: 'execute' },
+      options: [{ kind: 'reject_once', optionId: 'decline', name: 'Decline' }],
+      _meta: { is_mcp_tool_approval: true },
+    };
+    const seen = vi.fn(({ requestId }: { requestId: string }) => harness.respondToApproval(requestId, 'deny'));
+    harness.on('approval_request', seen);
+    await client.requestPermission(request);
+    finish({ stopReason: 'end_turn' });
+    await sending;
+
+    expect(seen).toHaveBeenCalledWith(expect.objectContaining({
+      request,
+      earlierTool: expect.objectContaining({ title: 'docs: lookup', kind: 'execute' }),
+    }));
+  });
+
+  describe('a single answer applies to one request only', () => {
+    async function answer(options: acp.PermissionOption[], decision: 'allow' | 'deny') {
+      const { harness, getClient } = makeHarness(makeConnection());
+      await harness.start('C:\\workspace');
+      const system: string[] = [];
+      harness.on('system', (text: string) => system.push(text));
+      harness.on('approval_request', (req) => harness.respondToApproval(req.requestId, decision));
+      const response = await getClient().requestPermission({
+        sessionId: SESSION_ID,
+        options,
+        toolCall: { toolCallId: 'tool', title: 'npm test', kind: 'execute' },
+      });
+      return { response, system };
+    }
+
+    it('never turns Allow into a permanent grant when only allow_always is offered', async () => {
+      const { response, system } = await answer([
+        { optionId: 'always', name: 'Always allow', kind: 'allow_always' },
+        { optionId: 'no', name: 'Reject', kind: 'reject_once' },
+      ], 'allow');
+      expect(response).toEqual({ outcome: { outcome: 'cancelled' } });
+      expect(system.join(' ')).toMatch(/only offered a permanent permission/i);
+    });
+
+    it('picks the one-time option even when it is listed after the permanent one', async () => {
+      const { response } = await answer([
+        { optionId: 'always', name: 'Always allow', kind: 'allow_always' },
+        { optionId: 'once', name: 'Allow once', kind: 'allow_once' },
+      ], 'allow');
+      expect(response).toEqual({ outcome: { outcome: 'selected', optionId: 'once' } });
+    });
+
+    it('never turns Deny into a permanent rule when only reject_always is offered', async () => {
+      const { response } = await answer([
+        { optionId: 'once', name: 'Allow once', kind: 'allow_once' },
+        { optionId: 'never', name: 'Always reject', kind: 'reject_always' },
+      ], 'deny');
+      expect(response).toEqual({ outcome: { outcome: 'cancelled' } });
+    });
+
+    it('denies with the one-time reject option when it is offered', async () => {
+      const { response } = await answer([
+        { optionId: 'never', name: 'Always reject', kind: 'reject_always' },
+        { optionId: 'no', name: 'Reject once', kind: 'reject_once' },
+      ], 'deny');
+      expect(response).toEqual({ outcome: { outcome: 'selected', optionId: 'no' } });
+    });
+
+    it('says so when the agent offers no way to allow at all', async () => {
+      const { response, system } = await answer([
+        { optionId: 'no', name: 'Reject once', kind: 'reject_once' },
+      ], 'allow');
+      expect(response).toEqual({ outcome: { outcome: 'cancelled' } });
+      expect(system.join(' ')).toMatch(/did not offer a one-time permission/i);
+    });
+
+    it('cancels an unanswered request when the agent is stopped, so it cannot be allowed later', async () => {
+      const { harness, getClient } = makeHarness(makeConnection());
+      await harness.start('C:\\workspace');
+      const ids: string[] = [];
+      harness.on('approval_request', (req) => ids.push(req.requestId));
+      const pending = getClient().requestPermission({
+        sessionId: SESSION_ID,
+        options: [{ optionId: 'once', name: 'Allow once', kind: 'allow_once' }],
+        toolCall: { toolCallId: 'tool', title: 'npm test', kind: 'execute' },
+      });
+      await vi.waitFor(() => expect(ids).toHaveLength(1));
+      harness.stop();
+      await expect(pending).resolves.toEqual({ outcome: { outcome: 'cancelled' } });
+      harness.respondToApproval(ids[0], 'allow');
+      await expect(pending).resolves.toEqual({ outcome: { outcome: 'cancelled' } });
+    });
+
+    it('refuses a request that arrives after the agent was stopped, without asking', async () => {
+      const { harness, getClient } = makeHarness(makeConnection());
+      await harness.start('C:\\workspace');
+      const asked: string[] = [];
+      harness.on('approval_request', (req) => {
+        asked.push(req.requestId);
+        harness.respondToApproval(req.requestId, 'allow');
+      });
+      harness.stop();
+      await expect(getClient().requestPermission({
+        sessionId: SESSION_ID,
+        options: [{ optionId: 'once', name: 'Allow once', kind: 'allow_once' }],
+        toolCall: { toolCallId: 'tool', title: 'npm test', kind: 'execute' },
+      })).resolves.toEqual({ outcome: { outcome: 'cancelled' } });
+      expect(asked).toEqual([]);
+    });
+
+    it('cancels an unanswered request when the connection closes, and a late Allow does nothing', async () => {
+      let close!: () => void;
+      const closed = new Promise<void>((resolve) => { close = resolve; });
+      const { harness, getClient } = makeHarness(makeConnection({ closed }));
+      await harness.start('C:\\workspace');
+      const ids: string[] = [];
+      harness.on('approval_request', (req) => ids.push(req.requestId));
+      const pending = getClient().requestPermission({
+        sessionId: SESSION_ID,
+        options: [{ optionId: 'once', name: 'Allow once', kind: 'allow_once' }],
+        toolCall: { toolCallId: 'tool', title: 'npm test', kind: 'execute' },
+      });
+      await vi.waitFor(() => expect(ids).toHaveLength(1));
+      close();
+      await expect(pending).resolves.toEqual({ outcome: { outcome: 'cancelled' } });
+      harness.respondToApproval(ids[0], 'allow');
+      await expect(pending).resolves.toEqual({ outcome: { outcome: 'cancelled' } });
+
+      // A new request after the disconnect is refused without asking.
+      await expect(getClient().requestPermission({
+        sessionId: SESSION_ID,
+        options: [{ optionId: 'once', name: 'Allow once', kind: 'allow_once' }],
+        toolCall: { toolCallId: 'tool', title: 'npm test', kind: 'execute' },
+      })).resolves.toEqual({ outcome: { outcome: 'cancelled' } });
+      expect(ids).toHaveLength(1);
+    });
+
+    it('ignores a failure from an old connection after a restart', async () => {
+      let failOld!: (error: Error) => void;
+      const oldClosed = new Promise<void>((_, reject) => { failOld = reject; });
+      oldClosed.catch(() => {});
+      const connections = [makeConnection({ closed: oldClosed }), makeConnection()];
+      const child = new FakeChild();
+      const harness = new AcpCliAdapter({
+        executable: 'copilot',
+        args: buildCopilotAcpArgs(),
+        label: 'GitHub Copilot CLI',
+        validateSessionId: (id) => id === SESSION_ID,
+        transportFactory: vi.fn(() => ({ process: child as unknown as ChildProcess, connection: connections.shift()! })),
+      });
+      const errors: string[] = [];
+      harness.on('error', (e: unknown) => errors.push(String(e)));
+      await harness.start('C:\\workspace');
+      await harness.start('C:\\workspace');
+      failOld(new Error('old connection broke'));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(errors).toEqual([]);
+    });
+
+    it('uses an answer once and asks again for a repeated request', async () => {
+      const { harness, getClient } = makeHarness(makeConnection());
+      await harness.start('C:\\workspace');
+      const ids: string[] = [];
+      harness.on('approval_request', (req) => ids.push(req.requestId));
+      const request = () => getClient().requestPermission({
+        sessionId: SESSION_ID,
+        options: [{ optionId: 'once', name: 'Allow once', kind: 'allow_once' }],
+        toolCall: { toolCallId: 'tool', title: 'npm test', kind: 'execute' },
+      });
+
+      const first = request();
+      await vi.waitFor(() => expect(ids).toHaveLength(1));
+      const system: string[] = [];
+      harness.on('system', (text: string) => system.push(text));
+      harness.respondToApproval(ids[0], 'allow');
+      harness.respondToApproval(ids[0], 'deny');
+      await expect(first).resolves.toEqual({ outcome: { outcome: 'selected', optionId: 'once' } });
+      expect(system).toEqual(['Approved tool execution.']);
+
+      const second = request();
+      await vi.waitFor(() => expect(ids).toHaveLength(2));
+      expect(ids[1]).not.toBe(ids[0]);
+      harness.respondToApproval(ids[1], 'deny');
+      await expect(second).resolves.toEqual({ outcome: { outcome: 'cancelled' } });
+    });
+  });
+
+  describe('an answer covers one request, on the connection that made it', () => {
+    const NO_MESSAGE_LEFT = /tell the agent what to do instead/i;
+    const askFor = (client: acp.Client, options: acp.PermissionOption[]) => client.requestPermission({
+      sessionId: SESSION_ID,
+      options,
+      toolCall: { toolCallId: 'tool', title: 'npm test', kind: 'execute' },
+    });
+    const ONCE: acp.PermissionOption[] = [
+      { optionId: 'once', name: 'Allow once', kind: 'allow_once' },
+      { optionId: 'no', name: 'Reject once', kind: 'reject_once' },
+    ];
+    async function started() {
+      const made = makeHarness(makeConnection());
+      await made.harness.start('C:\\workspace');
+      const ids: string[] = [];
+      const system: string[] = [];
+      made.harness.on('approval_request', (req) => ids.push(req.requestId));
+      made.harness.on('system', (text: string) => system.push(text));
+      return { ...made, ids, system };
+    }
+    const settled = (promise: Promise<unknown>) => Promise.race([
+      promise.then(() => true),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 20)),
+    ]);
+
+    it('does nothing for a second Deny, or an Allow after a Deny, on the same request', async () => {
+      const { harness, getClient, ids, system } = await started();
+      const pending = askFor(getClient(), ONCE);
+      await vi.waitFor(() => expect(ids).toHaveLength(1));
+      harness.respondToApproval(ids[0], 'deny');
+      harness.respondToApproval(ids[0], 'deny');
+      harness.respondToApproval(ids[0], 'allow');
+      await expect(pending).resolves.toEqual({ outcome: { outcome: 'selected', optionId: 'no' } });
+      expect(system).toEqual(["Denied. That request didn't run. You can tell the agent what to do instead."]);
+    });
+
+    it('gives a request the agent repeats after a Deny a new id, and waits for a new answer', async () => {
+      const { harness, getClient, ids, system } = await started();
+      const first = askFor(getClient(), ONCE);
+      await vi.waitFor(() => expect(ids).toHaveLength(1));
+      harness.respondToApproval(ids[0], 'deny');
+      await first;
+
+      const second = askFor(getClient(), ONCE);
+      await vi.waitFor(() => expect(ids).toHaveLength(2));
+      expect(ids[1]).not.toBe(ids[0]);
+      expect(await settled(second)).toBe(false);
+      harness.respondToApproval(ids[0], 'allow');
+      expect(await settled(second)).toBe(false);
+      expect(system).toHaveLength(1);
+
+      harness.respondToApproval(ids[1], 'allow');
+      await expect(second).resolves.toEqual({ outcome: { outcome: 'selected', optionId: 'once' } });
+    });
+
+    it('ignores an answer for a request of an old connection after a reconnect', async () => {
+      const { harness, getClient, ids, system } = await started();
+      const oldClient = getClient();
+      const oldRequest = askFor(oldClient, ONCE);
+      await vi.waitFor(() => expect(ids).toHaveLength(1));
+
+      await harness.start('C:\\workspace');
+      await expect(oldRequest).resolves.toEqual({ outcome: { outcome: 'cancelled' } });
+      harness.respondToApproval(ids[0], 'allow');
+      harness.respondToApproval(ids[0], 'deny');
+      expect(system).toEqual([]);
+
+      // The old connection can't ask for anything more; the new one asks with a new id.
+      await expect(askFor(oldClient, ONCE)).resolves.toEqual({ outcome: { outcome: 'cancelled' } });
+      expect(ids).toHaveLength(1);
+      const fresh = askFor(getClient(), ONCE);
+      await vi.waitFor(() => expect(ids).toHaveLength(2));
+      expect(ids[1]).not.toBe(ids[0]);
+      harness.respondToApproval(ids[0], 'allow');
+      expect(await settled(fresh)).toBe(false);
+    });
+
+    describe('a request still waiting when the turn ends is cancelled', () => {
+      const endings: Array<[string, (connection: AcpConnection) => Promise<acp.PromptResponse>]> = [
+        ['end_turn', async () => ({ stopReason: 'end_turn' })],
+        ['cancelled', async () => ({ stopReason: 'cancelled' })],
+        ['refusal', async () => ({ stopReason: 'refusal' })],
+        ['an error', async () => { throw new Error('agent crashed'); }],
+      ];
+      it.each(endings)('after %s', async (_name, finish) => {
+        let end!: () => void;
+        const turnEnds = new Promise<void>((resolve) => { end = resolve; });
+        const connection = makeConnection({
+          prompt: vi.fn(async () => { await turnEnds; return finish(connection); }),
+        });
+        const made = makeHarness(connection);
+        await made.harness.start('C:\\workspace');
+        const ids: string[] = [];
+        const system: string[] = [];
+        made.harness.on('approval_request', (req) => ids.push(req.requestId));
+        made.harness.on('system', (text: string) => system.push(text));
+        made.harness.on('error', () => {});
+
+        const turn = made.harness.send('run the tests');
+        const pending = askFor(made.getClient(), ONCE);
+        await vi.waitFor(() => expect(ids).toHaveLength(1));
+        end();
+        await turn;
+
+        await expect(pending).resolves.toEqual({ outcome: { outcome: 'cancelled' } });
+        made.harness.respondToApproval(ids[0], 'allow');
+        expect(system.join(' ')).not.toMatch(/Approved tool execution/);
+        expect(system.join(' ')).not.toMatch(/Denied/);
+      });
+    });
+
+    describe('a turn from before a restart leaves the new turn alone', () => {
+      async function twoTurns() {
+        let endA!: () => void;
+        const turnA = new Promise<void>((resolve) => { endA = resolve; });
+        const connA = makeConnection({ prompt: vi.fn(async () => { await turnA; return { stopReason: 'cancelled' as const }; }) });
+        const connB = makeConnection({ prompt: vi.fn(() => new Promise<acp.PromptResponse>(() => {})) });
+        const childA = new FakeChild();
+        const childB = new FakeChild();
+        const clients: acp.Client[] = [];
+        const made = [
+          { process: childA as unknown as ChildProcess, connection: connA },
+          { process: childB as unknown as ChildProcess, connection: connB },
+        ];
+        const harness = new AcpCliAdapter({
+          executable: 'copilot',
+          args: buildCopilotAcpArgs(),
+          label: 'GitHub Copilot CLI',
+          validateSessionId: (id) => id === SESSION_ID,
+          transportFactory: vi.fn((options) => { clients.push(options.client); return made.shift()!; }),
+        });
+        const ids: string[] = [];
+        const idle: number[] = [];
+        const errors: string[] = [];
+        harness.on('approval_request', (req) => ids.push(req.requestId));
+        harness.on('idle', () => idle.push(1));
+        harness.on('error', (e: unknown) => errors.push(String(e)));
+
+        await harness.start('C:\\workspace');
+        void harness.send('first turn');
+        await vi.waitFor(() => expect(connA.prompt).toHaveBeenCalled());
+        await harness.start('C:\\workspace');
+        void harness.send('second turn');
+        await vi.waitFor(() => expect(connB.prompt).toHaveBeenCalled());
+        idle.length = 0;
+        const pending = askFor(clients[1], ONCE);
+        await vi.waitFor(() => expect(ids).toHaveLength(1));
+        return { harness, connB, childA, endA, pending, ids, idle, errors };
+      }
+
+      it('when the old turn settles: its request stays, no idle, and no third turn gets in', async () => {
+        const { harness, connB, endA, pending, ids, idle } = await twoTurns();
+        endA();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(await settled(pending)).toBe(false);
+        expect(idle).toEqual([]);
+        await harness.send('third turn');
+        expect(connB.prompt).toHaveBeenCalledTimes(1);
+        harness.respondToApproval(ids[0], 'allow');
+        await expect(pending).resolves.toEqual({ outcome: { outcome: 'selected', optionId: 'once' } });
+      });
+
+      it.each(['close', 'error'])("when the old process emits %s: no failure, and its request stays", async (event) => {
+        const { harness, childA, pending, ids, errors } = await twoTurns();
+        childA.emit(event, event === 'close' ? 1 : new Error('old process broke'));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(errors).toEqual([]);
+        expect(await settled(pending)).toBe(false);
+        harness.respondToApproval(ids[0], 'allow');
+        await expect(pending).resolves.toEqual({ outcome: { outcome: 'selected', optionId: 'once' } });
+      });
+    });
+
+    describe('whatever an old connection started ends quietly once it was replaced', () => {
+      function deferred<T>() {
+        let resolve!: (value: T) => void;
+        let reject!: (error: Error) => void;
+        const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+        promise.catch(() => {});
+        return { promise, resolve, reject };
+      }
+      async function replaced(oldStage: 'starting' | 'prompting') {
+        const init = deferred<acp.InitializeResponse>();
+        const promptA = deferred<acp.PromptResponse>();
+        const connA = makeConnection({
+          initialize: vi.fn(() => (oldStage === 'starting' ? init.promise : Promise.resolve({ protocolVersion: 1 } as acp.InitializeResponse))),
+          prompt: vi.fn(() => promptA.promise),
+        });
+        const connB = makeConnection({ prompt: vi.fn(() => new Promise<acp.PromptResponse>(() => {})) });
+        const childA = new FakeChild();
+        const childB = new FakeChild();
+        const clients: acp.Client[] = [];
+        const made = [
+          { process: childA as unknown as ChildProcess, connection: connA },
+          { process: childB as unknown as ChildProcess, connection: connB },
+        ];
+        const harness = new AcpCliAdapter({
+          executable: 'copilot',
+          args: buildCopilotAcpArgs(),
+          label: 'GitHub Copilot CLI',
+          validateSessionId: (id) => id === SESSION_ID,
+          transportFactory: vi.fn((options) => { clients.push(options.client); return made.shift()!; }),
+        });
+        const ids: string[] = [];
+        const errors: string[] = [];
+        const sessions: string[] = [];
+        harness.on('approval_request', (req) => ids.push(req.requestId));
+        harness.on('error', (e: unknown) => errors.push(String(e)));
+        harness.on('session', (id: string) => sessions.push(id));
+
+        const startA = harness.start('C:\\workspace');
+        let queued: Promise<void> | undefined;
+        if (oldStage === 'starting') {
+          await vi.waitFor(() => expect(connA.initialize).toHaveBeenCalled());
+          queued = harness.send('queued on the old connection');
+        } else {
+          await startA;
+          void harness.send('old turn');
+          await vi.waitFor(() => expect(connA.prompt).toHaveBeenCalled());
+        }
+        await harness.start('C:\\workspace');
+        void harness.send('new turn');
+        await vi.waitFor(() => expect(connB.prompt).toHaveBeenCalled());
+        const pending = askFor(clients[1], ONCE);
+        await vi.waitFor(() => expect(ids).toHaveLength(1));
+        const still = async () => {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          expect(await settled(pending)).toBe(false);
+          harness.respondToApproval(ids[0], 'allow');
+          await expect(pending).resolves.toEqual({ outcome: { outcome: 'selected', optionId: 'once' } });
+        };
+        return { harness, clients, init, promptA, connA, connB, childB, errors, sessions, queued, startA, still };
+      }
+
+      it('a send queued on the old connection never reaches the replacement', async () => {
+        const { init, connA, connB, errors, queued, startA, still } = await replaced('starting');
+        init.resolve({ protocolVersion: 1 } as acp.InitializeResponse);
+        await queued;
+        await startA;
+        expect(connA.prompt).not.toHaveBeenCalled();
+        expect(connB.prompt).toHaveBeenCalledTimes(1);
+        expect(connB.prompt).toHaveBeenCalledWith(expect.objectContaining({ prompt: [{ type: 'text', text: 'new turn' }] }));
+        expect(errors).toEqual([]);
+        await still();
+      });
+
+      it('text from the old connection never shows up in the replacement turn', async () => {
+        const { harness, clients, errors, still } = await replaced('prompting');
+        const said: string[] = [];
+        harness.on('data', (text: string) => said.push(text));
+        const chunk = (text: string) => ({ sessionId: SESSION_ID, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } } as acp.SessionNotification);
+        await clients[0].sessionUpdate(chunk('from the old connection'));
+        await clients[1].sessionUpdate(chunk('from the new connection'));
+        expect(said).toEqual(['from the new connection']);
+        expect(errors).toEqual([]);
+        await still();
+      });
+
+      it('an old connection that fails to start does not tear down the replacement', async () => {
+        const { init, childB, errors, sessions, startA, still } = await replaced('starting');
+        init.reject(new Error('ACP connection closed'));
+        await startA;
+        expect(errors).toEqual([]);
+        expect(childB.stdin.end).not.toHaveBeenCalled();
+        await still();
+        // Nor does an old connection that starts fine announce its session over the new one's.
+        expect(sessions).toEqual([SESSION_ID]);
+      });
+
+      it('an old prompt that fails stays quiet while the replacement runs', async () => {
+        const { promptA, errors, still } = await replaced('prompting');
+        promptA.reject(new Error('ACP connection closed'));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(errors).toEqual([]);
+        await still();
+      });
+    });
+
+    describe('missing or odd options', () => {
+      const opt = (kind: acp.PermissionOptionKind, optionId = kind): acp.PermissionOption => ({ optionId, name: kind, kind });
+      const ALWAYS = new Set(['allow_always', 'reject_always']);
+      type Case = [string, acp.PermissionOption[], { allow: string | null; deny: string | null }];
+      const cases: Case[] = [
+        ['no options at all', [], { allow: null, deny: null }],
+        ['only reject_always', [opt('reject_always')], { allow: null, deny: null }],
+        ['only allow_always', [opt('allow_always')], { allow: null, deny: null }],
+        ['both permanent options', [opt('allow_always'), opt('reject_always')], { allow: null, deny: null }],
+        ['only a one-time reject', [opt('reject_once')], { allow: null, deny: 'reject_once' }],
+        ['allow_once and reject_once sharing one id', [opt('allow_once', 'x'), opt('reject_once', 'x')], { allow: null, deny: null }],
+        ['a one-time option sharing its id with a permanent one', [
+          opt('allow_always', 'same-a'), opt('allow_once', 'same-a'), opt('reject_always', 'same-r'), opt('reject_once', 'same-r'),
+        ], { allow: null, deny: null }],
+        ['only a one-time allow', [opt('allow_once')], { allow: 'allow_once', deny: null }],
+        ['reversed order', [opt('reject_always'), opt('allow_always'), opt('reject_once'), opt('allow_once')],
+          { allow: 'allow_once', deny: 'reject_once' }],
+        ['duplicate kinds', [
+          opt('allow_always', 'aa1'), opt('allow_once', 'ao1'), opt('allow_once', 'ao2'), opt('allow_always', 'aa2'),
+          opt('reject_always', 'ra1'), opt('reject_once', 'ro1'), opt('reject_once', 'ro2'), opt('reject_always', 'ra2'),
+        ], { allow: 'ao1', deny: 'ro1' }],
+      ];
+      const decisions = ['allow', 'deny'] as const;
+      const table = cases.flatMap(([name, options, expected]) => decisions.map((decision) => (
+        [name, decision, options, expected[decision]] as const
+      )));
+
+      it.each(table)('%s, answered %s: never a permanent option', async (_name, decision, options, expectedId) => {
+        const { harness, getClient, ids, system } = await started();
+        const pending = askFor(getClient(), options);
+        await vi.waitFor(() => expect(ids).toHaveLength(1));
+        harness.respondToApproval(ids[0], decision);
+        const response = await pending;
+
+        if (expectedId === null) {
+          expect(response).toEqual({ outcome: { outcome: 'cancelled' } });
+        } else {
+          expect(response).toEqual({ outcome: { outcome: 'selected', optionId: expectedId } });
+        }
+        if (response.outcome.outcome === 'selected') {
+          const chosen = options.find((o) => o.optionId === (response.outcome as { optionId: string }).optionId);
+          expect(chosen && ALWAYS.has(chosen.kind)).toBe(false);
+        }
+        expect(system).toHaveLength(1);
+        if (decision === 'deny' || expectedId === null) expect(system[0]).toMatch(NO_MESSAGE_LEFT);
+        if (decision === 'allow' && expectedId === null) expect(system[0]).toMatch(/^Not run: /);
+        if (decision === 'deny' && expectedId !== null) expect(system[0]).toMatch(/^Denied\. That request didn't run\./);
+        if (decision === 'deny' && expectedId === null) expect(system[0]).toMatch(/^Denied: .*cancelled and didn't run/);
+        expect(system[0]).not.toMatch(/Nothing ran/);
+      });
+    });
+
+    it('is shared by the Copilot adapter, which has no permission path of its own', () => {
+      expect(CopilotAcpAdapter.prototype.respondToApproval).toBe(AcpCliAdapter.prototype.respondToApproval);
+      expect(Object.getOwnPropertyNames(CopilotAcpAdapter.prototype)).toEqual(['constructor']);
+    });
+  });
+
+  describe('memory use the agent did not report stays unknown', () => {
+    async function quotasFor(update: Record<string, unknown>) {
+      const { harness, getClient } = makeHarness(makeConnection());
+      await harness.start('C:\\workspace');
+      const quotas: NormalizedRemainingQuota[] = [];
+      harness.on('quota', (q: NormalizedRemainingQuota) => quotas.push(q));
+      await getClient().sessionUpdate({
+        sessionId: SESSION_ID,
+        update: { sessionUpdate: 'usage_update', ...update } as any,
+      });
+      return quotas;
+    }
+
+    it('does not report 0% when the amount used is missing', async () => {
+      expect(await quotasFor({ size: 128000 })).toEqual([]);
+    });
+
+    it('does not report 0 of 0 tokens when the window size is missing', async () => {
+      expect(await quotasFor({ used: 32000 })).toEqual([]);
+    });
+
+    it('does not report anything when both are missing', async () => {
+      expect(await quotasFor({ used: 'lots', size: null })).toEqual([]);
     });
   });
 });
@@ -518,6 +1535,1123 @@ describe('AcpCliAdapter usage and quota events', () => {
     expect(quotas[0].contextWindow?.utilizationPercent).toBeUndefined();
     expect(quotas[0].contextWindow?.usedTokens).toBe(0);
     expect(quotas[0].contextWindow?.maxTokens).toBe(0);
+  });
+});
+
+describe('AcpCliAdapter activity events', () => {
+  it('emits activity for tool_call and merges partial tool_call_update updates', async () => {
+    let client: acp.Client;
+    const connection = makeConnection({
+      prompt: vi.fn(async (): Promise<acp.PromptResponse> => {
+        await client.sessionUpdate({
+          sessionId: SESSION_ID,
+          update: {
+            sessionUpdate: 'tool_call',
+            toolCallId: 'tc-1',
+            title: 'Edit file',
+            kind: 'edit',
+            status: 'in_progress',
+            locations: [{ path: 'src/a.ts', line: 10 }],
+          },
+        });
+        await client.sessionUpdate({
+          sessionId: SESSION_ID,
+          update: {
+            sessionUpdate: 'tool_call_update',
+            toolCallId: 'tc-1',
+            status: 'completed',
+          },
+        });
+        return { stopReason: 'end_turn' };
+      }),
+    });
+
+    const fixture = makeHarness(connection);
+    const activities: AcpActivity[] = [];
+    const errors: string[] = [];
+    fixture.harness.on('activity', (act: AcpActivity) => activities.push(act));
+    fixture.harness.on('error', (err: Error) => errors.push(err.message));
+
+    const start = fixture.harness.start('C:\\workspace');
+    client = fixture.getClient();
+    await start;
+    await fixture.harness.send('Edit a file');
+
+    expect(activities).toEqual([
+      {
+        id: 'tc-1',
+        title: 'Edit file',
+        kind: 'edit',
+        status: 'in_progress',
+        paths: ['src/a.ts'],
+      },
+      {
+        id: 'tc-1',
+        title: 'Edit file',
+        kind: 'edit',
+        status: 'completed',
+        paths: ['src/a.ts'],
+      },
+    ]);
+    // A turn that produced activity is not treated as an empty response even without text.
+    expect(errors).toEqual([]);
+  });
+
+  it('defaults missing kind/status/locations and replaces paths when locations are updated', async () => {
+    let client: acp.Client;
+    const connection = makeConnection({
+      prompt: vi.fn(async (): Promise<acp.PromptResponse> => {
+        await client.sessionUpdate({
+          sessionId: SESSION_ID,
+          update: {
+            sessionUpdate: 'tool_call',
+            toolCallId: 'tc-2',
+            title: 'Run step',
+          },
+        });
+        await client.sessionUpdate({
+          sessionId: SESSION_ID,
+          update: {
+            sessionUpdate: 'tool_call_update',
+            toolCallId: 'tc-2',
+            kind: 'execute',
+            status: 'failed',
+            locations: [{ path: 'src/b.ts' }, { path: 'src/c.ts' }],
+          },
+        });
+        // locations: null preserves paths; locations: [] replaces paths with empty array.
+        await client.sessionUpdate({
+          sessionId: SESSION_ID,
+          update: {
+            sessionUpdate: 'tool_call_update',
+            toolCallId: 'tc-2',
+            locations: null,
+          },
+        });
+        await client.sessionUpdate({
+          sessionId: SESSION_ID,
+          update: {
+            sessionUpdate: 'tool_call_update',
+            toolCallId: 'tc-2',
+            locations: [],
+          },
+        });
+        return { stopReason: 'end_turn' };
+      }),
+    });
+
+    const fixture = makeHarness(connection);
+    const activities: AcpActivity[] = [];
+    fixture.harness.on('activity', (act: AcpActivity) => activities.push(act));
+
+    const start = fixture.harness.start('C:\\workspace');
+    client = fixture.getClient();
+    await start;
+    await fixture.harness.send('Run step');
+
+    expect(activities).toEqual([
+      { id: 'tc-2', title: 'Run step', kind: 'other', status: 'pending', paths: [] },
+      { id: 'tc-2', title: 'Run step', kind: 'execute', status: 'failed', paths: ['src/b.ts', 'src/c.ts'] },
+      { id: 'tc-2', title: 'Run step', kind: 'execute', status: 'failed', paths: ['src/b.ts', 'src/c.ts'] },
+      { id: 'tc-2', title: 'Run step', kind: 'execute', status: 'failed', paths: [] },
+    ]);
+  });
+
+  it('ignores tool_call_update for an unknown id when it has no title, and accepts one with a title', async () => {
+    let client: acp.Client;
+    const connection = makeConnection({
+      prompt: vi.fn(async (): Promise<acp.PromptResponse> => {
+        await client.sessionUpdate({
+          sessionId: SESSION_ID,
+          update: {
+            sessionUpdate: 'tool_call_update',
+            toolCallId: 'unknown-no-title',
+            status: 'completed',
+          },
+        });
+        return { stopReason: 'end_turn' };
+      }),
+    });
+
+    const fixture = makeHarness(connection);
+    const activities: AcpActivity[] = [];
+    const errors: string[] = [];
+    fixture.harness.on('activity', (act: AcpActivity) => activities.push(act));
+    fixture.harness.on('error', (err: Error) => errors.push(err.message));
+
+    const start = fixture.harness.start('C:\\workspace');
+    client = fixture.getClient();
+    await start;
+    await fixture.harness.send('Only unknown update');
+
+    expect(activities).toEqual([]);
+    // An ignored update does not count as a recognizable response.
+    expect(errors).toEqual([
+      'GitHub Copilot CLI ended without a recognizable response. Update the harness and try again.',
+    ]);
+
+    // Now send a tool_call_update for an unknown id WITH a title.
+    await client.sessionUpdate({
+      sessionId: SESSION_ID,
+      update: {
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'unknown-with-title',
+        title: 'Created from update',
+        kind: 'read',
+        status: 'completed',
+      },
+    });
+    expect(activities).toEqual([
+      {
+        id: 'unknown-with-title',
+        title: 'Created from update',
+        kind: 'read',
+        status: 'completed',
+        paths: [],
+      },
+    ]);
+  });
+
+  it('ignores non-string paths, unknown kinds, and caps paths at 50 per call', async () => {
+    const fixture = makeHarness(makeConnection());
+    await fixture.harness.start('C:\\workspace');
+    const activities: AcpActivity[] = [];
+    fixture.harness.on('activity', (act: AcpActivity) => activities.push(act));
+
+    const locations = [
+      { path: 123 },
+      { path: null },
+      null,
+      {},
+      ...Array.from({ length: 65 }, (_, i) => ({ path: `src/file-${i}.ts` })),
+    ];
+
+    await fixture.getClient().sessionUpdate({
+      sessionId: SESSION_ID,
+      update: {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'tc-cap',
+        title: 'Many files',
+        kind: 'made_up_kind' as any,
+        locations: locations as any,
+      },
+    });
+
+    expect(activities).toHaveLength(1);
+    expect(activities[0].kind).toBe('other');
+    expect(activities[0].paths).toHaveLength(50);
+    expect(activities[0].paths[0]).toBe('src/file-0.ts');
+    expect(activities[0].paths[49]).toBe('src/file-49.ts');
+  });
+
+  it('clears the activity map when a turn ends and when the connection is replaced', async () => {
+    let client!: acp.Client;
+    let turnCount = 0;
+    const connectionA = makeConnection({
+      prompt: vi.fn(async (): Promise<acp.PromptResponse> => {
+        turnCount += 1;
+        if (turnCount === 1) {
+          await client.sessionUpdate({
+            sessionId: SESSION_ID,
+            update: {
+              sessionUpdate: 'tool_call',
+              toolCallId: 'tc-shared',
+              title: 'First turn call',
+              kind: 'read',
+              status: 'in_progress',
+            },
+          });
+        } else {
+          await client.sessionUpdate({
+            sessionId: SESSION_ID,
+            update: {
+              sessionUpdate: 'tool_call_update',
+              toolCallId: 'tc-shared',
+              status: 'completed',
+            },
+          });
+          await client.sessionUpdate({
+            sessionId: SESSION_ID,
+            update: {
+              sessionUpdate: 'agent_message_chunk',
+              content: { type: 'text', text: 'Done' },
+            },
+          });
+        }
+        return { stopReason: 'end_turn' };
+      }),
+    });
+    const connectionB = makeConnection();
+    const clients: acp.Client[] = [];
+    const conns = [connectionA, connectionB];
+    const harness = new AcpCliAdapter({
+      executable: 'copilot',
+      args: buildCopilotAcpArgs(),
+      label: 'GitHub Copilot CLI',
+      validateSessionId: (id) => id === SESSION_ID,
+      transportFactory: vi.fn((options) => {
+        clients.push(options.client);
+        return { process: new FakeChild() as unknown as ChildProcess, connection: conns.shift()! };
+      }),
+    });
+
+    const activities: AcpActivity[] = [];
+    harness.on('activity', (act: AcpActivity) => activities.push(act));
+
+    const startA = harness.start('C:\\workspace');
+    client = clients[0];
+    await startA;
+
+    await harness.send('Turn 1');
+    expect(activities).toHaveLength(1);
+
+    // Turn 2 sends a titleless update for 'tc-shared': must be ignored because map cleared at end of Turn 1.
+    await harness.send('Turn 2');
+    expect(activities).toHaveLength(1);
+
+    // Replace connection: old connection updates are dropped, and new connection does not inherit old map.
+    await harness.start('C:\\workspace');
+    await clients[0].sessionUpdate({
+      sessionId: SESSION_ID,
+      update: {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'tc-old-conn',
+        title: 'Stale',
+      },
+    });
+    await clients[1].sessionUpdate({
+      sessionId: SESSION_ID,
+      update: {
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'tc-shared',
+        status: 'completed',
+      },
+    });
+    expect(activities).toHaveLength(1);
+  });
+});
+
+describe('AcpCliAdapter history replay on session/load', () => {
+  it('emits history events during session/load and history_end afterwards without emitting data or activity', async () => {
+    let client!: acp.Client;
+    const connection = makeConnection({
+      loadSession: vi.fn(async () => {
+        await client.sessionUpdate({
+          sessionId: SESSION_ID,
+          update: {
+            sessionUpdate: 'user_message_chunk',
+            content: { type: 'text', text: 'What is in foo.ts?' },
+          },
+        });
+        await client.sessionUpdate({
+          sessionId: SESSION_ID,
+          update: {
+            sessionUpdate: 'agent_thought_chunk',
+            content: { type: 'text', text: 'Let me read it.' },
+          },
+        });
+        await client.sessionUpdate({
+          sessionId: SESSION_ID,
+          update: {
+            sessionUpdate: 'tool_call',
+            toolCallId: 'hist-tc-1',
+            title: 'Read foo.ts',
+            kind: 'read',
+            status: 'in_progress',
+            locations: [{ path: 'foo.ts' }],
+          },
+        });
+        await client.sessionUpdate({
+          sessionId: SESSION_ID,
+          update: {
+            sessionUpdate: 'tool_call_update',
+            toolCallId: 'hist-tc-1',
+            status: 'completed',
+          },
+        });
+        await client.sessionUpdate({
+          sessionId: SESSION_ID,
+          update: {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: 'It exports bar.' },
+          },
+        });
+        return {};
+      }),
+    });
+
+    const fixture = makeHarness(connection);
+    const history: AcpHistoryEntry[] = [];
+    const data: string[] = [];
+    const activities: AcpActivity[] = [];
+    const events: string[] = [];
+    fixture.harness.on('history', (entry: AcpHistoryEntry) => {
+      history.push(entry);
+      events.push('history');
+    });
+    fixture.harness.on('history_end', () => events.push('history_end'));
+    fixture.harness.on('session', () => events.push('session'));
+    fixture.harness.on('data', (text: string) => data.push(text));
+    fixture.harness.on('activity', (act: AcpActivity) => activities.push(act));
+
+    const start = fixture.harness.start('C:\\workspace', { id: SESSION_ID, resume: true });
+    client = fixture.getClient();
+    await start;
+
+    expect(history).toEqual([
+      { role: 'user', text: 'What is in foo.ts?' },
+      { role: 'thought', text: 'Let me read it.' },
+      {
+        role: 'activity',
+        activity: {
+          id: 'hist-tc-1',
+          title: 'Read foo.ts',
+          kind: 'read',
+          status: 'in_progress',
+          paths: ['foo.ts'],
+        },
+      },
+      {
+        role: 'activity',
+        activity: {
+          id: 'hist-tc-1',
+          title: 'Read foo.ts',
+          kind: 'read',
+          status: 'completed',
+          paths: ['foo.ts'],
+        },
+      },
+      { role: 'agent', text: 'It exports bar.' },
+    ]);
+    expect(events).toEqual(['history', 'history', 'history', 'history', 'history', 'history_end', 'session']);
+    expect(data).toEqual([]);
+    expect(activities).toEqual([]);
+
+    // Replayed activity ids are cleared once load finishes, so a titleless update in a live turn is ignored.
+    await client.sessionUpdate({
+      sessionId: SESSION_ID,
+      update: {
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'hist-tc-1',
+        status: 'failed',
+      },
+    });
+    expect(activities).toEqual([]);
+  });
+
+  it('emits history_end when session/load replays nothing', async () => {
+    const fixture = makeHarness(makeConnection());
+    const history: AcpHistoryEntry[] = [];
+    let ended = 0;
+    fixture.harness.on('history', (entry: AcpHistoryEntry) => history.push(entry));
+    fixture.harness.on('history_end', () => { ended += 1; });
+
+    await fixture.harness.start('C:\\workspace', { id: SESSION_ID, resume: true });
+
+    expect(history).toEqual([]);
+    expect(ended).toBe(1);
+  });
+
+  it('emits no history or history_end when creating a new session', async () => {
+    const fixture = makeHarness(makeConnection());
+    const history: AcpHistoryEntry[] = [];
+    let ended = 0;
+    fixture.harness.on('history', (entry: AcpHistoryEntry) => history.push(entry));
+    fixture.harness.on('history_end', () => { ended += 1; });
+
+    await fixture.harness.start('C:\\workspace');
+
+    expect(history).toEqual([]);
+    expect(ended).toBe(0);
+  });
+
+  it('drops replayed history and suppresses history_end from a replaced connection', async () => {
+    let finishLoadA!: () => void;
+    const loadA = new Promise<void>((resolve) => { finishLoadA = resolve; });
+    const clients: acp.Client[] = [];
+    const connA = makeConnection({
+      loadSession: vi.fn(async () => {
+        await clients[0].sessionUpdate({
+          sessionId: SESSION_ID,
+          update: { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'old-1' } },
+        });
+        await loadA;
+        await clients[0].sessionUpdate({
+          sessionId: SESSION_ID,
+          update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'old-2' } },
+        });
+        return {};
+      }),
+    });
+    const connB = makeConnection();
+    const conns = [connA, connB];
+    const harness = new AcpCliAdapter({
+      executable: 'copilot',
+      args: buildCopilotAcpArgs(),
+      label: 'GitHub Copilot CLI',
+      validateSessionId: (id) => id === SESSION_ID,
+      transportFactory: vi.fn((options) => {
+        clients.push(options.client);
+        return { process: new FakeChild() as unknown as ChildProcess, connection: conns.shift()! };
+      }),
+    });
+
+    const history: AcpHistoryEntry[] = [];
+    let ended = 0;
+    harness.on('history', (entry: AcpHistoryEntry) => history.push(entry));
+    harness.on('history_end', () => { ended += 1; });
+
+    const startA = harness.start('C:\\workspace', { id: SESSION_ID, resume: true });
+    await vi.waitFor(() => expect(connA.loadSession).toHaveBeenCalled());
+
+    await harness.start('C:\\workspace');
+    finishLoadA();
+    await startA;
+
+    expect(history).toEqual([{ role: 'user', text: 'old-1' }]);
+    expect(ended).toBe(0);
+  });
+
+  it('does not emit history_end or session when stopped while session/load is pending, or when load fails', async () => {
+    let finishLoad!: () => void;
+    const loadPending = new Promise<void>((resolve) => { finishLoad = resolve; });
+    const loadSession = vi.fn(async () => {
+      await loadPending;
+      return {};
+    });
+    const fixture = makeHarness(makeConnection({ loadSession }));
+    const events: string[] = [];
+    fixture.harness.on('history_end', () => events.push('history_end'));
+    fixture.harness.on('session', () => events.push('session'));
+    fixture.harness.on('close', () => events.push('close'));
+
+    const start = fixture.harness.start('C:\\workspace', { id: SESSION_ID, resume: true });
+    await vi.waitFor(() => expect(loadSession).toHaveBeenCalled());
+    const stopping = fixture.harness.stop();
+    finishLoad();
+    await start;
+    fixture.child.emit('exit', 0);
+    await stopping;
+
+    expect(events).toEqual(['close']);
+
+    const failing = makeHarness(makeConnection({
+      loadSession: vi.fn().mockRejectedValue(new Error('load failed')),
+    }));
+    let failEnded = 0;
+    const errors: string[] = [];
+    failing.harness.on('history_end', () => { failEnded += 1; });
+    failing.harness.on('error', (err: Error) => errors.push(err.message));
+
+    await failing.harness.start('C:\\workspace', { id: SESSION_ID, resume: true });
+    expect(failEnded).toBe(0);
+    expect(errors).toEqual(['GitHub Copilot CLI failed: load failed']);
+  });
+});
+
+describe('AcpCliAdapter stop() lifecycle', () => {
+  it.each(['exit', 'close'] as const)('waits for child %s event before settling', async (eventName) => {
+    const { harness, child } = makeHarness(makeConnection());
+    await harness.start('C:\\workspace');
+
+    let settled = false;
+    const stopPromise = harness.stop().then(() => { settled = true; });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(settled).toBe(false);
+
+    child.emit(eventName, 0);
+    await stopPromise;
+    expect(settled).toBe(true);
+  });
+
+  it('settles immediately if the process has already exited or was never started', async () => {
+    const unstarted = makeHarness(makeConnection());
+    const unstartedStop = unstarted.harness.stop();
+    expect(unstartedStop).toBeInstanceOf(Promise);
+    await expect(unstartedStop).resolves.toBeUndefined();
+
+    const exitedByCode = makeHarness(makeConnection());
+    await exitedByCode.harness.start('C:\\workspace');
+    exitedByCode.child.exitCode = 0;
+    const codeStop = exitedByCode.harness.stop();
+    expect(codeStop).toBeInstanceOf(Promise);
+    await expect(codeStop).resolves.toBeUndefined();
+
+    const exitedByEvent = makeHarness(makeConnection());
+    await exitedByEvent.harness.start('C:\\workspace');
+    exitedByEvent.child.emit('exit', 0);
+    const eventStop = exitedByEvent.harness.stop();
+    expect(eventStop).toBeInstanceOf(Promise);
+    await expect(eventStop).resolves.toBeUndefined();
+  });
+
+  it('returns the exact same promise when stop() is called twice', async () => {
+    const { harness, child } = makeHarness(makeConnection());
+    await harness.start('C:\\workspace');
+
+    const first = harness.stop();
+    const second = harness.stop();
+    expect(first).toBeInstanceOf(Promise);
+    expect(second).toBe(first);
+
+    child.emit('exit', 0);
+    await first;
+    expect(harness.stop()).toBe(first);
+  });
+
+  it('settles after 5 seconds and emits error if the process never exits', async () => {
+    vi.useFakeTimers();
+    try {
+      const { harness } = makeHarness(makeConnection());
+      await harness.start('C:\\workspace');
+      const errors: string[] = [];
+      harness.on('error', (err: Error) => errors.push(err.message));
+
+      let settled = false;
+      const stopPromise = harness.stop().then(() => { settled = true; });
+
+      await vi.advanceTimersByTimeAsync(4999);
+      expect(settled).toBe(false);
+      expect(errors).toEqual([]);
+
+      await vi.advanceTimersByTimeAsync(1);
+      await stopPromise;
+      expect(settled).toBe(true);
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toMatch(/did not stop/i);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(['win32', 'linux'] as const)('keeps shutdown order on %s: cancel pending permissions, cancel turn, close stdin, force-kill after 500ms', async (platform) => {
+    vi.useFakeTimers();
+    const originalPlatform = process.platform;
+    const killSpy = vi.spyOn(process, 'kill').mockImplementation(() => true);
+    const spawnSpy = vi.spyOn(childProcess, 'spawn');
+    try {
+      const events: string[] = [];
+      let finishPrompt!: (response: acp.PromptResponse) => void;
+      const connection = makeConnection({
+        prompt: vi.fn(() => new Promise<acp.PromptResponse>((resolve) => {
+          finishPrompt = resolve;
+        })),
+        cancel: vi.fn(async () => {
+          await new Promise<void>((r) => setTimeout(r, 10));
+          events.push('cancel_turn');
+        }),
+        close: vi.fn(async () => {
+          events.push('close_connection');
+        }),
+      });
+      const { harness, child, getClient } = makeHarness(connection);
+      child.pid = 999999;
+      child.stdin.end = vi.fn(() => { events.push('stdin_end'); });
+      harness.on('approval_request', () => {});
+
+      await harness.start('C:\\workspace');
+      const sending = harness.send('Long turn');
+      await vi.waitFor(() => expect(connection.prompt).toHaveBeenCalled());
+
+      const pendingApproval = getClient().requestPermission({
+        sessionId: SESSION_ID,
+        options: [{ optionId: 'once', name: 'Allow once', kind: 'allow_once' }],
+        toolCall: { toolCallId: 'tc-perm', title: 'Run cmd', kind: 'execute' },
+      });
+      void pendingApproval.then(() => events.push('cancel_pending'));
+
+      spawnSpy.mockClear().mockReturnValue(child as unknown as ChildProcess);
+      Object.defineProperty(process, 'platform', { value: platform });
+      const terminateSpy = platform === 'win32' ? spawnSpy : killSpy;
+      const stopPromise = harness.stop();
+      expect(stopPromise).toBeInstanceOf(Promise);
+      // Pending permissions cancel immediately; stdin closes only after cancel_turn finishes.
+      await vi.advanceTimersByTimeAsync(0);
+      expect(events).toEqual(['cancel_pending']);
+      expect(terminateSpy).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(10);
+      expect(events).toEqual(['cancel_pending', 'cancel_turn', 'stdin_end', 'close_connection']);
+      expect(terminateSpy).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(499);
+      expect(terminateSpy).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(terminateSpy).toHaveBeenCalledTimes(1);
+      if (platform === 'win32') {
+        expect(spawnSpy).toHaveBeenCalledWith(
+          'taskkill',
+          ['/pid', String(child.pid), '/T', '/F'],
+          { stdio: 'ignore', windowsHide: true },
+        );
+        expect(killSpy).not.toHaveBeenCalled();
+      } else {
+        expect(killSpy).toHaveBeenCalledWith(-child.pid, 'SIGTERM');
+        expect(spawnSpy).not.toHaveBeenCalled();
+      }
+
+      child.emit('exit', 0);
+      await stopPromise;
+      finishPrompt({ stopReason: 'cancelled' });
+      await sending;
+    } finally {
+      Object.defineProperty(process, 'platform', { value: originalPlatform });
+      spawnSpy.mockRestore();
+      killSpy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it('awaits real ACP subprocess exit on stop()', async () => {
+    const fixturePath = fileURLToPath(new URL('./fixtures/fake-acp-agent.mjs', import.meta.url));
+    const harness = new AcpCliAdapter({
+      executable: process.execPath,
+      args: [fixturePath],
+      label: 'Fake ACP',
+      validateSessionId: (id) => id === SESSION_ID,
+    });
+
+    await harness.start(process.cwd());
+    await harness.send('hello');
+    const child = (harness as unknown as { transport: { process: ChildProcess } }).transport.process;
+    const stopPromise = harness.stop();
+    expect(stopPromise).toBeInstanceOf(Promise);
+    await stopPromise;
+    expect(child.exitCode !== null || child.signalCode !== null).toBe(true);
+  });
+
+  it('waits when child.exitCode is undefined, settles immediately on signalCode, and survives synchronous cancel/close/stdin throws', async () => {
+    const undefExit = makeHarness(makeConnection());
+    delete (undefExit.child as { exitCode?: number | null }).exitCode;
+    await undefExit.harness.start('C:\\workspace');
+    let undefSettled = false;
+    const undefStop = undefExit.harness.stop().then(() => { undefSettled = true; });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(undefSettled).toBe(false);
+    undefExit.child.emit('exit', 0);
+    await undefStop;
+    expect(undefSettled).toBe(true);
+
+    const signaled = makeHarness(makeConnection());
+    await signaled.harness.start('C:\\workspace');
+    (signaled.child as { signalCode?: string | null }).signalCode = 'SIGTERM';
+    await expect(signaled.harness.stop()).resolves.toBeUndefined();
+
+    const throwingConn = makeConnection({
+      prompt: vi.fn(() => new Promise<acp.PromptResponse>(() => {})),
+      cancel: vi.fn(() => { throw new Error('sync cancel throw'); }),
+      close: vi.fn(() => { throw new Error('sync close throw'); }),
+    });
+    const throwing = makeHarness(throwingConn);
+    throwing.child.stdin.end = vi.fn(() => { throw new Error('sync stdin throw'); });
+    await throwing.harness.start('C:\\workspace');
+    void throwing.harness.send('turn');
+    await vi.waitFor(() => expect(throwingConn.prompt).toHaveBeenCalled());
+
+    const throwingStop = throwing.harness.stop();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    throwing.child.emit('exit', 0);
+    await expect(throwingStop).resolves.toBeUndefined();
+  });
+
+  it('waits for both A and B to exit when restarted while A is still shutting down and stop() is called while B initializes', async () => {
+    let resolveInitB!: (res: acp.InitializeResponse) => void;
+    const initB = new Promise<acp.InitializeResponse>((resolve) => { resolveInitB = resolve; });
+    const connA = makeConnection();
+    const connB = makeConnection({
+      initialize: vi.fn(() => initB),
+    });
+    const childA = new FakeChild();
+    const childB = new FakeChild();
+    const transports = [
+      { process: childA as unknown as ChildProcess, connection: connA },
+      { process: childB as unknown as ChildProcess, connection: connB },
+    ];
+    const harness = new AcpCliAdapter({
+      executable: 'copilot',
+      args: buildCopilotAcpArgs(),
+      label: 'GitHub Copilot CLI',
+      validateSessionId: (id) => id === SESSION_ID,
+      transportFactory: vi.fn(() => transports.shift()!),
+    });
+
+    await harness.start('C:\\workspace');
+    const stopA = harness.stop();
+
+    // Restart while A is still shutting down (has not exited yet), then stop while B initializes.
+    const startB = harness.start('C:\\workspace');
+    await vi.waitFor(() => expect(connB.initialize).toHaveBeenCalled());
+
+    let stopBSettled = false;
+    const stopB = harness.stop().then(() => { stopBSettled = true; });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(stopBSettled).toBe(false);
+
+    // B exits first: stop() must still wait for A.
+    childB.emit('exit', 0);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(stopBSettled).toBe(false);
+
+    // Once A also exits, stop() settles.
+    childA.emit('exit', 0);
+    await stopB;
+    expect(stopBSettled).toBe(true);
+
+    resolveInitB({ protocolVersion: 1 } as acp.InitializeResponse);
+    await startB;
+    await stopA;
+  });
+
+  it('waits for child exit on stop() after session/load is rejected', async () => {
+    const connection = makeConnection({
+      loadSession: vi.fn().mockRejectedValue(new Error('load failed')),
+    });
+    const { harness, child } = makeHarness(connection);
+    const errors: string[] = [];
+    harness.on('error', (err: Error) => errors.push(err.message));
+
+    await harness.start('C:\\workspace', { id: SESSION_ID, resume: true });
+    expect(errors).toEqual(['GitHub Copilot CLI failed: load failed']);
+
+    let settled = false;
+    const stopPromise = harness.stop().then(() => { settled = true; });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(settled).toBe(false);
+
+    child.emit('exit', 0);
+    await stopPromise;
+    expect(settled).toBe(true);
+  });
+
+  it('does not emit an error when an old shutdown timeout fires after a newer connection has started', async () => {
+    vi.useFakeTimers();
+    try {
+      const childA = new FakeChild();
+      const childB = new FakeChild();
+      const transports = [
+        { process: childA as unknown as ChildProcess, connection: makeConnection() },
+        { process: childB as unknown as ChildProcess, connection: makeConnection() },
+      ];
+      const harness = new AcpCliAdapter({
+        executable: 'copilot',
+        args: buildCopilotAcpArgs(),
+        label: 'GitHub Copilot CLI',
+        validateSessionId: (id) => id === SESSION_ID,
+        transportFactory: vi.fn(() => transports.shift()!),
+      });
+      const errors: string[] = [];
+      const sessions: string[] = [];
+      harness.on('error', (err: Error) => errors.push(err.message));
+      harness.on('session', (id: string) => sessions.push(id));
+
+      await harness.start('C:\\workspace');
+      const stopA = harness.stop();
+
+      await vi.advanceTimersByTimeAsync(1_000);
+      await harness.start('C:\\workspace');
+      expect(sessions).toEqual([SESSION_ID, SESSION_ID]);
+
+      // Advance past A's 5-second stop timeout while B is running and A still hasn't exited.
+      await vi.advanceTimersByTimeAsync(4_000);
+      await stopA;
+      expect(errors).toEqual([]);
+
+      childA.emit('exit', 0);
+      childB.emit('exit', 0);
+      await harness.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('emits one timeout error when an older replaced process fails to exit within 5 seconds of stop()', async () => {
+    vi.useFakeTimers();
+    try {
+      const childA = new FakeChild();
+      const childB = new FakeChild();
+      const transports = [
+        { process: childA as unknown as ChildProcess, connection: makeConnection() },
+        { process: childB as unknown as ChildProcess, connection: makeConnection() },
+      ];
+      const harness = new AcpCliAdapter({
+        executable: 'copilot',
+        args: buildCopilotAcpArgs(),
+        label: 'GitHub Copilot CLI',
+        validateSessionId: (id) => id === SESSION_ID,
+        transportFactory: vi.fn(() => transports.shift()!),
+      });
+      const errors: string[] = [];
+      harness.on('error', (err: Error) => errors.push(err.message));
+
+      await harness.start('C:\\workspace');
+      await harness.start('C:\\workspace');
+
+      let settled = false;
+      const stopPromise = harness.stop().then(() => { settled = true; });
+      childB.emit('exit', 0);
+
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect(settled).toBe(false);
+      expect(errors).toEqual([]);
+
+      await vi.advanceTimersByTimeAsync(1);
+      await stopPromise;
+      expect(settled).toBe(true);
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toMatch(/did not stop/i);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('advertises form elicitation on initialize only when formElicitation is enabled', async () => {
+    const defaultConn = makeConnection();
+    const defaultFixture = makeHarness(defaultConn);
+    await defaultFixture.harness.start('C:\\workspace');
+    expect(defaultConn.initialize).toHaveBeenCalledWith(expect.objectContaining({
+      clientCapabilities: {},
+    }));
+    await defaultFixture.harness.stop();
+
+    const formConn = makeConnection();
+    let client: acp.Client | undefined;
+    const formHarness = new AcpCliAdapter({
+      executable: 'fake',
+      args: [],
+      label: 'Fake',
+      formElicitation: true,
+      validateSessionId: (id) => id === SESSION_ID,
+      transportFactory: (options) => {
+        client = options.client;
+        return { process: new FakeChild() as unknown as ChildProcess, connection: formConn };
+      },
+    });
+    await formHarness.start('C:\\workspace');
+    expect(formConn.initialize).toHaveBeenCalledWith(expect.objectContaining({
+      clientCapabilities: { elicitation: { form: {} } },
+    }));
+    // URL mode is never advertised and always declined, even when listening.
+    formHarness.on('question_request', () => {});
+    await expect(client!.createElicitation!({
+      mode: 'url',
+      sessionId: SESSION_ID,
+      elicitationId: 'e1',
+      url: 'https://example.com/auth',
+      message: 'Sign in',
+    })).resolves.toEqual({ action: 'decline' });
+    await formHarness.stop();
+  });
+
+  it('declines form elicitations without a listener, answers once with a listener, and cancels pending questions on stop', async () => {
+    const connection = makeConnection();
+    let client: acp.Client | undefined;
+    const harness = new AcpCliAdapter({
+      executable: 'fake',
+      args: [],
+      label: 'Fake',
+      formElicitation: true,
+      validateSessionId: (id) => id === SESSION_ID,
+      transportFactory: (options) => {
+        client = options.client;
+        return { process: new FakeChild() as unknown as ChildProcess, connection };
+      },
+    });
+    await harness.start('C:\\workspace');
+
+    const formReq: acp.CreateElicitationRequest = {
+      mode: 'form',
+      sessionId: SESSION_ID,
+      message: 'Pick one',
+      requestedSchema: { type: 'object', properties: { pick: { type: 'string', enum: ['a', 'b'] } } },
+    };
+
+    // No listener -> decline immediately.
+    await expect(client!.createElicitation!(formReq)).resolves.toEqual({ action: 'decline' });
+
+    // With listener -> answers once, second response returns false.
+    const received: string[] = [];
+    harness.on('question_request', ({ requestId }) => { received.push(requestId); });
+    const firstPromise = client!.createElicitation!(formReq);
+    expect(received).toHaveLength(1);
+    expect(harness.respondToQuestion(received[0], { action: 'accept', content: { pick: 'a' } })).toBe(true);
+    expect(harness.respondToQuestion(received[0], { action: 'decline' })).toBe(false);
+    await expect(firstPromise).resolves.toEqual({ action: 'accept', content: { pick: 'a' } });
+
+    // Pending question is cancelled on stop().
+    const secondPromise = client!.createElicitation!(formReq);
+    expect(received).toHaveLength(2);
+    await harness.stop();
+    await expect(secondPromise).resolves.toEqual({ action: 'cancel' });
+    expect(harness.respondToQuestion(received[1], { action: 'accept', content: { pick: 'b' } })).toBe(false);
+  });
+
+  it('cancels pending questions on cancelTurn, transport close, and start replace', async () => {
+    const clients: acp.Client[] = [];
+    const closeResolvers: Array<() => void> = [];
+    let releasePrompt: (() => void) | undefined;
+    const makeConn = () => {
+      let resolveClose!: () => void;
+      const closed = new Promise<void>((resolve) => { resolveClose = resolve; });
+      closeResolvers.push(resolveClose);
+      return makeConnection({
+        closed,
+        prompt: vi.fn().mockImplementation(() => new Promise((resolve) => {
+          releasePrompt = () => resolve({ stopReason: 'cancelled' });
+        })),
+      });
+    };
+    const harness = new AcpCliAdapter({
+      executable: 'fake',
+      args: [],
+      label: 'Fake',
+      formElicitation: true,
+      validateSessionId: (id) => id === SESSION_ID,
+      transportFactory: (options) => {
+        clients.push(options.client);
+        return { process: new FakeChild() as unknown as ChildProcess, connection: makeConn() };
+      },
+    });
+    const received: string[] = [];
+    harness.on('question_request', ({ requestId }) => { received.push(requestId); });
+
+    const formReq: acp.CreateElicitationRequest = {
+      mode: 'form',
+      sessionId: SESSION_ID,
+      message: 'Pick one',
+      requestedSchema: { type: 'object', properties: { pick: { type: 'string', enum: ['a', 'b'] } } },
+    };
+
+    // 1. cancelTurn cancels pending question during an active turn.
+    await harness.start('C:\\workspace');
+    const turn = harness.send('ask');
+    const q1 = clients[0].createElicitation!(formReq);
+    await harness.cancelTurn();
+    await expect(q1).resolves.toEqual({ action: 'cancel' });
+    expect(harness.respondToQuestion(received[0], { action: 'accept', content: { pick: 'a' } })).toBe(false);
+    releasePrompt?.();
+    await turn;
+
+    // 2. start() replace cancels pending question from previous transport, and old transport cannot ask again.
+    const q2 = clients[0].createElicitation!(formReq);
+    await harness.start('C:\\workspace');
+    await expect(q2).resolves.toEqual({ action: 'cancel' });
+    await expect(clients[0].createElicitation!(formReq)).resolves.toEqual({ action: 'cancel' });
+
+    // 3. transport connection close cancels pending question.
+    const q3 = clients[1].createElicitation!(formReq);
+    closeResolvers[1]();
+    await expect(q3).resolves.toEqual({ action: 'cancel' });
+
+    await harness.stop();
+  });
+
+  it('withdraws a pending question immediately when its request abort signal fires', async () => {
+    const connection = makeConnection();
+    let client: {
+      createElicitation?: (
+        params: acp.CreateElicitationRequest,
+        signal?: AbortSignal,
+      ) => acp.MaybePromise<acp.CreateElicitationResponse>;
+    } | undefined;
+    const harness = new AcpCliAdapter({
+      executable: 'fake',
+      args: [],
+      label: 'Fake',
+      formElicitation: true,
+      validateSessionId: (id) => id === SESSION_ID,
+      transportFactory: (options) => {
+        client = options.client;
+        return { process: new FakeChild() as unknown as ChildProcess, connection };
+      },
+    });
+    await harness.start('C:\\workspace');
+
+    const received: string[] = [];
+    const withdrawn: string[] = [];
+    harness.on('question_request', ({ requestId }) => { received.push(requestId); });
+    harness.on('question_withdrawn', (requestId: string) => { withdrawn.push(requestId); });
+
+    const formReq: acp.CreateElicitationRequest = {
+      mode: 'form',
+      sessionId: SESSION_ID,
+      message: 'Confirm?',
+      requestedSchema: { type: 'object', properties: { pick: { type: 'string', enum: ['a', 'b'] } } },
+    };
+
+    const preAborted = new AbortController();
+    preAborted.abort();
+    await expect(client!.createElicitation!(formReq, preAborted.signal)).resolves.toEqual({ action: 'cancel' });
+    expect(received).toHaveLength(0);
+
+    const controller = new AbortController();
+    const pending = client!.createElicitation!(formReq, controller.signal);
+    expect(received).toHaveLength(1);
+
+    controller.abort();
+    await expect(pending).resolves.toEqual({ action: 'cancel' });
+    expect(withdrawn).toEqual([received[0]]);
+    expect(harness.respondToQuestion(received[0], { action: 'accept', content: { pick: 'a' } })).toBe(false);
+
+    await harness.stop();
+  });
+
+  it('distinguishes real $/cancel_request withdrawal from abrupt subprocess exit over FluentAcpConnection', async () => {
+    const fixturePath = fileURLToPath(new URL('./fixtures/fake-acp-agent.mjs', import.meta.url));
+    const harness = new AcpCliAdapter({
+      executable: process.execPath,
+      args: [fixturePath, '--profile', fileURLToPath(new URL('./fixtures/acp-profiles/codex.json', import.meta.url))],
+      label: 'Codex',
+      contextSpaceMcp: false,
+      formElicitation: true,
+    });
+    const received: string[] = [];
+    const withdrawn: string[] = [];
+    harness.on('question_request', ({ requestId }) => { received.push(requestId); });
+    harness.on('question_withdrawn', (requestId: string) => { withdrawn.push(requestId); });
+    harness.on('error', () => {});
+
+    await harness.start(process.cwd());
+
+    // 1. Real $/cancel_request from fake agent emits question_withdrawn.
+    await harness.send('Please ask withdraw');
+    expect(received).toHaveLength(1);
+    expect(withdrawn).toEqual([received[0]]);
+
+    // 2. Abrupt subprocess crash while a question waits must NOT emit question_withdrawn.
+    let childProcess: ChildProcess | undefined;
+    const crashingHarness = new AcpCliAdapter({
+      executable: process.execPath,
+      args: [fixturePath, '--profile', fileURLToPath(new URL('./fixtures/acp-profiles/codex.json', import.meta.url))],
+      label: 'Codex',
+      contextSpaceMcp: false,
+      formElicitation: true,
+      transportFactory: (options) => {
+        const transport = createAcpTransport(options);
+        childProcess = transport.process;
+        return transport;
+      },
+    });
+    const crashReceived: string[] = [];
+    const crashWithdrawn: string[] = [];
+    const connectionErrors: number[] = [];
+    crashingHarness.on('question_request', ({ requestId }) => { crashReceived.push(requestId); });
+    crashingHarness.on('question_withdrawn', (requestId: string) => { crashWithdrawn.push(requestId); });
+    crashingHarness.on('connection_error', () => { connectionErrors.push(1); });
+    crashingHarness.on('error', () => {});
+
+    await crashingHarness.start(process.cwd());
+    const turn = crashingHarness.send('Please ask me');
+    await vi.waitFor(() => expect(crashReceived).toHaveLength(1), { timeout: 3_000 });
+    childProcess?.kill('SIGKILL');
+    await turn;
+
+    await vi.waitFor(() => expect(connectionErrors.length).toBeGreaterThanOrEqual(1), { timeout: 3_000 });
+    expect(crashWithdrawn).toEqual([]);
+    expect(crashingHarness.respondToQuestion(crashReceived[0], { action: 'accept', content: { storage: 'sqlite' } })).toBe(false);
+
+    await harness.stop();
+    await crashingHarness.stop();
   });
 });
 

@@ -28,7 +28,7 @@ export function ChatAttentionCards({ workspaces = [], customTitles, title }: {
   customTitles: Record<string, WorktreeTitleOverride>;
   title: string;
 }) {
-  const { openCli } = useFloatingChat();
+  const { open } = useFloatingChat();
   const chatVisible = useChatVisible();
   const { pending } = useChatAttention();
 
@@ -61,7 +61,7 @@ export function ChatAttentionCards({ workspaces = [], customTitles, title }: {
         const workspace = workspaces.find((entry) => entry.branchName === request.workspaceId);
         const name = workspaceTitle(workspace ?? { branchName: request.workspaceId }, customTitles[request.workspaceId]?.title);
         const activateChat = () => {
-          openCli(request.workspaceId);
+          open(request.workspaceId);
           attentionStore.markSeen(request.workspaceId, request.id);
         };
 

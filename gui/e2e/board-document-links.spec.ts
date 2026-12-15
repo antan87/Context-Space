@@ -1,4 +1,4 @@
-import { test, expect, type Page } from './fixtures';
+import { test, expect, chooseTerminal, type Page } from './fixtures';
 import { showStoryCard } from './boardHelpers';
 import { boardFile, boardFileCard, boardNote, checkpoint, planFile, step, whatsNew } from './planData';
 
@@ -105,7 +105,13 @@ test.beforeEach(async ({ page }) => {
 test.afterEach(() => { expect(writes, 'no test here may write').toEqual([]); });
 
 
+// With the chat beside it the Review panel is narrower and keeps Finish… in its menu; these checks are about the whole area, so they ask for Full width.
+const fullWidth = async (page: Page) => {
+  const toggle = page.getByRole('region', { name: 'Review', exact: true }).getByTestId('review-chat-toggle');
+  if (await toggle.isVisible() && (await toggle.getAttribute('aria-label')) === 'Full width') await toggle.click();
+};
 async function clickDocument(page: Page, row = 0) {
+  await chooseTerminal(page);
   const pane = page.getByTestId('terminal-pane');
   await expect(pane.getByTestId('terminal-state')).toHaveText('Running');
   const cell = await pane.locator('.xterm-screen').evaluate((element, index) => {
@@ -387,6 +393,7 @@ test(`correction typed Finish draft wins over deferred terminal file reference${
     await page.setViewportSize({ width: 1600, height: 900 });
     await page.goto('/#/workspaces/demo/board'); await page.getByTestId('view-mode-split').click(); await clickDocument(page);
     const win=page.getByRole('region',{name:'Review',exact:true}); await expect(page.getByTestId('code-reference-notice')).toContainText('Looking for');
+    await fullWidth(page);
     if (compact) {
       await page.setViewportSize({ width: 500, height: 900 });
       await expect(win.getByRole('button', { name: 'Finish…', exact: true })).toHaveCount(0);
@@ -410,7 +417,7 @@ test('correction leaving a docked second workspace cancels its deferred reader n
   await page.addInitScript(()=>{
     if(window!==window.top)return;
     localStorage.setItem('contextspace_chat_layout_v1',JSON.stringify({hidden:false,percent:50}));
-    localStorage.setItem('contextspace_floating_chat_state_v1',JSON.stringify({openTabs:['demo','other'],activeTab:'demo',splitTab:'other',splitRatio:50,modes:{demo:'cli',other:'cli'},harnesses:{},terminalLaunches:{},drafts:{}}));
+    localStorage.setItem('contextspace_floating_chat_state_v1',JSON.stringify({openTabs:['demo','other'],activeTab:'demo',splitTab:'other',splitRatio:50,terminalChoices:['demo','other'],harnesses:{},terminalLaunches:{},drafts:{}}));
   });
   try {
     await page.goto('/#/workspaces/demo/chat');
@@ -643,6 +650,7 @@ test('fix2 keyboard Tab from the Code toolbar reaches the mixed choices', async 
   const notice = page.getByTestId('code-reference-notice');
   await expect(notice.getByRole('button', { name: 'Workspace/README.md' })).toBeVisible();
   const win = page.getByRole('region', { name: 'Review', exact: true });
+  await fullWidth(page);
   await win.getByRole('button', { name: 'Finish…', exact: true }).focus();
   let reached = false;
   for (let i = 0; i < 25 && !reached; i++) {

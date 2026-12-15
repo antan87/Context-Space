@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { test, expect } from './fixtures';
+import { test, expect, chooseTerminal } from './fixtures';
 
 /**
  * Pasting into the CLI. Text goes in as typed text. A screenshot (an image with no text) is handed to Claude Code or
@@ -22,6 +22,7 @@ async function openTerminal(page: Page, target: 'claude' | 'shell') {
     socket.send(JSON.stringify({ type: 'replayed' }));
   }));
   await page.goto('/#/workspaces/feature-x/chat');
+  await chooseTerminal(page);
   const pane = page.getByTestId('terminal-pane').filter({ visible: true });
   await expect(pane.getByTestId('terminal-state')).toHaveText('Running');
   return { typed, pane };

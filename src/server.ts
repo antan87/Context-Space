@@ -15,6 +15,8 @@ import { registerViewRoutes } from './http/view-routes.js';
 import { registerBoardRoutes } from './http/board-routes.js';
 import { registerNeedsYouRoute } from './http/needs-you-routes.js';
 import { registerMcpRoutes } from './http/mcp-routes.js';
+import { registerConversationRoutes } from './http/conversation-routes.js';
+import { Conversations } from './agent/conversations.js';
 import { extractAstSymbols, type ExtractedSymbol } from './services/symbolService.js';
 import { looksBinary, MAX_VIEWABLE_FILE_BYTES, readRepositoryFileForView, RepositoryFileAccessError, resolveRepositoryFileForLaunch, type OmittedReason } from './services/repository-file.js';
 /**
@@ -108,7 +110,8 @@ import {
   launchTargetIdForEditorCommand,
   launchWorkspaceTarget,
 } from './utils/workspace-launch.js';
-import { buildHarnessCliCommand, buildHarnessContinueCommand, isBinaryOnPath, launchWorkspaceTerminal, SUPPORTED_ASSISTANTS } from './utils/terminal-launch.js';
+import { buildHarnessCliCommand, buildHarnessContinueCommand, launchWorkspaceTerminal, SUPPORTED_ASSISTANTS } from './utils/terminal-launch.js';
+import { resolveInstalledAgent, withCleanPathEnv } from './agent/cliAvailability.js';
 import { openInEditor } from './utils/open-editor.js';
 import {
   canOpenCodexSessionInWorkspace,
@@ -232,6 +235,7 @@ const guiPath = path.join(__dirname, 'gui');
 export const app = new Hono();
 
 const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app });
+const conversations = new Conversations(undefined, undefined, () => path.join(getConfigDir(), 'conversations'));
 
 function hasTrustedLocalOrigin(origin: string | undefined): boolean {
   if (!origin) return false;
@@ -300,7 +304,7 @@ export function canOfferClaudeDesktopTransfer(
       const provider = ProviderRegistry.getProvider('claude-cli');
       if (provider?.isConfigured()) return true;
     } catch {}
-    return isBinaryOnPath('claude');
+    return resolveInstalledAgent('claude', { platform, env }).launch !== null;
   },
 ): boolean {
   const supportedPlatform = platform === 'darwin' || (platform === 'win32' && architecture === 'x64');
@@ -1073,7 +1077,7 @@ app.get('/api/workspaces/status', async (c) => {
 app.get('/api/ai-detect', async (c) => {
   try {
     const assistants = await detectAIAssistants();
-    return c.json(assistants);
+    return c.json(assistants.map(({ name, displayName, detected, command }) => ({ name, displayName, detected, command })));
   } catch (error) {
     return errorResponse(c, error);
   }
@@ -1668,8 +1672,19 @@ app.delete('/api/workspace/:id', async (c) => {
     const config = await loadConfig();
     const workspacePath = resolveWorkspacePath(config.workspacesDir, id);
 
-    await deleteWorkspace(workspacePath);
-    return c.json({ success: true });
+    const cwd = await fs.realpath(workspacePath).catch(() => workspacePath);
+    const deletedWorkspace = await conversations.whileClosingWorkspace(cwd, async () => {
+      const feature = await loadWorkspaceManifest(workspacePath);
+      await conversations.endWorkspace(cwd);
+      await deleteWorkspace(workspacePath);
+      await conversations.endWorkspace(cwd, true);
+      return {
+        workspacePath: feature?.workspacePath || workspacePath,
+        branchName: feature?.branchName || id,
+        createdAt: feature?.createdAt,
+      };
+    });
+    return c.json({ success: true, deletedWorkspace });
   } catch (error) {
     return errorResponse(c, error);
   }
@@ -1683,7 +1698,9 @@ app.post('/api/workspace/:id/archive', async (c) => {
     const config = await loadConfig();
     const workspacePath = resolveWorkspacePath(config.workspacesDir, id);
     if (!(await loadFeatureConfig(workspacePath))) return c.json({ error: `Workspace "${id}" not found.` }, 404);
-    const report = await archiveWorkspace(workspacePath, {
+    const cwd = await fs.realpath(workspacePath).catch(() => workspacePath);
+    const run = () => archiveWorkspace(workspacePath, {
+      beforeArchive: () => conversations.endWorkspace(cwd),
       park: body.park === true,
       dryRun: body.dryRun === true,
       keepBranches: body.keepBranches === true,
@@ -1691,6 +1708,8 @@ app.post('/api/workspace/:id/archive', async (c) => {
       // A preview may skip fetching when the caller fetched moments ago; archive itself always fetches.
       fetch: body.dryRun === true && body.fetch === false ? false : undefined,
     });
+    // A preview changes nothing, so it neither ends the conversation nor holds it while the repositories are checked.
+    const report = body.dryRun === true ? await run() : await conversations.whileClosingWorkspace(cwd, run);
     if (!report.dryRun && !report.alreadyArchived && !report.ready) return c.json({ ...report, error: report.blockers.join(' ') }, 409);
     if (report.errors.length > 0) return c.json({ ...report, error: report.errors.join(' ') }, 500);
     return c.json(report);
@@ -2924,6 +2943,13 @@ registerNeedsYouRoute(app, async (id) => {
   return resolveExactWorkspaceById(config.workspacesDir, id);
 });
 registerMcpRoutes(app);
+registerConversationRoutes(app, async (id) => {
+  const config = await loadConfig();
+  return resolveExactWorkspaceById(config.workspacesDir, id).catch((error) => {
+    if (error instanceof PathAccessError) return null;
+    throw error;
+  });
+}, conversations);
 
 // 13c-1. Get active workspace lifecycle and sister branch fleet
 app.get('/api/workspace/:id/lifecycle', async (c) => {
@@ -3811,7 +3837,6 @@ app.post('/api/workflows/templates/:id/analyze', async (c) => {
     }
 
     const selectedAssistant = assistant || 'antigravity';
-    let command = '';
     let args: string[] = [];
     let commandInput = '';
 
@@ -3839,12 +3864,9 @@ and suffix it with:
       }, 400);
     }
 
-    command = target.command;
-    if (command === 'claude') {
+    if (target.name === 'claude') {
       args = ['-p', prompt];
-    } else if (command === 'agy') {
-      args = [prompt];
-    } else if (command === 'codex') {
+    } else if (target.name === 'codex') {
       // Captured stdio cannot host the interactive TUI. `codex exec` is the
       // supported non-interactive surface and reuses the user's CLI login.
       args = ['exec', '--color', 'never', '-'];
@@ -3853,10 +3875,11 @@ and suffix it with:
       args = [prompt];
     }
 
-    const result = await execa(command, args, {
+    const result = await execa(target.command, [...(target.launch?.args ?? []), ...args], {
       input: commandInput,
       shell: false,
-      reject: false
+      reject: false,
+      ...(target.launch && { env: withCleanPathEnv(process.env, target.launch.path), extendEnv: false }),
     });
 
     if (result.exitCode !== 0) {
@@ -5097,19 +5120,20 @@ export function startServer(
     }) as http.Server;
 
     injectWebSocket(server);
-    const stopTerminals = () => {
+    const stopSessions = () => {
       terminalManager.dispose();
-      void drainDbWrites().then(() => process.exit(0));
+      void Promise.allSettled([conversations.dispose(), drainDbWrites()]).then(() => process.exit(0));
     };
-    process.on('SIGTERM', stopTerminals);
-    process.on('SIGINT', stopTerminals);
+    process.on('SIGTERM', stopSessions);
+    process.on('SIGINT', stopSessions);
     server.once('close', () => {
-      process.removeListener('SIGTERM', stopTerminals);
-      process.removeListener('SIGINT', stopTerminals);
+      process.removeListener('SIGTERM', stopSessions);
+      process.removeListener('SIGINT', stopSessions);
     });
 
     server.on('close', () => {
       terminalManager.dispose();
+      void conversations.dispose();
       void workroomManager.stopOrLeave().catch((error) => {
         console.error('[workroom] failed to stop with the dashboard:', error instanceof Error ? error.message : String(error));
       });

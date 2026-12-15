@@ -1,3 +1,6 @@
+import { dropConversationDrafts } from './features/chat/conversationDrafts.js';
+import { lineNoteDraftStore } from './features/changes/lineNoteDrafts.js';
+import { workspaceDraftKeys } from './lib/draftStorage.js';
 import { lazy, Suspense, useState, useEffect, useRef, useMemo } from 'react';
 import { HashRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { AppSidebar } from './app/AppSidebar.js';
@@ -864,6 +867,13 @@ Core Instructions:
       });
       const data = await res.json();
       if (res.ok && data.success) {
+        if (data.deletedWorkspace) {
+          const keys = workspaceDraftKeys(data.deletedWorkspace);
+          const removed = [keys.current, keys.legacy].flatMap((key) => [
+            dropConversationDrafts(key), lineNoteDraftStore.drop(key),
+          ]);
+          if (removed.some((ok) => !ok)) showToast('The workspace was deleted, but its saved drafts could not be removed.', 'error');
+        }
         // Its session tab goes with it, or the sidebar keeps a row that leads to a workspace that is not there.
         floatingChatStore.removeTab(wsName);
         // The list is read again before leaving, or the address that leads to "a workspace" still finds this one.

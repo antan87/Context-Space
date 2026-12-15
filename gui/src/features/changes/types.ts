@@ -50,7 +50,7 @@ export interface DiffAdapterRenderProps {
   activeHunkIndex?: number;
   onAcceptHunk?: (action: DiffHunkAction) => Promise<void> | void;
   onRejectHunk?: (action: DiffHunkAction) => Promise<void> | void;
-  onRequestRefine?: (action: DiffHunkAction, feedback: string) => Promise<void> | void;
+  onRequestRefine?: (action: DiffHunkAction, feedback: string, onSaved: () => void) => Promise<void> | void;
   onAddComment?: (comment: Omit<DiffReviewComment, 'id' | 'createdAt'>) => Promise<void> | void;
   onHunkSelect?: (index: number) => void;
 }

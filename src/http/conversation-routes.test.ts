@@ -1,0 +1,430 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Hono } from 'hono';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { AcpCliAdapter } from '../agent/AcpCliAdapter.js';
+import { CHAT_HARNESSES } from '../agent/acp/catalogue.js';
+import { cacheChatAgents, inspectChatAgents } from '../agent/acp/installation.js';
+import type { ChatHarness } from '../agent/acp/types.js';
+import { Conversations } from '../agent/conversations.js';
+import { TerminalAccess } from '../terminal/routes.js';
+import { registerConversationRoutes } from './conversation-routes.js';
+
+const route = '/api/workspace/demo/conversation';
+let cwd: string;
+let app: Hono;
+let conversations: Conversations;
+let access: TerminalAccess;
+let sessionHeaders: Record<string, string>;
+const fixture = fileURLToPath(new URL('../agent/fixtures/fake-acp-agent.mjs', import.meta.url));
+
+beforeEach(async () => {
+  cwd = await mkdtemp(join(tmpdir(), 'conversation-'));
+  for (const harness of ['.claude', '.agents']) {
+    const dir = join(cwd, harness, 'skills', 'grill-me');
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, 'SKILL.md'), '---\nname: grill-me\ndescription: Interview the user about a design.\n---\n');
+  }
+  access = new TerminalAccess();
+  const { owner, token } = access.bootstrap();
+  sessionHeaders = { cookie: `contextspace_terminal_owner=${owner}`, 'x-contextspace-terminal': token, 'sec-fetch-site': 'same-origin' };
+  conversations = new Conversations((agent) => new AcpCliAdapter({
+    executable: process.execPath, args: [fixture, '--profile', join(dirname(fixture), 'acp-profiles', agent + '.json')],
+    label: agent, harness: agent, formElicitation: true,
+  }), undefined, () => cwd);
+  app = new Hono();
+  registerConversationRoutes(app, async (id) => id === 'demo' ? cwd : null, conversations, access);
+});
+
+afterEach(async () => {
+  await conversations.dispose();
+  await rm(cwd, { force: true, recursive: true });
+});
+
+const post = (body: object, url = route) => app.request(url, {
+  method: 'POST', headers: { ...sessionHeaders, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+});
+
+async function start(agent: 'claude' | 'codex' | 'antigravity', id: string | null = null) {
+  const response = await post({ action: 'start', agent, id });
+  expect(response.status).toBe(202);
+  const started = (await response.json()).id as string;
+  await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'), { timeout: 5_000 });
+  return started;
+}
+
+async function readReconnectedSnapshot() {
+  const stream = await app.request(route, { headers: sessionHeaders });
+  const reader = stream.body!.getReader();
+  try {
+    const { value } = await reader.read();
+    const line = new TextDecoder().decode(value).split('\n').find((row) => row.startsWith('data: '));
+    return JSON.parse(line!.slice(6));
+  } finally {
+    await reader.cancel();
+  }
+}
+
+describe('workspace conversation API', () => {
+  it('guards catalogue reads with both the local dashboard origin and a session', async () => {
+    const list = vi.fn(async () => []);
+    const picker = new Hono();
+    registerConversationRoutes(picker, async () => cwd, conversations, access, list);
+    const url = 'http://localhost:3496' + route + '/agents';
+    expect((await picker.request(url, { headers: { 'sec-fetch-site': 'same-origin' } })).status).toBe(403);
+    expect((await picker.request(url, { headers: { ...sessionHeaders, origin: 'http://localhost:3497' } })).status).toBe(403);
+    expect(list).not.toHaveBeenCalled();
+    const response = await picker.request(url, { headers: sessionHeaders });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
+    expect(list).toHaveBeenCalledOnce();
+  });
+
+  it.each(['constructor', 'invented'])('rejects %s as a start agent', async (agent) => {
+    expect((await post({ action: 'start', id: null, agent })).status).toBe(400);
+    expect(conversations.get(cwd)).toBeNull();
+  });
+
+  it('serves the ordered catalogue, including new entries, and briefly caches installation only', async () => {
+    const catalogue: Record<string, ChatHarness> = CHAT_HARNESSES;
+    const find = vi.fn(async () => ({ ok: false as const, failure: {
+      issue: 'missing-cli' as const, message: 'Fourth agent was not found.', recoveryCommand: 'install-fourth',
+    } }));
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(100);
+    Object.assign(catalogue, {
+      third: { ...CHAT_HARNESSES.claude, name: 'Third agent' },
+      fourth: { ...CHAT_HARNESSES.codex, name: 'Fourth agent', permissionNote: 'Uses your settings.', find },
+    });
+    try {
+      const inspect = vi.fn(() => inspectChatAgents({
+        bridgeArgs: [fixture],
+        resolveInstalled: () => ({ executable: fixture,
+          launch: { command: process.execPath, args: [], shell: false }, path: '', status: { usable: true } }),
+        resolveDirect: () => ({ launch: { command: process.execPath, args: [], shell: false }, path: '' }),
+        probe: async (_launch, args) => {
+          expect(args).toEqual(['acp', '--help']);
+          return { exitCode: 0, stdout: '' };
+        },
+      }));
+      const picker = new Hono();
+      registerConversationRoutes(picker, async (id) => id === 'demo' ? cwd : null, conversations, access, cacheChatAgents(inspect));
+      const request = () => picker.request(route + '/agents', { headers: sessionHeaders });
+      expect((await picker.request('/api/workspace/missing/conversation/agents', { headers: sessionHeaders })).status).toBe(404);
+      expect(inspect).not.toHaveBeenCalled();
+      const responses = await Promise.all([request(), request()]);
+      for (const response of responses) {
+        expect(await response.json()).toEqual([
+          { id: 'claude', name: 'Claude', installed: true },
+          { id: 'codex', name: 'Codex', installed: true },
+          { id: 'antigravity', name: 'Antigravity', installed: true,
+            permissionNote: 'Antigravity uses your own Antigravity settings. With "always proceed" it runs commands without asking.' },
+          { id: 'third', name: 'Third agent', installed: true },
+          { id: 'fourth', name: 'Fourth agent', installed: false, problem: 'Fourth agent was not found.',
+            recoveryCommand: 'install-fourth', permissionNote: 'Uses your settings.' },
+        ]);
+      }
+      expect(inspect).toHaveBeenCalledOnce();
+      expect(find).toHaveBeenCalledWith(expect.anything(), false);
+      const refresh = () => picker.request(route + '/agents?refresh=1', { headers: sessionHeaders });
+      expect((await Promise.all([refresh(), refresh()])).every(({ ok }) => ok)).toBe(true);
+      expect(inspect).toHaveBeenCalledTimes(2);
+      clock.mockReturnValue(5_101);
+      expect((await request()).ok).toBe(true);
+      expect(inspect).toHaveBeenCalledTimes(3);
+    } finally {
+      delete catalogue.third;
+      delete catalogue.fourth;
+      clock.mockRestore();
+    }
+  });
+
+  it('recovers after a failed installation check', async () => {
+    const inspect = vi.fn<() => Promise<[]>>().mockRejectedValueOnce(new Error('private path')).mockResolvedValue([]);
+    const picker = new Hono();
+    registerConversationRoutes(picker, async () => cwd, conversations, access, cacheChatAgents(inspect));
+    const first = await picker.request(route + '/agents', { headers: sessionHeaders });
+    expect(first.status).toBe(503);
+    expect(await first.text()).not.toContain('private path');
+    expect((await picker.request(route + '/agents', { headers: sessionHeaders })).ok).toBe(true);
+  });
+
+  it.each(['claude', 'codex'] as const)('streams %s activities and memory, stops a turn, and sends again in the same session', async (agent) => {
+    const id = await start(agent);
+    expect(conversations.get(cwd)?.memoryTokens).toBeNull();
+    await vi.waitFor(() => expect(conversations.get(cwd)?.commands).toHaveLength(3));
+    const skill = conversations.get(cwd)?.commands?.find((command) => command.kind === 'workspace');
+    expect(skill).toMatchObject({ invocation: agent === 'claude' ? '/grill-me' : '$grill-me', clash: true });
+    expect((await post({ action: 'model', id, value: 'unknown' })).status).toBe(400);
+    expect((await post({ action: 'model', id, value: 'fast' })).ok).toBe(true);
+    expect(conversations.get(cwd)?.model?.current).toBe('fast');
+    expect((await post({ action: 'send', id, text: 'Wait here' })).status).toBe(202);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.entries).toContainEqual(
+      expect.objectContaining({ kind: 'activity', status: 'in_progress' }),
+    ));
+    expect(conversations.get(cwd)?.memoryTokens).toBe(1432);
+    expect((await post({ action: 'send', id, text: 'Overlapping message' })).status).toBe(409);
+    expect((await post({ action: 'start', id, agent })).status).toBe(409);
+    expect((await post({ action: 'stop', id, turnId: conversations.get(cwd)?.turnId })).ok).toBe(true);
+    expect(conversations.get(cwd)).toMatchObject({ id, status: 'ready' });
+    expect(conversations.get(cwd)?.entries).toContainEqual(expect.objectContaining({ kind: 'activity', status: 'stopped' }));
+    expect((await post({ action: 'send', id, text: 'Continue' })).status).toBe(202);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'), { timeout: 3_000 });
+    expect(conversations.get(cwd)?.entries).toContainEqual({
+      kind: 'agent', text: 'The draft stays with the conversation. I used the selected model.',
+    });
+    expect(await readReconnectedSnapshot()).toEqual(conversations.get(cwd));
+  });
+
+  it('streams only reported choices, the acknowledged model, and unknown or zero usage on reconnect', async () => {
+    const id = await start('claude');
+    expect(await readReconnectedSnapshot()).toMatchObject({
+      memoryTokens: null,
+      model: { current: 'default', options: [
+        { value: 'default', label: 'Opus 5.5' }, { value: 'fast', label: 'Sonnet 5.5' },
+      ] },
+    });
+    expect((await post({ action: 'send', id, text: 'Keep current model on next change' })).status).toBe(202);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    expect((await post({ action: 'model', id, value: 'fast' })).status).toBe(200);
+    expect(await readReconnectedSnapshot()).toMatchObject({ model: { current: 'default' } });
+
+    expect((await post({ action: 'send', id, text: 'Report zero usage' })).status).toBe(202);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    expect((await post({ action: 'model', id, value: 'fast' })).status).toBe(200);
+    expect(await readReconnectedSnapshot()).toMatchObject({ memoryTokens: 0, model: { current: 'fast' } });
+  });
+
+  it.each(['Reject', 'Time out'])('refuses a second change and streams a notice when the agent will %s', async (outcome) => {
+    const id = await start('claude');
+    expect((await post({ action: 'send', id, text: `${outcome} next model change` })).status).toBe(202);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    const first = post({ action: 'model', id, value: 'fast' });
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('changing-model'));
+    expect((await post({ action: 'model', id, value: 'default' })).status).toBe(409);
+    const response = await first;
+    expect(response.status).toBe(502);
+    const message = "Couldn't switch to Sonnet 5.5; still using Opus 5.5.";
+    expect(await response.json()).toEqual({ error: message, reported: true });
+    const snapshot = await readReconnectedSnapshot();
+    expect(snapshot).toMatchObject({ status: 'ready', model: { current: 'default' } });
+    expect(snapshot.entries.filter((entry: { kind: string }) => entry.kind === 'notice'))
+      .toEqual([{ kind: 'notice', text: message }]);
+  }, 16_000);
+
+  it('validates, answers and rejects stale permission requests', async () => {
+    const id = await start('claude');
+    const answer = { action: 'permission', id, requestId: 'unknown', decision: 'allow' };
+    expect((await post({ ...answer, decision: 'always' })).status).toBe(400);
+    expect((await post(answer)).status).toBe(409);
+    expect((await post({ action: 'send', id, text: 'Run: run the tests' })).status).toBe(202);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.entries).toContainEqual(
+      expect.objectContaining({ kind: 'permission', status: 'waiting' }),
+    ));
+    const entry = conversations.get(cwd)?.entries.find((entry) => entry.kind === 'permission');
+    if (entry?.kind !== 'permission') throw new Error('Missing permission');
+    const request = { ...answer, requestId: entry.requestId };
+    expect((await post({ ...request, id: 'other-conversation' })).status).toBe(409);
+    expect((await post(request)).status).toBe(200);
+    expect((await post(request)).status).toBe(409);
+  });
+
+  it('validates, answers, declines and rejects invalid or stale question answers', async () => {
+    const id = await start('claude');
+    expect((await post({ action: 'answer', id, requestId: 'unknown', decision: 'accept', content: {} })).status).toBe(409);
+    expect((await post({ action: 'answer', id, requestId: 'unknown', decision: 'maybe' })).status).toBe(400);
+
+    // Single-choice question: bad inputs get 400 while staying waiting; valid answer gets 200; second gets 409.
+    expect((await post({ action: 'send', id, text: 'Please ask me' })).status).toBe(202);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.entries).toContainEqual(
+      expect.objectContaining({ kind: 'question', status: 'waiting' }),
+    ));
+    const single = conversations.get(cwd)?.entries.find((e) => e.kind === 'question');
+    if (single?.kind !== 'question') throw new Error('Missing question');
+
+    expect((await post({ action: 'answer', id, requestId: single.requestId, decision: 'accept', content: { storage: 123 } })).status).toBe(400);
+    expect((await post({ action: 'answer', id, requestId: single.requestId, decision: 'accept', content: { storage: 'oracle' } })).status).toBe(400);
+    expect((await post({ action: 'answer', id, requestId: single.requestId, decision: 'accept', content: { storage: 'sqlite', extra: 'x' } })).status).toBe(400);
+    expect((await post({ action: 'answer', id, requestId: single.requestId, decision: 'accept', content: {} })).status).toBe(400);
+    expect((await post({ action: 'answer', id: 'other-conv', requestId: single.requestId, decision: 'accept', content: { storage: 'sqlite' } })).status).toBe(409);
+
+    expect((await post({ action: 'answer', id, requestId: single.requestId, decision: 'accept', content: { storage: 'sqlite' } })).status).toBe(200);
+    expect((await post({ action: 'answer', id, requestId: single.requestId, decision: 'accept', content: { storage: 'postgres' } })).status).toBe(409);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    expect(conversations.get(cwd)?.entries).toContainEqual({ kind: 'agent', text: 'You chose sqlite.' });
+
+    // Decline path on form question.
+    expect((await post({ action: 'send', id, text: 'Please ask a form' })).status).toBe(202);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.entries).toContainEqual(
+      expect.objectContaining({ kind: 'question', status: 'waiting', message: 'Configure the test run before I start.' }),
+    ));
+    const form = conversations.get(cwd)?.entries.findLast((e) => e.kind === 'question');
+    if (form?.kind !== 'question') throw new Error('Missing form question');
+    expect((await post({ action: 'answer', id, requestId: form.requestId, decision: 'accept', content: { branch: 'a'.repeat(4001) } })).status).toBe(400);
+    expect((await post({ action: 'answer', id, requestId: form.requestId, decision: 'decline' })).status).toBe(200);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    expect(conversations.get(cwd)?.entries).toContainEqual({ kind: 'agent', text: 'Skipped.' });
+  });
+
+  it('settles a withdrawn question over ACP while the turn continues and returns 409 for a late answer', async () => {
+    const id = await start('codex');
+    expect((await post({ action: 'send', id, text: 'Please ask withdraw' })).status).toBe(202);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.entries).toContainEqual(
+      expect.objectContaining({ kind: 'question', status: 'waiting' }),
+    ), { timeout: 3_000 });
+    const entry = conversations.get(cwd)?.entries.find((e) => e.kind === 'question');
+    if (entry?.kind !== 'question') throw new Error('Missing withdrawn question');
+
+    await vi.waitFor(() => expect(conversations.get(cwd)?.entries).toContainEqual(
+      { kind: 'agent', text: 'Continuing without waiting for an answer.' },
+    ), { timeout: 3_000 });
+    expect(conversations.get(cwd)?.status).toBe('working');
+    expect(entry.status).toBe('withdrawn');
+    expect((await post({ action: 'answer', id, requestId: entry.requestId, decision: 'accept', content: { cleanup: 'yes' } })).status).toBe(409);
+
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'), { timeout: 3_000 });
+    expect(entry.status).toBe('withdrawn');
+  });
+
+  it('omits secret answers from the conversation snapshot and enforces pattern/format rules on the route', async () => {
+    const id = await start('codex');
+    expect((await post({ action: 'send', id, text: 'Please ask secret' })).status).toBe(202);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.entries).toContainEqual(
+      expect.objectContaining({ kind: 'question', status: 'waiting' }),
+    ), { timeout: 3_000 });
+    const secretEntry = conversations.get(cwd)?.entries.find((e) => e.kind === 'question');
+    if (secretEntry?.kind !== 'question') throw new Error('Missing secret question');
+
+    const secretValue = 'sk-live-secret-999';
+    expect((await post({ action: 'answer', id, requestId: secretEntry.requestId, decision: 'accept', content: { api_token: secretValue } })).status).toBe(200);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'), { timeout: 3_000 });
+    expect(secretEntry).toMatchObject({ status: 'answered', answer: 'Answer sent' });
+    expect(conversations.get(cwd)?.entries).toContainEqual({ kind: 'agent', text: 'Secret received (18 chars).' });
+    expect(JSON.stringify(conversations.get(cwd))).not.toContain(secretValue);
+
+    expect((await post({ action: 'send', id, text: 'Please ask rules' })).status).toBe(202);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.entries).toContainEqual(
+      expect.objectContaining({ kind: 'question', status: 'waiting', message: 'Enter release branch details.' }),
+    ), { timeout: 3_000 });
+    const rulesEntry = conversations.get(cwd)?.entries.findLast((e) => e.kind === 'question');
+    if (rulesEntry?.kind !== 'question') throw new Error('Missing rules question');
+
+    expect((await post({ action: 'answer', id, requestId: rulesEntry.requestId, decision: 'accept', content: { branch: 'main', contact: 'dev@example.com' } })).status).toBe(400);
+    expect((await post({ action: 'answer', id, requestId: rulesEntry.requestId, decision: 'accept', content: { branch: 'feat/fix1', contact: 'not-an-email' } })).status).toBe(400);
+    expect(rulesEntry.status).toBe('waiting');
+    expect((await post({ action: 'answer', id, requestId: rulesEntry.requestId, decision: 'accept', content: { branch: 'feat/fix1', contact: 'dev@example.com' } })).status).toBe(200);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'), { timeout: 3_000 });
+    expect(conversations.get(cwd)?.entries).toContainEqual({
+      kind: 'agent', text: 'You chose branch: feat/fix1; contact: dev@example.com.',
+    });
+  });
+
+  it('refuses unknown workspaces, overlapping starts and stale mutations', async () => {
+    expect((await post({ action: 'start', id: null, agent: 'claude' }, route.replace('demo', 'missing'))).status).toBe(404);
+    const first = await start('claude');
+    expect((await post({ action: 'start', id: null, agent: 'codex' })).status).toBe(409);
+    const second = await start('codex', first);
+    expect(second).not.toBe(first);
+    expect((await post({ action: 'send', id: first, text: 'Old window' })).status).toBe(409);
+    expect(conversations.get(cwd)?.entries).toEqual([]);
+  });
+
+  it('ends visibly when the adapter cannot start, allowing a new conversation', async () => {
+    await conversations.dispose();
+    conversations = new Conversations(() => { throw new Error('Bridge unavailable'); });
+    app = new Hono();
+    registerConversationRoutes(app, async () => cwd, conversations, access);
+    const response = await post({ action: 'start', id: null, agent: 'claude' });
+    expect(response.status).toBe(202);
+    await vi.waitFor(() => expect(conversations.get(cwd)).toMatchObject({
+      status: 'ended', entries: [{ kind: 'notice', text: 'Bridge unavailable' }],
+    }));
+  });
+
+  it('closes an unresponsive agent after waiting and leaves the conversation visibly ended', async () => {
+    await conversations.dispose();
+    conversations = new Conversations((agent) => new AcpCliAdapter({
+      executable: process.execPath, args: [fixture, '--profile', join(dirname(fixture), 'acp-profiles', agent + '.json'), '--ignore-cancel'],
+      label: agent, contextSpaceMcp: false,
+    }), 50);
+    app = new Hono();
+    registerConversationRoutes(app, async () => cwd, conversations, access);
+    const id = await start('claude');
+    expect((await post({ action: 'send', id, text: 'Wait here' })).status).toBe(202);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.entries).toContainEqual(
+      expect.objectContaining({ kind: 'activity', status: 'in_progress' }),
+    ));
+    expect((await post({ action: 'stop', id, turnId: conversations.get(cwd)?.turnId })).ok).toBe(true);
+    expect(conversations.get(cwd)?.status).toBe('ended');
+    expect(conversations.get(cwd)?.entries.at(-1)).toMatchObject({ kind: 'notice', text: 'The agent did not finish stopping.' });
+    await start('codex', id);
+  });
+});
+
+describe('round 1 regressions', () => {
+  it('rejects reads and starts without the dashboard session boundary', async () => {
+    const headers = { ...sessionHeaders, origin: 'http://localhost:3479' };
+    const read = await app.request('http://localhost:3470' + route, { headers });
+    await read.body?.cancel();
+    expect(read.status).toBe(403);
+    expect((await app.request(route, { headers: { 'sec-fetch-site': 'same-origin' } })).status).toBe(403);
+    expect((await app.request(route, { method: 'POST', headers, body: JSON.stringify({ action: 'start', id: null, agent: 'claude' }) })).status).toBe(403);
+  });
+
+  it('ignores a delayed Stop from the preceding turn', async () => {
+    const id = await start('claude');
+    await post({ action: 'send', id, text: 'First prompt' });
+    const first = conversations.get(cwd)?.turnId;
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    await post({ action: 'send', id, text: 'Wait here' });
+    expect((await post({ action: 'stop', id, turnId: first })).ok).toBe(true);
+    expect(conversations.get(cwd)?.status).toBe('working');
+  });
+
+  it.each([['claude', 'Claude'], ['antigravity', 'Antigravity']] as const)('remembers an ended %s conversation in a fresh service', async (agent, agentName) => {
+    const id = await start(agent);
+    await conversations.dispose();
+    expect(new Conversations(undefined, undefined, () => cwd).get(cwd)).toMatchObject({ id, agentName, status: 'ended' });
+  });
+
+  it('ends a working conversation on archive and forgets it on delete', async () => {
+    const id = await start('claude');
+    await post({ action: 'send', id, text: 'Wait here' });
+    await vi.waitFor(() => expect(conversations.get(cwd)?.entries).toContainEqual(
+      expect.objectContaining({ kind: 'activity', status: 'in_progress' }),
+    ));
+    await conversations.endWorkspace(cwd);
+    await writeFile(join(cwd, 'contextspace.json'), JSON.stringify({ archivedAt: '2026-12-13T00:00:00.000Z' }));
+    expect((await post({ action: 'start', id, agent: 'codex' })).status).toBe(409);
+    expect(conversations.get(cwd)).toMatchObject({ id, status: 'ended' });
+    expect(conversations.get(cwd)?.entries).toContainEqual(expect.objectContaining({ kind: 'activity', status: 'stopped' }));
+    expect((await post({ action: 'stop', id, turnId: 'stale' })).ok).toBe(true);
+    await conversations.endWorkspace(cwd, true);
+    expect(conversations.get(cwd)).toBeNull();
+  });
+
+  it('waits for the replaced adapter to close during shutdown', async () => {
+    const id = await start('claude');
+    let release!: () => void;
+    const close = new Promise<void>((resolve) => { release = resolve; });
+    const original = AcpCliAdapter.prototype.stop;
+    const spy = vi.spyOn(AcpCliAdapter.prototype, 'stop').mockImplementation(async function (this: AcpCliAdapter) {
+      await close;
+      await original.call(this);
+    });
+    try {
+      conversations.start(cwd, 'codex', id);
+      const drained = vi.fn();
+      const disposal = conversations.dispose().then(drained);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      expect(drained).not.toHaveBeenCalled();
+      release();
+      await disposal;
+    } finally {
+      release();
+      await spy.mock.results[0]?.value;
+      spy.mockRestore();
+    }
+  });
+});

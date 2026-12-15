@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { getLocalCliEntry, getLocalMcpServerConfig } from './mcp-config.js';
+import { applyAcpMcpProcessEnv } from './acp-mcp-config.js';
+import { CHAT_HARNESSES } from './acp/catalogue.js';
+import { MCP_ROLE_CEILING_ENV } from '../core/constants.js';
 
 describe('Local MCP Server Config Helper', () => {
   it('resolves the local CLI entry path', () => {
@@ -19,6 +22,40 @@ describe('Local MCP Server Config Helper', () => {
   });
 
   it('throws helpful remediation error when dist/index.js is missing', () => {
-    expect(() => getLocalCliEntry('/non/existent/dist/index.js')).toThrow(/Run "npm run build" to compile/);
+    expect(() => getLocalCliEntry('/non/existent/dist/index.js')).toThrow(/Run "npm run build:backend"/);
+  });
+
+  it('disallows only the registered ContextSpace names in Claude session options', () => {
+    expect(CHAT_HARNESSES.claude.mcp?.sessionMeta?.()).toEqual({
+      claudeCode: { options: {
+        disallowedTools: ['mcp__contextspace-mcp', 'mcp__nexusflow-mcp', 'mcp__contextspace', 'mcp__nexusflow'],
+        mcpServersDelivery: 'argv',
+      } },
+    });
+  });
+
+  it('disables Codex registrations for the session, including flat config overrides', () => {
+    const config = {
+      model: 'custom',
+      'mcp_servers.contextspace-mcp.enabled': true,
+      'mcp_servers.nexusflow': { command: 'ctxspace' },
+      mcp_servers: { external: { command: 'other' } },
+    };
+    const input = { CODEX_CONFIG: JSON.stringify(config), [MCP_ROLE_CEILING_ENV]: 'developer' };
+    const env = applyAcpMcpProcessEnv(input, 'review', CHAT_HARNESSES.codex.mcp?.processEnv);
+    expect(env[MCP_ROLE_CEILING_ENV]).toBe('review');
+    const actual = JSON.parse(env.CODEX_CONFIG!);
+    const disabled = { command: process.execPath, args: ['--version'], enabled: false };
+    expect(actual).toEqual({
+      model: 'custom',
+      mcp_servers: {
+        ...config.mcp_servers,
+        'contextspace-mcp': disabled,
+        'nexusflow-mcp': disabled,
+        contextspace: disabled,
+        nexusflow: disabled,
+      },
+    });
+    expect(JSON.parse(input.CODEX_CONFIG)).toEqual(config);
   });
 });

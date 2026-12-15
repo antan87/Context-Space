@@ -438,6 +438,80 @@ test.describe('Commit cards open the Code window on that commit', () => {
     await expect(button).toBeFocused();
   });
 
+  test('at 960px, Show chat and Show Review bring back the same commit, and Browser Back from the chat does too', async ({ page }) => {
+    await page.setViewportSize({ width: 960, height: 700 });
+    const { first, second } = rowOfThree();
+    await setupCommitBoard(page, first, [second]);
+    await commitButtonOf(page, 'Add CSV stream formatter').click();
+    const subject = commitHeader(page).getByTestId('commit-subject');
+    await expect(subject).toHaveText('Add CSV stream formatter');
+    const chat = page.getByRole('region', { name: 'Conversation', exact: true });
+    const toggle = win(page).getByTestId('review-chat-toggle');
+
+    await toggle.click();
+    await expect(win(page)).toBeHidden();
+    await expect(chat).toBeVisible();
+    await page.getByTestId('review-parked').getByRole('button', { name: 'Show Review' }).click();
+    await expect(win(page)).toBeVisible();
+    await expect(subject).toHaveText('Add CSV stream formatter');
+    await expect(modeButton(page, 'Commits')).toHaveAttribute('aria-pressed', 'true');
+
+    // Browser Back from the chat opens the parked Review, on the same commit
+    await toggle.click();
+    await expect(win(page)).toBeHidden();
+    await expect(chat).toBeVisible();
+    await page.goBack();
+    await expect(win(page)).toBeVisible();
+    await expect(subject).toHaveText('Add CSV stream formatter');
+  });
+
+  test('at 960px, parking a commit\'s file diff and showing it again keeps the same editor, its scroll and its line', async ({ page }) => {
+    test.setTimeout(90_000);
+    await page.setViewportSize({ width: 960, height: 700 });
+    const lines = (changed: boolean) => Array.from({ length: 240 }, (_, i) => `export line ${i + 1}${changed && i === 1 ? ' CHANGED' : ''}`).join('\n') + '\n';
+    const commit = makeCommitDetail();
+    await setupCommitBoard(page, commit, [], (file, matched) => file !== 'src/export.ts' ? undefined : {
+      repo: matched.repo, repoPath: `/tmp/demo/${matched.repo}`, sha: matched.sha, file, symbols: [],
+      diff: ['diff --git a/src/export.ts b/src/export.ts', '--- a/src/export.ts', '+++ b/src/export.ts', '@@ -1,3 +1,3 @@', ' export line 1', '-export line 2', '+export line 2 CHANGED', ' export line 3', ''].join('\n'),
+      fileContent: lines(true), originalContent: lines(false),
+    });
+    await commitButtonOf(page, 'Write the CSV writer').click();
+    await win(page).getByRole('region', { name: 'Commits' }).getByRole('treeitem', { name: /export\.ts/ }).click();
+    const editor = win(page).locator('.monaco-diff-editor').first();
+    await expect(editor).toBeVisible();
+    const firstLine = () => page.evaluate(() => {
+      const area = document.querySelector('.monaco-diff-editor')!.getBoundingClientRect();
+      const numbers = [...document.querySelectorAll('.monaco-diff-editor .modified .line-numbers')]
+        .map((element) => ({ n: Number(element.textContent), box: element.getBoundingClientRect() }))
+        .filter(({ n, box }) => n > 0 && box.top >= area.top && box.bottom <= area.bottom);
+      return numbers.length ? Math.min(...numbers.map(({ n }) => n)) : 0;
+    });
+    const currentLineTop = () => page.evaluate(() => Math.round(document.querySelector('.monaco-diff-editor .modified .current-line')?.getBoundingClientRect().top ?? -1));
+    await expect.poll(() => firstLine()).toBeGreaterThan(0);
+    await editor.hover();
+    await expect.poll(async () => { await page.mouse.wheel(0, 800); return firstLine(); }, { timeout: 15_000 }).toBeGreaterThan(20);
+    // A line of the diff is chosen, and the editor is marked so a new one would show
+    const spot = await page.evaluate(() => {
+      const area = document.querySelector('.monaco-diff-editor')!.getBoundingClientRect();
+      const shown = [...document.querySelectorAll('.monaco-diff-editor .modified .line-numbers')]
+        .map((element) => element.getBoundingClientRect()).filter((box) => box.top >= area.top + 10 && box.bottom <= area.bottom - 10);
+      const box = shown[4]!;
+      return { x: box.right + 120, y: box.top + box.height / 2 };
+    });
+    await page.mouse.click(spot.x, spot.y);
+    await expect.poll(() => currentLineTop()).toBeGreaterThan(0);
+    await editor.evaluate((element) => { element.setAttribute('data-probe', 'same'); });
+    const [line, chosen] = [await firstLine(), await currentLineTop()];
+
+    await win(page).getByTestId('review-chat-toggle').click();
+    await expect(win(page)).toBeHidden();
+    await page.getByTestId('review-parked').getByRole('button', { name: 'Show Review' }).click();
+    await expect(win(page)).toBeVisible();
+    await expect(editor).toHaveAttribute('data-probe', 'same');
+    await expect.poll(() => firstLine()).toBe(line);
+    await expect.poll(() => currentLineTop()).toBe(chosen);
+  });
+
   test('a long description renders in full without More folding, and the file grid stays accessible', async ({ page }) => {
     await setupCommitBoard(page, makeCommitDetail());
     await commitButtonOf(page, 'Write the CSV writer').click();

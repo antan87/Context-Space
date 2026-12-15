@@ -186,7 +186,13 @@ for (const size of SIZES) {
       const view = story(page).locator('[data-story-step]');
       await expect(shownHeading(page)).toContainText(DB4B_HEADING);
       await expect(view.getByText('Done', { exact: true })).toBeVisible();
-      await expect(view.getByRole('button', { name: 'Ask about this' })).toBeVisible();
+      const askBtn = view.getByRole('button', { name: `Ask in chat about "${DB4B_HEADING}"`, exact: true });
+      await expect(askBtn).toBeVisible();
+      await expect(askBtn).toHaveAttribute('title', `Ask in chat about "${DB4B_HEADING}"`);
+      await expect(askBtn).toHaveText('Ask');
+      const askBox = await askBtn.boundingBox();
+      expect(askBox!.width).toBeGreaterThanOrEqual(24);
+      expect(askBox!.height).toBeGreaterThanOrEqual(24);
       // The lines under the step, as the reader shows Markdown: the quote whole, the list as a list
       await expect(view.getByRole('region', { name: 'In the plan' })).toContainText(QUOTE);
       await expect(view.getByRole('region', { name: 'In the plan' }).locator('li')).toHaveCount(2);

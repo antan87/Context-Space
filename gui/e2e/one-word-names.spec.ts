@@ -147,7 +147,7 @@ test('the waiting chat alert uses the workspace title', async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem('ctxspace_worktree_titles', JSON.stringify({ demo: { title: 'Invoice currency' } }));
     localStorage.setItem('contextspace_floating_chat_state_v1', JSON.stringify({
-      openTabs: ['demo'], activeTab: 'demo', modes: { demo: 'cli' },
+      openTabs: ['demo'], activeTab: 'demo', terminalChoices: ['demo'],
     }));
   });
   await page.route('**/api/terminals/demo/status', (route) => route.fulfill({ json: { sessions: [], targets: [] } }));

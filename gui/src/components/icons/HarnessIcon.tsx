@@ -10,6 +10,6 @@ export { harnessName };
 export function HarnessIcon({ harness, className = 'size-4' }: { harness: string; className?: string }) {
   if (harness === 'antigravity') return <AntigravityIcon className={className} alt="" aria-hidden="true" />;
   const icons: Record<string, typeof BsOpenai> = { codex: BsOpenai, claude: SiClaude, copilot: SiGithubcopilot, cursor: SiCursor, pi: Pi };
-  const Icon = icons[harness] ?? TerminalSquare;
+  const Icon = Object.hasOwn(icons, harness) ? icons[harness] : TerminalSquare;
   return <Icon className={className} aria-hidden="true" />;
 }
