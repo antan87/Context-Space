@@ -1,5 +1,6 @@
 import type * as acp from '@agentclientprotocol/sdk';
 import type { ChildProcess } from 'node:child_process';
+import * as childProcess from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -26,6 +27,7 @@ import { getLocalMcpServerConfig } from './mcp-config.js';
 import { MCP_ROLE_CEILING_CAPABILITY, MCP_ROLE_CEILING_ENV } from '../core/constants.js';
 
 vi.mock('execa', { spy: true });
+vi.mock('node:child_process', { spy: true });
 
 const SESSION_ID = '123e4567-e89b-12d3-a456-426614174000';
 const permission = (toolCallId: string, options: acp.PermissionOption[]): acp.RequestPermissionRequest => ({
@@ -2122,9 +2124,11 @@ describe('AcpCliAdapter stop() lifecycle', () => {
     }
   });
 
-  it('keeps shutdown order: cancel pending permissions, cancel turn, close stdin, force-kill after 500ms', async () => {
+  it.each(['win32', 'linux'] as const)('keeps shutdown order on %s: cancel pending permissions, cancel turn, close stdin, force-kill after 500ms', async (platform) => {
     vi.useFakeTimers();
+    const originalPlatform = process.platform;
     const killSpy = vi.spyOn(process, 'kill').mockImplementation(() => true);
+    const spawnSpy = vi.spyOn(childProcess, 'spawn');
     try {
       const events: string[] = [];
       let finishPrompt!: (response: acp.PromptResponse) => void;
@@ -2156,28 +2160,44 @@ describe('AcpCliAdapter stop() lifecycle', () => {
       });
       void pendingApproval.then(() => events.push('cancel_pending'));
 
+      spawnSpy.mockClear().mockReturnValue(child as unknown as ChildProcess);
+      Object.defineProperty(process, 'platform', { value: platform });
+      const terminateSpy = platform === 'win32' ? spawnSpy : killSpy;
       const stopPromise = harness.stop();
       expect(stopPromise).toBeInstanceOf(Promise);
       // Pending permissions cancel immediately; stdin closes only after cancel_turn finishes.
       await vi.advanceTimersByTimeAsync(0);
       expect(events).toEqual(['cancel_pending']);
-      expect(killSpy).not.toHaveBeenCalled();
+      expect(terminateSpy).not.toHaveBeenCalled();
 
       await vi.advanceTimersByTimeAsync(10);
       expect(events).toEqual(['cancel_pending', 'cancel_turn', 'stdin_end', 'close_connection']);
-      expect(killSpy).not.toHaveBeenCalled();
+      expect(terminateSpy).not.toHaveBeenCalled();
 
       await vi.advanceTimersByTimeAsync(499);
-      expect(killSpy).not.toHaveBeenCalled();
+      expect(terminateSpy).not.toHaveBeenCalled();
 
       await vi.advanceTimersByTimeAsync(1);
-      expect(killSpy).toHaveBeenCalled();
+      expect(terminateSpy).toHaveBeenCalledTimes(1);
+      if (platform === 'win32') {
+        expect(spawnSpy).toHaveBeenCalledWith(
+          'taskkill',
+          ['/pid', String(child.pid), '/T', '/F'],
+          { stdio: 'ignore', windowsHide: true },
+        );
+        expect(killSpy).not.toHaveBeenCalled();
+      } else {
+        expect(killSpy).toHaveBeenCalledWith(-child.pid, 'SIGTERM');
+        expect(spawnSpy).not.toHaveBeenCalled();
+      }
 
       child.emit('exit', 0);
       await stopPromise;
       finishPrompt({ stopReason: 'cancelled' });
       await sending;
     } finally {
+      Object.defineProperty(process, 'platform', { value: originalPlatform });
+      spawnSpy.mockRestore();
       killSpy.mockRestore();
       vi.useRealTimers();
     }

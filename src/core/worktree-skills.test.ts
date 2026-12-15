@@ -12,6 +12,7 @@ import {
 import { createWorkspace, addRepoToWorkspace, saveFeatureConfig } from './workspace.js';
 import { refreshWorkspace } from './refresh.js';
 import { isolateWorkspaceRepo } from './isolate.js';
+import { closeAppDb } from './workspace-db-app.js';
 import { generateContextFiles } from '../generators/index.js';
 import { saveSkill, saveWorkspaceSkillsConfig } from '../utils/skills-catalog.js';
 import type { Feature, RepoSelection } from '../types.js';
@@ -110,7 +111,8 @@ describe('worktree skill copying', { timeout: 30_000 }, () => {
   afterEach(async () => {
     vi.unstubAllEnvs();
     vi.restoreAllMocks();
-    await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {});
+    await closeAppDb(); // Refresh can cache a SQLite connection that keeps the fixture open on Windows.
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   it('copies skills with per-folder .gitignore and keeps git status empty in worktree and main checkout', async () => {
@@ -727,17 +729,24 @@ describe('worktree skill copying', { timeout: 30_000 }, () => {
     expect(caseRes.warnings.some((w) => w.includes('.agents/skills/CCC'))).toBe(true);
     await expect(fs.lstat(path.join(worktreeRepo, '.agents', 'skills', 'CCC'))).rejects.toThrow();
 
-    // Case 2: `.agents` tracked as a symlink in Git, missing from checkout
-    const wtSymlinkAgents = path.join(root, 'wt-symlink-agents');
-    const linkTarget = path.join(root, 'shared-agents-target');
-    await fs.mkdir(linkTarget, { recursive: true });
-    await git(sourceRepo, 'worktree', 'add', '-b', 'feat/symlink-agents', wtSymlinkAgents);
-    await fs.rm(path.join(wtSymlinkAgents, '.agents'), { recursive: true, force: true });
-    await fs.symlink(linkTarget, path.join(wtSymlinkAgents, '.agents'), process.platform === 'win32' ? 'junction' : 'dir');
-    await git(wtSymlinkAgents, 'add', '.agents');
-    await git(wtSymlinkAgents, 'commit', '-m', 'Track .agents symlink');
-    await fs.rm(path.join(wtSymlinkAgents, '.agents'), { force: true });
+    const worktreeWithMissingLink = async (name: string, originalPath: string, linkPath: string) => {
+      const worktree = path.join(root, name);
+      await git(sourceRepo, 'worktree', 'add', '-b', `feat/${name}`, worktree);
+      await git(worktree, 'rm', '-r', '--', originalPath);
+      await fs.mkdir(path.dirname(path.join(worktree, linkPath)), { recursive: true });
+      // The fixture is a Git symlink missing from disk. Seed mode 120000 directly
+      // so Git for Windows never has to interpret an NTFS junction or symlink.
+      const { stdout: oid } = await execa('git', ['hash-object', '-w', '--stdin'], {
+        cwd: worktree,
+        input: 'shared-agents-target',
+      });
+      await git(worktree, 'update-index', '--add', '--cacheinfo', `120000,${oid},${linkPath}`);
+      expect(await git(worktree, 'ls-files', '--stage', '--', linkPath)).toBe(`120000 ${oid} 0\t${linkPath}`);
+      return worktree;
+    };
 
+    // Case 2: `.agents` tracked as a symlink in Git, missing from checkout
+    const wtSymlinkAgents = await worktreeWithMissingLink('wt-symlink-agents', '.agents', '.agents');
     await addSkillDir(workspaceDir, '.claude/skills', 'claude-ok', '# Claude OK\n');
     const parentRes = await syncWorktreeSkills(workspaceDir, wtSymlinkAgents);
     expect(parentRes.skipped).toContain('.agents/skills/CCC');
@@ -746,13 +755,7 @@ describe('worktree skill copying', { timeout: 30_000 }, () => {
     await expect(fs.lstat(path.join(wtSymlinkAgents, '.agents'))).rejects.toThrow();
 
     // Case 3: `.agents/skills` tracked as a symlink in Git, missing from checkout
-    const wtSymlinkSkills = path.join(root, 'wt-symlink-skills');
-    await git(sourceRepo, 'worktree', 'add', '-b', 'feat/symlink-skills', wtSymlinkSkills);
-    await fs.rm(path.join(wtSymlinkSkills, '.agents', 'skills'), { recursive: true, force: true });
-    await fs.symlink(linkTarget, path.join(wtSymlinkSkills, '.agents', 'skills'), process.platform === 'win32' ? 'junction' : 'dir');
-    await git(wtSymlinkSkills, 'add', '.agents/skills');
-    await git(wtSymlinkSkills, 'commit', '-m', 'Track .agents/skills symlink');
-    await fs.rm(path.join(wtSymlinkSkills, '.agents', 'skills'), { force: true });
+    const wtSymlinkSkills = await worktreeWithMissingLink('wt-symlink-skills', '.agents/skills', '.agents/skills');
 
     const subParentRes = await syncWorktreeSkills(workspaceDir, wtSymlinkSkills);
     expect(subParentRes.skipped).toContain('.agents/skills/sibling-ok');
@@ -760,13 +763,7 @@ describe('worktree skill copying', { timeout: 30_000 }, () => {
     await expect(fs.lstat(path.join(wtSymlinkSkills, '.agents', 'skills'))).rejects.toThrow();
 
     // Case 4: case-variant `.Agents` tracked as a symlink, missing from checkout
-    const wtUpperParent = path.join(root, 'wt-upper-parent');
-    await git(sourceRepo, 'worktree', 'add', '-b', 'feat/upper-parent', wtUpperParent);
-    await fs.rm(path.join(wtUpperParent, '.agents'), { recursive: true, force: true });
-    await fs.symlink(linkTarget, path.join(wtUpperParent, '.Agents'), process.platform === 'win32' ? 'junction' : 'dir');
-    await git(wtUpperParent, 'add', '.Agents');
-    await git(wtUpperParent, 'commit', '-m', 'Track .Agents symlink');
-    await fs.rm(path.join(wtUpperParent, '.Agents'), { force: true });
+    const wtUpperParent = await worktreeWithMissingLink('wt-upper-parent', '.agents', '.Agents');
 
     const upperParentRes = await syncWorktreeSkills(workspaceDir, wtUpperParent);
     expect(upperParentRes.skipped).toContain('.agents/skills/sibling-ok');

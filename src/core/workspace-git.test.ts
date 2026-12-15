@@ -196,7 +196,11 @@ describe('workspace artifact git', () => {
     }
   });
 
-  it('takes skipped Git publications and records a divergent snapshot without rewriting the local branch', async () => {
+  it('takes skipped Git publications and records a divergent snapshot without rewriting the local branch', {
+    // Five clones and their Git/SQLite reconciliation can exceed the default on Windows CI.
+    // Let the test reach its finally block and close its databases before fixture removal.
+    timeout: process.platform === 'win32' ? 60_000 : 30_000,
+  }, async () => {
     const source = workspacePath;
     const git = async (cwd: string, ...args: string[]) => (await execa('git', args, { cwd })).stdout;
     const write = (cwd: string, file: string, text: string) => fs.writeFile(path.join(cwd, file), text);
