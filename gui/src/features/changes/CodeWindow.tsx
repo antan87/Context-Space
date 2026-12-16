@@ -7,6 +7,7 @@ import { cn } from '../../lib/utils.js';
 import { useDockRect } from '../chat/dockPlacement.js';
 import { WorkspaceFileView } from './WorkspaceFileView.js';
 import { resolveCodeWindowOpener, setCodeWindowMounted, setCodeWindowOpen, type OpenerTarget, type WorkspaceFile } from '../workspace-shell/openRequests.js';
+import { escapeReachesNavigation, shouldRestoreFocus } from '../workspace-shell/navigationContract.js';
 import { chatLayout, type ReviewChatPlacement } from '../chat/chatLayout.js';
 import { useChatAttention } from '../chat/useChatAttention.js';
 import { harnessName } from '../../components/icons/HarnessIcon.js';
@@ -141,7 +142,7 @@ export default function CodeWindow({ workspaceFile, commitOpen, fileRequestId, a
     // person has already put it (a field, the terminal), it stays.
     const held = document.activeElement;
     const restore = !held || held === document.body || Boolean(held.closest('[data-code-window-backdrop]'));
-    if (!restore || !target) return undefined;
+    if (!shouldRestoreFocus('navigation', restore) || !target) return undefined;
     target.focus({ preventScroll: true });
     // Closing Review can give the chat its place back, and the terminal then takes the keyboard by itself as it comes into view. That
     // is not the person's choice: the first such grab, with no press or key from the person since, hands the keyboard back. The watch is
@@ -174,7 +175,7 @@ export default function CodeWindow({ workspaceFile, commitOpen, fileRequestId, a
       blocked.current = event.key === 'Escape' && (visibleMatch(OWNS_ESCAPE) || isField(event.target));
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented || blocked.current) return;
+      if (!escapeReachesNavigation(event.key, event.defaultPrevented, blocked.current)) return;
       setTimeout(() => {
         if (!event.defaultPrevented) {
           goBack();

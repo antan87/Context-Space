@@ -53,6 +53,32 @@ async function confirmDelete(page: Page, name: string) {
 const sidebarOf = (page: Page) => page.getByRole('complementary').first();
 const archivedNotice = (page: Page) => page.getByRole('status').filter({ hasText: 'Archived on' });
 
+test('old addresses keep archived work on its record or read-only surfaces', async ({ page }) => {
+  await mockTwoWorkspaces(page);
+  const rail = page.getByRole('navigation', { name: 'Workspace' });
+  const review = page.getByRole('region', { name: 'Review', exact: true });
+  for (const [segment, item, address] of [
+    ['', 'Record', ''],
+    ['/unknown', 'Record', '/unknown'],
+    ['/board', 'Board', '/board'],
+    ['/plan', 'Board', '/plan'],
+    ['/changes', 'Board', '/changes'],
+    ['/services', 'Board', '/services'],
+    ['/knowledge', 'Board', '/board'],
+    ['/documents', 'Artifacts', '/documents'],
+    ['/sessions', 'Record', '/sessions'],
+  ] as const) {
+    await page.goto(`/#/workspaces/old${segment}`);
+    await expect(rail.getByRole('link', { name: item, exact: true })).toHaveAttribute('aria-current', 'page');
+    await expect(page).toHaveURL(new RegExp(`#/workspaces/old${address}$`));
+    if (segment === '/knowledge') {
+      await expect(page.locator('[data-board-reader]').getByRole('heading', { name: 'Knowledge', exact: true })).toBeVisible();
+    }
+    await expect(review).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'Conversation', exact: true })).toHaveCount(0);
+  }
+});
+
 test('from an archived record, an active workspace is one click away', async ({ page }) => {
   await mockTwoWorkspaces(page);
   await page.goto('/#/workspaces/old');

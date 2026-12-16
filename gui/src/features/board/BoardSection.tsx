@@ -96,6 +96,7 @@ import { assignmentCardView, hasAssignmentContent, specTarget } from './assignme
 import { firstWaiting, newsLines as buildNewsLines, nowLineParts, nowLineTarget, type NewsLine } from './nowLine.js';
 import { findThreadChain } from './boardThread.js';
 import { isCodeWindowOpen } from '../workspace-shell/codeWindowOpen.js';
+import { escapeReachesNavigation, navigationAction } from '../workspace-shell/navigationContract.js';
 import { backLabel, backTarget, backTrail, pushTrail, startTrail, type ReaderTrail } from './boardReaderTrail.js';
 import {
   backBoardLabel,
@@ -2104,7 +2105,7 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
     const onCapture = (event: globalThis.KeyboardEvent) => { menuHadEscape.current = event.key === 'Escape' && document.querySelector('[data-slot="menu-popup"]') !== null; };
     window.addEventListener('keydown', onCapture, true);
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented || menuHadEscape.current) return;
+      if (!escapeReachesNavigation(event.key, event.defaultPrevented, menuHadEscape.current)) return;
       if (isCodeWindowOpen()) return;
       if (document.querySelector('[role="dialog"]')) return;
       if (navDock.overlays && narrowNavOpen) return;
@@ -2113,7 +2114,7 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
       if (!inside && target !== document.body && target !== document.documentElement) return;
       event.preventDefault();
       // One step back: along the trail if there is one, else the reader closes
-      if (canStepBack.current) goBack();
+      if (navigationAction('escape', { scope: 'inline', canGoBack: canStepBack.current }) === 'step-back') goBack();
       else closeReader();
     };
     window.addEventListener('keydown', onKeyDown);

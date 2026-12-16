@@ -248,6 +248,7 @@ for (const size of [{ width: 1280, height: 800, mode: 'split' as const }, { widt
         await reader(page).getByRole('button', { name: 'Close', exact: true }).click();
         await expect(reader(page)).toHaveCount(0);
         await expect(originCard(page)).toBeVisible();
+        await expect(originButton(page)).toBeFocused();
         // reopening starts clean: no trail
         await originButton(page).click();
         await expect(title(page, 'Write the CSV writer')).toBeVisible();
@@ -294,11 +295,13 @@ for (const size of [{ width: 1280, height: 800, mode: 'split' as const }, { widt
         await reader(page).getByRole('link', { name: 'deeper', exact: true }).click();
         await expect(title(page, 'deep.md')).toBeVisible();
         await expect(backButton(page, 'notes.md')).toBeVisible();
+        const address = page.url();
         await backButton(page, 'notes.md').click();
         await expect(title(page, 'notes.md')).toBeVisible();
         await page.keyboard.press('Alt+ArrowLeft');
         await expect(title(page, 'PLAN.md')).toBeVisible();
         await expect(backButton(page, ORIGIN)).toBeVisible();
+        await expect(page).toHaveURL(address);
         await page.keyboard.press('Alt+ArrowLeft');
         await expect(title(page, 'Write the CSV writer')).toBeVisible();
         await expect(anyBack(page)).toHaveCount(0);

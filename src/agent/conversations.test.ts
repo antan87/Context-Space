@@ -3,7 +3,6 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { RequestPermissionRequest } from '@agentclientprotocol/sdk';
 import { AcpCliAdapter } from './AcpCliAdapter.js';
 import { ConversationError, Conversations } from './conversations.js';
 
@@ -15,10 +14,7 @@ let id: string;
 
 const prompt = {
   requestId: 'first',
-  request: {
-    toolCall: { toolCallId: 'first', kind: 'execute', title: 'Bash', rawInput: { command: 'npm test' } },
-    options: [{ kind: 'allow_once', optionId: 'once', name: 'Yes' }],
-  } satisfies Pick<RequestPermissionRequest, 'toolCall' | 'options'>,
+  card: { operation: 'command', detailKind: 'command', detail: 'npm test', unknown: false, allowOnce: true, scope: 'once' },
 };
 
 function fakeAgent(agent: string, ...args: string[]) {
@@ -217,10 +213,7 @@ describe('conversation permissions', () => {
     const respond = vi.spyOn(adapter, 'respondToApproval').mockReturnValue({ status: 'denied' });
     adapter.emit('approval_request', {
       requestId: 'first',
-      request: {
-        toolCall: { toolCallId: 'unknown', kind: 'execute', title: 'Run command' },
-        options: [{ kind: 'allow_once', optionId: 'once', name: 'Yes' }],
-      },
+      card: { ...prompt.card, detail: 'Run command', detailKind: 'text', unknown: true, allowOnce: false },
     });
     expect(() => conversations.answerPermission(cwd, id, 'first', 'allow')).toThrow(ConversationError);
     expect(respond).not.toHaveBeenCalled();
@@ -233,10 +226,7 @@ describe('conversation permissions', () => {
     adapter.emit('approval_request', prompt);
     adapter.emit('approval_request', {
       requestId: 'second',
-      request: {
-        toolCall: { toolCallId: 'second', kind: 'edit', rawInput: { file_path: 'src/draft.ts' } },
-        options: [{ kind: 'allow_always', optionId: 'always', name: 'Always' }],
-      },
+      card: { ...prompt.card, detail: 'src/draft.ts', detailKind: 'text', operation: 'edit', allowOnce: false },
     });
     if (action === 'stop') await conversations.stopTurn(cwd, id, conversations.get(cwd)!.turnId!);
     if (action === 'end') await conversations.endWorkspace(cwd);

@@ -1,5 +1,25 @@
 import { describe, expect, it } from 'vitest';
-import { SECTION_LABELS, knowledgeRedirect, parseSection, railSectionsFor, visibleSection } from './destinations.js';
+import { DESTINATIONS, OLD_WORKSPACE_ADDRESSES, SECTION_LABELS, knowledgeRedirect, oldAddressToday, parseSection, railSectionsFor, visibleSection } from './destinations.js';
+
+describe('the layout migration', () => {
+  it('keeps every final home off in slice 1a', () => {
+    expect(Object.values(DESTINATIONS).every(({ live }) => !live)).toBe(true);
+  });
+
+  it('records the final destination and the current behavior of all seven old addresses', () => {
+    expect(OLD_WORKSPACE_ADDRESSES).toEqual({
+      board: { today: { section: 'board' }, final: 'board' },
+      plan: { today: { section: 'board' }, final: 'plan' },
+      changes: { today: { section: 'board', open: 'code-window' }, final: 'changes' },
+      services: { today: { section: 'board' }, final: 'services' },
+      knowledge: { today: { section: 'board', open: 'knowledge-reader' }, final: 'knowledge' },
+      documents: { today: { section: 'documents' }, final: 'documents' },
+      sessions: { today: { section: 'sessions' }, final: 'sessions' },
+    });
+    expect(oldAddressToday('toString')).toBeUndefined();
+    expect(parseSection('toString')).toBe('overview');
+  });
+});
 
 describe('workspace sections', () => {
   it('name every section once', () => {

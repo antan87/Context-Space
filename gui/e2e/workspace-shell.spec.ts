@@ -78,6 +78,8 @@ test('one header shows where the task stands and links to where to act', async (
 test('old section links still open, each marked on the rail when it has a place there, and back navigation works', async ({ page }) => {
   await mockWorkspace(page);
   for (const [section, item] of [
+    ['', 'Board'],
+    ['unknown', 'Overview'],
     ['documents', 'Artifacts'],
     ['services', 'Board'],
     ['plan', 'Board'],
@@ -86,14 +88,19 @@ test('old section links still open, each marked on the rail when it has a place 
     ['overview', 'Overview'],
     ['skills', 'Skills'],
   ] as const) {
-    await page.goto(`/#/workspaces/demo/${section}`);
+    await page.goto(`/#/workspaces/demo${section ? `/${section}` : ''}`);
     if (section === 'changes') await expect(page.getByRole('region', { name: 'Review', exact: true })).toBeVisible();
     await expect(workspaceNav(page).getByRole('link', { name: new RegExp(`^${item}`) })).toHaveAttribute('aria-current', 'page');
+    const address = section === 'changes' ? 'board' : section;
+    await expect(page).toHaveURL(new RegExp(`#/workspaces/demo${address ? `/${address}` : ''}$`));
   }
-  // Knowledge keeps its address and opens, but has no link on the rail.
+  await page.goto('/#/workspaces/demo/overview');
   await page.goto('/#/workspaces/demo/knowledge');
   await expect(page.locator('[data-board-reader]').getByRole('heading', { name: 'Knowledge', exact: true })).toBeVisible();
   await expect(workspaceNav(page).getByRole('link', { name: 'Board', exact: true })).toHaveAttribute('aria-current', 'page');
+  await expect(page).toHaveURL(/#\/workspaces\/demo\/board$/);
+  await page.goBack();
+  await expect(page).toHaveURL(/#\/workspaces\/demo\/overview$/);
   await page.goto('/#/workspaces/demo/sessions');
   await expect(page.getByRole('region', { name: 'Session history', exact: true })).toBeVisible();
   await expect(workspaceNav(page).getByRole('link', { name: /^Sessions/ })).toHaveAttribute('aria-current', 'page');

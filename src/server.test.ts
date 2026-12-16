@@ -27,7 +27,7 @@ import * as newRepo from './core/new-repo.js';
 import * as gitUtils from './utils/git.js';
 import * as orchestration from './orchestration/index.js';
 import * as sessionFinder from './utils/session-finder.js';
-import { ProviderRegistry } from './agent/ProviderRegistry.js';
+import * as claudeDesktopAvailability from './agent/claude-desktop-availability.js';
 import { workroomManager } from './workrooms/manager.js';
 import { clearEditorDetectionCache } from './utils/detect-editors.js';
 
@@ -831,9 +831,7 @@ describe('Server API Endpoints Unit Tests', () => {
       vi.stubEnv('CLAUDE_CODE_USE_BEDROCK', '');
       vi.stubEnv('CLAUDE_CODE_USE_VERTEX', '');
       vi.stubEnv('CLAUDE_CODE_USE_FOUNDRY', '');
-      const provider = vi.spyOn(ProviderRegistry, 'getProvider').mockReturnValue({
-        isConfigured: () => true,
-      } as any);
+      const cliUsable = vi.spyOn(claudeDesktopAvailability, 'isClaudeCliUsableForDesktopTransfer').mockReturnValue(true);
 
       try {
         const response = await app.request(
@@ -851,7 +849,7 @@ describe('Server API Endpoints Unit Tests', () => {
         find.mockRestore();
         codexAuth.mockRestore();
         claudeAuth.mockRestore();
-        provider.mockRestore();
+        cliUsable.mockRestore();
         platform.mockRestore();
         architecture.mockRestore();
         vi.unstubAllEnvs();
@@ -946,24 +944,24 @@ describe('Server API Endpoints Unit Tests', () => {
       expect(canOfferClaudeDesktopTransfer('win32', 'x64', {}, () => false)).toBe(false);
     });
 
-    it('falls back gracefully when ProviderRegistry has no claude-cli', () => {
-      const getProvider = vi.spyOn(ProviderRegistry, 'getProvider').mockReturnValue(undefined);
+    it('falls back gracefully when the Claude CLI is unavailable', () => {
+      const cliUsable = vi.spyOn(claudeDesktopAvailability, 'isClaudeCliUsableForDesktopTransfer').mockReturnValue(false);
       try {
         expect(canOfferClaudeDesktopTransfer('win32', 'x64', {})).toBe(false);
       } finally {
-        getProvider.mockRestore();
+        cliUsable.mockRestore();
       }
     });
 
     it('Astra 2 honors the Claude executable override for desktop transfer', () => {
-      const getProvider = vi.spyOn(ProviderRegistry, 'getProvider').mockReturnValue(undefined);
+      const cliUsable = vi.spyOn(claudeDesktopAvailability, 'isClaudeCliUsableForDesktopTransfer').mockReturnValue(false);
       try {
         const platform = process.platform === 'win32' ? 'win32' : 'darwin';
         expect(canOfferClaudeDesktopTransfer(platform, 'x64', {
           PATH: '', CLAUDE_CODE_EXECUTABLE: process.execPath,
         })).toBe(true);
       } finally {
-        getProvider.mockRestore();
+        cliUsable.mockRestore();
       }
     });
   });

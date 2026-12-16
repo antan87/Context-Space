@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from 'react';
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { goToWorkspace, parseWorkspacePath } from '../chat/chatRoute.js';
+import { oldAddressToday } from '../workspace-shell/destinations.js';
 import { invalidateReferenceIntent, referenceRequestIsCurrent, openCodeWindow, useCodeWindowRequest, useCodeWindowReopens } from '../workspace-shell/openRequests.js';
 import {
   buildReviewHistoryState,
@@ -109,11 +110,12 @@ export function CodeWindowSlot({ ws, cover, sectionProps, showToast, askAI, askI
 
   // The old address of Code opens the board with Review over it, and closing leaves the address on the board.
   const section = parseWorkspacePath(pathname);
-  const oldLink = section?.workspace === workspace && section.section === 'changes';
+  const oldAddress = section?.workspace === workspace ? oldAddressToday(section.section) : undefined;
+  const oldLink = oldAddress?.open === 'code-window' ? oldAddress.section : undefined;
   useEffect(() => {
     if (!oldLink) return;
     openCodeWindow(workspace);
-    goToWorkspace(navigate, workspace, 'board', { replace: true });
+    goToWorkspace(navigate, workspace, oldLink, { replace: true });
   }, [oldLink, workspace, navigate]);
 
   // A request from before this page mounted is not asked for again; one made a moment ago (a path pressed in another

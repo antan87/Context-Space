@@ -3,7 +3,6 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node
 import { dirname, join } from 'node:path';
 import type { AvailableCommand, SessionConfigOption } from '@agentclientprotocol/sdk';
 import { prepareConversationAdapter, type AcpCliAdapter, type AcpActivity, type AcpApprovalRequest, type AcpQuestionRequest } from './AcpCliAdapter.js';
-import { describePermission } from './describe-permission.js';
 import { describeQuestion, formatQuestionAnswer, validateQuestionAnswer } from './describe-question.js';
 import { classifyConversationCommands, readWorkspaceSkillDescriptions } from './conversation-commands.js';
 import type { ConversationPermission, ConversationQuestion, ConversationSnapshot } from './conversation-types.js';
@@ -131,15 +130,12 @@ export class Conversations {
       adapter.on('system', (text: string, context?: { approvalRequestId: string }) => {
         if (!context?.approvalRequestId) notice(text);
       });
-      adapter.on('approval_request', ({ requestId, request, earlierTool }: AcpApprovalRequest) => {
+      adapter.on('approval_request', ({ requestId, card }: AcpApprovalRequest) => {
         if (!session.canReceive || view.status !== 'working') {
           adapter.respondToApproval(requestId, 'deny');
           return;
         }
-        view.entries.push({
-          kind: 'permission', requestId, status: 'waiting',
-          ...describePermission(request, earlierTool, CHAT_HARNESSES[view.agent].turnLongAllowIds),
-        });
+        view.entries.push({ kind: 'permission', requestId, status: 'waiting', ...card });
         notify();
       });
       adapter.on('approval_withdrawn', (requestId: string) => {
