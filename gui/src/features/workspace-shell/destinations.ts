@@ -1,37 +1,78 @@
-/**
- * The sections of a workspace. Each id is its URL segment (`/workspaces/:id/:section`), so every deep link from before
- * the shell redesign still resolves, whether or not the section has a place on the rail. A workspace with no section in
- * its URL opens on its plan, with the sessions one click away; `/chat` opens the sessions directly, and `/sessions`
- * opens the session history beside them.
- */
-export type WorkspaceSection = 'chat' | 'overview' | 'plan' | 'board' | 'documents' | 'skills' | 'changes' | 'sessions' | 'services';
-
 export const ARTIFACTS_LABEL = 'Artifacts';
 export const HOME_LABEL = 'Home';
 export const ARCHIVED_RECORD_LABEL = 'Record';
 
-export const SECTION_LABELS: Record<WorkspaceSection, string> = {
-  chat: 'Chat',
-  overview: 'Workspace overview',
-  plan: 'Plan',
-  board: 'Board',
-  documents: ARTIFACTS_LABEL,
-  skills: 'Skills',
-  changes: 'Review',
-  sessions: 'Session history',
-  services: 'Services',
+interface Destination {
+  /** The existing workspace section label, where this destination has a URL segment today. */
+  sectionLabel?: string;
+  job: string;
+  home: string;
+  live: boolean;
+}
+
+/** Approved layout, revision 3, “Destination map”. Enable each home when its slice delivers it. */
+export const DESTINATIONS = {
+  chat: { sectionLabel: 'Chat', job: 'Read and continue the selected conversation with its own draft', home: 'Menu → Conversation', live: false },
+  overview: { sectionLabel: 'Workspace overview', job: 'Summarize the work, link to Plan, show inputs and per-repo Review and Prepare for editing', home: 'Menu → Overview', live: false },
+  plan: { sectionLabel: 'Plan', job: 'See progress, find a step and open its conversation or evidence', home: 'Menu → Plan', live: false },
+  board: { sectionLabel: 'Board', job: 'Explore the plan on a canvas and return to the same step', home: 'Plan → Open the Board', live: false },
+  documents: { sectionLabel: ARTIFACTS_LABEL, job: 'Find artifacts by step, see provenance and versions, upload, edit drafts and recover conflicts', home: 'Menu → Artifacts', live: false },
+  skills: { sectionLabel: 'Skills', job: 'Read workspace skills and lessons, toggle skills and add a skill', home: 'Menu → Skills', live: false },
+  changes: { sectionLabel: 'Review', job: 'Inspect changes, commits and files, keep notes and finish work with their return paths', home: 'Review → Code', live: false },
+  sessions: { sectionLabel: 'Session history', job: 'Browse history, search transcripts, inspect usage and resume the CLI', home: 'Find → Session history, also via the terminal shortcut', live: false },
+  services: { sectionLabel: 'Services', job: 'Inspect running services and logs', home: 'Find → Running app and services, with its own controls in the VS Code shell', live: false },
+  knowledge: { job: 'Read workspace knowledge from its old address', home: 'Board → Knowledge reader', live: false },
+  terminal: { job: 'Use independent terminal sessions, scrollback and terminal-only agents', home: 'Conversation actions → Open terminal, with an explicit return', live: false },
+  editors: { job: 'Open or choose an editor and open the current file in it', home: 'Workspace actions and per-file Review actions', live: false },
+  viewModes: { job: 'Choose how much of the workspace to show', home: 'Conversation with one destination, and Review → Expand / Show chat', live: false },
+  workspaceList: { job: 'Search, sort and switch workspaces, resume or unpin sessions', home: 'All work, with a short Other work switcher in the menu', live: false },
+  docking: { job: 'Dock or undock a second workspace', home: 'Workspace actions', live: false },
+  globalTools: { job: 'Open Settings, Projects, Workrooms, Skills & agents, Guide, appearance and updates', home: 'All work → Global menu', live: false },
+  start: { job: 'Start a workspace, choose repos and prepare isolated worktrees', home: 'All work → Start', live: false },
+  archived: { job: 'Inspect the record, read-only Board and Artifacts, or restore the workspace', home: 'All work → Archived, without a conversation to close to', live: false },
+  workspaceActions: { job: 'Copy branch or context, verify, inspect warnings, archive, restore or delete', home: 'Workspace name → Workspace actions', live: false },
+  notifications: { job: 'See waiting alerts, unread activity and title counts, dismiss notices, see updates and toasts', home: 'Existing notifications, plus a waiting-work shortcut when the menu is folded', live: false },
+  connectAgent: { job: 'Connect an agent when none is available', home: 'Agent connection screen from All work and Connections', live: false },
+  newConversation: { job: 'Start a conversation in the current workspace', home: 'Menu → Conversation → New conversation', live: false },
+  review: { job: 'Choose a repo, review Summary, Code and Answers, wait for the agent or get a second opinion', home: 'Menu → Review, full-width while the agent produces the initial change or responds to notes', live: false },
+  connections: { job: 'See the connection count and configure agents, sign-in and models', home: 'Menu → Connections → Inline card', live: false },
+  pullRequests: { job: 'Prepare and track delivery per repo, including retries, replies and merge order', home: 'Menu → Pull requests', live: false },
+} as const satisfies Record<string, Destination>;
+
+type DestinationId = keyof typeof DESTINATIONS;
+export type WorkspaceSection = {
+  [Id in DestinationId]: typeof DESTINATIONS[Id] extends { sectionLabel: string } ? Id : never;
+}[DestinationId];
+
+export const SECTION_LABELS = Object.fromEntries(
+  Object.entries(DESTINATIONS).flatMap(([id, entry]) => 'sectionLabel' in entry ? [[id, entry.sectionLabel]] : []),
+) as Record<WorkspaceSection, string>;
+
+type OldAddressResolution = {
+  section: WorkspaceSection;
+  open?: 'knowledge-reader' | 'code-window';
 };
 
-const ALL_SECTIONS = new Set<string>(Object.keys(SECTION_LABELS));
+/** The current open requests replace their old address with the underlying section. The Code window is active-only. */
+export const OLD_WORKSPACE_ADDRESSES = {
+  board: { today: { section: 'board' }, final: 'board' },
+  plan: { today: { section: 'board' }, final: 'plan' },
+  changes: { today: { section: 'board', open: 'code-window' }, final: 'changes' },
+  services: { today: { section: 'board' }, final: 'services' },
+  knowledge: { today: { section: 'board', open: 'knowledge-reader' }, final: 'knowledge' },
+  documents: { today: { section: 'documents' }, final: 'documents' },
+  sessions: { today: { section: 'sessions' }, final: 'sessions' },
+} as const satisfies Record<string, { today: OldAddressResolution; final: DestinationId }>;
 
-/**
- * No segment opens the board. The old 'plan', 'changes', 'services' and 'knowledge' addresses alias to 'board'
- * (there are no screens of those names any more). An unknown one (an old or mistyped link) falls back to the overview
- * instead of a blank page.
- */
+export function oldAddressToday(segment: string): OldAddressResolution | undefined {
+  if (!Object.hasOwn(OLD_WORKSPACE_ADDRESSES, segment)) return undefined;
+  return OLD_WORKSPACE_ADDRESSES[segment as keyof typeof OLD_WORKSPACE_ADDRESSES].today;
+}
+
+/** Bare active workspaces open the Board. Unknown segments fall back to Overview. */
 export function parseSection(segment: string | undefined | null): WorkspaceSection {
-  if (!segment || segment === 'plan' || segment === 'changes' || segment === 'services' || segment === 'knowledge') return 'board';
-  return ALL_SECTIONS.has(segment) ? segment as WorkspaceSection : 'overview';
+  if (!segment) return 'board';
+  return oldAddressToday(segment)?.section ?? (Object.hasOwn(SECTION_LABELS, segment) ? segment as WorkspaceSection : 'overview');
 }
 
 /**
@@ -40,8 +81,10 @@ export function parseSection(segment: string | undefined | null): WorkspaceSecti
  */
 export function knowledgeRedirect(pathname: string): { workspaceId: string; to: string } | null {
   const parts = pathname.split('/').filter(Boolean); // ['workspaces', id, section]
-  if (parts[0] !== 'workspaces' || !parts[1] || parts[2] !== 'knowledge') return null;
-  return { workspaceId: decodeURIComponent(parts[1]), to: `/workspaces/${parts[1]}/board` };
+  if (parts[0] !== 'workspaces' || !parts[1] || !parts[2]) return null;
+  const resolution = oldAddressToday(parts[2]);
+  if (resolution?.open !== 'knowledge-reader') return null;
+  return { workspaceId: decodeURIComponent(parts[1]), to: `/workspaces/${parts[1]}/${resolution.section}` };
 }
 
 /**

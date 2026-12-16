@@ -1,5 +1,5 @@
 import { parseWorkspacePath, pathForSwitchingTo, workspacePath } from '../chat/chatRoute.js';
-import { ARCHIVED_RECORD_LABEL, ARCHIVED_SECTIONS, parseSection, SECTION_LABELS, type WorkspaceSection } from './destinations.js';
+import { ARCHIVED_RECORD_LABEL, ARCHIVED_SECTIONS, oldAddressToday, parseSection, SECTION_LABELS, type WorkspaceSection } from './destinations.js';
 
 export const WORKSPACE_PLACES_KEY = 'ctxspace_workspace_places_v1';
 export const WORKSPACE_PLACE_LIMIT = 100;
@@ -16,7 +16,7 @@ type WorkspaceTarget = { branchName: string; archivedAt?: string };
 function placeAddress(route: string) {
   const pathname = route.split(/[?#]/, 1)[0]!;
   const parsed = parseWorkspacePath(pathname);
-  if (!parsed || (!Object.hasOwn(SECTION_LABELS, parsed.section) && parsed.section !== 'knowledge')) return null;
+  if (!parsed || (!Object.hasOwn(SECTION_LABELS, parsed.section) && !oldAddressToday(parsed.section))) return null;
   return { ...parsed, bare: /^\/workspaces\/[^/]+\/?$/.test(pathname) };
 }
 

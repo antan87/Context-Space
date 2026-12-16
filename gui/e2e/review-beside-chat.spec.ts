@@ -209,11 +209,25 @@ test.describe('1100x700, side by side', () => {
     await expect(review(page).getByTestId('review-not-changed')).toHaveCount(0);
     await expect.poll(() => firstLine(page)).toBe(left);
     await expect.poll(() => page.evaluate(() => Boolean(document.activeElement?.closest('[data-open-file][data-visible="true"]')))).toBe(true);
+
     await review(page).getByRole('button', { name: /^Not committed/ }).click();
     await showTree(page);
     await review(page).getByRole('button', { name: 'Clear the filter' }).click();
     await expect(review(page).getByTestId('search-match-count')).toHaveText('3 changed files');
     await review(page).getByRole('button', { name: 'Hide the file tree' }).click();
+
+    await review(page).getByRole('button', { name: 'Repo files' }).click();
+    await showTree(page);
+    await review(page).getByRole('searchbox', { name: 'Filter files' }).fill('config');
+    await review(page).getByRole('treeitem', { name: /config\.ts/ }).click();
+    const configPane = review(page).locator('[data-open-file="src/server/config.ts"][data-visible="true"]');
+    await expect(configPane).toBeVisible();
+    await review(page).getByRole('button', { name: 'Back to the change' }).focus();
+    await page.keyboard.press('Escape'); // The file filter gets the first Escape.
+    await expect(configPane).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(review(page).locator('[data-open-file="src/server/handler.ts"][data-visible="true"]')).toBeVisible();
+    await expect.poll(() => firstLine(page)).toBe(left);
   });
 
   test('after review 1: closing an unchanged file with its x returns to the diff it came from, not to the next tab', async ({ page }) => {
