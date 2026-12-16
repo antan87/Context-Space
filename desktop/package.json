@@ -1,7 +1,7 @@
 {
   "name": "contextspace-desktop",
   "desktopName": "contextspace",
-  "version": "2.60.0",
+  "version": "2.61.0",
   "type": "module",
   "main": "main.js",
   "scripts": {
@@ -81,5 +81,8 @@
       }
     ],
     "generateUpdatesFilesForAllChannels": true
+  },
+  "overrides": {
+    "semver@~7.7.0": "7.8.6"
   }
 }
