@@ -3,18 +3,21 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { Readable, Writable } from 'node:stream';
 
-import { killTree } from './CliAdapterBase.js';
-import type { AgentExecutionProfile, AgentHarness, ToolApprovalRequest } from './ProviderRegistry.js';
-import type { AgentSession } from './session.js';
+import { killTree } from './acp/kill-tree.js';
+import type { AgentExecutionProfile, AgentSession } from './session.js';
 import type { AgentRole } from '../mcp/tools.js';
 import { applyAcpMcpProcessEnv, getAcpMcpServer } from './acp-mcp-config.js';
 import { CHAT_HARNESSES, getAdapterHooks, type ConversationAgent } from './acp/catalogue.js';
 import { planPermission, preparePermission, type PermissionPlan } from './acp/requests.js';
 import type { ChatRole, LookupContext } from './acp/types.js';
-import type { NormalizedUsage, NormalizedRemainingQuota } from '../harness/types.js';
+import type { NormalizedUsage, NormalizedRemainingQuota } from '../types.js';
 import { BRAND_NAME } from '../core/constants.js';
 
-export interface AcpApprovalRequest extends ToolApprovalRequest {
+export interface AcpApprovalRequest {
+  requestId: string;
+  tool: string;
+  input: Record<string, unknown>;
+  description?: string;
   request: acp.RequestPermissionRequest;
   earlierTool?: Pick<AcpActivity, 'title' | 'kind' | 'paths'>;
   card: ReturnType<typeof preparePermission>['card'];
@@ -328,7 +331,7 @@ export function extractAcpUsage(u: acp.Usage): NormalizedUsage {
  * messages, avoiding shell quoting differences and providing one transport for
  * multiple harnesses. The subprocess remains alive for the chat session.
  */
-export class AcpCliAdapter extends EventEmitter implements AgentHarness {
+export class AcpCliAdapter extends EventEmitter {
   private readonly options: AcpCliAdapterOptions;
   private readonly transportFactory: AcpTransportFactory;
 

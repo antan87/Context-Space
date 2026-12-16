@@ -3,7 +3,7 @@
  * Session identity for chat agents that support resumable conversations.
  */
 
-import type { AgentExecutionProfile } from './ProviderRegistry.js';
+export type AgentExecutionProfile = 'review' | 'workspace-write';
 
 /** A chat session to create or resume. `resume` means the session already has turns on disk. */
 export interface AgentSession {

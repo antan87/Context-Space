@@ -21,8 +21,7 @@ import {
   type AcpHistoryEntry,
   type AcpTransportFactory,
 } from './AcpCliAdapter.js';
-import type { NormalizedUsage, NormalizedRemainingQuota } from '../harness/types.js';
-import { buildCopilotAcpArgs, CopilotAcpAdapter } from './CopilotAcpAdapter.js';
+import type { NormalizedUsage, NormalizedRemainingQuota } from '../types.js';
 import { getLocalMcpServerConfig } from './mcp-config.js';
 import { MCP_ROLE_CEILING_CAPABILITY, MCP_ROLE_CEILING_ENV } from '../core/constants.js';
 
@@ -68,7 +67,7 @@ function makeHarness(connection: AcpConnection, options?: Partial<AcpCliAdapterO
   });
   const harness = new AcpCliAdapter({
     executable: 'copilot',
-    args: buildCopilotAcpArgs(),
+    args: [],
     label: 'GitHub Copilot CLI',
     loginCommand: 'copilot login',
     validateSessionId: (id) => id === SESSION_ID,
@@ -322,21 +321,6 @@ describe('conversation workspace edit mode', () => {
       }
     },
   );
-});
-
-describe('Copilot ACP profile', () => {
-  it('starts stdio ACP with only read/search tools and no remote or MCP surface', () => {
-    expect(buildCopilotAcpArgs()).toEqual([
-      '--acp',
-      '--stdio',
-      '--available-tools=view,glob,grep',
-      '--disable-builtin-mcps',
-      '--no-ask-user',
-      '--no-auto-update',
-      '--no-remote',
-      '--no-remote-export',
-    ]);
-  });
 });
 
 describe('read-only ACP permissions', () => {
@@ -950,7 +934,7 @@ describe('AcpCliAdapter', () => {
       const child = new FakeChild();
       const harness = new AcpCliAdapter({
         executable: 'copilot',
-        args: buildCopilotAcpArgs(),
+        args: [],
         label: 'GitHub Copilot CLI',
         validateSessionId: (id) => id === SESSION_ID,
         transportFactory: vi.fn(() => ({ process: child as unknown as ChildProcess, connection: connections.shift()! })),
@@ -1118,7 +1102,7 @@ describe('AcpCliAdapter', () => {
         ];
         const harness = new AcpCliAdapter({
           executable: 'copilot',
-          args: buildCopilotAcpArgs(),
+          args: [],
           label: 'GitHub Copilot CLI',
           validateSessionId: (id) => id === SESSION_ID,
           transportFactory: vi.fn((options) => { clients.push(options.client); return made.shift()!; }),
@@ -1190,7 +1174,7 @@ describe('AcpCliAdapter', () => {
         ];
         const harness = new AcpCliAdapter({
           executable: 'copilot',
-          args: buildCopilotAcpArgs(),
+          args: [],
           label: 'GitHub Copilot CLI',
           validateSessionId: (id) => id === SESSION_ID,
           transportFactory: vi.fn((options) => { clients.push(options.client); return made.shift()!; }),
@@ -1323,11 +1307,6 @@ describe('AcpCliAdapter', () => {
         expect(system[0]).not.toMatch(/Nothing ran/);
       });
     });
-
-    it('is shared by the Copilot adapter, which has no permission path of its own', () => {
-      expect(CopilotAcpAdapter.prototype.respondToApproval).toBe(AcpCliAdapter.prototype.respondToApproval);
-      expect(Object.getOwnPropertyNames(CopilotAcpAdapter.prototype)).toEqual(['constructor']);
-    });
   });
 
   describe('memory use the agent did not report stays unknown', () => {
@@ -1362,18 +1341,6 @@ describe('isSafeAcpSessionId', () => {
     expect(isSafeAcpSessionId('ses_abc-123')).toBe(true);
     expect(isSafeAcpSessionId('ses_abc\n123')).toBe(false);
     expect(isSafeAcpSessionId('x'.repeat(201))).toBe(false);
-  });
-});
-
-describe('CopilotAcpAdapter session id validation', () => {
-  it('accepts UUID and safe opaque ACP session IDs, rejecting unsafe IDs', () => {
-    const adapter = new CopilotAcpAdapter();
-    const validate = (adapter as any).options.validateSessionId;
-    expect(validate('123e4567-e89b-12d3-a456-426614174000')).toBe(true);
-    expect(validate('ses_abc-123')).toBe(true);
-    expect(validate('session-xyz_999')).toBe(true);
-    expect(validate('invalid\nsession')).toBe(false);
-    expect(validate('')).toBe(false);
   });
 });
 
@@ -1796,7 +1763,7 @@ describe('AcpCliAdapter activity events', () => {
     const conns = [connectionA, connectionB];
     const harness = new AcpCliAdapter({
       executable: 'copilot',
-      args: buildCopilotAcpArgs(),
+      args: [],
       label: 'GitHub Copilot CLI',
       validateSessionId: (id) => id === SESSION_ID,
       transportFactory: vi.fn((options) => {
@@ -1997,7 +1964,7 @@ describe('AcpCliAdapter history replay on session/load', () => {
     const conns = [connA, connB];
     const harness = new AcpCliAdapter({
       executable: 'copilot',
-      args: buildCopilotAcpArgs(),
+      args: [],
       label: 'GitHub Copilot CLI',
       validateSessionId: (id) => id === SESSION_ID,
       transportFactory: vi.fn((options) => {
@@ -2280,7 +2247,7 @@ describe('AcpCliAdapter stop() lifecycle', () => {
     ];
     const harness = new AcpCliAdapter({
       executable: 'copilot',
-      args: buildCopilotAcpArgs(),
+      args: [],
       label: 'GitHub Copilot CLI',
       validateSessionId: (id) => id === SESSION_ID,
       transportFactory: vi.fn(() => transports.shift()!),
@@ -2345,7 +2312,7 @@ describe('AcpCliAdapter stop() lifecycle', () => {
       ];
       const harness = new AcpCliAdapter({
         executable: 'copilot',
-        args: buildCopilotAcpArgs(),
+        args: [],
         label: 'GitHub Copilot CLI',
         validateSessionId: (id) => id === SESSION_ID,
         transportFactory: vi.fn(() => transports.shift()!),
@@ -2386,7 +2353,7 @@ describe('AcpCliAdapter stop() lifecycle', () => {
       ];
       const harness = new AcpCliAdapter({
         executable: 'copilot',
-        args: buildCopilotAcpArgs(),
+        args: [],
         label: 'GitHub Copilot CLI',
         validateSessionId: (id) => id === SESSION_ID,
         transportFactory: vi.fn(() => transports.shift()!),

@@ -122,7 +122,7 @@ import {
   getSessionTranscript,
   SESSION_SOURCES,
 } from './utils/session-finder.js';
-import { ProviderRegistry } from './agent/adapters.js';
+import { isClaudeCliUsableForDesktopTransfer } from './agent/claude-desktop-availability.js';
 import { isValidSessionId, isValidSessionUuid } from './agent/session.js';
 import { getRepoStatus, getWorkspaceRepoPaths } from './utils/multi-git.js';
 import { syncWorkspace } from './core/sync.js';
@@ -301,8 +301,7 @@ export function canOfferClaudeDesktopTransfer(
   env: NodeJS.ProcessEnv = process.env,
   isCliConfigured: () => boolean = () => {
     try {
-      const provider = ProviderRegistry.getProvider('claude-cli');
-      if (provider?.isConfigured()) return true;
+      if (isClaudeCliUsableForDesktopTransfer()) return true;
     } catch {}
     return resolveInstalledAgent('claude', { platform, env }).launch !== null;
   },
