@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from 'react';
+import { isAllWorkPath } from '../../app/allWorkPath.js';
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { goToWorkspace, parseWorkspacePath } from '../chat/chatRoute.js';
 import { oldAddressToday } from '../workspace-shell/destinations.js';
@@ -77,12 +78,17 @@ function isOnReviewEntry(
   return true;
 }
 
-/** The history was walked (Back or Forward) away from the entry: the entry itself is still there, so it stays alive. */
-function didPopAwayFrom(
+/**
+ * The entry itself is still there, so it stays alive, when the history was walked (Back or Forward) away from it, or
+ * when All work covers it: this page can render once more at the All work address before it unmounts, and Back from
+ * All work opens Review again. App retires the entry when All work leaves for somewhere else.
+ */
+function entryStaysAlive(
   live: WindowHistorySnapshot,
   entry: ReviewEntry,
   navigationType: string,
 ): boolean {
+  if (isAllWorkPath(live.target.split(/[?#]/)[0] ?? '')) return true;
   if (navigationType !== 'POP') return false;
   if (entry.idx === null || live.idx === null) return false;
   return live.idx !== entry.idx;
@@ -258,7 +264,7 @@ export function CodeWindowSlot({ ws, cover, sectionProps, showToast, askAI, askI
 
     if (oldLink) {
       if (reviewEntryRef.current && !isOnReviewEntry(live, reviewEntryRef.current, workspace)) {
-        if (!didPopAwayFrom(live, reviewEntryRef.current, navigationType)) {
+        if (!entryStaysAlive(live, reviewEntryRef.current, navigationType)) {
           retireReviewToken(reviewEntryRef.current.token);
         }
         reviewEntryRef.current = null;
@@ -294,7 +300,7 @@ export function CodeWindowSlot({ ws, cover, sectionProps, showToast, askAI, askI
           setActiveReviewSession({ workspace, token: tracked.token, locationKey: live.key ?? locationKey });
           return;
         }
-        if (!didPopAwayFrom(live, tracked, navigationType)) {
+        if (!entryStaysAlive(live, tracked, navigationType)) {
           retireReviewToken(tracked.token);
         }
         reviewEntryRef.current = null;
@@ -361,7 +367,7 @@ export function CodeWindowSlot({ ws, cover, sectionProps, showToast, askAI, askI
     }
 
     if (reviewEntryRef.current) {
-      if (!didPopAwayFrom(live, reviewEntryRef.current, navigationType)) {
+      if (!entryStaysAlive(live, reviewEntryRef.current, navigationType)) {
         retireReviewToken(reviewEntryRef.current.token);
       }
       reviewEntryRef.current = null;

@@ -138,10 +138,18 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
   // All work focuses its heading as it mounts. If the menu sheet was open, the content was inert then
   // and the focus did not take, so the closing sheet hands it to the heading instead.
   const allWorkHeading = () => document.querySelector<HTMLElement>('[data-all-work-heading]') ?? false;
+  // Review adds its history entry in a router transition, so this render's location can still be the entry before it.
+  // A press reads the entry the browser is on.
+  function liveEntry(): { key: string; usr: unknown } {
+    const live = window.history.state as { key?: unknown; usr?: unknown } | null;
+    return live && typeof live.key === 'string' ? { key: live.key, usr: live.usr } : { key, usr: state };
+  }
+
   function showAllWork() {
-    allOpener.current = { key, element: docked ? menuFirst.current : menuButton.current, docked };
+    const live = liveEntry();
+    allOpener.current = { key: live.key, element: docked ? menuFirst.current : menuButton.current, docked };
     setSheet(false);
-    navigate(ALL_WORK_PATH, { state: { allWorkFrom: pathname, allWorkFromKey: key, archived, __review: readReviewMarker(state) } });
+    navigate(ALL_WORK_PATH, { state: { allWorkFrom: pathname, allWorkFromKey: live.key, archived, __review: readReviewMarker(live.usr) } });
   }
 
   function leaveAllWork() {
@@ -149,8 +157,9 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
   }
 
   function leaveForGlobalDestination() {
-    const review = readReviewMarker(state);
-    if (!review || !isActiveReviewEntry(state, review.workspace)) return;
+    const { usr } = liveEntry();
+    const review = readReviewMarker(usr);
+    if (!review || !isActiveReviewEntry(usr, review.workspace)) return;
     retireReviewToken(review.token);
     closeCodeWindow(review.workspace, null);
   }

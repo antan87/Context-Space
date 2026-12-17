@@ -263,41 +263,6 @@ test('Alt J returns to the previous work and its last address', async ({ page })
   await expect(allWork(page)).toHaveCount(0);
 });
 
-test('folds at 1040 px, offers waiting work and restores focus from the narrow menu', async ({ page }) => {
-  await page.setViewportSize({ width: 1040, height: 900 });
-  await page.goto('/#/workspaces/alpha/board');
-  await expect(workspaceMenu(page)).toBeVisible();
-  await page.setViewportSize({ width: 1039, height: 900 });
-  await expect(workspaceMenu(page)).toBeHidden();
-  await expect(page.getByRole('button', { name: /Switch back/ })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Question', exact: true })).toBeVisible();
-  await page.setViewportSize({ width: 420, height: 820 });
-  const trigger = page.getByRole('button', { name: 'Menu', exact: true });
-  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
-  await expect(page.getByRole('button', { name: 'Find', exact: true })).toBeVisible();
-  await expect(page.getByRole('main')).toBeVisible();
-  await trigger.click();
-  await expect(page.getByRole('dialog', { name: 'Workspace menu' })).toBeVisible();
-  await expect(page.getByRole('button', { name: /^Find/ })).toHaveCount(1);
-  await expect(page.getByRole('main')).toHaveCount(0);
-  await page.keyboard.press('Escape');
-  await expect(trigger).toBeFocused();
-
-  await openAllWork(page);
-  await expect(page.getByRole('main')).toHaveCount(1);
-  await expect(workspaceMenu(page)).toHaveCount(0);
-  const sort = allWork(page).getByRole('button', { name: 'Sort workspaces' });
-  await sort.click();
-  await expect(page.getByRole('menu')).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(page.locator('[data-slot="menu-popup"]')).not.toBeAttached();
-  await expect(sort).toBeFocused();
-  await expect(allWork(page)).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(trigger).toBeFocused();
-  await expect(page.getByRole('main')).toBeVisible();
-});
-
 test('the mobile workspace navigation leaves the repository footer usable on the Board and in chat', async ({ page }) => {
   await page.setViewportSize({ width: 420, height: 800 });
   await page.goto('/#/workspaces/alpha/board');

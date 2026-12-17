@@ -346,6 +346,17 @@ test.describe('Board', () => {
     const tick = () => (++frames >= 6 ? resolve() : requestAnimationFrame(tick));
     requestAnimationFrame(tick);
   }));
+  /** The view at rest: the same for several frames in a row, so a fit or a drag has settled before it is read. */
+  const settledTransform = async (page: Page) => {
+    let last = await transformOf(page);
+    for (let still = 0; still < 3;) {
+      await afterSomeFrames(page);
+      const now = await transformOf(page);
+      still = JSON.stringify(now) === JSON.stringify(last) ? still + 1 : 0;
+      last = now;
+    }
+    return last;
+  };
 
   test('leaves the view where the user put it when a part arrives after they moved it', async ({ page }) => {
     const release = await routeLateCommits(page);
@@ -354,20 +365,14 @@ test.describe('Board', () => {
     const canvas = board(page);
     await expect(canvas.getByRole('status').filter({ hasText: 'Still loading' })).toContainText('Still loading: commits');
     const area = (await canvas.locator('#board-overview .react-flow').boundingBox())!;
-    const before0 = await transformOf(page);
+    // The first fit can still be moving the view: measure the drag from where it came to rest.
+    const before0 = await settledTransform(page);
     await page.mouse.move(area.x + 200, area.y + 40);
     await page.mouse.down();
     await page.mouse.move(area.x + 350, area.y + 70, { steps: 5 });
     await page.mouse.up();
     await expect(canvas.getByRole('status').filter({ hasText: 'Still loading' })).toContainText('Still loading: commits');
-    // The view at rest: the same for several frames in a row, so the drag has settled before it is read.
-    let moved = await transformOf(page);
-    for (let still = 0; still < 3;) {
-      await afterSomeFrames(page);
-      const now = await transformOf(page);
-      still = JSON.stringify(now) === JSON.stringify(moved) ? still + 1 : 0;
-      moved = now;
-    }
+    const moved = await settledTransform(page);
     // The drag really moved the view by about (150, 30): a snap back before the part arrives cannot hide.
     expect(Math.abs(moved.x - before0.x - 150)).toBeLessThanOrEqual(4);
     expect(Math.abs(moved.y - before0.y - 30)).toBeLessThanOrEqual(4);

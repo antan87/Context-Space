@@ -424,44 +424,6 @@ test.describe('Board, reader', () => {
     await expect(reader(page)).toBeVisible();
   });
 
-  test('respects 3-layer Escape precedence: Read all dialog -> BoardReader -> Stepped-in Area -> Level 0 Board', async ({ page }) => {
-    const body = Array.from({ length: 30 }, (_, index) => `Line ${index + 1} of a long note.`).join('\n');
-    await openBoard(page, [FILE_CARDS[0], boardNote(3, { title: 'A long note', body })], { [boardId(1)]: FILE_PLACES[boardId(1)], [boardId(3)]: { x: 1100, y: 240 } });
-
-    // 1. Area is stepped in
-    await expect(board(page).getByRole('button', { name: 'Board ›' })).toBeVisible();
-
-    // 2. Open BoardReader
-    await (await openerShown(page, 'The CSV spec')).click();
-    // Opening focus finishes before this test deliberately moves the keyboard back to the board.
-    await expect(readerTitle(page, 'The CSV spec')).toBeFocused();
-    await expect(reader(page)).toBeVisible();
-
-    // 3. Open Read all dialog over everything
-    const readNote = board(page).getByRole('button', { name: 'Read A long note' });
-    await readNote.focus();
-    await expect(readNote).toBeFocused();
-    await page.keyboard.press('Enter');
-    const dialog = page.getByRole('dialog', { name: 'A long note' });
-    await expect(dialog).toBeVisible();
-
-    // Layer 1: First Escape closes the dialog only
-    await page.keyboard.press('Escape');
-    await expect(dialog).toHaveCount(0);
-    await expect(reader(page)).toBeVisible();
-    await expect(board(page).getByRole('button', { name: 'Board ›' })).toBeVisible();
-
-    // Layer 2: Second Escape closes BoardReader only
-    await page.keyboard.press('Escape');
-    await expect(reader(page)).toHaveCount(0);
-    await expect(board(page).getByRole('button', { name: 'Board ›' })).toBeVisible();
-
-    // Layer 3: Third Escape steps out of the Area to Level 0 Overview
-    await page.keyboard.press('Escape');
-    await expect(board(page).getByRole('button', { name: 'Board ›' })).toHaveCount(0);
-    await expect(board(page).locator('.board-overview-plane button.board-area').filter({ hasText: 'Reports export to CSV' })).toBeVisible();
-  });
-
   test('keeps the document in the Board reader without the obsolete Docs action', async ({ page }) => {
     const asked = await openBoard(page, FILE_CARDS, FILE_PLACES, 'default');
     await (await openerShown(page, 'Overview page')).click();

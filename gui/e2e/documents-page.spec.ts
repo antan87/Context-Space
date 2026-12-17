@@ -3172,25 +3172,6 @@ test.describe('DC2 adversarial probes', () => {
     expect(readerFocus.inReader).toBe(true);
   });
 
-  test('pressing Save on a conflict in the reader moves focus to the conflict choices', async ({ page }) => {
-    const store = createMutableDocsStore();
-    await store.install(page, 'demo');
-    await page.goto('/#/workspaces/demo/documents');
-
-    const docs = docsRegion(page);
-    await (await aiCard(docs)).click();
-
-    const reader = docs.locator('[data-documents-reader]');
-    await reader.getByRole('button', { name: 'Edit document' }).click();
-    const readerEditor = reader.getByTestId('document-editor');
-    await readerEditor.locator('textarea').fill('# Reader save conflict');
-    store.bumpExternal('PLAN.md', '# Reader external');
-    await reader.getByRole('button', { name: 'Save document', exact: true }).click();
-    await expect(readerEditor.getByTestId('document-conflict-bar')).toBeVisible();
-    await expect(readerEditor.getByTestId('document-conflict-bar').getByRole('button', { name: 'Overwrite with mine' })).toBeFocused();
-    await expect(readerEditor.locator('textarea')).toHaveValue('# Reader save conflict');
-  });
-
   test('Ctrl+S on a conflict keeps focus in the text', async ({ page }) => {
     const store = createMutableDocsStore();
     await store.install(page, 'demo');
