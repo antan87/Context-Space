@@ -202,4 +202,6 @@ export interface ConversationSnapshot {
   modeName: string | null;
   turnId?: string;
   memoryTokens: number | null;
+  /** A past session the person asked to open here: its earlier turns load first. */
+  resume?: { sessionId: string };
 }

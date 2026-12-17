@@ -9,6 +9,8 @@ export type AgentExecutionProfile = 'review' | 'workspace-write';
 export interface AgentSession {
   id: string;
   resume: boolean;
+  /** The person asked for this past session: if it cannot be loaded, fail visibly instead of starting a new one. */
+  required?: boolean;
   model?: string;
   effort?: string;
 }

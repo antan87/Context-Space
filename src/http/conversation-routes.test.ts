@@ -428,3 +428,35 @@ describe('round 1 regressions', () => {
     }
   });
 });
+
+describe('resuming a past session from the start route', () => {
+  const past = '5e55a0e0-0000-4000-8000-000000000001';
+  const other = '5e55a0e0-0000-4000-8000-0000000000ff';
+  let resumeApp: Hono;
+  const asked: unknown[][] = [];
+  beforeEach(() => {
+    asked.length = 0;
+    resumeApp = new Hono();
+    registerConversationRoutes(resumeApp, async (id) => id === 'demo' ? cwd : null, conversations, access, undefined,
+      async (...args) => { asked.push(args); return args[2] === 'claude' && args[3] === past ? { cwd } : null; });
+  });
+  const postResume = (body: object) => resumeApp.request(route, {
+    method: 'POST', headers: { ...sessionHeaders, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+
+  it('loads a session this workspace lists for that agent and shows its turns', async () => {
+    const response = await postResume({ action: 'start', agent: 'claude', id: null, resume: { sessionId: past } });
+    expect(response.status).toBe(202);
+    expect(asked).toEqual([[cwd, [], 'claude', past]]);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'), { timeout: 5_000 });
+    expect(conversations.get(cwd)?.entries[0]).toEqual({ kind: 'user', text: 'Where is the CSV export?' });
+  });
+
+  it('refuses an invalid id, and a session that is not listed for this workspace and agent', async () => {
+    expect((await postResume({ action: 'start', agent: 'claude', id: null, resume: { sessionId: '../etc' } })).status).toBe(400);
+    expect((await postResume({ action: 'start', agent: 'claude', id: null, resume: {} })).status).toBe(400);
+    expect((await postResume({ action: 'start', agent: 'claude', id: null, resume: { sessionId: other } })).status).toBe(400);
+    expect((await postResume({ action: 'start', agent: 'codex', id: null, resume: { sessionId: past } })).status).toBe(400);
+    expect(conversations.get(cwd)).toBeNull();
+  });
+});

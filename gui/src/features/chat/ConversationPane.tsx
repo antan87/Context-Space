@@ -9,7 +9,7 @@ import {
   Button, Composer, IconButton, Menu, MenuItem, MenuPopup, MenuTrigger,
   Popover, PopoverPopup, PopoverTrigger, Select, SelectItem, SelectPopup, SelectTrigger, SelectValue,
 } from '../../design/index.js';
-import { useWorkspaceRepositories } from '../../lib/api/queries.js';
+import { useLaunchTerminal, useWorkspaceRepositories } from '../../lib/api/queries.js';
 import { DRAFT_LENGTH_MESSAGE, isDraftRecovery, MAX_DRAFT_LENGTH, withoutDraft, workspaceDraftKeys } from '../../lib/draftStorage.js';
 import { repoName } from '../../lib/status.js';
 import type { Feature } from '../../types.js';
@@ -85,6 +85,8 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
   const location = useLocation();
   const navigate = useNavigate();
   const pickerRequest = useRef<string>(undefined);
+  const resumeRequest = useRef<string>(undefined);
+  const launchTerminal = useLaunchTerminal();
   const { current: workspaceKey, legacy: legacyKey } = workspaceDraftKeys(workspace);
   const incomingDraft = queuedDraft?.workspaceKey === workspaceKey ? queuedDraft : undefined;
   const liveView = useConversationView(active ? path : null);
@@ -220,6 +222,24 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
     // unmounted shows the conversation rather than the picker again. Other state on the entry stays.
     navigate({ pathname: location.pathname, search: location.search, hash: location.hash },
       { replace: true, state: { ...location.state, newConversation: undefined } });
+  }, [active, connection, known, location.key, location.pathname, location.search, location.hash, location.state, snapshot, workspace.branchName, navigate]);
+
+  // Resume in chat from a past session's transcript: open it here once, unless a turn is still running.
+  useEffect(() => {
+    const asked = (location.state as { resumeSession?: { workspace?: unknown; agent?: unknown; sessionId?: unknown } } | null)?.resumeSession;
+    if (!active || connection !== 'open' || !known || asked?.workspace !== workspace.branchName
+        || typeof asked.agent !== 'string' || typeof asked.sessionId !== 'string' || resumeRequest.current === location.key) return;
+    resumeRequest.current = location.key;
+    navigate({ pathname: location.pathname, search: location.search, hash: location.hash },
+      { replace: true, state: { ...location.state, resumeSession: undefined } });
+    if (snapshot && snapshot.status !== 'ready' && snapshot.status !== 'ended') {
+      setError('Finish or stop the current turn, then resume that session again.');
+      return;
+    }
+    setPicker(undefined);
+    void act({ action: 'start', agent: asked.agent, id: snapshot?.id ?? null, resume: { sessionId: asked.sessionId } });
+    // `act` is recreated each render; the request is guarded by its history entry.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, connection, known, location.key, location.pathname, location.search, location.hash, location.state, snapshot, workspace.branchName, navigate]);
 
   function chooseAgain() {
@@ -522,7 +542,15 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
               {ended && (
                 <div className="space-y-2">
                   <p role="status" className="text-sm text-muted-foreground">This conversation ended.</p>
-                  <Button type="button" size="sm" disabled={connection !== 'open' || pending} onClick={chooseAgain}>New conversation</Button>
+                  <div className="flex flex-wrap gap-2">
+                    <Button type="button" size="sm" disabled={connection !== 'open' || pending} onClick={chooseAgain}>New conversation</Button>
+                    {snapshot?.resume && (
+                      <Button type="button" size="icon-sm" variant="outline" aria-label="Resume in terminal" title="Resume in terminal"
+                        onClick={() => launchTerminal.mutate({ workspaceId: workspace.branchName, assistant: snapshot.agent, sessionId: snapshot.resume!.sessionId })}>
+                        <Terminal className="size-3.5" />
+                      </Button>
+                    )}
+                  </div>
                 </div>
               )}
               {connection === 'open' && snapshot?.status === 'starting' && <p role="status" className="text-sm text-muted-foreground">Starting {name}…</p>}

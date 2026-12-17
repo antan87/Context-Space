@@ -4,9 +4,21 @@ import { streamSSE } from 'hono/streaming';
 import { ArchivedWorkspaceError, assertWorkspaceActive } from '../core/archive-guard.js';
 import { loadWorkspaceManifest } from '../core/workspace.js';
 import { dashboardSessionAccess, hasDashboardSession, trustedDashboardRequest } from '../terminal/routes.js';
-import { ConversationError, Conversations, ModelChangeError } from '../agent/conversations.js';
-import { isConversationAgent } from '../agent/acp/catalogue.js';
+import { ConversationError, Conversations, ModelChangeError, type ConversationResume } from '../agent/conversations.js';
+import { isConversationAgent, type ConversationAgent } from '../agent/acp/catalogue.js';
 import { cacheChatAgents } from '../agent/acp/installation.js';
+import { isValidSessionId } from '../agent/session.js';
+import { findSessions } from '../utils/session-finder.js';
+import type { SessionSource } from '../harnesses/registry.js';
+
+/** Finds a past session among the ones this workspace lists for the agent, with the folder it was recorded in. */
+export type FindResumableSession = (cwd: string, repos: string[], agent: ConversationAgent, sessionId: string) => Promise<{ cwd: string } | null>;
+
+const findListedSession: FindResumableSession = async (cwd, repos, agent, sessionId) => {
+  const listed = await findSessions(cwd, repos, agent as SessionSource);
+  const session = listed.find((candidate) => candidate.id === sessionId && candidate.assistant === agent);
+  return session ? { cwd: session.recordedCwd ?? session.workspacePath } : null;
+};
 
 const route = '/api/workspace/:id/conversation';
 const maxMessageLength = 100_000;
@@ -17,6 +29,7 @@ export function registerConversationRoutes(
   conversations: Conversations,
   access = dashboardSessionAccess,
   listAgents = cacheChatAgents(),
+  findSession: FindResumableSession = findListedSession,
 ): void {
   const requireDashboard: MiddlewareHandler = async (c, next) => {
     c.header('Cache-Control', 'no-store');
@@ -90,12 +103,21 @@ export function registerConversationRoutes(
     }
     if (!cwd) return c.json({ error: 'Workspace unavailable.' }, 404);
     try {
-      assertWorkspaceActive(await loadWorkspaceManifest(cwd), 'start assistant sessions');
+      const manifest = await loadWorkspaceManifest(cwd);
+      assertWorkspaceActive(manifest, 'start assistant sessions');
       if (body?.action === 'start') {
         if (!isConversationAgent(body.agent) || (body.id !== null && typeof body.id !== 'string')) {
           return c.json({ error: 'Invalid conversation agent or conversation ID.' }, 400);
         }
-        return c.json({ id: conversations.start(cwd, body.agent, body.id) }, 202);
+        let resume: ConversationResume | undefined;
+        if (body.resume !== undefined) {
+          const sessionId: unknown = body.resume?.sessionId;
+          if (!isValidSessionId(sessionId)) return c.json({ error: 'Invalid session ID.' }, 400);
+          const found = await findSession(cwd, manifest?.repos ?? [], body.agent, sessionId);
+          if (!found) return c.json({ error: 'This session is not one of this workspace\'s sessions for that agent.' }, 400);
+          resume = { sessionId, cwd: found.cwd };
+        }
+        return c.json({ id: conversations.start(cwd, body.agent, body.id, resume) }, 202);
       }
       if (typeof body?.id !== 'string') return c.json({ error: 'Choose a conversation.' }, 400);
       if (body.action === 'send' && typeof body.text === 'string' && body.text.trim() && body.text.length <= maxMessageLength) {

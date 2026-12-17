@@ -123,6 +123,9 @@ export type AcpHistoryEntry =
   | { role: 'user' | 'agent' | 'thought'; text: string }
   | { role: 'activity'; activity: AcpActivity };
 
+/** A failure already worded for the person: shown as it is. */
+class PlainAgentError extends Error {}
+
 const MAX_ACTIVITY_PATHS = 50;
 const STOP_WAIT_TIMEOUT_MS = 5_000;
 const ACP_TOOL_KINDS = new Set<acp.ToolKind>([
@@ -574,12 +577,19 @@ export class AcpCliAdapter extends EventEmitter {
       if (initialized.agentCapabilities?.loadSession) {
         this.replayingHistory = true;
         try {
+          // A long past conversation replays all of its history before the load answers.
           const loaded = await withTimeout(transport.connection.loadSession({
             sessionId: requestedSession.id,
             ...sessionConfig,
-          }), 10_000, `${this.options.label} session resume`);
+          }), requestedSession.required ? 60_000 : 10_000, `${this.options.label} session resume`);
           modes = loaded.modes;
           if (!replaced() && loaded.configOptions) this.emit('config', loaded.configOptions);
+        } catch (error) {
+          if (!requestedSession.required) throw error;
+          const message = error instanceof Error ? error.message : String(error);
+          throw new PlainAgentError(/active[_ ]writer|already (?:open|active|running)/i.test(message)
+            ? `${this.options.label} has this conversation open somewhere else. Close it there and try again.`
+            : `${this.options.label} could not open this conversation: ${message}`);
         } finally {
           if (!replaced()) {
             this.replayingHistory = false;
@@ -589,6 +599,8 @@ export class AcpCliAdapter extends EventEmitter {
         if (replaced()) return;
         this.sessionId = requestedSession.id;
         loadedSession = true;
+      } else if (requestedSession.required) {
+        throw new PlainAgentError(`${this.options.label} cannot open past conversations here.`);
       } else {
         this.emit('system', `${this.options.label} cannot resume this ACP session; starting a new one.`);
       }
@@ -909,6 +921,7 @@ export class AcpCliAdapter extends EventEmitter {
   }
 
   private toActionableError(error: unknown, operation: string): Error {
+    if (error instanceof PlainAgentError) return error;
     const failure = getAdapterHooks(this.options.harness)?.explainError?.(error, operation);
     if (failure) return new Error(failure.message);
     const message = error instanceof Error ? error.message : String(error);
