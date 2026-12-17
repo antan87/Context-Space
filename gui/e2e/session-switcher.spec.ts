@@ -1,4 +1,4 @@
-import { allWork, closeAllWork, openAllWork } from './workspaceMenu';
+import { allWork, closeAllWork, openAllWork, workspaceMenu } from './workspaceMenu';
 import type { Locator, Page } from '@playwright/test';
 import { test, expect, rememberTerminalChoices } from './fixtures';
 import { planFile } from './planData';
@@ -188,6 +188,8 @@ test.describe('the open sessions in the sidebar', () => {
     await openAll(page);
     await closeAllWork(page);
     await page.setViewportSize({ width: 960, height: 850 });
+    // The menu folds a frame after the resize: wait for it, or the opener below finds the menu still open and loses it.
+    await expect(workspaceMenu(page)).toBeHidden();
     await openAllWork(page);
     await expect(sessionLinks(page)).toHaveCount(3);
     await allWork(page).getByRole('button', { name: 'Unpin beta' }).focus();
