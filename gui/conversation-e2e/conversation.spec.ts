@@ -362,6 +362,45 @@ test('ignores a legacy CLI selection and shows an unsent draft after reload', as
   await expect(page.getByRole('region', { name: 'CLI Chat', exact: true })).toBeVisible();
 });
 
+test('an opened New conversation picker does not reopen on Back after switching away and evicting the pane', async ({ page }) => {
+  await startConversation(page);
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  await page.getByTestId('menu-new-conversation').click();
+  const conversation = conversationFor(page);
+  await conversation.getByRole('button', { name: 'Start Codex conversation' }).click();
+  await expect(modelFor(page)).toHaveText('GPT-6.2 Sol');
+
+  await page.evaluate(() => { location.hash = '#/workspaces/beta/chat'; });
+  await expect(page.locator('[data-workspace-pane="beta"]')).toBeVisible();
+  await page.evaluate(() => { location.hash = '#/workspaces/gamma/chat'; });
+  await expect(page.locator('[data-workspace-pane="gamma"]')).toBeVisible();
+  await expect(page.locator('[data-workspace-pane="demo"]')).toHaveCount(0);
+
+  await page.goBack();
+  await expect(page.locator('[data-workspace-pane="beta"]')).toBeVisible();
+  await page.goBack();
+  await expect(page.locator('[data-workspace-pane="demo"]')).toBeVisible();
+  await expect(modelFor(page)).toHaveText('GPT-6.2 Sol');
+  await expect(conversation.getByRole('button', { name: 'Start Claude conversation' })).toHaveCount(0);
+});
+
+test('Connections guards Choose an agent while working', async ({ page }) => {
+  await startConversation(page);
+  await send(page, 'Wait here');
+  const conversation = conversationFor(page);
+  await expect(conversation.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  await page.getByRole('button', { name: /^Connections/ }).click();
+  const dialog = page.getByRole('dialog', { name: 'Connections' });
+  await expect(dialog.getByRole('button', { name: 'Choose an agent', exact: true })).toBeDisabled();
+  await expect(dialog).toContainText(/Finish or stop/i);
+  await page.keyboard.press('Escape');
+  // The fake agent is shared by the suite: end the turn so the next test starts with a ready conversation.
+  await conversation.getByRole('button', { name: 'Stop', exact: true }).click();
+  await expect(conversation.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0);
+});
+
 test('a stale picker closes and drafts require explicit recovery for the new agent', async ({ page, context }) => {
   await startConversation(page);
   await messageFor(page).fill('For Claude only');

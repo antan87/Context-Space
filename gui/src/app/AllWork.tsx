@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { ArrowLeft, ArrowUpDown, Check, Ellipsis, MessageSquare, Pin, RefreshCw } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
+import { ALL_WORK_PATH } from './allWorkPath.js';
 import { Button, ContextRing, IconButton, Input, Menu, MenuItem, MenuPopup, MenuTrigger, Textarea, Tooltip, TooltipPopup, TooltipTrigger } from '../design/index.js';
 import { ContextSpaceIcon } from '../components/icons/ContextSpaceIcon.js';
 import { cn } from '../lib/utils.js';
@@ -28,8 +29,6 @@ import { COLOR_THEMES, useTheme } from './ThemeProvider.js';
 import { sortWorkspaces, workspacesForList, type WorkspaceSortOption } from './workspaceList.js';
 import { useConversationMenuState } from './useConversationMenuState.js';
 import type { AppSidebarProps } from './AppSidebar.js';
-
-export const ALL_WORK_PATH = '/all-work';
 
 const SORT_OPTIONS: Record<WorkspaceSortOption, string> = {
   'opened-desc': 'Recently opened',
@@ -254,7 +253,7 @@ export function AllWork({
             <Button size="sm" variant="outline" aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
               onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? 'Light mode' : 'Dark mode'}</Button>
           </div>}
-          <h1 ref={heading} tabIndex={-1} className="mb-2 rounded-sm text-xl font-semibold tracking-tight focus-visible:outline-2 focus-visible:outline-ring min-[901px]:text-[26px]">
+          <h1 ref={heading} tabIndex={-1} data-all-work-heading className="mb-2 rounded-sm text-xl font-semibold tracking-tight focus-visible:outline-2 focus-visible:outline-ring min-[901px]:text-[26px]">
             What do you want to get done?
           </h1>
           <form className="rounded-card border border-border bg-card p-2" onSubmit={event => {

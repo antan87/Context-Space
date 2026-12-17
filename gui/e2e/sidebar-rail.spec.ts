@@ -87,6 +87,58 @@ test('Review opens when the workspace menu is ready before the workspace page', 
   await expect(button).toBeFocused();
 });
 
+test('an abandoned Review request while loading does not reopen on Back', async ({ page }) => {
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route(/\/src\/pages\/WorkspacesPage\.tsx(?:\?|$)/, async route => {
+    await held;
+    await route.continue();
+  });
+  await page.goto('/#/workspaces/alpha/board', { waitUntil: 'domcontentloaded' });
+  const menu = await openWorkspaceMenu(page);
+  try {
+    await expect(page.getByRole('region', { name: 'Board', exact: true })).toHaveCount(0);
+    await menu.getByRole('button', { name: 'Review', exact: true }).click();
+    await page.getByRole('link', { name: /Home/ }).click();
+    await expect(page).toHaveURL(/#\/overview$/);
+  } finally {
+    release();
+  }
+  // The person sees Home before going Back.
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole('region', { name: 'Board', exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Review', exact: true })).toHaveCount(0);
+  await expect(page).toHaveURL(/\/alpha\/board$/);
+  await page.goForward();
+  await expect(page).toHaveURL(/#\/overview$/);
+});
+
+test('Connections disables Choose an agent and explains why while the conversation is working', async ({ page }) => {
+  await page.goto('/#/workspaces/alpha/overview');
+  const menu = await openWorkspaceMenu(page);
+  await menu.getByRole('button', { name: 'Connections 2' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Connections' });
+  const choose = dialog.getByRole('button', { name: 'Choose an agent', exact: true });
+  await expect(choose).toBeDisabled();
+  await expect(dialog).toContainText(/Finish or stop/i);
+  await page.keyboard.press('Escape');
+
+  await page.route('**/api/workspace/beta/conversation', route => route.fulfill({
+    contentType: 'text/event-stream',
+    body: `data: ${JSON.stringify({
+      id: 'beta-chat', agent: 'claude', agentName: 'Claude', status: 'ready', commands: null, model: null, memoryTokens: null, entries: [],
+    })}\n\n`,
+  }));
+  await page.goto('/#/workspaces/beta/overview');
+  await (await openWorkspaceMenu(page)).getByRole('button', { name: 'Connections 2' }).click();
+  const readyChoose = page.getByRole('dialog', { name: 'Connections' }).getByRole('button', { name: 'Choose an agent', exact: true });
+  await expect(readyChoose).toBeEnabled();
+  await readyChoose.click();
+  await expect(page).toHaveURL(/\/beta\/chat$/);
+  await expect(page.getByRole('button', { name: 'Start Claude conversation' })).toBeVisible();
+});
+
 test('All work supports search, restoring an archived workspace, Start and Settings', async ({ page }) => {
   let restored = false;
   await page.route('**/api/workspaces', route => route.fulfill({ json: restored ? [alpha, beta, { ...old, archivedAt: undefined }] : [alpha, beta, old] }));
@@ -300,6 +352,56 @@ test('returns focus from All work and Find on desktop', async ({ page }) => {
   await page.keyboard.press('Escape');
   await expect(find).toBeFocused();
 });
+
+test('Back from another workspace does not move focus to All work', async ({ page }) => {
+  await page.goto('/#/workspaces/alpha');
+  const menu = await openWorkspaceMenu(page);
+  const opener = menu.getByRole('button', { name: 'All work', exact: true });
+  await openAllWork(page);
+  await page.goBack();
+  await expect(opener).toBeFocused();
+  await menu.getByRole('link', { name: beta.name, exact: true }).click();
+  await expect(page).toHaveURL(/\/workspaces\/beta(\/|$)/);
+  // The workspace page may take focus a moment later, so record every focus move after Back, not only the last.
+  await page.evaluate(() => {
+    const seen: string[] = [];
+    (window as unknown as { __focusSeen: string[] }).__focusSeen = seen;
+    document.addEventListener('focusin', event => seen.push((event.target as HTMLElement).textContent?.trim() ?? ''), true);
+  });
+  await page.goBack();
+  await expect(page).toHaveURL(/\/workspaces\/alpha(\/|$)/);
+  await expect(page.getByRole('region', { name: 'Board', exact: true })).toBeVisible();
+  await page.waitForTimeout(300);
+  expect(await page.evaluate(() => (window as unknown as { __focusSeen: string[] }).__focusSeen)).not.toContain('All work');
+  await expect(opener).not.toBeFocused();
+});
+
+for (const width of [420, 960]) {
+  test(`Browser Forward to All work focuses its heading when the menu sheet is open at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto('/#/workspaces/alpha/board');
+    await openAllWork(page);
+    await page.goBack();
+    await expect(page).toHaveURL(/\/alpha\/board$/);
+    await page.getByRole('button', { name: 'Menu', exact: true }).click();
+    await expect(page.getByRole('dialog', { name: 'Workspace menu' })).toBeVisible();
+    await page.goForward();
+    const work = allWork(page);
+    await expect(work).toBeVisible();
+    await expect(page.getByRole('dialog', { name: 'Workspace menu' })).toHaveCount(0);
+    await expect(work.getByRole('heading', { name: 'What do you want to get done?' })).toBeFocused();
+  });
+}
+
+for (const path of ['/#/all-work', '/#/all-work/', '/#/ALL-WORK']) {
+  test(`All work renders at ${path}`, async ({ page }) => {
+    await page.goto(path);
+    const work = allWork(page);
+    await expect(work).toBeVisible();
+    await expect(work.getByRole('heading', { name: 'What do you want to get done?' })).toBeVisible();
+    await expect(work.getByRole('listitem')).toHaveCount(2);
+  });
+}
 
 test('has no serious accessibility violations in All work', async ({ page }) => {
   await page.goto('/#/workspaces/alpha/board');

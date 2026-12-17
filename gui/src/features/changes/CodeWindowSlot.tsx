@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useSta
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { goToWorkspace, parseWorkspacePath } from '../chat/chatRoute.js';
 import { oldAddressToday } from '../workspace-shell/destinations.js';
-import { invalidateReferenceIntent, referenceRequestIsCurrent, openCodeWindow, useCodeWindowRequest, useCodeWindowReopens } from '../workspace-shell/openRequests.js';
+import { acceptCodeWindowRequest, invalidateReferenceIntent, referenceRequestIsCurrent, openCodeWindow, useCodeWindowRequest, useCodeWindowReopens } from '../workspace-shell/openRequests.js';
 import {
   buildReviewHistoryState,
   createReviewToken,
@@ -131,6 +131,10 @@ export function CodeWindowSlot({ ws, cover, sectionProps, showToast, askAI, askI
   if (request && request.id !== shown.id) setShown(referenceRequestIsCurrent(request.request)
     ? { id: request.id, open: !request.request.close, everOpened: shown.everOpened || !request.request.close, accepted: request }
     : { ...shown, id: request.id });
+
+  useEffect(() => {
+    if (shown.accepted) acceptCodeWindowRequest(workspace, shown.accepted.id);
+  }, [shown.accepted, workspace]);
 
   const [backSettledTick, setBackSettledTick] = useState(0);
   const shownRef = useRef(shown);

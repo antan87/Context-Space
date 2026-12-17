@@ -6,7 +6,8 @@ import { Button, ContextRing, Dialog, DialogClose, DialogPopup, DialogTitle, Ico
 import { ContextSpaceIcon } from '../components/icons/ContextSpaceIcon.js';
 import { BRAND_NAME } from '../brand.js';
 import { useConversationMenuState } from './useConversationMenuState.js';
-import { ALL_WORK_PATH, AllWork } from './AllWork.js';
+import { AllWork } from './AllWork.js';
+import { ALL_WORK_PATH, isAllWorkPath } from './allWorkPath.js';
 import { isActiveReviewEntry, readReviewMarker, retireReviewToken } from '../features/changes/reviewHistory.js';
 import { QuickSwitch } from './QuickSwitch.js';
 import { openQuickSwitch } from './quickSwitchEvents.js';
@@ -26,7 +27,7 @@ import { workspacePlaceStatus, workspaceSwitchPath, type WorkspacePlaces } from 
 import { ARTIFACTS_LABEL, parseSection, visibleSection, workspaceMenuPath } from '../features/workspace-shell/destinations.js';
 import { focusReturnTarget } from '../features/workspace-shell/navigationContract.js';
 import { isCodeWindowOpen } from '../features/workspace-shell/codeWindowOpen.js';
-import { closeCodeWindow, openCodeWindow, useCodeWindowOpen } from '../features/workspace-shell/openRequests.js';
+import { closeCodeWindow, dropUnacceptedCodeWindowRequest, openCodeWindow, useCodeWindowOpen } from '../features/workspace-shell/openRequests.js';
 import { usePlanFile } from '../features/plan/planFile.js';
 import { workspacePlanProgress } from '../features/plan/planLabels.js';
 import { focusOf } from '../features/plan/focus.js';
@@ -90,7 +91,7 @@ function OtherWorkLink({ workspace, snapshot, title, to, fallback, tab, activity
 export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((allWorkPage: ReactNode) => ReactNode) }) {
   const { children, workspaces = NO_WORKSPACES, workspaceStatuses, places = NO_PLACES, customTitles } = props;
   const { pathname, search, hash, key, state } = useLocation();
-  const allWork = pathname === ALL_WORK_PATH;
+  const allWork = isAllWorkPath(pathname);
   const allWorkFrom = allWork && typeof state?.allWorkFrom === 'string' ? state.allWorkFrom as string : undefined;
   const allWorkFromKey = allWork && typeof state?.allWorkFromKey === 'string' ? state.allWorkFromKey as string : undefined;
   const navigate = useNavigate();
@@ -134,6 +135,9 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
   const [resizing, setResizing] = useState(false);
   const fallback = () => menuButton.current ?? findButton.current;
   const finalFocus = (opener: HTMLElement | null) => focusReturnTarget('navigation', true, opener, fallback(), isVisible);
+  // All work focuses its heading as it mounts. If the menu sheet was open, the content was inert then
+  // and the focus did not take, so the closing sheet hands it to the heading instead.
+  const allWorkHeading = () => document.querySelector<HTMLElement>('[data-all-work-heading]') ?? false;
   function showAllWork() {
     allOpener.current = { key, element: docked ? menuFirst.current : menuButton.current, docked };
     setSheet(false);
@@ -162,6 +166,15 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
     setConnections(false);
   }, [pathname, search, hash]);
 
+  // Review pressed before the workspace page loaded waits for this entry. Leaving it first cancels the request.
+  const pendingReview = useRef<{ workspace: string; key: string; id: number } | null>(null);
+  useEffect(() => {
+    const pending = pendingReview.current;
+    if (!pending || pending.key === key) return;
+    pendingReview.current = null;
+    dropUnacceptedCodeWindowRequest(pending.workspace, pending.id);
+  }, [key]);
+
   const restoreAllWorkFocus = useEffectEvent(() => {
     const opener = allOpener.current;
     if (navigationType !== 'POP' || opener?.key !== key) return;
@@ -169,13 +182,20 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
     finalFocus(element)?.focus({ preventScroll: true });
   });
 
+  // Only a Back or Forward that leaves All work returns focus to its opener. A later Back onto the
+  // opener's entry from somewhere else is ordinary navigation. The opener stays saved for Forward to All work.
+  const wasAllWork = useRef(allWork);
   useEffect(() => {
-    if (!allWork) restoreAllWorkFocus();
+    const left = wasAllWork.current && !allWork;
+    wasAllWork.current = allWork;
+    if (left) restoreAllWorkFocus();
   }, [allWork, key]);
 
   useEffect(() => { if (docked) setSheet(false); }, [docked]);
 
   const view = useConversationView(branch && !archived ? conversationPath(branch) : null);
+  // A new conversation replaces the current one, so it waits until the agent is ready or has ended.
+  const conversationBusy = Boolean(view.snapshot && !['ready', 'ended'].includes(view.snapshot.status));
   const conversation = useConversationMenuState(workspace, view.snapshot);
   const agents = useConversationAgents(conversationPath(branch ?? ''), Boolean(branch && !archived));
   const connected = agents.data?.filter(agent => agent.installed).length;
@@ -321,7 +341,7 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
           </span>
         </button>}
         <button type="button" className={cn(ROW, 'text-muted-foreground')} data-testid="menu-new-conversation"
-          disabled={Boolean(view.snapshot && !['ready', 'ended'].includes(view.snapshot.status))}
+          disabled={conversationBusy}
           onClick={() => openConversation(workspace.branchName, true)}><Plus size={14} /> New conversation</button>
       </div>
     </>}
@@ -330,7 +350,7 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
     {!archived && <button type="button" className={ROW} aria-current={codeOpen ? 'page' : undefined} onClick={event => {
       const opener = docked ? event.currentTarget : menuButton.current;
       setSheet(false);
-      openCodeWindow(workspace.branchName, { opener, locationKey: key });
+      pendingReview.current = { workspace: workspace.branchName, key, id: openCodeWindow(workspace.branchName, { opener, locationKey: key }) };
     }}><FileDiff size={15} /> Review</button>}
     <div className="my-2 border-t border-[var(--divider)]" />
     {link('overview', archived ? 'Record' : 'Overview', <House size={15} />)}
@@ -413,7 +433,7 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
           warning={needsPreparing ? 'A reference repo needs preparing for editing' : drift ? 'A repo is on a different branch' : undefined} />
       </footer>}
       <Sheet open={sheet && !docked} onOpenChange={setSheet}>
-        <SheetPopup side="left" showCloseButton={false} finalFocus={() => allWork || connections ? false : finalFocus(menuButton.current)}
+        <SheetPopup side="left" showCloseButton={false} finalFocus={() => connections ? false : allWork ? allWorkHeading() : finalFocus(menuButton.current)}
           initialFocus={menuFirst} className={narrow ? 'w-full max-w-none' : 'w-[min(280px,88vw)]'}>
           <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[var(--divider)] px-3">
             <SheetTitle className="text-sm">Workspace menu</SheetTitle>
@@ -430,8 +450,10 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
               : <ul className="space-y-2 text-sm">{agents.data.map(agent => <li key={agent.id} className="flex items-center justify-between gap-3">
                 <span>{agent.name}</span><span className={META}>{agent.installed ? 'Connected' : agent.problem || 'Unavailable'}</span>
               </li>)}</ul>}
+          {branch && conversationBusy && <p id="connections-busy" className={META}>Finish or stop the current turn to choose another agent.</p>}
           <div className="flex flex-wrap gap-2">
-            {branch && <Button size="sm" variant="outline" onClick={() => { setConnections(false); openConversation(branch, true); }}>Choose an agent</Button>}
+            {branch && <Button size="sm" variant="outline" disabled={conversationBusy} aria-describedby={conversationBusy ? 'connections-busy' : undefined}
+              onClick={() => { setConnections(false); openConversation(branch, true); }}>Choose an agent</Button>}
             <Button size="sm" variant="ghost" render={<Link to="/settings" />}>Settings</Button>
             <DialogClose render={<Button size="sm" variant="ghost" />} className="sr-only">Close connections</DialogClose>
           </div>

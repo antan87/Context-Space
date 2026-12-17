@@ -227,6 +227,18 @@ export function openCodeWindow(workspace: string, options: { opener?: HTMLElemen
   const openerTarget = options.openerTarget !== undefined ? options.openerTarget : describeOpener(opener);
   return codeWindowRequests.open(workspace, { intent, workspaceFile: options.workspaceFile, commit: options.commit, area: options.area ?? options.commit?.sequence?.label, opener, openerTarget, at: Date.now(), navigated: options.navigated === true, locationKey: options.locationKey });
 }
+const acceptedCodeWindowRequest = new Map<string, number>();
+/** The Code window took this request: it opened for it, so Back may bring it back. */
+export function acceptCodeWindowRequest(workspace: string, id: number): void {
+  acceptedCodeWindowRequest.set(workspace, id);
+}
+/**
+ * A Review asked for while its workspace was still loading waits for that history entry. When the person leaves
+ * the entry before any window took it, the request is dropped, so a later Back does not open Review unasked.
+ */
+export function dropUnacceptedCodeWindowRequest(workspace: string, id: number): void {
+  if (codeWindowRequests.get(workspace)?.id === id && acceptedCodeWindowRequest.get(workspace) !== id) codeWindowRequests.discard(workspace);
+}
 export function closeCodeWindow(workspace: string, opener: HTMLElement | null): void {
   codeWindowRequests.open(workspace, { ...codeWindowRequests.get(workspace)?.request, commit: undefined, close: true, opener, intent, at: Date.now(), navigated: false });
 }

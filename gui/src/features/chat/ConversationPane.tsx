@@ -21,7 +21,7 @@ import { useOpenFileReference } from '../workspace-shell/useOpenFileReference.js
 import { ConversationPermissionCard } from './ConversationPermissionCard.js';
 import { ConversationQuestionCard, type QuestionAnswerContent, type QuestionAnswerResult } from './ConversationQuestionCard.js';
 import { conversationDraftState, moveConversationDraft, restartConversationDraft, subscribeToDrafts, updateConversationDrafts } from './conversationDrafts.js';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { conversationPath, useConversationView } from './useConversationView.js';
 import { conversationAvailability, conversationTitle } from './conversationViewState.js';
 import { useConversationAgents } from './useConversationAgents.js';
@@ -83,6 +83,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
 }) {
   const path = conversationPath(workspace.branchName);
   const location = useLocation();
+  const navigate = useNavigate();
   const pickerRequest = useRef<string>(undefined);
   const { current: workspaceKey, legacy: legacyKey } = workspaceDraftKeys(workspace);
   const incomingDraft = queuedDraft?.workspaceKey === workspaceKey ? queuedDraft : undefined;
@@ -215,7 +216,11 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
     if (snapshot && (snapshot.status === 'ready' || snapshot.status === 'ended')) {
       setPicker({ previous: snapshot.id });
     }
-  }, [active, connection, known, location.key, location.state, snapshot, workspace.branchName]);
+    // The request is used once. Take it off the history entry, so Back to it after this pane was
+    // unmounted shows the conversation rather than the picker again. Other state on the entry stays.
+    navigate({ pathname: location.pathname, search: location.search, hash: location.hash },
+      { replace: true, state: { ...location.state, newConversation: undefined } });
+  }, [active, connection, known, location.key, location.pathname, location.search, location.hash, location.state, snapshot, workspace.branchName, navigate]);
 
   function chooseAgain() {
     if (snapshot) setPicker({ previous: snapshot.id });

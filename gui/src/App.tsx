@@ -4,7 +4,7 @@ import { workspaceDraftKeys } from './lib/draftStorage.js';
 import { lazy, Suspense, useState, useEffect, useRef, useMemo } from 'react';
 import { HashRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { AppSidebar } from './app/AppSidebar.js';
-import { ALL_WORK_PATH } from './app/AllWork.js';
+import { ALL_WORK_PATH, isAllWorkPath } from './app/allWorkPath.js';
 import { UpdateNotice } from './app/UpdateNotice.js';
 import { defaultWorkspaceTarget } from './app/workspaceList.js';
 import { ToastStack, type Toast } from './app/ToastStack.js';
@@ -134,7 +134,7 @@ type UiUpdateStatus = {
 function AppInner() {
   const navigate = useNavigate();
   const location = useLocation();
-  const onAllWorkRoute = location.pathname === ALL_WORK_PATH;
+  const onAllWorkRoute = isAllWorkPath(location.pathname);
   const currentWorkspace = parseWorkspacePath(location.pathname)?.workspace ?? null;
   const coveredReview = useRef<ReturnType<typeof readReviewMarker>>(null);
   useEffect(() => {
