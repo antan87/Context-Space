@@ -1,3 +1,4 @@
+import { allWork, closeAllWork, openAllWork } from './workspaceMenu';
 import type { Page } from '@playwright/test';
 import { test, expect, chooseTerminal } from './fixtures';
 import { planFile } from './planData';
@@ -8,7 +9,7 @@ const beta = { id: 'beta', branchName: 'beta', description: 'Beta workspace', re
 test.use({ workspacesData: [[alpha, beta], { option: true }], viewport: { width: 1365, height: 900 } });
 
 /** An open chat is a session in the sidebar; the one on screen is the current page. */
-const session = (page: Page, branch: string) => page.locator(`aside.context-sidebar [data-sidebar-session="${branch}"]`);
+const session = (page: Page, branch: string) => allWork(page).locator(`[data-sidebar-session="${branch}"]`);
 
 test.beforeEach(async ({ page }) => {
   await page.routeWebSocket('**/ws/**', () => {});
@@ -34,15 +35,20 @@ test('workspace actions and Resume chat open the conversation without starting a
 
   const chat = page.getByRole('region', { name: 'Conversation', exact: true });
   await expect(chat).toBeVisible();
+  await openAllWork(page);
   await expect(session(page, 'alpha')).toHaveAttribute('aria-current', 'page');
+  await closeAllWork(page);
   await expect(chat.getByRole('button', { name: 'Chat', exact: true })).toHaveCount(0);
 
   // Leaving the chat hides it. Its sessions keep running, and the sidebar brings it back.
   await page.goto('/#/overview');
   await expect(chat).toBeHidden();
 
-  await page.locator('aside.context-sidebar').getByRole('button', { name: 'Resume chat for beta' }).press('Enter');
+  await openAllWork(page);
+  await allWork(page).getByRole('button', { name: 'Resume chat for beta' }).press('Enter');
+  await openAllWork(page);
   await expect(session(page, 'beta')).toHaveAttribute('aria-current', 'page');
+  await closeAllWork(page);
   await expect(chat.getByRole('button', { name: 'Chat', exact: true })).toHaveCount(0);
   await expect(chat).toBeVisible();
   await expect(page.locator('.xterm')).toHaveCount(0);
@@ -63,8 +69,10 @@ test('creation from chat opens the new workspace conversation', async ({ page })
   // With every session closed the chat offers the workspaces to choose from.
   await page.goto('/#/workspaces/alpha/chat');
   const picker = page.getByRole('region', { name: 'Workspace chat' });
+  await openAllWork(page);
   await session(page, 'alpha').focus();
   await page.keyboard.press('Delete');
+  await closeAllWork(page);
   await expect(picker.getByRole('heading', { name: 'Choose a workspace for chat' })).toBeVisible();
   await picker.getByRole('button', { name: 'Create workspace for chat' }).click();
   await expect(page).toHaveURL(/#\/new\?from=chat$/);
@@ -74,7 +82,9 @@ test('creation from chat opens the new workspace conversation', async ({ page })
   await expect(page).toHaveURL(/#\/workspaces\/beta(\/chat)?$/);
   const chat = page.getByRole('region', { name: 'Conversation', exact: true });
   await expect(chat).toBeVisible();
+  await openAllWork(page);
   await expect(session(page, 'beta')).toHaveAttribute('aria-current', 'page');
+  await closeAllWork(page);
   // It waits on the start screen: nothing is started for the developer.
   await expect(chat.getByRole('button', { name: 'Start Claude conversation' })).toBeVisible();
   await expect(chat.getByTestId('terminal-state')).toHaveCount(0);

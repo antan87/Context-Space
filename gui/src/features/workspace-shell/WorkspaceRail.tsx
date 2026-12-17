@@ -47,7 +47,7 @@ export function WorkspaceRail({ workspaceId, section, archived = false, badges =
     <nav
       aria-label="Workspace"
       className={cn(
-        'fixed inset-x-0 bottom-0 z-30 flex shrink-0 border-t border-border bg-card/95 backdrop-blur md:static md:inset-auto md:z-auto md:flex-col md:border-l md:border-t-0 md:bg-card/60 md:py-1.5 md:backdrop-blur-none',
+        'flex shrink-0 border-t border-border bg-card md:flex-col md:border-l md:border-t-0 md:bg-card/60 md:py-1.5',
         compact ? 'md:w-11' : 'md:w-16'
       )}
     >

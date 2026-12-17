@@ -231,6 +231,8 @@ test('drag-selecting card and row text selects and Ctrl+C copies while single cl
   // AS1: the step's words are the large heading of the story (the step row and its dialog are gone): they select and copy, and nothing opens
   await showStoryEntry(page, 'row:step:background-job-queue-for-large-exports');
   const stepText = board(page).locator('[data-story-step="row:step:background-job-queue-for-large-exports"] > header > h2');
+  // Keep the title away from the top edge of the story's selection auto-scroll zone.
+  await board(page).locator('[data-story-view]').evaluate(element => { element.scrollTop = 0; });
   const selectedStep = await dragSelectLocatorText(page, stepText);
   expect(selectedStep).toContain('Background job queue');
   await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -411,7 +413,10 @@ test('keyboard activation, cross-edge drag-select, note selection without thread
 
   // AS1: the step's entry in the story's list keeps it with Enter while its words are selected (it was the step dialog)
   await showStoryEntry(page, 'row:step:background-job-queue-for-large-exports');
-  const selectedStep = await dragSelectLocatorText(page, board(page).locator('[data-story-step="row:step:background-job-queue-for-large-exports"] > header > h2'));
+  const stepText = board(page).locator('[data-story-step="row:step:background-job-queue-for-large-exports"] > header > h2');
+  // Keep the title away from the top edge of the story's selection auto-scroll zone.
+  await board(page).locator('[data-story-view]').evaluate(element => { element.scrollTop = 0; });
+  const selectedStep = await dragSelectLocatorText(page, stepText);
   expect(selectedStep).toContain('Background job queue');
   await storyList(page);
   const entry = board(page).locator('[data-story-entry="row:step:background-job-queue-for-large-exports"]');

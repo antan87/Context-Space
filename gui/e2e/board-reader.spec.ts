@@ -606,7 +606,7 @@ test.describe('Board, reader', () => {
     await openBoard(page, FILE_CARDS);
     await (await openerShown(page, 'The CSV spec')).click();
     await expect(readerTitle(page, 'The CSV spec')).toBeVisible();
-    // The sidebar's field goes when the window narrows; the workspace header stays.
+    // The workspace header remains visible when the workspace menu folds.
     const field = page.getByRole('button', { name: /^Copy branch name/ });
     await field.focus();
     await expect(field).toBeFocused();
@@ -1262,7 +1262,7 @@ test.describe('Board, reader', () => {
       expect((await dimmed(page)).dim).toBe(0);
     });
 
-    test('[ moves the reader to the previous card each time, the sidebar does not take it, and Escape then closes the reader', async ({ page }) => {
+    test('[ moves the reader to the previous card each time, the workspace menu does not take it, and Escape then closes the reader', async ({ page }) => {
       await openBoard(page, FILE_CARDS, FILE_PLACES);
       const position = async () => Number((await reader(page).getByLabel(/^Item \d+ of \d+$/).getAttribute('aria-label'))!.match(/Item (\d+)/)![1]);
       await (await openerShown(page, 'Export requirements')).click();
@@ -1276,8 +1276,8 @@ test.describe('Board, reader', () => {
       await expect.poll(position).toBe(start - 1);
       await page.keyboard.press('[');
       await expect.poll(position).toBe(start - 2);
-      // the keyboard did not jump to the sidebar's search, and Escape closes the reader
-      await expect(page.getByRole('searchbox').or(page.getByPlaceholder(/search/i)).first()).not.toBeFocused();
+      // The shortcut leaves the workspace menu alone.
+      await expect(page.getByTestId('workspace-menu-toggle')).not.toBeFocused();
       await page.keyboard.press('Escape');
       await expect(reader(page)).toHaveCount(0);
     });

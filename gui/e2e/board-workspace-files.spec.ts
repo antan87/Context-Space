@@ -410,6 +410,8 @@ test('shows compact docs (newest first, PLAN.md left out), open pages & real pic
 });
 
 test('places step-named files on open and done step rows, removes them and assigned documents from Artifacts, deduplicates real cards, and opens in reader', async ({ page }) => {
+  // Leave the overview its original thumbnail height beneath the window bar and footer.
+  await page.setViewportSize({ width: 1280, height: 872 });
   await routeBoard(page);
   await page.route('**/api/workspace/demo/plan', (route) =>
     route.fulfill({
@@ -1104,6 +1106,8 @@ test('PX1 regression: svg step picture stays step-scoped, while commit picture t
 });
 
 test('PX1 regression: Back restores focus once across layout toggles, and clicking pic 1 after ] in side-by-side opens pic 1', async ({ page }) => {
+  // Leave the overview its original thumbnail height beneath the window bar and footer.
+  await page.setViewportSize({ width: 1280, height: 872 });
   await routeWorkspaceDocumentReferences(
     page,
     () => ['docs/guide.md', 'board-pictures/diagram.png', 'board-pictures/first.png', 'board-pictures/second.png'],

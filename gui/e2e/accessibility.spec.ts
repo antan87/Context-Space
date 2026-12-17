@@ -1,3 +1,4 @@
+import { allWork, closeAllWork, openAllWork, workspaceMenu } from './workspaceMenu';
 import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures';
@@ -154,9 +155,11 @@ async function checkChatStrip(page: Page, label: string) {
   await expect(strip).toContainText('Needs you');
   await expect(strip.getByRole('button', { name: /^Next: / })).toBeVisible();
   await expect(page.getByRole('group', { name: 'The AI is waiting for your answer' })).toBeVisible();
-  const openSession = page.locator('aside.context-sidebar [data-sidebar-session="demo"]');
+  await openAllWork(page);
+  const openSession = allWork(page).locator('[data-sidebar-session="demo"]');
   await expect(openSession.locator('.live-dot')).toHaveAttribute('data-state', 'waiting');
   await expect(openSession.getByText('Which cache backend should we use?')).toBeVisible();
+  await closeAllWork(page);
   await expectNoSeriousViolations(page, `${label} strip`);
   await strip.getByRole('button', { expanded: false }).click();
   const detail = page.getByRole('region', { name: 'Progress details' });
@@ -165,8 +168,9 @@ async function checkChatStrip(page: Page, label: string) {
   await expectNoSeriousViolations(page, `${label} strip panel`);
   // The open session in the sidebar, with its row actions showing.
   await page.keyboard.press('Escape');
+  await openAllWork(page);
   await openSession.hover();
-  await expect(page.locator('aside.context-sidebar').getByRole('button', { name: /^Unpin/ })).toHaveCSS('opacity', '1');
+  await expect(allWork(page).getByRole('button', { name: /^Unpin/ })).toHaveCSS('opacity', '1');
   await expectNoSeriousViolations(page, `${label} open session`);
 }
 
@@ -339,19 +343,18 @@ test.describe('constrained windows', () => {
     for (const name of ['Overview', 'Board', 'Artifacts', 'Sessions', 'Skills']) {
       await expect(page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: new RegExp(`^${name}`) })).toBeInViewport();
     }
-    // The full list still opens on request, by keyboard.
-    await page.getByRole('button', { name: 'Show workspaces (z)' }).focus();
+    const trigger = page.getByRole('button', { name: 'Menu', exact: true });
+    await trigger.focus();
     await page.keyboard.press('Enter');
-    await expect(page.getByPlaceholder('Filter...')).toBeVisible();
+    await expect(workspaceMenu(page)).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(trigger).toBeFocused();
   });
 
-  test('keep the slim rail in a 1024-wide window, with the full list one press away', async ({ page }) => {
+  test('keeps All work one press away at 1024 px', async ({ page }) => {
     await page.setViewportSize({ width: 1024, height: 768 });
     await page.goto('/#/overview');
-    await expect(page.locator('aside[data-sidebar="rail"]')).toBeVisible();
-    await expect(page.locator('aside[data-sidebar="full"]')).toHaveCount(0);
-    await page.getByRole('button', { name: 'Show workspaces (z)' }).click();
-    await expect(page.getByText('ContextSpace', { exact: true }).first()).toBeVisible();
+    await expect((await openAllWork(page)).getByRole('searchbox')).toBeVisible();
   });
 
   test('keep primary actions reachable at 200% zoom (720 CSS pixels)', async ({ page }) => {
@@ -365,6 +368,6 @@ test.describe('constrained windows', () => {
     await nav.getByRole('link', { name: 'Skills' }).focus();
     await page.keyboard.press('Enter');
     await expect(page).toHaveURL(/\/skills$/);
-    await expect(page.getByRole('button', { name: 'Open navigation' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Menu' })).toBeVisible();
   });
 });

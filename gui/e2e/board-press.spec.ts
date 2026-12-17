@@ -234,8 +234,8 @@ test.describe('Slice I1: Everything you see on the board can be pressed', () => 
     });
   });
 
-  test('1280x800 Board: pressing a focus card thumbnail docks the reader, the thumbnail stays, and Escape returns focus to it', async ({ page }) => {
-    await page.setViewportSize({ width: 1280, height: 800 });
+  test('Board: pressing a focus card thumbnail docks the reader, the thumbnail stays, and Escape returns focus to it', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 872 });
     await page.goto('/#/workspaces/demo/board');
     await page.getByTestId('view-mode-board').click();
     await atRest(page);

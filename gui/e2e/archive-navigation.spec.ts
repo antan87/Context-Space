@@ -1,3 +1,4 @@
+import { allWork, closeAllWork, openAllWork } from './workspaceMenu';
 import type { Page } from '@playwright/test';
 import { test, expect, chooseTerminal } from './fixtures';
 import { planFile } from './planData';
@@ -50,7 +51,7 @@ async function confirmDelete(page: Page, name: string) {
   await dialog.getByRole('button', { name: 'Delete workspace' }).click();
 }
 
-const sidebarOf = (page: Page) => page.getByRole('complementary').first();
+const sidebarOf = allWork;
 const archivedNotice = (page: Page) => page.getByRole('status').filter({ hasText: 'Archived on' });
 
 test('old addresses keep archived work on its record or read-only surfaces', async ({ page }) => {
@@ -82,8 +83,8 @@ test('old addresses keep archived work on its record or read-only surfaces', asy
 test('from an archived record, an active workspace is one click away', async ({ page }) => {
   await mockTwoWorkspaces(page);
   await page.goto('/#/workspaces/old');
-  const sidebar = sidebarOf(page);
   await expect(archivedNotice(page)).toBeVisible();
+  const sidebar = await openAllWork(page);
 
   // The list follows the record on screen, and both lists are always in view at its top.
   await expect(sidebar.getByRole('button', { name: 'Archived (1)' })).toHaveAttribute('aria-pressed', 'true');
@@ -94,37 +95,45 @@ test('from an archived record, an active workspace is one click away', async ({ 
 
   await expect(page).toHaveURL(/#\/workspaces\/live\/plan$/);
   await expect(archivedNotice(page)).toHaveCount(0);
+  await openAllWork(page);
   await expect(sidebar.getByRole('button', { name: 'Active (1)' })).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('the list switches itself when the address moves between an archived record and an active workspace', async ({ page }) => {
   await mockTwoWorkspaces(page);
   await page.goto('/#/workspaces/old');
-  const sidebar = sidebarOf(page);
+  const sidebar = await openAllWork(page);
   await expect(sidebar.getByRole('button', { name: 'Archived (1)' })).toHaveAttribute('aria-pressed', 'true');
 
   // Going to an active workspace by any other way (a link, Back, a typed address) shows the active list again.
   await page.evaluate(() => { window.location.hash = '#/workspaces/live'; });
+  await expect(sidebar).toBeHidden();
+  await openAllWork(page);
   await expect(sidebar.getByRole('button', { name: 'Active (1)' })).toHaveAttribute('aria-pressed', 'true');
   await expect(sidebar.getByRole('link', { name: /Old invoice work/ })).toHaveCount(0);
 
   await page.evaluate(() => { window.location.hash = '#/workspaces/old'; });
+  await expect(sidebar).toBeHidden();
+  await expect(page).toHaveURL(/\/workspaces\/old$/);
+  await openAllWork(page);
   await expect(sidebar.getByRole('button', { name: 'Archived (1)' })).toHaveAttribute('aria-pressed', 'true');
   await expect(sidebar.getByRole('link', { name: /Old invoice work/ })).toBeVisible();
 
   // A page that is not a workspace shows the active list too.
   await page.evaluate(() => { window.location.hash = '#/overview'; });
+  await expect(sidebar).toBeHidden();
+  await openAllWork(page);
   await expect(sidebar.getByRole('button', { name: 'Active (1)' })).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('a search finds an active workspace while the archived list is showing', async ({ page }) => {
   await mockTwoWorkspaces(page);
   await page.goto('/#/workspaces/old');
-  const sidebar = sidebarOf(page);
   await expect(archivedNotice(page)).toBeVisible();
+  const sidebar = await openAllWork(page);
   await expect(sidebar.getByRole('link', { name: /Live billing work/ })).toHaveCount(0);
 
-  await sidebar.getByPlaceholder('Filter...').fill('billing');
+  await sidebar.getByRole('searchbox', { name: 'Search workspaces' }).fill('billing');
   await expect(sidebar.getByRole('link', { name: /Live billing work/ })).toBeVisible();
   await expect(sidebar.getByText('No workspaces match')).toHaveCount(0);
 
@@ -139,12 +148,13 @@ test('an open session is reached from an archived record at its remembered chat'
   await page.goto('/#/workspaces/live/chat');
   await expect(page.getByRole('region', { name: 'Conversation', exact: true })).toBeVisible();
   await chooseTerminal(page);
-  const sidebar = sidebarOf(page);
+  const sidebar = await openAllWork(page);
   await expect(sidebar.locator('[data-sidebar-session="live"]')).toBeVisible();
 
   // The record's own address, which is what its "Record" item on the rail opens.
   await page.goto('/#/workspaces/old/overview');
   await expect(archivedNotice(page)).toBeVisible();
+  await openAllWork(page);
   await sidebar.locator('[data-sidebar-session="live"]').click();
 
   await expect(page).toHaveURL(/#\/workspaces\/live\/chat$/);
@@ -158,6 +168,7 @@ test('quick switch opens the archive record when its remembered place was a chat
     localStorage.setItem(key, JSON.stringify([{ route: '/workspaces/old/chat', openedAt: Date.now() - 1_000 }]));
   }, WORKSPACE_PLACES_KEY);
   await page.goto('/#/overview');
+  await openAllWork(page);
   await expect(sidebarOf(page).getByRole('link', { name: /Live billing work/ })).toBeVisible();
   await page.keyboard.press('Control+k');
   const dialog = page.getByRole('dialog', { name: 'Jump to a workspace or page' });
@@ -194,8 +205,10 @@ test.describe('deleting the workspace on screen', () => {
 
     // Both workspaces are open sessions; "live" is the one on screen.
     await page.goto('/#/workspaces/next/chat');
+    await openAllWork(page);
     await expect(sidebarOf(page).locator('[data-sidebar-session="next"]')).toBeVisible();
     await page.goto('/#/workspaces/live/chat');
+    await openAllWork(page);
     await expect(sidebarOf(page).locator('[data-sidebar-session="live"]')).toBeVisible();
     await page.goto('/#/workspaces/live/plan');
 
@@ -205,7 +218,9 @@ test.describe('deleting the workspace on screen', () => {
 
     // Not back on the address that no longer exists, and no row left for it in the sidebar.
     await expect(page).toHaveURL(/#\/workspaces\/next(\/[a-z]+)?$/);
+    await openAllWork(page);
     await expect(sidebarOf(page).locator('[data-sidebar-session="live"]')).toHaveCount(0);
+    await openAllWork(page);
     await expect(sidebarOf(page).locator('[data-sidebar-session="next"]')).toBeVisible();
     await expect(page.getByText('Workspace not found')).toHaveCount(0);
   });
@@ -266,6 +281,7 @@ test.describe('archiving a workspace that has a session', () => {
     // Three sessions in tab order: next, live, third. "live" is the one archived.
     for (const id of ['next', 'live', 'third']) {
       await page.goto(`/#/workspaces/${id}/chat`);
+      await openAllWork(page);
       await expect(sidebarOf(page).locator(`[data-sidebar-session="${id}"]`)).toBeVisible();
     }
     await page.goto('/#/workspaces/live/plan');
@@ -282,13 +298,18 @@ test.describe('archiving a workspace that has a session', () => {
     // The person stays where they were: on the record, not thrown into another workspace's chat.
     await expect(archivedNotice(page)).toBeVisible();
     await expect(page).toHaveURL(/#\/workspaces\/live(\/[a-z]+)?$/);
+    await openAllWork(page);
     await expect(sidebarOf(page).locator('[data-sidebar-session="live"]')).toHaveCount(0);
+    await openAllWork(page);
     await expect(sidebarOf(page).locator('[data-sidebar-session="next"]')).toBeVisible();
+    await openAllWork(page);
     await expect(sidebarOf(page).locator('[data-sidebar-session="third"]')).toBeVisible();
 
     // Alt+Up from "third" goes to "next", not to the archived record that used to sit between them.
     await page.goto('/#/workspaces/third/chat');
+    await openAllWork(page);
     await expect(sidebarOf(page).locator('[data-sidebar-session="third"]')).toBeVisible();
+    await closeAllWork(page);
     await page.keyboard.press('Alt+ArrowUp');
     await expect(page).toHaveURL(/#\/workspaces\/next\/chat$/);
     await page.keyboard.press('Alt+ArrowUp');
@@ -311,7 +332,9 @@ test.describe('archiving a workspace that has a session', () => {
       return route.fulfill({ json: archiveReport });
     });
     await page.goto('/#/workspaces/live/chat');
+    await openAllWork(page);
     await expect(sidebarOf(page).locator('[data-sidebar-session="live"]')).toBeVisible();
+    await closeAllWork(page);
 
     await openMenuFor(page.getByRole('button', { name: 'Workspace actions' }), page.getByRole('menuitem', { name: 'Archive workspace…' }));
     await page.getByRole('menuitem', { name: 'Archive workspace…' }).click();
@@ -320,6 +343,7 @@ test.describe('archiving a workspace that has a session', () => {
     // The workspace is archived either way; the message says one session may still be running.
     await expect(page.getByText(/Archived live, but a running session could not be stopped and may still be running/)).toBeVisible();
     await expect(archivedNotice(page)).toBeVisible();
+    await openAllWork(page);
     await expect(sidebarOf(page).locator('[data-sidebar-session="live"]')).toHaveCount(0);
   });
 
@@ -328,11 +352,12 @@ test.describe('archiving a workspace that has a session', () => {
     await page.addInitScript(() => localStorage.setItem('contextspace_floating_chat_state_v1', JSON.stringify({ openTabs: ['next', 'live', 'third'], activeTab: 'next', modes: {}, harnesses: {}, splitRatio: 50 })));
     await mockThree(page, () => [archivedLive, next, third]);
     await page.goto('/#/workspaces/next/plan');
-    const sidebar = sidebarOf(page);
+    const sidebar = await openAllWork(page);
     await expect(sidebar.locator('[data-sidebar-session="next"]')).toBeVisible();
     await expect(sidebar.locator('[data-sidebar-session="third"]')).toBeVisible();
     await expect(sidebar.locator('[data-sidebar-session="live"]')).toHaveCount(0);
 
+    await closeAllWork(page);
     // From "next", the way on is "third": the archived record is not a session to land on.
     await page.keyboard.press('Alt+ArrowDown');
     await expect(page).toHaveURL(/#\/workspaces\/third\/(plan|board)$/);

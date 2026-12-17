@@ -150,7 +150,7 @@ test('Claude and Codex stream, change model, stop, and restore the app conversat
   await expect(conversation.getByText('Keep the draft', { exact: true }).last()).toBeVisible();
   await expect(conversation.getByRole('combobox', { name: 'Model' })).toHaveText('Sonnet 5.5');
 
-  await page.setViewportSize({ width: 960, height: 700 });
+  await page.setViewportSize({ width: 900, height: 700 });
   await page.getByRole('button', { name: /Review/ }).first().click();
   await expect(review).toBeVisible();
   await expect(conversation).toBeHidden();
@@ -615,8 +615,8 @@ test('Enter sends, Shift+Enter adds a new line, Ctrl+Enter sends, and IME or dis
   await expect(conversation.getByRole('article', { name: 'You' }).filter({ hasText: 'Next turn only' })).toHaveCount(0);
 });
 
-test('top bar calls the chat view Chat, opens the conversation, and keeps it marked at 960px', async ({ page }) => {
-  await page.setViewportSize({ width: 960, height: 700 });
+test('top bar calls the chat view Chat, opens the conversation, and keeps it marked at 900px', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 700 });
   await page.goto('/#/workspaces/gamma/board');
   const modeGroup = page.getByRole('group', { name: 'View mode', exact: true });
   const boardBtn = page.getByTestId('view-mode-board');
@@ -635,7 +635,7 @@ test('top bar calls the chat view Chat, opens the conversation, and keeps it mar
   await expect(page.getByRole('region', { name: 'CLI Chat', exact: true })).toHaveCount(0);
   await expect(chatBtn).toHaveAttribute('aria-pressed', 'true');
 
-  // Return to Board, then use Ask about this at 960px.
+  // Return to Board, then use Ask about this in the single-pane layout.
   await boardBtn.click();
   await expect(page.getByRole('region', { name: 'Board', exact: true })).toBeVisible();
   await page.locator('.board-overview-plane button.board-area').filter({ hasText: 'Drafts' }).click();
@@ -769,7 +769,7 @@ test('Ask about this uses plain wording and titles the conversation by topic', a
   await page.route('**/api/workspace/gamma/plan', (request) => request.fulfill({
     json: planFile({ title: 'Keep conversation drafts', checkpoints: [checkpoint('Drafts', { steps: [step('Store the draft', false)] })] }),
   }));
-  await page.setViewportSize({ width: 960, height: 700 });
+  await page.setViewportSize({ width: 900, height: 700 });
   await page.goto('/#/workspaces/gamma/board');
   await page.locator('.board-overview-plane button.board-area').filter({ hasText: 'Drafts' }).click();
   await page.getByRole('option', { name: /Store the draft/ }).click();

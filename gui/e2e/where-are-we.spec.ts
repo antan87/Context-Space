@@ -414,7 +414,8 @@ test.describe('the plan in the chat', () => {
     ] as const) {
       for (const source of ['AI', 'plan'] as const) {
         test(`fd2 fix1: ${source} question of ${length} leaves room for the chat in Split`, async ({ page }) => {
-          await page.setViewportSize({ width: 1100, height: 700 });
+          // Account for the 44 px window bar and 28 px footer to keep the tested content height.
+          await page.setViewportSize({ width: 1100, height: 772 });
           await page.emulateMedia({ colorScheme: 'light' });
           await page.addInitScript(() => {
             localStorage.setItem('contextspace_chat_layout_v1', JSON.stringify({ hidden: false, percent: 50 }));

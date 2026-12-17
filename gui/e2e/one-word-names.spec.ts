@@ -1,3 +1,4 @@
+import { openAllWork } from './workspaceMenu';
 import type { Locator } from '@playwright/test';
 import { board, node, routeBoard, transformOf, viewAtRest, workspace } from './boardHelpers';
 import { expect, test } from './fixtures';
@@ -7,7 +8,7 @@ test.use({ workspacesData: [workspace], viewport: { width: 1440, height: 900 } }
 
 test('Home is the sidebar and Jump to destination', async ({ page }) => {
   await page.goto('/#/overview');
-  await expect.soft(page.locator('[data-sidebar="full"]').getByRole('link', { name: 'Home', exact: true })).toHaveAttribute('href', '#/overview');
+  await expect.soft(page.getByRole('link', { name: 'ContextSpace Home', exact: true })).toHaveAttribute('href', '#/overview');
   await page.keyboard.press('Control+k');
   const jump = page.getByRole('dialog');
   await expect(jump.getByRole('option', { name: /^Home\b/ })).toBeVisible();
@@ -28,6 +29,7 @@ test('the title from Home leads in the workspace list, header, Jump to and tab',
   }, title);
   await page.goto('/#/overview');
   await expect(page.getByRole('heading', { name: title })).toBeVisible();
+  await openAllWork(page);
   const row = page.locator('[data-sidebar-workspace="demo"]');
   await expect.soft(row.getByText(title, { exact: true })).toBeVisible();
   await row.click();
@@ -136,7 +138,7 @@ test('Jump to file results use the workspace title', async ({ page }) => {
     json: { items: [{ path: 'example.md', kind: 'markdown' }] },
   }));
   await page.goto('/#/workspaces/demo/overview');
-  await page.getByRole('button', { name: 'Search and jump to a workspace' }).click();
+  await page.getByRole('button', { name: 'Find', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('combobox').fill('example');
   await expect(dialog.getByRole('option', { name: /example.md/ })).toBeVisible();

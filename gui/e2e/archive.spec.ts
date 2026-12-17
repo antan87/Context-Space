@@ -1,3 +1,4 @@
+import { openAllWork } from './workspaceMenu';
 import type { Page, Route } from '@playwright/test';
 import { test, expect } from './fixtures';
 import { planFile } from './planData';
@@ -111,7 +112,8 @@ test('archive previews what happens, parks unmerged work on request, and restore
 
   // Out of the active list, one click away under Archived.
   await page.goto('/#/overview');
-  const sidebar = page.getByRole('complementary').first();
+  const sidebar = await openAllWork(page);
+  await sidebar.getByRole('button', { name: 'Active (0)' }).click();
   await expect(sidebar.getByText('No active workspaces')).toBeVisible();
   await sidebar.getByRole('button', { name: 'Archived (1)' }).click();
   await expect(sidebar.locator('[data-sidebar-workspaces]').getByRole('link', { name: /Invoice speed-up/ })).toBeVisible();

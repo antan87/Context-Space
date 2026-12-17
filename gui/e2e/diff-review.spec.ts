@@ -41,12 +41,9 @@ test(`reviews the worktree and keeps the full Ask AI draft from ${startInTermina
   await expect(code).toBeVisible();
   const files = code.getByRole('button', { name: 'Repo files', exact: true });
   await expect(files).toBeVisible();
-  const file = code.getByRole('treeitem', { name: /demo\.ts/ });
-  // Beside the chat the tree may be folded with the only changed file already open; never click Repo files
-  // here, which loads an unmocked tree.
+  // Review selects the first change automatically. Its tree can fold between
+  // checking visibility and clicking, so wait for the actual file tab.
   const opened = code.getByRole('button', { name: 'app demo.ts', exact: true });
-  await expect(opened.or(file).first()).toBeVisible();
-  if (await file.isVisible()) await file.click();
   await expect(opened).toBeVisible();
   const diffToolbar = code.getByRole('toolbar', { name: 'Diff' });
   const sideBySide = diffToolbar.getByRole('button', { name: 'Side by side' });

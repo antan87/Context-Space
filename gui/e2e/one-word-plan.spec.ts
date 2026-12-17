@@ -1,3 +1,4 @@
+import { openAllWork } from './workspaceMenu';
 import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures';
 import { routeBoard, routeCards, routeFacts, terminal, workspace } from './boardHelpers';
@@ -148,6 +149,7 @@ test('shows one checkpoint progress phrase on Home and the sidebar', async ({ pa
   expect.soft(await bar.locator('span').evaluate(fill => fill.style.width)).toBe('50%');
   await expect(card.getByRole('progressbar', { name: 'Step progress' })).toHaveCount(0);
   await expect(card).not.toContainText(/1 checkpoint done/);
+  await openAllWork(page);
   const recent = page.getByRole('region', { name: 'Workspace list' }).getByRole('link').filter({ hasText: workspace.name });
   await expect(recent).toContainText('1 of 2 checkpoints done');
 });
@@ -203,7 +205,7 @@ async function openSplitBoard(page: Page) {
   await expect(page.getByRole('region', { name: 'CLI Chat', exact: true }).getByTestId('terminal-state')).toHaveText('Running');
   await page.goto(boardPath);
   const split = page.getByTestId('view-mode-split');
-  if (await split.isDisabled()) await page.getByRole('button', { name: /^Collapse/ }).click();
+  if (await split.isDisabled()) await page.getByRole('button', { name: 'Menu', exact: true }).click();
   if (await split.getAttribute('aria-pressed') !== 'true') await split.click();
   await expect(split).toHaveAttribute('aria-pressed', 'true');
 }
@@ -376,7 +378,7 @@ test('keeps the checkpoint fold readable and the Board within the viewport in li
       }, split);
       await page.reload();
       const mode = page.getByTestId(split ? 'view-mode-split' : 'view-mode-board');
-      if (split && await mode.isDisabled()) await page.getByRole('button', { name: /^Collapse/ }).click();
+      if (split && await mode.isDisabled()) await page.getByRole('button', { name: 'Menu', exact: true }).click();
       if (await mode.getAttribute('aria-pressed') !== 'true') await mode.click();
       await expect(mode).toHaveAttribute('aria-pressed', 'true');
       if (colorScheme === 'dark') await expect(page.locator('html')).toHaveClass(/\bdark\b/);

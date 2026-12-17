@@ -1,3 +1,4 @@
+import { openAllWork, openGlobalMenu } from './workspaceMenu';
 import { test, expect, type Page } from './fixtures';
 
 async function mockCompletedCreationStream(page: Page) {
@@ -455,10 +456,10 @@ test.describe('NexusFlow E2E GUI Tests', () => {
     }] }));
     await page.goto('/#/overview');
     await expect(page.getByRole('link', { name: /Review API/ })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'New workspace' })).toBeVisible();
-    await expect(page.getByText('Administration', { exact: true })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Settings', exact: true })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Skills & agents' })).toBeVisible();
+    await expect((await openAllWork(page)).getByRole('button', { name: 'Start', exact: true })).toBeVisible();
+    const tools = await openGlobalMenu(page);
+    await expect(tools.getByRole('menuitem', { name: 'Settings', exact: true })).toBeVisible();
+    await expect(tools.getByRole('menuitem', { name: 'Skills & agents' })).toBeVisible();
   });
 
   test('keeps the setup screen visible after a creation-page reload', async ({ page }) => {
@@ -1072,7 +1073,7 @@ test.describe('NexusFlow E2E GUI Tests', () => {
     });
 
     await page.goto('/');
-    await page.getByRole('link', { name: 'Settings', exact: true }).click();
+    await (await openGlobalMenu(page)).getByRole('menuitem', { name: 'Settings', exact: true }).click();
 
     await expect(page.locator('h1')).toContainText('Global Settings');
 
@@ -1368,12 +1369,17 @@ test.describe('NexusFlow E2E GUI Tests', () => {
       ] }));
 
       // Stale ?project= link must block Create until cleared or replaced by navigating to clean /#/new.
+      const task = 'Check unresolved project link';
       await page.goto('/#/new?project=does-not-exist');
-      await page.getByLabel('What do you want to do?').fill('Check unresolved project link');
+      await page.getByLabel('What do you want to do?').fill(task);
       await expect(page.getByRole('alert').filter({ hasText: 'does-not-exist' })).toBeVisible();
       await expect(page.getByRole('button', { name: 'Create workspace' })).toBeDisabled();
-      // Same-route sidebar click to /#/new clears the stale project link immediately.
-      await page.getByRole('link', { name: /New workspace/ }).first().click();
+      // Starting from All work carries its goal into /new without the stale project link.
+      const allWork = await openAllWork(page);
+      await allWork.getByRole('textbox', { name: 'New workspace goal' }).fill(task);
+      await allWork.getByRole('button', { name: 'Start', exact: true }).click();
+      await expect(page).toHaveURL(/#\/new$/);
+      await expect(page.getByLabel('What do you want to do?')).toHaveValue(task);
       await expect(page.getByRole('alert').filter({ hasText: 'does-not-exist' })).toHaveCount(0);
       await expect(page.getByRole('button', { name: 'Create workspace' })).toBeEnabled();
 

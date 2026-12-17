@@ -398,20 +398,15 @@ export function TerminalPane({ workspace, active, launch, consumeLaunch, onOpenF
   }, [send]);
   useEffect(() => {
     if (!active || !terminal) return;
-    let frameId: number;
-    let attempts = 0;
-    const maxAttempts = 10;
-    // The mode switch first reveals a previously hidden terminal. Wait for that
-    // layout before fitting and focusing xterm's real input textarea.
+    const element = host.current;
+    if (!element) return;
+    const opener = document.activeElement;
+    // The dock can become visible after this pane has mounted. Wait for its
+    // measured slot, even if the session has already replayed.
     const tryActivate = () => {
-      if (!activeRef.current) return;
-      if (!host.current?.getClientRects().length || !host.current?.clientWidth || !host.current?.clientHeight) {
-        attempts++;
-        if (attempts < maxAttempts) {
-          frameId = requestAnimationFrame(tryActivate);
-        }
-        return;
-      }
+      if (!activeRef.current || !element.clientWidth || !element.clientHeight || !element.getClientRects().length) return;
+      observer.disconnect();
+      cancelAnimationFrame(frameId);
       fit.current?.fit();
       const term = renderer.current;
       if (term) {
@@ -422,11 +417,18 @@ export function TerminalPane({ workspace, active, launch, consumeLaunch, onOpenF
         if (!term.options.disableStdin && term.cols >= 2 && term.rows >= 1) {
           send({ type: 'resize', cols: Math.min(Math.max(term.cols, 2), 500), rows: Math.min(Math.max(term.rows, 1), 300) });
         }
-        if (primaryRef.current) term.focus();
+        const focused = document.activeElement;
+        if (primaryRef.current && (focused === opener || focused === document.body)
+          && !focused?.closest('[data-workspace-navigation-opener]')) term.focus();
       }
     };
-    frameId = requestAnimationFrame(tryActivate);
-    return () => cancelAnimationFrame(frameId);
+    const observer = new ResizeObserver(tryActivate);
+    const frameId = requestAnimationFrame(tryActivate);
+    observer.observe(element);
+    return () => {
+      cancelAnimationFrame(frameId);
+      observer.disconnect();
+    };
     // Keyed on the session id: a status refresh replaces the session object and
     // must not pull focus back from another panel into the terminal.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -471,7 +473,6 @@ export function TerminalPane({ workspace, active, launch, consumeLaunch, onOpenF
               }
               term.scrollToBottom();
               if (term.rows > 0) term.refresh(0, term.rows - 1);
-              if (activeRef.current && primaryRef.current) term.focus();
             }
           });
         } else if (message.type === 'exit') {

@@ -71,6 +71,9 @@ export function useDockRect(element: HTMLElement | null): DockRect | null {
     const observer = new ResizeObserver(update);
     observer.observe(element);
     observer.observe(document.documentElement);
+    // Folding the workspace menu can move the slot even when its own size is unchanged.
+    const main = element.closest('main');
+    if (main) observer.observe(main);
     window.addEventListener('resize', update);
     // A scroll in any ancestor moves the slot without resizing it.
     window.addEventListener('scroll', update, true);

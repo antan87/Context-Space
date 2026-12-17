@@ -292,8 +292,20 @@ test.describe('1100x700, side by side', () => {
   });
 });
 
-test.describe('960x700, one pane at a time', () => {
-  test.use({ viewport: { width: 960, height: 700 } });
+test('Review fits beside chat at 960 px with the workspace menu folded', async ({ page }) => {
+  await page.setViewportSize({ width: 960, height: 700 });
+  await openReview(page, 'board');
+  await expect(page.getByRole('button', { name: 'Menu', exact: true })).toHaveAttribute('aria-expanded', 'false');
+  await expect(chat(page)).toBeHidden();
+  await toggle(page).click();
+  await expect(chat(page)).toBeVisible();
+  await expect(review(page)).toBeVisible();
+  const [r, c] = [await box(review(page)), await box(chat(page))];
+  expect(r.x + r.width).toBeLessThanOrEqual(c.x + 1);
+});
+
+test.describe('900x700, one pane at a time', () => {
+  test.use({ viewport: { width: 900, height: 700 } });
 
   test('Show chat switches to the chat, Show Review comes back to the same file and place', async ({ page }) => {
     await openReview(page, 'board');
@@ -488,8 +500,8 @@ test.describe('after review 2', () => {
     await expect(review(page)).toBeVisible();
   }
 
-  test('at 960px, Show chat then Show Review keeps one history entry for the Review, and closing it leaves none to reopen', async ({ page }) => {
-    await page.setViewportSize({ width: 960, height: 700 });
+  test('at 900px, Show chat then Show Review keeps one history entry for the Review, and closing it leaves none to reopen', async ({ page }) => {
+    await page.setViewportSize({ width: 900, height: 700 });
     await openReview(page, 'board');
     const opened = await historyIndex(page);
     await toggle(page).click();
@@ -508,8 +520,8 @@ test.describe('after review 2', () => {
     await expect(chat(page)).toBeHidden();
   });
 
-  test('at 960px, Show chat, Back, Forward, Back lands on the Review again, not on the Board', async ({ page }) => {
-    await page.setViewportSize({ width: 960, height: 700 });
+  test('at 900px, Show chat, Back, Forward, Back lands on the Review again, not on the Board', async ({ page }) => {
+    await page.setViewportSize({ width: 900, height: 700 });
     await openReview(page, 'board');
     const opened = await historyIndex(page);
     await toggle(page).click();
@@ -633,8 +645,8 @@ test.describe('after review 2', () => {
     }
     expect(visited.has('terminal'), 'Tab never reaches the covered terminal').toBe(false);
   });
-  test('at 960px, Show chat from a Review opened in the Terminal view still leaves one entry for Browser Back to return to', async ({ page }) => {
-    await page.setViewportSize({ width: 960, height: 700 });
+  test('at 900px, Show chat from a Review opened in the Terminal view still leaves one entry for Browser Back to return to', async ({ page }) => {
+    await page.setViewportSize({ width: 900, height: 700 });
     await openReviewFromTerminal(page);
     await expect(review(page)).toBeVisible();
     const opened = await historyIndex(page);
@@ -648,8 +660,8 @@ test.describe('after review 2', () => {
     expect(await historyIndex(page)).toBe(opened);
   });
 
-  test('at 960px, Show Review after the history has moved on opens the Review, it does not go back to another page', async ({ page }) => {
-    await page.setViewportSize({ width: 960, height: 700 });
+  test('at 900px, Show Review after the history has moved on opens the Review, it does not go back to another page', async ({ page }) => {
+    await page.setViewportSize({ width: 900, height: 700 });
     await openReview(page, 'board');
     await toggle(page).click();
     await expect(chat(page)).toBeVisible();

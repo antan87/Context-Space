@@ -69,9 +69,12 @@ async function routeWorkspace(page: Page) {
   await page.route('**/api/workspace/demo/questions', (route) => route.fulfill({ json: { answers: [answer('how-does-the-board-learn', ANSWER_QUESTION), answer('second', 'Who writes the plan?')] } }));
 }
 
-const split = async (page: Page) => page.addInitScript(() => {
-  try { localStorage.setItem('contextspace_chat_layout_v1', JSON.stringify({ hidden: false, percent: 50 })); } catch { /* no storage */ }
-});
+const split = async (page: Page, foldMenu = false) => page.addInitScript((fold) => {
+  try {
+    localStorage.setItem('contextspace_chat_layout_v1', JSON.stringify({ hidden: false, percent: 50 }));
+    if (fold) localStorage.setItem('ctxspace_sidebar_docked_v1', 'false');
+  } catch { /* no storage */ }
+}, foldMenu);
 
 /** The Area cards drawn whole above the bottom of the board, by title, and the text under 12 px anywhere on the Board's overview, its index badge and its Archived button included (font size x zoom). */
 async function facts(page: Page) {
@@ -128,7 +131,9 @@ test.describe('FT1: the overview in Split', () => {
   });
 
   test('a subtitle that is not drawn stays in the card\'s accessible name and its tooltip', async ({ page }) => {
-    await split(page);
+    // Use a width that still leaves a two-column Board, with tight room for subtitles.
+    await page.setViewportSize({ width: 1044, height: 772 });
+    await split(page, true);
     await page.goto('/#/workspaces/demo/board');
     await viewAtRest(page);
     const cards = await board(page).locator('.board-overview-plane .react-flow__node-areaMini button.board-area[title]').evaluateAll((buttons) => buttons.map((b) => ({ label: b.getAttribute('aria-label') ?? '', title: b.getAttribute('title') ?? '' })));
@@ -146,7 +151,7 @@ test.describe('FT1: the overview in Split', () => {
         empty: seen,
         answers: { items: [{ path: 'explain/how-does-the-board-learn.md', question: ANSWER_QUESTION, change: 'changed', copies: 1, at: minutesAgo(2) }], more: 0 },
       }) }));
-      await split(page);
+      await split(page, true);
       await page.goto('/#/workspaces/demo/board');
       await viewAtRest(page);
       const card = board(page).locator('.board-overview-plane .react-flow__node-areaMini').filter({ hasText: ANSWER_QUESTION });
@@ -180,7 +185,7 @@ test.describe('FT1: the overview in Split', () => {
   }
 
   test('no card stands alone on a line with an empty half beside it while Areas are folded', async ({ page }) => {
-    await split(page);
+    await split(page, true);
     await page.goto('/#/workspaces/demo/board');
     await viewAtRest(page);
     const xs = await board(page).locator('.board-overview-plane .react-flow__node-areaMini').evaluateAll((nodes) => nodes.map((node) => {

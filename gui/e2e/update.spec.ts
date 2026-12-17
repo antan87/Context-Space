@@ -1,3 +1,4 @@
+import { closeAllWork, openGlobalMenu } from './workspaceMenu';
 import { test, expect } from './fixtures';
 
 test.describe('desktop update controls', () => {
@@ -95,11 +96,14 @@ test.describe('desktop update controls', () => {
     await expect(page.getByRole('button', { name: 'Restart & Install' })).toBeVisible();
     await page.getByRole('button', { name: 'Later' }).click();
     await expect(page.getByTestId('update-dot')).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Check for updates' })).toBeVisible();
+    await expect((await openGlobalMenu(page)).getByRole('menuitem', { name: 'Check for updates' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await closeAllWork(page);
 
     // A later manual check is allowed to show the same update again; Later is
     // a session preference, not a forced install or a permanent dismissal.
-    await page.getByRole('button', { name: 'Check for updates' }).click();
+    await (await openGlobalMenu(page)).getByRole('menuitem', { name: 'Check for updates' }).click();
+    await closeAllWork(page);
     await page.getByTestId('update-dot').click();
     await expect(page.getByText('Update ready to install').first()).toBeVisible();
     await expect(page.getByRole('button', { name: 'Restart & Install' })).toBeVisible();
@@ -118,7 +122,9 @@ test.describe('desktop update controls', () => {
 
     test('keeps manual status but exposes no native install controls', async ({ page }) => {
       await page.goto('/');
-      await expect(page.getByRole('button', { name: 'Check for updates' })).toBeVisible();
+      await expect((await openGlobalMenu(page)).getByRole('menuitem', { name: 'Check for updates' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await closeAllWork(page);
       await page.getByTestId('update-dot').click();
       await expect(page.getByRole('link', { name: 'View release' })).toBeVisible();
       await expect(page.getByRole('button', { name: /Download update|Retry download|Restart & Install/ })).toHaveCount(0);

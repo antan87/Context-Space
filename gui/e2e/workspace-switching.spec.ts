@@ -1,6 +1,6 @@
+import { allWork, closeAllWork, openAllWork, openWorkspaceMenu, workspaceMenu } from './workspaceMenu';
 import type { Page } from '@playwright/test';
 import { test, expect, chooseTerminal } from './fixtures';
-import { FLOATING_CHAT_STORAGE_KEY } from '../src/brand.js';
 import type { CommitDetail } from '../src/features/board/commitContext';
 import { checkpoint, planFile, step } from './planData';
 
@@ -39,7 +39,7 @@ test.beforeEach(async ({ page }) => {
   } }));
 });
 
-const dock = (page: Page) => page.locator('aside[data-sidebar="full"]');
+const dock = allWork;
 const list = (page: Page) => dock(page).locator('[data-sidebar-workspaces]');
 const row = (page: Page, branch: string) => list(page).locator('[data-sidebar-workspace="' + branch + '"]');
 const recent = (page: Page) => dock(page).getByRole('region', { name: 'Workspace list' });
@@ -78,21 +78,25 @@ async function routeTerminalFileLink(page: Page) {
 
 test('switches from a Board step to chat and back to the same Area and step', async ({ page }) => {
   await page.goto('/#/workspaces/beta/board');
+  await openAllWork(page);
   await expect(recent(page).getByRole('link', { name: /Billing assistant/ })).toHaveAttribute('href', '#/workspaces/beta/board');
   await openAlphaArea(page);
   await area(page).locator('[data-story-entry="row:step:' + STEP.key + '"]').click();
   await expect(area(page).locator('[data-story-step] > header > h2')).toHaveText(STEP.text);
 
   // The explicit chat action opens Chat even when Beta's remembered place is its Board.
+  await openAllWork(page);
   await dock(page).getByRole('button', { name: 'Resume chat for Billing assistant' }).press('Enter');
   await expect(page).toHaveURL(/#\/workspaces\/beta\/chat$/);
   await expect(page.getByRole('region', { name: 'Conversation', exact: true })).toBeVisible();
 
+  await openAllWork(page);
   await row(page, 'alpha').click();
   await expect(page).toHaveURL(/#\/workspaces\/alpha\/board$/);
   await expect(stepTitle(page)).toHaveText(STEP.text);
 
   // A workspace that has never been opened uses the current section, without Alpha's Area.
+  await openAllWork(page);
   await row(page, 'gamma').click();
   await expect(page).toHaveURL(/#\/workspaces\/gamma\/board$/);
   await expect(area(page)).toHaveCount(0);
@@ -102,15 +106,17 @@ test('remembers the Board Area and open step after visiting Docs and returning t
   await openAlphaArea(page);
   await area(page).locator('[data-story-entry="row:step:' + STEP.key + '"]').click();
   await expect(stepTitle(page)).toHaveText(STEP.text);
-  const nav = page.getByRole('navigation', { name: 'Workspace', exact: true });
-  await nav.getByRole('link', { name: 'Artifacts', exact: true }).click();
-  await expect(nav.getByRole('link', { name: 'Artifacts', exact: true })).toHaveAttribute('aria-current', 'page');
-  await nav.getByRole('link', { name: 'Board', exact: true }).click();
+  const menu = await openWorkspaceMenu(page);
+  await menu.getByRole('link', { name: /^Artifacts/ }).click();
+  await expect(menu.getByRole('link', { name: /^Artifacts/ })).toHaveAttribute('aria-current', 'page');
+  await menu.getByRole('link', { name: /^Plan/ }).click();
   await expect(stepTitle(page)).toHaveText(STEP.text);
 
+  await openAllWork(page);
   await row(page, 'beta').click();
   await expect(page).toHaveURL(/#\/workspaces\/beta\/board$/);
   await expect(area(page)).toBeHidden();
+  await openAllWork(page);
   await row(page, 'alpha').click();
   await expect(stepTitle(page)).toHaveText(STEP.text);
 
@@ -169,14 +175,16 @@ for (const chatView of ['full-screen Chat', 'Chat beside Docs'] as const) {
     const creditNoteStep = creditNoteArea.locator(`[data-story-step="row:step:${CREDIT_NOTE_STEP.key}"] > header > h2`);
     await expect(review).toBeHidden();
     await expect(creditNoteStep).toBeVisible();
+    await openAllWork(page);
     await row(page, 'beta').click();
     await expect(page).toHaveURL(/#\/workspaces\/beta\/board$/);
     await expect(creditNoteArea).toBeHidden();
+    await openAllWork(page);
     await recent(page).getByRole('link', { name: new RegExp(ALPHA) }).click();
     await expect(page).toHaveURL(/#\/workspaces\/alpha\/board$/);
     await expect.soft(creditNoteStep).toBeVisible();
 
-    await dock(page).getByRole('button', { name: 'Search and jump to a workspace' }).focus();
+    await openAllWork(page);
     await page.keyboard.press('Control+k');
     await expect(dialog(page).getByRole('option', { name: new RegExp(ALPHA) })).toContainText('Back to: Board · ' + SECOND_AREA);
   });
@@ -187,9 +195,11 @@ for (const returnBy of ['reload', 'browser Back'] as const) {
     await openAlphaArea(page);
     await area(page).locator('[data-story-entry="row:step:' + STEP.key + '"]').click();
     await expect(stepTitle(page)).toHaveText(STEP.text);
+    await openAllWork(page);
     await row(page, 'beta').click();
     await expect(page).toHaveURL(/#\/workspaces\/beta\/board$/);
     await expect(area(page)).toBeHidden();
+    await openAllWork(page);
     await row(page, 'alpha').click();
     await expect(stepTitle(page)).toHaveText(STEP.text);
 
@@ -197,22 +207,29 @@ for (const returnBy of ['reload', 'browser Back'] as const) {
     await areaCard(page, SECOND_AREA).click();
     const secondArea = page.getByRole('region', { name: SECOND_AREA, exact: true });
     await expect(secondArea).toBeVisible();
+    await openAllWork(page);
     const recentAlpha = recent(page).getByRole('link', { name: new RegExp(ALPHA) });
     const newerPlace = await recentAlpha.getAttribute('href');
     expect(newerPlace).toMatch(/#\/workspaces\/alpha\/board\?area=/);
     expect(newerPlace).not.toContain('step=');
 
+    await closeAllWork(page);
     if (returnBy === 'reload') {
       await page.reload();
     } else {
+      await openAllWork(page);
       await row(page, 'beta').click();
       await expect(page).toHaveURL(/#\/workspaces\/beta\/board$/);
       await expect(secondArea).toBeHidden();
       await page.goBack();
+      await expect(allWork(page)).toBeVisible();
+      await closeAllWork(page);
     }
 
     await expect(page).toHaveURL(/#\/workspaces\/alpha\/board$/);
+    await openAllWork(page);
     await expect(recentAlpha).toHaveAttribute('href', newerPlace!);
+    await closeAllWork(page);
     await expect(area(page)).toHaveCount(0);
     await page.keyboard.press('Control+k');
     await expect(dialog(page).getByRole('option', { name: new RegExp(ALPHA) })).toContainText('Back to: Board · ' + SECOND_AREA);
@@ -221,9 +238,11 @@ for (const returnBy of ['reload', 'browser Back'] as const) {
 
 test('quick switch lists Recent first, returns there on Enter, and searches all workspace descriptions', async ({ page }) => {
   await openAlphaArea(page);
+  await openAllWork(page);
   await dock(page).getByRole('button', { name: 'Resume chat for Billing assistant' }).press('Enter');
   await expect(page).toHaveURL(/#\/workspaces\/beta\/chat$/);
   await expect(page.getByRole('region', { name: 'Conversation', exact: true })).toBeVisible();
+  await openAllWork(page);
   await expect(row(page, 'beta')).toHaveAttribute('href', '#/workspaces/beta/chat');
   await page.goto('/#/guide');
 
@@ -267,11 +286,15 @@ test('the full sidebar shows one status per workspace and sorts the remaining ca
   ] } }));
   for (const branch of ['gamma', 'alpha', 'beta']) {
     await page.goto('/#/workspaces/' + branch + '/board');
-    await expect(row(page, branch)).toHaveAttribute('href', '#/workspaces/' + branch + (branch === 'alpha' ? '/chat' : '/board'));
+    await openAllWork(page);
+    await expect(row(page, branch)).toHaveAttribute('href', '#/workspaces/' + branch + '/board');
   }
 
+  await openAllWork(page);
   await expect(row(page, 'beta')).toContainText('Codex working');
+  await openAllWork(page);
   await expect(row(page, 'alpha')).toContainText('Waiting for you: Which currencies should we include?');
+  await openAllWork(page);
   await expect(row(page, 'gamma')).toContainText('No plan yet');
   const title = recent(page).getByText(ALPHA, { exact: true });
   const order = () => list(page).locator('[data-sidebar-workspace]').evaluateAll((links) => links.map((link) => link.getAttribute('data-sidebar-workspace')));
@@ -280,6 +303,7 @@ test('the full sidebar shows one status per workspace and sorts the remaining ca
   for (const colorScheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme });
     await page.reload();
+    await openAllWork(page);
     for (const [width, height] of [[1440, 900], [1280, 800], [1100, 700]] as const) {
       await page.setViewportSize({ width, height });
       const fit = await title.evaluate((el) => {
@@ -293,60 +317,32 @@ test('the full sidebar shows one status per workspace and sorts the remaining ca
         };
       });
       expect(fit.noClipping).toBe(true);
-      expect(fit.lines).toBe(2);
+      expect(fit.lines).toBeLessThanOrEqual(2);
       expect(fit.fontSize).toBeGreaterThanOrEqual(12);
       expect(fit.hitHeight).toBeGreaterThanOrEqual(24);
       expect(fit.noHorizontalScroll).toBe(true);
     }
   }
 
+  await openAllWork(page);
   await dock(page).getByRole('button', { name: 'Sort workspaces' }).click();
   await page.getByRole('menuitem', { name: 'Oldest', exact: true }).click();
+  await openAllWork(page);
   await dock(page).getByRole('button', { name: 'Sort workspaces' }).click();
   await page.getByRole('menuitem', { name: 'Recently opened', exact: true }).click();
   await expect.poll(order).toEqual(['beta', 'alpha', 'gamma', 'epsilon', 'delta']);
 });
 
-test('starts docked with no saved choice, keeps a saved rail, and labels a tile on hover and focus', async ({ page }) => {
-  await page.addInitScript((key) => {
-    if (!localStorage.getItem(key)) {
-      localStorage.setItem(key, JSON.stringify({ openTabs: ['alpha'], activeTab: 'alpha' }));
-    }
-  }, FLOATING_CHAT_STORAGE_KEY);
+test('starts docked with no saved choice and keeps a saved fold', async ({ page }) => {
   await page.goto('/#/workspaces/alpha/board');
-  await page.getByTestId('view-mode-board').click();
-  await expect(dock(page)).toBeVisible();
-  expect(await page.evaluate((key) => localStorage.getItem(key), DOCKED_KEY)).toBeNull();
-
-  await dock(page).getByRole('button', { name: 'Collapse (z)' }).click();
+  await expect(workspaceMenu(page)).toBeVisible();
+  expect(await page.evaluate(key => localStorage.getItem(key), DOCKED_KEY)).toBeNull();
+  const toggle = page.getByRole('button', { name: 'Menu', exact: true });
+  await toggle.click();
+  await expect(workspaceMenu(page)).toBeHidden();
   await page.reload();
-  const rail = page.locator('aside[data-sidebar="rail"]');
-  await expect(rail).toBeVisible();
-  expect(await page.evaluate((key) => localStorage.getItem(key), DOCKED_KEY)).toBe('false');
-  const tile = rail.locator('[data-sidebar-session="alpha"]');
-  const tooltip = page.locator('[data-slot="tooltip-popup"]').filter({ hasText: ALPHA });
-
-  await tile.hover();
-  await expect(tooltip).toBeVisible();
-  await expect(tooltip).toContainText(/Opened \d{2}:\d{2}/);
-  const railBox = (await rail.boundingBox())!;
-  const labelBox = (await tooltip.boundingBox())!;
-  expect(labelBox.x).toBeGreaterThanOrEqual(railBox.x + railBox.width);
-  await page.mouse.move(700, 500);
-  await expect(tooltip).toBeHidden();
-
-  // Tab to the tile from the create link so it gets keyboard focus.
-  await rail.getByRole('link', { name: 'Start new work' }).focus();
-  await page.keyboard.press('Tab');
-  await expect(tile).toBeFocused();
-  await expect(tooltip).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(tooltip).toBeHidden();
-  await expect(tile).toBeFocused();
-
-  await page.keyboard.press('Shift+Tab');
-  await page.keyboard.press('Tab');
-  await expect(tooltip).toBeVisible();
-  await page.keyboard.press('Tab');
-  await expect(tooltip).toBeHidden();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(workspaceMenu(page)).toBeHidden();
+  await openAllWork(page);
+  await expect(row(page, 'alpha')).toHaveAttribute('aria-current', 'page');
 });

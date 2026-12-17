@@ -438,8 +438,8 @@ test.describe('Commit cards open the Code window on that commit', () => {
     await expect(button).toBeFocused();
   });
 
-  test('at 960px, Show chat and Show Review bring back the same commit, and Browser Back from the chat does too', async ({ page }) => {
-    await page.setViewportSize({ width: 960, height: 700 });
+  test('at 900px, Show chat and Show Review bring back the same commit, and Browser Back from the chat does too', async ({ page }) => {
+    await page.setViewportSize({ width: 900, height: 700 });
     const { first, second } = rowOfThree();
     await setupCommitBoard(page, first, [second]);
     await commitButtonOf(page, 'Add CSV stream formatter').click();
@@ -465,9 +465,9 @@ test.describe('Commit cards open the Code window on that commit', () => {
     await expect(subject).toHaveText('Add CSV stream formatter');
   });
 
-  test('at 960px, parking a commit\'s file diff and showing it again keeps the same editor, its scroll and its line', async ({ page }) => {
+  test('at 900px, parking a commit\'s file diff and showing it again keeps the same editor, its scroll and its line', async ({ page }) => {
     test.setTimeout(90_000);
-    await page.setViewportSize({ width: 960, height: 700 });
+    await page.setViewportSize({ width: 900, height: 700 });
     const lines = (changed: boolean) => Array.from({ length: 240 }, (_, i) => `export line ${i + 1}${changed && i === 1 ? ' CHANGED' : ''}`).join('\n') + '\n';
     const commit = makeCommitDetail();
     await setupCommitBoard(page, commit, [], (file, matched) => file !== 'src/export.ts' ? undefined : {

@@ -138,7 +138,7 @@ for (const width of [420, 1100]) {
 
 test('Jump to finds Knowledge by the original title and by catalog content', async ({ page }) => {
   await page.goto('/#/workspaces/invoice/documents');
-  await page.getByRole('button', { name: 'Search and jump to a workspace' }).click();
+  await page.getByRole('button', { name: 'Find', exact: true }).click();
   const jump = page.getByRole('dialog', { name: 'Jump to a workspace or page' });
   const knowledge = jump.getByRole('option', { name: /Knowledge.*Decisions and pitfalls the AI recorded/ });
   await jump.getByRole('combobox').fill('currency');
@@ -154,7 +154,7 @@ test('Jump to lists the same currency artifacts and groups as the Artifacts sear
   const titles = ['Currency rollout notes', 'Migrating to ledger-sdk 0.11', 'Plan', 'Knowledge', 'AI instructions'];
   await expect(docs.locator('[data-artifact-title]')).toHaveText(titles);
 
-  await page.getByRole('button', { name: 'Search and jump to a workspace' }).click();
+  await page.getByRole('button', { name: 'Find', exact: true }).click();
   const jump = page.getByRole('group', { name: 'Artifacts in Invoice currency' });
   await page.getByRole('combobox').fill('currency');
   await expect(jump.getByRole('group', { name: 'Docs in the repos' }).getByRole('option', { name: /Migrating to ledger-sdk 0.11/ })).toBeVisible();

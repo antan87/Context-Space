@@ -1,9 +1,10 @@
+import { allWork, closeAllWork, openAllWork } from './workspaceMenu';
 import type { Page } from '@playwright/test';
 import { test, expect, chooseTerminal } from './fixtures';
 
 /** An open chat is a session in the sidebar; the one on screen is the current page. */
-const sidebarSession = (page: Page, branch: string) => page.locator(`aside.context-sidebar [data-sidebar-session="${branch}"]`);
-const openSessions = (page: Page) => page.locator('aside.context-sidebar [data-sidebar-session]');
+const sidebarSession = (page: Page, branch: string) => allWork(page).locator(`[data-sidebar-session="${branch}"]`);
+const openSessions = (page: Page) => allWork(page).locator('[data-sidebar-session]');
 
 const feature = { id: 'feature-x', branchName: 'feature-x', description: 'Harness resume', repos: [], assistants: ['antigravity', 'codex'], workspacePath: 'C:/ws/feature-x', createdAt: '2026-09-20T00:00:00Z' };
 const harnesses = ['codex', 'claude', 'antigravity', 'copilot', 'pi'];
@@ -19,7 +20,7 @@ test.use({ workspacesData: [feature], viewport: { width: 1365, height: 960 } });
 
 const historyOf = (page: Page) => page.getByRole('region', { name: 'Continue a conversation' });
 const sidebarResume = (page: Page, branch = 'feature-x') =>
-  page.locator('aside.context-sidebar').getByRole('button', { name: `Resume chat for ${branch}` });
+  allWork(page).getByRole('button', { name: `Resume chat for ${branch}` });
 const continueSession = (page: Page, title: string) => historyOf(page).getByTestId('resume-session-row')
   .filter({ hasText: title }).getByRole('button', { name: 'Continue', exact: true });
 
@@ -48,7 +49,9 @@ test('a workspace card and sidebar reopen the existing workspace CLI session', a
   await card.click();
   const chat = page.getByRole('region', { name: 'CLI Chat', exact: true });
   await expect(chat).toBeVisible();
+  await openAllWork(page);
   await expect(sidebarSession(page, 'feature-x')).toHaveCount(1);
+  await closeAllWork(page);
   // The tools and the saved conversations are on one screen.
   await expect(chat.getByRole('group', { name: 'CLI tools' })).toBeVisible();
   await expect(chat.getByRole('region', { name: 'Continue a conversation' })).toBeVisible();
@@ -56,10 +59,13 @@ test('a workspace card and sidebar reopen the existing workspace CLI session', a
   await page.goto('/#/overview');
   await expect(chat).toBeHidden();
 
-  await page.locator('aside.context-sidebar').getByRole('button', { name: 'Resume chat for feature-x' }).press('Enter');
+  await openAllWork(page);
+  await allWork(page).getByRole('button', { name: 'Resume chat for feature-x' }).press('Enter');
   await chooseTerminal(page);
   await expect(chat).toBeVisible();
+  await openAllWork(page);
   await expect(sidebarSession(page, 'feature-x')).toHaveCount(1);
+  await closeAllWork(page);
   await expect(chat.getByRole('tablist', { name: 'CLI sessions' }).getByRole('tab')).toHaveCount(1);
 });
 
@@ -74,7 +80,8 @@ test('saved conversations appear as their sources finish', async ({ page }) => {
   });
   try {
     await page.goto('/#/overview');
-    await page.locator('aside.context-sidebar').getByRole('button', { name: 'Resume chat for feature-x' }).press('Enter');
+    await openAllWork(page);
+    await allWork(page).getByRole('button', { name: 'Resume chat for feature-x' }).press('Enter');
     await chooseTerminal(page);
     const history = page.getByRole('region', { name: 'Continue a conversation' });
     await expect(history.getByText(sessions[1].title)).toBeVisible();
@@ -104,6 +111,7 @@ test('CLI history loads previous sessions progressively and opens the selected c
   });
   try {
     await page.goto('/#/overview');
+    await openAllWork(page);
     await sidebarResume(page).press('Enter');
     await chooseTerminal(page);
     const history = historyOf(page);
@@ -135,6 +143,7 @@ test('CLI history shows Pi with its harness icon and resumes the chosen session'
     return route.fulfill({ json: { sessions: result } });
   });
   await page.goto('/#/overview');
+  await openAllWork(page);
   await sidebarResume(page).press('Enter');
   await chooseTerminal(page);
   const rows = historyOf(page).getByTestId('resume-session-row');
@@ -165,6 +174,7 @@ test('selecting an already running CLI session reuses its terminal', async ({ pa
 
   try {
     await page.goto('/#/overview');
+    await openAllWork(page);
     await sidebarResume(page).press('Enter');
     await chooseTerminal(page);
     const session = continueSession(page, sessions[0].title);
@@ -178,6 +188,7 @@ test('selecting an already running CLI session reuses its terminal', async ({ pa
     await expect.poll(() => launches).toBe(1);
     await page.goto('/#/overview');
     await expect(chat).toBeHidden();
+    await openAllWork(page);
     await sidebarResume(page).press('Enter');
     await chooseTerminal(page);
     await expect(chat).toBeVisible();
@@ -187,12 +198,15 @@ test('selecting an already running CLI session reuses its terminal', async ({ pa
     await expect(attached).toBeVisible();
     await page.goto('/#/overview');
     await expect(chat).toBeHidden();
+    await openAllWork(page);
     await sidebarResume(page).press('Enter');
     await chooseTerminal(page);
     await expect(chat).toBeVisible();
     await expect(attached).toBeVisible();
     expect(launches).toBe(1);
+    await openAllWork(page);
     await expect(sidebarSession(page, 'feature-x')).toHaveCount(1);
+    await closeAllWork(page);
   } finally {
     releaseCreate();
   }
@@ -205,6 +219,7 @@ test.describe('workspace session selection', () => {
   test('resume action focuses an existing session without resetting it', async ({ page }) => {
     await page.goto('/#/overview');
     const chat = page.getByRole('region', { name: 'CLI Chat', exact: true });
+    await openAllWork(page);
     await sidebarResume(page).press('Enter');
     await chooseTerminal(page);
     // A second session tab, so returning shows whether the chat was reset.
@@ -213,15 +228,23 @@ test.describe('workspace session selection', () => {
     await expect(chat.getByRole('tablist', { name: 'CLI sessions' }).getByRole('tab')).toHaveCount(2);
     // The sidebar lists every workspace on pages outside a workspace; inside one it shows that workspace's worktrees.
     await page.goto('/#/overview');
-    await page.locator('aside.context-sidebar').getByRole('button', { name: 'Resume chat for feature-y' }).press('Enter');
+    await openAllWork(page);
+    await allWork(page).getByRole('button', { name: 'Resume chat for feature-y' }).press('Enter');
     await chooseTerminal(page);
+    await openAllWork(page);
     await expect(sidebarSession(page, 'feature-y')).toHaveAttribute('aria-current', 'page');
+    await closeAllWork(page);
 
     await page.goto('/#/overview');
-    await page.locator('aside.context-sidebar').getByRole('button', { name: 'Resume chat for feature-x' }).press('Enter');
+    await openAllWork(page);
+    await allWork(page).getByRole('button', { name: 'Resume chat for feature-x' }).press('Enter');
     await chooseTerminal(page);
+    await openAllWork(page);
     await expect(sidebarSession(page, 'feature-x')).toHaveAttribute('aria-current', 'page');
+    await closeAllWork(page);
+    await openAllWork(page);
     await expect(openSessions(page)).toHaveCount(2);
+    await closeAllWork(page);
     await expect(chat.getByRole('tablist', { name: 'CLI sessions' }).getByRole('tab')).toHaveCount(2);
   });
 });
@@ -319,6 +342,7 @@ test('workspace creation shows harness choices without preselecting a provider',
 
 test('the sidebar resumes the app conversation before an explicit terminal choice', async ({ page }) => {
   await page.goto('/#/overview');
+  await openAllWork(page);
   await sidebarResume(page).press('Enter');
   await expect(page.getByRole('region', { name: 'Conversation', exact: true })).toBeVisible();
   await expect(page.getByTestId('terminal-pane')).toHaveCount(0);

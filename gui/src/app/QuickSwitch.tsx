@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowRight, FileText, FolderGit2, Search, X } from 'lucide-react';
-import { ARTIFACTS_LABEL, HOME_LABEL } from '../features/workspace-shell/destinations.js';
+import { ARTIFACTS_LABEL, HOME_LABEL, workspaceMenuPath } from '../features/workspace-shell/destinations.js';
 import type { WorktreeTitleOverride } from '../features/worktrees/worktreeStore.js';
 import type { Feature } from '../types.js';
 import { apiFetch } from '../lib/api/client.js';
@@ -18,23 +18,14 @@ import { isSkillCopy } from '../features/documents/artifactFiles.js';
 import { artifactAuthorLabel } from '../features/documents/artifactAuthor.js';
 import { AI_ARTIFACTS, artifactDescription } from '../features/documents/artifactGroups.js';
 import { jumpFileResults } from './jumpToFiles.js';
-import { QUICK_SWITCH_OPEN_EVENT, openQuickSwitch } from './quickSwitchEvents.js';
+import { QUICK_SWITCH_OPEN_EVENT } from './quickSwitchEvents.js';
 
 type JumpAction = { id: string; title: string; detail: string } & (
   | { route: string; back?: string }
   | { target: ReferenceTarget; fullPath: string; exactPath: boolean; combined?: boolean; skill?: boolean; authorLabel?: string }
 );
 
-/** The full sidebar's "Jump to…" field. It only asks; the one QuickSwitch mounted in the sidebar answers. */
-export function QuickSwitchField() {
-  return <button type="button" data-sidebar-jump="" onClick={openQuickSwitch} className="mx-2.5 my-2 flex h-9 items-center gap-2 rounded-lg border border-input bg-background/60 px-2.5 text-xs text-muted-foreground transition-colors hover:border-primary/50 hover:text-foreground" aria-label="Search and jump to a workspace" aria-keyshortcuts="Control+k Meta+k"><Search size={14} /><span>Jump to…</span><kbd className="ml-auto rounded border border-border px-1 text-xs">⌘ / Ctrl K</kbd></button>;
-}
-
-/**
- * The Jump to dialog and its one ⌘K / Ctrl K listener. Mount it once, whatever the sidebar shows: the rail has no
- * field, so the shortcut and the rail's icon are its only ways in. A native dialog supplies focus containment,
- * Escape, and focus restoration.
- */
+/** Find has one global keyboard listener and uses a native dialog for Escape and focus containment. */
 export function QuickSwitch({ workspaces, customTitles, places, statusOf, onOpen, fallbackFocus }: {
   workspaces: Feature[];
   customTitles?: Record<string, WorktreeTitleOverride>;
@@ -125,6 +116,9 @@ export function QuickSwitch({ workspaces, customTitles, places, statusOf, onOpen
   const otherActions = [
     { title: 'New workspace', detail: 'Start a task, with or without repos', route: '/new' },
     { title: HOME_LABEL, detail: 'Pick up where you left off', route: '/overview' },
+    ...(workspace && !workspace.archivedAt ? [{
+      title: 'Session history', detail: 'Browse transcripts, usage and CLI resume', route: workspaceMenuPath(workspaceId, 'sessions'),
+    }] : []),
     ...targets,
     { title: 'Projects', detail: 'Manage repositories', route: '/projects' },
     { title: 'Workrooms', detail: 'Collaborate with your team', route: '/workrooms' },
@@ -225,7 +219,7 @@ export function QuickSwitch({ workspaces, customTitles, places, statusOf, onOpen
     <dialog ref={dialog} aria-labelledby="quick-switch-title" onClose={() => {
       if (dialog.current?.open) return;
       setOpened(false);
-      if (opener.current && !opener.current.isConnected) fallbackFocus?.()?.focus();
+      if (opener.current && (!opener.current.isConnected || !opener.current.getClientRects().length)) fallbackFocus?.()?.focus();
     }} className="context-switch m-auto w-[min(640px,calc(100vw-32px))] overflow-hidden rounded-2xl border border-border bg-popover p-0 text-popover-foreground shadow-2xl" onClick={(e) => { if (e.target === dialog.current) { const box = e.currentTarget.getBoundingClientRect(); if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom) dialog.current.close(); } }}>
       <h2 id="quick-switch-title" className="sr-only">Jump to a workspace or page</h2>
       <div className="flex items-center gap-3 border-b border-border px-5 has-[input:focus-visible]:ring-2 has-[input:focus-visible]:ring-inset has-[input:focus-visible]:ring-ring"><Search size={18} className="text-primary" /><input ref={input} value={query} onChange={(e) => { setQuery(e.target.value); setHighlight(null); }} onKeyDown={(e) => {

@@ -938,7 +938,7 @@ test.describe('Documents page', () => {
     await reader.getByRole('link', { name: 'the SQLite plan' }).click();
     await expect(reader).toContainText('Live preview for design/plans/workspace-db.md');
 
-    await page.setViewportSize({ width: 800, height: 800 });
+    await page.setViewportSize({ width: 720, height: 800 });
     await expect(navRail(docs)).toBeHidden();
 
     await page.keyboard.press('Escape');
@@ -1055,7 +1055,7 @@ test.describe('Documents page in 1100x700 Split mode', () => {
   });
 
   test('folds the original folder in a narrow reader after following a link outside it', async ({ page }) => {
-    await page.setViewportSize({ width: 800, height: 800 });
+    await page.setViewportSize({ width: 720, height: 800 });
     const store = createMutableDocsStore({
       extraDocs: [{ path: 'design/current.md', kind: 'markdown', content: '# Current file\n\n[Read root](../PLAN.md)',
         revision: 'current-1', modifiedAt: hoursAgo(1), editable: true }],
@@ -3029,10 +3029,10 @@ test.describe('DC2 adversarial probes', () => {
     await assertConflictFocus('close-reader 409');
   });
 
-  test.describe('narrow Ask in CLI with slim sidebar (1040x800)', () => {
+  test.describe('narrow Ask in CLI with the workspace menu folded (900x800)', () => {
     test.use({
       sidebarDocked: false,
-      viewport: { width: 1040, height: 800 },
+      viewport: { width: 900, height: 800 },
     });
 
     test('probe-F: narrow Ask in CLI preserves the unsaved draft across chat unmount/remount', async ({ page }) => {

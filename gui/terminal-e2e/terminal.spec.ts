@@ -1,3 +1,4 @@
+import { closeAllWork, openAllWork, openWorkspaceMenu } from '../e2e/workspaceMenu';
 import { test, expect, type Page } from '@playwright/test';
 
 // A real shell is a process: starting, ending or exiting it takes longer than the default 5 s on a loaded runner (Windows ConPTY
@@ -145,20 +146,21 @@ test('one real shell survives window changes and reload, then stops explicitly',
   // Another workspace's chat, then back: the shell and its open panel are as they were.
   await page.getByTestId('view-mode-split').click();
   await expect(board).toBeVisible();
-  const workspacesSheet = page.getByRole('dialog', { name: 'Workspaces', exact: true });
-  const showWorkspaces = page.getByRole('button', { name: 'Show workspaces (z)' });
-  await showWorkspaces.click();
-  await expect(workspacesSheet).toBeVisible();
-  // The card's actions show on hover or focus; the sheet's other workspace is hovered first, as a person would.
-  await workspacesSheet.locator('[data-sidebar-workspace="terminal-other"]').hover();
-  await workspacesSheet.getByRole('button', { name: 'Resume chat for terminal-other' }).click();
-  await expect(workspacesSheet).not.toBeAttached();
-  await expect(showWorkspaces).toBeFocused();
-  await expect(page).toHaveURL(/\/workspaces\/terminal-other\/board$/);
+  const allWorkOpener = (await openWorkspaceMenu(page)).getByRole('button', { name: 'All work', exact: true });
+  const workspaces = await openAllWork(page);
+  await closeAllWork(page);
+  await expect(pane).toBeVisible();
+  await settle();
+  await expect(allWorkOpener).toBeFocused();
+  await openAllWork(page);
+  await workspaces.locator('[data-sidebar-workspace="terminal-other"]').hover();
+  await workspaces.getByRole('button', { name: 'Resume chat for terminal-other' }).click();
+  await expect(workspaces).not.toBeAttached();
+  await expect(page).toHaveURL(/\/workspaces\/terminal-other\/chat$/);
   await expect(page.getByRole('region', { name: 'Conversation', exact: true })).toBeVisible();
   await openTerminal(page);
   await expect(page.getByTestId('terminal-pane').filter({ visible: true }).first().getByRole('region', { name: 'Start a CLI session' })).toBeVisible();
-  await page.locator('aside[data-sidebar="rail"] [data-sidebar-session="terminal-test"]').click();
+  await (await openAllWork(page)).locator('[data-sidebar-session="terminal-test"]').click();
   await expect(page).toHaveURL(/\/workspaces\/terminal-test\/board$/);
   await expect(board).toBeVisible();
   await expect(pane.getByTestId('terminal-state')).toHaveText('Running', SHELL_STATE);
@@ -166,6 +168,7 @@ test('one real shell survives window changes and reload, then stops explicitly',
   await expect(page).toHaveURL(/\/workspaces\/terminal-test\/chat$/);
   await page.reload();
   await expect(pane.getByTestId('terminal-state')).toHaveText('Running', SHELL_STATE);
+  await expect(pane.locator('.xterm-helper-textarea')).toBeFocused();
   // Taken over after the reload, once: one tab, and no start screen.
   await expect(sessionTabs).toHaveCount(1);
   await expect(pane.getByRole('region', { name: 'Start a CLI session' })).toHaveCount(0);

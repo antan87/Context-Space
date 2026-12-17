@@ -108,6 +108,7 @@ import { SessionHistory } from '../features/sessions/SessionHistory.js';
 import { useFloatingChat } from '../features/chat/floatingChatStore.js';
 import { ChatDockSlot } from '../features/chat/ChatDockSlot.js';
 import { CHAT_LAYOUT, chatLayout, fittingChatPercent, hasRoomBeside, reviewChatPlacement, useChatLayout, workspaceViewMode } from '../features/chat/chatLayout.js';
+import { useMediaQuery } from '../design/index.js';
 import { focusWorkspaceChat } from '../features/chat/focusChat.js';
 import { useElementWidth } from '../lib/useElementWidth.js';
 import { WorkspaceTabs } from '../features/workspace-home/WorkspaceTabs.js';
@@ -215,7 +216,8 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
   // The panel beside the chat: Review lies over it, so the two stay side by side.
   const [panelEl, setPanelEl] = useState<HTMLDivElement | null>(null);
   const bodyWidth = useElementWidth(body);
-  const roomBeside = hasRoomBeside(bodyWidth);
+  const wideEnoughForSplit = useMediaQuery('(min-width: 901px)');
+  const roomBeside = wideEnoughForSplit && hasRoomBeside(bodyWidth);
   // The Board keeps its share of the width; the chat takes what is left beside the divider and the rail. The saved share is held
   // back on a narrow body so the Board always keeps room.
   const chatPercent = fittingChatPercent(layout.percent, bodyWidth);
@@ -838,7 +840,7 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
                       'max-sm:hidden',
                       !roomBeside && 'opacity-40 cursor-not-allowed hover:bg-transparent hover:text-muted-foreground'
                     )}
-                    title={roomBeside ? 'Split (Ctrl+2)' : 'Split view requires at least 1000px screen width'}
+                    title={roomBeside ? 'Split (Ctrl+2)' : 'Split view needs more space'}
                   >
                     <span aria-hidden="true">◫</span>
                     <span className="sr-only sm:not-sr-only">Split</span>
@@ -987,7 +989,7 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
           </>}
         />
         {/* Tab Navigation & Content Container */}
-        <div ref={setBody} className="flex min-h-0 flex-1 pb-14 md:pb-0">
+        <div ref={setBody} className="flex min-h-0 flex-1 flex-col md:flex-row">
           {!archived && (
             <CodeWindowSlot
               key={selected.branchName}

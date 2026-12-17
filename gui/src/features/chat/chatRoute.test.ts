@@ -81,6 +81,15 @@ describe('dock navigation marks', () => {
     expect(judgeDockLanding({ chatDock: Date.now() - 60_000 })).toBe('external');
   });
 
+  it('honours an unpin when returning from All work and still opens the chat from a new link', async () => {
+    const { markChatEntryUnpinned, judgeDockLanding } = await fresh();
+    markChatEntryUnpinned('covered-chat');
+    const returning = judgeDockLanding(undefined, 'covered-chat');
+    expect(dockLandingAction(returning, 'alpha', [], null)).toBe('ignore');
+    expect(dockLandingAction(returning, 'alpha', ['beta'], 'beta')).toBe('redirect');
+    expect(dockLandingAction(judgeDockLanding(undefined, 'fresh-link'), 'alpha', [], null)).toBe('reveal');
+  });
+
   it('go to a chat as the dock, numbered, with push by default and replace when asked', async () => {
     const { goToChat, judgeDockLanding } = await fresh();
     const calls: Array<[string, { replace?: boolean; state?: unknown }]> = [];

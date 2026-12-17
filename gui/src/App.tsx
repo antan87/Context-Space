@@ -4,6 +4,7 @@ import { workspaceDraftKeys } from './lib/draftStorage.js';
 import { lazy, Suspense, useState, useEffect, useRef, useMemo } from 'react';
 import { HashRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { AppSidebar } from './app/AppSidebar.js';
+import { ALL_WORK_PATH } from './app/AllWork.js';
 import { UpdateNotice } from './app/UpdateNotice.js';
 import { defaultWorkspaceTarget } from './app/workspaceList.js';
 import { ToastStack, type Toast } from './app/ToastStack.js';
@@ -30,7 +31,7 @@ import { perfMark, perfMarkOnce } from './lib/perfMarks.js';
 import { changesFromResponse } from './features/changes/utils/changesResponse.js';
 import { knowledgeRedirect, parseSection, type WorkspaceSection } from './features/workspace-shell/destinations.js';
 import { closeCodeWindow, documentRequests } from './features/workspace-shell/openRequests.js';
-import { retireReviewIfWorkspaceChanged } from './features/changes/reviewHistory.js';
+import { isActiveReviewEntry, readReviewMarker, retireReviewIfWorkspaceChanged, retireReviewToken } from './features/changes/reviewHistory.js';
 import { parseWorkspacePath } from './features/chat/chatRoute.js';
 import { useWorkspaceShortcuts } from './features/workspace-shell/useWorkspaceShortcuts.js';
 import { HOME_LABEL } from './features/workspace-shell/destinations.js';
@@ -133,11 +134,25 @@ type UiUpdateStatus = {
 function AppInner() {
   const navigate = useNavigate();
   const location = useLocation();
+  const onAllWorkRoute = location.pathname === ALL_WORK_PATH;
   const currentWorkspace = parseWorkspacePath(location.pathname)?.workspace ?? null;
+  const coveredReview = useRef<ReturnType<typeof readReviewMarker>>(null);
   useEffect(() => {
+    if (onAllWorkRoute) {
+      const marker = readReviewMarker(location.state);
+      coveredReview.current = marker && isActiveReviewEntry(location.state, marker.workspace) ? marker : null;
+      return;
+    }
+    const previousReview = coveredReview.current;
+    coveredReview.current = null;
     const leftWorkspace = retireReviewIfWorkspaceChanged(currentWorkspace);
     if (leftWorkspace) closeCodeWindow(leftWorkspace, null);
-  }, [currentWorkspace]);
+    // Review's slot is unmounted on All work. Keep its entry for Back and retire it on a workspace exit.
+    if (previousReview && previousReview.workspace !== currentWorkspace) {
+      retireReviewToken(previousReview.token);
+      if (previousReview.workspace !== leftWorkspace) closeCodeWindow(previousReview.workspace, null);
+    }
+  }, [currentWorkspace, location.state, onAllWorkRoute]);
 
   // Toast State
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -218,7 +233,7 @@ function AppInner() {
   // Status checks are expensive server-side, so fetch bounded pages only on
   // routes that display them. The overview shows progress until totals settle.
   const onHomeRoute = ['/', '/overview', '/dashboard'].includes(location.pathname);
-  const onStatusRoute = onHomeRoute || location.pathname.startsWith('/workspaces');
+  const onStatusRoute = onAllWorkRoute || onHomeRoute || location.pathname.startsWith('/workspaces');
   const queryClient = useQueryClient();
   const workspacesQuery = useWorkspaces();
   useEffect(() => { if (config) perfMarkOnce('cs:shell'); }, [config]);
@@ -237,7 +252,7 @@ function AppInner() {
   const namedWorkspace = workspaces.find((workspace) => workspace.branchName === currentWorkspace);
   const title = namedWorkspace
     ? `${workspaceTitle(namedWorkspace, customTitles[namedWorkspace.branchName]?.title)} · ${BRAND_NAME}`
-    : onHomeRoute ? `${HOME_LABEL} · ${BRAND_NAME}` : `${BRAND_NAME} Dashboard`;
+    : onAllWorkRoute ? `All work · ${BRAND_NAME}` : onHomeRoute ? `${HOME_LABEL} · ${BRAND_NAME}` : `${BRAND_NAME} Dashboard`;
   const { places, rememberBoardPlace } = useWorkspacePlaces();
   useWorkspaceShortcuts(workspaces, places);
   useDropArchivedTabs(workspacesQuery.data ?? NO_WORKSPACES);
@@ -1044,15 +1059,14 @@ Core Instructions:
   const isWorkspaceRoute = location.pathname.startsWith('/workspaces');
 
   return (
-    <div className="flex min-h-screen bg-transparent text-foreground max-md:pt-12">
-      <AppSidebar
+    <AppSidebar
         customTitles={customTitles}
         places={places}
         appVersion={appVersion}
         workspaces={workspaces}
         workspaceStatuses={workspaceStatuses}
         workspacesLoading={workspacesLoading}
-        activeWsId={activeWsId}
+        onRestore={handleUnarchiveWorkspace}
         onCheckForUpdates={() => { void handleCheckForUpdates(); }}
         checkingForUpdates={['checking', 'downloading'].includes(updateStatus?.nativeStatus ?? '')}
         updateFailed={updateStep === 'error'}
@@ -1072,10 +1086,12 @@ Core Instructions:
             onLater={() => setUpdateDeferred(true)}
           />
         ) : undefined}
-      />
+      >
 
+      {allWorkPage => <>
       {/* Main Content Area */}
-      <main className={cn('flex-1 min-w-0 h-[calc(100dvh-3rem)] md:h-screen', isWorkspaceRoute ? 'overflow-hidden flex flex-col' : 'overflow-y-auto p-3 sm:p-5 lg:p-6')}>
+      <main aria-label={onAllWorkRoute ? 'All work' : undefined}
+        className={cn('flex-1 min-h-0 min-w-0', isWorkspaceRoute ? 'overflow-hidden flex flex-col' : 'overflow-y-auto', onAllWorkRoute && 'not-dark:bg-card', !isWorkspaceRoute && !onAllWorkRoute && 'p-3 sm:p-5 lg:p-6')}>
         {/* Checking for updates lives beside the version in the sidebar. This bar appears only when a check failed. */}
         {updateCheckError && (
           <div className="mb-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-lg border border-border bg-card/50 px-3 py-2.5 text-xs">
@@ -1098,6 +1114,7 @@ Core Instructions:
         >
           <Routes>
             <Route path="/" element={<ChatHome workspaces={activeWorkspaces} loading={workspacesLoading} ready={Boolean(config)} fallback={dashboardPage} />} />
+            <Route path={ALL_WORK_PATH} element={allWorkPage} />
             <Route path="/overview" element={dashboardPage} />
             <Route path="/dashboard" element={dashboardPage} />
             <Route path="/guide" element={guidePage} />
@@ -1159,13 +1176,16 @@ Core Instructions:
       />
 
       <ChatDock workspaces={activeWorkspaces} />
-      <ChatAttentionCards workspaces={activeWorkspaces} customTitles={customTitles} title={title} />
+      <div hidden={onAllWorkRoute}>
+        <ChatAttentionCards workspaces={activeWorkspaces} customTitles={customTitles} title={title} />
+      </div>
 
       <ToastStack
         toasts={toasts}
         onDismiss={(toastId) => setToasts((prev) => prev.filter((t) => t.id !== toastId))}
       />
-    </div>
+      </>}
+    </AppSidebar>
   );
 }
 

@@ -1,7 +1,7 @@
 import { workspaceDraftKeys } from '../../lib/draftStorage.js';
 import { TerminalWorkspace } from '../terminal/TerminalWorkspace.js';
 import { useState, useRef, useCallback, useMemo, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   X,
@@ -45,6 +45,7 @@ interface ChatDockProps {
  */
 export function ChatDock({ workspaces }: ChatDockProps) {
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   const {
     openTabs,
     activeTab,
@@ -201,10 +202,10 @@ export function ChatDock({ workspaces }: ChatDockProps) {
   const focusOpenedSession = useRef<string | null>(null);
   useEffect(() => {
     const branch = focusOpenedSession.current;
-    if (!branch || !openTabs.includes(branch)) return;
+    if (!branch || !openTabs.includes(branch) || parseWorkspacePath(pathname)?.workspace !== branch) return;
     focusOpenedSession.current = null;
-    focusSessionLink(branch);
-  }, [openTabs]);
+    if (!focusSessionLink(branch)) document.querySelector<HTMLElement>('[data-testid="workspace-menu-toggle"]')?.focus();
+  }, [openTabs, pathname]);
   const focusRevealedIndex = useRef<number | null>(null);
   useEffect(() => {
     const index = focusRevealedIndex.current;

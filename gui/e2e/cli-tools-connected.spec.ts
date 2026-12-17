@@ -1,3 +1,4 @@
+import { allWork, openAllWork } from './workspaceMenu';
 import type { Page } from '@playwright/test';
 import type { TerminalInfo } from '../src/features/terminal/client';
 import { test, expect, chooseTerminal } from './fixtures';
@@ -611,7 +612,8 @@ test('hidden pane finishing Connect does not steal focus when reopened later', a
     await page.waitForTimeout(50);
 
     // Returning to the chat must not retroactively yank focus to the status paragraph.
-    const resumeBtn = page.locator('aside.context-sidebar').getByRole('button', { name: 'Resume chat for feature-x' });
+    await openAllWork(page);
+    const resumeBtn = allWork(page).getByRole('button', { name: 'Resume chat for feature-x' });
     await resumeBtn.press('Enter');
     await chooseTerminal(page);
     await expect(chat).toBeVisible();

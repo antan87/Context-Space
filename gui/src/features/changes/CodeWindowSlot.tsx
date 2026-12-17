@@ -118,9 +118,16 @@ export function CodeWindowSlot({ ws, cover, sectionProps, showToast, askAI, askI
     goToWorkspace(navigate, workspace, oldLink, { replace: true });
   }, [oldLink, workspace, navigate]);
 
-  // A request from before this page mounted is not asked for again; one made a moment ago (a path pressed in another
-  // workspace's terminal, which navigated here) is.
-  const [shown, setShown] = useState<{ id: number; open: boolean; everOpened: boolean; accepted: typeof request }>(() => ({ id: request && !(request.request.navigated && Date.now() - request.request.at < 3000) ? request.id : 0, open: false, everOpened: false, accepted: null }));
+  const [shown, setShown] = useState<{ id: number; open: boolean; everOpened: boolean; accepted: typeof request }>(() => {
+    // All work unmounts the workspace. Back into the live Review entry needs its last open request.
+    if (request && !request.request.close && navigationType === 'POP' && isActiveReviewEntry(location.state, workspace)) {
+      return { id: request.id, open: true, everOpened: true, accepted: request };
+    }
+    // Otherwise only a recent request that navigated here can open Review on mount.
+    const pending = request && !request.request.close && (request.request.locationKey === locationKey
+      || (request.request.navigated && Date.now() - request.request.at < 3000));
+    return { id: pending ? 0 : request?.id ?? 0, open: false, everOpened: false, accepted: null };
+  });
   if (request && request.id !== shown.id) setShown(referenceRequestIsCurrent(request.request)
     ? { id: request.id, open: !request.request.close, everOpened: shown.everOpened || !request.request.close, accepted: request }
     : { ...shown, id: request.id });

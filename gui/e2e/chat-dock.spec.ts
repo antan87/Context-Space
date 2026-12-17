@@ -1,3 +1,4 @@
+import { allWork, closeAllWork, openAllWork } from './workspaceMenu';
 import type { Page } from '@playwright/test';
 import { test, expect, rememberTerminalChoices, chooseTerminal } from './fixtures';
 import { planFile } from './planData';
@@ -43,24 +44,30 @@ test.beforeEach(async ({ page }) => {
 
 const chatOf = (page: Page) => page.getByRole('region', { name: 'CLI Chat', exact: true });
 const workspaceNav = (page: Page) => page.getByRole('navigation', { name: 'Workspace' });
-const sidebar = (page: Page) => page.locator('aside.context-sidebar');
+const sidebar = (page: Page) => allWork(page);
 /** An open chat is a session in the sidebar, in the order it was opened, with the one on screen marked as the current page. */
 const session = (page: Page, name: string) => sidebar(page).locator(`[data-sidebar-session="${name}"]`);
 const sessions = (page: Page) => sidebar(page).locator('[data-sidebar-session]');
 /** Opens a chat the way a link to it does: by its address. */
 const openChat = async (page: Page, name: string) => {
   await page.goto(`/#/workspaces/${name}/chat`);
+  await openAllWork(page);
   await expect(session(page, name)).toBeVisible();
+  await closeAllWork(page);
 };
 /** Opens a chat from the sidebar's Resume button, which asks the dock to show it, so the dock moves the address itself. */
 const addChat = async (page: Page, name: string) => {
+  await closeAllWork(page);
   await settled(page);
+  await openAllWork(page);
   await sidebar(page).getByRole('button', { name: `Resume chat for ${name}` }).press('Enter');
   await expect(page.locator(`[data-workspace-pane="${name}"]`).getByRole('region', { name: 'Conversation', exact: true })).toBeVisible();
   await chooseTerminal(page);
   // The address moves at once, but the page takes a moment to catch up with it. A link clicked in between is judged
   // against the old location and replaces the history entry instead of adding one, so wait until the page shows it.
+  await openAllWork(page);
   await expect(session(page, name)).toHaveAttribute('aria-current', 'page', { timeout: 20_000 });
+  await closeAllWork(page);
 };
 /** The state of the terminal on screen. While it runs the word is for screen readers only, so the pane is what is visible. */
 const shownState = (page: Page) => chatOf(page).getByTestId('terminal-pane').filter({ visible: true }).getByTestId('terminal-state');
@@ -68,16 +75,24 @@ const shownState = (page: Page) => chatOf(page).getByTestId('terminal-pane').fil
 const settled = (page: Page) => expect(shownState(page)).toHaveText('Running', { timeout: 20_000 });
 /** Closes a session the accessible way: the Delete key on its focused link. */
 const unpinWorkspace = async (page: Page, name: string) => {
+  await closeAllWork(page);
   await settled(page);
+  await openAllWork(page);
   await session(page, name).focus();
   await page.keyboard.press('Delete');
 };
 /** Closes a session with its cross. */
 const clickCross = async (page: Page, name: string) => {
+  await closeAllWork(page);
   await settled(page);
+  await openAllWork(page);
   await sidebar(page).getByRole('button', { name: `Unpin ${name}` }).click();
 };
-const current = (page: Page, name: string) => expect(session(page, name)).toHaveAttribute('aria-current', 'page');
+const current = async (page: Page, name: string) => {
+  await openAllWork(page);
+  await expect(session(page, name)).toHaveAttribute('aria-current', 'page');
+  await closeAllWork(page);
+};
 
 test.describe('the chat is the centre of a workspace', () => {
   test('a workspace opens on its Board, with its sessions one click away', async ({ page }) => {
@@ -98,7 +113,9 @@ test.describe('the chat is the centre of a workspace', () => {
     await openChat(page, 'gamma');
     await current(page, 'gamma');
     // Both chats are open as sessions, and the one in the address is the current one.
+    await openAllWork(page);
     await expect(sessions(page)).toHaveCount(2);
+    await closeAllWork(page);
   });
 
   test('the chat is hidden, not closed, on every other destination', async ({ page }) => {
@@ -133,6 +150,7 @@ test.describe('the chat is the centre of a workspace', () => {
     // Both chats are mounted, one in front, so look only at the terminal that is showing.
     const showing = shownState(page);
     await expect(showing).toHaveText('Running');
+    await openAllWork(page);
     await session(page, 'alpha').waitFor();
     await addChat(page, 'beta');
     await current(page, 'beta');
@@ -155,11 +173,14 @@ test.describe('the chat is the centre of a workspace', () => {
     await expect(shownState(page)).toHaveText('Running');
 
     // alpha, beta, gamma all in openTabs, but alpha (oldest) has been unmounted from DOM
+    await openAllWork(page);
     await expect(sessions(page)).toHaveCount(3);
+    await closeAllWork(page);
     const mountedPanes = chatOf(page).getByTestId('terminal-pane');
     await expect(mountedPanes).toHaveCount(2);
 
     // Switching back to alpha remounts it
+    await openAllWork(page);
     await session(page, 'alpha').click();
     await expect(shownState(page)).toHaveText('Running');
     await expect(mountedPanes).toHaveCount(2);
@@ -189,6 +210,7 @@ test.describe('the chat is the centre of a workspace', () => {
     await expect(chatOf(page).locator('[data-workspace-pane="beta"]')).toHaveCount(0);
 
     // Switching to beta mounts beta; alpha stays mounted because it is running, while gamma is evicted
+    await openAllWork(page);
     await session(page, 'beta').click();
     await expect(shownState(page)).toHaveText('Running');
     await expect(chatOf(page).locator('[data-workspace-pane="beta"]')).toHaveCount(1);
@@ -203,24 +225,31 @@ test.describe('the address says which chat is showing', () => {
     await addChat(page, 'beta');
     await expect(page).toHaveURL(/#\/workspaces\/beta\/chat$/);
 
+    await openAllWork(page);
     await session(page, 'alpha').click();
     await expect(page).toHaveURL(/#\/workspaces\/alpha\/chat$/);
     await current(page, 'alpha');
 
     await page.goBack();
+    await expect(allWork(page)).toBeVisible();
+    await closeAllWork(page);
     await expect(page).toHaveURL(/#\/workspaces\/beta\/chat$/);
     await current(page, 'beta');
   });
 
-  test('closing the session in front brings up the one before it and its address', async ({ page }) => {
+  test('unpinning the active session focuses the previous one in All work', async ({ page }) => {
     await openChat(page, 'alpha');
     await addChat(page, 'beta');
     await expect(page).toHaveURL(/#\/workspaces\/beta\/chat$/);
 
     await unpinWorkspace(page, 'beta');
+    await expect(session(page, 'alpha')).toBeFocused();
+    await session(page, 'alpha').press('Enter');
     await expect(page).toHaveURL(/#\/workspaces\/alpha\/chat$/);
     await current(page, 'alpha');
+    await openAllWork(page);
     await expect(session(page, 'beta')).toHaveCount(0);
+    await closeAllWork(page);
   });
 
   test('the cross closes a session with the mouse, and the Delete key does the same from the keyboard', async ({ page }) => {
@@ -230,13 +259,18 @@ test.describe('the address says which chat is showing', () => {
     await expect(page).toHaveURL(/#\/workspaces\/gamma\/chat$/);
 
     await clickCross(page, 'gamma');
-    // The session before it comes to the front.
-    await expect(page).toHaveURL(/#\/workspaces\/beta\/chat$/);
     await expect(sessions(page)).toHaveCount(2);
+    await expect(session(page, 'beta')).toBeFocused();
+    await session(page, 'beta').press('Enter');
+    await expect(page).toHaveURL(/#\/workspaces\/beta\/chat$/);
 
     await unpinWorkspace(page, 'alpha');
+    await openAllWork(page);
     await expect(session(page, 'alpha')).toHaveCount(0);
+    await closeAllWork(page);
+    await openAllWork(page);
     await expect(sessions(page)).toHaveCount(1);
+    await closeAllWork(page);
   });
 
   test('closing a session from the keyboard does not drop focus to the page', async ({ page }) => {
@@ -244,19 +278,21 @@ test.describe('the address says which chat is showing', () => {
     await addChat(page, 'beta');
     await expect(page).toHaveURL(/#\/workspaces\/beta\/chat$/);
     await unpinWorkspace(page, 'beta');
-    await expect(page).toHaveURL(/#\/workspaces\/alpha\/chat$/);
-    // Focus moves to the session that took its place in the list, or on into its terminal, never back to <body>.
-    await expect.poll(() => page.evaluate(() => Boolean(document.activeElement?.closest('[aria-label="CLI Chat"], aside.context-sidebar')))).toBe(true);
+    await expect(allWork(page)).toBeVisible();
+    await expect(session(page, 'alpha')).toBeFocused();
   });
 
   test('lists the open chats as a group of links that say Delete closes them', async ({ page }) => {
     await openChat(page, 'alpha');
     await addChat(page, 'beta');
+    await openAllWork(page);
     const list = sidebar(page).getByRole('region', { name: 'Workspace list' });
     await expect(list.locator('a[data-sidebar-session]')).toHaveCount(2);
+    await openAllWork(page);
     await expect(session(page, 'alpha')).toHaveAttribute('aria-keyshortcuts', 'Delete');
     // The cross is a button of its own, for the mouse and for touch.
     await expect(list.getByRole('button', { name: /^Unpin/ })).toHaveCount(2);
+    await closeAllWork(page);
   });
 
   test('closing a session that is not in front leaves the screen as it is', async ({ page }) => {
@@ -265,8 +301,9 @@ test.describe('the address says which chat is showing', () => {
     await expect(page).toHaveURL(/#\/workspaces\/beta\/chat$/);
 
     await unpinWorkspace(page, 'alpha');
-    await expect(page).toHaveURL(/#\/workspaces\/beta\/chat$/);
     await expect(sessions(page)).toHaveCount(1);
+    await closeAllWork(page);
+    await expect(page).toHaveURL(/#\/workspaces\/beta\/chat$/);
   });
 
   test('a reload stays on the same chat and does not navigate by itself', async ({ page }) => {
@@ -276,7 +313,9 @@ test.describe('the address says which chat is showing', () => {
     await page.reload();
     await expect(page).toHaveURL(/#\/workspaces\/beta\/chat$/);
     await current(page, 'beta');
+    await openAllWork(page);
     await expect(sessions(page)).toHaveCount(2);
+    await closeAllWork(page);
   });
 
   test('asking to see a chat from elsewhere in the app goes to it', async ({ page }) => {
@@ -320,52 +359,83 @@ test.describe('on a slow machine', () => {
 
   test('closing a tab straight after opening it does not bring it back', async ({ page }) => {
     await page.goto('/#/workspaces/alpha/chat');
+    await openAllWork(page);
     await slow(session(page, 'alpha')).toHaveAttribute('aria-current', 'page');
+    await closeAllWork(page);
     await addChat(page, 'beta');
     await slow(page).toHaveURL(/#\/workspaces\/beta\/chat$/);
     await unpinWorkspace(page, 'beta');
 
-    // Settle: wherever the app ends up, it is the chat that is still open, and it agrees with the address.
+    await slow(session(page, 'alpha')).toBeFocused();
+    await session(page, 'alpha').press('Enter');
     await slow(page).toHaveURL(/#\/workspaces\/alpha\/chat$/, { timeout: 15_000 });
+    await openAllWork(page);
     await slow(session(page, 'alpha')).toHaveAttribute('aria-current', 'page');
+    await closeAllWork(page);
+    await openAllWork(page);
     await slow(sessions(page)).toHaveCount(1);
+    await closeAllWork(page);
     await page.waitForTimeout(1500);
     await slow(page).toHaveURL(/#\/workspaces\/alpha\/chat$/);
+    await openAllWork(page);
     await slow(sessions(page)).toHaveCount(1);
+    await closeAllWork(page);
   });
 
   test('opening two chats quickly and closing the one in front lands on the one before it, and stays there', async ({ page }) => {
     await page.goto('/#/workspaces/alpha/chat');
+    await openAllWork(page);
     await slow(session(page, 'alpha')).toHaveAttribute('aria-current', 'page');
+    await closeAllWork(page);
     await addChat(page, 'beta');
     await addChat(page, 'gamma');
     await slow(page).toHaveURL(/#\/workspaces\/gamma\/chat$/);
     await clickCross(page, 'gamma');
+    await slow(session(page, 'beta')).toBeFocused();
+    await session(page, 'beta').press('Enter');
 
     await slow(page).toHaveURL(/#\/workspaces\/beta\/chat$/, { timeout: 15_000 });
     // A late landing from the quick opens must neither bring gamma back nor move the screen away.
     await page.waitForTimeout(2000);
     await slow(page).toHaveURL(/#\/workspaces\/beta\/chat$/);
+    await openAllWork(page);
     await slow(session(page, 'beta')).toHaveAttribute('aria-current', 'page');
+    await closeAllWork(page);
+    await openAllWork(page);
     await slow(sessions(page)).toHaveCount(2);
+    await closeAllWork(page);
+    await openAllWork(page);
     await slow(session(page, 'gamma')).toHaveCount(0);
+    await closeAllWork(page);
+    await openAllWork(page);
     await slow(session(page, 'alpha')).not.toHaveAttribute('aria-current', 'page');
+    await closeAllWork(page);
   });
 
   test('choosing a session and then closing the other does not bring it back', async ({ page }) => {
     await page.goto('/#/workspaces/alpha/chat');
+    await openAllWork(page);
     await slow(session(page, 'alpha')).toBeVisible();
+    await closeAllWork(page);
     await addChat(page, 'beta');
     await slow(page).toHaveURL(/#\/workspaces\/beta\/chat$/, { timeout: 15_000 });
+    await openAllWork(page);
     await slow(session(page, 'beta')).toHaveAttribute('aria-current', 'page');
+    await closeAllWork(page);
+    await openAllWork(page);
     await session(page, 'alpha').click();
     await unpinWorkspace(page, 'beta');
+    await closeAllWork(page);
 
     await slow(page).toHaveURL(/#\/workspaces\/alpha\/chat$/, { timeout: 15_000 });
     await page.waitForTimeout(1500);
     await slow(page).toHaveURL(/#\/workspaces\/alpha\/chat$/);
+    await openAllWork(page);
     await slow(sessions(page)).toHaveCount(1);
+    await closeAllWork(page);
+    await openAllWork(page);
     await slow(session(page, 'alpha')).toHaveAttribute('aria-current', 'page');
+    await closeAllWork(page);
   });
 });
 
@@ -396,7 +466,7 @@ test.describe('the dock sits exactly over its slot', () => {
     expect(narrower.height).toBeLessThan(first.height);
 
     // The sidebar collapsing gives the chat its room. (The `z` shortcut would type into the terminal, which has focus.)
-    await page.getByRole('button', { name: /^Collapse/ }).click();
+    await page.getByRole('button', { name: 'Menu', exact: true }).click();
     await expect.poll(async () => (await box(chatOf(page))).width).toBeGreaterThan(narrower.width);
     // The sidebar slides; the chat follows it to the end.
     await expect.poll(async () => JSON.stringify(await box(chatOf(page))) === JSON.stringify(await box(slot))).toBe(true);
@@ -406,7 +476,8 @@ test.describe('the dock sits exactly over its slot', () => {
     await page.goto('/#/workspaces/alpha/chat');
     await expect(chatOf(page)).toBeVisible();
     const b = await box(chatOf(page));
-    expect(b.y + b.height).toBeGreaterThanOrEqual(900 - 2);
+    const footer = await page.getByRole('contentinfo').boundingBox();
+    expect(b.y + b.height).toBeCloseTo(footer!.y, 0);
     expect(await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1)).toBe(true);
   });
 
