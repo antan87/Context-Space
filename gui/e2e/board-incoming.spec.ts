@@ -165,7 +165,7 @@ async function setupBase(page: Page, opts: {
 }
 
 async function openReviewCommits(page: Page) {
-  const reviewBtn = page.getByRole('button', { name: /^Review/ });
+  const reviewBtn = page.getByRole('region', { name: 'Board', exact: true }).getByRole('button', { name: /^Review/ });
   await expect(reviewBtn).toBeVisible();
   await reviewBtn.click();
   await expect(win(page)).toBeVisible();

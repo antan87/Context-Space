@@ -1,3 +1,4 @@
+import { workspaceMenu } from './workspaceMenu';
 import type { Locator, Page } from '@playwright/test';
 import { test, expect, chooseTerminal } from './fixtures';
 import { planFile } from './planData';
@@ -23,7 +24,7 @@ const DEFAULT = 256;
 const MIN = 224;
 const MAX = 480;
 
-const sidebar = (page: Page) => page.locator('aside.context-sidebar');
+const sidebar = workspaceMenu;
 const handle = (page: Page) => page.getByRole('separator', { name: 'Resize sidebar' });
 const widthOf = async (locator: Locator) => Math.round((await locator.boundingBox())!.width);
 
@@ -42,7 +43,7 @@ async function drag(page: Page, dx: number) {
 
 test.describe('the sidebar width', () => {
   test('starts at the usual width, with an edge that can be grabbed', async ({ page }) => {
-    await page.goto('/#/overview');
+    await page.goto('/#/workspaces/alpha/board');
     await expect(handle(page)).toBeVisible();
     expect(await widthOf(sidebar(page))).toBe(DEFAULT);
     await expect(handle(page)).toHaveAttribute('aria-valuenow', String(DEFAULT));
@@ -50,7 +51,7 @@ test.describe('the sidebar width', () => {
   });
 
   test('follows a drag of its edge, and the page beside it gives way', async ({ page }) => {
-    await page.goto('/#/overview');
+    await page.goto('/#/workspaces/alpha/board');
     await expect(handle(page)).toBeVisible();
     const mainBefore = (await page.locator('main').boundingBox())!;
     await drag(page, 100);
@@ -62,7 +63,7 @@ test.describe('the sidebar width', () => {
   });
 
   test('is kept after a reload, and shown from the first paint', async ({ page }) => {
-    await page.goto('/#/overview');
+    await page.goto('/#/workspaces/alpha/board');
     await drag(page, 120);
     await expect.poll(() => widthOf(sidebar(page))).toBe(DEFAULT + 120);
     await page.reload();
@@ -71,7 +72,7 @@ test.describe('the sidebar width', () => {
   });
 
   test('stops at the smallest and the largest width', async ({ page }) => {
-    await page.goto('/#/overview');
+    await page.goto('/#/workspaces/alpha/board');
     await drag(page, 2000);
     await expect.poll(() => widthOf(sidebar(page))).toBe(MAX);
     await drag(page, -2000);
@@ -79,7 +80,7 @@ test.describe('the sidebar width', () => {
   });
 
   test('is moved by the keys once the edge has focus, and reset with Enter or a double click', async ({ page }) => {
-    await page.goto('/#/overview');
+    await page.goto('/#/workspaces/alpha/board');
     await handle(page).focus();
     await page.keyboard.press('ArrowRight');
     await expect.poll(() => widthOf(sidebar(page))).toBe(DEFAULT + 16);
@@ -103,7 +104,7 @@ test.describe('the sidebar width', () => {
   });
 
   test('does not take a key the page uses elsewhere: the others still reach the page', async ({ page }) => {
-    await page.goto('/#/overview');
+    await page.goto('/#/workspaces/alpha/board');
     await handle(page).focus();
     await page.keyboard.press('ArrowUp');
     await page.keyboard.press('a');
@@ -112,54 +113,52 @@ test.describe('the sidebar width', () => {
 
   test('ignores a saved width that is not one', async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem('ctxspace_sidebar_width', 'very wide'));
-    await page.goto('/#/overview');
+    await page.goto('/#/workspaces/alpha/board');
     expect(await widthOf(sidebar(page))).toBe(DEFAULT);
   });
 
   test('pulls a saved width that is out of range back into range', async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem('ctxspace_sidebar_width', '99999'));
-    await page.goto('/#/overview');
+    await page.goto('/#/workspaces/alpha/board');
     expect(await widthOf(sidebar(page))).toBe(MAX);
   });
 
   test('never takes more than 45% of a smaller window, though a wider one was saved', async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem('ctxspace_sidebar_width', '480'));
-    await page.setViewportSize({ width: 1000, height: 800 });
-    await page.goto('/#/overview');
-    expect(await widthOf(sidebar(page))).toBe(450);
+    await page.setViewportSize({ width: 1040, height: 800 });
+    await page.goto('/#/workspaces/alpha/board');
+    expect(await widthOf(sidebar(page))).toBe(468);
     await page.setViewportSize({ width: 1600, height: 800 });
     await expect.poll(() => widthOf(sidebar(page))).toBe(MAX);
   });
 
-  test('leaves the rail as narrow as ever, and is there again when it docks', async ({ page }) => {
-    await page.goto('/#/overview');
+  test('folds without taking any width and remembers the width when reopened', async ({ page }) => {
+    await page.goto('/#/workspaces/alpha/board');
     await drag(page, 100);
     await expect.poll(() => widthOf(sidebar(page))).toBe(DEFAULT + 100);
-    await page.getByRole('button', { name: /^Collapse/ }).click();
+    const toggle = page.getByRole('button', { name: 'Menu', exact: true });
+    await toggle.click();
     await expect(handle(page)).toHaveCount(0);
-    await expect.poll(() => widthOf(sidebar(page))).toBe(56);
-    // The sheet takes the saved width too, and the pin docks it at that width.
-    await page.getByRole('button', { name: 'Show workspaces (z)' }).click();
-    await expect.poll(() => widthOf(page.locator('[data-slot="sheet-popup"]'))).toBe(DEFAULT + 100);
-    await page.getByRole('button', { name: 'Keep the sidebar open' }).click();
+    await expect(sidebar(page)).toBeHidden();
+    await toggle.click();
     await expect.poll(() => widthOf(sidebar(page))).toBe(DEFAULT + 100);
   });
 
   test('is not offered in a narrow window, whose sheet opens at the usual width', async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem('ctxspace_sidebar_width', '400'));
     await page.setViewportSize({ width: 900, height: 800 });
-    await page.goto('/#/overview');
+    await page.goto('/#/workspaces/alpha/board');
     await expect(handle(page)).toHaveCount(0);
-    await page.getByRole('button', { name: 'Show workspaces (z)' }).click();
+    await page.getByRole('button', { name: 'Menu', exact: true }).click();
     // It eases open, so wait for it to arrive.
-    await expect.poll(() => widthOf(page.locator('[data-slot="sheet-popup"]'))).toBe(DEFAULT);
+    await expect.poll(() => widthOf(page.locator('[data-slot="sheet-popup"]'))).toBe(900);
     await expect(handle(page)).toHaveCount(0);
   });
 
   test('is not offered on a phone, where the sidebar is the whole width', async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem('ctxspace_sidebar_width', '400'));
     await page.setViewportSize({ width: 600, height: 800 });
-    await page.goto('/#/overview');
+    await page.goto('/#/workspaces/alpha/board');
     await expect(handle(page)).toBeHidden();
   });
 });

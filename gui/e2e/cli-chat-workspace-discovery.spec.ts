@@ -1,3 +1,4 @@
+import { allWork, closeAllWork, openAllWork, workspaceMenu } from './workspaceMenu';
 import { test, expect, chooseTerminal } from './fixtures';
 import { planFile } from './planData';
 
@@ -53,15 +54,17 @@ function workspaceButton(chat: import('@playwright/test').Locator, branch: strin
 
 /** An open chat is a session in the sidebar; the one on screen is the current page. */
 function sessionLink(page: import('@playwright/test').Page, branch: string) {
-  return page.locator(`aside.context-sidebar [data-sidebar-session="${branch}"]`);
+  return allWork(page).locator(`[data-sidebar-session="${branch}"]`);
 }
 
 /** Open the CLI chat on a workspace and close its only session, so the empty state shows. */
 async function openEmptyCliChat(page: import('@playwright/test').Page, first = 'alpha') {
   await page.goto(`/#/workspaces/${first}/chat`);
   const chat = page.getByRole('region', { name: 'Workspace chat' });
+  await openAllWork(page);
   await sessionLink(page, first).focus();
   await page.keyboard.press('Delete');
+  await closeAllWork(page);
   await expect(chat.getByRole('heading', { name: 'Choose a workspace for chat' })).toBeVisible();
   return chat;
 }
@@ -183,7 +186,7 @@ test('opening a workspace from the empty state keeps keyboard focus on its sessi
   await expect(workspaceButton(chat, 'golf')).toBeFocused();
   await page.keyboard.press('Enter');
 
-  await expect(sessionLink(page, 'golf')).toBeFocused();
+  await expect(workspaceMenu(page).locator('[data-sidebar-session="golf"]')).toBeFocused();
   await expect(page.getByRole('region', { name: 'Conversation', exact: true })).toBeVisible();
 });
 
@@ -233,13 +236,15 @@ test.describe('with more workspaces than the first page shows', () => {
 });
 
 test.describe('the sidebar list', () => {
-  const filter = (page: import('@playwright/test').Page) => page.locator('aside.context-sidebar').getByPlaceholder('Filter...');
-  const listed = (page: import('@playwright/test').Page, branch: string) => page.locator(`aside.context-sidebar a[data-sidebar-workspace="${branch}"]`);
+  const filter = (page: import('@playwright/test').Page) => allWork(page).getByRole('searchbox', { name: 'Search workspaces' });
+  const listed = (page: import('@playwright/test').Page, branch: string) => allWork(page).locator(`a[data-sidebar-workspace="${branch}"]`);
 
   test('lists every workspace, and its filter narrows the list as you type', async ({ page }) => {
     await page.goto('/#/overview');
+    await openAllWork(page);
     for (const name of names) await expect(listed(page, name)).toBeVisible();
 
+    await openAllWork(page);
     await filter(page).pressSequentially('golf');
     await expect(listed(page, 'golf')).toBeVisible();
     await expect(listed(page, 'alpha')).toHaveCount(0);
@@ -247,7 +252,8 @@ test.describe('the sidebar list', () => {
 
   test('a filter that matches nothing says so', async ({ page }) => {
     await page.goto('/#/overview');
+    await openAllWork(page);
     await filter(page).pressSequentially('zzzz');
-    await expect(page.locator('aside.context-sidebar').getByText('No workspaces match')).toBeVisible();
+    await expect(allWork(page).getByText('No workspaces match')).toBeVisible();
   });
 });

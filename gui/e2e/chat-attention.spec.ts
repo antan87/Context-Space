@@ -1,3 +1,4 @@
+import { allWork, closeAllWork, openAllWork } from './workspaceMenu';
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures';
 import { planFile } from './planData';
@@ -68,40 +69,50 @@ test.beforeEach(async ({ page }) => {
 const chatOf = (page: Page) => page.getByRole('region', { name: 'CLI Chat' });
 const alertsOf = (page: Page) => page.getByRole('status', { name: 'Chats waiting for you' });
 /** An open chat is a session in the sidebar. While its AI waits, the row says so and shows the question. */
-const session = (page: Page, branch: string) => page.locator(`aside.context-sidebar [data-sidebar-session="${branch}"]`);
+const session = (page: Page, branch: string) => allWork(page).locator(`[data-sidebar-session="${branch}"]`);
 const WAITING = 'Waiting for you';
 
 test.describe('chat on screen', () => {
   test('flags the waiting chat in the sidebar, and choosing it goes there', async ({ page }) => {
     await page.goto(CHAT_PAGE);
+    await openAllWork(page);
     await expect(session(page, 'beta')).toBeVisible();
+    await openAllWork(page);
     await expect(session(page, 'beta')).not.toContainText(WAITING);
 
     requests.push(ask('beta', 'Which database should the migration target?'));
 
     // The session that needs the user says so and shows the question; the other does not.
+    await openAllWork(page);
     await expect(session(page, 'beta')).toContainText(`${WAITING}: Which database should the migration target?`, { timeout: 12_000 });
+    await openAllWork(page);
     await expect(session(page, 'alpha')).not.toContainText(WAITING);
     await expect(page).toHaveTitle(/^\(1\) /);
     // Floating cards would sit on the chat itself, so none are shown while it is open.
     await expect(alertsOf(page)).toHaveCount(0);
 
+    await openAllWork(page);
     await session(page, 'beta').click();
 
+    await openAllWork(page);
     await expect(session(page, 'beta')).toHaveAttribute('aria-current', 'page');
     // Seen: the alerts stop. Not answered yet: the session still says so.
     await expect(page).not.toHaveTitle(/^\(\d+\) /);
+    await openAllWork(page);
     await expect(session(page, 'beta')).toContainText(WAITING);
 
     // Answered (the server no longer lists it): the mark goes.
     requests = [];
+    await openAllWork(page);
     await expect(session(page, 'beta')).not.toContainText(WAITING, { timeout: 12_000 });
   });
 
   test('does not alert for the chat the user is already looking at', async ({ page }) => {
     await page.goto(CHAT_PAGE);
     await page.bringToFront();
+    await openAllWork(page);
     await expect(session(page, 'alpha')).toHaveAttribute('aria-current', 'page');
+    await closeAllWork(page);
     expect(await page.evaluate(() => document.hasFocus())).toBe(true);
 
     requests.push(ask('alpha', 'Proceed with the rewrite?'));
@@ -109,6 +120,7 @@ test.describe('chat on screen', () => {
     await nextPoll();
 
     // No alert for what the user is looking at, but the session says the question is open until it is answered.
+    await openAllWork(page);
     await expect(session(page, 'alpha')).toContainText(`${WAITING}: Proceed with the rewrite?`);
     await expect(alertsOf(page)).toHaveCount(0);
     await expect(page).not.toHaveTitle(/^\(\d+\) /);
@@ -120,6 +132,7 @@ test.describe('chat on screen', () => {
       document.hasFocus = () => (window as any).__focused === true;
     });
     await page.goto(CHAT_PAGE);
+    await openAllWork(page);
     await expect(session(page, 'alpha')).toHaveAttribute('aria-current', 'page');
 
     requests.push(ask('alpha', 'Approve the schema change?'));
@@ -134,12 +147,16 @@ test.describe('chat on screen', () => {
       window.dispatchEvent(new Event('focus'));
     });
 
+    // All work is still in front. Focus alone does not mark its off-screen chat as seen.
+    await expect(page).toHaveTitle(/^\(1\) /);
+    await closeAllWork(page);
     await expect(page).not.toHaveTitle(/^\(\d+\) /);
   });
 
   test('keeps showing the waiting chat while opening another chat waits on the server', async ({ page }) => {
     await page.goto(CHAT_PAGE);
     requests.push(ask('beta', 'Which database should the migration target?'));
+    await openAllWork(page);
     await expect(session(page, 'beta')).toContainText(WAITING, { timeout: 12_000 });
 
     // Opening a chat changes which chats are asked about; make the answer slow so a gap would show.
@@ -150,6 +167,7 @@ test.describe('chat on screen', () => {
     await page.waitForTimeout(500);
 
     // Counted at once, not with a retrying assertion: that would wait out the slow answer and pass anyway.
+    await openAllWork(page);
     expect(await session(page, 'beta').filter({ hasText: WAITING }).count()).toBe(1);
     expect(await page.title()).toMatch(/^\(1\) /);
   });
@@ -160,8 +178,11 @@ test.describe('chat on screen', () => {
     requests.push(ask('beta', 'Question from beta'), ask('delta', 'Question from delta'));
 
     await expect(page).toHaveTitle(/^\(2\) /, { timeout: 12_000 });
+    await openAllWork(page);
     await expect(session(page, 'beta')).toContainText('Question from beta');
+    await openAllWork(page);
     await expect(session(page, 'delta')).toContainText('Question from delta');
+    await openAllWork(page);
     await expect(session(page, 'gamma')).not.toContainText(WAITING);
   });
 });
@@ -184,6 +205,7 @@ test.describe('chat off screen', () => {
 
     const chat = chatOf(page);
     await expect(chat).toBeVisible();
+    await openAllWork(page);
     await expect(session(page, 'beta')).toHaveAttribute('aria-current', 'page');
     await expect(alerts).toHaveCount(0);
     await expect(page).not.toHaveTitle(/^\(\d+\) /);
@@ -272,13 +294,16 @@ test.describe('with default conversation (no terminal chosen)', () => {
     await page.goto(CHAT_PAGE);
     await page.bringToFront();
     await expect(page.getByRole('region', { name: 'Conversation', exact: true })).toBeVisible();
+    await openAllWork(page);
     await expect(session(page, 'alpha')).toHaveAttribute('aria-current', 'page');
+    await closeAllWork(page);
     expect(await page.evaluate(() => document.hasFocus())).toBe(true);
 
     requests.push(ask('alpha', 'Proceed with the refactor?'));
     await nextPoll();
     await nextPoll();
 
+    await openAllWork(page);
     await expect(session(page, 'alpha')).toContainText(`${WAITING}: Proceed with the refactor?`);
     await expect(page).not.toHaveTitle(/^\(\d+\) /);
 

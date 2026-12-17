@@ -51,6 +51,8 @@ test.describe('Board', () => {
   });
 
   test('groups work into areas with status badges, step progress and item counts, fitting whole on screen', async ({ page }) => {
+    // Allow room for the shell so the Board has the viewport these details are laid out in.
+    await page.setViewportSize({ width: 1280, height: 872 });
     await routeBoard(page);
     await page.goto('/#/workspaces/demo/board');
     await viewAtRest(page);
@@ -125,6 +127,8 @@ test.describe('Board', () => {
   });
 
   test('steps into an area on click, Enter or Space: Plane 0 recedes and Plane 1 shows details fitting on screen', async ({ page }) => {
+    // Allow room for the shell so the Board has the viewport these details are laid out in.
+    await page.setViewportSize({ width: 1280, height: 872 });
     await routeBoard(page);
     await page.goto('/#/workspaces/demo/board');
     await viewAtRest(page);
@@ -342,6 +346,17 @@ test.describe('Board', () => {
     const tick = () => (++frames >= 6 ? resolve() : requestAnimationFrame(tick));
     requestAnimationFrame(tick);
   }));
+  /** The view at rest: the same for several frames in a row, so a fit or a drag has settled before it is read. */
+  const settledTransform = async (page: Page) => {
+    let last = await transformOf(page);
+    for (let still = 0; still < 3;) {
+      await afterSomeFrames(page);
+      const now = await transformOf(page);
+      still = JSON.stringify(now) === JSON.stringify(last) ? still + 1 : 0;
+      last = now;
+    }
+    return last;
+  };
 
   test('leaves the view where the user put it when a part arrives after they moved it', async ({ page }) => {
     const release = await routeLateCommits(page);
@@ -350,20 +365,14 @@ test.describe('Board', () => {
     const canvas = board(page);
     await expect(canvas.getByRole('status').filter({ hasText: 'Still loading' })).toContainText('Still loading: commits');
     const area = (await canvas.locator('#board-overview .react-flow').boundingBox())!;
-    const before0 = await transformOf(page);
+    // The first fit can still be moving the view: measure the drag from where it came to rest.
+    const before0 = await settledTransform(page);
     await page.mouse.move(area.x + 200, area.y + 40);
     await page.mouse.down();
     await page.mouse.move(area.x + 350, area.y + 70, { steps: 5 });
     await page.mouse.up();
     await expect(canvas.getByRole('status').filter({ hasText: 'Still loading' })).toContainText('Still loading: commits');
-    // The view at rest: the same for several frames in a row, so the drag has settled before it is read.
-    let moved = await transformOf(page);
-    for (let still = 0; still < 3;) {
-      await afterSomeFrames(page);
-      const now = await transformOf(page);
-      still = JSON.stringify(now) === JSON.stringify(moved) ? still + 1 : 0;
-      moved = now;
-    }
+    const moved = await settledTransform(page);
     // The drag really moved the view by about (150, 30): a snap back before the part arrives cannot hide.
     expect(Math.abs(moved.x - before0.x - 150)).toBeLessThanOrEqual(4);
     expect(Math.abs(moved.y - before0.y - 30)).toBeLessThanOrEqual(4);
@@ -374,6 +383,8 @@ test.describe('Board', () => {
   });
 
   test('keeps following the work after a press on a card button or the archived toggle, which do not move the view', async ({ page }) => {
+    // Allow room for the shell so the Board has the viewport these details are laid out in.
+    await page.setViewportSize({ width: 1280, height: 872 });
     const body = Array.from({ length: 30 }, (_, index) => `Line ${index + 1} of a long note.`).join('\n');
     const release = await routeLateCommits(page);
     await routeCards(page, boardFile({ cards: [boardNote(1, { archived: true }), boardNote(2, { title: 'A long note', body })], positions: { [boardId(2)]: { x: 800, y: 240 } } }));
@@ -450,11 +461,11 @@ test.describe('Board', () => {
 });
 
 test.describe('Board, areas', () => {
-  test('fits 1, 3 and 9 areas whole on screen in 1440x900 and 820x900 viewports', async ({ page }) => {
+  test('fits 1, 3 and 9 areas whole on screen in wide and narrow viewports', async ({ page }) => {
     await routeBoard(page);
     const viewports = [
-      { width: 1440, height: 900 },
-      { width: 820, height: 900 },
+      { width: 1440, height: 972 },
+      { width: 820, height: 972 },
     ];
 
     // 1 area (single checkpoint, no loose steps or decisions)
@@ -971,9 +982,9 @@ test.describe('Board, a quiet frame and a readable overview', () => {
     await viewAtRest(page);
     const areas = board(page).locator('#board-overview button.board-area');
     const fold = board(page).locator('#board-overview button.board-area-fold');
-    await expect(fold).toHaveText('3 more · 16 checkpoints done');
+    await expect(fold).toHaveText('4 more · 16 checkpoints done');
     await expect(fold).toHaveAttribute('aria-expanded', 'false');
-    await expect(areas).toHaveCount(6);
+    await expect(areas).toHaveCount(5);
     expect((await overviewFacts(page)).inside).toBe(true);
     // The last row is the last
     const [foldBox, lastArea] = await Promise.all([fold.boundingBox(), areas.last().boundingBox()]);
@@ -984,8 +995,8 @@ test.describe('Board, a quiet frame and a readable overview', () => {
     await expect(fold).toHaveAttribute('aria-expanded', 'true');
     await expect(fold).toBeFocused();
     await fold.click();
-    await expect(areas).toHaveCount(6);
-    await expect(fold).toHaveText('3 more · 16 checkpoints done');
+    await expect(areas).toHaveCount(5);
+    await expect(fold).toHaveText('4 more · 16 checkpoints done');
     await viewAtRest(page);
     expect((await overviewFacts(page)).inside).toBe(true);
   });
@@ -1547,16 +1558,16 @@ test.describe('Board, a quiet frame and a readable overview', () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     // The docked sidebar settles only after the resize; checking at once can miss its Collapse button, and a sidebar left open
     // takes ~200 px from the Board, so minis shrink and the Order mini loses its next-step words (macOS CI). Wait for it.
-    const collapseSidebar = page.getByRole('button', { name: /^Collapse/ });
+    const collapseSidebar = page.getByRole('button', { name: 'Menu', exact: true });
     await expect(collapseSidebar).toBeVisible();
     await collapseSidebar.click();
-    await expect(collapseSidebar).toHaveCount(0);
+    await expect(collapseSidebar).toHaveAttribute('aria-expanded', 'false');
     await page.evaluate(() => {
       try { window.localStorage.setItem('contextspace_chat_layout_v1', JSON.stringify({ hidden: false, percent: 50 })); } catch { /* no storage */ }
     });
     await page.reload();
     await viewAtRest(page);
-    await expect(collapseSidebar).toHaveCount(0);
+    await expect(collapseSidebar).toHaveAttribute('aria-expanded', 'false');
     await expect(overview.locator('.react-flow__node-areaMini', { hasText: 'After the merge' })).toBeVisible();
     const splitFold = overview.locator('button.board-area-fold');
     const orderMini = overview.locator('.react-flow__node-areaMini', { hasText: 'Order, from your answer' });

@@ -1,350 +1,426 @@
 import AxeBuilder from '@axe-core/playwright';
-import type { Page } from '@playwright/test';
+import { mkdir } from 'node:fs/promises';
 import { test, expect } from './fixtures';
-import { FLOATING_CHAT_STORAGE_KEY } from '../src/brand';
+import { allWork, closeAllWork, openAllWork, openGlobalMenu, openWorkspaceMenu, workspaceMenu } from './workspaceMenu';
 import { checkpoint, planFile, step } from './planData';
+import { THEME_STORAGE_KEY } from '../src/brand';
+import { workspaceDraftKeys } from '../src/lib/draftStorage';
 
-/**
- * With the desktop sidebar collapsed to the slim rail, the page keeps its room. The full list opens over the page as a sheet
- * (it never moves the page), closes on a click outside, Escape or any destination, and a pin docks it beside the page.
- */
-const workspace = (name: string) => ({
-  id: name, branchName: name, description: `${name} workspace`, repos: [], assistants: [], workspacePath: `/tmp/${name}`, createdAt: '2026-09-24T00:00:00Z',
+const workspace = (branchName: string, name: string, archivedAt?: string) => ({
+  id: branchName, branchName, name, description: name,
+  repos: branchName === 'alpha' ? ['/ws/alpha/desktop-app', '/ws/alpha/session-server'] : [],
+  assistants: [], workspacePath: `/ws/${branchName}`, createdAt: '2026-09-24T00:00:00Z', archivedAt,
 });
+const alpha = workspace('alpha', 'Sessions stop by themselves');
+const beta = { ...workspace('beta', 'A calmer first start'), description: 'Choose the copy' };
+const old = workspace('old', 'Documents lose text', '2026-10-01T00:00:00Z');
 
-test.use({
-  workspacesData: [['alpha', 'beta'].map(workspace), { option: true }],
-  sidebarDocked: false,
-  viewport: { width: 1280, height: 800 },
-});
-
-const rail = (page: Page) => page.locator('aside[data-sidebar="rail"]');
-const sheet = (page: Page) => page.locator('[data-slot="sheet-popup"]');
-const showWorkspaces = (page: Page) => rail(page).getByRole('button', { name: 'Show workspaces (z)' });
-const board = (page: Page) => page.getByRole('region', { name: 'Board', exact: true });
-// By its label, not its role: an open sheet hides the page from the accessibility tree.
-const boxOf = async (page: Page) => (await page.locator('[role="region"][aria-label="Board"]').first().boundingBox())!;
-
-async function expectNoSeriousViolations(page: Page, scope: string) {
-  // Measure settled colours: a fade caught mid-way reports a contrast no user sees.
-  await page.addStyleTag({ content: '*, *::before, *::after { transition: none !important; animation: none !important; }' });
-  const results = await new AxeBuilder({ page }).include(scope).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
-  const serious = results.violations.filter((violation) => violation.impact === 'serious' || violation.impact === 'critical');
-  const summary = serious.map((violation) => `${violation.id}: ${violation.nodes.slice(0, 3).map((node) => node.html.slice(0, 120) + ' ' + node.failureSummary).join(' | ')}`);
-  expect(summary, summary.join('\n')).toEqual([]);
-}
+test.use({ workspacesData: [[alpha, beta, old], { option: true }], viewport: { width: 1440, height: 900 } });
 
 test.beforeEach(async ({ page }) => {
-  // Two open sessions, as on a real desktop, so the rail carries their tiles and close buttons and axe sees how they sit together.
-  await page.addInitScript((key) => { try { if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({ openTabs: ['alpha', 'beta'], activeTab: 'alpha' })); } catch { /* no storage */ } }, FLOATING_CHAT_STORAGE_KEY);
-  await page.route('**/api/terminals/bootstrap', (route) => route.fulfill({ json: { token: 'test-token', expiresAt: Date.now() + 300_000 } }));
-  await page.route('**/api/terminals/*/status', (route) => route.fulfill({ json: { available: true, sessions: [], targets: [] } }));
-  await page.route('**/api/workspace/*/sessions', (route) => route.fulfill({ json: { sessions: [] } }));
-  await page.goto('/#/workspaces/alpha/board');
-  await expect(board(page)).toBeVisible();
-});
-
-test('the board has about 200 px more room beside the rail than beside the docked list', async ({ page }) => {
-  await expect(rail(page)).toBeVisible();
-  expect(Math.round((await rail(page).boundingBox())!.width)).toBe(56);
-  await expect(page.locator('aside[data-sidebar="full"]')).toHaveCount(0);
-  const withRail = await boxOf(page);
-
-  await showWorkspaces(page).click();
-  await sheet(page).getByRole('button', { name: 'Keep the sidebar open' }).click();
-  await expect(page.locator('aside[data-sidebar="full"]')).toBeVisible();
-  await expect.poll(async () => Math.round((await boxOf(page)).width)).toBeLessThan(Math.round(withRail.width) - 150);
-  const docked = await boxOf(page);
-  expect(withRail.width - docked.width).toBeGreaterThanOrEqual(190);
-  expect(withRail.width - docked.width).toBeLessThanOrEqual(210);
-});
-
-test('the sheet opens over the page without moving the board', async ({ page }) => {
-  const before = await boxOf(page);
-  await showWorkspaces(page).click();
-  await expect(sheet(page).locator('[data-sidebar-session="alpha"]')).toBeVisible();
-  await expect(sheet(page).getByRole('link', { name: /^beta\b/ })).toBeVisible();
-  expect(await boxOf(page)).toEqual(before);
-  expect(Math.round((await sheet(page).boundingBox())!.width)).toBe(256);
-});
-
-test('a click outside closes the sheet', async ({ page }) => {
-  await showWorkspaces(page).click();
-  await expect(sheet(page)).toBeVisible();
-  await page.mouse.click(900, 400);
-  await expect(sheet(page)).toHaveCount(0);
-});
-
-test('Escape closes the sheet and puts focus back on the rail button', async ({ page }) => {
-  await showWorkspaces(page).focus();
-  await page.keyboard.press('Enter');
-  await expect(sheet(page)).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(sheet(page)).toHaveCount(0);
-  await expect(showWorkspaces(page)).toBeFocused();
-});
-
-test('z opens and closes the sheet, and choosing a workspace closes it too', async ({ page }) => {
-  await page.keyboard.press('z');
-  await expect(sheet(page)).toBeVisible();
-  await page.keyboard.press('z');
-  await expect(sheet(page)).toHaveCount(0);
-
-  await page.keyboard.press('z');
-  await sheet(page).getByRole('link', { name: /^beta\b/ }).click();
-  await expect(page).toHaveURL(/#\/workspaces\/beta(\/board)?$/);
-  await expect(sheet(page)).toHaveCount(0);
-});
-
-test('the pin docks the list, and the dock survives a reload; collapsing goes back to the rail', async ({ page }) => {
-  await showWorkspaces(page).click();
-  await sheet(page).getByRole('button', { name: 'Keep the sidebar open' }).click();
-  await expect(sheet(page)).toHaveCount(0);
-  await expect(rail(page)).toHaveCount(0);
-  await expect(page.locator('aside[data-sidebar="full"]').getByRole('button', { name: 'Collapse (z)' })).toBeFocused();
-
-  await page.reload();
-  await expect(page.locator('aside[data-sidebar="full"]')).toBeVisible();
-  expect(await page.evaluate(() => localStorage.getItem('ctxspace_sidebar_docked_v1'))).toBe('true');
-
-  await page.keyboard.press('z');
-  await expect(rail(page)).toBeVisible();
-  expect(await page.evaluate(() => localStorage.getItem('ctxspace_sidebar_docked_v1'))).toBe('false');
-  await page.reload();
-  await expect(rail(page)).toBeVisible();
-});
-
-test('Ctrl K opens Jump to from the rail, and its icon does too', async ({ page }) => {
-  await page.keyboard.press('Control+k');
-  const dialog = page.getByRole('dialog', { name: 'Jump to a workspace or page' });
-  await expect(dialog).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(dialog).toBeHidden();
-
-  await rail(page).getByRole('button', { name: 'Jump to a workspace' }).click();
-  await expect(dialog).toBeVisible();
-  await dialog.getByRole('option', { name: /beta/ }).click();
-  await expect(page).toHaveURL(/#\/workspaces\/beta(\/board)?$/);
-});
-
-test('Jump to from inside the sheet closes the sheet', async ({ page }) => {
-  await page.keyboard.press('z');
-  await sheet(page).getByRole('button', { name: 'Search and jump to a workspace' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Jump to a workspace or page' });
-  await expect(dialog).toBeVisible();
-  await expect(sheet(page)).toHaveCount(0);
-  await dialog.getByRole('option', { name: /beta/ }).click();
-  await expect(page).toHaveURL(/#\/workspaces\/beta(\/board)?$/);
-});
-
-test('has no serious accessibility violations on the rail or on the open sheet', async ({ page }) => {
-  // The second tile's Unpin button is focused, so its ring is drawn too.
-  const unpin = rail(page).getByRole('button', { name: 'Unpin beta' });
-  await unpin.focus();
-  await expect(unpin).toHaveCSS('height', '24px');
-  await expectNoSeriousViolations(page, 'aside[data-sidebar="rail"]');
-  await showWorkspaces(page).click();
-  await expect(sheet(page)).toBeVisible();
-  await expectNoSeriousViolations(page, '[data-slot="sheet-popup"]');
-});
-
-test('a press in the bottom-left corner of a tile opens that tile and closes nothing', async ({ page }) => {
-  await page.goto('/#/overview');
-  const tile = rail(page).locator('[data-sidebar-session="alpha"]');
-  const box = (await tile.boundingBox())!;
-  await page.mouse.click(box.x + 3, box.y + box.height - 3);
-  await expect(page).toHaveURL(/#\/workspaces\/alpha/);
-  await expect(rail(page).getByRole('button', { name: /^Unpin/ })).toHaveCount(2);
-  await expect(rail(page).locator('[data-sidebar-session="beta"]')).toBeVisible();
-});
-
-test('a narrow window has the sheet but no pin', async ({ page }) => {
-  await page.setViewportSize({ width: 900, height: 800 });
-  await showWorkspaces(page).click();
-  await expect(sheet(page)).toBeVisible();
-  await expect(sheet(page).getByRole('button', { name: 'Keep the sidebar open' })).toHaveCount(0);
-});
-
-const jumpDialog = (page: Page) => page.getByRole('dialog', { name: 'Jump to a workspace or page' });
-
-test('the pin and the collapse swap the rail for the list without morphing it', async ({ page }) => {
-  await showWorkspaces(page).click();
-  // Watch the docked list from the frame it appears in: a reused rail node would ease from 56 px to 256.
-  await page.evaluate(() => {
-    const widths: number[] = [];
-    (window as unknown as { dockedWidths: number[] }).dockedWidths = widths;
-    new MutationObserver((records) => {
-      for (const record of records) for (const added of record.addedNodes) {
-        if (added instanceof HTMLElement && added.matches('aside[data-sidebar="full"]') && !added.closest('[data-slot="sheet-popup"]')) {
-          widths.push(added.getBoundingClientRect().width);
-          requestAnimationFrame(() => { widths.push(added.getBoundingClientRect().width); requestAnimationFrame(() => widths.push(added.getBoundingClientRect().width)); });
-        }
-      }
-    }).observe(document.body, { childList: true, subtree: true });
-  });
-  await sheet(page).getByRole('button', { name: 'Keep the sidebar open' }).click();
-  await expect(page.locator('aside[data-sidebar="full"]')).toBeVisible();
-  await expect.poll(() => page.evaluate(() => (window as unknown as { dockedWidths: number[] }).dockedWidths.length)).toBeGreaterThanOrEqual(3);
-  expect(await page.evaluate(() => (window as unknown as { dockedWidths: number[] }).dockedWidths)).toEqual([256, 256, 256]);
-
-  // And back: the rail is 56 px from its first frame.
-  await page.evaluate(() => {
-    const widths: number[] = [];
-    (window as unknown as { railWidths: number[] }).railWidths = widths;
-    new MutationObserver((records) => {
-      for (const record of records) for (const added of record.addedNodes) {
-        if (added instanceof HTMLElement && added.matches('aside[data-sidebar="rail"]')) {
-          widths.push(added.getBoundingClientRect().width);
-          requestAnimationFrame(() => widths.push(added.getBoundingClientRect().width));
-        }
-      }
-    }).observe(document.body, { childList: true, subtree: true });
-  });
-  await page.keyboard.press('z');
-  await expect(rail(page)).toBeVisible();
-  await expect.poll(() => page.evaluate(() => (window as unknown as { railWidths: number[] }).railWidths.length)).toBeGreaterThanOrEqual(2);
-  expect(await page.evaluate(() => (window as unknown as { railWidths: number[] }).railWidths)).toEqual([56, 56]);
-});
-
-test('z does nothing behind Jump to or a dialog, on the rail or docked', async ({ page }) => {
-  const dockedKey = () => page.evaluate(() => localStorage.getItem('ctxspace_sidebar_docked_v1'));
-  for (const docked of [false, true]) {
-    if (docked) {
-      await page.evaluate(() => localStorage.setItem('ctxspace_sidebar_docked_v1', 'true'));
-      // A hash-only navigation would not reload the page, so the saved choice would not be read.
-      await page.reload();
-      await expect(page.locator('aside[data-sidebar="full"]')).toBeVisible();
-    }
-    await page.keyboard.press('Control+k');
-    await expect(jumpDialog(page)).toBeVisible();
-    // Focus on a button, not the field, so z is not taken for typing.
-    await jumpDialog(page).getByRole('button', { name: 'Close search' }).focus();
-    await page.keyboard.press('z');
-    await expect(sheet(page)).toHaveCount(0);
-    await expect(page.locator('aside[data-sidebar="rail"]')).toHaveCount(docked ? 0 : 1);
-    expect(await dockedKey()).toBe(docked ? 'true' : 'false');
-    await page.keyboard.press('Escape');
-    await expect(jumpDialog(page)).toBeHidden();
-
-    // A Base UI dialog, which sets no aria-modal.
-    await page.goto('/#/projects');
-    await page.getByRole('button', { name: /New project/ }).first().click();
-    const dialog = page.getByRole('dialog', { name: 'New project' });
-    await expect(dialog).toBeVisible();
-    await dialog.getByRole('button', { name: /Cancel/ }).first().focus();
-    await page.keyboard.press('z');
-    await page.waitForTimeout(300);
-    await expect(sheet(page)).toHaveCount(0);
-    await expect(page.locator('aside[data-sidebar="rail"]')).toHaveCount(docked ? 0 : 1);
-    expect(await dockedKey()).toBe(docked ? 'true' : 'false');
-    await page.keyboard.press('Escape');
-    await expect(dialog).toBeHidden();
-  }
-  // With nothing open the shortcut works again, and undocks the docked list.
-  await page.locator('body').click({ position: { x: 700, y: 400 } });
-  await page.keyboard.press('z');
-  await expect(rail(page)).toBeVisible();
-});
-
-test('Escape from Jump to leaves focus where it was, so the board still closes its Area with the next Escape', async ({ page }) => {
-  await page.route('**/api/workspace/alpha/plan', (route) => route.fulfill({ json: planFile({
-    title: 'Reports CSV export',
-    checkpoints: [checkpoint('Reports export to CSV', { steps: [step('Write the CSV writer', true), step('Download link in the report page')] })],
+  await page.route('**/api/workspace/alpha/plan', route => route.fulfill({ json: planFile({
+    checkpoints: [checkpoint('Keep the draft', { done: true }), checkpoint('Check recovery', { steps: [step('Test recovery')] })],
   }) }));
-  await page.reload();
-  const area = page.locator('[role="region"][aria-label="Board"] .board-overview-plane button.board-area').filter({ hasText: 'Reports export to CSV' });
-  await area.click();
-  const back = page.getByRole('button', { name: 'Board ›' });
-  await expect(back).toBeVisible();
-  // The keyboard is on the page itself, as after a click on empty canvas: Jump to has nothing to give focus back to
-  // and must not pull it onto the rail.
-  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-  await page.keyboard.press('Control+k');
-  await expect(jumpDialog(page)).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(jumpDialog(page)).toBeHidden();
-  await expect(showWorkspaces(page)).not.toBeFocused();
-  await expect.poll(() => page.evaluate(() => document.activeElement === document.body)).toBe(true);
-  // The Area is still open, and an Escape from the page closes it.
-  await page.keyboard.press('Escape');
-  await expect(back).toHaveCount(0);
-  await area.click();
-  await expect(back).toBeVisible();
-  // With the keyboard on the board, Jump to gives it back, so the next Escape closes the Area.
-  await back.focus();
-  await page.keyboard.press('Control+k');
-  await expect(jumpDialog(page)).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(jumpDialog(page)).toBeHidden();
-  await expect(back).toBeFocused();
-  await page.keyboard.press('Escape');
-  await expect(back).toHaveCount(0);
+  await page.route('**/api/workspace/alpha/documents/catalog', route => route.fulfill({ json: {
+    items: [{ path: 'draft.md' }, { path: 'restore.png' }, { path: 'check.md' }],
+  } }));
+  await page.route('**/api/workspace/alpha/repositories', route => route.fulfill({ json: {
+    repositories: alpha.repos.map(path => ({
+      name: path.split('/').at(-1), path, editable: true, branch: 'keep-draft', baseBranch: 'main', changedFiles: [],
+    })),
+  } }));
+  await page.route('**/api/workspace/alpha/conversation', route => route.fulfill({
+    contentType: 'text/event-stream',
+    body: `data: ${JSON.stringify({
+      id: 'alpha-chat', agent: 'claude', agentName: 'Claude', status: 'working', commands: null, model: null, memoryTokens: null,
+      entries: [
+        { kind: 'user', id: 'msg', text: 'Keep the half-written message' },
+        { kind: 'question', id: 'question', requestId: 'question', message: 'How long should a draft be kept?', status: 'waiting', fields: [], answerable: false },
+      ],
+    })}\n\n`,
+  }));
 });
 
-test('Jump to over the open sheet closes the sheet, so Escape closes Jump to only', async ({ page }) => {
-  await page.keyboard.press('z');
-  await expect(sheet(page)).toBeVisible();
-  await page.keyboard.press('Control+k');
-  await expect(jumpDialog(page)).toBeVisible();
-  await expect(sheet(page)).toHaveCount(0);
+test('opens the current destinations and renders plan, artifact and connection counts', async ({ page }) => {
+  await page.goto('/#/workspaces/alpha/overview');
+  const menu = await openWorkspaceMenu(page);
+  await expect(menu.getByText('Keep the half-written message', { exact: true })).toBeVisible();
+  await expect(menu.getByText('Question', { exact: true })).toBeVisible();
+  await expect(menu.getByRole('link', { name: 'Plan 1 of 2' })).toBeVisible();
+  await expect(menu.getByRole('link', { name: 'Artifacts 3' })).toBeVisible();
+  await expect(menu.getByRole('link', { name: 'Skills', exact: true })).toBeVisible();
+  const connections = menu.getByRole('button', { name: 'Connections 2' });
+  await connections.click();
+  await expect(page.getByRole('dialog', { name: 'Connections' })).toContainText('Connected');
   await page.keyboard.press('Escape');
-  await expect(jumpDialog(page)).toBeHidden();
-  await expect(sheet(page)).toHaveCount(0);
-});
-
-test('focus is not lost when Jump to was opened from the field in the sheet', async ({ page }) => {
-  await page.keyboard.press('z');
-  await sheet(page).getByRole('button', { name: 'Search and jump to a workspace' }).click();
-  await expect(jumpDialog(page)).toBeVisible();
-  // The sheet is gone, and with it the field that opened Jump to. Waiting matters: Escape inside the sheet's exit would pass anyway.
-  await expect(sheet(page)).toHaveCount(0);
+  await expect(connections).toBeFocused();
+  await menu.getByRole('link', { name: /^Plan/ }).click();
+  await expect(page).toHaveURL(/\/alpha\/board$/);
+  await menu.getByRole('button', { name: 'Review', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Review', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(jumpDialog(page)).toBeHidden();
-  await expect(showWorkspaces(page)).toBeFocused();
+  await menu.getByRole('link', { name: /^Artifacts/ }).click();
+  await expect(page).toHaveURL(/\/alpha\/documents$/);
+  await menu.getByRole('button', { name: 'Conversation', exact: true }).click();
+  await expect(page).toHaveURL(/\/alpha\/chat$/);
 });
 
-test('a sheet left open when another tab docks does not come back when it undocks', async ({ page, context }) => {
-  await page.keyboard.press('z');
-  await expect(sheet(page)).toBeVisible();
-  const other = await context.newPage();
-  await other.goto('/#/overview');
-  await other.evaluate(() => localStorage.setItem('ctxspace_sidebar_docked_v1', 'true'));
-  await expect(page.locator('aside[data-sidebar="full"]')).toBeVisible();
-  await expect(sheet(page)).toHaveCount(0);
-  await other.evaluate(() => localStorage.setItem('ctxspace_sidebar_docked_v1', 'false'));
-  await expect(rail(page)).toBeVisible();
-  await expect(sheet(page)).toHaveCount(0);
-  await other.close();
-});
-
-test('the sheet starts on its Jump to field, so Enter does not leave for Overview', async ({ page }) => {
-  await page.keyboard.press('z');
-  await expect(sheet(page).getByRole('button', { name: 'Search and jump to a workspace' })).toBeFocused();
-  await page.keyboard.press('Enter');
-  await expect(jumpDialog(page)).toBeVisible();
-});
-
-test('Ctrl K still opens the one Jump to in docked mode after three rounds of docking and undocking', async ({ page }) => {
-  for (let round = 0; round < 3; round += 1) {
-    await showWorkspaces(page).click();
-    await sheet(page).getByRole('button', { name: 'Keep the sidebar open' }).click();
-    await expect(rail(page)).toHaveCount(0);
-    await page.keyboard.press('z');
-    await expect(rail(page)).toBeVisible();
+test('Review opens when the workspace menu is ready before the workspace page', async ({ page }) => {
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route(/\/src\/pages\/WorkspacesPage\.tsx(?:\?|$)/, async route => {
+    await held;
+    await route.continue();
+  });
+  await page.goto('/#/workspaces/alpha/board', { waitUntil: 'domcontentloaded' });
+  const review = page.getByRole('region', { name: 'Review', exact: true });
+  const button = (await openWorkspaceMenu(page)).getByRole('button', { name: 'Review', exact: true });
+  try {
+    await expect(page.getByRole('region', { name: 'Board', exact: true })).toHaveCount(0);
+    await button.click();
+  } finally {
+    release();
   }
-  await showWorkspaces(page).click();
-  await sheet(page).getByRole('button', { name: 'Keep the sidebar open' }).click();
-  await expect(page.locator('aside[data-sidebar="full"]')).toBeVisible();
-  await expect(page.locator('dialog')).toHaveCount(1);
-  await page.keyboard.press('Control+k');
-  await expect(jumpDialog(page)).toBeVisible();
+  await expect(review).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(jumpDialog(page)).toBeHidden();
+  await expect(review).toBeHidden();
+  await expect(button).toBeFocused();
 });
 
-test('the open sheet is set apart from the page by a shadow', async ({ page }) => {
-  await page.keyboard.press('z');
-  await expect(sheet(page)).toBeVisible();
-  // The layer this sheet adds to the default one, which is there on every sheet.
-  expect(await sheet(page).evaluate((node) => getComputedStyle(node).boxShadow)).toContain('8px 0px 24px');
+test('an abandoned Review request while loading does not reopen on Back', async ({ page }) => {
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route(/\/src\/pages\/WorkspacesPage\.tsx(?:\?|$)/, async route => {
+    await held;
+    await route.continue();
+  });
+  await page.goto('/#/workspaces/alpha/board', { waitUntil: 'domcontentloaded' });
+  const menu = await openWorkspaceMenu(page);
+  try {
+    await expect(page.getByRole('region', { name: 'Board', exact: true })).toHaveCount(0);
+    await menu.getByRole('button', { name: 'Review', exact: true }).click();
+    await page.getByRole('link', { name: /Home/ }).click();
+    await expect(page).toHaveURL(/#\/overview$/);
+  } finally {
+    release();
+  }
+  // The person sees Home before going Back.
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole('region', { name: 'Board', exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Review', exact: true })).toHaveCount(0);
+  await expect(page).toHaveURL(/\/alpha\/board$/);
+  await page.goForward();
+  await expect(page).toHaveURL(/#\/overview$/);
 });
+
+test('Connections disables Choose an agent and explains why while the conversation is working', async ({ page }) => {
+  await page.goto('/#/workspaces/alpha/overview');
+  const menu = await openWorkspaceMenu(page);
+  await menu.getByRole('button', { name: 'Connections 2' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Connections' });
+  const choose = dialog.getByRole('button', { name: 'Choose an agent', exact: true });
+  await expect(choose).toBeDisabled();
+  await expect(dialog).toContainText(/Finish or stop/i);
+  await page.keyboard.press('Escape');
+
+  await page.route('**/api/workspace/beta/conversation', route => route.fulfill({
+    contentType: 'text/event-stream',
+    body: `data: ${JSON.stringify({
+      id: 'beta-chat', agent: 'claude', agentName: 'Claude', status: 'ready', commands: null, model: null, memoryTokens: null, entries: [],
+    })}\n\n`,
+  }));
+  await page.goto('/#/workspaces/beta/overview');
+  await (await openWorkspaceMenu(page)).getByRole('button', { name: 'Connections 2' }).click();
+  const readyChoose = page.getByRole('dialog', { name: 'Connections' }).getByRole('button', { name: 'Choose an agent', exact: true });
+  await expect(readyChoose).toBeEnabled();
+  await readyChoose.click();
+  await expect(page).toHaveURL(/\/beta\/chat$/);
+  await expect(page.getByRole('button', { name: 'Start Claude conversation' })).toBeVisible();
+});
+
+test('All work supports search, restoring an archived workspace, Start and Settings', async ({ page }) => {
+  let restored = false;
+  await page.route('**/api/workspaces', route => route.fulfill({ json: restored ? [alpha, beta, { ...old, archivedAt: undefined }] : [alpha, beta, old] }));
+  await page.route('**/api/workspace/old/unarchive', route => {
+    expect(route.request().method()).toBe('POST');
+    restored = true;
+    return route.fulfill({ json: { success: true } });
+  });
+  await page.goto('/#/workspaces/alpha');
+  const work = await openAllWork(page);
+  const search = work.getByRole('searchbox', { name: 'Search workspaces' });
+  await expect(work.getByRole('heading', { name: 'What do you want to get done?' })).toBeFocused();
+  await search.fill('lose text');
+  await expect(work.getByRole('link', { name: 'Documents lose text' })).toBeVisible();
+  await expect(work.getByRole('link', { name: beta.name })).toHaveCount(0);
+  await search.clear();
+  await work.getByRole('button', { name: 'Archived (1)', exact: true }).click();
+  await work.getByRole('button', { name: 'Restore Documents lose text' }).click();
+  await expect(work.getByRole('button', { name: 'Archived (0)', exact: true })).toBeVisible();
+  await work.getByRole('button', { name: 'Active (3)', exact: true }).click();
+  await expect(work.getByRole('link', { name: old.name })).toBeVisible();
+
+  await work.getByRole('textbox', { name: 'New workspace goal' }).fill('Keep the draft after reconnecting');
+  await work.getByRole('button', { name: 'Start', exact: true }).click();
+  await expect(page).toHaveURL(/#\/new$/);
+  await expect(page.getByLabel('What do you want to do?')).toHaveValue('Keep the draft after reconnecting');
+  await (await openGlobalMenu(page)).getByRole('menuitem', { name: 'Settings', exact: true }).click();
+  await expect(page).toHaveURL(/#\/settings$/);
+});
+
+test('All work is addressable and shows one row per workspace with conversation, plan and waiting details', async ({ page }) => {
+  const running = workspace('running', 'Check the Linux build');
+  const draft = workspace('draft', 'Draft the release notes');
+  await page.route('**/api/workspaces', route => route.fulfill({ json: [alpha, beta, running, draft, old] }));
+  for (const [branch, entries] of [
+    ['beta', [{ kind: 'permission', id: 'perm', requestId: 'perm', status: 'waiting' }]],
+    ['running', []],
+  ] as const) {
+    await page.route(`**/api/workspace/${branch}/conversation`, route => route.fulfill({
+      contentType: 'text/event-stream',
+      body: `data: ${JSON.stringify({ id: branch, agent: 'claude', agentName: 'Claude', status: 'working', entries })}\n\n`,
+    }));
+  }
+  await page.route('**/api/workspace/draft/plan', route => route.fulfill({ json: planFile({ steps: [step('Write the first draft')] }) }));
+  await page.addInitScript(key => {
+    sessionStorage.setItem(`contextspace:conversation-drafts:${key}`, JSON.stringify({ unassigned: { text: 'Keep this draft' } }));
+    localStorage.setItem('ctxspace_workspace_places_v1', JSON.stringify([
+      { route: '/workspaces/alpha/board?area=check-recovery&step=test-recovery', openedAt: Date.now() - 60_000 },
+    ]));
+  }, workspaceDraftKeys(draft).current);
+  await page.goto('/#/all-work');
+  const work = allWork(page);
+  await expect(work.getByRole('heading', { name: 'What do you want to get done?' })).toBeFocused();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(workspaceMenu(page)).toHaveCount(0);
+  await expect(work.getByRole('listitem')).toHaveCount(4);
+  const alphaRow = work.getByRole('listitem').filter({ hasText: alpha.name });
+  await expect(alphaRow.getByText('Keep the half-written message', { exact: true })).toBeVisible();
+  await expect(alphaRow.getByText('Question', { exact: true })).toBeVisible();
+  await expect(alphaRow).toContainText('desktop-app, session-server');
+  await expect(alphaRow.locator('time')).toBeVisible();
+  await expect(alphaRow.locator('svg.context-ring')).toBeVisible();
+  const betaRow = work.getByRole('listitem').filter({ hasText: beta.name });
+  await expect(betaRow.getByText('Command request', { exact: true })).toBeVisible();
+  await expect(betaRow.locator('svg.lucide-message-square')).toBeVisible();
+  await expect(work.getByRole('listitem').filter({ hasText: running.name }).getByText('Running', { exact: true })).toBeVisible();
+  const draftRow = work.getByRole('listitem').filter({ hasText: draft.name });
+  await expect(draftRow.getByText('Unsent', { exact: true })).toBeVisible();
+  await expect(draftRow.getByText('Write the first draft', { exact: true })).toBeVisible();
+
+  await work.getByRole('button', { name: 'Sort workspaces' }).click();
+  await page.getByRole('menuitem', { name: 'A–Z' }).click();
+  await expect(work.getByRole('listitem').getByRole('link')).toHaveText([
+    /A calmer first start/, /Check the Linux build/, /Draft the release notes/, /Sessions stop by themselves/,
+  ]);
+  await alphaRow.getByRole('link', { name: alpha.name }).click();
+  await expect(page).toHaveURL(/#\/workspaces\/alpha\/board\?area=/);
+});
+
+test('the footer shows the repo identities when they fit and folds to a disclosure at narrow widths', async ({ page }) => {
+  await page.route('**/api/workspace/alpha/repositories', route => route.fulfill({ json: {
+    repositories: [
+      { name: 'desktop-app', path: alpha.repos[0], editable: true, branch: 'keep-draft', baseBranch: 'main', changedFiles: [] },
+      { name: 'session-server', path: alpha.repos[1], editable: false, branch: 'stable', baseBranch: 'main', changedFiles: [] },
+    ],
+  } }));
+  await page.goto('/#/workspaces/alpha/board');
+  const repos = page.getByRole('button', { name: 'Show repos', exact: true });
+  const identities = repos.getByTestId('footer-repo-identities');
+  await expect(identities).toContainText('desktop-app · keep-draft → main · worktree');
+  await expect(identities).toContainText('session-server · stable → main · read-only');
+  await page.setViewportSize({ width: 420, height: 820 });
+  await expect(repos).toHaveText('2 repos');
+  await repos.click();
+  const list = page.getByRole('list', { name: 'Repositories' });
+  await expect(list.getByRole('listitem')).toHaveCount(2);
+  await expect(list).toContainText('desktop-app · keep-draft → main · worktree');
+  await expect(list).toContainText('session-server · stable → main · read-only');
+  await page.keyboard.press('Escape');
+  await expect(repos).toBeFocused();
+  await page.setViewportSize({ width: 1100, height: 900 });
+  await expect(identities).toBeVisible();
+});
+
+test('Alt J returns to the previous work and its last address', async ({ page }) => {
+  await page.goto('/#/workspaces/alpha/overview');
+  await (await openWorkspaceMenu(page)).getByRole('link', { name: beta.name, exact: true }).click();
+  await expect(page).toHaveURL(/\/beta$/);
+  const skills = (await openWorkspaceMenu(page)).getByRole('link', { name: 'Skills', exact: true })
+    .and(page.locator('[href="#/workspaces/beta/skills"]'));
+  await skills.click();
+  await expect(page).toHaveURL(/\/beta\/skills$/);
+  await expect(workspaceMenu(page).getByRole('link', { name: 'Skills', exact: true })).toHaveAttribute('aria-current', 'page');
+  await page.keyboard.press('Alt+j');
+  await expect(page).toHaveURL(/\/alpha\/overview$/);
+  await expect(page.getByRole('main').getByRole('heading', { name: 'Workspace overview', exact: true })).toBeVisible();
+  await page.keyboard.press('Alt+j');
+  await expect(page).toHaveURL(/\/beta\/skills$/);
+  await openAllWork(page);
+  await page.keyboard.press('Alt+j');
+  await expect(page).toHaveURL(/\/beta\/skills$/);
+  await expect(allWork(page)).toHaveCount(0);
+});
+
+test('the mobile workspace navigation leaves the repository footer usable on the Board and in chat', async ({ page }) => {
+  await page.setViewportSize({ width: 420, height: 800 });
+  await page.goto('/#/workspaces/alpha/board');
+  const rail = page.getByRole('navigation', { name: 'Workspace', exact: true });
+  const footer = page.getByRole('contentinfo');
+  const repos = footer.getByRole('button', { name: 'Show repos' });
+  for (const mode of ['board', 'terminal']) {
+    await page.getByTestId(`view-mode-${mode}`).click();
+    await expect(page.getByRole('region', { name: mode === 'board' ? 'Board' : 'Conversation', exact: true })).toBeVisible();
+    await expect(rail).toBeVisible();
+    await expect(repos).toBeVisible();
+    const box = (await rail.boundingBox())!;
+    expect(box.y + box.height).toBeLessThanOrEqual((await footer.boundingBox())!.y);
+    await repos.click();
+    await expect(page.getByRole('list', { name: 'Repositories' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(repos).toBeFocused();
+  }
+});
+
+for (const width of [420, 960]) {
+  test(`Escape leaves All work while the menu finishes closing at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto('/#/workspaces/alpha/board');
+    const menu = await openWorkspaceMenu(page);
+    // Keep the closing animation in progress until after the key press.
+    await page.addStyleTag({ content: '[data-slot="sheet-popup"][data-closed] { transition-duration: 2s !important; }' });
+    await menu.getByRole('button', { name: 'All work', exact: true }).click();
+    await expect(allWork(page)).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page).toHaveURL(/\/alpha\/board$/);
+    await expect(page.getByRole('button', { name: 'Menu', exact: true })).toBeFocused();
+  });
+}
+
+test('returns focus from All work and Find on desktop', async ({ page }) => {
+  await page.goto('/#/workspaces/alpha');
+  const menu = await openWorkspaceMenu(page);
+  const opener = menu.getByRole('button', { name: 'All work', exact: true });
+  await openAllWork(page);
+  await page.goBack();
+  await expect(opener).toBeFocused();
+  await page.goForward();
+  await expect(allWork(page).getByRole('heading', { name: 'What do you want to get done?' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(opener).toBeFocused();
+  const find = page.getByRole('button', { name: /^Find/ });
+  await expect(find).toHaveCount(1);
+  await expect(page.getByRole('banner').getByRole('button', { name: 'Find', exact: true })).toBeVisible();
+  await find.click();
+  await expect(page.getByRole('dialog', { name: 'Jump to a workspace or page' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(find).toBeFocused();
+});
+
+test('Back from another workspace does not move focus to All work', async ({ page }) => {
+  await page.goto('/#/workspaces/alpha');
+  const menu = await openWorkspaceMenu(page);
+  const opener = menu.getByRole('button', { name: 'All work', exact: true });
+  await openAllWork(page);
+  await page.goBack();
+  await expect(opener).toBeFocused();
+  await menu.getByRole('link', { name: beta.name, exact: true }).click();
+  await expect(page).toHaveURL(/\/workspaces\/beta(\/|$)/);
+  // The workspace page may take focus a moment later, so record every focus move after Back, not only the last.
+  await page.evaluate(() => {
+    const seen: string[] = [];
+    (window as unknown as { __focusSeen: string[] }).__focusSeen = seen;
+    document.addEventListener('focusin', event => seen.push((event.target as HTMLElement).textContent?.trim() ?? ''), true);
+  });
+  await page.goBack();
+  await expect(page).toHaveURL(/\/workspaces\/alpha(\/|$)/);
+  await expect(page.getByRole('region', { name: 'Board', exact: true })).toBeVisible();
+  await page.waitForTimeout(300);
+  expect(await page.evaluate(() => (window as unknown as { __focusSeen: string[] }).__focusSeen)).not.toContain('All work');
+  await expect(opener).not.toBeFocused();
+});
+
+for (const width of [420, 960]) {
+  test(`Browser Forward to All work focuses its heading when the menu sheet is open at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto('/#/workspaces/alpha/board');
+    await openAllWork(page);
+    await page.goBack();
+    await expect(page).toHaveURL(/\/alpha\/board$/);
+    await page.getByRole('button', { name: 'Menu', exact: true }).click();
+    await expect(page.getByRole('dialog', { name: 'Workspace menu' })).toBeVisible();
+    await page.goForward();
+    const work = allWork(page);
+    await expect(work).toBeVisible();
+    await expect(page.getByRole('dialog', { name: 'Workspace menu' })).toHaveCount(0);
+    await expect(work.getByRole('heading', { name: 'What do you want to get done?' })).toBeFocused();
+  });
+}
+
+for (const path of ['/#/all-work', '/#/all-work/', '/#/ALL-WORK']) {
+  test(`All work renders at ${path}`, async ({ page }) => {
+    await page.goto(path);
+    const work = allWork(page);
+    await expect(work).toBeVisible();
+    await expect(work.getByRole('heading', { name: 'What do you want to get done?' })).toBeVisible();
+    await expect(work.getByRole('listitem')).toHaveCount(2);
+  });
+}
+
+test('has no serious accessibility violations in All work', async ({ page }) => {
+  await page.goto('/#/workspaces/alpha/board');
+  await openAllWork(page);
+  const result = await new AxeBuilder({ page }).include('main[aria-label="All work"]')
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag22aa']).analyze();
+  expect(result.violations.filter(({ impact }) => impact === 'serious' || impact === 'critical')).toEqual([]);
+});
+
+async function expectBoardClearsToolbar(page: import('@playwright/test').Page) {
+  const corner = page.getByTestId('board-code-button');
+  const card = page.locator('.react-flow__node').filter({ has: page.getByRole('button', { name: /^Check recovery, next up/ }) });
+  await expect(corner).toBeVisible();
+  await expect(card).toBeVisible();
+  await expect.poll(async () => {
+    const cardBox = await card.boundingBox();
+    const buttonBox = await corner.boundingBox();
+    return Boolean(cardBox && buttonBox && cardBox.y >= buttonBox.y + buttonBox.height);
+  }).toBe(true);
+}
+
+test('the 960 px Board positions the focus card below the Review and Note controls', async ({ page }) => {
+  await page.setViewportSize({ width: 960, height: 900 });
+  await page.goto('/#/overview');
+  await (await openAllWork(page)).getByRole('link', { name: beta.name, exact: true }).click();
+  await expect(page.getByRole('heading', { name: beta.name, exact: true })).toBeVisible();
+  await (await openAllWork(page)).getByRole('link', { name: alpha.name, exact: true }).click();
+  await page.getByTestId('view-mode-board').click();
+  await expectBoardClearsToolbar(page);
+});
+
+const pictures = process.env.WORKSPACE_MENU_PICTURES;
+for (const [width, height, dark] of [[1440, 900, false], [1100, 900, false], [960, 900, true], [420, 820, true]] as const) {
+  test(`captures the workspace menu and All work at ${width}px`, async ({ page }) => {
+    test.skip(!pictures, 'Visual evidence only');
+    await mkdir(pictures!, { recursive: true });
+    await page.setViewportSize({ width, height });
+    await page.addInitScript(([key, mode]) => localStorage.setItem(key, mode), [THEME_STORAGE_KEY, dark ? 'dark' : 'light']);
+    await page.goto('/#/overview');
+    await (await openAllWork(page)).getByRole('link', { name: beta.name, exact: true }).click();
+    await expect(page.getByRole('heading', { name: beta.name, exact: true })).toBeVisible();
+    await (await openAllWork(page)).getByRole('link', { name: alpha.name, exact: true }).click();
+    await page.getByTestId(width === 1100 ? 'view-mode-split' : 'view-mode-board').click();
+    const shot = (state: string) => page.screenshot({ path: `${pictures}/app-${width}-${state}.png`, animations: 'disabled' });
+    if (width <= 960) {
+      await expect(page.getByRole('button', { name: 'Question', exact: true })).toBeVisible();
+      if (width === 960) await expectBoardClearsToolbar(page);
+      await shot('folded');
+    }
+    const menu = await openWorkspaceMenu(page);
+    await expect(menu.getByText('Question', { exact: true })).toBeVisible();
+    await shot('menu');
+    await openAllWork(page);
+    await shot('all-work');
+    await closeAllWork(page);
+  });
+}

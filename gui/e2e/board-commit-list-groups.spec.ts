@@ -268,7 +268,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await setupGroupedBoard(page);
       await page.goto('/#/workspaces/demo/board');
 
-      await page.getByRole('button', { name: /^Review/ }).click();
+      await page.getByRole('region', { name: 'Board', exact: true }).getByRole('button', { name: /^Review/ }).click();
       await expect(win(page)).toBeVisible();
       await modeButton(page, 'Commits').click();
       await expect(modeButton(page, 'Commits')).toHaveAttribute('aria-pressed', 'true');
@@ -523,7 +523,7 @@ test('handles detached HEAD, multi-PR states (OPEN -> MERGED -> CLOSED), and <40
   });
 
   await page.goto('/#/workspaces/demo/board');
-  await page.getByRole('button', { name: /^Review/ }).click();
+  await page.getByRole('region', { name: 'Board', exact: true }).getByRole('button', { name: /^Review/ }).click();
   await expect(win(page)).toBeVisible();
   await modeButton(page, 'Commits').click();
 
@@ -927,7 +927,7 @@ test('keeps PR headings, Not in a pull request yet, open commit, collapsed group
   });
 
   await page.goto('/#/workspaces/demo/board');
-  await page.getByRole('button', { name: /^Review/ }).click();
+  await page.getByRole('region', { name: 'Board', exact: true }).getByRole('button', { name: /^Review/ }).click();
   await expect(win(page)).toBeVisible();
   await modeButton(page, 'Commits').click();
 
@@ -1089,7 +1089,7 @@ test('keeps the last good PRs when a refresh fails, drops a section whose last c
   }));
 
   await page.goto('/#/workspaces/demo/board');
-  await page.getByRole('button', { name: /^Review/ }).click();
+  await page.getByRole('region', { name: 'Board', exact: true }).getByRole('button', { name: /^Review/ }).click();
   await expect(win(page)).toBeVisible();
   await modeButton(page, 'Commits').click();
   await emitFeed(page, 'open');
@@ -1146,7 +1146,7 @@ test('asks again after 5 s then 15 s when the live feed missed the commits event
   });
   await page.clock.install();
   await page.goto('/#/workspaces/demo/board');
-  await page.getByRole('button', { name: /^Review/ }).click();
+  await page.getByRole('region', { name: 'Board', exact: true }).getByRole('button', { name: /^Review/ }).click();
   await expect(win(page)).toBeVisible();
   await modeButton(page, 'Commits').click();
 
@@ -1220,7 +1220,7 @@ test('a pending response that settles before the 5 s fallback is fetched is pick
   }));
   await page.clock.install();
   await page.goto('/#/workspaces/demo/board');
-  await page.getByRole('button', { name: /^Review/ }).click();
+  await page.getByRole('region', { name: 'Board', exact: true }).getByRole('button', { name: /^Review/ }).click();
   await expect(win(page)).toBeVisible();
   await modeButton(page, 'Commits').click();
   const region = commitsRegion(page);

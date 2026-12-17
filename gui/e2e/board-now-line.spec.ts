@@ -122,7 +122,7 @@ async function settled(page: Page, root: string) {
 async function openBoard(page: Page, split: boolean) {
   await page.goto('/#/workspaces/demo/board');
   if (split) {
-    if (await page.getByTestId('view-mode-split').isDisabled()) await page.getByRole('button', { name: /^Collapse/ }).click();
+    if (await page.getByTestId('view-mode-split').isDisabled()) await page.getByRole('button', { name: 'Menu', exact: true }).click();
     await page.getByTestId('view-mode-split').click();
   }
   await expect(page.getByTestId('board-now-line')).toBeVisible();

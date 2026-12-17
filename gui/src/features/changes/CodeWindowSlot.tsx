@@ -1,8 +1,9 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from 'react';
+import { isAllWorkPath } from '../../app/allWorkPath.js';
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { goToWorkspace, parseWorkspacePath } from '../chat/chatRoute.js';
 import { oldAddressToday } from '../workspace-shell/destinations.js';
-import { invalidateReferenceIntent, referenceRequestIsCurrent, openCodeWindow, useCodeWindowRequest, useCodeWindowReopens } from '../workspace-shell/openRequests.js';
+import { acceptCodeWindowRequest, invalidateReferenceIntent, referenceRequestIsCurrent, openCodeWindow, useCodeWindowRequest, useCodeWindowReopens } from '../workspace-shell/openRequests.js';
 import {
   buildReviewHistoryState,
   createReviewToken,
@@ -77,12 +78,17 @@ function isOnReviewEntry(
   return true;
 }
 
-/** The history was walked (Back or Forward) away from the entry: the entry itself is still there, so it stays alive. */
-function didPopAwayFrom(
+/**
+ * The entry itself is still there, so it stays alive, when the history was walked (Back or Forward) away from it, or
+ * when All work covers it: this page can render once more at the All work address before it unmounts, and Back from
+ * All work opens Review again. App retires the entry when All work leaves for somewhere else.
+ */
+function entryStaysAlive(
   live: WindowHistorySnapshot,
   entry: ReviewEntry,
   navigationType: string,
 ): boolean {
+  if (isAllWorkPath(live.target.split(/[?#]/)[0] ?? '')) return true;
   if (navigationType !== 'POP') return false;
   if (entry.idx === null || live.idx === null) return false;
   return live.idx !== entry.idx;
@@ -118,12 +124,23 @@ export function CodeWindowSlot({ ws, cover, sectionProps, showToast, askAI, askI
     goToWorkspace(navigate, workspace, oldLink, { replace: true });
   }, [oldLink, workspace, navigate]);
 
-  // A request from before this page mounted is not asked for again; one made a moment ago (a path pressed in another
-  // workspace's terminal, which navigated here) is.
-  const [shown, setShown] = useState<{ id: number; open: boolean; everOpened: boolean; accepted: typeof request }>(() => ({ id: request && !(request.request.navigated && Date.now() - request.request.at < 3000) ? request.id : 0, open: false, everOpened: false, accepted: null }));
+  const [shown, setShown] = useState<{ id: number; open: boolean; everOpened: boolean; accepted: typeof request }>(() => {
+    // All work unmounts the workspace. Back into the live Review entry needs its last open request.
+    if (request && !request.request.close && navigationType === 'POP' && isActiveReviewEntry(location.state, workspace)) {
+      return { id: request.id, open: true, everOpened: true, accepted: request };
+    }
+    // Otherwise only a recent request that navigated here can open Review on mount.
+    const pending = request && !request.request.close && (request.request.locationKey === locationKey
+      || (request.request.navigated && Date.now() - request.request.at < 3000));
+    return { id: pending ? 0 : request?.id ?? 0, open: false, everOpened: false, accepted: null };
+  });
   if (request && request.id !== shown.id) setShown(referenceRequestIsCurrent(request.request)
     ? { id: request.id, open: !request.request.close, everOpened: shown.everOpened || !request.request.close, accepted: request }
     : { ...shown, id: request.id });
+
+  useEffect(() => {
+    if (shown.accepted) acceptCodeWindowRequest(workspace, shown.accepted.id);
+  }, [shown.accepted, workspace]);
 
   const [backSettledTick, setBackSettledTick] = useState(0);
   const shownRef = useRef(shown);
@@ -247,7 +264,7 @@ export function CodeWindowSlot({ ws, cover, sectionProps, showToast, askAI, askI
 
     if (oldLink) {
       if (reviewEntryRef.current && !isOnReviewEntry(live, reviewEntryRef.current, workspace)) {
-        if (!didPopAwayFrom(live, reviewEntryRef.current, navigationType)) {
+        if (!entryStaysAlive(live, reviewEntryRef.current, navigationType)) {
           retireReviewToken(reviewEntryRef.current.token);
         }
         reviewEntryRef.current = null;
@@ -283,7 +300,7 @@ export function CodeWindowSlot({ ws, cover, sectionProps, showToast, askAI, askI
           setActiveReviewSession({ workspace, token: tracked.token, locationKey: live.key ?? locationKey });
           return;
         }
-        if (!didPopAwayFrom(live, tracked, navigationType)) {
+        if (!entryStaysAlive(live, tracked, navigationType)) {
           retireReviewToken(tracked.token);
         }
         reviewEntryRef.current = null;
@@ -350,7 +367,7 @@ export function CodeWindowSlot({ ws, cover, sectionProps, showToast, askAI, askI
     }
 
     if (reviewEntryRef.current) {
-      if (!didPopAwayFrom(live, reviewEntryRef.current, navigationType)) {
+      if (!entryStaysAlive(live, reviewEntryRef.current, navigationType)) {
         retireReviewToken(reviewEntryRef.current.token);
       }
       reviewEntryRef.current = null;

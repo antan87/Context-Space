@@ -2,8 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { DESTINATIONS, OLD_WORKSPACE_ADDRESSES, SECTION_LABELS, knowledgeRedirect, oldAddressToday, parseSection, railSectionsFor, visibleSection } from './destinations.js';
 
 describe('the layout migration', () => {
-  it('keeps every final home off in slice 1a', () => {
-    expect(Object.values(DESTINATIONS).every(({ live }) => !live)).toBe(true);
+  it('enables the homes delivered by the workspace menu and All work', () => {
+    expect(Object.entries(DESTINATIONS).filter(([, entry]) => entry.live).map(([id]) => id)).toEqual([
+      'chat', 'overview', 'documents', 'skills', 'workspaceList', 'globalTools', 'start',
+      'archived', 'notifications', 'newConversation',
+    ]);
   });
 
   it('records the final destination and the current behavior of all seven old addresses', () => {

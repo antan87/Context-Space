@@ -149,7 +149,7 @@ async function stepIn(page: Page, split: boolean, openFold = true) {
   await page.goto('/#/workspaces/demo/board');
   if (split) {
     // On a laptop window the sidebar gives its room up to the rail, which is what Split needs
-    if (await page.getByTestId('view-mode-split').isDisabled()) await page.getByRole('button', { name: /^Collapse/ }).click();
+    if (await page.getByTestId('view-mode-split').isDisabled()) await page.getByRole('button', { name: 'Menu', exact: true }).click();
     await page.getByTestId('view-mode-split').click();
   }
   // the overview is drawn for the width it has once the panels have settled; a click before that scrolls the stage to reach the card

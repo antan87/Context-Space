@@ -138,7 +138,7 @@ async function setup(page: Page, size: { width: number; height: number }, split 
   await extraRoutes?.();
   await page.goto('/#/workspaces/demo/board');
   const mode = page.getByTestId(split ? 'view-mode-split' : 'view-mode-board');
-  if (split && await mode.isDisabled()) await page.getByRole('button', { name: /^Collapse/ }).click();
+  if (split && await mode.isDisabled()) await page.getByRole('button', { name: 'Menu', exact: true }).click();
   await mode.click();
   await stepIntoArea(page, /lives in a database/);
 }

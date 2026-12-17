@@ -1,3 +1,4 @@
+import { allWork, openAllWork, openGlobalMenu, openWorkspaceMenu } from './workspaceMenu';
 import { test, expect, chooseTerminal } from './fixtures';
 import type { Page } from '@playwright/test';
 import { board, minutesAgo, PING, stepIntoArea, STREAM_HEAD, workspace, workspaceNav, showStoryCard } from './boardHelpers';
@@ -427,11 +428,8 @@ test('preserves drafts across close/reopen, ignores late responses after close, 
   await expect(panel.getByLabel('Commit message')).toHaveValue('wip: preserve draft');
 
   // Switch workspaces with Review open -> closed in old, closed in new, Back does NOT reopen Review in old
-  const sidebar = page.locator('aside.context-sidebar');
-  if (!(await sidebar.isVisible())) {
-    await page.getByRole('button', { name: /Show workspaces/ }).click();
-  }
-  await sidebar.getByRole('link', { name: /Beta workspace|\bbeta\b/i }).first().click();
+  const menu = await openWorkspaceMenu(page);
+  await menu.getByRole('link', { name: /Beta workspace|\bbeta\b/i }).first().click();
   await expect(page).toHaveURL(/#\/workspaces\/beta(?:\/|$)/);
   await expect(reviewRegion(page)).toHaveCount(0);
 
@@ -533,7 +531,7 @@ test('Ask AI under 1000 px lands in chat with Review closed and Back returns to 
   await expect(win).toBeHidden();
 });
 
-test('leaving Review by Terminal button, Ctrl+3, or rail link closes Review and retires its history entry', async ({ page }) => {
+test('leaving Review by Terminal button, Ctrl+3, or a global destination retires its history entry', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await routeReviewWorkspace(page);
   await page.goto('/#/workspaces/demo/overview');
@@ -570,15 +568,23 @@ test('leaving Review by Terminal button, Ctrl+3, or rail link closes Review and 
   await page.goBack();
   await expect(page).toHaveURL(/#\/workspaces\/demo\/board$/);
 
-  // 3) Left rail link while Review is open
+  // 3) All work preserves Review on Back. Choosing a global destination leaves it.
   await page.getByTestId('board-code-button').click();
   await expect(win).toBeVisible();
-  await page.getByRole('complementary').getByRole('link', { name: /Skills & agents/ }).click();
+  await openAllWork(page);
+  await expect(win).toBeHidden();
+  await page.goBack();
+  await expect(win).toBeVisible();
+  await (await openGlobalMenu(page)).getByRole('menuitem', { name: 'Skills & agents' }).click();
   await expect(page).toHaveURL(/#\/skills$/);
   await expect(win).toBeHidden();
   await page.goBack();
+  await expect(allWork(page)).toBeVisible();
+  await page.goBack();
   await expect(page).toHaveURL(/#\/workspaces\/demo\/board$/);
   await expect(win).toBeHidden();
+  await page.goForward();
+  await expect(allWork(page)).toBeVisible();
   await page.goForward();
   await expect(page).toHaveURL(/#\/skills$/);
 });

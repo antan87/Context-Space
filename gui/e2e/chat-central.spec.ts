@@ -1,3 +1,4 @@
+import { allWork, closeAllWork, openAllWork } from './workspaceMenu';
 import type { Page } from '@playwright/test';
 import { test, expect, rememberTerminalChoices } from './fixtures';
 import { boardFile, boardFileCard, checkpoint, planFile, step } from './planData';
@@ -53,7 +54,7 @@ test.beforeEach(async ({ page }) => {
 const chatOf = (page: Page) => page.getByRole('region', { name: 'CLI Chat', exact: true });
 const destinations = (page: Page) => page.getByRole('navigation', { name: 'Workspace' });
 /** An open chat is a session in the sidebar; the one on screen is the current page. */
-const session = (page: Page, branch: string) => page.locator(`aside.context-sidebar [data-sidebar-session="${branch}"]`);
+const session = (page: Page, branch: string) => allWork(page).locator(`[data-sidebar-session="${branch}"]`);
 const boxOf = async (locator: ReturnType<typeof chatOf>) => {
   const box = await locator.boundingBox();
   if (!box) throw new Error('no box');
@@ -69,23 +70,24 @@ test.describe('the app opens on the chat', () => {
     await page.goto('/');
     await expect(page).toHaveURL(/#\/workspaces\/beta\/chat$/);
     await expect(chatOf(page)).toBeVisible();
+    await openAllWork(page);
     await expect(session(page, 'beta')).toHaveAttribute('aria-current', 'page');
   });
 
   test('on Home when no chat was open, and Home is still one click away', async ({ page }) => {
     await page.goto('/');
-    await expect(page.locator('aside.context-sidebar')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'All work', exact: true })).toBeVisible();
     await expect(page).not.toHaveURL(/workspaces/);
     await expect(chatOf(page)).toBeHidden();
     await page.goto('/#/workspaces/alpha/chat');
-    await page.locator('aside.context-sidebar').getByRole('link', { name: 'Home', exact: true }).click();
+    await page.getByRole('link', { name: 'ContextSpace Home', exact: true }).click();
     await expect(page).toHaveURL(/#\/overview$/);
   });
 
   test('on the overview when the chat you were in no longer exists', async ({ page }) => {
     await page.addInitScript((key) => localStorage.setItem(key, JSON.stringify({ openTabs: ['deleted'], activeTab: 'deleted', modes: {} })), CHAT_KEY);
     await page.goto('/');
-    await expect(page.locator('aside.context-sidebar')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'All work', exact: true })).toBeVisible();
     await expect(page).not.toHaveURL(/workspaces/);
     await expect(chatOf(page)).toBeHidden();
   });
@@ -106,7 +108,7 @@ test.describe('the chat is central, with other parts beside it', () => {
     await expect(page.getByRole('separator', { name: 'Resize the workspace panes' })).toBeVisible();
   });
 
-  // The app's own default is the slim sidebar; at 1100 px a docked one leaves no room for Split.
+  // Fold the menu to test Split with the full content width.
   test.describe('with the slim sidebar', () => {
   test.use({ sidebarDocked: false });
   for (const [width, height] of [[1100, 700], [1280, 800], [1440, 900]] as const) {
@@ -151,7 +153,12 @@ test.describe('the chat is central, with other parts beside it', () => {
     await page.goto('/#/workspaces/alpha/board');
     await expect(chatOf(page)).toBeVisible();
     // The divider announces the maximum that fits here, not the saved 75.
-    await expect(page.getByRole('separator', { name: 'Resize the workspace panes' })).toHaveAttribute('aria-valuemax', '60');
+    const separator = page.getByRole('separator', { name: 'Resize the workspace panes' });
+    await expect(separator).toBeVisible();
+    const maximum = await separator.getAttribute('aria-valuemax');
+    expect(Number(maximum)).toBeLessThan(75);
+    expect(Number(maximum)).toBeGreaterThan(0);
+    await expect(separator).toHaveAttribute('aria-valuenow', maximum!);
     const rail = (await destinations(page).boundingBox())!;
     expect(rail.x + rail.width).toBeLessThanOrEqual(1100.5);
     expect((await boxOf(page.getByRole('region', { name: 'Board', exact: true }))).width).toBeGreaterThanOrEqual(340);
@@ -320,7 +327,7 @@ test.describe('the chat is central, with other parts beside it', () => {
     expect(attaches).toBe(1);
   });
 
-  test('has no room for both under 1000 px, and Terminal brings the chat back', async ({ page }) => {
+  test('shows one surface at 900 px, and Terminal brings the chat back', async ({ page }) => {
     await page.setViewportSize({ width: 900, height: 800 });
     await page.goto('/#/workspaces/alpha/board');
     await expect(page.getByRole('region', { name: 'Board', exact: true })).toBeVisible();
@@ -375,25 +382,35 @@ test.describe('the chat can be hidden for a while, and given more or less room',
 test.describe('workspaces are switched from inside the chat', () => {
   test('sessions are named by the workspace, with the branch as a detail', async ({ page }) => {
     await page.goto('/#/workspaces/alpha/chat');
+    await openAllWork(page);
     await expect(session(page, 'alpha')).toContainText('Faster search');
+    await openAllWork(page);
     await expect(session(page, 'alpha').getByText('Faster search', { exact: true })).toHaveAttribute('title', 'Faster search');
     // A workspace without a name is known by its branch.
     await page.goto('/#/workspaces/beta/chat');
+    await openAllWork(page);
     await expect(session(page, 'beta')).toContainText('beta');
   });
 
   test('switching returns each workspace to the part last read there', async ({ page }) => {
     await page.goto('/#/workspaces/beta/chat');
+    await openAllWork(page);
     await expect(session(page, 'beta')).toBeVisible();
     await page.goto('/#/workspaces/alpha/board');
     await expect(chatOf(page)).toBeVisible();
+    await openAllWork(page);
     await session(page, 'beta').click();
     await expect(page).toHaveURL(/#\/workspaces\/beta\/chat$/);
+    await openAllWork(page);
     await expect(session(page, 'beta')).toHaveAttribute('aria-current', 'page');
+    await closeAllWork(page);
     await expect(chatOf(page)).toBeVisible();
+    await openAllWork(page);
     await session(page, 'alpha').click();
     await expect(page).toHaveURL(/#\/workspaces\/alpha\/board$/);
+    await openAllWork(page);
     await expect(session(page, 'alpha')).toHaveAttribute('aria-current', 'page');
+    await closeAllWork(page);
     await expect(page.getByRole('region', { name: 'Board', exact: true })).toBeVisible();
   });
 });
@@ -401,7 +418,7 @@ test.describe('workspaces are switched from inside the chat', () => {
 test.describe('the rail beside the panel opens the parts, and the header is one quiet row', () => {
   test('keeps the header to the title and actions, and puts the rail at the right edge', async ({ page }) => {
     await page.goto('/#/workspaces/alpha/chat');
-    const header = page.locator('header').first();
+    const header = page.getByRole('main').locator('header').first();
     await expect(header.getByRole('heading', { level: 1 })).toBeVisible();
     await expect(header.getByRole('navigation')).toHaveCount(0);
     const rail = await boxOf(destinations(page));

@@ -123,7 +123,7 @@ test('opens the AI group when an artifact search matches a skill', async ({ page
 
 test('Jump to finds one Skill under For the AI and opens it in the reader', async ({ page }) => {
   await page.goto('/#/workspaces/demo/documents');
-  await expect(page.locator('[data-sidebar-jump]').first()).toBeVisible();
+  await expect(page.locator('header').first().getByRole('button', { name: 'Find', exact: true })).toBeVisible();
   await page.keyboard.press('Control+k');
   const dialog = page.getByRole('dialog', { name: 'Jump to a workspace or page' });
   const result = dialog.getByRole('group', { name: 'For the AI' }).getByRole('option', { name: /Explain on the Board.*Skill/ });
@@ -193,7 +193,7 @@ test('removes a deleted repo artifact after the Board regains window focus', asy
 
 test('names the Jump to group Artifacts and shows the Plan description with its filename on hover', async ({ page }) => {
   await page.goto('/#/workspaces/demo/board');
-  await expect(page.locator('[data-sidebar-jump]').first()).toBeVisible();
+  await expect(page.locator('header').first().getByRole('button', { name: 'Find', exact: true })).toBeVisible();
   await page.keyboard.press('Control+k');
   const dialog = page.getByRole('dialog', { name: 'Jump to a workspace or page' });
   await dialog.getByRole('combobox').fill('PLAN');

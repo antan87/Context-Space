@@ -1,86 +1,55 @@
-import { useState, useMemo, useEffect, useCallback, useId, useRef, type CSSProperties, type ReactNode } from 'react';
-import {
-  Menu as MenuIcon,
-  Boxes,
-  Settings as SettingsIcon,
-  BookOpen,
-  Plus,
-  Sun,
-  Moon,
-  Search,
-  ChevronDown,
-  ArrowUpDown,
-  Check,
-  Activity,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Pin,
-  PinOff,
-  RefreshCw,
-  type LucideIcon,
-} from 'lucide-react';
-import {
-  Button, IconButton, Menu, MenuItem, MenuPopup, MenuTrigger, Sheet, SheetPopup, SheetTitle, SheetTrigger,
-  Tooltip, TooltipPopup, TooltipTrigger, useIsMobile, useMediaQuery,
-} from '../design/index.js';
+import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react';
+import { Link, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
+import { useQueries, useQuery } from '@tanstack/react-query';
+import { ArrowLeft, Cable, FileDiff, FolderOpen, House, ListChecks, MessageSquare, PanelLeft, Plus, Search, X, Zap } from 'lucide-react';
+import { Button, ContextRing, Dialog, DialogClose, DialogPopup, DialogTitle, IconButton, Sheet, SheetClose, SheetPopup, SheetTitle, useMediaQuery } from '../design/index.js';
 import { ContextSpaceIcon } from '../components/icons/ContextSpaceIcon.js';
-import { Link, NavLink, useLocation } from 'react-router-dom';
-import { cn } from '../lib/utils.js';
-import { useClockTick } from '../lib/useClockTick.js';
-import { BRAND_NAME, GITHUB_REPO_URL } from '../brand.js';
-import { ARTIFACTS_LABEL, HOME_LABEL } from '../features/workspace-shell/destinations.js';
-import { usePlanFile } from '../features/plan/planFile.js';
-import { workspaceStatusLine } from '../features/overview/workspaceCards.js';
-import { workspaceTitle } from '../features/overview/workspaceTitle.js';
-import type { WorktreeTitleOverride } from '../features/worktrees/worktreeStore.js';
-import { QuickSwitch, QuickSwitchField } from './QuickSwitch.js';
+import { BRAND_NAME } from '../brand.js';
+import { useConversationMenuState } from './useConversationMenuState.js';
+import { AllWork } from './AllWork.js';
+import { ALL_WORK_PATH, isAllWorkPath } from './allWorkPath.js';
+import { isActiveReviewEntry, readReviewMarker, retireReviewToken } from '../features/changes/reviewHistory.js';
+import { QuickSwitch } from './QuickSwitch.js';
 import { openQuickSwitch } from './quickSwitchEvents.js';
-import { useTheme, COLOR_THEMES } from './ThemeProvider.js';
+import { SidebarResizeHandle } from './SidebarResizeHandle.js';
+import { isTypingTarget } from './typingTarget.js';
+import { recentWorkspaces } from './workspaceList.js';
+import { workspaceTitle } from '../features/overview/workspaceTitle.js';
+import { useNeedsYou, useWorkspaceQuestionStatus } from '../features/overview/needsYou.js';
+import { useChatAttention, useWindowAttentive } from '../features/chat/useChatAttention.js';
+import { useLiveSessions } from '../features/chat/useLiveSessions.js';
 import { useFloatingChat } from '../features/chat/floatingChatStore.js';
 import { activityNotes, useSessionActivity } from '../features/chat/sessionActivity.js';
-import { ActivityDots } from '../features/chat/ActivityDots.js';
-import { cycleKeysLabel, isApplePlatform, sessionModifierName } from '../features/workspace-shell/sessionShortcuts.js';
-import { sessionInitials } from '../features/workspace-shell/sessionInitials.js';
-import { focusSessionLink, sessionToFocusAfterClose } from '../features/workspace-shell/sessionFocus.js';
-import { chatPath, parseWorkspacePath } from '../features/chat/chatRoute.js';
+import { chatPath, dockNavigationState, markChatEntryUnpinned, parseWorkspacePath } from '../features/chat/chatRoute.js';
+import { conversationPath, readConversationSnapshot, useConversationView } from '../features/chat/useConversationView.js';
+import { useConversationAgents } from '../features/chat/useConversationAgents.js';
 import { workspacePlaceStatus, workspaceSwitchPath, type WorkspacePlaces } from '../features/workspace-shell/workspacePlaces.js';
-import { useChatAttention, useWindowAttentive } from '../features/chat/useChatAttention.js';
-import { shouldReadThreads, type ThreadSummary } from '../features/chat/chatThreads.js';
-import { useChatThreads } from '../features/chat/useChatThreads.js';
-import { useNeedsYou, useWorkspaceQuestionStatus } from '../features/overview/needsYou.js';
-import { useLiveSessions } from '../features/chat/useLiveSessions.js';
-import { liveText, type LiveSessions } from '../features/chat/liveSessions.js';
-import { LiveDot } from '../features/chat/LiveMarker.js';
-import type { Feature, WorkspaceStatus } from '../types.js';
-import { RepositoriesPanel, RepositoriesToggle } from './WorkspaceRepositories.js';
-import { SidebarResizeHandle } from './SidebarResizeHandle.js';
-import { hasUnpreparedRepo } from '../features/worktrees/normalizeWorktrees.js';
-import { normalizeWorktreeGroups } from '../features/worktrees/normalizeWorktrees.js';
-import { hasBranchDrift } from '../features/worktrees/branchDrift.js';
-import { PrepareRepoDialog } from '../features/worktrees/PrepareRepoDialog.js';
-import { useWorkspaceRepositories } from '../lib/api/queries.js';
-import { useWorktreeNavigationState } from '../features/worktrees/worktreeStore.js';
-import { useSidebarWidth } from '../features/worktrees/sidebarWidth.js';
-import { isArchivedWorkspace, sortWorkspaces, workspacesForList, type WorkspaceSortOption } from './workspaceList.js';
-import { isTypingTarget } from './typingTarget.js';
+import { ARTIFACTS_LABEL, parseSection, visibleSection, workspaceMenuPath } from '../features/workspace-shell/destinations.js';
+import { focusReturnTarget } from '../features/workspace-shell/navigationContract.js';
 import { isCodeWindowOpen } from '../features/workspace-shell/codeWindowOpen.js';
+import { closeCodeWindow, dropUnacceptedCodeWindowRequest, openCodeWindow, useCodeWindowOpen } from '../features/workspace-shell/openRequests.js';
+import { usePlanFile } from '../features/plan/planFile.js';
+import { workspacePlanProgress } from '../features/plan/planLabels.js';
+import { focusOf } from '../features/plan/focus.js';
+import { cleanDocumentCatalog, documentCatalogKey } from '../features/documents/documentsCatalog.js';
+import { normalizeWorktreeGroups, hasUnpreparedRepo } from '../features/worktrees/normalizeWorktrees.js';
+import { hasBranchDrift } from '../features/worktrees/branchDrift.js';
+import { FooterRepositories } from '../features/worktrees/FooterRepositories.js';
+import { clampSidebarWidth, useSidebarWidth } from '../features/worktrees/sidebarWidth.js';
+import type { WorktreeTitleOverride } from '../features/worktrees/worktreeStore.js';
+import { useWorkspaceRepositories } from '../lib/api/queries.js';
+import { apiFetch } from '../lib/api/client.js';
+import { useClockTick } from '../lib/useClockTick.js';
+import { cn } from '../lib/utils.js';
+import type { ConversationSnapshot } from '../../../src/agent/conversation-types.js';
+import type { Feature, WorkspaceStatus } from '../types.js';
 
 const NO_PLACES: WorkspacePlaces = new Map();
-
-interface NavItem {
-  label: string;
-  description: string;
-  to: string;
-  icon: LucideIcon;
-  match: (p: string) => boolean;
-}
-
-const SETUP_ITEMS: NavItem[] = [
-  { label: 'Skills & agents', description: 'Assistant instructions and defaults', to: '/skills', icon: Boxes, match: (p) => p.startsWith('/skills') || p.startsWith('/agents') },
-];
-
-/** Whatever is open as a modal that `z` must not act behind: a native dialog (Jump to), an expanded view (aria-modal), a Base UI dialog or alert dialog popup, or any sheet popup. The sidebar's own sheet matches too; the `z` handler skips this check while that sheet is open, since `z` closes it. */
-const OPEN_MODAL = 'dialog[open], [aria-modal="true"], [data-slot$="dialog-popup"], [data-slot="sheet-popup"]';
+const NO_WORKSPACES: Feature[] = [];
+// The workspace sheet stays mounted for its exit animation after All work takes focus.
+const OPEN_MODAL = 'dialog[open], [data-slot$="dialog-popup"], [data-slot="sheet-popup"]:not([data-closed]), [data-slot="menu-popup"], [data-slot="popover-popup"]';
+const ROW = 'flex min-h-8 w-full items-center gap-2 rounded-md px-2 py-1 text-left text-[length:var(--type-ui-size)] hover:bg-accent aria-[current=page]:bg-primary/10 aria-[current=page]:font-semibold aria-[current=page]:text-primary';
+const META = 'text-xs text-muted-foreground';
 
 export interface AppSidebarProps {
   appVersion: string;
@@ -88,844 +57,417 @@ export interface AppSidebarProps {
   workspaceStatuses?: Record<string, WorkspaceStatus>;
   places?: WorkspacePlaces;
   workspacesLoading?: boolean;
-  activeWsId?: string | null;
-  /** Told when a workspace is chosen, so the sheet can close. The links go to their own addresses; this does not navigate. */
-  onSelectWorkspace?: (id: string) => void;
-  /** Checks for a new version on request; updates never install without confirmation. */
   onCheckForUpdates?: () => void;
   checkingForUpdates?: boolean;
-  /** The update dot with its popover, shown beside the version while a new version waits. */
   updateNotice?: ReactNode;
-  /** The update failed: the phone's menu button names it and shows the warning colour. */
   updateFailed?: boolean;
   initialSearch?: string;
   customTitles?: Record<string, WorktreeTitleOverride>;
-  /** The content is already inside the phone's own sheet: the full list, with no rail, no pin and no `z`. */
-  inSheet?: boolean;
+  onRestore?: (branch: string) => Promise<void>;
 }
 
-/** A labelled card action: 24 px tall, 12 px words (the `xs` size is 11 px). */
-const CARD_ACTION = 'text-xs font-normal';
-const PINNED_HINT = 'Kept at the top while you work in it. Alt+↑/↓ moves between these.';
-const UNPIN_HINT = 'Stop keeping it at the top. Nothing is closed or stopped.';
+function subscribeViewportResize(onResize: () => void) {
+  window.addEventListener('resize', onResize);
+  return () => window.removeEventListener('resize', onResize);
+}
 
-function SidebarWorkspaceCard({ workspace, title, selected, to, tab, shortcut, thread, live, questions, question, changed,
-  onSelect, onResume, onUnpin, onKeyDown, children }: {
-  workspace: Feature;
-  title: string;
-  selected: boolean;
-  to: string;
-  tab?: string;
-  shortcut?: string;
-  thread?: ThreadSummary;
-  live?: LiveSessions;
-  questions: number;
-  question?: string;
-  changed: number;
-  onSelect: () => void;
-  onResume: () => void;
-  onUnpin?: () => void;
-  onKeyDown?: (event: React.KeyboardEvent) => void;
-  children?: ReactNode;
+function isVisible(element: HTMLElement) {
+  return element.isConnected && element.getClientRects().length > 0 && !element.closest('[inert]');
+}
+
+function OtherWorkLink({ workspace, snapshot, title, to, fallback, tab, activity, onSelect }: {
+  workspace: Feature; snapshot?: ConversationSnapshot | null; title: string; to: string; fallback: string; tab?: string; activity: string; onSelect: () => void;
 }) {
-  const id = useId();
-  const card = useRef<HTMLDivElement>(null);
-  const [shown, setShown] = useState(false);
-  useEffect(() => {
-    const element = card.current;
-    if (!element || shown || workspace.archivedAt) return;
-    const observer = new IntersectionObserver(entries => {
-      if (entries.some(entry => entry.isIntersecting)) {
-        setShown(true);
-        observer.disconnect();
-      }
-    });
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [shown, workspace.archivedAt]);
-  const plan = usePlanFile(workspace.archivedAt ? null : workspace.branchName,
-    selected || tab ? 'live' : shown ? 'first-show' : 'cache-only');
-  const status = workspaceStatusLine(plan.data, { error: plan.isError, questions, question, live, chatOpen: Boolean(tab) });
-  const { branchName, repos, archivedAt } = workspace;
-  const repoCount = `${repos.length} ${repos.length === 1 ? 'repo' : 'repos'}`;
-  const detail = [branchName, repoCount, ...repos, shortcut].filter(Boolean).join(' · ');
-  return (
-    <div ref={card} className={cn('group relative rounded-card border bg-card px-2.5 py-2 text-xs hover:border-border-hover',
-      selected ? 'border-primary bg-primary/10' : 'border-border')}>
-      <Tooltip>
-        <TooltipTrigger render={<Link to={to} onClick={onSelect} onKeyDown={onKeyDown}
-          data-sidebar-workspace={branchName} data-sidebar-session={tab} aria-label={title} aria-describedby={tab ? `${id} ${id}-pin` : id}
-          aria-keyshortcuts={tab ? 'Delete' : undefined} aria-current={selected ? 'page' : undefined}
-          className="block rounded-sm focus-visible:outline-2 focus-visible:outline-ring" />}>
-          <span className="flex min-w-0 items-center gap-1.5">
-            {live && <LiveDot state={live.state} className={live.state === 'working' || live.state === 'idle' ? 'bg-running!' : undefined} />}
-            <span className="min-w-0 line-clamp-2 wrap-anywhere text-sm font-semibold" title={title}>{title}</span>
-            {tab && <span id={`${id}-pin`} role="img" aria-label={PINNED_HINT} title={PINNED_HINT} className="inline-flex shrink-0 text-muted-foreground"><Pin size={12} aria-hidden="true" /></span>}
-          </span>
-          <span id={id} className="block">
-            <span className={cn('block text-muted-foreground', question && 'truncate')} title={question && status}>{archivedAt ? 'Archived' : status.split(/\r?\n/, 1)[0]}</span>
-            {tab ? (
-              <span className="block truncate text-muted-foreground" title={thread?.fullGoal || repoCount}>{thread?.goal || repoCount}</span>
-            ) : (
-              <span className="sr-only">{title !== branchName && `${branchName} · `}{repoCount}</span>
-            )}
-            {changed > 0 && <span className="block text-warning-foreground">{changed} {changed === 1 ? 'file' : 'files'} to review</span>}
-          </span>
-        </TooltipTrigger>
-        <TooltipPopup side="right" className="max-w-64 wrap-anywhere">{detail}</TooltipPopup>
-      </Tooltip>
-      {/* The bottom padding (8 px) and a status line (at least 16 px) keep the overlay clear of the title. */}
-      {(!archivedAt || onUnpin || children) && <div className={cn('flex h-6 items-center gap-1.5',
-        selected ? 'mt-1.5' : [
-          'absolute inset-x-0 bottom-0 rounded-b-card bg-card px-2.5 pointer-events-none opacity-0',
-          'group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100',
-          '[@media(hover:none)]:static [@media(hover:none)]:mt-1.5 [@media(hover:none)]:px-0 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100',
-        ])}>
-        {!archivedAt && <Button size="xs" variant="outline" className={CARD_ACTION} aria-label={`Resume chat for ${title}`} title="Resume chat: open this workspace's AI session" onClick={onResume}>
-          Resume chat
-        </Button>}
-        {onUnpin && <Button size="xs" variant="outline" className={CARD_ACTION} aria-label={`Unpin ${title}`} title={UNPIN_HINT} onClick={onUnpin}>
-          Unpin
-        </Button>}
-        {children && <span className="ml-auto inline-flex">{children}</span>}
-      </div>}
-    </div>
-  );
+  const conversation = useConversationMenuState(workspace, snapshot);
+  return <Link to={to} onClick={onSelect} data-sidebar-session={tab} aria-description={activity || undefined} aria-label={title} className={cn(ROW, 'block')}>
+    <span className="block truncate font-medium" title={title}>{title}</span>
+    <span className={cn('block truncate', conversation.waiting ? 'text-xs text-warning-foreground' : META)}>
+      {conversation.status ?? fallback}
+    </span>
+  </Link>;
 }
 
-function SidebarContents({
-  appVersion,
-  workspaces = [],
-  workspaceStatuses = {},
-  places = NO_PLACES,
-  workspacesLoading = false,
-  activeWsId = null,
-  onSelectWorkspace,
-  onCheckForUpdates,
-  checkingForUpdates = false,
-  updateNotice,
-  initialSearch = '',
-  customTitles,
-  inSheet = false,
-}: AppSidebarProps) {
-  const { pathname } = useLocation();
-  const titleOf = (workspace: Feature) => workspaceTitle(workspace, customTitles?.[workspace.branchName]?.title);
-  const { theme, setTheme, colorTheme, setColorTheme } = useTheme();
-  const { openTabs, removeTab, openConversation } = useFloatingChat();
-  const apple = useMemo(() => isApplePlatform(), []);
-  const modifierName = sessionModifierName(apple);
-
-  const currentWsId = parseWorkspacePath(pathname)?.workspace ?? activeWsId;
-  const getSwitchRoute = (workspace: Pick<Feature, 'branchName' | 'archivedAt'>) => workspaceSwitchPath(workspace, pathname, places);
-  const isWorkspaceRoute = Boolean(currentWsId);
-
-  const activeWorkspace = useMemo(() => {
-    if (!currentWsId) return null;
-    return workspaces.find((w) => w.branchName === currentWsId || w.id === currentWsId) || null;
-  }, [workspaces, currentWsId]);
-
-  // The active workspace's repositories are folded away until asked for. Nothing opens them by itself: when one needs
-  // preparing for editing, the icon says so with a dot.
-  const [repositoriesOpen, setRepositoriesOpen] = useState(false);
-  const activeBranch = activeWorkspace?.branchName;
-  useEffect(() => { setRepositoriesOpen(false); }, [activeBranch]);
-
-  // Unpinning from the list hands keyboard focus to the neighbouring pinned workspace.
-  const unpinWorkspace = useCallback((branchName: string) => {
-    const next = sessionToFocusAfterClose(openTabs, branchName);
-    if (activeWorkspace?.branchName === branchName || activeWorkspace?.id === branchName) {
-      setRepositoriesOpen(false);
-    }
-    removeTab(branchName);
-    requestAnimationFrame(() => {
-      if (next && focusSessionLink(next)) return;
-      document.querySelector<HTMLElement>(`[data-sidebar-workspace="${CSS.escape(branchName)}"]`)?.focus();
-    });
-  }, [openTabs, removeTab, activeWorkspace?.branchName, activeWorkspace?.id]);
-  const unpinOnDelete = useCallback((event: React.KeyboardEvent, branchName: string) => {
-    if (event.key !== 'Delete') return;
-    event.preventDefault();
-    unpinWorkspace(branchName);
-  }, [unpinWorkspace]);
-  // Where a CLI is running, for the markers and status lines.
-  const { live: liveSessions, assistants: liveAssistants, now: liveNow } = useLiveSessions();
-  const assistantInWorkspace = ({ branchName, id }: Feature) => liveAssistants.get(branchName) ?? liveAssistants.get(id);
-  const workspacesWithAi = workspaces.filter(assistantInWorkspace).length;
-  // What the browser's terminals report that the server cannot: stopped or disconnected, and output nobody has seen.
+/** The window chrome owns navigation. The workspace content stays mounted as the menu opens or folds. */
+export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((allWorkPage: ReactNode) => ReactNode) }) {
+  const { children, workspaces = NO_WORKSPACES, workspaceStatuses, places = NO_PLACES, customTitles } = props;
+  const { pathname, search, hash, key, state } = useLocation();
+  const allWork = isAllWorkPath(pathname);
+  const allWorkFrom = allWork && typeof state?.allWorkFrom === 'string' ? state.allWorkFrom as string : undefined;
+  const allWorkFromKey = allWork && typeof state?.allWorkFromKey === 'string' ? state.allWorkFromKey as string : undefined;
+  const navigate = useNavigate();
+  const navigationType = useNavigationType();
+  const route = parseWorkspacePath(pathname);
+  const workspace = workspaces.find(entry => entry.branchName === route?.workspace || entry.id === route?.workspace);
+  const branch = workspace?.branchName;
+  const archived = Boolean(workspace?.archivedAt);
+  const section = visibleSection(parseSection(route?.section), archived);
+  const titleOf = (entry: Feature) => workspaceTitle(entry, customTitles?.[entry.branchName]?.title);
+  const title = workspace && titleOf(workspace);
+  const { openTabs, modes, setMode, reveal } = useFloatingChat();
   const activity = useSessionActivity();
-  // What each AI is waiting for: the first line of its question, until it is answered.
-  const { open: openQuestions } = useChatAttention();
-  const questions = useMemo(() => new Map(openQuestions.map((request) => [request.workspaceId, request.message.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? ''] as const)), [openQuestions]);
-  // Home and the sidebar share the question summary and the live chat fallback.
-  const windowAttentive = useWindowAttentive();
-  const activeIds = useMemo(() => workspaces.filter((workspace) => !workspace.archivedAt).map((workspace) => workspace.branchName), [workspaces]);
-  const needs = useNeedsYou(activeIds, { enabled: windowAttentive });
-  const questionStatus = useWorkspaceQuestionStatus(needs.data?.workspaces, openQuestions);
+  const attentive = useWindowAttentive();
+  const { open: questions } = useChatAttention();
+  const activeIds = useMemo(() => workspaces.filter(entry => !entry.archivedAt).map(entry => entry.branchName), [workspaces]);
+  const needs = useNeedsYou(activeIds, { enabled: attentive });
+  const questionStatus = useWorkspaceQuestionStatus(needs.data?.workspaces, questions);
+  const { live } = useLiveSessions();
   const now = useClockTick();
-  const statusOf = (branch: string, id = branch) => workspacePlaceStatus(
-    places.get(branch), questionStatus(branch, id).count,
-    liveSessions.get(branch)?.state === 'working' || liveSessions.get(id)?.state === 'working', now,
+  const statusOf = (id: string, alias = id) => workspacePlaceStatus(
+    places.get(id), questionStatus(id, alias).count, live.get(id)?.state === 'working' || live.get(alias)?.state === 'working', now,
   );
+  const codeOpen = useCodeWindowOpen(branch ?? '');
+  const wide = useMediaQuery('(min-width: 1040px)');
+  const narrow = useMediaQuery('(max-width: 900px)');
+  const [foldedByUser, setFoldedByUser] = useState(() => {
+    try { return localStorage.getItem('ctxspace_sidebar_docked_v1') === 'false'; } catch { return false; }
+  });
+  const docked = Boolean(workspace && wide && !foldedByUser);
+  const [sheet, setSheet] = useState(false);
+  const [connections, setConnections] = useState(false);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const findButton = useRef<HTMLButtonElement>(null);
+  const allOpener = useRef<{ key: string; element: HTMLElement | null; docked: boolean } | null>(null);
+  const connectionOpener = useRef<HTMLElement | null>(null);
+  const menuFirst = useRef<HTMLButtonElement>(null);
+  const { width, setWidth, reset } = useSidebarWidth();
+  const viewportWidth = useSyncExternalStore(subscribeViewportResize, () => window.innerWidth, () => Infinity);
+  const menuWidth = clampSidebarWidth(width, viewportWidth);
+  const [resizing, setResizing] = useState(false);
+  const fallback = () => menuButton.current ?? findButton.current;
+  const finalFocus = (opener: HTMLElement | null) => focusReturnTarget('navigation', true, opener, fallback(), isVisible);
+  // All work focuses its heading as it mounts. If the menu sheet was open, the content was inert then
+  // and the focus did not take, so the closing sheet hands it to the heading instead.
+  const allWorkHeading = () => document.querySelector<HTMLElement>('[data-all-work-heading]') ?? false;
+  // Review adds its history entry in a router transition, so this render's location can still be the entry before it.
+  // A press reads the entry the browser is on.
+  function liveEntry(): { key: string; usr: unknown } {
+    const live = window.history.state as { key?: unknown; usr?: unknown } | null;
+    return live && typeof live.key === 'string' ? { key: live.key, usr: live.usr } : { key, usr: state };
+  }
 
-  const [search, setSearch] = useState(initialSearch);
-  const [sortBy, setSortBy] = useState<WorkspaceSortOption>('opened-desc');
-  const [visibleWorkspaceCount, setVisibleWorkspaceCount] = useState(30);
-  // Archived workspaces are records, listed separately so they stay out of the way. The list follows the workspace on
-  // screen: opening an archived record shows the archived list, and going to an active workspace, or to any page that
-  // is not a workspace, shows the active one, so the way back never depends on a toggle the person set earlier and forgot.
-  const onScreenArchived = isArchivedWorkspace(activeWorkspace);
-  const [showArchived, setShowArchived] = useState(onScreenArchived);
-  useEffect(() => {
-    setShowArchived(onScreenArchived);
-    setVisibleWorkspaceCount(30);
-  }, [activeBranch, onScreenArchived]);
-  const archivedCount = useMemo(() => workspaces.filter((w) => w.archivedAt).length, [workspaces]);
-  const activeCount = workspaces.length - archivedCount;
-  const [workspacesExpanded, setWorkspacesExpanded] = useState(true);
-  const prevSearchRef = useRef(search);
-  useEffect(() => {
-    const prev = prevSearchRef.current.trim();
-    const curr = search.trim();
-    if (curr && curr !== prev) {
-      setWorkspacesExpanded(true);
-    }
-    prevSearchRef.current = search;
-  }, [search]);
-  const isWorkspacesListOpen = workspacesExpanded;
-  const [appearanceExpanded, setAppearanceExpanded] = useState(false);
+  function showAllWork() {
+    const live = liveEntry();
+    allOpener.current = { key: live.key, element: docked ? menuFirst.current : menuButton.current, docked };
+    setSheet(false);
+    navigate(ALL_WORK_PATH, { state: { allWorkFrom: pathname, allWorkFromKey: live.key, archived, __review: readReviewMarker(live.usr) } });
+  }
 
-  // A wide desktop starts with the list docked. The person can collapse it to the rail, where it opens over the
-  // page as a sheet. A narrow window (split screen, 200% zoom) always uses the sheet.
-  const { isDocked, setDocked } = useWorktreeNavigationState();
-  const narrow = !useMediaQuery('(min-width: 1000px)');
-  const docked = !inSheet && isDocked && !narrow;
-  const railShown = !inSheet && !docked;
-  const [sheetOpen, setSheetOpen] = useState(false);
-  const chatThreads = useChatThreads(workspaces, shouldReadThreads({ sidebarExpanded: !railShown || sheetOpen, windowAttentive }));
-  const railButton = useRef<HTMLButtonElement>(null);
-  // Where focus goes back to when the sheet closes: whatever opened it, else the rail's button.
-  const sheetOpener = useRef<HTMLElement | null>(null);
-  const openSheet = useCallback(() => {
-    sheetOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    setSheetOpen(true);
-  }, []);
-  const closeSheet = useCallback(() => setSheetOpen(false), []);
-  useEffect(() => { setSheetOpen(false); }, [pathname]);
-  // A sheet left open while the list docked (another tab, or a window that grew) must not come back when it undocks.
-  useEffect(() => { if (docked) setSheetOpen(false); }, [docked]);
-  const sheetFinalFocus = useCallback(() => {
-    const opener = sheetOpener.current;
-    return opener && opener.isConnected && opener !== document.body ? opener : railButton.current;
-  }, []);
-  const dock = useCallback(() => {
-    setDocked(true);
-    setSheetOpen(false);
-    requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-sidebar-undock]')?.focus());
-  }, [setDocked]);
-  const undock = useCallback(() => {
-    setDocked(false);
-    requestAnimationFrame(() => railButton.current?.focus());
-  }, [setDocked]);
-  // The width the person dragged it to. The rail and the phone's sheet keep their own, so it applies to the docked sidebar and the sheet.
-  const { width: sidebarWidth, setWidth: setSidebarWidth, reset: resetSidebarWidth } = useSidebarWidth();
-  const [resizingSidebar, setResizingSidebar] = useState(false);
+  function leaveAllWork() {
+    if (allWorkFrom) navigate(-1);
+  }
 
-  const liveRepositories = useWorkspaceRepositories(activeWorkspace?.branchName ?? null);
-  const [preparingRepo, setPreparingRepo] = useState<string | null>(null);
-  const repoGroups = useMemo(() => {
-    if (!activeWorkspace) return [];
-    return normalizeWorktreeGroups(activeWorkspace, workspaceStatuses[activeWorkspace.branchName], liveRepositories.data);
-  }, [activeWorkspace, workspaceStatuses, liveRepositories.data]);
-  const needsPreparing = !activeWorkspace?.archivedAt && hasUnpreparedRepo(repoGroups);
-  const branchChanged = !activeWorkspace?.archivedAt && hasBranchDrift(repoGroups);
+  function leaveForGlobalDestination() {
+    const { usr } = liveEntry();
+    const review = readReviewMarker(usr);
+    if (!review || !isActiveReviewEntry(usr, review.workspace)) return;
+    retireReviewToken(review.token);
+    closeCodeWindow(review.workspace, null);
+  }
 
-  // Keyboard shortcut (Z or [): on the rail it opens or closes the sheet, and on the docked sidebar it undocks it.
-  useEffect(() => {
-    if (inSheet) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      // A letter typed into a field, or used to pick an option in a select, is not the shortcut.
-      if (isTypingTarget(e.target)) return;
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
-      // While the Board's reader is open, [ and ] move through its cards: they are not the sidebar's
-      if (e.key === '[' && (document.querySelector('[data-board-reader]') || isCodeWindowOpen())) return;
-      if (e.key === 'z' || e.key === 'Z' || e.key === '[') {
-        // Not behind a modal, whatever the mode: undocking there would move focus behind it, and a sheet would open invisible.
-        if (!sheetOpen && document.querySelector(OPEN_MODAL)) return;
-        if (docked) undock();
-        else if (sheetOpen) closeSheet();
-        else openSheet();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [inSheet, docked, sheetOpen, undock, openSheet, closeSheet]);
-
-  const listedWorkspaces = useMemo(() => workspacesForList(workspaces, showArchived, search, customTitles), [workspaces, showArchived, search, customTitles]);
-  const filteredWorkspaces = useMemo(
-    () => sortWorkspaces(listedWorkspaces, sortBy, places, workspaceStatuses, customTitles),
-    [listedWorkspaces, sortBy, places, workspaceStatuses, customTitles],
-  );
-  const tabOrder = new Map(openTabs.map((tab, index) => [tab, index]));
-  const tabIndexOf = (workspace: Feature) => Math.min(
-    tabOrder.get(workspace.branchName) ?? openTabs.length,
-    tabOrder.get(workspace.id) ?? openTabs.length,
-  );
-  // The Archived filter switches the workspace list, but open chats remain reachable in the same list.
-  const openWorkspaces = showArchived && !search.trim()
-    ? workspaces.filter(workspace => !workspace.archivedAt && tabIndexOf(workspace) < openTabs.length)
-    : [];
-  const orderedWorkspaces = [...openWorkspaces, ...filteredWorkspaces].sort((a, b) => tabIndexOf(a) - tabIndexOf(b));
-  const listedCount = Math.max(visibleWorkspaceCount, openTabs.length);
-  const shownWorkspaces = orderedWorkspaces.slice(0, listedCount);
-  // A workspace opened from Jump to can be past the first page of a custom sort.
-  const activeListedIndex = activeWorkspace ? orderedWorkspaces.indexOf(activeWorkspace) : -1;
-  if (activeListedIndex >= listedCount) shownWorkspaces.push(orderedWorkspaces[activeListedIndex]!);
-
-  const linkClass = (active: boolean) =>
-    cn(
-      'flex items-center gap-2 rounded-md px-2 py-1.5 text-xs font-medium transition-colors cursor-pointer',
-      active ? 'bg-primary/10 text-primary font-semibold' : 'text-muted-foreground hover:bg-accent hover:text-foreground',
-    );
-
-  const sortLabelMap: Record<WorkspaceSortOption, string> = {
-    'opened-desc': 'Recently opened',
-    'created-desc': 'Newest',
-    'created-asc': 'Oldest',
-    'changes-desc': 'Changes',
-    'name-asc': 'A–Z',
-    'repos-desc': 'Repos',
+  const showConnections = (event: MouseEvent<HTMLButtonElement>) => {
+    connectionOpener.current = event.currentTarget;
+    setSheet(false);
+    setConnections(true);
   };
 
-  // ─── RAIL (56px / w-14) ─────────────────────────
-  const rail = (
-      <aside key="rail" data-sidebar="rail" className="context-sidebar flex w-14 shrink-0 flex-col border-r border-border bg-card select-none h-screen overflow-hidden transition-[width] duration-200 items-center py-3 justify-between z-30">
-        {/* Top Icons */}
-        <div className="flex flex-col items-center gap-3 w-full">
-          <Link to="/overview" aria-label={`${BRAND_NAME} ${HOME_LABEL}`} title={`${BRAND_NAME} v${appVersion}`}>
-            <ContextSpaceIcon size={24} className="rounded-md shadow-xs hover:scale-105 transition-transform" />
-          </Link>
-          {updateNotice}
-
-          <button
-            type="button"
-            onClick={openQuickSwitch}
-            aria-label="Jump to a workspace"
-            title={`Jump to… (${apple ? '⌘' : 'Ctrl '}K)`}
-            aria-keyshortcuts="Control+k Meta+k"
-            className="p-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-accent transition-colors cursor-pointer"
-          >
-            <Search size={16} />
-          </button>
-
-          <NavLink
-            to="/overview"
-            aria-label={HOME_LABEL}
-            title={HOME_LABEL}
-            className={({ isActive }) =>
-              cn(
-                'p-2 rounded-lg transition-colors cursor-pointer',
-                isActive ? 'bg-primary/15 text-primary' : 'text-muted-foreground hover:text-foreground hover:bg-accent'
-              )
-            }
-          >
-            <Activity size={16} />
-          </NavLink>
-
-          <NavLink
-            to="/new"
-            aria-label="Start new work"
-            title="Start new work"
-            className="p-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
-          >
-            <Plus size={16} />
-          </NavLink>
-
-          {/* Open Sessions Stack */}
-          {openTabs.length > 0 && (
-            <>
-              <div className="my-1 w-6 border-t border-border/60" />
-              {/* The top padding gives each tile's close button, which sits over the tile's corner, room above the first tile. */}
-              <div className="-mt-3 flex flex-col items-center gap-3 overflow-y-auto no-scrollbar max-h-[calc(100vh-230px)] w-full px-2 pt-3" role="group" aria-label="Open sessions">
-                {openTabs.map((tab, idx) => {
-                  const ws = workspaces.find((w) => w.branchName === tab || w.id === tab);
-                  const isSelected = currentWsId === tab || activeWsId === tab;
-                  const live = liveSessions.get(tab);
-                  const question = questions.get(tab);
-                  const st = workspaceStatuses[tab];
-                  const hasChanges = Boolean(st && st.changedFiles > 0);
-                  const label = ws ? workspaceTitle(ws, customTitles?.[ws.branchName]?.title) : tab;
-                  const shortcutNum = idx < 9 ? idx + 1 : null;
-                  const notes = activityNotes(activity[tab]).map((note) => `, ${note.toLowerCase()}`).join('');
-
-                  return (
-                    <div key={`rail-${tab}`} className="group relative flex items-center justify-center w-full">
-                      {isSelected && (
-                        <span
-                          className="absolute -left-2 top-1.5 bottom-1.5 w-1 rounded-r-full bg-primary z-20"
-                          aria-hidden="true"
-                        />
-                      )}
-                      <Tooltip>
-                        <TooltipTrigger render={
-                          <Link
-                            to={getSwitchRoute(ws ?? { branchName: tab })}
-                            onClick={() => onSelectWorkspace?.(tab)}
-                            onKeyDown={(event) => unpinOnDelete(event, tab)}
-                            data-sidebar-session={tab}
-                            aria-keyshortcuts="Delete"
-                            aria-current={isSelected ? 'page' : undefined}
-                            aria-label={`Open session: ${label}${isSelected ? ' (active)' : ''}${shortcutNum ? ` (${modifierName}+${shortcutNum})` : ''}${notes}`}
-                            className={cn(
-                              'relative flex size-9 shrink-0 items-center justify-center rounded-lg text-xs font-semibold tracking-tight transition-colors cursor-pointer',
-                              isSelected
-                                ? 'bg-primary text-primary-foreground shadow-sm z-10'
-                                : 'bg-muted/50 text-muted-foreground hover:text-foreground hover:bg-accent border border-transparent'
-                            )}
-                          />
-                        }>
-                          <span aria-hidden="true">{sessionInitials(label)}</span>
-                          <ActivityDots activity={activity[tab]} announce={false} className="absolute bottom-1 right-1" />
-                          {question !== undefined ? (
-                            <span className="absolute top-1 right-1 size-2 rounded-full bg-[var(--state-needs)] animate-pulse" title="Waiting for your input" />
-                          ) : live ? (
-                            <span className="absolute top-1 right-1">
-                              <LiveDot state={live.state} title={liveText(live, liveNow)} />
-                            </span>
-                          ) : hasChanges ? (
-                            <span className="absolute top-1 right-1 size-1.5 rounded-full bg-warning-foreground" title={`${st!.changedFiles} changed files`} />
-                          ) : null}
-                        </TooltipTrigger>
-                        <TooltipPopup side="right" sideOffset={12} className="max-w-64">
-                          <span className="block wrap-anywhere font-semibold">{label}</span>
-                          <span className="block text-muted-foreground">{statusOf(ws?.branchName ?? tab, ws?.id)}</span>
-                        </TooltipPopup>
-                      </Tooltip>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          unpinWorkspace(tab);
-                        }}
-                        aria-label={`Unpin ${label}`}
-                        title={UNPIN_HINT}
-                        className={cn(
-                          'group/unpin absolute -left-2 -top-3 z-20 grid size-6 place-items-center rounded-full text-muted-foreground transition-opacity hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none group-hover:opacity-100 group-focus-within:overflow-visible group-focus-within:opacity-100 cursor-pointer',
-                          isSelected ? 'opacity-90' : 'opacity-0'
-                        )}
-                      >
-                        {/* The button is 24 px for the pointer; the circle you see stays small. */}
-                        <span className="grid size-4 place-items-center rounded-full border border-border bg-card shadow-xs group-focus-visible/unpin:ring-2 group-focus-visible/unpin:ring-ring group-focus-visible/unpin:ring-offset-1 group-focus-visible/unpin:ring-offset-card"><PinOff size={10} aria-hidden="true" /></span>
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            </>
-          )}
-
-          {/* The workspace on screen when it is not one of the open sessions (archived, or its chat was closed). It sits
-              after them, so showing it never moves a session. */}
-          {isWorkspaceRoute && activeWorkspace && !openTabs.includes(activeWorkspace.branchName) && !openTabs.includes(activeWorkspace.id) && (
-            <>
-              <div className="my-1 w-6 border-t border-border/60" />
-              <div className="relative flex items-center justify-center w-full">
-                <span
-                  className="absolute -left-2 top-1.5 bottom-1.5 w-1 rounded-r-full bg-primary z-20"
-                  aria-hidden="true"
-                />
-                <Tooltip>
-                  <TooltipTrigger
-                    type="button"
-                    onClick={openSheet}
-                    aria-label={`Active Workspace: ${titleOf(activeWorkspace)} (Click to show workspaces)`}
-                    className="relative flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary text-xs font-semibold tracking-tight text-primary-foreground shadow-sm transition-colors cursor-pointer"
-                  >
-                    <span aria-hidden="true">{sessionInitials(titleOf(activeWorkspace))}</span>
-                    {(workspaceStatuses[activeWorkspace.branchName]?.changedFiles ?? 0) > 0 && (
-                      <span className="absolute top-1 right-1 size-1.5 rounded-full bg-warning-foreground animate-pulse" />
-                    )}
-                  </TooltipTrigger>
-                  <TooltipPopup side="right" sideOffset={12} className="max-w-64">
-                    <span className="block wrap-anywhere font-semibold">{titleOf(activeWorkspace)}</span>
-                    <span className="block text-muted-foreground">{statusOf(activeWorkspace.branchName, activeWorkspace.id)}</span>
-                  </TooltipPopup>
-                </Tooltip>
-              </div>
-            </>
-          )}
-        </div>
-
-        {/* Bottom: theme, and the full list */}
-        <div className="flex flex-col items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-            aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-            title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-            className="p-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
-          >
-            {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
-          </button>
-
-          <button
-            ref={railButton}
-            type="button"
-            onClick={sheetOpen ? closeSheet : openSheet}
-            aria-label="Show workspaces (z)"
-            title="Show workspaces (z)"
-            aria-keyshortcuts="z ["
-            aria-haspopup="dialog"
-            aria-expanded={sheetOpen}
-            className="p-2 rounded-lg text-muted-foreground hover:text-primary hover:bg-primary/10 border border-border/50 transition-colors cursor-pointer"
-          >
-            <PanelLeftOpen size={16} />
-          </button>
-        </div>
-      </aside>
-  );
-
-  // ─── THE FULL LIST (256px by default, w-64; the person can drag it wider): docked beside the page, or in the sheet ──
-  const fullSidebar = (
-    <aside
-      key="full"
-      data-sidebar="full"
-      className={cn(
-        'context-sidebar flex flex-col bg-card select-none overflow-hidden',
-        railShown
-          ? 'h-full w-full'
-          : 'w-[min(var(--sidebar-width,16rem),45vw)] shrink-0 border-r border-border h-screen',
-        // It follows the pointer while dragged, and eases only when it changes any other way.
-        docked && !resizingSidebar && 'transition-[width] duration-200',
-      )}
-      style={docked ? ({ '--sidebar-width': `${sidebarWidth}px` } as CSSProperties) : undefined}
-    >
-      {/* Top Header */}
-      <div className="flex h-11 items-center justify-between px-3 border-b border-border/60">
-        <Link to="/overview" className="flex items-center gap-2 group">
-          <ContextSpaceIcon size={22} className="rounded-md shadow-xs transition-transform duration-200 group-hover:scale-105" />
-          <span className="text-xs font-bold tracking-tight text-foreground group-hover:text-primary transition-colors">
-            {BRAND_NAME}
-          </span>
-        </Link>
-        <span className="flex items-center gap-0.5">
-          <span className="text-xs font-mono text-muted-foreground">v{appVersion}</span>
-          {updateNotice}
-          {onCheckForUpdates && (
-            <IconButton label="Check for updates" icon={<RefreshCw className={checkingForUpdates ? 'animate-spin' : undefined} />} disabled={checkingForUpdates} onClick={onCheckForUpdates} className="text-muted-foreground" />
-          )}
-        </span>
-      </div>
-
-      {/* Main Content Area */}
-      <div className="flex-1 overflow-y-auto custom-scrollbar p-2 flex flex-col gap-2">
-        {(
-          /* ─── WORKSPACE LIST ─────────────────────────────────────────────
-             Always shown, on a workspace page too, so moving between workspaces never
-             means going back first. The active one is marked, and its repositories and
-             branches are one disclosure away instead of replacing the list. */
-          <div className="flex flex-col gap-2 min-w-0">
-            <QuickSwitchField />
-
-            {/* Top Nav Actions */}
-            <div className="flex flex-col gap-0.5">
-              <NavLink to="/overview" aria-label={HOME_LABEL} className={({ isActive }) => linkClass(isActive)}>
-                <Activity size={14} />
-                <span className="min-w-0"><span className="block">{HOME_LABEL}</span><span className="block text-xs font-normal text-muted-foreground">Pick up where you left off</span></span>
-              </NavLink>
-              <NavLink to="/new" aria-label="New workspace" className={({ isActive }) => linkClass(isActive)}>
-                <Plus size={14} />
-                <span className="min-w-0"><span className="block">New workspace</span><span className="block text-xs font-normal text-muted-foreground">Start a task, with or without repos</span></span>
-              </NavLink>
-            </div>
-
-            {/* Workspaces Section */}
-            <section aria-label="Workspace list" className="pt-2 border-t border-border/60">
-              <button
-                type="button"
-                onClick={() => setWorkspacesExpanded((open) => !open)}
-                aria-expanded={isWorkspacesListOpen}
-                className="flex min-h-6 w-full items-center gap-1.5 pb-1.5 px-1 text-left rounded hover:bg-accent/40 transition-colors group cursor-pointer"
-              >
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <ChevronDown
-                    size={12}
-                    className={cn('shrink-0 text-muted-foreground transition-transform duration-200', !isWorkspacesListOpen && '-rotate-90')}
-                  />
-                  <span className="text-xs font-medium text-muted-foreground group-hover:text-foreground transition-colors">
-                    Workspaces
-                  </span>
-                </div>
-                <span className="text-xs font-mono text-muted-foreground bg-muted/60 px-1.5 py-0.2 rounded-full shrink-0">
-                  {workspaces.length}
-                </span>
-                <span className="text-xs text-muted-foreground">· {workspacesWithAi ? `${workspacesWithAi} AI working` : 'no AI running'}</span>
-              </button>
-
-              {isWorkspacesListOpen && (
-                <>
-                  <div className="flex items-center gap-1 mb-1">
-                    <div className="relative flex-1">
-                      <Search size={11} className="absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none z-10" />
-                      <input
-                        type="text"
-                        value={search}
-                        onChange={(e) => { setSearch(e.target.value); setVisibleWorkspaceCount(30); }}
-                        placeholder="Filter..."
-                        className="w-full rounded-md border border-border/60 bg-muted/30 pl-6 pr-6 py-1 text-xs text-foreground placeholder:text-muted-foreground/60 focus:bg-background focus:outline-hidden focus:ring-1 focus:ring-primary"
-                      />
-                      {search && (
-                        <button
-                          type="button"
-                          onClick={() => setSearch('')}
-                          className="absolute right-0 top-1/2 grid size-6 -translate-y-1/2 place-items-center text-xs text-muted-foreground hover:text-foreground cursor-pointer"
-                          aria-label="Clear filter"
-                        >
-                          ✕
-                        </button>
-                      )}
-                    </div>
-
-                    <Menu>
-                      <MenuTrigger
-                        aria-label="Sort workspaces"
-                        className="inline-flex size-6 items-center justify-center rounded-md border border-border/60 bg-muted/30 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors cursor-pointer"
-                      >
-                        <ArrowUpDown size={11} />
-                      </MenuTrigger>
-                      <MenuPopup side="bottom" align="end" className="w-40 text-xs">
-                        {(Object.keys(sortLabelMap) as WorkspaceSortOption[]).map((key) => (
-                          <MenuItem key={key} onClick={() => { setSortBy(key); setVisibleWorkspaceCount(30); }} className="flex items-center justify-between">
-                            <span>{sortLabelMap[key]}</span>
-                            {sortBy === key && <Check size={12} className="text-primary" />}
-                          </MenuItem>
-                        ))}
-                      </MenuPopup>
-                    </Menu>
-                  </div>
-                  {/* Which list. At the top, where both ways are always in view, so no list can hide the way to the other.
-                      A search ignores it and looks through both. */}
-                  {(archivedCount > 0 || showArchived) && (
-                    <div role="group" aria-label="Which workspaces to list" className="mb-1.5 grid grid-cols-2 gap-0.5 rounded-md bg-muted/50 p-0.5 text-xs">
-                      {([false, true] as const).map((archived) => (
-                        <button
-                          key={String(archived)}
-                          type="button"
-                          aria-pressed={showArchived === archived}
-                          onClick={() => { setShowArchived(archived); setVisibleWorkspaceCount(30); }}
-                          className={cn(
-                            'cursor-pointer rounded px-2 py-1 font-medium transition-colors',
-                            showArchived === archived ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground',
-                          )}
-                        >
-                          {archived ? `Archived (${archivedCount})` : `Active (${activeCount})`}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                  <div data-sidebar-workspaces="" className="flex flex-col gap-1.5">
-                    {workspacesLoading && !workspaces.length && <p className="p-2 text-center text-xs text-muted-foreground">Loading workspaces...</p>}
-                    {!workspacesLoading && !shownWorkspaces.length && <p className="p-2 text-center text-xs text-muted-foreground">
-                      {search.trim() ? 'No workspaces match' : showArchived ? 'No archived workspaces' : 'No active workspaces'}
-                    </p>}
-                    {shownWorkspaces.map(workspace => {
-                      const { branchName, id } = workspace;
-                      const selected = currentWsId === branchName || currentWsId === id;
-                      const tabIndex = tabIndexOf(workspace);
-                      const tab = openTabs[tabIndex];
-                      const { count, inChat, question } = questionStatus(branchName, id);
-                      return <div key={id}>
-                        <SidebarWorkspaceCard
-                          workspace={workspace} title={titleOf(workspace)} selected={selected}
-                          to={!workspace.archivedAt && inChat ? chatPath(branchName) : getSwitchRoute(workspace)}
-                          tab={tab} shortcut={tab ? [
-                            tabIndex < 9 ? `${modifierName}+${tabIndex + 1}` : '',
-                            cycleKeysLabel(apple),
-                          ].filter(Boolean).join(' · ') : undefined}
-                          live={assistantInWorkspace(workspace)}
-                          thread={tab ? chatThreads.summaries.get(tab) : undefined}
-                          questions={workspace.archivedAt ? 0 : count}
-                          question={workspace.archivedAt ? undefined : question}
-                          changed={workspaceStatuses[branchName]?.changedFiles ?? 0}
-                          onSelect={() => onSelectWorkspace?.(branchName)}
-                          onResume={() => { openConversation(branchName); onSelectWorkspace?.(branchName); }}
-                          onUnpin={tab ? () => unpinWorkspace(tab) : undefined}
-                          onKeyDown={tab ? event => unpinOnDelete(event, tab) : undefined}
-                        >
-                          {selected && activeWorkspace && (
-                            <RepositoriesToggle open={repositoriesOpen} needsPreparing={needsPreparing} branchChanged={branchChanged} onToggle={() => setRepositoriesOpen(open => !open)} />
-                          )}
-                        </SidebarWorkspaceCard>
-                        {selected && repositoriesOpen && activeWorkspace && (
-                          <RepositoriesPanel groups={repoGroups} archived={Boolean(activeWorkspace.archivedAt)} onPrepare={setPreparingRepo} />
-                        )}
-                      </div>;
-                    })}
-                  </div>
-                  {orderedWorkspaces.length > shownWorkspaces.length && (
-                    <button type="button" className="mt-2 w-full rounded-md px-2 py-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
-                      onClick={() => setVisibleWorkspaceCount(listedCount + 30)}>
-                      Show more workspaces ({orderedWorkspaces.length - shownWorkspaces.length} remaining)
-                    </button>
-                  )}
-                </>
-              )}
-            </section>
-          </div>
-        )}
-
-        {activeWorkspace && <PrepareRepoDialog wsId={activeWorkspace.branchName} repoName={preparingRepo} onClose={() => setPreparingRepo(null)} />}
-
-        <div className="border-t border-border/60 pt-2">
-          <p className="px-2 pb-1 text-xs font-medium text-muted-foreground">Administration</p>
-          {SETUP_ITEMS.map((item) => {
-            const Icon = item.icon;
-            return <NavLink key={item.to} to={item.to} aria-label={item.label} className={linkClass(item.match(pathname))}>
-              <Icon size={14} />
-              <span className="min-w-0"><span className="block">{item.label}</span><span className="block text-xs font-normal text-muted-foreground">{item.description}</span></span>
-            </NavLink>;
-          })}
-        </div>
-
-        <div className="mt-auto border-t border-border/60 pt-2">
-          <NavLink to="/settings" aria-label="Settings" className={linkClass(pathname.startsWith('/settings'))}>
-            <SettingsIcon size={14} /><span>Settings</span>
-          </NavLink>
-          <a href={`${GITHUB_REPO_URL}#readme`} target="_blank" rel="noreferrer"
-            className="flex items-center gap-2 rounded-md px-2 py-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground">
-            <BookOpen size={14} /><span>Guide</span>
-          </a>
-          <button type="button" onClick={() => setAppearanceExpanded((open) => !open)} aria-expanded={appearanceExpanded}
-            className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground">
-            <span>Appearance</span><ChevronDown size={13} className={cn('transition-transform', appearanceExpanded && 'rotate-180')} />
-          </button>
-          {appearanceExpanded && <div className="space-y-2 p-2">
-            <div className="grid grid-cols-3 gap-1">
-              {COLOR_THEMES.map((palette) => <button key={palette.id} type="button" onClick={() => setColorTheme(palette.id)}
-                aria-label={`Switch to ${palette.label} palette`} aria-pressed={colorTheme === palette.id}
-                title={`${palette.label} palette — ${palette.description}`}
-                className={cn('flex flex-col items-center gap-1 rounded p-1 text-xs', colorTheme === palette.id ? 'bg-accent ring-1 ring-border' : 'hover:bg-accent/60')}>
-                <span className={cn('size-2 rounded-full', palette.dotClass)} />{palette.label}
-              </button>)}
-            </div>
-            <button type="button" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-              className="flex min-h-6 items-center gap-2 text-xs text-muted-foreground hover:text-foreground">
-              {theme === 'dark' ? <Sun size={13} /> : <Moon size={13} />}
-              {theme === 'dark' ? 'Light mode' : 'Dark mode'}
-            </button>
-          </div>}
-        </div>
-      </div>
-
-      {/* Bottom footer: pin the list open from the sheet, or undock it back to the rail. Neither in the phone's sheet,
-          nor in a narrow window, which cannot dock. */}
-      {!inSheet && (docked || !narrow) && (
-        <div className="h-9 px-3 border-t border-border/60 flex items-center justify-between text-xs text-muted-foreground bg-muted/20">
-          {docked ? (
-            <button
-              type="button"
-              onClick={undock}
-              data-sidebar-undock=""
-              className="flex min-h-6 items-center gap-1.5 hover:text-foreground transition-colors cursor-pointer text-xs"
-              title="Collapse into the slim rail (Shortcut: z)"
-            >
-              <PanelLeftClose size={13} />
-              <span>Collapse (z)</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={dock}
-              className="flex min-h-6 items-center gap-1.5 hover:text-foreground transition-colors cursor-pointer text-xs"
-              title="Keep the sidebar open beside the page"
-            >
-              <Pin size={13} />
-              <span>Keep the sidebar open</span>
-            </button>
-          )}
-        </div>
-      )}
-    </aside>
-  );
-
-  return (
-    <>
-      <QuickSwitch customTitles={customTitles} workspaces={workspaces} places={places} statusOf={statusOf} onOpen={closeSheet} fallbackFocus={() => railButton.current} />
-      {inSheet ? fullSidebar : docked ? (
-        <>
-          {fullSidebar}
-          <SidebarResizeHandle width={sidebarWidth} onResize={setSidebarWidth} onReset={resetSidebarWidth} onDraggingChange={setResizingSidebar} />
-        </>
-      ) : (
-        <>
-          {rail}
-          <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
-            <SheetPopup
-              side="left"
-              backdrop={false}
-              showCloseButton={false}
-              finalFocus={sheetFinalFocus}
-              className="w-[min(var(--sidebar-width,16rem),45vw)] max-w-none shadow-[8px_0_24px_-12px_rgb(0_0_0/0.25)] dark:shadow-[8px_0_24px_-8px_rgb(0_0_0/0.6)]"
-              initialFocus={() => document.querySelector<HTMLElement>('[data-sidebar-jump]')}
-              style={narrow ? undefined : ({ '--sidebar-width': `${sidebarWidth}px` } as CSSProperties)}
-              onClick={(event) => {
-                if ((event.target as HTMLElement).closest('a')) closeSheet();
-              }}
-            >
-              <SheetTitle className="sr-only">Workspaces</SheetTitle>
-              {fullSidebar}
-            </SheetPopup>
-          </Sheet>
-        </>
-      )}
-    </>
-  );
-}
-
-export function AppSidebar(props: AppSidebarProps) {
-  const isMobile = useIsMobile();
-  const [open, setOpen] = useState(false);
-  const location = useLocation();
-
   useEffect(() => {
-    setOpen(false);
-  }, [location.pathname]);
+    setSheet(false);
+    setConnections(false);
+  }, [pathname, search, hash]);
 
-  if (!isMobile) return <SidebarContents {...props} />;
+  // Review pressed before the workspace page loaded waits for this entry. Leaving it first cancels the request.
+  const pendingReview = useRef<{ workspace: string; key: string; id: number } | null>(null);
+  useEffect(() => {
+    const pending = pendingReview.current;
+    if (!pending || pending.key === key) return;
+    pendingReview.current = null;
+    dropUnacceptedCodeWindowRequest(pending.workspace, pending.id);
+  }, [key]);
 
-  const route = parseWorkspacePath(location.pathname);
-  const artifactWorkspace = route?.section === 'documents'
-    ? props.workspaces?.find(workspace => workspace.branchName === route.workspace || workspace.id === route.workspace)
-    : undefined;
-  const mobileLabel = artifactWorkspace
-    ? `${workspaceTitle(artifactWorkspace, props.customTitles?.[artifactWorkspace.branchName]?.title)} · ${ARTIFACTS_LABEL}`
-    : BRAND_NAME;
+  const restoreAllWorkFocus = useEffectEvent(() => {
+    const opener = allOpener.current;
+    if (navigationType !== 'POP' || opener?.key !== key) return;
+    const element = opener.docked && docked ? menuFirst.current : opener.element;
+    finalFocus(element)?.focus({ preventScroll: true });
+  });
+
+  // Only a Back or Forward that leaves All work returns focus to its opener. A later Back onto the
+  // opener's entry from somewhere else is ordinary navigation. The opener stays saved for Forward to All work.
+  const wasAllWork = useRef(allWork);
+  useEffect(() => {
+    const left = wasAllWork.current && !allWork;
+    wasAllWork.current = allWork;
+    if (left) restoreAllWorkFocus();
+  }, [allWork, key]);
+
+  useEffect(() => { if (docked) setSheet(false); }, [docked]);
+
+  const view = useConversationView(branch && !archived ? conversationPath(branch) : null);
+  // A new conversation replaces the current one, so it waits until the agent is ready or has ended.
+  const conversationBusy = Boolean(view.snapshot && !['ready', 'ended'].includes(view.snapshot.status));
+  const conversation = useConversationMenuState(workspace, view.snapshot);
+  const agents = useConversationAgents(conversationPath(branch ?? ''), Boolean(branch && !archived));
+  const connected = agents.data?.filter(agent => agent.installed).length;
+  const plan = usePlanFile(branch ?? null).data;
+  const progress = plan && workspacePlanProgress(plan);
+  const focus = focusOf(plan, undefined, now);
+  const milestones = plan?.checkpoints.map(checkpoint => ({
+    title: checkpoint.title,
+    state: checkpoint.done ? 'done' as const : checkpoint === focus?.checkpoint ? 'in_progress' as const : 'upcoming' as const,
+  })) ?? [];
+  const catalog = useQuery({
+    queryKey: documentCatalogKey(branch ?? null),
+    queryFn: async ({ signal }) => cleanDocumentCatalog(await apiFetch<unknown>(
+      `/api/workspace/${encodeURIComponent(branch!)}/documents/catalog`, { signal },
+    )),
+    enabled: Boolean(branch),
+    staleTime: 60_000,
+    retry: false,
+  });
+  const repos = useWorkspaceRepositories(branch ?? null).data;
+  const groups = workspace ? normalizeWorktreeGroups(workspace, workspaceStatuses?.[workspace.branchName], repos) : [];
+  const needsPreparing = !archived && hasUnpreparedRepo(groups);
+  const drift = !archived && hasBranchDrift(groups);
+
+  const other = workspaces.filter(entry => !entry.archivedAt && entry !== workspace);
+  const previous = recentWorkspaces(other, places, 1)[0];
+  const waitingWork = other.filter(entry => questionStatus(entry.branchName, entry.id).count > 0);
+  const recent = recentWorkspaces(other, places, 4);
+  const shortList = [...new Set([...recent, ...waitingWork, ...other])].slice(0, 4);
+  // Only the open workspace has a live stream. The short list takes snapshots
+  // so it does not occupy the browser's connections with idle background streams.
+  const otherConversations = useQueries({
+    queries: (workspace ? shortList : []).map(entry => ({
+      queryKey: ['workspace-menu-conversation', entry.branchName],
+      queryFn: ({ signal }: { signal: AbortSignal }) => readConversationSnapshot(conversationPath(entry.branchName), signal),
+      staleTime: 20_000,
+      refetchInterval: 20_000,
+      retry: false,
+    })),
+  });
+  const waitingHere = workspace && !archived && (conversation.waiting || questionStatus(workspace.branchName, workspace.id).count > 0);
+  const otherWaitingIndex = otherConversations.findIndex(({ data }) =>
+    data?.entries.some(entry => (entry.kind === 'question' || entry.kind === 'permission') && entry.status === 'waiting'),
+  );
+  const waitingElsewhere = shortList[otherWaitingIndex] ?? waitingWork[0];
+
+  function switchBack() {
+    if (!previous) return;
+    if (!workspace) reveal(previous.branchName);
+    navigate(workspaceSwitchPath(previous, pathname, places), { state: dockNavigationState() });
+  }
+
+  function toggleMenu() {
+    if (allWork) return;
+    if (!workspace) {
+      showAllWork();
+    } else if (wide) {
+      setFoldedByUser(!foldedByUser);
+      try { localStorage.setItem('ctxspace_sidebar_docked_v1', String(foldedByUser)); } catch { /* Optional preference. */ }
+      menuButton.current?.focus();
+    } else {
+      setSheet(open => !open);
+    }
+  }
+
+  const onShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (event.defaultPrevented || event.repeat || event.isComposing || event.ctrlKey || event.metaKey) return;
+    const modal = document.querySelector(OPEN_MODAL);
+    if (event.altKey && !event.shiftKey && event.key.toLowerCase() === 'j' && previous && (!modal || sheet && modal.matches('[data-slot="sheet-popup"]'))) {
+      event.preventDefault();
+      switchBack();
+    }
+    if (!event.altKey && !isTypingTarget(event.target) && (event.key.toLowerCase() === 'z' || event.key === '[')) {
+      if (event.key === '[' && (document.querySelector('[data-board-reader]') || isCodeWindowOpen())) return;
+      if (modal && !(sheet && modal.matches('[data-slot="sheet-popup"]'))) return;
+      event.preventDefault();
+      toggleMenu();
+    }
+  });
+  useEffect(() => {
+    const listener = (event: KeyboardEvent) => onShortcut(event);
+    window.addEventListener('keydown', listener);
+    return () => window.removeEventListener('keydown', listener);
+  }, []);
+
+  const dismissAllWork = useEffectEvent((event: KeyboardEvent) => {
+    if (event.key !== 'Escape' || event.defaultPrevented || event.repeat || event.isComposing ||
+        event.altKey || event.shiftKey || event.ctrlKey || event.metaKey || document.querySelector(OPEN_MODAL)) return;
+    // A just-closed menu can still consume Escape at its trigger.
+    event.preventDefault();
+    event.stopPropagation();
+    leaveAllWork();
+  });
+  useEffect(() => {
+    if (!allWorkFrom) return;
+    const listener = (event: KeyboardEvent) => dismissAllWork(event);
+    window.addEventListener('keydown', listener, true);
+    return () => window.removeEventListener('keydown', listener, true);
+  }, [allWorkFrom]);
+
+  function openConversation(id: string, fresh = false) {
+    setSheet(false);
+    if (codeOpen && branch === id) closeCodeWindow(id, null);
+    setMode(id, 'chat');
+    reveal(id);
+    navigate(chatPath(id), { state: { newConversation: fresh ? id : undefined } });
+  }
+
+  const find = (inOverlay = false) => {
+    if (inOverlay) setSheet(false);
+    openQuickSwitch();
+  };
+
+  const link = (entry: 'plan' | 'documents' | 'overview' | 'skills', label: string, icon: ReactNode, count?: ReactNode) =>
+    <Link to={workspaceMenuPath(branch!, entry)} className={ROW} aria-current={
+      !codeOpen && section === (entry === 'plan' ? 'board' : entry) ? 'page' : undefined
+    } onClick={() => setSheet(false)}>
+      {icon}<span className="min-w-0 flex-1 truncate">{label}</span>{count && <span className={META}>{count}</span>}
+    </Link>;
+
+  const menu = workspace && <nav aria-label="This work" className="flex h-full w-full min-h-0 min-w-0 flex-col overflow-y-auto border-r border-[var(--divider)] bg-card px-3 py-3">
+    <div className="flex min-h-8 items-center justify-between gap-2 px-2">
+      <span className={cn(META, 'font-medium')}>Workspace</span>
+      <button ref={menuFirst} type="button" data-workspace-navigation-opener="" className="min-h-6 rounded text-xs text-primary underline-offset-4 hover:underline" onClick={showAllWork}>All work</button>
+    </div>
+    <Link to={workspaceMenuPath(workspace.branchName, 'overview')} onClick={() => setSheet(false)} className={cn(ROW, 'my-2 py-2 font-semibold')}>
+      <ContextRing size={30} aria-hidden="true" className="shrink-0" milestones={milestones} currentIndex={focus?.checkpoint ? plan?.checkpoints.indexOf(focus.checkpoint) : undefined} />
+      <span className="min-w-0 wrap-anywhere" title={title}>{title}</span>
+    </Link>
+    {!archived && <>
+      <button type="button" className={ROW} aria-current={section === 'chat' && !codeOpen && modes[workspace.branchName] !== 'cli' ? 'page' : undefined}
+        data-sidebar-session={openTabs.includes(workspace.branchName) ? workspace.branchName : undefined}
+        onClick={() => openConversation(workspace.branchName)}>
+        <MessageSquare size={15} /> <span>Conversation</span>
+      </button>
+      <div className="mb-1 pl-4">
+        {(conversation.title || conversation.status || waitingHere) && <button type="button" className={cn(ROW, 'block')}
+          onClick={() => openConversation(workspace.branchName)}>
+          <span className="block truncate font-medium" title={conversation.title}>{conversation.title || 'Current conversation'}</span>
+          <span className={cn('block', META)}>
+            {conversation.agent && conversation.agent !== conversation.title && <>{conversation.agent}{(conversation.status || waitingHere) && ' · '}</>}
+            <span className={waitingHere ? 'text-warning-foreground' : undefined}>{conversation.status ?? (waitingHere ? 'Question' : undefined)}</span>
+          </span>
+        </button>}
+        <button type="button" className={cn(ROW, 'text-muted-foreground')} data-testid="menu-new-conversation"
+          disabled={conversationBusy}
+          onClick={() => openConversation(workspace.branchName, true)}><Plus size={14} /> New conversation</button>
+      </div>
+    </>}
+    {link('plan', 'Plan', <ListChecks size={15} />, section !== 'board' && !!progress?.total && `${progress.done} of ${progress.total}`)}
+    {link('documents', ARTIFACTS_LABEL, <FolderOpen size={15} />, catalog.data?.items.length || undefined)}
+    {!archived && <button type="button" className={ROW} aria-current={codeOpen ? 'page' : undefined} onClick={event => {
+      const opener = docked ? event.currentTarget : menuButton.current;
+      setSheet(false);
+      pendingReview.current = { workspace: workspace.branchName, key, id: openCodeWindow(workspace.branchName, { opener, locationKey: key }) };
+    }}><FileDiff size={15} /> Review</button>}
+    <div className="my-2 border-t border-[var(--divider)]" />
+    {link('overview', archived ? 'Record' : 'Overview', <House size={15} />)}
+    {!archived && link('skills', 'Skills', <Zap size={15} />)}
+    <div className="mt-auto pt-5">
+      <div className="border-t border-[var(--divider)] pt-2">
+        <div className="flex min-h-7 flex-wrap items-center justify-between gap-x-1 px-2">
+          <span className={META}>Other work</span>
+          <button type="button" className="min-h-6 rounded text-xs text-muted-foreground hover:text-foreground disabled:opacity-50"
+            aria-keyshortcuts="Alt+J" disabled={!previous} onClick={switchBack} title={previous && titleOf(previous)}>Switch back <kbd>Alt J</kbd></button>
+        </div>
+        {shortList.map((entry, index) => <OtherWorkLink key={entry.id} workspace={entry} snapshot={otherConversations[index]?.data} title={titleOf(entry)}
+          to={workspaceSwitchPath(entry, pathname, places)} fallback={statusOf(entry.branchName, entry.id)}
+          tab={openTabs.find(tab => tab === entry.branchName || tab === entry.id)} onSelect={() => setSheet(false)}
+          activity={activityNotes(activity[entry.branchName]).join(', ')} />)}
+      </div>
+      {!archived && <button type="button" className={ROW} onClick={showConnections}>
+        <Cable size={15} /> <span className="flex-1">Connections</span>{connected !== undefined && <span className={META}>{connected}</span>}
+      </button>}
+      {!docked && <button type="button" className={ROW} onClick={() => find(true)} aria-keyshortcuts="Control+k Meta+k">
+        <Search size={15} /> <span className="flex-1">Find</span><kbd className={META}>Ctrl K</kbd>
+      </button>}
+    </div>
+  </nav>;
 
   return (
-    <div className="fixed inset-x-0 top-0 z-40 flex h-12 items-center border-b border-border bg-card px-3 md:hidden">
-      <Sheet open={open} onOpenChange={setOpen}>
-        <SheetTrigger className="inline-flex min-w-0 items-center gap-2 rounded-md px-2 py-2 text-sm font-medium" aria-label={props.updateNotice ? `Open navigation, ${props.updateFailed ? 'update needs attention' : 'update available'}` : 'Open navigation'}>
-          <MenuIcon size={20} className="shrink-0" /> <span className="truncate">{mobileLabel}</span>
-          {props.updateNotice && <span aria-hidden="true" data-testid="mobile-update-dot" className={`size-2 rounded-full ${props.updateFailed ? 'bg-[var(--state-needs)]' : 'bg-primary'}`} />}
-        </SheetTrigger>
-        <SheetPopup
-          side="left"
-          className="w-72"
-          onClick={(event) => {
-            if ((event.target as HTMLElement).closest('a')) setOpen(false);
-          }}
-        >
-          <SheetTitle className="sr-only">Navigation</SheetTitle>
-          <SidebarContents
-            {...props}
-            inSheet
-            onSelectWorkspace={(id) => {
-              props.onSelectWorkspace?.(id);
-              setOpen(false);
-            }}
-          />
+    <div className="flex h-dvh min-h-0 flex-col bg-background text-foreground">
+      <QuickSwitch customTitles={customTitles} workspaces={workspaces} places={places} statusOf={statusOf}
+        onOpen={() => setSheet(false)} fallbackFocus={() => findButton.current} />
+      <header className="flex h-11 shrink-0 items-center gap-2 border-b border-[var(--divider)] bg-card px-3 sm:gap-3">
+        {!narrow && <Link to="/overview" aria-label={`${BRAND_NAME} Home`} className="flex shrink-0 items-center gap-2 text-sm font-semibold">
+          <ContextSpaceIcon size={20} />{BRAND_NAME}
+        </Link>}
+        {!allWork && <button type="button" ref={menuButton} data-testid="workspace-menu-toggle" data-workspace-navigation-opener="" onClick={toggleMenu} aria-label={workspace ? 'Menu' : 'All work'}
+          aria-expanded={workspace ? docked || sheet : undefined} aria-keyshortcuts="z ["
+          className="flex min-h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm hover:bg-accent">
+          <PanelLeft size={15} /> {workspace ? 'Menu' : 'All work'}
+        </button>}
+        {narrow && <span className="min-w-0 flex-1 truncate text-sm font-semibold" title={title}>{title ?? BRAND_NAME}</span>}
+        {(!sheet || docked) && <button type="button" ref={findButton} onClick={() => find()} aria-keyshortcuts="Control+k Meta+k"
+          className={cn('flex min-h-7 shrink-0 items-center gap-2 rounded-md px-2 text-xs hover:bg-accent',
+            !narrow && 'mx-auto w-full max-w-sm border border-border text-muted-foreground')} aria-label="Find">
+          <Search size={14} /> <span>{narrow ? 'Find' : 'Find workspaces, files and conversations'}</span>
+          {!narrow && <kbd className="ml-auto">Ctrl K</kbd>}
+        </button>}
+        {!narrow && workspace && !docked && <Button variant="ghost" size="sm" disabled={!previous}
+          onClick={switchBack} aria-keyshortcuts="Alt+J" title={previous && titleOf(previous)}>
+          <ArrowLeft size={14} /> Switch back <kbd>Alt J</kbd>
+        </Button>}
+        {props.updateNotice && <div aria-label={props.updateFailed ? "Update needs attention" : "Update available"}>{props.updateNotice}</div>}
+      </header>
+      <div className="flex min-h-0 min-w-0 flex-1" inert={sheet && !docked || undefined}
+        aria-hidden={sheet && !docked || undefined}>
+        {docked && <div className={cn('relative flex shrink-0', !resizing && 'motion-safe:transition-[width] motion-safe:duration-150')}
+          style={{ width: menuWidth }}>
+          {menu}
+          <SidebarResizeHandle width={menuWidth} onResize={setWidth} onReset={reset} onDraggingChange={setResizing} />
+        </div>}
+        {typeof children === 'function' ? children(allWork ? (
+          <AllWork {...props} from={allWorkFrom} archivedInitially={Boolean(state?.archived)} attentive={attentive}
+            questionStatus={questionStatus} onBack={leaveAllWork} onGlobalNavigate={leaveForGlobalDestination} onResume={openConversation} onUnpin={entry => {
+              const origin = allWorkFrom && parseWorkspacePath(allWorkFrom);
+              if (allWorkFromKey && origin && [entry.branchName, entry.id].includes(origin.workspace)) {
+                markChatEntryUnpinned(allWorkFromKey);
+              }
+            }} />
+        ) : null) : children}
+      </div>
+      {workspace && <footer className="flex min-h-7 shrink-0 items-center gap-2 border-t border-[var(--divider)] bg-card px-3 text-xs text-muted-foreground">
+        <span className="min-w-0 max-w-[45%] shrink-0 truncate" title={title}>{title}</span>
+        {!docked && (waitingHere || waitingElsewhere) && <button type="button" className="ml-auto min-h-6 shrink-0 rounded px-1 text-warning-foreground hover:bg-accent"
+          onClick={() => {
+            if (waitingHere && conversation.waiting) openConversation(workspace.branchName);
+            else if (!waitingHere && otherWaitingIndex >= 0 && waitingElsewhere) openConversation(waitingElsewhere.branchName);
+            else navigate(chatPath(waitingHere ? workspace.branchName : waitingElsewhere!.branchName));
+          }}>
+          {waitingHere && conversation.waiting ? conversation.status : 'Waiting work'}
+        </button>}
+        <FooterRepositories key={workspace.branchName} workspace={workspace.branchName} groups={groups} readonly={archived}
+          warning={needsPreparing ? 'A reference repo needs preparing for editing' : drift ? 'A repo is on a different branch' : undefined} />
+      </footer>}
+      <Sheet open={sheet && !docked} onOpenChange={setSheet}>
+        <SheetPopup side="left" showCloseButton={false} finalFocus={() => connections ? false : allWork ? allWorkHeading() : finalFocus(menuButton.current)}
+          initialFocus={menuFirst} className={narrow ? 'w-full max-w-none' : 'w-[min(280px,88vw)]'}>
+          <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[var(--divider)] px-3">
+            <SheetTitle className="text-sm">Workspace menu</SheetTitle>
+            <SheetClose render={<IconButton label="Close menu" icon={<X />} />} />
+          </div>
+          {menu}
         </SheetPopup>
       </Sheet>
+      <Dialog open={connections} onOpenChange={setConnections}>
+        <DialogPopup finalFocus={() => finalFocus(connectionOpener.current)} className="gap-3 p-5">
+          <DialogTitle>Connections</DialogTitle>
+          {agents.isError ? <Button variant="outline" onClick={() => void agents.checkAgain()}>Check again</Button>
+            : !agents.data ? <p role="status" className={META}>Checking installed agents…</p>
+              : <ul className="space-y-2 text-sm">{agents.data.map(agent => <li key={agent.id} className="flex items-center justify-between gap-3">
+                <span>{agent.name}</span><span className={META}>{agent.installed ? 'Connected' : agent.problem || 'Unavailable'}</span>
+              </li>)}</ul>}
+          {branch && conversationBusy && <p id="connections-busy" className={META}>Finish or stop the current turn to choose another agent.</p>}
+          <div className="flex flex-wrap gap-2">
+            {branch && <Button size="sm" variant="outline" disabled={conversationBusy} aria-describedby={conversationBusy ? 'connections-busy' : undefined}
+              onClick={() => { setConnections(false); openConversation(branch, true); }}>Choose an agent</Button>}
+            <Button size="sm" variant="ghost" render={<Link to="/settings" />}>Settings</Button>
+            <DialogClose render={<Button size="sm" variant="ghost" />} className="sr-only">Close connections</DialogClose>
+          </div>
+        </DialogPopup>
+      </Dialog>
     </div>
   );
 }

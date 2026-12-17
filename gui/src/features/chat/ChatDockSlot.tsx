@@ -28,7 +28,7 @@ export function ChatDockSlot() {
   const judged = useRef<{ key: string; landing: DockLanding } | null>(null);
   useEffect(() => {
     if (!workspaceId) return;
-    if (judged.current?.key !== location.key) judged.current = { key: location.key, landing: judgeDockLanding(location.state) };
+    if (judged.current?.key !== location.key) judged.current = { key: location.key, landing: judgeDockLanding(location.state, location.key) };
     const { openTabs, activeTab } = floatingChatStore.getState();
     const action = dockLandingAction(judged.current.landing, workspaceId, openTabs, activeTab);
     if (action === 'redirect') {

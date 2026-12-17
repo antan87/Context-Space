@@ -366,7 +366,7 @@ test.describe('Board & Terminal Unified Co-Working', () => {
 });
 
 test.describe('Board overview in Split mode: small cards', () => {
-  // The app's sidebar on its slim rail, as the app starts, so the stage has the room beside the terminal
+  // Keep the workspace menu folded so the Board and terminal share the content row.
   test.use({ sidebarDocked: false });
   const TITLES = [
     'Board opens on the work under way', 'The plan is the first thing a person reads', 'Commits read as sentences, not hashes', 'Documents open in a reader beside the board',
@@ -376,13 +376,10 @@ test.describe('Board overview in Split mode: small cards', () => {
   const slug = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
   const PICTURE = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
 
-  /** The stage the board has in Split mode at the default 50 % share, with the app's sidebar on its rail (measured). */
-  /** The height of the Assignment card above the overview's stage. */
-  const ASSIGNMENT_CARD = 36;
   const SPLIT = [
-    { window: { width: 1440, height: 900 }, stage: { width: 652, height: 824 } },
-    { window: { width: 1280, height: 800 }, stage: { width: 572, height: 724 } },
-    { window: { width: 1100, height: 700 }, stage: { width: 482, height: 624 } },
+    { window: { width: 1440, height: 900 }, stage: { width: 680, height: 716 }, shown: 11 },
+    { window: { width: 1280, height: 800 }, stage: { width: 600, height: 616 }, shown: 9 },
+    { window: { width: 1100, height: 700 }, stage: { width: 510, height: 516 }, shown: 7 },
   ];
 
   /** Opens the board in Split mode with `count` Areas (the first `done` finished), at rest. */
@@ -393,7 +390,7 @@ test.describe('Board overview in Split mode: small cards', () => {
     const pictureOn = options.pictureOn ?? Math.min(8, count - 1);
     const questionOn = options.questionOn ?? 0;
     const titles = Array.from({ length: count }, (_, i) => TITLES[i] ?? `Checkpoint ${i + 1}: the work of one slice`);
-    // e2e/fixtures.ts:205 writes percent: 62 when no key is stored, so the spec stores the real default of 50 %; a fresh real profile gives 652x824, 572x724 and 482x624 (the Now line takes 32 px of the pane's height)
+    // Override the shared fixture's 62% share with the app's real default of 50%.
     await page.addInitScript((share) => { try { localStorage.setItem('contextspace_chat_layout_v1', JSON.stringify({ hidden: false, percent: share })); } catch { /* no storage */ } }, percent);
     await page.route('**/api/workspace/*/plan', (route) => route.fulfill({
       json: planFile({
@@ -411,8 +408,7 @@ test.describe('Board overview in Split mode: small cards', () => {
     }));
     await routeWork(page, [], workspace.description);
     // The size is set after every route is in place: a resize can mount a card's <img>, and a request with no route fails for good
-    // The Assignment card takes 36 px of the stage's height: the window is made that much taller, so the stage is the one these specs were tuned for
-    await page.setViewportSize({ width: size.width, height: size.height + ASSIGNMENT_CARD });
+    await page.setViewportSize(size);
     await page.goto('/#/workspaces/demo/board');
     if (options.split === false) {
       await page.getByTestId('view-mode-board').click();
@@ -444,18 +440,33 @@ test.describe('Board overview in Split mode: small cards', () => {
     }, { intervals: [200], timeout: 15000 }).toBe(true);
   }
 
-  for (const { window: size, stage: expected } of SPLIT) {
+  async function expectClosedFoldInStage(page: import('@playwright/test').Page) {
+    const overview = page.locator('#board-overview');
+    const fold = overview.locator('button.board-area-fold');
+    await expect(page.getByRole('banner')).toBeVisible();
+    await expect(page.getByRole('contentinfo')).toBeVisible();
+    await expect(fold).toHaveAttribute('aria-expanded', 'false');
+    const stage = await stageBox(page);
+    for (const box of await overview.locator('button.board-area, button.board-area-fold').evaluateAll(elements => elements.map(el => el.getBoundingClientRect().toJSON()))) {
+      expect(box.top).toBeGreaterThanOrEqual(stage.y - 0.5);
+      expect(box.bottom).toBeLessThanOrEqual(stage.y + stage.height + 0.5);
+      expect(box.left).toBeGreaterThanOrEqual(stage.x - 0.5);
+      expect(box.right).toBeLessThanOrEqual(stage.x + stage.width + 0.5);
+    }
+  }
+
+  for (const { window: size, stage: expected, shown } of SPLIT) {
     test(`draws 11 Areas as small cards at ${size.width}x${size.height}, and a press steps in and back to the same card`, async ({ page }) => {
       const board = await openSplit(page, size);
       const fold = board.locator('#board-overview button.board-area-fold');
-      const isFolded = await fold.isVisible();
+      const isFolded = shown < 11;
       const cards = board.locator('#board-overview button.board-area');
+      await expect(cards).toHaveCount(shown);
       if (isFolded) {
-        // The compact focus card leaves room for more cards (FT1): 8 cards and the focus card, 2 more folded
-        await expect(fold).toHaveText('2 more');
-        await expect(cards).toHaveCount(9);
+        await expect(fold).toHaveText(`${11 - shown} more`);
+        await expectClosedFoldInStage(page);
       } else {
-        await expect(cards).toHaveCount(11);
+        await expect(fold).toHaveCount(0);
         await expect(board.locator('#board-overview .react-flow__node-area')).toHaveCount(1);
         await expect(board.locator('#board-overview .react-flow__node-areaMini')).toHaveCount(10);
       }
@@ -493,6 +504,7 @@ test.describe('Board overview in Split mode: small cards', () => {
       if (isFolded) {
         await fold.click();
         await atRest(page);
+        await expect(cards).toHaveCount(11);
       }
 
       // A picture shows where the card is wide and high enough, and only there
@@ -518,21 +530,25 @@ test.describe('Board overview in Split mode: small cards', () => {
     const board = await openSplit(page, { width: 1100, height: 700 });
     const fold = board.locator('#board-overview button.board-area-fold');
     const cards = board.locator('#board-overview button.board-area');
-    await expect(cards).toHaveCount(9);
-    await expect(fold).toHaveText('2 more');
+    await expectClosedFoldInStage(page);
+    const shown = 7;
+    await expect(cards).toHaveCount(shown);
+    await expect(fold).toHaveText('4 more');
     const before = await overviewTransform(page);
     // An index jump to a visible Area and back
     await page.getByRole('button', { name: /^Board index/ }).click();
     const nav = page.getByRole('navigation', { name: 'Board index' });
     await expect(nav).toBeVisible();
-    const indexOrigin = nav.getByRole('button', { name: new RegExp(TITLES[6]!) }).first();
+    const title = TITLES[4]!;
+    await expect(cards.filter({ hasText: title })).toBeVisible();
+    const indexOrigin = nav.getByRole('button', { name: new RegExp(title) }).first();
     await indexOrigin.click();
     await expect(board.getByRole('button', { name: 'Board ›' })).toBeVisible();
     await board.getByRole('button', { name: 'Board ›' }).click();
     await expect(board.locator('#board-area')).toHaveCount(0);
     await atRest(page);
     expect(await overviewTransform(page), 'after an index jump and back').toBe(before);
-    expect(await cardBoxes(page)).toHaveLength(9);
+    expect(await cardBoxes(page)).toHaveLength(shown);
 
     await expect(indexOrigin).toBeFocused();
     await nav.getByRole('button', { name: 'Board index', exact: true }).click();
@@ -547,7 +563,7 @@ test.describe('Board overview in Split mode: small cards', () => {
       await page.keyboard.press('Tab');
       await expect(heroSteps.nth(s)).toBeFocused();
     }
-    for (let i = 1; i < 9; i++) {
+    for (let i = 1; i < shown; i++) {
       await page.keyboard.press('Tab');
       await expect(cards.nth(i)).toBeFocused();
       await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
@@ -617,6 +633,7 @@ test.describe('Board overview in Split mode: small cards', () => {
     const board = await openSplit(page, { width: 1100, height: 520 }, { count: 25, done: 15, percent: 35 });
     const overview = board.locator('#board-overview');
     const fold = overview.locator('button.board-area-fold');
+    await expectClosedFoldInStage(page);
     await expect(fold).toBeVisible();
     await fold.click();
     await expect(fold).toHaveText('Show fewer');
@@ -672,39 +689,51 @@ test.describe('Board overview in Split mode: small cards', () => {
     expect(where.inCard, `a press on its title hits ${where.hit}`).toBe(true);
   });
 
-  test('after an index jump to a card below the stage and back, a taller window keeps the view (fold open, 1100x520)', async ({ page }) => {
-    const board = await openSplit(page, { width: 1100, height: 520 }, { count: 25, done: 15, percent: 35 });
-    const overview = board.locator('#board-overview');
-    const fold = overview.locator('button.board-area-fold');
-    await fold.click();
-    await expect(fold).toHaveText('Show fewer');
-    await atRest(page);
-    const last = overview.locator('button.board-area').filter({ hasText: /Checkpoint 25/ });
-    await page.getByRole('button', { name: /^Board index/ }).click();
-    const nav = page.getByRole('navigation', { name: 'Board index' });
-    await expect(nav).toBeVisible();
-    await nav.getByRole('button', { name: /Checkpoint 25/ }).first().click();
-    await expect(board.getByRole('button', { name: 'Board ›' })).toBeVisible();
-    await board.getByRole('button', { name: 'Board ›' }).click();
-    await expect(board.locator('#board-area')).toHaveCount(0);
-    await atRest(page);
-    const before = await matrix(page);
-    const whole = async () => {
+  // Exercise the short window and the original 556 px regression where the grid outgrew the stage.
+  for (const height of [520, 556]) {
+    test(`after an index jump to a card below the stage and back, a taller window keeps the view (fold open, 1100x${height})`, async ({ page }) => {
+      const board = await openSplit(page, { width: 1100, height }, { count: 25, done: 15, percent: 35 });
+      const overview = board.locator('#board-overview');
+      const fold = overview.locator('button.board-area-fold');
+      await fold.click();
+      await expect(fold).toHaveText('Show fewer');
+      await atRest(page);
+      const last = overview.locator('button.board-area').filter({ hasText: /Checkpoint 25/ });
+      await page.getByRole('button', { name: /^Board index/ }).click();
+      const nav = page.getByRole('navigation', { name: 'Board index' });
+      await expect(nav).toBeVisible();
+      await nav.getByRole('button', { name: /Checkpoint 25/ }).first().click();
+      await expect(board.getByRole('button', { name: 'Board ›' })).toBeVisible();
+      await board.getByRole('button', { name: 'Board ›' }).click();
+      await expect(board.locator('#board-area')).toHaveCount(0);
+      await atRest(page);
+      const before = await matrix(page);
+      const whole = async () => {
+        const stage = await stageBox(page);
+        const box = (await last.boundingBox())!;
+        return box.y >= stage.y - 0.5 && box.y + box.height <= stage.y + stage.height + 0.5;
+      };
+      expect(await whole(), 'the card of the jump is whole in view').toBe(true);
+      await page.setViewportSize({ width: 1100, height: height + 6 });
+      await atRest(page);
+      const after = await matrix(page);
+      // Preserve the horizontal view and zoom. If the card grew past the edge,
+      // the vertical position may move just enough to expose it.
+      expect(after.slice(0, 5)).toEqual(before.slice(0, 5));
       const stage = await stageBox(page);
-      const box = (await last.boundingBox())!;
-      return box.y >= stage.y - 0.5 && box.y + box.height <= stage.y + stage.height + 0.5;
-    };
-    expect(await whole(), 'the card of the jump is whole in view').toBe(true);
-    await page.setViewportSize({ width: 1100, height: 526 + ASSIGNMENT_CARD });
-    await atRest(page);
-    expect((await matrix(page))[5], 'the view stays where the person has it').toBe(before[5]);
-    expect(await whole(), 'and the card is still whole in view').toBe(true);
-  });
+      const card = (await last.boundingBox())!;
+      const previousBottom = card.y + card.height - (after[5]! - before[5]!);
+      if (previousBottom <= stage.y + stage.height) expect(after[5]).toBe(before[5]);
+      else expect(card.y + card.height).toBeCloseTo(stage.y + stage.height - 12, 0);
+      expect(await whole(), 'and the card is still whole in view').toBe(true);
+    });
+  }
 
   test('a card stepped back to is whole in the stage when the divider turned the small cards into rows while inside the Area (fold open, 1100x430, 35 % share)', async ({ page }) => {
     const board = await openSplit(page, { width: 1100, height: 430 }, { count: 25, done: 15, percent: 35 });
     const overview = board.locator('#board-overview');
     const fold = overview.locator('button.board-area-fold');
+    await expectClosedFoldInStage(page);
     await fold.click();
     await expect(fold).toHaveText('Show fewer');
     const cards = overview.locator('button.board-area');
@@ -717,8 +746,9 @@ test.describe('Board overview in Split mode: small cards', () => {
     await divider.focus();
     const before = await overview.locator('.react-flow__node-areaMini').count();
     for (let i = 0; i < 14; i++) await page.keyboard.press('ArrowLeft');
-    // As wide as the chat goes at 1100 px: the Board keeps 360 px, with the divider and the rail on screen (UX1), so not the saved maximum of 75.
-    await expect(divider).toHaveAttribute('aria-valuenow', '60');
+    // The maximum follows the new shell's available width. The Board still keeps its minimum 360 px.
+    await expect(divider).toHaveAttribute('aria-valuenow', '62');
+    expect((await board.boundingBox())!.width).toBeGreaterThanOrEqual(360);
     await board.getByRole('button', { name: 'Board ›' }).click();
     await expect(board.locator('#board-area')).toHaveCount(0);
     await atRest(page);
@@ -732,8 +762,8 @@ test.describe('Board overview in Split mode: small cards', () => {
     expect(box.y + box.height, 'and not below it').toBeLessThanOrEqual(stage.y + stage.height + 0.5);
   });
 
-  test('the form of the overview changes with the index: the view goes back to the plan\'s, at zoom 1 for small cards (Board mode 1200x720)', async ({ page }) => {
-    const board = await openSplit(page, { width: 1200, height: 752 }, { split: false });
+  test('the form of the overview changes with the index: the view goes back to the plan\'s, at zoom 1 for small cards (Board mode 1200x788)', async ({ page }) => {
+    const board = await openSplit(page, { width: 1200, height: 788 }, { split: false });
     const overview = board.locator('#board-overview');
     await expect(overview.locator('.react-flow__node-area')).toHaveCount(1);
     const fold = overview.locator('button.board-area-fold');
@@ -766,8 +796,8 @@ test.describe('Board overview in Split mode: small cards', () => {
 
   test('a picture shows on a card with a status only where the status has a line of its own (240 x 96 and up)', async ({ page }) => {
     // The picture is on an Area which also waits for an answer (status); stage gives small cards of about 92 px, then about 96 px (with the compact focus card of FT1)
-    for (const { height, shows } of [{ height: 704, shows: false }, { height: 720, shows: true }]) {
-      const board = await openSplit(page, { width: 1280, height: height }, { count: 8, pictureOn: 2, questionOn: 2 });
+    for (const { height, shows } of [{ height: 812, shows: false }, { height: 828, shows: true }]) {
+      const board = await openSplit(page, { width: 1280, height }, { count: 8, pictureOn: 2, questionOn: 2 });
       const card = board.locator('#board-overview button.board-area').filter({ hasText: TITLES[2]! });
       const box = (await card.boundingBox())!;
       expect(box.width).toBeGreaterThanOrEqual(240);
@@ -777,8 +807,8 @@ test.describe('Board overview in Split mode: small cards', () => {
     }
   });
 
-  test('Tab at rest does not take the view: a window that changes still lays the cards out again (Board mode 1200x720)', async ({ page }) => {
-    const board = await openSplit(page, { width: 1200, height: 752 }, { split: false });
+  test('Tab at rest does not take the view: a window that changes still lays the cards out again (Board mode 1200x788)', async ({ page }) => {
+    const board = await openSplit(page, { width: 1200, height: 788 }, { split: false });
     const fold = board.locator('#board-overview button.board-area-fold');
     if (await fold.isVisible()) await fold.click();
     const cards = board.locator('#board-overview button.board-area');
@@ -795,10 +825,10 @@ test.describe('Board overview in Split mode: small cards', () => {
     await expect(cards.nth(1)).toBeFocused();
     await atRest(page);
     const resting = await matrix(page);
-    expect(resting[5], 'at 1200x720 the cards stand at the top').toBe(44);
+    expect(resting[5], 'at 1200x788 the cards stand at the top').toBe(44);
     const boxBefore = (await cards.nth(1).boundingBox())!;
     // A taller window: the cards are laid out again, and the view follows because Tab did not move it
-    await page.setViewportSize({ width: 1200, height: 832 + ASSIGNMENT_CARD });
+    await page.setViewportSize({ width: 1200, height: 868 });
     await atRest(page);
     expect((await cards.nth(1).boundingBox())!.height, 'the cards are laid out again').not.toBe(boxBefore.height);
     expect((await matrix(page))[5], 'and the cards still stand at the top').toBe(44);

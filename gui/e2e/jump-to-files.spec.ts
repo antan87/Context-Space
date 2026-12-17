@@ -52,7 +52,7 @@ test.beforeEach(async ({ page }) => {
 async function jump(page: Page, path = '/#/workspaces/release/board') {
   await page.goto(path);
   const dialog = page.getByRole('dialog', { name: 'Jump to a workspace or page' });
-  await expect(page.locator('[data-sidebar-jump]').first()).toBeVisible();
+  await expect(page.locator('header').first().getByRole('button', { name: 'Find', exact: true })).toBeVisible();
   await page.keyboard.press('Control+k');
   const input = dialog.getByRole('combobox');
   await expect(input).toBeFocused();

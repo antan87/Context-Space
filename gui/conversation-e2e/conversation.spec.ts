@@ -150,7 +150,7 @@ test('Claude and Codex stream, change model, stop, and restore the app conversat
   await expect(conversation.getByText('Keep the draft', { exact: true }).last()).toBeVisible();
   await expect(conversation.getByRole('combobox', { name: 'Model' })).toHaveText('Sonnet 5.5');
 
-  await page.setViewportSize({ width: 960, height: 700 });
+  await page.setViewportSize({ width: 900, height: 700 });
   await page.getByRole('button', { name: /Review/ }).first().click();
   await expect(review).toBeVisible();
   await expect(conversation).toBeHidden();
@@ -360,6 +360,45 @@ test('ignores a legacy CLI selection and shows an unsent draft after reload', as
   await expect(page.getByRole('region', { name: 'CLI Chat', exact: true })).toBeVisible();
   await page.reload();
   await expect(page.getByRole('region', { name: 'CLI Chat', exact: true })).toBeVisible();
+});
+
+test('an opened New conversation picker does not reopen on Back after switching away and evicting the pane', async ({ page }) => {
+  await startConversation(page);
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  await page.getByTestId('menu-new-conversation').click();
+  const conversation = conversationFor(page);
+  await conversation.getByRole('button', { name: 'Start Codex conversation' }).click();
+  await expect(modelFor(page)).toHaveText('GPT-6.2 Sol');
+
+  await page.evaluate(() => { location.hash = '#/workspaces/beta/chat'; });
+  await expect(page.locator('[data-workspace-pane="beta"]')).toBeVisible();
+  await page.evaluate(() => { location.hash = '#/workspaces/gamma/chat'; });
+  await expect(page.locator('[data-workspace-pane="gamma"]')).toBeVisible();
+  await expect(page.locator('[data-workspace-pane="demo"]')).toHaveCount(0);
+
+  await page.goBack();
+  await expect(page.locator('[data-workspace-pane="beta"]')).toBeVisible();
+  await page.goBack();
+  await expect(page.locator('[data-workspace-pane="demo"]')).toBeVisible();
+  await expect(modelFor(page)).toHaveText('GPT-6.2 Sol');
+  await expect(conversation.getByRole('button', { name: 'Start Claude conversation' })).toHaveCount(0);
+});
+
+test('Connections guards Choose an agent while working', async ({ page }) => {
+  await startConversation(page);
+  await send(page, 'Wait here');
+  const conversation = conversationFor(page);
+  await expect(conversation.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  await page.getByRole('button', { name: /^Connections/ }).click();
+  const dialog = page.getByRole('dialog', { name: 'Connections' });
+  await expect(dialog.getByRole('button', { name: 'Choose an agent', exact: true })).toBeDisabled();
+  await expect(dialog).toContainText(/Finish or stop/i);
+  await page.keyboard.press('Escape');
+  // The fake agent is shared by the suite: end the turn so the next test starts with a ready conversation.
+  await conversation.getByRole('button', { name: 'Stop', exact: true }).click();
+  await expect(conversation.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0);
 });
 
 test('a stale picker closes and drafts require explicit recovery for the new agent', async ({ page, context }) => {
@@ -615,8 +654,8 @@ test('Enter sends, Shift+Enter adds a new line, Ctrl+Enter sends, and IME or dis
   await expect(conversation.getByRole('article', { name: 'You' }).filter({ hasText: 'Next turn only' })).toHaveCount(0);
 });
 
-test('top bar calls the chat view Chat, opens the conversation, and keeps it marked at 960px', async ({ page }) => {
-  await page.setViewportSize({ width: 960, height: 700 });
+test('top bar calls the chat view Chat, opens the conversation, and keeps it marked at 900px', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 700 });
   await page.goto('/#/workspaces/gamma/board');
   const modeGroup = page.getByRole('group', { name: 'View mode', exact: true });
   const boardBtn = page.getByTestId('view-mode-board');
@@ -635,7 +674,7 @@ test('top bar calls the chat view Chat, opens the conversation, and keeps it mar
   await expect(page.getByRole('region', { name: 'CLI Chat', exact: true })).toHaveCount(0);
   await expect(chatBtn).toHaveAttribute('aria-pressed', 'true');
 
-  // Return to Board, then use Ask about this at 960px.
+  // Return to Board, then use Ask about this in the single-pane layout.
   await boardBtn.click();
   await expect(page.getByRole('region', { name: 'Board', exact: true })).toBeVisible();
   await page.locator('.board-overview-plane button.board-area').filter({ hasText: 'Drafts' }).click();
@@ -769,7 +808,7 @@ test('Ask about this uses plain wording and titles the conversation by topic', a
   await page.route('**/api/workspace/gamma/plan', (request) => request.fulfill({
     json: planFile({ title: 'Keep conversation drafts', checkpoints: [checkpoint('Drafts', { steps: [step('Store the draft', false)] })] }),
   }));
-  await page.setViewportSize({ width: 960, height: 700 });
+  await page.setViewportSize({ width: 900, height: 700 });
   await page.goto('/#/workspaces/gamma/board');
   await page.locator('.board-overview-plane button.board-area').filter({ hasText: 'Drafts' }).click();
   await page.getByRole('option', { name: /Store the draft/ }).click();

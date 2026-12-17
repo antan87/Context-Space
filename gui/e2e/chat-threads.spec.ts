@@ -1,10 +1,11 @@
+import { allWork, openAllWork } from './workspaceMenu';
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures';
 import { planFile } from './planData';
 
 /**
  * Every open chat says what it is working on without being opened: its row in the sidebar shows the goal, or the question
- * its AI is waiting on, and the progress behind it is read while the full sidebar is showing.
+ * its AI is waiting on, and the progress behind it is read while the All work is showing.
  */
 const workspace = (id: string, extra: Record<string, unknown> = {}) => ({
   id, branchName: id, description: `${id} workspace`, repos: [], assistants: [], workspacePath: `/tmp/${id}`, createdAt: '2026-09-24T00:00:00Z', ...extra,
@@ -92,7 +93,7 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
-const sidebar = (page: Page) => page.locator('aside.context-sidebar');
+const sidebar = allWork;
 /** An open chat is a session in the sidebar, above the list of workspaces. */
 const session = (page: Page, branch: string) => sidebar(page).locator(`[data-sidebar-session="${branch}"]`);
 
@@ -100,6 +101,7 @@ test.describe('each open session says what its chat is working on', () => {
   test('shows a goal line, read from the assignment, the plan or the description', async ({ page }) => {
     await mockChats(page);
     await page.goto('/#/workspaces/alpha/chat');
+    await openAllWork(page);
     await expect(session(page, 'alpha')).toContainText('Faster search');
     await expect(session(page, 'alpha')).toContainText('Make search answer in under 100 ms');
     // While the AI waits, the row shows what it asked rather than the goal.
@@ -113,24 +115,26 @@ test.describe('each open session says what its chat is working on', () => {
   test('a chat whose progress cannot be read still says what it is for, and guesses no state', async ({ page }) => {
     await mockChats(page, { waiting: [], failing: ['beta'] });
     await page.goto('/#/workspaces/alpha/chat');
+    await openAllWork(page);
     await expect(session(page, 'alpha')).toContainText('Make search answer in under 100 ms');
     await expect(session(page, 'beta')).toContainText('beta workspace');
     await expect(session(page, 'beta').locator('.state-chip')).toHaveCount(0);
   });
 
-  test('reads the open chats while the full sidebar is showing, on any page', async ({ page }) => {
+  test('reads the open chats while the All work is showing, on any page', async ({ page }) => {
     const reads = await mockChats(page);
     await page.goto('/#/guide');
+    await openAllWork(page);
     await expect(sidebar(page)).toBeVisible();
     await expect.poll(() => [...new Set(reads)].sort()).toEqual(['alpha', 'beta', 'gamma']);
   });
 
-  test('does not read them for the collapsed sidebar, which shows no summaries', async ({ page }) => {
-    // A narrow window shows the sidebar as a rail.
+  test('does not read them for the closed All work, which shows no summaries', async ({ page }) => {
+    // All work starts closed.
     await page.setViewportSize({ width: 900, height: 900 });
     const reads = await mockChats(page);
     await page.goto('/#/guide');
-    await expect(page.locator('aside.context-sidebar.w-14')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'All work', exact: true })).toBeVisible();
     await page.waitForTimeout(1500);
     expect(reads).toEqual([]);
   });
@@ -143,7 +147,8 @@ test.describe('a chat with no goal anywhere', () => {
     await page.addInitScript((key) => localStorage.setItem(key, JSON.stringify({ openTabs: ['alpha', 'zeta'], activeTab: 'alpha', modes: {} })), CHAT_KEY);
     await mockChats(page, { waiting: [] });
     await page.goto('/#/workspaces/alpha/chat');
-    await expect(session(page, 'zeta')).toContainText('0 repos');
+    await openAllWork(page);
+    await expect(session(page, 'zeta')).toContainText('No repo selected');
     await expect(session(page, 'alpha')).toContainText('Make search answer in under 100 ms');
   });
 });
@@ -152,6 +157,7 @@ test.describe('the sidebar', () => {
   test('says what each open chat is working on and which needs you, and leaves the other workspaces as they were', async ({ page }) => {
     await mockChats(page);
     await page.goto('/#/workspaces/alpha/chat');
+    await openAllWork(page);
     const importer = sidebar(page).getByRole('link', { name: /^Importer/ });
     await expect(importer).toContainText('Waiting for you');
     // What it asked, rather than the goal, while it waits.
@@ -159,10 +165,12 @@ test.describe('the sidebar', () => {
     await expect(session(page, 'alpha')).toContainText('Make search answer in under 100 ms');
     await expect(session(page, 'alpha')).not.toContainText('In progress');
     const login = sidebar(page).getByRole('link', { name: /^Login bug/ });
-    await expect(login).toContainText('delta');
-    await expect(login).toContainText('0 repos');
+    await expect(login).toContainText('Sessions expire after a refresh');
+    await expect(login).toHaveAttribute('data-sidebar-workspace', 'delta');
+    await expect(login).toContainText('No repo selected');
     // It shows what it last read, and keeps showing it on another page.
     await page.goto('/#/guide');
+    await openAllWork(page);
     await expect(importer).toContainText('Which file format?');
   });
 });

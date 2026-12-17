@@ -1,3 +1,4 @@
+import { openAllWork } from './workspaceMenu';
 import type { Page, Route } from '@playwright/test';
 import { expect, test, chooseTerminal } from './fixtures';
 import { checkpoint, decision, planFile } from './planData';
@@ -406,9 +407,8 @@ if (shots) {
       }, !docked);
       if (waiting) await page.route('**/api/workspace/*/questions?waiting=1', json({ openQuestions: [chatQuestion] }));
       await page.goto('/');
-      if (width === 420) await page.getByRole('button', { name: 'Open navigation' }).click();
-      await page.getByRole('link', { name: /feat\/invoice-currency/ }).first().click();
-      await page.getByRole('link', { name: 'Overview', exact: true }).click();
+      await (await openAllWork(page)).getByRole('link', { name: /feat\/invoice-currency/ }).click();
+      await page.getByRole('navigation', { name: 'Workspace', exact: true }).getByRole('link', { name: 'Overview', exact: true }).click();
       await expect(summary(page).getByRole('heading', { name: goal })).toBeVisible();
       await expect(repoSection(page).getByText(/^npm test passed/)).toBeAttached();
       await expect(activity(page).getByText(/^Claude chat/)).toBeVisible();

@@ -1,3 +1,4 @@
+import { allWork, closeAllWork, openAllWork, workspaceMenu } from './workspaceMenu';
 import type { Locator, Page } from '@playwright/test';
 import { test, expect, rememberTerminalChoices } from './fixtures';
 import { planFile } from './planData';
@@ -40,7 +41,7 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
-const sidebar = (page: Page) => page.locator('aside.context-sidebar');
+const sidebar = (page: Page) => allWork(page);
 const sessionLinks = (page: Page) => sidebar(page).locator('[data-sidebar-session]');
 const session = (page: Page, name: string): Locator => sidebar(page).locator(`[data-sidebar-session="${name}"]`);
 const order = (page: Page) => sessionLinks(page).evaluateAll((links) => links.map((link) => link.getAttribute('data-sidebar-session')));
@@ -52,17 +53,22 @@ const settled = (page: Page) => expect(chatOf(page).getByTestId('terminal-pane')
 async function openAll(page: Page) {
   for (const name of names) {
     await page.goto(`/#/workspaces/${name}/chat`);
+    await openAllWork(page);
     await expect(session(page, name)).toBeVisible();
   }
+  await openAllWork(page);
   await expect.poll(() => order(page)).toEqual(names);
+  await closeAllWork(page);
 }
 
 test.describe('the open sessions in the sidebar', () => {
   test('keep the order they were opened in, whichever one is chosen', async ({ page }) => {
     await openAll(page);
     for (const name of ['gamma', 'alpha', 'beta', 'alpha', 'gamma']) {
+      await openAllWork(page);
       await session(page, name).click();
       await expect(page).toHaveURL(new RegExp(`#/workspaces/${name}/chat$`));
+      await openAllWork(page);
       await expect.poll(() => order(page)).toEqual(names);
     }
   });
@@ -70,19 +76,23 @@ test.describe('the open sessions in the sidebar', () => {
   test('always mark the one on screen, and only that one', async ({ page }) => {
     await openAll(page);
     for (const name of ['beta', 'alpha', 'gamma']) {
+      await openAllWork(page);
       await session(page, name).click();
+      await openAllWork(page);
       await expect(sessionLinks(page).and(page.locator('[aria-current="page"]'))).toHaveCount(1);
+      await openAllWork(page);
       await expect(session(page, name)).toHaveAttribute('aria-current', 'page');
     }
   });
 
-  test('are one step in the history each, so Back returns to the session before', async ({ page }) => {
+  test('Back retraces All work and the session before it', async ({ page }) => {
     await openAll(page);
-    const length = () => page.evaluate(() => history.length);
-    const before = await length();
+    await expect(page).toHaveURL(/#\/workspaces\/gamma\/chat$/);
+    await openAllWork(page);
     await session(page, 'alpha').click();
     await expect(page).toHaveURL(/#\/workspaces\/alpha\/chat$/);
-    expect(await length()).toBe(before + 1);
+    await page.goBack();
+    await expect(allWork(page)).toBeVisible();
     await page.goBack();
     await expect(page).toHaveURL(/#\/workspaces\/gamma\/chat$/);
   });
@@ -90,21 +100,26 @@ test.describe('the open sessions in the sidebar', () => {
   test('return to the section last read in the chosen workspace', async ({ page }) => {
     await openAll(page);
     await page.goto('/#/workspaces/alpha/board');
+    await openAllWork(page);
     await session(page, 'beta').click();
     await expect(page).toHaveURL(/#\/workspaces\/beta\/chat$/);
   });
 
   test('are the same after a reload', async ({ page }) => {
     await openAll(page);
+    await openAllWork(page);
     await session(page, 'beta').click();
     await page.reload();
+    await openAllWork(page);
     await expect.poll(() => order(page)).toEqual(names);
+    await openAllWork(page);
     await expect(session(page, 'beta')).toHaveAttribute('aria-current', 'page');
   });
 
   test('show the session shortcuts in tooltips', async ({ page }) => {
     await openAll(page);
     for (const [index, name] of names.entries()) {
+      await openAllWork(page);
       const row = session(page, name);
       const shortcut = new RegExp(`(Alt|Option)\\+${index + 1}`);
       await expect(row).not.toContainText(shortcut);
@@ -116,27 +131,33 @@ test.describe('the open sessions in the sidebar', () => {
   test('unpin with Delete, and focus goes to the session above', async ({ page }) => {
     await openAll(page);
     await settled(page);
+    await openAllWork(page);
     await session(page, 'beta').focus();
     await page.keyboard.press('Delete');
+    await openAllWork(page);
     await expect.poll(() => order(page)).toEqual(['alpha', 'gamma']);
+    await openAllWork(page);
     await expect(session(page, 'alpha')).toBeFocused();
   });
 
   test('can be unpinned with a keyboard', async ({ page }) => {
     await openAll(page);
     await settled(page);
+    await openAllWork(page);
     const row = sidebar(page).locator('[data-sidebar-session="alpha"]').locator('..');
     const unpin = row.getByRole('button', { name: /^Unpin/ });
     await unpin.focus();
     await expect(unpin).toBeVisible();
-    await expect(unpin).toHaveCSS('opacity', '1');
+    await expect(unpin.locator('..')).toHaveCSS('opacity', '1');
     await unpin.press('Enter');
+    await openAllWork(page);
     await expect.poll(() => order(page)).toEqual(['beta', 'gamma']);
   });
 
   test('unpinning keeps the workspace available and skips it when cycling with Alt+Down', async ({ page }) => {
     await openAll(page);
     await settled(page);
+    await openAllWork(page);
     const workspaceLinks = sidebar(page).locator('[data-sidebar-workspace]');
     const beta = sidebar(page).locator('[data-sidebar-workspace="beta"]');
     const card = beta.locator('..');
@@ -149,6 +170,7 @@ test.describe('the open sessions in the sidebar', () => {
     await expect(unpin).toHaveText('Unpin');
     await expect(unpin).toHaveAttribute('title', 'Stop keeping it at the top. Nothing is closed or stopped.');
     await unpin.click();
+    await openAllWork(page);
     await expect.poll(() => order(page)).toEqual(['alpha', 'gamma']);
     await expect(beta).toBeVisible();
     await expect(workspaceLinks.nth(2)).toHaveAttribute('data-sidebar-workspace', 'beta');
@@ -156,21 +178,22 @@ test.describe('the open sessions in the sidebar', () => {
     await expect(unpin).toHaveCount(0);
     await session(page, 'alpha').click();
     await expect(page).toHaveURL(/#\/workspaces\/alpha\/chat$/);
+    await closeAllWork(page);
+    await settled(page);
     await page.keyboard.press('Alt+ArrowDown');
     await expect(page).toHaveURL(/#\/workspaces\/gamma\/chat$/);
   });
 
-  test('stay listed as initials in the collapsed sidebar, and can be unpinned there', async ({ page }) => {
+  test('pinned work remains reachable from a folded menu', async ({ page }) => {
     await openAll(page);
-    await settled(page);
-    // The button, not the z shortcut: a terminal that has focus would take the letter.
-    await page.getByRole('button', { name: /^Collapse/ }).click();
-    const rail = page.getByRole('group', { name: 'Open sessions', exact: true });
-    await expect(rail.locator('[data-sidebar-session]')).toHaveCount(3);
-    await expect(session(page, 'alpha')).toHaveText('AL');
-    const unpin = rail.getByRole('button', { name: 'Unpin beta' });
-    await expect(unpin).toHaveAttribute('title', 'Stop keeping it at the top. Nothing is closed or stopped.');
-    await unpin.click({ force: true });
+    await closeAllWork(page);
+    await page.setViewportSize({ width: 960, height: 850 });
+    // The menu folds a frame after the resize: wait for it, or the opener below finds the menu still open and loses it.
+    await expect(workspaceMenu(page)).toBeHidden();
+    await openAllWork(page);
+    await expect(sessionLinks(page)).toHaveCount(3);
+    await allWork(page).getByRole('button', { name: 'Unpin beta' }).focus();
+    await page.keyboard.press('Enter');
     await expect.poll(() => order(page)).toEqual(['alpha', 'gamma']);
   });
 });
@@ -179,7 +202,9 @@ test.describe('the keyboard', () => {
   test('jumps to a session with Alt and its number, and cycles with Alt and the up and down arrows', async ({ page }) => {
     await openAll(page);
     await page.goto('/#/workspaces/gamma/board');
+    await openAllWork(page);
     await expect(session(page, 'gamma')).toHaveAttribute('aria-current', 'page');
+    await closeAllWork(page);
     await page.keyboard.press('Alt+2');
     await expect(page).toHaveURL(/#\/workspaces\/beta\/chat$/);
     await page.keyboard.press('Alt+ArrowDown');
@@ -189,7 +214,9 @@ test.describe('the keyboard', () => {
     await expect(page).toHaveURL(/#\/workspaces\/alpha\/chat$/);
     await page.keyboard.press('Alt+ArrowUp');
     await expect(page).toHaveURL(/#\/workspaces\/gamma\/board$/);
+    await openAllWork(page);
     await expect(session(page, 'gamma')).toHaveAttribute('aria-current', 'page');
+    await openAllWork(page);
     await expect.poll(() => order(page)).toEqual(names);
   });
 
@@ -201,6 +228,7 @@ test.describe('the keyboard', () => {
 
   test('leaves the keys the CLI uses to the CLI, and the keys that would do nothing', async ({ page }) => {
     await openAll(page);
+    await closeAllWork(page);
     await focusTerminal(page);
     // Alt and the left and right arrows move by word in a shell, Alt and [ starts an escape sequence, Alt and a letter
     // is a shell binding, and there is no fourth session for Alt and 4: the app takes none of them.
@@ -220,6 +248,7 @@ test.describe('the keyboard', () => {
 
   test('takes Alt and the arrows for the app, not the shell, while there is another session to go to', async ({ page }) => {
     await openAll(page);
+    await closeAllWork(page);
     await focusTerminal(page);
     const before = sentToShell.length;
     await page.keyboard.press('Alt+ArrowUp');
@@ -229,7 +258,9 @@ test.describe('the keyboard', () => {
 
   test('gives Alt and the arrows to the shell when there is no other session to go to', async ({ page }) => {
     await page.goto('/#/workspaces/alpha/chat');
+    await openAllWork(page);
     await expect(session(page, 'alpha')).toBeVisible();
+    await closeAllWork(page);
     await focusTerminal(page);
     const before = sentToShell.length;
     await page.keyboard.press('Alt+ArrowDown');
@@ -244,12 +275,14 @@ test.describe('a session with a long name', () => {
 
   test('is read in full, wrapping onto a second line instead of being cut off', async ({ page }) => {
     await page.goto('/#/workspaces/long/chat');
+    await openAllWork(page);
     await expect(session(page, 'long')).toBeVisible();
     const title = session(page, 'long').getByText(longName, { exact: true });
     await expect(title).toBeVisible();
     const clipped = () => title.evaluate((el) => el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1);
     expect(await clipped()).toBe(false);
     // The row's buttons float over its corner, so reaching for one never takes the name's room.
+    await openAllWork(page);
     await session(page, 'long').hover();
     expect(await clipped()).toBe(false);
   });

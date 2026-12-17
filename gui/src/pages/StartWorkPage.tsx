@@ -1,6 +1,6 @@
 import { HarnessIcon, harnessName } from '../components/icons/HarnessIcon.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { ResourcePreview } from '../features/workspace-launch/ResourcePreview.js';
 import { ArrowLeft, Check, ChevronDown, CircleAlert, FolderGit2, GitBranch, Sparkles, Zap, Boxes, Bot, RefreshCw, Tag } from 'lucide-react';
@@ -198,7 +198,8 @@ export function StartWorkPage() {
   const [mode, setMode] = useState<WorkspaceMode>('in-place');
   const [branchName, setBranchName] = useState('');
   const [workspaceName, setWorkspaceName] = useState('');
-  const [description, setDescription] = useState('');
+  const { state } = useLocation();
+  const [description, setDescription] = useState(() => typeof state?.initialGoal === 'string' ? state.initialGoal : '');
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   // Setup hands over the repositories picked for the first task as ?repo=…
   const routeProjectParam = searchParams.get('project') ?? AD_HOC;

@@ -51,6 +51,16 @@ export function showsChatFor(pathname: string, branchName: string, chatOnScreen:
 let issued = Date.now();
 // Numbers left in history by an earlier visit are older than this, so they never count as new.
 let handled = issued;
+const unpinnedEntries = new Set<string>();
+
+/** Returning from All work must honour an unpin made while that history entry was covered. */
+export function markChatEntryUnpinned(locationKey: string): void {
+  if (unpinnedEntries.size >= 100) {
+    const oldest = unpinnedEntries.values().next().value;
+    if (oldest !== undefined) unpinnedEntries.delete(oldest);
+  }
+  unpinnedEntries.add(locationKey);
+}
 
 export interface DockNavigationState { chatDock: number }
 
@@ -66,7 +76,8 @@ export type DockLanding = 'external' | 'stale' | 'current';
  * What a landing is. Each numbered landing is judged once: after it, the same number,
  * or any older one arriving late, counts as external because it is no longer news.
  */
-export function judgeDockLanding(state: unknown): DockLanding {
+export function judgeDockLanding(state: unknown, locationKey?: string): DockLanding {
+  if (locationKey && unpinnedEntries.has(locationKey)) return 'current';
   const mark = (state as Partial<DockNavigationState> | null | undefined)?.chatDock;
   if (typeof mark !== 'number' || !Number.isFinite(mark) || mark <= handled) return 'external';
   handled = mark;

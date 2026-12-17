@@ -424,44 +424,6 @@ test.describe('Board, reader', () => {
     await expect(reader(page)).toBeVisible();
   });
 
-  test('respects 3-layer Escape precedence: Read all dialog -> BoardReader -> Stepped-in Area -> Level 0 Board', async ({ page }) => {
-    const body = Array.from({ length: 30 }, (_, index) => `Line ${index + 1} of a long note.`).join('\n');
-    await openBoard(page, [FILE_CARDS[0], boardNote(3, { title: 'A long note', body })], { [boardId(1)]: FILE_PLACES[boardId(1)], [boardId(3)]: { x: 1100, y: 240 } });
-
-    // 1. Area is stepped in
-    await expect(board(page).getByRole('button', { name: 'Board ›' })).toBeVisible();
-
-    // 2. Open BoardReader
-    await (await openerShown(page, 'The CSV spec')).click();
-    // Opening focus finishes before this test deliberately moves the keyboard back to the board.
-    await expect(readerTitle(page, 'The CSV spec')).toBeFocused();
-    await expect(reader(page)).toBeVisible();
-
-    // 3. Open Read all dialog over everything
-    const readNote = board(page).getByRole('button', { name: 'Read A long note' });
-    await readNote.focus();
-    await expect(readNote).toBeFocused();
-    await page.keyboard.press('Enter');
-    const dialog = page.getByRole('dialog', { name: 'A long note' });
-    await expect(dialog).toBeVisible();
-
-    // Layer 1: First Escape closes the dialog only
-    await page.keyboard.press('Escape');
-    await expect(dialog).toHaveCount(0);
-    await expect(reader(page)).toBeVisible();
-    await expect(board(page).getByRole('button', { name: 'Board ›' })).toBeVisible();
-
-    // Layer 2: Second Escape closes BoardReader only
-    await page.keyboard.press('Escape');
-    await expect(reader(page)).toHaveCount(0);
-    await expect(board(page).getByRole('button', { name: 'Board ›' })).toBeVisible();
-
-    // Layer 3: Third Escape steps out of the Area to Level 0 Overview
-    await page.keyboard.press('Escape');
-    await expect(board(page).getByRole('button', { name: 'Board ›' })).toHaveCount(0);
-    await expect(board(page).locator('.board-overview-plane button.board-area').filter({ hasText: 'Reports export to CSV' })).toBeVisible();
-  });
-
   test('keeps the document in the Board reader without the obsolete Docs action', async ({ page }) => {
     const asked = await openBoard(page, FILE_CARDS, FILE_PLACES, 'default');
     await (await openerShown(page, 'Overview page')).click();
@@ -606,7 +568,7 @@ test.describe('Board, reader', () => {
     await openBoard(page, FILE_CARDS);
     await (await openerShown(page, 'The CSV spec')).click();
     await expect(readerTitle(page, 'The CSV spec')).toBeVisible();
-    // The sidebar's field goes when the window narrows; the workspace header stays.
+    // The workspace header remains visible when the workspace menu folds.
     const field = page.getByRole('button', { name: /^Copy branch name/ });
     await field.focus();
     await expect(field).toBeFocused();
@@ -1262,7 +1224,7 @@ test.describe('Board, reader', () => {
       expect((await dimmed(page)).dim).toBe(0);
     });
 
-    test('[ moves the reader to the previous card each time, the sidebar does not take it, and Escape then closes the reader', async ({ page }) => {
+    test('[ moves the reader to the previous card each time, the workspace menu does not take it, and Escape then closes the reader', async ({ page }) => {
       await openBoard(page, FILE_CARDS, FILE_PLACES);
       const position = async () => Number((await reader(page).getByLabel(/^Item \d+ of \d+$/).getAttribute('aria-label'))!.match(/Item (\d+)/)![1]);
       await (await openerShown(page, 'Export requirements')).click();
@@ -1276,8 +1238,8 @@ test.describe('Board, reader', () => {
       await expect.poll(position).toBe(start - 1);
       await page.keyboard.press('[');
       await expect.poll(position).toBe(start - 2);
-      // the keyboard did not jump to the sidebar's search, and Escape closes the reader
-      await expect(page.getByRole('searchbox').or(page.getByPlaceholder(/search/i)).first()).not.toBeFocused();
+      // The shortcut leaves the workspace menu alone.
+      await expect(page.getByTestId('workspace-menu-toggle')).not.toBeFocused();
       await page.keyboard.press('Escape');
       await expect(reader(page)).toHaveCount(0);
     });

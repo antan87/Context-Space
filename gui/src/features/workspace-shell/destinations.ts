@@ -12,12 +12,12 @@ interface Destination {
 
 /** Approved layout, revision 3, “Destination map”. Enable each home when its slice delivers it. */
 export const DESTINATIONS = {
-  chat: { sectionLabel: 'Chat', job: 'Read and continue the selected conversation with its own draft', home: 'Menu → Conversation', live: false },
-  overview: { sectionLabel: 'Workspace overview', job: 'Summarize the work, link to Plan, show inputs and per-repo Review and Prepare for editing', home: 'Menu → Overview', live: false },
+  chat: { sectionLabel: 'Chat', job: 'Read and continue the selected conversation with its own draft', home: 'Menu → Conversation', live: true },
+  overview: { sectionLabel: 'Workspace overview', job: 'Summarize the work, link to Plan, show inputs and per-repo Review and Prepare for editing', home: 'Menu → Overview', live: true },
   plan: { sectionLabel: 'Plan', job: 'See progress, find a step and open its conversation or evidence', home: 'Menu → Plan', live: false },
   board: { sectionLabel: 'Board', job: 'Explore the plan on a canvas and return to the same step', home: 'Plan → Open the Board', live: false },
-  documents: { sectionLabel: ARTIFACTS_LABEL, job: 'Find artifacts by step, see provenance and versions, upload, edit drafts and recover conflicts', home: 'Menu → Artifacts', live: false },
-  skills: { sectionLabel: 'Skills', job: 'Read workspace skills and lessons, toggle skills and add a skill', home: 'Menu → Skills', live: false },
+  documents: { sectionLabel: ARTIFACTS_LABEL, job: 'Find artifacts by step, see provenance and versions, upload, edit drafts and recover conflicts', home: 'Menu → Artifacts', live: true },
+  skills: { sectionLabel: 'Skills', job: 'Read workspace skills and lessons, toggle skills and add a skill', home: 'Menu → Skills', live: true },
   changes: { sectionLabel: 'Review', job: 'Inspect changes, commits and files, keep notes and finish work with their return paths', home: 'Review → Code', live: false },
   sessions: { sectionLabel: 'Session history', job: 'Browse history, search transcripts, inspect usage and resume the CLI', home: 'Find → Session history, also via the terminal shortcut', live: false },
   services: { sectionLabel: 'Services', job: 'Inspect running services and logs', home: 'Find → Running app and services, with its own controls in the VS Code shell', live: false },
@@ -25,15 +25,15 @@ export const DESTINATIONS = {
   terminal: { job: 'Use independent terminal sessions, scrollback and terminal-only agents', home: 'Conversation actions → Open terminal, with an explicit return', live: false },
   editors: { job: 'Open or choose an editor and open the current file in it', home: 'Workspace actions and per-file Review actions', live: false },
   viewModes: { job: 'Choose how much of the workspace to show', home: 'Conversation with one destination, and Review → Expand / Show chat', live: false },
-  workspaceList: { job: 'Search, sort and switch workspaces, resume or unpin sessions', home: 'All work, with a short Other work switcher in the menu', live: false },
+  workspaceList: { job: 'Search, sort and switch workspaces, resume or unpin sessions', home: 'All work, with a short Other work switcher in the menu', live: true },
   docking: { job: 'Dock or undock a second workspace', home: 'Workspace actions', live: false },
-  globalTools: { job: 'Open Settings, Projects, Workrooms, Skills & agents, Guide, appearance and updates', home: 'All work → Global menu', live: false },
-  start: { job: 'Start a workspace, choose repos and prepare isolated worktrees', home: 'All work → Start', live: false },
-  archived: { job: 'Inspect the record, read-only Board and Artifacts, or restore the workspace', home: 'All work → Archived, without a conversation to close to', live: false },
+  globalTools: { job: 'Open Settings, Projects, Workrooms, Skills & agents, Guide, appearance and updates', home: 'All work → Global menu', live: true },
+  start: { job: 'Start a workspace, choose repos and prepare isolated worktrees', home: 'All work → Start', live: true },
+  archived: { job: 'Inspect the record, read-only Board and Artifacts, or restore the workspace', home: 'All work → Archived, without a conversation to close to', live: true },
   workspaceActions: { job: 'Copy branch or context, verify, inspect warnings, archive, restore or delete', home: 'Workspace name → Workspace actions', live: false },
-  notifications: { job: 'See waiting alerts, unread activity and title counts, dismiss notices, see updates and toasts', home: 'Existing notifications, plus a waiting-work shortcut when the menu is folded', live: false },
+  notifications: { job: 'See waiting alerts, unread activity and title counts, dismiss notices, see updates and toasts', home: 'Existing notifications, plus a waiting-work shortcut when the menu is folded', live: true },
   connectAgent: { job: 'Connect an agent when none is available', home: 'Agent connection screen from All work and Connections', live: false },
-  newConversation: { job: 'Start a conversation in the current workspace', home: 'Menu → Conversation → New conversation', live: false },
+  newConversation: { job: 'Start a conversation in the current workspace', home: 'Menu → Conversation → New conversation', live: true },
   review: { job: 'Choose a repo, review Summary, Code and Answers, wait for the agent or get a second opinion', home: 'Menu → Review, full-width while the agent produces the initial change or responds to notes', live: false },
   connections: { job: 'See the connection count and configure agents, sign-in and models', home: 'Menu → Connections → Inline card', live: false },
   pullRequests: { job: 'Prepare and track delivery per repo, including retries, replies and merge order', home: 'Menu → Pull requests', live: false },
@@ -119,4 +119,9 @@ export function railSectionsFor(archived: boolean): readonly WorkspaceSection[] 
 /** The section to render: an archived workspace falls back to its overview. */
 export function visibleSection(section: WorkspaceSection, archived: boolean): WorkspaceSection {
   return archived && !ARCHIVED_SECTIONS.includes(section) ? 'overview' : section;
+}
+
+/** The menu opens today's working surfaces while their final layouts are built. */
+export function workspaceMenuPath(branch: string, entry: 'chat' | 'plan' | 'documents' | 'overview' | 'skills' | 'sessions'): string {
+  return `/workspaces/${encodeURIComponent(branch)}/${entry === 'plan' ? 'board' : entry}`;
 }

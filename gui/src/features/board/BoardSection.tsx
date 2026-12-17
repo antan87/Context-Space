@@ -388,6 +388,7 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
   const overviewFlow = useRef<ReactFlowInstance<OverviewNode> | null>(null);
   const [overviewInstance, setOverviewInstance] = useState<ReactFlowInstance<OverviewNode> | null>(null);
   const overviewTaken = useRef(false);
+  const returnedArea = useRef<string | null>(null);
   const overviewTakenBefore = useRef(false);
   const takeOverview = useCallback(() => { overviewTaken.current = true; }, []);
   // The form the view was laid out for: a new form is a new layout, so the view goes back to the plan's
@@ -434,6 +435,7 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
   const toggleFold = useCallback(() => {
     // The rows are laid out again and the view follows them
     overviewTaken.current = false;
+    returnedArea.current = null;
     setFoldOpen((open) => !open);
   }, []);
   const overviewNodes = useMemo<OverviewNode[]>(
@@ -892,6 +894,7 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
       setFoldOpen(true);
     }
     const overviewNode = overviewNodes.find((n) => n.id === areaId);
+    returnedArea.current = areaId;
     if (overviewNode && overviewFlow.current) {
       revealOverviewNode(overviewFlow.current, overviewNode, stageSize, takeOverview);
     }
@@ -929,6 +932,7 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
       closeTimer.current = null;
     }
     if (!stepped && overviewFlow.current) {
+      returnedArea.current = item.areaId;
       const overviewNode = overviewNodes.find((n) => n.id === item.areaId);
       if (overviewNode) {
         revealOverviewNode(overviewFlow.current, overviewNode, stageSize, takeOverview);
@@ -1308,7 +1312,10 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
       focusing.current = false;
       const { nodes, size, viewport } = overviewNow.current;
       const overviewNode = nodes.find((n) => n.id === id);
-      if (overviewNode) revealOverviewNode(overviewFlow.current, overviewNode, size, takeOverview, overviewTaken.current ? undefined : viewport ?? undefined);
+      if (overviewNode) {
+        returnedArea.current = id;
+        revealOverviewNode(overviewFlow.current, overviewNode, size, takeOverview, overviewTaken.current ? undefined : viewport ?? undefined);
+      }
       if (document.activeElement === btn || !steppedRef.current) {
         focusTarget.current = null;
       }
@@ -1372,6 +1379,17 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
     if (!overviewViewport || !overviewInstance || overviewTaken.current) return;
     void overviewInstance.setViewport(overviewViewport, { duration: moveMs(200) });
   }, [overviewViewport, overviewInstance, formNow]);
+
+  // Expanded cards can grow more than the stage when the window gets taller.
+  // Keep the card we returned to visible until the person pans to another place.
+  const previousStageSize = useRef(stageSize);
+  useEffect(() => {
+    const resized = previousStageSize.current !== stageSize;
+    previousStageSize.current = stageSize;
+    if (!resized || !active || stepped || !foldOpen || !overviewTaken.current) return;
+    const node = overviewNodes.find((entry) => entry.id === returnedArea.current);
+    if (node) revealOverviewNode(overviewFlow.current, node, stageSize, takeOverview);
+  }, [active, stepped, foldOpen, overviewNodes, stageSize, takeOverview]);
 
   // Plane 1 (Inside Area) elements
   const areaHeadingId = useId();
@@ -2124,8 +2142,9 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
     };
   }, [reader, active, closeReader, goBack, navDock.overlays, narrowNavOpen]);
 
-  // Stepped Area Escape handling (only when reader is closed and no modal dialog is open): an open row closes first, then the Area
-  useEffect(() => {
+  // Install the Area handler in the same commit that removes the reader.
+  // A second Escape can arrive before passive effects run.
+  useLayoutEffect(() => {
     if (!stepped || stepped.phase !== 'open' || reader || !active) return;
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
@@ -2767,16 +2786,26 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
                 className="absolute inset-0"
                 onPointerDownCapture={(event) => {
                   overviewTakenBefore.current = overviewTaken.current;
-                  if (isViewGesture(stageContainer, event.target)) overviewTaken.current = true;
+                  if (isViewGesture(stageContainer, event.target)) {
+                    returnedArea.current = null;
+                    overviewTaken.current = true;
+                  }
                 }}
                 onMouseDownCapture={(event) => {
                   if (event.detail >= 2) overviewTaken.current = overviewTakenBefore.current;
                 }}
                 onWheelCapture={(event) => {
-                  if (stageContainer?.contains(event.target as Node)) overviewTaken.current = true;
+                  if (stageContainer?.contains(event.target as Node)) {
+                    returnedArea.current = null;
+                    overviewTaken.current = true;
+                  }
                 }}
                 onFocusCapture={(event) => {
-                  if (!focusing.current) showFocused(overviewFlow.current, event, stageSize, () => { overviewTaken.current = true; });
+                  if (focusing.current) return;
+                  returnedArea.current = null;
+                  showFocused(overviewFlow.current, event, stageSize, () => {
+                    overviewTaken.current = true;
+                  });
                 }}
               >
                 {stepped?.phase !== 'open' && paneCorner}
@@ -2813,7 +2842,11 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
                       }}
                       onPaneClick={() => setThreadSelectedId(null)}
                       onKeyDown={(event) => {
-                        navigate(overviewFlow.current, event, () => { overviewTaken.current = true; }, () => {
+                        navigate(overviewFlow.current, event, () => {
+                          returnedArea.current = null;
+                          overviewTaken.current = true;
+                        }, () => {
+                          returnedArea.current = null;
                           overviewTaken.current = false;
                           if (overviewViewport) void overviewFlow.current?.setViewport(overviewViewport, { duration: moveMs(200) });
                         });

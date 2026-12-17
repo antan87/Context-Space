@@ -21,8 +21,9 @@ import { useOpenFileReference } from '../workspace-shell/useOpenFileReference.js
 import { ConversationPermissionCard } from './ConversationPermissionCard.js';
 import { ConversationQuestionCard, type QuestionAnswerContent, type QuestionAnswerResult } from './ConversationQuestionCard.js';
 import { conversationDraftState, moveConversationDraft, restartConversationDraft, subscribeToDrafts, updateConversationDrafts } from './conversationDrafts.js';
-import { streamConversation } from './conversationStream.js';
-import { conversationAvailability, conversationTitle, type ConversationViewState } from './conversationViewState.js';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { conversationPath, useConversationView } from './useConversationView.js';
+import { conversationAvailability, conversationTitle } from './conversationViewState.js';
 import { useConversationAgents } from './useConversationAgents.js';
 
 const activityLabel = { pending: 'Queued', in_progress: 'Running', completed: 'Done', failed: 'Failed', stopped: 'Stopped' };
@@ -80,10 +81,17 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
   incomingDraft?: { id: string; text: string; workspaceKey?: string };
   onDraftSeen: (id: string, saved: boolean) => void;
 }) {
-  const path = `/api/workspace/${encodeURIComponent(workspace.branchName)}/conversation`;
+  const path = conversationPath(workspace.branchName);
+  const location = useLocation();
+  const navigate = useNavigate();
+  const pickerRequest = useRef<string>(undefined);
   const { current: workspaceKey, legacy: legacyKey } = workspaceDraftKeys(workspace);
   const incomingDraft = queuedDraft?.workspaceKey === workspaceKey ? queuedDraft : undefined;
-  const [view, setView] = useState<ConversationViewState & { known: boolean }>({ snapshot: null, connection: 'connecting', known: false });
+  const liveView = useConversationView(active ? path : null);
+  const [lastView, setLastView] = useState(liveView);
+  if (active && liveView.known && liveView !== lastView) setLastView(liveView);
+  const view = active && liveView.known ? liveView : { ...lastView, connection: liveView.connection };
+  const known = active && liveView.known;
   const [picker, setPicker] = useState<{ previous: string }>();
   const { drafts, saved } = useSyncExternalStore(subscribeToDrafts, () => conversationDraftState(workspaceKey));
   const legacy = useSyncExternalStore(subscribeToDrafts, () => conversationDraftState(legacyKey));
@@ -97,7 +105,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
   const composer = useRef<HTMLTextAreaElement>(null);
   const replyRef = useRef<((target: string) => void) | null>(null);
   const openFile = useOpenFileReference(workspace.branchName, workspace.workspacePath, workspace.repos);
-  const { snapshot, connection, known } = view;
+  const { snapshot, connection } = view;
   const { canSend, canStop, ended } = conversationAvailability(view);
   const choosing = picker?.previous === snapshot?.id && picker !== undefined;
   const selecting = (!snapshot && known) || choosing;
@@ -202,32 +210,17 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
   }, [active, known, incomingDraft, draftKey, draftAgentId, draftRecipient, onDraftSeen, workspaceKey]);
 
   useEffect(() => {
-    if (!active) {
-      setView((previous) => (!previous.known && previous.connection === 'connecting'
-        ? previous
-        : { ...previous, connection: 'connecting', known: false }));
-      return;
+    if (!active || connection !== 'open' || !known || location.state?.newConversation !== workspace.branchName
+        || pickerRequest.current === location.key) return;
+    pickerRequest.current = location.key;
+    if (snapshot && (snapshot.status === 'ready' || snapshot.status === 'ended')) {
+      setPicker({ previous: snapshot.id });
     }
-    const controller = new AbortController();
-    let retry: ReturnType<typeof setTimeout>;
-    const connect = async () => {
-      try {
-        await streamConversation(path, controller.signal, (snapshot) => {
-          if (!controller.signal.aborted) setView({ snapshot, connection: 'open', known: true });
-        });
-      } finally {
-        if (!controller.signal.aborted) {
-          setView((previous) => ({ ...previous, connection: 'offline' }));
-          retry = setTimeout(() => void connect().catch(() => undefined), 1000);
-        }
-      }
-    };
-    void connect().catch(() => undefined);
-    return () => {
-      controller.abort();
-      clearTimeout(retry);
-    };
-  }, [active, path]);
+    // The request is used once. Take it off the history entry, so Back to it after this pane was
+    // unmounted shows the conversation rather than the picker again. Other state on the entry stays.
+    navigate({ pathname: location.pathname, search: location.search, hash: location.hash },
+      { replace: true, state: { ...location.state, newConversation: undefined } });
+  }, [active, connection, known, location.key, location.pathname, location.search, location.hash, location.state, snapshot, workspace.branchName, navigate]);
 
   function chooseAgain() {
     if (snapshot) setPicker({ previous: snapshot.id });

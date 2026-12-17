@@ -433,24 +433,26 @@ export function DocumentViewer({
 
   // A Save button that was focused turns disabled while saving / in conflict and the browser drops
   // focus to <body>. After a failed save, move it to the conflict choices (or the text).
-  const refocusAfterFailedSave = useCallback(() => {
-    requestAnimationFrame(() => {
-      if (!mountedRef.current) return;
-      const active = document.activeElement;
-      const lost = !active || active === document.body || (active as HTMLButtonElement).disabled === true;
-      if (!lost) return;
-      for (const container of [overlayRef.current, viewerRootRef.current]) {
-        const conflictBtn = container?.querySelector<HTMLElement>(
-          '[data-testid="document-conflict-bar"] button:not([disabled])',
-        ) ?? null;
-        if (isElementVisible(conflictBtn)) {
-          conflictBtn.focus({ preventScroll: true });
-          return;
-        }
+  // Wait for React to commit the conflict choices and enable their buttons.
+  // A frame scheduled from the rejected request can run before that commit.
+  const pendingSaveFailureFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (saving || !pendingSaveFailureFocus.current) return;
+    pendingSaveFailureFocus.current = false;
+    if (!editing || (!conflict && !saveStatus)) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && !active.matches(':disabled')) return;
+    for (const container of [overlayRef.current, viewerRootRef.current]) {
+      const conflictBtn = container?.querySelector<HTMLElement>(
+        '[data-testid="document-conflict-bar"] button:not([disabled])',
+      ) ?? null;
+      if (isElementVisible(conflictBtn)) {
+        conflictBtn.focus({ preventScroll: true });
+        return;
       }
-      resolveKeepEditingFocus()?.focus({ preventScroll: true });
-    });
-  }, [resolveKeepEditingFocus]);
+    }
+    resolveKeepEditingFocus()?.focus({ preventScroll: true });
+  }, [saving, editing, conflict, saveStatus, resolveKeepEditingFocus]);
   const executeSave = useCallback(async (expectedRevOverride?: string | null, restoreFocus = true): Promise<boolean> => {
     if (!onSave || saving) return false;
     const savedTypingVersion = typingVersion.current;
@@ -493,22 +495,21 @@ export function DocumentViewer({
       return true;
     } catch (err) {
       if (!mountedRef.current) return false;
+      pendingSaveFailureFocus.current = true;
       const parsedConflict = parseDocumentConflict(err);
       if (parsedConflict) {
         setConflict(parsedConflict);
         setSaveStatus(null);
-        refocusAfterFailedSave();
         return false;
       }
       setSaveStatus(err instanceof Error ? err.message : 'Failed to save');
-      refocusAfterFailedSave();
       return false;
     } finally {
       if (mountedRef.current) {
         setSaving(false);
       }
     }
-  }, [onSave, saving, baseRevision, editContent, preview, conflict, refocusAfterFailedSave]);
+  }, [onSave, saving, baseRevision, editContent, preview, conflict]);
 
   const handleSave = useCallback(() => executeSave(), [executeSave]);
 

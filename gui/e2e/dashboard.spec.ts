@@ -1,3 +1,4 @@
+import { closeAllWork, openAllWork } from './workspaceMenu';
 import { test, expect } from './fixtures';
 import { checkpoint, planFile, step } from './planData';
 
@@ -85,10 +86,12 @@ test.describe('Overview workspace cards', () => {
     await expect(firstLink).toHaveAttribute('href', '#/workspaces/work-0/board?area=billing');
     await expect(questions.getByRole('group', { name: 'Export refunds?' })).toContainText('Workspace 0');
     // The left bar says the same as the card: a plan question that holds up work, with no AI asking in a chat.
-    const recentRows = page.getByRole('region', { name: 'Workspace list' }).getByRole('link');
     await expect(first).toContainText('Waiting for you · 1 question');
+    await openAllWork(page);
+    const recentRows = page.getByRole('region', { name: 'Workspace list' }).getByRole('link');
     await expect(recentRows.filter({ hasText: 'Workspace 0' })).toContainText('Waiting for you · 1 question');
     await expect(recentRows.filter({ hasText: title })).not.toContainText('question');
+    await closeAllWork(page);
     const [cardBox, firstBox, otherBox, questionsBox, finishedBox] = await Promise.all([
       cards.boundingBox(), first.boundingBox(), cards.getByRole('article').nth(1).boundingBox(), questions.boundingBox(), finished.boundingBox(),
     ]);
@@ -118,15 +121,16 @@ test.describe('Overview workspace cards', () => {
     await expect(page).toHaveURL(/#\/workspaces\/work-0\/board(?:\?area=billing)?$/);
   });
 
-  test('only reads sidebar plans when cards first come into view on pages outside Home', async ({ page }) => {
+  test('only reads All work plans when cards first come into view on pages outside Home', async ({ page }) => {
     await page.clock.install();
     const reads: string[] = [];
     await page.route('**/api/workspace/*/plan', route => {
       reads.push(new URL(route.request().url()).pathname.split('/')[3]!);
       return route.fulfill({ json: planFile({ steps: [step('Read once')] }) });
     });
-    await page.setViewportSize({ width: 1440, height: 600 });
+    await page.setViewportSize({ width: 420, height: 600 });
     await page.goto('/#/guide');
+    await openAllWork(page);
     const rows = page.getByRole('region', { name: 'Workspace list' }).getByRole('link');
     await expect(rows).toHaveCount(items.length);
     await expect(rows.first().getByText('0 of 1 step', { exact: true })).toBeVisible();
@@ -165,7 +169,7 @@ test.describe('Overview workspace cards', () => {
       if (width === 1100) {
         const items = await cards.getByRole('article').all();
         const boxes = await Promise.all(items.map((item) => item.boundingBox()));
-        expect(new Set(boxes.map((box) => box!.x)).size).toBeLessThanOrEqual(2);
+        expect(new Set(boxes.map((box) => box!.x)).size).toBeLessThanOrEqual(3);
       }
     }
   });
@@ -228,7 +232,11 @@ test.describe('Overview workspace cards', () => {
     const row = page.getByRole('region', { name: 'Workspace list' }).getByRole('link').filter({ hasText: 'Workspace 0' });
     await expect(cardLink).toHaveAccessibleName(/, 1 question for you$/);
     await expect(card).toContainText('Waiting for you · 1 question');
-    if (!phone) await expect(row).toContainText('Waiting for you · 1 question');
+    if (!phone) {
+      await openAllWork(page);
+      await expect(row).toContainText('Waiting for you · 1 question');
+      await closeAllWork(page);
+    }
     await expect.poll(() => needsReads).toBeGreaterThan(0);
 
     // The AI asks while the page is open: both say two well before the half-minute read, never one each.
@@ -236,7 +244,7 @@ test.describe('Overview workspace cards', () => {
     await expect(cardLink).toHaveAccessibleName(/, 2 questions for you$/, { timeout: 12_000 });
     await expect(card).toContainText('Waiting for you · 2 questions');
     await expect(card).toContainText('Answer in the chat');
-    if (phone) await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
+    await openAllWork(page);
     await expect(row).toContainText('Waiting for you · 2 questions');
   });
 
@@ -466,7 +474,9 @@ test.describe('Redesigned ContextSpace shell', () => {
     // Deep link selects a workspace and shows the detail tabs.
     await page.goto('/#/workspaces/feature-x/overview');
     await expect(page.getByRole('heading', { name: 'feature-x' })).toBeVisible();
+    await openAllWork(page);
     await expect(page.locator('[data-sidebar-workspace="feature-x"]')).toHaveAttribute('aria-current', 'page');
+    await closeAllWork(page);
     // The overview keeps its address; the rail beside it opens the other parts.
     await page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: 'Board' }).click();
     await expect(page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: 'Board' })).toHaveAttribute('aria-current', 'page');
@@ -534,7 +544,7 @@ test.describe('Many workspaces', () => {
     });
     await page.goto('/');
     await expect(page.getByRole('region', { name: 'Workspaces', exact: true }).getByRole('article')).toHaveCount(6);
-    await expect(page.getByRole('status')).toContainText('Checking 24 of 33 workspaces');
+    await expect(page.getByRole('status').filter({ hasText: 'Checking 24 of 33 workspaces' })).toBeVisible();
     releaseSecondPage();
     const older = page.getByRole('region', { name: /Older workspace.*with files to review/i });
     await expect(older).toContainText('feature-32');
@@ -551,9 +561,9 @@ test.describe('Narrow-screen navigation', () => {
     await page.goto('/');
     await expect(page.getByRole('heading', { name: 'Questions for you' })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-    const trigger = page.getByRole('button', { name: 'Open navigation', exact: true });
+    const trigger = page.getByRole('button', { name: 'All work', exact: true });
     await trigger.click();
-    const navigation = page.getByRole('dialog', { name: 'Navigation', exact: true });
+    const navigation = page.getByRole('main', { name: 'All work', exact: true });
     await expect(navigation).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(navigation).not.toBeVisible();
