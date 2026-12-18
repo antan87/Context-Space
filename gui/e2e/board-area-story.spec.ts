@@ -483,7 +483,10 @@ test.describe('AS1 fix 2', () => {
     await setup(page, wide, false, () => current);
     const fold = list(page).getByTestId('story-not-tied');
     await entry(page, step(S.db5)).click();
+    // Each press lands before the next: on a busy machine the fold press could otherwise beat the step's selection.
+    await expect(shownHeading(page)).toHaveAttribute('data-id', step(S.db5));
     await fold.click();
+    await expect(fold).toHaveAttribute('aria-expanded', 'true');
     current = { ...current, now: nowOn(S.db6), revision: current.revision + 1 };
     release();
     await expect(entry(page, step(S.db6))).toHaveAccessibleName(/^Now:/);

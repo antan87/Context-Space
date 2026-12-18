@@ -65,7 +65,8 @@ test('opens the current destinations and renders plan, artifact and connection c
   await expect(page).toHaveURL(/\/alpha\/chat$/);
 });
 
-test('Review opens when the workspace menu is ready before the workspace page', async ({ page }) => {
+// Holds a source module by its dev-server path.
+test('Review opens when the workspace menu is ready before the workspace page', { tag: '@dev-server' }, async ({ page }) => {
   let release!: () => void;
   const held = new Promise<void>(resolve => { release = resolve; });
   await page.route(/\/src\/pages\/WorkspacesPage\.tsx(?:\?|$)/, async route => {
@@ -87,7 +88,8 @@ test('Review opens when the workspace menu is ready before the workspace page', 
   await expect(button).toBeFocused();
 });
 
-test('an abandoned Review request while loading does not reopen on Back', async ({ page }) => {
+// Holds a source module by its dev-server path.
+test('an abandoned Review request while loading does not reopen on Back', { tag: '@dev-server' }, async ({ page }) => {
   let release!: () => void;
   const held = new Promise<void>(resolve => { release = resolve; });
   await page.route(/\/src\/pages\/WorkspacesPage\.tsx(?:\?|$)/, async route => {

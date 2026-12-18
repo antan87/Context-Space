@@ -4080,7 +4080,8 @@ test.describe('DC4 local document recovery', () => {
     expect(first.drafts.get(docPath)?.draft).toBe('Draft for demo only');
   });
 
-  test('recovers with the real local draft store after a backend restart on another port', async ({ page }, testInfo) => {
+  // Serves the app's own source through the backend, which only the dev server's module paths allow.
+  test('recovers with the real local draft store after a backend restart on another port', { tag: '@dev-server' }, async ({ page }, testInfo) => {
     const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'dc4-backend-'));
     const root = path.join(temp, 'workspaces', 'demo');
     const profile = path.join(temp, 'profile');
