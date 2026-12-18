@@ -52,9 +52,23 @@ export function signInPage(url: string): { url: string; host: string } | null {
   }
   if ((parsed.protocol !== 'https:' && parsed.protocol !== 'http:') || !parsed.hostname) return null;
   if (parsed.username || parsed.password) return null;
-  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  if (host === 'localhost' || host.endsWith('.localhost') || host === '0.0.0.0' || host === '::1' || /^127\./.test(host)) return null;
+  if (isThisComputer(parsed.hostname)) return null;
   return { url: parsed.href, host: parsed.host };
+}
+
+/**
+ * The URL parser already writes 127.1, 0x7f.1 and 2130706433 as 127.0.0.1 and [0:…:1] as [::1]; what is left
+ * are trailing dots (`localhost.`), the unspecified addresses, and IPv4 addresses inside IPv6 (`[::ffff:7f00:1]`).
+ * A name that only resolves to this computer through DNS is not caught here.
+ */
+function isThisComputer(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+  if (host === 'localhost' || host.endsWith('.localhost') || host === '0.0.0.0' || /^127\./.test(host)) return true;
+  if (!host.includes(':')) return false;
+  if (host === '::' || host === '::1') return true;
+  // ::ffff:a.b.c.d is kept as two hex groups: 7fxx:xxxx is 127.x.x.x, 0:0 is 0.0.0.0.
+  const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(host);
+  return mapped !== null && (/^7f[0-9a-f]{2}$/.test(mapped[1]) || (Number.parseInt(mapped[1], 16) === 0 && Number.parseInt(mapped[2], 16) === 0));
 }
 
 export type AcpApprovalResult =

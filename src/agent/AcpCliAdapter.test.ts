@@ -2456,10 +2456,15 @@ describe('AcpCliAdapter stop() lifecycle', () => {
     expect(signInPage('http://auth.example.com:8443/a')).toEqual({ url: 'http://auth.example.com:8443/a', host: 'auth.example.com:8443' });
     // A look-alike name shows in its punycode form, so it can't pass for the real site.
     expect(signInPage('https://аpple.com/')?.host).toBe('xn--pple-43d.com');
+    // Only this computer is refused, not every address that looks a little like it.
+    expect(signInPage('https://[::ffff:808:808]/')?.host).toBe('[::ffff:808:808]');
+    expect(signInPage('https://localhost.example.com/')?.host).toBe('localhost.example.com');
     for (const url of [
       'javascript:alert(1)', 'file:///etc/hosts', 'data:text/html,hi', 'ftp://example.com/', 'vscode://open', 'not a url', '',
       // A page on this computer could be ContextSpace's own API; a password in the address can hide where it goes.
       'http://localhost:3100/api/x', 'http://app.localhost/', 'http://127.0.0.1:8123/', 'http://[::1]:80/', 'http://0.0.0.0/',
+      'http://localhost.:3100/', 'http://LOCALHOST../', 'http://app.localhost./', 'http://127.1/', 'http://0x7f.1/', 'http://2130706433/',
+      'http://[::ffff:127.0.0.1]:3100/', 'http://[::ffff:7f12:3456]/', 'http://[::ffff:0.0.0.0]/', 'http://[::]/', 'http://[0:0:0:0:0:0:0:1]/',
       'https://accounts.example.com@evil.example/', 'https://user:pass@auth.example.com/',
     ]) {
       expect(signInPage(url)).toBeNull();
