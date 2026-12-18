@@ -38,7 +38,11 @@ export interface AcpSignInRequest {
   host: string;
 }
 
-/** Only a web page is offered to open: never a file, a script or an app link. */
+/**
+ * Only a web page elsewhere is offered to open: never a file, a script or an app link, an address with a
+ * password in it, or a page on this computer (which could be ContextSpace's own API). The desktop app's
+ * external-link rule refuses the same, so a page offered here always opens there too.
+ */
 export function signInPage(url: string): { url: string; host: string } | null {
   let parsed: URL;
   try {
@@ -47,6 +51,9 @@ export function signInPage(url: string): { url: string; host: string } | null {
     return null;
   }
   if ((parsed.protocol !== 'https:' && parsed.protocol !== 'http:') || !parsed.hostname) return null;
+  if (parsed.username || parsed.password) return null;
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (host === 'localhost' || host.endsWith('.localhost') || host === '0.0.0.0' || host === '::1' || /^127\./.test(host)) return null;
   return { url: parsed.href, host: parsed.host };
 }
 
@@ -559,6 +566,14 @@ export class AcpCliAdapter extends EventEmitter {
         const signIn = this.signIns.get(elicitationId);
         if (!signIn || signIn.transport !== own || this.transport !== own || this.stopped) return;
         this.signIns.delete(elicitationId);
+        // Over before the person opened the page: release the request as cancelled, since they never agreed
+        // to open it. Claude's and Codex's bridges withdraw it themselves right after, so the answer is moot there.
+        const pending = this.pendingSignIns.get(signIn.requestId);
+        if (pending) {
+          this.pendingSignIns.delete(signIn.requestId);
+          pending.cleanup?.();
+          pending.resolve({ action: 'cancel' });
+        }
         this.emit('sign_in_complete', signIn.requestId);
       },
       // Only the current connection speaks for the conversation: text or usage from a replaced one is dropped.
@@ -1098,7 +1113,7 @@ export class AcpCliAdapter extends EventEmitter {
     if (!this.options.urlElicitation || this.listenerCount('sign_in_request') === 0) return { action: 'decline' };
     const page = typeof params.url === 'string' ? signInPage(params.url) : null;
     if (!page || typeof params.elicitationId !== 'string') {
-      this.emit('system', `${this.options.label} asked you to open something that isn't a web page, so it was refused.`);
+      this.emit('system', `${this.options.label} asked you to open an address that isn't a web page elsewhere, so it was refused.`);
       return { action: 'decline' };
     }
     const message = typeof params.message === 'string' && params.message.trim()

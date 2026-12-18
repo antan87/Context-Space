@@ -2453,10 +2453,15 @@ describe('AcpCliAdapter stop() lifecycle', () => {
     expect(signInPage('https://auth.example.com/authorize?state=x')).toEqual({
       url: 'https://auth.example.com/authorize?state=x', host: 'auth.example.com',
     });
-    expect(signInPage('http://localhost:8123/callback')).toEqual({ url: 'http://localhost:8123/callback', host: 'localhost:8123' });
+    expect(signInPage('http://auth.example.com:8443/a')).toEqual({ url: 'http://auth.example.com:8443/a', host: 'auth.example.com:8443' });
     // A look-alike name shows in its punycode form, so it can't pass for the real site.
     expect(signInPage('https://аpple.com/')?.host).toBe('xn--pple-43d.com');
-    for (const url of ['javascript:alert(1)', 'file:///etc/hosts', 'data:text/html,hi', 'ftp://example.com/', 'vscode://open', 'not a url', '']) {
+    for (const url of [
+      'javascript:alert(1)', 'file:///etc/hosts', 'data:text/html,hi', 'ftp://example.com/', 'vscode://open', 'not a url', '',
+      // A page on this computer could be ContextSpace's own API; a password in the address can hide where it goes.
+      'http://localhost:3100/api/x', 'http://app.localhost/', 'http://127.0.0.1:8123/', 'http://[::1]:80/', 'http://0.0.0.0/',
+      'https://accounts.example.com@evil.example/', 'https://user:pass@auth.example.com/',
+    ]) {
       expect(signInPage(url)).toBeNull();
     }
   });
@@ -2497,7 +2502,7 @@ describe('AcpCliAdapter stop() lifecycle', () => {
 
     await expect(client!.createElicitation!(page('file:///etc/hosts'))).resolves.toEqual({ action: 'decline' });
     expect(requests).toEqual([]);
-    expect(notices).toEqual(["Fake asked you to open something that isn't a web page, so it was refused."]);
+    expect(notices).toEqual(["Fake asked you to open an address that isn't a web page elsewhere, so it was refused."]);
 
     const opened = client!.createElicitation!(page('https://auth.example.com/a'));
     await vi.waitFor(() => expect(requests).toHaveLength(1));
@@ -2518,8 +2523,16 @@ describe('AcpCliAdapter stop() lifecycle', () => {
     await client!.completeElicitation!({ elicitationId: 'e2' });
     expect(completed).toHaveLength(1);
 
-    const waiting = client!.createElicitation!(page('https://auth.example.com/c', 'e3'));
+    // Over before the person opened it: released as cancelled, and no longer answerable.
+    const early = client!.createElicitation!(page('https://auth.example.com/d', 'e4'));
     await vi.waitFor(() => expect(requests).toHaveLength(3));
+    await client!.completeElicitation!({ elicitationId: 'e4' });
+    await expect(early).resolves.toEqual({ action: 'cancel' });
+    expect(completed).toEqual([requests[0].requestId, requests[2].requestId]);
+    expect(harness.respondToSignIn(requests[2].requestId, 'accept')).toBe(false);
+
+    const waiting = client!.createElicitation!(page('https://auth.example.com/c', 'e3'));
+    await vi.waitFor(() => expect(requests).toHaveLength(4));
     await harness.stop();
     await expect(waiting).resolves.toEqual({ action: 'cancel' });
     expect(withdrawn).toEqual([]);
