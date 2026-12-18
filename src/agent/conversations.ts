@@ -424,7 +424,10 @@ export class Conversations {
     } catch (cause) {
       const current = view.effort ?? previous;
       const label = (option: ConversationModel, value: string) => option.options.find((item) => item.value === value)?.label ?? value;
-      const text = `Couldn't set effort to ${choice.label}; still ${label(current, current.current)}.`;
+      // A slow agent may still make the change, so only a refusal can say which effort stays.
+      const text = cause instanceof Error && /timed out/.test(cause.message)
+        ? `Couldn't confirm effort ${choice.label} yet; the menu shows the effort ${view.agentName} reports.`
+        : `Couldn't set effort to ${choice.label}; still ${label(current, current.current)}.`;
       view.entries.push({ kind: 'notice', text });
       throw new ModelChangeError(text, { cause });
     } finally {

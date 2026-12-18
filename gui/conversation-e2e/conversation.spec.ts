@@ -195,11 +195,16 @@ test('effort sits beside the model: chosen before the first message, kept, and a
   await messageFor(page).fill('A draft to keep');
   await effort.click();
   await page.getByRole('option', { name: 'Extra high', exact: true }).click();
-  await expect(conversation.getByText('Couldn\'t set effort to Extra high; still Low.').first()).toBeVisible();
+  await expect(conversation.locator('p:not([data-conversation-announcer])').getByText('Couldn\'t set effort to Extra high; still Low.')).toBeVisible();
+  // Screen readers hear the refusal once, through the conversation's polite announcer.
+  const announcer = conversation.locator('[data-conversation-announcer]');
+  await expect(announcer).toHaveAttribute('aria-live', 'polite');
+  await expect(announcer).toHaveText('Couldn\'t set effort to Extra high; still Low.');
   await expect(effort).toHaveText('Low');
   await expect(messageFor(page)).toHaveValue('A draft to keep');
   await page.reload();
   await expect(conversation.getByRole('combobox', { name: 'Effort for Claude' })).toHaveText('Low');
+  await expect(announcer).toHaveText('');
 });
 
 test('model and memory follow agent reports, including zero usage', async ({ page }) => {
@@ -244,7 +249,7 @@ for (const { agent, previous, selected } of [
       await message.fill('Continue here with my unsent draft');
       await selectModel(page, selected);
       await expect(model).toBeDisabled();
-      const notice = conversation.getByText(`Couldn't switch to ${selected}; still using ${previous}.`, { exact: true });
+      const notice = conversation.locator('p:not([data-conversation-announcer])').getByText(`Couldn't switch to ${selected}; still using ${previous}.`, { exact: true });
       await expect(notice).toBeVisible();
       await expect(conversation.getByRole('alert')).toHaveCount(0);
       await expect(model).toBeEnabled();
@@ -268,7 +273,7 @@ for (const { agent, previous, selected } of [
       if (!token) throw new Error('Missing dashboard session token');
       const conversation = conversationFor(page);
       const model = modelFor(page);
-      const failure = conversation.getByText(`Couldn't switch to ${selected}; still using ${previous}.`, { exact: true });
+      const failure = conversation.locator('p:not([data-conversation-announcer])').getByText(`Couldn't switch to ${selected}; still using ${previous}.`, { exact: true });
       const followUp = conversation.getByText(`Switched to ${selected} after all.`, { exact: true });
 
       await send(page, 'Delay next model acknowledgement');
@@ -314,7 +319,7 @@ for (const { agent, previous, selected } of [
       if (!token) throw new Error('Missing dashboard session token');
       const conversation = conversationFor(page);
       const model = modelFor(page);
-      const failure = conversation.getByText(`Couldn't switch to ${selected}; still using ${previous}.`, { exact: true });
+      const failure = conversation.locator('p:not([data-conversation-announcer])').getByText(`Couldn't switch to ${selected}; still using ${previous}.`, { exact: true });
       const followUp = conversation.getByText(`Switched to ${selected} after all.`, { exact: true });
 
       await send(page, 'Delay next model acknowledgement');
@@ -1491,7 +1496,7 @@ for (const scene of [
     if (pictures) await page.screenshot({ path: join(pictures, `conversation-${scene.name}.png`), animations: 'disabled' });
 
     await send(page, 'Report quota');
-    await expect(conversation.getByText('Antigravity reached its individual quota. Try again when the limit resets.')).toHaveCount(1);
+    await expect(conversation.locator('p:not([data-conversation-announcer])').getByText('Antigravity reached its individual quota. Try again when the limit resets.')).toHaveCount(1);
     await expect(conversation.getByText('Individual quota reached', { exact: true })).toHaveCount(0);
     await expect(messageFor(page)).toBeEnabled();
   });

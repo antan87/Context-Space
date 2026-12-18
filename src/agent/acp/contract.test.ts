@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { prepareConversationAdapter, type AcpCliAdapter } from '../AcpCliAdapter.js';
+import { AcpCliAdapter, prepareConversationAdapter } from '../AcpCliAdapter.js';
 import { Conversations } from '../conversations.js';
 import { CHAT_HARNESSES, isConversationAgent } from './catalogue.js';
 import type { ConversationEntry } from '../conversation-types.js';
@@ -168,6 +168,13 @@ describe.each(Object.keys(CHAT_HARNESSES).filter(isConversationAgent))('%s ACP c
     expect(view().effort?.current).toBe('low');
     expect(view().entries.at(-1)).toEqual({ kind: 'notice', text: 'Couldn\'t set effort to Extra high; still Low.' });
     expect(view().status).toBe('ready');
+    const slow = vi.spyOn(AcpCliAdapter.prototype, 'setConfigOption').mockRejectedValueOnce(new Error('Agent model selection timed out after 10000ms.'));
+    try {
+      await expect(conversations.changeEffort(cwd, id, 'xhigh')).rejects.toMatchObject({ status: 502 });
+      expect(view().entries.at(-1)).toEqual({ kind: 'notice', text: `Couldn't confirm effort Extra high yet; the menu shows the effort ${view().agentName} reports.` });
+    } finally {
+      slow.mockRestore();
+    }
   });
 
   it.runIf(agent !== 'antigravity')('drops effort for a model that offers none, and brings it back with the model', async () => {

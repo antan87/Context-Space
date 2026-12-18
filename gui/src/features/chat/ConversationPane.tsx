@@ -109,6 +109,20 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
   const openFile = useOpenFileReference(workspace.branchName, workspace.workspacePath, workspace.repos);
   const { snapshot, connection } = view;
   const { canSend, canStop, ended } = conversationAvailability(view);
+  // New notices (a refused model, effort or mode change, a stopped agent) are read out once. Notices already
+  // there when a conversation opens are not.
+  const noticeCount = snapshot?.entries.reduce((count, entry) => count + (entry.kind === 'notice' ? 1 : 0), 0) ?? 0;
+  const seenNotices = useRef<{ id: string; count: number } | null>(null);
+  const [announcement, setAnnouncement] = useState('');
+  useEffect(() => {
+    const id = snapshot?.id;
+    if (!id) return;
+    const seen = seenNotices.current;
+    seenNotices.current = { id, count: noticeCount };
+    if (seen?.id !== id || noticeCount <= seen.count) return;
+    const latest = snapshot.entries.findLast((entry) => entry.kind === 'notice');
+    if (latest?.kind === 'notice') setAnnouncement(latest.text);
+  }, [snapshot, noticeCount]);
   const choosing = picker?.previous === snapshot?.id && picker !== undefined;
   const selecting = (!snapshot && known) || choosing;
   const agents = useConversationAgents(path, active && selecting);
@@ -505,6 +519,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
             const box = event.currentTarget;
             follow.current = box.scrollHeight - box.clientHeight - box.scrollTop < 48;
           }} className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
+            <p className="sr-only" aria-live="polite" data-conversation-announcer="">{announcement}</p>
             <div className="mx-auto max-w-[72ch] space-y-4">
               {!snapshot && !known && <p role="status" className="text-sm text-muted-foreground">Opening conversation…</p>}
               {snapshot?.entries.map((entry, index) => {
