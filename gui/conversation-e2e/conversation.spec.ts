@@ -1681,6 +1681,46 @@ test('a failed start keeps the unsent draft and leaves legacy drafts available f
   await expect(conversation.getByText('A draft from an earlier workspace')).toBeVisible();
 });
 
+test.describe('chat sign-in', () => {
+  test.use({ actionTimeout: 5_000 });
+  const signInFor = (page: Page, agent: 'Claude' | 'Codex') =>
+    conversationFor(page).getByRole('article', { name: new RegExp(`^${agent} (?:asks|asked) you to sign in$`) });
+
+  test.beforeEach(async ({ page }) => {
+    // The page would open in the system browser; here only the address it was given is kept.
+    await page.addInitScript(() => {
+      const opened: string[] = [];
+      (window as unknown as { openedPages: string[] }).openedPages = opened;
+      window.open = (url?: string | URL) => { opened.push(String(url)); return null; };
+    });
+  });
+  const openedPages = (page: Page) => page.evaluate(() => (window as unknown as { openedPages: string[] }).openedPages);
+
+  test('opens the sign-in page in the browser, waits, and says when the sign-in is over', async ({ page }) => {
+    await requestQuestion(page, 'Sign in during the reply', 'Codex');
+    const card = signInFor(page, 'Codex');
+    await expect(card.getByText('Authenticate with MCP server tracker', { exact: true })).toBeVisible();
+    await expect(card.getByText('auth.example.test', { exact: true })).toBeVisible();
+    expect(await openedPages(page)).toEqual([]);
+    await card.getByRole('button', { name: 'Open sign-in page' }).click();
+    expect(await openedPages(page)).toEqual(['https://auth.example.test/authorize?state=fake']);
+    await expect(card.getByRole('status')).toContainText('Codex says the sign-in is over.');
+    await expect(card.getByRole('button', { name: 'Open sign-in page' })).toHaveCount(0);
+    await expect(conversationFor(page).getByText('Sign-in: accept.', { exact: true })).toBeVisible();
+  });
+
+  test('takes a sign-in asked for after the reply, and Cancel opens nothing', async ({ page }) => {
+    await requestQuestion(page, 'Sign in after the reply');
+    await expect(conversationFor(page).getByText('Reconnecting tracker.', { exact: true })).toBeVisible();
+    const card = signInFor(page, 'Claude');
+    await expect(card.getByRole('button', { name: 'Open sign-in page' })).toBeVisible();
+    await expect(modelFor(page)).toBeEnabled();
+    await card.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(card.getByText('You cancelled the sign-in.', { exact: true })).toBeVisible();
+    expect(await openedPages(page)).toEqual([]);
+  });
+});
+
 test.describe('Resume in chat from a past session', () => {
   const past = '5e55a0e0-0000-4000-8000-000000000001';
   const broken = '5e55a0e0-0000-4000-8000-000000000002';

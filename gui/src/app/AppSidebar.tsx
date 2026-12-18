@@ -41,7 +41,7 @@ import { useWorkspaceRepositories } from '../lib/api/queries.js';
 import { apiFetch } from '../lib/api/client.js';
 import { useClockTick } from '../lib/useClockTick.js';
 import { cn } from '../lib/utils.js';
-import type { ConversationSnapshot } from '../../../src/agent/conversation-types.js';
+import { isWaitingForPerson, type ConversationSnapshot } from '../../../src/agent/conversation-types.js';
 import type { Feature, WorkspaceStatus } from '../types.js';
 
 const NO_PLACES: WorkspacePlaces = new Map();
@@ -247,7 +247,7 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
   });
   const waitingHere = workspace && !archived && (conversation.waiting || questionStatus(workspace.branchName, workspace.id).count > 0);
   const otherWaitingIndex = otherConversations.findIndex(({ data }) =>
-    data?.entries.some(entry => (entry.kind === 'question' || entry.kind === 'permission') && entry.status === 'waiting'),
+    data?.entries.some(isWaitingForPerson),
   );
   const waitingElsewhere = shortList[otherWaitingIndex] ?? waitingWork[0];
 

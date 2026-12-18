@@ -33,7 +33,7 @@ beforeEach(async () => {
   sessionHeaders = { cookie: `contextspace_terminal_owner=${owner}`, 'x-contextspace-terminal': token, 'sec-fetch-site': 'same-origin' };
   conversations = new Conversations((agent) => new AcpCliAdapter({
     executable: process.execPath, args: [fixture, '--profile', join(dirname(fixture), 'acp-profiles', agent + '.json')],
-    label: agent, harness: agent, formElicitation: true,
+    label: agent, harness: agent, formElicitation: true, urlElicitation: true,
   }), undefined, () => cwd);
   app = new Hono();
   registerConversationRoutes(app, async (id) => id === 'demo' ? cwd : null, conversations, access);
@@ -229,6 +229,26 @@ describe('workspace conversation API', () => {
     expect((await post({ ...request, id: 'other-conversation' })).status).toBe(409);
     expect((await post(request)).status).toBe(200);
     expect((await post(request)).status).toBe(409);
+  });
+
+  it('validates, opens and rejects stale sign-in answers', async () => {
+    const id = await start('claude');
+    const answer = { action: 'sign-in', id, requestId: 'unknown', decision: 'accept' };
+    expect((await post({ ...answer, decision: 'open' })).status).toBe(400);
+    expect((await post(answer)).status).toBe(409);
+    expect((await post({ action: 'send', id, text: 'Sign in during the reply' })).status).toBe(202);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.entries).toContainEqual(
+      expect.objectContaining({ kind: 'sign-in', status: 'waiting', host: 'auth.example.test' }),
+    ));
+    const entry = conversations.get(cwd)?.entries.find((entry) => entry.kind === 'sign-in');
+    if (entry?.kind !== 'sign-in') throw new Error('Missing sign-in');
+    const request = { ...answer, requestId: entry.requestId };
+    expect((await post({ ...request, id: 'other-conversation' })).status).toBe(409);
+    expect((await post(request)).status).toBe(200);
+    expect((await post(request)).status).toBe(409);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.entries).toContainEqual(
+      expect.objectContaining({ kind: 'sign-in', status: 'finished' }),
+    ));
   });
 
   it('validates, answers, declines and rejects invalid or stale question answers', async () => {

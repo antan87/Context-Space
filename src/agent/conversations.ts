@@ -2,11 +2,11 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { AvailableCommand, SessionConfigOption } from '@agentclientprotocol/sdk';
-import { prepareConversationAdapter, type AcpCliAdapter, type AcpActivity, type AcpApprovalRequest, type AcpHistoryEntry, type AcpQuestionRequest } from './AcpCliAdapter.js';
+import { prepareConversationAdapter, type AcpCliAdapter, type AcpActivity, type AcpApprovalRequest, type AcpHistoryEntry, type AcpQuestionRequest, type AcpSignInRequest } from './AcpCliAdapter.js';
 import { describeQuestion, formatQuestionAnswer, validateQuestionAnswer } from './describe-question.js';
 import { classifyConversationCommands, readWorkspaceSkillDescriptions } from './conversation-commands.js';
 import type {
-  ConversationLimits, ConversationModel, ConversationPermission, ConversationQuestion, ConversationQueued, ConversationSnapshot,
+  ConversationLimits, ConversationModel, ConversationPermission, ConversationQuestion, ConversationQueued, ConversationSignIn, ConversationSnapshot,
 } from './conversation-types.js';
 import { CHAT_HARNESSES, isConversationAgent, type ConversationAgent } from './acp/catalogue.js';
 
@@ -189,6 +189,31 @@ export class Conversations {
           candidate.kind === 'question' && candidate.requestId === requestId && candidate.status === 'waiting');
         if (!entry) return;
         entry.status = 'withdrawn';
+        notify();
+      });
+      // A page to open is not tied to a turn: Claude asks after its `/mcp reconnect` reply, and at the start.
+      adapter.on('sign_in_request', ({ requestId, message, url, host }: AcpSignInRequest) => {
+        if (!session.canReceive) {
+          adapter.respondToSignIn(requestId, 'decline');
+          return;
+        }
+        view.entries.push({ kind: 'sign-in', requestId, message, host, url, status: 'waiting' });
+        notify();
+      });
+      const signIn = (requestId: string) => view.entries.find((candidate): candidate is ConversationSignIn =>
+        candidate.kind === 'sign-in' && candidate.requestId === requestId);
+      adapter.on('sign_in_withdrawn', (requestId: string) => {
+        const entry = signIn(requestId);
+        if (!session.canReceive || !entry || (entry.status !== 'waiting' && entry.status !== 'opened')) return;
+        entry.status = entry.status === 'waiting' ? 'withdrawn' : 'stopped';
+        delete entry.url;
+        notify();
+      });
+      adapter.on('sign_in_complete', (requestId: string) => {
+        const entry = signIn(requestId);
+        if (!session.canReceive || !entry || (entry.status !== 'waiting' && entry.status !== 'opened')) return;
+        entry.status = 'finished';
+        delete entry.url;
         notify();
       });
       adapter.on('commands', (commands: AvailableCommand[]) => {
@@ -512,6 +537,22 @@ export class Conversations {
     this.publish(cwd);
   }
 
+  /** Accept once the person opened the page (the agent then waits for the sign-in), or decline to cancel it. */
+  answerSignIn(cwd: string, id: string, requestId: string, decision: 'accept' | 'decline'): void {
+    const session = this.sessions.get(cwd);
+    const view = session?.snapshot;
+    const entry = view?.entries.find((candidate): candidate is ConversationSignIn =>
+      candidate.kind === 'sign-in' && candidate.requestId === requestId && candidate.status === 'waiting');
+    if (this.ending.has(cwd) || view?.id !== id || view.status === 'ended' || !session?.adapter || !entry
+      || !session.adapter.respondToSignIn(requestId, decision)) {
+      throw new ConversationError('This sign-in is no longer waiting.', 409);
+    }
+    // While the agent waits for the sign-in, the page can be opened again; a cancelled one cannot.
+    entry.status = decision === 'accept' ? 'opened' : 'cancelled';
+    if (decision === 'decline') delete entry.url;
+    this.publish(cwd);
+  }
+
   async changeModel(cwd: string, id: string, value: string): Promise<void> {
     const session = this.requireReady(cwd, id);
     const view = session.snapshot;
@@ -677,6 +718,12 @@ export class Conversations {
     session.canReceive = false;
     session.snapshot.status = 'ended';
     this.finishEntries(session.snapshot);
+    for (const entry of session.snapshot.entries) {
+      if (entry.kind === 'sign-in' && (entry.status === 'waiting' || entry.status === 'opened')) {
+        entry.status = 'stopped';
+        delete entry.url;
+      }
+    }
   }
 
   async endWorkspace(cwd: string, forget = false): Promise<void> {

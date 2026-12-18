@@ -89,7 +89,7 @@ describe.each(Object.keys(CHAT_HARNESSES).filter(isConversationAgent))('%s ACP c
     await ready();
   }
 
-  async function request<K extends 'permission' | 'question'>(kind: K): Promise<Extract<ConversationEntry, { kind: K }>> {
+  async function request<K extends 'permission' | 'question' | 'sign-in'>(kind: K): Promise<Extract<ConversationEntry, { kind: K }>> {
     return vi.waitFor(() => {
       const entry = view().entries.findLast((entry) => entry.kind === kind && entry.status === 'waiting');
       expect(entry).toBeDefined();
@@ -474,6 +474,65 @@ describe.each(Object.keys(CHAT_HARNESSES).filter(isConversationAgent))('%s ACP c
     expect(() => conversations.answerQuestion(cwd, id, question.requestId, 'decline')).toThrow();
     await ready();
   }, 8_000);
+
+  describe('MCP sign-in', () => {
+    it('shows the page to open, waits for the sign-in, and says when it is over', async () => {
+      await start();
+      conversations.send(cwd, id, 'Sign in during the reply');
+      const card = await request('sign-in');
+      expect(card).toMatchObject({
+        message: 'Authenticate with MCP server tracker', host: 'auth.example.test',
+        url: 'https://auth.example.test/authorize?state=fake',
+      });
+      conversations.answerSignIn(cwd, id, card.requestId, 'accept');
+      expect(() => conversations.answerSignIn(cwd, id, card.requestId, 'accept')).toThrow();
+      expect(card.status).toBe('opened');
+      await ready();
+      expect(card.status).toBe('finished');
+      expect(card.url).toBeUndefined();
+      expect(view().entries.at(-1)).toMatchObject({ kind: 'agent', text: 'Sign-in: accept.' });
+    });
+
+    it('takes a sign-in asked for after the reply, while nothing is running', async () => {
+      await start();
+      await say('Sign in after the reply');
+      const card = await request('sign-in');
+      expect(view().status).toBe('ready');
+      conversations.answerSignIn(cwd, id, card.requestId, 'accept');
+      await vi.waitFor(() => expect(card.status).toBe('finished'));
+    });
+
+    it('cancels, follows a withdrawn request, and refuses a page that is not on the web', async () => {
+      await start();
+      conversations.send(cwd, id, 'Sign in during the reply');
+      const cancelled = await request('sign-in');
+      conversations.answerSignIn(cwd, id, cancelled.requestId, 'decline');
+      await ready();
+      expect(cancelled).toMatchObject({ status: 'cancelled' });
+      expect(cancelled.url).toBeUndefined();
+      expect(view().entries.at(-1)).toMatchObject({ kind: 'agent', text: 'Sign-in: decline.' });
+
+      conversations.send(cwd, id, 'Sign in then give up');
+      const withdrawn = await request('sign-in');
+      await vi.waitFor(() => expect(withdrawn.status).toBe('withdrawn'));
+      expect(() => conversations.answerSignIn(cwd, id, withdrawn.requestId, 'accept')).toThrow();
+      await ready();
+
+      await say('Sign in to a file');
+      expect(view().entries.some((entry) => entry.kind === 'sign-in' && entry.host === '')).toBe(false);
+      expect(view().entries.filter((entry) => entry.kind === 'sign-in')).toHaveLength(2);
+      expect(view().entries.at(-1)).toMatchObject({ kind: 'agent', text: 'Sign-in: decline.' });
+    });
+
+    it('stops a waiting sign-in when the conversation ends', async () => {
+      await start();
+      await say('Sign in after the reply');
+      const card = await request('sign-in');
+      await conversations.endWorkspace(cwd);
+      expect(card.status).toBe('stopped');
+      expect(card.url).toBeUndefined();
+    });
+  });
 
   it('validates form answers and accepts each answer only once', async () => {
     await start();

@@ -15,6 +15,7 @@ import {
   decideReadOnlyPermission,
   extractAcpUsage,
   isSafeAcpSessionId,
+  signInPage,
   type AcpActivity,
   type AcpCliAdapterOptions,
   type AcpConnection,
@@ -2446,6 +2447,82 @@ describe('AcpCliAdapter stop() lifecycle', () => {
       message: 'Sign in',
     })).resolves.toEqual({ action: 'decline' });
     await formHarness.stop();
+  });
+
+  it('offers only web pages to open, with the host shown as the browser reads it', () => {
+    expect(signInPage('https://auth.example.com/authorize?state=x')).toEqual({
+      url: 'https://auth.example.com/authorize?state=x', host: 'auth.example.com',
+    });
+    expect(signInPage('http://localhost:8123/callback')).toEqual({ url: 'http://localhost:8123/callback', host: 'localhost:8123' });
+    // A look-alike name shows in its punycode form, so it can't pass for the real site.
+    expect(signInPage('https://аpple.com/')?.host).toBe('xn--pple-43d.com');
+    for (const url of ['javascript:alert(1)', 'file:///etc/hosts', 'data:text/html,hi', 'ftp://example.com/', 'vscode://open', 'not a url', '']) {
+      expect(signInPage(url)).toBeNull();
+    }
+  });
+
+  it('asks to open a sign-in page outside a turn, says when it is over, and ends it with the connection', async () => {
+    const connection = makeConnection();
+    let client: acp.Client | undefined;
+    const harness = new AcpCliAdapter({
+      executable: 'fake',
+      args: [],
+      label: 'Fake',
+      formElicitation: true,
+      urlElicitation: true,
+      validateSessionId: (id) => id === SESSION_ID,
+      transportFactory: (options) => {
+        client = options.client;
+        return { process: new FakeChild() as unknown as ChildProcess, connection };
+      },
+    });
+    await harness.start('C:\\workspace');
+    expect(connection.initialize).toHaveBeenCalledWith(expect.objectContaining({
+      clientCapabilities: { elicitation: { form: {}, url: {} } },
+    }));
+    const page = (url: string, elicitationId = 'e1'): acp.CreateElicitationRequest => ({
+      mode: 'url', sessionId: SESSION_ID, elicitationId, url, message: 'Authenticate with MCP server tracker',
+    });
+    // Nobody to show it to: declined.
+    await expect(client!.createElicitation!(page('https://auth.example.com/a'))).resolves.toEqual({ action: 'decline' });
+
+    const requests: { requestId: string; message: string; url: string; host: string }[] = [];
+    const completed: string[] = [];
+    const withdrawn: string[] = [];
+    const notices: string[] = [];
+    harness.on('sign_in_request', (request) => requests.push(request));
+    harness.on('sign_in_complete', (requestId: string) => completed.push(requestId));
+    harness.on('sign_in_withdrawn', (requestId: string) => withdrawn.push(requestId));
+    harness.on('system', (text: string) => notices.push(text));
+
+    await expect(client!.createElicitation!(page('file:///etc/hosts'))).resolves.toEqual({ action: 'decline' });
+    expect(requests).toEqual([]);
+    expect(notices).toEqual(["Fake asked you to open something that isn't a web page, so it was refused."]);
+
+    const opened = client!.createElicitation!(page('https://auth.example.com/a'));
+    await vi.waitFor(() => expect(requests).toHaveLength(1));
+    expect(requests[0]).toMatchObject({ message: 'Authenticate with MCP server tracker', url: 'https://auth.example.com/a', host: 'auth.example.com' });
+    expect(harness.respondToSignIn(requests[0].requestId, 'accept')).toBe(true);
+    expect(harness.respondToSignIn(requests[0].requestId, 'accept')).toBe(false);
+    await expect(opened).resolves.toEqual({ action: 'accept' });
+    await client!.completeElicitation!({ elicitationId: 'other' });
+    expect(completed).toEqual([]);
+    await client!.completeElicitation!({ elicitationId: 'e1' });
+    await client!.completeElicitation!({ elicitationId: 'e1' });
+    expect(completed).toEqual([requests[0].requestId]);
+
+    const cancelled = client!.createElicitation!(page('https://auth.example.com/b', 'e2'));
+    await vi.waitFor(() => expect(requests).toHaveLength(2));
+    harness.respondToSignIn(requests[1].requestId, 'decline');
+    await expect(cancelled).resolves.toEqual({ action: 'decline' });
+    await client!.completeElicitation!({ elicitationId: 'e2' });
+    expect(completed).toHaveLength(1);
+
+    const waiting = client!.createElicitation!(page('https://auth.example.com/c', 'e3'));
+    await vi.waitFor(() => expect(requests).toHaveLength(3));
+    await harness.stop();
+    await expect(waiting).resolves.toEqual({ action: 'cancel' });
+    expect(withdrawn).toEqual([]);
   });
 
   it('declines form elicitations without a listener, answers once with a listener, and cancels pending questions on stop', async () => {

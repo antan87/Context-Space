@@ -175,6 +175,11 @@ export function registerConversationRoutes(
         conversations.answerQuestion(cwd, body.id, body.requestId, body.decision, body.content);
         return c.json({});
       }
+      if (body.action === 'sign-in' && typeof body.requestId === 'string'
+        && (body.decision === 'accept' || body.decision === 'decline')) {
+        conversations.answerSignIn(cwd, body.id, body.requestId, body.decision);
+        return c.json({});
+      }
       if (body.action === 'model' && typeof body.value === 'string') {
         await conversations.changeModel(cwd, body.id, body.value);
         return c.json({});

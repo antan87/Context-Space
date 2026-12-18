@@ -28,6 +28,28 @@ export interface AcpQuestionRequest {
   request: acp.CreateElicitationRequest;
 }
 
+type UrlElicitation = Extract<acp.CreateElicitationRequest, { mode: 'url' }>;
+
+/** An agent asks the person to open a web page, such as an MCP server's sign-in (ACP URL elicitation). */
+export interface AcpSignInRequest {
+  requestId: string;
+  message: string;
+  url: string;
+  host: string;
+}
+
+/** Only a web page is offered to open: never a file, a script or an app link. */
+export function signInPage(url: string): { url: string; host: string } | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
+  if ((parsed.protocol !== 'https:' && parsed.protocol !== 'http:') || !parsed.hostname) return null;
+  return { url: parsed.href, host: parsed.host };
+}
+
 export type AcpApprovalResult =
   | { status: 'allowed' | 'denied' }
   | { status: 'not-run'; text: string };
@@ -58,6 +80,7 @@ export interface AcpAdapterClient extends Omit<acp.Client, 'requestPermission' |
     params: acp.CreateElicitationRequest,
     signal?: AbortSignal,
   ): acp.MaybePromise<acp.CreateElicitationResponse>;
+  completeElicitation?(params: acp.CompleteElicitationNotification): acp.MaybePromise<void>;
 }
 
 export interface AcpTransportOptions {
@@ -86,7 +109,7 @@ export async function prepareConversationAdapter(
   return new AcpCliAdapter({
     executable: command, args, env, shell,
     label: harness.name, harness: agent, loginCommand: harness.loginCommand,
-    formElicitation: true, acceptWorkspaceEdits: true, modelSelectionTimeoutMs,
+    formElicitation: true, urlElicitation: true, acceptWorkspaceEdits: true, modelSelectionTimeoutMs,
   });
 }
 
@@ -101,6 +124,8 @@ export interface AcpCliAdapterOptions {
   contextSpaceMcp?: false;
   /** Advertise ACP form elicitation and accept `elicitation/create` requests. */
   formElicitation?: boolean;
+  /** Advertise ACP URL elicitation: the agent may ask the person to open a web page, such as an MCP sign-in. */
+  urlElicitation?: boolean;
   /** Switch supported asking modes to workspace editing for this session. */
   acceptWorkspaceEdits?: boolean;
   modelSelectionTimeoutMs?: number;
@@ -174,7 +199,8 @@ class FluentAcpConnection implements AcpConnection {
       })
       .onNotification(acp.methods.client.session.update, ({ params }) => (
         client.sessionUpdate(params)
-      ));
+      ))
+      .onNotification(acp.methods.client.elicitation.complete, ({ params }) => client.completeElicitation?.(params));
 
     this.connection = app.connect(stream);
     this.closed = this.connection.closed;
@@ -375,6 +401,14 @@ export class AcpCliAdapter extends EventEmitter {
     /** The connection that asked: only its own turn or its own end may cancel the request. */
     transport: AcpTransport;
   }>();
+  /** Pages the agent asked the person to open. Not tied to a turn: Claude asks after its `/mcp reconnect` reply. */
+  private readonly pendingSignIns = new Map<string, {
+    resolve: (response: acp.CreateElicitationResponse) => void;
+    cleanup?: () => void;
+    transport: AcpTransport;
+  }>();
+  /** The agent's elicitation id for each sign-in, until it says the sign-in is over or its connection ends. */
+  private readonly signIns = new Map<string, { requestId: string; transport: AcpTransport }>();
 
   constructor(options: AcpCliAdapterOptions) {
     super();
@@ -494,6 +528,7 @@ export class AcpCliAdapter extends EventEmitter {
       },
       createElicitation: async (params, signal) => {
         if (this.stopped || !own || this.transport !== own || signal?.aborted) return { action: 'cancel' };
+        if (params.mode === 'url') return this.askToOpenPage(params as UrlElicitation, own, signal);
         if (params.mode !== 'form' || !this.options.formElicitation || this.listenerCount('question_request') === 0) {
           return { action: 'decline' };
         }
@@ -519,6 +554,12 @@ export class AcpCliAdapter extends EventEmitter {
           } satisfies AcpQuestionRequest);
           if (signal?.aborted) onAbort();
         });
+      },
+      completeElicitation: ({ elicitationId }) => {
+        const signIn = this.signIns.get(elicitationId);
+        if (!signIn || signIn.transport !== own || this.transport !== own || this.stopped) return;
+        this.signIns.delete(elicitationId);
+        this.emit('sign_in_complete', signIn.requestId);
       },
       // Only the current connection speaks for the conversation: text or usage from a replaced one is dropped.
       sessionUpdate: async (params) => {
@@ -560,6 +601,7 @@ export class AcpCliAdapter extends EventEmitter {
         if (this.transport === transport) {
           this.cancelPendingPermissions();
           this.cancelPendingQuestions();
+          this.cancelSignIns();
         }
       },
       (error) => {
@@ -567,13 +609,17 @@ export class AcpCliAdapter extends EventEmitter {
         if (this.transport !== transport) return;
         this.cancelPendingPermissions();
         this.cancelPendingQuestions();
+        this.cancelSignIns();
         if (!this.stopped) this.reportConnectionFailure(error);
       },
     );
 
     const initialized = await withTimeout(transport.connection.initialize({
       protocolVersion: acp.PROTOCOL_VERSION,
-      clientCapabilities: this.options.formElicitation ? { elicitation: { form: {} } } : {},
+      clientCapabilities: this.options.formElicitation || this.options.urlElicitation ? { elicitation: {
+        ...(this.options.formElicitation ? { form: {} } : {}),
+        ...(this.options.urlElicitation ? { url: {} } : {}),
+      } } : {},
       clientInfo: { name: BRAND_NAME, version: '2.0.0' },
     }), 10_000, `${this.options.label} ACP initialization`);
     if (replaced()) return;
@@ -901,6 +947,7 @@ export class AcpCliAdapter extends EventEmitter {
 
     this.cancelPendingPermissions();
     this.cancelPendingQuestions();
+    this.cancelSignIns();
     const transport = this.transport;
     const sessionId = this.currentTurn ? this.sessionId : null;
     this.transport = null;
@@ -1004,6 +1051,7 @@ export class AcpCliAdapter extends EventEmitter {
   private stopTransport(kill: boolean): void {
     this.cancelPendingPermissions();
     this.cancelPendingQuestions();
+    this.cancelSignIns();
     const child = this.transport?.process ?? null;
     child?.stdin?.end();
     if (kill) killTree(child, { detached: process.platform !== 'win32' });
@@ -1040,6 +1088,70 @@ export class AcpCliAdapter extends EventEmitter {
     }
     this.emit('system', `Denied: ${pending.plan.denyUnavailableReason}, so the request was cancelled and didn't run. ${instead}`, noticeContext);
     return { status: 'denied' };
+  }
+
+  private askToOpenPage(
+    params: UrlElicitation,
+    transport: AcpTransport,
+    signal?: AbortSignal,
+  ): Promise<acp.CreateElicitationResponse> | acp.CreateElicitationResponse {
+    if (!this.options.urlElicitation || this.listenerCount('sign_in_request') === 0) return { action: 'decline' };
+    const page = typeof params.url === 'string' ? signInPage(params.url) : null;
+    if (!page || typeof params.elicitationId !== 'string') {
+      this.emit('system', `${this.options.label} asked you to open something that isn't a web page, so it was refused.`);
+      return { action: 'decline' };
+    }
+    const message = typeof params.message === 'string' && params.message.trim()
+      ? params.message.trim().slice(0, 500) : `${this.options.label} asks you to open a page.`;
+    return new Promise<acp.CreateElicitationResponse>((resolve) => {
+      const requestId = crypto.randomUUID();
+      const onAbort = () => {
+        const pending = this.pendingSignIns.get(requestId);
+        if (!pending) return;
+        this.pendingSignIns.delete(requestId);
+        pending.cleanup?.();
+        pending.resolve({ action: 'cancel' });
+        if (this.transport === transport && !this.stopped) this.emit('sign_in_withdrawn', requestId);
+      };
+      const cleanup = signal ? () => signal.removeEventListener('abort', onAbort) : undefined;
+      this.pendingSignIns.set(requestId, { resolve, cleanup, transport });
+      this.signIns.set(params.elicitationId, { requestId, transport });
+      signal?.addEventListener('abort', onAbort, { once: true });
+      this.emit('sign_in_request', { requestId, message, ...page } satisfies AcpSignInRequest);
+      if (signal?.aborted) onAbort();
+    });
+  }
+
+  /** Answers a page the agent asked the person to open, once: accept once it is opened, decline to cancel. */
+  public respondToSignIn(requestId: string, decision: 'accept' | 'decline'): boolean {
+    const pending = this.pendingSignIns.get(requestId);
+    if (!pending) return false;
+    this.pendingSignIns.delete(requestId);
+    pending.cleanup?.();
+    if (decision === 'decline') {
+      for (const [elicitationId, signIn] of this.signIns) if (signIn.requestId === requestId) this.signIns.delete(elicitationId);
+    }
+    pending.resolve({ action: decision });
+    return true;
+  }
+
+  /** A sign-in ends with its connection: the agent can neither take an answer nor say it is over. */
+  private cancelSignIns(transport?: AcpTransport): void {
+    const ended = new Set<string>();
+    for (const [id, pending] of this.pendingSignIns) {
+      if (transport && pending.transport !== transport) continue;
+      pending.cleanup?.();
+      pending.resolve({ action: 'cancel' });
+      this.pendingSignIns.delete(id);
+      ended.add(id);
+    }
+    for (const [elicitationId, signIn] of this.signIns) {
+      if (transport && signIn.transport !== transport) continue;
+      this.signIns.delete(elicitationId);
+      ended.add(signIn.requestId);
+    }
+    if (this.stopped) return;
+    for (const requestId of ended) this.emit('sign_in_withdrawn', requestId);
   }
 
   /** Answers a pending form elicitation once, removing it before resolving. */

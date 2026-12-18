@@ -171,9 +171,30 @@ export function questionHeading(
   return `${name} ${entry.status === 'waiting' ? 'asks' : 'asked'}`;
 }
 
+/**
+ * An agent asks the person to open a web page, such as an MCP server's sign-in (ACP URL elicitation).
+ * `url` is kept only while the page may still be opened; it is never saved.
+ */
+export interface ConversationSignIn {
+  kind: 'sign-in';
+  requestId: string;
+  /** The agent's own words, such as "Authenticate with MCP server linear". */
+  message: string;
+  /** The page's host, shown so the person sees where the link goes before opening it. */
+  host: string;
+  url?: string;
+  status: 'waiting' | 'opened' | 'finished' | 'cancelled' | 'withdrawn' | 'stopped';
+}
+
+/** A card that holds the agent until the person answers it. */
+export function isWaitingForPerson(entry: ConversationEntry): boolean {
+  return (entry.kind === 'permission' || entry.kind === 'question' || entry.kind === 'sign-in') && entry.status === 'waiting';
+}
+
 export type ConversationEntry =
   | ConversationPermission
   | ConversationQuestion
+  | ConversationSignIn
   | { kind: 'user' | 'agent' | 'notice'; text: string }
   | ConversationActivity;
 

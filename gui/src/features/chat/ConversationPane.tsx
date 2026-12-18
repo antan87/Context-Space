@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import { ArrowRight, BookOpen, Ellipsis, Gauge, Shrink, Terminal } from 'lucide-react';
 
-import { FULL_ACCESS_MODES, type ConversationCommand, type ConversationLimits } from '../../../../src/agent/conversation-types.js';
+import { FULL_ACCESS_MODES, isWaitingForPerson, type ConversationCommand, type ConversationLimits } from '../../../../src/agent/conversation-types.js';
 import { useClockTick } from '../../lib/useClockTick.js';
 import { ChatMarkdown } from '../../components/ChatMarkdown.js';
 import { DraftRecovery } from '../../components/DraftRecovery.js';
@@ -22,6 +22,7 @@ import { toPromptText } from '../terminal/promptFill.js';
 import { useOpenFileReference } from '../workspace-shell/useOpenFileReference.js';
 import { ConversationPermissionCard } from './ConversationPermissionCard.js';
 import { ConversationQuestionCard, type QuestionAnswerContent, type QuestionAnswerResult } from './ConversationQuestionCard.js';
+import { ConversationSignInCard } from './ConversationSignInCard.js';
 import { conversationDraftState, moveConversationDraft, restartConversationDraft, subscribeToDrafts, updateConversationDrafts } from './conversationDrafts.js';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { conversationPath, useConversationView } from './useConversationView.js';
@@ -163,9 +164,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
   const workingStatusId = useId();
   // Seen working (even while it waits for an answer), the turn's clock starts now.
   const workingSince = snapshot?.status === 'working' ? turnStarted(snapshot.turnId) : undefined;
-  const waitingForAnswer = snapshot?.entries.some(
-    entry => (entry.kind === 'permission' || entry.kind === 'question') && entry.status === 'waiting',
-  );
+  const waitingForAnswer = snapshot?.entries.some(isWaitingForPerson);
   const draftKey = !selecting && snapshot && !ended ? snapshot.id : 'unassigned';
   const draftAgentId = draftKey === 'unassigned' ? undefined : snapshot?.agent;
   const draftRecipient = draftAgentId ? name : undefined;
@@ -384,6 +383,17 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
       const field = reason instanceof ConversationActionError ? reason.field : undefined;
       if (!field) setError(message);
       return { ok: false, error: message, field };
+    }
+  }
+
+  async function answerSignIn(requestId: string, decision: 'accept' | 'decline'): Promise<boolean> {
+    setError('');
+    try {
+      await postAction({ action: 'sign-in', requestId, decision });
+      return true;
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'The app could not reach the conversation.');
+      return false;
     }
   }
 
@@ -613,6 +623,11 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                   <ConversationQuestionCard key={entry.requestId} entry={entry} agent={snapshot.agent} name={name}
                     disabled={connection !== 'open' || snapshot.status !== 'working'}
                     onAnswer={(decision, content) => answerQuestion(entry.requestId, decision, content)} />
+                );
+                if (entry.kind === 'sign-in') return (
+                  <ConversationSignInCard key={entry.requestId} entry={entry} agent={snapshot.agent} name={name}
+                    disabled={connection !== 'open' || snapshot.status === 'ended'}
+                    onAnswer={(decision) => answerSignIn(entry.requestId, decision)} />
                 );
                 if (entry.kind === 'notice') return <p key={index} className={`break-words text-sm text-muted-foreground ${isNew(index) ? 'motion-safe:animate-rise' : ''}`}>{entry.text}</p>;
                 return (
