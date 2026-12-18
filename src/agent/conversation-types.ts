@@ -182,6 +182,9 @@ export interface ConversationModel {
   options: { value: string; label: string }[];
 }
 
+/** Modes that run commands and change files without asking: Codex's Full access, Claude's Bypass permissions. */
+export const FULL_ACCESS_MODES: ReadonlySet<string> = new Set(['agent-full-access', 'bypassPermissions']);
+
 export interface ChatAgentInfo {
   id: string;
   name: string;
@@ -202,6 +205,8 @@ export interface ConversationSnapshot {
   /** How hard the agent thinks (Claude effort, Codex reasoning effort, Antigravity thinking level), as the agent offers it. */
   effort: ConversationModel | null;
   modeName: string | null;
+  /** What the agent may do without asking, as the modes it offers; null when it reports none. */
+  mode: ConversationModel | null;
   turnId?: string;
   memoryTokens: number | null;
   /** A past session the person asked to open here: its earlier turns load first. */

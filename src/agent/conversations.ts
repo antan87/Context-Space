@@ -60,7 +60,7 @@ export class Conversations {
       const { id, agent } = JSON.parse(readFileSync(record, 'utf8'));
       if (typeof id === 'string' && isConversationAgent(agent)) {
         return { id, agent, agentName: CHAT_HARNESSES[agent].name, status: 'ended',
-          entries: [], commands: null, model: null, effort: null, modeName: null, memoryTokens: null };
+          entries: [], commands: null, model: null, effort: null, modeName: null, mode: null, memoryTokens: null };
       }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
@@ -96,7 +96,7 @@ export class Conversations {
     }
     const session: Conversation = {
       snapshot: { id: randomUUID(), agent, agentName: CHAT_HARNESSES[agent].name, status: 'starting',
-        entries: [], commands: null, model: null, effort: null, modeName: null, memoryTokens: null,
+        entries: [], commands: null, model: null, effort: null, modeName: null, mode: null, memoryTokens: null,
         ...(resume ? { resume: { sessionId: resume.sessionId } } : {}) },
       failedModelChanges: new Map(),
     };
@@ -217,6 +217,9 @@ export class Conversations {
         if (!session.canReceive) return;
         view.memoryTokens = used;
         notify();
+      });
+      adapter.on('modes', (choices: ConversationModel | null) => {
+        if (session.canReceive) view.mode = choices;
       });
       adapter.on('mode', (name: string | null) => {
         if (!session.canReceive) return;
@@ -432,6 +435,29 @@ export class Conversations {
       throw new ModelChangeError(text, { cause });
     } finally {
       delete session.pendingModel;
+      if (view.status === 'changing-model') view.status = 'ready';
+      this.publish(cwd);
+    }
+  }
+
+  /** Switches what the agent may do without asking. Only modes the agent offers; model and effort stay. */
+  async changeMode(cwd: string, id: string, value: string): Promise<void> {
+    const session = this.requireReady(cwd, id);
+    const view = session.snapshot;
+    const previous = view.mode;
+    const choice = previous?.options.find((option) => option.value === value);
+    if (!previous || !choice) throw new ConversationError('Choose a mode the agent offers.', 400);
+    view.status = 'changing-model';
+    this.publish(cwd);
+    try {
+      await session.adapter!.setMode(value);
+    } catch (cause) {
+      const current = view.mode ?? previous;
+      const label = current.options.find((option) => option.value === current.current)?.label ?? current.current;
+      const text = `Couldn't switch to ${choice.label}; still ${label}.`;
+      view.entries.push({ kind: 'notice', text });
+      throw new ModelChangeError(text, { cause });
+    } finally {
       if (view.status === 'changing-model') view.status = 'ready';
       this.publish(cwd);
     }

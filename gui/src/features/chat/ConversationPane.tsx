@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import { ArrowRight, BookOpen, Ellipsis, Terminal } from 'lucide-react';
 
-import type { ConversationCommand } from '../../../../src/agent/conversation-types.js';
+import { FULL_ACCESS_MODES, type ConversationCommand } from '../../../../src/agent/conversation-types.js';
 import { ChatMarkdown } from '../../components/ChatMarkdown.js';
 import { DraftRecovery } from '../../components/DraftRecovery.js';
 import { HarnessIcon } from '../../components/icons/HarnessIcon.js';
@@ -589,7 +589,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                 <div className="mb-1 flex flex-wrap items-center justify-between gap-x-2">
                   <p className="text-xs text-muted-foreground">
                     <span>Memory · {snapshot.memoryTokens === null ? 'Unknown' : `${snapshot.memoryTokens.toLocaleString()} tokens`}</span>
-                    {snapshot.modeName && (
+                    {snapshot.modeName && !snapshot.mode && (
                       <> · <span title="The agent decides which steps need your OK.">{snapshot.modeName}</span></>
                     )}
                   </p>
@@ -630,6 +630,26 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                           </SelectTrigger>
                           <SelectPopup side="top" alignItemWithTrigger={false}>
                             {snapshot.effort.options.map(({ value, label }) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
+                          </SelectPopup>
+                        </Select>
+                      )}
+                      {snapshot.mode && (
+                        <Select value={snapshot.mode.current} disabled={!canSend || pending} onValueChange={(value) => {
+                          if (value !== null) void act({ action: 'mode', value });
+                        }}>
+                          <SelectTrigger aria-label={`What ${name} may do without asking`} title="Mode: what the agent may do without asking you"
+                            variant="ghost" size="sm"
+                            className={`min-w-0 text-xs sm:text-xs ${FULL_ACCESS_MODES.has(snapshot.mode.current) ? 'text-destructive' : 'text-muted-foreground'}`}>
+                            <SelectValue>{snapshot.mode.options.find((item) => item.value === snapshot.mode?.current)?.label ?? snapshot.mode.current}</SelectValue>
+                          </SelectTrigger>
+                          <SelectPopup side="top" alignItemWithTrigger={false}>
+                            {snapshot.mode.options.map(({ value, label }) => (
+                              <SelectItem key={value} value={value}>
+                                {FULL_ACCESS_MODES.has(value)
+                                  ? <span className="flex flex-col"><span>{label}</span><span className="text-xs text-destructive">Runs commands and changes files without asking</span></span>
+                                  : label}
+                              </SelectItem>
+                            ))}
                           </SelectPopup>
                         </Select>
                       )}

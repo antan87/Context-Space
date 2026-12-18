@@ -1368,18 +1368,38 @@ test.describe('chat question', () => {
   });
 });
 
-test('shows the reported mode beside memory, updates it, and hides an unlisted mode', async ({ page }) => {
+test('shows the reported mode beside effort, updates it, and hides an unlisted mode', async ({ page }) => {
   await startConversation(page);
   const conversation = conversationFor(page);
-  const mode = conversation.getByTitle('The agent decides which steps need your OK.');
-  await expect(conversation.getByText('Memory · Unknown', { exact: true }).locator('..')).toContainText('· Accept workspace edits');
+  const mode = conversation.getByRole('combobox', { name: 'What Claude may do without asking' });
   await expect(mode).toHaveText('Accept workspace edits');
+  await expect(conversation.getByText('Memory · Unknown', { exact: true }).locator('..')).toHaveText('Memory · Unknown');
   await send(page, 'Report Auto mode');
   await expect(mode).toHaveText('Auto');
   await expect(conversation.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0);
   await send(page, 'Report an unlisted mode');
   await expect(mode).toHaveCount(0);
   await expect(conversation.getByText('Memory · Unknown', { exact: true }).locator('..')).toHaveText('Memory · Unknown');
+});
+
+test('the mode menu lists what the agent offers, warns at full access, and changes only the mode', async ({ page }) => {
+  await startConversation(page);
+  const conversation = conversationFor(page);
+  const mode = conversation.getByRole('combobox', { name: 'What Claude may do without asking' });
+  const effort = conversation.getByRole('combobox', { name: 'Effort for Claude' });
+  await mode.click();
+  await expect(page.getByRole('option')).toHaveText(['Ask before edits', 'Accept workspace edits', 'Auto', /^Bypass permissions/]);
+  const full = page.getByRole('option', { name: /Bypass permissions/ });
+  await expect(full).toContainText('Runs commands and changes files without asking');
+  await full.click();
+  await expect(mode).toHaveText('Bypass permissions');
+  await expect(mode).toHaveClass(/text-destructive/);
+  await expect(effort).toHaveText('High');
+  await expect(modelFor(page)).toHaveText('Opus 5.5');
+  await mode.click();
+  await page.getByRole('option', { name: 'Auto', exact: true }).click();
+  await expect(mode).toHaveText('Auto');
+  await expect(mode).not.toHaveClass(/text-destructive/);
 });
 
 test('removes Allow when the agent withdraws a permission and keeps working', async ({ page }) => {

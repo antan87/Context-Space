@@ -14,6 +14,11 @@
       "id": "auto",
       "name": "Auto",
       "description": "Auto"
+    },
+    {
+      "id": "bypassPermissions",
+      "name": "Bypass permissions",
+      "description": "Bypass permissions"
     }
   ],
   "editModeId": "acceptEdits",

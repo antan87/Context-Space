@@ -14,7 +14,7 @@ vi.mock('../antigravity-mcp.js', () => ({ checkAntigravityReviewRegistrations: v
 
 const fake = fileURLToPath(new URL('../fixtures/fake-acp-agent.mjs', import.meta.url));
 interface ContractProfile {
-  modes: { name: string }[];
+  modes: { id: string; name: string }[];
   editModeId: string;
   modelOptions: { value: string; name: string }[];
   effort: { id: string; initialValue: string; options: { value: string; name: string }[]; noEffortModel?: string };
@@ -186,6 +186,22 @@ describe.each(Object.keys(CHAT_HARNESSES).filter(isConversationAgent))('%s ACP c
     await expect(conversations.changeEffort(cwd, id, 'low')).rejects.toMatchObject({ status: 400 });
     await conversations.changeModel(cwd, id, initial.value);
     expect(view().effort?.current).toBe('xhigh');
+  });
+
+  it('offers every mode the agent reports and switches only the mode, keeping it when a switch fails', async () => {
+    await start();
+    expect(view().mode?.options).toEqual(profile.modes.map(({ id, name }) => ({ value: id, label: name })));
+    const before = { model: view().model?.current, effort: view().effort?.current };
+    const target = profile.modes.at(-1)!;
+    await expect(conversations.changeMode(cwd, id, 'unreported')).rejects.toMatchObject({ status: 400 });
+    await conversations.changeMode(cwd, id, target.id);
+    expect(view()).toMatchObject({ modeName: target.name, mode: { current: target.id } });
+    expect({ model: view().model?.current, effort: view().effort?.current }).toEqual(before);
+    await say('Reject next model change');
+    const back = profile.modes[0]!;
+    await expect(conversations.changeMode(cwd, id, back.id)).rejects.toMatchObject({ status: 502 });
+    expect(view().mode?.current).toBe(target.id);
+    expect(view().entries.at(-1)).toEqual({ kind: 'notice', text: `Couldn't switch to ${back.name}; still ${target.name}.` });
   });
 
   it('allows one request, does not reuse an Allow, and declines permanent options', async () => {
