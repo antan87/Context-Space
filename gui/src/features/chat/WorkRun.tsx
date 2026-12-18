@@ -1,7 +1,7 @@
 import { useId } from 'react';
 import { Check, ChevronRight, CircleDashed, CircleStop, CircleX, LoaderCircle } from 'lucide-react';
 import type { ConversationActivity } from '../../../../src/agent/conversation-types.js';
-import { summarizeWork } from './chatWork.js';
+import { currentStep, summarizeWork } from './chatWork.js';
 
 const statusLabel = { pending: 'Queued', in_progress: 'Running', completed: 'Done', failed: 'Failed', stopped: 'Stopped' };
 
@@ -24,19 +24,17 @@ function StatusSign({ status }: { status: ConversationActivity['status'] }) {
  */
 export function WorkRun({ steps, open, onToggle, arrive = false }: { steps: ConversationActivity[]; open: boolean; onToggle: () => void; arrive?: boolean }) {
   const listId = useId();
-  const running = steps.findLast((step) => step.status === 'in_progress' || step.status === 'pending');
+  const current = currentStep(steps);
   const failed = steps.filter((step) => step.status === 'failed');
-  const stopped = steps.some((step) => step.status === 'stopped');
   return (
     <div className={`text-xs text-muted-foreground ${arrive ? 'motion-safe:animate-rise' : ''}`} data-work-run="">
       <button type="button" aria-expanded={open} aria-controls={open ? listId : undefined} onClick={onToggle}
         className="-mx-1 inline-flex max-w-full items-start gap-1 rounded-sm px-1 py-0.5 text-left hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <ChevronRight className={`mt-px size-3.5 shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} aria-hidden />
         <span className="min-w-0 break-words">
-          {running
-            ? <span className="text-foreground"><LoaderCircle className="mr-1 inline size-3 align-[-2px] motion-safe:animate-spin" aria-hidden />{running.title || 'Working'}…</span>
-            : summarizeWork(steps)}
-          {!running && stopped && ' · Stopped'}
+          {!current ? summarizeWork(steps) : current.queued
+            ? <span className="text-foreground"><CircleDashed className="mr-1 inline size-3 align-[-2px]" aria-hidden />Queued: {current.step.title || 'Agent activity'}</span>
+            : <span className="text-foreground"><LoaderCircle className="mr-1 inline size-3 align-[-2px] motion-safe:animate-spin" aria-hidden />{current.step.title || 'Working'}…</span>}
           {failed.length > 0 && <span className="text-destructive"> · {failed.length} failed</span>}
         </span>
       </button>

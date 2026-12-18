@@ -21,12 +21,19 @@ export function groupWork(entries: ConversationEntry[]): ChatItem[] {
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
-/** "Read 6 files, ran 2 commands": what a run of work did, in the order the kinds first appeared. */
+/**
+ * "Read 6 files, ran 2 commands": what a run of work did, in the order the kinds first appeared. A step
+ * stopped (or never begun) did not do its work, so it counts as stopped, not as a read or a change.
+ */
 export function summarizeWork(steps: ConversationActivity[]): string {
   const counts = new Map<string, number>();
   const add = (phrase: string, count: number) => counts.set(phrase, (counts.get(phrase) ?? 0) + count);
   for (const step of steps) {
     const files = Math.max(1, step.paths.length);
+    if (step.status === 'stopped' || step.status === 'pending') {
+      add('stopped', 1);
+      continue;
+    }
     switch (step.tool) {
       case 'read': add('read', files); break;
       case 'edit': case 'delete': case 'move': add('changed', files); break;
@@ -46,11 +53,20 @@ export function summarizeWork(steps: ConversationActivity[]): string {
       case 'execute': return `ran ${plural(count, 'command', 'commands')}`;
       case 'fetch': return `fetched ${plural(count, 'page', 'pages')}`;
       case 'think': return 'thought it through';
+      case 'stopped': return `${plural(count, 'step', 'steps')} stopped`;
       default: return only ? plural(count, 'step', 'steps') : `took ${plural(count, 'other step', 'other steps')}`;
     }
   });
   const text = words.join(', ');
   return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** The step that names a run while it works: the one running now, else one waiting its turn (queued). */
+export function currentStep(steps: ConversationActivity[]): { step: ConversationActivity; queued: boolean } | undefined {
+  const running = steps.findLast((step) => step.status === 'in_progress');
+  if (running) return { step: running, queued: false };
+  const next = steps.findLast((step) => step.status === 'pending');
+  return next && { step: next, queued: true };
 }
 
 /** "12s", "1m 05s": how long the turn has run. */

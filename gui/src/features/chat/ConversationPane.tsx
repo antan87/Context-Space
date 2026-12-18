@@ -159,6 +159,8 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
   const draftHintId = useId();
   const agentDetailsId = useId();
   const workingStatusId = useId();
+  // Seen working (even while it waits for an answer), the turn's clock starts now.
+  const workingSince = snapshot?.status === 'working' ? turnStarted(snapshot.turnId) : undefined;
   const waitingForAnswer = snapshot?.entries.some(
     entry => (entry.kind === 'permission' || entry.kind === 'question') && entry.status === 'waiting',
   );
@@ -592,9 +594,10 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
               {!snapshot && !known && <p role="status" className="text-sm text-muted-foreground">Opening conversation…</p>}
               {snapshot && groupWork(snapshot.entries).map((item) => {
                 if (item.type === 'work') return (
-                  <WorkRun key={item.key} steps={item.steps} arrive={isNew(item.index)} open={openRuns.has(item.key)} onToggle={() => setOpenRuns((current) => {
+                  <WorkRun key={item.key} steps={item.steps} arrive={isNew(item.index)} open={openRuns.has(`${snapshot.id}/${item.key}`)} onToggle={() => setOpenRuns((current) => {
                     const next = new Set(current);
-                    if (!next.delete(item.key)) next.add(item.key);
+                    const key = `${snapshot.id}/${item.key}`;
+                    if (!next.delete(key)) next.add(key);
                     return next;
                   })} />
                 );
@@ -639,7 +642,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
               {connection === 'open' && snapshot?.status === 'starting' && <p role="status" className="text-sm text-muted-foreground">Starting {name}…</p>}
               {connection === 'open' && snapshot?.status === 'working' && (waitingForAnswer
                 ? <p id={workingStatusId} role="status" className="text-xs text-muted-foreground">{name} is waiting for your answer above.</p>
-                : <AgentWorking id={workingStatusId} agent={snapshot.agent} name={name} since={turnStarted(snapshot.turnId)}
+                : <AgentWorking id={workingStatusId} agent={snapshot.agent} name={name} since={workingSince ?? Date.now()}
                     detail=". Write your next message now: Queue sends it after this turn. Press Stop to interrupt." />)}
               {recoverableDrafts}
               {(!snapshot || ended) && earlierMessages}

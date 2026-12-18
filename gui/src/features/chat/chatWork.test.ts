@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ConversationActivity, ConversationEntry } from '../../../../src/agent/conversation-types.js';
-import { formatElapsed, groupWork, summarizeWork } from './chatWork.js';
+import { currentStep, formatElapsed, groupWork, summarizeWork } from './chatWork.js';
 
 const step = (id: string, tool: string | undefined, paths: string[] = [], status: ConversationActivity['status'] = 'completed'): ConversationActivity =>
   ({ kind: 'activity', id, title: id, status, paths, ...(tool ? { tool } : {}) });
@@ -37,6 +37,24 @@ describe('summarizeWork', () => {
   it('counts steps of unknown kind without guessing what they did', () => {
     expect(summarizeWork([step('a', undefined), step('b', 'other')])).toBe('2 steps');
     expect(summarizeWork([step('a', 'read'), step('b', undefined)])).toBe('Read 1 file, took 1 other step');
+  });
+
+  it('never counts a stopped or unbegun step as a read or a change, while a failed one still counts as run', () => {
+    expect(summarizeWork([step('a', 'edit', ['x.ts'], 'stopped')])).toBe('1 step stopped');
+    expect(summarizeWork([step('a', 'read', ['x.ts']), step('b', 'edit', ['y.ts'], 'stopped'), step('c', 'read', [], 'pending')]))
+      .toBe('Read 1 file, 2 steps stopped');
+    expect(summarizeWork([step('a', 'execute', [], 'failed')])).toBe('Ran 1 command');
+  });
+});
+
+describe('currentStep', () => {
+  it('names the run by the step running now, even when a later one waits', () => {
+    expect(currentStep([step('a', 'read', [], 'in_progress'), step('b', 'read', [], 'pending')])).toEqual({ step: expect.objectContaining({ id: 'a' }), queued: false });
+  });
+
+  it('falls back to a waiting step, marked queued, and to nothing once all are done', () => {
+    expect(currentStep([step('a', 'read'), step('b', 'read', [], 'pending')])).toEqual({ step: expect.objectContaining({ id: 'b' }), queued: true });
+    expect(currentStep([step('a', 'read'), step('b', 'read', [], 'failed')])).toBeUndefined();
   });
 });
 

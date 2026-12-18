@@ -159,7 +159,8 @@ test('Claude and Codex stream, change model, stop, and restore the app conversat
   await page.keyboard.press('Escape');
   await conversation.getByRole('button', { name: 'Stop', exact: true }).click();
   await expect(conversation.getByRole('img', { name: 'Stopped', exact: true })).toBeVisible();
-  await expect(conversation.getByRole('button', { name: 'Read 1 file · Stopped' })).toHaveAttribute('aria-expanded', 'true');
+  // A read cut short is not a read: the run says the step stopped.
+  await expect(conversation.getByRole('button', { name: '1 step stopped' })).toHaveAttribute('aria-expanded', 'true');
   await expect(conversation.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0);
 
   await message.fill('Keep the draft');
@@ -517,7 +518,7 @@ for (const agent of ['Claude', 'Antigravity']) test(`${agent} leaves one ended n
   } finally {
     allowSend();
   }
-  await expect(conversation.getByRole('button', { name: 'Read 1 file · Stopped' })).toBeVisible();
+  await expect(conversation.getByRole('button', { name: '1 step stopped' })).toBeVisible();
   await expect(conversation.getByText('This conversation ended.', { exact: true })).toHaveCount(1);
   await page.reload();
   await expect(conversation.getByText('Still typing when the agent stopped', { exact: true })).toBeVisible();
@@ -1790,4 +1791,26 @@ test('a queued message whose answer was lost is sent once, and a hold left by a 
   await conversation.getByRole('button', { name: 'Stop', exact: true }).click();
   await queued.getByRole('button', { name: 'Remove queued message 1' }).click();
   await expect(queued).toHaveCount(0);
+});
+
+test('a run opened in one conversation starts folded in the next', async ({ page }) => {
+  await startConversation(page);
+  const conversation = conversationFor(page);
+  const message = conversation.getByRole('textbox', { name: 'Message' });
+  await message.fill('Wait here');
+  await conversation.getByRole('button', { name: 'Send', exact: true }).click();
+  const work = conversation.getByRole('button', { name: 'Read the draft store…' });
+  await work.click();
+  await expect(work).toHaveAttribute('aria-expanded', 'true');
+  await conversation.getByRole('button', { name: 'Stop', exact: true }).click();
+  await expect(conversation.getByRole('button', { name: '1 step stopped' })).toHaveAttribute('aria-expanded', 'true');
+
+  // The fake agent gives the next run the same step id at the same place.
+  await showAgentPicker(page);
+  await conversation.getByRole('button', { name: 'Start Claude conversation' }).click();
+  await message.fill('Wait here');
+  await conversation.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(work).toHaveAttribute('aria-expanded', 'false');
+  await conversation.getByRole('button', { name: 'Stop', exact: true }).click();
+  await expect(conversation.getByRole('button', { name: '1 step stopped' })).toHaveAttribute('aria-expanded', 'false');
 });
