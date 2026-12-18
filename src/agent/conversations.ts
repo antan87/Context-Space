@@ -256,12 +256,12 @@ export class Conversations {
         notify();
       });
       const activities = new Map<string, number>();
-      adapter.on('activity', ({ title, id, status, paths }: AcpActivity) => {
+      adapter.on('activity', ({ title, id, status, paths, kind }: AcpActivity) => {
         if (!session.canReceive || view.status !== 'working') return;
         // Only tool calls in this turn may update the existing row.
         const index = activities.get(id) ?? view.entries.length;
         activities.set(id, index);
-        view.entries[index] = { kind: 'activity', id, title, status, paths };
+        view.entries[index] = { kind: 'activity', id, title, status, paths, tool: kind };
         notify();
       });
       adapter.on('idle', () => activities.clear());
@@ -270,10 +270,10 @@ export class Conversations {
       adapter.on('history', (entry: AcpHistoryEntry) => {
         if (!session.canReceive || view.status !== 'starting' || entry.role === 'thought') return;
         if (entry.role === 'activity') {
-          const { title, id, status, paths } = entry.activity;
+          const { title, id, status, paths, kind } = entry.activity;
           const index = replayed.get(id) ?? view.entries.length;
           replayed.set(id, index);
-          view.entries[index] = { kind: 'activity', id, title, status, paths };
+          view.entries[index] = { kind: 'activity', id, title, status, paths, tool: kind };
         } else {
           const last = view.entries.at(-1);
           if (last?.kind === entry.role) last.text += entry.text;
