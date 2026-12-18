@@ -137,7 +137,15 @@ test('Claude and Codex stream, change model, stop, and restore the app conversat
   const claudeReply = conversation.getByRole('article', { name: 'Claude' }).first();
   expect(await claudeReply.locator('p').first().locator('svg').innerHTML()).toBe(claudeIcon);
   await expect(conversation.getByRole('article', { name: 'You' }).first().locator('svg')).toHaveCount(0);
+  // Tool calls fold into one quiet line that names the running step, and open on request.
+  const work = conversation.getByRole('button', { name: 'Read the draft store…' });
+  await expect(work).toHaveAttribute('aria-expanded', 'false');
+  await expect(conversation.getByText('Running', { exact: true })).toHaveCount(0);
+  await work.click();
+  await expect(work).toHaveAttribute('aria-expanded', 'true');
   await expect(conversation.getByText('Running', { exact: true })).toBeVisible();
+  await expect(conversation.getByText('src/chat/draft.ts', { exact: true })).toBeVisible();
+  await expect(message).toBeVisible();
   const share = conversation.locator('[data-memory-share]');
   await expect(share).toHaveText(/^Memory · 14% \(1[,.]?432 of 10[,.]?000 tokens used\)$/);
   // Keyboard focus (not only hover) shows the counts.
@@ -147,9 +155,10 @@ test('Claude and Codex stream, change model, stop, and restore the app conversat
   await expect(share).toBeFocused();
   await expect(page.getByText(/^1[,.]?432 of 10[,.]?000 tokens used$/)).toBeVisible();
   await page.keyboard.press('Escape');
-  await conversation.getByRole('button', { name: 'Stop' }).click();
+  await conversation.getByRole('button', { name: 'Stop', exact: true }).click();
   await expect(conversation.getByText('Stopped', { exact: true })).toBeVisible();
-  await expect(conversation.getByRole('button', { name: 'Stop' })).toHaveCount(0);
+  await expect(conversation.getByRole('button', { name: 'Read 1 file · Stopped' })).toHaveAttribute('aria-expanded', 'true');
+  await expect(conversation.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0);
 
   await message.fill('Keep the draft');
   await conversation.getByRole('button', { name: 'Send' }).click();
@@ -506,7 +515,7 @@ for (const agent of ['Claude', 'Antigravity']) test(`${agent} leaves one ended n
   } finally {
     allowSend();
   }
-  await expect(conversation.getByText('Stopped', { exact: true })).toBeVisible();
+  await expect(conversation.getByRole('button', { name: 'Read 1 file · Stopped' })).toBeVisible();
   await expect(conversation.getByText('This conversation ended.', { exact: true })).toHaveCount(1);
   await page.reload();
   await expect(conversation.getByText('Still typing when the agent stopped', { exact: true })).toBeVisible();
@@ -1019,7 +1028,7 @@ test.describe('chat permission', () => {
     await requestPermission(page);
     const card = permissionFor(page);
     await expect(card.getByRole('button', { name: 'Allow once' })).toBeVisible();
-    await conversationFor(page).getByRole('button', { name: 'Stop' }).click();
+    await conversationFor(page).getByRole('button', { name: 'Stop', exact: true }).click();
     await expect(card.getByText('Stopped before you answered. It did not run.')).toBeVisible();
     await expect(modelFor(page)).toBeEnabled();
   });
@@ -1471,6 +1480,25 @@ test('a message still waiting when the conversation ends goes back to the messag
   await conversation.getByRole('button', { name: 'New conversation', exact: true }).click();
   await conversation.getByRole('button', { name: 'Start Claude conversation' }).click();
   await expect(messageFor(page)).toHaveValue('Never sent');
+});
+
+test('a run of work folds into one line, a failed step stays in view, and opening it keeps the draft', async ({ page }) => {
+  await startConversation(page);
+  const conversation = conversationFor(page);
+  await send(page, 'Look around');
+  await expect(conversation.getByText('The draft is saved in the store. One test fails.')).toBeVisible();
+  const work = conversation.getByRole('button', { name: 'Read 3 files, ran 1 search, ran 2 commands · 1 failed' });
+  await expect(work).toHaveAttribute('aria-expanded', 'false');
+  await expect(conversation.getByText('Failed: npm test', { exact: true })).toBeVisible();
+  await expect(conversation.getByText('Search for saveDraft')).toHaveCount(0);
+  await messageFor(page).fill('Half a thought');
+  await work.click();
+  await expect(conversation.getByText('Search for saveDraft', { exact: true })).toBeVisible();
+  await expect(conversation.getByText('src/chat/draft.ts · src/chat/store.ts', { exact: true })).toBeVisible();
+  await expect(conversation.getByText('Failed: npm test', { exact: true })).toHaveCount(0);
+  await work.click();
+  await expect(conversation.getByText('Search for saveDraft')).toHaveCount(0);
+  await expect(messageFor(page)).toHaveValue('Half a thought');
 });
 
 test('Free up memory runs the agent\'s own compact command and keeps the draft', async ({ page }) => {

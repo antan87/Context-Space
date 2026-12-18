@@ -175,7 +175,17 @@ export type ConversationEntry =
   | ConversationPermission
   | ConversationQuestion
   | { kind: 'user' | 'agent' | 'notice'; text: string }
-  | { kind: 'activity'; id: string; title: string; status: 'pending' | 'in_progress' | 'completed' | 'failed' | 'stopped'; paths: string[] };
+  | ConversationActivity;
+
+/** One tool call. `tool` is the ACP tool kind (read, edit, search, execute, fetch, think, …) when the agent sent one. */
+export interface ConversationActivity {
+  kind: 'activity';
+  id: string;
+  title: string;
+  status: 'pending' | 'in_progress' | 'completed' | 'failed' | 'stopped';
+  paths: string[];
+  tool?: string;
+}
 
 export interface ConversationModel {
   current: string;

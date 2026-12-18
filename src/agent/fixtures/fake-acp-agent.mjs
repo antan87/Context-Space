@@ -484,6 +484,21 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
       }
       const sandbox = prompt?.includes('more access');
       const mcpTool = profile.mcpToolPrompt && prompt?.includes('use the tool');
+      if (prompt === 'Look around') {
+        const steps = [
+          { toolCallId: 'look-read', kind: 'read', title: 'Read the draft code', locations: [{ path: 'src/chat/draft.ts' }, { path: 'src/chat/store.ts' }] },
+          { toolCallId: 'look-read-2', kind: 'read', title: 'Read the tests', locations: [{ path: 'src/chat/draft.test.ts' }] },
+          { toolCallId: 'look-search', kind: 'search', title: 'Search for saveDraft' },
+          { toolCallId: 'look-test', kind: 'execute', title: 'npm test', status: 'failed' },
+          { toolCallId: 'look-lint', kind: 'execute', title: 'npm run lint' },
+        ];
+        for (const { status = 'completed', ...step } of steps) {
+          await update(client, { sessionUpdate: 'tool_call', ...step, status: 'in_progress' });
+          await update(client, { sessionUpdate: 'tool_call_update', toolCallId: step.toolCallId, status });
+        }
+        await reply(client, 'The draft is saved in the store. One test fails.');
+        return { stopReason: 'end_turn' };
+      }
       if (prompt === 'Ask for two permissions') {
         const outcomes = await Promise.all(['first', 'second'].map(async (id) => {
           const { outcome } = await client.request(acp.methods.client.session.requestPermission, {

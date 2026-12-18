@@ -256,12 +256,12 @@ export class Conversations {
         notify();
       });
       const activities = new Map<string, number>();
-      adapter.on('activity', ({ title, id, status, paths }: AcpActivity) => {
+      adapter.on('activity', ({ title, id, status, paths, kind }: AcpActivity) => {
         if (!session.canReceive || view.status !== 'working') return;
         // Only tool calls in this turn may update the existing row.
         const index = activities.get(id) ?? view.entries.length;
         activities.set(id, index);
-        view.entries[index] = { kind: 'activity', id, title, status, paths };
+        view.entries[index] = { kind: 'activity', id, title, status, paths, tool: kind };
         notify();
       });
       adapter.on('idle', () => activities.clear());

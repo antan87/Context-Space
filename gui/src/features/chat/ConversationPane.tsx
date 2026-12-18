@@ -27,8 +27,8 @@ import { conversationPath, useConversationView } from './useConversationView.js'
 import { conversationAvailability, conversationTitle } from './conversationViewState.js';
 import { useConversationAgents } from './useConversationAgents.js';
 import { QueuedMessages } from './QueuedMessages.js';
-
-const activityLabel = { pending: 'Queued', in_progress: 'Running', completed: 'Done', failed: 'Failed', stopped: 'Stopped' };
+import { groupWork } from './chatWork.js';
+import { WorkRun } from './WorkRun.js';
 
 class ConversationActionError extends Error {
   field?: string;
@@ -130,6 +130,8 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
   // While the agent works, a message waits in the queue and goes after the turn.
   const canQueue = connection === 'open' && turnRunning && queue.length < 10;
   const queuedRequest = useRef<{ text: string; id: string } | null>(null);
+  // Runs of tool calls fold into one line; these are the ones the person opened.
+  const [openRuns, setOpenRuns] = useState<ReadonlySet<string>>(() => new Set());
   // Free up memory runs the agent's own compact command, so it shows only when the agent lists one.
   const compactCommand = snapshot?.commands?.find((command) => command.kind === 'command'
     && command.invocation.replace(/^[/$]/, '').toLowerCase() === 'compact');
@@ -563,7 +565,15 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
             <p className="sr-only" aria-live="polite" data-conversation-announcer="">{announcement}</p>
             <div className="mx-auto max-w-[72ch] space-y-4">
               {!snapshot && !known && <p role="status" className="text-sm text-muted-foreground">Opening conversation…</p>}
-              {snapshot?.entries.map((entry, index) => {
+              {snapshot && groupWork(snapshot.entries).map((item) => {
+                if (item.type === 'work') return (
+                  <WorkRun key={item.key} steps={item.steps} open={openRuns.has(item.key)} onToggle={() => setOpenRuns((current) => {
+                    const next = new Set(current);
+                    if (!next.delete(item.key)) next.add(item.key);
+                    return next;
+                  })} />
+                );
+                const { entry, index } = item;
                 if (entry.kind === 'permission') return (
                   <ConversationPermissionCard key={entry.requestId} entry={entry} agent={snapshot.agent} name={name}
                     disabled={connection !== 'open' || snapshot.status !== 'working'}
@@ -573,15 +583,6 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                   <ConversationQuestionCard key={entry.requestId} entry={entry} agent={snapshot.agent} name={name}
                     disabled={connection !== 'open' || snapshot.status !== 'working'}
                     onAnswer={(decision, content) => answerQuestion(entry.requestId, decision, content)} />
-                );
-                if (entry.kind === 'activity') return (
-                  <div key={index} className="rounded-card border border-border px-3 py-2 text-xs">
-                    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-                      <span className="min-w-0 break-words font-medium">{entry.title || 'Agent activity'}</span>
-                      <span className="text-muted-foreground">{activityLabel[entry.status]}</span>
-                    </div>
-                    {entry.paths.length > 0 && <p className="mt-1 break-all font-mono text-muted-foreground">{entry.paths.join(' · ')}</p>}
-                  </div>
                 );
                 if (entry.kind === 'notice') return <p key={index} className="break-words text-sm text-muted-foreground">{entry.text}</p>;
                 return (

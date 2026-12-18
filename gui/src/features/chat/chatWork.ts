@@ -1,0 +1,54 @@
+import type { ConversationActivity, ConversationEntry } from '../../../../src/agent/conversation-types.js';
+
+/** A conversation as the chat draws it: the agent's words and cards, with each run of tool calls folded into one item. */
+export type ChatItem =
+  | { type: 'entry'; entry: Exclude<ConversationEntry, ConversationActivity>; index: number }
+  | { type: 'work'; key: string; steps: ConversationActivity[] };
+
+export function groupWork(entries: ConversationEntry[]): ChatItem[] {
+  const items: ChatItem[] = [];
+  entries.forEach((entry, index) => {
+    if (entry.kind !== 'activity') {
+      items.push({ type: 'entry', entry, index });
+      return;
+    }
+    const last = items.at(-1);
+    if (last?.type === 'work') last.steps.push(entry);
+    else items.push({ type: 'work', key: `${entry.id}:${index}`, steps: [entry] });
+  });
+  return items;
+}
+
+const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+
+/** "Read 6 files, ran 2 commands": what a run of work did, in the order the kinds first appeared. */
+export function summarizeWork(steps: ConversationActivity[]): string {
+  const counts = new Map<string, number>();
+  const add = (phrase: string, count: number) => counts.set(phrase, (counts.get(phrase) ?? 0) + count);
+  for (const step of steps) {
+    const files = Math.max(1, step.paths.length);
+    switch (step.tool) {
+      case 'read': add('read', files); break;
+      case 'edit': case 'delete': case 'move': add('changed', files); break;
+      case 'search': add('search', 1); break;
+      case 'execute': add('execute', 1); break;
+      case 'fetch': add('fetch', 1); break;
+      case 'think': add('think', 1); break;
+      default: add('other', 1);
+    }
+  }
+  const only = counts.size === 1;
+  const words = [...counts].map(([phrase, count]) => {
+    switch (phrase) {
+      case 'read': return `read ${plural(count, 'file', 'files')}`;
+      case 'changed': return `changed ${plural(count, 'file', 'files')}`;
+      case 'search': return `ran ${plural(count, 'search', 'searches')}`;
+      case 'execute': return `ran ${plural(count, 'command', 'commands')}`;
+      case 'fetch': return `fetched ${plural(count, 'page', 'pages')}`;
+      case 'think': return 'thought it through';
+      default: return only ? plural(count, 'step', 'steps') : `took ${plural(count, 'other step', 'other steps')}`;
+    }
+  });
+  const text = words.join(', ');
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
