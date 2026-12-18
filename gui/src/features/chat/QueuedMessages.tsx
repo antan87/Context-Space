@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CornerDownLeft, Pencil, Play, SendHorizontal, Trash2 } from 'lucide-react';
 import type { ConversationQueued } from '../../../../src/agent/conversation-types.js';
 import { Button, Composer, IconButton } from '../../design/index.js';
@@ -13,8 +13,8 @@ interface Props {
   ended: boolean;
   disabled: boolean;
   act: (body: Record<string, unknown>, after?: () => void) => void;
-  /** Puts a message that can no longer be sent back into the message box. */
-  keep: (text: string) => boolean;
+  /** Puts a message that can no longer be sent back into the message box; again only checks it is saved. */
+  keep: (text: string, again: boolean) => 'saved' | 'unsaved' | 'refused';
 }
 
 /**
@@ -25,6 +25,8 @@ export function QueuedMessages({ queue, paused, hold, working, ended, disabled, 
   const [editing, setEditing] = useState<string | null>(null);
   const [revision, setRevision] = useState('');
   const [confirming, setConfirming] = useState<string | null>(null);
+  // Messages already put back in the message box: a retried removal does not add them twice.
+  const kept = useRef(new Set<string>());
 
   // A message that left the queue (sent or removed elsewhere) closes its editor here. The hold
   // itself can arrive after the request returns, so it does not decide.
@@ -37,11 +39,15 @@ export function QueuedMessages({ queue, paused, hold, working, ended, disabled, 
   const held = hold !== null;
   const state = ended ? 'Not sent: the conversation ended' : paused || held ? 'Paused' : working ? 'Will send in order after this turn' : 'Sending';
 
+  // Cancel stays until the queue is really let go, so a failed request can be tried again.
   function release() {
-    setEditing(null);
-    setConfirming(null);
-    act({ action: 'queue-hold', queuedId: null });
+    act({ action: 'queue-hold', queuedId: null }, () => {
+      setEditing(null);
+      setConfirming(null);
+    });
   }
+  // A hold nobody here is using (a reload mid-edit, a lost answer, another window) can be let go.
+  const strayHold = held && !ended && editing === null && confirming === null;
 
   return (
     <section aria-label="Queued messages" className="mt-1 max-h-[24vh] overflow-auto overscroll-contain text-sm"
@@ -54,6 +60,9 @@ export function QueuedMessages({ queue, paused, hold, working, ended, disabled, 
       }}>
       <div className="flex items-center gap-1 text-xs text-muted-foreground">
         <span role="status">{queue.length} queued · {state}</span>
+        {strayHold && (
+          <IconButton type="button" label="Let the queue go on" icon={<Play aria-hidden />} disabled={disabled} onClick={release} />
+        )}
         {paused && !held && !ended && (
           <IconButton type="button" label="Resume queue" icon={<Play aria-hidden />} disabled={disabled}
             onClick={() => act({ action: 'queue-resume' })} />
@@ -87,7 +96,14 @@ export function QueuedMessages({ queue, paused, hold, working, ended, disabled, 
                 ) : ended ? (
                   <span className="flex shrink-0 gap-0.5">
                     <IconButton type="button" label="Back to the message box" icon={<CornerDownLeft aria-hidden />} disabled={disabled}
-                      onClick={() => { if (keep(item.text)) act({ action: 'queue-remove', queuedId: item.id }); }} />
+                      onClick={() => {
+                        const again = kept.current.has(item.id);
+                        const result = keep(item.text, again);
+                        if (result === 'refused') return;
+                        kept.current.add(item.id);
+                        // The queued copy goes only once the message box is saved.
+                        if (result === 'saved') act({ action: 'queue-remove', queuedId: item.id });
+                      }} />
                     <IconButton type="button" label={`Remove queued message ${index + 1}`} icon={<Trash2 aria-hidden />} disabled={disabled}
                       onClick={() => act({ action: 'queue-remove', queuedId: item.id })} />
                   </span>

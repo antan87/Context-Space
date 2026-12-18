@@ -191,24 +191,29 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
     openFile: (reference) => { void openFile(reference); },
   });
 
-  /** A message the ended conversation never sent goes back to the message box, after what is there. */
-  function keepQueued(text: string): boolean {
+  /**
+   * A message the ended conversation never sent goes back to the message box, after what is there.
+   * 'saved' only once the box is saved, so the queued copy is removed only then; asked again, it
+   * only checks the save.
+   */
+  function keepQueued(text: string, again: boolean): 'saved' | 'unsaved' | 'refused' {
+    if (again) return editDraft(draft) ? 'saved' : 'unsaved';
     const next = draft ? `${draft}\n\n${text}` : text;
     if (next.length > MAX_DRAFT_LENGTH) {
       setError(DRAFT_LENGTH_MESSAGE);
-      return false;
+      return 'refused';
     }
-    editDraft(next);
-    return true;
+    return editDraft(next) ? 'saved' : 'unsaved';
   }
 
-  function editDraft(text: string) {
+  /** False when the text is too long or could not be saved. */
+  function editDraft(text: string): boolean {
     if (text.length > MAX_DRAFT_LENGTH) {
       setError(DRAFT_LENGTH_MESSAGE);
-      return;
+      return false;
     }
     if (error === DRAFT_LENGTH_MESSAGE) setError('');
-    updateConversationDrafts(workspaceKey, (current) => {
+    return updateConversationDrafts(workspaceKey, (current) => {
       const next = { ...current };
       if (text) next[draftKey] = { text, agentId: draftAgentId, recipient: draftRecipient };
       else delete next[draftKey];
@@ -372,7 +377,10 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
 
   function send(event: FormEvent) {
     event.preventDefault();
-    if (!canSend && canQueue && !pending && draft.trim()) {
+    // A queued request whose answer was lost is retried as itself, even once the turn ended, so the
+    // server can tell it already has it and it is never sent a second time.
+    const retryQueued = queuedRequest.current !== null && queuedRequest.current.text === draft && connection === 'open' && !ended;
+    if (!pending && draft.trim() && ((!canSend && canQueue) || retryQueued)) {
       const sent = drafts[draftKey];
       const text = draft;
       // A retry of the same words keeps its ID, so the queue never takes them twice.

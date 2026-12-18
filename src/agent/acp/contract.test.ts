@@ -274,6 +274,66 @@ describe.each(Object.keys(CHAT_HARNESSES).filter(isConversationAgent))('%s ACP c
       conversations.removeQueued(cwd, id, 'q3');
       expect(view()).toMatchObject({ status: 'ready', queueHold: null, queuePaused: false, queue: [] });
     });
+
+    it('never adds back a removed message when its request repeats', async () => {
+      await start();
+      conversations.send(cwd, id, 'Wait here');
+      conversations.enqueue(cwd, id, 'q1', 'Removed before it went');
+      conversations.removeQueued(cwd, id, 'q1');
+      conversations.enqueue(cwd, id, 'q1', 'Removed before it went');
+      expect(view().queue).toEqual([]);
+      await begun();
+      await conversations.stopTurn(cwd, id, view().turnId!);
+      expect(userTexts()).toEqual(['Wait here']);
+    });
+
+    it('goes on after a settings change and after a close that failed', async () => {
+      await start();
+      let refuse!: (error: Error) => void;
+      const change = vi.spyOn(AcpCliAdapter.prototype, 'setMode').mockImplementationOnce(() => new Promise((_, reject) => { refuse = reject; }));
+      try {
+        const switching = conversations.changeMode(cwd, id, view().mode!.options.at(-1)!.value);
+        await vi.waitFor(() => expect(view().status).toBe('changing-model'));
+        conversations.enqueue(cwd, id, 'q1', 'After the change');
+        refuse(new Error('No.'));
+        await expect(switching).rejects.toMatchObject({ status: 502 });
+      } finally {
+        change.mockRestore();
+      }
+      await vi.waitFor(() => expect(userTexts()).toEqual(['After the change']), { timeout: 3_000 });
+      await ready();
+
+      conversations.send(cwd, id, 'Reply after a moment');
+      conversations.enqueue(cwd, id, 'q2', 'After the close failed');
+      await expect(conversations.whileClosingWorkspace(cwd, async () => {
+        await ready();
+        expect(view().queue).toEqual([{ id: 'q2', text: 'After the close failed' }]);
+        throw new Error('The close failed.');
+      })).rejects.toThrow('The close failed.');
+      await vi.waitFor(() => expect(userTexts()).toEqual(['After the change', 'Reply after a moment', 'After the close failed']), { timeout: 3_000 });
+    });
+
+    it('keeps what waits when the agent disconnects, until it is kept or removed', async () => {
+      await start();
+      conversations.send(cwd, id, 'Wait here');
+      conversations.enqueue(cwd, id, 'q1', 'Not sent yet');
+      const live = (conversations as unknown as { sessions: Map<string, { adapter?: AcpCliAdapter }> }).sessions.get(cwd)!.adapter!;
+      live.emit('connection_error', new Error('Gone.'));
+      await vi.waitFor(() => expect(view().status).toBe('ended'));
+      expect(view().queue).toEqual([{ id: 'q1', text: 'Not sent yet' }]);
+      expect(() => conversations.start(cwd, agent, id)).toThrow(/waiting messages/);
+      conversations.removeQueued(cwd, id, 'q1');
+      expect(conversations.start(cwd, agent, id)).not.toBe(id);
+    });
+
+    it.runIf(agent === 'antigravity')('pauses what waits when the agent reports its quota is reached', async () => {
+      await start();
+      conversations.send(cwd, id, 'Report quota');
+      conversations.enqueue(cwd, id, 'q1', 'Would hit the quota again');
+      await ready();
+      expect(view()).toMatchObject({ queuePaused: true, queue: [{ id: 'q1' }] });
+      expect(userTexts()).toEqual(['Report quota']);
+    });
   });
 
   it('keeps the context size with the used tokens', async () => {

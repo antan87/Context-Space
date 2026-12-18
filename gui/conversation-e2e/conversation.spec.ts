@@ -1697,3 +1697,53 @@ test.describe('Resume in chat from a past session', () => {
     await expect(pane.getByText('Where is the CSV export?')).toHaveCount(0);
   });
 });
+
+test('a queued message whose answer was lost is sent once, and a hold left by a reload can be let go', async ({ page }) => {
+  await startConversation(page);
+  const conversation = conversationFor(page);
+  const message = messageFor(page);
+  const queued = conversation.getByRole('region', { name: 'Queued messages' });
+  await message.fill('Wait here');
+  await conversation.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(conversation.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
+
+  // The queue request reaches the server, but its answer never comes back.
+  let lose = true;
+  await page.route('**/api/workspace/demo/conversation', async (route) => {
+    if (lose && route.request().method() === 'POST' && route.request().postDataJSON().action === 'queue') {
+      lose = false;
+      await route.fetch();
+      return route.abort();
+    }
+    return route.fallback();
+  });
+  await message.fill('Only once');
+  await conversation.getByRole('button', { name: 'Queue', exact: true }).click();
+  await expect(queued.getByRole('listitem')).toHaveText(['Only once']);
+  await expect(message).toHaveValue('Only once');
+  await conversation.getByRole('button', { name: 'Stop', exact: true }).click();
+  await expect(queued.getByRole('status')).toHaveText('1 queued · Paused');
+  // The turn is over, yet sending the same words again only confirms the waiting copy.
+  await conversation.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(message).toHaveValue('');
+  await expect(queued.getByRole('listitem')).toHaveText(['Only once']);
+  await queued.getByRole('button', { name: 'Resume queue' }).click();
+  await expect(conversation.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0, { timeout: 10_000 });
+  await expect(conversation.getByRole('article', { name: 'You' }).filter({ hasText: 'Only once' })).toHaveCount(1);
+
+  // A reload while editing leaves the queue held with no editor open: it can be let go.
+  await message.fill('Wait here');
+  await conversation.getByRole('button', { name: 'Send', exact: true }).click();
+  await message.fill('Edit me later');
+  await conversation.getByRole('button', { name: 'Queue', exact: true }).click();
+  await queued.getByRole('button', { name: 'Edit queued message 1' }).click();
+  await expect(queued.getByRole('textbox', { name: 'Edit queued message 1' })).toBeVisible();
+  await page.reload();
+  await expect(queued.getByRole('status')).toHaveText('1 queued · Paused');
+  await queued.getByRole('button', { name: 'Let the queue go on' }).click();
+  await expect(queued.getByRole('status')).toHaveText('1 queued · Will send in order after this turn');
+  await expect(queued.getByRole('button', { name: 'Edit queued message 1' })).toBeVisible();
+  await conversation.getByRole('button', { name: 'Stop', exact: true }).click();
+  await queued.getByRole('button', { name: 'Remove queued message 1' }).click();
+  await expect(queued).toHaveCount(0);
+});

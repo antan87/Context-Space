@@ -28,8 +28,8 @@ interface Conversation {
   effortConfigId?: string;
   pendingModel?: { configId: string; model: NonNullable<ConversationSnapshot['model']>; effortConfigId?: string; effort: ConversationSnapshot['effort'] };
   failedModelChanges: Map<string, { previous: string; notice: { kind: 'notice'; text: string } }>;
-  /** Queued messages already sent, so a retried request after a reconnect never sends one twice. */
-  sentQueueIds?: Set<string>;
+  /** Queued messages already sent or removed, so a retried request after a reconnect never adds one again. */
+  settledQueueIds?: Set<string>;
   /** Send now stopped the turn: the queue goes on instead of pausing. */
   queueAfterStop?: boolean;
 }
@@ -103,7 +103,8 @@ export class Conversations {
     if ((current?.id ?? null) !== previous || (current && !['ready', 'ended'].includes(current.status))) {
       throw new ConversationError('The conversation changed. Wait for it to be ready and try again.', 409);
     }
-    if (current?.status === 'ready' && current.queue?.length) {
+    // Waiting messages stay until sent, kept or removed, also after the agent disconnected.
+    if (current?.queue?.length) {
       throw new ConversationError('Send or remove the waiting messages before starting another conversation.', 409);
     }
     const session: Conversation = {
@@ -318,6 +319,7 @@ export class Conversations {
     const replyStart = view.entries.length;
     this.publish(cwd);
     const quotaReply = CHAT_HARNESSES[view.agent].quotaReply;
+    let failed = false;
     const replaceQuotaReply = () => {
       if (view.status !== 'working') return;
       const messages = view.entries.slice(replyStart).flatMap((entry, index) =>
@@ -327,10 +329,10 @@ export class Conversations {
       const last = messages.pop();
       if (!last) return;
       view.entries[last.index] = { kind: 'notice', text: notice };
+      failed = true;
       for (const { index } of messages.reverse()) view.entries.splice(index, 1);
     };
     if (quotaReply) adapter.once('reply_complete', replaceQuotaReply);
-    let failed = false;
     const markFailed = () => { failed = true; };
     adapter.on('turn_failed', markFailed);
     session.turn = adapter.send(text).catch((error: unknown) => {
@@ -356,7 +358,7 @@ export class Conversations {
     if (this.sessions.get(cwd) !== session || this.ending.has(cwd) || view.status !== 'ready'
       || view.queuePaused || view.queueHold || !view.queue?.length) return;
     const next = view.queue.shift()!;
-    (session.sentQueueIds ??= new Set()).add(next.id);
+    (session.settledQueueIds ??= new Set()).add(next.id);
     this.send(cwd, view.id, next.text);
   }
 
@@ -379,7 +381,7 @@ export class Conversations {
   enqueue(cwd: string, id: string, queuedId: string, text: string): void {
     const session = this.queueOf(cwd, id);
     const view = session.snapshot;
-    if (session.sentQueueIds?.has(queuedId) || view.queue.some((entry) => entry.id === queuedId)) return;
+    if (session.settledQueueIds?.has(queuedId) || view.queue.some((entry) => entry.id === queuedId)) return;
     if (view.queue.length >= MAX_QUEUED) {
       throw new ConversationError(`Up to ${MAX_QUEUED} messages can wait. Send or remove one first.`, 409);
     }
@@ -401,6 +403,7 @@ export class Conversations {
     const session = this.queueOf(cwd, id, false);
     const view = session.snapshot;
     view.queue.splice(view.queue.indexOf(this.queuedItem(session, queuedId)), 1);
+    (session.settledQueueIds ??= new Set()).add(queuedId);
     if (view.queueHold === queuedId) view.queueHold = null;
     if (!view.queue.length) view.queuePaused = false;
     this.publish(cwd);
@@ -533,6 +536,7 @@ export class Conversations {
       delete session.pendingModel;
       if (view.status === 'changing-model') view.status = 'ready';
       this.publish(cwd);
+      this.advanceQueue(cwd, session);
     }
   }
 
@@ -563,6 +567,7 @@ export class Conversations {
       delete session.pendingModel;
       if (view.status === 'changing-model') view.status = 'ready';
       this.publish(cwd);
+      this.advanceQueue(cwd, session);
     }
   }
 
@@ -589,6 +594,7 @@ export class Conversations {
     } finally {
       if (view.status === 'changing-model') view.status = 'ready';
       this.publish(cwd);
+      this.advanceQueue(cwd, session);
     }
   }
 
@@ -682,6 +688,9 @@ export class Conversations {
       return await operation();
     } finally {
       this.ending.delete(cwd);
+      // A close that failed leaves the conversation running: what waits goes on.
+      const session = this.sessions.get(cwd);
+      if (session) this.advanceQueue(cwd, session);
     }
   }
 
