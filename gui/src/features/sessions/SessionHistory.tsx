@@ -1,7 +1,8 @@
 import { SessionActivity } from './SessionActivity.js';
 import { SessionKind, mainSessionFor } from './SessionKind.js';
 import React, { useRef, useState, useMemo, useCallback, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import { chatPath } from '../chat/chatRoute.js';
 import {
   ChevronDown,
   ChevronRight,
@@ -17,6 +18,7 @@ import { BsOpenai } from 'react-icons/bs';
 import { SiClaude, SiGithubcopilot } from 'react-icons/si';
 import { AntigravityIcon } from '../../components/icons/AntigravityIcon.js';
 import { HarnessIcon, harnessName } from '../../components/icons/HarnessIcon.js';
+import { ResumeChatIcon } from '../../components/icons/ResumeChatIcon.js';
 
 import type { AISession, Feature, TranscriptMessage } from '../../types.js';
 import { Button } from '../../components/ui/button.js';
@@ -32,6 +34,7 @@ import { formatCompact, formatHeaderQuota } from './usageFormat.js';
 import { handleDelegatedRowClick } from '../../lib/delegatedRowClick.js';
 import { isTypingTarget } from '../../app/typingTarget.js';
 import { isCodeWindowOpen } from '../workspace-shell/codeWindowOpen.js';
+import { floatingChatStore } from '../chat/floatingChatStore.js';
 
 export type SessionSortOption =
   | 'created-desc'
@@ -159,6 +162,16 @@ export const SessionHistory: React.FC<SessionHistoryProps> = ({
   const launchTargets = useWorkspaceLaunchTargets();
   const launchTerminalMutation = useLaunchTerminal();
   const aiDetect = useAiDetect();
+  const navigate = useNavigate();
+  // The chat loads past sessions of these agents; a delegated task opens its main conversation.
+  const chatResumable = (sess: AISession) => ['claude', 'codex', 'antigravity'].includes(sess.assistant) && Boolean(mainSessionFor(sess, allSessions));
+  const resumeInChat = (sess: AISession) => {
+    const main = mainSessionFor(sess, allSessions);
+    if (!main) return;
+    // The chat must be on screen, not the workspace's terminal, for the resume to run.
+    floatingChatStore.openConversation(ws.branchName);
+    navigate(chatPath(ws.branchName), { state: { resumeSession: { workspace: ws.branchName, agent: main.assistant, sessionId: main.id } } });
+  };
 
   const isAgyDetected = aiDetect.data?.find((a) => a.name === 'antigravity')?.detected ?? true;
   const isClaudeDetected = Boolean(aiDetect.data?.find((a) => a.name === 'claude')?.detected);
@@ -708,6 +721,15 @@ export const SessionHistory: React.FC<SessionHistoryProps> = ({
                       {resumingTerminalId === sess.id ? <Spinner className="size-3" /> : <Terminal size={12} />}
                       <span>{sess.threadKind === 'subagent' ? 'Main thread' : 'Resume'}</span>
                     </Button>
+                    {chatResumable(sess) && (
+                      <button type="button" onClick={() => resumeInChat(sess)} aria-label="Resume in chat" title="Resume in chat"
+
+                        className="group inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary ring-1 ring-primary/25 transition-colors hover:bg-primary hover:text-primary-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+
+                        <ResumeChatIcon size={14} />
+
+                      </button>
+                    )}
 
                     <Button
                       size="xs"
@@ -912,6 +934,15 @@ export const SessionHistory: React.FC<SessionHistoryProps> = ({
                               {resumingTerminalId === sess.id ? <Spinner className="size-3" /> : <Terminal size={12} />}
                               <span>{sess.threadKind === 'subagent' ? 'Main thread' : 'Resume'}</span>
                             </Button>
+                            {chatResumable(sess) && (
+                              <button type="button" onClick={() => resumeInChat(sess)} aria-label="Resume in chat" title="Resume in chat"
+
+                                className="group inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary ring-1 ring-primary/25 transition-colors hover:bg-primary hover:text-primary-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+
+                                <ResumeChatIcon size={14} />
+
+                              </button>
+                            )}
 
                             <Button
                               size="xs"

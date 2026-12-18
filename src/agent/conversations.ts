@@ -2,13 +2,19 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { AvailableCommand, SessionConfigOption } from '@agentclientprotocol/sdk';
-import { prepareConversationAdapter, type AcpCliAdapter, type AcpActivity, type AcpApprovalRequest, type AcpQuestionRequest } from './AcpCliAdapter.js';
+import { prepareConversationAdapter, type AcpCliAdapter, type AcpActivity, type AcpApprovalRequest, type AcpHistoryEntry, type AcpQuestionRequest } from './AcpCliAdapter.js';
 import { describeQuestion, formatQuestionAnswer, validateQuestionAnswer } from './describe-question.js';
 import { classifyConversationCommands, readWorkspaceSkillDescriptions } from './conversation-commands.js';
 import type { ConversationPermission, ConversationQuestion, ConversationSnapshot } from './conversation-types.js';
 import { CHAT_HARNESSES, isConversationAgent, type ConversationAgent } from './acp/catalogue.js';
 
 const CANCEL_TIMEOUT = 5_000;
+
+/** A past session to open in the chat: the agent's own id, and the folder it was recorded in (inside the workspace). */
+export interface ConversationResume {
+  sessionId: string;
+  cwd: string;
+}
 
 interface Conversation {
   snapshot: ConversationSnapshot & { agent: ConversationAgent };
@@ -79,7 +85,7 @@ export class Conversations {
     for (const listener of this.listeners.get(cwd) ?? []) listener();
   }
 
-  start(cwd: string, agent: ConversationAgent, previous: string | null): string {
+  start(cwd: string, agent: ConversationAgent, previous: string | null, resume?: ConversationResume): string {
     if (this.disposed) throw new ConversationError('The app is shutting down.', 409);
     if (this.ending.has(cwd)) throw new ConversationError('The workspace is closing.', 409);
     const old = this.sessions.get(cwd);
@@ -89,23 +95,28 @@ export class Conversations {
     }
     const session: Conversation = {
       snapshot: { id: randomUUID(), agent, agentName: CHAT_HARNESSES[agent].name, status: 'starting',
-        entries: [], commands: null, model: null, modeName: null, memoryTokens: null },
+        entries: [], commands: null, model: null, modeName: null, memoryTokens: null,
+        ...(resume ? { resume: { sessionId: resume.sessionId } } : {}) },
       failedModelChanges: new Map(),
     };
-    const record = this.recordPath(cwd);
-    if (record) {
-      mkdirSync(dirname(record), { recursive: true, mode: 0o700 });
-      const temporary = record + '.' + session.snapshot.id;
-      writeFileSync(temporary, JSON.stringify({ id: session.snapshot.id, agent }), { mode: 0o600 });
-      renameSync(temporary, record);
-    }
+    this.writeRecord(cwd, session.snapshot.id, agent, resume?.sessionId);
     this.sessions.set(cwd, session);
     this.publish(cwd);
-    void this.connect(cwd, session, old);
+    void this.connect(cwd, session, old, resume);
     return session.snapshot.id;
   }
 
-  private async connect(cwd: string, session: Conversation, old?: Conversation): Promise<void> {
+  /** The record keeps the agent's own session id once known, so the conversation can be opened again later. */
+  private writeRecord(cwd: string, id: string, agent: ConversationAgent, sessionId?: string): void {
+    const record = this.recordPath(cwd);
+    if (!record) return;
+    mkdirSync(dirname(record), { recursive: true, mode: 0o700 });
+    const temporary = record + '.' + id;
+    writeFileSync(temporary, JSON.stringify({ id, agent, ...(sessionId ? { sessionId } : {}) }), { mode: 0o600 });
+    renameSync(temporary, record);
+  }
+
+  private async connect(cwd: string, session: Conversation, old?: Conversation, resume?: ConversationResume): Promise<void> {
     const view = session.snapshot;
     const isStarting = () => !this.disposed && view.status === 'starting' && this.sessions.get(cwd) === session;
     const notify = () => this.publish(cwd);
@@ -222,7 +233,31 @@ export class Conversations {
         notify();
       });
       adapter.on('idle', () => activities.clear());
-      await adapter.start(cwd, undefined, 'workspace-write');
+      // A loaded session replays its turns before the conversation is ready. They become entries as they were.
+      const replayed = new Map<string, number>();
+      adapter.on('history', (entry: AcpHistoryEntry) => {
+        if (!session.canReceive || view.status !== 'starting' || entry.role === 'thought') return;
+        if (entry.role === 'activity') {
+          const { title, id, status, paths } = entry.activity;
+          const index = replayed.get(id) ?? view.entries.length;
+          replayed.set(id, index);
+          view.entries[index] = { kind: 'activity', id, title, status, paths };
+        } else {
+          const last = view.entries.at(-1);
+          if (last?.kind === entry.role) last.text += entry.text;
+          else view.entries.push({ kind: entry.role, text: entry.text });
+        }
+        notify();
+      });
+      adapter.on('history_end', () => {
+        if (!session.canReceive) return;
+        this.finishEntries(view);
+        notify();
+      });
+      adapter.on('session', (sessionId: string) => {
+        if (session.canReceive && this.sessions.get(cwd) === session) this.writeRecord(cwd, view.id, view.agent, sessionId);
+      });
+      await adapter.start(resume?.cwd ?? cwd, resume ? { id: resume.sessionId, resume: true, required: true } : undefined, 'workspace-write', cwd);
       if (isStarting()) {
         view.status = 'ready';
         notify();

@@ -1,5 +1,8 @@
 import { useRef, useState, useEffect, useMemo } from 'react';
 import { Copy, ExternalLink, Terminal } from 'lucide-react';
+import { ResumeChatIcon } from '../../components/icons/ResumeChatIcon.js';
+import { useNavigate } from 'react-router-dom';
+import { chatPath } from '../chat/chatRoute.js';
 import { ChatMarkdown } from '../../components/ChatMarkdown.js';
 import { Button } from '../../components/ui/button.js';
 import {
@@ -17,6 +20,7 @@ import { findWorkspaceForSession } from '../../lib/status.js';
 import { useWorkspaceLaunchTargets, useLaunchTerminal } from '../../lib/api/queries.js';
 import { safeCopyToClipboard } from '../../lib/clipboard.js';
 import type { AISession, Feature, TranscriptMessage } from '../../types.js';
+import { floatingChatStore } from '../chat/floatingChatStore.js';
 
 interface TranscriptDialogProps {
   activeSession: AISession;
@@ -76,6 +80,7 @@ export function TranscriptDialog({
 }: TranscriptDialogProps) {
   const launchTargets = useWorkspaceLaunchTargets();
   const launchTerminalMutation = useLaunchTerminal();
+  const navigate = useNavigate();
   const codexDesktop = launchTargets.data?.find((target) => target.id === 'codex-desktop');
   const codexDesktopAvailable = codexDesktop?.available === true;
   const codexDesktopReason = launchTargets.isLoading
@@ -130,6 +135,22 @@ export function TranscriptDialog({
       openingDesktopRef.current = false;
       setOpeningDesktop(false);
     }
+  };
+
+  // The chat can load past main sessions of these agents (checked live 17 Dec); a delegated task resumes from its main row.
+  const resumableInChat = ['claude', 'codex', 'antigravity'].includes(activeSession.assistant) && activeSession.threadKind !== 'subagent';
+  const resumeInChat = () => {
+    const ws = resolveTargetWorkspace();
+    if (!ws) {
+      showToast('Could not match this session to a workspace.', 'error');
+      return;
+    }
+    setActiveSession(null);
+    // The chat must be on screen, not the workspace's terminal, for the resume to run.
+    floatingChatStore.openConversation(ws.branchName);
+    navigate(chatPath(ws.branchName), {
+      state: { resumeSession: { workspace: ws.branchName, agent: activeSession.assistant, sessionId: activeSession.id } },
+    });
   };
 
   const resumeInTerminal = async () => {
@@ -251,9 +272,14 @@ export function TranscriptDialog({
             >
               <Copy size={13} /> Copy CLI Command
             </Button>
+            {resumableInChat && (
+              <Button size="sm" variant="default" className="group" onClick={resumeInChat}>
+                <ResumeChatIcon size={14} /> Resume in chat
+              </Button>
+            )}
             <Button
               size="sm"
-              variant="default"
+              variant={resumableInChat ? 'outline' : 'default'}
               disabled={resumingTerminal}
               onClick={() => void resumeInTerminal()}
             >

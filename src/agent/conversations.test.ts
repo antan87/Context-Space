@@ -422,3 +422,76 @@ it('does not open a session when discovery completes after the workspace closes'
     await rm(otherCwd, { force: true, recursive: true });
   }
 });
+
+describe('resuming a past session', () => {
+  const past = '5e55a0e0-0000-4000-8000-000000000001';
+  const broken = '5e55a0e0-0000-4000-8000-000000000002';
+  const locked = '5e55a0e0-0000-4000-8000-000000000003';
+  let live: Conversations;
+  let records: string;
+  beforeEach(async () => {
+    records = await mkdtemp(join(tmpdir(), 'conversation-records-'));
+  });
+  afterEach(async () => {
+    await live?.dispose();
+    await rm(records, { force: true, recursive: true });
+  });
+
+  it('runs a session recorded in a repo there, while ContextSpace tools keep serving the workspace', async () => {
+    const start = vi.spyOn(AcpCliAdapter.prototype, 'start');
+    try {
+      live = new Conversations((agent) => fakeAgent(agent), undefined, () => records);
+      const repo = join(cwd, 'repo');
+      live.start(cwd, 'claude', null, { sessionId: past, cwd: repo });
+      await vi.waitFor(() => expect(start).toHaveBeenCalled());
+      expect(start.mock.calls[0]).toEqual([repo, { id: past, resume: true, required: true }, 'workspace-write', cwd]);
+    } finally {
+      start.mockRestore();
+    }
+  });
+
+  it('shows the past turns before the conversation is ready, keeps the session id, then takes a new message', async () => {
+    live = new Conversations((agent) => fakeAgent(agent), undefined, () => records);
+    const started = live.start(cwd, 'claude', null, { sessionId: past, cwd });
+    expect(live.get(cwd)?.resume).toEqual({ sessionId: past });
+    await vi.waitFor(() => expect(live.get(cwd)?.status).toBe('ready'), { timeout: 10_000 });
+    const entries = live.get(cwd)!.entries;
+    expect(entries.map((entry) => entry.kind)).toEqual(['user', 'activity', 'agent']);
+    expect(entries[0]).toEqual({ kind: 'user', text: 'Where is the CSV export?' });
+    expect(entries[1]).toMatchObject({ kind: 'activity', id: 'past-read', title: 'Read src/export.ts', status: 'completed' });
+    expect(entries[2]).toEqual({ kind: 'agent', text: 'It is in src/export.ts.' });
+    const { readdirSync, readFileSync } = await import('node:fs');
+    const [record] = readdirSync(records).filter((name) => name.endsWith('.json'));
+    expect(JSON.parse(readFileSync(join(records, record!), 'utf8'))).toEqual({ id: started, agent: 'claude', sessionId: past });
+    live.send(cwd, started, 'And the tests?');
+    await vi.waitFor(() => expect(live.get(cwd)?.status).toBe('ready'), { timeout: 10_000 });
+    expect(live.get(cwd)!.entries.slice(3, 4)).toEqual([{ kind: 'user', text: 'And the tests?' }]);
+  });
+
+  it('a past session that does not load ends with a plain line instead of a new session', async () => {
+    live = new Conversations((agent) => fakeAgent(agent));
+    live.start(cwd, 'claude', null, { sessionId: broken, cwd });
+    await vi.waitFor(() => expect(live.get(cwd)?.status).toBe('ended'), { timeout: 10_000 });
+    const notices = live.get(cwd)!.entries.filter((entry) => entry.kind === 'notice').map((entry) => entry.text);
+    expect(notices).toEqual([expect.stringMatching(/^Fake could not open this conversation: .*trajectory not found/)]);
+  });
+
+  it('says plainly when the conversation is open in another process', async () => {
+    live = new Conversations((agent) => fakeAgent(agent, '--no-modes'));
+    live.start(cwd, 'codex', null, { sessionId: locked, cwd });
+    await vi.waitFor(() => expect(live.get(cwd)?.status).toBe('ended'), { timeout: 10_000 });
+    expect(live.get(cwd)!.entries).toContainEqual({ kind: 'notice', text: 'Fake has this conversation open somewhere else. Close it there and try again.' });
+  });
+
+  it('an agent that cannot load sessions refuses instead of starting a new one', async () => {
+    live = new Conversations((agent) => fakeAgent(agent, '--no-load'));
+    live.start(cwd, 'claude', null, { sessionId: past, cwd });
+    await vi.waitFor(() => expect(live.get(cwd)?.status).toBe('ended'), { timeout: 10_000 });
+    expect(live.get(cwd)!.entries).toEqual([{ kind: 'notice', text: 'Fake cannot open past conversations here.' }]);
+  });
+
+  it('does not replace a busy conversation', () => {
+    live = conversations;
+    expect(() => conversations.start(cwd, 'claude', id, { sessionId: past, cwd })).toThrow(ConversationError);
+  });
+});

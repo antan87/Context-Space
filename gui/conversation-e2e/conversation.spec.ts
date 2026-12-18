@@ -1507,3 +1507,63 @@ test('a failed start keeps the unsent draft and leaves legacy drafts available f
   await conversation.getByText('Unsent draft for Codex (earlier workspace)').click();
   await expect(conversation.getByText('A draft from an earlier workspace')).toBeVisible();
 });
+
+test.describe('Resume in chat from a past session', () => {
+  const past = '5e55a0e0-0000-4000-8000-000000000001';
+  const broken = '5e55a0e0-0000-4000-8000-000000000002';
+  const session = (id: string, title: string) => ({
+    id, assistant: 'claude', title, createdAt: '2026-12-16T10:00:00.000Z', updatedAt: '2026-12-16T10:05:00.000Z',
+    messageCount: 2, workspacePath: '/tmp/resume', threadKind: 'main',
+  });
+  async function openTranscript(page: Page, id: string, title: string) {
+    await page.route('**/api/workspace/resume/conversation', (request) => request.continue());
+    await page.route('**/api/workspace/resume/sessions**', (request) => request.fulfill({ json: { sessions: [session(id, title)] } }));
+    await page.route(`**/api/session/claude/${id}/transcript`, (request) => request.fulfill({ json: { messages: [
+      { role: 'user', content: 'Where is the CSV export?', timestamp: '2026-12-16T10:00:00.000Z' },
+      { role: 'assistant', content: 'It is in src/export.ts.', timestamp: '2026-12-16T10:01:00.000Z' },
+    ] } }));
+    await page.goto('/#/workspaces/resume/sessions');
+    // The grouped list starts folded; the timeline lists every session.
+    await page.getByRole('button', { name: 'Timeline', exact: true }).click();
+    await page.getByTitle('Inspect transcript log').first().click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('Where is the CSV export?');
+    return dialog;
+  }
+
+  test('opens the past session in the chat with its turns, and takes the next message', async ({ page }) => {
+    const dialog = await openTranscript(page, past, 'CSV export question');
+    await expect(dialog.getByRole('button', { name: 'Resume in Terminal' })).toBeVisible();
+    await dialog.getByRole('button', { name: 'Resume in chat' }).click();
+    await expect(page).toHaveURL(/#\/workspaces\/resume\/chat$/);
+    const pane = page.locator('[data-workspace-pane="resume"]');
+    await expect(pane.getByRole('heading', { name: 'Where is the CSV export?' })).toBeVisible();
+    await expect(pane.getByRole('article', { name: 'You' }).getByText('Where is the CSV export?')).toBeVisible();
+    await expect(pane.getByText('It is in src/export.ts.')).toBeVisible();
+    const box = pane.getByRole('textbox', { name: /message/i });
+    await expect(box).toBeEnabled();
+    await box.fill('And where are the tests?');
+    await box.press('Enter');
+    await expect(pane.getByRole('article', { name: 'You' }).getByText('And where are the tests?')).toBeVisible();
+    await expect(pane.getByRole('button', { name: 'Stop' })).toHaveCount(0, { timeout: 15_000 });
+  });
+
+  test('a workspace last left on its terminal switches to the chat to resume there', async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('contextspace_floating_chat_state_v1', JSON.stringify({ terminalChoices: ['resume'] })));
+    const dialog = await openTranscript(page, past, 'CSV export question');
+    await dialog.getByRole('button', { name: 'Resume in chat' }).click();
+    const pane = page.locator('[data-workspace-pane="resume"]');
+    await expect(pane.getByRole('article', { name: 'You' }).getByText('Where is the CSV export?')).toBeVisible();
+    await expect(pane.getByRole('textbox', { name: /message/i })).toBeEnabled();
+  });
+
+  test('a session that does not load says so and offers the terminal, never a new conversation', async ({ page }) => {
+    const dialog = await openTranscript(page, broken, 'Lost session');
+    await dialog.getByRole('button', { name: 'Resume in chat' }).click();
+    const pane = page.locator('[data-workspace-pane="resume"]');
+    await expect(pane.getByText(/could not open this conversation/)).toBeVisible();
+    await expect(pane.getByText('This conversation ended.')).toBeVisible();
+    await expect(pane.getByRole('button', { name: 'Resume in terminal' })).toBeVisible();
+    await expect(pane.getByText('Where is the CSV export?')).toHaveCount(0);
+  });
+});

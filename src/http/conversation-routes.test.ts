@@ -10,6 +10,7 @@ import { cacheChatAgents, inspectChatAgents } from '../agent/acp/installation.js
 import type { ChatHarness } from '../agent/acp/types.js';
 import { Conversations } from '../agent/conversations.js';
 import { TerminalAccess } from '../terminal/routes.js';
+import * as sessionFinder from '../utils/session-finder.js';
 import { registerConversationRoutes } from './conversation-routes.js';
 
 const route = '/api/workspace/demo/conversation';
@@ -426,5 +427,68 @@ describe('round 1 regressions', () => {
       await spy.mock.results[0]?.value;
       spy.mockRestore();
     }
+  });
+});
+
+describe('resuming a past session from the start route', () => {
+  const past = '5e55a0e0-0000-4000-8000-000000000001';
+  const other = '5e55a0e0-0000-4000-8000-0000000000ff';
+  let resumeApp: Hono;
+  const asked: unknown[][] = [];
+  beforeEach(() => {
+    asked.length = 0;
+    resumeApp = new Hono();
+    registerConversationRoutes(resumeApp, async (id) => id === 'demo' ? cwd : null, conversations, access, undefined,
+      async (...args) => { asked.push(args); return args[1] === 'claude' && args[2] === past ? { cwd } : null; });
+  });
+  const postResume = (body: object) => resumeApp.request(route, {
+    method: 'POST', headers: { ...sessionHeaders, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+
+  it('loads a session this workspace lists for that agent and shows its turns', async () => {
+    const response = await postResume({ action: 'start', agent: 'claude', id: null, resume: { sessionId: past } });
+    expect(response.status).toBe(202);
+    expect(asked).toEqual([[cwd, 'claude', past]]);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'), { timeout: 5_000 });
+    expect(conversations.get(cwd)?.entries[0]).toEqual({ kind: 'user', text: 'Where is the CSV export?' });
+  });
+
+  it('by default resumes only a main session recorded inside this workspace, as the terminal does', async () => {
+    const outside = await mkdtemp(join(tmpdir(), 'conversation-outside-'));
+    const [mainId, subagentId, outsideId] = ['5e55a0e0-0000-4000-8000-000000000001', '5e55a0e0-0000-4000-8000-0000000000a1', '5e55a0e0-0000-4000-8000-0000000000a2'];
+    const listed = (id: string, recordedCwd: string, threadKind: 'main' | 'subagent' = 'main') => ({
+      id, assistant: 'claude', title: id, createdAt: '2026-12-16T10:00:00.000Z', updatedAt: '2026-12-16T10:00:00.000Z',
+      messageCount: 2, workspacePath: cwd, recordedCwd, threadKind,
+    });
+    const find = vi.spyOn(sessionFinder, 'findSessions').mockResolvedValue([
+      listed(mainId, cwd), listed(subagentId, cwd, 'subagent'), listed(outsideId, outside),
+    ] as never);
+    const owns = vi.spyOn(sessionFinder, 'canTransferClaudeSessionInWorkspace').mockResolvedValue(true);
+    try {
+      const app = new Hono();
+      registerConversationRoutes(app, async (id) => id === 'demo' ? cwd : null, conversations, access);
+      const post = (sessionId: string) => app.request(route, {
+        method: 'POST', headers: { ...sessionHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'start', agent: 'claude', id: null, resume: { sessionId } }),
+      });
+      expect((await post(subagentId)).status).toBe(400);
+      expect((await post(outsideId)).status).toBe(400);
+      owns.mockResolvedValueOnce(false);
+      expect((await post(mainId)).status).toBe(400);
+      expect(conversations.get(cwd)).toBeNull();
+      expect((await post(mainId)).status).toBe(202);
+    } finally {
+      find.mockRestore();
+      owns.mockRestore();
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses an invalid id, and a session that is not listed for this workspace and agent', async () => {
+    expect((await postResume({ action: 'start', agent: 'claude', id: null, resume: { sessionId: '../etc' } })).status).toBe(400);
+    expect((await postResume({ action: 'start', agent: 'claude', id: null, resume: {} })).status).toBe(400);
+    expect((await postResume({ action: 'start', agent: 'claude', id: null, resume: { sessionId: other } })).status).toBe(400);
+    expect((await postResume({ action: 'start', agent: 'codex', id: null, resume: { sessionId: past } })).status).toBe(400);
+    expect(conversations.get(cwd)).toBeNull();
   });
 });

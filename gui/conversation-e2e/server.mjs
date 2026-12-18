@@ -24,7 +24,7 @@ await mkdir(configHome, { recursive: true });
 await writeFile(join(configHome, 'config.json'), JSON.stringify({
   version: '1.0.0', devDir: root, workspacesDir: dirname(workspace), storageProvider: 'local',
 }));
-const workspaces = new Map(['demo', 'beta', 'gamma', 'picker', 'picker-draft'].map((id) => [id, join(dirname(workspace), id)]));
+const workspaces = new Map(['demo', 'beta', 'gamma', 'picker', 'picker-draft', 'resume'].map((id) => [id, join(dirname(workspace), id)]));
 for (const [id, cwd] of workspaces) {
   await mkdir(cwd, { recursive: true });
   await writeFile(join(cwd, 'contextspace.json'), JSON.stringify({
@@ -60,8 +60,10 @@ const server = new Hono();
 console.log(`Conversation test PID ${process.pid}`);
 const { app } = await import('../../dist/server.js');
 registerTerminalRoutes(server, () => () => new Response(null, { status: 501 }), async () => workspace);
+// The fake agent's past sessions (fake-acp-agent.mjs) count as this workspace's sessions.
+const findSession = async (cwd, _agent, sessionId) => sessionId.startsWith('5e55a0e0-') ? { cwd } : null;
 registerConversationRoutes(server, async (id) => workspaces.get(id) ?? null, conversations, undefined,
-  cacheChatAgents(() => inspectChatAgents({ ...lookup, bridgeArgs: [fake] })));
+  cacheChatAgents(() => inspectChatAgents({ ...lookup, bridgeArgs: [fake] })), findSession);
 server.get('*', serveStatic({ root: resolve(process.env.GUI_DIST), index: 'index.html' }));
 server.route('/', app);
 

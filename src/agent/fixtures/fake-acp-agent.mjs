@@ -5,6 +5,11 @@ import { Readable, Writable } from 'node:stream';
 import { setTimeout as wait } from 'node:timers/promises';
 
 const SESSION_ID = '123e4567-e89b-12d3-a456-426614174000';
+/** Past sessions the fake can load: one replays a short history, the others fail the way real agents do. */
+export const PAST_SESSION = '5e55a0e0-0000-4000-8000-000000000001';
+const BROKEN_SESSION = '5e55a0e0-0000-4000-8000-000000000002';
+const LOCKED_SESSION = '5e55a0e0-0000-4000-8000-000000000003';
+let activeSession = SESSION_ID;
 const profileIndex = process.argv.indexOf('--profile');
 const profile = profileIndex < 0 ? null : JSON.parse(readFileSync(process.argv[profileIndex + 1], 'utf8'));
 let currentModeId = profile?.modes[0].id;
@@ -21,7 +26,7 @@ const configOptions = (currentValue = model) => [{
   options: profile.modelOptions,
 }];
 const update = (client, payload) => client.notify(acp.methods.client.session.update, {
-  sessionId: SESSION_ID, update: payload,
+  sessionId: activeSession, update: payload,
 });
 const reply = (client, text) => update(client, {
   sessionUpdate: 'agent_message_chunk', content: { type: 'text', text },
@@ -34,9 +39,25 @@ const stream = acp.ndJsonStream(
 const app = acp.agent({ name: 'NexusFlow ACP test harness' })
   .onRequest(acp.methods.agent.initialize, ({ params }) => ({
     protocolVersion: params.protocolVersion,
-    agentCapabilities: { loadSession: true },
+    agentCapabilities: { loadSession: !process.argv.includes('--no-load') },
   }))
+  .onRequest(acp.methods.agent.session.load, async ({ client, params }) => {
+    if (process.argv.includes('--session-missing')) throw new acp.RequestError(-32002, 'Session not found');
+    if (params.sessionId === BROKEN_SESSION) throw new acp.RequestError(-32603, 'trajectory not found');
+    if (params.sessionId === LOCKED_SESSION) throw new acp.RequestError(-32603, 'thread_active_writer: thread is open in another process');
+    activeSession = params.sessionId;
+    sessionDelivery = { operation: 'load', ...params };
+    // Only the past session has a history to replay; any other load answers the way it always did.
+    if (params.sessionId !== PAST_SESSION) return profile ? { modes: modes() } : {};
+    await update(client, { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'Where is the CSV export?' } });
+    await update(client, { sessionUpdate: 'tool_call', toolCallId: 'past-read', title: 'Read src/export.ts', kind: 'read', status: 'completed' });
+    await update(client, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'It is in src/export.ts.' } });
+    if (!profile) return {};
+    await update(client, { sessionUpdate: 'available_commands_update', availableCommands: profile.commands });
+    return { configOptions: configOptions(), modes: modes() };
+  })
   .onRequest(acp.methods.agent.session.new, async ({ client, params }) => {
+    activeSession = SESSION_ID;
     if (process.argv.includes('--signed-out')) throw new acp.RequestError(-32000, 'Authentication required');
     if (!profile) return { sessionId: SESSION_ID };
     sessionDelivery = { operation: 'new', ...params };
@@ -53,7 +74,7 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
     return { sessionId: SESSION_ID, configOptions: configOptions(), modes: modes() };
   })
   .onRequest(acp.methods.agent.session.setMode, ({ params }) => {
-    if (params.sessionId !== SESSION_ID || !profile?.modes.some(({ id }) => id === params.modeId)) {
+    if (params.sessionId !== activeSession || !profile?.modes.some(({ id }) => id === params.modeId)) {
       throw acp.RequestError.invalidParams();
     }
     currentModeId = params.modeId;
@@ -82,11 +103,6 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
       await new Promise((resolve) => { releaseModelAcknowledgement = resolve; });
     }
     return acknowledgement;
-  })
-  .onRequest(acp.methods.agent.session.load, ({ params }) => {
-    if (process.argv.includes('--session-missing')) throw new acp.RequestError(-32002, 'Session not found');
-    sessionDelivery = { operation: 'load', ...params };
-    return profile ? { modes: modes() } : {};
   })
   .onRequest(acp.methods.agent.session.prompt, async ({ params, client }) => {
     if (profile) {
@@ -126,7 +142,7 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
         });
         try {
           const permission = client.request(acp.methods.client.session.requestPermission, {
-            sessionId: SESSION_ID,
+            sessionId: activeSession,
             toolCall: { toolCallId: 'withdraw', kind: 'execute', title: 'Bash', rawInput: { command: 'npm test -- draft.test.ts' } },
             options: [{ optionId: 'once', kind: 'allow_once', name: 'Allow once' }],
           }, { cancellationSignal: controller.signal });
@@ -180,7 +196,7 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
         });
         const requestPromise = client.request(acp.methods.client.elicitation.create, {
           mode: 'form',
-          sessionId: SESSION_ID,
+          sessionId: activeSession,
           message: 'Confirm the optional cleanup?',
           requestedSchema: {
             type: 'object',
@@ -230,7 +246,7 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
         const isSecretPrompt = prompt.includes('ask secret');
         const elicitation = prompt.includes('ask a form') ? {
           mode: 'form',
-          sessionId: SESSION_ID,
+          sessionId: activeSession,
           message: 'Configure the test run before I start.',
           requestedSchema: {
             type: 'object',
@@ -257,7 +273,7 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
           },
         } : prompt.includes('ask multi other') ? {
           mode: 'form',
-          sessionId: SESSION_ID,
+          sessionId: activeSession,
           toolCallId: 'ask-multi-other',
           message: 'Which platforms should we target?',
           requestedSchema: {
@@ -283,7 +299,7 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
           },
         } : prompt.includes('ask codex other') ? {
           mode: 'form',
-          sessionId: SESSION_ID,
+          sessionId: activeSession,
           toolCallId: 'ask-codex-other',
           message: 'Codex needs your input to continue.',
           requestedSchema: {
@@ -314,7 +330,7 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
           },
         } : prompt.includes('ask secret') ? {
           mode: 'form',
-          sessionId: SESSION_ID,
+          sessionId: activeSession,
           toolCallId: 'ask-secret',
           message: 'Codex needs your input to continue.',
           requestedSchema: {
@@ -331,7 +347,7 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
           },
         } : prompt.includes('ask rules') ? {
           mode: 'form',
-          sessionId: SESSION_ID,
+          sessionId: activeSession,
           toolCallId: 'ask-rules',
           message: 'Enter release branch details.',
           requestedSchema: {
@@ -354,7 +370,7 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
           },
         } : prompt.includes('ask datetime') ? {
           mode: 'form',
-          sessionId: SESSION_ID,
+          sessionId: activeSession,
           toolCallId: 'ask-datetime',
           message: 'Schedule the deployment window.',
           requestedSchema: {
@@ -371,7 +387,7 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
           },
         } : prompt.includes('ask other') ? {
           mode: 'form',
-          sessionId: SESSION_ID,
+          sessionId: activeSession,
           toolCallId: 'ask-other',
           message: 'Which test runner should I configure?',
           requestedSchema: {
@@ -394,7 +410,7 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
           },
         } : prompt.includes('ask nested') ? {
           mode: 'form',
-          sessionId: SESSION_ID,
+          sessionId: activeSession,
           message: 'Provide structured deployment settings.',
           requestedSchema: {
             type: 'object',
@@ -409,7 +425,7 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
           },
         } : {
           mode: 'form',
-          sessionId: SESSION_ID,
+          sessionId: activeSession,
           message: 'Which storage backend should we use?',
           requestedSchema: {
             type: 'object',
@@ -458,7 +474,7 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
       if (prompt === 'Ask for two permissions') {
         const outcomes = await Promise.all(['first', 'second'].map(async (id) => {
           const { outcome } = await client.request(acp.methods.client.session.requestPermission, {
-            sessionId: SESSION_ID,
+            sessionId: activeSession,
             toolCall: { toolCallId: id, kind: 'execute', rawInput: { command: `echo ${id}` } },
             options: [
               { kind: 'allow_once', optionId: `${id}-allow`, name: 'Allow' },
@@ -499,7 +515,7 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
         ] : [allow, ...profile.permissionOptions.slice(1)];
         if (conflicting) options.push({ ...allow, kind: 'allow_always' });
         const { outcome } = await client.request(acp.methods.client.session.requestPermission, {
-          sessionId: SESSION_ID,
+          sessionId: activeSession,
           toolCall,
           options,
         });

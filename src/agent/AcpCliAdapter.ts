@@ -123,6 +123,9 @@ export type AcpHistoryEntry =
   | { role: 'user' | 'agent' | 'thought'; text: string }
   | { role: 'activity'; activity: AcpActivity };
 
+/** A failure already worded for the person: shown as it is. */
+class PlainAgentError extends Error {}
+
 const MAX_ACTIVITY_PATHS = 50;
 const STOP_WAIT_TIMEOUT_MS = 5_000;
 const ACP_TOOL_KINDS = new Set<acp.ToolKind>([
@@ -382,6 +385,8 @@ export class AcpCliAdapter extends EventEmitter {
     cwd: string,
     session?: AgentSession,
     executionProfile: AgentExecutionProfile = 'review',
+    /** The workspace ContextSpace's tools serve. A past session resumed in one of its repos still belongs to it. */
+    toolsWorkspace: string = cwd,
   ): Promise<void> {
     this.stopTransport(false);
     this.stopped = false;
@@ -397,7 +402,7 @@ export class AcpCliAdapter extends EventEmitter {
 
     const generation = ++this.generation;
     const role = executionProfile === 'workspace-write' ? 'developer' : 'review';
-    this.ready = this.connect(cwd, session, generation, role).catch((error) => {
+    this.ready = this.connect(cwd, session, generation, role, toolsWorkspace).catch((error) => {
       if (!this.stopped && this.generation === generation) this.reportConnectionFailure(error);
     });
     await this.ready;
@@ -408,6 +413,7 @@ export class AcpCliAdapter extends EventEmitter {
     requestedSession: AgentSession | undefined,
     generation: number,
     role: ChatRole,
+    toolsWorkspace: string,
   ): Promise<void> {
     const replaced = () => this.generation !== generation || this.stopped;
     const mcpRole = this.options.contextSpaceMcp === false ? undefined : role;
@@ -424,7 +430,7 @@ export class AcpCliAdapter extends EventEmitter {
     const sessionMeta = mcpRole ? hooks?.mcp?.sessionMeta?.() : undefined;
     const sessionConfig = {
       cwd,
-      mcpServers: mcpRole ? [getAcpMcpServer(cwd, mcpRole)] : [],
+      mcpServers: mcpRole ? [getAcpMcpServer(toolsWorkspace, mcpRole)] : [],
       ...(sessionMeta ? { _meta: sessionMeta } : {}),
     };
     // The transport this client belongs to; a request from any other (an old or closing one) is refused.
@@ -574,12 +580,19 @@ export class AcpCliAdapter extends EventEmitter {
       if (initialized.agentCapabilities?.loadSession) {
         this.replayingHistory = true;
         try {
+          // A long past conversation replays all of its history before the load answers.
           const loaded = await withTimeout(transport.connection.loadSession({
             sessionId: requestedSession.id,
             ...sessionConfig,
-          }), 10_000, `${this.options.label} session resume`);
+          }), requestedSession.required ? 60_000 : 10_000, `${this.options.label} session resume`);
           modes = loaded.modes;
           if (!replaced() && loaded.configOptions) this.emit('config', loaded.configOptions);
+        } catch (error) {
+          if (!requestedSession.required) throw error;
+          const message = error instanceof Error ? error.message : String(error);
+          throw new PlainAgentError(/active[_ ]writer|already (?:open|active|running)/i.test(message)
+            ? `${this.options.label} has this conversation open somewhere else. Close it there and try again.`
+            : `${this.options.label} could not open this conversation: ${message}`);
         } finally {
           if (!replaced()) {
             this.replayingHistory = false;
@@ -589,6 +602,8 @@ export class AcpCliAdapter extends EventEmitter {
         if (replaced()) return;
         this.sessionId = requestedSession.id;
         loadedSession = true;
+      } else if (requestedSession.required) {
+        throw new PlainAgentError(`${this.options.label} cannot open past conversations here.`);
       } else {
         this.emit('system', `${this.options.label} cannot resume this ACP session; starting a new one.`);
       }
@@ -909,6 +924,7 @@ export class AcpCliAdapter extends EventEmitter {
   }
 
   private toActionableError(error: unknown, operation: string): Error {
+    if (error instanceof PlainAgentError) return error;
     const failure = getAdapterHooks(this.options.harness)?.explainError?.(error, operation);
     if (failure) return new Error(failure.message);
     const message = error instanceof Error ? error.message : String(error);
