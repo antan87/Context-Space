@@ -340,6 +340,9 @@ describe.each(Object.keys(CHAT_HARNESSES).filter(isConversationAgent))('%s ACP c
       await start();
       await say('Report quota');
       expect(view().limits).toMatchObject({ status: 'reached', resetsAt: null });
+      // A cancelled turn proves nothing about the quota
+      await say('End cancelled');
+      expect(view().limits).toMatchObject({ status: 'reached' });
       await say('Hello');
       expect(view().limits).toBeNull();
     });

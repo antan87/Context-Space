@@ -207,6 +207,11 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
         await reply(client, status === 'rejected' ? 'You have hit your limit.' : 'Reported the limit.');
         return { stopReason: 'end_turn' };
       }
+      // A turn the agent ends as cancelled by itself, with no Stop from the person.
+      if (prompt === 'End cancelled') {
+        await reply(client, 'Partly done.');
+        return { stopReason: 'cancelled' };
+      }
       if (prompt === 'Report zero usage') {
         await update(client, { sessionUpdate: 'usage_update', used: 0, size: 10000 });
         await reply(client, 'Reported zero usage.');

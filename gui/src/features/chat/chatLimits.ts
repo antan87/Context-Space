@@ -7,7 +7,7 @@ export const NEAR_LIMIT_PERCENT = 80;
 export function formatReset(at: number, now = Date.now()): string {
   const when = new Date(at);
   const time = when.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
-  if (when.toDateString() === new Date(now).toDateString()) return time;
+  if (at > now && when.toDateString() === new Date(now).toDateString()) return time;
   if (at > now && at - now < 6 * 86_400_000) return `${when.toLocaleDateString(undefined, { weekday: 'short' })} ${time}`;
   return when.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
@@ -17,7 +17,8 @@ export function describeWindow(window: ConversationLimitWindow, now = Date.now()
   return [
     window.label,
     window.usedPercent === null ? null : `${window.usedPercent}% used`,
-    window.resetsAt === null ? null : `resets ${formatReset(window.resetsAt, now)}`,
+    // A reset already past is not the next one, so it is left out.
+    window.resetsAt === null || window.resetsAt <= now ? null : `resets ${formatReset(window.resetsAt, now)}`,
   ].filter(Boolean).join(' · ');
 }
 
@@ -38,7 +39,9 @@ export function limitNotice(limits: ConversationLimits | null | undefined, agent
   const near = limits.windows
     .filter((each) => each.status !== 'ok' || (each.usedPercent ?? 0) >= NEAR_LIMIT_PERCENT)
     .sort((a, b) => (b.usedPercent ?? 0) - (a.usedPercent ?? 0))[0];
-  return near ? { reached: false, text: describeWindow(near, now) } : null;
+  if (near) return { reached: false, text: describeWindow(near, now) };
+  // The agent warned without saying which window.
+  return limits.status === 'warning' ? { reached: false, text: `${agentName} is close to its usage limit.` } : null;
 }
 
 /** The limit lines for the details popup: each window, or that the agent never reports them. */

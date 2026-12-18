@@ -30,6 +30,11 @@ describe('chat limits', () => {
     expect(limitNotice(limits(60, 'warning'), 'Claude', now)?.text).toMatch(/^Five-hour limit · 60% used/);
     expect(limitNotice(limits(100, 'reached'), 'Claude', now)).toEqual({ reached: true, text: `Claude reached its five-hour limit. It resets ${time(at(0, 15))}.` });
     // A reset already past is not the next one
+    expect(formatReset(at(0, 9), now)).not.toBe(time(at(0, 9)));
+    expect(limitNotice({ status: 'warning', resetsAt: null, windows: [{ label: 'Five-hour limit', usedPercent: 84, resetsAt: at(0, 9), status: 'warning' }] }, 'Claude', now))
+      .toEqual({ reached: false, text: 'Five-hour limit · 84% used' });
+    expect(limitNotice({ status: 'warning', resetsAt: null, windows: [] }, 'Claude', now))
+      .toEqual({ reached: false, text: 'Claude is close to its usage limit.' });
     expect(limitNotice({ ...limits(100, 'reached'), resetsAt: at(0, 9), windows: [] }, 'Claude', now))
       .toEqual({ reached: true, text: 'Claude reached its usage limit. It did not say when it resets.' });
     expect(limitNotice({ status: 'reached', resetsAt: null, windows: [] }, 'Antigravity', now))

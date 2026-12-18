@@ -342,19 +342,24 @@ export class Conversations {
     if (quotaReply) adapter.once('reply_complete', replaceQuotaReply);
     const markFailed = () => { failed = true; };
     adapter.on('turn_failed', markFailed);
+    let completed = false;
+    const markCompleted = () => { completed = true; };
+    adapter.on('reply_complete', markCompleted);
     session.turn = adapter.send(text).catch((error: unknown) => {
       failed = true;
       throw error;
     }).finally(() => {
       adapter.off('reply_complete', replaceQuotaReply);
       adapter.off('turn_failed', markFailed);
+      adapter.off('reply_complete', markCompleted);
       if (view.status === 'working') {
         this.finishEntries(view);
         view.status = 'ready';
         // A failed turn holds the rest: the next message may depend on this one.
         if (failed && view.queue?.length) view.queuePaused = true;
-        // An agent that never reports limits had "reached" only from its quota reply: a good reply ends it.
-        if (!failed && !CHAT_HARNESSES[view.agent].readLimits && view.limits) view.limits = null;
+        // An agent that never reports limits had "reached" only from its quota reply: a whole good reply
+        // ends it, and a cancelled turn proves nothing.
+        if (completed && !failed && !CHAT_HARNESSES[view.agent].readLimits && view.limits) view.limits = null;
         this.publish(cwd);
         this.advanceQueue(cwd, session);
       }
