@@ -542,13 +542,23 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
         kind: 'read', status: 'in_progress', locations: [{ path: 'src/chat/draft.ts' }],
       });
       await update(client, { sessionUpdate: 'usage_update', used: 1432, size: profile.contextWindow ?? 10000 });
-      if (prompt === 'End the conversation') {
-        await wait(250);
+      if (prompt === 'End the conversation' || prompt === 'End the conversation later') {
+        await wait(prompt === 'End the conversation' ? 250 : 1500);
         process.exit(1);
       }
       if (prompt === 'Wait here') {
         while (!cancelled) await wait(25);
         return { stopReason: 'cancelled' };
+      }
+      if (prompt === 'Reply after a moment') {
+        for (let waited = 0; waited < 600 && !cancelled; waited += 25) await wait(25);
+        if (cancelled) return { stopReason: 'cancelled' };
+        await reply(client, 'Replied after a moment.');
+        return { stopReason: 'end_turn' };
+      }
+      if (prompt === 'Fail this turn') {
+        await wait(300);
+        throw new acp.RequestError(-32603, 'The turn failed.');
       }
       await wait(750);
       if (cancelled) return { stopReason: 'cancelled' };

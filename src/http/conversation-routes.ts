@@ -135,6 +135,36 @@ export function registerConversationRoutes(
         conversations.send(cwd, body.id, body.text);
         return c.json({}, 202);
       }
+      if (typeof body.action === 'string' && body.action.startsWith('queue')) {
+        const queuedId = body.queuedId;
+        const validId = typeof queuedId === 'string' && /^[\w-]{1,64}$/.test(queuedId);
+        const validText = typeof body.text === 'string' && body.text.trim() !== '' && body.text.length <= maxMessageLength;
+        if (body.action === 'queue' && validId && validText) {
+          conversations.enqueue(cwd, body.id, queuedId, body.text);
+          return c.json({}, 202);
+        }
+        if (body.action === 'queue-edit' && validId && validText) {
+          conversations.editQueued(cwd, body.id, queuedId, body.text);
+          return c.json({});
+        }
+        if (body.action === 'queue-remove' && validId) {
+          conversations.removeQueued(cwd, body.id, queuedId);
+          return c.json({});
+        }
+        if (body.action === 'queue-hold' && (validId || queuedId === null)) {
+          conversations.holdQueue(cwd, body.id, queuedId);
+          return c.json({});
+        }
+        if (body.action === 'queue-resume') {
+          conversations.resumeQueue(cwd, body.id);
+          return c.json({});
+        }
+        if (body.action === 'queue-now' && validId) {
+          await conversations.sendQueuedNow(cwd, body.id, queuedId);
+          return c.json({}, 202);
+        }
+        return c.json({ error: 'Invalid queued message.' }, 400);
+      }
       if (body.action === 'permission' && typeof body.requestId === 'string'
         && (body.decision === 'allow' || body.decision === 'deny')) {
         conversations.answerPermission(cwd, body.id, body.requestId, body.decision);

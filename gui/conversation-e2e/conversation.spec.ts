@@ -678,15 +678,19 @@ test('Enter sends, Shift+Enter adds a new line, Ctrl+Enter sends, and IME or dis
   await page.keyboard.press('ControlOrMeta+Enter');
   await expect(conversation.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
 
-  // While working (Send disabled): Enter never sends.
+  // While working: Enter queues the message for after this turn instead of sending it.
   await message.fill('Next turn only');
   await message.focus();
   await page.keyboard.press('Enter');
-  await expect(message).toHaveValue('Next turn only');
+  await expect(message).toHaveValue('');
+  const queued = conversation.getByRole('region', { name: 'Queued messages' });
+  await expect(queued.getByRole('listitem')).toHaveText(['Next turn only']);
 
   await conversation.getByRole('button', { name: 'Stop', exact: true }).click();
-  await expect(conversation.getByRole('button', { name: 'Send', exact: true })).toBeEnabled();
-  await expect(message).toHaveValue('Next turn only');
+  await expect(conversation.getByRole('button', { name: 'Send', exact: true })).toBeDisabled();
+  await expect(queued.getByRole('status')).toHaveText('1 queued · Paused');
+  await queued.getByRole('button', { name: 'Remove queued message 1' }).click();
+  await expect(queued).toHaveCount(0);
   await expect(conversation.getByRole('article', { name: 'You' }).filter({ hasText: 'Next turn only' })).toHaveCount(0);
 });
 
@@ -761,7 +765,7 @@ test('top bar calls the chat view Chat, opens the conversation, and keeps it mar
   await expect(page.getByRole('region', { name: 'CLI Chat', exact: true })).toBeVisible();
 });
 
-test('while the agent works, the status line explains drafting and Enter sends nothing and loses nothing', async ({ page }) => {
+test('while the agent works, the status line explains queuing and Enter queues the message without losing it', async ({ page }) => {
   await page.setViewportSize({ width: 1100, height: 700 });
   await startConversation(page);
   const conversation = conversationFor(page);
@@ -773,35 +777,29 @@ test('while the agent works, the status line explains drafting and Enter sends n
 
   const workingStatus = conversation.getByRole('status').filter({ hasText: 'Claude is working' });
   await expect(workingStatus).toHaveCount(1);
-  await expect(workingStatus).toHaveText('Claude is working. You can write your next message now. Press Stop to interrupt.');
+  await expect(workingStatus).toHaveText('Claude is working. Write your next message now: Queue sends it after this turn. Press Stop to interrupt.');
   const statusId = await workingStatus.getAttribute('id');
   expect(statusId).toBeTruthy();
   await expect(message).toHaveAttribute('aria-describedby', statusId!);
 
   await message.focus();
   await message.type('Draft while working');
-  await page.keyboard.press('Enter');
-  await expect(message).toHaveValue('Draft while working');
-  await expect(conversation.getByRole('article', { name: 'You' }).filter({ hasText: 'Draft while working' })).toHaveCount(0);
-
   await page.keyboard.press('Shift+Enter');
   await message.type('Second line');
   await page.keyboard.press('Enter');
-  await expect(message).toHaveValue('Draft while working\nSecond line');
+  await expect(message).toHaveValue('');
+  const queued = conversation.getByRole('region', { name: 'Queued messages' });
+  await expect(queued.getByRole('listitem')).toHaveText(['Draft while working\nSecond line']);
   await expect(conversation.getByRole('article', { name: 'You' }).filter({ hasText: 'Draft while working' })).toHaveCount(0);
 
+  // Stop pauses what waits; resuming sends it once.
   await conversation.getByRole('button', { name: 'Stop', exact: true }).click();
-  await expect(conversation.getByRole('button', { name: 'Send', exact: true })).toBeEnabled();
   await expect(workingStatus).toHaveCount(0);
   await expect(message).not.toHaveAttribute('aria-describedby', /.+/);
-  await expect(message).toHaveValue('Draft while working\nSecond line');
-  await expect(conversation.getByRole('article', { name: 'You' }).filter({ hasText: 'Draft while working' })).toHaveCount(0);
-
-  // Once the agent stops, pressing Enter sends the preserved draft cleanly.
-  await message.focus();
-  await page.keyboard.press('Enter');
+  await expect(queued.getByRole('status')).toHaveText('1 queued · Paused');
+  await queued.getByRole('button', { name: 'Resume queue' }).click();
   await expect(conversation.getByRole('article', { name: 'You' }).filter({ hasText: 'Draft while working' })).toHaveCount(1);
-  await expect(message).toHaveValue('');
+  await expect(queued).toHaveCount(0);
 });
 
 test('a waiting question before picking an agent explains what happens next', async ({ page }) => {
@@ -1410,6 +1408,71 @@ test('the mode menu lists what the agent offers, warns at full access, and chang
   await expect(mode).not.toHaveClass(/text-destructive/);
 });
 
+test('messages written while the agent works wait in order, can be edited, sent now, or paused by Stop', async ({ page }) => {
+  await startConversation(page);
+  const conversation = conversationFor(page);
+  const you = conversation.getByRole('article', { name: 'You' });
+  await send(page, 'Wait here');
+  const queueButton = conversation.getByRole('button', { name: 'Queue', exact: true });
+  await expect(queueButton).toBeVisible();
+  await messageFor(page).fill('Reply after a moment');
+  await messageFor(page).press('Enter');
+  const queued = conversation.getByRole('region', { name: 'Queued messages' });
+  await expect(queued.getByRole('status')).toHaveText('1 queued · Will send in order after this turn');
+  await expect(messageFor(page)).toHaveValue('');
+  await messageFor(page).fill('A second thought');
+  await queueButton.click();
+  await expect(queued.getByRole('listitem')).toHaveText(['Reply after a moment', 'A second thought']);
+
+  await queued.getByRole('button', { name: 'Edit queued message 2' }).click();
+  const editor = queued.getByRole('textbox', { name: 'Edit queued message 2' });
+  await expect(editor).toBeFocused();
+  await expect(queued.getByRole('status')).toHaveText('2 queued · Paused');
+  await editor.fill('A better second thought');
+  await queued.getByRole('button', { name: 'Save' }).click();
+  await expect(queued.getByRole('listitem').nth(1)).toHaveText('A better second thought');
+  await expect(queued.getByRole('status')).toHaveText('2 queued · Will send in order after this turn');
+
+  await queued.getByRole('button', { name: 'Send now (stops this turn)' }).first().click();
+  await expect(queued.getByText('Stop this turn and send this instead?')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(queued.getByText('Stop this turn and send this instead?')).toHaveCount(0);
+  await queued.getByRole('button', { name: 'Send now (stops this turn)' }).first().click();
+  await queued.getByRole('button', { name: 'Stop and send' }).click();
+  await expect(you).toHaveCount(3, { timeout: 10_000 });
+  await expect(you.nth(1)).toContainText('Reply after a moment');
+  await expect(you.nth(2)).toContainText('A better second thought');
+  await expect(queued).toHaveCount(0);
+  await expect(conversation.getByRole('button', { name: 'Send', exact: true })).toBeVisible({ timeout: 10_000 });
+
+  await send(page, 'Wait here');
+  await messageFor(page).fill('Held by Stop');
+  await queueButton.click();
+  await conversation.getByRole('button', { name: 'Stop', exact: true }).click();
+  await expect(queued.getByRole('status')).toHaveText('1 queued · Paused');
+  await expect(queued.getByRole('button', { name: 'Resume queue' })).toBeVisible();
+  await queued.getByRole('button', { name: 'Remove queued message 1' }).click();
+  await expect(queued).toHaveCount(0);
+  await expect(you).toHaveCount(4);
+});
+
+test('a message still waiting when the conversation ends goes back to the message box', async ({ page }) => {
+  await startConversation(page);
+  const conversation = conversationFor(page);
+  await send(page, 'End the conversation later');
+  await messageFor(page).fill('Never sent');
+  await conversation.getByRole('button', { name: 'Queue', exact: true }).click();
+  const queued = conversation.getByRole('region', { name: 'Queued messages' });
+  await expect(queued.getByRole('status')).toHaveText('1 queued · Not sent: the conversation ended', { timeout: 10_000 });
+  await expect(queued.getByRole('button', { name: /Edit|Send now/ })).toHaveCount(0);
+  await queued.getByRole('button', { name: 'Back to the message box' }).click();
+  await expect(queued).toHaveCount(0);
+  await expect(conversation.getByText('Never sent', { exact: true })).toBeVisible();
+  await conversation.getByRole('button', { name: 'New conversation', exact: true }).click();
+  await conversation.getByRole('button', { name: 'Start Claude conversation' }).click();
+  await expect(messageFor(page)).toHaveValue('Never sent');
+});
+
 test('Free up memory runs the agent\'s own compact command and keeps the draft', async ({ page }) => {
   await startConversation(page);
   const conversation = conversationFor(page);
@@ -1633,4 +1696,54 @@ test.describe('Resume in chat from a past session', () => {
     await expect(pane.getByRole('button', { name: 'Resume in terminal' })).toBeVisible();
     await expect(pane.getByText('Where is the CSV export?')).toHaveCount(0);
   });
+});
+
+test('a queued message whose answer was lost is sent once, and a hold left by a reload can be let go', async ({ page }) => {
+  await startConversation(page);
+  const conversation = conversationFor(page);
+  const message = messageFor(page);
+  const queued = conversation.getByRole('region', { name: 'Queued messages' });
+  await message.fill('Wait here');
+  await conversation.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(conversation.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
+
+  // The queue request reaches the server, but its answer never comes back.
+  let lose = true;
+  await page.route('**/api/workspace/demo/conversation', async (route) => {
+    if (lose && route.request().method() === 'POST' && route.request().postDataJSON().action === 'queue') {
+      lose = false;
+      await route.fetch();
+      return route.abort();
+    }
+    return route.fallback();
+  });
+  await message.fill('Only once');
+  await conversation.getByRole('button', { name: 'Queue', exact: true }).click();
+  await expect(queued.getByRole('listitem')).toHaveText(['Only once']);
+  await expect(message).toHaveValue('Only once');
+  await conversation.getByRole('button', { name: 'Stop', exact: true }).click();
+  await expect(queued.getByRole('status')).toHaveText('1 queued · Paused');
+  // The turn is over, yet sending the same words again only confirms the waiting copy.
+  await conversation.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(message).toHaveValue('');
+  await expect(queued.getByRole('listitem')).toHaveText(['Only once']);
+  await queued.getByRole('button', { name: 'Resume queue' }).click();
+  await expect(conversation.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0, { timeout: 10_000 });
+  await expect(conversation.getByRole('article', { name: 'You' }).filter({ hasText: 'Only once' })).toHaveCount(1);
+
+  // A reload while editing leaves the queue held with no editor open: it can be let go.
+  await message.fill('Wait here');
+  await conversation.getByRole('button', { name: 'Send', exact: true }).click();
+  await message.fill('Edit me later');
+  await conversation.getByRole('button', { name: 'Queue', exact: true }).click();
+  await queued.getByRole('button', { name: 'Edit queued message 1' }).click();
+  await expect(queued.getByRole('textbox', { name: 'Edit queued message 1' })).toBeVisible();
+  await page.reload();
+  await expect(queued.getByRole('status')).toHaveText('1 queued · Paused');
+  await queued.getByRole('button', { name: 'Let the queue go on' }).click();
+  await expect(queued.getByRole('status')).toHaveText('1 queued · Will send in order after this turn');
+  await expect(queued.getByRole('button', { name: 'Edit queued message 1' })).toBeVisible();
+  await conversation.getByRole('button', { name: 'Stop', exact: true }).click();
+  await queued.getByRole('button', { name: 'Remove queued message 1' }).click();
+  await expect(queued).toHaveCount(0);
 });

@@ -26,6 +26,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { conversationPath, useConversationView } from './useConversationView.js';
 import { conversationAvailability, conversationTitle } from './conversationViewState.js';
 import { useConversationAgents } from './useConversationAgents.js';
+import { QueuedMessages } from './QueuedMessages.js';
 
 const activityLabel = { pending: 'Queued', in_progress: 'Running', completed: 'Done', failed: 'Failed', stopped: 'Stopped' };
 
@@ -124,6 +125,11 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
     const latest = snapshot.entries.findLast((entry) => entry.kind === 'notice');
     if (latest?.kind === 'notice') setAnnouncement(latest.text);
   }, [snapshot, noticeCount]);
+  const queue = snapshot?.queue ?? [];
+  const turnRunning = snapshot?.status === 'working' || snapshot?.status === 'stopping' || snapshot?.status === 'changing-model';
+  // While the agent works, a message waits in the queue and goes after the turn.
+  const canQueue = connection === 'open' && turnRunning && queue.length < 10;
+  const queuedRequest = useRef<{ text: string; id: string } | null>(null);
   // Free up memory runs the agent's own compact command, so it shows only when the agent lists one.
   const compactCommand = snapshot?.commands?.find((command) => command.kind === 'command'
     && command.invocation.replace(/^[/$]/, '').toLowerCase() === 'compact');
@@ -185,13 +191,29 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
     openFile: (reference) => { void openFile(reference); },
   });
 
-  function editDraft(text: string) {
+  /**
+   * A message the ended conversation never sent goes back to the message box, after what is there.
+   * 'saved' only once the box is saved, so the queued copy is removed only then; asked again, it
+   * only checks the save.
+   */
+  function keepQueued(text: string, again: boolean): 'saved' | 'unsaved' | 'refused' {
+    if (again) return editDraft(draft) ? 'saved' : 'unsaved';
+    const next = draft ? `${draft}\n\n${text}` : text;
+    if (next.length > MAX_DRAFT_LENGTH) {
+      setError(DRAFT_LENGTH_MESSAGE);
+      return 'refused';
+    }
+    return editDraft(next) ? 'saved' : 'unsaved';
+  }
+
+  /** False when the text is too long or could not be saved. */
+  function editDraft(text: string): boolean {
     if (text.length > MAX_DRAFT_LENGTH) {
       setError(DRAFT_LENGTH_MESSAGE);
-      return;
+      return false;
     }
     if (error === DRAFT_LENGTH_MESSAGE) setError('');
-    updateConversationDrafts(workspaceKey, (current) => {
+    return updateConversationDrafts(workspaceKey, (current) => {
       const next = { ...current };
       if (text) next[draftKey] = { text, agentId: draftAgentId, recipient: draftRecipient };
       else delete next[draftKey];
@@ -355,6 +377,21 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
 
   function send(event: FormEvent) {
     event.preventDefault();
+    // A queued request whose answer was lost is retried as itself, even once the turn ended, so the
+    // server can tell it already has it and it is never sent a second time.
+    const retryQueued = queuedRequest.current !== null && queuedRequest.current.text === draft && connection === 'open' && !ended;
+    if (!pending && draft.trim() && ((!canSend && canQueue) || retryQueued)) {
+      const sent = drafts[draftKey];
+      const text = draft;
+      // A retry of the same words keeps its ID, so the queue never takes them twice.
+      if (queuedRequest.current?.text !== text) queuedRequest.current = { text, id: crypto.randomUUID() };
+      const queuedId = queuedRequest.current.id;
+      void act({ action: 'queue', queuedId, text }, () => {
+        queuedRequest.current = null;
+        updateConversationDrafts(workspaceKey, (current) => withoutDraft(current, draftKey, sent));
+      });
+      return;
+    }
     if (!canSend || pending || !draft.trim()) return;
     const sent = drafts[draftKey];
     const text = draft;
@@ -578,11 +615,15 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                 <p id={workingStatusId} role="status" className="text-xs text-muted-foreground">
                   {waitingForAnswer
                     ? `${name} is waiting for your answer above.`
-                    : `${name} is working. You can write your next message now. Press Stop to interrupt.`}
+                    : `${name} is working. Write your next message now: Queue sends it after this turn. Press Stop to interrupt.`}
                 </p>
               )}
               {recoverableDrafts}
               {(!snapshot || ended) && earlierMessages}
+              {snapshot && ended && (
+                <QueuedMessages queue={queue} paused={false} hold={null} working={false} ended
+                  disabled={pending || connection !== 'open'} act={(body, after) => void act(body, after)} keep={keepQueued} />
+              )}
               {connection === 'open' && snapshot?.status === 'stopping' && <p role="status" className="text-xs text-muted-foreground">Stopping {name}…</p>}
             </div>
           </div>
@@ -596,7 +637,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                     {compactCommand && (
                       <IconButton type="button" className="ml-1 align-middle" icon={<Shrink className="size-3" aria-hidden />}
                         label={`Free up memory (${compactCommand.invocation})`}
-                        disabled={!canSend || pending || snapshot.status !== 'ready'}
+                        disabled={!canSend || pending || snapshot.status !== 'ready' || queue.length > 0}
                         onClick={() => void act({ action: 'send', text: compactCommand.invocation })} />
                     )}
                     {snapshot.modeName && !snapshot.mode && (
@@ -613,7 +654,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                     onKeyDown={(event) => {
                       if (event.key !== 'Enter' || event.shiftKey || event.altKey || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
                       event.preventDefault();
-                      if (!canSend || pending || !draft.trim()) return;
+                      if (!(canSend || canQueue) || pending || !draft.trim()) return;
                       event.currentTarget.form?.requestSubmit();
                     }} />
                   <div className="flex flex-wrap items-center justify-end gap-2 pb-1">
@@ -664,11 +705,18 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                         </Select>
                       )}
                     </div>
-                    {snapshot.status === 'working' || snapshot.status === 'stopping'
-                      ? <Button type="button" size="sm" variant="outline" disabled={!canStop || pending} onClick={() => void act({ action: 'stop', turnId: snapshot.turnId })}>Stop</Button>
-                      : <Button type="submit" size="sm" disabled={!canSend || pending || !draft.trim()}>Send</Button>}
+                    {snapshot.status === 'working' || snapshot.status === 'stopping' ? (
+                      <>
+                        <Button type="button" size="sm" variant="outline" disabled={!canStop || pending} onClick={() => void act({ action: 'stop', turnId: snapshot.turnId })}>Stop</Button>
+                        <Button type="submit" size="sm" title={`Sends after this turn${queue.length ? ' and the messages before it' : ''}`}
+                          disabled={!canQueue || pending || !draft.trim()}>Queue</Button>
+                      </>
+                    ) : <Button type="submit" size="sm" disabled={!canSend || pending || !draft.trim()}>Send</Button>}
                   </div>
                 </div>
+                <QueuedMessages queue={queue} paused={snapshot.queuePaused ?? false} hold={snapshot.queueHold ?? null}
+                  working={turnRunning} ended={false} disabled={pending || connection !== 'open'}
+                  act={(body, after) => void act(body, after)} keep={keepQueued} />
               </div>
             </form>
           )}

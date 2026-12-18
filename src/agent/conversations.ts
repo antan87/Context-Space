@@ -5,7 +5,9 @@ import type { AvailableCommand, SessionConfigOption } from '@agentclientprotocol
 import { prepareConversationAdapter, type AcpCliAdapter, type AcpActivity, type AcpApprovalRequest, type AcpHistoryEntry, type AcpQuestionRequest } from './AcpCliAdapter.js';
 import { describeQuestion, formatQuestionAnswer, validateQuestionAnswer } from './describe-question.js';
 import { classifyConversationCommands, readWorkspaceSkillDescriptions } from './conversation-commands.js';
-import type { ConversationModel, ConversationPermission, ConversationQuestion, ConversationSnapshot } from './conversation-types.js';
+import type {
+  ConversationModel, ConversationPermission, ConversationQuestion, ConversationQueued, ConversationSnapshot,
+} from './conversation-types.js';
 import { CHAT_HARNESSES, isConversationAgent, type ConversationAgent } from './acp/catalogue.js';
 
 const CANCEL_TIMEOUT = 5_000;
@@ -26,7 +28,13 @@ interface Conversation {
   effortConfigId?: string;
   pendingModel?: { configId: string; model: NonNullable<ConversationSnapshot['model']>; effortConfigId?: string; effort: ConversationSnapshot['effort'] };
   failedModelChanges: Map<string, { previous: string; notice: { kind: 'notice'; text: string } }>;
+  /** Queued messages already sent or removed, so a retried request after a reconnect never adds one again. */
+  settledQueueIds?: Set<string>;
+  /** Send now stopped the turn: the queue goes on instead of pausing. */
+  queueAfterStop?: boolean;
 }
+
+const MAX_QUEUED = 10;
 
 export class ConversationError extends Error {
   constructor(message: string, readonly status: 400 | 409, readonly field?: string) {
@@ -60,7 +68,8 @@ export class Conversations {
       const { id, agent } = JSON.parse(readFileSync(record, 'utf8'));
       if (typeof id === 'string' && isConversationAgent(agent)) {
         return { id, agent, agentName: CHAT_HARNESSES[agent].name, status: 'ended',
-          entries: [], commands: null, model: null, effort: null, modeName: null, mode: null, memoryTokens: null, memorySize: null };
+          entries: [], commands: null, model: null, effort: null, modeName: null, mode: null, memoryTokens: null, memorySize: null,
+          queue: [], queuePaused: false, queueHold: null };
       }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
@@ -94,9 +103,14 @@ export class Conversations {
     if ((current?.id ?? null) !== previous || (current && !['ready', 'ended'].includes(current.status))) {
       throw new ConversationError('The conversation changed. Wait for it to be ready and try again.', 409);
     }
+    // Waiting messages stay until sent, kept or removed, also after the agent disconnected.
+    if (current?.queue?.length) {
+      throw new ConversationError('Send or remove the waiting messages before starting another conversation.', 409);
+    }
     const session: Conversation = {
       snapshot: { id: randomUUID(), agent, agentName: CHAT_HARNESSES[agent].name, status: 'starting',
         entries: [], commands: null, model: null, effort: null, modeName: null, mode: null, memoryTokens: null, memorySize: null,
+        queue: [], queuePaused: false, queueHold: null,
         ...(resume ? { resume: { sessionId: resume.sessionId } } : {}) },
       failedModelChanges: new Map(),
     };
@@ -305,6 +319,7 @@ export class Conversations {
     const replyStart = view.entries.length;
     this.publish(cwd);
     const quotaReply = CHAT_HARNESSES[view.agent].quotaReply;
+    let failed = false;
     const replaceQuotaReply = () => {
       if (view.status !== 'working') return;
       const messages = view.entries.slice(replyStart).flatMap((entry, index) =>
@@ -314,17 +329,123 @@ export class Conversations {
       const last = messages.pop();
       if (!last) return;
       view.entries[last.index] = { kind: 'notice', text: notice };
+      failed = true;
       for (const { index } of messages.reverse()) view.entries.splice(index, 1);
     };
     if (quotaReply) adapter.once('reply_complete', replaceQuotaReply);
-    session.turn = adapter.send(text).finally(() => {
+    const markFailed = () => { failed = true; };
+    adapter.on('turn_failed', markFailed);
+    session.turn = adapter.send(text).catch((error: unknown) => {
+      failed = true;
+      throw error;
+    }).finally(() => {
       adapter.off('reply_complete', replaceQuotaReply);
+      adapter.off('turn_failed', markFailed);
       if (view.status === 'working') {
         this.finishEntries(view);
         view.status = 'ready';
+        // A failed turn holds the rest: the next message may depend on this one.
+        if (failed && view.queue?.length) view.queuePaused = true;
         this.publish(cwd);
+        this.advanceQueue(cwd, session);
       }
     });
+  }
+
+  /** Sends the next queued message once the conversation is ready, unless the queue is paused or held. */
+  private advanceQueue(cwd: string, session: Conversation): void {
+    const view = session.snapshot;
+    if (this.sessions.get(cwd) !== session || this.ending.has(cwd) || view.status !== 'ready'
+      || view.queuePaused || view.queueHold || !view.queue?.length) return;
+    const next = view.queue.shift()!;
+    (session.settledQueueIds ??= new Set()).add(next.id);
+    this.send(cwd, view.id, next.text);
+  }
+
+  private queueOf(cwd: string, id: string, live = true): Conversation & { snapshot: { queue: ConversationQueued[] } } {
+    const session = this.sessions.get(cwd);
+    if (!session || session.snapshot.id !== id || (live && (this.ending.has(cwd) || session.snapshot.status === 'ended'))) {
+      throw new ConversationError('This conversation is no longer running.', 409);
+    }
+    session.snapshot.queue ??= [];
+    return session as Conversation & { snapshot: { queue: ConversationQueued[] } };
+  }
+
+  private queuedItem(session: { snapshot: { queue: ConversationQueued[] } }, queuedId: string): ConversationQueued {
+    const item = session.snapshot.queue.find((entry) => entry.id === queuedId);
+    if (!item) throw new ConversationError('This message is no longer waiting.', 409);
+    return item;
+  }
+
+  /** Adds a message to send after the current turn. A repeated request with the same ID changes nothing. */
+  enqueue(cwd: string, id: string, queuedId: string, text: string): void {
+    const session = this.queueOf(cwd, id);
+    const view = session.snapshot;
+    if (session.settledQueueIds?.has(queuedId) || view.queue.some((entry) => entry.id === queuedId)) return;
+    if (view.queue.length >= MAX_QUEUED) {
+      throw new ConversationError(`Up to ${MAX_QUEUED} messages can wait. Send or remove one first.`, 409);
+    }
+    view.queue.push({ id: queuedId, text });
+    this.publish(cwd);
+    this.advanceQueue(cwd, session);
+  }
+
+  editQueued(cwd: string, id: string, queuedId: string, text: string): void {
+    const session = this.queueOf(cwd, id);
+    this.queuedItem(session, queuedId).text = text;
+    if (session.snapshot.queueHold === queuedId) session.snapshot.queueHold = null;
+    this.publish(cwd);
+    this.advanceQueue(cwd, session);
+  }
+
+  /** Works after the conversation ended too, once the person has kept the text. */
+  removeQueued(cwd: string, id: string, queuedId: string): void {
+    const session = this.queueOf(cwd, id, false);
+    const view = session.snapshot;
+    view.queue.splice(view.queue.indexOf(this.queuedItem(session, queuedId)), 1);
+    (session.settledQueueIds ??= new Set()).add(queuedId);
+    if (view.queueHold === queuedId) view.queueHold = null;
+    if (!view.queue.length) view.queuePaused = false;
+    this.publish(cwd);
+    this.advanceQueue(cwd, session);
+  }
+
+  /** Holds the queue while someone edits a message or confirms Send now; null lets it go on. */
+  holdQueue(cwd: string, id: string, queuedId: string | null): void {
+    const session = this.queueOf(cwd, id);
+    if (queuedId !== null) this.queuedItem(session, queuedId);
+    session.snapshot.queueHold = queuedId;
+    this.publish(cwd);
+    this.advanceQueue(cwd, session);
+  }
+
+  resumeQueue(cwd: string, id: string): void {
+    const session = this.queueOf(cwd, id);
+    session.snapshot.queuePaused = false;
+    this.publish(cwd);
+    this.advanceQueue(cwd, session);
+  }
+
+  /** Moves a message to the front and sends it, stopping the current turn first if one runs. */
+  async sendQueuedNow(cwd: string, id: string, queuedId: string): Promise<void> {
+    const session = this.queueOf(cwd, id);
+    const view = session.snapshot;
+    const item = this.queuedItem(session, queuedId);
+    view.queue.splice(view.queue.indexOf(item), 1);
+    view.queue.unshift(item);
+    view.queuePaused = false;
+    view.queueHold = null;
+    this.publish(cwd);
+    if (view.status === 'stopping') {
+      // A Stop already on its way ends the turn; it goes on with this message instead of pausing.
+      session.queueAfterStop = true;
+    } else if (view.status === 'working' && view.turnId) {
+      session.queueAfterStop = true;
+      await this.stopTurn(cwd, id, view.turnId);
+      session.queueAfterStop = false;
+    } else {
+      this.advanceQueue(cwd, session);
+    }
   }
 
   answerPermission(cwd: string, id: string, requestId: string, decision: 'allow' | 'deny'): void {
@@ -415,6 +536,7 @@ export class Conversations {
       delete session.pendingModel;
       if (view.status === 'changing-model') view.status = 'ready';
       this.publish(cwd);
+      this.advanceQueue(cwd, session);
     }
   }
 
@@ -445,6 +567,7 @@ export class Conversations {
       delete session.pendingModel;
       if (view.status === 'changing-model') view.status = 'ready';
       this.publish(cwd);
+      this.advanceQueue(cwd, session);
     }
   }
 
@@ -471,6 +594,7 @@ export class Conversations {
     } finally {
       if (view.status === 'changing-model') view.status = 'ready';
       this.publish(cwd);
+      this.advanceQueue(cwd, session);
     }
   }
 
@@ -498,7 +622,11 @@ export class Conversations {
           timer = setTimeout(() => reject(new Error('The agent did not finish stopping.')), this.cancelTimeout);
         }),
       ]);
-      if (view.status === 'stopping') view.status = 'ready';
+      if (view.status === 'stopping') {
+        view.status = 'ready';
+        // Stop pauses what waits; Send now asked for the queue to go on.
+        if (!session.queueAfterStop && view.queue?.length) view.queuePaused = true;
+      }
     } catch {
       try {
         await this.close(cwd, session);
@@ -509,8 +637,10 @@ export class Conversations {
       this.markEnded(session);
     } finally {
       clearTimeout(timer);
+      session.queueAfterStop = false;
       this.finishEntries(view);
       this.publish(cwd);
+      this.advanceQueue(cwd, session);
     }
   }
 
@@ -558,6 +688,9 @@ export class Conversations {
       return await operation();
     } finally {
       this.ending.delete(cwd);
+      // A close that failed leaves the conversation running: what waits goes on.
+      const session = this.sessions.get(cwd);
+      if (session) this.advanceQueue(cwd, session);
     }
   }
 

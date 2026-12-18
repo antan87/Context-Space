@@ -213,4 +213,15 @@ export interface ConversationSnapshot {
   resume?: { sessionId: string };
   /** The context window the agent reported with the same update; null when it did not report one. */
   memorySize?: number | null;
+  /** Messages written while the agent works. They go in order, one per finished turn. */
+  queue?: ConversationQueued[];
+  /** Stop or a failed turn pauses the queue until the person resumes it. */
+  queuePaused?: boolean;
+  /** The queued message someone is editing or about to send first: nothing goes until they finish. */
+  queueHold?: string | null;
+}
+
+export interface ConversationQueued {
+  id: string;
+  text: string;
 }

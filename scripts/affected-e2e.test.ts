@@ -648,6 +648,7 @@ describe('affected e2e specs', () => {
       'gui/src/features/board/NoteDialog.tsx',
       'gui/src/features/changes/PluggableDiffViewer.tsx',
       'gui/src/features/chat/ConversationPane.tsx',
+      'gui/src/features/chat/QueuedMessages.tsx',
       'gui/src/pages/DesignPieces.tsx',
     ]);
     expect(usesDesignPieces("import { Composer } from '../../design/index.js';", ['Composer'])).toBe(true);
