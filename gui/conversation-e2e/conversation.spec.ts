@@ -1839,3 +1839,14 @@ test('the account limit shows beside the message box only when close or reached,
   await expect(notice).toHaveCount(0);
   await expect(share).toHaveText(/; Codex doesn't report its usage limits\.\)$/);
 });
+
+test('a reset time that passes drops out of the limit line on an idle screen', async ({ page }) => {
+  await page.clock.install();
+  await startConversation(page);
+  const notice = conversationFor(page).locator('[data-limit-notice]');
+  await send(page, 'Report limit warning');
+  await expect(notice).toHaveText(/^Five-hour limit · 84% used · resets \S+/);
+  // The fake agent's reset is two hours ahead; nothing else happens on the screen meanwhile.
+  await page.clock.fastForward('02:01:00');
+  await expect(notice).toHaveText('Five-hour limit · 84% used');
+});
