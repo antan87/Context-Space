@@ -1589,7 +1589,7 @@ test.describe('Resume in chat from a past session', () => {
     const dialog = await openTranscript(page, broken, 'Lost session');
     await dialog.getByRole('button', { name: 'Resume in chat' }).click();
     const pane = page.locator('[data-workspace-pane="resume"]');
-    await expect(pane.getByText(/could not open this conversation/)).toBeVisible();
+    await expect(pane.locator('p:not([data-conversation-announcer])').getByText(/could not open this conversation/)).toBeVisible();
     await expect(pane.getByText('This conversation ended.')).toBeVisible();
     await expect(pane.getByRole('button', { name: 'Resume in terminal' })).toBeVisible();
     await expect(pane.getByText('Where is the CSV export?')).toHaveCount(0);
