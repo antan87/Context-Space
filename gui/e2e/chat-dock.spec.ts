@@ -346,6 +346,9 @@ test.describe('the address says which chat is showing', () => {
 });
 
 test.describe('on a slow machine', { tag: '@alone' }, () => {
+  // They slow the CPU six times on purpose. On CI the runner's other workers share that CPU, so they fail whatever the app
+  // does (main failed them from 4699be71 on). `npm run test:e2e:full` runs them alone, last.
+  test.skip(!!process.env.CI, 'Needs the CPU to itself; npm run test:e2e:full runs it alone.');
   // The address bar changes at once, but the app applies its own copy of the location a moment later when the
   // page is busy. The user can act in between, so what they did last must win.
   // Everything is slow here, including the page rendering what the test waits for, so waits are generous.
