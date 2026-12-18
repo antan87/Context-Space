@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
-import { ArrowRight, BookOpen, Ellipsis, Terminal } from 'lucide-react';
+import { ArrowRight, BookOpen, Ellipsis, Shrink, Terminal } from 'lucide-react';
 
 import { FULL_ACCESS_MODES, type ConversationCommand } from '../../../../src/agent/conversation-types.js';
 import { ChatMarkdown } from '../../components/ChatMarkdown.js';
@@ -8,6 +8,7 @@ import { HarnessIcon } from '../../components/icons/HarnessIcon.js';
 import {
   Button, Composer, IconButton, Menu, MenuItem, MenuPopup, MenuTrigger,
   Popover, PopoverPopup, PopoverTrigger, Select, SelectItem, SelectPopup, SelectTrigger, SelectValue,
+  Tooltip, TooltipPopup, TooltipTrigger,
 } from '../../design/index.js';
 import { useLaunchTerminal, useWorkspaceRepositories } from '../../lib/api/queries.js';
 import { DRAFT_LENGTH_MESSAGE, isDraftRecovery, MAX_DRAFT_LENGTH, withoutDraft, workspaceDraftKeys } from '../../lib/draftStorage.js';
@@ -123,6 +124,9 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
     const latest = snapshot.entries.findLast((entry) => entry.kind === 'notice');
     if (latest?.kind === 'notice') setAnnouncement(latest.text);
   }, [snapshot, noticeCount]);
+  // Free up memory runs the agent's own compact command, so it shows only when the agent lists one.
+  const compactCommand = snapshot?.commands?.find((command) => command.kind === 'command'
+    && command.invocation.replace(/^[/$]/, '').toLowerCase() === 'compact');
   const choosing = picker?.previous === snapshot?.id && picker !== undefined;
   const selecting = (!snapshot && known) || choosing;
   const agents = useConversationAgents(path, active && selecting);
@@ -588,7 +592,13 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                 {earlierMessages.length > 0 && <div className="mb-1 max-h-36 overflow-auto">{earlierMessages}</div>}
                 <div className="mb-1 flex flex-wrap items-center justify-between gap-x-2">
                   <p className="text-xs text-muted-foreground">
-                    <span>Memory · {snapshot.memoryTokens === null ? 'Unknown' : `${snapshot.memoryTokens.toLocaleString()} tokens`}</span>
+                    <MemoryLine used={snapshot.memoryTokens} size={snapshot.memorySize ?? null} />
+                    {compactCommand && (
+                      <IconButton type="button" className="ml-1 align-middle" icon={<Shrink className="size-3" aria-hidden />}
+                        label={`Free up memory (${compactCommand.invocation})`}
+                        disabled={!canSend || pending || snapshot.status !== 'ready'}
+                        onClick={() => void act({ action: 'send', text: compactCommand.invocation })} />
+                    )}
                     {snapshot.modeName && !snapshot.mode && (
                       <> · <span title="The agent decides which steps need your OK.">{snapshot.modeName}</span></>
                     )}
@@ -668,5 +678,22 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
       {(!saved || !legacy.saved) && <p role="alert" className="px-4 pb-2 text-xs text-destructive">The app could not save this draft for restart.</p>}
       {error && <p role="alert" className="shrink-0 break-words px-4 pb-2 text-xs text-destructive">{error}</p>}
     </section>
+  );
+}
+
+/** How full this conversation's memory is: a share of the context window when the agent reports one, else tokens. */
+function MemoryLine({ used, size }: { used: number | null; size: number | null }) {
+  if (used === null) return <span>Memory · Unknown</span>;
+  if (!size) return <span>Memory · {used.toLocaleString()} tokens</span>;
+  const share = (used / size) * 100;
+  const counts = `${used.toLocaleString()} of ${size.toLocaleString()} tokens used`;
+  // The counts show on hover and on keyboard focus, and screen readers hear them with the share.
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<span tabIndex={0} data-memory-share="" className="rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" />}>
+        Memory · {used > 0 && share < 1 ? '<1' : Math.min(100, Math.round(share))}%<span className="sr-only"> ({counts})</span>
+      </TooltipTrigger>
+      <TooltipPopup>{counts}</TooltipPopup>
+    </Tooltip>
   );
 }

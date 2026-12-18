@@ -211,6 +211,13 @@ describe.each(Object.keys(CHAT_HARNESSES).filter(isConversationAgent))('%s ACP c
     }
   });
 
+  it('keeps the context size with the used tokens', async () => {
+    await start();
+    expect(view()).toMatchObject({ memoryTokens: null, memorySize: null });
+    await say('Report zero usage');
+    expect(view()).toMatchObject({ memoryTokens: 0, memorySize: 10000 });
+  });
+
   it('allows one request, does not reuse an Allow, and declines permanent options', async () => {
     await start();
     const answer = (requestId: string, choice: 'allow' | 'deny') => conversations.answerPermission(cwd, id, requestId, choice);

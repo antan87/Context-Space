@@ -154,7 +154,7 @@ describe('workspace conversation API', () => {
   it.each(['claude', 'codex'] as const)('streams %s activities and memory, stops a turn, and sends again in the same session', async (agent) => {
     const id = await start(agent);
     expect(conversations.get(cwd)?.memoryTokens).toBeNull();
-    await vi.waitFor(() => expect(conversations.get(cwd)?.commands).toHaveLength(3));
+    await vi.waitFor(() => expect(conversations.get(cwd)?.commands).toHaveLength(agent === 'claude' ? 4 : 3)); // Claude also lists /compact.
     const skill = conversations.get(cwd)?.commands?.find((command) => command.kind === 'workspace');
     expect(skill).toMatchObject({ invocation: agent === 'claude' ? '/grill-me' : '$grill-me', clash: true });
     expect((await post({ action: 'model', id, value: 'unknown' })).status).toBe(400);
