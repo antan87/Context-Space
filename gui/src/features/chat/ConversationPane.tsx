@@ -109,6 +109,20 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
   const openFile = useOpenFileReference(workspace.branchName, workspace.workspacePath, workspace.repos);
   const { snapshot, connection } = view;
   const { canSend, canStop, ended } = conversationAvailability(view);
+  // New notices (a refused model, effort or mode change, a stopped agent) are read out once. Notices already
+  // there when a conversation opens are not.
+  const noticeCount = snapshot?.entries.reduce((count, entry) => count + (entry.kind === 'notice' ? 1 : 0), 0) ?? 0;
+  const seenNotices = useRef<{ id: string; count: number } | null>(null);
+  const [announcement, setAnnouncement] = useState('');
+  useEffect(() => {
+    const id = snapshot?.id;
+    if (!id) return;
+    const seen = seenNotices.current;
+    seenNotices.current = { id, count: noticeCount };
+    if (seen?.id !== id || noticeCount <= seen.count) return;
+    const latest = snapshot.entries.findLast((entry) => entry.kind === 'notice');
+    if (latest?.kind === 'notice') setAnnouncement(latest.text);
+  }, [snapshot, noticeCount]);
   const choosing = picker?.previous === snapshot?.id && picker !== undefined;
   const selecting = (!snapshot && known) || choosing;
   const agents = useConversationAgents(path, active && selecting);
@@ -505,6 +519,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
             const box = event.currentTarget;
             follow.current = box.scrollHeight - box.clientHeight - box.scrollTop < 48;
           }} className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
+            <p className="sr-only" aria-live="polite" data-conversation-announcer="">{announcement}</p>
             <div className="mx-auto max-w-[72ch] space-y-4">
               {!snapshot && !known && <p role="status" className="text-sm text-muted-foreground">Opening conversation…</p>}
               {snapshot?.entries.map((entry, index) => {
@@ -592,18 +607,33 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                       event.currentTarget.form?.requestSubmit();
                     }} />
                   <div className="flex flex-wrap items-center justify-end gap-2 pb-1">
-                    {snapshot.model && (
-                      <Select value={snapshot.model.current} disabled={!canSend || pending} onValueChange={(value) => {
-                        if (value !== null) void act({ action: 'model', value });
-                      }}>
-                        <SelectTrigger aria-label="Model" variant="ghost" size="sm" className="mr-auto max-w-full min-w-0 text-xs sm:text-xs">
-                          <SelectValue>{snapshot.model.options.find((item) => item.value === snapshot.model?.current)?.label ?? snapshot.model.current}</SelectValue>
-                        </SelectTrigger>
-                        <SelectPopup side="top" alignItemWithTrigger={false}>
-                          {snapshot.model.options.map(({ value, label }) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
-                        </SelectPopup>
-                      </Select>
-                    )}
+                    <div className="mr-auto flex min-w-0 max-w-full flex-wrap items-center gap-0.5">
+                      {snapshot.model && (
+                        <Select value={snapshot.model.current} disabled={!canSend || pending} onValueChange={(value) => {
+                          if (value !== null) void act({ action: 'model', value });
+                        }}>
+                          <SelectTrigger aria-label="Model" variant="ghost" size="sm" className="max-w-full min-w-0 text-xs sm:text-xs">
+                            <SelectValue>{snapshot.model.options.find((item) => item.value === snapshot.model?.current)?.label ?? snapshot.model.current}</SelectValue>
+                          </SelectTrigger>
+                          <SelectPopup side="top" alignItemWithTrigger={false}>
+                            {snapshot.model.options.map(({ value, label }) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
+                          </SelectPopup>
+                        </Select>
+                      )}
+                      {snapshot.effort && (
+                        <Select value={snapshot.effort.current} disabled={!canSend || pending} onValueChange={(value) => {
+                          if (value !== null) void act({ action: 'effort', value });
+                        }}>
+                          <SelectTrigger aria-label={`Effort for ${name}`} title="Effort: more thinking is slower and uses more of your limit"
+                            variant="ghost" size="sm" className="min-w-0 text-xs text-muted-foreground sm:text-xs">
+                            <SelectValue>{snapshot.effort.options.find((item) => item.value === snapshot.effort?.current)?.label ?? snapshot.effort.current}</SelectValue>
+                          </SelectTrigger>
+                          <SelectPopup side="top" alignItemWithTrigger={false}>
+                            {snapshot.effort.options.map(({ value, label }) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
+                          </SelectPopup>
+                        </Select>
+                      )}
+                    </div>
                     {snapshot.status === 'working' || snapshot.status === 'stopping'
                       ? <Button type="button" size="sm" variant="outline" disabled={!canStop || pending} onClick={() => void act({ action: 'stop', turnId: snapshot.turnId })}>Stop</Button>
                       : <Button type="submit" size="sm" disabled={!canSend || pending || !draft.trim()}>Send</Button>}

@@ -199,6 +199,8 @@ export interface ConversationSnapshot {
   entries: ConversationEntry[];
   commands: ConversationCommand[] | null;
   model: ConversationModel | null;
+  /** How hard the agent thinks (Claude effort, Codex reasoning effort, Antigravity thinking level), as the agent offers it. */
+  effort: ConversationModel | null;
   modeName: string | null;
   turnId?: string;
   memoryTokens: number | null;

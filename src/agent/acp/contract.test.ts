@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { prepareConversationAdapter, type AcpCliAdapter } from '../AcpCliAdapter.js';
+import { AcpCliAdapter, prepareConversationAdapter } from '../AcpCliAdapter.js';
 import { Conversations } from '../conversations.js';
 import { CHAT_HARNESSES, isConversationAgent } from './catalogue.js';
 import type { ConversationEntry } from '../conversation-types.js';
@@ -17,6 +17,7 @@ interface ContractProfile {
   modes: { name: string }[];
   editModeId: string;
   modelOptions: { value: string; name: string }[];
+  effort: { id: string; initialValue: string; options: { value: string; name: string }[]; noEffortModel?: string };
   loginProbe?: { exitCode: number; stdout: string };
   capabilityProbe?: { exitCode: number; stdout: string };
   quotaReply?: string;
@@ -150,6 +151,41 @@ describe.each(Object.keys(CHAT_HARNESSES).filter(isConversationAgent))('%s ACP c
     await say('Release model acknowledgement');
     expect(view().model?.current).toBe(initial.value);
     expect(view().entries).toContainEqual({ kind: 'notice', text: `Switched to ${initial.name} after all.` });
+  });
+
+  it('sets effort before sending without touching the model or the permission mode, and keeps it when a change fails', async () => {
+    await start();
+    const { effort } = profile;
+    const offered = effort.options.map(({ value, name }) => ({ value, label: name }));
+    expect(view().effort).toEqual({ current: effort.initialValue, options: offered });
+    const before = { model: view().model?.current, mode: view().modeName };
+    await expect(conversations.changeEffort(cwd, id, 'unreported')).rejects.toMatchObject({ status: 400 });
+    await conversations.changeEffort(cwd, id, 'low');
+    expect(view().effort?.current).toBe('low');
+    expect({ model: view().model?.current, mode: view().modeName }).toEqual(before);
+    await say('Reject next model change');
+    await expect(conversations.changeEffort(cwd, id, 'xhigh')).rejects.toMatchObject({ status: 502 });
+    expect(view().effort?.current).toBe('low');
+    expect(view().entries.at(-1)).toEqual({ kind: 'notice', text: 'Couldn\'t set effort to Extra high; still Low.' });
+    expect(view().status).toBe('ready');
+    const slow = vi.spyOn(AcpCliAdapter.prototype, 'setConfigOption').mockRejectedValueOnce(new Error('Agent model selection timed out after 10000ms.'));
+    try {
+      await expect(conversations.changeEffort(cwd, id, 'xhigh')).rejects.toMatchObject({ status: 502 });
+      expect(view().entries.at(-1)).toEqual({ kind: 'notice', text: `Couldn't confirm effort Extra high yet; the menu shows the effort ${view().agentName} reports.` });
+    } finally {
+      slow.mockRestore();
+    }
+  });
+
+  it.runIf(agent !== 'antigravity')('drops effort for a model that offers none, and brings it back with the model', async () => {
+    await start();
+    const [initial] = profile.modelOptions;
+    await conversations.changeEffort(cwd, id, 'xhigh');
+    await conversations.changeModel(cwd, id, profile.effort.noEffortModel!);
+    expect(view().effort).toBeNull();
+    await expect(conversations.changeEffort(cwd, id, 'low')).rejects.toMatchObject({ status: 400 });
+    await conversations.changeModel(cwd, id, initial.value);
+    expect(view().effort?.current).toBe('xhigh');
   });
 
   it('allows one request, does not reuse an Allow, and declines permanent options', async () => {

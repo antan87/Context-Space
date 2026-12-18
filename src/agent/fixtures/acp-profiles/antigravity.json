@@ -87,5 +87,27 @@
     "stdout": "Usage: agy acp [flags]"
   },
   "disabledRegistrations": [],
-  "quotaReply": "Individual quota reached"
+  "quotaReply": "Individual quota reached",
+  "effort": {
+    "id": "thought_level",
+    "initialValue": "high",
+    "options": [
+      {
+        "value": "low",
+        "name": "Low"
+      },
+      {
+        "value": "medium",
+        "name": "Medium"
+      },
+      {
+        "value": "high",
+        "name": "High"
+      },
+      {
+        "value": "xhigh",
+        "name": "Extra high"
+      }
+    ]
+  }
 }

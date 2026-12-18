@@ -21,10 +21,15 @@ let model = profile?.initialModel ?? 'default';
 let cancelled = false;
 let nextModelChange;
 let releaseModelAcknowledgement;
+let effort = profile?.effort?.initialValue;
+// Effort is a thought_level choice, as all three agents report it; a model named noEffortModel offers none.
 const configOptions = (currentValue = model) => [{
   id: 'model', category: 'model', type: 'select', name: 'Model', currentValue,
   options: profile.modelOptions,
-}];
+}, ...(profile.effort && currentValue !== profile.effort.noEffortModel ? [{
+  id: profile.effort.id, category: 'thought_level', type: 'select', name: 'Effort', currentValue: effort,
+  options: profile.effort.options,
+}] : [])];
 const update = (client, payload) => client.notify(acp.methods.client.session.update, {
   sessionId: activeSession, update: payload,
 });
@@ -83,6 +88,12 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
   .onRequest(acp.methods.agent.session.setConfigOption, async ({ params, client }) => {
     const outcome = nextModelChange;
     nextModelChange = undefined;
+    if (params.configId === profile?.effort?.id) {
+      if (outcome === 'reject') throw acp.RequestError.invalidParams();
+      if (outcome === 'timeout') return new Promise(() => {});
+      effort = params.value;
+      return { configOptions: configOptions() };
+    }
     if (outcome === 'reject' || outcome === 'reject-after-acknowledgement') {
       await update(client, { sessionUpdate: 'config_option_update', configOptions: configOptions(params.value) });
       if (outcome === 'reject-after-acknowledgement') {

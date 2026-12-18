@@ -5,7 +5,7 @@ import type { AvailableCommand, SessionConfigOption } from '@agentclientprotocol
 import { prepareConversationAdapter, type AcpCliAdapter, type AcpActivity, type AcpApprovalRequest, type AcpHistoryEntry, type AcpQuestionRequest } from './AcpCliAdapter.js';
 import { describeQuestion, formatQuestionAnswer, validateQuestionAnswer } from './describe-question.js';
 import { classifyConversationCommands, readWorkspaceSkillDescriptions } from './conversation-commands.js';
-import type { ConversationPermission, ConversationQuestion, ConversationSnapshot } from './conversation-types.js';
+import type { ConversationModel, ConversationPermission, ConversationQuestion, ConversationSnapshot } from './conversation-types.js';
 import { CHAT_HARNESSES, isConversationAgent, type ConversationAgent } from './acp/catalogue.js';
 
 const CANCEL_TIMEOUT = 5_000;
@@ -23,7 +23,8 @@ interface Conversation {
   close?: Promise<void>;
   canReceive?: boolean;
   modelConfigId?: string;
-  pendingModel?: { configId: string; model: NonNullable<ConversationSnapshot['model']> };
+  effortConfigId?: string;
+  pendingModel?: { configId: string; model: NonNullable<ConversationSnapshot['model']>; effortConfigId?: string; effort: ConversationSnapshot['effort'] };
   failedModelChanges: Map<string, { previous: string; notice: { kind: 'notice'; text: string } }>;
 }
 
@@ -59,7 +60,7 @@ export class Conversations {
       const { id, agent } = JSON.parse(readFileSync(record, 'utf8'));
       if (typeof id === 'string' && isConversationAgent(agent)) {
         return { id, agent, agentName: CHAT_HARNESSES[agent].name, status: 'ended',
-          entries: [], commands: null, model: null, modeName: null, memoryTokens: null };
+          entries: [], commands: null, model: null, effort: null, modeName: null, memoryTokens: null };
       }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
@@ -95,7 +96,7 @@ export class Conversations {
     }
     const session: Conversation = {
       snapshot: { id: randomUUID(), agent, agentName: CHAT_HARNESSES[agent].name, status: 'starting',
-        entries: [], commands: null, model: null, modeName: null, memoryTokens: null,
+        entries: [], commands: null, model: null, effort: null, modeName: null, memoryTokens: null,
         ...(resume ? { resume: { sessionId: resume.sessionId } } : {}) },
       failedModelChanges: new Map(),
     };
@@ -185,17 +186,23 @@ export class Conversations {
         if (!session.canReceive) return;
         const config = options.find((option) => option.type === 'select' && (option.category === 'model' || option.id === 'model'));
         if (config?.type !== 'select') return;
-        const model = {
-          current: config.currentValue,
-          options: config.options.flatMap((option) => 'options' in option ? option.options : [option])
+        const choices = (option: Extract<SessionConfigOption, { type: 'select' }>) => ({
+          current: option.currentValue,
+          options: option.options.flatMap((item) => 'options' in item ? item.options : [item])
             .map(({ value, name }) => ({ value, label: name })),
-        };
+        });
+        const model = choices(config);
+        // Every agent reports effort as a thought_level choice; a model without one offers none.
+        const effortConfig = options.find((option) => option.type === 'select' && option.category === 'thought_level');
+        const effort = effortConfig?.type === 'select' ? choices(effortConfig) : null;
         if (view.status === 'changing-model' && lateModelValue === undefined) {
-          session.pendingModel = { configId: config.id, model };
+          session.pendingModel = { configId: config.id, model, effortConfigId: effortConfig?.id, effort };
           return;
         }
         session.modelConfigId = config.id;
+        session.effortConfigId = effortConfig?.id;
         view.model = model;
+        view.effort = effort;
         if (lateModelValue !== undefined) {
           const failure = session.failedModelChanges.get(lateModelValue);
           if (failure && model.current !== failure.previous) {
@@ -373,10 +380,7 @@ export class Conversations {
       await session.adapter!.setConfigOption(session.modelConfigId, value);
       session.failedModelChanges.clear();
       // Config updates can arrive before ACP acknowledges the request.
-      if (view.status === 'changing-model' && session.pendingModel) {
-        session.modelConfigId = session.pendingModel.configId;
-        view.model = session.pendingModel.model;
-      }
+      if (view.status === 'changing-model' && session.pendingModel) this.applyPendingConfig(session);
     } catch (cause) {
       const current = view.model ?? previous;
       const currentLabel = current.options.find((option) => option.value === current.current)?.label ?? current.current;
@@ -401,6 +405,44 @@ export class Conversations {
       if (view.status === 'changing-model') view.status = 'ready';
       this.publish(cwd);
     }
+  }
+
+  /** Sets how hard the agent thinks for the next turns. Only effort changes: model and permission mode stay. */
+  async changeEffort(cwd: string, id: string, value: string): Promise<void> {
+    const session = this.requireReady(cwd, id);
+    const view = session.snapshot;
+    const previous = view.effort;
+    const choice = previous?.options.find((option) => option.value === value);
+    if (!session.effortConfigId || !previous || !choice) {
+      throw new ConversationError('Choose an effort the agent offers.', 400);
+    }
+    view.status = 'changing-model';
+    this.publish(cwd);
+    try {
+      await session.adapter!.setConfigOption(session.effortConfigId, value);
+      if (view.status === 'changing-model' && session.pendingModel) this.applyPendingConfig(session);
+    } catch (cause) {
+      const current = view.effort ?? previous;
+      const label = (option: ConversationModel, value: string) => option.options.find((item) => item.value === value)?.label ?? value;
+      // A slow agent may still make the change, so only a refusal can say which effort stays.
+      const text = cause instanceof Error && /timed out/.test(cause.message)
+        ? `Couldn't confirm effort ${choice.label} yet; the menu shows the effort ${view.agentName} reports.`
+        : `Couldn't set effort to ${choice.label}; still ${label(current, current.current)}.`;
+      view.entries.push({ kind: 'notice', text });
+      throw new ModelChangeError(text, { cause });
+    } finally {
+      delete session.pendingModel;
+      if (view.status === 'changing-model') view.status = 'ready';
+      this.publish(cwd);
+    }
+  }
+
+  private applyPendingConfig(session: Conversation): void {
+    const pending = session.pendingModel!;
+    session.modelConfigId = pending.configId;
+    session.snapshot.model = pending.model;
+    session.effortConfigId = pending.effortConfigId;
+    session.snapshot.effort = pending.effort;
   }
 
   async stopTurn(cwd: string, id: string, turnId: string): Promise<void> {
