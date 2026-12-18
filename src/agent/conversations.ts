@@ -270,10 +270,10 @@ export class Conversations {
       adapter.on('history', (entry: AcpHistoryEntry) => {
         if (!session.canReceive || view.status !== 'starting' || entry.role === 'thought') return;
         if (entry.role === 'activity') {
-          const { title, id, status, paths } = entry.activity;
+          const { title, id, status, paths, kind } = entry.activity;
           const index = replayed.get(id) ?? view.entries.length;
           replayed.set(id, index);
-          view.entries[index] = { kind: 'activity', id, title, status, paths };
+          view.entries[index] = { kind: 'activity', id, title, status, paths, tool: kind };
         } else {
           const last = view.entries.at(-1);
           if (last?.kind === entry.role) last.text += entry.text;

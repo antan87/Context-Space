@@ -1700,12 +1700,14 @@ test.describe('Resume in chat from a past session', () => {
     await expect(pane.getByRole('heading', { name: 'Where is the CSV export?' })).toBeVisible();
     await expect(pane.getByRole('article', { name: 'You' }).getByText('Where is the CSV export?')).toBeVisible();
     await expect(pane.getByText('It is in src/export.ts.')).toBeVisible();
+    // The saved session's tool calls fold like a live run's.
+    await expect(pane.getByRole('button', { name: 'Read 1 file', exact: true })).toHaveAttribute('aria-expanded', 'false');
     const box = pane.getByRole('textbox', { name: /message/i });
     await expect(box).toBeEnabled();
     await box.fill('And where are the tests?');
     await box.press('Enter');
     await expect(pane.getByRole('article', { name: 'You' }).getByText('And where are the tests?')).toBeVisible();
-    await expect(pane.getByRole('button', { name: 'Stop' })).toHaveCount(0, { timeout: 15_000 });
+    await expect(pane.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0, { timeout: 15_000 });
   });
 
   test('a workspace last left on its terminal switches to the chat to resume there', async ({ page }) => {

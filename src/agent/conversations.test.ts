@@ -458,7 +458,7 @@ describe('resuming a past session', () => {
     const entries = live.get(cwd)!.entries;
     expect(entries.map((entry) => entry.kind)).toEqual(['user', 'activity', 'agent']);
     expect(entries[0]).toEqual({ kind: 'user', text: 'Where is the CSV export?' });
-    expect(entries[1]).toMatchObject({ kind: 'activity', id: 'past-read', title: 'Read src/export.ts', status: 'completed' });
+    expect(entries[1]).toMatchObject({ kind: 'activity', id: 'past-read', title: 'Read src/export.ts', status: 'completed', tool: 'read' });
     expect(entries[2]).toEqual({ kind: 'agent', text: 'It is in src/export.ts.' });
     const { readdirSync, readFileSync } = await import('node:fs');
     const [record] = readdirSync(records).filter((name) => name.endsWith('.json'));
