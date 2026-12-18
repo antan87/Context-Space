@@ -843,30 +843,25 @@ test.describe('Commit cards open the Code window on that commit', () => {
     await expect(billingHeld).not.toContainText('Add the API route');
   });
 
-  test('a pushed commit has a forge link; the sha copies and says so; an unpushed one has no link', async ({ page }) => {
-    const forges: Array<{ kind: CommitDetail['forge']; name: string; url: string }> = [
-      { kind: 'github', name: 'GitHub', url: 'https://github.com/org/billing/commit/' + FULL_SHA },
-      { kind: 'gitlab', name: 'GitLab', url: 'https://gitlab.com/org/billing/-/commit/' + FULL_SHA },
-      { kind: 'azure', name: 'Azure DevOps', url: 'https://dev.azure.com/org/billing/_git/commit/' + FULL_SHA },
-      { kind: 'bitbucket', name: 'Bitbucket', url: 'https://bitbucket.org/org/billing/commits/' + FULL_SHA },
-    ];
+  test('an unpushed commit has no forge link, and its sha copies and says so', async ({ page }) => {
     await setupCommitBoard(page, makeCommitDetail({ pushed: false, webUrl: null, forge: null }));
-    const open = commitButtonOf(page, 'Write the CSV writer');
-    await open.click();
+    await commitButtonOf(page, 'Write the CSV writer').click();
     await expect(commitHeader(page).getByTestId('commit-pushed')).toHaveText('not pushed');
     await expect(commitHeader(page).getByRole('link')).toHaveCount(0);
     await commitHeader(page).getByRole('button', { name: `Copy SHA ${SHORT_SHA}` }).click();
     await expect.poll(() => page.evaluate(() => (window as unknown as { copied: string[] }).copied)).toEqual([FULL_SHA]);
     await expect(commitHeader(page).getByRole('status')).toHaveText('SHA copied');
+  });
 
-    for (const forge of forges) {
-      const pushed = makeCommitDetail({ pushed: true, forge: forge.kind, webUrl: forge.url });
-      await page.route('**/api/workspace/demo/commits/billing/*', (route) => (route.request().url().includes('/diff') ? route.fallback() : route.fulfill({ json: pushed })));
-      await page.keyboard.press('Escape');
-      await expect(win(page)).toBeHidden();
-      // A fresh page, so the commit is read again
-      await page.reload();
-      await stepIntoArea(page, /Reports export to CSV/);
+  // One test per forge, so a slow runner never spends one test's time on four page loads
+  for (const forge of [
+    { kind: 'github', name: 'GitHub', url: 'https://github.com/org/billing/commit/' + FULL_SHA },
+    { kind: 'gitlab', name: 'GitLab', url: 'https://gitlab.com/org/billing/-/commit/' + FULL_SHA },
+    { kind: 'azure', name: 'Azure DevOps', url: 'https://dev.azure.com/org/billing/_git/commit/' + FULL_SHA },
+    { kind: 'bitbucket', name: 'Bitbucket', url: 'https://bitbucket.org/org/billing/commits/' + FULL_SHA },
+  ] as Array<{ kind: CommitDetail['forge']; name: string; url: string }>) {
+    test(`a commit pushed to ${forge.name} links to it in a new tab`, async ({ page }) => {
+      await setupCommitBoard(page, makeCommitDetail({ pushed: true, forge: forge.kind, webUrl: forge.url }));
       await commitButtonOf(page, 'Write the CSV writer').click();
       const link = commitHeader(page).getByRole('link', { name: `Open commit on ${forge.name}` });
       await expect(link).toBeVisible();
@@ -874,8 +869,8 @@ test.describe('Commit cards open the Code window on that commit', () => {
       await expect(link).toHaveAttribute('target', '_blank');
       await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
       await expect(commitHeader(page).getByTestId('commit-pushed')).toHaveText('pushed');
-    }
-  });
+    });
+  }
 
   test('a commit that cannot be read says so with Retry, and the other commits still open', async ({ page }) => {
     const { first, second } = rowOfThree();
