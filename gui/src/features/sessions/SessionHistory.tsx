@@ -34,6 +34,7 @@ import { formatCompact, formatHeaderQuota } from './usageFormat.js';
 import { handleDelegatedRowClick } from '../../lib/delegatedRowClick.js';
 import { isTypingTarget } from '../../app/typingTarget.js';
 import { isCodeWindowOpen } from '../workspace-shell/codeWindowOpen.js';
+import { floatingChatStore } from '../chat/floatingChatStore.js';
 
 export type SessionSortOption =
   | 'created-desc'
@@ -167,6 +168,8 @@ export const SessionHistory: React.FC<SessionHistoryProps> = ({
   const resumeInChat = (sess: AISession) => {
     const main = mainSessionFor(sess, allSessions);
     if (!main) return;
+    // The chat must be on screen, not the workspace's terminal, for the resume to run.
+    floatingChatStore.openConversation(ws.branchName);
     navigate(chatPath(ws.branchName), { state: { resumeSession: { workspace: ws.branchName, agent: main.assistant, sessionId: main.id } } });
   };
 

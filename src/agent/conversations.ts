@@ -257,7 +257,7 @@ export class Conversations {
       adapter.on('session', (sessionId: string) => {
         if (session.canReceive && this.sessions.get(cwd) === session) this.writeRecord(cwd, view.id, view.agent, sessionId);
       });
-      await adapter.start(resume?.cwd ?? cwd, resume ? { id: resume.sessionId, resume: true, required: true } : undefined, 'workspace-write');
+      await adapter.start(resume?.cwd ?? cwd, resume ? { id: resume.sessionId, resume: true, required: true } : undefined, 'workspace-write', cwd);
       if (isStarting()) {
         view.status = 'ready';
         notify();

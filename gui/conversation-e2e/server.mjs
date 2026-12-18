@@ -61,7 +61,7 @@ console.log(`Conversation test PID ${process.pid}`);
 const { app } = await import('../../dist/server.js');
 registerTerminalRoutes(server, () => () => new Response(null, { status: 501 }), async () => workspace);
 // The fake agent's past sessions (fake-acp-agent.mjs) count as this workspace's sessions.
-const findSession = async (cwd, _repos, _agent, sessionId) => sessionId.startsWith('5e55a0e0-') ? { cwd } : null;
+const findSession = async (cwd, _agent, sessionId) => sessionId.startsWith('5e55a0e0-') ? { cwd } : null;
 registerConversationRoutes(server, async (id) => workspaces.get(id) ?? null, conversations, undefined,
   cacheChatAgents(() => inspectChatAgents({ ...lookup, bridgeArgs: [fake] })), findSession);
 server.get('*', serveStatic({ root: resolve(process.env.GUI_DIST), index: 'index.html' }));

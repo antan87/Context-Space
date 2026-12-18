@@ -20,6 +20,7 @@ import { findWorkspaceForSession } from '../../lib/status.js';
 import { useWorkspaceLaunchTargets, useLaunchTerminal } from '../../lib/api/queries.js';
 import { safeCopyToClipboard } from '../../lib/clipboard.js';
 import type { AISession, Feature, TranscriptMessage } from '../../types.js';
+import { floatingChatStore } from '../chat/floatingChatStore.js';
 
 interface TranscriptDialogProps {
   activeSession: AISession;
@@ -136,8 +137,8 @@ export function TranscriptDialog({
     }
   };
 
-  // The chat can load past sessions of these agents (checked live 17 Dec).
-  const resumableInChat = ['claude', 'codex', 'antigravity'].includes(activeSession.assistant);
+  // The chat can load past main sessions of these agents (checked live 17 Dec); a delegated task resumes from its main row.
+  const resumableInChat = ['claude', 'codex', 'antigravity'].includes(activeSession.assistant) && activeSession.threadKind !== 'subagent';
   const resumeInChat = () => {
     const ws = resolveTargetWorkspace();
     if (!ws) {
@@ -145,6 +146,8 @@ export function TranscriptDialog({
       return;
     }
     setActiveSession(null);
+    // The chat must be on screen, not the workspace's terminal, for the resume to run.
+    floatingChatStore.openConversation(ws.branchName);
     navigate(chatPath(ws.branchName), {
       state: { resumeSession: { workspace: ws.branchName, agent: activeSession.assistant, sessionId: activeSession.id } },
     });

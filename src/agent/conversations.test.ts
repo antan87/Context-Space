@@ -437,6 +437,19 @@ describe('resuming a past session', () => {
     await rm(records, { force: true, recursive: true });
   });
 
+  it('runs a session recorded in a repo there, while ContextSpace tools keep serving the workspace', async () => {
+    const start = vi.spyOn(AcpCliAdapter.prototype, 'start');
+    try {
+      live = new Conversations((agent) => fakeAgent(agent), undefined, () => records);
+      const repo = join(cwd, 'repo');
+      live.start(cwd, 'claude', null, { sessionId: past, cwd: repo });
+      await vi.waitFor(() => expect(start).toHaveBeenCalled());
+      expect(start.mock.calls[0]).toEqual([repo, { id: past, resume: true, required: true }, 'workspace-write', cwd]);
+    } finally {
+      start.mockRestore();
+    }
+  });
+
   it('shows the past turns before the conversation is ready, keeps the session id, then takes a new message', async () => {
     live = new Conversations((agent) => fakeAgent(agent), undefined, () => records);
     const started = live.start(cwd, 'claude', null, { sessionId: past, cwd });

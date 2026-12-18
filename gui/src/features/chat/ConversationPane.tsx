@@ -227,7 +227,8 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
   // Resume in chat from a past session's transcript: open it here once, unless a turn is still running.
   useEffect(() => {
     const asked = (location.state as { resumeSession?: { workspace?: unknown; agent?: unknown; sessionId?: unknown } } | null)?.resumeSession;
-    if (!active || connection !== 'open' || !known || asked?.workspace !== workspace.branchName
+    // A request still in flight (a model change, say) would swallow the start: wait for it to finish.
+    if (!active || connection !== 'open' || !known || pending || asked?.workspace !== workspace.branchName
         || typeof asked.agent !== 'string' || typeof asked.sessionId !== 'string' || resumeRequest.current === location.key) return;
     resumeRequest.current = location.key;
     navigate({ pathname: location.pathname, search: location.search, hash: location.hash },
@@ -240,7 +241,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
     void act({ action: 'start', agent: asked.agent, id: snapshot?.id ?? null, resume: { sessionId: asked.sessionId } });
     // `act` is recreated each render; the request is guarded by its history entry.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, connection, known, location.key, location.pathname, location.search, location.hash, location.state, snapshot, workspace.branchName, navigate]);
+  }, [active, connection, known, pending, location.key, location.pathname, location.search, location.hash, location.state, snapshot, workspace.branchName, navigate]);
 
   function chooseAgain() {
     if (snapshot) setPicker({ previous: snapshot.id });

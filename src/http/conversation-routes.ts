@@ -1,23 +1,32 @@
+import * as path from 'node:path';
 import type { Hono, MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { streamSSE } from 'hono/streaming';
 import { ArchivedWorkspaceError, assertWorkspaceActive } from '../core/archive-guard.js';
 import { loadWorkspaceManifest } from '../core/workspace.js';
-import { dashboardSessionAccess, hasDashboardSession, trustedDashboardRequest } from '../terminal/routes.js';
+import { containedTerminalCwd, dashboardSessionAccess, hasDashboardSession, trustedDashboardRequest } from '../terminal/routes.js';
 import { ConversationError, Conversations, ModelChangeError, type ConversationResume } from '../agent/conversations.js';
 import { isConversationAgent, type ConversationAgent } from '../agent/acp/catalogue.js';
 import { cacheChatAgents } from '../agent/acp/installation.js';
 import { isValidSessionId } from '../agent/session.js';
-import { findSessions } from '../utils/session-finder.js';
+import { canOpenCodexSessionInWorkspace, canTransferClaudeSessionInWorkspace, findSessions } from '../utils/session-finder.js';
 import type { SessionSource } from '../harnesses/registry.js';
 
-/** Finds a past session among the ones this workspace lists for the agent, with the folder it was recorded in. */
-export type FindResumableSession = (cwd: string, repos: string[], agent: ConversationAgent, sessionId: string) => Promise<{ cwd: string } | null>;
+/** Finds a past main session of this workspace for the agent, with the folder it was recorded in. */
+export type FindResumableSession = (root: string, agent: ConversationAgent, sessionId: string) => Promise<{ cwd: string } | null>;
 
-const findListedSession: FindResumableSession = async (cwd, repos, agent, sessionId) => {
-  const listed = await findSessions(cwd, repos, agent as SessionSource);
+/** The same proof of ownership the terminal's resume asks for: the harness's own check, a recorded folder inside the workspace, a main thread. */
+const findListedSession: FindResumableSession = async (root, agent, sessionId) => {
+  const manifest = await loadWorkspaceManifest(root);
+  const repos = (await Promise.all((manifest?.repos ?? [])
+    .map((repo) => containedTerminalCwd(root, path.basename(repo)).catch(() => null)))).filter((repo): repo is string => !!repo);
+  const checker = agent === 'codex' ? canOpenCodexSessionInWorkspace : agent === 'claude' ? canTransferClaudeSessionInWorkspace : null;
+  if (checker && !await checker(root, repos, sessionId)) return null;
+  const listed = await findSessions(root, repos, agent as SessionSource);
   const session = listed.find((candidate) => candidate.id === sessionId && candidate.assistant === agent);
-  return session ? { cwd: session.recordedCwd ?? session.workspacePath } : null;
+  if (!session?.recordedCwd || session.threadKind === 'subagent') return null;
+  const cwd = await containedTerminalCwd(root, session.recordedCwd).catch(() => null);
+  return cwd ? { cwd } : null;
 };
 
 const route = '/api/workspace/:id/conversation';
@@ -113,8 +122,10 @@ export function registerConversationRoutes(
         if (body.resume !== undefined) {
           const sessionId: unknown = body.resume?.sessionId;
           if (!isValidSessionId(sessionId)) return c.json({ error: 'Invalid session ID.' }, 400);
-          const found = await findSession(cwd, manifest?.repos ?? [], body.agent, sessionId);
+          const found = await findSession(cwd, body.agent, sessionId);
           if (!found) return c.json({ error: 'This session is not one of this workspace\'s sessions for that agent.' }, 400);
+          // The lookup took time: the workspace may have been archived meanwhile.
+          assertWorkspaceActive(await loadWorkspaceManifest(cwd), 'start assistant sessions');
           resume = { sessionId, cwd: found.cwd };
         }
         return c.json({ id: conversations.start(cwd, body.agent, body.id, resume) }, 202);

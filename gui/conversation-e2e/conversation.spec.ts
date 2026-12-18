@@ -1548,6 +1548,15 @@ test.describe('Resume in chat from a past session', () => {
     await expect(pane.getByRole('button', { name: 'Stop' })).toHaveCount(0, { timeout: 15_000 });
   });
 
+  test('a workspace last left on its terminal switches to the chat to resume there', async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('contextspace_floating_chat_state_v1', JSON.stringify({ terminalChoices: ['resume'] })));
+    const dialog = await openTranscript(page, past, 'CSV export question');
+    await dialog.getByRole('button', { name: 'Resume in chat' }).click();
+    const pane = page.locator('[data-workspace-pane="resume"]');
+    await expect(pane.getByRole('article', { name: 'You' }).getByText('Where is the CSV export?')).toBeVisible();
+    await expect(pane.getByRole('textbox', { name: /message/i })).toBeEnabled();
+  });
+
   test('a session that does not load says so and offers the terminal, never a new conversation', async ({ page }) => {
     const dialog = await openTranscript(page, broken, 'Lost session');
     await dialog.getByRole('button', { name: 'Resume in chat' }).click();
