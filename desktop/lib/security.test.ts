@@ -52,8 +52,17 @@ describe('desktop navigation guard', () => {
       'http://localhost:43123/api/config', 'http://127.0.0.1:43123/', 'http://[::1]:3000/', 'http://app.localhost/',
       'http://0.0.0.0:8080/', 'https://user:secret@example.com/', 'file:///etc/passwd', 'javascript:alert(1)',
       'data:text/html,<h1>x</h1>', 'vscode://file/etc/passwd', 'not a url',
+      // Other spellings of this computer: a trailing dot, the unspecified address, IPv4 inside IPv6.
+      'http://localhost.:3100/', 'http://127.0.0.1.:3100/', 'http://[::]:3100/', 'http://[::ffff:127.0.0.1]:3100/',
+      'http://[::ffff:0.0.0.0]/', 'http://2130706433/',
     ]) {
       expect(externalLinkTarget(url)).toBeNull();
+    }
+  });
+
+  it('opens web names that only start like this computer, the same as the chat\'s sign-in card', () => {
+    for (const url of ['https://127.example.com/', 'https://127.0.0.1.example.com/', 'https://localhost.example.com/', 'https://[::ffff:808:808]/']) {
+      expect(externalLinkTarget(url)).toBe(url);
     }
   });
 

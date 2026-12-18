@@ -217,6 +217,32 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
         await reply(client, 'Reported zero usage.');
         return { stopReason: 'end_turn' };
       }
+      // MCP sign-in the way Claude's and Codex's bridges ask for it: an ACP URL elicitation, then elicitation/complete.
+      if (prompt?.startsWith('Sign in')) {
+        const later = prompt === 'Sign in after the reply';
+        const url = prompt === 'Sign in to a file' ? 'file:///etc/hosts' : 'https://auth.example.test/authorize?state=fake';
+        const elicitationId = `fake-sign-in-${Date.now()}`;
+        const controller = new AbortController();
+        const ask = async () => {
+          const response = await client.request(acp.methods.client.elicitation.create, {
+            mode: 'url', sessionId: activeSession, message: 'Authenticate with MCP server tracker', url, elicitationId,
+          }, { cancellationSignal: controller.signal });
+          if (response.action === 'accept') {
+            await wait(prompt === 'Sign in slowly' ? 4_000 : 300);
+            await client.notify(acp.methods.client.elicitation.complete, { elicitationId });
+          }
+          return response.action;
+        };
+        if (later) {
+          await reply(client, 'Reconnecting tracker.');
+          setTimeout(() => void ask().catch(() => {}), 150);
+          return { stopReason: 'end_turn' };
+        }
+        if (prompt === 'Sign in then give up') setTimeout(() => controller.abort(), 600);
+        const action = await ask().catch(() => 'withdrawn');
+        await reply(client, `Sign-in: ${action}.`);
+        return { stopReason: 'end_turn' };
+      }
       if (prompt?.includes('ask withdraw')) {
         const controller = new AbortController();
         let timer;
