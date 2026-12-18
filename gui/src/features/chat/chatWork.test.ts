@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ConversationActivity, ConversationEntry } from '../../../../src/agent/conversation-types.js';
-import { groupWork, summarizeWork } from './chatWork.js';
+import { formatElapsed, groupWork, summarizeWork } from './chatWork.js';
 
 const step = (id: string, tool: string | undefined, paths: string[] = [], status: ConversationActivity['status'] = 'completed'): ConversationActivity =>
   ({ kind: 'activity', id, title: id, status, paths, ...(tool ? { tool } : {}) });
@@ -37,5 +37,11 @@ describe('summarizeWork', () => {
   it('counts steps of unknown kind without guessing what they did', () => {
     expect(summarizeWork([step('a', undefined), step('b', 'other')])).toBe('2 steps');
     expect(summarizeWork([step('a', 'read'), step('b', undefined)])).toBe('Read 1 file, took 1 other step');
+  });
+});
+
+describe('formatElapsed', () => {
+  it('counts seconds, then minutes with padded seconds', () => {
+    expect([0, 12, 59, 60, 65, 754].map(formatElapsed)).toEqual(['0s', '12s', '59s', '1m 00s', '1m 05s', '12m 34s']);
   });
 });

@@ -3,7 +3,7 @@ import type { ConversationActivity, ConversationEntry } from '../../../../src/ag
 /** A conversation as the chat draws it: the agent's words and cards, with each run of tool calls folded into one item. */
 export type ChatItem =
   | { type: 'entry'; entry: Exclude<ConversationEntry, ConversationActivity>; index: number }
-  | { type: 'work'; key: string; steps: ConversationActivity[] };
+  | { type: 'work'; key: string; index: number; steps: ConversationActivity[] };
 
 export function groupWork(entries: ConversationEntry[]): ChatItem[] {
   const items: ChatItem[] = [];
@@ -14,7 +14,7 @@ export function groupWork(entries: ConversationEntry[]): ChatItem[] {
     }
     const last = items.at(-1);
     if (last?.type === 'work') last.steps.push(entry);
-    else items.push({ type: 'work', key: `${entry.id}:${index}`, steps: [entry] });
+    else items.push({ type: 'work', key: `${entry.id}:${index}`, index, steps: [entry] });
   });
   return items;
 }
@@ -51,4 +51,11 @@ export function summarizeWork(steps: ConversationActivity[]): string {
   });
   const text = words.join(', ');
   return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** "12s", "1m 05s": how long the turn has run. */
+export function formatElapsed(seconds: number): string {
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  return `${minutes}m ${String(seconds % 60).padStart(2, '0')}s`;
 }

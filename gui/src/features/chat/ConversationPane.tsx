@@ -29,6 +29,7 @@ import { useConversationAgents } from './useConversationAgents.js';
 import { QueuedMessages } from './QueuedMessages.js';
 import { groupWork } from './chatWork.js';
 import { WorkRun } from './WorkRun.js';
+import { AgentWorking } from './AgentWorking.js';
 
 class ConversationActionError extends Error {
   field?: string;
@@ -130,6 +131,18 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
   // While the agent works, a message waits in the queue and goes after the turn.
   const canQueue = connection === 'open' && turnRunning && queue.length < 10;
   const queuedRequest = useRef<{ text: string; id: string } | null>(null);
+  // When each turn began here, for the working clock. A turn already running when the page opened counts from then.
+  const turnStarts = useRef(new Map<string, number>());
+  function turnStarted(turnId: string | undefined): number {
+    if (!turnId) return Date.now();
+    let start = turnStarts.current.get(turnId);
+    if (start === undefined) turnStarts.current.set(turnId, start = Date.now());
+    return start;
+  }
+  // Entries that arrive while the conversation is open rise into place; the ones it opened with do not.
+  const arrived = useRef<{ id: string; from: number } | null>(null);
+  if (snapshot && arrived.current?.id !== snapshot.id) arrived.current = { id: snapshot.id, from: snapshot.entries.length };
+  const isNew = (index: number) => arrived.current !== null && index >= arrived.current.from;
   // Runs of tool calls fold into one line; these are the ones the person opened.
   const [openRuns, setOpenRuns] = useState<ReadonlySet<string>>(() => new Set());
   // Free up memory runs the agent's own compact command, so it shows only when the agent lists one.
@@ -579,7 +592,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
               {!snapshot && !known && <p role="status" className="text-sm text-muted-foreground">Opening conversation…</p>}
               {snapshot && groupWork(snapshot.entries).map((item) => {
                 if (item.type === 'work') return (
-                  <WorkRun key={item.key} steps={item.steps} open={openRuns.has(item.key)} onToggle={() => setOpenRuns((current) => {
+                  <WorkRun key={item.key} steps={item.steps} arrive={isNew(item.index)} open={openRuns.has(item.key)} onToggle={() => setOpenRuns((current) => {
                     const next = new Set(current);
                     if (!next.delete(item.key)) next.add(item.key);
                     return next;
@@ -596,10 +609,10 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                     disabled={connection !== 'open' || snapshot.status !== 'working'}
                     onAnswer={(decision, content) => answerQuestion(entry.requestId, decision, content)} />
                 );
-                if (entry.kind === 'notice') return <p key={index} className="break-words text-sm text-muted-foreground">{entry.text}</p>;
+                if (entry.kind === 'notice') return <p key={index} className={`break-words text-sm text-muted-foreground ${isNew(index) ? 'motion-safe:animate-rise' : ''}`}>{entry.text}</p>;
                 return (
                   <article key={index} aria-label={entry.kind === 'user' ? 'You' : name}
-                    className={entry.kind === 'user' ? 'rounded-card bg-muted px-3 py-2' : 'px-1'}>
+                    className={`${entry.kind === 'user' ? 'rounded-card rounded-br-sm bg-primary/[0.07] px-3 py-2 ring-1 ring-primary/10 dark:bg-primary/[0.14] dark:ring-primary/20' : 'px-1'} ${isNew(index) ? 'motion-safe:animate-rise' : ''}`}>
                     {entry.kind === 'user'
                       ? <p className="mb-1 text-xs font-semibold">You</p>
                       : <p className="mb-1 flex items-center gap-1.5 text-xs font-semibold">{snapshot && <HarnessIcon harness={snapshot.agent} className="size-3.5 shrink-0" />}{name}</p>}
@@ -624,13 +637,10 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                 </div>
               )}
               {connection === 'open' && snapshot?.status === 'starting' && <p role="status" className="text-sm text-muted-foreground">Starting {name}…</p>}
-              {connection === 'open' && snapshot?.status === 'working' && (
-                <p id={workingStatusId} role="status" className="text-xs text-muted-foreground">
-                  {waitingForAnswer
-                    ? `${name} is waiting for your answer above.`
-                    : `${name} is working. Write your next message now: Queue sends it after this turn. Press Stop to interrupt.`}
-                </p>
-              )}
+              {connection === 'open' && snapshot?.status === 'working' && (waitingForAnswer
+                ? <p id={workingStatusId} role="status" className="text-xs text-muted-foreground">{name} is waiting for your answer above.</p>
+                : <AgentWorking id={workingStatusId} agent={snapshot.agent} name={name} since={turnStarted(snapshot.turnId)}
+                    detail=". Write your next message now: Queue sends it after this turn. Press Stop to interrupt." />)}
               {recoverableDrafts}
               {(!snapshot || ended) && earlierMessages}
               {snapshot && ended && (

@@ -140,10 +140,12 @@ test('Claude and Codex stream, change model, stop, and restore the app conversat
   // Tool calls fold into one quiet line that names the running step, and open on request.
   const work = conversation.getByRole('button', { name: 'Read the draft store…' });
   await expect(work).toHaveAttribute('aria-expanded', 'false');
-  await expect(conversation.getByText('Running', { exact: true })).toHaveCount(0);
+  await expect(conversation.getByRole('img', { name: 'Running', exact: true })).toHaveCount(0);
   await work.click();
   await expect(work).toHaveAttribute('aria-expanded', 'true');
-  await expect(conversation.getByText('Running', { exact: true })).toBeVisible();
+  // Each step's status is a small sign with its name, not a word.
+  await expect(conversation.getByRole('img', { name: 'Running', exact: true })).toBeVisible();
+  await expect(conversation.getByText('Running', { exact: true })).toHaveCount(0);
   await expect(conversation.getByText('src/chat/draft.ts', { exact: true })).toBeVisible();
   await expect(message).toBeVisible();
   const share = conversation.locator('[data-memory-share]');
@@ -156,7 +158,7 @@ test('Claude and Codex stream, change model, stop, and restore the app conversat
   await expect(page.getByText(/^1[,.]?432 of 10[,.]?000 tokens used$/)).toBeVisible();
   await page.keyboard.press('Escape');
   await conversation.getByRole('button', { name: 'Stop', exact: true }).click();
-  await expect(conversation.getByText('Stopped', { exact: true })).toBeVisible();
+  await expect(conversation.getByRole('img', { name: 'Stopped', exact: true })).toBeVisible();
   await expect(conversation.getByRole('button', { name: 'Read 1 file · Stopped' })).toHaveAttribute('aria-expanded', 'true');
   await expect(conversation.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0);
 
@@ -786,7 +788,14 @@ test('while the agent works, the status line explains queuing and Enter queues t
 
   const workingStatus = conversation.getByRole('status').filter({ hasText: 'Claude is working' });
   await expect(workingStatus).toHaveCount(1);
-  await expect(workingStatus).toHaveText('Claude is working. Write your next message now: Queue sends it after this turn. Press Stop to interrupt.');
+  // The agent's sign moves and a clock counts the turn; the sentence stays for screen readers.
+  await expect(workingStatus).toHaveText(/^Claude is working\d+s\. Write your next message now: Queue sends it after this turn\. Press Stop to interrupt\.$/);
+  const sign = workingStatus.locator('.agent-working-sign[data-agent="claude"]');
+  await expect(sign).toHaveCSS('animation-name', 'agent-turn');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(sign).toHaveCSS('animation-name', 'none');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await expect(workingStatus.locator('[data-agent-working-elapsed]')).toHaveText(/^[1-9]\d*s$/, { timeout: 3_000 });
   const statusId = await workingStatus.getAttribute('id');
   expect(statusId).toBeTruthy();
   await expect(message).toHaveAttribute('aria-describedby', statusId!);
@@ -1491,13 +1500,16 @@ test('a run of work folds into one line, a failed step stays in view, and openin
   await expect(conversation.getByText('The draft is saved in the store. One test fails.')).toBeVisible();
   const work = conversation.getByRole('button', { name: 'Read 3 files, ran 1 search, ran 2 commands · 1 failed' });
   await expect(work).toHaveAttribute('aria-expanded', 'false');
-  await expect(conversation.getByText('Failed: npm test', { exact: true })).toBeVisible();
+  const failedLine = conversation.locator('[data-work-run] li').filter({ has: page.getByRole('img', { name: 'Failed' }) });
+  await expect(failedLine).toHaveText('npm test');
   await expect(conversation.getByText('Search for saveDraft')).toHaveCount(0);
   await messageFor(page).fill('Half a thought');
   await work.click();
   await expect(conversation.getByText('Search for saveDraft', { exact: true })).toBeVisible();
   await expect(conversation.getByText('src/chat/draft.ts · src/chat/store.ts', { exact: true })).toBeVisible();
-  await expect(conversation.getByText('Failed: npm test', { exact: true })).toHaveCount(0);
+  await expect(conversation.locator('[data-work-run] li')).toHaveCount(5);
+  await expect(conversation.getByRole('img', { name: 'Done', exact: true })).toHaveCount(4);
+  await expect(conversation.getByRole('img', { name: 'Failed', exact: true })).toHaveCount(1);
   await work.click();
   await expect(conversation.getByText('Search for saveDraft')).toHaveCount(0);
   await expect(messageFor(page)).toHaveValue('Half a thought');
