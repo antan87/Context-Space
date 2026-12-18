@@ -676,7 +676,12 @@ export class AcpCliAdapter extends EventEmitter {
       return;
     }
     if (update.sessionUpdate === 'usage_update') {
-      const usageUpdate = update as { used?: unknown; size?: unknown };
+      const usageUpdate = update as { used?: unknown; size?: unknown; _meta?: unknown };
+      const meta = usageUpdate._meta;
+      const limits = meta && typeof meta === 'object' && !Array.isArray(meta)
+        ? getAdapterHooks(this.options.harness)?.readLimits?.(meta as Record<string, unknown>)
+        : undefined;
+      if (limits) this.emit('limits', limits);
       const rawUsed = usageUpdate.used;
       const rawSize = usageUpdate.size;
       this.emit('memory', typeof rawUsed === 'number' && Number.isFinite(rawUsed) && rawUsed >= 0 ? rawUsed : null);

@@ -21,6 +21,7 @@ interface ContractProfile {
   loginProbe?: { exitCode: number; stdout: string };
   capabilityProbe?: { exitCode: number; stdout: string };
   quotaReply?: string;
+  reportsLimits?: boolean;
   sandboxAllowScope: 'once' | 'turn';
   sessionMetadata?: Record<string, unknown>;
   disabledRegistrations: string[];
@@ -334,6 +335,24 @@ describe.each(Object.keys(CHAT_HARNESSES).filter(isConversationAgent))('%s ACP c
       expect(view()).toMatchObject({ queuePaused: true, queue: [{ id: 'q1' }] });
       expect(userTexts()).toEqual(['Report quota']);
     });
+  });
+
+  it('reports the account limits only when the agent does, apart from memory', async () => {
+    await start();
+    expect(view()).toMatchObject({ limits: null, limitsReported: Boolean(profile.reportsLimits) });
+    await say('Report limit warning');
+    if (!profile.reportsLimits) {
+      expect(view().limits).toBeNull();
+      return;
+    }
+    expect(view().limits).toMatchObject({ status: 'warning', windows: [
+      { label: 'Five-hour limit', usedPercent: 84, status: 'warning' },
+      { label: 'Weekly limit', usedPercent: 21, status: 'ok' },
+    ] });
+    expect(view().limits!.resetsAt).toBeGreaterThan(Date.now());
+    expect(view().memoryTokens).toBe(1432);
+    await say('Report limit reached');
+    expect(view().limits?.status).toBe('reached');
   });
 
   it('keeps the context size with the used tokens', async () => {

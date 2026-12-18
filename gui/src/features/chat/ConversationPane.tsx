@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
-import { ArrowRight, BookOpen, Ellipsis, Shrink, Terminal } from 'lucide-react';
+import { ArrowRight, BookOpen, Ellipsis, Gauge, Shrink, Terminal } from 'lucide-react';
 
 import { FULL_ACCESS_MODES, type ConversationCommand } from '../../../../src/agent/conversation-types.js';
 import { ChatMarkdown } from '../../components/ChatMarkdown.js';
@@ -30,6 +30,7 @@ import { QueuedMessages } from './QueuedMessages.js';
 import { groupWork } from './chatWork.js';
 import { WorkRun } from './WorkRun.js';
 import { AgentWorking } from './AgentWorking.js';
+import { limitDetails, limitNotice } from './chatLimits.js';
 
 class ConversationActionError extends Error {
   field?: string;
@@ -159,6 +160,8 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
   const draftHintId = useId();
   const agentDetailsId = useId();
   const workingStatusId = useId();
+  // The account's limit, beside the message box only when it matters: close to it, or reached.
+  const limit = snapshot ? limitNotice(snapshot.limits, name) : null;
   // Seen working (even while it waits for an answer), the turn's clock starts now.
   const workingSince = snapshot?.status === 'working' ? turnStarted(snapshot.turnId) : undefined;
   const waitingForAnswer = snapshot?.entries.some(
@@ -657,9 +660,16 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
             <form className="shrink-0 px-4 pb-4" onSubmit={send} aria-label="Send a message">
               <div className="mx-auto max-w-[72ch]">
                 {earlierMessages.length > 0 && <div className="mb-1 max-h-36 overflow-auto">{earlierMessages}</div>}
+                {limit && (
+                  <p role="status" data-limit-notice={limit.reached ? 'reached' : 'near'}
+                    className={`mb-1 flex items-center gap-1.5 text-xs ${limit.reached ? 'font-medium text-destructive' : 'text-muted-foreground'}`}>
+                    <Gauge className="size-3.5 shrink-0" aria-hidden />{limit.text}
+                  </p>
+                )}
                 <div className="mb-1 flex flex-wrap items-center justify-between gap-x-2">
                   <p className="text-xs text-muted-foreground">
-                    <MemoryLine used={snapshot.memoryTokens} size={snapshot.memorySize ?? null} />
+                    <MemoryLine used={snapshot.memoryTokens} size={snapshot.memorySize ?? null}
+                      limits={limitDetails(snapshot.limits, snapshot.limitsReported ?? false, name)} />
                     {compactCommand && (
                       <IconButton type="button" className="ml-1 align-middle" icon={<Shrink className="size-3" aria-hidden />}
                         label={`Free up memory (${compactCommand.invocation})`}
@@ -756,18 +766,25 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
 }
 
 /** How full this conversation's memory is: a share of the context window when the agent reports one, else tokens. */
-function MemoryLine({ used, size }: { used: number | null; size: number | null }) {
-  if (used === null) return <span>Memory · Unknown</span>;
-  if (!size) return <span>Memory · {used.toLocaleString()} tokens</span>;
-  const share = (used / size) * 100;
-  const counts = `${used.toLocaleString()} of ${size.toLocaleString()} tokens used`;
-  // The counts show on hover and on keyboard focus, and screen readers hear them with the share.
+/**
+ * The conversation's memory, with the details on hover and keyboard focus: the token counts and,
+ * on their own lines, the account's usage limits (or that the agent does not report them).
+ */
+function MemoryLine({ used, size, limits }: { used: number | null; size: number | null; limits: string[] }) {
+  const counts = used !== null && size ? `${used.toLocaleString()} of ${size.toLocaleString()} tokens used` : null;
+  const share = used !== null && size ? (used / size) * 100 : null;
+  const label = used === null ? 'Memory · Unknown'
+    : share === null ? `Memory · ${used.toLocaleString()} tokens`
+      : `Memory · ${used > 0 && share < 1 ? '<1' : Math.min(100, Math.round(share))}%`;
+  const details = [...(counts ? [counts] : []), ...limits];
+  if (!details.length) return <span>{label}</span>;
+  // Screen readers hear the details with the share.
   return (
     <Tooltip>
       <TooltipTrigger render={<span tabIndex={0} data-memory-share="" className="rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" />}>
-        Memory · {used > 0 && share < 1 ? '<1' : Math.min(100, Math.round(share))}%<span className="sr-only"> ({counts})</span>
+        {label}<span className="sr-only"> ({details.join('; ')})</span>
       </TooltipTrigger>
-      <TooltipPopup>{counts}</TooltipPopup>
+      <TooltipPopup>{details.map((line) => <span key={line} className="block">{line}</span>)}</TooltipPopup>
     </Tooltip>
   );
 }

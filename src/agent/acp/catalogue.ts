@@ -12,7 +12,7 @@ export function isConversationAgent(value: unknown): value is ConversationAgent 
   return typeof value === 'string' && Object.hasOwn(CHAT_HARNESSES, value);
 }
 
-type AdapterHooks = Pick<ChatHarness, 'editMode' | 'mcp' | 'explainError' | 'turnLongAllowIds'>;
+type AdapterHooks = Pick<ChatHarness, 'editMode' | 'mcp' | 'explainError' | 'turnLongAllowIds' | 'readLimits'>;
 
 export function getAdapterHooks(id: string | undefined): AdapterHooks | undefined {
   return isConversationAgent(id) ? CHAT_HARNESSES[id] : undefined;

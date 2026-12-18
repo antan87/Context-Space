@@ -119,5 +119,6 @@
       }
     ],
     "noEffortModel": "fast"
-  }
+  },
+  "reportsLimits": true
 }

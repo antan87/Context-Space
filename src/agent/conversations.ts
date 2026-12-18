@@ -6,7 +6,7 @@ import { prepareConversationAdapter, type AcpCliAdapter, type AcpActivity, type 
 import { describeQuestion, formatQuestionAnswer, validateQuestionAnswer } from './describe-question.js';
 import { classifyConversationCommands, readWorkspaceSkillDescriptions } from './conversation-commands.js';
 import type {
-  ConversationModel, ConversationPermission, ConversationQuestion, ConversationQueued, ConversationSnapshot,
+  ConversationLimits, ConversationModel, ConversationPermission, ConversationQuestion, ConversationQueued, ConversationSnapshot,
 } from './conversation-types.js';
 import { CHAT_HARNESSES, isConversationAgent, type ConversationAgent } from './acp/catalogue.js';
 
@@ -69,7 +69,7 @@ export class Conversations {
       if (typeof id === 'string' && isConversationAgent(agent)) {
         return { id, agent, agentName: CHAT_HARNESSES[agent].name, status: 'ended',
           entries: [], commands: null, model: null, effort: null, modeName: null, mode: null, memoryTokens: null, memorySize: null,
-          queue: [], queuePaused: false, queueHold: null };
+          queue: [], queuePaused: false, queueHold: null, limits: null, limitsReported: Boolean(CHAT_HARNESSES[agent].readLimits) };
       }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
@@ -110,7 +110,7 @@ export class Conversations {
     const session: Conversation = {
       snapshot: { id: randomUUID(), agent, agentName: CHAT_HARNESSES[agent].name, status: 'starting',
         entries: [], commands: null, model: null, effort: null, modeName: null, mode: null, memoryTokens: null, memorySize: null,
-        queue: [], queuePaused: false, queueHold: null,
+        queue: [], queuePaused: false, queueHold: null, limits: null, limitsReported: Boolean(CHAT_HARNESSES[agent].readLimits),
         ...(resume ? { resume: { sessionId: resume.sessionId } } : {}) },
       failedModelChanges: new Map(),
     };
@@ -240,6 +240,11 @@ export class Conversations {
         view.memorySize = typeof size === 'number' && Number.isFinite(size) && size > 0 ? size : null;
         notify();
       });
+      adapter.on('limits', (limits: ConversationLimits) => {
+        if (!session.canReceive) return;
+        view.limits = limits;
+        notify();
+      });
       adapter.on('modes', (choices: ConversationModel | null) => {
         if (session.canReceive) view.mode = choices;
       });
@@ -330,6 +335,8 @@ export class Conversations {
       if (!last) return;
       view.entries[last.index] = { kind: 'notice', text: notice };
       failed = true;
+      // The agent said its quota is reached, though not when it resets.
+      view.limits = { status: 'reached', resetsAt: null, windows: [] };
       for (const { index } of messages.reverse()) view.entries.splice(index, 1);
     };
     if (quotaReply) adapter.once('reply_complete', replaceQuotaReply);

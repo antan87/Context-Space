@@ -1814,3 +1814,28 @@ test('a run opened in one conversation starts folded in the next', async ({ page
   await conversation.getByRole('button', { name: 'Stop', exact: true }).click();
   await expect(conversation.getByRole('button', { name: '1 step stopped' })).toHaveAttribute('aria-expanded', 'false');
 });
+
+test('the account limit shows beside the message box only when close or reached, apart from memory', async ({ page }) => {
+  await startConversation(page);
+  const conversation = conversationFor(page);
+  const notice = conversation.locator('[data-limit-notice]');
+  const share = conversation.locator('[data-memory-share]');
+  await send(page, 'Report limit');
+  // 19% used: nothing beside the message box, the windows only in the memory details.
+  await expect(notice).toHaveCount(0);
+  await expect(share).toHaveText(/Five-hour limit · 19% used · resets .+; Weekly limit · 21% used · resets .+\)$/);
+  await send(page, 'Report limit warning');
+  await expect(notice).toHaveAttribute('data-limit-notice', 'near');
+  await expect(notice).toHaveText(/^Five-hour limit · 84% used · resets \S+/);
+  await send(page, 'Report limit reached');
+  await expect(notice).toHaveAttribute('data-limit-notice', 'reached');
+  await expect(notice).toHaveText(/^Claude reached its five-hour limit\. It resets \S+/);
+  await expect(share).toHaveText(/^Memory · 14% /);
+
+  // Codex never reports its limits, and the details say so.
+  await showAgentPicker(page);
+  await conversation.getByRole('button', { name: 'Start Codex conversation' }).click();
+  await send(page, 'Report limit warning');
+  await expect(notice).toHaveCount(0);
+  await expect(share).toHaveText(/; Codex doesn't report its usage limits\.\)$/);
+});

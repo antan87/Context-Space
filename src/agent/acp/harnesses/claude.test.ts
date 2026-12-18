@@ -1,0 +1,26 @@
+import { describe, expect, it } from 'vitest';
+import { readClaudeLimits } from './claude.js';
+
+describe('readClaudeLimits', () => {
+  it('reads the payload a real turn sent (18 Dec): fractions to percent, seconds to milliseconds', () => {
+    const real = { status: 'allowed', resetsAt: 1797595800, rateLimitType: 'five_hour', overageStatus: 'rejected',
+      overageDisabledReason: 'org_level_disabled', isUsingOverage: false, unifiedWindows: {
+        five_hour: { utilization: 0.19, resetsAt: 1797595800, status: 'allowed' },
+        seven_day: { utilization: 0.21, resetsAt: 1798113600, status: 'allowed' },
+      } };
+    expect(readClaudeLimits(real)).toEqual({ status: 'ok', resetsAt: 1797595800000, windows: [
+      { label: 'Five-hour limit', usedPercent: 19, resetsAt: 1797595800000, status: 'ok' },
+      { label: 'Weekly limit', usedPercent: 21, resetsAt: 1798113600000, status: 'ok' },
+    ] });
+  });
+
+  it('falls back to the single window an older bridge names, and marks a rejected one reached', () => {
+    expect(readClaudeLimits({ status: 'rejected', resetsAt: 100, rateLimitType: 'seven_day', utilization: 1.02 }))
+      .toEqual({ status: 'reached', resetsAt: 100000, windows: [{ label: 'Weekly limit', usedPercent: 100, resetsAt: 100000, status: 'reached' }] });
+  });
+
+  it('ignores anything that is not a limit report', () => {
+    expect([undefined, null, 'x', [], {}, { status: 'unknown' }].map(readClaudeLimits)).toEqual(Array(6).fill(undefined));
+    expect(readClaudeLimits({ status: 'allowed' })).toEqual({ status: 'ok', resetsAt: null, windows: [] });
+  });
+});
