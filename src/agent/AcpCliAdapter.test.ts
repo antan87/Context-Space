@@ -2459,6 +2459,15 @@ describe('AcpCliAdapter stop() lifecycle', () => {
     // Only this computer is refused, not every address that looks a little like it.
     expect(signInPage('https://[::ffff:808:808]/')?.host).toBe('[::ffff:808:808]');
     expect(signInPage('https://localhost.example.com/')?.host).toBe('localhost.example.com');
+    expect(signInPage('https://127.example.com/')?.host).toBe('127.example.com');
+    expect(signInPage('https://127.0.0.1.example.com/')?.host).toBe('127.0.0.1.example.com');
+  });
+
+  it('checks a host of many dots quickly', () => {
+    const started = performance.now();
+    expect(signInPage(`https://a${'.'.repeat(40_000)}a/`)).not.toBeNull();
+    expect(signInPage(`https://localhost${'.'.repeat(40_000)}/`)).toBeNull();
+    expect(performance.now() - started).toBeLessThan(100);
     for (const url of [
       'javascript:alert(1)', 'file:///etc/hosts', 'data:text/html,hi', 'ftp://example.com/', 'vscode://open', 'not a url', '',
       // A page on this computer could be ContextSpace's own API; a password in the address can hide where it goes.

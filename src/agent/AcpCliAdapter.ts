@@ -62,8 +62,14 @@ export function signInPage(url: string): { url: string; host: string } | null {
  * A name that only resolves to this computer through DNS is not caught here.
  */
 function isThisComputer(hostname: string): boolean {
-  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
-  if (host === 'localhost' || host.endsWith('.localhost') || host === '0.0.0.0' || /^127\./.test(host)) return true;
+  let host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  // A loop, not /\.+$/: that pattern takes seconds on a host of many dots.
+  let end = host.length;
+  while (end > 0 && host[end - 1] === '.') end -= 1;
+  host = host.slice(0, end);
+  if (host === 'localhost' || host.endsWith('.localhost') || host === '0.0.0.0') return true;
+  // The parser writes every IPv4 form as four numbers, so 127.example.com stays a name on the web.
+  if (/^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)) return true;
   if (!host.includes(':')) return false;
   if (host === '::' || host === '::1') return true;
   // ::ffff:a.b.c.d is kept as two hex groups: 7fxx:xxxx is 127.x.x.x, 0:0 is 0.0.0.0.
