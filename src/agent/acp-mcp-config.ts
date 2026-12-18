@@ -10,6 +10,11 @@ import { getLocalMcpServerConfig } from './mcp-config.js';
 // Keep the session server under a separate name. Codex ACP can drop a server
 // from session/new when a config layer already defines that name.
 const SESSION_SERVER_NAME = `${MCP_ADAPTER_SERVER_NAME}-session`;
+
+/** The server the chat hands the agent: ContextSpace's tools for this workspace. */
+export function isContextSpaceSessionServer(name: string): boolean {
+  return name === SESSION_SERVER_NAME;
+}
 export const REGISTERED_SERVER_NAMES = [
   MCP_SERVER_NAME, LEGACY_MCP_SERVER_NAME, MCP_ADAPTER_SERVER_NAME, LEGACY_MCP_ADAPTER_SERVER_NAME,
 ];

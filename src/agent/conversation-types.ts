@@ -254,6 +254,18 @@ export interface ConversationSnapshot {
   queuePaused?: boolean;
   /** The queued message someone is editing or about to send first: nothing goes until they finish. */
   queueHold?: string | null;
+  /** MCP servers the agent reported as not working, latest report per server. Absent: none reported. */
+  mcpProblems?: ConversationMcpProblem[];
+}
+
+/** An MCP server the agent says it could not start or that needs a sign-in. A configured server alone proves nothing. */
+export interface ConversationMcpProblem {
+  server: string;
+  /** The server the chat hands the agent (ContextSpace's tools), not one from the person's own settings. */
+  contextSpace: boolean;
+  status: 'failed' | 'needs-auth' | 'other';
+  /** The agent's own words, when it gave any. */
+  detail?: string;
 }
 
 export interface ConversationQueued {

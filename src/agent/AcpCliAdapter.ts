@@ -30,6 +30,13 @@ export interface AcpQuestionRequest {
 
 type UrlElicitation = Extract<acp.CreateElicitationRequest, { mode: 'url' }>;
 
+/** MCP servers the agent reported as not working, with the words of its message. */
+export interface AcpMcpStatus {
+  servers: string[];
+  status: string;
+  text: string;
+}
+
 /** An agent asks the person to open a web page, such as an MCP server's sign-in (ACP URL elicitation). */
 export interface AcpSignInRequest {
   requestId: string;
@@ -756,6 +763,22 @@ export class AcpCliAdapter extends EventEmitter {
     if (update.sessionUpdate === 'available_commands_update') {
       this.emit('commands', update.availableCommands);
       return;
+    }
+    if (update.sessionUpdate === 'agent_message_chunk' && !this.replayingHistory) {
+      // A status report rides on a message: it still shows as text, and the panel learns which server.
+      const meta = (update as { _meta?: unknown })._meta;
+      let status;
+      try {
+        status = meta && typeof meta === 'object' && !Array.isArray(meta)
+          ? getAdapterHooks(this.options.harness)?.readMcpStatus?.(meta as Record<string, unknown>) : undefined;
+      } catch {
+        status = undefined;
+      }
+      if (status) {
+        const content = (update as { content?: { type?: string; text?: unknown } }).content;
+        const text = content?.type === 'text' && typeof content.text === 'string' ? content.text : '';
+        this.emit('mcp_status', { ...status, text } satisfies AcpMcpStatus);
+      }
     }
     if (update.sessionUpdate === 'usage_update') {
       const usageUpdate = update as { used?: unknown; size?: unknown; _meta?: unknown };

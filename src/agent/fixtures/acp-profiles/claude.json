@@ -53,6 +53,13 @@
     {
       "name": "compact",
       "description": "Clear conversation history but keep a summary in context"
+    },
+    {
+      "name": "mcp",
+      "description": "Show the MCP servers and reconnect them",
+      "input": {
+        "hint": "[reconnect]"
+      }
     }
   ],
   "permissionOptions": [

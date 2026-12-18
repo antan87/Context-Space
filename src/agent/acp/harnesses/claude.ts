@@ -29,7 +29,23 @@ export const claude: ChatHarness = {
   },
   explainError: (error) => classifyInstalledAgentError('claude', error),
   readLimits: (meta) => readClaudeLimits(meta['_claude/rateLimit']),
+  readMcpStatus: (meta) => readClaudeMcpStatus(meta.claudeCode),
 };
+
+/**
+ * The bridge reports a server the client handed it that failed or needs a sign-in, once per session, as a message
+ * whose `_meta.claudeCode` is `{ kind: "mcpServerStatus", server | servers, status }`. Servers from the person's own
+ * Claude settings are left to `/mcp`.
+ */
+export function readClaudeMcpStatus(value: unknown): { servers: string[]; status: string } | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const report = value as { kind?: unknown; server?: unknown; servers?: unknown; status?: unknown };
+  if (report.kind !== 'mcpServerStatus' || typeof report.status !== 'string') return undefined;
+  const servers = typeof report.server === 'string' ? [report.server]
+    : Array.isArray(report.servers) ? report.servers.filter((name): name is string => typeof name === 'string') : [];
+  const named = servers.filter((name) => name.trim()).slice(0, 50);
+  return named.length ? { servers: named, status: report.status } : undefined;
+}
 
 const WINDOW_LABELS: Record<string, string> = {
   five_hour: 'Five-hour limit', seven_day: 'Weekly limit', seven_day_opus: 'Weekly Opus limit',

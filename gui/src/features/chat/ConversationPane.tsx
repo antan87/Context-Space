@@ -23,6 +23,7 @@ import { useOpenFileReference } from '../workspace-shell/useOpenFileReference.js
 import { ConversationPermissionCard } from './ConversationPermissionCard.js';
 import { ConversationQuestionCard, type QuestionAnswerContent, type QuestionAnswerResult } from './ConversationQuestionCard.js';
 import { ConversationSignInCard } from './ConversationSignInCard.js';
+import { McpServers } from './McpServers.js';
 import { conversationDraftState, moveConversationDraft, restartConversationDraft, subscribeToDrafts, updateConversationDrafts } from './conversationDrafts.js';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { conversationPath, useConversationView } from './useConversationView.js';
@@ -689,6 +690,10 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                       <> · <span title="The agent decides which steps need your OK.">{snapshot.modeName}</span></>
                     )}
                   </p>
+                  <McpServers name={name} commands={snapshot.commands} problems={snapshot.mcpProblems}
+                    canRun={canSend && !pending && snapshot.status === 'ready' && queue.length === 0}
+                    busyReason={snapshot.status === 'working' ? `Wait until ${name} finishes.` : undefined}
+                    onRun={(text) => void act({ action: 'send', text })} />
                   <CommandList commands={snapshot.commands} />
                 </div>
                 <div className="rounded-card border border-border bg-background px-2 py-1">
