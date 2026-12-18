@@ -345,7 +345,7 @@ test.describe('the address says which chat is showing', () => {
   });
 });
 
-test.describe('on a slow machine', () => {
+test.describe('on a slow machine', { tag: '@alone' }, () => {
   // The address bar changes at once, but the app applies its own copy of the location a moment later when the
   // page is busy. The user can act in between, so what they did last must win.
   // Everything is slow here, including the page rendering what the test waits for, so waits are generous.

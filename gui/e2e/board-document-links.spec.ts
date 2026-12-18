@@ -524,7 +524,8 @@ test('a same-file Markdown line link opens Code from the Board reader', async ({
 });
 
 for (const delivery of ['pending', 'queued-repository', 'queued-workspace'] as const) {
-  test(`correction newer Commit form supersedes ${delivery} reference results`, async ({ page }) => {
+  // Imports app source inside the page, which only the dev server serves.
+  test(`correction newer Commit form supersedes ${delivery} reference results`, { tag: '@dev-server' }, async ({ page }) => {
     let release!: () => void;
     const pending = new Promise<void>((resolve) => { release = resolve; });
     await page.route('**/api/workspace/*/files/reference?*', async (route) => {

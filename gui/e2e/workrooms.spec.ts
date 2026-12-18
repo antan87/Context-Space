@@ -153,7 +153,8 @@ test.describe('Workrooms', () => {
     await expect(page.getByRole('heading', { name: 'Handoff Stream' })).toBeVisible();
   });
 
-  test('reacquires one rotated bootstrap for concurrent rejected read and mutation requests', async ({ page }) => {
+  // Imports app source inside the page, which only the dev server serves.
+  test('reacquires one rotated bootstrap for concurrent rejected read and mutation requests', { tag: '@dev-server' }, async ({ page }) => {
     await page.unroute('**/api/workrooms/bootstrap');
     let bootstrapCalls = 0;
     await page.route('**/api/workrooms/bootstrap', async (route) => {
