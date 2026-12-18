@@ -25,6 +25,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { conversationPath, useConversationView } from './useConversationView.js';
 import { conversationAvailability, conversationTitle } from './conversationViewState.js';
 import { useConversationAgents } from './useConversationAgents.js';
+import { Tooltip, TooltipPopup, TooltipTrigger } from '../../components/ui/tooltip.js';
 
 const activityLabel = { pending: 'Queued', in_progress: 'Running', completed: 'Done', failed: 'Failed', stopped: 'Stopped' };
 
@@ -685,9 +686,14 @@ function MemoryLine({ used, size }: { used: number | null; size: number | null }
   if (used === null) return <span>Memory · Unknown</span>;
   if (!size) return <span>Memory · {used.toLocaleString()} tokens</span>;
   const share = (used / size) * 100;
+  const counts = `${used.toLocaleString()} of ${size.toLocaleString()} tokens used`;
+  // The counts show on hover and on keyboard focus, and screen readers hear them with the share.
   return (
-    <span title={`${used.toLocaleString()} of ${size.toLocaleString()} tokens used`}>
-      Memory · {used > 0 && share < 1 ? '<1' : Math.min(100, Math.round(share))}%
-    </span>
+    <Tooltip>
+      <TooltipTrigger render={<span tabIndex={0} data-memory-share="" className="rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" />}>
+        Memory · {used > 0 && share < 1 ? '<1' : Math.min(100, Math.round(share))}%<span className="sr-only"> ({counts})</span>
+      </TooltipTrigger>
+      <TooltipPopup>{counts}</TooltipPopup>
+    </Tooltip>
   );
 }

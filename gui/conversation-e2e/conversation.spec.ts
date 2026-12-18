@@ -138,7 +138,15 @@ test('Claude and Codex stream, change model, stop, and restore the app conversat
   expect(await claudeReply.locator('p').first().locator('svg').innerHTML()).toBe(claudeIcon);
   await expect(conversation.getByRole('article', { name: 'You' }).first().locator('svg')).toHaveCount(0);
   await expect(conversation.getByText('Running', { exact: true })).toBeVisible();
-  await expect(conversation.getByText('Memory · 14%', { exact: true })).toHaveAttribute('title', /1[,.]?432 of 10[,.]?000 tokens used/);
+  const share = conversation.locator('[data-memory-share]');
+  await expect(share).toHaveText(/^Memory · 14% \(1[,.]?432 of 10[,.]?000 tokens used\)$/);
+  // Keyboard focus (not only hover) shows the counts.
+  await share.focus();
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Tab');
+  await expect(share).toBeFocused();
+  await expect(page.getByText(/^1[,.]?432 of 10[,.]?000 tokens used$/)).toBeVisible();
+  await page.keyboard.press('Escape');
   await conversation.getByRole('button', { name: 'Stop' }).click();
   await expect(conversation.getByText('Stopped', { exact: true })).toBeVisible();
   await expect(conversation.getByRole('button', { name: 'Stop' })).toHaveCount(0);
@@ -227,9 +235,9 @@ test('model and memory follow agent reports, including zero usage', async ({ pag
 
   await messageFor(page).fill('Report zero usage');
   await conversation.getByRole('button', { name: 'Send', exact: true }).click();
-  await expect(conversation.getByText('Memory · 0%', { exact: true })).toBeVisible();
+  await expect(conversation.locator('[data-memory-share]')).toHaveText(/^Memory · 0% /);
   await page.reload();
-  await expect(conversation.getByText('Memory · 0%', { exact: true })).toBeVisible();
+  await expect(conversation.locator('[data-memory-share]')).toHaveText(/^Memory · 0% /);
   await expect(model).toHaveText('Opus 5.5');
 });
 
