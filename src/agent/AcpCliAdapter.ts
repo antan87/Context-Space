@@ -850,18 +850,22 @@ export class AcpCliAdapter extends EventEmitter {
         this.emit('usage', extractAcpUsage(result.usage));
       }
 
+      // 'turn_failed' tells the conversation that this turn did not finish its work, so nothing queued follows it.
       if (result.stopReason !== 'end_turn' && result.stopReason !== 'cancelled') {
         this.emit('system', `${this.options.label} stopped the turn: ${result.stopReason}.`);
+        this.emit('turn_failed');
       } else if (result.stopReason === 'end_turn' && !this.turnProducedMessage) {
         this.emit('error', new Error(
           `${this.options.label} ended without a recognizable response. Update the harness and try again.`,
         ));
+        this.emit('turn_failed');
       } else if (result.stopReason === 'end_turn') {
         this.emit('reply_complete');
       }
     } catch (error) {
       if (!this.stopped && !this.reportedProcessFailure && !replaced()) {
         this.emit('error', this.toActionableError(error, 'prompt'));
+        this.emit('turn_failed');
       }
     } finally {
       // A request is only good during the turn that made it: once the turn is over, nobody

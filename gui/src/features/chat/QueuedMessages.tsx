@@ -1,0 +1,117 @@
+import { useEffect, useState } from 'react';
+import { CornerDownLeft, Pencil, Play, SendHorizontal, Trash2 } from 'lucide-react';
+import type { ConversationQueued } from '../../../../src/agent/conversation-types.js';
+import { Button, Composer, IconButton } from '../../design/index.js';
+
+interface Props {
+  queue: ConversationQueued[];
+  paused: boolean;
+  hold: string | null;
+  /** A turn is running, so Send now has to stop it first. */
+  working: boolean;
+  /** The conversation ended: what waits can only go back to the message box. */
+  ended: boolean;
+  disabled: boolean;
+  act: (body: Record<string, unknown>, after?: () => void) => void;
+  /** Puts a message that can no longer be sent back into the message box. */
+  keep: (text: string) => boolean;
+}
+
+/**
+ * Messages written while the agent works. They go in order after each turn. Editing one or
+ * confirming Send now holds the queue, so nothing is sent while someone is still deciding.
+ */
+export function QueuedMessages({ queue, paused, hold, working, ended, disabled, act, keep }: Props) {
+  const [editing, setEditing] = useState<string | null>(null);
+  const [revision, setRevision] = useState('');
+  const [confirming, setConfirming] = useState<string | null>(null);
+
+  // A message that left the queue (sent or removed elsewhere) closes its editor here. The hold
+  // itself can arrive after the request returns, so it does not decide.
+  useEffect(() => {
+    if (editing && !queue.some((item) => item.id === editing)) setEditing(null);
+    if (confirming && !queue.some((item) => item.id === confirming)) setConfirming(null);
+  }, [queue, editing, confirming]);
+
+  if (!queue.length) return null;
+  const held = hold !== null;
+  const state = ended ? 'Not sent: the conversation ended' : paused || held ? 'Paused' : working ? 'Will send in order after this turn' : 'Sending';
+
+  function release() {
+    setEditing(null);
+    setConfirming(null);
+    act({ action: 'queue-hold', queuedId: null });
+  }
+
+  return (
+    <section aria-label="Queued messages" className="mt-1 max-h-[24vh] overflow-auto overscroll-contain text-sm"
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && (editing || confirming)) {
+          event.preventDefault();
+          event.stopPropagation();
+          release();
+        }
+      }}>
+      <div className="flex items-center gap-1 text-xs text-muted-foreground">
+        <span role="status">{queue.length} queued · {state}</span>
+        {paused && !held && !ended && (
+          <IconButton type="button" label="Resume queue" icon={<Play aria-hidden />} disabled={disabled}
+            onClick={() => act({ action: 'queue-resume' })} />
+        )}
+      </div>
+      <ol className="list-decimal pl-5 marker:text-xs marker:text-muted-foreground">
+        {queue.map((item, index) => (
+          <li key={item.id} className="py-1 [&+&]:border-t [&+&]:border-border">
+            {editing === item.id ? (
+              <div className="flex flex-col gap-1">
+                <Composer rows={2} autoFocus value={revision} aria-label={`Edit queued message ${index + 1}`}
+                  onChange={setRevision} className="min-h-12 resize-none text-sm" />
+                <div className="flex justify-end gap-1">
+                  <Button type="button" size="sm" variant="ghost" onClick={release}>Cancel</Button>
+                  <Button type="button" size="sm" disabled={disabled || !revision.trim()}
+                    onClick={() => act({ action: 'queue-edit', queuedId: item.id, text: revision.trim() }, () => setEditing(null))}>Save</Button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-start gap-1">
+                <span className="min-w-0 flex-[1_1_11em] whitespace-pre-wrap break-words">{item.text}</span>
+                {confirming === item.id ? (
+                  <span className="flex basis-full flex-wrap items-center justify-end gap-1">
+                    <strong className="mr-auto text-xs font-medium">{working ? 'Stop this turn and send this instead?' : 'Turn finished. Send this first?'}</strong>
+                    <Button type="button" size="sm" variant="ghost" onClick={release}>Cancel</Button>
+                    <Button type="button" size="sm" autoFocus disabled={disabled}
+                      onClick={() => act({ action: 'queue-now', queuedId: item.id }, () => setConfirming(null))}>
+                      {working ? 'Stop and send' : 'Send first'}
+                    </Button>
+                  </span>
+                ) : ended ? (
+                  <span className="flex shrink-0 gap-0.5">
+                    <IconButton type="button" label="Back to the message box" icon={<CornerDownLeft aria-hidden />} disabled={disabled}
+                      onClick={() => { if (keep(item.text)) act({ action: 'queue-remove', queuedId: item.id }); }} />
+                    <IconButton type="button" label={`Remove queued message ${index + 1}`} icon={<Trash2 aria-hidden />} disabled={disabled}
+                      onClick={() => act({ action: 'queue-remove', queuedId: item.id })} />
+                  </span>
+                ) : !held && (
+                  <span className="flex shrink-0 gap-0.5">
+                    <IconButton type="button" label={`Edit queued message ${index + 1}`} icon={<Pencil aria-hidden />} disabled={disabled}
+                      onClick={() => {
+                        setRevision(item.text);
+                        act({ action: 'queue-hold', queuedId: item.id }, () => setEditing(item.id));
+                      }} />
+                    <IconButton type="button" label={`Remove queued message ${index + 1}`} icon={<Trash2 aria-hidden />} disabled={disabled}
+                      onClick={() => act({ action: 'queue-remove', queuedId: item.id })} />
+                    <IconButton type="button" label={working ? 'Send now (stops this turn)' : 'Send now'} icon={<SendHorizontal aria-hidden />} disabled={disabled}
+                      onClick={() => {
+                        if (!working) act({ action: 'queue-now', queuedId: item.id });
+                        else act({ action: 'queue-hold', queuedId: item.id }, () => setConfirming(item.id));
+                      }} />
+                  </span>
+                )}
+              </div>
+            )}
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
