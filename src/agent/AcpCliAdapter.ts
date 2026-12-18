@@ -347,6 +347,7 @@ export class AcpCliAdapter extends EventEmitter {
   private generation = 0;
   private ready: Promise<void> = Promise.resolve();
   private sessionId: string | null = null;
+  private confirmMode?: (sessionId: string, modeId: string) => void;
   private configRequest = 0;
   private acknowledgedConfigRequest = 0;
   /** The turn now in progress; a turn that ended after a restart is no longer this one. */
@@ -441,12 +442,19 @@ export class AcpCliAdapter extends EventEmitter {
       ? modeUpdate.currentModeId : modes?.currentModeId;
     const publishMode = () => {
       const currentModeId = getCurrentModeId();
-      this.emit('mode', modes?.availableModes.find(({ id }) => id === currentModeId)?.name ?? null);
+      const available = modes?.availableModes ?? [];
+      // A mode the agent does not list cannot be shown or chosen: no menu then.
+      this.emit('modes', available.some(({ id }) => id === currentModeId)
+        ? { current: currentModeId!, options: available.map(({ id, name }) => ({ value: id, label: name })) } : null);
+      this.emit('mode', available.find(({ id }) => id === currentModeId)?.name ?? null);
     };
     const updateMode = (sessionId: string, currentModeId: string) => {
       if (this.sessionId && sessionId !== this.sessionId) return;
       modeUpdate = { sessionId, currentModeId };
       if (this.acceptAgentMessages) publishMode();
+    };
+    this.confirmMode = (sessionId, modeId) => {
+      if (own === this.transport) updateMode(sessionId, modeId);
     };
     const client: AcpAdapterClient = {
       requestPermission: async (params, signal) => {
@@ -752,6 +760,20 @@ export class AcpCliAdapter extends EventEmitter {
     } finally {
       waiting = false;
     }
+  }
+
+  /** Switches the permission mode to one the agent offers. Only between turns; the agent's acknowledgement confirms it. */
+  public async setMode(modeId: string): Promise<void> {
+    const connection = this.transport?.connection;
+    const sessionId = this.sessionId;
+    if (!connection?.setSessionMode || !sessionId || this.currentTurn) {
+      throw new Error('The conversation is not ready to change modes.');
+    }
+    // A late acknowledgement still switches the menu: the request goes on after the timeout releases the caller.
+    const acknowledgement = connection.setSessionMode({ sessionId, modeId }).then(() => {
+      if (this.sessionId === sessionId) this.confirmMode?.(sessionId, modeId);
+    });
+    await withTimeout(acknowledgement, this.options.modelSelectionTimeoutMs ?? 10_000, `${this.options.label} session mode change`);
   }
 
   /** Cancel a prompt without closing the session. The caller waits for send() to settle. */

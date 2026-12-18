@@ -153,6 +153,10 @@ export function registerConversationRoutes(
         await conversations.changeEffort(cwd, body.id, body.value);
         return c.json({});
       }
+      if (body.action === 'mode' && typeof body.value === 'string') {
+        await conversations.changeMode(cwd, body.id, body.value);
+        return c.json({});
+      }
       return c.json({ error: 'Invalid conversation action.' }, 400);
     } catch (error) {
       if (error instanceof ArchivedWorkspaceError) return c.json({ error: error.message }, 409);

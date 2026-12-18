@@ -79,7 +79,9 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
     return { sessionId: SESSION_ID, configOptions: configOptions(), modes: modes() };
   })
   .onRequest(acp.methods.agent.session.setMode, ({ params }) => {
-    if (params.sessionId !== activeSession || !profile?.modes.some(({ id }) => id === params.modeId)) {
+    const outcome = nextModelChange;
+    if (outcome === 'reject') nextModelChange = undefined;
+    if (outcome === 'reject' || params.sessionId !== activeSession || !profile?.modes.some(({ id }) => id === params.modeId)) {
       throw acp.RequestError.invalidParams();
     }
     currentModeId = params.modeId;

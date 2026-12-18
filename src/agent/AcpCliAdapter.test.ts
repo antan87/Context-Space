@@ -77,6 +77,34 @@ function makeHarness(connection: AcpConnection, options?: Partial<AcpCliAdapterO
   return { harness, child, factory, getClient: () => client! };
 }
 
+describe('mode switch after its timeout', () => {
+  it('still switches the menu when the agent acknowledges late', async () => {
+    const response = Promise.withResolvers<acp.SetSessionModeResponse>();
+    const connection = makeConnection({
+      newSession: vi.fn().mockResolvedValue({ sessionId: SESSION_ID, modes: {
+        currentModeId: 'ask', availableModes: [{ id: 'ask', name: 'Ask' }, { id: 'full', name: 'Full access' }],
+      } }),
+      setSessionMode: () => response.promise,
+    });
+    const { harness } = makeHarness(connection, { modelSelectionTimeoutMs: 100 });
+    const modes = vi.fn();
+    harness.on('modes', modes);
+    await harness.start('/workspace');
+    expect(modes).toHaveBeenLastCalledWith(expect.objectContaining({ current: 'ask' }));
+    vi.useFakeTimers();
+    try {
+      const timedOut = expect(harness.setMode('full')).rejects.toThrow('timed out');
+      await vi.advanceTimersByTimeAsync(100);
+      await timedOut;
+      response.resolve({});
+      await vi.waitFor(() => expect(modes).toHaveBeenLastCalledWith(expect.objectContaining({ current: 'full' })));
+    } finally {
+      vi.useRealTimers();
+      await harness.stop();
+    }
+  });
+});
+
 describe('late model selection responses', () => {
   it.each(['rejection', 'success after stop'])('ignores a late %s', async (outcome) => {
     const response = Promise.withResolvers<acp.SetSessionConfigOptionResponse>();
