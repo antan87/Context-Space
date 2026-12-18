@@ -1444,6 +1444,8 @@ test('messages written while the agent works wait in order, can be edited, sent 
 
   await queued.getByRole('button', { name: 'Send now (stops this turn)' }).first().click();
   await expect(queued.getByText('Stop this turn and send this instead?')).toBeVisible();
+  // The message box grew with the question: the newest line still shows in full above it.
+  await expect(conversation.getByRole('status').filter({ hasText: 'Claude is working' })).toBeInViewport({ ratio: 1 });
   await page.keyboard.press('Escape');
   await expect(queued.getByText('Stop this turn and send this instead?')).toHaveCount(0);
   await queued.getByRole('button', { name: 'Send now (stops this turn)' }).first().click();

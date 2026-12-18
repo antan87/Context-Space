@@ -294,6 +294,18 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
     if (active && messages.current && follow.current) messages.current.scrollTop = messages.current.scrollHeight;
   }, [active, snapshot]);
 
+  // The list shrinks when the message box grows (a queued message, its editor, Send now's question): keep the
+  // newest line in view if it was. Content that grows inside the list, like an opened run of work, does not move it.
+  useEffect(() => {
+    const box = messages.current;
+    if (!active || selecting || !box || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      if (follow.current) box.scrollTop = box.scrollHeight;
+    });
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [active, selecting]);
+
   useLayoutEffect(() => {
     if (!active || !selecting || document.activeElement !== pane.current) return;
     const target = composer.current ?? pane.current?.querySelector<HTMLElement>('[data-conversation-agent]:not(:disabled)');
