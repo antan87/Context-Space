@@ -202,6 +202,13 @@ describe.each(Object.keys(CHAT_HARNESSES).filter(isConversationAgent))('%s ACP c
     await expect(conversations.changeMode(cwd, id, back.id)).rejects.toMatchObject({ status: 502 });
     expect(view().mode?.current).toBe(target.id);
     expect(view().entries.at(-1)).toEqual({ kind: 'notice', text: `Couldn't switch to ${back.name}; still ${target.name}.` });
+    const slow = vi.spyOn(AcpCliAdapter.prototype, 'setMode').mockRejectedValueOnce(new Error('Agent session mode change timed out after 10000ms.'));
+    try {
+      await expect(conversations.changeMode(cwd, id, back.id)).rejects.toMatchObject({ status: 502 });
+      expect(view().entries.at(-1)).toEqual({ kind: 'notice', text: `Couldn't confirm the switch to ${back.name} yet; the menu shows the mode ${view().agentName} reports.` });
+    } finally {
+      slow.mockRestore();
+    }
   });
 
   it('allows one request, does not reuse an Allow, and declines permanent options', async () => {

@@ -769,8 +769,11 @@ export class AcpCliAdapter extends EventEmitter {
     if (!connection?.setSessionMode || !sessionId || this.currentTurn) {
       throw new Error('The conversation is not ready to change modes.');
     }
-    await withTimeout(connection.setSessionMode({ sessionId, modeId }), 10_000, `${this.options.label} session mode change`);
-    if (this.sessionId === sessionId) this.confirmMode?.(sessionId, modeId);
+    // A late acknowledgement still switches the menu: the request goes on after the timeout releases the caller.
+    const acknowledgement = connection.setSessionMode({ sessionId, modeId }).then(() => {
+      if (this.sessionId === sessionId) this.confirmMode?.(sessionId, modeId);
+    });
+    await withTimeout(acknowledgement, this.options.modelSelectionTimeoutMs ?? 10_000, `${this.options.label} session mode change`);
   }
 
   /** Cancel a prompt without closing the session. The caller waits for send() to settle. */

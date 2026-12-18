@@ -454,7 +454,10 @@ export class Conversations {
     } catch (cause) {
       const current = view.mode ?? previous;
       const label = current.options.find((option) => option.value === current.current)?.label ?? current.current;
-      const text = `Couldn't switch to ${choice.label}; still ${label}.`;
+      // A slow agent may still make the switch, so only a refusal can say which mode stays.
+      const text = cause instanceof Error && /timed out/.test(cause.message)
+        ? `Couldn't confirm the switch to ${choice.label} yet; the menu shows the mode ${view.agentName} reports.`
+        : `Couldn't switch to ${choice.label}; still ${label}.`;
       view.entries.push({ kind: 'notice', text });
       throw new ModelChangeError(text, { cause });
     } finally {
