@@ -61,7 +61,7 @@ describe('desktop navigation guard', () => {
   });
 
   it('opens web names that only start like this computer, the same as the chat\'s sign-in card', () => {
-    for (const url of ['https://127.example.com/', 'https://localhost.example.com/', 'https://[::ffff:808:808]/']) {
+    for (const url of ['https://127.example.com/', 'https://127.0.0.1.example.com/', 'https://localhost.example.com/', 'https://[::ffff:808:808]/']) {
       expect(externalLinkTarget(url)).toBe(url);
     }
   });
