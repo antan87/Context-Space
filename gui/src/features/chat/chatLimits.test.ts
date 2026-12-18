@@ -15,7 +15,10 @@ const limits = (fiveHour: number, status: ConversationLimits['status'] = 'ok'): 
 describe('chat limits', () => {
   it('names the reset by time today, weekday this week, and date after', () => {
     expect(formatReset(at(0, 15), now)).toBe(time(at(0, 15)));
-    expect(formatReset(at(3, 9), now)).toMatch(new RegExp(`^\\S+ ${time(at(3, 9))}$`));
+    const weekday = new Date(at(3, 9)).toLocaleDateString(undefined, { weekday: 'short' });
+    expect(formatReset(at(3, 9), now)).toBe(`${weekday} ${time(at(3, 9))}`);
+    // A time already past never reads as a weekday of the coming week
+    expect(formatReset(at(-3, 9), now)).toBe(new Date(at(-3, 9)).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }));
     expect(formatReset(at(10, 9), now)).not.toContain(time(at(10, 9)));
     expect(describeWindow({ label: 'Weekly limit', usedPercent: null, resetsAt: null, status: 'ok' }, now)).toBe('Weekly limit');
   });
@@ -26,6 +29,9 @@ describe('chat limits', () => {
     expect(limitNotice(limits(84), 'Claude', now)).toEqual({ reached: false, text: `Five-hour limit · 84% used · resets ${time(at(0, 15))}` });
     expect(limitNotice(limits(60, 'warning'), 'Claude', now)?.text).toMatch(/^Five-hour limit · 60% used/);
     expect(limitNotice(limits(100, 'reached'), 'Claude', now)).toEqual({ reached: true, text: `Claude reached its five-hour limit. It resets ${time(at(0, 15))}.` });
+    // A reset already past is not the next one
+    expect(limitNotice({ ...limits(100, 'reached'), resetsAt: at(0, 9), windows: [] }, 'Claude', now))
+      .toEqual({ reached: true, text: 'Claude reached its usage limit. It did not say when it resets.' });
     expect(limitNotice({ status: 'reached', resetsAt: null, windows: [] }, 'Antigravity', now))
       .toEqual({ reached: true, text: 'Antigravity reached its usage limit. It did not say when it resets.' });
   });

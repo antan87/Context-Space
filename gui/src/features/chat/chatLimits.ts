@@ -8,7 +8,7 @@ export function formatReset(at: number, now = Date.now()): string {
   const when = new Date(at);
   const time = when.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
   if (when.toDateString() === new Date(now).toDateString()) return time;
-  if (at - now < 6 * 86_400_000) return `${when.toLocaleDateString(undefined, { weekday: 'short' })} ${time}`;
+  if (at > now && at - now < 6 * 86_400_000) return `${when.toLocaleDateString(undefined, { weekday: 'short' })} ${time}`;
   return when.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
@@ -31,7 +31,8 @@ export function limitNotice(limits: ConversationLimits | null | undefined, agent
   if (limits.status === 'reached') {
     const window = limits.windows.find((each) => each.status === 'reached');
     const what = window ? `its ${window.label.toLowerCase()}` : 'its usage limit';
-    const reset = limits.resetsAt ?? window?.resetsAt ?? null;
+    // A reset already past is not the next one: say nothing rather than a time gone by.
+    const reset = [limits.resetsAt, window?.resetsAt].find((each): each is number => each != null && each > now) ?? null;
     return { reached: true, text: `${agentName} reached ${what}.${reset === null ? ' It did not say when it resets.' : ` It resets ${formatReset(reset, now)}.`}` };
   }
   const near = limits.windows

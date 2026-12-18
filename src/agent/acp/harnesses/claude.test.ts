@@ -23,4 +23,11 @@ describe('readClaudeLimits', () => {
     expect([undefined, null, 'x', [], {}, { status: 'unknown' }].map(readClaudeLimits)).toEqual(Array(6).fill(undefined));
     expect(readClaudeLimits({ status: 'allowed' })).toEqual({ status: 'ok', resetsAt: null, windows: [] });
   });
+  it('reads only its own names: an inherited key or a status that cannot become text is ignored, never shown', () => {
+    expect(readClaudeLimits({ status: 'constructor' })).toBeUndefined();
+    expect(readClaudeLimits({ status: { toString: () => { throw new Error('no'); } } })).toBeUndefined();
+    const limits = readClaudeLimits({ status: 'allowed', unifiedWindows: { constructor: { utilization: 0.5, status: 'toString' } } });
+    expect(limits?.windows).toEqual([{ label: 'Usage limit', usedPercent: 50, resetsAt: null, status: 'ok' }]);
+    expect(readClaudeLimits({ status: 'rejected', rateLimitType: '__proto__' })?.windows[0]?.label).toBe('Usage limit');
+  });
 });

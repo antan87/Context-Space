@@ -36,6 +36,9 @@ const WINDOW_LABELS: Record<string, string> = {
   seven_day_sonnet: 'Weekly Sonnet limit', overage: 'Extra usage',
 };
 const STATUS: Record<string, ConversationLimitStatus> = { allowed: 'ok', allowed_warning: 'warning', rejected: 'reached' };
+/** A map entry for a key the agent sent: only the map's own entries, never `constructor` or `toString`. */
+const own = <T>(map: Record<string, T>, key: unknown): T | undefined =>
+  typeof key === 'string' && Object.hasOwn(map, key) ? map[key] : undefined;
 const record = (value: unknown): Record<string, unknown> | undefined =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 const finite = (value: unknown): number | undefined => typeof value === 'number' && Number.isFinite(value) ? value : undefined;
@@ -46,7 +49,7 @@ const finite = (value: unknown): number | undefined => typeof value === 'number'
  */
 export function readClaudeLimits(raw: unknown): ConversationLimits | undefined {
   const info = record(raw);
-  const status = info && STATUS[String(info.status)];
+  const status = own(STATUS, info?.status);
   if (!info || !status) return undefined;
   const seconds = (value: unknown) => { const at = finite(value); return at !== undefined && at > 0 ? at * 1000 : null; };
   const windows: ConversationLimitWindow[] = [];
@@ -55,16 +58,16 @@ export function readClaudeLimits(raw: unknown): ConversationLimits | undefined {
     if (!window) continue;
     const used = finite(window.utilization);
     windows.push({
-      label: WINDOW_LABELS[kind] ?? 'Usage limit',
+      label: own(WINDOW_LABELS, kind) ?? 'Usage limit',
       usedPercent: used === undefined ? null : Math.min(100, Math.max(0, Math.round(used * 100))),
       resetsAt: seconds(window.resetsAt),
-      status: STATUS[String(window.status)] ?? 'ok',
+      status: own(STATUS, window.status) ?? 'ok',
     });
   }
   if (!windows.length && typeof info.rateLimitType === 'string') {
     const used = finite(info.utilization);
     windows.push({
-      label: WINDOW_LABELS[info.rateLimitType] ?? 'Usage limit',
+      label: own(WINDOW_LABELS, info.rateLimitType) ?? 'Usage limit',
       usedPercent: used === undefined ? null : Math.min(100, Math.max(0, Math.round(used * 100))),
       resetsAt: seconds(info.resetsAt), status,
     });

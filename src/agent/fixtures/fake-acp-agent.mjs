@@ -194,7 +194,7 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
         return { stopReason: 'end_turn' };
       }
       // Claude's shape (design/evidence/sbd4s3-limits-2026-12-18): fractions, resets in seconds.
-      const limitLevel = { 'Report limit': [0.19, 'allowed'], 'Report limit warning': [0.84, 'allowed_warning'], 'Report limit reached': [1, 'rejected'] }[prompt];
+      const limitLevel = new Map([['Report limit', [0.19, 'allowed']], ['Report limit warning', [0.84, 'allowed_warning']], ['Report limit reached', [1, 'rejected']]]).get(prompt);
       if (limitLevel) {
         const [used, status] = limitLevel;
         const now = Math.floor(Date.now() / 1000);

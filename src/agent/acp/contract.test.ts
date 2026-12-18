@@ -335,6 +335,14 @@ describe.each(Object.keys(CHAT_HARNESSES).filter(isConversationAgent))('%s ACP c
       expect(view()).toMatchObject({ queuePaused: true, queue: [{ id: 'q1' }] });
       expect(userTexts()).toEqual(['Report quota']);
     });
+
+    it.runIf(agent === 'antigravity')('shows the reached limit from a quota reply until a good reply, then not', async () => {
+      await start();
+      await say('Report quota');
+      expect(view().limits).toMatchObject({ status: 'reached', resetsAt: null });
+      await say('Hello');
+      expect(view().limits).toBeNull();
+    });
   });
 
   it('reports the account limits only when the agent does, apart from memory', async () => {

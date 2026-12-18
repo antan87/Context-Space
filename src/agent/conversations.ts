@@ -353,6 +353,8 @@ export class Conversations {
         view.status = 'ready';
         // A failed turn holds the rest: the next message may depend on this one.
         if (failed && view.queue?.length) view.queuePaused = true;
+        // An agent that never reports limits had "reached" only from its quota reply: a good reply ends it.
+        if (!failed && !CHAT_HARNESSES[view.agent].readLimits && view.limits) view.limits = null;
         this.publish(cwd);
         this.advanceQueue(cwd, session);
       }
