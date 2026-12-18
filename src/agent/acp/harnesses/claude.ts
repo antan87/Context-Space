@@ -4,6 +4,7 @@ import { REGISTERED_SERVER_NAMES } from '../../acp-mcp-config.js';
 import { classifyInstalledAgentError, detectClaudeCliStatus, hasClaudeAuthEnv } from '../../cliAvailability.js';
 import { HARNESSES } from '../../../harnesses/registry.js';
 import { findBridged } from '../launch.js';
+import type { ConversationLimitStatus, ConversationLimitWindow, ConversationLimits } from '../../conversation-types.js';
 import type { ChatHarness } from '../types.js';
 
 const require = createRequire(import.meta.url);
@@ -27,4 +28,49 @@ export const claude: ChatHarness = {
     } } }),
   },
   explainError: (error) => classifyInstalledAgentError('claude', error),
+  readLimits: (meta) => readClaudeLimits(meta['_claude/rateLimit']),
 };
+
+const WINDOW_LABELS: Record<string, string> = {
+  five_hour: 'Five-hour limit', seven_day: 'Weekly limit', seven_day_opus: 'Weekly Opus limit',
+  seven_day_sonnet: 'Weekly Sonnet limit', overage: 'Extra usage',
+};
+const STATUS: Record<string, ConversationLimitStatus> = { allowed: 'ok', allowed_warning: 'warning', rejected: 'reached' };
+/** A map entry for a key the agent sent: only the map's own entries, never `constructor` or `toString`. */
+const own = <T>(map: Record<string, T>, key: unknown): T | undefined =>
+  typeof key === 'string' && Object.hasOwn(map, key) ? map[key] : undefined;
+const record = (value: unknown): Record<string, unknown> | undefined =>
+  value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+const finite = (value: unknown): number | undefined => typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+
+/**
+ * Claude's SDKRateLimitInfo, as claude-agent-acp attaches it to a usage update: `utilization` is a
+ * fraction and `resetsAt` is in seconds (design/evidence/sbd4s3-limits-2026-12-18).
+ */
+export function readClaudeLimits(raw: unknown): ConversationLimits | undefined {
+  const info = record(raw);
+  const status = own(STATUS, info?.status);
+  if (!info || !status) return undefined;
+  const seconds = (value: unknown) => { const at = finite(value); return at !== undefined && at > 0 ? at * 1000 : null; };
+  const windows: ConversationLimitWindow[] = [];
+  for (const [kind, value] of Object.entries(record(info.unifiedWindows) ?? {})) {
+    const window = record(value);
+    if (!window) continue;
+    const used = finite(window.utilization);
+    windows.push({
+      label: own(WINDOW_LABELS, kind) ?? 'Usage limit',
+      usedPercent: used === undefined ? null : Math.min(100, Math.max(0, Math.round(used * 100))),
+      resetsAt: seconds(window.resetsAt),
+      status: own(STATUS, window.status) ?? 'ok',
+    });
+  }
+  if (!windows.length && typeof info.rateLimitType === 'string') {
+    const used = finite(info.utilization);
+    windows.push({
+      label: own(WINDOW_LABELS, info.rateLimitType) ?? 'Usage limit',
+      usedPercent: used === undefined ? null : Math.min(100, Math.max(0, Math.round(used * 100))),
+      resetsAt: seconds(info.resetsAt), status,
+    });
+  }
+  return { status, resetsAt: seconds(info.resetsAt), windows };
+}

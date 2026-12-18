@@ -1,3 +1,4 @@
+import type { ConversationLimits } from '../conversation-types.js';
 import type { AgentLaunch, ResolveInstalledAgentOptions, resolveDirectExecutable, resolveInstalledAgent } from '../cliAvailability.js';
 
 export type ChatRole = 'developer' | 'review';
@@ -50,5 +51,7 @@ export interface ChatHarness {
   };
 
   explainError?(error: unknown, operation: string): Failure | undefined;
+  /** Reads the account's usage limits from a usage update's `_meta`. Absent when the agent never reports them. */
+  readLimits?(meta: Record<string, unknown>): ConversationLimits | undefined;
   quotaReply?(completeReply: string): string | undefined;
 }

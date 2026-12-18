@@ -193,6 +193,25 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
         await reply(client, 'Model change fixture ready.');
         return { stopReason: 'end_turn' };
       }
+      // Claude's shape (design/evidence/sbd4s3-limits-2026-12-18): fractions, resets in seconds.
+      const limitLevel = new Map([['Report limit', [0.19, 'allowed']], ['Report limit warning', [0.84, 'allowed_warning']], ['Report limit reached', [1, 'rejected']]]).get(prompt);
+      if (limitLevel) {
+        const [used, status] = limitLevel;
+        const now = Math.floor(Date.now() / 1000);
+        const rateLimit = { status, resetsAt: now + 7200, rateLimitType: 'five_hour', unifiedWindows: {
+          five_hour: { utilization: used, resetsAt: now + 7200, status },
+          seven_day: { utilization: 0.21, resetsAt: now + 3 * 86400, status: 'allowed' },
+        } };
+        await update(client, { sessionUpdate: 'usage_update', used: 1432, size: profile?.contextWindow ?? 10000,
+          ...(profile?.reportsLimits ? { _meta: { '_claude/rateLimit': rateLimit } } : {}) });
+        await reply(client, status === 'rejected' ? 'You have hit your limit.' : 'Reported the limit.');
+        return { stopReason: 'end_turn' };
+      }
+      // A turn the agent ends as cancelled by itself, with no Stop from the person.
+      if (prompt === 'End cancelled') {
+        await reply(client, 'Partly done.');
+        return { stopReason: 'cancelled' };
+      }
       if (prompt === 'Report zero usage') {
         await update(client, { sessionUpdate: 'usage_update', used: 0, size: 10000 });
         await reply(client, 'Reported zero usage.');

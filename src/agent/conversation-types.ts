@@ -223,6 +223,10 @@ export interface ConversationSnapshot {
   resume?: { sessionId: string };
   /** The context window the agent reported with the same update; null when it did not report one. */
   memorySize?: number | null;
+  /** The account's usage limits as the agent last reported them; null until it reports any. Not the context memory. */
+  limits?: ConversationLimits | null;
+  /** Whether this agent reports its usage limits at all (Claude does; Codex and Antigravity do not). */
+  limitsReported?: boolean;
   /** Messages written while the agent works. They go in order, one per finished turn. */
   queue?: ConversationQueued[];
   /** Stop or a failed turn pauses the queue until the person resumes it. */
@@ -234,4 +238,23 @@ export interface ConversationSnapshot {
 export interface ConversationQueued {
   id: string;
   text: string;
+}
+
+export type ConversationLimitStatus = 'ok' | 'warning' | 'reached';
+
+/** One usage window of the account, such as the five-hour or the weekly limit. */
+export interface ConversationLimitWindow {
+  label: string;
+  /** Share used, 0 to 100; null when the agent did not say. */
+  usedPercent: number | null;
+  /** When the window resets, in milliseconds since 1970; null when unknown. */
+  resetsAt: number | null;
+  status: ConversationLimitStatus;
+}
+
+/** An agent's account limits: its overall state, the reset that matters now, and each window it reported. */
+export interface ConversationLimits {
+  status: ConversationLimitStatus;
+  resetsAt: number | null;
+  windows: ConversationLimitWindow[];
 }
