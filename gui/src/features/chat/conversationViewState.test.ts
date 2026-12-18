@@ -4,7 +4,7 @@ import { conversationAvailability, conversationTitle, type ConversationViewState
 
 const connecting: ConversationViewState = { snapshot: null, connection: 'connecting' };
 const snapshot: ConversationSnapshot = {
-  id: 'one', agent: 'claude', agentName: 'Claude', status: 'working', commands: null, model: null, modeName: null, memoryTokens: null,
+  id: 'one', agent: 'claude', agentName: 'Claude', status: 'working', commands: null, model: null, effort: null, modeName: null, memoryTokens: null,
   entries: [{ kind: 'user', text: 'Hello' }],
 };
 

@@ -87,5 +87,28 @@
         "mcpServersDelivery": "argv"
       }
     }
+  },
+  "effort": {
+    "id": "effort",
+    "initialValue": "high",
+    "options": [
+      {
+        "value": "low",
+        "name": "Low"
+      },
+      {
+        "value": "medium",
+        "name": "Medium"
+      },
+      {
+        "value": "high",
+        "name": "High"
+      },
+      {
+        "value": "xhigh",
+        "name": "Extra high"
+      }
+    ],
+    "noEffortModel": "fast"
   }
 }

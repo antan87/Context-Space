@@ -179,6 +179,29 @@ test('Claude and Codex stream, change model, stop, and restore the app conversat
   await expect(conversation.getByRole('article', { name: 'Codex' }).first()).toBeVisible();
 });
 
+test('effort sits beside the model: chosen before the first message, kept, and a refused change keeps the old one and the draft', async ({ page }) => {
+  await startConversation(page);
+  const conversation = conversationFor(page);
+  const effort = conversation.getByRole('combobox', { name: 'Effort for Claude' });
+  await expect(effort).toHaveText('High');
+  await expect(effort).toHaveAttribute('title', /more thinking is slower/);
+  await effort.click();
+  await expect(page.getByRole('option')).toHaveText(['Low', 'Medium', 'High', 'Extra high']);
+  await page.getByRole('option', { name: 'Low', exact: true }).click();
+  await expect(effort).toHaveText('Low');
+  await expect(modelFor(page)).toHaveText('Opus 5.5');
+  await send(page, 'Reject next model change');
+  await expect(conversation.getByText('Model change fixture ready.', { exact: true })).toBeVisible();
+  await messageFor(page).fill('A draft to keep');
+  await effort.click();
+  await page.getByRole('option', { name: 'Extra high', exact: true }).click();
+  await expect(conversation.getByText('Couldn\'t set effort to Extra high; still Low.').first()).toBeVisible();
+  await expect(effort).toHaveText('Low');
+  await expect(messageFor(page)).toHaveValue('A draft to keep');
+  await page.reload();
+  await expect(conversation.getByRole('combobox', { name: 'Effort for Claude' })).toHaveText('Low');
+});
+
 test('model and memory follow agent reports, including zero usage', async ({ page }) => {
   await startConversation(page);
   const conversation = conversationFor(page);

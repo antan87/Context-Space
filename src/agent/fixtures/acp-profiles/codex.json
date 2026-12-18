@@ -79,5 +79,28 @@
     "nexusflow-mcp",
     "contextspace",
     "nexusflow"
-  ]
+  ],
+  "effort": {
+    "id": "reasoning_effort",
+    "initialValue": "medium",
+    "options": [
+      {
+        "value": "low",
+        "name": "Low"
+      },
+      {
+        "value": "medium",
+        "name": "Medium"
+      },
+      {
+        "value": "high",
+        "name": "High"
+      },
+      {
+        "value": "xhigh",
+        "name": "Extra high"
+      }
+    ],
+    "noEffortModel": "fast"
+  }
 }
