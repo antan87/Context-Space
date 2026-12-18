@@ -45,6 +45,14 @@ describe('summarizeWork', () => {
       .toBe('Read 1 file, 2 steps stopped');
     expect(summarizeWork([step('a', 'execute', [], 'failed')])).toBe('Ran 1 command');
   });
+
+  it('leaves a failed read or change to the failed count, and shows a full path list as a lower bound', () => {
+    expect(summarizeWork([step('a', 'edit', ['src/a.ts'], 'failed')])).toBe('');
+    expect(summarizeWork([step('a', 'read', ['x.ts']), step('b', 'edit', ['y.ts'], 'failed')])).toBe('Read 1 file');
+    const many = Array.from({ length: 50 }, (_, index) => `f${index}.ts`);
+    expect(summarizeWork([step('a', 'read', many), step('b', 'read', ['g.ts'])])).toBe('Read 51+ files');
+    expect(summarizeWork([step('a', 'edit', many.slice(0, 49))])).toBe('Changed 49 files');
+  });
 });
 
 describe('currentStep', () => {

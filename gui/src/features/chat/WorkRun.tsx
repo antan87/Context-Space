@@ -35,7 +35,7 @@ export function WorkRun({ steps, open, onToggle, arrive = false }: { steps: Conv
           {!current ? summarizeWork(steps) : current.queued
             ? <span className="text-foreground"><CircleDashed className="mr-1 inline size-3 align-[-2px]" aria-hidden />Queued: {current.step.title || 'Agent activity'}</span>
             : <span className="text-foreground"><LoaderCircle className="mr-1 inline size-3 align-[-2px] motion-safe:animate-spin" aria-hidden />{current.step.title || 'Working'}…</span>}
-          {failed.length > 0 && <span className="text-destructive"> · {failed.length} failed</span>}
+          {failed.length > 0 && <span className="text-destructive">{current || summarizeWork(steps) ? ' · ' : ''}{failed.length} failed</span>}
         </span>
       </button>
       {open ? (

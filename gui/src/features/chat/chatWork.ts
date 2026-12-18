@@ -21,12 +21,17 @@ export function groupWork(entries: ConversationEntry[]): ChatItem[] {
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
+/** The adapter keeps at most this many paths per step (MAX_ACTIVITY_PATHS), so a full list is a lower bound. */
+export const ACTIVITY_PATH_CAP = 50;
+
 /**
  * "Read 6 files, ran 2 commands": what a run of work did, in the order the kinds first appeared. A step
- * stopped (or never begun) did not do its work, so it counts as stopped, not as a read or a change.
+ * stopped (or never begun) did not do its work, so it counts as stopped, not as a read or a change; a
+ * failed read or change is left to the run's "N failed", and a step with a full path list counts as "50+".
  */
 export function summarizeWork(steps: ConversationActivity[]): string {
   const counts = new Map<string, number>();
+  const atLeast = new Set<string>();
   const add = (phrase: string, count: number) => counts.set(phrase, (counts.get(phrase) ?? 0) + count);
   for (const step of steps) {
     const files = Math.max(1, step.paths.length);
@@ -34,6 +39,9 @@ export function summarizeWork(steps: ConversationActivity[]): string {
       add('stopped', 1);
       continue;
     }
+    const fileWork = step.tool === 'read' ? 'read' : step.tool === 'edit' || step.tool === 'delete' || step.tool === 'move' ? 'changed' : null;
+    if (fileWork && step.status === 'failed') continue;
+    if (fileWork && step.paths.length >= ACTIVITY_PATH_CAP) atLeast.add(fileWork);
     switch (step.tool) {
       case 'read': add('read', files); break;
       case 'edit': case 'delete': case 'move': add('changed', files); break;
@@ -47,8 +55,8 @@ export function summarizeWork(steps: ConversationActivity[]): string {
   const only = counts.size === 1;
   const words = [...counts].map(([phrase, count]) => {
     switch (phrase) {
-      case 'read': return `read ${plural(count, 'file', 'files')}`;
-      case 'changed': return `changed ${plural(count, 'file', 'files')}`;
+      case 'read': return `read ${atLeast.has(phrase) ? `${count}+ files` : plural(count, 'file', 'files')}`;
+      case 'changed': return `changed ${atLeast.has(phrase) ? `${count}+ files` : plural(count, 'file', 'files')}`;
       case 'search': return `ran ${plural(count, 'search', 'searches')}`;
       case 'execute': return `ran ${plural(count, 'command', 'commands')}`;
       case 'fetch': return `fetched ${plural(count, 'page', 'pages')}`;
