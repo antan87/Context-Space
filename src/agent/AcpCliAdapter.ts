@@ -59,7 +59,8 @@ export function signInPage(url: string): { url: string; host: string } | null {
 /**
  * The URL parser already writes 127.1, 0x7f.1 and 2130706433 as 127.0.0.1 and [0:…:1] as [::1]; what is left
  * are trailing dots (`localhost.`), the unspecified addresses, and IPv4 addresses inside IPv6 (`[::ffff:7f00:1]`).
- * A name that only resolves to this computer through DNS is not caught here.
+ * A name that only resolves to this computer through DNS is not caught here. Kept in step with the desktop window's
+ * `isThisComputer` (desktop/lib/security.js), so a page offered here is one the desktop app hands to the browser.
  */
 function isThisComputer(hostname: string): boolean {
   let host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
