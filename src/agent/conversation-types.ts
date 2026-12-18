@@ -211,4 +211,6 @@ export interface ConversationSnapshot {
   memoryTokens: number | null;
   /** A past session the person asked to open here: its earlier turns load first. */
   resume?: { sessionId: string };
+  /** The context window the agent reported with the same update; null when it did not report one. */
+  memorySize?: number | null;
 }

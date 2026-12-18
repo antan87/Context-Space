@@ -49,6 +49,10 @@
     {
       "name": "tools:format",
       "description": "Format a document"
+    },
+    {
+      "name": "compact",
+      "description": "Clear conversation history but keep a summary in context"
     }
   ],
   "permissionOptions": [

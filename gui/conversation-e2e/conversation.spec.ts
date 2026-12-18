@@ -138,7 +138,7 @@ test('Claude and Codex stream, change model, stop, and restore the app conversat
   expect(await claudeReply.locator('p').first().locator('svg').innerHTML()).toBe(claudeIcon);
   await expect(conversation.getByRole('article', { name: 'You' }).first().locator('svg')).toHaveCount(0);
   await expect(conversation.getByText('Running', { exact: true })).toBeVisible();
-  await expect(conversation.getByText(/Memory · 1[,.]?432 tokens/)).toBeVisible();
+  await expect(conversation.getByText('Memory · 14%', { exact: true })).toHaveAttribute('title', /1[,.]?432 of 10[,.]?000 tokens used/);
   await conversation.getByRole('button', { name: 'Stop' }).click();
   await expect(conversation.getByText('Stopped', { exact: true })).toBeVisible();
   await expect(conversation.getByRole('button', { name: 'Stop' })).toHaveCount(0);
@@ -227,9 +227,9 @@ test('model and memory follow agent reports, including zero usage', async ({ pag
 
   await messageFor(page).fill('Report zero usage');
   await conversation.getByRole('button', { name: 'Send', exact: true }).click();
-  await expect(conversation.getByText('Memory · 0 tokens', { exact: true })).toBeVisible();
+  await expect(conversation.getByText('Memory · 0%', { exact: true })).toBeVisible();
   await page.reload();
-  await expect(conversation.getByText('Memory · 0 tokens', { exact: true })).toBeVisible();
+  await expect(conversation.getByText('Memory · 0%', { exact: true })).toBeVisible();
   await expect(model).toHaveText('Opus 5.5');
 });
 
@@ -1400,6 +1400,17 @@ test('the mode menu lists what the agent offers, warns at full access, and chang
   await page.getByRole('option', { name: 'Auto', exact: true }).click();
   await expect(mode).toHaveText('Auto');
   await expect(mode).not.toHaveClass(/text-destructive/);
+});
+
+test('Free up memory runs the agent\'s own compact command and keeps the draft', async ({ page }) => {
+  await startConversation(page);
+  const conversation = conversationFor(page);
+  const free = conversation.getByRole('button', { name: 'Free up memory (/compact)' });
+  await expect(free).toBeEnabled();
+  await messageFor(page).fill('A draft to keep');
+  await free.click();
+  await expect(conversation.getByRole('article', { name: 'You' }).getByText('/compact', { exact: true })).toBeVisible();
+  await expect(messageFor(page)).toHaveValue('A draft to keep');
 });
 
 test('removes Allow when the agent withdraws a permission and keeps working', async ({ page }) => {

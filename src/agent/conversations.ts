@@ -60,7 +60,7 @@ export class Conversations {
       const { id, agent } = JSON.parse(readFileSync(record, 'utf8'));
       if (typeof id === 'string' && isConversationAgent(agent)) {
         return { id, agent, agentName: CHAT_HARNESSES[agent].name, status: 'ended',
-          entries: [], commands: null, model: null, effort: null, modeName: null, mode: null, memoryTokens: null };
+          entries: [], commands: null, model: null, effort: null, modeName: null, mode: null, memoryTokens: null, memorySize: null };
       }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
@@ -96,7 +96,7 @@ export class Conversations {
     }
     const session: Conversation = {
       snapshot: { id: randomUUID(), agent, agentName: CHAT_HARNESSES[agent].name, status: 'starting',
-        entries: [], commands: null, model: null, effort: null, modeName: null, mode: null, memoryTokens: null,
+        entries: [], commands: null, model: null, effort: null, modeName: null, mode: null, memoryTokens: null, memorySize: null,
         ...(resume ? { resume: { sessionId: resume.sessionId } } : {}) },
       failedModelChanges: new Map(),
     };
@@ -216,6 +216,14 @@ export class Conversations {
       adapter.on('memory', (used: number | null) => {
         if (!session.canReceive) return;
         view.memoryTokens = used;
+        // The size comes with the same report (as 'quota' right after): an update without one never keeps an old size.
+        view.memorySize = null;
+        notify();
+      });
+      adapter.on('quota', (quota: { contextWindow?: { usedTokens?: number; maxTokens?: number } }) => {
+        if (!session.canReceive) return;
+        const size = quota.contextWindow?.maxTokens;
+        view.memorySize = typeof size === 'number' && Number.isFinite(size) && size > 0 ? size : null;
         notify();
       });
       adapter.on('modes', (choices: ConversationModel | null) => {
