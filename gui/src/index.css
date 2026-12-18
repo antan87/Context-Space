@@ -245,11 +245,11 @@
 @keyframes live-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
 @media (prefers-reduced-motion: reduce) { .live-dot { animation: none; } }
 
-/* An agent at work: its own sign moves (Claude's turns, the others breathe), the words shimmer and the
-   dots count. With reduced motion everything holds still. */
+/* An agent at work: its sign moves the way its harness says (gui/src/harnesses/catalogue.ts `working`),
+   the words shimmer and the dots count. With reduced motion everything holds still. */
 .agent-working-sign { display: inline-flex; flex: none; }
-.agent-working-sign[data-agent="claude"] { animation: agent-turn 3.2s cubic-bezier(0.45, 0, 0.55, 1) infinite; }
-.agent-working-sign:not([data-agent="claude"]) { animation: agent-breathe 1.8s ease-in-out infinite; }
+.agent-working-sign[data-motion="turn"] { animation: agent-turn 3.2s cubic-bezier(0.45, 0, 0.55, 1) infinite; }
+.agent-working-sign[data-motion="breathe"] { animation: agent-breathe 1.8s ease-in-out infinite; }
 .agent-working-words {
   background: linear-gradient(90deg, var(--muted-foreground) 0%, var(--muted-foreground) 35%, var(--foreground) 50%, var(--muted-foreground) 65%, var(--muted-foreground) 100%);
   background-size: 250% 100%;
@@ -264,7 +264,7 @@
 @keyframes agent-shimmer { from { background-position: 100% 0; } to { background-position: -150% 0; } }
 @keyframes agent-dots { 0% { content: ''; } 25% { content: '.'; } 50% { content: '..'; } 75% { content: '...'; } }
 @media (prefers-reduced-motion: reduce) {
-  .agent-working-sign, .agent-working-sign[data-agent], .agent-working-dots::after { animation: none; }
+  .agent-working-sign, .agent-working-sign[data-motion], .agent-working-dots::after { animation: none; }
   .agent-working-dots::after { content: '...'; }
   .agent-working-words { animation: none; background: none; color: var(--muted-foreground); }
 }

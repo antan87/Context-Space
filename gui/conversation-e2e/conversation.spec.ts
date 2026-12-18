@@ -791,7 +791,7 @@ test('while the agent works, the status line explains queuing and Enter queues t
   await expect(workingStatus).toHaveCount(1);
   // The agent's sign moves and a clock counts the turn; the sentence stays for screen readers.
   await expect(workingStatus).toHaveText(/^Claude is working\d+s\. Write your next message now: Queue sends it after this turn\. Press Stop to interrupt\.$/);
-  const sign = workingStatus.locator('.agent-working-sign[data-agent="claude"]');
+  const sign = workingStatus.locator('.agent-working-sign[data-motion="turn"]');
   await expect(sign).toHaveCSS('animation-name', 'agent-turn');
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect(sign).toHaveCSS('animation-name', 'none');
