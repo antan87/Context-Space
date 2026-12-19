@@ -119,6 +119,23 @@ export function olderWorkspacesWithChanges<T extends Pick<Feature, 'branchName'>
   });
 }
 
+/**
+ * Workspaces outside the shown Home cards where plan questions wait. Home lists no questions, so without this a
+ * question in an older workspace would show nowhere on Home.
+ */
+export function olderWorkspacesWaiting<T extends Pick<Feature, 'branchName'>>(
+  workspaces: readonly T[],
+  shown: readonly Pick<Feature, 'branchName'>[],
+  questionsOf: (workspace: T) => number,
+): Array<{ workspace: T; questions: number }> {
+  const shownBranches = new Set(shown.map((workspace) => workspace.branchName));
+  return workspaces.flatMap((workspace) => {
+    if (shownBranches.has(workspace.branchName)) return [];
+    const questions = questionsOf(workspace);
+    return questions > 0 ? [{ workspace, questions }] : [];
+  });
+}
+
 export function workspaceCardActionLabel({ chatWaits, live, visited }: {
   chatWaits?: boolean;
   live?: LiveSessions;

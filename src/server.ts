@@ -14,6 +14,7 @@ import { registerQuestionsRoutes } from './http/questions-routes.js';
 import { registerViewRoutes } from './http/view-routes.js';
 import { registerBoardRoutes } from './http/board-routes.js';
 import { registerNeedsYouRoute } from './http/needs-you-routes.js';
+import { workspaceNeeds } from './core/needs-you.js';
 import { registerMcpRoutes } from './http/mcp-routes.js';
 import { registerConversationRoutes } from './http/conversation-routes.js';
 import { Conversations } from './agent/conversations.js';
@@ -235,7 +236,10 @@ const guiPath = path.join(__dirname, 'gui');
 export const app = new Hono();
 
 const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app });
-const conversations = new Conversations(undefined, undefined, () => path.join(getConfigDir(), 'conversations'));
+// The chat reminds the agent of the plan's open questions, so an answer given in the chat closes them.
+const conversations = new Conversations(undefined, undefined, () => path.join(getConfigDir(), 'conversations'),
+  // Only a plan in the workspace database takes the answer op; a workspace still on PLAN.md is not reminded.
+  (cwd) => workspaceNeeds('', cwd).then(({ questions }) => questions.filter(({ dbId }) => dbId).map(({ id, title }) => ({ id, title }))));
 
 function hasTrustedLocalOrigin(origin: string | undefined): boolean {
   if (!origin) return false;

@@ -939,7 +939,8 @@ export class AcpCliAdapter extends EventEmitter {
     return activity;
   }
 
-  public async send(data: string): Promise<void> {
+  /** `notes` go to the agent as extra text after the message, such as the plan's open questions; the person never wrote them. */
+  public async send(data: string, notes: readonly string[] = []): Promise<void> {
     if (this.currentTurn || this.stopped || !data) return;
     const turn = {};
     this.currentTurn = turn;
@@ -958,7 +959,7 @@ export class AcpCliAdapter extends EventEmitter {
       this.activities.clear();
       const result = await connection.prompt({
         sessionId: this.sessionId,
-        prompt: [{ type: 'text', text: data }],
+        prompt: [{ type: 'text', text: data }, ...notes.map((text) => ({ type: 'text' as const, text }))],
       });
       if (replaced()) return;
 

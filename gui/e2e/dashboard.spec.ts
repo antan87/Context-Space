@@ -53,9 +53,10 @@ test.describe('Overview workspace cards', () => {
     await expect(page.getByRole('heading', { name: 'Good afternoon', exact: true })).toBeVisible();
     await expect(page.getByText('Your workspaces, most recent first.')).toBeVisible();
     const cards = page.getByRole('region', { name: 'Workspaces', exact: true });
-    const questions = page.getByRole('region', { name: 'Questions for you', exact: true });
     const finished = page.getByRole('region', { name: 'Finished lately', exact: true });
     await expect(page.getByRole('region', { name: 'Changes to review' })).toHaveCount(0);
+    // Owner, 18 Dec: Home lists no questions to answer; the card says how many wait.
+    await expect(page.getByRole('region', { name: 'Questions for you', exact: true })).toHaveCount(0);
     await expect(cards.getByRole('heading')).toHaveText(['Workspace 0', title, 'Workspace 7', 'Workspace 6', 'Workspace 5', 'Workspace 4']);
     // The full sidebar and Home share plan data. StrictMode can cancel and restart the first read.
     await expect.poll(() => planRequests.includes('work-0')).toBe(true);
@@ -84,7 +85,6 @@ test.describe('Overview workspace cards', () => {
     })).toBe(true);
     await expect(cards.getByRole('article').nth(1)).toContainText('Last opened yesterday');
     await expect(firstLink).toHaveAttribute('href', '#/workspaces/work-0/board?area=billing');
-    await expect(questions.getByRole('group', { name: 'Export refunds?' })).toContainText('Workspace 0');
     // The left bar says the same as the card: a plan question that holds up work, with no AI asking in a chat.
     await expect(first).toContainText('Waiting for you · 1 question');
     await openAllWork(page);
@@ -92,18 +92,14 @@ test.describe('Overview workspace cards', () => {
     await expect(recentRows.filter({ hasText: 'Workspace 0' })).toContainText('Waiting for you · 1 question');
     await expect(recentRows.filter({ hasText: title })).not.toContainText('question');
     await closeAllWork(page);
-    const [cardBox, firstBox, otherBox, questionsBox, finishedBox] = await Promise.all([
-      cards.boundingBox(), first.boundingBox(), cards.getByRole('article').nth(1).boundingBox(), questions.boundingBox(), finished.boundingBox(),
+    const [cardBox, firstBox, otherBox, finishedBox] = await Promise.all([
+      cards.boundingBox(), first.boundingBox(), cards.getByRole('article').nth(1).boundingBox(), finished.boundingBox(),
     ]);
-    // Urgent Questions promote above the Workspaces grid; Finished lately sits full-width below the grid.
-    expect(questionsBox!.y + questionsBox!.height).toBeLessThanOrEqual(cardBox!.y + 1);
+    // Finished lately sits full-width below the grid.
     expect(finishedBox!.y).toBeGreaterThanOrEqual(cardBox!.y + cardBox!.height - 1);
-    expect(Math.abs(finishedBox!.width - questionsBox!.width)).toBeLessThanOrEqual(4);
     expect(Math.abs(firstBox!.width - otherBox!.width)).toBeLessThanOrEqual(2);
     await page.getByRole('button', { name: 'New workspace' }).focus();
-    // Tab steps through the promoted Questions panel first, then reaches the workspace cards in order.
-    await page.keyboard.press('Tab');
-    await expect(questions.getByRole('link', { name: 'Workspace 0', exact: true })).toBeFocused();
+    // Tab reaches the workspace cards in order.
     let reachedFirstCard = false;
     for (let stepCount = 0; stepCount < 8; stepCount += 1) {
       await page.keyboard.press('Tab');
@@ -190,7 +186,6 @@ test.describe('Overview workspace cards', () => {
       await expect(loading).toContainText('Prepare a useful overview');
       await expect(loading.getByRole('status', { name: 'Loading plan' })).toBeVisible();
       await expect(cardFor('Workspace 5')).toContainText('No plan yet');
-      await expect(page.getByRole('region', { name: 'Questions for you' })).toContainText('No questions waiting right now.');
       finishPlan();
       await expect(loading).toContainText('0 of 1 step');
       await expect(loading).toContainText('Next up: Confirm the results');
@@ -308,7 +303,7 @@ test.describe('Redesigned ContextSpace shell', () => {
     },
   });
 
-  test('ov1: keeps workspace attribution, question actions, finished work and changes to review', async ({ page }) => {
+  test('ov1: keeps workspace attribution, the question count, finished work and changes to review', async ({ page }) => {
     const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
     const asked: string[] = [];
     const answered: unknown[] = [];
@@ -335,29 +330,7 @@ test.describe('Redesigned ContextSpace shell', () => {
 
     await expect(page.getByRole('heading', { name: /^Good (morning|afternoon|evening)$/ })).toBeVisible();
     await expect.poll(() => asked).toContain('feature-x');
-    const needs = page.getByRole('region', { name: 'Questions for you' });
-    await expect(needs.getByRole('heading', { level: 2 })).toHaveText('Questions for you');
-    await expect(needs.getByRole('link', { name: 'feature-x', exact: true })).toHaveAttribute('href', '#/workspaces/feature-x/board');
-    const chat = needs.getByRole('link', { name: /Which branch should I target\?/ });
-    await expect(chat).toContainText('Claude asked in the chat 2 min ago');
-    // The AI waits in the chat, so its question opens the chat, not the Board.
-    await expect(chat).toHaveAttribute('href', '#/workspaces/feature-x/chat');
-    // A question that holds up work is answered where it is shown, its text formatted, with the answers the AI suggests.
-    const question = needs.getByRole('group', { name: 'Should archived reports be exported?' });
-    await expect(question).toContainText('Codex asked 30 min ago');
-    await expect(question).toContainText('Holds up CSV export endpoint');
-    await expect(question.locator('strong')).toHaveText('archived');
-    await expect(question).toContainText('Archived reports are a third of the rows.');
-    await expect(question).not.toContainText('Suggested answers:');
-    await expect(question).toContainText('feature-x');
-    await expect(question.getByRole('link', { name: 'Open on the board' })).toHaveAttribute('href', '#/workspaces/feature-x/board');
-    // A question nothing waits for is folded away and not counted.
-    const aside = needs.getByText('1 question nothing waits for');
-    await expect(aside).toBeVisible();
-    await expect(needs.getByRole('group', { name: 'Keep the old PDF export?' })).toBeHidden();
-    await aside.click();
-    await expect(needs.getByRole('group', { name: 'Keep the old PDF export?' })).toContainText('feature-x · Claude asked');
-    await expect(needs.getByRole('link', { name: /CSV export endpoint.*Its check failed/ })).toHaveAttribute('href', '#/workspaces/feature-x/board');
+    await expect(page.getByRole('region', { name: 'Questions for you' })).toHaveCount(0);
     await expect(page.getByRole('region', { name: 'Finished lately' })).toContainText('Claude finished “Database query for report rows”: Tests pass');
 
     await expect(page.getByRole('region', { name: 'Changes to review' })).toHaveCount(0);
@@ -376,92 +349,9 @@ test.describe('Redesigned ContextSpace shell', () => {
     await expect(page.getByRole('button', { name: /Open workspace/ })).toHaveCount(0);
     await expect(page.getByText('Assistant launchers')).toHaveCount(0);
 
-    await question.getByRole('button', { name: 'Yes, all of them' }).click();
-    const box = question.getByRole('textbox', { name: 'Your answer to Should archived reports be exported?' });
-    await expect(box).toHaveValue('Yes, all of them');
-    await expect(box).toBeFocused();
-    await question.getByRole('button', { name: 'Answer' }).click();
-    await expect.poll(() => answered).toEqual([{ change: { type: 'answer', key: 'Q1', answer: 'Yes, all of them', expected: 'Should **archived** reports be exported?' } }]);
-    await expect(question).toHaveCount(0);
-    await expect(chat).toBeVisible();
-    await expect(needs.getByRole('link', { name: /CSV export endpoint.*Its check failed/ })).toBeVisible();
     await reviewLink.click();
     await expect(page.getByRole('region', { name: 'Review', exact: true })).toBeVisible();
     await expect(page).toHaveURL(/#\/workspaces\/feature-x\/board/);
-  });
-
-  test('ov1: shows empty questions and offers another try when they cannot be read', async ({ page }) => {
-    let fail = true;
-    await page.route('**/api/needs-you?*', (route) => fail ? route.fulfill({ status: 500, json: { error: 'boom' } }) : route.fulfill({ json: { workspaces: [] } }));
-    await page.goto('/');
-    const needs = page.getByRole('region', { name: 'Questions for you' });
-    await expect(needs.getByRole('alert')).toContainText('Could not read the questions.', { timeout: 15_000 });
-    fail = false;
-    await needs.getByRole('button', { name: 'Try again' }).click();
-    await expect(needs).toContainText('No questions waiting right now.');
-  });
-
-  test('ov1: calm question card with a long Holds up label never clips the question and keeps half-typed answers across polls', async ({ page }) => {
-    await page.clock.install();
-    const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
-    const longHoldsUp = 'Verify cross-platform checkout settlement reconciliation and multi-currency ledger export before external beta launch ' + 'LedgerSettlement'.repeat(20);
-    const longQuestion = 'Should archived invoice settlement rows remain immutable when a downstream currency rate adjustment arrives after month-end close, or should we generate a compensating entry?';
-    const longOption = 'Export every archived report, keep the original identifiers, and publish the corrected results in a separate reconciliation file';
-    let holder = longHoldsUp;
-    await page.route('**/api/needs-you?*', (route) => {
-      return route.fulfill({ json: { workspaces: [{
-        workspaceId: 'feature-x',
-        questions: [{
-          id: 'Q-LONG',
-          title: longQuestion,
-          holdsUp: [holder],
-          detail: `Suggested answers: Keep immutable · ${longOption}`,
-          askedBy: 'codex',
-          at: minutesAgo(12),
-        }],
-        proposals: [],
-        failedChecks: [],
-        closedByAi: [],
-      }] } });
-    });
-
-    for (const [width, height] of [[1100, 700], [1280, 800], [1440, 900]] as const) {
-      await page.setViewportSize({ width, height });
-      await page.goto('/');
-      const needs = page.getByRole('region', { name: 'Questions for you' });
-      const card = needs.getByRole('group', { name: longQuestion });
-      await expect(card).toBeVisible();
-      const holdsUp = card.getByText(`Holds up ${longHoldsUp}`);
-      await expect(holdsUp).toBeVisible();
-      // Neither the Holds up chip nor the question text is clipped horizontally or vertically
-      const chipMetrics = await holdsUp.evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth, sh: el.scrollHeight, ch: el.clientHeight }));
-      expect(chipMetrics.sw, `chip width at ${width}x${height}`).toBeLessThanOrEqual(chipMetrics.cw + 1);
-      expect(chipMetrics.sh, `chip height at ${width}x${height}`).toBeLessThanOrEqual(chipMetrics.ch + 1);
-
-      const questionEl = card.locator('p').filter({ hasText: longQuestion });
-      const qMetrics = await questionEl.evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth, sh: el.scrollHeight, ch: el.clientHeight }));
-      expect(qMetrics.sw, `question width at ${width}x${height}`).toBeLessThanOrEqual(qMetrics.cw + 1);
-      expect(qMetrics.sh, `question height at ${width}x${height}`).toBeLessThanOrEqual(qMetrics.ch + 1);
-      const [chipBox, cardBox] = await Promise.all([holdsUp.boundingBox(), card.boundingBox()]);
-      expect(chipBox!.x + chipBox!.width, `chip stays inside the card at ${width}x${height}`).toBeLessThanOrEqual(cardBox!.x + cardBox!.width);
-      // A sentence-long suggested answer wraps inside the card instead of running into the next column.
-      const optionBox = await card.getByRole('button', { name: longOption }).boundingBox();
-      expect(optionBox!.x + optionBox!.width, `suggested answer stays inside the card at ${width}x${height}`).toBeLessThanOrEqual(cardBox!.x + cardBox!.width);
-      await expect(card).toHaveClass(/border-l-info-foreground/);
-      await expect(holdsUp).toHaveClass(/text-info-foreground/);
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
-    }
-
-    // Half-typed answer survives a poll/refetch of /api/needs-you
-    const card = page.getByRole('region', { name: 'Questions for you' }).getByRole('group', { name: longQuestion });
-    const box = card.getByRole('textbox', { name: `Your answer to ${longQuestion}` });
-    await box.fill('Half-typed answer still in progress');
-    await expect(box).toBeFocused();
-    holder = 'Revised checkpoint';
-    await page.clock.fastForward(31_000);
-    await expect(card.getByText('Holds up Revised checkpoint')).toBeVisible();
-    await expect(box).toHaveValue('Half-typed answer still in progress');
-    await expect(box).toBeFocused();
   });
 
   test('navigates to the workspaces master-detail and opens a workspace via deep link', async ({ page }) => {
@@ -559,7 +449,7 @@ test.describe('Narrow-screen navigation', () => {
 
   test('opens, restores keyboard focus, and closes after selecting a workspace', async ({ page }) => {
     await page.goto('/');
-    await expect(page.getByRole('heading', { name: 'Questions for you' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /^Good (morning|afternoon|evening)$/ })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     const trigger = page.getByRole('button', { name: 'All work', exact: true });
     await trigger.click();

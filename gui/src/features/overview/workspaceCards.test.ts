@@ -4,6 +4,7 @@ import type { WorkspacePlaces } from '../workspace-shell/workspacePlaces.js';
 import { workspacePlanProgress } from '../plan/planLabels.js';
 import {
   lastOpenedText,
+  olderWorkspacesWaiting,
   olderWorkspacesWithChanges,
   overviewGreeting,
   overviewWorkspaces,
@@ -215,6 +216,14 @@ describe('workspace card recency, repo count, and file review status', () => {
     };
     expect(olderWorkspacesWithChanges(all, shown, statuses)).toEqual([
       { workspace: { branchName: 'ws-7' }, changedFiles: 9 },
+    ]);
+  });
+
+  it('lists the older unshown workspaces where questions wait, with how many, never a shown card', () => {
+    const all = Array.from({ length: 8 }, (_, index) => ({ branchName: `ws-${index}` }));
+    const counts: Record<string, number> = { 'ws-1': 2, 'ws-6': 0, 'ws-7': 3 };
+    expect(olderWorkspacesWaiting(all, all.slice(0, 6), ({ branchName }) => counts[branchName] ?? 0)).toEqual([
+      { workspace: { branchName: 'ws-7' }, questions: 3 },
     ]);
   });
 });

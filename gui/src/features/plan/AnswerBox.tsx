@@ -1,9 +1,15 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { chipClass } from '../../design/index.js';
+import { CircleSlash, MessageSquareText } from 'lucide-react';
+import { chipClass, IconButton } from '../../design/index.js';
 import { cn } from '../../lib/utils.js';
 import { Button } from '../../components/ui/button.js';
 import { Textarea } from '../../components/ui/textarea.js';
 import { suggestedAnswers } from './planView.js';
+
+/** What the plan records when a question was answered in a conversation, so it stops waiting here. */
+export const ANSWERED_IN_CHAT = 'Answered in the chat.';
+/** What the plan records when a question no longer matters. */
+export const NOT_NEEDED = 'Not needed any more.';
 
 export interface AnswerDraftFocus {
   key: string;
@@ -52,6 +58,8 @@ export function AnswerBox({
 }: AnswerBoxProps) {
   const [localAnswer, setLocalAnswer] = useState('');
   const [sending, setSending] = useState(false);
+  // A save that came back refused, shown here when the caller shows no error of its own (the progress panel).
+  const [failed, setFailed] = useState(false);
   const form = useRef<HTMLFormElement>(null);
   const controlled = value !== undefined && onValueChange !== undefined;
   const answer = controlled ? value : localAnswer;
@@ -90,12 +98,23 @@ export function AnswerBox({
   }, [draftKey, focusedDraftRef, onReveal]);
 
   const options = suggestedAnswers(detail);
+  const close = (text: string) => {
+    if (busy || sending) return;
+    setSending(true);
+    setFailed(false);
+    void onAnswer(text).then((ok) => {
+      setSending(false);
+      setFailed(!ok);
+    });
+  };
   const submit = () => {
     const text = answer.trim();
     if (!text || busy || sending) return;
     setSending(true);
+    setFailed(false);
     void onAnswer(text).then((ok) => {
       setSending(false);
+      setFailed(!ok);
       if (ok) {
         setAnswer('');
         if (draftKey && focusedDraftRef?.current?.key === draftKey) focusedDraftRef.current = null;
@@ -133,7 +152,12 @@ export function AnswerBox({
         onKeyDown={(event) => { if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); submit(); } }}
       />
       <Button type="submit" size="xs" className="text-xs" disabled={busy || sending || !answer.trim()}>{sending ? 'Saving…' : 'Answer'}</Button>
+      {/* Answered elsewhere, or moot: closed in one click instead of waiting here for ever. */}
+      <IconButton type="button" label="Answered in the chat: close it" icon={<MessageSquareText aria-hidden />}
+        disabled={busy || sending} onClick={() => close(ANSWERED_IN_CHAT)} />
+      <IconButton type="button" label="Not needed any more: close it" icon={<CircleSlash aria-hidden />}
+        disabled={busy || sending} onClick={() => close(NOT_NEEDED)} />
     </form>
-    {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+    {(error || failed) && <p role="alert" className="text-xs text-destructive">{error || 'Not saved in the plan. Try again.'}</p>}
   </>;
 }

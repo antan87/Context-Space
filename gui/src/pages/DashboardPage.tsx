@@ -1,16 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { FileDiff, FolderGit2, Plus, RefreshCw } from 'lucide-react';
+import { CircleHelp, FileDiff, FolderGit2, Plus, RefreshCw } from 'lucide-react';
 import type { Feature, WorkspaceStatus } from '../types.js';
 import { Button, Spinner } from '../design/index.js';
 import { cn } from '../lib/utils.js';
 import type { WorktreeTitleOverride } from '../features/worktrees/worktreeStore.js';
 import { HOME_LABEL } from '../features/workspace-shell/destinations.js';
-import { FinishedLatelyOverview, QuestionsOverview, type QuestionDraftState } from '../features/overview/NeedsYouOverview.js';
-import type { AnswerDraftFocus } from '../features/plan/AnswerBox.js';
-import { summarizeNeeds, useNeedsYou, useWorkspaceQuestionStatus } from '../features/overview/needsYou.js';
+import { FinishedLatelyOverview } from '../features/overview/NeedsYouOverview.js';
+import { useNeedsYou, useWorkspaceQuestionStatus } from '../features/overview/needsYou.js';
 import { WorkspaceCard } from '../features/overview/WorkspaceCard.js';
-import { olderWorkspacesWithChanges, overviewGreeting, overviewWorkspaces } from '../features/overview/workspaceCards.js';
+import { olderWorkspacesWaiting, olderWorkspacesWithChanges, overviewGreeting, overviewWorkspaces } from '../features/overview/workspaceCards.js';
 import type { WorkspacePlaces } from '../features/workspace-shell/workspacePlaces.js';
 import { workspaceTitle } from '../features/overview/workspaceTitle.js';
 import { perfMarkOnce } from '../lib/perfMarks.js';
@@ -60,37 +59,18 @@ export function DashboardPage({
   const { openTabs } = useFloatingChat();
   const { assistants: live } = useLiveSessions();
   const recent = overviewWorkspaces(workspaces, places);
-  const olderWithChanges = olderWorkspacesWithChanges(workspaces, recent, workspaceStatuses);
+  const allOlderWithChanges = olderWorkspacesWithChanges(workspaces, recent, workspaceStatuses);
   const needs = useNeedsYou(workspaces.map((workspace) => workspace.branchName));
-  const { hasUrgent } = summarizeNeeds(needs.data?.workspaces ?? []);
   const questionsKnown = Boolean(needs.data) && !needs.isPending && !needs.isError && !needs.isPlaceholderData;
   const { open } = useChatAttention();
   const questionStatus = useWorkspaceQuestionStatus(needs.data?.workspaces, open);
-
-  // Keep in-progress question drafts, folded disclosure state, and textarea focus across polls that move Questions.
-  const [questionDrafts, setQuestionDrafts] = useState<Record<string, string>>({});
-  const [asideOpen, setAsideOpen] = useState(false);
-  const openAside = useCallback(() => setAsideOpen(true), []);
-  const focusedDraftRef = useRef<AnswerDraftFocus | null>(null);
-  const setDraft = useCallback((key: string, value: string) => {
-    setQuestionDrafts((prev) => {
-      if (!value) {
-        if (!(key in prev)) return prev;
-        const next = { ...prev };
-        delete next[key];
-        return next;
-      }
-      return prev[key] === value ? prev : { ...prev, [key]: value };
-    });
-  }, []);
-  const questionDraftState: QuestionDraftState = {
-    drafts: questionDrafts,
-    setDraft,
-    asideOpen,
-    setAsideOpen,
-    openAside,
-    focusedDraftRef,
-  };
+  const olderWaiting = questionsKnown
+    ? olderWorkspacesWaiting(workspaces, recent, (ws) => questionStatus(ws.branchName, ws.id).count)
+    : [];
+  // A workspace is listed once: where questions wait, with its files to review on the same row.
+  const waitingBranches = new Set(olderWaiting.map(({ workspace }) => workspace.branchName));
+  const olderWithChanges = allOlderWithChanges.filter(({ workspace }) => !waitingBranches.has(workspace.branchName));
+  const filesOf = new Map(allOlderWithChanges.map(({ workspace, changedFiles }) => [workspace.branchName, changedFiles]));
 
   return (
     <div className="mx-auto max-w-7xl @container space-y-4 px-1 pb-12 pt-1 animate-fade-in">
@@ -122,8 +102,6 @@ export function DashboardPage({
           </Button>
         </div>
       ) : <>
-        {hasUrgent && <QuestionsOverview query={needs} titles={titles} draftState={questionDraftState} />}
-
         <section
           aria-label="Workspaces"
           data-workspace-count={totalWorkspaceCount}
@@ -166,6 +144,33 @@ export function DashboardPage({
           </p>
         )}
 
+        {olderWaiting.length > 0 && (
+          <section aria-labelledby="older-waiting-heading" className="space-y-2 rounded-card border border-border bg-card px-4 py-2.5">
+            <h2 id="older-waiting-heading" className="text-xs font-medium text-muted-foreground">
+              {olderWaiting.length === 1 ? 'Older workspace waiting for you' : `${olderWaiting.length} older workspaces waiting for you`}
+            </h2>
+            <ul className="flex flex-wrap gap-2">
+              {olderWaiting.map(({ workspace: ws, questions }) => (
+                <li key={ws.id}>
+                  <Link
+                    to={`/workspaces/${encodeURIComponent(ws.branchName)}/chat`}
+                    className="inline-flex min-h-7 items-center gap-1.5 rounded-md border border-border px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                  >
+                    <CircleHelp aria-hidden="true" className="size-3.5 shrink-0 text-[var(--state-needs)]" />
+                    <span className="max-w-60 truncate" title={titleOf(ws)}>{titleOf(ws)}</span>
+                    <span aria-hidden="true">·</span>
+                    <span className="shrink-0 tabular-nums">{questions} {questions === 1 ? 'question' : 'questions'}</span>
+                    {filesOf.get(ws.branchName) ? <>
+                      <span aria-hidden="true">·</span>
+                      <span className="shrink-0 tabular-nums">{filesOf.get(ws.branchName)} {filesOf.get(ws.branchName) === 1 ? 'file' : 'files'} to review</span>
+                    </> : null}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
         {olderWithChanges.length > 0 && (
           <section aria-labelledby="older-review-heading" className="space-y-2 rounded-card border border-border bg-card px-4 py-2.5">
             <h2 id="older-review-heading" className="text-xs font-medium text-muted-foreground">
@@ -190,8 +195,6 @@ export function DashboardPage({
             </ul>
           </section>
         )}
-
-        {!hasUrgent && <QuestionsOverview query={needs} titles={titles} draftState={questionDraftState} />}
 
         <FinishedLatelyOverview query={needs} titles={titles} />
       </>}

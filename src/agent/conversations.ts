@@ -33,6 +33,54 @@ interface Conversation {
   settledQueueIds?: Set<string>;
   /** Send now stopped the turn: the queue goes on instead of pausing. */
   queueAfterStop?: boolean;
+  /** The plan questions this conversation's agent was already told about. */
+  remindedQuestions?: Set<string>;
+}
+
+/** An open plan question the agent is reminded of, so an answer given in the chat is recorded in the plan. */
+export interface OpenQuestion {
+  id: string;
+  title: string;
+}
+
+// The app's own envelope: a person who types the bare tag keeps their words on replay.
+const NOTE_START = '<contextspace-note source="contextspace-app">';
+const NOTE_END = '</contextspace-note>';
+const NOTE_WAIT_MS = 500;
+const MAX_REMINDED = 10;
+
+/**
+ * Owner, 18 Dec: questions answered in the chat "just lay there". The agent only closes a plan question when it
+ * records the answer, so the first message after a question opens carries it, once per conversation.
+ */
+export function openQuestionsNote(questions: readonly OpenQuestion[]): string {
+  // A title can't carry the envelope's own tags, or the replay would cut at the wrong place.
+  const lines = questions.slice(0, MAX_REMINDED).map(({ id, title }) =>
+    `- [${id}] ${title.replace(/<(\/?)contextspace-note/gi, '‹$1contextspace-note').replace(/\s+/g, ' ').trim().slice(0, 240)}`);
+  return [
+    NOTE_START,
+    'Added by ContextSpace, not written by the person: these questions in this workspace\'s plan wait for their answer.',
+    ...lines,
+    'If the message above answers one, read the plan first: if that question is still open, record the answer before you go on (change_plan or `ctxspace plan apply`, op "answer", in the person\'s words). Leave a question that was closed meanwhile, and leave the others.',
+    NOTE_END,
+  ].join('\n');
+}
+
+/**
+ * A replayed message shows as the person wrote it. Every note in the app's own envelope is cut, also one still
+ * arriving at the end, and also when the agent replays two turns as one; a bare tag the person typed stays.
+ */
+export function withoutNotes(text: string): string {
+  let shown = '';
+  let rest = text;
+  for (let at = rest.indexOf(NOTE_START); at >= 0; at = rest.indexOf(NOTE_START)) {
+    shown += rest.slice(0, at).replace(/\n+$/, '');
+    const end = rest.indexOf(NOTE_END, at);
+    if (end < 0) return shown;
+    rest = rest.slice(end + NOTE_END.length).replace(/^\n+/, '');
+    if (rest) shown += '\n\n';
+  }
+  return shown + rest;
 }
 
 const MAX_QUEUED = 10;
@@ -64,7 +112,25 @@ export class Conversations {
     private readonly makeAdapter: (agent: ConversationAgent) => AcpCliAdapter | Promise<AcpCliAdapter> = prepareConversationAdapter,
     private readonly cancelTimeout = CANCEL_TIMEOUT,
     private readonly recordsDir?: () => string,
+    private readonly openQuestions?: (cwd: string) => Promise<readonly OpenQuestion[]>,
   ) {}
+
+  /**
+   * The open plan questions this conversation's agent has not been told about yet, as a note; none on failure. The
+   * caller marks `ids` as told only once the note is really sent, so a stopped turn leaves them for the next message.
+   */
+  private async questionNote(cwd: string, session: Conversation): Promise<{ notes: string[]; ids: string[] }> {
+    if (!this.openQuestions) return { notes: [], ids: [] };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const questions = await Promise.race([
+      this.openQuestions(cwd).catch(() => []),
+      new Promise<readonly OpenQuestion[]>((resolve) => { timer = setTimeout(() => resolve([]), NOTE_WAIT_MS); }),
+    ]).finally(() => clearTimeout(timer));
+    const reminded = session.remindedQuestions ?? new Set<string>();
+    const fresh = questions.filter(({ id }) => !reminded.has(id)).slice(0, MAX_REMINDED);
+    if (!fresh.length) return { notes: [], ids: [] };
+    return { notes: [openQuestionsNote(fresh)], ids: fresh.map(({ id }) => id) };
+  }
 
   get(cwd: string): ConversationSnapshot | null {
     const live = this.sessions.get(cwd)?.snapshot;
@@ -314,6 +380,8 @@ export class Conversations {
       adapter.on('idle', () => activities.clear());
       // A loaded session replays its turns before the conversation is ready. They become entries as they were.
       const replayed = new Map<string, number>();
+      // What the agent replays for each user entry, the app's note included; the entry shows it without the note.
+      const replayedUser = new Map<number, string>();
       adapter.on('history', (entry: AcpHistoryEntry) => {
         if (!session.canReceive || view.status !== 'starting' || entry.role === 'thought') return;
         if (entry.role === 'activity') {
@@ -325,6 +393,13 @@ export class Conversations {
           const last = view.entries.at(-1);
           if (last?.kind === entry.role) last.text += entry.text;
           else view.entries.push({ kind: entry.role, text: entry.text });
+          const index = view.entries.length - 1;
+          const current = view.entries[index];
+          if (entry.role === 'user' && current?.kind === 'user') {
+            const raw = (last === current ? replayedUser.get(index) ?? '' : '') + entry.text;
+            replayedUser.set(index, raw);
+            current.text = withoutNotes(raw);
+          }
         }
         notify();
       });
@@ -387,7 +462,17 @@ export class Conversations {
     let completed = false;
     const markCompleted = () => { completed = true; };
     adapter.on('reply_complete', markCompleted);
-    session.turn = adapter.send(text).catch((error: unknown) => {
+    const turnId = view.turnId;
+    // A slash command must reach the agent as it is; anything after it could change what it does.
+    const sent = !this.openQuestions || text.trimStart().startsWith('/') ? adapter.send(text)
+      : this.questionNote(cwd, session).then(({ notes, ids }) => {
+        // Stopped while the questions were read: nothing was sent, so nothing is cancelled and nothing was told.
+        if (view.status !== 'working' || view.turnId !== turnId) return;
+        const reminded = session.remindedQuestions ??= new Set();
+        for (const id of ids) reminded.add(id);
+        return adapter.send(text, notes);
+      });
+    session.turn = sent.catch((error: unknown) => {
       failed = true;
       throw error;
     }).finally(() => {

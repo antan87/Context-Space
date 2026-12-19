@@ -55,6 +55,10 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
     // Only the past session has a history to replay; any other load answers the way it always did.
     if (params.sessionId !== PAST_SESSION) return profile ? { modes: modes() } : {};
     await update(client, { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'Where is the CSV export?' } });
+    // The app's note travels with the message and comes back in the replay; the conversation must not show it.
+    // It may arrive in pieces: no piece of it shows while the rest is on its way.
+    await update(client, { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: '\n\n<contextspace-note source="contextspace-app">\n- [s1] Ke' } });
+    await update(client, { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'ep drafts?\n</contextspace-note>' } });
     await update(client, { sessionUpdate: 'tool_call', toolCallId: 'past-read', title: 'Read src/export.ts', kind: 'read', status: 'completed' });
     await update(client, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'It is in src/export.ts.' } });
     if (!profile) return {};
@@ -121,6 +125,11 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
     if (profile) {
       cancelled = false;
       const prompt = params.prompt[0]?.text;
+      if (prompt?.startsWith('Show the notes') || prompt === '/notes') {
+        const notes = params.prompt.slice(1).map((block) => block.text ?? '');
+        await reply(client, notes.length ? `Notes: ${notes.join(' | ')}` : 'No notes.');
+        return { stopReason: 'end_turn' };
+      }
       if (profile.quotaReply && (prompt === 'Report quota' || prompt === 'Discuss quota')) {
         await reply(client, profile.quotaReply.slice(0, 11));
         await wait(100);
