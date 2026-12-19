@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { CircleHelp, FileDiff, FolderGit2, Plus, RefreshCw } from 'lucide-react';
+import { FileDiff, FolderGit2, Plus, RefreshCw } from 'lucide-react';
 import type { Feature, WorkspaceStatus } from '../types.js';
 import { Button, Spinner } from '../design/index.js';
 import { cn } from '../lib/utils.js';
@@ -9,7 +9,7 @@ import { HOME_LABEL } from '../features/workspace-shell/destinations.js';
 import { FinishedLatelyOverview } from '../features/overview/NeedsYouOverview.js';
 import { useNeedsYou, useWorkspaceQuestionStatus } from '../features/overview/needsYou.js';
 import { WorkspaceCard } from '../features/overview/WorkspaceCard.js';
-import { olderWorkspacesWaiting, olderWorkspacesWithChanges, overviewGreeting, overviewWorkspaces } from '../features/overview/workspaceCards.js';
+import { olderWorkspacesWithChanges, overviewGreeting, overviewWorkspaces } from '../features/overview/workspaceCards.js';
 import type { WorkspacePlaces } from '../features/workspace-shell/workspacePlaces.js';
 import { workspaceTitle } from '../features/overview/workspaceTitle.js';
 import { perfMarkOnce } from '../lib/perfMarks.js';
@@ -59,18 +59,12 @@ export function DashboardPage({
   const { openTabs } = useFloatingChat();
   const { assistants: live } = useLiveSessions();
   const recent = overviewWorkspaces(workspaces, places);
-  const allOlderWithChanges = olderWorkspacesWithChanges(workspaces, recent, workspaceStatuses);
+  const olderWithChanges = olderWorkspacesWithChanges(workspaces, recent, workspaceStatuses);
+  // Home lists no questions (owner, 19 Dec): a card only says "Waiting for you" while an AI waits in its chat
   const needs = useNeedsYou(workspaces.map((workspace) => workspace.branchName));
-  const questionsKnown = Boolean(needs.data) && !needs.isPending && !needs.isError && !needs.isPlaceholderData;
+  const waitingKnown = Boolean(needs.data) && !needs.isPending && !needs.isError && !needs.isPlaceholderData;
   const { open } = useChatAttention();
   const questionStatus = useWorkspaceQuestionStatus(needs.data?.workspaces, open);
-  const olderWaiting = questionsKnown
-    ? olderWorkspacesWaiting(workspaces, recent, (ws) => questionStatus(ws.branchName, ws.id).count)
-    : [];
-  // A workspace is listed once: where questions wait, with its files to review on the same row.
-  const waitingBranches = new Set(olderWaiting.map(({ workspace }) => workspace.branchName));
-  const olderWithChanges = allOlderWithChanges.filter(({ workspace }) => !waitingBranches.has(workspace.branchName));
-  const filesOf = new Map(allOlderWithChanges.map(({ workspace, changedFiles }) => [workspace.branchName, changedFiles]));
 
   return (
     <div className="mx-auto max-w-7xl @container space-y-4 px-1 pb-12 pt-1 animate-fade-in">
@@ -108,7 +102,7 @@ export function DashboardPage({
           className={cn('grid gap-3 @2xl:grid-cols-2', recent.length >= 5 && '@5xl:grid-cols-3')}
         >
           {recent.map((workspace) => {
-            const { count, inChat, question } = questionStatus(workspace.branchName, workspace.id);
+            const { inChat } = questionStatus(workspace.branchName, workspace.id);
             return (
               <WorkspaceCard
                 key={workspace.id}
@@ -119,10 +113,8 @@ export function DashboardPage({
                 now={now}
                 live={live.get(workspace.branchName) ?? live.get(workspace.id)}
                 chatOpen={openTabs.includes(workspace.branchName) || openTabs.includes(workspace.id)}
-                questions={count}
-                questionsKnown={questionsKnown}
-                question={question}
                 chatWaits={inChat}
+                waitingKnown={waitingKnown}
                 status={workspaceStatuses[workspace.branchName]}
                 statusesComplete={statusesComplete}
                 statusesError={statusesError}
@@ -142,33 +134,6 @@ export function DashboardPage({
           <p role="status" className="px-1 text-xs text-muted-foreground">
             Checking {checkedWorkspaceCount} of {workspaces.length} workspaces…
           </p>
-        )}
-
-        {olderWaiting.length > 0 && (
-          <section aria-labelledby="older-waiting-heading" className="space-y-2 rounded-card border border-border bg-card px-4 py-2.5">
-            <h2 id="older-waiting-heading" className="text-xs font-medium text-muted-foreground">
-              {olderWaiting.length === 1 ? 'Older workspace waiting for you' : `${olderWaiting.length} older workspaces waiting for you`}
-            </h2>
-            <ul className="flex flex-wrap gap-2">
-              {olderWaiting.map(({ workspace: ws, questions }) => (
-                <li key={ws.id}>
-                  <Link
-                    to={`/workspaces/${encodeURIComponent(ws.branchName)}/chat`}
-                    className="inline-flex min-h-7 items-center gap-1.5 rounded-md border border-border px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                  >
-                    <CircleHelp aria-hidden="true" className="size-3.5 shrink-0 text-[var(--state-needs)]" />
-                    <span className="max-w-60 truncate" title={titleOf(ws)}>{titleOf(ws)}</span>
-                    <span aria-hidden="true">·</span>
-                    <span className="shrink-0 tabular-nums">{questions} {questions === 1 ? 'question' : 'questions'}</span>
-                    {filesOf.get(ws.branchName) ? <>
-                      <span aria-hidden="true">·</span>
-                      <span className="shrink-0 tabular-nums">{filesOf.get(ws.branchName)} {filesOf.get(ws.branchName) === 1 ? 'file' : 'files'} to review</span>
-                    </> : null}
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </section>
         )}
 
         {olderWithChanges.length > 0 && (

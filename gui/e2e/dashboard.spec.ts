@@ -63,7 +63,8 @@ test.describe('Overview workspace cards', () => {
     expect(new Set(planRequests).size).toBeLessThan(items.length);
     const first = cards.getByRole('article').first();
     const firstLink = first.getByRole('link').first();
-    await expect.soft(firstLink).toHaveAccessibleName('Workspace 0, Waiting for you · 1 question, 2 of 2 checkpoints done, 1 of 3 steps done, 1 question for you');
+    // Home lists no questions (owner, 19 Dec): a plan question with no AI asking in a chat leaves the card quiet
+    await expect.soft(firstLink).toHaveAccessibleName('Workspace 0, 2 of 2 checkpoints done, 1 of 3 steps done');
     const bar = first.getByRole('progressbar');
     await expect.soft(bar.locator('xpath=preceding-sibling::*[1]')).toHaveText('2 of 2 checkpoints done', { useInnerText: true });
     await expect(first.getByText('2 of 2 checkpoints done', { exact: true })).toBeVisible();
@@ -74,19 +75,11 @@ test.describe('Overview workspace cards', () => {
     await expect(first).toContainText('Track invoice exports');
     await expect(first).not.toContainText('This second line');
     await expect(first).toContainText('Back to: Board · Billing');
-    const waitingLabel = first.getByText('Waiting for you · 1 question', { exact: true });
-    expect(await waitingLabel.evaluate((el) => {
-      const probe = document.createElement('span');
-      probe.style.color = 'var(--state-needs)';
-      el.appendChild(probe);
-      const same = getComputedStyle(el).color === getComputedStyle(probe).color;
-      probe.remove();
-      return same;
-    })).toBe(true);
+    await expect(first).not.toContainText('Waiting for you');
+    await expect(first).not.toContainText('question');
     await expect(cards.getByRole('article').nth(1)).toContainText('Last opened yesterday');
     await expect(firstLink).toHaveAttribute('href', '#/workspaces/work-0/board?area=billing');
-    // The left bar says the same as the card: a plan question that holds up work, with no AI asking in a chat.
-    await expect(first).toContainText('Waiting for you · 1 question');
+    // All work, the full list, still counts the plan question that holds up work
     await openAllWork(page);
     const recentRows = page.getByRole('region', { name: 'Workspace list' }).getByRole('link');
     await expect(recentRows.filter({ hasText: 'Workspace 0' })).toContainText('Waiting for you · 1 question');
@@ -196,7 +189,7 @@ test.describe('Overview workspace cards', () => {
     }
   });
 
-  for (const [width, height] of [[1440, 900], [390, 844]] as const) test(`ov1: a chat question asked after the Overview opened is counted on the card and in the left bar together at ${width}px`, async ({ page }) => {
+  for (const [width, height] of [[1440, 900], [390, 844]] as const) test(`ov1: a chat question asked after the Overview opened turns the card to Waiting for you, and All work counts it, at ${width}px`, async ({ page }) => {
     // At phone width the left bar is a closed panel, not on the page: the Overview alone must still read again.
     const phone = width < 768;
     await page.setViewportSize({ width, height });
@@ -225,8 +218,10 @@ test.describe('Overview workspace cards', () => {
     const card = page.getByRole('region', { name: 'Workspaces', exact: true }).getByRole('article').filter({ has: page.getByRole('heading', { name: 'Workspace 0', exact: true }) });
     const cardLink = card.getByRole('link').first();
     const row = page.getByRole('region', { name: 'Workspace list' }).getByRole('link').filter({ hasText: 'Workspace 0' });
-    await expect(cardLink).toHaveAccessibleName(/, 1 question for you$/);
-    await expect(card).toContainText('Waiting for you · 1 question');
+    // Only a plan question: the card stays quiet, All work counts it
+    await expect(card).toContainText('Workspace 0');
+    await expect(card).not.toContainText('Waiting for you');
+    await expect(cardLink).not.toHaveAccessibleName(/question/);
     if (!phone) {
       await openAllWork(page);
       await expect(row).toContainText('Waiting for you · 1 question');
@@ -234,10 +229,11 @@ test.describe('Overview workspace cards', () => {
     }
     await expect.poll(() => needsReads).toBeGreaterThan(0);
 
-    // The AI asks while the page is open: both say two well before the half-minute read, never one each.
+    // The AI asks while the page is open: the card says Waiting for you well before the half-minute read, with no count or words
     asked = true;
-    await expect(cardLink).toHaveAccessibleName(/, 2 questions for you$/, { timeout: 12_000 });
-    await expect(card).toContainText('Waiting for you · 2 questions');
+    await expect(card).toContainText('Waiting for you', { timeout: 12_000 });
+    await expect(card).not.toContainText('question');
+    await expect(card).not.toContainText(chat.message);
     await expect(card).toContainText('Answer in the chat');
     await openAllWork(page);
     await expect(row).toContainText('Waiting for you · 2 questions');
@@ -271,13 +267,13 @@ test.describe('Overview workspace cards', () => {
     await page.goto('/#/overview');
     const card = page.getByRole('region', { name: 'Workspaces', exact: true }).getByRole('article').filter({ has: page.getByRole('heading', { name: 'Workspace 0', exact: true }) });
     const cardLink = card.getByRole('link').first();
-    await expect(cardLink).toHaveAccessibleName(/, 1 question for you$/);
+    await expect(cardLink).toHaveAccessibleName(/, Waiting for you(,|$)/);
     await expect.poll(() => attentionReads, { timeout: 8_000 }).toBeGreaterThan(1);
     await expect.poll(() => needsReads).toBeGreaterThan(1);
 
     // Answered in the chat: the card lets go well before the half-minute read, not after the earlier answer comes back.
     answered = true;
-    await expect(cardLink).not.toHaveAccessibleName(/question/, { timeout: 8_000 });
+    await expect(cardLink).not.toHaveAccessibleName(/Waiting for you/, { timeout: 8_000 });
     await expect(card).not.toContainText('Answer in the chat');
   });
 });
@@ -303,7 +299,7 @@ test.describe('Redesigned ContextSpace shell', () => {
     },
   });
 
-  test('ov1: keeps workspace attribution, the question count, finished work and changes to review', async ({ page }) => {
+  test('ov1: keeps workspace attribution, Waiting for you, finished work and changes to review', async ({ page }) => {
     const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
     const asked: string[] = [];
     const answered: unknown[] = [];
@@ -334,13 +330,14 @@ test.describe('Redesigned ContextSpace shell', () => {
     await expect(page.getByRole('region', { name: 'Finished lately' })).toContainText('Claude finished “Database query for report rows”: Tests pass');
 
     await expect(page.getByRole('region', { name: 'Changes to review' })).toHaveCount(0);
-    // The card counts what waits (the chat question and the question that holds up work, not the folded one),
+    // The card says Waiting for you without counting or quoting the questions,
     // merges the review link into the card footer, and opens the chat where the AI waits.
     const workspaceCard = page.getByRole('region', { name: 'Workspaces', exact: true }).getByRole('article');
     await expect(workspaceCard).toHaveCount(1);
     const primaryLink = workspaceCard.getByRole('link', { name: /^feature-x,/ });
     const reviewLink = workspaceCard.getByRole('link', { name: /3 files to review/ });
-    await expect(primaryLink).toHaveAccessibleName(/, 2 questions for you$/);
+    await expect(primaryLink).toHaveAccessibleName(/^feature-x, Waiting for you(,|$)/);
+    await expect(workspaceCard).not.toContainText('question');
     await expect(primaryLink).toHaveAttribute('href', '#/workspaces/feature-x/chat');
     await expect(workspaceCard).toContainText('Answer in the chat');
     await expect(reviewLink).toBeVisible();

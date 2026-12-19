@@ -11,7 +11,6 @@ import {
   type LiveStatusTone,
   workspaceCardActionLabel,
   workspaceCardPresentation,
-  workspaceChips,
   workspaceFilesStatus,
   workspaceRecency,
   workspaceRepoCountText,
@@ -43,10 +42,8 @@ export function WorkspaceCard({
   pathname,
   places,
   now,
-  questions,
-  questionsKnown = false,
-  question,
   chatWaits = false,
+  waitingKnown = false,
   live,
   chatOpen,
   status,
@@ -58,9 +55,8 @@ export function WorkspaceCard({
   pathname: string;
   places: WorkspacePlaces;
   now: number;
-  questions: number;
-  questionsKnown?: boolean;
-  question?: string;
+  /** The needs-you read has succeeded, so an empty answer means no AI waits: only then can the card say All done. */
+  waitingKnown?: boolean;
   live?: LiveSessions;
   chatOpen?: boolean;
   /** An AI waits in the workspace's chat for an answer: the card opens the chat, as the sidebar does. */
@@ -76,7 +72,6 @@ export function WorkspaceCard({
   const repoCount = workspaceRepoCountText(workspace.repos);
   const recency = workspaceRecency(place, workspace.createdAt, now);
   const filesStatus = workspaceFilesStatus(status, { statusesComplete, statusesError });
-  const chips = query.isPending ? [] : workspaceChips(questions);
   const rawBack = place && !chatWaits ? workspaceBackLabel(workspace, pathname, places) : undefined;
   const back = rawBack && rawBack !== 'Back to: Board' ? rawBack : undefined;
   const actionLabel = workspaceCardActionLabel({ chatWaits, live, visited: Boolean(place) });
@@ -85,9 +80,8 @@ export function WorkspaceCard({
     plan,
     planPending: query.isPending,
     planError: query.isError,
-    questions,
-    questionsKnown,
-    question,
+    chatWaits,
+    waitingKnown,
     live,
     chatOpen,
     filesStatus,
@@ -97,7 +91,6 @@ export function WorkspaceCard({
   const label = [
     title,
     ...presentation.accessibleSummary,
-    ...chips.map((chip) => chip.text),
   ].filter(Boolean).join(', ');
 
   const destination = chatWaits ? chatPath(workspace.branchName) : workspaceSwitchPath(workspace, pathname, places);
@@ -142,7 +135,6 @@ export function WorkspaceCard({
           {presentation.liveLine && (
             <p
               className={cn('flex min-w-0 items-center gap-1.5 text-sm font-medium', liveToneClass(presentation.liveLine.tone))}
-              title={question ? presentation.liveLine.fullText : undefined}
             >
               <LiveStatusDot tone={presentation.liveLine.tone} />
               <span className="min-w-0 truncate">{presentation.liveLine.text}</span>

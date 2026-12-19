@@ -4,13 +4,11 @@ import type { WorkspacePlaces } from '../workspace-shell/workspacePlaces.js';
 import { workspacePlanProgress } from '../plan/planLabels.js';
 import {
   lastOpenedText,
-  olderWorkspacesWaiting,
   olderWorkspacesWithChanges,
   overviewGreeting,
   overviewWorkspaces,
   workspaceCardActionLabel,
   workspaceCardPresentation,
-  workspaceChips,
   workspaceFilesStatus,
   workspaceHappening,
   workspaceRecency,
@@ -90,12 +88,6 @@ describe('workspace cards', () => {
       ] }],
       steps: [],
     })).toEqual({ word: 'Next up', label: 'Next up: Write the CSV', text: 'Write the CSV' });
-  });
-
-  it('keeps question chips without a second progress label', () => {
-    expect(workspaceChips(1)).toEqual([{ tone: 'info', text: '1 question for you' }]);
-    expect(workspaceChips(3)).toEqual([{ tone: 'info', text: '3 questions for you' }]);
-    expect(workspaceChips(0)).toEqual([]);
   });
 
   it('shows the remaining steps as secondary text even when every checkpoint is done', () => {
@@ -219,13 +211,6 @@ describe('workspace card recency, repo count, and file review status', () => {
     ]);
   });
 
-  it('lists the older unshown workspaces where questions wait, with how many, never a shown card', () => {
-    const all = Array.from({ length: 8 }, (_, index) => ({ branchName: `ws-${index}` }));
-    const counts: Record<string, number> = { 'ws-1': 2, 'ws-6': 0, 'ws-7': 3 };
-    expect(olderWorkspacesWaiting(all, all.slice(0, 6), ({ branchName }) => counts[branchName] ?? 0)).toEqual([
-      { workspace: { branchName: 'ws-7' }, questions: 3 },
-    ]);
-  });
 });
 
 describe('workspace card presentation (honest status and progress)', () => {
@@ -258,7 +243,6 @@ describe('workspace card presentation (honest status and progress)', () => {
       plan: completedPlan,
       planPending: false,
       planError: false,
-      questions: 0,
       filesStatus: cleanFiles,
       now,
     });
@@ -270,22 +254,22 @@ describe('workspace card presentation (honest status and progress)', () => {
     expect(view.detail).toEqual({ word: null, text: 'All done', label: 'All done' });
   });
 
-  it('shows blue bar and Plan done when all checkpoints are done but files wait for review, status is loading/missing/errored, or questions wait/are unknown', () => {
+  it('shows blue bar and Plan done when all checkpoints are done but files wait for review, status is loading/missing/errored, or an AI waits in the chat', () => {
     for (const scenario of [
-      { filesStatus: dirtyFiles, questions: 0, questionsKnown: true },
-      { filesStatus: loadingFiles, questions: 0, questionsKnown: true },
-      { filesStatus: unknownFiles, questions: 0, questionsKnown: true },
-      { filesStatus: errorFiles, questions: 0, questionsKnown: true },
-      { filesStatus: staleErrorFiles, questions: 0, questionsKnown: true },
-      { filesStatus: cleanFiles, questions: 1, questionsKnown: true },
-      { filesStatus: cleanFiles, questions: 0, questionsKnown: false },
+      { filesStatus: dirtyFiles, chatWaits: false },
+      { filesStatus: loadingFiles, chatWaits: false },
+      { filesStatus: unknownFiles, chatWaits: false },
+      { filesStatus: errorFiles, chatWaits: false },
+      { filesStatus: staleErrorFiles, chatWaits: false },
+      { filesStatus: cleanFiles, chatWaits: true },
+      { filesStatus: cleanFiles, chatWaits: false, waitingKnown: false },
     ]) {
       const view = workspaceCardPresentation({
         plan: completedPlan,
         planPending: false,
         planError: false,
-        questions: scenario.questions,
-        questionsKnown: scenario.questionsKnown,
+        chatWaits: scenario.chatWaits,
+        waitingKnown: scenario.waitingKnown,
         filesStatus: scenario.filesStatus,
         now,
       });
@@ -300,7 +284,6 @@ describe('workspace card presentation (honest status and progress)', () => {
       plan: inProgressPlan,
       planPending: false,
       planError: false,
-      questions: 0,
       filesStatus: dirtyFiles,
       now,
     });
@@ -312,7 +295,6 @@ describe('workspace card presentation (honest status and progress)', () => {
       plan: { ...inProgressPlan, now: { key: 's3', by: 'claude', at: new Date(now).toISOString() } },
       planPending: false,
       planError: false,
-      questions: 0,
       live: { state: 'working', workspace: 'pantry', targets: ['claude'] },
       filesStatus: dirtyFiles,
       now,
@@ -321,20 +303,21 @@ describe('workspace card presentation (honest status and progress)', () => {
     expect(workingView.detail).toEqual({ word: 'Now', text: 'Enforce rule in API', label: 'Now: Enforce rule in API' });
   });
 
-  it('distinguishes waiting questions from working AI and keeps open loose steps honest', () => {
+  it('says only "Waiting for you" while an AI waits in the chat: no count and no question words, and keeps open loose steps honest', () => {
     const waitingView = workspaceCardPresentation({
       plan: { ...completedPlan, steps: [{ key: 'loose', text: 'Publish release', done: false }] },
       planPending: false,
       planError: false,
-      questions: 1,
+      chatWaits: true,
       filesStatus: cleanFiles,
       now,
     });
     expect(waitingView.liveLine).toEqual({
-      text: 'Waiting for you · 1 question',
-      fullText: 'Waiting for you · 1 question',
+      text: 'Waiting for you',
+      fullText: 'Waiting for you',
       tone: 'waiting',
     });
+    expect(waitingView.accessibleSummary.join(' ')).not.toMatch(/question/i);
     expect(waitingView.bar?.tone).toBe('primary');
     expect(waitingView.secondaryStepText).toBe('4 of 5 steps done');
     expect(waitingView.detail).toEqual({ word: 'Next up', text: 'Publish release', label: 'Next up: Publish release' });
@@ -345,7 +328,6 @@ describe('workspace card presentation (honest status and progress)', () => {
       plan: { checkpoints: [], steps: [] },
       planPending: false,
       planError: false,
-      questions: 0,
       filesStatus: dirtyFiles,
       now,
     });
@@ -357,7 +339,6 @@ describe('workspace card presentation (honest status and progress)', () => {
       plan: undefined,
       planPending: false,
       planError: true,
-      questions: 0,
       filesStatus: cleanFiles,
       now,
     });
@@ -368,7 +349,7 @@ describe('workspace card presentation (honest status and progress)', () => {
       plan: undefined,
       planPending: true,
       planError: false,
-      questions: 1,
+      chatWaits: true,
       filesStatus: loadingFiles,
       now,
     });

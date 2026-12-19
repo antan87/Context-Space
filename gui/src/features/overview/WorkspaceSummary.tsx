@@ -1,8 +1,7 @@
 import { useId, useRef, useState, type ReactNode } from 'react';
 import { Check, ChevronDown, TriangleAlert } from 'lucide-react';
 import { InlinePlanMarkdown } from '../../components/InlinePlanMarkdown.js';
-import { harnessName } from '../../components/icons/harnessNames.js';
-import { Button, Dialog, DialogDescription, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle, Textarea } from '../../design/index.js';
+import { Button } from '../../design/index.js';
 import { useClockTick } from '../../lib/useClockTick.js';
 import { cn } from '../../lib/utils.js';
 import type { UseQueryResult } from '@tanstack/react-query';
@@ -10,7 +9,7 @@ import type { AISession, Feature, WorkspaceRepository } from '../../types.js';
 import { floatingChatStore } from '../chat/floatingChatStore.js';
 import { useLiveSessions } from '../chat/useLiveSessions.js';
 import { useRunningTerminals } from '../chat/useRunningTerminals.js';
-import { useAnswerDecision, usePlanFile, usePlanReadFailed, type PlanFileDecision, type PlanFileView } from '../plan/planFile.js';
+import { usePlanFile, usePlanReadFailed } from '../plan/planFile.js';
 import { useRecentCommits } from '../plan/whatsNew.js';
 import { openCodeWindow } from '../workspace-shell/openRequests.js';
 import { deriveWorkspaceSummary, summarySource, summaryTime, type RepoTest, type SummaryInput, type SummarySource } from './workspaceSummaryModel.js';
@@ -121,7 +120,6 @@ export function WorkspaceSummary({
       rerunInFlight.current = false;
     }
   };
-  const [answering, setAnswering] = useState<{ decision: PlanFileDecision; dbId?: string } | null>(null);
   const view = deriveWorkspaceSummary({
     description: workspace.description, repos: workspace.repos,
     plan: summarySource({ ...plan, isError: planError }),
@@ -140,12 +138,6 @@ export function WorkspaceSummary({
     else if (session) floatingChatStore.openTerminal(id, session.assistant, session.id, session.recordedCwd ?? session.workspacePath);
     else floatingChatStore.openConversation(id);
     onChat();
-  };
-
-  const answerPlan = (key: string) => {
-    const snapshot = plan.data;
-    const decision = findDecision(snapshot, key);
-    if (decision) setAnswering({ decision, dbId: snapshot?.dbId });
   };
 
   return <div className="workspace-summary-pane" data-testid="workspace-summary">
@@ -176,27 +168,6 @@ export function WorkspaceSummary({
           <Section title="What's left">
             {view.remaining.map(row => {
               switch (row.kind) {
-                case 'questions': return <Row key={row.kind}
-                  action={view.questions[0]?.kind === 'chat'
-                    ? <Button size="sm" onClick={() => {
-                      const first = view.questions[0];
-                      if (first?.kind === 'chat') showChat(first.question.harness);
-                    }}>Answer</Button>
-                    : <Button size="sm" onClick={() => {
-                      const first = view.questions[0];
-                      if (first?.kind === 'plan') answerPlan(first.question.id);
-                    }}>Answer</Button>}>
-                  <p className="font-semibold text-[var(--state-needs)]">{row.count} {row.count === 1 ? 'question' : 'questions'} waiting for you</p>
-                  <ul className={cn(muted, 'space-y-1')}>
-                    {view.questions.map(item => <li key={`${item.kind}:${item.question.id}`} className="flex flex-wrap items-center gap-x-2">
-                      <span>{item.kind === 'chat'
-                        ? `“${item.question.message}” · ${item.question.harness === 'claude' ? 'Claude' : harnessName(item.question.harness)} · asked ${summaryTime(item.question.timestamp)}`
-                        : `“${item.question.title}” · ${item.question.context}`}</span>
-                      {item.kind === 'plan' && item !== view.questions[0] &&
-                        <Button size="sm" variant="link" className="h-auto min-h-6 px-0" onClick={() => answerPlan(item.question.id)}>Answer this question</Button>}
-                    </li>)}
-                  </ul>
-                </Row>;
                 case 'files': return <Row key={row.kind} action={<Button size="sm" variant="outline" className={actionClass} onClick={(event) => openCodeWindow(id, { opener: event.currentTarget })}>Review changes</Button>}>
                   <p>{countFiles(row.count)} to review</p>
                   <p className={cn(muted, 'workspace-summary-facts')}>
@@ -225,8 +196,7 @@ export function WorkspaceSummary({
           </Section>
           <Section title="Recent activity">
             {view.activity.map(activity => {
-              const awaitingReply = activity.kind === 'chat' && view.questions.some(item =>
-                item.kind === 'chat' && item.question.harness === activity.session.assistant);
+              const awaitingReply = activity.kind === 'chat' && view.waitingInChat.some(question => question.harness === activity.session.assistant);
               return <Row key={activity.kind} action={activity.kind === 'chat' &&
                 <Button size="sm" variant="outline" className={actionClass}
                   onClick={() => awaitingReply ? showChat() : showChat(activity.session.assistant, activity.session)}>
@@ -272,7 +242,6 @@ export function WorkspaceSummary({
         </div>
       </div>
     </div>
-    {answering && <AnswerDialog workspace={id} {...answering} close={() => setAnswering(null)} />}
   </div>;
 }
 
@@ -297,39 +266,3 @@ function RepoRow({ repo, branch, path }: {
   </div>;
 }
 
-function findDecision(plan: PlanFileView | undefined, key: string) {
-  return plan && [...plan.decisions, ...plan.checkpoints.flatMap(checkpoint => checkpoint.decisions)].find(item => item.key === key);
-}
-
-function AnswerDialog({ workspace, decision, dbId, close }: { workspace: string; decision: PlanFileDecision; dbId?: string; close: () => void }) {
-  const [answer, setAnswer] = useState('');
-  const mutation = useAnswerDecision(workspace);
-  const field = useId();
-  return <Dialog open onOpenChange={open => { if (!open && !mutation.isPending) close(); }}>
-    <DialogPopup>
-      <DialogHeader>
-        <DialogTitle>Answer a plan question</DialogTitle>
-        <DialogDescription>{decision.question}</DialogDescription>
-      </DialogHeader>
-      <form onSubmit={event => {
-        event.preventDefault();
-        if (!answer.trim() || mutation.isPending) return;
-        mutation.mutate({ key: decision.key, answer: answer.trim(), expected: decision.question, rev: decision.rev, dbId, optimistic: false }, { onSuccess: close });
-      }}>
-        <DialogPanel className="space-y-2">
-          {decision.detail && <p className="text-sm">{decision.detail}</p>}
-          <div className="flex flex-wrap gap-2">
-            {decision.suggested.map(option => <Button key={option} variant="outline" size="sm" onClick={() => setAnswer(option)}>{option}</Button>)}
-          </div>
-          <label htmlFor={field} className="text-sm">Your answer</label>
-          <Textarea id={field} value={answer} onChange={event => setAnswer(event.target.value)} />
-          {mutation.isError && <p role="alert" className="text-xs text-warning-foreground">{mutation.error.message}</p>}
-        </DialogPanel>
-        <DialogFooter>
-          <Button variant="outline" onClick={close} disabled={mutation.isPending}>Cancel</Button>
-          <Button type="submit" disabled={!answer.trim() || mutation.isPending}>Save answer</Button>
-        </DialogFooter>
-      </form>
-    </DialogPopup>
-  </Dialog>;
-}

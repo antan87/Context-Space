@@ -119,23 +119,6 @@ export function olderWorkspacesWithChanges<T extends Pick<Feature, 'branchName'>
   });
 }
 
-/**
- * Workspaces outside the shown Home cards where plan questions wait. Home lists no questions, so without this a
- * question in an older workspace would show nowhere on Home.
- */
-export function olderWorkspacesWaiting<T extends Pick<Feature, 'branchName'>>(
-  workspaces: readonly T[],
-  shown: readonly Pick<Feature, 'branchName'>[],
-  questionsOf: (workspace: T) => number,
-): Array<{ workspace: T; questions: number }> {
-  const shownBranches = new Set(shown.map((workspace) => workspace.branchName));
-  return workspaces.flatMap((workspace) => {
-    if (shownBranches.has(workspace.branchName)) return [];
-    const questions = questionsOf(workspace);
-    return questions > 0 ? [{ workspace, questions }] : [];
-  });
-}
-
 export function workspaceCardActionLabel({ chatWaits, live, visited }: {
   chatWaits?: boolean;
   live?: LiveSessions;
@@ -148,10 +131,6 @@ export function workspaceCardActionLabel({ chatWaits, live, visited }: {
 
 export function workspaceHappening(plan: Pick<PlanFileView, 'checkpoints' | 'steps' | 'now' | 'changes'>, clock?: number) {
   return planFocusLine(plan, focusOf(plan, undefined, clock));
-}
-
-export function workspaceChips(questions: number): Array<{ tone: 'info'; text: string }> {
-  return questions > 0 ? [{ tone: 'info', text: `${questions} ${questions === 1 ? 'question' : 'questions'} for you` }] : [];
 }
 
 export function workspaceStatusLine(plan: PlanProgressInput | undefined, { error, questions, question, live, chatOpen, inlineWorkingProgress = true }: {
@@ -186,10 +165,13 @@ export interface WorkspaceCardPresentationInput {
   plan: Pick<PlanFileView, 'checkpoints' | 'steps' | 'now' | 'changes'> | undefined;
   planPending: boolean;
   planError: boolean;
-  questions: number;
-  /** True only once the current /api/needs-you read has succeeded so zero waiting questions is confirmed. */
-  questionsKnown?: boolean;
-  question?: string;
+  /**
+   * An AI waits in the workspace's chat for a reply. Home lists no questions (owner, 19 Dec: "Can we remove them from
+   * overview"): the card says "Waiting for you", without a count or the question's words.
+   */
+  chatWaits?: boolean;
+  /** True only once the current /api/needs-you read has succeeded, so "no AI waits" is confirmed. */
+  waitingKnown?: boolean;
   live?: LiveSessions;
   chatOpen?: boolean;
   filesStatus: WorkspaceFilesStatus;
@@ -213,24 +195,23 @@ export interface WorkspaceCardPresentation {
 
 /**
  * Pure presentation model for one uniform Home workspace card.
- * Keeps progress honest: green bar + "All done" only when plan is done, 0 questions wait, and files are confirmed clean.
+ * Keeps progress honest: green bar + "All done" only when plan is done, no AI waits for a reply, and files are confirmed clean.
  */
 export function workspaceCardPresentation({
   plan,
   planPending,
   planError,
-  questions,
-  questionsKnown = true,
-  question,
+  chatWaits = false,
+  waitingKnown = true,
   live,
   chatOpen,
   filesStatus,
   now,
 }: WorkspaceCardPresentationInput): WorkspaceCardPresentation {
-  const waiting = questions > 0 || live?.state === 'waiting';
+  const waiting = chatWaits || live?.state === 'waiting';
   const working = !waiting && live?.state === 'working';
   const rawStatus = !planPending || waiting
-    ? workspaceStatusLine(plan, { error: planError, questions, question, live, chatOpen, inlineWorkingProgress: false })
+    ? workspaceStatusLine(plan, { error: planError, live: waiting ? { state: 'waiting', workspace: live?.workspace ?? '', targets: live?.targets ?? [] } : live, chatOpen, inlineWorkingProgress: false })
     : undefined;
   const firstLine = (value: string) => value.split(/\r?\n/, 1)[0]!;
 
@@ -263,7 +244,7 @@ export function workspaceCardPresentation({
   const planDone = Boolean(
     barProgress && barProgress.done === barProgress.total && openSteps === 0 && (!happening || happening.label === 'All done'),
   );
-  const trulyAllDone = planDone && questionsKnown && !waiting && filesStatus.state === 'clean';
+  const trulyAllDone = planDone && waitingKnown && !waiting && filesStatus.state === 'clean';
 
   const bar: WorkspaceCardPresentation['bar'] = barProgress
     ? {

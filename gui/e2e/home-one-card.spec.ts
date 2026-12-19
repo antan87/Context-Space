@@ -188,7 +188,7 @@ test.describe('Home lists each workspace once', () => {
     await expect(page).toHaveURL(/#\/workspaces\/feat%2Finvoice-currency\/board/);
   });
 
-  test('lists no questions on Home: a card says how many wait, and waiting looks different from working', async ({ page }) => {
+  test('lists no questions on Home: a card says only Waiting for you while an AI waits in the chat, and waiting looks different from working', async ({ page }) => {
     await page.clock.setFixedTime(new Date(nowIso));
     await page.addInitScript(() => localStorage.setItem('ctxspace_workspace_places_v1', JSON.stringify([
       { route: '/workspaces/feat%2Finvoice-currency/board', openedAt: Date.parse('2026-12-06T10:14:00.000Z') },
@@ -245,6 +245,7 @@ test.describe('Home lists each workspace once', () => {
             askedBy: 'claude',
             at: '2026-12-06T10:24:00.000Z',
           }],
+          chatQuestion: { message: 'Which currencies should we include?', timestamp: '2026-12-06T10:25:00.000Z', harness: 'claude' },
           proposals: [],
           failedChecks: [],
           closedByAi: [],
@@ -261,7 +262,11 @@ test.describe('Home lists each workspace once', () => {
     await expect(page.getByRole('textbox', { name: /^Your answer to/ })).toHaveCount(0);
 
     // Waiting status (--state-needs) is visually distinct from Working status (--primary).
-    const waitingText = grid.getByText('Waiting for you · 1 question', { exact: true });
+    // Owner, 19 Dec: no count and no question words either, only that an AI waits
+    const waitingText = grid.getByText('Waiting for you', { exact: true });
+    await expect(grid).not.toContainText('question');
+    await expect(grid).not.toContainText('Which currencies');
+    await expect(grid).not.toContainText('voiding a paid invoice');
     const workingText = grid.getByText('Claude working', { exact: true });
     await expect(waitingText).toBeVisible();
     await expect(workingText).toBeVisible();
@@ -529,7 +534,7 @@ test.describe('Home with more workspaces than cards', () => {
     workspacesStatusData: Object.fromEntries(eight.map(({ branchName }) => [branchName, statusFor(branchName, branchName === 'ws-8' ? 3 : branchName === 'ws-7' ? 1 : 0)])),
   });
 
-  test('still says where questions wait in a workspace too old for a card, and opens its conversation', async ({ page }) => {
+  test('lists no questions for a workspace too old for a card; one with files to review is still listed', async ({ page }) => {
     const question = (id: string) => ({ id, title: `Question ${id}?`, holdsUp: ['Ship it'], at: '2026-12-06T10:24:00.000Z' });
     await page.route('**/api/needs-you?*', (route) => route.fulfill({
       json: { workspaces: [{ workspaceId: 'ws-8', questions: [question('Q1'), question('Q2')], proposals: [], failedChecks: [], closedByAi: [] }] },
@@ -537,13 +542,11 @@ test.describe('Home with more workspaces than cards', () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('/#/overview');
     await expect(page.getByRole('region', { name: 'Workspaces', exact: true }).getByRole('article')).toHaveCount(6);
-    const older = page.getByRole('region', { name: 'Older workspace waiting for you', exact: true });
-    // Listed once, with its files to review on the same row; ws-7 has only files.
-    await expect(older.getByRole('link')).toHaveText('ws-8·2 questions·3 files to review');
-    const files = page.getByRole('region', { name: 'Older workspace with files to review', exact: true });
-    await expect(files.getByRole('link')).toHaveText('ws-7·1 file to review');
-    if (process.env.LOOK_DIR) await page.screenshot({ path: `${process.env.LOOK_DIR}/home-older-waiting.png`, fullPage: true });
-    await older.getByRole('link').click();
-    await expect(page).toHaveURL(/#\/workspaces\/ws-8\/chat$/);
+    const files = page.getByRole('region', { name: '2 older workspaces with files to review', exact: true });
+    await expect(files.getByRole('link')).toHaveCount(2);
+    await expect(files.getByRole('link').filter({ hasText: 'ws-8' })).toHaveText('ws-8·3 files to review');
+    await expect(files.getByRole('link').filter({ hasText: 'ws-7' })).toHaveText('ws-7·1 file to review');
+    await expect(page.getByRole('main')).not.toContainText('question');
+    if (process.env.LOOK_DIR) await page.screenshot({ path: `${process.env.LOOK_DIR}/home-older-files.png`, fullPage: true });
   });
 });

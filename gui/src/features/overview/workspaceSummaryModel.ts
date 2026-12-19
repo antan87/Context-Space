@@ -5,7 +5,6 @@ import type { LiveSessions } from '../chat/liveSessions.js';
 import { changeLine, type PlanFileView } from '../plan/planFile.js';
 import { workspacePlanProgress } from '../plan/planLabels.js';
 import type { NewsRepo } from '../plan/whatsNew.js';
-import { planQuestionsForYou, type PlanQuestion } from '../progress/stripPlan.js';
 import { workspaceHappening, workspaceStatusLine } from './workspaceCards.js';
 
 export type SummarySource<T> = { state: 'ready'; data: T } | { state: 'loading' } | { state: 'error' };
@@ -17,9 +16,7 @@ export type RepoTest =
   | { state: 'passed'; proof: PassingProof }
   | ({ state: 'stale'; proof: PassingProof } & ({ reason: 'commits' | 'undone' } | { reason: 'files'; changed: string[] }));
 
-type Question = { kind: 'chat'; question: OpenQuestion } | { kind: 'plan'; question: PlanQuestion };
 type Remaining =
-  | { kind: 'questions'; count: number }
   | { kind: 'files'; count: number; repos: { name: string; count: number }[] }
   | { kind: 'tests'; name: string; test: Extract<RepoTest, { state: 'stale' | 'failed' }> }
   | { kind: 'push'; count: number };
@@ -117,11 +114,9 @@ function unpushedCount(repo: NewsRepo): number {
 
 export function deriveWorkspaceSummary(input: SummaryInput) {
   const plan = dataOf(input.plan);
+  // The Overview lists no questions (owner, 19 Dec: "Can we remove them from overview"): they are answered in the chat and
+  // the Board's plan. An agent waiting for a reply in the chat still says "Waiting for you", without its words.
   const chatQuestions = dataOf(input.questions) ?? [];
-  const questions: Question[] = [
-    ...chatQuestions.map(question => ({ kind: 'chat' as const, question })),
-    ...planQuestionsForYou(plan, chatQuestions).map(question => ({ kind: 'plan' as const, question })),
-  ];
   const { repos, verification } = summaryRepositories(input);
   const needsTests = (test: RepoTest) => Number(test.state === 'stale' || test.state === 'failed');
   repos.sort((a, b) => needsTests(b.test) - needsTests(a.test) || (b.count ?? 0) - (a.count ?? 0));
@@ -142,7 +137,6 @@ export function deriveWorkspaceSummary(input: SummaryInput) {
   const fileCount = files.reduce((total, repo) => total + repo.count, 0);
   const unpushed = commitRepos.reduce((total, repo) => total + unpushedCount(repo), 0);
   const remaining: Remaining[] = [];
-  if (questions.length) remaining.push({ kind: 'questions', count: questions.length });
   if (fileCount) remaining.push({ kind: 'files', count: fileCount, repos: files });
   for (const repo of repos) {
     if (repo.test.state === 'stale' || repo.test.state === 'failed') remaining.push({ kind: 'tests', name: repo.name, test: repo.test });
@@ -152,18 +146,26 @@ export function deriveWorkspaceSummary(input: SummaryInput) {
   const progress = plan && workspacePlanProgress(plan);
   const focusLine = plan && workspaceHappening(plan, input.now).label;
   const planDone = Boolean(progress?.total && progress.done === progress.total) || focusLine === 'All done';
-  const remainingIssues = issues.filter(issue => issue.source !== 'sessions');
-  const complete = planDone && remaining.length === 0 && remainingIssues.length === 0;
+  // What's left lists no questions, so a slow or failed read of them is not something left to do
+  const remainingIssues = issues.filter(issue => issue.source !== 'sessions' && issue.source !== 'questions');
+  const waitingInChat = chatQuestions.length > 0 || input.live?.state === 'waiting';
+  // Not done while an AI waits in the chat for a reply, as on Home's card, nor before the read of those waits has succeeded
+  const waitKnown = input.questions.state === 'ready';
+  // Nor while an AI is still working
+  const busy = waitingInChat || input.live?.state === 'working';
+  const complete = planDone && remaining.length === 0 && remainingIssues.length === 0 && waitKnown && !busy;
+  const unchecked = waitKnown ? remainingIssues : [...remainingIssues, { source: 'questions' as const, state: input.questions.state }];
   let focus = focusLine;
   if (verification === 'fail') {
     focus = 'Checks failed';
   } else if (planDone) {
     const count = remaining.length;
     focus = complete ? 'All done' : count ? `plan done, ${count} ${count === 1 ? 'thing' : 'things'} left below`
-      : remainingIssues.some(issue => issue.state === 'loading') ? 'plan done · Loading…' : 'plan done · Some work couldn’t be checked';
+      : busy && unchecked.length === 0 ? 'Plan done'
+      : unchecked.some(issue => issue.state === 'loading') ? 'plan done · Loading…' : 'plan done · Some work couldn’t be checked';
   }
-  const status = questions.length || input.live?.state === 'working' || input.live?.state === 'waiting'
-    ? workspaceStatusLine(plan, { questions: questions.length === 1 ? 0 : questions.length, live: questions.length === 1 ? { state: 'waiting', workspace: input.live?.workspace ?? '', targets: [] } : input.live, inlineWorkingProgress: false })
+  const status = waitingInChat || input.live?.state === 'working'
+    ? workspaceStatusLine(plan, { live: waitingInChat ? { state: 'waiting', workspace: input.live?.workspace ?? '', targets: [] } : input.live, inlineWorkingProgress: false })
     : undefined;
 
   const activity: Activity[] = [];
@@ -199,7 +201,7 @@ export function deriveWorkspaceSummary(input: SummaryInput) {
 
   return {
     goal: plan?.intro.trim() || input.description?.trim() || '',
-    progress, focus, complete, status, questions, repos, verification, issues, remainingIssues, remaining,
+    progress, focus, complete, status, waitingInChat: chatQuestions, repos, verification, issues, remainingIssues, remaining,
     activity: activity.sort((a, b) => newestFirst(a.at, b.at)),
   };
 }
