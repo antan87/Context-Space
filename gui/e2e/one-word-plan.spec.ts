@@ -242,7 +242,10 @@ test('never flashes No plan yet while a healthy plan is still loading', async ({
     // The chat beside the Board needs the menu's room on this window
     const menu = page.getByRole('button', { name: 'Menu', exact: true });
     if (await menu.getAttribute('aria-expanded') === 'true') await menu.click();
-    if (await page.getByRole('button', { name: SHOW_CHAT, exact: true }).count()) await page.keyboard.press('Control+Backquote');
+    // The chat's corner button comes once the Board has settled its layout: decide only when one of the two is there
+    const showChat = page.getByRole('button', { name: SHOW_CHAT, exact: true });
+    await expect(showChat.or(page.getByRole('button', { name: HIDE_CHAT, exact: true }))).toBeVisible();
+    if (await showChat.count()) await page.keyboard.press('Control+Backquote');
     await expect(page.getByRole('button', { name: HIDE_CHAT, exact: true })).toHaveCount(1);
     await expect(line).toBeVisible();
     await expect.soft(line).toContainText('Loading the plan…', { useInnerText: true });
