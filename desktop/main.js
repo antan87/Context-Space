@@ -279,6 +279,10 @@ async function createWindow() {
       spellcheck: spellCheckerEnabled(process.platform)
     }
   });
+  // The File / Edit / View bar in the window is Electron's default, not ContextSpace's: hidden on Windows and Linux. The menu
+  // stays behind it, so its keys (zoom with Ctrl + and -, full screen) still work, and Alt does not bring the bar up, which
+  // matters because Alt+J and Alt+Up/Down are the app's own. macOS keeps its menu in the system bar (Cmd+Q, copy and paste).
+  if (process.platform !== 'darwin') mainWindow.setMenuBarVisibility(false);
 
   mainWindow.webContents.on('will-navigate', (event, url) => {
     // The window only ever shows the app itself. Anything else — another path
