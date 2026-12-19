@@ -153,9 +153,16 @@ async function readNews(workspace: string, signal?: AbortSignal): Promise<WhatsN
   return news;
 }
 
-/** Two reads list the same things: only when they were made and from when differ. */
+/**
+ * Two reads list the same things: only when they were made and from when differ. An out-of-date answer carries the
+ * time of the read that found it, so its time is left out.
+ */
 export function sameNewsItems(a: WhatsNewView, b: WhatsNewView): boolean {
-  const items = (news: WhatsNewView) => JSON.stringify([news.plan, news.documents, news.knowledge, news.notes, news.answers, news.lineNotes, news.commits, news.incoming ?? []]);
+  const answers = (news: WhatsNewView) => news.answers && {
+    ...news.answers,
+    items: news.answers.items.map((answer) => (answer.change === 'out-of-date' ? { ...answer, at: '' } : answer)),
+  };
+  const items = (news: WhatsNewView) => JSON.stringify([news.plan, news.documents, news.knowledge, news.notes, answers(news), news.lineNotes, news.commits, news.incoming ?? []]);
   return items(a) === items(b);
 }
 
@@ -483,17 +490,24 @@ export function useMarkNewsSeen(workspace: string) {
     method: 'POST', body: JSON.stringify({ reader: 'user', at }),
   });
   return useMutation({
-    mutationFn: async (seen: WhatsNewView) => {
+    mutationFn: async (seen: WhatsNewView): Promise<string> => {
       try {
-        return await post(seen.at);
+        await post(seen.at);
+        return seen.at;
       } catch (error) {
         if (!(error instanceof ApiError) || error.status !== 409) throw error;
         const again = await queryClient.fetchQuery({ queryKey: newsKey(workspace), queryFn: ({ signal }) => readNews(workspace, signal), staleTime: 0 });
         if (again.at === seen.at || !sameNewsItems(seen, again)) throw error;
-        return post(again.at);
+        await post(again.at);
+        return again.at;
       }
     },
-    onSuccess: () => {
+    // Empty the list that was marked; one read since then is read again, as the server now holds what was seen.
+    onSuccess: (acceptedAt) => {
+      if (queryClient.getQueryData<WhatsNewView>(newsKey(workspace))?.at !== acceptedAt) {
+        void queryClient.invalidateQueries({ queryKey: newsKey(workspace) });
+        return;
+      }
       queryClient.setQueryData<WhatsNewView>(newsKey(workspace), (news) => news && {
         ...news,
         empty: true,

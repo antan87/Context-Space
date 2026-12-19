@@ -70,7 +70,7 @@ try {
   const build = run('vite', production
     ? ['build', '--outDir', dist, '--emptyOutDir']
     : ['build', '--mode', 'development', '--minify', 'false', '--outDir', dist, '--emptyOutDir'],
-  production ? {} : { NODE_ENV: 'development' });
+  { NODE_ENV: production ? 'production' : 'development' });
   const count = workers();
   const passes = build.status !== 0 ? (failed.push('build'), []) : [
     ['parallel', [`--workers=${count}`, '--grep-invert', '@alone|@dev-server'], { E2E_DIST: dist }],
