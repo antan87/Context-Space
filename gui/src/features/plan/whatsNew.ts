@@ -502,18 +502,18 @@ export function useMarkNewsSeen(workspace: string) {
         return again.at;
       }
     },
-    // Empty the list that was marked; one read since then is read again, as the server now holds what was seen.
-    onSuccess: (acceptedAt) => {
-      if (queryClient.getQueryData<WhatsNewView>(newsKey(workspace))?.at !== acceptedAt) {
-        void queryClient.invalidateQueries({ queryKey: newsKey(workspace) });
-        return;
-      }
-      queryClient.setQueryData<WhatsNewView>(newsKey(workspace), (news) => news && {
+    // Empty the list that was marked, then read it again: a read that was under way can still answer with what was
+    // just seen, so it is cancelled first, and the read after it gives what the server holds now (also when a newer
+    // list had come meanwhile).
+    onSuccess: async (acceptedAt) => {
+      await queryClient.cancelQueries({ queryKey: newsKey(workspace) });
+      queryClient.setQueryData<WhatsNewView>(newsKey(workspace), (news) => news && news.at === acceptedAt ? {
         ...news,
         empty: true,
         plan: { items: [], more: 0 },
         notes: { items: [], more: 0 },
-      });
+      } : news);
+      void queryClient.invalidateQueries({ queryKey: newsKey(workspace) });
     },
     onError: () => { void queryClient.invalidateQueries({ queryKey: newsKey(workspace) }); },
   });

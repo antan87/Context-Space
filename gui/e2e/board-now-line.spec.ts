@@ -652,10 +652,12 @@ test.describe('Got it while a read is under way', () => {
     await routeNow(page, { now: { key: 'f1', by: 'claude', at: minutesAgo(1) } });
     const items = newsOf(3).plan.items;
     const commits = newsOf(3).commits;
-    const state = { reads: 0, pending: '', posts: [] as string[] };
+    const state = { reads: 0, pending: '', posts: [] as string[], seen: false };
     const list = (extra: boolean) => {
       state.reads += 1;
       state.pending = new Date(Date.parse('2026-12-19T10:00:00Z') + state.reads * 1000).toISOString();
+      // Once Got it went through, the server lists nothing more
+      if (state.seen) return whatsNew({ at: state.pending });
       const more = extra ? [{ at: minutesAgo(0), by: 'claude', action: 'added', kind: 'step', key: 'f3', text: 'F3: a step added meanwhile' }] : [];
       return whatsNew({ at: state.pending, plan: { more: 0, items: [...items, ...more] as typeof items }, commits });
     };
@@ -666,6 +668,7 @@ test.describe('Got it while a read is under way', () => {
       // The first Got it arrives just after a read the page has not had back: the server holds a newer list
       if (state.posts.length === 1) list(false);
       if (at !== state.pending) return route.fulfill({ status: 409, json: { error: 'The list changed; read it again.' } });
+      state.seen = true;
       return route.fulfill({ json: { ok: true } });
     });
     return state;
