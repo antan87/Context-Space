@@ -1,4 +1,4 @@
-import { openAllWork, openPlace, openWorkspaceMenu, placeLink } from './workspaceMenu.js';
+import { openAllWork, openPlace, openWorkspaceMenu, placeLink, boardWithChat, boardIn } from './workspaceMenu.js';
 import type { Locator } from '@playwright/test';
 import { board, node, routeBoard, transformOf, viewAtRest, workspace } from './boardHelpers';
 import { expect, test } from './fixtures';
@@ -89,9 +89,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await test.step(`${width}×${height} ${mode}`, async () => {
         await page.setViewportSize({ width, height });
         await page.goto('/#/workspaces/demo/board');
-        const modeButton = page.getByTestId(`view-mode-${mode}`);
-        if (await modeButton.getAttribute('aria-pressed') !== 'true') await modeButton.click({ timeout: 5000 });
-        await expect(modeButton).toHaveAttribute('aria-pressed', 'true');
+        await boardIn(page, mode);
         await expect(page.locator('html')).toHaveCSS('color-scheme', colorScheme);
         const heading = page.getByRole('heading', { name: title, exact: true });
         await expect(heading).toHaveAttribute('title', title);
@@ -185,7 +183,7 @@ for (const [width, height] of [[1440, 900], [420, 800]] as const) {
       test(`a 120 px drag pans from ${id}`, async ({ page }) => {
         // At desktop width the Plan is a mini card in Board mode and a row in a narrow split.
         if (id === 'plan:own' && width === 1440) {
-          await page.getByTestId('view-mode-split').click();
+          await boardWithChat(page);
           await viewAtRest(page);
         }
         const card = node(page, id);

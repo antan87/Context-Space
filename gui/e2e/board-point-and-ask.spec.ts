@@ -4,6 +4,7 @@ import { showStoryCard } from './boardHelpers';
 import { boardFile, boardFileCard, checkpoint, planFile, step, whatsNew } from './planData';
 import type { LineNote } from '../src/features/board/lineNotes';
 
+import { boardWithChat, boardAlone } from './workspaceMenu';
 const workspace = { id: 'demo', branchName: 'demo', name: 'Point and ask', description: 'Reader notes', repos: [], assistants: [], workspacePath: '/tmp/pa1-demo', createdAt: '2026-10-01T00:00:00Z' };
 test.use({ workspacesData: [[workspace], { option: true }], viewport: { width: 1100, height: 700 } });
 const code = Array.from({ length: 45 }, (_, i) => `const value${i + 1} = ${i + 1};`).join('\n');
@@ -125,7 +126,7 @@ for (const width of [1100, 420]) test(`Ask and note targets fit at ${width}px`, 
   await setup(page, { notes: [sample()] });
   // Match board-overview's narrow fixture: a 420 px viewport in Board mode.
   // A divider drag is bounded by the Split layout's minimum pane widths.
-  await page.getByTestId('view-mode-board').click();
+  await boardAlone(page);
   if (width === 420) await expect.poll(async () => Math.abs((await page.locator('[data-board-pane]').boundingBox())!.width - 420)).toBeLessThanOrEqual(10);
   await open(page);
   await reader(page).locator('[data-note-marker="2"]').click();
@@ -378,7 +379,7 @@ for (const markdown of [false, true]) test(`Reader ${markdown ? 'Markdown' : 'pl
 test('reader Escape leaves a focused Split terminal alone while its note stays open', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const state = await setup(page, { notes: [sample()] });
-  await page.getByTestId('view-mode-split').click();
+  await boardWithChat(page);
   await chooseTerminal(page);
   await open(page);
   await reader(page).getByRole('button', { name: 'Note from codex on lines 2-3', exact: true }).click();

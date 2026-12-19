@@ -2,7 +2,7 @@ import { routeWorkspaceDocumentReferences, showStoryCard } from './boardHelpers'
 import type { Page } from '@playwright/test';
 import { test, expect, rememberTerminalChoices } from './fixtures';
 import { boardFile, boardFileCard, checkpoint, planFile, step, whatsNew } from './planData';
-import { openPlace } from './workspaceMenu.js';
+import { openPlace, boardIn } from './workspaceMenu.js';
 
 /**
  * The reader keeps a trail: following a picture, a plan path or a link from inside it is a step deeper, and Back, Alt+Left and
@@ -109,8 +109,7 @@ async function open(page: Page, mode: 'board' | 'split', layout: 'large' | 'side
     if (value !== 'default') localStorage.setItem('contextspace_board_reader_layout_v1', value);
   }, layout);
   await page.goto('/#/workspaces/demo/board');
-  await page.getByTestId(`view-mode-${mode}`).click();
-  await expect(page.getByTestId(`view-mode-${mode}`)).toHaveAttribute('aria-pressed', 'true');
+  await boardIn(page, mode);
   await page.locator('.board-overview-plane button.board-area').first().click();
   await expect(page.getByRole('button', { name: 'Board ›', exact: true })).toBeVisible();
   await showStoryCard(page, originButton(page)); // AS1: the card is shown with the entry of the Area's story that holds it
@@ -161,7 +160,8 @@ for (const size of [{ width: 1280, height: 800, mode: 'split' as const }, { widt
       if (size.mode === 'split') {
         const chat = page.getByRole('region', { name: 'CLI Chat', exact: true });
         await expect(chat).toBeVisible();
-        expect(openedBox!.x + openedBox!.width).toBeLessThanOrEqual((await chat.boundingBox())!.x + 1);
+        const chatBox = (await chat.boundingBox())!;
+        expect(openedBox!.x, 'the Board, with its reader, lies right of the chat').toBeGreaterThanOrEqual(chatBox.x + chatBox.width - 1);
       }
       const surroundings = await surroundingScroll(page);
       await page.mouse.wheel(0, 340);

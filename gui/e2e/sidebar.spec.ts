@@ -1,4 +1,4 @@
-import { allWork, closeAllWork, openAllWork, openGlobalMenu, openPlace } from './workspaceMenu.js';
+import { allWork, closeAllWork, openAllWork, openGlobalMenu, openPlace, boardWithChat, expectChatBeside } from './workspaceMenu.js';
 import { test, expect, rememberTerminalChoices } from './fixtures';
 import { planFile } from './planData';
 
@@ -258,8 +258,8 @@ test('the current card follows the same open tab state at 1100 and 1440', async 
   for (const width of [1100, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     if (width === 1440) {
-      await page.getByTestId('view-mode-split').click();
-      await expect(page.getByTestId('view-mode-split')).toHaveAttribute('aria-pressed', 'true');
+      await boardWithChat(page);
+      await expectChatBeside(page);
     }
     await openPlace(page, 'Artifacts');
     await openAllWork(page);

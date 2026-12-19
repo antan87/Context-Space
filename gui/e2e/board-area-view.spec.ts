@@ -9,6 +9,7 @@ import { ANSWER_HOLD_OFF_MS } from '../src/features/board/answerHoldOff.ts';
 import { boardFile, boardFileCard, boardLink, boardNote, decision, planFile, whatsNew } from './planData';
 import { showStoryEntry, storyList } from './boardHelpers';
 
+import { boardWithChat } from './workspaceMenu';
 const workspace = {
   id: 'demo', branchName: 'demo', name: 'A Board tab', description: 'The board', repos: [], assistants: [], workspacePath: '/tmp/demo', createdAt: '2026-10-01T00:00:00Z',
 };
@@ -148,9 +149,7 @@ async function settled(page: Page, root: string) {
 async function stepIn(page: Page, split: boolean, openFold = true) {
   await page.goto('/#/workspaces/demo/board');
   if (split) {
-    // On a laptop window the sidebar gives its room up to the rail, which is what Split needs
-    if (await page.getByTestId('view-mode-split').isDisabled()) await page.getByRole('button', { name: 'Menu', exact: true }).click();
-    await page.getByTestId('view-mode-split').click();
+    await boardWithChat(page);
   }
   // the overview is drawn for the width it has once the panels have settled; a click before that scrolls the stage to reach the card
   await settled(page, '#board-overview');
@@ -1154,7 +1153,7 @@ test.describe('a note that was added always shows', () => {
     const tracker = await routeBoard(page, TWO(), { loose: true, second: true });
     tracker.live.changesAfter = 300;
     await page.goto('/#/workspaces/demo/board');
-    await page.getByTestId('view-mode-split').click().catch(() => undefined);
+    await boardWithChat(page);
     await settled(page, '#board-overview');
     // 1. from the overview: it steps into the Area, keeps what is tied to no step (AS1: it was the Notes tab), and lights the note
     await expect(page.locator('#board-area')).toHaveCount(0);

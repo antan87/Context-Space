@@ -1,4 +1,4 @@
-import { allWork, openAllWork, openGlobalMenu, openPlace, openWorkspaceMenu } from './workspaceMenu.js';
+import { allWork, openAllWork, openGlobalMenu, openPlace, openWorkspaceMenu, boardWithChat, openConversationFromMenu } from './workspaceMenu.js';
 import { test, expect, chooseTerminal } from './fixtures';
 import type { Page } from '@playwright/test';
 import { board, minutesAgo, PING, stepIntoArea, STREAM_HEAD, workspace, showStoryCard } from './boardHelpers';
@@ -497,7 +497,7 @@ test('Ask AI under 1000 px lands in chat with Review closed and Back returns to 
   await page.goto('/#/workspaces/demo/overview');
   await openPlace(page, 'Plan');
   await expect(page).toHaveURL(/#\/workspaces\/demo\/board$/);
-  await page.getByTestId('view-mode-split').click();
+  await boardWithChat(page);
   await expect(page.getByRole('region', { name: 'Conversation', exact: true })).toBeVisible();
   const idxBeforeReview = await page.evaluate(() => window.history.state?.idx);
 
@@ -526,12 +526,13 @@ test('Ask AI under 1000 px lands in chat with Review closed and Back returns to 
     idx: window.history.state?.idx,
     hasReview: Boolean((window.history.state as { usr?: { __review?: unknown } } | null)?.usr?.__review),
   }))).toEqual({ idx: idxBeforeReview, hasReview: false });
+  // Back leaves the Board for where the person came from (the old Split button pushed the Board's address once more)
   await page.goBack();
-  await expect.poll(() => page.evaluate(() => window.history.state?.idx)).toBe(idxBeforeReview - 1);
+  await expect(page).toHaveURL(/#\/workspaces\/demo\/overview$/);
   await expect(win).toBeHidden();
 });
 
-test('leaving Review by Terminal button, Ctrl+3, or a global destination retires its history entry', async ({ page }) => {
+test('leaving Review for the conversation from the menu, or for a global destination, retires its history entry', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await routeReviewWorkspace(page);
   await page.goto('/#/workspaces/demo/overview');
@@ -540,10 +541,10 @@ test('leaving Review by Terminal button, Ctrl+3, or a global destination retires
 
   const win = reviewRegion(page);
 
-  // 1) WorkspaceHeader Terminal button
+  // 1) The menu's Conversation (the old header Terminal button and Ctrl+3 are gone)
   await page.getByTestId('board-code-button').click();
   await expect(win).toBeVisible();
-  await page.getByTestId('view-mode-terminal').click();
+  await openConversationFromMenu(page);
   await expect(page).toHaveURL(/#\/workspaces\/demo\/chat$/);
   await expect(win).toBeHidden();
   await page.goBack();
@@ -554,21 +555,7 @@ test('leaving Review by Terminal button, Ctrl+3, or a global destination retires
   await page.goBack();
   await expect(page).toHaveURL(/#\/workspaces\/demo\/board$/);
 
-  // 2) Ctrl+3 shortcut
-  await page.getByTestId('board-code-button').click();
-  await expect(win).toBeVisible();
-  await page.keyboard.press('Control+3');
-  await expect(page).toHaveURL(/#\/workspaces\/demo\/chat$/);
-  await expect(win).toBeHidden();
-  await page.goBack();
-  await expect(page).toHaveURL(/#\/workspaces\/demo\/board$/);
-  await expect(win).toBeHidden();
-  await page.goForward();
-  await expect(page).toHaveURL(/#\/workspaces\/demo\/chat$/);
-  await page.goBack();
-  await expect(page).toHaveURL(/#\/workspaces\/demo\/board$/);
-
-  // 3) All work preserves Review on Back. Choosing a global destination leaves it.
+  // 2) All work preserves Review on Back. Choosing a global destination leaves it.
   await page.getByTestId('board-code-button').click();
   await expect(win).toBeVisible();
   await openAllWork(page);

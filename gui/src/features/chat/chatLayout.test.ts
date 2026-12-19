@@ -145,19 +145,3 @@ describe('reviewChatPlacement', () => {
   });
 });
 
-describe('workspaceViewMode', () => {
-  it('marks the chat view as current when it fills the window, including at 960px', async () => {
-    const { workspaceViewMode } = await load();
-    expect(workspaceViewMode('chat', { roomBeside: false, chatHidden: false, chatCovered: false })).toBe('terminal');
-    expect(workspaceViewMode('chat', { roomBeside: true, chatHidden: false, chatCovered: false })).toBe('terminal');
-    expect(workspaceViewMode('chat', { roomBeside: false, chatHidden: false, chatCovered: true })).toBeNull();
-  });
-
-  it('distinguishes Board from Split and clears the mode bar on other sections', async () => {
-    const { workspaceViewMode } = await load();
-    expect(workspaceViewMode('board', { roomBeside: false, chatHidden: false, chatCovered: false })).toBe('board');
-    expect(workspaceViewMode('board', { roomBeside: true, chatHidden: true, chatCovered: false })).toBe('board');
-    expect(workspaceViewMode('board', { roomBeside: true, chatHidden: false, chatCovered: false })).toBe('split');
-    expect(workspaceViewMode('overview', { roomBeside: true, chatHidden: false, chatCovered: false })).toBeNull();
-  });
-});

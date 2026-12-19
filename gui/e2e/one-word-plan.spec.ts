@@ -1,4 +1,4 @@
-import { openAllWork } from './workspaceMenu';
+import { openAllWork, boardIn, boardWithChat, HIDE_CHAT, SHOW_CHAT } from './workspaceMenu';
 import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures';
 import { routeBoard, routeCards, routeFacts, terminal, workspace } from './boardHelpers';
@@ -204,10 +204,7 @@ async function openSplitBoard(page: Page) {
   await openCliChat(page);
   await expect(page.getByRole('region', { name: 'CLI Chat', exact: true }).getByTestId('terminal-state')).toHaveText('Running');
   await page.goto(boardPath);
-  const split = page.getByTestId('view-mode-split');
-  if (await split.isDisabled()) await page.getByRole('button', { name: 'Menu', exact: true }).click();
-  if (await split.getAttribute('aria-pressed') !== 'true') await split.click();
-  await expect(split).toHaveAttribute('aria-pressed', 'true');
+  await boardWithChat(page);
 }
 
 test('separates the checkpoint name from the step in the Board line', async ({ page }) => {
@@ -238,7 +235,16 @@ test('never flashes No plan yet while a healthy plan is still loading', async ({
   const line = page.getByTestId('board-now-line');
   const strip = page.getByRole('region', { name: 'Where are we', exact: true });
   try {
-    await openSplitBoard(page);
+    // The plan is held back, so the Board stays settling with its corner buttons hidden: the chat comes back with Ctrl+`
+    await openCliChat(page);
+    await page.goto(boardPath);
+    await expect(page.getByRole('region', { name: 'Board', exact: true })).toBeVisible();
+    // The chat beside the Board needs the menu's room on this window
+    const menu = page.getByRole('button', { name: 'Menu', exact: true });
+    if (await menu.getAttribute('aria-expanded') === 'true') await menu.click();
+    if (await page.getByRole('button', { name: SHOW_CHAT, exact: true }).count()) await page.keyboard.press('Control+Backquote');
+    await expect(page.getByRole('button', { name: HIDE_CHAT, exact: true })).toHaveCount(1);
+    await expect(line).toBeVisible();
     await expect.soft(line).toContainText('Loading the plan…', { useInnerText: true });
     await expect.soft(strip).toContainText('Loading the plan…', { useInnerText: true });
     await expect.soft(line).not.toContainText('No plan yet');
@@ -377,10 +383,7 @@ test('keeps the checkpoint fold readable and the Board within the viewport in li
         localStorage.setItem('contextspace_chat_layout_v1', JSON.stringify({ hidden: !split, percent: 50 }));
       }, split);
       await page.reload();
-      const mode = page.getByTestId(split ? 'view-mode-split' : 'view-mode-board');
-      if (split && await mode.isDisabled()) await page.getByRole('button', { name: 'Menu', exact: true }).click();
-      if (await mode.getAttribute('aria-pressed') !== 'true') await mode.click();
-      await expect(mode).toHaveAttribute('aria-pressed', 'true');
+      await boardIn(page, split ? 'split' : 'board');
       if (colorScheme === 'dark') await expect(page.locator('html')).toHaveClass(/\bdark\b/);
       else await expect(page.locator('html')).not.toHaveClass(/\bdark\b/);
       const fold = page.getByRole('button', { name: '2 checkpoints done', exact: true });

@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { boardFile, checkpoint, planFile, step, whatsNew } from '../e2e/planData';
+import { boardWithChat, closeDestination, openPlace } from '../e2e/workspaceMenu';
 
 const route = '/api/workspace/demo/conversation';
 
@@ -706,55 +707,37 @@ test('Enter sends, Shift+Enter adds a new line, Ctrl+Enter sends, and IME or dis
   await expect(conversation.getByRole('article', { name: 'You' }).filter({ hasText: 'Next turn only' })).toHaveCount(0);
 });
 
-test('top bar calls the chat view Chat, opens the conversation, and keeps it marked at 900px', async ({ page }) => {
+test('the Board\'s Close opens the conversation, not the CLI, and the menu brings the Board back, at 900 and 1100 px', async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 700 });
   await page.goto('/#/workspaces/gamma/board');
-  const modeGroup = page.getByRole('group', { name: 'View mode', exact: true });
-  const boardBtn = page.getByTestId('view-mode-board');
-  const chatBtn = modeGroup.getByRole('button', { name: 'Chat', exact: true });
-  await expect(boardBtn).toHaveAttribute('aria-pressed', 'true');
-  await expect(chatBtn).toBeVisible();
-  await expect(chatBtn).toHaveAttribute('data-testid', 'view-mode-terminal');
-  await expect(chatBtn).toHaveAttribute('title', 'Chat (Ctrl+3)');
-  await expect(chatBtn).toHaveText(/Chat/);
-  await expect(modeGroup.getByRole('button', { name: 'Terminal', exact: true })).toHaveCount(0);
+  const board = page.getByRole('region', { name: 'Board', exact: true });
+  // No Board / Split / Chat switch any more
+  await expect(page.getByRole('group', { name: 'View mode', exact: true })).toHaveCount(0);
 
-  // Clicking Chat from Board opens the app conversation, not the CLI terminal.
-  await chatBtn.click();
+  // Close on the Board opens the app conversation, not the CLI terminal.
+  await closeDestination(page).click();
   await expect(page).toHaveURL(/#\/workspaces\/gamma\/chat$/);
   await expect(conversationFor(page)).toBeVisible();
   await expect(page.getByRole('region', { name: 'CLI Chat', exact: true })).toHaveCount(0);
-  await expect(chatBtn).toHaveAttribute('aria-pressed', 'true');
 
-  // Return to Board, then use Ask about this in the single-pane layout.
-  await boardBtn.click();
-  await expect(page.getByRole('region', { name: 'Board', exact: true })).toBeVisible();
+  // Back to the Board from the menu, then use Ask about this in the single-pane layout.
+  await openPlace(page, 'Plan');
+  await expect(board).toBeVisible();
   await page.locator('.board-overview-plane button.board-area').filter({ hasText: 'Drafts' }).click();
   await page.getByRole('option', { name: /Store the draft/ }).click();
   await page.getByRole('button', { name: 'Ask in chat about "Store the draft"', exact: true }).click();
-
   await expect(conversationFor(page)).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Board', exact: true })).toBeHidden();
-  await expect(chatBtn).toHaveAttribute('aria-pressed', 'true');
-  await expect(boardBtn).toBeVisible();
-  await expect(boardBtn).toHaveAttribute('aria-pressed', 'false');
+  await expect(board).toBeHidden();
 
-  // Clicking Chat while the chat is already on screen does nothing and keeps the conversation open.
-  await chatBtn.click();
-  await expect(conversationFor(page)).toBeVisible();
-  await expect(page.getByRole('region', { name: 'CLI Chat', exact: true })).toHaveCount(0);
-  await expect(chatBtn).toHaveAttribute('aria-pressed', 'true');
-
-  await boardBtn.click();
+  await openPlace(page, 'Plan');
   await expect(page).toHaveURL(/#\/workspaces\/gamma\/board$/);
-  await expect(boardBtn).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByRole('region', { name: 'Board', exact: true })).toBeVisible();
+  await expect(board).toBeVisible();
 
-  // At 1100px: Chat opens the conversation (not CLI), closes Review opened beside Chat on /chat,
-  // and shows the terminal when the user explicitly chose Open terminal.
+  // At 1100px: the Board with the chat beside it; Close leaves the conversation (not the CLI); Review opened beside the
+  // chat leaves by its own Back; Open terminal shows the CLI.
   await page.setViewportSize({ width: 1100, height: 700 });
-  await page.getByTestId('view-mode-split').click();
-  await chatBtn.click();
+  await boardWithChat(page);
+  await closeDestination(page).click();
   await expect(page).toHaveURL(/#\/workspaces\/gamma\/chat$/);
   await expect(conversationFor(page)).toBeVisible();
   await expect(page.getByRole('region', { name: 'CLI Chat', exact: true })).toHaveCount(0);
@@ -764,17 +747,15 @@ test('top bar calls the chat view Chat, opens the conversation, and keeps it mar
   const review = page.getByRole('region', { name: 'Review', exact: true });
   await expect(review).toBeVisible();
   await expect(conversationFor(page)).toBeVisible();
-  await chatBtn.click();
+  await review.locator('button[title$="(Esc)"]').first().click();
   await expect(review).toBeHidden();
   await expect(conversationFor(page)).toBeVisible();
 
   await optionsFor(page).click();
   await page.getByRole('menuitem', { name: 'Open terminal' }).click();
   await expect(page.getByRole('region', { name: 'CLI Chat', exact: true })).toBeVisible();
-  await boardBtn.click();
-  await expect(page.getByRole('region', { name: 'Board', exact: true })).toBeVisible();
-  await chatBtn.click();
-  await expect(page.getByRole('region', { name: 'CLI Chat', exact: true })).toBeVisible();
+  await openPlace(page, 'Plan');
+  await expect(board).toBeVisible();
 });
 
 test('while the agent works, the status line explains queuing and Enter queues the message without losing it', async ({ page }) => {
@@ -908,7 +889,7 @@ test('Ask about this uses plain wording and titles the conversation by topic', a
   await expect(conversation.getByText('The draft stays with the conversation.')).toBeVisible();
   await expect(conversation.getByRole('heading', { level: 2 })).toHaveText('Store the draft');
   await expect(conversation.locator('header').getByText('Claude', { exact: true })).toBeVisible();
-  await expect(page.getByTestId('view-mode-terminal')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page).toHaveURL(/#\/workspaces\/gamma\/chat$/);
 });
 
 const permissionFor = (page: Page) => conversationFor(page).getByRole('article', { name: /^Claude (?:asks|asked) to run a command$/ });

@@ -3,6 +3,7 @@ import type { Request } from '@playwright/test';
 import { board, minutesAgo, node, PICTURE, routeBoard, routeCards, routeWorkspaceDocumentReferences, stepIntoArea, viewAtRest, workspace } from './boardHelpers';
 import { boardFile, checkpoint, planFile, step, whatsNew } from './planData';
 
+import { boardWithChat, expectChatBeside } from './workspaceMenu';
 /**
  * The Questions space: each `explain/*.md` answer is an Area of text, code, picture and diagram cards, with each copied code block
  * checked against the real file. Everything is faked here (the backend reads and checks; it never writes), and every write is refused.
@@ -536,8 +537,8 @@ test.describe('in a Split', () => {
   test('the answer reads as a page beside the chat: no folded rows, no counts, nothing cut off sideways', async ({ page }) => {
     await page.addInitScript(() => { if (window === window.top) localStorage.setItem('contextspace_chat_layout_v1', JSON.stringify({ hidden: false, percent: 50 })); });
     await page.goto('/#/workspaces/demo/board');
-    await page.getByTestId('view-mode-split').click();
-    await expect(page.getByTestId('view-mode-split')).toHaveAttribute('aria-pressed', 'true');
+    await boardWithChat(page);
+    await expectChatBeside(page);
     await stepIntoArea(page, /How do we enforce security/);
     await expect(answerDoc(page)).toBeVisible();
     await expect(block(page, 1)).toBeVisible();
@@ -688,8 +689,8 @@ test.describe('beside its Area, in a Split at 1280', () => {
     answers = [about(SECURITY, HOST), OTHER];
     await page.addInitScript(() => { if (window === window.top) localStorage.setItem('contextspace_chat_layout_v1', JSON.stringify({ hidden: false, percent: 50 })); });
     await page.goto('/#/workspaces/demo/board');
-    await page.getByTestId('view-mode-split').click();
-    await expect(page.getByTestId('view-mode-split')).toHaveAttribute('aria-pressed', 'true');
+    await boardWithChat(page);
+    await expectChatBeside(page);
     await viewAtRest(page);
     await expect(node(page, HOST)).toBeVisible();
     await expect(node(page, SECURITY_AREA)).toBeVisible();
@@ -781,7 +782,7 @@ test.describe('"1 question" among the buttons for what is new', () => {
       await realShaped(page);
       await page.addInitScript(() => { if (window === window.top) localStorage.setItem('contextspace_chat_layout_v1', JSON.stringify({ hidden: false, percent: 50 })); });
       await page.goto('/#/workspaces/demo/board');
-      await page.getByTestId('view-mode-split').click();
+      await boardWithChat(page);
       await viewAtRest(page);
       await expectWhole(page, '1100 Split');
     });
@@ -1347,7 +1348,7 @@ const WIDE_SEQUENCE_SOURCE = `sequenceDiagram
 
 test('D2 wide sequence diagram scrolls at readable scale in 1280x800 Split and keyboard reaches the end', async ({ page }) => {
   const card = await diagramAnswer(page, WIDE_SEQUENCE_SOURCE);
-  await page.getByTestId('view-mode-split').click();
+  await boardWithChat(page);
   await loaded(card.locator('img'));
   await readAnswer(page);
   const reader = readerOf(page);
@@ -1397,7 +1398,7 @@ test('D2 wide sequence diagram scrolls at readable scale in 1280x800 Split and k
 
 test('D2 wide sequence diagram refits in 1440x900 full screen with no fade or line, and omits full screen text when narrow fullscreen', async ({ page }) => {
   await diagramAnswer(page, WIDE_SEQUENCE_SOURCE);
-  await page.getByTestId('view-mode-split').click();
+  await boardWithChat(page);
   await readAnswer(page);
   const reader = readerOf(page);
   const image = reader.locator('img');
@@ -1456,7 +1457,7 @@ test('D2 wide sequence diagram refits in 1440x900 full screen with no fade or li
 test('D2 small flowchart stays unchanged at natural size with no fade and no line', async ({ page }) => {
   const small = 'flowchart TD\naccTitle: Small flow\nA["A"] --> B["B"]';
   await diagramAnswer(page, small);
-  await page.getByTestId('view-mode-split').click();
+  await boardWithChat(page);
   await readAnswer(page);
   const reader = readerOf(page);
   const image = reader.getByRole('img', { name: 'Small flow' });
@@ -1527,7 +1528,7 @@ async function measureSmallestSvgLabel(image: ReturnType<Page['locator']>) {
 test('D2 gantt chart scales up 1.2x so smallest labels measure at least 12 px on screen', async ({ page }) => {
   const ganttSource = 'gantt\n  title Long Delivery Plan\n  section Phase 1\n  Design :a1, 2026-01-01, 10d\n  Implement :after a1, 20d\n  Verify :20d';
   await diagramAnswer(page, ganttSource);
-  await page.getByTestId('view-mode-split').click();
+  await boardWithChat(page);
   await readAnswer(page);
   const reader = readerOf(page);
   const image = reader.locator('img');
@@ -1544,7 +1545,7 @@ test('D2 gantt chart scales up 1.2x so smallest labels measure at least 12 px on
 test('D2 flowchart classDef 75% scales up so smallest label measures at least 12 px on screen', async ({ page }) => {
   const pctSource = 'flowchart LR\n  A[Alpha] --> B[Beta]\n  C[Gamma] --> D[Delta]\n  classDef small font-size:75%\n  class A small';
   await diagramAnswer(page, pctSource);
-  await page.getByTestId('view-mode-split').click();
+  await boardWithChat(page);
   await readAnswer(page);
   const reader = readerOf(page);
   const image = reader.locator('img');

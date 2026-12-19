@@ -1,4 +1,4 @@
-import { allWork, closeAllWork, expectMenuPlaces, openAllWork, openConversationFromMenu, openPlace, openSessionHistory, placeLink } from './workspaceMenu.js';
+import { allWork, closeAllWork, expectMenuPlaces, openAllWork, openConversationFromMenu, openPlace, openSessionHistory, placeLink, boardAlone, chatAlone, closeDestination, HIDE_CHAT, SHOW_CHAT } from './workspaceMenu.js';
 import type { Page } from '@playwright/test';
 import { test, expect, rememberTerminalChoices } from './fixtures';
 import { boardFile, boardFileCard, checkpoint, planFile, step } from './planData';
@@ -92,7 +92,7 @@ test.describe('the app opens on the chat', () => {
 });
 
 test.describe('the chat is central, with other parts beside it', () => {
-  test('keeps the chosen terminal share with the Board on the left', async ({ page }) => {
+  test('keeps the chosen terminal share with the chat on the left and the Board on the right', async ({ page }) => {
     await page.goto('/#/workspaces/alpha/board');
     await expect(chatOf(page)).toBeVisible();
     await expect(page.getByRole('region', { name: 'Board', exact: true })).toBeVisible();
@@ -101,8 +101,8 @@ test.describe('the chat is central, with other parts beside it', () => {
     const body = 1440 - BODY_LEFT;
     expect(chat.width / body).toBeGreaterThan(0.55);
     expect(chat.width).toBeGreaterThan(panel.width);
-    // Board is on the left; the terminal keeps its chosen share.
-    expect(panel.x + panel.width).toBeLessThanOrEqual(chat.x + 1);
+    // The chat is on the left, the Board on the right; the terminal keeps its chosen share.
+    expect(chat.x + chat.width).toBeLessThanOrEqual(panel.x + 1);
     await expect(page.getByRole('separator', { name: 'Resize the workspace panes' })).toBeVisible();
   });
 
@@ -120,12 +120,12 @@ test.describe('the chat is central, with other parts beside it', () => {
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
         const chat = await boxOf(chatOf(page));
         const panel = await boxOf(board);
-        expect(panel.x + panel.width).toBeLessThanOrEqual(chat.x + 1);
-        expect(chat.x + chat.width).toBeLessThanOrEqual(width + 0.5);
+        expect(chat.x + chat.width).toBeLessThanOrEqual(panel.x + 1);
+        expect(panel.x + panel.width).toBeLessThanOrEqual(width + 0.5);
         expect(panel.width).toBeGreaterThanOrEqual(340);
       };
       await check();
-      // Drag the divider as far toward the Board as it goes, and then as far the other way.
+      // Drag the divider as far toward the chat as it goes, and then as far toward the Board.
       const divider = page.getByRole('separator', { name: 'Resize the workspace panes' });
       const handle = (await divider.boundingBox())!;
       await page.mouse.move(handle.x + 2, handle.y + 100);
@@ -206,7 +206,7 @@ test.describe('the chat is central, with other parts beside it', () => {
       await page.route('**/api/workspace/*/documents/file**', (route) => route.fulfill({ status: 200, contentType: 'image/png', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64') }));
       await page.route('**/api/workspace/*/board', (route) => route.fulfill({ json: boardFile({ cards: [boardFileCard(2, 'board-pictures/a.png', { title: 'The overview', step: undefined, area: 'checkpoint:cache-invoice-lookups' })] }) }));
       await page.goto('/#/workspaces/alpha/board');
-      await page.getByTestId('view-mode-board').click();
+      await boardAlone(page);
       // The picture's card is in an Area: step in, then open it in the reader.
       await page.locator('#board-overview button[aria-label^="Show the 1 picture"]').first().click();
       await page.locator('#board-area').getByRole('button', { name: 'Open The overview' }).click();
@@ -237,7 +237,8 @@ test.describe('the chat is central, with other parts beside it', () => {
         else await expect(page.locator('#board-area')).toBeVisible();
         await focusChat(page);
         if (leave === 'rail') {
-          await page.keyboard.press('Control+2');
+          // Back on the Board without a press that takes the keyboard (the Board / Split switch is gone)
+          await page.evaluate(() => { window.location.hash = '#/workspaces/alpha/board'; });
           await expect(page).toHaveURL(/#\/workspaces\/alpha\/board$/);
         }
         await page.waitForTimeout(800);
@@ -278,7 +279,7 @@ test.describe('the chat is central, with other parts beside it', () => {
     await page.goto('/#/workspaces/alpha/board');
     await expect(chatOf(page)).toBeVisible();
     const beside = await boxOf(chatOf(page));
-    await page.getByRole('button', { name: 'Chat', exact: true }).click();
+    await closeDestination(page).click();
     await expect(page).toHaveURL(/#\/workspaces\/alpha\/chat$/);
     await expect.poll(async () => (await boxOf(chatOf(page))).width).toBeGreaterThan(beside.width + 100);
     // All of it, except the rail at the edge.
@@ -315,19 +316,19 @@ test.describe('the chat is central, with other parts beside it', () => {
     await openPlace(page, 'Skills');
     await expect(placeLink(page, 'Skills')).toHaveAttribute('aria-current', 'page');
     // Back to the chat that was open, the terminal, which kept its connection the whole time.
-    await page.getByTestId('view-mode-terminal').click();
+    await chatAlone(page);
     await expect(page).toHaveURL(/#\/workspaces\/alpha\/chat$/);
     await expect(chatOf(page).getByTestId('terminal-state')).toHaveText('Running');
     expect(attaches).toBe(1);
   });
 
-  test('shows one surface at 900 px, and Terminal brings the chat back', async ({ page }) => {
+  test('shows one surface at 900 px, and Close brings the chat back', async ({ page }) => {
     await page.setViewportSize({ width: 900, height: 800 });
     await page.goto('/#/workspaces/alpha/board');
     await expect(page.getByRole('region', { name: 'Board', exact: true })).toBeVisible();
     await expect(chatOf(page)).toBeHidden();
     await expect(page.getByRole('separator', { name: 'Resize the workspace panes' })).toHaveCount(0);
-    await page.getByRole('button', { name: 'Chat', exact: true }).click();
+    await closeDestination(page).click();
     await expect(chatOf(page)).toBeVisible();
   });
 
@@ -341,12 +342,12 @@ test.describe('the chat can be hidden for a while, and given more or less room',
   test('hides and shows the chat beside a part, and remembers it', async ({ page }) => {
     await page.goto('/#/workspaces/alpha/board');
     await expect(chatOf(page)).toBeVisible();
-    await page.getByRole('button', { name: 'Board', exact: true }).click();
+    await page.getByRole('button', { name: HIDE_CHAT, exact: true }).click();
     await expect(chatOf(page)).toBeHidden();
     await page.reload();
     await expect(page.getByRole('region', { name: 'Board', exact: true })).toBeVisible();
     await expect(chatOf(page)).toBeHidden();
-    await page.getByRole('button', { name: 'Split', exact: true }).click();
+    await page.getByRole('button', { name: SHOW_CHAT, exact: true }).click();
     await expect(chatOf(page)).toBeVisible();
   });
 
@@ -358,15 +359,16 @@ test.describe('the chat can be hidden for a while, and given more or less room',
     await expect(chatOf(page).getByTestId('terminal-state')).toHaveText('Running');
     const initialWidth = (await boxOf(chatOf(page))).width;
     await divider.focus();
-    await page.keyboard.press('ArrowLeft');
+    // The chat is the left pane: Right moves the divider right and gives the chat more room
+    await page.keyboard.press('ArrowRight');
     await expect(divider).toHaveAttribute('aria-valuenow', '65');
     await expect.poll(async () => (await boxOf(chatOf(page))).width).toBeGreaterThan(initialWidth);
-    const narrower = await boxOf(chatOf(page));
-    await page.keyboard.press('ArrowRight');
-    await page.keyboard.press('ArrowRight');
+    const wider = await boxOf(chatOf(page));
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('ArrowLeft');
     await expect(divider).toHaveAttribute('aria-valuenow', '59');
-    await expect.poll(async () => (await boxOf(chatOf(page))).width).toBeLessThan(narrower.width);
-    for (let i = 0; i < 20; i += 1) await page.keyboard.press('ArrowRight');
+    await expect.poll(async () => (await boxOf(chatOf(page))).width).toBeLessThan(wider.width);
+    for (let i = 0; i < 20; i += 1) await page.keyboard.press('ArrowLeft');
     await expect(divider).toHaveAttribute('aria-valuenow', '25');
     await page.reload();
     await expect(page.getByRole('separator', { name: 'Resize the workspace panes' })).toHaveAttribute('aria-valuenow', '25');
@@ -442,9 +444,9 @@ test.describe('one menu opens the parts, and the header is one quiet row', () =>
     await expect(page).toHaveURL(/#\/workspaces\/alpha\/sessions$/);
     const panel = page.getByRole('region', { name: 'Session history', exact: true });
     await expect(panel.getByRole('heading', { name: 'AI Sessions & History' })).toBeVisible();
-    // The chat stays where it is, on the right, and the button says the history is open and keeps the keyboard.
+    // The chat stays where it is, on the left, and the button says the history is open and keeps the keyboard.
     const [chat, beside] = [await boxOf(chatOf(page)), await boxOf(panel)];
-    expect(beside.x + beside.width).toBeLessThanOrEqual(chat.x + 1);
+    expect(beside.x).toBeGreaterThanOrEqual(chat.x + chat.width - 1);
     await expect(chatOf(page).getByTestId('terminal-state')).toHaveText('Running');
     await expect(history).toHaveAttribute('aria-pressed', 'true');
     await expect(history).toBeFocused();
@@ -466,7 +468,7 @@ test.describe('one menu opens the parts, and the header is one quiet row', () =>
     await expect(history).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(page.getByRole('region', { name: 'Session history', exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Chat', exact: true }).click();
+    await closeDestination(page).click();
     await expect(page).toHaveURL(/#\/workspaces\/alpha\/chat$/);
   });
 
@@ -485,7 +487,7 @@ test.describe('one menu opens the parts, and the header is one quiet row', () =>
     await expect(page.getByRole('region', { name: 'Skills', exact: true })).toBeVisible();
     const chat = await boxOf(chatOf(page));
     const panel = await boxOf(page.getByRole('region', { name: 'Skills', exact: true }));
-    expect(panel.x + panel.width).toBeLessThanOrEqual(chat.x + 1);
+    expect(chat.x + chat.width).toBeLessThanOrEqual(panel.x + 1);
     await openConversationFromMenu(page);
     await expect(page).toHaveURL(/#\/workspaces\/alpha\/chat$/);
     await expect(placeLink(page, 'Skills')).not.toHaveAttribute('aria-current', 'page');

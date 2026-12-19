@@ -27,7 +27,7 @@ import {
   showStoryCard,
   storyList,
 } from "./boardHelpers";
-import { openPlace } from './workspaceMenu.js';
+import { openPlace, boardWithChat } from './workspaceMenu.js';
 
 /** The narrow window these were written for: 820 px less the old 64 px rail, the Board's width with the menu folded. */
 const NARROW = 756;
@@ -893,7 +893,7 @@ test.describe('Board, reader', () => {
     test('wheel scrolls native framed HTML and scrolls the source from the Board reader chrome', async ({ page }) => {
       await page.setViewportSize({ width: 1280, height: 800 });
       await openBoard(page, [boardFileCard(3, 'long.html', { title: 'Long HTML' })], { [boardId(3)]: { x: 800, y: 240 } }, 'default');
-      await page.getByTestId('view-mode-split').click();
+      await boardWithChat(page);
       await chooseTerminal(page);
       const chat = page.getByRole('region', { name: 'CLI Chat', exact: true });
       await expect(chat).toBeVisible();

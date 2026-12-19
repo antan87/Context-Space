@@ -106,7 +106,7 @@ import { toErrorMessage } from '../lib/errors.js';
 import { SessionHistory } from '../features/sessions/SessionHistory.js';
 import { useFloatingChat } from '../features/chat/floatingChatStore.js';
 import { ChatDockSlot } from '../features/chat/ChatDockSlot.js';
-import { CHAT_LAYOUT, chatLayout, fittingChatPercent, hasRoomBeside, reviewChatPlacement, useChatLayout, workspaceViewMode } from '../features/chat/chatLayout.js';
+import { CHAT_LAYOUT, chatLayout, fittingChatPercent, hasRoomBeside, reviewChatPlacement, useChatLayout } from '../features/chat/chatLayout.js';
 import { useMediaQuery } from '../design/index.js';
 import { focusWorkspaceChat } from '../features/chat/focusChat.js';
 import { useElementWidth } from '../lib/useElementWidth.js';
@@ -212,7 +212,7 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
   const layout = useChatLayout();
   const runningTerminals = useRunningTerminals();
   const [body, setBody] = useState<HTMLDivElement | null>(null);
-  // The panel beside the chat: Review lies over it, so the two stay side by side.
+  // The destination, right of the chat: Review lies over it, so the two stay side by side.
   const [panelEl, setPanelEl] = useState<HTMLDivElement | null>(null);
   const bodyWidth = useElementWidth(body);
   const wideEnoughForSplit = useMediaQuery('(min-width: 901px)');
@@ -227,8 +227,9 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
     const move = (next: PointerEvent) => {
       const bounds = body.getBoundingClientRect();
       if (bounds.width > 0) {
-        const rightWidth = bounds.right - next.clientX;
-        chatLayout.setPercent((rightWidth / bounds.width) * 100);
+        // The chat is the left pane: its share is what lies left of the pointer
+        const leftWidth = next.clientX - bounds.left;
+        chatLayout.setPercent((leftWidth / bounds.width) * 100);
       }
     };
     const stop = (end: PointerEvent) => {
@@ -278,66 +279,31 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
   // the dock is hidden (no Tab into it) and does not mark a question seen.
   const chatCovered = codeOpen && !reviewBeside;
 
-  const handleModeChange = useCallback((mode: 'board' | 'split' | 'terminal') => {
-    if (!selected) return;
-    if (mode === 'board') {
-      chatLayout.setHidden(true);
-      onSelectTab(selected.branchName, 'board');
-    } else if (mode === 'split') {
-      if (!roomBeside) return;
-      chatLayout.setHidden(false);
-      onSelectTab(selected.branchName, 'board');
-    } else if (mode === 'terminal') {
-      if (subTab === 'chat' && !codeOpen) return;
-      onSelectTab(selected.branchName, 'chat');
-    }
-  }, [selected, roomBeside, onSelectTab, subTab, codeOpen]);
-
+  // Ctrl+` (Cmd+J): with a destination open, Expand it or show the chat beside it again (where there is no room for both,
+  // the chat takes the page); on the chat alone, the Board opens beside it.
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.repeat || event.isComposing) return;
+      if (event.repeat || event.isComposing || event.altKey || event.shiftKey) return;
       const isCtrl = event.ctrlKey;
       const isCmd = event.metaKey;
-      if (!isCtrl && !isCmd) return;
-
-      if (!event.altKey && !event.shiftKey) {
-        if ((isCtrl || isCmd) && (event.key === '1' || event.code === 'Digit1')) {
-          event.preventDefault();
-          handleModeChange('board');
-          return;
-        }
-        if ((isCtrl || isCmd) && (event.key === '2' || event.code === 'Digit2')) {
-          event.preventDefault();
-          handleModeChange('split');
-          return;
-        }
-        if ((isCtrl || isCmd) && (event.key === '3' || event.code === 'Digit3')) {
-          event.preventDefault();
-          handleModeChange('terminal');
-          return;
-        }
-      }
-
-      const isToggleKey =
-        ((isCtrl || isCmd) && (event.key === '`' || event.code === 'Backquote')) ||
-        (isCmd && (event.key.toLowerCase() === 'j' || event.code === 'KeyJ'));
-
-      if (isToggleKey && !event.altKey && !event.shiftKey) {
-        event.preventDefault();
-        const isHidden = chatLayout.get().hidden;
-        if (subTab === 'board' && isHidden) {
-          handleModeChange('split');
-        } else if (subTab === 'board' && !isHidden) {
-          handleModeChange('board');
-        } else {
-          handleModeChange('split');
-        }
+      const isToggleKey = (isCtrl || isCmd) && (event.key === '`' || event.code === 'Backquote')
+        || (isCmd && (event.key.toLowerCase() === 'j' || event.code === 'KeyJ'));
+      if (!isToggleKey || !selectedBranch || archived) return;
+      event.preventDefault();
+      if (subTab === 'chat') {
+        if (!roomBeside) return;
+        chatLayout.setHidden(false);
+        onSelectTab(selectedBranch, 'board');
+      } else if (roomBeside) {
+        chatLayout.toggleHidden();
+      } else {
+        onSelectTab(selectedBranch, 'chat');
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleModeChange, subTab]);
+  }, [selectedBranch, archived, subTab, roomBeside, onSelectTab]);
   const showChatFromReview = useCallback(() => {
     if (!selectedBranch) return;
     if (roomBeside) chatLayout.setHidden(false);
@@ -773,10 +739,9 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
           onClick={() => chatLayout.toggleHidden()}
         />
       )}
-      {!archived && <IconButton size="sm" label="Close this panel and give the chat the whole screen" icon={<X />} onClick={() => onSelectTab(selected.branchName, 'chat')} />}
+      {/* The keyboard goes to the chat's composer: the menu item that opened this may be folded away */}
+      {!archived && <IconButton size="sm" label="Close this panel and give the chat the whole screen" icon={<X />} onClick={() => { onSelectTab(selected.branchName, 'chat'); focusWorkspaceChat(selected.branchName); }} />}
     </>;
-
-    const currentMode = workspaceViewMode(subTab, { roomBeside, chatHidden: layout.hidden, chatCovered });
 
     const PanelTitle = subTab === 'overview' ? 'h2' : 'p';
     const sectionLabel = archived && subTab === 'overview' ? ARCHIVED_RECORD_LABEL : SECTION_LABELS[subTab];
@@ -801,68 +766,6 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
           showProgressInCompact={subTab === 'overview'}
           showVerificationLabel={subTab === 'overview'}
           actions={<>
-              {!archived && (
-                <div
-                  role="group"
-                  aria-label="View mode"
-                  className="inline-flex h-7 items-center rounded-lg border border-border/40 bg-muted/30 p-0.5 text-xs font-medium"
-                >
-                  <button
-                    type="button"
-                    data-testid="view-mode-board"
-                    aria-label="Board"
-                    aria-pressed={currentMode === 'board'}
-                    onClick={() => handleModeChange('board')}
-                    className={cn(
-                      'inline-flex h-6 min-w-6 items-center justify-center gap-1 rounded-md px-1 sm:px-2 transition-all cursor-pointer',
-                      currentMode === 'board'
-                        ? 'bg-background text-foreground shadow-xs font-semibold'
-                        : 'text-muted-foreground hover:text-foreground hover:bg-muted/40'
-                    )}
-                    title="Board (Ctrl+1)"
-                  >
-                    <span aria-hidden="true">◨</span>
-                    <span className="sr-only sm:not-sr-only">Board</span>
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="view-mode-split"
-                    aria-label="Split"
-                    aria-pressed={currentMode === 'split'}
-                    disabled={!roomBeside}
-                    onClick={() => handleModeChange('split')}
-                    className={cn(
-                      'inline-flex h-6 min-w-6 items-center justify-center gap-1 rounded-md px-1 sm:px-2 transition-all cursor-pointer',
-                      currentMode === 'split'
-                        ? 'bg-background text-foreground shadow-xs font-semibold'
-                        : 'text-muted-foreground hover:text-foreground hover:bg-muted/40',
-                      'max-sm:hidden',
-                      !roomBeside && 'opacity-40 cursor-not-allowed hover:bg-transparent hover:text-muted-foreground'
-                    )}
-                    title={roomBeside ? 'Split (Ctrl+2)' : 'Split view needs more space'}
-                  >
-                    <span aria-hidden="true">◫</span>
-                    <span className="sr-only sm:not-sr-only">Split</span>
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="view-mode-terminal"
-                    aria-label="Chat"
-                    aria-pressed={currentMode === 'terminal'}
-                    onClick={() => handleModeChange('terminal')}
-                    className={cn(
-                      'inline-flex h-6 min-w-6 items-center justify-center gap-1 rounded-md px-1 sm:px-2 transition-all cursor-pointer',
-                      currentMode === 'terminal'
-                        ? 'bg-background text-foreground shadow-xs font-semibold'
-                        : 'text-muted-foreground hover:text-foreground hover:bg-muted/40'
-                    )}
-                    title="Chat (Ctrl+3)"
-                  >
-                    <span aria-hidden="true">◧</span>
-                    <span className="sr-only sm:not-sr-only">Chat</span>
-                  </button>
-                </div>
-              )}
               {primaryEditor && !archived && (
                 // On a phone the title and the menu need the room; the editor opens on the computer, not the phone.
                 <div className="hidden sm:contents">{availableEditors.length > 1 ? (
@@ -1007,9 +910,36 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
               }}
             />
           )}
+          {showChat && (
+            <div className="flex h-full min-h-0 min-w-0 flex-col" style={{ flex: showPanel ? '1 1 0%' : '1 1 100%' }}>
+              {/* Where Review and the chat do not fit side by side, the chat has the page and Review waits, one press away. */}
+              {subTab === 'chat' && !roomBeside && reviewParked && !codeOpen && (
+                <div data-testid="review-parked" className="flex shrink-0 items-center gap-2 border-b border-border bg-muted/30 px-3 py-1.5 text-xs">
+                  <span className="min-w-0 flex-1 truncate text-muted-foreground">Review is open, with your file and place kept</span>
+                  <Button size="sm" variant="outline" className="shrink-0" onClick={() => reopenParkedCodeWindow(selected.branchName)}>Show Review</Button>
+                </div>
+              )}
+              {/* The chat is not rendered here: it lives above the router and sits over this box, so it stays alive. */}
+              <div className="min-h-0 flex-1"><ChatDockSlot /></div>
+            </div>
+          )}
+          {showChat && showPanel && (
+            <div
+              role="separator" tabIndex={0} aria-orientation="vertical" aria-label="Resize the workspace panes"
+              aria-valuemin={CHAT_LAYOUT.minPercent} aria-valuemax={fittingChatPercent(CHAT_LAYOUT.maxPercent, bodyWidth)} aria-valuenow={Math.round(chatPercent)}
+              className="group z-10 -mx-0.5 flex w-1.5 shrink-0 cursor-col-resize items-center justify-center bg-border/60 hover:bg-primary/40 focus-visible:bg-primary/50 focus-visible:outline-hidden"
+              title="Drag, or use the arrow keys, to resize the panes"
+              onPointerDown={dragDivider}
+              onKeyDown={(event) => {
+                if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+                event.preventDefault();
+                chatLayout.setPercent(chatPercent + (event.key === 'ArrowRight' ? 3 : -3));
+              }}
+            />
+          )}
           {showPanel && (
           <div ref={setPanelEl} className="relative flex min-w-0 flex-1 flex-col" style={{ flex: showChat ? `0 0 ${100 - chatPercent}%` : '1 1 100%' }}>
-            {/* What is open, and the way back to the chat, which is always one click: the cross, or the rail item again.
+            {/* What is open, and the way back to the chat, which is always one click: the cross, or the menu's Conversation.
                 Code, Docs and the Board carry these in their own toolbars or corners, so each spends no row on a title. */}
             {subTab !== 'board' && subTab !== 'documents' && subTab !== 'chat' && (
             <div className="z-10 flex shrink-0 items-center gap-0.5 border-b border-border/60 bg-background/95 px-6 py-1.5 backdrop-blur">
@@ -1447,33 +1377,6 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
         </div>
           </div>
           </div>
-          )}
-          {showChat && showPanel && (
-            <div
-              role="separator" tabIndex={0} aria-orientation="vertical" aria-label="Resize the workspace panes"
-              aria-valuemin={CHAT_LAYOUT.minPercent} aria-valuemax={fittingChatPercent(CHAT_LAYOUT.maxPercent, bodyWidth)} aria-valuenow={Math.round(chatPercent)}
-              className="group z-10 -mx-0.5 flex w-1.5 shrink-0 cursor-col-resize items-center justify-center bg-border/60 hover:bg-primary/40 focus-visible:bg-primary/50 focus-visible:outline-hidden"
-              title="Drag, or use the arrow keys, to resize the panes"
-              onPointerDown={dragDivider}
-              onKeyDown={(event) => {
-                if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-                event.preventDefault();
-                chatLayout.setPercent(chatPercent + (event.key === 'ArrowRight' ? -3 : 3));
-              }}
-            />
-          )}
-          {showChat && (
-            <div className="flex h-full min-h-0 min-w-0 flex-col" style={{ flex: showPanel ? '1 1 0%' : '1 1 100%' }}>
-              {/* Where Review and the chat do not fit side by side, the chat has the page and Review waits, one press away. */}
-              {subTab === 'chat' && !roomBeside && reviewParked && !codeOpen && (
-                <div data-testid="review-parked" className="flex shrink-0 items-center gap-2 border-b border-border bg-muted/30 px-3 py-1.5 text-xs">
-                  <span className="min-w-0 flex-1 truncate text-muted-foreground">Review is open, with your file and place kept</span>
-                  <Button size="sm" variant="outline" className="shrink-0" onClick={() => reopenParkedCodeWindow(selected.branchName)}>Show Review</Button>
-                </div>
-              )}
-              {/* The chat is not rendered here: it lives above the router and sits over this box, so it stays alive. */}
-              <div className="min-h-0 flex-1"><ChatDockSlot /></div>
-            </div>
           )}
         </div>
       </div>

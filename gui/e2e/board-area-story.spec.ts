@@ -4,6 +4,7 @@ import { test, expect } from './fixtures';
 import { board, node, openStoryFold, PICTURE, showStoryEntry, stepIntoArea } from './boardHelpers';
 import { boardFile, boardLink, checkpoint, decision, planFile, step as planStep, whatsNew } from './planData';
 
+import { boardIn } from './workspaceMenu';
 /**
  * AS1: an Area of the plan reads as a story. On the left its steps as a list (why it exists, what waits, open steps, just finished,
  * done earlier, what is tied to no step); on the right one step large, with its words, pictures, documents and commits, so
@@ -137,9 +138,7 @@ async function setup(page: Page, size: { width: number; height: number }, split 
   });
   await extraRoutes?.();
   await page.goto('/#/workspaces/demo/board');
-  const mode = page.getByTestId(split ? 'view-mode-split' : 'view-mode-board');
-  if (split && await mode.isDisabled()) await page.getByRole('button', { name: 'Menu', exact: true }).click();
-  await mode.click();
+  await boardIn(page, split ? 'split' : 'board');
   await stepIntoArea(page, /lives in a database/);
 }
 

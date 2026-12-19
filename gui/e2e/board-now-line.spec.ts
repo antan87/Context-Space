@@ -9,6 +9,7 @@ import { test, expect, chooseTerminal } from './fixtures';
 import { showStoryEntry } from './boardHelpers';
 import { boardFile, boardNote, decision, planFile, whatsNew } from './planData';
 
+import { boardWithChat, boardIn, HIDE_CHAT, SHOW_CHAT } from './workspaceMenu';
 const workspace = {
   id: 'demo', branchName: 'demo', name: 'The Board', description: 'The board', repos: [], assistants: [], workspacePath: '/tmp/demo', createdAt: '2026-10-01T00:00:00Z',
 };
@@ -122,8 +123,7 @@ async function settled(page: Page, root: string) {
 async function openBoard(page: Page, split: boolean) {
   await page.goto('/#/workspaces/demo/board');
   if (split) {
-    if (await page.getByTestId('view-mode-split').isDisabled()) await page.getByRole('button', { name: 'Menu', exact: true }).click();
-    await page.getByTestId('view-mode-split').click();
+    await boardWithChat(page);
   }
   await expect(page.getByTestId('board-now-line')).toBeVisible();
   await settled(page, '#board-overview');
@@ -521,7 +521,7 @@ test.describe('Got it never takes commits off the board', () => {
 
 test.describe('"/" with no session open', () => {
   const searchBox = (page: Page) => page.getByRole('searchbox', { name: 'Search the board' });
-  const mode = (page: Page, name: 'board' | 'split') => page.getByTestId(`view-mode-${name}`).click();
+  const mode = (page: Page, name: 'board' | 'split') => boardIn(page, name);
 
   test('goes to the Board search after a reload in Board, in Split then Board, in Board then Split, and after a reload in Split', async ({ page }) => {
     await routeNow(page);
@@ -535,11 +535,16 @@ test.describe('"/" with no session open', () => {
     };
     await mode(page, 'board');
     await slash('after a reload in Board');
+    // In Split the index opens as a drawer over the Board's corner: the chat is shown and hidden with Ctrl+` from here on
+    const toggle = async (name: string) => {
+      await page.keyboard.press('Control+Backquote');
+      await expect(page.getByRole('button', { name, exact: true })).toHaveCount(1);
+    };
     await mode(page, 'split');
     await slash('Board then Split');
-    await mode(page, 'board');
+    await toggle(SHOW_CHAT);
     await slash('Split then Board');
-    await mode(page, 'split');
+    await toggle(HIDE_CHAT);
     await page.reload();
     await expect(line(page)).toBeVisible();
     await slash('after a reload in Split');

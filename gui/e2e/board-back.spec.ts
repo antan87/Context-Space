@@ -3,6 +3,7 @@ import { test, expect } from './fixtures';
 import { showStoryEntry } from './boardHelpers';
 import { boardFile, boardFileCard, boardNote, checkpoint, decision, planFile, step, whatsNew } from './planData';
 
+import { boardWithChat, boardAlone } from './workspaceMenu';
 /**
  * Slice N2: the board has the same way back as the reader.
  *
@@ -243,9 +244,9 @@ async function openPageInMode(page: Page, mode: { name: string; width: number; h
   }, 'side');
   await page.goto('/#/workspaces/demo/board');
   if (mode.split) {
-    await page.getByTestId('view-mode-split').click();
+    await boardWithChat(page);
   } else {
-    await page.getByTestId('view-mode-board').click();
+    await boardAlone(page);
   }
   await atRest(page);
 }

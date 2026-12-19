@@ -721,7 +721,8 @@ test('narrow 420px Not committed: auto-selecting an appearing file does not stea
   await showGroup.getByRole('button', { name: /^Not committed/ }).click();
   await expect(win.getByText('No uncommitted changes.')).toBeVisible();
 
-  const terminalBtn = page.getByTestId('view-mode-terminal');
+  // Any control outside Review that has the keyboard: a refetch behind Review must leave it there
+  const terminalBtn = page.getByRole('banner').getByRole('button', { name: 'Find', exact: true });
   await terminalBtn.focus();
   await expect(terminalBtn).toBeFocused();
 

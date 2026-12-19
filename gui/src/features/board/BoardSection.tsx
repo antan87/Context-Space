@@ -2044,6 +2044,8 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
     const currentCovers = stepped ? areaDock.covers : stageDock.covers;
     const classify = (target: EventTarget | null): 'no' | 'close' | 'same' => {
       if (!(target instanceof Element) || target.closest('[data-board-reader]')) return 'no';
+      // The panel's own Expand / Show chat and Close change the room the Board has, not what it shows: the reader stays open
+      if (target.closest('[data-pane-actions]')) return 'no';
       if (stepped) {
         if (!target.closest('#board-area')) return 'close';
         const nodeEl = target.closest(BOARD_NODE);
@@ -2677,7 +2679,7 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
   // The pane's own icons (hide the chat, close) are the board's to show, since it has no title row of its own: quiet until pointed at or
   // focused. At the overview they stand in its top-right corner, which the layout leaves free; inside an Area, at the end of its heading.
   const paneIcons = panelActions && (
-    <div className="flex shrink-0 items-center gap-0.5 opacity-50 transition-opacity duration-150 focus-within:opacity-100 hover:opacity-100 pointer-coarse:opacity-100">{panelActions}</div>
+    <div data-pane-actions className="flex shrink-0 items-center gap-0.5 opacity-50 transition-opacity duration-150 focus-within:opacity-100 hover:opacity-100 pointer-coarse:opacity-100">{panelActions}</div>
   );
   const paneCorner = (
     <div className="absolute right-2 top-1.5 z-10 flex items-center gap-1.5">

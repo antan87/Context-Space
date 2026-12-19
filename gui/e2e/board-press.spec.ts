@@ -3,6 +3,7 @@ import { test, expect } from './fixtures';
 import { showStoryCard } from './boardHelpers';
 import { boardFile, boardFileCard, boardNote, checkpoint, decision, planFile, step, whatsNew } from './planData';
 
+import { boardWithChat, boardAlone } from './workspaceMenu';
 const workspace = {
   id: 'demo',
   branchName: 'demo',
@@ -237,7 +238,7 @@ test.describe('Slice I1: Everything you see on the board can be pressed', () => 
   test('Board: pressing a focus card thumbnail docks the reader, the thumbnail stays, and Escape returns focus to it', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 872 });
     await page.goto('/#/workspaces/demo/board');
-    await page.getByTestId('view-mode-board').click();
+    await boardAlone(page);
     await atRest(page);
     const heroNode = page.locator('#board-overview .react-flow__node-area');
     const thumb = heroNode.locator('button[aria-label*="Picture"]').first();
@@ -268,7 +269,7 @@ test.describe('Slice I1: Everything you see on the board can be pressed', () => 
     const fileCard = boardFileCard(701, 'files/press-me.csv', { title: 'Press me CSV', description: 'The plain words of a file card.', step: undefined, area: AREA_ID, at: minutesAgo(2), updatedAt: minutesAgo(2) });
     await page.route('**/api/workspace/*/board', (route) => route.fulfill({ json: boardFile({ cards: [longNote, fileCard] }) }));
     await page.goto('/#/workspaces/demo/board');
-    await page.getByTestId('view-mode-board').click();
+    await boardAlone(page);
     await atRest(page);
     await page.locator('#board-overview button.board-area').filter({ hasText: AREA_TITLE }).first().click();
     const area = page.locator('#board-area');
@@ -299,9 +300,9 @@ test.describe('Slice I1: Everything you see on the board can be pressed', () => 
         await page.setViewportSize({ width: mode.width, height: mode.height });
         await page.goto('/#/workspaces/demo/board');
         if (mode.split) {
-          await page.getByTestId('view-mode-split').click();
+          await boardWithChat(page);
         } else {
-          await page.getByTestId('view-mode-board').click();
+          await boardAlone(page);
         }
         await atRest(page);
 
@@ -314,9 +315,9 @@ test.describe('Slice I1: Everything you see on the board can be pressed', () => 
         await page.setViewportSize({ width: mode.width, height: mode.height });
         await page.goto('/#/workspaces/demo/board');
         if (mode.split) {
-          await page.getByTestId('view-mode-split').click();
+          await boardWithChat(page);
         } else {
-          await page.getByTestId('view-mode-board').click();
+          await boardAlone(page);
         }
         await atRest(page);
 
@@ -351,9 +352,9 @@ test.describe('Slice I1: Everything you see on the board can be pressed', () => 
         await page.setViewportSize({ width: mode.width, height: mode.height });
         await page.goto('/#/workspaces/demo/board');
         if (mode.split) {
-          await page.getByTestId('view-mode-split').click();
+          await boardWithChat(page);
         } else {
-          await page.getByTestId('view-mode-board').click();
+          await boardAlone(page);
         }
         await atRest(page);
 
@@ -422,9 +423,9 @@ test.describe('Slice I1: Everything you see on the board can be pressed', () => 
         await page.setViewportSize({ width: mode.width, height: mode.height });
         await page.goto('/#/workspaces/demo/board');
         if (mode.split) {
-          await page.getByTestId('view-mode-split').click();
+          await boardWithChat(page);
         } else {
-          await page.getByTestId('view-mode-board').click();
+          await boardAlone(page);
         }
         await atRest(page);
 
@@ -483,9 +484,9 @@ test.describe('Slice I1: Everything you see on the board can be pressed', () => 
         await page.setViewportSize({ width: mode.width, height: mode.height });
         await page.goto('/#/workspaces/demo/board');
         if (mode.split) {
-          await page.getByTestId('view-mode-split').click();
+          await boardWithChat(page);
         } else {
-          await page.getByTestId('view-mode-board').click();
+          await boardAlone(page);
         }
         await atRest(page);
 
@@ -566,9 +567,9 @@ test.describe('Slice I1: Everything you see on the board can be pressed', () => 
         await page.setViewportSize({ width: mode.width, height: mode.height });
         await page.goto('/#/workspaces/demo/board');
         if (mode.split) {
-          await page.getByTestId('view-mode-split').click();
+          await boardWithChat(page);
         } else {
-          await page.getByTestId('view-mode-board').click();
+          await boardAlone(page);
         }
         await atRest(page);
 
@@ -600,9 +601,9 @@ test.describe('Slice I1: Everything you see on the board can be pressed', () => 
         await page.setViewportSize({ width: mode.width, height: mode.height });
         await page.goto('/#/workspaces/demo/board');
         if (mode.split) {
-          await page.getByTestId('view-mode-split').click();
+          await boardWithChat(page);
         } else {
-          await page.getByTestId('view-mode-board').click();
+          await boardAlone(page);
         }
         await atRest(page);
 
@@ -651,9 +652,9 @@ test.describe('Slice I1: Everything you see on the board can be pressed', () => 
         await page.setViewportSize({ width: mode.width, height: mode.height });
         await page.goto('/#/workspaces/demo/board');
         if (mode.split) {
-          await page.getByTestId('view-mode-split').click();
+          await boardWithChat(page);
         } else {
-          await page.getByTestId('view-mode-board').click();
+          await boardAlone(page);
         }
         await atRest(page);
 
@@ -689,9 +690,9 @@ test.describe('Slice I1: Everything you see on the board can be pressed', () => 
         await page.setViewportSize({ width: mode.width, height: mode.height });
         await page.goto('/#/workspaces/demo/board');
         if (mode.split) {
-          await page.getByTestId('view-mode-split').click();
+          await boardWithChat(page);
         } else {
-          await page.getByTestId('view-mode-board').click();
+          await boardAlone(page);
         }
         await atRest(page);
 
@@ -768,9 +769,9 @@ test.describe('Slice I1: Everything you see on the board can be pressed', () => 
         await page.setViewportSize({ width: mode.width, height: mode.height });
         await page.goto('/#/workspaces/demo/board');
         if (mode.split) {
-          await page.getByTestId('view-mode-split').click();
+          await boardWithChat(page);
         } else {
-          await page.getByTestId('view-mode-board').click();
+          await boardAlone(page);
         }
         await atRest(page);
 

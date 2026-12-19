@@ -20,6 +20,7 @@ import {
 } from './boardHelpers';
 import { boardFile, boardFileCard, boardLink, checkpoint, planFile, whatsNew } from './planData';
 
+import { boardWithChat } from './workspaceMenu';
 test.use({ workspacesData: [[workspace], { option: true }], viewport: { width: 1280, height: 800 } });
 
 const SVG_DATA = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" fill="#2563eb"/></svg>';
@@ -1329,7 +1330,7 @@ test('PX1 regression: unmatched repository and unindexed pictures from Files, te
   await expect(reader).toHaveCount(0);
 
   // 3. Terminal link to unindexed picture opens via documentRequest without .png and shows folder footer.
-  await page.getByTestId('view-mode-split').click();
+  await boardWithChat(page);
   await chooseTerminal(page);
   const pane = page.getByTestId('terminal-pane');
   await expect(pane.getByTestId('terminal-state')).toHaveText('Running');
