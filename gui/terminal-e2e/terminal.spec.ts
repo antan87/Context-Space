@@ -1,4 +1,4 @@
-import { closeAllWork, openAllWork, openWorkspaceMenu } from '../e2e/workspaceMenu';
+import { boardAlone, boardWithChat, chatAlone, closeAllWork, openAllWork, openWorkspaceMenu } from '../e2e/workspaceMenu';
 import { test, expect, type Page } from '@playwright/test';
 
 // A real shell is a process: starting, ending or exiting it takes longer than the default 5 s on a loaded runner (Windows ConPTY
@@ -86,27 +86,25 @@ test('one real shell survives window changes and reload, then stops explicitly',
   await expect(pane).toBeVisible();
   await run(pane, process.platform === 'win32' ? "Write-Output ('CS_' + $env:CS_KEEP + '_CODE')" : 'echo CS_${CS_KEEP}_CODE');
   await expect(pane.locator('.xterm-accessibility-tree')).toContainText('CS_42_CODE');
-  // Switching to Board hides the terminal without stopping its shell, and Terminal brings it back.
-  await page.getByTestId('view-mode-board').click();
-  await expect(page.getByTestId('view-mode-board')).toHaveAttribute('aria-pressed', 'true');
+  // The Board alone hides the terminal without stopping its shell, and closing the Board brings it back.
+  await boardAlone(page);
   await expect(board).toBeVisible();
   await expect(pane).toBeHidden();
-  await page.getByTestId('view-mode-terminal').click();
-  await expect(page.getByTestId('view-mode-terminal')).toHaveAttribute('aria-pressed', 'true');
+  await chatAlone(page);
   await expect(page).toHaveURL(/\/workspaces\/terminal-test\/chat$/);
   await expect(board).toBeHidden();
   await expect(pane).toBeVisible();
   await run(pane, process.platform === 'win32' ? "Write-Output ('CS_' + $env:CS_KEEP + '_BOARD')" : 'echo CS_${CS_KEEP}_BOARD');
   await expect(pane.locator('.xterm-accessibility-tree')).toContainText('CS_42_BOARD');
-  // Resizing the terminal beside the Board in Split resizes the PTY; the shell keeps every keystroke after it.
-  await page.getByTestId('view-mode-split').click();
-  await expect(page.getByTestId('view-mode-split')).toHaveAttribute('aria-pressed', 'true');
+  // Resizing the terminal beside the Board resizes the PTY; the shell keeps every keystroke after it.
+  await boardWithChat(page);
   await expect(board).toBeVisible();
   await expect(pane).toBeVisible();
   await settle();
   const boardBox = (await board.boundingBox())!;
   const splitPaneBox = (await pane.boundingBox())!;
-  expect(boardBox.x + boardBox.width).toBeLessThanOrEqual(splitPaneBox.x + 1);
+  // The chat, with its terminal, is the left pane
+  expect(splitPaneBox.x + splitPaneBox.width).toBeLessThanOrEqual(boardBox.x + 1);
   const readCols = async (tag: string) => {
     const pattern = new RegExp(`CS_COLS_${tag}_(\\d+)`);
     const cmd = process.platform === 'win32'
@@ -128,7 +126,8 @@ test('one real shell survives window changes and reload, then stops explicitly',
   const share = Number(await separator.getAttribute('aria-valuenow'));
   const resizesBefore = resizes;
   await separator.focus();
-  await page.keyboard.press('ArrowLeft');
+  // ArrowRight gives the chat, left of the divider, more room
+  await page.keyboard.press('ArrowRight');
   await expect(separator).toHaveAttribute('aria-valuenow', String(share + 3));
   await expect.poll(() => resizes).toBeGreaterThan(resizesBefore);
   await expect.poll(async () => (await pane.boundingBox())!.width).toBeGreaterThan(splitPaneBox.width);
@@ -136,7 +135,7 @@ test('one real shell survives window changes and reload, then stops explicitly',
   expect(colsAfter).toBeGreaterThan(colsBefore);
   await run(pane, process.platform === 'win32' ? "Write-Output ('CS_' + $env:CS_KEEP + '_WIDE')" : 'echo CS_${CS_KEEP}_WIDE');
   await expect(pane.locator('.xterm-accessibility-tree')).toContainText('CS_42_WIDE');
-  await page.getByTestId('view-mode-terminal').click();
+  await chatAlone(page);
   await expect(board).toBeHidden();
   await expect.poll(() => pane.getByLabel('Interactive CLI terminal').evaluate(host => {
     const screen = host.querySelector('.xterm-screen');
@@ -144,7 +143,7 @@ test('one real shell survives window changes and reload, then stops explicitly',
     return screen.getBoundingClientRect().bottom - host.getBoundingClientRect().bottom;
   })).toBeLessThanOrEqual(1);
   // Another workspace's chat, then back: the shell and its open panel are as they were.
-  await page.getByTestId('view-mode-split').click();
+  await boardWithChat(page);
   await expect(board).toBeVisible();
   const allWorkOpener = (await openWorkspaceMenu(page)).getByRole('button', { name: 'All work', exact: true });
   const workspaces = await openAllWork(page);
@@ -164,7 +163,7 @@ test('one real shell survives window changes and reload, then stops explicitly',
   await expect(page).toHaveURL(/\/workspaces\/terminal-test\/board$/);
   await expect(board).toBeVisible();
   await expect(pane.getByTestId('terminal-state')).toHaveText('Running', SHELL_STATE);
-  await page.getByTestId('view-mode-terminal').click();
+  await chatAlone(page);
   await expect(page).toHaveURL(/\/workspaces\/terminal-test\/chat$/);
   await page.reload();
   await expect(pane.getByTestId('terminal-state')).toHaveText('Running', SHELL_STATE);
