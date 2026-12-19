@@ -1370,13 +1370,14 @@ function compareWords(status: string): string {
 }
 
 /** The file a code card opens in the Code window, and at which line; null when it names none. */
-function codeTarget(data: Extract<AnswerCardData, { variant: 'code' }>) {
+// eslint-disable-next-line react-refresh/only-export-components -- the answer document opens the same file as the code card
+export function codeTarget(data: Extract<AnswerCardData, { variant: 'code' }>) {
   const line = codeOpenLine(data);
   return data.file ? { ...(data.repo && data.repoPath ? { repo: { name: data.repo, path: data.repoPath } } : {}), file: data.file, ...(line ? { line } : {}) } : null;
 }
 
 /** The copy as the answer has it beside the same lines now, with the lines that differ marked. */
-function CompareCode({ data }: { data: Extract<AnswerCardData, { variant: 'code' }> }) {
+export function CompareCode({ data }: { data: Extract<AnswerCardData, { variant: 'code' }> }) {
   const before = data.copy.split('\n');
   if (data.check.status !== 'changed') return <p className="text-sm text-muted-foreground">{compareWords(data.check.status)}</p>;
   const nowText = data.check.current ?? '';

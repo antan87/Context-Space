@@ -307,6 +307,24 @@ describe('answer freshness', () => {
   });
 });
 
+describe('the opened answer\'s freshness line', () => {
+  it('says nothing while every copy matches, and counts the parts whose code changed or is gone', async () => {
+    const { answerView, freshnessLine, partFreshness } = await import('./questionsArea.js');
+    const code = (status: 'matches' | 'changed' | 'gone') => ({ kind: 'code' as const, language: 'ts', copy: 'x', check: { status } });
+    const withParts = (...checks: Array<Array<'matches' | 'changed' | 'gone'>>) => answerView(answer('fresh', 'How?', {
+      parts: [
+        { title: 'In short', heading: null, cards: [{ kind: 'text', text: 'Short.' }] },
+        ...checks.map((cards, index) => ({ title: `Part ${index}`, heading: `Part ${index}`, cards: cards.map(code) })),
+      ],
+    }));
+    expect(freshnessLine(withParts(['matches'], ['matches']))).toBeNull();
+    expect(freshnessLine(withParts(['changed']))).toBe('The code changed since: 1 part changed since');
+    expect(freshnessLine(withParts(['matches', 'gone'], ['matches'], ['changed']))).toBe('1 part matches the code, 2 changed since');
+    expect(freshnessLine(withParts(['matches'], ['matches'], ['changed']))).toBe('2 parts match the code, 1 changed since');
+    expect(partFreshness({ cards: [] })).toBeNull();
+  });
+});
+
 describe('fix1 diagram repair request', () => {
   it('names the answer, part and Mermaid diagnostic without starting or submitting anything', async () => {
     const { diagramFixRequest } = await import('./questionsArea.js');

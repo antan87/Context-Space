@@ -34,7 +34,6 @@ import { BoardActionsContext, BoardReadingContext, firstControl, knowledgeTarget
 import { parseKnowledge } from '../knowledge/knowledgeEntries.js';
 import { knowledgeFileKey, useKnowledge } from '../knowledge/useKnowledge.js';
 import {
-  areaCountItems,
   areaLayout,
   areaPlace,
   isStepless,
@@ -58,7 +57,7 @@ import {
 import { addNoteChange, boardKey, deleteNoteChange, isBoardAreaId, updateNoteChange, useBoard, useChangeBoard, useWorkspaceFiles, workspaceFilesKey } from './boardData.js';
 import { isNoteConflict } from './noteConflict.js';
 import { questionsKey, useQuestions } from './questionsData.js';
-import { isAnswerCardId, isQuestionAreaId, refreshRequest } from './questionsArea.js';
+import { diagramFixRequest, isAnswerCardId, isQuestionAreaId, refreshRequest } from './questionsArea.js';
 import { artifactTitle } from '../documents/artifactFiles.js';
 import { cleanDocumentCatalog, documentCatalogKey } from '../documents/documentsCatalog.js';
 import { recentRepositoryDocuments } from '../documents/repositoryDocuments.js';
@@ -87,6 +86,7 @@ import { CommitNotesContext, commitNotesOf, requestNotesView } from './commitNot
 import { collectAreaReaderTargets, findReaderTargetIndex, isSameReaderTarget, pictureFallback, useReaderLayout, type ReaderLayout } from './boardReaderLayout.js';
 import { BoardSidebar } from './BoardSidebar.js';
 import { AreaStoryPanel } from './AreaStoryPanel.js';
+import { AnswerDocument } from './AnswerDocument.js';
 import { areaStory, isStoryArea, keptEntry, storyDrawn, storyPlace } from './areaStory.js';
 import { PlanDraftNotice } from './PlanDraftNotice.js';
 import { BoardNowLine } from './BoardNowLine.js';
@@ -697,6 +697,9 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
   const answerTitleRef = useRef<HTMLHeadingElement>(null);
   const restoreAnswerTitle = useRef(false);
   const refreshText = activeArea?.answer ? refreshRequest(activeArea.answer) : null;
+  // Refresh had the keyboard: when the answer is fresh again (and Refresh is gone), the keyboard goes to the answer's title
+  const keepAnswerTitle = useCallback(() => { restoreAnswerTitle.current = true; }, []);
+  const leaveAnswerTitle = useCallback((moving: boolean) => { if (moving) restoreAnswerTitle.current = false; }, []);
   useLayoutEffect(() => {
     if (!refreshText && restoreAnswerTitle.current && active) answerTitleRef.current?.focus({ preventScroll: true });
     if (!refreshText) restoreAnswerTitle.current = false;
@@ -1429,6 +1432,8 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
     [activeArea, planView?.changes, boardNewsView],
   );
   const storyHasSteps = story?.entries.some((entry) => entry.kind === 'step');
+  // An answer from explain/ is read as a page too (AnswerDocument), not as rows of cards on the canvas
+  const answerDoc = activeArea?.data.kind === 'questions' && activeArea.answer ? activeArea.answer : null;
   // The arrival choice is made once per opening. A live refresh can update that entry or remove it, but cannot choose another for it.
   const [storyChoice, setStoryChoice] = useState<{ areaId: string; requested: string | null; entry: string | null } | null>(null);
   const sameStory = storyChoice !== null && storyChoice.areaId === activeArea?.id;
@@ -1916,7 +1921,7 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
       stepped?.phase !== 'open' ||
       activeAreaId !== pendingJump.areaId ||
       !areaReady ||
-      (!areaInstance && !story)
+      (!areaInstance && !story && !answerDoc)
     ) {
       return;
     }
@@ -1973,10 +1978,10 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
 
     // Select thread (the add of a note only lights the note: a selected thread dims everything else). A story draws no threads, so a
     // jump into one only lights the card: else the first Escape would be spent clearing a thread nobody can see (AS1 fix 1, B2)
-    setThreadSelectedId(jump.lightOnly || story ? null : actualId);
+    setThreadSelectedId(jump.lightOnly || story || answerDoc ? null : actualId);
 
     // A story is a page that scrolls (a canvas never does): the card is brought into view first
-    if (story) nodeEl.scrollIntoView({ block: 'nearest' });
+    if (story || answerDoc) nodeEl.scrollIntoView({ block: 'nearest' });
     // The cards are not stops of their own (nothing is moved here), so the keyboard goes to the card's first control, or to the card itself
     const inner = firstControl(nodeEl);
     if (!inner && nodeEl.tabIndex < 0) nodeEl.tabIndex = -1;
@@ -2004,6 +2009,7 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
     openInReader,
     clearJump,
     story,
+    answerDoc,
     storyShown,
     placeOf,
   ]);
@@ -2524,7 +2530,8 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
       }
       // In a story the row is the entry that holds it
       const rowId = target.rowId && isStoryArea(area) ? (placeOf(area, target.rowId, stageSize)?.row ?? null) : target.rowId;
-      if (rowId) {
+      // An opened answer is a page with no rows to unfold: keeping one would make the first Escape do nothing visible
+      if (rowId && !(area.data.kind === 'questions' && area.answer)) {
         openRef.current = { rowId, page: targetPage };
         setOpenState({ areaId, rowId, page: targetPage });
       }
@@ -2969,7 +2976,9 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
                   tabIndex={activeArea.data.kind === 'questions' ? -1 : undefined}
                   id={areaHeadingId}
                   className={cn(
-                    'max-w-full truncate text-sm font-semibold text-foreground',
+                    'max-w-full text-sm font-semibold text-foreground',
+                    // An answer's question may take two lines rather than be cut short
+                    activeArea.data.kind === 'questions' ? 'line-clamp-2 break-words' : 'truncate',
                     boardBackTarget && boardBackTarget.level !== 'overview'
                       ? 'min-w-[7.5rem] @[22rem]:min-w-[7.5rem]'
                       : 'min-w-[7rem] @[22rem]:min-w-[2rem]',
@@ -2979,23 +2988,17 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
                 >
                   {activeArea.data.title}
                 </h2>
-                {refreshText && <div className="flex shrink-0 items-center gap-1.5">
-                  <span className="whitespace-nowrap text-xs font-medium text-warning-foreground">Out of date · {activeArea.data.answerCounts?.changed} {activeArea.data.answerCounts?.changed === 1 ? 'copy' : 'copies'}</span>
-                  {askInCLI && !readOnly && <Button ref={refreshButtonRef} type="button" size="xs" variant="outline" className="text-xs" onFocus={() => { restoreAnswerTitle.current = true; }} onBlur={(event) => { if (event.relatedTarget) restoreAnswerTitle.current = false; }} onClick={() => askInCLI(refreshText)}>Refresh this answer</Button>}
-                </div>}
                 {activeArea.data.kind === 'checkpoint' && activeArea.data.done && (
                   <span className="sr-only shrink-0 @[26rem]:not-sr-only"><Badge variant="success">Done</Badge></span>
                 )}
                 {activeArea.data.waitingCount > 0 && !story && !areaNodes.some((areaNode) => areaNode.id === activeArea.id) && (
                   <span className="sr-only shrink-0 @[26rem]:not-sr-only"><Badge variant="warning">{waitingText(activeArea.data.waitingCount)}</Badge></span>
                 )}
-                {activeArea.data.kind !== 'work' && !storyHasSteps && (
+                {activeArea.data.kind !== 'work' && activeArea.data.kind !== 'questions' && !storyHasSteps && (
                   <span className="sr-only shrink-0 whitespace-nowrap text-[12.5px] text-muted-foreground @[34rem]:not-sr-only @[34rem]:inline">
                     {activeArea.data.kind === 'files'
                       ? formatWorkspaceFileCounts(activeArea.data).join(' · ')
-                      : activeArea.data.kind === 'questions'
-                        ? areaCountItems(activeArea.data).filter((item) => item.kind !== 'changed').map((item) => item.label).join(' · ')
-                        : stepsText(activeArea.data)}
+                      : stepsText(activeArea.data)}
                   </span>
                 )}
                 {activeArea.data.about && (
@@ -3152,7 +3155,19 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
                     <BoardActionsContext value={areaActions}>
                       <BoardReadingContext value={reader?.trail.origin.card ?? null}>
                        <CommitNotesContext value={commitNotes}>
-                        {story ? <AreaStoryPanel
+                        {answerDoc && !story ? <AnswerDocument
+                          key={activeArea.id}
+                          answer={answerDoc}
+                          covered={Boolean(reader) && (layout === 'large' || areaDock.covers)}
+                          onRefresh={refreshText && askInCLI && !readOnly ? () => askInCLI(refreshText) : undefined}
+                          refreshRef={refreshButtonRef}
+                          onRefreshFocus={keepAnswerTitle}
+                          onRefreshBlur={leaveAnswerTitle}
+                          onFixDiagram={askInCLI && !readOnly ? (heading, error) => askInCLI({
+                            line: `Regarding ${diagramFixRequest({ path: answerDoc.path, question: answerDoc.question, heading }, error)}: `,
+                            preserveFocus: true,
+                          }) : undefined}
+                        /> : story ? <AreaStoryPanel
                           // One story per Area: the fold of the steps done earlier, the narrow list-or-step and the peek start afresh in the
                           // next Area, and stay through a refetch of the same one (AS1 fix 1, C2)
                           key={activeArea.id}

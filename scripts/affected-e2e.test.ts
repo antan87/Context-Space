@@ -380,6 +380,8 @@ describe('affected e2e specs', () => {
     // (NoteCard.tsx and FileCard.tsx are the cards themselves: they draw the frame and parts, as DS3 moved them out of BoardNodes.tsx; DS5a's rows/RowHead.tsx and rows/RowControls.tsx draw Anchors, brickPress and the card constants the same way.)
     expect(findCardPartsImporters('gui/src').sort()).toEqual([
       'gui/src/design/index.ts',
+      // sfcwxz: an opened answer's page turns the cards' ReactFlow handles off (AnchorsContext); a central Board file (all of e2e/board)
+      'gui/src/features/board/AnswerDocument.tsx',
       // AS1: an Area's story turns the cards' ReactFlow handles off (AnchorsContext); it is a central Board file (all of e2e/board)
       'gui/src/features/board/AreaStoryPanel.tsx',
       'gui/src/features/board/BoardNodes.tsx',
@@ -440,6 +442,8 @@ describe('affected e2e specs', () => {
     expect(importsCardFile("import { BoardNote } from './BoardNodes.js';", both)).toBe(false);
     // Check every BoardNodes importer (tests included) when reviewing coverage for what the barrel exports.
     expect(findBoardNodesImporters('gui/src')).toEqual([
+      // sfcwxz: an opened answer's page borrows CompareCode and codeTarget for its code blocks; a central Board file (all of e2e/board)
+      'gui/src/features/board/AnswerDocument.tsx',
       // AS1: an Area's story draws the same cards; the Note, File and StepCheck rows list the story's spec
       'gui/src/features/board/AreaStoryPanel.tsx',
       'gui/src/features/board/BoardCheckpoint.test.tsx',
