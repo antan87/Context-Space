@@ -157,6 +157,12 @@ export function AnswerDocument({ answer, covered = false, onRefresh, refreshRef,
     if (!covered && scroller.current && scroller.current.scrollTop !== place.current) scroller.current.scrollTop = place.current;
   }, [covered]);
   const actions = useContext(BoardActionsContext);
+  // The file itself, with its links and line notes, in the reader
+  const readFile = actions && <IconButton
+    label="Read the file in the reader"
+    icon={<BookOpen aria-hidden="true" />}
+    onClick={(event) => actions.openInReader({ path: answer.path, title: answer.question }, event.currentTarget)}
+  />;
   return <AnchorsContext value={false}>
     <div
       ref={scroller}
@@ -165,18 +171,20 @@ export function AnswerDocument({ answer, covered = false, onRefresh, refreshRef,
       onScroll={(event) => { if (!event.currentTarget.closest('[inert]')) place.current = event.currentTarget.scrollTop; }}
     >
       <article className="mx-auto max-w-2xl space-y-6 px-4 pb-12 pt-5">
-        {(short || answer.summary) && <section aria-label="In short" data-answer-part={short?.rowId} className="space-y-2 rounded-card border border-border bg-muted/40 px-4 py-3">
+        {(short || answer.summary) ? <section aria-label="In short" data-answer-part={short?.rowId} className="space-y-2 rounded-card border border-border bg-muted/40 px-4 py-3">
           <div className="flex items-center justify-between gap-2">
             <p className="text-xs font-medium text-muted-foreground">In short</p>
-            {/* The file itself, with its links and line notes, in the reader */}
-            {actions && <IconButton
-              label="Read the file in the reader"
-              icon={<BookOpen aria-hidden="true" />}
-              onClick={(event) => actions.openInReader({ path: answer.path, title: answer.question }, event.currentTarget)}
-            />}
+            {readFile}
           </div>
-          {short ? short.cards.map((card) => <Block key={card.id} card={card} />) : <div className="text-sm leading-6 text-foreground"><ChatMarkdown content={answer.summary} document /></div>}
-        </section>}
+          {short
+            // A diagram above the first part can ask the AI to fix it too
+            ? <DiagramFixContext value={onFixDiagram ? (error: string) => onFixDiagram(null, error) : undefined}>
+              {short.cards.map((card) => <Block key={card.id} card={card} />)}
+            </DiagramFixContext>
+            : <div className="text-sm leading-6 text-foreground"><ChatMarkdown content={answer.summary} document /></div>}
+        </section>
+          // An answer of named parts only still opens whole in the reader
+          : readFile && <div className="flex justify-end">{readFile}</div>}
         {freshness && <p data-answer-freshness className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
           <span>{freshness}</span>
           {onRefresh && <>

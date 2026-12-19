@@ -195,6 +195,9 @@ test('on the card, the count line is a button of its own for each count: it step
   await expect(block(page, 5)).toBeInViewport();
   await expect(codeToggle(page, 5)).toBeFocused();
   await expect(codeToggle(page, 5)).toHaveAccessibleName(/Changed since$/);
+  // The page has no rows to fold: one Escape leaves the answer
+  await page.keyboard.press('Escape');
+  await expect(board(page).locator('#board-area')).toHaveCount(0);
 });
 test('a workspace with no answers shows no Questions box, and the answers are not listed twice as files', async ({ page }) => {
   answers = [];
@@ -1004,6 +1007,34 @@ for (const source of ['flowchart TD\nA[Save (draft)] --> B[End]', 'notADiagram\n
     await expect(page.locator('svg[aria-roledescription="error"], .error-icon, .error-text, [data-diagram-render-host]')).toHaveCount(0);
   });
 }
+
+test('an answer of named parts only still opens whole in the reader', async ({ page }) => {
+  const answer = structuredClone(OTHER);
+  answer.summary = '';
+  answer.parts = [
+    { title: 'Request path', heading: 'Request path', cards: [{ kind: 'text', text: 'The handler runs after checking.' }] },
+  ] as unknown as typeof answer.parts;
+  answers = [answer];
+  await stepIntoAnswer(page, OTHER.question);
+  await expect(answerDoc(page)).toBeVisible();
+  await expect(answerDoc(page).getByRole('region', { name: 'In short' })).toHaveCount(0);
+  await readAnswer(page);
+});
+
+test('a broken diagram above the first part can ask the AI to fix it, naming no part', async ({ page }) => {
+  const answer = structuredClone(OTHER);
+  answer.parts = [
+    { title: 'In short', heading: null, cards: [{ kind: 'diagram', source: 'notADiagram\nhello' }] },
+    { title: 'Request path', heading: 'Request path', cards: [{ kind: 'text', text: 'The handler runs after checking.' }] },
+  ] as unknown as typeof answer.parts;
+  answers = [answer];
+  await stepIntoAnswer(page, OTHER.question);
+  const short = answerDoc(page).getByRole('region', { name: 'In short' });
+  await short.getByRole('button', { name: 'Ask the AI to fix it' }).click();
+  const draft = page.getByRole('textbox', { name: 'Draft for a new conversation' });
+  await expect(draft).toHaveValue(new RegExp(`Fix the diagram in ${OTHER.path} \\("${OTHER.question.replace(/[?()]/g, '\\$&')}"\\): Mermaid says: `));
+  expect(await draft.inputValue()).not.toContain(', part "');
+});
 
 test('E4 hostile labels and links cannot execute or escape the image', async ({ page }) => {
   const source = `%%{init: {"securityLevel":"loose","htmlLabels":true,"flowchart":{"htmlLabels":true},"suppressErrorRendering":false}}%%

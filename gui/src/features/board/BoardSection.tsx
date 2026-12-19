@@ -2530,7 +2530,8 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
       }
       // In a story the row is the entry that holds it
       const rowId = target.rowId && isStoryArea(area) ? (placeOf(area, target.rowId, stageSize)?.row ?? null) : target.rowId;
-      if (rowId) {
+      // An opened answer is a page with no rows to unfold: keeping one would make the first Escape do nothing visible
+      if (rowId && !(area.data.kind === 'questions' && area.answer)) {
         openRef.current = { rowId, page: targetPage };
         setOpenState({ areaId, rowId, page: targetPage });
       }
