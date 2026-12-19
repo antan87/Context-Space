@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { FileDiff, FolderGit2, Plus, RefreshCw } from 'lucide-react';
+import { CircleHelp, FileDiff, FolderGit2, Plus, RefreshCw } from 'lucide-react';
 import type { Feature, WorkspaceStatus } from '../types.js';
 import { Button, Spinner } from '../design/index.js';
 import { cn } from '../lib/utils.js';
@@ -9,7 +9,7 @@ import { HOME_LABEL } from '../features/workspace-shell/destinations.js';
 import { FinishedLatelyOverview } from '../features/overview/NeedsYouOverview.js';
 import { useNeedsYou, useWorkspaceQuestionStatus } from '../features/overview/needsYou.js';
 import { WorkspaceCard } from '../features/overview/WorkspaceCard.js';
-import { olderWorkspacesWithChanges, overviewGreeting, overviewWorkspaces } from '../features/overview/workspaceCards.js';
+import { olderWorkspacesWaiting, olderWorkspacesWithChanges, overviewGreeting, overviewWorkspaces } from '../features/overview/workspaceCards.js';
 import type { WorkspacePlaces } from '../features/workspace-shell/workspacePlaces.js';
 import { workspaceTitle } from '../features/overview/workspaceTitle.js';
 import { perfMarkOnce } from '../lib/perfMarks.js';
@@ -64,6 +64,9 @@ export function DashboardPage({
   const questionsKnown = Boolean(needs.data) && !needs.isPending && !needs.isError && !needs.isPlaceholderData;
   const { open } = useChatAttention();
   const questionStatus = useWorkspaceQuestionStatus(needs.data?.workspaces, open);
+  const olderWaiting = questionsKnown
+    ? olderWorkspacesWaiting(workspaces, recent, (ws) => questionStatus(ws.branchName, ws.id).count)
+    : [];
 
   return (
     <div className="mx-auto max-w-7xl @container space-y-4 px-1 pb-12 pt-1 animate-fade-in">
@@ -135,6 +138,29 @@ export function DashboardPage({
           <p role="status" className="px-1 text-xs text-muted-foreground">
             Checking {checkedWorkspaceCount} of {workspaces.length} workspaces…
           </p>
+        )}
+
+        {olderWaiting.length > 0 && (
+          <section aria-labelledby="older-waiting-heading" className="space-y-2 rounded-card border border-border bg-card px-4 py-2.5">
+            <h2 id="older-waiting-heading" className="text-xs font-medium text-muted-foreground">
+              {olderWaiting.length === 1 ? 'Older workspace waiting for you' : `${olderWaiting.length} older workspaces waiting for you`}
+            </h2>
+            <ul className="flex flex-wrap gap-2">
+              {olderWaiting.map(({ workspace: ws, questions }) => (
+                <li key={ws.id}>
+                  <Link
+                    to={`/workspaces/${encodeURIComponent(ws.branchName)}/chat`}
+                    className="inline-flex min-h-7 items-center gap-1.5 rounded-md border border-border px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                  >
+                    <CircleHelp aria-hidden="true" className="size-3.5 shrink-0 text-[var(--state-needs)]" />
+                    <span className="max-w-60 truncate" title={titleOf(ws)}>{titleOf(ws)}</span>
+                    <span aria-hidden="true">·</span>
+                    <span className="shrink-0 tabular-nums">{questions} {questions === 1 ? 'question' : 'questions'}</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </section>
         )}
 
         {olderWithChanges.length > 0 && (

@@ -238,7 +238,8 @@ export const app = new Hono();
 const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app });
 // The chat reminds the agent of the plan's open questions, so an answer given in the chat closes them.
 const conversations = new Conversations(undefined, undefined, () => path.join(getConfigDir(), 'conversations'),
-  (cwd) => workspaceNeeds('', cwd).then(({ questions }) => questions.map(({ id, title }) => ({ id, title }))));
+  // Only a plan in the workspace database takes the answer op; a workspace still on PLAN.md is not reminded.
+  (cwd) => workspaceNeeds('', cwd).then(({ questions }) => questions.filter(({ dbId }) => dbId).map(({ id, title }) => ({ id, title }))));
 
 function hasTrustedLocalOrigin(origin: string | undefined): boolean {
   if (!origin) return false;

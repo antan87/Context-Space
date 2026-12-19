@@ -572,6 +572,25 @@ describe.each(Object.keys(CHAT_HARNESSES).filter(isConversationAgent))('%s ACP c
       expect(second?.kind === 'agent' && second.text).not.toContain('[s1]');
     });
 
+    it('keeps the questions for the next message when Stop comes while they are read', async () => {
+      let release: (questions: Array<{ id: string; title: string }>) => void = () => {};
+      let calls = 0;
+      await conversations.dispose();
+      conversations = new Conversations(() => open(), undefined, undefined, () => {
+        calls += 1;
+        return calls === 1 ? new Promise((resolve) => { release = resolve; }) : Promise.resolve([{ id: 's1', title: 'Keep drafts?' }]);
+      });
+      await start();
+      conversations.send(cwd, id, 'Show the notes');
+      await vi.waitFor(() => expect(calls).toBe(1));
+      const stopped = conversations.stopTurn(cwd, id, view().turnId!);
+      release([{ id: 's1', title: 'Keep drafts?' }]);
+      await stopped;
+      await ready();
+      await say('Show the notes now');
+      expect(view().entries.at(-1)).toMatchObject({ kind: 'agent', text: expect.stringContaining('- [s1] Keep drafts?') });
+    });
+
     it('sends the message without a note when the questions cannot be read', async () => {
       await conversations.dispose();
       conversations = new Conversations(() => open(), undefined, undefined, () => Promise.reject(new Error('no plan')));

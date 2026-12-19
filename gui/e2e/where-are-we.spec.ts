@@ -466,6 +466,25 @@ test.describe('the plan in the chat', () => {
     await expect(pane.getByRole('tablist', { name: 'CLI sessions' })).toBeVisible();
   });
 
+  test('says so in Progress details when closing a plan question there is refused', async ({ page }) => {
+    const plan = planFile({
+      checkpoints: [checkpoint('Add cache tests', { decisions: [decision('Should the cache expire at midnight?')] })],
+    });
+    let tries = 0;
+    await page.route('**/api/workspace/feature-x/plan', (route) => {
+      if (route.request().method() !== 'POST') return route.fulfill({ json: plan });
+      tries += 1;
+      return route.fulfill({ status: 500, json: { error: 'The plan could not be saved.' } });
+    });
+    await openChat(page);
+    await strip(page).getByRole('button', { expanded: false }).click();
+    const details = page.getByRole('region', { name: 'Progress details' });
+    await details.getByRole('button', { name: 'Answered in the chat: close it' }).click();
+    await expect.poll(() => tries).toBe(1);
+    await expect(details.getByRole('alert')).toBeVisible();
+    await expect(details).toContainText('Should the cache expire at midnight?');
+  });
+
   test('asks a question from the plan above the chat, with who asked and what it holds up, and records the answer in the plan', async ({ page }) => {
     const changes = await routePlan(page, planFile({
       checkpoints: [checkpoint('Add cache tests', { decisions: [decision('Should the cache expire at midnight?')] })],

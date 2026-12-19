@@ -58,6 +58,8 @@ export function AnswerBox({
 }: AnswerBoxProps) {
   const [localAnswer, setLocalAnswer] = useState('');
   const [sending, setSending] = useState(false);
+  // A save that came back refused, shown here when the caller shows no error of its own (the progress panel).
+  const [failed, setFailed] = useState(false);
   const form = useRef<HTMLFormElement>(null);
   const controlled = value !== undefined && onValueChange !== undefined;
   const answer = controlled ? value : localAnswer;
@@ -99,14 +101,20 @@ export function AnswerBox({
   const close = (text: string) => {
     if (busy || sending) return;
     setSending(true);
-    void onAnswer(text).then(() => setSending(false));
+    setFailed(false);
+    void onAnswer(text).then((ok) => {
+      setSending(false);
+      setFailed(!ok);
+    });
   };
   const submit = () => {
     const text = answer.trim();
     if (!text || busy || sending) return;
     setSending(true);
+    setFailed(false);
     void onAnswer(text).then((ok) => {
       setSending(false);
+      setFailed(!ok);
       if (ok) {
         setAnswer('');
         if (draftKey && focusedDraftRef?.current?.key === draftKey) focusedDraftRef.current = null;
@@ -150,6 +158,6 @@ export function AnswerBox({
       <IconButton type="button" label="Not needed any more: close it" icon={<CircleSlash aria-hidden />}
         disabled={busy || sending} onClick={() => close(NOT_NEEDED)} />
     </form>
-    {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+    {(error || failed) && <p role="alert" className="text-xs text-destructive">{error || 'Not saved in the plan. Try again.'}</p>}
   </>;
 }

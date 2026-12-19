@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AcpCliAdapter } from './AcpCliAdapter.js';
-import { ConversationError, Conversations } from './conversations.js';
+import { ConversationError, Conversations, openQuestionsNote, withoutNotes } from './conversations.js';
 
 let cwd: string;
 let conversations: Conversations;
@@ -493,5 +493,25 @@ describe('resuming a past session', () => {
   it('does not replace a busy conversation', () => {
     live = conversations;
     expect(() => conversations.start(cwd, 'claude', id, { sessionId: past, cwd })).toThrow(ConversationError);
+  });
+});
+
+describe('the app\'s note on a replayed message', () => {
+  const note = openQuestionsNote([{ id: 's1', title: 'Keep drafts?' }]);
+
+  it('cuts the app\'s note from the end, also while it is still arriving', () => {
+    expect(withoutNotes(`Where is it?\n\n${note}`)).toBe('Where is it?');
+    expect(withoutNotes(`Where is it?\n\n${note.slice(0, 60)}`)).toBe('Where is it?');
+  });
+
+  it('keeps the same tag when the person wrote it, and keeps the note when the message goes on after it', () => {
+    const own = 'Explain <contextspace-note>hello</contextspace-note> please';
+    expect(withoutNotes(own)).toBe(own);
+    expect(withoutNotes(`${note} and then my words`)).toBe(`${note} and then my words`);
+  });
+
+  it('tells the agent to read the plan first and leave a question closed meanwhile', () => {
+    expect(note).toContain('if that question is still open');
+    expect(note).toContain('Leave a question that was closed meanwhile');
   });
 });

@@ -513,3 +513,31 @@ test.describe('Older unshown workspaces with changes (> 6 workspaces)', () => {
     await expect(page).toHaveURL(/#\/workspaces\/feature-32\/board/);
   });
 });
+
+test.describe('Home with more workspaces than cards', () => {
+  const eight = Array.from({ length: 8 }, (_, index) => ({
+    id: `ws-${index + 1}`,
+    branchName: `ws-${index + 1}`,
+    description: `Workspace number ${index + 1}`,
+    repos: ['/dev/app'],
+    assistants: ['claude'],
+    workspacePath: `/ws/ws-${index + 1}`,
+    createdAt: `2026-12-0${9 - index}T09:00:00.000Z`,
+  }));
+  test.use({ workspacesData: [eight, { scope: 'test' }] });
+
+  test('still says where questions wait in a workspace too old for a card, and opens its conversation', async ({ page }) => {
+    const question = (id: string) => ({ id, title: `Question ${id}?`, holdsUp: ['Ship it'], at: '2026-12-06T10:24:00.000Z' });
+    await page.route('**/api/needs-you?*', (route) => route.fulfill({
+      json: { workspaces: [{ workspaceId: 'ws-8', questions: [question('Q1'), question('Q2')], proposals: [], failedChecks: [], closedByAi: [] }] },
+    }));
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/#/overview');
+    await expect(page.getByRole('region', { name: 'Workspaces', exact: true }).getByRole('article')).toHaveCount(6);
+    const older = page.getByRole('region', { name: 'Older workspace waiting for you', exact: true });
+    await expect(older.getByRole('link')).toHaveText('ws-8·2 questions');
+    if (process.env.LOOK_DIR) await page.screenshot({ path: `${process.env.LOOK_DIR}/home-older-waiting.png`, fullPage: true });
+    await older.getByRole('link').click();
+    await expect(page).toHaveURL(/#\/workspaces\/ws-8\/chat$/);
+  });
+});
