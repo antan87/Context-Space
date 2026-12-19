@@ -34,7 +34,6 @@ import { API_BASE } from '../lib/apiBase.js';
 import { perfMark } from '../lib/perfMarks.js';
 import { BRAND_NAME, LEGACY_BRAND_NAME } from '../brand.js';
 import { WorkspaceHeader } from '../features/workspace-shell/WorkspaceHeader.js';
-import { WorkspaceRail } from '../features/workspace-shell/WorkspaceRail.js';
 import type { RememberBoardPlace } from '../features/workspace-shell/useWorkspacePlaces.js';
 import { ARCHIVED_RECORD_LABEL, SECTION_LABELS, visibleSection, type WorkspaceSection } from '../features/workspace-shell/destinations.js';
 import { useLocation } from 'react-router-dom';
@@ -1476,17 +1475,6 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
               <div className="min-h-0 flex-1"><ChatDockSlot /></div>
             </div>
           )}
-          <WorkspaceRail
-            workspaceId={selected.branchName}
-            section={subTab}
-            archived={archived}
-            compact={Boolean(showChat && showPanel)}
-            badges={{
-              changes: totalChangedFiles,
-              sessions: runningCount > 0 ? runningCount : undefined,
-              skills: activeSkills.length > 0 ? activeSkills.length : undefined,
-            }}
-          />
         </div>
       </div>
     );

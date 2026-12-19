@@ -93,32 +93,18 @@ export function knowledgeRedirect(pathname: string): { workspaceId: string; to: 
  */
 export const ARCHIVED_SECTIONS: readonly WorkspaceSection[] = ['overview', 'plan', 'board', 'documents'];
 
-/**
- * What can open beside the chat, in the rail's order:
- * Overview (workspace summary and mapped repositories), Board (the plan, documents and commits on a canvas),
- * Documents (folders, previews, and folded evidence), Sessions (CLI sessions and history), and Skills (workspace assistant instructions).
- */
-export const RAIL_SECTIONS: readonly WorkspaceSection[] = [
-  'overview',
-  'board',
-  'documents',
-  'sessions',
-  'skills',
-];
-
-/** The rail of an archived workspace is its record, board, and documents. */
-const ARCHIVED_RAIL: readonly WorkspaceSection[] = ['overview', 'board', 'documents'];
-
-/**
- * What the rail offers for active and archived workspaces.
- */
-export function railSectionsFor(archived: boolean): readonly WorkspaceSection[] {
-  return archived ? ARCHIVED_RAIL : RAIL_SECTIONS;
-}
-
 /** The section to render: an archived workspace falls back to its overview. */
 export function visibleSection(section: WorkspaceSection, archived: boolean): WorkspaceSection {
   return archived && !ARCHIVED_SECTIONS.includes(section) ? 'overview' : section;
+}
+
+/**
+ * The section a workspace address (`/workspaces/<id>[/<section>]`) shows, for the page and the menu alike. An address without a section opens an active
+ * workspace on its Board and an archived one on its record.
+ */
+export function shownSection(pathname: string, archived: boolean): WorkspaceSection {
+  const segment = /^\/workspaces\/[^/]+\/([^/]+)/.exec(pathname)?.[1];
+  return archived && !segment ? 'overview' : visibleSection(parseSection(segment), archived);
 }
 
 /** The menu opens today's working surfaces while their final layouts are built. */

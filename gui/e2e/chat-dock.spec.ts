@@ -1,4 +1,4 @@
-import { allWork, closeAllWork, openAllWork } from './workspaceMenu';
+import { allWork, closeAllWork, openAllWork, openPlace, placeLink } from './workspaceMenu.js';
 import type { Page } from '@playwright/test';
 import { test, expect, rememberTerminalChoices, chooseTerminal } from './fixtures';
 import { planFile } from './planData';
@@ -43,7 +43,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 const chatOf = (page: Page) => page.getByRole('region', { name: 'CLI Chat', exact: true });
-const workspaceNav = (page: Page) => page.getByRole('navigation', { name: 'Workspace' });
+const workspaceNav = (page: Page) => page.getByRole('navigation', { name: 'This work', exact: true });
 const sidebar = (page: Page) => allWork(page);
 /** An open chat is a session in the sidebar, in the order it was opened, with the one on screen marked as the current page. */
 const session = (page: Page, name: string) => sidebar(page).locator(`[data-sidebar-session="${name}"]`);
@@ -102,7 +102,7 @@ test.describe('the chat is the centre of a workspace', () => {
     await expect(chatOf(page)).toBeHidden();
     await expect(page.getByRole('complementary', { name: 'Sessions' })).toHaveCount(0);
     await expect(page.getByRole('group', { name: 'View mode', exact: true })).toBeVisible();
-    await expect(workspaceNav(page).getByRole('link', { name: 'Board' })).toHaveAttribute('aria-current', 'page');
+    await expect(placeLink(page, 'Plan')).toHaveAttribute('aria-current', 'page');
     // The address is left as it was given: no section is the plan.
     await expect(page).toHaveURL(/#\/workspaces\/alpha$/);
   });
@@ -134,9 +134,9 @@ test.describe('the chat is the centre of a workspace', () => {
     await expect(chatOf(page).getByTestId('terminal-state')).toHaveText('Running');
     expect(attaches.alpha).toBe(1);
 
-    await workspaceNav(page).getByRole('link', { name: 'Board' }).click();
+    await openPlace(page, 'Plan');
     await expect(chatOf(page)).toBeHidden();
-    await workspaceNav(page).getByRole('link', { name: 'Skills' }).click();
+    await openPlace(page, 'Skills');
     await expect(page).toHaveURL(/\/skills$/);
     await page.getByRole('button', { name: 'Chat', exact: true }).click();
 
@@ -333,7 +333,7 @@ test.describe('the address says which chat is showing', () => {
     // With no section, an archived workspace opens on its record, not on the plan where an active one opens.
     await page.goto('/#/workspaces/old');
     await expect(chatOf(page)).toBeHidden();
-    await expect(workspaceNav(page).getByRole('link', { name: 'Record' })).toHaveAttribute('aria-current', 'page');
+    await expect(placeLink(page, 'Record')).toHaveAttribute('aria-current', 'page');
     await expect(page.getByRole('complementary', { name: 'Sessions' })).toHaveCount(0);
   });
 
@@ -341,7 +341,7 @@ test.describe('the address says which chat is showing', () => {
     await page.goto('/#/workspaces/alpha/diff');
     await expect(chatOf(page)).toBeHidden();
     await expect(page.getByRole('region', { name: 'Workspace overview', exact: true })).toBeVisible();
-    await expect(workspaceNav(page).getByRole('link', { name: 'Overview' })).toHaveAttribute('aria-current', 'page');
+    await expect(placeLink(page, 'Overview')).toHaveAttribute('aria-current', 'page');
   });
 });
 
@@ -449,17 +449,18 @@ test.describe('the dock sits exactly over its slot', () => {
     return { x: Math.round(b.x), y: Math.round(b.y), width: Math.round(b.width), height: Math.round(b.height) };
   };
 
-  test('fills the space under the header and beside the rail, and follows the window and the sidebar', async ({ page }) => {
+  test('fills the space under the header and beside the menu, and follows the window and the sidebar', async ({ page }) => {
     await page.goto('/#/workspaces/alpha/chat');
     await expect(chatOf(page)).toBeVisible();
     const slot = page.getByTestId('chat-dock-slot');
 
     const header = await page.locator('header').first().boundingBox();
-    const rail = await workspaceNav(page).boundingBox();
+    const menu = await workspaceNav(page).boundingBox();
     const first = await box(chatOf(page));
-    // Right under the header and left of the rail, over neither.
+    // Right under the header and right of the menu, over neither, out to the window's edge now the old rail is gone.
     expect(first.y).toBeGreaterThanOrEqual(Math.round(header!.y + header!.height) - 1);
-    expect(first.x + first.width).toBeLessThanOrEqual(Math.round(rail!.x) + 1);
+    expect(first.x).toBeGreaterThanOrEqual(Math.round(menu!.x + menu!.width) - 1);
+    expect(first.x + first.width).toBeLessThanOrEqual(page.viewportSize()!.width + 1);
     expect(first).toEqual(await box(slot));
 
     await page.setViewportSize({ width: 1100, height: 760 });

@@ -115,10 +115,10 @@ test.describe('keyboard-only primary journey', () => {
 
     await page.goto('/#/workspaces/demo/overview');
     await expect(page.getByRole('heading', { level: 1, name: 'Invoice speed-up' })).toBeVisible();
-    const destinations = page.getByRole('navigation', { name: 'Workspace' });
+    const destinations = page.getByRole('navigation', { name: 'This work', exact: true });
 
     // The assignment lives on the Board; reach its editor entirely by Tab.
-    await activate(page, destinations.getByRole('link', { name: 'Board', exact: true }));
+    await activate(page, destinations.getByRole('link', { name: /^Plan(?![a-z])/ }));
     await expect(page).toHaveURL(/\/board$/);
     await activate(page, page.getByTestId('assignment-card-main'));
     const assignment = page.getByTestId('assignment-panel');

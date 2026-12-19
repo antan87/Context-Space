@@ -2,6 +2,7 @@ import type { Locator, Page } from '@playwright/test';
 import { test, expect } from './fixtures.js';
 import { showStoryCard } from './boardHelpers.js';
 import { checkpoint, planFile, step } from './planData.js';
+import { placeLink } from './workspaceMenu.js';
 
 const workspace = {
   id: 'demo',
@@ -597,7 +598,7 @@ test.describe('FT1: pressing a cut note is safe', () => {
     await page.clock.install();
     const card = await openArea(page);
     await press(card);
-    await page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: 'Overview' }).click({ force: true });
+    await placeLink(page, 'Overview').click({ force: true });
     await expect(page.getByRole('region', { name: 'Board', exact: true })).toBeHidden();
     await page.clock.fastForward(1000);
     await expect(page.getByRole('dialog')).toHaveCount(0);

@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures';
 import { checkpoint, planFile, step } from './planData';
+import { expectMenuPlaces, openPlace, placeLink } from './workspaceMenu.js';
 
 test.use({
   workspacesData: [{
@@ -28,7 +29,7 @@ async function mockWorkspace(page: Page) {
   ] }) }));
 }
 
-const workspaceNav = (page: Page) => page.getByRole('navigation', { name: 'Workspace' });
+const workspaceNav = (page: Page) => page.getByRole('navigation', { name: 'This work', exact: true });
 
 test('one header shows where the task stands and links to where to act', async ({ page }) => {
   await mockWorkspace(page);
@@ -60,52 +61,50 @@ test('one header shows where the task stands and links to where to act', async (
   await expect(page.getByRole('button', { name: 'Diff Review' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Process DAG' })).toHaveCount(0);
 
-  // The rail beside the panel: what can open beside the chat, with the changed files counted.
-  await expect(workspaceNav(page).getByRole('link')).toHaveText([
-    'Overview',
-    'Board',
-    'Artifacts',
-    'Sessions',
-    'Skills',
-  ]);
+  // One menu holds every place; the old rail beside the panel is gone.
+  await expectMenuPlaces(page, 'active');
   await header.getByRole('button', { name: 'Workspace actions' }).click();
   await page.getByRole('menuitem', { name: /^Review/ }).click();
   await expect(page).toHaveURL(/#\/workspaces\/demo\/board$/);
-  await expect(workspaceNav(page).getByRole('link', { name: 'Board', exact: true })).toHaveAttribute('aria-current', 'page');
+  // Review covers the Board, so the menu marks Review, not Plan.
+  await expect(workspaceNav(page).getByRole('button', { name: 'Review', exact: true })).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('region', { name: 'Review', exact: true })).toBeVisible();
 });
 
 test('old section links still open, each marked on the rail when it has a place there, and back navigation works', async ({ page }) => {
   await mockWorkspace(page);
   for (const [section, item] of [
-    ['', 'Board'],
+    ['', 'Plan'],
     ['unknown', 'Overview'],
     ['documents', 'Artifacts'],
-    ['services', 'Board'],
-    ['plan', 'Board'],
-    ['board', 'Board'],
-    ['changes', 'Board'],
+    ['services', 'Plan'],
+    ['plan', 'Plan'],
+    ['board', 'Plan'],
+    ['changes', 'Review'],
     ['overview', 'Overview'],
     ['skills', 'Skills'],
   ] as const) {
     await page.goto(`/#/workspaces/demo${section ? `/${section}` : ''}`);
     if (section === 'changes') await expect(page.getByRole('region', { name: 'Review', exact: true })).toBeVisible();
-    await expect(workspaceNav(page).getByRole('link', { name: new RegExp(`^${item}`) })).toHaveAttribute('aria-current', 'page');
+    // Review opens over the Board, and the menu marks it as the place that is open.
+    const marked = item === 'Review' ? workspaceNav(page).getByRole('button', { name: 'Review', exact: true }) : placeLink(page, item);
+    await expect(marked).toHaveAttribute('aria-current', 'page');
     const address = section === 'changes' ? 'board' : section;
     await expect(page).toHaveURL(new RegExp(`#/workspaces/demo${address ? `/${address}` : ''}$`));
   }
   await page.goto('/#/workspaces/demo/overview');
   await page.goto('/#/workspaces/demo/knowledge');
   await expect(page.locator('[data-board-reader]').getByRole('heading', { name: 'Knowledge', exact: true })).toBeVisible();
-  await expect(workspaceNav(page).getByRole('link', { name: 'Board', exact: true })).toHaveAttribute('aria-current', 'page');
+  await expect(placeLink(page, 'Plan')).toHaveAttribute('aria-current', 'page');
   await expect(page).toHaveURL(/#\/workspaces\/demo\/board$/);
   await page.goBack();
   await expect(page).toHaveURL(/#\/workspaces\/demo\/overview$/);
   await page.goto('/#/workspaces/demo/sessions');
   await expect(page.getByRole('region', { name: 'Session history', exact: true })).toBeVisible();
-  await expect(workspaceNav(page).getByRole('link', { name: /^Sessions/ })).toHaveAttribute('aria-current', 'page');
+  // Session history has no place in the menu: it opens from Find, and no menu place is marked.
+  for (const place of ['Plan', 'Artifacts', 'Overview', 'Skills'] as const) await expect(placeLink(page, place)).not.toHaveAttribute('aria-current', 'page');
   await page.goto('/#/workspaces/demo/overview');
-  await workspaceNav(page).getByRole('link', { name: 'Skills' }).click();
+  await openPlace(page, 'Skills');
   await expect(page).toHaveURL(/\/skills$/);
   await page.goBack();
   await expect(page).toHaveURL(/\/overview$/);
@@ -122,9 +121,9 @@ test('switching parts keeps an unsaved Board assignment', async ({ page }) => {
   await expect(description).toHaveValue('Find the bottleneck');
   await description.fill('Cache invoice lookups per customer');
   await page.keyboard.press('Escape');
-  await workspaceNav(page).getByRole('link', { name: 'Overview', exact: true }).click();
+  await openPlace(page, 'Overview');
   await expect(page.getByRole('region', { name: 'Workspace overview', exact: true })).toBeVisible();
-  await workspaceNav(page).getByRole('link', { name: 'Board', exact: true }).click();
+  await openPlace(page, 'Plan');
   await page.getByTestId('assignment-card-main').click();
   await expect(description).toHaveValue('Cache invoice lookups per customer');
 });

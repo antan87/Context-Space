@@ -2,6 +2,7 @@ import { routeWorkspaceDocumentReferences, showStoryCard } from './boardHelpers'
 import type { Page } from '@playwright/test';
 import { test, expect, rememberTerminalChoices } from './fixtures';
 import { boardFile, boardFileCard, checkpoint, planFile, step, whatsNew } from './planData';
+import { openPlace } from './workspaceMenu.js';
 
 /**
  * The reader keeps a trail: following a picture, a plan path or a link from inside it is a step deeper, and Back, Alt+Left and
@@ -418,8 +419,7 @@ for (const size of [{ width: 1280, height: 800, mode: 'split' as const }, { widt
         await expect(backButton(page, ORIGIN)).toBeVisible();
 
         // Navigate away to another section
-        const nav = page.getByRole('navigation', { name: 'Workspace' });
-        await nav.getByRole('link', { name: 'Overview' }).click();
+        await openPlace(page, 'Overview');
         await expect(board(page)).toBeHidden();
 
         // While hidden, press Alt+Left, [, ]
@@ -428,7 +428,7 @@ for (const size of [{ width: 1280, height: 800, mode: 'split' as const }, { widt
         await page.keyboard.press(']');
 
         // Navigate back to Board
-        await nav.getByRole('link', { name: 'Board' }).click();
+        await openPlace(page, 'Plan');
         await expect(board(page)).toBeVisible();
 
         // The reader is still on the picture with the trail intact

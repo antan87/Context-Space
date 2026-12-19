@@ -21,7 +21,6 @@ import {
   routeCards,
   routeLateCommits,
   routePictures,
-  workspaceNav,
   board,
   stepIntoArea,
   transformOf,
@@ -32,6 +31,7 @@ import {
   showStoryCard,
   showStoryEntry,
 } from "./boardHelpers";
+import { expectMenuPlaces, openPlace, placeLink } from './workspaceMenu.js';
 
 test.use({ workspacesData: [[workspace], { option: true }], viewport: { width: 1280, height: 800 } });
 
@@ -39,15 +39,15 @@ test.describe('Board', () => {
   test('opens from the rail, right after Overview, on its own address, with legacy plan aliased', async ({ page }) => {
     await routeBoard(page);
     await page.goto('/#/workspaces/demo/overview');
-    await expect(workspaceNav(page).getByRole('link')).toHaveText(['Overview', 'Board', 'Artifacts', 'Sessions', 'Skills']);
-    await workspaceNav(page).getByRole('link', { name: 'Board' }).click();
+    await expectMenuPlaces(page, 'active');
+    await openPlace(page, 'Plan');
     await expect(page).toHaveURL(/#\/workspaces\/demo\/board$/);
-    await expect(workspaceNav(page).getByRole('link', { name: 'Board' })).toHaveAttribute('aria-current', 'page');
+    await expect(placeLink(page, 'Plan')).toHaveAttribute('aria-current', 'page');
     await expect(board(page).locator('.board-overview-plane button.board-area').filter({ hasText: 'Reports export to CSV' })).toBeVisible();
 
     // Legacy /plan URL opens the board as well
     await page.goto('/#/workspaces/demo/plan');
-    await expect(workspaceNav(page).getByRole('link', { name: 'Board' })).toHaveAttribute('aria-current', 'page');
+    await expect(placeLink(page, 'Plan')).toHaveAttribute('aria-current', 'page');
   });
 
   test('groups work into areas with status badges, step progress and item counts, fitting whole on screen', async ({ page }) => {
@@ -411,7 +411,7 @@ test.describe('Board', () => {
     await routeBoard(page);
     await page.goto('/#/workspaces/demo/board');
     await expect(board(page).locator('.board-overview-plane button.board-area').filter({ hasText: 'Reports export to CSV' })).toBeVisible();
-    await workspaceNav(page).getByRole('link', { name: 'Overview' }).click();
+    await openPlace(page, 'Overview');
     await expect(board(page)).toBeHidden();
     // Space on a button in the current section must keep its native action.
     const actions = page.getByRole('button', { name: 'Workspace actions', exact: true });
@@ -975,7 +975,8 @@ test.describe('Board, a quiet frame and a readable overview', () => {
   });
 
   test('folds the finished Areas into one last row when even the rows do not fit, and opens them on a press', async ({ page }) => {
-    await page.setViewportSize({ width: 390, height: 756 /* the Assignment card takes 36 px */ });
+    // The height the Board had above the old 57 px bottom bar (756 px); the Assignment card takes 36 px.
+    await page.setViewportSize({ width: 390, height: 699 });
     await routeAreas(page, { count: 25, done: 16 });
     await routeWork(page, [], workspace.description);
     await page.goto('/#/workspaces/demo/board');
@@ -1594,7 +1595,8 @@ test.describe('Board, a quiet frame and a readable overview', () => {
     }));
     await page.route('**/api/workspace/demo/questions', (route) => route.fulfill({ json: { answers: [] } }));
     await page.getByTestId('view-mode-board').click();
-    await page.setViewportSize({ width: 420, height: 400 });
+    // The height the Board had above the old 57 px bottom bar (400 px).
+    await page.setViewportSize({ width: 420, height: 343 });
     await page.reload();
     await viewAtRest(page);
     const workFold = overview.locator('button.board-area-fold');

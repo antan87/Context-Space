@@ -1,4 +1,4 @@
-import { allWork, closeAllWork, openAllWork } from './workspaceMenu';
+import { allWork, closeAllWork, expectMenuPlaces, openAllWork, openConversationFromMenu, openPlace, openSessionHistory, placeLink } from './workspaceMenu.js';
 import type { Page } from '@playwright/test';
 import { test, expect, rememberTerminalChoices } from './fixtures';
 import { boardFile, boardFileCard, checkpoint, planFile, step } from './planData';
@@ -52,7 +52,6 @@ test.beforeEach(async ({ page }) => {
 });
 
 const chatOf = (page: Page) => page.getByRole('region', { name: 'CLI Chat', exact: true });
-const destinations = (page: Page) => page.getByRole('navigation', { name: 'Workspace' });
 /** An open chat is a session in the sidebar; the one on screen is the current page. */
 const session = (page: Page, branch: string) => allWork(page).locator(`[data-sidebar-session="${branch}"]`);
 const boxOf = async (locator: ReturnType<typeof chatOf>) => {
@@ -62,7 +61,6 @@ const boxOf = async (locator: ReturnType<typeof chatOf>) => {
 };
 const BODY_LEFT = 256;
 /** The workspace rail along the right edge. */
-const RAIL = 64;
 
 test.describe('the app opens on the chat', () => {
   test('on the chat you were last in', async ({ page }) => {
@@ -112,21 +110,18 @@ test.describe('the chat is central, with other parts beside it', () => {
   test.describe('with the slim sidebar', () => {
   test.use({ sidebarDocked: false });
   for (const [width, height] of [[1100, 700], [1280, 800], [1440, 900]] as const) {
-    test(`keeps the whole workspace rail on screen in Split at ${width}x${height}, also with the chat dragged wide`, async ({ page }) => {
+    test(`keeps the chat and the Board on screen in Split at ${width}x${height}, also with the chat dragged wide`, async ({ page }) => {
       await page.setViewportSize({ width, height });
       await page.goto('/#/workspaces/alpha/board');
       await expect(chatOf(page)).toBeVisible();
       const board = page.getByRole('region', { name: 'Board', exact: true });
       await expect(board).toBeVisible();
       const check = async () => {
-        const rail = (await destinations(page).boundingBox())!;
-        expect(rail.x + rail.width).toBeLessThanOrEqual(width + 0.5);
-        expect(rail.width).toBeGreaterThan(30);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
         const chat = await boxOf(chatOf(page));
         const panel = await boxOf(board);
         expect(panel.x + panel.width).toBeLessThanOrEqual(chat.x + 1);
-        expect(chat.x + chat.width).toBeLessThanOrEqual(rail.x + 1);
+        expect(chat.x + chat.width).toBeLessThanOrEqual(width + 0.5);
         expect(panel.width).toBeGreaterThanOrEqual(340);
       };
       await check();
@@ -159,8 +154,7 @@ test.describe('the chat is central, with other parts beside it', () => {
     expect(Number(maximum)).toBeLessThan(75);
     expect(Number(maximum)).toBeGreaterThan(0);
     await expect(separator).toHaveAttribute('aria-valuenow', maximum!);
-    const rail = (await destinations(page).boundingBox())!;
-    expect(rail.x + rail.width).toBeLessThanOrEqual(1100.5);
+    expect((await boxOf(chatOf(page))).x + (await boxOf(chatOf(page))).width).toBeLessThanOrEqual(1100.5);
     expect((await boxOf(page.getByRole('region', { name: 'Board', exact: true }))).width).toBeGreaterThanOrEqual(340);
     expect(await page.evaluate((key) => JSON.parse(localStorage.getItem(key)!).percent, LAYOUT_KEY)).toBe(75);
   });
@@ -189,7 +183,7 @@ test.describe('the chat is central, with other parts beside it', () => {
       return Boolean(region && active && active !== document.body && region.contains(active) && !active.closest('[inert]'));
     });
     async function leaveAndPress(page: Page) {
-      await destinations(page).getByRole('link', { name: 'Overview', exact: true }).click();
+      await openPlace(page, 'Overview');
       await expect(page).toHaveURL(/#\/workspaces\/alpha\/overview$/);
       await page.getByRole('button', { name: 'Open the Board' }).click();
       await expect(page).toHaveURL(/#\/workspaces\/alpha\/board$/);
@@ -236,10 +230,10 @@ test.describe('the chat is central, with other parts beside it', () => {
       for (const leave of ['rail', 'area'] as const) {
         await page.goto('/#/workspaces/alpha/overview');
         await page.getByRole('button', { name: 'Open the Board' }).click();
-        if (leave === 'rail') await destinations(page).getByRole('link', { name: 'Skills' }).click();
+        if (leave === 'rail') await openPlace(page, 'Skills');
         else await page.locator('#board-overview button.board-area').first().click();
         await expect(leave === 'rail' ? page.getByRole('region', { name: 'Board', exact: true }) : page.locator('#board-area')).toBeHidden({ timeout: 100 }).catch(() => undefined);
-        if (leave === 'rail') await expect(destinations(page).getByRole('link', { name: 'Skills' })).toHaveAttribute('aria-current', 'page');
+        if (leave === 'rail') await expect(placeLink(page, 'Skills')).toHaveAttribute('aria-current', 'page');
         else await expect(page.locator('#board-area')).toBeVisible();
         await focusChat(page);
         if (leave === 'rail') {
@@ -269,10 +263,10 @@ test.describe('the chat is central, with other parts beside it', () => {
       await page.goto('/#/workspaces/alpha/overview');
       await page.getByRole('button', { name: 'Open the Board' }).click();
       await expect.poll(() => focusInBoard(page)).toBe(true);
-      await destinations(page).getByRole('link', { name: 'Skills' }).click();
+      await openPlace(page, 'Skills');
       await expect(page).toHaveURL(/#\/workspaces\/alpha\/skills$/);
-      await expect(destinations(page).getByRole('link', { name: 'Skills' })).toHaveAttribute('aria-current', 'page');
-      const link = destinations(page).getByRole('link', { name: 'Board', exact: true });
+      await expect(placeLink(page, 'Skills')).toHaveAttribute('aria-current', 'page');
+      const link = placeLink(page, 'Plan');
       await link.click();
       await expect(page).toHaveURL(/#\/workspaces\/alpha\/board$/);
       await page.waitForTimeout(600);
@@ -288,18 +282,18 @@ test.describe('the chat is central, with other parts beside it', () => {
     await expect(page).toHaveURL(/#\/workspaces\/alpha\/chat$/);
     await expect.poll(async () => (await boxOf(chatOf(page))).width).toBeGreaterThan(beside.width + 100);
     // All of it, except the rail at the edge.
-    expect((await boxOf(chatOf(page))).width).toBeGreaterThan(1440 - BODY_LEFT - RAIL - 4);
+    expect((await boxOf(chatOf(page))).width).toBeGreaterThan(1440 - BODY_LEFT - 4);
     await expect(page.getByRole('separator', { name: 'Resize the workspace panes' })).toHaveCount(0);
   });
 
-  test('opens another part from the rail without the chat leaving', async ({ page }) => {
+  test('opens another part from the menu without the chat leaving', async ({ page }) => {
     await page.goto('/#/workspaces/alpha/chat');
     await expect(chatOf(page).getByTestId('terminal-state')).toHaveText('Running');
-    await destinations(page).getByRole('link', { name: 'Overview', exact: true }).click();
+    await openPlace(page, 'Overview');
     await expect(page).toHaveURL(/#\/workspaces\/alpha\/overview$/);
     await expect(chatOf(page)).toBeVisible();
     await expect(chatOf(page).getByTestId('terminal-state')).toHaveText('Running');
-    await destinations(page).getByRole('link', { name: 'Skills' }).click();
+    await openPlace(page, 'Skills');
     await expect(page).toHaveURL(/#\/workspaces\/alpha\/skills$/);
     await expect(chatOf(page)).toBeVisible();
   });
@@ -317,11 +311,11 @@ test.describe('the chat is central, with other parts beside it', () => {
     });
     await page.goto('/#/workspaces/alpha/board');
     await expect(chatOf(page).getByTestId('terminal-state')).toHaveText('Running');
-    await destinations(page).getByRole('link', { name: 'Overview', exact: true }).click();
-    await destinations(page).getByRole('link', { name: 'Skills' }).click();
-    await expect(destinations(page).getByRole('link', { name: 'Skills' })).toHaveAttribute('aria-current', 'page');
-    // Choosing the open part again closes it.
-    await destinations(page).getByRole('link', { name: 'Skills' }).click();
+    await openPlace(page, 'Overview');
+    await openPlace(page, 'Skills');
+    await expect(placeLink(page, 'Skills')).toHaveAttribute('aria-current', 'page');
+    // Back to the chat that was open, the terminal, which kept its connection the whole time.
+    await page.getByTestId('view-mode-terminal').click();
     await expect(page).toHaveURL(/#\/workspaces\/alpha\/chat$/);
     await expect(chatOf(page).getByTestId('terminal-state')).toHaveText('Running');
     expect(attaches).toBe(1);
@@ -415,28 +409,28 @@ test.describe('workspaces are switched from inside the chat', () => {
   });
 });
 
-test.describe('the rail beside the panel opens the parts, and the header is one quiet row', () => {
-  test('keeps the header to the title and actions, and puts the rail at the right edge', async ({ page }) => {
+test.describe('one menu opens the parts, and the header is one quiet row', () => {
+  test('keeps the header to the title and actions, with no second menu at the right edge', async ({ page }) => {
     await page.goto('/#/workspaces/alpha/chat');
     const header = page.getByRole('main').locator('header').first();
     await expect(header.getByRole('heading', { level: 1 })).toBeVisible();
     await expect(header.getByRole('navigation')).toHaveCount(0);
-    const rail = await boxOf(destinations(page));
-    expect(rail.x + rail.width).toBeGreaterThan(1440 - 2);
-    expect(rail.width).toBeLessThanOrEqual(RAIL + 1);
-    // What can open beside the chat: Overview, Board, Docs, Sessions, Skills.
-    await expect(destinations(page).getByRole('link')).toHaveText(['Overview', 'Board', 'Artifacts', /^Sessions/, 'Skills']);
+    await expectMenuPlaces(page, 'active');
+    // The chat reaches the window's edge: nothing sits to its right any more.
+    const chat = await boxOf(chatOf(page));
+    expect(chat.x + chat.width).toBeGreaterThan(1440 - 2);
     await expect(chatOf(page).getByTestId('terminal-state')).toHaveText('Running');
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/workspace-chat.png` });
   });
 
-  test('has items for sessions and skills on the rail so they are directly accessible', async ({ page }) => {
+  test('reaches the session history from the chat toolbar and from Find, and skills from the menu', async ({ page }) => {
     await page.goto('/#/workspaces/alpha/chat');
-    await expect(destinations(page).getByRole('link')).toHaveCount(5);
-    await expect(destinations(page).getByRole('link', { name: /^Sessions/ })).toBeVisible();
-    await expect(destinations(page).getByRole('link', { name: /^Skills/ })).toBeVisible();
-    // The way in is also in the chat's own toolbar, named for what it opens.
+    await expect(placeLink(page, 'Skills')).toBeVisible();
+    // The way in is in the chat's own toolbar, named for what it opens, and in Find.
     await expect(chatOf(page).getByRole('button', { name: 'Session history' })).toBeVisible();
+    await openSessionHistory(page);
+    await expect(page).toHaveURL(/#\/workspaces\/alpha\/sessions$/);
+    await expect(page.getByRole('region', { name: 'Session history', exact: true })).toBeVisible();
   });
 
   test('opens the session history beside the chat from its toolbar, and closes it from the same button', async ({ page }) => {
@@ -454,8 +448,8 @@ test.describe('the rail beside the panel opens the parts, and the header is one 
     await expect(chatOf(page).getByTestId('terminal-state')).toHaveText('Running');
     await expect(history).toHaveAttribute('aria-pressed', 'true');
     await expect(history).toBeFocused();
-    // Sessions is on the rail, so its link is marked.
-    await expect(destinations(page).getByRole('link', { name: /^Sessions/ })).toHaveAttribute('aria-current', 'page');
+    // Session history has no place in the menu, so none is marked.
+    await expect(placeLink(page, 'Plan')).not.toHaveAttribute('aria-current', 'page');
 
     await history.click();
     await expect(page).toHaveURL(/#\/workspaces\/alpha\/chat$/);
@@ -481,27 +475,26 @@ test.describe('the rail beside the panel opens the parts, and the header is one 
     await expect(page.getByRole('heading', { name: 'AI Sessions & History' })).toBeVisible();
     await expect(chatOf(page)).toBeVisible();
     await expect(chatOf(page).getByRole('button', { name: 'Session history' })).toHaveAttribute('aria-pressed', 'true');
-    await expect(destinations(page).getByRole('link', { name: /^Sessions/ })).toHaveAttribute('aria-current', 'page');
   });
 
-  test('marks the part that is open, names it above the panel, and closes it when chosen again', async ({ page }) => {
+  test('marks the part that is open, names it beside the chat, and Conversation closes it', async ({ page }) => {
     await page.goto('/#/workspaces/alpha/chat');
-    await destinations(page).getByRole('link', { name: 'Skills' }).click();
+    await openPlace(page, 'Skills');
     await expect(page).toHaveURL(/#\/workspaces\/alpha\/skills$/);
-    await expect(destinations(page).getByRole('link', { name: 'Skills' })).toHaveAttribute('aria-current', 'page');
+    await expect(placeLink(page, 'Skills')).toHaveAttribute('aria-current', 'page');
     await expect(page.getByRole('region', { name: 'Skills', exact: true })).toBeVisible();
-    const rail = await boxOf(destinations(page));
+    const chat = await boxOf(chatOf(page));
     const panel = await boxOf(page.getByRole('region', { name: 'Skills', exact: true }));
-    expect(panel.x + panel.width).toBeLessThanOrEqual(rail.x + 1);
-    await destinations(page).getByRole('link', { name: 'Skills' }).click();
+    expect(panel.x + panel.width).toBeLessThanOrEqual(chat.x + 1);
+    await openConversationFromMenu(page);
     await expect(page).toHaveURL(/#\/workspaces\/alpha\/chat$/);
-    await expect(destinations(page).getByRole('link', { name: 'Skills' })).not.toHaveAttribute('aria-current', 'page');
+    await expect(placeLink(page, 'Skills')).not.toHaveAttribute('aria-current', 'page');
   });
 
-  test('opens the overview section with its rail destination marked', async ({ page }) => {
+  test('opens the overview section with its menu place marked', async ({ page }) => {
     await page.goto('/#/workspaces/alpha/overview');
     await expect(page.getByRole('region', { name: 'Workspace overview', exact: true })).toBeVisible();
-    await expect(destinations(page).getByRole('link', { name: 'Overview' })).toHaveAttribute('aria-current', 'page');
+    await expect(placeLink(page, 'Overview')).toHaveAttribute('aria-current', 'page');
   });
 });
 

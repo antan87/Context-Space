@@ -1,4 +1,4 @@
-import { allWork, closeAllWork, openAllWork } from './workspaceMenu';
+import { allWork, closeAllWork, openAllWork, placeLink } from './workspaceMenu';
 import type { Page } from '@playwright/test';
 import { test, expect, chooseTerminal } from './fixtures';
 import { planFile } from './planData';
@@ -56,21 +56,20 @@ const archivedNotice = (page: Page) => page.getByRole('status').filter({ hasText
 
 test('old addresses keep archived work on its record or read-only surfaces', async ({ page }) => {
   await mockTwoWorkspaces(page);
-  const rail = page.getByRole('navigation', { name: 'Workspace' });
   const review = page.getByRole('region', { name: 'Review', exact: true });
   for (const [segment, item, address] of [
     ['', 'Record', ''],
     ['/unknown', 'Record', '/unknown'],
-    ['/board', 'Board', '/board'],
-    ['/plan', 'Board', '/plan'],
-    ['/changes', 'Board', '/changes'],
-    ['/services', 'Board', '/services'],
-    ['/knowledge', 'Board', '/board'],
+    ['/board', 'Plan', '/board'],
+    ['/plan', 'Plan', '/plan'],
+    ['/changes', 'Plan', '/changes'],
+    ['/services', 'Plan', '/services'],
+    ['/knowledge', 'Plan', '/board'],
     ['/documents', 'Artifacts', '/documents'],
     ['/sessions', 'Record', '/sessions'],
   ] as const) {
     await page.goto(`/#/workspaces/old${segment}`);
-    await expect(rail.getByRole('link', { name: item, exact: true })).toHaveAttribute('aria-current', 'page');
+    await expect(placeLink(page, item)).toHaveAttribute('aria-current', 'page');
     await expect(page).toHaveURL(new RegExp(`#/workspaces/old${address}$`));
     if (segment === '/knowledge') {
       await expect(page.locator('[data-board-reader]').getByRole('heading', { name: 'Knowledge', exact: true })).toBeVisible();
@@ -151,7 +150,7 @@ test('an open session is reached from an archived record at its remembered chat'
   const sidebar = await openAllWork(page);
   await expect(sidebar.locator('[data-sidebar-session="live"]')).toBeVisible();
 
-  // The record's own address, which is what its "Record" item on the rail opens.
+  // The record's own address, which is what its "Record" item in the menu opens.
   await page.goto('/#/workspaces/old/overview');
   await expect(archivedNotice(page)).toBeVisible();
   await openAllWork(page);

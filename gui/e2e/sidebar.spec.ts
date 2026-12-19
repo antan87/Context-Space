@@ -1,4 +1,4 @@
-import { allWork, closeAllWork, openAllWork, openGlobalMenu } from './workspaceMenu';
+import { allWork, closeAllWork, openAllWork, openGlobalMenu, openPlace } from './workspaceMenu.js';
 import { test, expect, rememberTerminalChoices } from './fixtures';
 import { planFile } from './planData';
 
@@ -228,22 +228,6 @@ test.describe('a repository that has to be prepared before it can be edited', ()
   });
 });
 
-test('the Sessions rail badge counts running sessions in the current workspace only', async ({ page }) => {
-  await page.route('**/api/terminals/running', route => route.fulfill({ json: {
-    sessions: [
-      { id: 'one', workspace: 'alpha', state: 'running', target: 'claude', attached: true },
-      { id: 'two', workspace: 'alpha', state: 'running', target: 'codex', attached: true },
-      { id: 'three', workspace: 'beta', state: 'running', target: 'claude', attached: true },
-    ],
-  } }));
-  await page.goto('/#/workspaces/alpha/board');
-  const rail = page.getByRole('navigation', { name: 'Workspace', exact: true });
-  await expect(rail.getByRole('link', { name: 'Sessions, 2 running sessions' })).toBeVisible();
-  await openAllWork(page);
-  await row(page, 'gamma').click();
-  await expect(rail.getByRole('link', { name: 'Sessions', exact: true })).toBeVisible();
-});
-
 test('workspace titles use the same type as Home, including branch names', async ({ page }) => {
   await page.goto('/#/overview');
   const title = page.getByRole('region', { name: 'Workspaces', exact: true }).getByRole('heading', { name: 'alpha' });
@@ -271,14 +255,13 @@ test('the current card follows the same open tab state at 1100 and 1440', async 
   await openAllWork(page);
   await expect(unpin).toBeInViewport();
   await closeAllWork(page);
-  const artifacts = page.getByRole('navigation', { name: 'Workspace', exact: true }).getByRole('link', { name: 'Artifacts', exact: true });
   for (const width of [1100, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     if (width === 1440) {
       await page.getByTestId('view-mode-split').click();
       await expect(page.getByTestId('view-mode-split')).toHaveAttribute('aria-pressed', 'true');
     }
-    await artifacts.click();
+    await openPlace(page, 'Artifacts');
     await openAllWork(page);
     await expect(resume).toBeInViewport();
     await expect(unpin).toBeInViewport();

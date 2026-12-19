@@ -1261,6 +1261,9 @@ test('E4 fix2 a large card diagram stays readable and cropped', async ({ page })
 });
 
 test('E4 fix2 a small card diagram stays whole without upscaling', async ({ page }) => {
+  // The Board width this was written for, beside the old 64 px rail: at 1280 px the Board's resting zoom now cuts this
+  // small card at the 75% floor (design/plans/fine-tuning.md, answer cards).
+  await page.setViewportSize({ width: 1216, height: 720 });
   const small = 'flowchart LR\naccTitle: Small flow\nA["A"] --> B["B"]';
   const smallCard = await diagramAnswer(page, small);
   const smallImage = smallCard.locator('img');

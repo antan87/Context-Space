@@ -2,6 +2,7 @@ import type { Locator, Page, WebSocketRoute } from "@playwright/test";
 import { expect } from "./fixtures";
 import { boardFile, boardNote, checkpoint, decision, planFile, step, whatsNew } from "./planData";
 import type { WorkDocument } from "../src/types.ts";
+import { openPlace } from './workspaceMenu.js';
 
 export const workspace = { id: 'demo', branchName: 'demo', name: 'Reports CSV export', description: 'Add CSV export to reports', repos: [], assistants: [], workspacePath: '/tmp/demo', createdAt: '2026-10-01T00:00:00Z' };
 // A laptop-sized window, as the Board is used; a spec that needs more or less sets its own size and says why.
@@ -106,7 +107,7 @@ export async function routePictures(page: Page) {
   await page.route('**/api/workspace/demo/documents/file**', (route) => route.fulfill({ status: 200, contentType: 'image/png', body: PICTURE }));
 }
 
-export const workspaceNav = (page: Page) => page.getByRole('navigation', { name: 'Workspace' });
+export const workspaceNav = (page: Page) => page.getByRole('navigation', { name: 'This work', exact: true });
 export const board = (page: Page) => page.getByRole('region', { name: 'Board', exact: true });
 /** A node of the Board by its id: on a canvas, or a card (or heading) on the page of an Area's story. */
 export const node = (page: Page, id: string) => board(page).locator(`.react-flow:not([inert] *) .react-flow__node[data-id="${id}"], [data-area-story]:not([inert] *) [data-board-node][data-id="${id}"]`);
@@ -378,7 +379,7 @@ export async function liveBoard(page: Page, state: { released: boolean }, events
     await page.goto('/#/workspaces/demo/sessions');
     await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
     await expect(page.getByRole('region', { name: 'CLI Chat', exact: true }).getByTestId('terminal-state')).toHaveText('Running');
-    await workspaceNav(page).getByRole('link', { name: 'Board' }).click();
+    await openPlace(page, 'Plan');
   }
   await expect(page).toHaveURL(/#\/workspaces\/demo\/board$/);
   await stepIntoArea(page);

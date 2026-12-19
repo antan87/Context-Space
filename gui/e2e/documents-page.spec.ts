@@ -7,6 +7,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { frame, PING, PICTURE, STREAM_HEAD, terminal } from './boardHelpers';
 import { checkpoint, planFile, step } from './planData';
+import { expectMenuPlaces, openConversationFromMenu, openPlace, placeLink } from './workspaceMenu.js';
 
 const readerOf = (docs: Locator) => docs.locator('[data-documents-reader]');
 const navRail = (docs: Locator) => docs.locator('[data-documents-nav-rail]');
@@ -312,7 +313,6 @@ async function openNew(page: Page, docs: Locator, kind: 'Document' | 'Folder') {
   await docs.getByRole('button', { name: 'New', exact: true }).click();
   await page.getByRole('menuitem', { name: kind, exact: true }).click();
 }
-const workspaceNav = (page: Page) => page.getByRole('navigation', { name: 'Workspace' });
 
 test.describe('Documents page', () => {
   test.use({
@@ -323,7 +323,7 @@ test.describe('Documents page', () => {
   test('navigates via the Artifacts rail, filters workspace cards, and includes evidence on request', async ({ page }) => {
     await mockCatalogAndPreviews(page);
     await page.goto('/#/workspaces/demo/overview');
-    await workspaceNav(page).getByRole('link', { name: 'Artifacts', exact: true }).click();
+    await openPlace(page, 'Artifacts');
     await expect(page).toHaveURL(/#\/workspaces\/demo\/documents$/);
     const docs = docsRegion(page);
     await expect(docs.getByRole('heading', { name: 'Artifacts', exact: true })).toBeVisible();
@@ -704,7 +704,7 @@ test.describe('Documents page', () => {
     await expect(search).toHaveValue('SQLite');
 
     // Switching to Board hides DocumentsPage: Board focus invalidation must NOT fetch /documents/catalog while hidden
-    await workspaceNav(page).getByRole('link', { name: 'Board', exact: true }).click();
+    await openPlace(page, 'Plan');
     await expect(page.getByRole('region', { name: 'Board', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Board index' })).toBeVisible();
     await expect.poll(() => filesRequests).toBeGreaterThanOrEqual(1);
@@ -744,7 +744,7 @@ test.describe('Documents page', () => {
     expect(catalogRequests).toBe(catalogBeforeBoardFocus);
 
     // Returning to Docs refreshes the stale catalog automatically
-    await workspaceNav(page).getByRole('link', { name: 'Artifacts', exact: true }).click();
+    await openPlace(page, 'Artifacts');
     await expect(docs).toBeVisible();
     await expect.poll(() => catalogRequests).toBeGreaterThan(catalogBeforeBoardFocus);
     await expect(docs.getByRole('heading', { name: /Found 3/ })).toBeVisible();
@@ -766,7 +766,7 @@ test.describe('Documents page', () => {
 
     await expect(docs.locator('[data-documents-reader]')).toBeVisible();
 
-    await workspaceNav(page).getByRole('link', { name: 'Board', exact: true }).click();
+    await openPlace(page, 'Plan');
     await expect(page.getByRole('region', { name: 'Board', exact: true })).toBeVisible();
     await expect(docs).toBeHidden();
 
@@ -782,7 +782,7 @@ test.describe('Documents page', () => {
     await expect(docs).toBeHidden();
 
     // Switching back remounts reader with preserved path and re-enables Escape and / on the active page
-    await workspaceNav(page).getByRole('link', { name: 'Artifacts', exact: true }).click();
+    await openPlace(page, 'Artifacts');
     await expect(docs).toBeVisible();
     await expect(docs.locator('[data-documents-reader]')).toBeVisible();
     await page.keyboard.press('Escape');
@@ -807,7 +807,7 @@ test.describe('Documents page', () => {
     await page.goto('/#/workspaces/demo/overview');
     await expect(page.getByRole('region', { name: 'Workspace overview', exact: true })).toBeVisible();
 
-    const docsLink = workspaceNav(page).getByRole('link', { name: 'Artifacts', exact: true });
+    const docsLink = placeLink(page, 'Artifacts');
     await docsLink.click();
     const docs = docsRegion(page);
     await expect(docs).toBeVisible();
@@ -844,7 +844,7 @@ test.describe('Documents page', () => {
     await expect(planCard).toBeFocused();
 
     // Navigate Overview -> Docs, expand a picture by clicking it inside the reader, then browser Back
-    await workspaceNav(page).getByRole('link', { name: 'Overview', exact: true }).click();
+    await openPlace(page, 'Overview');
     await expect(page.getByRole('region', { name: 'Workspace overview', exact: true })).toBeVisible();
     await docsLink.click();
     await docs.getByRole('button', { name: /^board-pictures\b/ }).click();
@@ -985,8 +985,8 @@ test.describe('Documents page', () => {
     await page.goto('/#/workspaces/old/documents');
 
     await expect(page.getByRole('status').filter({ hasText: 'Archived on' })).toBeVisible();
-    await expect(workspaceNav(page).getByRole('link')).toHaveText(['Record', 'Board', 'Artifacts']);
-    await expect(workspaceNav(page).getByRole('link', { name: 'Artifacts', exact: true })).toHaveAttribute('aria-current', 'page');
+    await expectMenuPlaces(page, 'archived');
+    await expect(placeLink(page, 'Artifacts')).toHaveAttribute('aria-current', 'page');
 
     const docs = docsRegion(page);
     await expect(docs).toBeVisible();
@@ -1294,7 +1294,7 @@ test.describe('Documents page Split-mode keyboard coordination with CLI Chat', (
         await page.goto('/#/workspaces/demo/overview');
         await chooseTerminal(page);
         await expect(page.getByRole('region', { name: 'Continue a conversation' })).toBeVisible();
-        await workspaceNav(page).getByRole('link', { name: 'Artifacts', exact: true }).click();
+        await openPlace(page, 'Artifacts');
       }
 
       const docs = docsRegion(page);
@@ -2035,9 +2035,9 @@ test.describe('Documents page authoring and editing (DC2)', () => {
     }
 
     // Switch to Board tab and return -> draft & editing mode are preserved!
-    await workspaceNav(page).getByRole('link', { name: 'Board', exact: true }).click();
+    await openPlace(page, 'Plan');
     await expect(page.getByRole('region', { name: 'Board', exact: true })).toBeVisible();
-    await workspaceNav(page).getByRole('link', { name: 'Artifacts', exact: true }).click();
+    await openPlace(page, 'Artifacts');
     await expect(reader.getByTestId('document-editor').locator('textarea')).toHaveValue('# Unsaved reader draft');
 
     // Close document button prompts AlertDialog when dirty; Keep editing keeps typed draft
@@ -2372,9 +2372,9 @@ test.describe('Documents page DC2 typing isolation in Split mode', () => {
     await expect(reader.getByTestId('document-editor')).toHaveCount(0);
     await expect(reader.getByRole('heading', { name: 'Split Created', level: 1 })).toBeVisible();
 
-    await workspaceNav(page).getByRole('link', { name: 'Board', exact: true }).click();
+    await openPlace(page, 'Plan');
     await expect(page.getByRole('region', { name: 'Board', exact: true })).toBeVisible();
-    await workspaceNav(page).getByRole('link', { name: 'Artifacts', exact: true }).click();
+    await openPlace(page, 'Artifacts');
     await expect(reader).toBeVisible();
     await expect(reader.getByTestId('document-editor')).toHaveCount(0);
     await expect(reader.getByRole('heading', { name: 'Split Created', level: 1 })).toBeVisible();
@@ -2459,7 +2459,7 @@ test.describe('Documents page DC2 fix1 regressions', () => {
     await expect(page).toHaveURL(/#\/workspaces\/demo\/chat$/);
     await expect(docs).toHaveCount(0);
 
-    await workspaceNav(page).getByRole('link', { name: 'Artifacts', exact: true }).click();
+    await openPlace(page, 'Artifacts');
     await expect(page).toHaveURL(/#\/workspaces\/demo\/documents$/);
     await expect(reader.getByTestId('document-editor').locator('textarea')).toHaveValue('# CRITICAL READER DRAFT 888');
   });
@@ -2488,7 +2488,7 @@ test.describe('Documents page DC2 fix1 regressions', () => {
     await page.keyboard.press('Control+3');
     await expect(page).toHaveURL(/#\/workspaces\/demo\/chat$/);
     await expect(docs).toHaveCount(0);
-    await workspaceNav(page).getByRole('link', { name: 'Artifacts', exact: true }).click();
+    await openPlace(page, 'Artifacts');
     await expect(draft).toHaveValue('# Draft kept through Terminal');
     await expect(search).toHaveValue('rare report');
     await expect(navRail(docs)).toContainText('Search results');
@@ -2517,7 +2517,7 @@ test.describe('Documents page DC2 fix1 regressions', () => {
     await draft.fill('# Draft for the original artifact');
     await page.keyboard.press('Control+3');
     await expect(docs).toHaveCount(0);
-    await workspaceNav(page).getByRole('link', { name: 'Artifacts', exact: true }).click();
+    await openPlace(page, 'Artifacts');
     await expect(draft).toHaveValue('# Draft for the original artifact');
 
     await reader.getByRole('button', { name: 'Close document' }).click();
@@ -2553,7 +2553,7 @@ test.describe('Documents page DC2 fix1 regressions', () => {
     await draft.fill('# Draft from a below-fold card');
     await page.keyboard.press('Control+3');
     await expect(docs).toHaveCount(0);
-    await workspaceNav(page).getByRole('link', { name: 'Artifacts', exact: true }).click();
+    await openPlace(page, 'Artifacts');
     await expect(draft).toHaveValue('# Draft from a below-fold card');
 
     await reader.getByRole('button', { name: 'Close document' }).click();
@@ -2757,14 +2757,14 @@ test.describe('Documents page DC2 fix1 regressions', () => {
     await page.goto('/#/workspaces/demo/documents');
 
     const docs = docsRegion(page);
-    // Active Docs rail click toggles to chat and back without losing the draft
+    // Going to the conversation from the menu and back to Artifacts keeps the draft
     await (await aiCard(docs)).click();
     await readerOf(docs).getByRole('button', { name: 'Edit document' }).click();
     await readerOf(docs).getByTestId('document-editor').locator('textarea').fill('# RAIL TOGGLE DRAFT');
-    await workspaceNav(page).getByRole('link', { name: 'Artifacts', exact: true }).click();
+    await openConversationFromMenu(page);
     await expect(page).toHaveURL(/#\/workspaces\/demo\/chat$/);
     await expect(docs).toHaveCount(0);
-    await workspaceNav(page).getByRole('link', { name: 'Artifacts', exact: true }).click();
+    await openPlace(page, 'Artifacts');
     await expect(page).toHaveURL(/#\/workspaces\/demo\/documents$/);
     await expect(readerOf(docs).getByTestId('document-editor').locator('textarea')).toHaveValue('# RAIL TOGGLE DRAFT');
 
@@ -2811,16 +2811,16 @@ test.describe('DC2 adversarial probes', () => {
     await textarea.fill('# SIDE DRAFT ACROSS BOARD');
 
     for (const [label, urlPattern] of [
-      ['Board', /#\/workspaces\/demo\/board$/],
+      ['Plan', /#\/workspaces\/demo\/board$/],
       ['Overview', /#\/workspaces\/demo\/overview$/],
       ['Skills', /#\/workspaces\/demo\/skills$/],
     ] as const) {
-      await workspaceNav(page).getByRole('link', { name: label, exact: true }).click();
+      await openPlace(page, label);
       await expect(page).toHaveURL(urlPattern);
-      await expect(workspaceNav(page).getByRole('link', { name: label, exact: true })).toHaveAttribute('aria-current', 'page');
-      await workspaceNav(page).getByRole('link', { name: 'Artifacts', exact: true }).click();
+      await expect(placeLink(page, label)).toHaveAttribute('aria-current', 'page');
+      await openPlace(page, 'Artifacts');
       await expect(page).toHaveURL(/#\/workspaces\/demo\/documents$/);
-      await expect(workspaceNav(page).getByRole('link', { name: 'Artifacts', exact: true })).toHaveAttribute('aria-current', 'page');
+      await expect(placeLink(page, 'Artifacts')).toHaveAttribute('aria-current', 'page');
       await expect(docs.locator('[data-documents-reader]')).toBeVisible();
       await expect(readerOf(docs).getByTestId('document-editor').locator('textarea')).toHaveValue('# SIDE DRAFT ACROSS BOARD');
     }
@@ -3057,7 +3057,7 @@ test.describe('DC2 adversarial probes', () => {
 
       await expect(page).toHaveURL(/#\/workspaces\/demo\/chat$/);
       await expect(docs).toHaveCount(0);
-      await workspaceNav(page).getByRole('link', { name: 'Artifacts', exact: true }).click();
+      await openPlace(page, 'Artifacts');
       await expect(readerOf(docs).getByTestId('document-editor').locator('textarea')).toHaveValue('# NARROW ASK IN CLI DRAFT');
     });
   });

@@ -24,7 +24,7 @@ import { chatPath, dockNavigationState, markChatEntryUnpinned, parseWorkspacePat
 import { conversationPath, readConversationSnapshot, useConversationView } from '../features/chat/useConversationView.js';
 import { useConversationAgents } from '../features/chat/useConversationAgents.js';
 import { workspacePlaceStatus, workspaceSwitchPath, type WorkspacePlaces } from '../features/workspace-shell/workspacePlaces.js';
-import { ARTIFACTS_LABEL, parseSection, visibleSection, workspaceMenuPath } from '../features/workspace-shell/destinations.js';
+import { ARTIFACTS_LABEL, shownSection, workspaceMenuPath } from '../features/workspace-shell/destinations.js';
 import { focusReturnTarget } from '../features/workspace-shell/navigationContract.js';
 import { isCodeWindowOpen } from '../features/workspace-shell/codeWindowOpen.js';
 import { closeCodeWindow, dropUnacceptedCodeWindowRequest, openCodeWindow, useCodeWindowOpen } from '../features/workspace-shell/openRequests.js';
@@ -100,7 +100,7 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
   const workspace = workspaces.find(entry => entry.branchName === route?.workspace || entry.id === route?.workspace);
   const branch = workspace?.branchName;
   const archived = Boolean(workspace?.archivedAt);
-  const section = visibleSection(parseSection(route?.section), archived);
+  const section = shownSection(pathname, archived);
   const titleOf = (entry: Feature) => workspaceTitle(entry, customTitles?.[entry.branchName]?.title);
   const title = workspace && titleOf(workspace);
   const { openTabs, modes, setMode, reveal } = useFloatingChat();

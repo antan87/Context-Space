@@ -1,4 +1,4 @@
-import { closeAllWork, openAllWork } from './workspaceMenu';
+import { closeAllWork, openAllWork, openPlace, openWorkspaceMenu, placeLink } from './workspaceMenu.js';
 import { test, expect } from './fixtures';
 import { checkpoint, planFile, step } from './planData';
 
@@ -478,8 +478,8 @@ test.describe('Redesigned ContextSpace shell', () => {
     await expect(page.locator('[data-sidebar-workspace="feature-x"]')).toHaveAttribute('aria-current', 'page');
     await closeAllWork(page);
     // The overview keeps its address; the rail beside it opens the other parts.
-    await page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: 'Board' }).click();
-    await expect(page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: 'Board' })).toHaveAttribute('aria-current', 'page');
+    await openPlace(page, 'Plan');
+    await expect(placeLink(page, 'Plan')).toHaveAttribute('aria-current', 'page');
   });
 });
 
@@ -576,11 +576,12 @@ test.describe('Narrow-screen navigation', () => {
     const main = await page.getByRole('main').boundingBox();
     expect(main?.width).toBe(390);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-    // Every destination and section stays reachable by keyboard without growing the page.
-    const services = page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: /^Skills/ });
-    await services.focus();
+    // Every destination and section stays reachable by keyboard from the folded menu without growing the page.
+    await openWorkspaceMenu(page);
+    await placeLink(page, 'Skills').focus();
     await page.keyboard.press('Enter');
-    await expect(services).toHaveAttribute('aria-current', 'page');
+    await expect(page).toHaveURL(/\/skills$/);
+    await expect(page.getByRole('region', { name: 'Skills', exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   });
 });

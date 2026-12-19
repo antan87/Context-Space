@@ -15,7 +15,6 @@ import {
   routeBoard,
   routeCards,
   routeLateCommits,
-  workspaceNav,
   board,
   stepIntoArea,
   canvasPosition,
@@ -28,7 +27,10 @@ import {
   showStoryCard,
   storyList,
 } from "./boardHelpers";
+import { openPlace } from './workspaceMenu.js';
 
+/** The narrow window these were written for: 820 px less the old 64 px rail, the Board's width with the menu folded. */
+const NARROW = 756;
 test.use({ workspacesData: [[workspace], { option: true }], viewport: { width: 1280, height: 800 } });
 
 test.describe('Board, reader', () => {
@@ -471,7 +473,7 @@ test.describe('Board, reader', () => {
   });
 
   test('covers the canvas where the section is too narrow for both, and has a Close that gives it back', async ({ page }) => {
-    await page.setViewportSize({ width: 820, height: 900 });
+    await page.setViewportSize({ width: NARROW, height: 900 });
     await openBoard(page, FILE_CARDS);
     // On a small screen the row is too narrow for both cards: the second is behind "+N more"; the card comes first, newest first.
     const button = await openerShown(page, 'The CSV spec');
@@ -555,7 +557,7 @@ test.describe('Board, reader', () => {
     await expect(button).toBeFocused();
     await expect(board(page).locator('#board-area [inert]')).toHaveCount(0);
     // The canvas is out of reach under the reader: the card that had the keyboard cannot keep it.
-    await page.setViewportSize({ width: 820, height: 900 });
+    await page.setViewportSize({ width: NARROW, height: 900 });
     await expect(board(page).locator('#board-area [inert]')).toHaveCount(1);
     await expect(readerTitle(page, 'The CSV spec')).toBeFocused();
     await page.keyboard.press('Escape');
@@ -572,7 +574,7 @@ test.describe('Board, reader', () => {
     const field = page.getByRole('button', { name: /^Copy branch name/ });
     await field.focus();
     await expect(field).toBeFocused();
-    await page.setViewportSize({ width: 820, height: 900 });
+    await page.setViewportSize({ width: NARROW, height: 900 });
     await expect(board(page).locator('#board-area [inert]')).toHaveCount(1);
     await frames(page, 30);
     await expect(field).toBeFocused();
@@ -584,7 +586,7 @@ test.describe('Board, reader', () => {
     await (await openerShown(page, 'The CSV spec')).click();
     const docs = moreButton(page);
     await docs.focus();
-    await page.setViewportSize({ width: 820, height: 900 });
+    await page.setViewportSize({ width: NARROW, height: 900 });
     await expect(board(page).locator('#board-area [inert]')).toHaveCount(1);
     await expect(docs).toBeFocused();
   });
@@ -605,12 +607,12 @@ test.describe('Board, reader', () => {
     await openBoard(page, FILE_CARDS);
     await (await openerShown(page, 'The CSV spec')).click();
     await expect(readerTitle(page, 'The CSV spec')).toBeVisible();
-    await workspaceNav(page).getByRole('link', { name: 'Overview' }).click();
+    await openPlace(page, 'Overview');
     await expect(board(page)).toBeHidden();
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await page.keyboard.press('Escape');
     // The board stays mounted behind the other sections, with its reader as it was.
-    await workspaceNav(page).getByRole('link', { name: 'Board' }).click();
+    await openPlace(page, 'Plan');
     await expect(readerTitle(page, 'The CSV spec')).toBeVisible();
   });
 
@@ -846,7 +848,7 @@ test.describe('Board, reader', () => {
     });
 
     test('offers no dock where the section is too narrow for both, and the window still fits', async ({ page }) => {
-      await page.setViewportSize({ width: 820, height: 900 });
+      await page.setViewportSize({ width: NARROW, height: 900 });
       await openBoard(page, FILE_CARDS, FILE_PLACES, 'default');
       const button = await openerShown(page, 'The CSV spec');
       await reveal(page, card(page, 'The CSV spec'));
@@ -1144,6 +1146,8 @@ test.describe('Board, reader', () => {
   test.describe('in the dock', () => {
     test('where it covers the canvas (1100x700), a press on the Area header or on the index rail closes it, and the keyboard goes back to the card', async ({ page }) => {
       await page.setViewportSize({ width: 1100, height: 700 });
+      // A menu 64 px wider gives the Board the width it had beside the old 64 px rail, where the dock covers the canvas.
+      await page.addInitScript(() => { window.localStorage.setItem('ctxspace_sidebar_width', '320'); });
       await openBoard(page, FILE_CARDS, FILE_PLACES, 'side');
       const button = await openerShown(page, 'The CSV spec');
       // The index is the 40 px rail here: a press on the empty part of it, below its toggle.

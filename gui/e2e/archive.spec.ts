@@ -1,4 +1,4 @@
-import { openAllWork } from './workspaceMenu';
+import { expectMenuPlaces, openAllWork, openPlace } from './workspaceMenu.js';
 import type { Page, Route } from '@playwright/test';
 import { test, expect } from './fixtures';
 import { planFile } from './planData';
@@ -66,12 +66,11 @@ async function mockArchiveBackend(page: Page) {
   return calls;
 }
 
-const workspaceNav = (page: Page) => page.getByRole('navigation', { name: 'Workspace' });
 
 test('archive previews what happens, parks unmerged work on request, and restores the workspace', async ({ page }) => {
   const calls = await mockArchiveBackend(page);
   await page.goto('/#/workspaces/demo');
-  await expect(workspaceNav(page).getByRole('link')).toHaveText(['Overview', 'Board', 'Artifacts', 'Sessions', 'Skills']);
+  await expectMenuPlaces(page, 'active');
 
   await openMenuFor(page.getByRole('button', { name: 'Workspace actions' }), page.getByRole('menuitem', { name: 'Archive workspace…' }));
   await page.getByRole('menuitem', { name: 'Archive workspace…' }).click();
@@ -103,7 +102,7 @@ test('archive previews what happens, parks unmerged work on request, and restore
   // The record is read-only and shows what archive kept.
   await expect(page.getByRole('status').filter({ hasText: 'Archived on' })).toBeVisible();
   // The record and what it knew; nothing to act on.
-  await expect(workspaceNav(page).getByRole('link')).toHaveText(['Record', 'Board', 'Artifacts']);
+  await expectMenuPlaces(page, 'archived');
   const record = page.getByRole('table');
   await expect(record).toContainText('feat/speed');
   await expect(record).toContainText('1234567890');
@@ -136,8 +135,8 @@ test('archive previews what happens, parks unmerged work on request, and restore
 
   await page.getByRole('button', { name: 'Restore workspace' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Archived on' })).toHaveCount(0);
-  await expect(workspaceNav(page).getByRole('link')).toHaveText(['Overview', 'Board', 'Artifacts', 'Sessions', 'Skills']);
-  await workspaceNav(page).getByRole('link', { name: 'Board', exact: true }).click();
+  await expectMenuPlaces(page, 'active');
+  await openPlace(page, 'Plan');
   await page.getByRole('button', { name: 'Assignment: Find the bottleneck' }).click();
   await page.getByTestId('assignment-panel').getByRole('button', { name: 'Edit', exact: true }).click();
   await expect(page.getByRole('textbox', { name: 'Description', exact: true })).toBeEnabled();
