@@ -1021,6 +1021,23 @@ test('an answer of named parts only still opens whole in the reader', async ({ p
   await readAnswer(page);
 });
 
+test('a picture from the web in an answer\'s text stays text: opening the answer asks nothing of another site', async ({ page }) => {
+  const outside: string[] = [];
+  await page.route('https://example.com/**', (route) => { outside.push(route.request().url()); return route.abort(); });
+  const answer = structuredClone(OTHER);
+  answer.parts = [
+    { title: 'In short', heading: null, cards: [{ kind: 'text', text: 'Seen at ![tracker](https://example.com/t.png?who=me).' }] },
+    { title: 'Request path', heading: 'Request path', cards: [{ kind: 'text', text: 'And ![again](https://example.com/u.png) here.' }] },
+  ] as unknown as typeof answer.parts;
+  answers = [answer];
+  await stepIntoAnswer(page, OTHER.question);
+  await expect(answerDoc(page)).toContainText('[image: tracker]');
+  await expect(answerDoc(page)).toContainText('[image: again]');
+  await expect(answerDoc(page).locator('img[src^="https://"]')).toHaveCount(0);
+  await page.waitForTimeout(300);
+  expect(outside).toEqual([]);
+});
+
 test('a broken diagram above the first part can ask the AI to fix it, naming no part', async ({ page }) => {
   const answer = structuredClone(OTHER);
   answer.parts = [
@@ -1032,7 +1049,7 @@ test('a broken diagram above the first part can ask the AI to fix it, naming no 
   const short = answerDoc(page).getByRole('region', { name: 'In short' });
   await short.getByRole('button', { name: 'Ask the AI to fix it' }).click();
   const draft = page.getByRole('textbox', { name: 'Draft for a new conversation' });
-  await expect(draft).toHaveValue(new RegExp(`Fix the diagram in ${OTHER.path} \\("${OTHER.question.replace(/[?()]/g, '\\$&')}"\\): Mermaid says: `));
+  await expect.poll(() => draft.inputValue()).toContain(`Fix the diagram in ${OTHER.path} ("${OTHER.question}"): Mermaid says: `);
   expect(await draft.inputValue()).not.toContain(', part "');
 });
 

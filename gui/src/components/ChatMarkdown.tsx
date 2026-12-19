@@ -43,6 +43,8 @@ type SourceLayout = (blocks: LineRange[], children: React.ReactNode, comments: M
 interface ChatMarkdownProps {
   renderSource?: SourceLayout;
   document?: boolean;
+  /** Pictures from the web stay text, so opening the text makes no request outside the app (an answer from explain/ on the Board). */
+  localImagesOnly?: boolean;
   content: string;
   links?: MarkdownDocumentLinks;
   /**
@@ -135,6 +137,7 @@ interface MarkdownRenderConfig {
   compact: boolean;
   scrollToAnchor: (id: string) => void;
   document?: boolean;
+  localImagesOnly?: boolean;
 }
 
 const MarkdownRenderContext = createContext<MarkdownRenderConfig>({
@@ -190,10 +193,11 @@ function MarkdownAnchor({ node: _node, href, children, className, ...props }: Re
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 function MarkdownImage({ node: _node, src, alt, className, ...props }: React.ComponentProps<'img'> & { node?: unknown }) {
-  const { links, onCard } = useContext(MarkdownRenderContext);
+  const { links, onCard, localImagesOnly } = useContext(MarkdownRenderContext);
   const insideLink = useContext(MarkdownInLinkContext);
   if (onCard) return <>{`[image${alt ? `: ${alt}` : ''}]`}</>;
   const target = classifyMarkdownLink(typeof src === 'string' ? src : undefined, links && { ...links, resolveReferences: false });
+  if (target.kind === 'external' && localImagesOnly) return <>{`[image${alt ? `: ${alt}` : ''}]`}</>;
   if (target.kind === 'external' && !target.href.startsWith('mailto:')) return <img {...props} className={className} src={target.href} alt={alt ?? ''} />;
   if (target.kind === 'workspace-file' && links) {
     const fileUrl = links.fileUrl(target.path);
@@ -317,14 +321,14 @@ const MARKDOWN_COMPONENTS: Components = {
 
 const SOURCE_MARKDOWN_COMPONENTS: Components = { ...MARKDOWN_COMPONENTS, div: MarkdownSourceLayout };
 
-export const ChatMarkdown: React.FC<ChatMarkdownProps> = ({ content, links, onCard = false, cut = false, compact = false, renderSource, document = false }) => {
+export const ChatMarkdown: React.FC<ChatMarkdownProps> = ({ content, links, onCard = false, cut = false, compact = false, renderSource, document = false, localImagesOnly = false }) => {
   const container = useRef<HTMLDivElement>(null);
   const scrollToAnchor = useCallback((id: string) => {
     container.current?.querySelector(`[id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'start' });
   }, []);
   const renderConfig = useMemo<MarkdownRenderConfig>(
-    () => ({ links, onCard, cut, compact, scrollToAnchor, renderSource, document }),
-    [links, onCard, cut, compact, scrollToAnchor, renderSource, document],
+    () => ({ links, onCard, cut, compact, scrollToAnchor, renderSource, document, localImagesOnly }),
+    [links, onCard, cut, compact, scrollToAnchor, renderSource, document, localImagesOnly],
   );
 
   const rehypePlugins = document ? (renderSource ? documentSourceLayoutPlugins : documentPlugins) : renderSource ? sourceLayoutPlugins : undefined;

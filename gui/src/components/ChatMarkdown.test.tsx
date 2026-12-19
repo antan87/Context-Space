@@ -215,4 +215,17 @@ describe('ChatMarkdown - text on a card of the board', () => {
     expect(html).not.toMatch(/<a[^>]*>(?:(?!<\/a>).)*<button/);
     expect(html).not.toMatch(/<button[^>]*><img[^>]*src="https:\/\/example\.com\/ext\.png"/);
   });
+
+  it('keeps a picture from the web as text with localImagesOnly, and still draws the workspace\'s own', () => {
+    const links = { fileUrl: (path: string) => `/file?name=${path}`, onOpenFile: () => {} };
+    const html = renderToStaticMarkup(createElement(ChatMarkdown, {
+      content: '![tracker](https://example.com/t.png) ![ours](board-pictures/ours.png)',
+      links,
+      document: true,
+      localImagesOnly: true,
+    }));
+    expect(html).not.toContain('example.com');
+    expect(html).toContain('[image: tracker]');
+    expect(html).toMatch(/<img[^>]*src="\/file\?name=board-pictures\/ours\.png"/);
+  });
 });

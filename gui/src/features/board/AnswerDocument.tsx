@@ -113,8 +113,8 @@ function Block({ card }: { card: AnswerCardDef }) {
   if (data.variant === 'code') return <CodeBlock id={id} data={data} />;
   if (data.variant === 'picture') return <PictureBlock id={id} data={data} />;
   // Drawn as the reader draws it, with its Source and Copy, by the same Markdown path
-  if (data.variant === 'diagram') return <div data-board-node data-id={id} data-answer-card="diagram" className="scroll-my-3 text-sm"><ChatMarkdown content={mermaidFence(data.source)} document /></div>;
-  return <div data-board-node data-id={id} data-answer-card="text" className="scroll-my-3 text-sm leading-6 text-foreground"><ChatMarkdown content={data.text} document /></div>;
+  if (data.variant === 'diagram') return <div data-board-node data-id={id} data-answer-card="diagram" className="scroll-my-3 text-sm"><ChatMarkdown content={mermaidFence(data.source)} document localImagesOnly /></div>;
+  return <div data-board-node data-id={id} data-answer-card="text" className="scroll-my-3 text-sm leading-6 text-foreground"><ChatMarkdown content={data.text} document localImagesOnly /></div>;
 }
 
 /** Asks the AI to fix a diagram of the part with this heading, as the reader's Fix does. */
@@ -181,7 +181,7 @@ export function AnswerDocument({ answer, covered = false, onRefresh, refreshRef,
             ? <DiagramFixContext value={onFixDiagram ? (error: string) => onFixDiagram(null, error) : undefined}>
               {short.cards.map((card) => <Block key={card.id} card={card} />)}
             </DiagramFixContext>
-            : <div className="text-sm leading-6 text-foreground"><ChatMarkdown content={answer.summary} document /></div>}
+            : <div className="text-sm leading-6 text-foreground"><ChatMarkdown content={answer.summary} document localImagesOnly /></div>}
         </section>
           // An answer of named parts only still opens whole in the reader
           : readFile && <div className="flex justify-end">{readFile}</div>}
