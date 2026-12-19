@@ -7,7 +7,7 @@ import type { LineNote } from '../board/lineNotes.js';
 
 import { useCallback, useLayoutEffect, useSyncExternalStore } from 'react';
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { apiFetch } from '../../lib/api/client.js';
+import { ApiError, apiFetch } from '../../lib/api/client.js';
 import { changeLine, type PlanFileChange } from './planFile.js';
 import { whenText } from './planView.js';
 
@@ -146,6 +146,19 @@ export interface WhatsNewView {
 
 export const newsKey = (workspace: string | null) => ['news', workspace] as const;
 
+async function readNews(workspace: string, signal?: AbortSignal): Promise<WhatsNewView> {
+  const news = await apiFetch<WhatsNewView>(`/api/workspace/${encodeURIComponent(workspace)}/news`, { signal });
+  // An older backend answers this address with something else; there is nothing to show then.
+  if (typeof news?.at !== 'string' || !Array.isArray(news.commits) || !news.plan) throw new Error('the list came back in a form this version of the app does not read');
+  return news;
+}
+
+/** Two reads list the same things: only when they were made and from when differ. */
+export function sameNewsItems(a: WhatsNewView, b: WhatsNewView): boolean {
+  const items = (news: WhatsNewView) => JSON.stringify([news.plan, news.documents, news.knowledge, news.notes, news.answers, news.lineNotes, news.commits, news.incoming ?? []]);
+  return items(a) === items(b);
+}
+
 /**
  * The list for the user (the address reads as the user when no reader is named), read again when the plan changes
  * (the screen feed says so) and not otherwise: every read keeps what it showed until the user says they have seen it.
@@ -153,12 +166,7 @@ export const newsKey = (workspace: string | null) => ['news', workspace] as cons
 export function useWhatsNew(workspace: string | null) {
   return useQuery({
     queryKey: newsKey(workspace),
-    queryFn: async ({ signal }) => {
-      const news = await apiFetch<WhatsNewView>(`/api/workspace/${encodeURIComponent(workspace!)}/news`, { signal });
-      // An older backend answers this address with something else; there is nothing to show then.
-      if (typeof news?.at !== 'string' || !Array.isArray(news.commits) || !news.plan) throw new Error('the list came back in a form this version of the app does not read');
-      return news;
-    },
+    queryFn: ({ signal }) => readNews(workspace!, signal),
     enabled: Boolean(workspace),
     staleTime: 30_000,
   });
@@ -464,13 +472,27 @@ export function boardNews(news: WhatsNewView | undefined, recent: RecentCommits 
   return { ...news, basis: 'first-look', from: recent.from < news.from ? recent.from : news.from, commits, unseenCommits: unseen };
 }
 
-/** Got it: the user has seen the list made at `at`. A list that changed since is refused, and read again. */
+/**
+ * Got it: the user has seen `seen`, the list made at its `at`. Every read makes a newer list on the server, so a read
+ * that was under way when Got it was pressed has the server refuse the older one. Then the list is read again: when
+ * it holds the same things, Got it is sent for that read; when something new came, the refusal stands and the news stays.
+ */
 export function useMarkNewsSeen(workspace: string) {
   const queryClient = useQueryClient();
+  const post = (at: string) => apiFetch<{ ok: true }>(`/api/workspace/${encodeURIComponent(workspace)}/news/seen`, {
+    method: 'POST', body: JSON.stringify({ reader: 'user', at }),
+  });
   return useMutation({
-    mutationFn: (at: string) => apiFetch<{ ok: true }>(`/api/workspace/${encodeURIComponent(workspace)}/news/seen`, {
-      method: 'POST', body: JSON.stringify({ reader: 'user', at }),
-    }),
+    mutationFn: async (seen: WhatsNewView) => {
+      try {
+        return await post(seen.at);
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.status !== 409) throw error;
+        const again = await queryClient.fetchQuery({ queryKey: newsKey(workspace), queryFn: ({ signal }) => readNews(workspace, signal), staleTime: 0 });
+        if (again.at === seen.at || !sameNewsItems(seen, again)) throw error;
+        return post(again.at);
+      }
+    },
     onSuccess: () => {
       queryClient.setQueryData<WhatsNewView>(newsKey(workspace), (news) => news && {
         ...news,

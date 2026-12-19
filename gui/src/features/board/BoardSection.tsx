@@ -3294,7 +3294,7 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
           news={newsView}
           newsLines={newsLines}
           readOnly={readOnly}
-          gotIt={{ pending: markSeen.isPending, error: markSeen.error instanceof Error ? markSeen.error.message : undefined, onGotIt: () => { if (newsView) markSeen.mutate(newsView.at); } }}
+          gotIt={{ pending: markSeen.isPending, error: markSeen.error instanceof Error ? markSeen.error.message : undefined, onGotIt: () => { if (newsView) markSeen.mutate(newsView); } }}
           back={!stepped && boardBackTarget && boardBackTarget.level !== 'overview' ? { label: boardBackLabel!, onBack: goBackOnBoard } : undefined}
           onNow={goToNow}
           onQuestion={goToQuestion}
