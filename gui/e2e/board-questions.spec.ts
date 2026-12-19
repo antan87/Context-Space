@@ -1021,19 +1021,24 @@ test('an answer of named parts only still opens whole in the reader', async ({ p
   await readAnswer(page);
 });
 
-test('a picture from the web in an answer\'s text stays text: opening the answer asks nothing of another site', async ({ page }) => {
+test('a picture from the web in an answer\'s text stays text and asks nothing of another site; a workspace picture in a line draws', async ({ page }) => {
   const outside: string[] = [];
   await page.route('https://example.com/**', (route) => { outside.push(route.request().url()); return route.abort(); });
   const answer = structuredClone(OTHER);
   answer.parts = [
     { title: 'In short', heading: null, cards: [{ kind: 'text', text: 'Seen at ![tracker](https://example.com/t.png?who=me).' }] },
-    { title: 'Request path', heading: 'Request path', cards: [{ kind: 'text', text: 'And ![again](https://example.com/u.png) here.' }] },
+    { title: 'Request path', heading: 'Request path', cards: [{ kind: 'text', text: 'And ![again](https://example.com/u.png) here, beside ours ![the export](../board-pictures/export.png) in the line.' }] },
   ] as unknown as typeof answer.parts;
   answers = [answer];
   await stepIntoAnswer(page, OTHER.question);
   await expect(answerDoc(page)).toContainText('[image: tracker]');
   await expect(answerDoc(page)).toContainText('[image: again]');
   await expect(answerDoc(page).locator('img[src^="https://"]')).toHaveCount(0);
+  // A workspace picture inside a line draws, read from the answer file's folder as the reader reads it
+  const ours = answerDoc(page).getByRole('button', { name: 'the export' });
+  await expect(ours.locator('img')).toHaveAttribute('src', /documents\/file\?name=board-pictures%2Fexport\.png$/);
+  await ours.click();
+  await expect(readerOf(page)).toBeVisible();
   await page.waitForTimeout(300);
   expect(outside).toEqual([]);
 });

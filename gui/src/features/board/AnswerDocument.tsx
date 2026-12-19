@@ -7,12 +7,12 @@
  * Every card sits in `[data-board-node][data-id]` with the id the Board uses for it, so a jump, the reader and the keyboard find it
  * as they find a card on the canvas. Nothing here can be dragged, added or saved.
  */
-import { useContext, useId, useLayoutEffect, useRef, useState, type Ref } from 'react';
+import { createContext, useContext, useId, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
 import { BookOpen, ChevronRight, FileCode, GitCompare, TriangleAlert } from 'lucide-react';
-import { ChatMarkdown } from '../../components/ChatMarkdown.js';
+import { ChatMarkdown, type MarkdownDocumentLinks } from '../../components/ChatMarkdown.js';
 import { Button, Dialog, DialogClose, DialogDescription, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle, IconButton } from '../../design/index.js';
 import { cn } from '../../lib/utils.js';
-import { BoardActionsContext, pictureSrc } from './boardActions.js';
+import { BoardActionsContext, cardLinks, pictureSrc } from './boardActions.js';
 import { CompareCode, codeTarget } from './BoardNodes.js';
 import { DiagramFixContext } from '../../components/diagramFixContext.js';
 import { AnchorsContext } from './cards/cardParts.js';
@@ -108,13 +108,17 @@ function mermaidFence(source: string) {
   return `${fence}mermaid\n${source}\n${fence}`;
 }
 
+// The answer's own links: workspace files and pictures, read from the answer file's folder as the reader reads them
+const AnswerLinksContext = createContext<MarkdownDocumentLinks | undefined>(undefined);
+
 function Block({ card }: { card: AnswerCardDef }) {
   const { id, data } = card;
+  const links = useContext(AnswerLinksContext);
   if (data.variant === 'code') return <CodeBlock id={id} data={data} />;
   if (data.variant === 'picture') return <PictureBlock id={id} data={data} />;
   // Drawn as the reader draws it, with its Source and Copy, by the same Markdown path
   if (data.variant === 'diagram') return <div data-board-node data-id={id} data-answer-card="diagram" className="scroll-my-3 text-sm"><ChatMarkdown content={mermaidFence(data.source)} document localImagesOnly /></div>;
-  return <div data-board-node data-id={id} data-answer-card="text" className="scroll-my-3 text-sm leading-6 text-foreground"><ChatMarkdown content={data.text} document localImagesOnly /></div>;
+  return <div data-board-node data-id={id} data-answer-card="text" className="scroll-my-3 text-sm leading-6 text-foreground"><ChatMarkdown content={data.text} links={links} document localImagesOnly /></div>;
 }
 
 /** Asks the AI to fix a diagram of the part with this heading, as the reader's Fix does. */
@@ -157,13 +161,14 @@ export function AnswerDocument({ answer, covered = false, onRefresh, refreshRef,
     if (!covered && scroller.current && scroller.current.scrollTop !== place.current) scroller.current.scrollTop = place.current;
   }, [covered]);
   const actions = useContext(BoardActionsContext);
+  const links = useMemo(() => actions ? { ...cardLinks(actions), documentPath: answer.path } : undefined, [actions, answer.path]);
   // The file itself, with its links and line notes, in the reader
   const readFile = actions && <IconButton
     label="Read the file in the reader"
     icon={<BookOpen aria-hidden="true" />}
     onClick={(event) => actions.openInReader({ path: answer.path, title: answer.question }, event.currentTarget)}
   />;
-  return <AnchorsContext value={false}>
+  return <AnchorsContext value={false}><AnswerLinksContext value={links}>
     <div
       ref={scroller}
       data-answer-document
@@ -181,7 +186,7 @@ export function AnswerDocument({ answer, covered = false, onRefresh, refreshRef,
             ? <DiagramFixContext value={onFixDiagram ? (error: string) => onFixDiagram(null, error) : undefined}>
               {short.cards.map((card) => <Block key={card.id} card={card} />)}
             </DiagramFixContext>
-            : <div className="text-sm leading-6 text-foreground"><ChatMarkdown content={answer.summary} document localImagesOnly /></div>}
+            : <div className="text-sm leading-6 text-foreground"><ChatMarkdown content={answer.summary} links={links} document localImagesOnly /></div>}
         </section>
           // An answer of named parts only still opens whole in the reader
           : readFile && <div className="flex justify-end">{readFile}</div>}
@@ -205,5 +210,5 @@ export function AnswerDocument({ answer, covered = false, onRefresh, refreshRef,
         {parts.map((part) => <Part key={part.rowId} part={part} onFixDiagram={onFixDiagram} />)}
       </article>
     </div>
-  </AnchorsContext>;
+  </AnswerLinksContext></AnchorsContext>;
 }
