@@ -66,9 +66,9 @@ export async function openConversationFromMenu(page: Page) {
   await menu.getByRole('button', { name: 'Conversation', exact: true }).click();
 }
 
-/** Session history is in Find now, not in the menu. */
+/** Session history is in Find now, not in the menu. Find opens from its button, as a person does, wherever the keyboard is. */
 export async function openSessionHistory(page: Page) {
-  await page.keyboard.press('Control+k');
+  await page.getByRole('banner').getByRole('button', { name: 'Find', exact: true }).click();
   await page.getByRole('listbox', { name: 'Destinations' }).getByRole('option', { name: /^Session history/ }).click();
 }
 
