@@ -112,7 +112,7 @@ describe('deriveWorkspaceSummary', () => {
     expect(view).toMatchObject({ verification: 'fail', complete: false });
   });
 
-  it('deduplicates chat and plan questions, showing them before files, tests and unpushed commits', () => {
+  it('lists no questions: an AI waiting in the chat says only "Waiting for you", before files, tests and unpushed commits', () => {
     const waiting = { ...plan, waiting: ['duplicate', 'other'], decisions: [
       { key: 'duplicate', question: 'Same question?', done: false, suggested: [] },
       { key: 'other', question: 'Another question?', done: false, suggested: [] },
@@ -123,10 +123,19 @@ describe('deriveWorkspaceSummary', () => {
       questions: ready([{ id: 'q1', message: 'Same question?', timestamp: verifiedAt, harness: 'claude' }]),
       commits: ready([{ repo: 'sdk', commits: [], more: 0, unpushedBranchCommits: 3 }]),
     });
-    expect(view.remaining.map(row => row.kind)).toEqual(['questions', 'files', 'tests', 'push']);
-    expect(view.questions).toHaveLength(2);
-    expect(view.status).toBe('Waiting for you · 2 questions');
+    // The Overview lists no questions (owner, 19 Dec): the waiting chat is a plain "Waiting for you", plan questions show nowhere here
+    expect(view.remaining.map(row => row.kind)).toEqual(['files', 'tests', 'push']);
+    expect(view.status).toBe('Waiting for you');
+    expect(JSON.stringify(view)).not.toContain('Another question?');
     expect(view.activity[0]).toMatchObject({ kind: 'chat', title: expect.stringContaining('waiting for your answer') });
+  });
+
+  it('shows nothing for plan questions alone: no row, no status line, and the plan can still be all done', () => {
+    const asked = { ...plan, waiting: ['ask'], decisions: [{ key: 'ask', question: 'Which flag?', done: false, suggested: [] }] };
+    const view = deriveWorkspaceSummary({ ...input, plan: ready(asked) });
+    expect(view.remaining).toEqual([]);
+    expect(view.status).toBeUndefined();
+    expect(JSON.stringify(view)).not.toContain('Which flag?');
   });
 
   it('uses newest events, skips subagent sessions, and only counts commits proven off base and unpushed', () => {
@@ -178,7 +187,7 @@ describe('deriveWorkspaceSummary', () => {
     expect(view.issues).toContainEqual({ source, state: 'error' });
     expect(view.repos).toHaveLength(1);
     expect(view.goal).toBe(source === 'plan' ? input.description : plan.intro);
-    if (source !== 'sessions') expect(view.complete).toBe(false);
+    if (source !== 'sessions' && source !== 'questions') expect(view.complete).toBe(false);
     if (source === 'changes' || source === 'verification') expect(view.verification).toBe('unknown');
     if (source === 'changes') expect(view.repos[0]).toMatchObject({ count: null, test: { state: 'error' } });
   });
@@ -186,7 +195,7 @@ describe('deriveWorkspaceSummary', () => {
   it.each(['plan', 'questions', 'changes', 'verification', 'commits', 'sessions'] as const)('reports a loading %s without inventing a result', (source) => {
     const view = deriveWorkspaceSummary({ ...input, [source]: { state: 'loading' } });
     expect(view.issues).toContainEqual({ source, state: 'loading' });
-    if (source !== 'sessions') expect(view.complete).toBe(false);
+    if (source !== 'sessions' && source !== 'questions') expect(view.complete).toBe(false);
     if (source === 'changes' || source === 'verification') expect(view.verification).toBe('loading');
     if (source === 'changes') expect(view.repos[0]).toMatchObject({ count: null, test: { state: 'loading' } });
   });

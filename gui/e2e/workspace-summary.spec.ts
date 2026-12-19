@@ -278,15 +278,16 @@ async function roundTwoShot(page: Page, name: string) {
   await page.screenshot({ path: `${out}/fix2-${name}.png`, animations: 'disabled' });
 }
 
-test('puts a waiting chat question first and opens the chat to answer it', async ({ page }) => {
+test('an AI waiting in the chat is a plain Waiting for you: no questions row and no question words; Open chat goes to it', async ({ page }) => {
   await page.route('**/api/workspace/*/questions?waiting=1', json({ openQuestions: [chatQuestion] }));
   await page.goto(url);
   await expect(summary(page).getByText('Waiting for you', { exact: true })).toBeVisible();
-  await expect(left(page).getByText('1 question waiting for you')).toBeVisible();
-  await expect(summary(page).getByText(questionText, { exact: false })).toHaveCount(1);
+  // Owner, 19 Dec: "Can we remove them from overview"
+  await expect(left(page).getByText(/questions? waiting for you/)).toHaveCount(0);
+  await expect(summary(page).getByText(questionText, { exact: false })).toHaveCount(0);
   await expect(activity(page).getByText(/Claude chat · waiting for your answer · asked \d\d:\d\d/)).toBeVisible();
-  await expect(summary(page).getByText('plan done, 3 things left below')).toBeVisible();
-  await left(page).getByRole('button', { name: 'Answer', exact: true }).click();
+  await expect(summary(page).getByText('plan done, 2 things left below')).toBeVisible();
+  await activity(page).getByRole('button', { name: 'Open chat', exact: true }).click();
   await expect(page).toHaveURL(/\/chat$/);
 });
 
@@ -299,21 +300,16 @@ test('Open chat in Overview reveals the conversation even with a saved terminal 
   await expect(page.getByRole('region', { name: 'CLI Chat', exact: true })).toBeHidden();
 });
 
-test('answers a plan decision with the observed revision', async ({ page }) => {
+test('a plan question shows nowhere on the Overview: no row, no Answer, no status line', async ({ page }) => {
   const item = decision(questionText, { rev: 7, suggested: ['Only open ones'] });
   const waiting = planFile({ ...plan, decisions: [item], waiting: [item.key], dbId: 'lab', store: 'database' });
   await page.route('**/api/workspace/*/plan', json(waiting));
-  await page.route('**/api/workspace/*/plan/decisions/*/answer', async route => {
-    expect(route.request().postDataJSON()).toEqual({ answer: 'Only open ones', expected: questionText, rev: 7, dbId: 'lab' });
-    await route.fulfill({ json: { message: 'Saved', plan: { ...waiting, decisions: [{ ...item, done: true }], waiting: [] } } });
-  });
   await page.goto(url);
-  await left(page).getByRole('button', { name: 'Answer', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Answer a plan question' });
-  await dialog.getByRole('button', { name: 'Only open ones' }).click();
-  await dialog.getByRole('button', { name: 'Save answer' }).click();
-  await expect(dialog).toBeHidden();
-  await expect(left(page).getByText('1 question waiting for you')).toHaveCount(0);
+  await expect(activity(page)).toBeVisible();
+  await expect(summary(page).getByText(questionText, { exact: false })).toHaveCount(0);
+  await expect(summary(page).getByRole('button', { name: 'Answer', exact: true })).toHaveCount(0);
+  await expect(summary(page).getByText('Waiting for you', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('dialog', { name: 'Answer a plan question' })).toHaveCount(0);
 });
 
 test('keeps facts visible while changes load and if the changes source fails', async ({ page }) => {
