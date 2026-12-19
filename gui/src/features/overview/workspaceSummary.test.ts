@@ -138,6 +138,17 @@ describe('deriveWorkspaceSummary', () => {
     expect(JSON.stringify(view)).not.toContain('Which flag?');
   });
 
+  it('is not all done until the read of chat waits succeeds: loading says so, a failed read says it could not be checked', () => {
+    expect(deriveWorkspaceSummary(input)).toMatchObject({ complete: true, focus: 'All done' });
+    expect(deriveWorkspaceSummary({ ...input, questions: { state: 'loading' } })).toMatchObject({ complete: false, focus: 'plan done · Loading…' });
+    expect(deriveWorkspaceSummary({ ...input, questions: { state: 'error' } })).toMatchObject({ complete: false, focus: 'plan done · Some work couldn’t be checked' });
+  });
+
+  it('says Plan done, not a read failure, when the only thing open is an AI waiting in the chat', () => {
+    const view = deriveWorkspaceSummary({ ...input, questions: ready([{ id: 'q1', message: 'Ship it?', timestamp: verifiedAt, harness: 'claude' }]) });
+    expect(view).toMatchObject({ complete: false, focus: 'Plan done', status: 'Waiting for you', remaining: [] });
+  });
+
   it('uses newest events, skips subagent sessions, and only counts commits proven off base and unpushed', () => {
     const commit = { sha: '1234', subject: 'Fix tests', author: 'Dev', at: verifiedAt };
     const view = deriveWorkspaceSummary({

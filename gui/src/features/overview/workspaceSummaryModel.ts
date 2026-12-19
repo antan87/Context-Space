@@ -149,15 +149,18 @@ export function deriveWorkspaceSummary(input: SummaryInput) {
   // What's left lists no questions, so a slow or failed read of them is not something left to do
   const remainingIssues = issues.filter(issue => issue.source !== 'sessions' && issue.source !== 'questions');
   const waitingInChat = chatQuestions.length > 0 || input.live?.state === 'waiting';
-  // Not done while an AI waits in the chat for a reply, as on Home's card
-  const complete = planDone && remaining.length === 0 && remainingIssues.length === 0 && !waitingInChat;
+  // Not done while an AI waits in the chat for a reply, as on Home's card, nor before the read of those waits has succeeded
+  const waitKnown = input.questions.state === 'ready';
+  const complete = planDone && remaining.length === 0 && remainingIssues.length === 0 && waitKnown && !waitingInChat;
+  const unchecked = waitKnown ? remainingIssues : [...remainingIssues, { source: 'questions' as const, state: input.questions.state }];
   let focus = focusLine;
   if (verification === 'fail') {
     focus = 'Checks failed';
   } else if (planDone) {
     const count = remaining.length;
     focus = complete ? 'All done' : count ? `plan done, ${count} ${count === 1 ? 'thing' : 'things'} left below`
-      : remainingIssues.some(issue => issue.state === 'loading') ? 'plan done · Loading…' : 'plan done · Some work couldn’t be checked';
+      : waitingInChat ? 'Plan done'
+      : unchecked.some(issue => issue.state === 'loading') ? 'plan done · Loading…' : 'plan done · Some work couldn’t be checked';
   }
   const status = waitingInChat || input.live?.state === 'working'
     ? workspaceStatusLine(plan, { live: waitingInChat ? { state: 'waiting', workspace: input.live?.workspace ?? '', targets: [] } : input.live, inlineWorkingProgress: false })
