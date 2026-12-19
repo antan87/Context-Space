@@ -550,6 +550,37 @@ describe.each(Object.keys(CHAT_HARNESSES).filter(isConversationAgent))('%s ACP c
     });
   });
 
+  describe('open plan questions', () => {
+    it('tells the agent once per conversation, never with a slash command, and only new ones after', async () => {
+      let questions = [{ id: 's1', title: 'Keep drafts\n  for how long?' }];
+      await conversations.dispose();
+      conversations = new Conversations(() => open(), undefined, undefined, async () => questions);
+      await start();
+      await say('/notes');
+      expect(view().entries.at(-1)).toMatchObject({ kind: 'agent', text: 'No notes.' });
+      await say('Show the notes');
+      const first = view().entries.at(-1);
+      expect(first).toMatchObject({ kind: 'agent', text: expect.stringContaining('- [s1] Keep drafts for how long?') });
+      expect(first?.kind === 'agent' && first.text).toContain('op "answer"');
+      expect(view().entries.at(-2)).toEqual({ kind: 'user', text: 'Show the notes' });
+      await say('Show the notes again');
+      expect(view().entries.at(-1)).toMatchObject({ kind: 'agent', text: 'No notes.' });
+      questions = [...questions, { id: 's2', title: 'Ship on Friday?' }];
+      await say('Show the notes once more');
+      const second = view().entries.at(-1);
+      expect(second?.kind === 'agent' && second.text).toContain('- [s2] Ship on Friday?');
+      expect(second?.kind === 'agent' && second.text).not.toContain('[s1]');
+    });
+
+    it('sends the message without a note when the questions cannot be read', async () => {
+      await conversations.dispose();
+      conversations = new Conversations(() => open(), undefined, undefined, () => Promise.reject(new Error('no plan')));
+      await start();
+      await say('Show the notes');
+      expect(view().entries.at(-1)).toMatchObject({ kind: 'agent', text: 'No notes.' });
+    });
+  });
+
   it('validates form answers and accepts each answer only once', async () => {
     await start();
     conversations.send(cwd, id, 'Please ask a form');

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { FileDiff, FolderGit2, Plus, RefreshCw } from 'lucide-react';
 import type { Feature, WorkspaceStatus } from '../types.js';
@@ -6,9 +6,8 @@ import { Button, Spinner } from '../design/index.js';
 import { cn } from '../lib/utils.js';
 import type { WorktreeTitleOverride } from '../features/worktrees/worktreeStore.js';
 import { HOME_LABEL } from '../features/workspace-shell/destinations.js';
-import { FinishedLatelyOverview, QuestionsOverview, type QuestionDraftState } from '../features/overview/NeedsYouOverview.js';
-import type { AnswerDraftFocus } from '../features/plan/AnswerBox.js';
-import { summarizeNeeds, useNeedsYou, useWorkspaceQuestionStatus } from '../features/overview/needsYou.js';
+import { FinishedLatelyOverview } from '../features/overview/NeedsYouOverview.js';
+import { useNeedsYou, useWorkspaceQuestionStatus } from '../features/overview/needsYou.js';
 import { WorkspaceCard } from '../features/overview/WorkspaceCard.js';
 import { olderWorkspacesWithChanges, overviewGreeting, overviewWorkspaces } from '../features/overview/workspaceCards.js';
 import type { WorkspacePlaces } from '../features/workspace-shell/workspacePlaces.js';
@@ -62,35 +61,9 @@ export function DashboardPage({
   const recent = overviewWorkspaces(workspaces, places);
   const olderWithChanges = olderWorkspacesWithChanges(workspaces, recent, workspaceStatuses);
   const needs = useNeedsYou(workspaces.map((workspace) => workspace.branchName));
-  const { hasUrgent } = summarizeNeeds(needs.data?.workspaces ?? []);
   const questionsKnown = Boolean(needs.data) && !needs.isPending && !needs.isError && !needs.isPlaceholderData;
   const { open } = useChatAttention();
   const questionStatus = useWorkspaceQuestionStatus(needs.data?.workspaces, open);
-
-  // Keep in-progress question drafts, folded disclosure state, and textarea focus across polls that move Questions.
-  const [questionDrafts, setQuestionDrafts] = useState<Record<string, string>>({});
-  const [asideOpen, setAsideOpen] = useState(false);
-  const openAside = useCallback(() => setAsideOpen(true), []);
-  const focusedDraftRef = useRef<AnswerDraftFocus | null>(null);
-  const setDraft = useCallback((key: string, value: string) => {
-    setQuestionDrafts((prev) => {
-      if (!value) {
-        if (!(key in prev)) return prev;
-        const next = { ...prev };
-        delete next[key];
-        return next;
-      }
-      return prev[key] === value ? prev : { ...prev, [key]: value };
-    });
-  }, []);
-  const questionDraftState: QuestionDraftState = {
-    drafts: questionDrafts,
-    setDraft,
-    asideOpen,
-    setAsideOpen,
-    openAside,
-    focusedDraftRef,
-  };
 
   return (
     <div className="mx-auto max-w-7xl @container space-y-4 px-1 pb-12 pt-1 animate-fade-in">
@@ -122,8 +95,6 @@ export function DashboardPage({
           </Button>
         </div>
       ) : <>
-        {hasUrgent && <QuestionsOverview query={needs} titles={titles} draftState={questionDraftState} />}
-
         <section
           aria-label="Workspaces"
           data-workspace-count={totalWorkspaceCount}
@@ -190,8 +161,6 @@ export function DashboardPage({
             </ul>
           </section>
         )}
-
-        {!hasUrgent && <QuestionsOverview query={needs} titles={titles} draftState={questionDraftState} />}
 
         <FinishedLatelyOverview query={needs} titles={titles} />
       </>}

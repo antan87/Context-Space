@@ -477,7 +477,7 @@ test.describe('the plan in the chat', () => {
     await expect(question).toContainText('Should the cache expire at midnight?');
     await expect(strip(page)).toContainText('Needs you');
     await question.getByLabel('Your answer to Should the cache expire at midnight?').fill('No, after an hour');
-    await question.getByRole('button', { name: 'Answer' }).click();
+    await question.getByRole('button', { name: 'Answer', exact: true }).click();
     await expect.poll(() => changes).toEqual([{ change: { type: 'answer', key: 'should-the-cache-expire-at-midnight', answer: 'No, after an hour', expected: 'Should the cache expire at midnight?' } }]);
   });
 
@@ -632,7 +632,7 @@ test.describe('the plan in the chat', () => {
     await expect(question).toContainText('Should the cache expire at midnight?');
     await expect(conversation.getByRole('region', { name: 'Where are we', exact: true })).toContainText('Needs you');
     await question.getByLabel('Your answer to Should the cache expire at midnight?').fill('No, after an hour');
-    await question.getByRole('button', { name: 'Answer' }).click();
+    await question.getByRole('button', { name: 'Answer', exact: true }).click();
     await expect.poll(() => changes).toEqual([{ change: { type: 'answer', key: 'should-the-cache-expire-at-midnight', answer: 'No, after an hour', expected: 'Should the cache expire at midnight?' } }]);
   });
 

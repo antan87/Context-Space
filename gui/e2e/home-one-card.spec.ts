@@ -132,15 +132,11 @@ test.describe('Home lists each workspace once', () => {
       await expect(page.getByRole('region', { name: 'Changes to review' })).toHaveCount(0);
       await expect(page.getByRole('main').getByText('Review diffs')).toHaveCount(0);
 
-      // Calm empty Questions bar stacked full-width BELOW Workspaces grid and ABOVE Finished lately.
-      const questions = page.getByRole('region', { name: 'Questions for you', exact: true });
+      // No Questions block: Finished lately sits right below the Workspaces grid.
+      await expect(page.getByRole('region', { name: 'Questions for you', exact: true })).toHaveCount(0);
       const finished = page.getByRole('region', { name: 'Finished lately', exact: true });
-      await expect(questions).toContainText('No questions waiting right now.');
-      const [gridBox, qBox, fBox] = await Promise.all([region.boundingBox(), questions.boundingBox(), finished.boundingBox()]);
-      expect(qBox!.y).toBeGreaterThanOrEqual(gridBox!.y + gridBox!.height - 1);
-      expect(fBox!.y).toBeGreaterThanOrEqual(qBox!.y + qBox!.height - 1);
-      expect(Math.abs(qBox!.width - fBox!.width)).toBeLessThanOrEqual(4);
-      expect(qBox!.height).toBeLessThan(80);
+      const [gridBox, fBox] = await Promise.all([region.boundingBox(), finished.boundingBox()]);
+      expect(fBox!.y).toBeGreaterThanOrEqual(gridBox!.y + gridBox!.height - 1);
     }
 
     // Check card content and honest progress semantics.
@@ -192,7 +188,7 @@ test.describe('Home lists each workspace once', () => {
     await expect(page).toHaveURL(/#\/workspaces\/feat%2Finvoice-currency\/board/);
   });
 
-  test('promotes urgent Questions for you above the Workspaces grid and visually distinguishes waiting from working', async ({ page }) => {
+  test('lists no questions on Home: a card says how many wait, and waiting looks different from working', async ({ page }) => {
     await page.clock.setFixedTime(new Date(nowIso));
     await page.addInitScript(() => localStorage.setItem('ctxspace_workspace_places_v1', JSON.stringify([
       { route: '/workspaces/feat%2Finvoice-currency/board', openedAt: Date.parse('2026-12-06T10:14:00.000Z') },
@@ -259,14 +255,10 @@ test.describe('Home lists each workspace once', () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('/#/overview');
 
-    const questions = page.getByRole('region', { name: 'Questions for you', exact: true });
     const grid = page.getByRole('region', { name: 'Workspaces', exact: true });
-    await expect(questions).toContainText('1 waiting');
-    await expect(questions).toContainText('Should voiding a paid invoice be allowed, or only open ones?');
-
-    // Promoted ABOVE the Workspaces grid.
-    const [qBox, gBox] = await Promise.all([questions.boundingBox(), grid.boundingBox()]);
-    expect(qBox!.y + qBox!.height).toBeLessThanOrEqual(gBox!.y + 1);
+    // Owner, 18 Dec: no answer forms on Home; the question is answered in its workspace.
+    await expect(page.getByRole('region', { name: 'Questions for you', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('textbox', { name: /^Your answer to/ })).toHaveCount(0);
 
     // Waiting status (--state-needs) is visually distinct from Working status (--primary).
     const waitingText = grid.getByText('Waiting for you · 1 question', { exact: true });
@@ -411,9 +403,9 @@ test.describe('Home lists each workspace once', () => {
     }
 
     failNeeds = true;
+    const failed = page.waitForResponse((response) => response.url().includes('/api/needs-you') && response.status() === 500);
     await page.reload();
-    const needs = page.getByRole('region', { name: 'Questions for you', exact: true });
-    await expect(needs.getByRole('alert')).toContainText('Could not read the questions.', { timeout: 15_000 });
+    await failed;
     const cardAfterError = page.getByRole('region', { name: 'Workspaces', exact: true }).getByRole('article').nth(3);
     await expect(cardAfterError).toContainText('Nothing to commit');
     await expect(cardAfterError).toContainText('Plan done');
@@ -441,221 +433,19 @@ test.describe('Home lists each workspace once', () => {
     await expect(card.getByRole('progressbar').locator('span')).toHaveClass(/bg-success/);
 
     failNeeds = true;
+    const failed = page.waitForResponse((response) => response.url().includes('/api/needs-you') && response.status() === 500);
     await page.clock.fastForward(31_000);
-    await expect(page.getByRole('region', { name: 'Questions for you', exact: true }).getByRole('alert')).toContainText('Could not read the questions.', { timeout: 15_000 });
+    await failed;
+    // The query tries three more times (1 s, 2 s, 4 s) before it counts as failed.
+    for (let i = 0; i < 3; i += 1) {
+      const retried = page.waitForResponse((response) => response.url().includes('/api/needs-you') && response.status() === 500);
+      await page.clock.fastForward(5_000);
+      await retried;
+    }
     await expect(card).toContainText('Plan done');
     await expect(card).not.toContainText('All done');
     await expect(card.getByRole('progressbar').locator('span')).toHaveClass(/bg-primary/);
     await expect(card.getByRole('progressbar').locator('span')).not.toHaveClass(/bg-success/);
-  });
-
-  test('keeps an actively typed urgent question open with middle caret intact when a poll folds it into aside, and respects intentional blur', async ({ page }) => {
-    await page.clock.install();
-    const at = '2026-12-06T10:15:00.000Z';
-    let urgent = true;
-    let extraUrgent = false;
-    await page.route('**/api/needs-you?*', (route) => {
-      const mainQuestion = {
-        id: 'Q-FOLD',
-        title: 'Should we keep legacy invoice codes?',
-        holdsUp: urgent ? ['Billing'] : [],
-        askedBy: 'claude',
-        at,
-      };
-      const otherQuestion = {
-        id: 'Q-EXTRA',
-        title: 'Add SEK currency?',
-        holdsUp: ['Currency'],
-        askedBy: 'codex',
-        at: '2026-12-06T10:25:00.000Z',
-      };
-      return route.fulfill({
-        json: {
-          workspaces: [{
-            workspaceId: 'feat/invoice-currency',
-            questions: extraUrgent ? [otherQuestion, mainQuestion] : [mainQuestion],
-            proposals: [],
-            failedChecks: [],
-            closedByAi: [],
-          }],
-        },
-      });
-    });
-
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto('/#/overview');
-
-    const questions = page.getByRole('region', { name: 'Questions for you', exact: true });
-    // Disclosure has never been opened; start typing in the urgent question and move caret into the middle.
-    const box = questions.getByRole('textbox', { name: 'Your answer to Should we keep legacy invoice codes?' });
-    await expect(box).toBeVisible();
-    await box.click();
-    await page.keyboard.type('Keep old codes');
-    await box.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(5, 5));
-    await expect(box).toBeFocused();
-
-    // Poll clears holdsUp so the question folds into aside while the user is actively typing.
-    urgent = false;
-    await page.clock.fastForward(31_000);
-    await expect(questions.getByText('1 question nothing waits for')).toBeVisible();
-    const foldedBox = questions.getByRole('textbox', { name: 'Your answer to Should we keep legacy invoice codes?' });
-    await expect(foldedBox).toBeVisible();
-    await expect(foldedBox).toBeFocused();
-    expect(await foldedBox.evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd])).toEqual([5, 5]);
-    await page.keyboard.type('the ');
-    await expect(foldedBox).toHaveValue('Keep the old codes');
-
-    // Intentional blur + closing the disclosure must NOT be overridden or steal focus on a later poll.
-    await questions.getByText('1 question nothing waits for').click();
-    await expect(foldedBox).toBeHidden();
-    const newWorkspaceBtn = page.getByRole('button', { name: 'New workspace' });
-    await newWorkspaceBtn.focus();
-    await expect(newWorkspaceBtn).toBeFocused();
-
-    extraUrgent = true;
-    await page.clock.fastForward(31_000);
-    await expect(questions.getByRole('group', { name: 'Add SEK currency?' })).toBeVisible();
-    await expect(newWorkspaceBtn).toBeFocused();
-    await expect(questions.getByRole('textbox', { name: 'Your answer to Should we keep legacy invoice codes?' })).toBeHidden();
-  });
-
-  test('preserves half-typed answer, disclosure state, and focus when a poll promotes Questions or moves a question across lists', async ({ page }) => {
-    await page.clock.install();
-    const at = '2026-12-06T10:15:00.000Z';
-    let phase: 'aside-only' | 'unrelated-urgent' | 'self-urgent' | 'back-to-aside' = 'aside-only';
-    await page.route('**/api/needs-you?*', (route) => {
-      const asideQ = {
-        id: 'Q-ASIDE',
-        title: 'Keep the old PDF export?',
-        holdsUp: phase === 'self-urgent' ? ['Export'] : [],
-        askedBy: 'claude',
-        at,
-      };
-      const urgentQ = {
-        id: 'Q-URGENT',
-        title: 'Export refunds too?',
-        holdsUp: ['Billing'],
-        askedBy: 'codex',
-        at: '2026-12-06T10:20:00.000Z',
-      };
-      const questions = phase === 'unrelated-urgent' ? [urgentQ, asideQ] : [asideQ];
-      return route.fulfill({
-        json: {
-          workspaces: [{
-            workspaceId: 'feat/invoice-currency',
-            questions,
-            proposals: [],
-            failedChecks: [],
-            closedByAi: [],
-          }],
-        },
-      });
-    });
-
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto('/#/overview');
-
-    const grid = page.getByRole('region', { name: 'Workspaces', exact: true });
-    const questions = page.getByRole('region', { name: 'Questions for you', exact: true });
-    // Calm below the grid initially.
-    const [gridBox0, qBox0] = await Promise.all([grid.boundingBox(), questions.boundingBox()]);
-    expect(qBox0!.y).toBeGreaterThanOrEqual(gridBox0!.y + gridBox0!.height - 1);
-
-    // Expand folded aside question and type a half-finished answer.
-    await questions.getByText('1 question nothing waits for').click();
-    const box = questions.getByRole('textbox', { name: 'Your answer to Keep the old PDF export?' });
-    await expect(box).toBeVisible();
-    await box.click();
-    await page.keyboard.type('Keep it for one quarter');
-    await expect(box).toHaveValue('Keep it for one quarter');
-    await expect(box).toBeFocused();
-
-    // Poll 1: unrelated urgent question arrives -> Questions promotes above the grid.
-    phase = 'unrelated-urgent';
-    await page.clock.fastForward(31_000);
-    await expect(questions.getByRole('group', { name: 'Export refunds too?' })).toBeVisible();
-    const [gridBox1, qBox1] = await Promise.all([grid.boundingBox(), questions.boundingBox()]);
-    expect(qBox1!.y + qBox1!.height).toBeLessThanOrEqual(gridBox1!.y + 1);
-    const boxAfterPromote = questions.getByRole('textbox', { name: 'Your answer to Keep the old PDF export?' });
-    await expect(boxAfterPromote).toBeVisible();
-    await expect(boxAfterPromote).toHaveValue('Keep it for one quarter');
-    await expect(boxAfterPromote).toBeFocused();
-    await page.keyboard.type(' more');
-    await expect(boxAfterPromote).toHaveValue('Keep it for one quarter more');
-
-    // Poll 2: the question itself becomes urgent (moves out of folded aside into the urgent list).
-    phase = 'self-urgent';
-    await page.clock.fastForward(31_000);
-    await expect(questions.getByText('1 question nothing waits for')).toHaveCount(0);
-    const boxAfterListMove = questions.getByRole('textbox', { name: 'Your answer to Keep the old PDF export?' });
-    await expect(boxAfterListMove).toBeVisible();
-    await expect(boxAfterListMove).toHaveValue('Keep it for one quarter more');
-    await expect(boxAfterListMove).toBeFocused();
-
-    // Poll 3: urgent flag clears -> question folds back into aside and panel returns below grid.
-    phase = 'back-to-aside';
-    await page.clock.fastForward(31_000);
-    await expect(questions.getByText('1 question nothing waits for')).toBeVisible();
-    const [gridBox3, qBox3] = await Promise.all([grid.boundingBox(), questions.boundingBox()]);
-    expect(qBox3!.y).toBeGreaterThanOrEqual(gridBox3!.y + gridBox3!.height - 1);
-    const boxAfterCalm = questions.getByRole('textbox', { name: 'Your answer to Keep the old PDF export?' });
-    await expect(boxAfterCalm).toBeVisible();
-    await expect(boxAfterCalm).toHaveValue('Keep it for one quarter more');
-    await expect(boxAfterCalm).toBeFocused();
-  });
-
-  test('shows error alert and Try again on failed /api/needs-you background refresh in both urgent and calm panels', async ({ page }) => {
-    await page.clock.install();
-    let mode: 'urgent' | 'urgent-fail' | 'calm-empty' | 'calm-fail' = 'urgent';
-    await page.route('**/api/needs-you?*', (route) => {
-      if (mode === 'urgent-fail' || mode === 'calm-fail') {
-        return route.fulfill({ status: 500, json: { error: 'poll failed' } });
-      }
-      if (mode === 'calm-empty') {
-        return route.fulfill({ json: { workspaces: [] } });
-      }
-      return route.fulfill({
-        json: {
-          workspaces: [{
-            workspaceId: 'feat/invoice-currency',
-            questions: [{
-              id: 'Q1',
-              title: 'Should voiding a paid invoice be allowed?',
-              holdsUp: ['Voiding'],
-              askedBy: 'claude',
-              at: '2026-12-06T10:20:00.000Z',
-            }],
-            proposals: [],
-            failedChecks: [],
-            closedByAi: [],
-          }],
-        },
-      });
-    });
-
-    await page.goto('/#/overview');
-    const questions = page.getByRole('region', { name: 'Questions for you', exact: true });
-    await expect(questions.getByRole('group', { name: 'Should voiding a paid invoice be allowed?' })).toBeVisible();
-    await expect(questions.getByRole('alert')).toHaveCount(0);
-
-    // Background poll fails while urgent question is cached -> keeps question AND shows alert + Try again.
-    mode = 'urgent-fail';
-    await page.clock.fastForward(31_000);
-    await expect(questions.getByRole('alert')).toContainText('Could not refresh the questions.', { timeout: 15_000 });
-    await expect(questions.getByRole('group', { name: 'Should voiding a paid invoice be allowed?' })).toBeVisible();
-
-    // Retry recovers into calm empty state.
-    mode = 'calm-empty';
-    await questions.getByRole('button', { name: 'Try again' }).click();
-    await expect(questions.getByRole('alert')).toHaveCount(0);
-    await expect(questions).toContainText('No questions waiting right now.');
-
-    // Background poll fails with cached empty result -> shows alert + Try again WITHOUT "No questions waiting right now."
-    mode = 'calm-fail';
-    await page.clock.fastForward(31_000);
-    await expect(questions.getByRole('alert')).toContainText('Could not read the questions.', { timeout: 15_000 });
-    await expect(questions).not.toContainText('No questions waiting right now.');
-    await expect(questions.getByRole('button', { name: 'Try again' })).toBeVisible();
   });
 
   test('reaches a dirty card link and its files-to-review link purely by keyboard Tab', async ({ page }) => {

@@ -33,6 +33,40 @@ interface Conversation {
   settledQueueIds?: Set<string>;
   /** Send now stopped the turn: the queue goes on instead of pausing. */
   queueAfterStop?: boolean;
+  /** The plan questions this conversation's agent was already told about. */
+  remindedQuestions?: Set<string>;
+}
+
+/** An open plan question the agent is reminded of, so an answer given in the chat is recorded in the plan. */
+export interface OpenQuestion {
+  id: string;
+  title: string;
+}
+
+const NOTE_START = '<contextspace-note>';
+const NOTE_END = '</contextspace-note>';
+const NOTE_WAIT_MS = 500;
+const MAX_REMINDED = 10;
+
+/**
+ * Owner, 18 Dec: questions answered in the chat "just lay there". The agent only closes a plan question when it
+ * records the answer, so the first message after a question opens carries it, once per conversation.
+ */
+export function openQuestionsNote(questions: readonly OpenQuestion[]): string {
+  const lines = questions.slice(0, MAX_REMINDED).map(({ id, title }) =>
+    `- [${id}] ${title.replace(/\s+/g, ' ').trim().slice(0, 240)}`);
+  return [
+    NOTE_START,
+    'Added by ContextSpace, not written by the person: these questions in this workspace\'s plan wait for their answer.',
+    ...lines,
+    'If the message above answers one, record it in the plan before you go on (change_plan or `ctxspace plan apply`, op "answer", in the person\'s words). Otherwise leave them.',
+    NOTE_END,
+  ].join('\n');
+}
+
+/** A replayed message shows as the person wrote it, without the note the app added. */
+export function withoutNotes(text: string): string {
+  return text.replace(/\n*<contextspace-note>[\s\S]*?<\/contextspace-note>\n*/g, '');
 }
 
 const MAX_QUEUED = 10;
@@ -64,7 +98,23 @@ export class Conversations {
     private readonly makeAdapter: (agent: ConversationAgent) => AcpCliAdapter | Promise<AcpCliAdapter> = prepareConversationAdapter,
     private readonly cancelTimeout = CANCEL_TIMEOUT,
     private readonly recordsDir?: () => string,
+    private readonly openQuestions?: (cwd: string) => Promise<readonly OpenQuestion[]>,
   ) {}
+
+  /** The open plan questions this conversation's agent has not been told about yet, as a note; none on failure. */
+  private async questionNote(cwd: string, session: Conversation): Promise<string[]> {
+    if (!this.openQuestions) return [];
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const questions = await Promise.race([
+      this.openQuestions(cwd).catch(() => []),
+      new Promise<readonly OpenQuestion[]>((resolve) => { timer = setTimeout(() => resolve([]), NOTE_WAIT_MS); }),
+    ]).finally(() => clearTimeout(timer));
+    const reminded = session.remindedQuestions ??= new Set();
+    const fresh = questions.filter(({ id }) => !reminded.has(id)).slice(0, MAX_REMINDED);
+    if (!fresh.length) return [];
+    for (const { id } of fresh) reminded.add(id);
+    return [openQuestionsNote(fresh)];
+  }
 
   get(cwd: string): ConversationSnapshot | null {
     const live = this.sessions.get(cwd)?.snapshot;
@@ -325,6 +375,8 @@ export class Conversations {
           const last = view.entries.at(-1);
           if (last?.kind === entry.role) last.text += entry.text;
           else view.entries.push({ kind: entry.role, text: entry.text });
+          const current = view.entries.at(-1);
+          if (entry.role === 'user' && current?.kind === 'user') current.text = withoutNotes(current.text);
         }
         notify();
       });
@@ -387,7 +439,15 @@ export class Conversations {
     let completed = false;
     const markCompleted = () => { completed = true; };
     adapter.on('reply_complete', markCompleted);
-    session.turn = adapter.send(text).catch((error: unknown) => {
+    const turnId = view.turnId;
+    // A slash command must reach the agent as it is; anything after it could change what it does.
+    const sent = !this.openQuestions || text.trimStart().startsWith('/') ? adapter.send(text)
+      : this.questionNote(cwd, session).then((extra) => {
+        // Stopped while the questions were read: nothing was sent, so nothing is cancelled.
+        if (view.status !== 'working' || view.turnId !== turnId) return;
+        return adapter.send(text, extra);
+      });
+    session.turn = sent.catch((error: unknown) => {
       failed = true;
       throw error;
     }).finally(() => {
