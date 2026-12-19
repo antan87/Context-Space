@@ -149,6 +149,18 @@ describe('deriveWorkspaceSummary', () => {
     expect(view).toMatchObject({ complete: false, focus: 'Plan done', status: 'Waiting for you', remaining: [] });
   });
 
+  it('is not all done while an AI is still working: Plan done, beside the working status', () => {
+    const view = deriveWorkspaceSummary({ ...input, live: { state: 'working', workspace: 'w', targets: [] } });
+    expect(view).toMatchObject({ complete: false, focus: 'Plan done', remaining: [] });
+    expect(view.status).toBeDefined();
+  });
+
+  it('keeps the read notice while an AI waits and the read of chat waits is loading or failed', () => {
+    const live = { state: 'waiting' as const, workspace: 'w', targets: [] };
+    expect(deriveWorkspaceSummary({ ...input, live, questions: { state: 'loading' } })).toMatchObject({ complete: false, focus: 'plan done · Loading…', status: 'Waiting for you' });
+    expect(deriveWorkspaceSummary({ ...input, live, questions: { state: 'error' } })).toMatchObject({ complete: false, focus: 'plan done · Some work couldn’t be checked', status: 'Waiting for you' });
+  });
+
   it('uses newest events, skips subagent sessions, and only counts commits proven off base and unpushed', () => {
     const commit = { sha: '1234', subject: 'Fix tests', author: 'Dev', at: verifiedAt };
     const view = deriveWorkspaceSummary({

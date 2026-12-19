@@ -151,7 +151,9 @@ export function deriveWorkspaceSummary(input: SummaryInput) {
   const waitingInChat = chatQuestions.length > 0 || input.live?.state === 'waiting';
   // Not done while an AI waits in the chat for a reply, as on Home's card, nor before the read of those waits has succeeded
   const waitKnown = input.questions.state === 'ready';
-  const complete = planDone && remaining.length === 0 && remainingIssues.length === 0 && waitKnown && !waitingInChat;
+  // Nor while an AI is still working
+  const busy = waitingInChat || input.live?.state === 'working';
+  const complete = planDone && remaining.length === 0 && remainingIssues.length === 0 && waitKnown && !busy;
   const unchecked = waitKnown ? remainingIssues : [...remainingIssues, { source: 'questions' as const, state: input.questions.state }];
   let focus = focusLine;
   if (verification === 'fail') {
@@ -159,7 +161,7 @@ export function deriveWorkspaceSummary(input: SummaryInput) {
   } else if (planDone) {
     const count = remaining.length;
     focus = complete ? 'All done' : count ? `plan done, ${count} ${count === 1 ? 'thing' : 'things'} left below`
-      : waitingInChat ? 'Plan done'
+      : busy && unchecked.length === 0 ? 'Plan done'
       : unchecked.some(issue => issue.state === 'loading') ? 'plan done · Loading…' : 'plan done · Some work couldn’t be checked';
   }
   const status = waitingInChat || input.live?.state === 'working'
