@@ -1,7 +1,7 @@
-import { allWork, openAllWork, openGlobalMenu, openWorkspaceMenu } from './workspaceMenu';
+import { allWork, openAllWork, openGlobalMenu, openPlace, openWorkspaceMenu } from './workspaceMenu.js';
 import { test, expect, chooseTerminal } from './fixtures';
 import type { Page } from '@playwright/test';
-import { board, minutesAgo, PING, stepIntoArea, STREAM_HEAD, workspace, workspaceNav, showStoryCard } from './boardHelpers';
+import { board, minutesAgo, PING, stepIntoArea, STREAM_HEAD, workspace, showStoryCard } from './boardHelpers';
 import { boardFile, boardFileCard, boardNote, checkpoint, planFile, step, whatsNew } from './planData';
 
 const wsAlpha = workspace;
@@ -288,7 +288,7 @@ test('← Board, Escape and browser Back close Review, preserve Area/Reader/tran
 
   // Start at overview so history has [overview] before board
   await page.goto('/#/workspaces/demo/overview');
-  await workspaceNav(page).getByRole('link', { name: 'Board' }).click();
+  await openPlace(page, 'Plan');
   await stepIntoArea(page, /Reports export to CSV/);
 
   // Open Reader on a file card inside the Area and follow a code link from inside it: Reader stays open behind Review!
@@ -466,7 +466,7 @@ test('Ask AI under 1000 px lands in chat with Review closed and Back returns to 
   await chooseTerminal(page);
   await expect(page.getByTestId('terminal-pane')).toBeVisible();
   await expect(page.getByTestId('terminal-pane').getByTestId('terminal-state')).toHaveText('Running');
-  await workspaceNav(page).getByRole('link', { name: 'Board' }).click();
+  await openPlace(page, 'Plan');
   await expect(page).toHaveURL(/#\/workspaces\/demo\/board$/);
 
   await page.getByTestId('board-code-button').click();
@@ -495,7 +495,7 @@ test('Ask AI under 1000 px lands in chat with Review closed and Back returns to 
   // >= 1000 px (chat beside): Ask AI keeps Split on Board, closes Review, and shows the draft
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/#/workspaces/demo/overview');
-  await workspaceNav(page).getByRole('link', { name: 'Board' }).click();
+  await openPlace(page, 'Plan');
   await expect(page).toHaveURL(/#\/workspaces\/demo\/board$/);
   await page.getByTestId('view-mode-split').click();
   await expect(page.getByRole('region', { name: 'Conversation', exact: true })).toBeVisible();
@@ -535,7 +535,7 @@ test('leaving Review by Terminal button, Ctrl+3, or a global destination retires
   await page.setViewportSize({ width: 1280, height: 800 });
   await routeReviewWorkspace(page);
   await page.goto('/#/workspaces/demo/overview');
-  await workspaceNav(page).getByRole('link', { name: 'Board' }).click();
+  await openPlace(page, 'Plan');
   await expect(page).toHaveURL(/#\/workspaces\/demo\/board$/);
 
   const win = reviewRegion(page);
@@ -593,7 +593,7 @@ test('double close (double-click ← Board, fast double Escape, or Escape then �
   await page.setViewportSize({ width: 1280, height: 800 });
   await routeReviewWorkspace(page);
   await page.goto('/#/workspaces/demo/overview');
-  await workspaceNav(page).getByRole('link', { name: 'Board' }).click();
+  await openPlace(page, 'Plan');
   await expect(page).toHaveURL(/#\/workspaces\/demo\/board$/);
 
   const reviewBtn = page.getByRole('button', { name: 'Review, 3 files changed', exact: true });

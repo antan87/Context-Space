@@ -1,4 +1,4 @@
-import { openAllWork } from './workspaceMenu';
+import { openAllWork, openPlace, openWorkspaceMenu, placeLink } from './workspaceMenu.js';
 import type { Locator } from '@playwright/test';
 import { board, node, routeBoard, transformOf, viewAtRest, workspace } from './boardHelpers';
 import { expect, test } from './fixtures';
@@ -15,9 +15,9 @@ test('Home is the sidebar and Jump to destination', async ({ page }) => {
   await expect(page).toHaveTitle(/^Home\b/);
 });
 
-test('the rail opens the Workspace overview page', async ({ page }) => {
+test('the menu opens the Workspace overview page', async ({ page }) => {
   await page.goto('/#/workspaces/demo/board');
-  await page.getByRole('navigation', { name: 'Workspace', exact: true }).getByRole('link', { name: 'Overview', exact: true }).click();
+  await openPlace(page, 'Overview');
   await expect(page.getByRole('heading', { name: 'Workspace overview', exact: true })).toBeVisible();
   await expect(page).toHaveURL(/#\/workspaces\/demo\/overview$/);
 });
@@ -96,15 +96,6 @@ for (const colorScheme of ['light', 'dark'] as const) {
         const heading = page.getByRole('heading', { name: title, exact: true });
         await expect(heading).toHaveAttribute('title', title);
         expect(await heading.evaluate((el) => el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === 'ellipsis')).toBe(true);
-        const rail = page.getByRole('navigation', { name: 'Workspace', exact: true });
-        await expect(rail.getByRole('link', { name: 'Overview', exact: true })).toBeVisible();
-        const problems = await rail.getByRole('link').evaluateAll((links) => links.flatMap((link) => {
-          const bounds = link.getBoundingClientRect();
-          const label = link.querySelector('span:not(.sr-only)');
-          const textSize = parseFloat(getComputedStyle(label ?? link).fontSize);
-          return bounds.width >= 24 && bounds.height >= 24 && textSize >= 12 ? [] : [link.getAttribute('aria-label')];
-        }));
-        expect(problems).toEqual([]);
         const header = heading.locator('xpath=ancestor::header[1]');
         const smallTopBarTargets = await header.locator('button:visible, a:visible').evaluateAll((controls) =>
           controls.flatMap((control) => {
@@ -117,6 +108,15 @@ for (const colorScheme of ['light', 'dark'] as const) {
           const root = document.documentElement;
           return root.scrollWidth - root.clientWidth;
         })).toBe(0);
+        // The places in the menu are large enough to press and to read, with the long title beside them.
+        const menu = await openWorkspaceMenu(page);
+        await expect(placeLink(page, 'Overview')).toBeVisible();
+        const problems = await menu.getByRole('link').evaluateAll((links) => links.flatMap((link) => {
+          const bounds = link.getBoundingClientRect();
+          const textSize = parseFloat(getComputedStyle(link).fontSize);
+          return bounds.width >= 24 && bounds.height >= 24 && textSize >= 12 ? [] : [link.textContent];
+        }));
+        expect(problems).toEqual([]);
       });
     }
   });
@@ -160,18 +160,6 @@ test('the waiting chat alert uses the workspace title', async ({ page }) => {
   const alert = page.getByRole('status', { name: 'Chats waiting for you' });
   await expect(alert).toContainText('Ready?');
   await expect(alert).toContainText('Invoice currency is waiting for you');
-});
-
-test('rail badge labels and tooltips name the count', async ({ page }) => {
-  const skill = { id: 'example', name: 'Example', tags: [] };
-  await page.route('**/api/skills?workspace=demo', (route) => route.fulfill({ json: { skills: [skill] } }));
-  await page.route('**/api/skills/workspace/demo', (route) => route.fulfill({ json: { installedSkills: [skill.id] } }));
-  await page.goto('/#/workspaces/demo/overview');
-  const rail = page.getByRole('navigation', { name: 'Workspace', exact: true });
-  const skills = rail.getByRole('link', { name: /^Skills/ });
-  await expect.soft(skills).toHaveAccessibleName('Skills, 1 skill');
-  await skills.hover();
-  await expect(page.locator('[data-slot=tooltip-popup]')).toContainText('Skills, 1 skill');
 });
 
 const areaId = 'checkpoint:reports-export-to-csv';

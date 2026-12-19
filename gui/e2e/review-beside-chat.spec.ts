@@ -1,5 +1,6 @@
 import { test, expect, type Page } from './fixtures';
 import { boardFile, boardNote, checkpoint, planFile, step, whatsNew } from './planData';
+import { openSessionHistory } from './workspaceMenu.js';
 
 /**
  * Review beside the conversation: the chat and the code side by side, one button to give the code the whole width and one to bring the
@@ -670,8 +671,7 @@ test.describe('after review 2', () => {
     await historyBack(page);
     await expect(review(page)).toBeHidden();
     // Another page (Sessions), then the Terminal view: it sits at the index the old chat entry had
-    const nav = page.getByRole('navigation', { name: 'Workspace' });
-    await nav.getByRole('link', { name: 'Sessions' }).click();
+    await openSessionHistory(page);
     await expect(page).toHaveURL(/#\/workspaces\/demo\/sessions/);
     await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
     await expect(page).toHaveURL(/#\/workspaces\/demo\/chat$/);

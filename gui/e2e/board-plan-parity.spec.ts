@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures';
 import { checkpoint, planFile, step, whatsNew } from './planData';
 import type { PlanFileChangeInput, PlanFileView } from '../src/features/plan/planFile.ts';
+import { placeLink } from './workspaceMenu.js';
 
 const workspace = {
   id: 'parity-ws',
@@ -126,12 +127,9 @@ test.describe('Plan Tab Deprecation & Board Redirection (Slice 1.3)', () => {
     const boardOverview = page.locator('#board-overview');
     await expect(boardOverview).toBeVisible();
 
-    // The rail should mark Board as the active section
-    const railNav = page.getByRole('navigation', { name: 'Workspace' });
-    await expect(railNav).toBeVisible();
-    const boardRailItem = railNav.getByRole('link', { name: /Board/i });
-    await expect(boardRailItem).toBeVisible();
-    await expect(boardRailItem).toHaveAttribute('aria-current', 'page');
+    // The menu marks Plan, which opens the Board
+    await expect(placeLink(page, 'Plan')).toBeVisible();
+    await expect(placeLink(page, 'Plan')).toHaveAttribute('aria-current', 'page');
 
   });
 
@@ -143,10 +141,8 @@ test.describe('Plan Tab Deprecation & Board Redirection (Slice 1.3)', () => {
     const boardOverview = page.locator('#board-overview');
     await expect(boardOverview).toBeVisible();
 
-    // Rail should show Board selected
-    const railNav = page.getByRole('navigation', { name: 'Workspace' });
-    const boardRailItem = railNav.getByRole('link', { name: /Board/i });
-    await expect(boardRailItem).toHaveAttribute('aria-current', 'page');
+    // The menu marks Plan
+    await expect(placeLink(page, 'Plan')).toHaveAttribute('aria-current', 'page');
   });
 
   test('adding a step via the Board checkpoint card sends the { type: \'add\', step, checkpoint } mutation and updates the plan', async ({ page }) => {

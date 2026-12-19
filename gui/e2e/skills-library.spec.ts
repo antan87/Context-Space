@@ -1,5 +1,6 @@
 import type { Page, Request } from '@playwright/test';
 import { test, expect } from './fixtures';
+import { expectMenuPlaces, openPlace, placeLink } from './workspaceMenu.js';
 
 const skill = (id: string, title: string, category = 'general') => ({
   id, name: id, title, category, description: `Use when testing ${title}.`, content: `# ${title}`, custom: true, scope: 'global',
@@ -151,17 +152,16 @@ test.describe('Skill Library', () => {
 });
 
 test.describe('Skills of one workspace', () => {
-  test('are reached from the workspace rail, where the Skills item is marked', async ({ page }) => {
+  test('are reached from the workspace menu, where the Skills place is marked', async ({ page }) => {
     await mockSkills(page);
     await page.route('**/api/agents', (route) => route.fulfill({ json: { agents: [] } }));
     await page.route('**/api/skills/workspace/example', (route) => route.fulfill({ json: { config: { schemaVersion: 2, revision: 1, enabledSkills: [], enabledAgents: [], enabledCategories: [] }, resolvedSkills: [], installedSkills: [] } }));
     await page.goto('/#/workspaces/example');
-    const rail = page.getByRole('navigation', { name: 'Workspace' });
-    await rail.getByRole('link', { name: 'Skills' }).click();
+    await openPlace(page, 'Skills');
     await expect(page).toHaveURL(/#\/workspaces\/example\/skills$/);
     await expect(page.getByRole('heading', { name: 'Workspace Skills & Agents' })).toBeVisible();
-    await expect(rail.getByRole('link')).toHaveText(['Overview', 'Board', 'Artifacts', 'Sessions', 'Skills']);
-    await expect(rail.getByRole('link', { name: 'Skills' })).toHaveAttribute('aria-current', 'page');
+    await expectMenuPlaces(page, 'active');
+    await expect(placeLink(page, 'Skills')).toHaveAttribute('aria-current', 'page');
   });
 
   test('still open at the old workspace address', async ({ page }) => {

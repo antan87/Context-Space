@@ -13,7 +13,6 @@ import {
   routeBoard,
   routeCards,
   routePictures,
-  workspaceNav,
   board,
   node,
   stepIntoArea,
@@ -340,7 +339,7 @@ test.describe('Board index sidebar', () => {
     await expect(nav).toBeVisible();
 
     // Something outside the Board has the keyboard
-    const outside = workspaceNav(page).getByRole('link').first();
+    const outside = page.getByRole('button', { name: 'Menu', exact: true });
     await outside.focus();
     await expect(outside).toBeFocused();
     await page.keyboard.press('Escape');

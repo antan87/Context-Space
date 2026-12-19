@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DESTINATIONS, OLD_WORKSPACE_ADDRESSES, SECTION_LABELS, knowledgeRedirect, oldAddressToday, parseSection, railSectionsFor, visibleSection } from './destinations.js';
+import { ARCHIVED_SECTIONS, DESTINATIONS, shownSection, OLD_WORKSPACE_ADDRESSES, SECTION_LABELS, knowledgeRedirect, oldAddressToday, parseSection, visibleSection } from './destinations.js';
 
 describe('the layout migration', () => {
   it('enables the homes delivered by the workspace menu and All work', () => {
@@ -63,27 +63,9 @@ describe('workspace sections', () => {
   });
 });
 
-describe('railSectionsFor', () => {
-  it('offers the parts a developer works in: overview, board, documents, sessions, and skills', () => {
-    expect(railSectionsFor(false)).toEqual([
-      'overview',
-      'board',
-      'documents',
-      'sessions',
-      'skills',
-    ]);
-    expect(railSectionsFor(false)).not.toContain('plan');
-    expect(railSectionsFor(false)).not.toContain('chat');
-    expect(railSectionsFor(false)).not.toContain('changes');
-    expect(railSectionsFor(false)).not.toContain('services');
-    expect(railSectionsFor(false)).not.toContain('knowledge');
-  });
-
-  it('puts the board right after overview, and keeps it on archived rail', () => {
-    const rail = railSectionsFor(false);
-    expect(rail.indexOf('board')).toBe(rail.indexOf('overview') + 1);
+describe('addresses', () => {
+  it('keeps the board for an archived workspace', () => {
     expect(SECTION_LABELS.board).toBe('Board');
-    expect(railSectionsFor(true)).toContain('board');
     // A link to the board of an archived workspace lands on the board.
     expect(visibleSection('board', true)).toBe('board');
     expect(visibleSection('board', false)).toBe('board');
@@ -99,7 +81,7 @@ describe('railSectionsFor', () => {
   });
 
   it('shows an archived workspace its record, board, and documents, and nothing to act on', () => {
-    expect(railSectionsFor(true)).toEqual(['overview', 'board', 'documents']);
+    expect(ARCHIVED_SECTIONS).toEqual(['overview', 'plan', 'board', 'documents']);
     // Its knowledge is still open to read: its old address opens the board with Knowledge in the reader.
     expect(knowledgeRedirect('/workspaces/old-one/knowledge')).not.toBeNull();
     expect(visibleSection(parseSection('knowledge'), true)).toBe('board');
@@ -112,5 +94,16 @@ describe('railSectionsFor', () => {
     for (const other of ['/workspaces/demo/board', '/workspaces/demo/documents', '/workspaces/demo', '/workspaces/demo/knowledge-base', '/workspaces/knowledge', '/settings/knowledge', '/knowledge']) {
       expect(knowledgeRedirect(other)).toBeNull();
     }
+  });
+});
+
+describe('shownSection', () => {
+  it('opens a bare address on the Board, or on the record of an archived workspace, as the page does', () => {
+    expect(shownSection('/workspaces/demo', false)).toBe('board');
+    expect(shownSection('/workspaces/demo', true)).toBe('overview');
+    expect(shownSection('/workspaces/demo/', true)).toBe('overview');
+    expect(shownSection('/workspaces/demo/board', true)).toBe('board');
+    expect(shownSection('/workspaces/demo/sessions', true)).toBe('overview');
+    expect(shownSection('/workspaces/demo/documents', false)).toBe('documents');
   });
 });

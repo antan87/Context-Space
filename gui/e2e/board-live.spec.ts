@@ -9,7 +9,6 @@ import {
   workspace,
   minutesAgo,
   routeBoard,
-  workspaceNav,
   board,
   stepIntoArea,
   reveal,
@@ -22,6 +21,7 @@ import {
   frame,
   viewAtRest,
 } from "./boardHelpers";
+import { openPlace } from './workspaceMenu.js';
 
 test.use({ workspacesData: [[workspace], { option: true }], viewport: { width: 1280, height: 800 } });
 
@@ -101,11 +101,11 @@ test.describe('Board, live', () => {
     const state = await routeChanging(page, 2, boardNote(2, { title: 'A long note', body, at: minutesAgo(0), updatedAt: minutesAgo(0) }));
     const release = await liveBoard(page, state, boardEvent(2), 'beside');
     // The chat stays beside Overview, so its strip keeps the connection while the board is out of sight.
-    await workspaceNav(page).getByRole('link', { name: 'Overview' }).click();
+    await openPlace(page, 'Overview');
     await expect(board(page)).toBeHidden();
     release();
     // It is drawn behind the part that is on show, where it has no size yet.
-    await workspaceNav(page).getByRole('link', { name: 'Board' }).click();
+    await openPlace(page, 'Plan');
     await reveal(page, board(page).getByRole('article', { name: 'A long note' }));
     await expect(board(page).getByRole('article', { name: 'A long note' }).getByRole('button', { name: 'Read A long note' })).toBeVisible();
   });
@@ -165,13 +165,13 @@ test.describe('Board, live', () => {
     await expect.poll(() => reads).toBeGreaterThan(opened);
     const polled = reads;
     // Hidden behind another part, it does not.
-    await workspaceNav(page).getByRole('link', { name: 'Overview' }).click();
+    await openPlace(page, 'Overview');
     await expect(board(page)).toBeHidden();
     await page.clock.fastForward(95_000);
     await afterSomeFrames(page);
     expect(reads).toBe(polled);
     // Shown again, it is read (the feed opens, and that reads it) and the clock goes back to being its only reader.
-    await workspaceNav(page).getByRole('link', { name: 'Board' }).click();
+    await openPlace(page, 'Plan');
     await expect.poll(() => feed.open()).toBe(1);
     await feed.connect();
     await expect.poll(() => reads).toBeGreaterThan(polled);
@@ -204,7 +204,7 @@ test.describe('Board, live', () => {
     await reveal(page, board(page).getByRole('article', { name: 'Just added by claude' }));
     expect(await feed.open()).toBe(1);
     // The board stops listening when another part is shown; the chat stays beside Overview, and its strip keeps the one connection.
-    await workspaceNav(page).getByRole('link', { name: 'Overview' }).click();
+    await openPlace(page, 'Overview');
     await expect(board(page)).toBeHidden();
     await expect(strip).toBeVisible();
     await afterSomeFrames(page);

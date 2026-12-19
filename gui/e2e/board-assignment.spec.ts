@@ -7,7 +7,8 @@ import fs from 'node:fs';
 import type { Locator, Page } from '@playwright/test';
 import { test, expect } from './fixtures';
 import { boardFile } from './planData';
-import { board, document, isWithin, minutesAgo, routeBoard, routeCards, stepIntoArea, viewAtRest, workspace, workspaceNav } from './boardHelpers';
+import { board, document, isWithin, minutesAgo, routeBoard, routeCards, stepIntoArea, viewAtRest, workspace } from './boardHelpers';
+import { openPlace } from './workspaceMenu.js';
 
 test.use({ workspacesData: [[workspace], { option: true }], viewport: { width: 1280, height: 800 } });
 
@@ -751,9 +752,9 @@ test.describe('fd2: empty Assignment row is hidden until content is added', () =
     await page.keyboard.press('Escape');
     await expect(panel(page)).toBeHidden();
 
-    await workspaceNav(page).getByRole('link', { name: 'Overview', exact: true }).click();
+    await openPlace(page, 'Overview');
     await expect(page.getByRole('region', { name: 'Workspace overview', exact: true })).toBeVisible();
-    await workspaceNav(page).getByRole('link', { name: 'Board', exact: true }).click();
+    await openPlace(page, 'Plan');
     await expect(main(page).getByText('Unsaved', { exact: true })).toBeVisible();
     await main(page).click();
     await expect(description(page)).toHaveValue(draft);

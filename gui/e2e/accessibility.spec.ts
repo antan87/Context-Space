@@ -1,4 +1,4 @@
-import { allWork, closeAllWork, openAllWork, workspaceMenu } from './workspaceMenu';
+import { allWork, closeAllWork, openAllWork, openWorkspaceMenu, placeLink, workspaceMenu } from './workspaceMenu';
 import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures';
@@ -245,15 +245,16 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await mockWorkspace(page);
       for (const [section, label] of [
         ['overview', 'Overview'],
-        ['board', 'Board'],
+        ['board', 'Plan'],
         ['documents', 'Artifacts'],
-        ['sessions', 'Sessions'],
+        ['sessions', null],
         ['skills', 'Skills'],
       ] as const) {
         await page.goto(`/#/workspaces/demo/${section}`);
         await expect(page.getByRole('heading', { level: 1, name: 'Invoice speed-up' })).toBeVisible();
         await expect(page.locator('header').filter({ has: page.getByRole('heading', { level: 1 }) }).getByRole('link', { name: 'Checks failed' })).toBeVisible();
-        await expect(page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: new RegExp(`^${label}`) })).toHaveAttribute('aria-current', 'page');
+        // Session history opens from Find and has no place in the menu to mark.
+        if (label) await expect(placeLink(page, label)).toHaveAttribute('aria-current', 'page');
         await expectNoSeriousViolations(page, `workspace ${section}`);
       }
     });
@@ -340,13 +341,12 @@ test.describe('constrained windows', () => {
     const main = await page.getByRole('main').boundingBox();
     expect(main!.width).toBeGreaterThanOrEqual(800);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(900);
-    for (const name of ['Overview', 'Board', 'Artifacts', 'Sessions', 'Skills']) {
-      await expect(page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: new RegExp(`^${name}`) })).toBeInViewport();
-    }
+    // The folded menu is one press away, and every place is in it and in view.
     const trigger = page.getByRole('button', { name: 'Menu', exact: true });
     await trigger.focus();
     await page.keyboard.press('Enter');
     await expect(workspaceMenu(page)).toBeVisible();
+    for (const name of ['Plan', 'Artifacts', 'Overview', 'Skills'] as const) await expect(placeLink(page, name)).toBeInViewport();
     await page.keyboard.press('Escape');
     await expect(trigger).toBeFocused();
   });
@@ -364,10 +364,10 @@ test.describe('constrained windows', () => {
     await page.goto('/#/workspaces/demo/overview');
     await expect(page.getByRole('heading', { level: 1, name: 'Invoice speed-up' })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(720);
-    const nav = page.getByRole('navigation', { name: 'Workspace' });
-    await nav.getByRole('link', { name: 'Skills' }).focus();
+    await openWorkspaceMenu(page);
+    await placeLink(page, 'Skills').focus();
     await page.keyboard.press('Enter');
     await expect(page).toHaveURL(/\/skills$/);
-    await expect(page.getByRole('button', { name: 'Menu' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Menu', exact: true })).toBeVisible();
   });
 });

@@ -46,3 +46,39 @@ export async function openGlobalMenu(page: Page) {
   await surface.getByRole('button', { name: 'Global menu', exact: true }).click();
   return page.getByRole('menu');
 }
+
+/** A place in the workspace menu. Plan opens the Board; an archived workspace calls its Overview Record. */
+export type MenuPlace = 'Overview' | 'Record' | 'Plan' | 'Artifacts' | 'Skills';
+
+/** The menu's link to a place. Its name may carry a count after the label ("Plan 3 of 10"). */
+export const placeLink = (page: Page, place: MenuPlace) =>
+  workspaceMenu(page).getByRole('link', { name: new RegExp(`^${place}(?![a-z])`) });
+
+/** Opens a place from the workspace menu, unfolding the menu first where it is folded. */
+export async function openPlace(page: Page, place: MenuPlace) {
+  const menu = await openWorkspaceMenu(page);
+  await menu.getByRole('link', { name: new RegExp(`^${place}(?![a-z])`) }).click();
+}
+
+/** Goes back to the conversation from the workspace menu. */
+export async function openConversationFromMenu(page: Page) {
+  const menu = await openWorkspaceMenu(page);
+  await menu.getByRole('button', { name: 'Conversation', exact: true }).click();
+}
+
+/** Session history is in Find now, not in the menu. Find opens from its button, as a person does, wherever the keyboard is. */
+export async function openSessionHistory(page: Page) {
+  await page.getByRole('banner').getByRole('button', { name: 'Find', exact: true }).click();
+  await page.getByRole('listbox', { name: 'Destinations' }).getByRole('option', { name: /^Session history/ }).click();
+}
+
+/** The places the menu offers: an active workspace has Skills and its Overview; an archived one has its Record and no Skills. */
+export async function expectMenuPlaces(page: Page, kind: 'active' | 'archived') {
+  const menu = await openWorkspaceMenu(page);
+  const places: MenuPlace[] = kind === 'active' ? ['Plan', 'Artifacts', 'Overview', 'Skills'] : ['Plan', 'Artifacts', 'Record'];
+  for (const place of places) await expect(placeLink(page, place)).toBeVisible();
+  for (const place of (kind === 'active' ? ['Record'] : ['Overview', 'Skills']) as MenuPlace[]) await expect(placeLink(page, place)).toHaveCount(0);
+  // The old rail and its Sessions item are gone; Session history is in Find.
+  await expect(page.getByRole('navigation', { name: 'Workspace', exact: true })).toHaveCount(0);
+  await expect(menu.getByRole('link', { name: /^Sessions/ })).toHaveCount(0);
+}

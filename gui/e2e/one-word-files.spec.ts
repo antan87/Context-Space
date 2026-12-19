@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures';
-import { board, node, routeBoard, stepIntoArea, viewAtRest, workspace, workspaceNav } from './boardHelpers';
+import { board, node, routeBoard, stepIntoArea, viewAtRest, workspace } from './boardHelpers';
+import { openPlace, placeLink } from './workspaceMenu.js';
 
 const modifiedAt = new Date().toISOString();
 const markdown = (path: string, title: string) => ({ path, title, kind: 'markdown', modifiedAt });
@@ -43,7 +44,7 @@ const artifactsList = (page: Page) => page.getByRole('region', { name: 'Artifact
 
 test('labels the artifact destination and folds AI files behind human titles', async ({ page }) => {
   await page.goto('/#/workspaces/demo/documents');
-  await expect(workspaceNav(page).getByRole('link', { name: 'Artifacts', exact: true })).toHaveAttribute('aria-current', 'page');
+  await expect(placeLink(page, 'Artifacts')).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('heading', { name: 'Artifacts', exact: true })).toBeVisible();
   const fold = page.getByRole('button', { name: /^For the AI/ });
   const plan = artifactsList(page).locator('button[data-doc-path="PLAN.md"]');
@@ -244,7 +245,7 @@ test('opens the Artifacts list from the Board overflow with a reader already ope
   await rollout.click();
   const reader = page.locator('[data-documents-reader]');
   await expect(reader).toBeVisible();
-  await workspaceNav(page).getByRole('link', { name: 'Board', exact: true }).click();
+  await openPlace(page, 'Plan');
   await stepIntoArea(page, /^Artifacts/);
   const more = page.getByRole('button', { name: /^Open Artifacts to see \d+ more$/ }).first();
   await expect(more).toBeVisible();

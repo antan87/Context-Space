@@ -1,4 +1,4 @@
-import { allWork, closeAllWork, openAllWork, openWorkspaceMenu, workspaceMenu } from './workspaceMenu';
+import { allWork, closeAllWork, openAllWork, openPlace, openWorkspaceMenu, workspaceMenu } from './workspaceMenu.js';
 import type { Page } from '@playwright/test';
 import { test, expect, chooseTerminal } from './fixtures';
 import type { CommitDetail } from '../src/features/board/commitContext';
@@ -150,8 +150,7 @@ for (const chatView of ['full-screen Chat', 'Chat beside Docs'] as const) {
     } else {
       await page.getByTestId('view-mode-split').click();
       await chooseTerminal(page);
-      const nav = page.getByRole('navigation', { name: 'Workspace', exact: true });
-      await nav.getByRole('link', { name: 'Artifacts', exact: true }).click();
+      await openPlace(page, 'Artifacts');
       await expect(page).toHaveURL(/#\/workspaces\/alpha\/documents$/);
       await expect(page.getByRole('region', { name: AREA, exact: true, includeHidden: true })).toBeAttached();
       await expect(area(page)).toBeHidden();

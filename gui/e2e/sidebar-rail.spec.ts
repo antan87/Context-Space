@@ -265,19 +265,21 @@ test('Alt J returns to the previous work and its last address', async ({ page })
   await expect(allWork(page)).toHaveCount(0);
 });
 
-test('the mobile workspace navigation leaves the repository footer usable on the Board and in chat', async ({ page }) => {
+test('the narrow layout leaves the repository footer usable on the Board and in chat, with no bar over it', async ({ page }) => {
   await page.setViewportSize({ width: 420, height: 800 });
   await page.goto('/#/workspaces/alpha/board');
-  const rail = page.getByRole('navigation', { name: 'Workspace', exact: true });
   const footer = page.getByRole('contentinfo');
   const repos = footer.getByRole('button', { name: 'Show repos' });
   for (const mode of ['board', 'terminal']) {
     await page.getByTestId(`view-mode-${mode}`).click();
-    await expect(page.getByRole('region', { name: mode === 'board' ? 'Board' : 'Conversation', exact: true })).toBeVisible();
-    await expect(rail).toBeVisible();
+    const region = page.getByRole('region', { name: mode === 'board' ? 'Board' : 'Conversation', exact: true });
+    await expect(region).toBeVisible();
+    // The old bottom bar is gone: the places are in the Menu, and the content reaches the footer.
+    await expect(page.getByRole('navigation', { name: 'Workspace', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Menu', exact: true })).toBeVisible();
     await expect(repos).toBeVisible();
-    const box = (await rail.boundingBox())!;
-    expect(box.y + box.height).toBeLessThanOrEqual((await footer.boundingBox())!.y);
+    const box = (await region.boundingBox())!;
+    expect(box.y + box.height).toBeLessThanOrEqual((await footer.boundingBox())!.y + 1);
     await repos.click();
     await expect(page.getByRole('list', { name: 'Repositories' })).toBeVisible();
     await page.keyboard.press('Escape');

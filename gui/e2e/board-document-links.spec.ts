@@ -1,6 +1,7 @@
 import { test, expect, chooseTerminal, type Page } from './fixtures';
 import { showStoryCard } from './boardHelpers';
 import { boardFile, boardFileCard, boardNote, checkpoint, planFile, step, whatsNew } from './planData';
+import { openPlace } from './workspaceMenu.js';
 
 /**
  * The Code window: one window over the whole workspace content (Board, Split and Terminal), opened by the Board's Code button,
@@ -274,13 +275,12 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 1100, height: 700
   await expect(notes).toHaveValue('keep draft across full screen');
   const reader = page.getByRole('region', { name: 'Reader', exact: true });
   expect((await reader.boundingBox())!.width).toBeLessThan(viewport.width);
-  const nav = page.getByRole('navigation', { name: 'Workspace' });
-  await nav.getByRole('link', { name: 'Overview', exact: true }).click();
+  await openPlace(page, 'Overview');
   await expect(page.locator('iframe[title="Preview of docs/form.html"]')).toBeHidden();
   await page.keyboard.press('[');
   await page.keyboard.press(']');
   await page.keyboard.press('Escape');
-  await nav.getByRole('link', { name: 'Board', exact: true }).click();
+  await openPlace(page, 'Plan');
   await expect(notes).toHaveValue('keep draft across full screen');
   await expect(notes).toHaveAttribute('data-live-frame', 'original');
 });
