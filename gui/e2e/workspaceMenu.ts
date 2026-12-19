@@ -82,3 +82,58 @@ export async function expectMenuPlaces(page: Page, kind: 'active' | 'archived') 
   await expect(page.getByRole('navigation', { name: 'Workspace', exact: true })).toHaveCount(0);
   await expect(menu.getByRole('link', { name: /^Sessions/ })).toHaveCount(0);
 }
+
+// ─── The chat with one destination beside it (1c): what the Board / Split / Chat switch did, through the destination's own controls ───
+
+export const SHOW_CHAT = 'Show the chat beside this';
+export const HIDE_CHAT = 'Hide the chat and give this the whole width';
+export const CLOSE_DESTINATION = 'Close this panel and give the chat the whole screen';
+const onScreen = (page: Page, name: string) => page.getByRole('button', { name, exact: true }).filter({ visible: true });
+/** The open destination's Expand / Show chat toggle, whichever it shows now. */
+export const chatToggle = (page: Page) => onScreen(page, SHOW_CHAT).or(onScreen(page, HIDE_CHAT));
+/** The open destination's Close. */
+export const closeDestination = (page: Page) => onScreen(page, CLOSE_DESTINATION);
+
+/** The Board on screen: opened from the menu (Plan) unless the address is already the Board. Waits for its own controls. */
+async function showBoard(page: Page) {
+  if (!/#\/workspaces\/[^/?#]+\/board(?:$|[/?#])/.test(page.url())) await openPlace(page, 'Plan');
+  await expect(page.getByRole('region', { name: 'Board', exact: true })).toBeVisible();
+  await expect(closeDestination(page)).toBeVisible();
+}
+
+/** The Board with the chat beside it (the old "Split"). Needs room for both. */
+export async function boardWithChat(page: Page) {
+  await showBoard(page);
+  // On a laptop window the menu gives its room up, which is what the chat beside the Board needs
+  const menu = page.getByRole('button', { name: 'Menu', exact: true });
+  if (!(await chatToggle(page).isVisible()) && await menu.getAttribute('aria-expanded') === 'true') await menu.click();
+  await expect(chatToggle(page)).toBeVisible();
+  if (await onScreen(page, SHOW_CHAT).isVisible()) await onScreen(page, SHOW_CHAT).click();
+  await expect(onScreen(page, HIDE_CHAT)).toBeVisible();
+}
+
+/** The Board by itself (the old "Board"): Expand where the chat is beside it; with no room for two it is alone already. */
+export async function boardAlone(page: Page) {
+  await showBoard(page);
+  if (await onScreen(page, HIDE_CHAT).isVisible()) await onScreen(page, HIDE_CHAT).click();
+  await expect(onScreen(page, HIDE_CHAT)).toHaveCount(0);
+}
+
+/** The chat by itself (the old "Chat"): Close the open destination, or the menu's Conversation when none is open. */
+export async function chatAlone(page: Page) {
+  const close = closeDestination(page);
+  // Any address but the chat's has a destination open: wait for its Close rather than race it while it draws
+  if (!/#\/workspaces\/[^/?#]+\/chat(?:$|[/?#])/.test(page.url())) {
+    await expect(close).toBeVisible();
+    await close.click();
+  } else if (await close.isVisible()) await close.click();
+  await expect(close).toHaveCount(0);
+}
+
+/** The chat is beside the open destination (the old "Split" pressed). */
+export async function expectChatBeside(page: Page) {
+  await expect(onScreen(page, HIDE_CHAT)).toBeVisible();
+}
+
+/** The Board alone or with the chat beside it, by the old switch's names. */
+export const boardIn = (page: Page, mode: 'board' | 'split') => (mode === 'board' ? boardAlone(page) : boardWithChat(page));

@@ -1,4 +1,4 @@
-import { openAllWork, openPlace } from './workspaceMenu.js';
+import { openAllWork, openPlace, boardWithChat, expectChatBeside } from './workspaceMenu.js';
 import type { Page, Route } from '@playwright/test';
 import { expect, test, chooseTerminal } from './fixtures';
 import { checkpoint, decision, planFile } from './planData';
@@ -140,7 +140,7 @@ test(`shows the full header check warning on Overview with ${mode} docked at 144
   await expect(chat).toBeVisible();
   await expect(left(page).getByText('Tests need a rerun in ledger-sdk')).toBeVisible();
 
-  const header = page.locator('header').filter({ has: page.getByRole('group', { name: 'View mode' }) });
+  const header = page.locator('header').filter({ has: page.getByRole('button', { name: /^Workspace actions/ }) });
   const check = header.getByRole('link', { name: 'Tests need a rerun', exact: true });
   const label = check.getByText('Tests need a rerun', { exact: true });
   await expect(label).toBeVisible();
@@ -152,10 +152,9 @@ test(`shows the full header check warning on Overview with ${mode} docked at 144
   expect(box.x + box.width).toBeLessThanOrEqual(headerBox.x + headerBox.width);
   expect(await header.evaluate(element => element.scrollWidth - element.clientWidth)).toBe(0);
 
-  const split = header.getByRole('button', { name: 'Split', exact: true });
-  await split.click();
+  await boardWithChat(page);
   await expect(page).toHaveURL(/\/board$/);
-  await expect(split).toHaveAttribute('aria-pressed', 'true');
+  await expectChatBeside(page);
   await expect(chat).toBeVisible();
   await expect(check).toHaveCount(0);
 });
@@ -164,7 +163,7 @@ test(`shows the full header check warning on Overview with ${mode} docked at 144
 test('keeps the header check warning in mobile text at 420px with only the icon showing', async ({ page }) => {
   await page.setViewportSize({ width: 420, height: 800 });
   await page.goto(url);
-  const header = page.locator('header').filter({ has: page.getByRole('group', { name: 'View mode' }) });
+  const header = page.locator('header').filter({ has: page.getByRole('button', { name: /^Workspace actions/ }) });
   const check = header.getByRole('link', { name: 'Tests need a rerun', exact: true });
   await expect(check.locator('svg')).toBeVisible();
   await expect(header).toContainText('Tests need a rerun', { useInnerText: true });

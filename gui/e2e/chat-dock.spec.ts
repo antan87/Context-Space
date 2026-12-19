@@ -1,4 +1,4 @@
-import { allWork, closeAllWork, openAllWork, openPlace, placeLink } from './workspaceMenu.js';
+import { allWork, closeAllWork, openAllWork, openPlace, placeLink, chatAlone, closeDestination } from './workspaceMenu.js';
 import type { Page } from '@playwright/test';
 import { test, expect, rememberTerminalChoices, chooseTerminal } from './fixtures';
 import { planFile } from './planData';
@@ -101,7 +101,8 @@ test.describe('the chat is the centre of a workspace', () => {
     // Nothing runs, so the plan is shown instead of a chat; sessions start in the chat, not in a card beside the plan.
     await expect(chatOf(page)).toBeHidden();
     await expect(page.getByRole('complementary', { name: 'Sessions' })).toHaveCount(0);
-    await expect(page.getByRole('group', { name: 'View mode', exact: true })).toBeVisible();
+    // The chat is one press away: the Board's Close
+    await expect(closeDestination(page)).toBeVisible();
     await expect(placeLink(page, 'Plan')).toHaveAttribute('aria-current', 'page');
     // The address is left as it was given: no section is the plan.
     await expect(page).toHaveURL(/#\/workspaces\/alpha$/);
@@ -125,7 +126,7 @@ test.describe('the chat is the centre of a workspace', () => {
       await page.goto(`/#/workspaces/alpha/${section}`);
       await expect(chatOf(page)).toBeHidden();
     }
-    await page.getByRole('button', { name: 'Chat', exact: true }).click();
+    await chatAlone(page);
     await expect(chatOf(page)).toBeVisible();
   });
 
@@ -138,7 +139,7 @@ test.describe('the chat is the centre of a workspace', () => {
     await expect(chatOf(page)).toBeHidden();
     await openPlace(page, 'Skills');
     await expect(page).toHaveURL(/\/skills$/);
-    await page.getByRole('button', { name: 'Chat', exact: true }).click();
+    await chatAlone(page);
 
     await expect(chatOf(page).getByTestId('terminal-state')).toHaveText('Running');
     // Still one connection: the terminal was never torn down and reattached.

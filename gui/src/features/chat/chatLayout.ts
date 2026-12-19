@@ -109,15 +109,3 @@ export type ReviewChatPlacement = 'beside' | 'hidden' | 'apart';
 export function reviewChatPlacement(roomBeside: boolean, hidden: boolean): ReviewChatPlacement {
   return !roomBeside ? 'apart' : hidden ? 'hidden' : 'beside';
 }
-
-export type WorkspaceViewMode = 'board' | 'split' | 'terminal';
-
-/** Which mode in the top view-mode bar matches the view on screen. */
-export function workspaceViewMode(
-  subTab: string,
-  { roomBeside, chatHidden, chatCovered }: { roomBeside: boolean; chatHidden: boolean; chatCovered: boolean },
-): WorkspaceViewMode | null {
-  if (subTab === 'chat') return chatCovered ? null : 'terminal';
-  if (subTab === 'board') return !roomBeside || chatHidden ? 'board' : 'split';
-  return null;
-}

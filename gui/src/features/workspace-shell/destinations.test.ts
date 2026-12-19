@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { ARCHIVED_SECTIONS, DESTINATIONS, shownSection, OLD_WORKSPACE_ADDRESSES, SECTION_LABELS, knowledgeRedirect, oldAddressToday, parseSection, visibleSection } from './destinations.js';
 
 describe('the layout migration', () => {
-  it('enables the homes delivered by the workspace menu and All work', () => {
+  it('enables the homes delivered by the workspace menu, All work and the chat with one destination', () => {
     expect(Object.entries(DESTINATIONS).filter(([, entry]) => entry.live).map(([id]) => id)).toEqual([
-      'chat', 'overview', 'documents', 'skills', 'workspaceList', 'globalTools', 'start',
+      'chat', 'overview', 'documents', 'skills', 'viewModes', 'workspaceList', 'globalTools', 'start',
       'archived', 'notifications', 'newConversation',
     ]);
   });

@@ -655,13 +655,14 @@ test('resizes the terminal and Board with arrow keys before and after Review', a
   const divider = page.getByRole('separator', { name: 'Resize the workspace panes' });
   await expect(divider).toHaveAttribute('aria-valuenow', '50');
   await divider.focus();
-  await divider.press('ArrowLeft');
+  // The chat is the left pane: ArrowRight gives it more
+  await divider.press('ArrowRight');
   await expect(divider).toHaveAttribute('aria-valuenow', '53');
   await openReview(page);
   await page.keyboard.press('Escape');
   await expect(divider).toHaveAttribute('aria-valuenow', '53');
   await divider.focus();
-  await divider.press('ArrowRight');
+  await divider.press('ArrowLeft');
   await expect(divider).toHaveAttribute('aria-valuenow', '50');
 });
 

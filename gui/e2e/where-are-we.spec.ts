@@ -2,6 +2,7 @@ import type { Page, WebSocketRoute } from '@playwright/test';
 import { test, expect } from './fixtures';
 import { checkpoint, decision, planFile, step } from './planData';
 
+import { boardWithChat } from './workspaceMenu';
 /**
  * The Where Are We strip above the CLI chat: what it shows from checkable facts, the Reopen
  * action, and the rule that a button may type into the chat prompt but never press Enter.
@@ -374,9 +375,7 @@ test.describe('the plan in the chat', () => {
       facts.facts.milestones = facts.facts.milestones.map((m) => ({ ...m, state: 'done' as const, waitingOn: [] }));
       facts.facts.counts = { total: 3, done: 3, inProgress: 0, reopened: 0, blocked: 0, upcoming: 0 };
       await openChat(page, { facts, target: 'claude', events: nextFrame('Start "A question answered in the CLI is answered everywhere"') });
-      const split = page.getByTestId('view-mode-split');
-      await split.click();
-      await expect(split).toHaveAttribute('aria-pressed', 'true');
+      await boardWithChat(page);
       const bar = strip(page);
       await expect(bar.locator('.state-chip')).toHaveText('Checkpoints done');
       // Split halves the window, so these widths walk the strip from roomy (about 580 px) down to where the Next button
@@ -430,9 +429,7 @@ test.describe('the plan in the chat', () => {
             }));
           }
           await openChat(page, { facts, target: 'claude' });
-          const split = page.getByTestId('view-mode-split');
-          await split.click();
-          await expect(split).toHaveAttribute('aria-pressed', 'true');
+          await boardWithChat(page);
           const bar = page.getByRole('group', { name: source === 'AI'
             ? 'The AI is waiting for your answer'
             : 'A question in the plan waits for your answer' });

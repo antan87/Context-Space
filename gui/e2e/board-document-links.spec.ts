@@ -1,7 +1,7 @@
 import { test, expect, chooseTerminal, type Page } from './fixtures';
 import { showStoryCard } from './boardHelpers';
 import { boardFile, boardFileCard, boardNote, checkpoint, planFile, step, whatsNew } from './planData';
-import { openPlace } from './workspaceMenu.js';
+import { openPlace, boardWithChat, SHOW_CHAT } from './workspaceMenu.js';
 
 /**
  * The Code window: one window over the whole workspace content (Board, Split and Terminal), opened by the Board's Code button,
@@ -131,7 +131,7 @@ for (const mode of ['terminal', 'split'] as const) {
   test(`terminal document opens the Board reader in ${mode} and does not replay`, async ({ page }) => {
     await page.route('**/api/workspace/*/documents/preview?*', (route) => route.fulfill({ json: { name: 'docs/guide.md', kind: 'markdown', content: '# A hidden guide' } }));
     await page.goto(`/#/workspaces/demo/${mode === 'terminal' ? 'chat' : 'board'}`);
-    if (mode === 'split') await page.getByTestId('view-mode-split').click();
+    if (mode === 'split') await boardWithChat(page);
     await clickDocument(page);
     const reader = page.locator('[data-board-reader]');
     await expect(reader).toContainText('A hidden guide');
@@ -155,7 +155,7 @@ test('a terminal document opens on an empty Board', async ({ page }) => {
   await page.route('**/api/workspace/*/documents/preview?*', (route) => route.fulfill({ json: { name: 'docs/guide.md', kind: 'markdown', content: '# A hidden guide' } }));
   await page.goto('/#/workspaces/demo/board');
   await expect(page.getByText('Nothing on the board yet.', { exact: false })).toBeVisible();
-  await page.getByTestId('view-mode-split').click();
+  await boardWithChat(page);
   await clickDocument(page);
   const reader = page.locator('[data-board-reader]');
   await expect(reader).toContainText('A hidden guide');
@@ -187,7 +187,7 @@ for (const fullScreen of [false, true]) {
     try {
       await page.goto('/#/workspaces/demo/board');
       await expect(page.getByText('Loading the board', { exact: true })).toBeVisible();
-      await page.getByTestId('view-mode-split').click();
+      await boardWithChat(page);
       await clickDocument(page);
       const reader = page.locator('[data-board-reader]');
       if (fullScreen) await reader.getByRole('button', { name: 'Full screen', exact: true }).click();
@@ -217,7 +217,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 1100, height: 700
   await page.route('**/api/workspace/*/documents/view-link', route => route.fulfill({ json: { token: 'draft-fullscreen', url: '/view/draft-fullscreen/docs/form.html', scope: 'docs' } }));
   await page.route('**/view/draft-fullscreen/docs/form.html?frame=1', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><label>Your notes <input name="notes"></label>' }));
   await page.goto('/#/workspaces/demo/board');
-  await page.getByTestId('view-mode-split').click();
+  await boardWithChat(page);
   await clickDocument(page);
   const frame = page.frameLocator('iframe[title="Preview of docs/form.html"]');
   const notes = frame.getByRole('textbox', { name: 'Your notes' });
@@ -269,7 +269,9 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 1100, height: 700
   await expect(notes).toHaveAttribute('data-live-frame', 'original');
   // Docking is offered only with enough space for both canvas and reader.
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.getByTestId('view-mode-board').click();
+  // The reader lies over the Board with a backdrop that also covers the Board's own Expand: Ctrl+` gives the Board the width
+  await page.keyboard.press('Control+Backquote');
+  await expect(page.getByRole('button', { name: SHOW_CHAT, exact: true })).toHaveCount(1);
   await page.getByRole('button', { name: 'More actions', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Show beside the board', exact: true }).click();
   await expect(notes).toHaveValue('keep draft across full screen');
@@ -293,7 +295,7 @@ test('a mixed terminal reference offers workspace and repository identities and 
   let previewUrl = '';
   await page.route('**/api/workspace/*/documents/preview?*', route => { previewUrl = route.request().url(); return route.fulfill({ json: { name: 'docs/guide.md', kind: 'markdown', content: '# Repository guide' } }); });
   await page.goto('/#/workspaces/demo/board');
-  await page.getByTestId('view-mode-split').click();
+  await boardWithChat(page);
   await clickDocument(page);
   const notice = page.getByTestId('code-reference-notice');
   await expect(notice).toContainText('2 or more');
@@ -308,7 +310,7 @@ test('a workspace document line from terminal opens workspace Code and repeated 
   await page.route('**/api/workspace/*/files/reference?*', route => route.fulfill({ json: { status: 'found', target: { origin: { kind: 'workspace', workspacePath: '/tmp/demo' }, file: 'docs/guide.md', viewer: 'reader' } } }));
   await page.route('**/api/workspace/*/files/read?*', route => route.fulfill({ json: { content: 'one\ntwo\nthree\nfour\n' } }));
   await page.goto('/#/workspaces/demo/board');
-  await page.getByTestId('view-mode-split').click();
+  await boardWithChat(page);
   await clickDocument(page);
   const view = page.getByTestId('workspace-code-view');
   await expect(view).toContainText('Workspace · demo · Read only');
@@ -324,7 +326,7 @@ test('closing a locating window cancels its late terminal reference', async ({ p
   await page.route('**/api/workspace/*/files/reference?*', async route => { await pending; await route.fulfill({ json: { status: 'found', target: { origin: { kind: 'workspace', workspacePath: '/tmp/demo' }, file: 'docs/guide.md', viewer: 'reader' } } }); });
   try {
     await page.goto('/#/workspaces/demo/board');
-    await page.getByTestId('view-mode-split').click();
+    await boardWithChat(page);
     await clickDocument(page);
     await expect(page.getByTestId('code-reference-notice')).toContainText('Looking for');
     await page.getByRole('region', { name: 'Review', exact: true }).getByRole('button', { name: 'Back to the Board' }).click();
@@ -342,7 +344,7 @@ test('manual Code selection wins over a deferred terminal reference', async ({ p
   await page.route('**/api/workspace/*/files/reference?*', async route => { await pending; await route.fulfill({ json: { status: 'found', target: { origin: { kind: 'workspace', workspacePath: '/tmp/demo' }, file: 'docs/guide.md', viewer: 'reader' } } }); });
   try {
     await page.goto('/#/workspaces/demo/board');
-    await page.getByTestId('view-mode-split').click();
+    await boardWithChat(page);
     await clickDocument(page);
     await expect(page.getByTestId('code-reference-notice')).toContainText('Looking for');
     const win = page.getByRole('region', { name: 'Review', exact: true });
@@ -362,7 +364,7 @@ test('switching workspace cancels a deferred terminal reference', async ({ page 
   await page.route('**/api/workspace/*/files/reference?*', async route => { await pending; await route.fulfill({ json: { status: 'found', target: { origin: { kind: 'workspace', workspacePath: '/tmp/demo' }, file: 'docs/guide.md', viewer: 'reader' } } }); });
   try {
     await page.goto('/#/workspaces/demo/board');
-    await page.getByTestId('view-mode-split').click();
+    await boardWithChat(page);
     await clickDocument(page);
     await expect(page.getByTestId('code-reference-notice')).toContainText('Looking for');
     await page.goto('/#/workspaces/other/board');
@@ -379,7 +381,7 @@ test('correction workspace far line is visible in Monaco after terminal click', 
   terminalDocument='src/local.ts:140';
   await page.route('**/api/workspace/*/files/reference?*', route => route.fulfill({json:{status:'found',target:{origin:{kind:'workspace',workspacePath:'/tmp/demo'},file:'src/local.ts',viewer:'code'}}}));
   await page.route('**/api/workspace/*/files/read?*', route => route.fulfill({json:{content:Array.from({length:200},(_,i)=>`// workspace number ${i+1}`).join('\n')}}));
-  await page.goto('/#/workspaces/demo/board'); await page.getByTestId('view-mode-split').click(); await clickDocument(page);
+  await page.goto('/#/workspaces/demo/board'); await boardWithChat(page); await clickDocument(page);
   const view=page.getByTestId('workspace-code-view');
   await expect.poll(async()=> (await view.locator('.view-line').allTextContents()).join('\n').replace(/\u00a0/g,' ')).toContain('// workspace number 140');
   console.log('WORKSPACE-LINE-PROOF', JSON.stringify(await view.locator('.view-line').allTextContents()));
@@ -391,7 +393,7 @@ test(`correction typed Finish draft wins over deferred terminal file reference${
   await page.route('**/api/workspace/*/files/reference?*',async route=>{await pending;await route.fulfill({json:{status:'found',target:{origin:{kind:'repository',repoName:'api',repoPath:'/tmp/api'},file:'src/server/routes.ts',viewer:'code'}}});});
   try {
     await page.setViewportSize({ width: 1600, height: 900 });
-    await page.goto('/#/workspaces/demo/board'); await page.getByTestId('view-mode-split').click(); await clickDocument(page);
+    await page.goto('/#/workspaces/demo/board'); await boardWithChat(page); await clickDocument(page);
     const win=page.getByRole('region',{name:'Review',exact:true}); await expect(page.getByTestId('code-reference-notice')).toContainText('Looking for');
     await fullWidth(page);
     if (compact) {
@@ -460,7 +462,7 @@ for (const origin of ['repository', 'workspace'] as const) {
       await page.route('**/api/workspace/*/files/read?*', (route) => route.fulfill({ json: { content } }));
       await page.route('**/api/workspace/*/changes/diff?*', (route) => route.fulfill({ json: { diff: '', fileContent: content } }));
       await page.goto('/#/workspaces/demo/board');
-      await page.getByTestId('view-mode-split').click();
+      await boardWithChat(page);
       await clickDocument(page);
       await expect(page.locator('[data-board-reader]').getByRole('link', { name: 'Open code' })).toBeVisible();
     await page.locator('[data-board-reader]').getByRole('link', { name: 'Open code' }).click();
@@ -479,7 +481,7 @@ for (const origin of ['repository', 'workspace'] as const) {
 test('the Board reader shows inline code without the backticks the prose styles add', async ({ page }) => {
   await page.route('**/api/workspace/*/documents/preview?*', (route) => route.fulfill({ json: { name: 'docs/guide.md', kind: 'markdown', content: '# Guide\n\nEvery invoice has a `currency` field.' } }));
   await page.goto('/#/workspaces/demo/board');
-  await page.getByTestId('view-mode-split').click();
+  await boardWithChat(page);
   await clickDocument(page);
   const code = page.locator('[data-board-reader] .prose code', { hasText: 'currency' });
   await expect(code).toBeVisible();
@@ -511,7 +513,7 @@ test('a same-file Markdown line link opens Code from the Board reader', async ({
   await page.route('**/api/workspace/*/files/read?*', (route) => route.fulfill({ json: { content } }));
 
   await page.goto('/#/workspaces/demo/board');
-  await page.getByTestId('view-mode-split').click();
+  await boardWithChat(page);
   await clickDocument(page);
   const link = page.locator('[data-board-reader]').getByRole('link', { name: 'Line 35 of this guide' });
   await link.click();
@@ -534,7 +536,7 @@ for (const delivery of ['pending', 'queued-repository', 'queued-workspace'] as c
     });
     try {
       await page.goto('/#/workspaces/demo/board');
-      await page.getByTestId('view-mode-split').click();
+      await boardWithChat(page);
       await clickDocument(page);
       const win = page.getByRole('region', { name: 'Review', exact: true });
       await expect(page.getByTestId('code-reference-notice')).toContainText('Looking for');
@@ -573,7 +575,7 @@ for (const reference of ['/source/api/src/shared.ts#L35', '~/api/src/shared.ts:3
     });
     await page.route('**/api/workspace/*/documents/preview?*', (route) => route.fulfill({ json: { name: 'docs/guide.md', kind: 'markdown', content: `# Guide\n[Open code](${reference})` } }));
     await page.goto('/#/workspaces/demo/board');
-    await page.getByTestId('view-mode-split').click();
+    await boardWithChat(page);
     await clickDocument(page);
     await expect(page.locator('[data-board-reader]').getByRole('link', { name: 'Open code' })).toBeVisible();
     await page.locator('[data-board-reader]').getByRole('link', { name: 'Open code' }).click();
@@ -597,7 +599,7 @@ for (const origin of ['repository', 'workspace'] as const) {
       return route.fulfill({ json: { name, kind: 'markdown', content: name === 'docs/guide.md' ? '# Guide\n[Notes](./notes.md)\n[Web](https://example.com/guide#L35)\n[Heading](#guide)' : '# Notes' } });
     });
     await page.goto('/#/workspaces/demo/board');
-    await page.getByTestId('view-mode-split').click();
+    await boardWithChat(page);
     await clickDocument(page);
     const reader = page.locator('[data-board-reader]');
     await expect(reader.getByRole('link', { name: 'Web', exact: false })).toHaveAttribute('href', 'https://example.com/guide#L35');
@@ -628,7 +630,7 @@ for (const [label, file] of [['the Terraform entry', 'main.tf'], ['the notes', '
     await page.route('**/api/workspace/*/documents/preview?*', (route) => route.fulfill({ json: { name: 'README.md', kind: 'markdown', content: '# Readme\n\nSee [the Terraform entry](main.tf) and [the notes](notes.org).' } }));
     await page.route('**/api/workspace/*/files/read?*', (route) => route.fulfill({ json: { content: 'resource "x" "y" {}\n' } }));
     await page.goto('/#/workspaces/demo/board');
-    await page.getByTestId('view-mode-split').click();
+    await boardWithChat(page);
     await clickDocument(page);
     await expect(page.locator('[data-board-reader]')).toContainText('Readme');
     const before = references.length;
@@ -646,7 +648,7 @@ test('fix2 keyboard Tab from the Code toolbar reaches the mixed choices', async 
   terminalDocument = 'README.md';
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/#/workspaces/demo/board');
-  await page.getByTestId('view-mode-split').click();
+  await boardWithChat(page);
   await clickDocument(page);
   const notice = page.getByTestId('code-reference-notice');
   await expect(notice.getByRole('button', { name: 'Workspace/README.md' })).toBeVisible();
@@ -699,7 +701,7 @@ test('fix2 a late document-link lookup does not replace the item chosen with ]',
     const reader = board.getByRole('region', { name: 'Reader', exact: true });
     const title = (name: string) => reader.getByRole('heading', { name, level: 2, exact: true });
     await page.goto('/#/workspaces/demo/board');
-    await page.getByTestId('view-mode-split').click();
+    await boardWithChat(page);
     await page.locator('.board-overview-plane button.board-area').first().click();
     const originButton = board.locator('#board-area').getByRole('button', { name: 'Open Write the CSV writer', exact: true });
     await showStoryCard(page, originButton); // AS1: shown with the entry of the Area's story that holds it
@@ -767,7 +769,7 @@ test('correction Markdown code link keeps focus across background updates while 
     await page.route('**/api/workspace/*/changes/diff?*', (route) => route.fulfill({ json: { diff: '', fileContent: content } }));
 
     await page.goto('/#/workspaces/demo/board');
-    await page.getByTestId('view-mode-split').click();
+    await boardWithChat(page);
     await clickDocument(page);
     const readerLink = page.locator('[data-board-reader]').getByRole('link', { name: 'Open code' });
     await expect(readerLink).toBeVisible();
@@ -826,7 +828,7 @@ test('correction Markdown code link returns focus to equivalent link after reade
   await page.route('**/api/workspace/*/changes/diff?*', (route) => route.fulfill({ json: { diff: '', fileContent: content } }));
 
   await page.goto('/#/workspaces/demo/board');
-  await page.getByTestId('view-mode-split').click();
+  await boardWithChat(page);
   await clickDocument(page);
   const reader = page.locator('[data-board-reader]');
   await expect(reader.getByRole('link', { name: 'Open code' })).toBeVisible();

@@ -24,7 +24,7 @@ export const DESTINATIONS = {
   knowledge: { job: 'Read workspace knowledge from its old address', home: 'Board → Knowledge reader', live: false },
   terminal: { job: 'Use independent terminal sessions, scrollback and terminal-only agents', home: 'Conversation actions → Open terminal, with an explicit return', live: false },
   editors: { job: 'Open or choose an editor and open the current file in it', home: 'Workspace actions and per-file Review actions', live: false },
-  viewModes: { job: 'Choose how much of the workspace to show', home: 'Conversation with one destination, and Review → Expand / Show chat', live: false },
+  viewModes: { job: 'Choose how much of the workspace to show', home: 'Conversation with one destination: its Expand / Show chat and Close, and Review → Expand / Show chat', live: true },
   workspaceList: { job: 'Search, sort and switch workspaces, resume or unpin sessions', home: 'All work, with a short Other work switcher in the menu', live: true },
   docking: { job: 'Dock or undock a second workspace', home: 'Workspace actions', live: false },
   globalTools: { job: 'Open Settings, Projects, Workrooms, Skills & agents, Guide, appearance and updates', home: 'All work → Global menu', live: true },

@@ -1,6 +1,7 @@
 import { expect, test } from './fixtures';
 import { planFile } from './planData';
 
+import { boardAlone } from './workspaceMenu';
 const workspace = { id: 'invoice', branchName: 'invoice', name: 'Invoice currency', repos: ['ledger-sdk'],
   assistants: [], workspacePath: '/lab/invoice', createdAt: '2026-12-01T12:00:00Z' };
 const note = 'notes/currency.md';
@@ -44,7 +45,7 @@ test.beforeEach(async ({ page }) => {
 
 test('Board and Artifacts share one inventory, and each Board row opens the reader', async ({ page }) => {
   await page.goto('/#/workspaces/invoice/board');
-  await page.getByTestId('view-mode-board').click();
+  await boardAlone(page);
   const summary = page.locator('[data-board-artifacts]');
   await expect(summary).toContainText(/Artifacts\s*2/);
   await expect(summary).toContainText('+ 3 for the AI');
@@ -89,7 +90,7 @@ test('uses the same picture icon on Board and Artifacts rows', async ({ page }) 
     items: [{ ...makeRow('notes/diagram.png', 'Currency diagram'), kind: 'image' }],
   } }));
   await page.goto('/#/workspaces/invoice/board');
-  await page.getByTestId('view-mode-board').click();
+  await boardAlone(page);
   const summary = page.locator('[data-board-artifacts]');
   await expect(summary.getByRole('button', { name: 'Currency diagram' }).locator('svg.lucide-file-image')).toBeVisible();
   await summary.getByRole('button', { name: 'Open Artifacts' }).click();

@@ -791,7 +791,7 @@ test.describe('Documents page', () => {
     await expect(search).toBeFocused();
   });
 
-  test('unmounts expanded DocumentViewer portal, clears scroll lock, and avoids focus theft when leaving Docs via Ctrl+1, Ctrl+2, Ctrl+Backquote, or browser Back', async ({ page }) => {
+  test('unmounts expanded DocumentViewer portal, clears scroll lock, and avoids focus theft when leaving Docs for another place, or by browser Back', async ({ page }) => {
     await page.route('**/api/terminals/demo/status', (route) =>
       route.fulfill({ json: { available: true, sessions: [], targets: [{ id: 'shell', name: 'Shell', available: true, reason: null }] } }),
     );
@@ -812,7 +812,8 @@ test.describe('Documents page', () => {
     const docs = docsRegion(page);
     await expect(docs).toBeVisible();
 
-    // Expand PLAN.md in reader -> switch to Board via Ctrl+1
+    // Expand PLAN.md in reader -> leave for the Board by its address, as a link from Find or a notice does
+    const leaveFor = (place: string) => page.evaluate((to) => { window.location.hash = to; }, `#/workspaces/demo/${place}`);
     const planCard = (await aiCard(docs));
     await planCard.click();
     const reader = docs.locator('[data-documents-reader]');
@@ -822,7 +823,7 @@ test.describe('Documents page', () => {
     await expect(expanded).toBeVisible();
     expect(await page.evaluate(() => document.body.style.overflow)).toBe('hidden');
 
-    await page.keyboard.press('Control+1');
+    await leaveFor('board');
     await expect(page.getByRole('region', { name: 'Board', exact: true })).toBeVisible();
     await expect(expanded).toHaveCount(0);
     await expect(page.locator('[data-documents-reader]')).toHaveCount(0);
@@ -863,11 +864,11 @@ test.describe('Documents page', () => {
     await expect(docs).toBeVisible();
     await expect(docsLink).toBeFocused();
 
-    // Also verify Ctrl+2 and Ctrl+Backquote while expanded unmount portal and clear scroll lock
+    // Also leaving for the Board and for the conversation while expanded unmount the portal and clear the scroll lock
     await reader.getByRole('button', { name: 'Expand document' }).click();
     await expect(expanded).toBeVisible();
     expect(await page.evaluate(() => document.body.style.overflow)).toBe('hidden');
-    await page.keyboard.press('Control+2');
+    await leaveFor('board');
     await expect(page.getByRole('region', { name: 'Board', exact: true })).toBeVisible();
     await expect(expanded).toHaveCount(0);
     await expect(page.locator('[data-documents-reader]')).toHaveCount(0);
@@ -878,8 +879,8 @@ test.describe('Documents page', () => {
     await expect(docsLink).toBeFocused();
     await reader.getByRole('button', { name: 'Expand document' }).click();
     await expect(expanded).toBeVisible();
-    await page.keyboard.press('Control+Backquote');
-    await expect(page.getByRole('region', { name: 'Board', exact: true })).toBeVisible();
+    await leaveFor('chat');
+    await expect(page).toHaveURL(/#\/workspaces\/demo\/chat$/);
     await expect(expanded).toHaveCount(0);
     expect(await page.evaluate(() => document.body.style.overflow)).not.toBe('hidden');
 
@@ -1045,7 +1046,7 @@ test.describe('Documents page in 1100x700 Split mode', () => {
     await navigation.getByRole('button', { name: /AI instructions/ }).click();
     await expect(reader.getByRole('heading', { name: 'Live preview for AGENTS.md', exact: true })).toBeVisible();
     const [readerBox, chatBox] = await Promise.all([reader.boundingBox(), chat.boundingBox()]);
-    expect(readerBox!.x + readerBox!.width).toBeLessThanOrEqual(chatBox!.x + 1);
+    expect(readerBox!.x, 'the reader lies right of the chat').toBeGreaterThanOrEqual(chatBox!.x + chatBox!.width - 1);
 
     await page.keyboard.press('Escape');
     await expect(reader).toHaveCount(0);
@@ -2399,7 +2400,7 @@ test.describe('Documents page DC2 fix1 regressions', () => {
     viewport: { width: 1440, height: 900 },
   });
 
-  test('fix1-1: preserves unsaved reader drafts across X close-panel, Ctrl+3 Terminal, and active Docs rail toggle, scoped per workspace', async ({ page }) => {
+  test('fix1-1: preserves unsaved reader drafts across X close-panel, the menu’s Conversation, and active Docs rail toggle, scoped per workspace', async ({ page }) => {
     await page.addInitScript(() => {
       if (!sessionStorage.getItem('dc2-fix1-1-seeded')) {
         localStorage.setItem('contextspace_chat_layout_v1', JSON.stringify({ hidden: true, percent: 48 }));
@@ -2443,19 +2444,19 @@ test.describe('Documents page DC2 fix1 regressions', () => {
     await page.goto('/#/workspaces/demo/documents');
     await expect(readerOf(docs).getByTestId('document-editor').locator('textarea')).toHaveValue('# CRITICAL UNSAVED WORK 999');
 
-    // Start a fresh edit before testing Ctrl+3
+    // Start a fresh edit before leaving by the menu's Conversation
     await readerOf(docs).getByRole('button', { name: 'Cancel', exact: true }).click();
     await page.getByRole('alertdialog').getByRole('button', { name: 'Discard changes' }).click();
     await expect(readerOf(docs).getByTestId('document-editor')).toHaveCount(0);
 
-    // Edit PLAN.md and press Ctrl+3 (Terminal), return via Docs rail -> draft intact
+    // Edit PLAN.md and leave by the menu's Conversation, return via Docs rail -> draft intact
 
     const reader = docs.locator('[data-documents-reader]');
     await reader.getByRole('button', { name: 'Edit document' }).click();
     const readerTextarea = reader.getByTestId('document-editor').locator('textarea');
     await readerTextarea.fill('# CRITICAL READER DRAFT 888');
 
-    await page.keyboard.press('Control+3');
+    await openConversationFromMenu(page);
     await expect(page).toHaveURL(/#\/workspaces\/demo\/chat$/);
     await expect(docs).toHaveCount(0);
 
@@ -2485,7 +2486,7 @@ test.describe('Documents page DC2 fix1 regressions', () => {
     const draft = reader.getByTestId('document-editor').locator('textarea');
     await draft.fill('# Draft kept through Terminal');
 
-    await page.keyboard.press('Control+3');
+    await openConversationFromMenu(page);
     await expect(page).toHaveURL(/#\/workspaces\/demo\/chat$/);
     await expect(docs).toHaveCount(0);
     await openPlace(page, 'Artifacts');
@@ -2515,7 +2516,7 @@ test.describe('Documents page DC2 fix1 regressions', () => {
     await reader.getByRole('button', { name: 'Edit document' }).click();
     const draft = reader.getByTestId('document-editor').locator('textarea');
     await draft.fill('# Draft for the original artifact');
-    await page.keyboard.press('Control+3');
+    await openConversationFromMenu(page);
     await expect(docs).toHaveCount(0);
     await openPlace(page, 'Artifacts');
     await expect(draft).toHaveValue('# Draft for the original artifact');
@@ -2551,7 +2552,7 @@ test.describe('Documents page DC2 fix1 regressions', () => {
     await reader.getByRole('button', { name: 'Edit document' }).click();
     const draft = reader.getByTestId('document-editor').locator('textarea');
     await draft.fill('# Draft from a below-fold card');
-    await page.keyboard.press('Control+3');
+    await openConversationFromMenu(page);
     await expect(docs).toHaveCount(0);
     await openPlace(page, 'Artifacts');
     await expect(draft).toHaveValue('# Draft from a below-fold card');
@@ -2605,7 +2606,7 @@ test.describe('Documents page DC2 fix1 regressions', () => {
 
     // Reader must never overlap CLI Chat in Split mode
     const [readerBox, chatBox] = await Promise.all([reader.boundingBox(), chat.boundingBox()]);
-    expect(readerBox!.x + readerBox!.width).toBeLessThanOrEqual(chatBox!.x + 1);
+    expect(readerBox!.x, 'the reader lies right of the chat').toBeGreaterThanOrEqual(chatBox!.x + chatBox!.width - 1);
     expect(await textarea.evaluate((el, before) => el === before, textbox)).toBe(true);
     await docs.getByRole('button', { name: 'Hide the chat and give this the whole width' }).click();
     await expect(navRail(docs)).toBeVisible();
@@ -3478,7 +3479,8 @@ test.describe('DC3 document sharing', () => {
     await expect(menu).toBeVisible();
     const menuBox = (await menu.boundingBox())!;
     const chatBox = (await chat.boundingBox())!;
-    expect(menuBox.x + menuBox.width).toBeLessThanOrEqual(chatBox.x);
+    // The reader lies right of the chat: its menu stays on the reader's side
+    expect(menuBox.x).toBeGreaterThanOrEqual(chatBox.x + chatBox.width);
     await page.keyboard.press('Escape');
     await expect(menu).toBeHidden();
     await expect(reader).toBeVisible();

@@ -2,6 +2,7 @@ import { test, expect, type Page, chooseTerminal } from './fixtures';
 import { showStoryCard } from './boardHelpers';
 import { boardFile, boardFileCard, boardNote, checkpoint, planFile, step, whatsNew } from './planData';
 
+import { boardIn } from './workspaceMenu';
 /**
  * The Code window: one window over the whole workspace content (Board, Split and Terminal), opened by the Board's Code button,
  * by the uncommitted card in the commits row, by a path pressed in the terminal and by the old /changes address.
@@ -119,8 +120,7 @@ const openName = (page: Page) => windowOf(page).locator('p[title]').first();
 async function openBoard(page: Page, mode: 'board' | 'split') {
   await page.addInitScript(() => { if (window === window.top) localStorage.setItem('contextspace_chat_layout_v1', JSON.stringify({ hidden: false, percent: 50 })); });
   await page.goto('/#/workspaces/demo/board');
-  await page.getByTestId(mode === 'board' ? 'view-mode-board' : 'view-mode-split').click();
-  await expect(page.getByTestId(mode === 'board' ? 'view-mode-board' : 'view-mode-split')).toHaveAttribute('aria-pressed', 'true');
+  await boardIn(page, mode);
 }
 const stepIntoArea = async (page: Page) => {
   await page.locator('.board-overview-plane button.board-area').first().click();

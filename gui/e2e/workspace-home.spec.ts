@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test';
 import { test, expect, chooseTerminal } from './fixtures';
 import { checkpoint, planFile, step } from './planData';
 
+import { boardAlone, closeDestination } from './workspaceMenu';
 /**
  * A workspace opens on its plan, with the sessions one click away: start a tool on a ready item from its row, see what
  * runs now as tabs, and continue a saved conversation in the chat, which is the one place sessions start.
@@ -55,7 +56,7 @@ test('opens on the Board, with sessions started from the terminal', async ({ pag
   await page.goto('/#/workspaces/feature-x');
   await expect(page.getByRole('region', { name: 'Board', exact: true })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Start a session' })).toHaveCount(0);
-  await expect(page.getByTestId('view-mode-board')).toBeVisible();
+  await expect(closeDestination(page)).toBeVisible();
   await expect(page.getByRole('region', { name: 'Board', exact: true }).getByRole('button', { name: /New session/ })).toHaveCount(0);
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/home-no-session.png` });
 });
@@ -63,7 +64,8 @@ test('opens on the Board, with sessions started from the terminal', async ({ pag
 test('shows the running sessions beside the plan, named after their tool, and brings one on screen', async ({ page }) => {
   const server = await mockServer(page, { running: [terminal('t-claude', 'claude')], startedBy: 'claude' });
   await page.goto('/#/workspaces/feature-x');
-  const session = page.getByTestId('view-mode-terminal');
+  // The chat is one press away: the Board's Close
+  const session = closeDestination(page);
   await expect(session).toBeVisible();
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/home-running.png` });
   await session.click();
@@ -89,7 +91,7 @@ test('Board is reached from the view mode control, and old chat and session link
   await mockServer(page, { running: [terminal('t-claude', 'claude')] });
   await page.goto('/#/workspaces/feature-x/chat');
   await expect(page.getByRole('region', { name: 'Conversation', exact: true })).toBeVisible();
-  await page.getByTestId('view-mode-board').click();
+  await boardAlone(page);
   await expect(page).toHaveURL(/#\/workspaces\/feature-x\/board$/);
   await expect(page.getByRole('region', { name: 'Board', exact: true })).toBeVisible();
   await page.goto('/#/workspaces/feature-x/sessions');

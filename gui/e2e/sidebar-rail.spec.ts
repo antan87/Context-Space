@@ -1,7 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { mkdir } from 'node:fs/promises';
 import { test, expect } from './fixtures';
-import { allWork, closeAllWork, openAllWork, openGlobalMenu, openWorkspaceMenu, workspaceMenu } from './workspaceMenu';
+import { allWork, closeAllWork, openAllWork, openGlobalMenu, openWorkspaceMenu, workspaceMenu, boardAlone, chatAlone, boardIn } from './workspaceMenu';
 import { checkpoint, planFile, step } from './planData';
 import { THEME_STORAGE_KEY } from '../src/brand';
 import { workspaceDraftKeys } from '../src/lib/draftStorage';
@@ -271,7 +271,7 @@ test('the narrow layout leaves the repository footer usable on the Board and in 
   const footer = page.getByRole('contentinfo');
   const repos = footer.getByRole('button', { name: 'Show repos' });
   for (const mode of ['board', 'terminal']) {
-    await page.getByTestId(`view-mode-${mode}`).click();
+    await (mode === 'board' ? boardAlone(page) : chatAlone(page));
     const region = page.getByRole('region', { name: mode === 'board' ? 'Board' : 'Conversation', exact: true });
     await expect(region).toBeVisible();
     // The old bottom bar is gone: the places are in the Menu, and the content reaches the footer.
@@ -398,7 +398,7 @@ test('the 960 px Board positions the focus card below the Review and Note contro
   await (await openAllWork(page)).getByRole('link', { name: beta.name, exact: true }).click();
   await expect(page.getByRole('heading', { name: beta.name, exact: true })).toBeVisible();
   await (await openAllWork(page)).getByRole('link', { name: alpha.name, exact: true }).click();
-  await page.getByTestId('view-mode-board').click();
+  await boardAlone(page);
   await expectBoardClearsToolbar(page);
 });
 
@@ -413,7 +413,7 @@ for (const [width, height, dark] of [[1440, 900, false], [1100, 900, false], [96
     await (await openAllWork(page)).getByRole('link', { name: beta.name, exact: true }).click();
     await expect(page.getByRole('heading', { name: beta.name, exact: true })).toBeVisible();
     await (await openAllWork(page)).getByRole('link', { name: alpha.name, exact: true }).click();
-    await page.getByTestId(width === 1100 ? 'view-mode-split' : 'view-mode-board').click();
+    await boardIn(page, width === 1100 ? 'split' : 'board');
     const shot = (state: string) => page.screenshot({ path: `${pictures}/app-${width}-${state}.png`, animations: 'disabled' });
     if (width <= 960) {
       await expect(page.getByRole('button', { name: 'Question', exact: true })).toBeVisible();

@@ -2,6 +2,7 @@ import { test, expect } from './fixtures';
 import { routeWork, showStoryCard, showWaiting } from './boardHelpers';
 import { boardFile, boardFileCard, boardNote, checkpoint, decision, planFile, step, whatsNew } from './planData';
 
+import { boardWithChat, boardAlone, chatAlone, closeDestination, expectChatBeside, HIDE_CHAT, SHOW_CHAT } from './workspaceMenu';
 const workspace = {
   id: 'demo',
   branchName: 'demo',
@@ -73,90 +74,67 @@ test.beforeEach(async ({ page }) => {
 });
 
 test.describe('Board & Terminal Unified Co-Working', () => {
-  test('switches seamlessly between Board (100%), Split (50/50), and Terminal (100%)', async ({ page }) => {
+  test('the chat sits left of the Board; Expand, Show chat and Close move between the Board with the chat, the Board alone and the chat alone', async ({ page }) => {
     await page.goto('/#/workspaces/demo/board');
-
-    const boardBtn = page.getByTestId('view-mode-board');
-    const splitBtn = page.getByTestId('view-mode-split');
-    const terminalBtn = page.getByTestId('view-mode-terminal');
-
-    await expect(boardBtn).toBeVisible();
-    await expect(splitBtn).toBeVisible();
-    await expect(terminalBtn).toBeVisible();
-
-    // 1. Switch to Split mode
-    await splitBtn.click();
-    await expect(splitBtn).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByTestId('chat-dock-slot')).toBeVisible();
-    await expect(page.getByRole('region', { name: 'Board' })).toBeVisible();
-
+    // No Board / Split / Chat switch any more: the destination carries its own controls
+    await expect(page.getByRole('group', { name: 'View mode' })).toHaveCount(0);
+    await boardWithChat(page);
+    const board = page.getByRole('region', { name: 'Board', exact: true });
+    const slot = page.getByTestId('chat-dock-slot');
+    await expect(slot).toBeVisible();
     await expect(page.getByRole('region', { name: 'Conversation', exact: true })).toBeVisible();
+    // 1. The chat is the left pane, the Board the right one
+    const [chatBox, boardBox] = [(await slot.boundingBox())!, (await board.boundingBox())!];
+    expect(chatBox.x + chatBox.width).toBeLessThanOrEqual(boardBox.x + 2);
 
-    // 2. Switch to Board mode (100% full viewport)
-    await boardBtn.click();
-    await expect(boardBtn).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByRole('region', { name: 'Board' })).toBeVisible();
-    await expect(page.getByTestId('chat-dock-slot')).toHaveCount(0);
+    // 2. Expand: the Board alone; the keyboard stays on the toggle, which now offers the chat back
+    await page.getByRole('button', { name: HIDE_CHAT }).click();
+    await expect(slot).toHaveCount(0);
+    await expect(page.getByRole('button', { name: SHOW_CHAT })).toBeFocused();
+    // 3. Show chat: the chat comes back beside it, the keyboard still on the toggle
+    await page.getByRole('button', { name: SHOW_CHAT }).click();
+    await expect(slot).toBeVisible();
+    await expect(page.getByRole('button', { name: HIDE_CHAT })).toBeFocused();
 
-    // 3. Switch to Terminal mode (100% full viewport)
-    await terminalBtn.click();
-    await expect(terminalBtn).toHaveAttribute('aria-pressed', 'true');
+    // 4. Close: the chat alone, with the keyboard in it
+    await closeDestination(page).click();
     await expect(page).toHaveURL(/#\/workspaces\/demo\/chat$/);
-    await expect(page.getByTestId('chat-dock-slot')).toBeVisible();
-    await expect(page.getByRole('region', { name: 'Board' })).toBeHidden();
-
-    // 4. Return to Board via Mode Switcher
-    await boardBtn.click();
-    await expect(boardBtn).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByRole('region', { name: 'Board' })).toBeVisible();
-    await expect(page.getByTestId('chat-dock-slot')).toHaveCount(0);
+    await expect(slot).toBeVisible();
+    await expect(board).toBeHidden();
+    await expect.poll(() => page.evaluate(() => Boolean(document.activeElement?.closest('[aria-label="Conversation"]')))).toBe(true);
   });
 
-  test('supports keyboard shortcuts for mode switching and toggle', async ({ page }) => {
+  test('Ctrl+1, 2 and 3 no longer switch the view; Ctrl+` and Cmd+J show and hide the chat beside the Board', async ({ page }) => {
     await page.goto('/#/workspaces/demo/board');
+    await boardAlone(page);
+    const slot = page.getByTestId('chat-dock-slot');
+    for (const key of ['Control+1', 'Control+2', 'Control+3']) {
+      await page.keyboard.press(key);
+      await expect(page).toHaveURL(/#\/workspaces\/demo\/board$/);
+      await expect(slot).toHaveCount(0);
+    }
 
-    const boardBtn = page.getByTestId('view-mode-board');
-    const splitBtn = page.getByTestId('view-mode-split');
-    const terminalBtn = page.getByTestId('view-mode-terminal');
-
-    // First ensure we are in Board mode
-    await boardBtn.click();
-    await expect(boardBtn).toHaveAttribute('aria-pressed', 'true');
-
-    // Ctrl+2 -> Split mode
-    await page.keyboard.press('Control+2');
-    await expect(splitBtn).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByTestId('chat-dock-slot')).toBeVisible();
-
-    // Ctrl+1 -> Board mode
-    await page.keyboard.press('Control+1');
-    await expect(boardBtn).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByTestId('chat-dock-slot')).toHaveCount(0);
-
-    // Ctrl+3 -> Terminal mode
-    await page.keyboard.press('Control+3');
-    await expect(terminalBtn).toHaveAttribute('aria-pressed', 'true');
-    await expect(page).toHaveURL(/#\/workspaces\/demo\/chat$/);
-
-    // Ctrl+` -> Toggle Board/Split (from Terminal switches to Split)
+    // Ctrl+` shows the chat beside the Board, and hides it again
     await page.keyboard.press('Control+`');
-    await expect(splitBtn).toHaveAttribute('aria-pressed', 'true');
-
-    // Toggle again -> Board
+    await expect(slot).toBeVisible();
     await page.keyboard.press('Control+`');
-    await expect(boardBtn).toHaveAttribute('aria-pressed', 'true');
+    await expect(slot).toHaveCount(0);
 
-    // Cmd+J (Meta+J) -> Toggle Board/Split
+    // Cmd+J (Meta+J) does the same
     await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', metaKey: true })));
-    await expect(splitBtn).toHaveAttribute('aria-pressed', 'true');
-
-    // Toggle again -> Board
+    await expect(slot).toBeVisible();
     await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', metaKey: true })));
-    await expect(boardBtn).toHaveAttribute('aria-pressed', 'true');
+    await expect(slot).toHaveCount(0);
 
     // Ctrl+j (without Meta) must NOT toggle (avoids hijacking terminal newline / browser downloads)
     await page.keyboard.press('Control+j');
-    await expect(boardBtn).toHaveAttribute('aria-pressed', 'true');
+    await expect(slot).toHaveCount(0);
+
+    // From the chat alone, Ctrl+` opens the Board beside it
+    await chatAlone(page);
+    await page.keyboard.press('Control+`');
+    await expect(page).toHaveURL(/#\/workspaces\/demo\/board$/);
+    await expect(slot).toBeVisible();
   });
 
   test('clicking "Ask in CLI ↗" on a card switches to split view and prefills the prompt', async ({ page }) => {
@@ -168,10 +146,8 @@ test.describe('Board & Terminal Unified Co-Working', () => {
     await areaBtn.click();
     await expect(page.getByRole('button', { name: 'Board ›' })).toBeVisible();
 
-    // Switch to Board mode (chat hidden)
-    const boardBtn = page.getByTestId('view-mode-board');
-    await boardBtn.click();
-    await expect(boardBtn).toHaveAttribute('aria-pressed', 'true');
+    // The Board alone (chat hidden)
+    await boardAlone(page);
     await expect(page.getByTestId('chat-dock-slot')).toHaveCount(0);
 
     // Open the note actions menu on the note card
@@ -185,18 +161,16 @@ test.describe('Board & Terminal Unified Co-Working', () => {
     await expect(askMenuItem).toBeVisible();
     await askMenuItem.click();
 
-    // Should automatically switch to split view
-    const splitBtn = page.getByTestId('view-mode-split');
-    await expect(splitBtn).toHaveAttribute('aria-pressed', 'true');
+    // The chat comes back beside the Board by itself
+    await expectChatBeside(page);
     await expect(page.getByTestId('chat-dock-slot')).toBeVisible();
 
     // The draft stays visible beside the Board.
     await expect.poll(() => page.getByRole('textbox', { name: 'Draft for a new conversation' }).inputValue()).toContain('About the board note "Architecture note": ');
     expect(typedInputs).toEqual([]);
 
-    // Return to board mode and test "Ask in CLI ↗" on the decision card
-    await boardBtn.click();
-    await expect(boardBtn).toHaveAttribute('aria-pressed', 'true');
+    // Back to the Board alone, and test "Ask in CLI ↗" on the decision card
+    await boardAlone(page);
     await expect(page.getByTestId('chat-dock-slot')).toHaveCount(0);
 
     // "Ask in CLI" is in the dialog that the quiet button at the end of the card's answers opens
@@ -206,7 +180,7 @@ test.describe('Board & Terminal Unified Co-Working', () => {
     await expect(decisionAskBtn).toBeVisible();
     await decisionAskBtn.click();
 
-    await expect(splitBtn).toHaveAttribute('aria-pressed', 'true');
+    await expectChatBeside(page);
     await expect(page.getByTestId('chat-dock-slot')).toBeVisible();
     await expect.poll(() => page.getByRole('textbox', { name: 'Draft for a new conversation' }).inputValue()).toContain('About the plan question "Which time zone should export timestamps use?" (Reports export to CSV): ');
     expect(typedInputs).toEqual([]);
@@ -227,6 +201,26 @@ test.describe('Board & Terminal Unified Co-Working', () => {
     await reader.getByRole('button', { name: /Ask in CLI/ }).click();
     await expect.poll(() => page.getByRole('textbox', { name: 'Draft for a new conversation' }).inputValue()).toContain('About "Export screen" (board-pictures/export.png): ');
     expect(typedInputs).toEqual([]);
+  });
+
+  test('Expand and Show chat keep the Board\'s reader open: they change the room it has, not what it shows', async ({ page }) => {
+    await page.route('**/api/workspace/*/board', (route) => route.fulfill({ json: boardFile({ cards: [boardFileCard(2, 'board-pictures/export.png', { title: 'Export screen' })] }) }));
+    await page.goto('/#/workspaces/demo/board');
+    await boardWithChat(page);
+    await page.locator('.board-overview-plane button.board-area').first().click();
+    await showStoryCard(page, page.getByRole('button', { name: 'Open Export screen' }));
+    await page.getByRole('button', { name: 'Open Export screen' }).click();
+    const reader = page.getByRole('region', { name: 'Reader', exact: true });
+    await expect(reader.getByRole('heading', { name: 'Export screen' })).toBeVisible();
+    await page.getByRole('button', { name: HIDE_CHAT }).click();
+    await expect(page.getByRole('button', { name: SHOW_CHAT })).toBeVisible();
+    await expect(reader.getByRole('heading', { name: 'Export screen' })).toBeVisible();
+    await page.getByRole('button', { name: SHOW_CHAT }).click();
+    await expect(page.getByRole('button', { name: HIDE_CHAT })).toBeVisible();
+    await expect(reader.getByRole('heading', { name: 'Export screen' })).toBeVisible();
+    // A press elsewhere on the Board still closes it
+    await page.getByRole('button', { name: 'Board ›' }).click();
+    await expect(reader).toHaveCount(0);
   });
 
   test('"Ask in CLI" on a compact picture card types the card\'s line, leaves the press alone, and is reached and used from the keyboard', async ({ page }) => {
@@ -250,7 +244,7 @@ test.describe('Board & Terminal Unified Co-Working', () => {
     await expect(page.getByRole('region', { name: 'Reader', exact: true })).toHaveCount(0);
 
     // Back on the Board only, the keyboard: Tab from the card's own button reaches the action, and Enter asks
-    await page.getByTestId('view-mode-board').click();
+    await boardAlone(page);
     typedInputs.length = 0;
     await page.getByRole('button', { name: 'Open Export screen' }).focus();
     await page.keyboard.press('Tab');
@@ -261,7 +255,7 @@ test.describe('Board & Terminal Unified Co-Working', () => {
     expect(typedInputs).toEqual([]);
 
     // A press on the card (not on the action) still opens the reader
-    await page.getByTestId('view-mode-board').click();
+    await boardAlone(page);
     await card.click({ position: { x: 20, y: 20 } });
     await expect(page.getByRole('region', { name: 'Reader', exact: true })).toBeVisible();
   });
@@ -287,7 +281,7 @@ test.describe('Board & Terminal Unified Co-Working', () => {
     await expect(page.getByRole('region', { name: 'Review', exact: true })).toHaveCount(0);
 
     // Keyboard: Tab from the subject button reaches the action; Enter asks again
-    await page.getByTestId('view-mode-board').click();
+    await boardAlone(page);
     typedInputs.length = 0;
     await page.getByRole('button', { name: 'Open feat: add CSV writer' }).focus();
     await page.keyboard.press('Tab');
@@ -296,7 +290,7 @@ test.describe('Board & Terminal Unified Co-Working', () => {
     await expect.poll(() => page.getByRole('textbox', { name: 'Draft for a new conversation' }).inputValue()).toContain('About commit a111111 "feat: add CSV writer" in NexusFlow: ');
 
     // A press on the card opens the commit in Review, as before
-    await page.getByTestId('view-mode-board').click();
+    await boardAlone(page);
     await card.click({ position: { x: 30, y: 8 } });
     await expect(page.getByRole('region', { name: 'Review', exact: true })).toBeVisible();
     await expect(page.getByRole('treeitem', { name: /feat: add CSV writer/ })).toBeVisible();
@@ -334,7 +328,7 @@ test.describe('Board & Terminal Unified Co-Working', () => {
       ['wsfile:brief.md', 'Ask in CLI about brief.md', 'About brief.md: '],
       ['wsfile:shots/pic.png', 'Ask in CLI about pic', 'About "pic" (shots/pic.png): '],
     ] as const) {
-      await page.getByTestId('view-mode-board').click();
+      await boardAlone(page);
       typedInputs.length = 0;
       const card = page.locator(`#board-area :is(.react-flow__node, [data-board-node])[data-id="${id}"] article`);
       const ask = card.getByRole('button', { name: label });
@@ -351,14 +345,14 @@ test.describe('Board & Terminal Unified Co-Working', () => {
       await expect(page.getByRole('region', { name: 'Reader', exact: true })).toHaveCount(0);
 
       // A press on the card (not on the action) still opens the reader
-      await page.getByTestId('view-mode-board').click();
+      await boardAlone(page);
       await card.click({ position: { x: 20, y: 20 } });
       await expect(page.getByRole('region', { name: 'Reader', exact: true })).toBeVisible();
       // Ask from the reader: no board card id either
       typedInputs.length = 0;
       await page.getByRole('region', { name: 'Reader', exact: true }).getByRole('button', { name: /Ask in CLI/ }).click();
       await expect.poll(() => page.getByRole('textbox', { name: 'Draft for a new conversation' }).inputValue()).toContain(line);
-      await page.getByTestId('view-mode-board').click();
+      await boardAlone(page);
       await page.getByRole('region', { name: 'Reader', exact: true }).getByRole('button', { name: 'Close', exact: true }).click();
       await expect(page.getByRole('region', { name: 'Reader', exact: true })).toHaveCount(0);
     }
@@ -411,10 +405,10 @@ test.describe('Board overview in Split mode: small cards', () => {
     await page.setViewportSize(size);
     await page.goto('/#/workspaces/demo/board');
     if (options.split === false) {
-      await page.getByTestId('view-mode-board').click();
+      await boardAlone(page);
       await expect(page.getByTestId('chat-dock-slot')).toHaveCount(0);
     } else {
-      await page.getByTestId('view-mode-split').click();
+      await boardWithChat(page);
       await expect(page.getByTestId('chat-dock-slot')).toBeVisible();
     }
     const board = page.getByRole('region', { name: 'Board', exact: true });
@@ -745,7 +739,8 @@ test.describe('Board overview in Split mode: small cards', () => {
     const divider = page.getByRole('separator', { name: 'Resize the workspace panes' });
     await divider.focus();
     const before = await overview.locator('.react-flow__node-areaMini').count();
-    for (let i = 0; i < 14; i++) await page.keyboard.press('ArrowLeft');
+    // The chat is the left pane: ArrowRight gives it more and the Board less
+    for (let i = 0; i < 14; i++) await page.keyboard.press('ArrowRight');
     // The maximum follows the new shell's available width. The Board still keeps its minimum 360 px.
     await expect(divider).toHaveAttribute('aria-valuenow', '62');
     expect((await board.boundingBox())!.width).toBeGreaterThanOrEqual(360);

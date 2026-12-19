@@ -6,6 +6,7 @@ import type { Locator, Page } from '@playwright/test';
 import { test, expect, chooseTerminal } from './fixtures';
 import { boardFile, boardNote, checkpoint, planFile, step, whatsNew } from './planData';
 
+import { boardWithChat } from './workspaceMenu';
 const workspace = {
   id: 'demo', branchName: 'demo', name: 'The Board', description: 'The board', repos: [], assistants: [], workspacePath: '/tmp/demo', createdAt: '2026-10-01T00:00:00Z',
 };
@@ -96,8 +97,7 @@ async function openBoard(page: Page, split = false, indexOpen = true) {
   if (indexOpen) await page.addInitScript(() => { try { window.localStorage.setItem('contextspace_board_nav_open_v1', 'open'); } catch { /* no storage */ } });
   await page.goto('/#/workspaces/demo/board');
   if (split) {
-    if (await page.getByTestId('view-mode-split').isDisabled()) await page.getByRole('button', { name: 'Menu', exact: true }).click();
-    await page.getByTestId('view-mode-split').click();
+    await boardWithChat(page);
   }
   await expect(page.getByTestId('board-now-line')).toBeVisible();
   await expect(page.locator('#board-overview button.board-area').first()).toBeVisible();

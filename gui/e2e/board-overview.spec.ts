@@ -31,7 +31,7 @@ import {
   showStoryCard,
   showStoryEntry,
 } from "./boardHelpers";
-import { expectMenuPlaces, openPlace, placeLink } from './workspaceMenu.js';
+import { expectMenuPlaces, openPlace, placeLink, boardAlone } from './workspaceMenu.js';
 
 test.use({ workspacesData: [[workspace], { option: true }], viewport: { width: 1280, height: 800 } });
 
@@ -1594,7 +1594,7 @@ test.describe('Board, a quiet frame and a readable overview', () => {
       json: planFile({ title: 'Work area only', checkpoints: [], steps: [] }),
     }));
     await page.route('**/api/workspace/demo/questions', (route) => route.fulfill({ json: { answers: [] } }));
-    await page.getByTestId('view-mode-board').click();
+    await boardAlone(page);
     // The height the Board had above the old 57 px bottom bar (400 px).
     await page.setViewportSize({ width: 420, height: 343 });
     await page.reload();

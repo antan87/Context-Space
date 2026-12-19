@@ -1,4 +1,4 @@
-import { allWork, closeAllWork, openAllWork, openPlace, openWorkspaceMenu, workspaceMenu } from './workspaceMenu.js';
+import { allWork, closeAllWork, openAllWork, openPlace, openWorkspaceMenu, workspaceMenu, boardWithChat, boardAlone, chatAlone } from './workspaceMenu.js';
 import type { Page } from '@playwright/test';
 import { test, expect, chooseTerminal } from './fixtures';
 import type { CommitDetail } from '../src/features/board/commitContext';
@@ -50,7 +50,7 @@ const dialog = (page: Page) => page.getByRole('dialog', { name: 'Jump to a works
 
 async function openAlphaArea(page: Page) {
   await page.goto('/#/workspaces/alpha/board');
-  await page.getByTestId('view-mode-board').click();
+  await boardAlone(page);
   await areaCard(page, AREA).click();
   await expect(area(page)).toBeVisible();
 }
@@ -142,13 +142,13 @@ for (const chatView of ['full-screen Chat', 'Chat beside Docs'] as const) {
     if (chatView === 'Chat beside Docs') await routeTerminalFileLink(page);
     await openAlphaArea(page);
     if (chatView === 'full-screen Chat') {
-      await page.getByTestId('view-mode-terminal').click();
+      await chatAlone(page);
       await expect(page).toHaveURL(/#\/workspaces\/alpha\/chat$/);
       await expect(area(page)).toBeHidden();
       await page.getByRole('button', { name: /^Workspace actions/ }).click();
       await page.getByRole('menuitem', { name: /^Review/ }).click();
     } else {
-      await page.getByTestId('view-mode-split').click();
+      await boardWithChat(page);
       await chooseTerminal(page);
       await openPlace(page, 'Artifacts');
       await expect(page).toHaveURL(/#\/workspaces\/alpha\/documents$/);

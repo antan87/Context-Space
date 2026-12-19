@@ -1,6 +1,7 @@
 import { expect, test } from './fixtures';
 import { planFile } from './planData';
 
+import { boardAlone } from './workspaceMenu';
 const workspace = {
   id: 'invoice',
   branchName: 'invoice',
@@ -178,7 +179,7 @@ test('shows consistent authors across Artifacts cards, Reader, Board card, Board
 
   // Board Artifacts card + Board Reader click-through
   await page.goto('/#/workspaces/invoice/board');
-  await page.getByTestId('view-mode-board').click();
+  await boardAlone(page);
   const boardCard = page.locator('[data-board-artifacts]');
   await expect(boardCard).toContainText(/Artifacts\s*4/);
   await expect(boardCard).toContainText('All artifacts');
@@ -315,7 +316,7 @@ test('shows distinct editor alongside original author on card, Reader, and Board
   await expect(meta).toContainText(/edited by you .*\(Dec 6\)/);
 
   await page.goto('/#/workspaces/invoice/board');
-  await page.getByTestId('view-mode-board').click();
+  await boardAlone(page);
   const boardCard = page.locator('[data-board-artifacts]');
   await expect(boardCard.locator(`[data-path="${rolloutPath}"]`)).toContainText('By Claude');
   await expect(boardCard.locator(`[data-path="${rolloutPath}"]`)).toContainText(/edited by you /);

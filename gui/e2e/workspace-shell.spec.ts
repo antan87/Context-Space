@@ -179,8 +179,8 @@ test.describe('a long name, where the Now chip reaches its limit', () => {
     await page.evaluate(() => { document.documentElement.style.fontSize = '20px'; });
     const slotWidth = () => page.evaluate(() => (document.querySelector('header [aria-label="Task status"]') as HTMLElement | null)?.getBoundingClientRect().width ?? -1);
     const seen = new Set<boolean>();
-    // The view-mode control (96b3dd4) joined the header's right side, so the chip's limit now lies near 1550 px at this font size.
-    for (let width = 1664; width >= 1448; width -= 8) {
+    // The view-mode control left the header with 1c, so the chip's limit lies near 1256 px at this font size (below 1040 the menu folds and it has room again).
+    for (let width = 1360; width >= 1160; width -= 8) {
       await page.setViewportSize({ width, height: 800 });
       // Settle: the slot has the same width on two reads in a row.
       let last = -2;

@@ -1,6 +1,6 @@
 import { test, expect, type Page } from './fixtures';
 import { boardFile, boardNote, checkpoint, planFile, step, whatsNew } from './planData';
-import { openSessionHistory } from './workspaceMenu.js';
+import { openSessionHistory, boardIn } from './workspaceMenu.js';
 
 /**
  * Review beside the conversation: the chat and the code side by side, one button to give the code the whole width and one to bring the
@@ -111,7 +111,7 @@ const box = async (locator: ReturnType<Page['locator']>) => (await locator.bound
 async function openReview(page: Page, mode: 'split' | 'board' = 'split') {
   await page.addInitScript(() => { if (window === window.top) localStorage.setItem('contextspace_chat_layout_v1', JSON.stringify({ hidden: false, percent: 50 })); });
   await page.goto('/#/workspaces/demo/board');
-  await page.getByTestId(`view-mode-${mode}`).click();
+  await boardIn(page, mode);
   await page.getByRole('button', { name: 'Review, 3 files changed' }).click();
   await expect(review(page)).toBeVisible();
   await expect(repoLine(page)).toBeVisible();
@@ -140,7 +140,7 @@ test.describe('1100x700, side by side', () => {
     await openReview(page);
     await expect(chat(page)).toBeVisible();
     const [r, c] = [await box(review(page)), await box(chat(page))];
-    expect(r.x + r.width).toBeLessThanOrEqual(c.x + 1);
+    expect(r.x, 'Review lies right of the chat').toBeGreaterThanOrEqual(c.x + c.width - 1);
     expect(r.width).toBeGreaterThan(300);
     expect(c.width).toBeGreaterThan(300);
     await expect(toggle(page)).toHaveText('Full width');
@@ -302,7 +302,7 @@ test('Review fits beside chat at 960 px with the workspace menu folded', async (
   await expect(chat(page)).toBeVisible();
   await expect(review(page)).toBeVisible();
   const [r, c] = [await box(review(page)), await box(chat(page))];
-  expect(r.x + r.width).toBeLessThanOrEqual(c.x + 1);
+  expect(r.x, 'Review lies right of the chat').toBeGreaterThanOrEqual(c.x + c.width - 1);
 });
 
 test.describe('900x700, one pane at a time', () => {
@@ -661,6 +661,20 @@ test.describe('after review 2', () => {
     expect(await historyIndex(page)).toBe(opened);
   });
 
+  test('at 900px, Ctrl+` from a Review opened in the Terminal view is its Show chat: Browser Back returns to the Review', async ({ page }) => {
+    await page.setViewportSize({ width: 900, height: 700 });
+    await openReviewFromTerminal(page);
+    await expect(review(page)).toBeVisible();
+    const opened = await historyIndex(page);
+    await page.keyboard.press('Control+Backquote');
+    await expect(review(page)).toBeHidden();
+    await expect(chat(page)).toBeVisible();
+    expect(await historyIndex(page)).toBe(opened + 1);
+    await historyBack(page);
+    await expect(review(page)).toBeVisible();
+    expect(await historyIndex(page)).toBe(opened);
+  });
+
   test('at 900px, Show Review after the history has moved on opens the Review, it does not go back to another page', async ({ page }) => {
     await page.setViewportSize({ width: 900, height: 700 });
     await openReview(page, 'board');
@@ -678,6 +692,34 @@ test.describe('after review 2', () => {
     await page.getByTestId('review-parked').getByRole('button', { name: 'Show Review' }).click();
     await expect(review(page)).toBeVisible();
     await expect(page).toHaveURL(/#\/workspaces\/demo\/chat$/);
+  });
+
+  test('Ctrl+` with Review open beside the chat on the chat route hides and shows the chat, and keeps Review', async ({ page }) => {
+    await page.addInitScript(() => { if (window === window.top) localStorage.setItem('contextspace_chat_layout_v1', JSON.stringify({ hidden: false, percent: 50 })); });
+    await page.route('**/api/workspace/demo/files/reference?*', (route) => route.fulfill({
+      json: { status: 'found', target: { origin: { kind: 'repository', repoName: 'api', repoPath: '/tmp/api' }, file: 'src/server/handler.ts', viewer: 'code' } },
+    }));
+    await page.goto('/#/workspaces/demo/chat');
+    const pane = chat(page).getByTestId('terminal-pane');
+    await expect(pane.getByTestId('terminal-state')).toHaveText('Running');
+    const line = pane.locator('.xterm-rows').getByText('src/server/handler.ts:12');
+    await expect(line).toBeVisible();
+    const { x, y, height } = (await line.boundingBox())!;
+    await page.mouse.move(x + 80, y + height / 2);
+    await expect(pane.locator('.xterm-cursor-pointer')).toHaveCount(1);
+    await page.mouse.click(x + 80, y + height / 2);
+    await expect(review(page)).toBeVisible();
+    await expect(chat(page)).toBeVisible();
+
+    // Review is what is open beside the chat here: the key gives it the whole width, and brings the chat back, as on any destination
+    await page.keyboard.press('Control+Backquote');
+    await expect(page).toHaveURL(/#\/workspaces\/demo\/chat$/);
+    await expect(review(page)).toBeVisible();
+    await expect(chat(page)).toBeHidden();
+    await page.keyboard.press('Control+Backquote');
+    await expect(review(page)).toBeVisible();
+    await expect(chat(page)).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Board', exact: true })).toHaveCount(0);
   });
 
   test('clicking Chat closes Review opened beside Chat on the chat route', async ({ page }) => {
@@ -699,7 +741,8 @@ test.describe('after review 2', () => {
     await expect(review(page)).toBeVisible();
     await expect(chat(page)).toBeVisible();
 
-    await page.getByRole('group', { name: 'View mode', exact: true }).getByRole('button', { name: 'Chat', exact: true }).click();
+    // Review's own way out (its Back, which closes it here) leaves the chat alone
+    await review(page).locator('button[title$="(Esc)"]').first().click();
     await expect(review(page)).toBeHidden();
     await expect(chat(page)).toBeVisible();
   });
