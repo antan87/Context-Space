@@ -680,6 +680,34 @@ test.describe('after review 2', () => {
     await expect(page).toHaveURL(/#\/workspaces\/demo\/chat$/);
   });
 
+  test('Ctrl+` with Review open beside the chat on the chat route hides and shows the chat, and keeps Review', async ({ page }) => {
+    await page.addInitScript(() => { if (window === window.top) localStorage.setItem('contextspace_chat_layout_v1', JSON.stringify({ hidden: false, percent: 50 })); });
+    await page.route('**/api/workspace/demo/files/reference?*', (route) => route.fulfill({
+      json: { status: 'found', target: { origin: { kind: 'repository', repoName: 'api', repoPath: '/tmp/api' }, file: 'src/server/handler.ts', viewer: 'code' } },
+    }));
+    await page.goto('/#/workspaces/demo/chat');
+    const pane = chat(page).getByTestId('terminal-pane');
+    await expect(pane.getByTestId('terminal-state')).toHaveText('Running');
+    const line = pane.locator('.xterm-rows').getByText('src/server/handler.ts:12');
+    await expect(line).toBeVisible();
+    const { x, y, height } = (await line.boundingBox())!;
+    await page.mouse.move(x + 80, y + height / 2);
+    await expect(pane.locator('.xterm-cursor-pointer')).toHaveCount(1);
+    await page.mouse.click(x + 80, y + height / 2);
+    await expect(review(page)).toBeVisible();
+    await expect(chat(page)).toBeVisible();
+
+    // Review is what is open beside the chat here: the key gives it the whole width, and brings the chat back, as on any destination
+    await page.keyboard.press('Control+Backquote');
+    await expect(page).toHaveURL(/#\/workspaces\/demo\/chat$/);
+    await expect(review(page)).toBeVisible();
+    await expect(chat(page)).toBeHidden();
+    await page.keyboard.press('Control+Backquote');
+    await expect(review(page)).toBeVisible();
+    await expect(chat(page)).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Board', exact: true })).toHaveCount(0);
+  });
+
   test('clicking Chat closes Review opened beside Chat on the chat route', async ({ page }) => {
     await page.addInitScript(() => { if (window === window.top) localStorage.setItem('contextspace_chat_layout_v1', JSON.stringify({ hidden: false, percent: 50 })); });
     await page.route('**/api/workspace/demo/files/reference?*', (route) => route.fulfill({

@@ -279,8 +279,15 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
   // the dock is hidden (no Tab into it) and does not mark a question seen.
   const chatCovered = codeOpen && !reviewBeside;
 
+  const showChatFromReview = useCallback(() => {
+    if (!selectedBranch) return;
+    if (roomBeside) chatLayout.setHidden(false);
+    // Also from the Terminal view: Review's entry stays behind a new one, so Browser Back returns to the parked Review
+    else onSelectTab(selectedBranch, 'chat');
+    focusWorkspaceChat(selectedBranch);
+  }, [selectedBranch, roomBeside, onSelectTab]);
   // Ctrl+` (Cmd+J): with a destination open, Expand it or show the chat beside it again (where there is no room for both,
-  // the chat takes the page); on the chat alone, the Board opens beside it.
+  // the chat takes the page); on the chat alone, the Board opens beside it. Review counts as the destination while it is open.
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.repeat || event.isComposing || event.altKey || event.shiftKey) return;
@@ -290,7 +297,11 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
         || (isCmd && (event.key.toLowerCase() === 'j' || event.code === 'KeyJ'));
       if (!isToggleKey || !selectedBranch || archived) return;
       event.preventDefault();
-      if (subTab === 'chat') {
+      // Review opened over the chat's own address (a file named in a terminal) is the destination open beside it
+      if (codeOpen && !archived) {
+        if (roomBeside) chatLayout.toggleHidden();
+        else showChatFromReview();
+      } else if (subTab === 'chat') {
         if (!roomBeside) return;
         chatLayout.setHidden(false);
         onSelectTab(selectedBranch, 'board');
@@ -303,14 +314,7 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedBranch, archived, subTab, roomBeside, onSelectTab]);
-  const showChatFromReview = useCallback(() => {
-    if (!selectedBranch) return;
-    if (roomBeside) chatLayout.setHidden(false);
-    // Also from the Terminal view: Review's entry stays behind a new one, so Browser Back returns to the parked Review
-    else onSelectTab(selectedBranch, 'chat');
-    focusWorkspaceChat(selectedBranch);
-  }, [selectedBranch, roomBeside, onSelectTab]);
+  }, [selectedBranch, archived, subTab, roomBeside, onSelectTab, codeOpen, showChatFromReview]);
   const { query: changesQuery } = useRepoChanges(selectedBranch ?? '', { enabled: Boolean(selectedBranch) && !archived, paused: codeOpen, retry: summaryRetry });
   const summaryChanges = summarySource(changesQuery);
   const summaryVerification = summarySource({
