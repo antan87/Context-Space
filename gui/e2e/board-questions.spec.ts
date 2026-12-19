@@ -1037,10 +1037,25 @@ test('a picture from the web in an answer\'s text stays text and asks nothing of
   // A workspace picture inside a line draws, read from the answer file's folder as the reader reads it
   const ours = answerDoc(page).getByRole('button', { name: 'the export' });
   await expect(ours.locator('img')).toHaveAttribute('src', /documents\/file\?name=board-pictures%2Fexport\.png$/);
-  await ours.click();
-  await expect(readerOf(page)).toBeVisible();
   await page.waitForTimeout(300);
   expect(outside).toEqual([]);
+  await ours.click();
+  await expect(readerOf(page)).toBeVisible();
+});
+
+test('a link to a line in an answer\'s text opens the Code window at that line', async ({ page }) => {
+  const content = Array.from({ length: 200 }, (_, i) => `// shared number ${i + 1}`).join('\n');
+  await page.route('**/api/workspace/*/files/read?*', (route) => route.fulfill({ json: { content } }));
+  await page.route('**/api/workspace/*/changes/diff?*', (route) => route.fulfill({ json: { diff: '', fileContent: content } }));
+  const answer = structuredClone(OTHER);
+  answer.parts = [
+    { title: 'Request path', heading: 'Request path', cards: [{ kind: 'text', text: 'The check is [on this line](../src/shared.ts#L35).' }] },
+  ] as unknown as typeof answer.parts;
+  answers = [answer];
+  await stepIntoAnswer(page, OTHER.question);
+  await answerDoc(page).getByRole('link', { name: 'on this line' }).click();
+  const code = page.getByTestId('workspace-code-view');
+  await expect.poll(async () => (await code.locator('.view-line').allTextContents()).join('\n').replace(/\u00a0/g, ' ')).toContain('// shared number 35');
 });
 
 test('a broken diagram above the first part can ask the AI to fix it, naming no part', async ({ page }) => {

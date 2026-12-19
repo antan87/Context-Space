@@ -161,7 +161,17 @@ export function AnswerDocument({ answer, covered = false, onRefresh, refreshRef,
     if (!covered && scroller.current && scroller.current.scrollTop !== place.current) scroller.current.scrollTop = place.current;
   }, [covered]);
   const actions = useContext(BoardActionsContext);
-  const links = useMemo(() => actions ? { ...cardLinks(actions), documentPath: answer.path } : undefined, [actions, answer.path]);
+  const links = useMemo<MarkdownDocumentLinks | undefined>(() => {
+    if (!actions) return undefined;
+    const base = cardLinks(actions);
+    const { openCode } = actions;
+    return {
+      ...base,
+      documentPath: answer.path,
+      // A link to a line opens the Code window there, as the reader's own links do; a file alone opens in the reader
+      onOpenFile: (path, line, opener) => line && openCode ? openCode({ file: path, line }, opener ?? null) : base.onOpenFile(path, line, opener),
+    };
+  }, [actions, answer.path]);
   // The file itself, with its links and line notes, in the reader
   const readFile = actions && <IconButton
     label="Read the file in the reader"
