@@ -143,6 +143,16 @@ test.describe('desktop app', () => {
     }
   });
 
+  test('shows no File / Edit / View bar in the window on Windows or Linux, and Alt does not bring it up', async () => {
+    const visible = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isMenuBarVisible());
+    if (process.platform === 'darwin') return;
+    expect(await visible()).toBe(false);
+    await window.keyboard.press('Alt');
+    expect(await visible()).toBe(false);
+    // The menu is only hidden, so its keys still work
+    expect(await app.evaluate(({ Menu }) => Menu.getApplicationMenu() !== null)).toBe(true);
+  });
+
   test('exposes a guarded updater IPC status', async () => {
     const state = await window.evaluate(() => (window.contextspaceBridge || window.nexusBridge)?.updates?.getStatus());
     expect(state).toBeTruthy();
