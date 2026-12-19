@@ -661,6 +661,20 @@ test.describe('after review 2', () => {
     expect(await historyIndex(page)).toBe(opened);
   });
 
+  test('at 900px, Ctrl+` from a Review opened in the Terminal view is its Show chat: Browser Back returns to the Review', async ({ page }) => {
+    await page.setViewportSize({ width: 900, height: 700 });
+    await openReviewFromTerminal(page);
+    await expect(review(page)).toBeVisible();
+    const opened = await historyIndex(page);
+    await page.keyboard.press('Control+Backquote');
+    await expect(review(page)).toBeHidden();
+    await expect(chat(page)).toBeVisible();
+    expect(await historyIndex(page)).toBe(opened + 1);
+    await historyBack(page);
+    await expect(review(page)).toBeVisible();
+    expect(await historyIndex(page)).toBe(opened);
+  });
+
   test('at 900px, Show Review after the history has moved on opens the Review, it does not go back to another page', async ({ page }) => {
     await page.setViewportSize({ width: 900, height: 700 });
     await openReview(page, 'board');

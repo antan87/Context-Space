@@ -1,3 +1,4 @@
+import { isChatToggleKey } from '../app/chatToggleKey.js';
 import { workspaceDraftKeys } from '../lib/draftStorage.js';
 import { isAskLine, type AskLine } from '../features/board/askText.js';
 import { pointAndAskText, type LineRange } from '../features/board/lineNotes.js';
@@ -290,17 +291,12 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
   // the chat takes the page); on the chat alone, the Board opens beside it. Review counts as the destination while it is open.
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.repeat || event.isComposing || event.altKey || event.shiftKey) return;
-      const isCtrl = event.ctrlKey;
-      const isCmd = event.metaKey;
-      const isToggleKey = (isCtrl || isCmd) && (event.key === '`' || event.code === 'Backquote')
-        || (isCmd && (event.key.toLowerCase() === 'j' || event.code === 'KeyJ'));
-      if (!isToggleKey || !selectedBranch || archived) return;
+      if (!isChatToggleKey(event) || !selectedBranch || archived) return;
       event.preventDefault();
-      // Review opened over the chat's own address (a file named in a terminal) is the destination open beside it
-      if (codeOpen && !archived) {
+      // An open Review is the destination beside the chat. Where the two do not fit, Review takes the key itself and runs its own
+      // Show chat, which also keeps its place in the history.
+      if (codeOpen) {
         if (roomBeside) chatLayout.toggleHidden();
-        else showChatFromReview();
       } else if (subTab === 'chat') {
         if (!roomBeside) return;
         chatLayout.setHidden(false);
@@ -314,7 +310,7 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedBranch, archived, subTab, roomBeside, onSelectTab, codeOpen, showChatFromReview]);
+  }, [selectedBranch, archived, subTab, roomBeside, onSelectTab, codeOpen]);
   const { query: changesQuery } = useRepoChanges(selectedBranch ?? '', { enabled: Boolean(selectedBranch) && !archived, paused: codeOpen, retry: summaryRetry });
   const summaryChanges = summarySource(changesQuery);
   const summaryVerification = summarySource({

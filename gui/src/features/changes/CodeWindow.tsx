@@ -1,3 +1,4 @@
+import { isChatToggleKey } from '../../app/chatToggleKey.js';
 import { reviewOriginLabels, type ReviewOrigin } from './reviewHistory.js';
 import type { LineRange } from '../board/lineNotes.js';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from 'react';
@@ -115,6 +116,17 @@ export default function CodeWindow({ workspaceFile, commitOpen, fileRequestId, a
     onShowChat();
     if (chatPlacement === 'apart') onClose({ keepEntry: true });
   }, [chatPlacement, onShowChat, onClose]);
+  // Where Review and the chat do not fit side by side, Ctrl+` is this same Show chat (the page leaves the key to Review then)
+  useEffect(() => {
+    if (!open || chatPlacement !== 'apart') return undefined;
+    const onKey = (event: KeyboardEvent) => {
+      if (!isChatToggleKey(event)) return;
+      event.preventDefault();
+      showChat();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, chatPlacement, showChat]);
 
   // The keyboard goes into Review when it opens, and back to what opened it when it closes.
   useEffect(() => {
