@@ -3596,6 +3596,8 @@ test.describe('DC3 document sharing', () => {
     const docs = docsRegion(page);
     const reader = readerOf(docs);
     await docs.getByRole('searchbox').fill('documents.html');
+    // The repository search shows its own status in the reader until it ends: wait, so the share status is the only one
+    await expect(docs.getByText('Searching repositories…')).toHaveCount(0);
     await docs.locator('button[data-doc-path="design/mocks/documents.html"]').last().click();
     const htmlHeading = reader.frameLocator('iframe').getByRole('heading', { name: 'Safe HTML heading' });
     await expect(htmlHeading).toBeVisible();

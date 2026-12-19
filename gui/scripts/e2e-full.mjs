@@ -1,6 +1,8 @@
 #!/usr/bin/env node
-// Full browser run, made faster. Builds the app once in development mode (React's checks stay on) and serves that
-// build instead of the dev server, with as many workers as memory allows (at most 3 on an 8-core host).
+// Full browser run, made faster. Builds the app once, as it ships (production mode), and serves that build instead of
+// the dev server, with as many workers as memory allows (at most 3 on an 8-core host). A production build runs the
+// suite in about half the time of a development one (19 Dec: 22 min against 41); CI's sharded run on every PR keeps
+// React's development checks. E2E_BUILD=development builds in development mode instead.
 // Three passes, each always runs:
 //   1. everything else, on the build, in parallel;
 //   2. tests tagged @dev-server (they import app source in the page), on the dev server, one at a time;
@@ -64,8 +66,11 @@ if (listed.status !== 0 || total === 0) {
 const dist = mkdtempSync(path.join(process.env.E2E_SCRATCH ?? tmpdir(), 'e2e-dist-'));
 const failed = [];
 try {
-  const build = run('vite', ['build', '--mode', 'development', '--minify', 'false', '--outDir', dist, '--emptyOutDir'],
-    { NODE_ENV: 'development' });
+  const production = process.env.E2E_BUILD !== 'development';
+  const build = run('vite', production
+    ? ['build', '--outDir', dist, '--emptyOutDir']
+    : ['build', '--mode', 'development', '--minify', 'false', '--outDir', dist, '--emptyOutDir'],
+  production ? {} : { NODE_ENV: 'development' });
   const count = workers();
   const passes = build.status !== 0 ? (failed.push('build'), []) : [
     ['parallel', [`--workers=${count}`, '--grep-invert', '@alone|@dev-server'], { E2E_DIST: dist }],
