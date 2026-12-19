@@ -475,6 +475,22 @@ describe.each(Object.keys(CHAT_HARNESSES).filter(isConversationAgent))('%s ACP c
     await ready();
   }, 8_000);
 
+  it('keeps the MCP servers the agent reports as not working, ContextSpace\'s marked', async () => {
+    await start();
+    expect(view().mcpProblems).toBeUndefined();
+    await say('Report MCP trouble');
+    if (agent !== 'claude') {
+      // Only Claude's bridge reports this; for the others nothing is claimed either way.
+      expect(view().mcpProblems).toBeUndefined();
+      return;
+    }
+    expect(view().mcpProblems).toEqual([
+      { server: expect.stringMatching(/-session$/), contextSpace: true, status: 'failed', detail: 'MCP server failed to start: connection closed' },
+      { server: 'tracker', contextSpace: false, status: 'needs-auth', detail: 'Two need a sign-in.' },
+      { server: 'docs', contextSpace: false, status: 'needs-auth', detail: 'Two need a sign-in.' },
+    ]);
+  });
+
   describe('MCP sign-in', () => {
     it('shows the page to open, waits for the sign-in, and says when it is over', async () => {
       await start();

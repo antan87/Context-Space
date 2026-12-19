@@ -217,9 +217,28 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
         await reply(client, 'Reported zero usage.');
         return { stopReason: 'end_turn' };
       }
+      // Claude's bridge reports a client-provided server that did not start as a message with _meta.claudeCode.
+      if (prompt === 'Report MCP trouble') {
+        const server = sessionDelivery?.mcpServers?.[0]?.name ?? 'missing';
+        await update(client, {
+          sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text: '\n\n> **MCP server failed to start:** connection closed\n\n' },
+          _meta: { claudeCode: { kind: 'mcpServerStatus', server, status: 'failed' } },
+        });
+        await update(client, {
+          sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text: 'Two need a sign-in.' },
+          _meta: { claudeCode: { kind: 'mcpServerStatus', servers: ['tracker', 'docs'], status: 'needs-auth' } },
+        });
+        return { stopReason: 'end_turn' };
+      }
       // MCP sign-in the way Claude's and Codex's bridges ask for it: an ACP URL elicitation, then elicitation/complete.
-      if (prompt?.startsWith('Sign in')) {
-        const later = prompt === 'Sign in after the reply';
+      if (prompt === '/mcp') {
+        await reply(client, '**MCP servers:** 2 (1 needs authentication)\n\n**Needs authentication**\n- `tracker`');
+        return { stopReason: 'end_turn' };
+      }
+      if (prompt?.startsWith('Sign in') || prompt === '/mcp reconnect') {
+        const later = prompt === 'Sign in after the reply' || prompt === '/mcp reconnect';
         const url = prompt === 'Sign in to a file' ? 'file:///etc/hosts' : 'https://auth.example.test/authorize?state=fake';
         const elicitationId = `fake-sign-in-${Date.now()}`;
         const controller = new AbortController();

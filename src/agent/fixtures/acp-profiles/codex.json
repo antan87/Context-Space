@@ -49,6 +49,13 @@
     {
       "name": "tools:format",
       "description": "Format a document"
+    },
+    {
+      "name": "mcp",
+      "description": "Show the MCP servers and reconnect them",
+      "input": {
+        "hint": "[reconnect]"
+      }
     }
   ],
   "permissionOptions": [

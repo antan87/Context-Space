@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { readClaudeLimits } from './claude.js';
+import { readClaudeLimits, readClaudeMcpStatus } from './claude.js';
 
 describe('readClaudeLimits', () => {
   it('reads the payload a real turn sent (18 Dec): fractions to percent, seconds to milliseconds', () => {
@@ -29,5 +29,17 @@ describe('readClaudeLimits', () => {
     const limits = readClaudeLimits({ status: 'allowed', unifiedWindows: { constructor: { utilization: 0.5, status: 'toString' } } });
     expect(limits?.windows).toEqual([{ label: 'Usage limit', usedPercent: 50, resetsAt: null, status: 'ok' }]);
     expect(readClaudeLimits({ status: 'rejected', rateLimitType: '__proto__' })?.windows[0]?.label).toBe('Usage limit');
+  });
+});
+
+describe('readClaudeMcpStatus', () => {
+  it('reads one server or several, and nothing else', () => {
+    expect(readClaudeMcpStatus({ kind: 'mcpServerStatus', server: 'tracker', status: 'failed' })).toEqual({ servers: ['tracker'], status: 'failed' });
+    expect(readClaudeMcpStatus({ kind: 'mcpServerStatus', servers: ['a', 7, '', 'b'], status: 'needs-auth' })).toEqual({ servers: ['a', 'b'], status: 'needs-auth' });
+    for (const value of [undefined, null, 'x', [], { kind: 'other', server: 'a', status: 'failed' },
+      { kind: 'mcpServerStatus', server: 'a' }, { kind: 'mcpServerStatus', servers: [], status: 'failed' },
+      { kind: 'mcpServerStatus', servers: 'a', status: 'failed' }]) {
+      expect(readClaudeMcpStatus(value)).toBeUndefined();
+    }
   });
 });

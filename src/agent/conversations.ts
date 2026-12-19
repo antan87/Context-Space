@@ -2,13 +2,14 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { AvailableCommand, SessionConfigOption } from '@agentclientprotocol/sdk';
-import { prepareConversationAdapter, type AcpCliAdapter, type AcpActivity, type AcpApprovalRequest, type AcpHistoryEntry, type AcpQuestionRequest, type AcpSignInRequest } from './AcpCliAdapter.js';
+import { prepareConversationAdapter, type AcpCliAdapter, type AcpActivity, type AcpApprovalRequest, type AcpHistoryEntry, type AcpMcpStatus, type AcpQuestionRequest, type AcpSignInRequest } from './AcpCliAdapter.js';
 import { describeQuestion, formatQuestionAnswer, validateQuestionAnswer } from './describe-question.js';
 import { classifyConversationCommands, readWorkspaceSkillDescriptions } from './conversation-commands.js';
 import type {
-  ConversationLimits, ConversationModel, ConversationPermission, ConversationQuestion, ConversationQueued, ConversationSignIn, ConversationSnapshot,
+  ConversationLimits, ConversationModel, ConversationMcpProblem, ConversationPermission, ConversationQuestion, ConversationQueued, ConversationSignIn, ConversationSnapshot,
 } from './conversation-types.js';
 import { CHAT_HARNESSES, isConversationAgent, type ConversationAgent } from './acp/catalogue.js';
+import { isContextSpaceSessionServer } from './acp-mcp-config.js';
 
 const CANCEL_TIMEOUT = 5_000;
 
@@ -44,6 +45,12 @@ export class ConversationError extends Error {
 
 export class ModelChangeError extends Error {
   readonly status = 502;
+}
+
+/** The words of an MCP status message, without the quote and bold marks the bridge wraps them in. */
+export function mcpDetail(text: string): string {
+  return text.split(/\r?\n/).map((line) => line.replace(/^\s*>\s?/, '')).join(' ')
+    .replace(/\*\*/g, '').replace(/\s+/g, ' ').trim().slice(0, 300);
 }
 
 export class Conversations {
@@ -214,6 +221,16 @@ export class Conversations {
         if (!session.canReceive || !entry || (entry.status !== 'waiting' && entry.status !== 'opened')) return;
         entry.status = 'finished';
         delete entry.url;
+        notify();
+      });
+      adapter.on('mcp_status', ({ servers, status, text }: AcpMcpStatus) => {
+        if (!session.canReceive) return;
+        const detail = mcpDetail(text);
+        const kind: ConversationMcpProblem['status'] = status === 'failed' || status === 'needs-auth' ? status : 'other';
+        const reported = servers.map((server): ConversationMcpProblem => ({
+          server, contextSpace: isContextSpaceSessionServer(server), status: kind, ...(detail ? { detail } : {}),
+        }));
+        view.mcpProblems = [...(view.mcpProblems ?? []).filter(({ server }) => !servers.includes(server)), ...reported];
         notify();
       });
       adapter.on('commands', (commands: AvailableCommand[]) => {
