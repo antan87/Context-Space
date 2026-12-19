@@ -9,8 +9,9 @@ function findMcpCommand(commands: readonly ConversationCommand[] | null | undefi
   return commands?.find((command) => command.kind === 'command' && command.invocation.replace(/^[/$]/, '').toLowerCase() === 'mcp');
 }
 
+/** The agent reports these as the session starts and never says when one recovers, so the words keep to that time. */
 function problemText(problem: ConversationMcpProblem): string {
-  const words = problem.status === 'needs-auth' ? 'Needs a sign-in' : 'Not working';
+  const words = problem.status === 'needs-auth' ? 'Needed a sign-in at the start' : 'Not working at the start';
   return problem.detail ? `${words}: ${problem.detail}` : words;
 }
 
@@ -46,7 +47,7 @@ export function McpServers({ name, commands, problems, canRun, busyReason, onRun
   const ours = problems?.find((problem) => problem.contextSpace);
   const theirs = problems?.filter((problem) => !problem.contextSpace) ?? [];
   const bad = (problems ?? []).length;
-  const label = bad ? `MCP servers, ${bad} not working` : 'MCP servers';
+  const label = bad ? `MCP servers, ${bad} with a problem at the start` : 'MCP servers';
   const [open, setOpen] = useState(false);
   // Focus starts on the heading, so the panel opens at its top rather than scrolled to the first button.
   const heading = useRef<HTMLHeadingElement>(null);
@@ -67,7 +68,7 @@ export function McpServers({ name, commands, problems, canRun, busyReason, onRun
       <PopoverPopup side="top" initialFocus={heading} className="max-h-96 w-80 max-w-[calc(100vw-32px)] overflow-auto p-3">
         <h3 ref={heading} tabIndex={-1} className="text-sm font-semibold outline-none">MCP servers for {name}</h3>
         <p className="mt-1 text-xs text-muted-foreground">
-          Only what {name} reported. A server that is set up can still be offline.
+          What {name} reported when this conversation started. A server that is set up can still be offline.
         </p>
         <ul aria-label="Servers" className="mt-3 space-y-2">
           <Row name="ContextSpace" source="Added for this workspace" state={ours ? 'bad' : 'ok'}

@@ -693,7 +693,11 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                   <McpServers name={name} commands={snapshot.commands} problems={snapshot.mcpProblems}
                     canRun={canSend && !pending && snapshot.status === 'ready' && queue.length === 0}
                     busyReason={snapshot.status === 'working' ? `Wait until ${name} finishes.` : undefined}
-                    onRun={(text) => void act({ action: 'send', text })} />
+                    onRun={(text) => {
+                      // Like Send: the answer shows at the bottom, even if the person had scrolled up.
+                      follow.current = true;
+                      void act({ action: 'send', text });
+                    }} />
                   <CommandList commands={snapshot.commands} />
                 </div>
                 <div className="rounded-card border border-border bg-background px-2 py-1">

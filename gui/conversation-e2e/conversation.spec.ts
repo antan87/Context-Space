@@ -1729,15 +1729,15 @@ test.describe('chat MCP servers', () => {
   test('shows what the agent reported, ContextSpace first, and never calls a server connected', async ({ page }) => {
     await requestQuestion(page, 'Report MCP trouble');
     await expect(modelFor(page)).toBeEnabled();
-    await expect(mcpFor(page)).toHaveAccessibleName('MCP servers, 3 not working');
+    await expect(mcpFor(page)).toHaveAccessibleName('MCP servers, 3 with a problem at the start');
     await mcpFor(page).click();
     const panel = panelFor(page, 'Claude');
     const servers = panel.getByRole('list', { name: 'Servers' }).getByRole('listitem');
     await expect(servers).toHaveCount(3);
     await expect(servers.nth(0)).toContainText('ContextSpace');
-    await expect(servers.nth(0)).toContainText('Not working: MCP server failed to start: connection closed');
+    await expect(servers.nth(0)).toContainText('Not working at the start: MCP server failed to start: connection closed');
     await expect(servers.nth(1)).toContainText('tracker');
-    await expect(servers.nth(1)).toContainText('From your Claude settings · Needs a sign-in');
+    await expect(servers.nth(1)).toContainText('From your Claude settings · Needed a sign-in at the start');
     await expect(panel).not.toContainText(/connected/i);
   });
 
@@ -1754,6 +1754,23 @@ test.describe('chat MCP servers', () => {
     await panelFor(page, 'Codex').getByRole('button', { name: 'Reconnect and sign in' }).click();
     const card = conversationFor(page).getByRole('article', { name: 'Codex asks you to sign in' });
     await expect(card.getByRole('button', { name: 'Open sign-in page' })).toBeVisible();
+  });
+
+  test('the answer to Check shows at the bottom, even after scrolling up', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 560 });
+    await startConversation(page, 'Codex');
+    for (const text of ['Report MCP trouble', 'Report MCP trouble', 'Report MCP trouble']) {
+      await messageFor(page).fill(text);
+      await messageFor(page).press('Enter');
+      await expect(modelFor(page)).toBeEnabled();
+    }
+    const log = conversationFor(page).locator('.overflow-y-auto').first();
+    // The history is taller than the box, so scrolling to the top leaves the newest line out of view.
+    expect(await log.evaluate((box) => box.scrollHeight > box.clientHeight + 100)).toBe(true);
+    await log.evaluate((box) => { box.scrollTop = 0; box.dispatchEvent(new Event('scroll')); });
+    await mcpFor(page).click();
+    await panelFor(page, 'Codex').getByRole('button', { name: 'Check', exact: true }).click();
+    await expect(conversationFor(page).getByText('MCP servers: 2 (1 needs authentication)')).toBeInViewport();
   });
 
   test('an agent without /mcp sends the person to its own terminal', async ({ page }) => {
