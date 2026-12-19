@@ -128,9 +128,14 @@ export function BoardSidebar({
   const matchCount = sections.reduce((sum, section) => sum + section.items.length, 0) + knowledgeMatches.length;
   const knowledgeNew = knowledgeNewText(knowledge?.fresh ?? 0);
 
-  // The narrow drawer opens on its search box
+  // The narrow drawer opens on its search box, unless Back already put the keyboard on a row of it: without
+  // motion the Board restores that row in the same commit, before this effect runs.
   useEffect(() => {
-    if (dock.overlays && narrowOpen) searchRef.current?.focus({ preventScroll: true });
+    if (!dock.overlays || !narrowOpen) return;
+    const drawer = searchRef.current?.closest('nav');
+    const active = document.activeElement;
+    if (drawer && active && active !== drawer && drawer.contains(active)) return;
+    searchRef.current?.focus({ preventScroll: true });
   }, [dock.overlays, narrowOpen]);
 
   // The Now line's search asks for the box: once the index is open, the keyboard goes to it

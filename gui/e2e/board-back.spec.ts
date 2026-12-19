@@ -595,6 +595,29 @@ test.describe('Slice N2: Board Back Navigation', () => {
     });
   });
 
+  test.describe('with reduced motion', () => {
+    test.use({ contextOptions: { reducedMotion: 'reduce' } });
+
+    // Without motion the Area closes at once, so the Board puts the keyboard back on the index row in the same commit
+    // that reopens the narrow index drawer; the drawer then must not take it to its search box.
+    test('an index jump and Board › put the keyboard back on the index row at 1280x800 Split', async ({ page }) => {
+      await openPageInMode(page, MODES[0]!);
+      const nav = page.getByRole('navigation', { name: 'Board index' });
+      if (!(await nav.isVisible())) {
+        await page.getByRole('button', { name: /Board index/ }).first().click();
+        await expect(nav).toBeVisible();
+      }
+      const itemButton = nav.locator('button[data-nav-item]').first();
+      await itemButton.click();
+      await expect(page.locator('#board-area')).toBeVisible();
+
+      await page.locator('#board-area header').getByRole('button', { name: 'Board ›' }).click();
+      await expect(page.locator('#board-area')).toHaveCount(0);
+      await expect(itemButton).toBeFocused();
+      await expect(nav.getByRole('searchbox')).not.toBeFocused();
+    });
+  });
+
   test.describe('Regression: opener staleness after Escape', () => {
     test('Now → Escape → count → Board › returns focus to the count button', async ({ page }) => {
       await openPageInMode(page, MODES[0]!); // 1280x800 Split
