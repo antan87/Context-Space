@@ -59,7 +59,7 @@ export function DashboardPage({
   const { openTabs } = useFloatingChat();
   const { assistants: live } = useLiveSessions();
   const recent = overviewWorkspaces(workspaces, places);
-  const olderWithChanges = olderWorkspacesWithChanges(workspaces, recent, workspaceStatuses);
+  const allOlderWithChanges = olderWorkspacesWithChanges(workspaces, recent, workspaceStatuses);
   const needs = useNeedsYou(workspaces.map((workspace) => workspace.branchName));
   const questionsKnown = Boolean(needs.data) && !needs.isPending && !needs.isError && !needs.isPlaceholderData;
   const { open } = useChatAttention();
@@ -67,6 +67,10 @@ export function DashboardPage({
   const olderWaiting = questionsKnown
     ? olderWorkspacesWaiting(workspaces, recent, (ws) => questionStatus(ws.branchName, ws.id).count)
     : [];
+  // A workspace is listed once: where questions wait, with its files to review on the same row.
+  const waitingBranches = new Set(olderWaiting.map(({ workspace }) => workspace.branchName));
+  const olderWithChanges = allOlderWithChanges.filter(({ workspace }) => !waitingBranches.has(workspace.branchName));
+  const filesOf = new Map(allOlderWithChanges.map(({ workspace, changedFiles }) => [workspace.branchName, changedFiles]));
 
   return (
     <div className="mx-auto max-w-7xl @container space-y-4 px-1 pb-12 pt-1 animate-fade-in">
@@ -156,6 +160,10 @@ export function DashboardPage({
                     <span className="max-w-60 truncate" title={titleOf(ws)}>{titleOf(ws)}</span>
                     <span aria-hidden="true">·</span>
                     <span className="shrink-0 tabular-nums">{questions} {questions === 1 ? 'question' : 'questions'}</span>
+                    {filesOf.get(ws.branchName) ? <>
+                      <span aria-hidden="true">·</span>
+                      <span className="shrink-0 tabular-nums">{filesOf.get(ws.branchName)} {filesOf.get(ws.branchName) === 1 ? 'file' : 'files'} to review</span>
+                    </> : null}
                   </Link>
                 </li>
               ))}

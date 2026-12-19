@@ -524,7 +524,10 @@ test.describe('Home with more workspaces than cards', () => {
     workspacePath: `/ws/ws-${index + 1}`,
     createdAt: `2026-12-0${9 - index}T09:00:00.000Z`,
   }));
-  test.use({ workspacesData: [eight, { scope: 'test' }] });
+  test.use({
+    workspacesData: [eight, { scope: 'test' }],
+    workspacesStatusData: Object.fromEntries(eight.map(({ branchName }) => [branchName, statusFor(branchName, branchName === 'ws-8' ? 3 : branchName === 'ws-7' ? 1 : 0)])),
+  });
 
   test('still says where questions wait in a workspace too old for a card, and opens its conversation', async ({ page }) => {
     const question = (id: string) => ({ id, title: `Question ${id}?`, holdsUp: ['Ship it'], at: '2026-12-06T10:24:00.000Z' });
@@ -535,7 +538,10 @@ test.describe('Home with more workspaces than cards', () => {
     await page.goto('/#/overview');
     await expect(page.getByRole('region', { name: 'Workspaces', exact: true }).getByRole('article')).toHaveCount(6);
     const older = page.getByRole('region', { name: 'Older workspace waiting for you', exact: true });
-    await expect(older.getByRole('link')).toHaveText('ws-8·2 questions');
+    // Listed once, with its files to review on the same row; ws-7 has only files.
+    await expect(older.getByRole('link')).toHaveText('ws-8·2 questions·3 files to review');
+    const files = page.getByRole('region', { name: 'Older workspace with files to review', exact: true });
+    await expect(files.getByRole('link')).toHaveText('ws-7·1 file to review');
     if (process.env.LOOK_DIR) await page.screenshot({ path: `${process.env.LOOK_DIR}/home-older-waiting.png`, fullPage: true });
     await older.getByRole('link').click();
     await expect(page).toHaveURL(/#\/workspaces\/ws-8\/chat$/);

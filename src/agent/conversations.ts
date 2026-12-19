@@ -54,8 +54,9 @@ const MAX_REMINDED = 10;
  * records the answer, so the first message after a question opens carries it, once per conversation.
  */
 export function openQuestionsNote(questions: readonly OpenQuestion[]): string {
+  // A title can't carry the envelope's own tags, or the replay would cut at the wrong place.
   const lines = questions.slice(0, MAX_REMINDED).map(({ id, title }) =>
-    `- [${id}] ${title.replace(/\s+/g, ' ').trim().slice(0, 240)}`);
+    `- [${id}] ${title.replace(/<(\/?)contextspace-note/gi, '‹$1contextspace-note').replace(/\s+/g, ' ').trim().slice(0, 240)}`);
   return [
     NOTE_START,
     'Added by ContextSpace, not written by the person: these questions in this workspace\'s plan wait for their answer.',
@@ -66,16 +67,20 @@ export function openQuestionsNote(questions: readonly OpenQuestion[]): string {
 }
 
 /**
- * A replayed message shows as the person wrote it. The app's note travels as its own block after the message, so only
- * the app's envelope at the very end is cut, also while it is still arriving; the same words inside the message stay.
+ * A replayed message shows as the person wrote it. Every note in the app's own envelope is cut, also one still
+ * arriving at the end, and also when the agent replays two turns as one; a bare tag the person typed stays.
  */
 export function withoutNotes(text: string): string {
-  const at = text.lastIndexOf(NOTE_START);
-  if (at < 0) return text;
-  const tail = text.slice(at);
-  const end = tail.indexOf(NOTE_END);
-  if (end >= 0 && tail.slice(end + NOTE_END.length).trim()) return text;
-  return text.slice(0, at).replace(/\n+$/, '');
+  let shown = '';
+  let rest = text;
+  for (let at = rest.indexOf(NOTE_START); at >= 0; at = rest.indexOf(NOTE_START)) {
+    shown += rest.slice(0, at).replace(/\n+$/, '');
+    const end = rest.indexOf(NOTE_END, at);
+    if (end < 0) return shown;
+    rest = rest.slice(end + NOTE_END.length).replace(/^\n+/, '');
+    if (rest) shown += '\n\n';
+  }
+  return shown + rest;
 }
 
 const MAX_QUEUED = 10;

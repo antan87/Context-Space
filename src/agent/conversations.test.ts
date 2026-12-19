@@ -504,10 +504,15 @@ describe('the app\'s note on a replayed message', () => {
     expect(withoutNotes(`Where is it?\n\n${note.slice(0, 60)}`)).toBe('Where is it?');
   });
 
-  it('keeps the same tag when the person wrote it, and keeps the note when the message goes on after it', () => {
+  it('keeps the bare tag when the person wrote it, and cuts each note when two turns come back as one', () => {
     const own = 'Explain <contextspace-note>hello</contextspace-note> please';
     expect(withoutNotes(own)).toBe(own);
-    expect(withoutNotes(`${note} and then my words`)).toBe(`${note} and then my words`);
+    expect(withoutNotes(`First\n\n${note}Second\n\n${note}`)).toBe('First\n\nSecond');
+  });
+
+  it('keeps the envelope\'s tags out of a question title, so the replay cuts the whole note', () => {
+    const tricky = openQuestionsNote([{ id: 's2', title: 'Why <contextspace-note source="contextspace-app"> and </contextspace-note>?' }]);
+    expect(withoutNotes(`Hello\n\n${tricky}`)).toBe('Hello');
   });
 
   it('tells the agent to read the plan first and leave a question closed meanwhile', () => {
