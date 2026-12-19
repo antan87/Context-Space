@@ -214,6 +214,35 @@ export function answerCountWords(counts: AnswerCounts): Array<{ kind: 'parts' | 
   return out;
 }
 
+/** Whether a part's copied code still matches: 'changed' when one copy changed or its file is gone, null when it holds no checked code. */
+export function partFreshness(part: Pick<AnswerPartView, 'cards'>): 'matches' | 'changed' | null {
+  let checked = false;
+  for (const { data } of part.cards) {
+    if (data.variant !== 'code') continue;
+    if (data.check.status === 'changed' || data.check.status === 'gone') return 'changed';
+    if (data.check.status === 'matches' || data.check.status === 'moved') checked = true;
+  }
+  return checked ? 'matches' : null;
+}
+
+/**
+ * The one quiet line an opened answer gives on its code: "9 parts match the code, 6 changed since". Null when nothing changed (or
+ * there is no checked code): an answer that still holds says nothing about it.
+ */
+export function freshnessLine(answer: Pick<AnswerView, 'parts'>): string | null {
+  let matching = 0;
+  let changed = 0;
+  for (const part of answer.parts) {
+    const state = partFreshness(part);
+    if (state === 'matches') matching += 1;
+    else if (state === 'changed') changed += 1;
+  }
+  if (changed === 0) return null;
+  const changedWords = `${changed} ${changed === 1 ? 'part' : 'parts'} changed since`;
+  if (matching === 0) return `The code changed since: ${changedWords}`;
+  return `${matching} ${matching === 1 ? 'part matches' : 'parts match'} the code, ${changed} changed since`;
+}
+
 /** A request sent by the same terminal path as Ask in CLI. */
 export function refreshRequest(answer: AnswerView): string | null {
   const copies = answer.parts.flatMap((part) => part.cards.flatMap(({ data }) => {

@@ -131,8 +131,12 @@ test.afterEach(() => { expect(writes, 'nothing here may write').toEqual([]); });
 const SECURITY_AREA = 'question:explain/how-do-we-enforce-security.md';
 const readerOf = (page: Page) => board(page).getByRole('region', { name: 'Reader', exact: true });
 const codeWindow = (page: Page) => page.getByRole('region', { name: 'Review', exact: true });
-/** The header button of a row (the "+N more" button of the same row comes after it). */
-const rowControl = (page: Page, row: string) => board(page).locator(`#board-area button[data-row-control="${row}"][aria-expanded]`).first();
+/** The opened answer, read as a page. */
+const answerDoc = (page: Page) => board(page).locator('#board-area [data-answer-document]');
+/** One card of the opened answer: a text, a folded code block, a picture or a diagram. */
+const block = (page: Page, n: number, file = 'how-do-we-enforce-security') => board(page).locator(`#board-area [data-board-node][data-id="qcard:explain/${file}.md#${n}"]`);
+/** The one-line toggle of a folded code block. */
+const codeToggle = (page: Page, n: number) => block(page, n).locator('button[aria-expanded]');
 const nodeIds = (page: Page) => board(page).locator('#board-overview .react-flow__node').evaluateAll((els) => els.map((el) => el.getAttribute('data-id')));
 
 async function stepIntoAnswer(page: Page, name: string | RegExp = /How do we enforce security/) {
@@ -167,7 +171,7 @@ test('each answer is an Area of its own, after the plan Areas and before Workspa
   await expect(board(page).locator('#board-area').getByRole('heading', { name: 'How do we enforce security in this project?' })).toBeVisible();
 });
 
-test('on the card, the count line is a button of its own for each count: it steps into the answer on the row of the first card counted', async ({ page }) => {
+test('on the card, the count line is a button of its own for each count: it steps into the answer and shows the first card counted', async ({ page }) => {
   // Alone on the board the answer is the big card
   await page.route('**/api/workspace/demo/plan', (route) => route.fulfill({ json: planFile() }));
   await page.route('**/api/workspace/demo/work', (route) => route.fulfill({ json: { guidance: { version: 1, revision: 1, workType: 'feature', size: 'standard', assignment: { stage: 'implement', objective: '', expectedOutput: '', stopCondition: '' }, documents: [] }, lifecycle: null, assignment: '', sharedDocuments: [] } }));
@@ -187,12 +191,11 @@ test('on the card, the count line is a button of its own for each count: it step
   expect(await changed.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(12);
   await changed.click();
   await expect(board(page).getByRole('button', { name: 'Board ›' })).toBeVisible();
-  await viewAtRest(page);
-  // The row with the changed card is open and shows it
-  await expect(rowControl(page, 'row:q:2')).toHaveAttribute('aria-expanded', 'true');
-  await expect(node(page, 'qcard:explain/how-do-we-enforce-security.md#5')).toContainText('Changed since');
+  // The page is scrolled to the changed code, and the keyboard is on it
+  await expect(block(page, 5)).toBeInViewport();
+  await expect(codeToggle(page, 5)).toBeFocused();
+  await expect(codeToggle(page, 5)).toHaveAccessibleName(/Changed since$/);
 });
-
 test('a workspace with no answers shows no Questions box, and the answers are not listed twice as files', async ({ page }) => {
   answers = [];
   await page.goto('/#/workspaces/demo/board');
@@ -209,103 +212,72 @@ test('a workspace with no answers shows no Questions box, and the answers are no
   await expect(board(page).locator('#board-area')).not.toContainText('how-are-releases-made');
 });
 
-test('stepping into an answer shows "In short" and a row for each part with its cards in order; nothing can be added, dragged or saved', async ({ page }) => {
+test('stepping into an answer reads like a document: "In short", then each part as a heading with its cards in order; no canvas, nothing to add, drag or save', async ({ page }) => {
   await stepIntoAnswer(page);
-  const area = board(page).locator('#board-area');
-  await expect(area.locator('.react-flow__node-step').filter({ hasText: 'In short' })).toBeVisible();
-  const rowTitles = await area.locator('.react-flow__node-step, .react-flow__node-fold').evaluateAll((els) => els.map((el) => (el.textContent ?? '').replace(/\s+/g, ' ').trim()));
-  expect(rowTitles[0]).toContain('In short');
-  expect(rowTitles[1]).toContain('Sign-in is checked on every request');
-  expect(rowTitles[2]).toContain('Where secrets live');
-  expect(rowTitles[3]).toContain('What you see');
-
+  const doc = answerDoc(page);
+  await expect(doc).toBeVisible();
+  await expect(board(page).locator('#board-area .react-flow')).toHaveCount(0);
+  await expect(doc.getByRole('region', { name: 'In short' })).toContainText('Every request is checked before it reaches a handler.');
+  await expect(doc.getByRole('heading', { level: 3 })).toHaveText(['Sign-in is checked on every request', 'Where secrets live', 'What you see']);
   // The cards of the first parts, in order, by kind
-  const kinds = await area.locator('[data-answer-card]').evaluateAll((els) => els.map((el) => `${el.closest('.react-flow__node')?.getAttribute('data-id')}=${el.getAttribute('data-answer-card')}`));
-  expect(kinds.slice(0, 4)).toEqual([
-    'qcard:explain/how-do-we-enforce-security.md#1=text',
-    'qcard:explain/how-do-we-enforce-security.md#2=text',
-    'qcard:explain/how-do-we-enforce-security.md#3=code',
-    'qcard:explain/how-do-we-enforce-security.md#4=code',
+  const ids = await doc.locator('[data-board-node]').evaluateAll((els) => els.map((el) => el.getAttribute('data-id')));
+  expect(ids.slice(0, 4)).toEqual([
+    'qcard:explain/how-do-we-enforce-security.md#1',
+    'qcard:explain/how-do-we-enforce-security.md#2',
+    'qcard:explain/how-do-we-enforce-security.md#3',
+    'qcard:explain/how-do-we-enforce-security.md#4',
   ]);
+  // Text reads as text: the Markdown is drawn, no raw marks
+  await expect(block(page, 2)).toContainText('The middleware runs first.');
+  await expect(block(page, 2)).not.toContainText('**');
   await expect(board(page).getByRole('button', { name: 'Add a step' })).toHaveCount(0);
   await expect(board(page).getByRole('button', { name: 'Add a note' })).toHaveCount(0);
-  // A card does not move when it is dragged
-  const first = node(page, 'qcard:explain/how-do-we-enforce-security.md#2');
-  const before = await first.boundingBox();
-  await page.mouse.move(before!.x + 20, before!.y + 20);
-  await page.mouse.down();
-  await page.mouse.move(before!.x + 160, before!.y + 120, { steps: 6 });
-  await page.mouse.up();
-  const after = await first.boundingBox();
-  expect(Math.abs(after!.x - before!.x)).toBeLessThan(2);
-  expect(Math.abs(after!.y - before!.y)).toBeLessThan(2);
-  // Text is at least 12 px and each card is its one button
-  for (const el of await area.locator('[data-answer-card] [data-card-main]').all()) {
-    expect(await el.evaluate((e) => e.tagName)).toBe('BUTTON');
-    expect(await el.evaluate((e) => (e as HTMLElement).offsetHeight)).toBeGreaterThanOrEqual(24);
+  // No bookkeeping: nothing counts parts, copies or code blocks
+  await expect(board(page).locator('#board-area')).not.toContainText(/\d+ (?:parts|code blocks|copies)\b/);
+  // Text is at least 12 px, every control at least 24 px high, and no button inside a button
+  expect(await block(page, 2).evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(12);
+  for (const el of await doc.getByRole('button').all()) {
+    if (!(await el.isVisible())) continue;
+    expect(await el.evaluate((e) => (e as HTMLElement).offsetHeight), await el.evaluate((e) => e.outerHTML.slice(0, 160))).toBeGreaterThanOrEqual(24);
   }
-  expect(await area.locator('[data-answer-card="code"] pre').first().evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(12);
-  await expect(area.locator('[data-answer-card] button button')).toHaveCount(0);
+  await expect(doc.locator('button button')).toHaveCount(0);
 });
-
-test('each code card says what the check found, and what to do when the place is not here', async ({ page }) => {
+test('each code block is folded to its place; opened, it shows the copy and what the check found, and what to do when the place is not here', async ({ page }) => {
   await stepIntoAnswer(page);
-  // Open the row that holds the statuses, so every card is on show
-  await rowControl(page, 'row:q:2').click();
-  await viewAtRest(page);
-  const status = (id: number) => node(page, `qcard:explain/how-do-we-enforce-security.md#${id}`);
-  await expect(status(5)).toContainText('NexusFlow/src/core/secrets.ts · 3–4');
-  await expect(status(5)).toContainText('Changed since');
-  await expect(status(6)).toContainText('File gone');
-  await expect(status(7)).toContainText('Not in this workspace');
-  await expect(status(7)).toContainText('Add Billing to the workspace to check it');
-  // A code card with no place has nothing to check
-  await expect(status(8)).toContainText('npm test');
-  await expect(status(8).locator('[data-status]')).toHaveCount(0);
-  await expect(status(5).locator('pre')).toContainText('const KEY = read();');
-  // The earlier row: matches, and a copy that moved follows its new lines
-  await rowControl(page, 'row:q:1').click();
-  await viewAtRest(page);
-  await expect(status(3)).toContainText('Matches');
-  await expect(status(4)).toContainText('Moved to 52–53');
-  await expect(status(4)).toContainText('NexusFlow/src/http/session.ts · 52–53');
+  await expect(codeToggle(page, 5)).toHaveAttribute('aria-expanded', 'false');
+  await expect(block(page, 5).locator('pre')).toHaveCount(0);
+  await expect(codeToggle(page, 5)).toContainText('NexusFlow/src/core/secrets.ts · 3–4');
+  // A mark only where the copy changed or its file is gone; the part says so beside its heading
+  await expect(codeToggle(page, 5)).toHaveAccessibleName(/Changed since$/);
+  await expect(codeToggle(page, 6)).toHaveAccessibleName(/File gone$/);
+  await expect(answerDoc(page).getByRole('img', { name: 'Code changed since this was written' })).toHaveCount(1);
+  await codeToggle(page, 5).click();
+  await expect(codeToggle(page, 5)).toHaveAttribute('aria-expanded', 'true');
+  await expect(codeToggle(page, 5)).toBeFocused();
+  await expect(block(page, 5).locator('pre')).toContainText('const KEY = read();');
+  await expect(block(page, 5)).toContainText('Changed since');
+  await codeToggle(page, 7).click();
+  await expect(block(page, 7)).toContainText('Not in this workspace. Add Billing to the workspace to check it');
+  // A code block with no place has nothing to check
+  await codeToggle(page, 8).click();
+  await expect(block(page, 8).locator('pre')).toContainText('npm test');
+  // A copy that matches says nothing; one that moved follows its new lines
+  await expect(codeToggle(page, 3)).not.toHaveAccessibleName(/Matches|Changed/);
+  await expect(codeToggle(page, 4)).toContainText('NexusFlow/src/http/session.ts · 52–53');
+  // Folding it again hides the copy
+  await codeToggle(page, 5).click();
+  await expect(block(page, 5).locator('pre')).toHaveCount(0);
 });
-
-test('a text card opens the answer in the reader at its part; Escape gives the keyboard back to the card', async ({ page }) => {
+test('a text is read in place, as Markdown, with no button around it', async ({ page }) => {
   await stepIntoAnswer(page);
-  const card = node(page, 'qcard:explain/how-do-we-enforce-security.md#2');
-  // Plain words, no raw marks
-  await expect(card).toContainText('The middleware runs first.');
-  await expect(card).not.toContainText('**');
-  const button = card.getByRole('button', { name: 'Read Sign-in is checked on every request' });
-  await button.click();
-  await expect(readerOf(page)).toBeVisible();
-  await expect(readerOf(page)).toContainText('Paragraph 1 about sign-in.');
-
-  // The part's heading is at the top of what is read
-  const heading = readerOf(page).getByRole('heading', { name: 'Sign-in is checked on every request' });
-  await expect(heading).toBeVisible();
-  const top = async () => {
-    const [h, region] = await Promise.all([heading.boundingBox(), readerOf(page).locator('[data-reader-doc], .overflow-auto').first().boundingBox()]);
-    return h!.y - region!.y;
-  };
-  await expect.poll(async () => (await top()) < 260).toBe(true);
-
-  // Another part of the same answer is another place in it
-  await page.keyboard.press('Escape');
-  await expect(readerOf(page)).toBeHidden();
-  await expect(button).toBeFocused();
-
-  const second = node(page, 'qcard:explain/how-do-we-enforce-security.md#1').getByRole('button', { name: /^Read In short/ });
-  await second.click();
-  await expect(readerOf(page)).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(second).toBeFocused();
+  // Text is read in place: there is no button to press to read it
+  await expect(block(page, 2).getByRole('button')).toHaveCount(0);
+  await expect(block(page, 2)).toContainText('The middleware runs first.');
 });
-
-test('a card that matches opens the real file in the Code window at its first line; a copy that moved opens at its new lines; Escape returns to the card', async ({ page }) => {
+test('a copy that matches opens the real file in the Code window at its first line; a copy that moved opens at its new lines; Escape returns to the button', async ({ page }) => {
   await stepIntoAnswer(page);
-  const matches = node(page, 'qcard:explain/how-do-we-enforce-security.md#3').getByRole('button', { name: /^Open NexusFlow\/src\/http\/auth\.ts · 12–14, Matches/ });
+  await codeToggle(page, 3).click();
+  const matches = block(page, 3).getByRole('button', { name: 'Open the file' });
   await matches.click();
   await expect(codeWindow(page)).toBeVisible();
   await expect(codeWindow(page).locator('p[title]').first()).toHaveText('src/http/auth.ts:12');
@@ -313,19 +285,17 @@ test('a card that matches opens the real file in the Code window at its first li
   await expect(codeWindow(page)).toBeHidden();
   await expect(matches).toBeFocused();
 
-  const moved = node(page, 'qcard:explain/how-do-we-enforce-security.md#4').getByRole('button', { name: /^Open NexusFlow\/src\/http\/session\.ts · 52–53, Moved to 52–53/ });
+  await codeToggle(page, 4).click();
+  const moved = block(page, 4).getByRole('button', { name: 'Open the file' });
   await moved.click();
   await expect(codeWindow(page).locator('p[title]').first()).toHaveText('src/http/session.ts:52');
   await page.keyboard.press('Escape');
   await expect(moved).toBeFocused();
 });
-
-test('a card that changed since opens both versions, with the lines that differ marked; "Open the file" goes to those lines; focus comes back to the card', async ({ page }) => {
+test('a copy that changed since opens both versions, with the lines that differ marked; "Open the file" goes to those lines; focus comes back to the code block', async ({ page }) => {
   await stepIntoAnswer(page);
-  await rowControl(page, 'row:q:2').click();
-  await viewAtRest(page);
-  const card = node(page, 'qcard:explain/how-do-we-enforce-security.md#5');
-  const button = card.getByRole('button', { name: /^Compare NexusFlow\/src\/core\/secrets\.ts · 3–4, Changed since/ });
+  await codeToggle(page, 5).click();
+  const button = block(page, 5).getByRole('button', { name: 'Compare with the file now' });
   await button.click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
@@ -334,7 +304,6 @@ test('a card that changed since opens both versions, with the lines that differ 
   await expect(dialog.locator('[data-differs="true"]')).toHaveCount(2);
   // The line that did not change is not marked
   await expect(dialog.getByRole('region', { name: 'Now' }).locator('div', { hasText: 'use(KEY);' }).first()).not.toHaveAttribute('data-differs', 'true');
-  // Nothing in the answer card was written over
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
   await expect(button).toBeFocused();
@@ -346,29 +315,19 @@ test('a card that changed since opens both versions, with the lines that differ 
   await expect(codeWindow(page).locator('p[title]').first()).toHaveText('src/core/secrets.ts:3');
   await page.keyboard.press('Escape');
   await expect(codeWindow(page)).toBeHidden();
-  await expect(button).toBeFocused();
+  await expect(codeToggle(page, 5)).toBeFocused();
 });
-
-test('a card for a file that is gone or not in this workspace shows the copy in the reader', async ({ page }) => {
-  await page.goto('/#/workspaces/demo/board');
-  // This tests reader routing, not overview camera immobility: wait for the actual Area and row controls.
-  await board(page).locator('.board-overview-plane button.board-area').filter({ hasText: SECURITY.question }).click();
-  await expect(board(page).locator('#board-area').getByRole('heading', { name: SECURITY.question, exact: true })).toBeVisible();
-  const row = rowControl(page, 'row:q:2');
-  await row.click();
-  await expect(row).toHaveAttribute('aria-expanded', 'true');
-  for (const [id, label] of [[6, /^Read NexusFlow\/src\/core\/old\.ts · 1, File gone/], [7, /^Read Billing\/src\/pay\.ts · 8, Not in this workspace/]] as const) {
-    const button = node(page, `qcard:explain/how-do-we-enforce-security.md#${id}`).getByRole('button', { name: label });
-    await button.click();
-    await expect(readerOf(page)).toBeVisible();
-    await expect(readerOf(page).getByRole('heading', { name: SECURITY.question, level: 2, exact: true })).toBeFocused();
-    await expect(codeWindow(page)).toBeHidden();
-    await page.keyboard.press('Escape');
-    await expect(button).toBeFocused();
+test('a copy whose file is gone or not in this workspace shows the copy in place and offers no file to open', async ({ page }) => {
+  await stepIntoAnswer(page);
+  for (const n of [6, 7]) {
+    await codeToggle(page, n).click();
+    await expect(block(page, n).locator('pre')).toBeVisible();
+    await expect(block(page, n).getByRole('button', { name: 'Open the file' })).toHaveCount(0);
+    await expect(block(page, n).getByRole('button', { name: 'Compare with the file now' })).toHaveCount(0);
   }
+  await expect(codeWindow(page)).toBeHidden();
 });
-
-test('Back to an answer section keeps the later scroll instead of repeating its initial heading jump', async ({ page }) => {
+test('Back to an answer in the reader keeps the later scroll instead of repeating its first landing', async ({ page }) => {
   await routeWorkspaceDocumentReferences(page, () => [SECURITY.path, 'board-pictures/signin.png'], workspace.workspacePath);
   await page.route('**/api/workspace/demo/documents/preview?*', (route) => {
     const name = new URL(route.request().url()).searchParams.get('name') ?? '';
@@ -376,7 +335,7 @@ test('Back to an answer section keeps the later scroll instead of repeating its 
     return route.fulfill({ json: { name, kind: 'markdown', content: `${SECURITY_MD}\n\n[Follow picture](../board-pictures/signin.png)` } });
   });
   await stepIntoAnswer(page);
-  await node(page, 'qcard:explain/how-do-we-enforce-security.md#2').getByRole('button', { name: 'Read Sign-in is checked on every request' }).click();
+  await answerDoc(page).getByRole('button', { name: 'Read the file in the reader' }).click();
   const scroller = readerOf(page).locator('.overflow-auto').first();
   await expect(readerOf(page)).toContainText('Secret paragraph 40.');
   // The first landing can finish its heading positioning before the person moves away.
@@ -397,13 +356,12 @@ test('Back to an answer section keeps the later scroll instead of repeating its 
   expect(await scroller.evaluate((el) => el.scrollTop)).toBe(600);
 });
 
-test('a picture card shows the picture and opens it; a picture that is missing says so and never shows a broken image', async ({ page }) => {
+test('a picture shows in its part and opens large; a picture that is missing says so and never shows a broken image', async ({ page }) => {
   await stepIntoAnswer(page);
-  await rowControl(page, 'row:q:3').click();
-  await viewAtRest(page);
-  const picture = node(page, 'qcard:explain/how-do-we-enforce-security.md#9');
+  const picture = block(page, 9);
+  await picture.scrollIntoViewIfNeeded();
   await expect(picture.locator('img')).toBeVisible();
-  expect(await picture.locator('img').evaluate((img) => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+  await expect.poll(() => picture.locator('img').evaluate((img) => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
   await expect(picture).toContainText('The sign-in screen');
   const open = picture.getByRole('button', { name: 'Open The sign-in screen' });
   await open.click();
@@ -413,7 +371,7 @@ test('a picture card shows the picture and opens it; a picture that is missing s
   await expect(open).toBeFocused();
 
   // A picture the answer names that is not there: its path, not a broken image
-  const missing = node(page, 'qcard:explain/how-do-we-enforce-security.md#10');
+  const missing = block(page, 10);
   await expect(missing).toContainText('Picture not found: ../board-pictures/missing.png');
   await expect(missing.locator('img')).toHaveCount(0);
 
@@ -421,38 +379,29 @@ test('a picture card shows the picture and opens it; a picture that is missing s
   brokenPicture = true;
   await page.reload();
   await stepIntoArea(page, /How do we enforce security/);
-  await rowControl(page, 'row:q:3').click();
-  await viewAtRest(page);
-  await expect(node(page, 'qcard:explain/how-do-we-enforce-security.md#9')).toContainText('Picture not found: ../board-pictures/signin.png');
-  await expect(node(page, 'qcard:explain/how-do-we-enforce-security.md#9').locator('img')).toHaveCount(0);
+  await block(page, 9).scrollIntoViewIfNeeded();
+  await expect(block(page, 9)).toContainText('Picture not found: ../board-pictures/signin.png');
+  await expect(block(page, 9).locator('img')).toHaveCount(0);
 });
-
-test('a diagram card shows its drawing and opens it in the reader', async ({ page }) => {
+test('a diagram is drawn in its part, at a readable size, with its source a press away', async ({ page }) => {
   await stepIntoAnswer(page);
-  await rowControl(page, 'row:q:3').click();
-  await viewAtRest(page);
-  const diagram = node(page, 'qcard:explain/how-do-we-enforce-security.md#11');
-  await expect(diagram).toContainText('Diagram');
-  await loaded(diagram.locator('img'));
+  const diagram = block(page, 11);
+  await diagram.scrollIntoViewIfNeeded();
+  await loaded(diagram.locator('img').first());
   await expect(diagram.locator('pre')).toHaveCount(0);
-  await diagram.getByRole('button', { name: 'Read the diagram' }).click();
-  await expect(readerOf(page)).toBeVisible();
-  await expect(readerOf(page).getByRole('heading', { name: 'What you see' })).toBeVisible();
+  await diagram.getByRole('button', { name: 'Source', exact: true }).click();
+  await expect(diagram.locator('pre')).toBeVisible();
 });
-
-test('answers read again on focus: an open reader, the keyboard and an opened row stay as they are while the Area behind changes', async ({ page }) => {
+test('answers read again on focus: an open reader, the keyboard, an opened code block and the scroll stay as they are while the answer behind changes', async ({ page }) => {
   await stepIntoAnswer(page);
-  const control = rowControl(page, 'row:q:3');
-  await control.click();
-  await viewAtRest(page);
-  await expect(control).toHaveAttribute('aria-expanded', 'true');
-  const reading = node(page, 'qcard:explain/how-do-we-enforce-security.md#11').getByRole('button', { name: 'Read the diagram' });
+  await codeToggle(page, 5).click();
+  await expect(codeToggle(page, 5)).toHaveAttribute('aria-expanded', 'true');
+  const scroller = answerDoc(page);
+  await scroller.evaluate((el) => { el.scrollTop = 120; });
+  const scrolled = await scroller.evaluate((el) => el.scrollTop);
+  const reading = answerDoc(page).getByRole('button', { name: 'Read the file in the reader' });
   await reading.click();
   await expect(readerOf(page)).toBeVisible();
-  await expect(readerOf(page).getByRole('heading', { name: 'What you see' })).toBeVisible();
-  const scroller = readerOf(page).locator('.overflow-auto').first();
-  await scroller.evaluate((el) => { el.scrollTop += 40; });
-  const scrolled = await scroller.evaluate((el) => el.scrollTop);
 
   // The copy now matches, and a new answer has arrived
   const fixed = JSON.parse(JSON.stringify(SECURITY));
@@ -463,18 +412,14 @@ test('answers read again on focus: an open reader, the keyboard and an opened ro
   await expect.poll(() => reads).toBeGreaterThan(before);
   await page.waitForTimeout(400);
   await expect(readerOf(page)).toBeVisible();
-  await expect(readerOf(page).getByRole('heading', { name: 'What you see' })).toBeVisible();
-  expect(await scroller.evaluate((el) => el.scrollTop)).toBe(scrolled);
   await page.keyboard.press('Escape');
   await expect(readerOf(page)).toBeHidden();
-  // The keyboard is back on the card that was read, and the row is as it was left
+  // The keyboard is back on what opened the reader; the code block is still open, and the page where it was
   await expect(reading).toBeFocused();
-  await expect(control).toHaveAttribute('aria-expanded', 'true');
-  // The Area behind has caught up: the copy matches now
-  await rowControl(page, 'row:q:2').click();
-  await viewAtRest(page);
-  await expect(node(page, 'qcard:explain/how-do-we-enforce-security.md#5')).toContainText('Matches');
-  await expect(node(page, 'qcard:explain/how-do-we-enforce-security.md#5')).not.toContainText('Changed since');
+  await expect(codeToggle(page, 5)).toHaveAttribute('aria-expanded', 'true');
+  expect(await scroller.evaluate((el) => el.scrollTop)).toBe(scrolled);
+  // The answer has caught up: the copy matches now
+  await expect(codeToggle(page, 5)).not.toHaveAccessibleName(/Changed since/);
   // And the overview has the new answer first
   await board(page).getByRole('button', { name: 'Board ›' }).click();
   await viewAtRest(page);
@@ -482,7 +427,6 @@ test('answers read again on focus: an open reader, the keyboard and an opened ro
   expect(ids.indexOf('question:explain/brand-new.md')).toBeGreaterThan(-1);
   expect(ids.indexOf('question:explain/brand-new.md')).toBeLessThan(ids.indexOf(SECURITY_AREA));
 });
-
 test('the Board index lists answers under Questions in both modes, and in the 420 px pane', async ({ page }) => {
   await page.addInitScript(() => { if (window !== window.top) return; window.localStorage.setItem('contextspace_board_nav_open_v1', 'open'); });
   await page.goto('/#/workspaces/demo/board');
@@ -514,21 +458,20 @@ test('in the 420 px pane the answers are listed in the drawer and an answer fits
   const nav = page.getByRole('navigation', { name: 'Board index' });
   await expect(nav.getByRole('heading', { name: /Questions/ })).toBeVisible();
   await nav.getByRole('button', { name: /How do we enforce security in this project\?/ }).first().click();
-  await expect(board(page).locator('#board-area')).toBeVisible();
-  await viewAtRest(page);
-  const first = node(page, 'qcard:explain/how-do-we-enforce-security.md#1');
+  await expect(answerDoc(page)).toBeVisible();
+  const first = block(page, 1);
   await expect(first).toBeVisible();
+  // An opened code block scrolls inside itself, never the page
+  await codeToggle(page, 3).click();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  expect(await answerDoc(page).evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   const box = await first.boundingBox();
   expect(box!.x + box!.width).toBeLessThanOrEqual(420);
 });
-
-test('a refresh that turns "Changed since" into "Matches" keeps the compare view open, with focus inside it; Escape puts focus on the card', async ({ page }) => {
+test('a refresh that turns "Changed since" into "Matches" keeps the compare view open, with focus inside it; Escape puts focus on the code block', async ({ page }) => {
   await stepIntoAnswer(page);
-  await rowControl(page, 'row:q:2').click();
-  await viewAtRest(page);
-  const card = node(page, 'qcard:explain/how-do-we-enforce-security.md#5');
-  await card.getByRole('button', { name: /^Compare / }).click();
+  await codeToggle(page, 5).click();
+  await block(page, 5).getByRole('button', { name: 'Compare with the file now' }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
 
@@ -538,22 +481,19 @@ test('a refresh that turns "Changed since" into "Matches" keeps the compare view
   const before = reads;
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect.poll(() => reads).toBeGreaterThan(before);
-  await expect(card.getByRole('button', { name: /Matches/, includeHidden: true })).toHaveCount(1);
+  await expect(codeToggle(page, 5)).not.toHaveAccessibleName(/Changed since/);
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText('The copy matches the file again');
   await expect(dialog.getByRole('button', { name: 'Open the file' })).toBeVisible();
   expect(await dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true);
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
-  await expect(card.getByRole('button', { name: /Matches/ })).toBeFocused();
+  await expect(codeToggle(page, 5)).toBeFocused();
 });
-
-test('"Open the file" from a compare view that a refresh turned into "Matches": closing the Code window gives the keyboard back to the card', async ({ page }) => {
+test('"Open the file" from a compare view that a refresh turned into "Matches": closing the Code window gives the keyboard back to the code block', async ({ page }) => {
   await stepIntoAnswer(page);
-  await rowControl(page, 'row:q:2').click();
-  await viewAtRest(page);
-  const card = node(page, 'qcard:explain/how-do-we-enforce-security.md#5');
-  await card.getByRole('button', { name: /^Compare / }).click();
+  await codeToggle(page, 5).click();
+  await block(page, 5).getByRole('button', { name: 'Compare with the file now' }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
   const fixed = JSON.parse(JSON.stringify(SECURITY));
@@ -567,15 +507,12 @@ test('"Open the file" from a compare view that a refresh turned into "Matches": 
   await expect(codeWindow(page)).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(codeWindow(page)).toBeHidden();
-  await expect(card.getByRole('button', { name: /Matches/ })).toBeFocused();
+  await expect(codeToggle(page, 5)).toBeFocused();
 });
-
-test('a refresh that turns the card into "File gone" says so in the open compare view, and offers no file to open', async ({ page }) => {
+test('a refresh that turns the copy into "File gone" says so in the open compare view, and offers no file to open', async ({ page }) => {
   await stepIntoAnswer(page);
-  await rowControl(page, 'row:q:2').click();
-  await viewAtRest(page);
-  const card = node(page, 'qcard:explain/how-do-we-enforce-security.md#5');
-  await card.getByRole('button', { name: /^Compare / }).click();
+  await codeToggle(page, 5).click();
+  await block(page, 5).getByRole('button', { name: 'Compare with the file now' }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
   for (const [status, words] of [['gone', 'The file is gone'], ['unreadable', 'The file can no longer be read'], ['not-in-workspace', 'The file is no longer in this workspace']] as const) {
@@ -591,36 +528,30 @@ test('a refresh that turns the card into "File gone" says so in the open compare
     await expect(dialog.getByRole('button', { name: 'Close' }).first()).toBeVisible();
   }
 });
-
 test.describe('in a Split', () => {
   test.use({ viewport: { width: 1100, height: 700 } });
-  test('the code of the first part is on show without pressing anything, and a folded part says what its checks found', async ({ page }) => {
+  test('the answer reads as a page beside the chat: no folded rows, no counts, nothing cut off sideways', async ({ page }) => {
     await page.addInitScript(() => { if (window === window.top) localStorage.setItem('contextspace_chat_layout_v1', JSON.stringify({ hidden: false, percent: 50 })); });
     await page.goto('/#/workspaces/demo/board');
     await page.getByTestId('view-mode-split').click();
     await expect(page.getByTestId('view-mode-split')).toHaveAttribute('aria-pressed', 'true');
     await stepIntoArea(page, /How do we enforce security/);
-    // "In short" is never folded; the parts that do not fit are one line each, with their checks and their own words
-    await expect(node(page, 'qcard:explain/how-do-we-enforce-security.md#1')).toBeVisible();
+    await expect(answerDoc(page)).toBeVisible();
+    await expect(block(page, 1)).toBeVisible();
+    await expect(block(page, 2)).toContainText('The middleware runs first.');
     const area = board(page).locator('#board-area');
-    await expect(area).toContainText('4 cards · 1 changed since');
-    // "changed since" is in the warning colour on a folded line too, apart from the words around it
-    const fold = area.locator('.react-flow__node-fold', { hasText: '1 changed since' }).first();
-    const colour = (el: ReturnType<Page['locator']>) => el.evaluate((e) => getComputedStyle(e).color);
-    expect(await colour(fold.getByText(/1 changed since/))).not.toBe(await colour(fold.getByText(/secrets\.ts/)));
-    await expect(area).toContainText('The middleware runs first.');
-    await expect(area.locator('.react-flow__node-fold', { hasText: 'Sign-in is checked on every request' })).not.toContainText(/Sign-in is checked on every request.*Sign-in is checked on every request/);
-    // A shorter answer shows "In short" and its code together, without pressing anything
+    await expect(area.locator('.react-flow__node-fold')).toHaveCount(0);
+    await expect(area).not.toContainText(/\d+ cards ·/);
+    expect(await answerDoc(page).evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    // A shorter answer shows "In short" and its code together, without pressing anything to find it
     await board(page).getByRole('button', { name: 'Board ›' }).click();
     await stepIntoArea(page, /How are releases made/);
-    const code = node(page, 'qcard:explain/how-are-releases-made.md#2');
-    await expect(node(page, 'qcard:explain/how-are-releases-made.md#1')).toBeVisible();
+    const code = block(page, 2, 'how-are-releases-made');
+    await expect(block(page, 1, 'how-are-releases-made')).toBeVisible();
     await expect(code).toBeVisible();
-    await expect(code).toContainText('Matches');
     const view = page.viewportSize()!;
     const box = await code.boundingBox();
     expect(box!.y + box!.height).toBeLessThanOrEqual(view.height);
-    await expect(board(page).locator('#board-area button[data-row-control]', { hasText: /more/ })).toHaveCount(0);
   });
 });
 
@@ -857,12 +788,11 @@ test.describe('"1 question" among the buttons for what is new', () => {
 
 test('out-of-date answer refreshes live and returns focus to its title', async ({ page }) => {
   await stepIntoAnswer(page);
-  const area = board(page).locator('#board-area');
-  await expect(area.getByText('Out of date · 2 copies', { exact: true }).first()).toBeVisible();
-  const refresh = area.getByRole('button', { name: 'Refresh this answer' });
+  const line = answerDoc(page).getByText('1 part matches the code, 1 changed since', { exact: true });
+  await expect(line).toBeVisible();
+  const refresh = answerDoc(page).getByRole('button', { name: 'Refresh this answer' });
   await expect(refresh).toBeVisible();
   await refresh.focus();
-  answers = [OTHER];
   const matching = structuredClone(SECURITY);
   for (const part of matching.parts) for (const card of part.cards) {
     if (card.kind === 'code' && (card.check.status === 'changed' || card.check.status === 'gone')) card.check = { status: 'matches' };
@@ -872,9 +802,10 @@ test('out-of-date answer refreshes live and returns focus to its title', async (
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect.poll(() => reads).toBeGreaterThan(before);
   await expect(refresh).toHaveCount(0);
-  await expect(area.getByRole('heading', { name: SECURITY.question, exact: true })).toBeFocused();
+  await expect(line).toHaveCount(0);
+  await expect(answerDoc(page).getByRole('img', { name: 'Code changed since this was written' })).toHaveCount(0);
+  await expect(board(page).locator('#board-area').getByRole('heading', { name: SECURITY.question, exact: true })).toBeFocused();
 });
-
 test('answer news opens its Area and Escape returns to its line', async ({ page }) => {
   await page.route('**/api/workspace/demo/news', (route) => route.fulfill({ json: whatsNew({ empty: false, answers: { items: [{ path: SECURITY.path, question: SECURITY.question, change: 'out-of-date', copies: 2, at: minutesAgo(1) }], more: 0 } }) }));
   await page.goto('/#/workspaces/demo/board');
@@ -891,12 +822,11 @@ test('answer news opens its Area and Escape returns to its line', async ({ page 
 
 test('refresh shows the full request as a conversation draft', async ({ page }) => {
   await stepIntoAnswer(page);
-  await board(page).getByRole('button', { name: 'Refresh this answer' }).click();
+  await answerDoc(page).getByRole('button', { name: 'Refresh this answer' }).click();
   const request = 'Refresh the answer explain/how-do-we-enforce-security.md ("How do we enforce security in this project?"): these copies no longer match: NexusFlow/src/core/secrets.ts:3-4 (changed), NexusFlow/src/core/old.ts:1 (gone). Follow the contextspace-explain skill and run ctxspace explain until all copies match.';
   await expect(page.getByRole('textbox', { name: 'Draft for a new conversation' })).toHaveValue(`Regarding ${request}: `);
   await expect(page.locator('.xterm')).toHaveCount(0);
 });
-
 test('a matching answer has no refresh button', async ({ page }) => {
   answers = [OTHER];
   await stepIntoAnswer(page, /How are releases made/);
@@ -990,18 +920,19 @@ test('R2b Escape after the answer line vanished: where is focus, and does the po
 });
 
 
-test('answer header shows one freshness warning', async ({ page }) => {
+test('the answer header is its question alone: no copies counted, no second freshness warning', async ({ page }) => {
   await stepIntoAnswer(page);
   const header = board(page).locator('#board-area').getByRole('heading', { name: SECURITY.question }).locator('..');
-  expect((await header.innerText()).match(/Out of date · 2 copies/g)).toHaveLength(1);
+  await expect(header).not.toContainText(/Out of date|copies|code blocks|parts/);
+  await expect(header.getByRole('button', { name: 'Refresh this answer' })).toHaveCount(0);
+  expect((await board(page).locator('#board-area').innerText()).match(/changed since/g)).toHaveLength(1);
 });
-
-test('answer refresh control has readable text', async ({ page }) => {
+test('answer refresh control has readable text and room to press', async ({ page }) => {
   await stepIntoAnswer(page);
-  const refresh = board(page).getByRole('button', { name: 'Refresh this answer' });
+  const refresh = answerDoc(page).getByRole('button', { name: 'Refresh this answer' });
   expect(await refresh.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(12);
+  expect(await refresh.evaluate((el) => (el as HTMLElement).offsetHeight)).toBeGreaterThanOrEqual(24);
 });
-
 test('answer title stays in place and exposes the full question', async ({ page }) => {
   await stepIntoAnswer(page);
   const area = board(page).locator('#board-area');
@@ -1029,55 +960,47 @@ async function diagramAnswer(page: Page, source = DRAWN_SOURCE) {
     content: `# ${OTHER.question}\n\nWith one command.\n\n## Request path\n\n\`\`\`mermaid\n${source}\n\`\`\``,
   } }));
   await stepIntoAnswer(page, OTHER.question);
-  const row = rowControl(page, 'row:q:1');
-  if (await row.getAttribute('aria-expanded') !== 'true') await row.click();
-  await viewAtRest(page);
-  return board(page).locator('[data-answer-card="diagram"]');
+  await expect(answerDoc(page)).toBeVisible();
+  return answerDoc(page).locator('[data-answer-card="diagram"]');
+}
+/** Opens the whole answer file in the reader, from the opened answer. */
+async function readAnswer(page: Page) {
+  await answerDoc(page).getByRole('button', { name: 'Read the file in the reader' }).click();
+  await expect(readerOf(page)).toBeVisible();
 }
 const loaded = async (image: ReturnType<Page['locator']>) => {
   await expect(image).toBeVisible();
   await expect.poll(() => image.evaluate((el) => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
 };
 
-test('E4 drawn card fits its neighbours and opens the titled diagram and Source toggle', async ({ page }) => {
+test('E4 a diagram is drawn in its part, titled, with its Source toggle; the reader draws it too', async ({ page }) => {
   const card = await diagramAnswer(page);
-  await loaded(card.locator('img'));
-  await expect(card.locator('img')).toHaveAttribute('alt', '');
-  await expect(card.locator('pre')).toHaveCount(0);
-  await expect(card.locator('button')).toHaveCount(1);
-  const neighbour = board(page).locator('[data-answer-card="text"]').last();
-  expect((await card.boundingBox())!.height).toBe((await neighbour.boundingBox())!.height);
-  await card.getByRole('button', { name: 'Read the diagram' }).click();
-  const reader = readerOf(page);
-  await expect(reader.getByRole('heading', { name: 'Request path' })).toBeInViewport();
-  await loaded(reader.getByRole('img', { name: 'Security request path' }));
-  const toggle = reader.getByRole('button', { name: 'Source', exact: true });
+  await loaded(card.getByRole('img', { name: 'Security request path' }));
+  const toggle = card.getByRole('button', { name: 'Source', exact: true });
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   expect(await toggle.evaluate((el) => parseFloat(getComputedStyle(el).borderTopWidth))).toBeGreaterThanOrEqual(1);
   expect((await toggle.boundingBox())!.height).toBeGreaterThanOrEqual(24);
-  await expect(reader.locator('pre')).toHaveCount(0);
+  await expect(card.locator('pre')).toHaveCount(0);
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   await expect(toggle).toBeFocused();
-  await expect(reader.locator('pre')).toContainText(DRAWN_SOURCE);
-  await expect(reader.getByRole('button', { name: 'Copy code block' })).toBeVisible();
+  await expect(card.locator('pre')).toContainText(DRAWN_SOURCE);
+  await expect(card.getByRole('button', { name: 'Copy code block' })).toBeVisible();
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  await expect(reader.locator('pre')).toHaveCount(0);
+  await expect(card.locator('pre')).toHaveCount(0);
+  await readAnswer(page);
+  await loaded(readerOf(page).getByRole('img', { name: 'Security request path' }));
 });
-
 for (const source of ['flowchart TD\nA[Save (draft)] --> B[End]', 'notADiagram\nhello']) {
   test(`E4 broken diagram stays quiet with source: ${source.split('\n')[0]}`, async ({ page }) => {
     const card = await diagramAnswer(page, source);
-    await expect(card.getByRole('status')).toHaveText(source.startsWith('flowchart') ? "Can't draw this diagram · line 2" : "Can't draw this diagram");
-    await expect(card.locator('pre')).toContainText(source);
-    await expect(card.locator('img')).toHaveCount(0);
-    await card.getByRole('button', { name: 'Read the diagram' }).click();
-    await expect(readerOf(page).getByRole('status').filter({ hasText: "Can't draw this diagram" })).toHaveText(source.startsWith('flowchart')
+    await expect(card.getByRole('status').filter({ hasText: "Can't draw this diagram" })).toHaveText(source.startsWith('flowchart')
       ? "Can't draw this diagram: line 2 has a mistake"
       : "Can't draw this diagram: Mermaid does not know this kind of diagram");
-    await expect(readerOf(page).getByRole('button', { name: 'Ask the AI to fix it' })).toBeVisible();
-    await expect(readerOf(page).locator('pre')).toContainText(source);
+    await expect(card.getByRole('button', { name: 'Ask the AI to fix it' })).toBeVisible();
+    await expect(card.locator('pre')).toContainText(source);
+    await expect(card.locator('img')).toHaveCount(0);
     await expect(page.locator('svg[aria-roledescription="error"], .error-icon, .error-text, [data-diagram-render-host]')).toHaveCount(0);
   });
 }
@@ -1091,12 +1014,11 @@ click A href "javascript:window.e4Pwned=3"`;
   const card = await diagramAnswer(page, source);
   await expect(card).toContainText('It asks to load something from outside.');
   await expect(card.locator('img')).toHaveCount(0);
-  await card.getByRole('button', { name: 'Read the diagram' }).click();
-  await expect(readerOf(page)).toContainText('It asks to load something from outside.');
-  await expect(readerOf(page).locator('img')).toHaveCount(0);
+  await expect(card).toContainText('It asks to load something from outside.');
+  await expect(card.locator('img')).toHaveCount(0);
   expect(await page.evaluate(() => Reflect.get(window, 'e4Pwned'))).toBeUndefined();
   await expect(page.locator('img[src="x"], script:not([src]):has-text("e4Pwned"), a[href^="javascript:"], foreignObject, [data-diagram-render-host]')).toHaveCount(0);
-  await expect(readerOf(page).locator('pre')).toContainText(source);
+  await expect(card.locator('pre')).toContainText(source);
 });
 
 test('E4 hostile HTML labels remain inert even without a resource link', async ({ page }) => {
@@ -1105,12 +1027,10 @@ flowchart LR
 accTitle: Untrusted answer
 A["<img src=x onerror='window.e4Pwned=1'>"] --> B["<script>window.e4Pwned=2</script>"]`;
   const card = await diagramAnswer(page, source);
-  await loaded(card.locator('img'));
-  await card.getByRole('button', { name: 'Read the diagram' }).click();
-  await loaded(readerOf(page).getByRole('img', { name: 'Untrusted answer' }));
+  await loaded(card.getByRole('img', { name: 'Untrusted answer' }));
   expect(await page.evaluate(() => Reflect.get(window, 'e4Pwned'))).toBeUndefined();
   await expect(page.locator('img[src="x"], script:not([src]):has-text("e4Pwned"), a[href^="javascript:"], foreignObject, [data-diagram-render-host]')).toHaveCount(0);
-  const url = await readerOf(page).getByRole('img', { name: 'Untrusted answer' }).getAttribute('src');
+  const url = await card.getByRole('img', { name: 'Untrusted answer' }).getAttribute('src');
   expect(decodeURIComponent(url!)).not.toMatch(/<foreignObject/i);
 });
 
@@ -1122,20 +1042,19 @@ test('E4 theme redraws while the same-answer poll preserves image, Source, focus
   await page.evaluate(() => document.documentElement.classList.toggle('dark'));
   await expect(card.locator('img')).not.toHaveAttribute('src', first!);
   await loaded(card.locator('img'));
-  await card.getByRole('button', { name: 'Read the diagram' }).click();
-  const reader = readerOf(page);
+  const reader = card;
   await loaded(reader.getByRole('img', { name: 'Security request path' }));
   const toggle = reader.getByRole('button', { name: 'Source', exact: true });
   await toggle.click();
   const url = await reader.locator('img').getAttribute('src');
-  const scroll = await reader.locator('.overflow-auto').first().evaluate((el) => el.scrollTop);
+  const scroll = await answerDoc(page).evaluate((el) => el.scrollTop);
   const before = reads;
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect.poll(() => reads).toBeGreaterThan(before);
   await expect(reader.locator('img')).toHaveAttribute('src', url!);
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   await expect(toggle).toBeFocused();
-  expect(await reader.locator('.overflow-auto').first().evaluate((el) => el.scrollTop)).toBe(scroll);
+  expect(await answerDoc(page).evaluate((el) => el.scrollTop)).toBe(scroll);
 });
 
 test('E4 fix1 Mermaid diagnostic goes to the terminal without submitting and focus returns to Fix', async ({ page }) => {
@@ -1152,10 +1071,7 @@ test('E4 fix1 Mermaid diagnostic goes to the terminal without submitting and foc
     });
   });
   const card = await diagramAnswer(page, 'flowchart TD\nA[Save (draft)] --> B[End]');
-  await expect(card.getByRole('status')).toHaveText("Can't draw this diagram · line 2");
-  await expect(card.locator('button')).toHaveCount(1);
-  await card.getByRole('button', { name: 'Read the diagram' }).click();
-  const reader = readerOf(page);
+  const reader = card;
   const diagnostic = reader.locator('[data-diagram-error]');
   await expect(diagnostic).toHaveText("Can't draw this diagram: line 2 has a mistake");
   await expect(reader.locator('[data-diagram-error-line]')).toHaveText('A[Save (draft)] --> B[End]');
@@ -1196,8 +1112,7 @@ test('Board Fix keeps focus while the chat draft and delayed agent choices arriv
 
   try {
     const card = await diagramAnswer(page, 'flowchart TD\nA[Save (draft)] --> B[End]');
-    await card.getByRole('button', { name: 'Read the diagram' }).click();
-    const fix = readerOf(page).getByRole('button', { name: 'Ask the AI to fix it' });
+    const fix = card.getByRole('button', { name: 'Ask the AI to fix it' });
     await fix.click();
     const conversation = page.getByRole('region', { name: 'Conversation', exact: true });
     await expect(conversation).toBeVisible();
@@ -1223,14 +1138,14 @@ test('Board Fix keeps focus while the chat draft and delayed agent choices arriv
 test('E4 fix1 a broken diagram in another document has no repair button', async ({ page }) => {
   const broken = 'flowchart TD\nA[Save (draft)] --> B[End]';
   await routeWorkspaceDocumentReferences(page, () => [OTHER.path, 'docs/diagram.md'], workspace.workspacePath);
-  const card = await diagramAnswer(page, broken);
+  await diagramAnswer(page, broken);
   await page.route('**/api/workspace/demo/documents/preview?*', (route) => {
     const name = new URL(route.request().url()).searchParams.get('name')!;
     return route.fulfill({ json: { name, kind: 'markdown', content: name === OTHER.path
       ? ['# ' + OTHER.question, '', '## Request path', '', '[Other notes](../docs/diagram.md)', '', '```mermaid', broken, '```'].join(String.fromCharCode(10))
       : ['# Other notes', '', '```mermaid', broken, '```'].join(String.fromCharCode(10)) } });
   });
-  await card.getByRole('button', { name: 'Read the diagram' }).click();
+  await readAnswer(page);
   const reader = readerOf(page);
   await expect(reader.getByRole('button', { name: 'Ask the AI to fix it' })).toBeVisible();
   await reader.getByRole('link', { name: 'Other notes', exact: true }).click();
@@ -1241,46 +1156,28 @@ test('E4 fix1 a broken diagram in another document has no repair button', async 
 });
 
 
-test('E4 fix2 a large card diagram stays readable and cropped', async ({ page }) => {
+test('E4 fix2 a tall diagram in the document is whole and readable, never cut or wider than the page', async ({ page }) => {
   const large = 'flowchart TD\naccTitle: Long flow\n' + Array.from({ length: 8 }, (_, i) => `N${i}["Step ${i}"]`).join('\n')
     + '\n' + Array.from({ length: 7 }, (_, i) => `N${i} --> N${i + 1}`).join('\n');
   const card = await diagramAnswer(page, large);
-  const image = card.locator('img');
+  const image = card.getByRole('img', { name: 'Long flow' });
   await loaded(image);
-  await expect.poll(() => image.evaluate((el) => el.getBoundingClientRect().height / (el as HTMLImageElement).naturalHeight)).toBeGreaterThanOrEqual(0.7499);
-  expect(await image.evaluate((el) => el.getBoundingClientRect().width / (el as HTMLImageElement).naturalWidth)).toBeGreaterThanOrEqual(0.7499);
-  const box = card.locator('[data-diagram-viewport]');
-  const bounds = (await box.boundingBox())!;
-  const drawn = (await image.boundingBox())!;
-  expect(Math.abs(drawn.x - bounds.x)).toBeLessThan(1);
-  expect(Math.abs(drawn.y - bounds.y)).toBeLessThan(1);
-  await expect(card.locator('[data-diagram-fade="bottom"]')).toBeVisible();
-  await expect(card.locator('button')).toHaveCount(1);
+  await expect.poll(() => image.evaluate((el) => el.getBoundingClientRect().width / (el as HTMLImageElement).naturalWidth)).toBeGreaterThanOrEqual(0.7499);
+  expect(await image.evaluate((el) => el.getBoundingClientRect().height / (el as HTMLImageElement).naturalHeight)).toBeGreaterThanOrEqual(0.7499);
+  await expect(card.locator('[data-diagram-fade="bottom"]')).toHaveCount(0);
   expect(await noSideways(page)).toBe(true);
-
+  expect(await answerDoc(page).evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
 });
-
-test('E4 fix2 a small card diagram stays whole without upscaling', async ({ page }) => {
-  // The Board width this was written for, beside the old 64 px rail: at 1280 px the Board's resting zoom now cuts this
-  // small card at the 75% floor (design/plans/fine-tuning.md, answer cards).
-  await page.setViewportSize({ width: 1216, height: 720 });
+test('E4 fix2 a small diagram in the document stays at its own size', async ({ page }) => {
   const small = 'flowchart LR\naccTitle: Small flow\nA["A"] --> B["B"]';
-  const smallCard = await diagramAnswer(page, small);
-  const smallImage = smallCard.locator('img');
-  await loaded(smallImage);
-  await expect(smallCard.locator('[data-diagram-fade]')).toHaveCount(0);
-  const smallBox = (await smallCard.locator('[data-diagram-viewport]').boundingBox())!;
-  const whole = (await smallImage.boundingBox())!;
-  const natural = await smallImage.evaluate((el) => ({ width: (el as HTMLImageElement).naturalWidth, height: (el as HTMLImageElement).naturalHeight }));
-  expect(whole.width / natural.width).toBeGreaterThanOrEqual(0.7499);
-  expect(whole.width / natural.width).toBeLessThanOrEqual(1.0001);
-  expect(whole.height / natural.height).toBeLessThanOrEqual(1.0001);
-  expect(whole.x).toBeGreaterThanOrEqual(smallBox.x - 1);
-  expect(whole.y).toBeGreaterThanOrEqual(smallBox.y - 1);
-  expect(whole.x + whole.width).toBeLessThanOrEqual(smallBox.x + smallBox.width + 1);
-  expect(whole.y + whole.height).toBeLessThanOrEqual(smallBox.y + smallBox.height + 1);
+  const card = await diagramAnswer(page, small);
+  const image = card.getByRole('img', { name: 'Small flow' });
+  await loaded(image);
+  await expect(card.locator('[data-diagram-fade]')).toHaveCount(0);
+  const drawn = (await image.boundingBox())!;
+  const natural = await image.evaluate((el) => (el as HTMLImageElement).naturalWidth);
+  expect(Math.abs(drawn.width - natural)).toBeLessThan(1);
 });
-
 const RESOURCE_SOURCES = [
   ['img metadata', 'flowchart TD\nA@{ img: "https://example.invalid/e4-review-canary", h: 40, w: 40 }'],
   ['classDef URL', 'flowchart TD\nA["A"]\nclassDef x fill:url(https://example.invalid/e4-review-canary)\nclass A x'],
@@ -1309,12 +1206,10 @@ for (const [name, source] of RESOURCE_SOURCES) {
   test(`E4 fix3 never requests an outside resource while drawing: ${name}`, async ({ page }) => {
     const observed = await watchDiagramRequests(page);
     const card = await diagramAnswer(page, source);
-    await expect(card.getByRole('status')).toHaveText("Can't draw this diagram");
+    await expect(card.getByRole('status').filter({ hasText: "Can't draw this diagram" })).toBeVisible();
     await expect(card).toContainText('It asks to load something from outside.');
     await expect(card.locator('img')).toHaveCount(0);
-    await card.getByRole('button', { name: 'Read the diagram' }).click();
-    await expect(readerOf(page)).toContainText('It asks to load something from outside.');
-    await expect(readerOf(page).locator('pre')).toContainText(source);
+    await expect(card.locator('pre')).toContainText(source);
     expect(observed.requests).toEqual([]);
     expect(observed.routed).toEqual([]);
   });
@@ -1356,8 +1251,8 @@ test('E4 fix3 the opaque renderer CSP blocks network independently of the source
   }
   expect(observed.finished).toEqual([]);
   expect(observed.routed).toEqual([]);
-  // More diagrams reuse that one frame; it is not a focus/key target inside any card.
-  await card.getByRole('button', { name: 'Read the diagram' }).click();
+  // More diagrams reuse that one frame; it is not a focus/key target anywhere.
+  await readAnswer(page);
   await loaded(readerOf(page).getByRole('img', { name: 'Security request path' }));
   await expect(iframe).toHaveCount(1);
   expect(pageErrors).toEqual([]);
@@ -1386,7 +1281,7 @@ test('D2 wide sequence diagram scrolls at readable scale in 1280x800 Split and k
   const card = await diagramAnswer(page, WIDE_SEQUENCE_SOURCE);
   await page.getByTestId('view-mode-split').click();
   await loaded(card.locator('img'));
-  await card.getByRole('button', { name: 'Read the diagram' }).click();
+  await readAnswer(page);
   const reader = readerOf(page);
   const image = reader.locator('img');
   await loaded(image);
@@ -1433,9 +1328,9 @@ test('D2 wide sequence diagram scrolls at readable scale in 1280x800 Split and k
 });
 
 test('D2 wide sequence diagram refits in 1440x900 full screen with no fade or line, and omits full screen text when narrow fullscreen', async ({ page }) => {
-  const card = await diagramAnswer(page, WIDE_SEQUENCE_SOURCE);
+  await diagramAnswer(page, WIDE_SEQUENCE_SOURCE);
   await page.getByTestId('view-mode-split').click();
-  await card.getByRole('button', { name: 'Read the diagram' }).click();
+  await readAnswer(page);
   const reader = readerOf(page);
   const image = reader.locator('img');
   await loaded(image);
@@ -1492,9 +1387,9 @@ test('D2 wide sequence diagram refits in 1440x900 full screen with no fade or li
 
 test('D2 small flowchart stays unchanged at natural size with no fade and no line', async ({ page }) => {
   const small = 'flowchart TD\naccTitle: Small flow\nA["A"] --> B["B"]';
-  const card = await diagramAnswer(page, small);
+  await diagramAnswer(page, small);
   await page.getByTestId('view-mode-split').click();
-  await card.getByRole('button', { name: 'Read the diagram' }).click();
+  await readAnswer(page);
   const reader = readerOf(page);
   const image = reader.getByRole('img', { name: 'Small flow' });
   await loaded(image);
@@ -1563,9 +1458,9 @@ async function measureSmallestSvgLabel(image: ReturnType<Page['locator']>) {
 
 test('D2 gantt chart scales up 1.2x so smallest labels measure at least 12 px on screen', async ({ page }) => {
   const ganttSource = 'gantt\n  title Long Delivery Plan\n  section Phase 1\n  Design :a1, 2026-01-01, 10d\n  Implement :after a1, 20d\n  Verify :20d';
-  const card = await diagramAnswer(page, ganttSource);
+  await diagramAnswer(page, ganttSource);
   await page.getByTestId('view-mode-split').click();
-  await card.getByRole('button', { name: 'Read the diagram' }).click();
+  await readAnswer(page);
   const reader = readerOf(page);
   const image = reader.locator('img');
   await loaded(image);
@@ -1580,9 +1475,9 @@ test('D2 gantt chart scales up 1.2x so smallest labels measure at least 12 px on
 
 test('D2 flowchart classDef 75% scales up so smallest label measures at least 12 px on screen', async ({ page }) => {
   const pctSource = 'flowchart LR\n  A[Alpha] --> B[Beta]\n  C[Gamma] --> D[Delta]\n  classDef small font-size:75%\n  class A small';
-  const card = await diagramAnswer(page, pctSource);
+  await diagramAnswer(page, pctSource);
   await page.getByTestId('view-mode-split').click();
-  await card.getByRole('button', { name: 'Read the diagram' }).click();
+  await readAnswer(page);
   const reader = readerOf(page);
   const image = reader.locator('img');
   await loaded(image);

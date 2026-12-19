@@ -110,7 +110,7 @@ export async function routePictures(page: Page) {
 export const workspaceNav = (page: Page) => page.getByRole('navigation', { name: 'This work', exact: true });
 export const board = (page: Page) => page.getByRole('region', { name: 'Board', exact: true });
 /** A node of the Board by its id: on a canvas, or a card (or heading) on the page of an Area's story. */
-export const node = (page: Page, id: string) => board(page).locator(`.react-flow:not([inert] *) .react-flow__node[data-id="${id}"], [data-area-story]:not([inert] *) [data-board-node][data-id="${id}"]`);
+export const node = (page: Page, id: string) => board(page).locator(`.react-flow:not([inert] *) .react-flow__node[data-id="${id}"], [data-area-story]:not([inert] *) [data-board-node][data-id="${id}"], [data-answer-document]:not([inert] *) [data-board-node][data-id="${id}"]`);
 
 export async function stepIntoArea(page: Page, name: string | RegExp = /Reports export to CSV/, options: { allowLoading?: boolean } = {}) {
   await viewAtRest(page, options);
