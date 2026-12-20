@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chooseMergeMethod, parseUnifiedDiff, plainCommentBody, toPullRequestView, unquoteGitPath, type GqlPullRequest } from './pull-request-view.js';
+import { chooseMergeMethod, mergeRefusal, parseUnifiedDiff, plainCommentBody, toPullRequestView, unquoteGitPath, type GqlPullRequest } from './pull-request-view.js';
 
 const DIFF = [
   'diff --git a/src/a.ts b/src/a.ts',
@@ -191,5 +191,42 @@ describe('chooseMergeMethod', () => {
     expect(chooseMergeMethod({ viewerDefaultMergeMethod: 'REBASE', mergeCommitAllowed: true, rebaseMergeAllowed: false })).toBe('merge');
     expect(chooseMergeMethod({ mergeCommitAllowed: false, squashMergeAllowed: true })).toBe('squash');
     expect(chooseMergeMethod(null)).toBe('merge');
+  });
+});
+
+describe('mergeRefusal', () => {
+  const sha = 'a'.repeat(40);
+  const shown = { hostRepo: 'antan87/Context-Space', base: 'main', headSha: sha };
+  const facts = (pr: Partial<NonNullable<Parameters<typeof mergeRefusal>[4]['pullRequest']>> = {}, queue = false) => ({
+    mergeQueue: queue ? { id: 'q' } : null,
+    pullRequest: { state: 'OPEN', headRefName: 'feat/pr-view', headRefOid: sha, baseRefName: 'main', isCrossRepository: false, headRepository: { nameWithOwner: 'antan87/Context-Space' }, ...pr },
+  });
+  const refuse = (f: ReturnType<typeof facts>, branch: string | null = 'feat/pr-view', host = 'antan87/Context-Space') => mergeRefusal(569, branch, host, shown, f);
+
+  it('lets the pull request that was shown and confirmed through', () => {
+    expect(refuse(facts())).toBeNull();
+    expect(mergeRefusal(569, 'feat/pr-view', 'ANTAN87/context-space', shown, facts())).toBeNull();
+  });
+
+  it('stops it when anything the person confirmed has changed', () => {
+    expect(refuse(facts({ headRefOid: 'b'.repeat(40) }))).toBe('#569 has new commits since you looked. Read it again before merging.');
+    expect(refuse(facts({ baseRefName: 'release' }))).toBe('#569 now goes into release, not main. Read it again before merging.');
+    expect(refuse(facts(), 'feat/pr-view', 'someone/fork')).toBe('This repository’s remote is now someone/fork, not antan87/Context-Space. Read it again before merging.');
+    expect(refuse(facts({ state: 'MERGED' }))).toBe('#569 is merged already.');
+  });
+
+  it('merges only a pull request of this work’s own branch, from this repository', () => {
+    const notOurs = '#569 is not a pull request of this work’s branch, so it is not merged from here.';
+    expect(refuse(facts({ headRefName: 'other' }))).toBe(notOurs);
+    expect(refuse(facts({ isCrossRepository: true, headRepository: { nameWithOwner: 'someone/Context-Space' } }))).toBe(notOurs);
+    expect(refuse(facts(), null)).toBe(notOurs);
+  });
+
+  it('leaves a base with a merge queue to GitHub', () => {
+    expect(refuse(facts({}, true))).toBe('main uses a merge queue, so #569 is merged on GitHub.');
+  });
+
+  it('says when there is no such pull request', () => {
+    expect(refuse({ mergeQueue: null, pullRequest: null })).toBe('antan87/Context-Space has no pull request #569.');
   });
 });

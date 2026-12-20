@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { askAboutText, countChecks, waitsFor, type PullRequestThread, type PullRequestView } from './pullRequests.js';
+import { askAboutText, countChecks, mergeTargetOf, sameMergeTarget, waitsFor, type PullRequestThread, type PullRequestView } from './pullRequests.js';
 
 const thread = (body: string, line: number | null = 172): PullRequestThread => ({
   path: 'gui/src/features/board/AnswerDocument.tsx', line, side: 'RIGHT', resolved: false, outdated: false,
@@ -32,5 +32,16 @@ describe('waitsFor', () => {
     expect(waitsFor({ ...pr, state: 'MERGED' }, countChecks([]))).toBe('');
     expect(waitsFor({ ...pr, checksMore: 3, checks: [{ group: 'CI', name: 'a', state: 'success' }] }, countChecks([{ group: 'CI', name: 'a', state: 'success' }])))
       .toBe('GitHub sent 1 of 4 checks; the rest are on GitHub.');
+  });
+});
+
+describe('sameMergeTarget', () => {
+  const target = { repo: 'NexusFlow', hostRepo: 'antan87/Context-Space', number: 569, headSha: 'a'.repeat(40), base: 'main', mergeMethod: 'merge' as const };
+  it('matches only when everything confirmed is the same', () => {
+    expect(sameMergeTarget(null, target)).toBe(false);
+    expect(sameMergeTarget(mergeTargetOf({ ...target, title: 'x' } as typeof target), target)).toBe(true);
+    for (const change of [{ headSha: 'b'.repeat(40) }, { base: 'release' }, { number: 570 }, { hostRepo: 'someone/fork' }, { repo: 'other' }, { mergeMethod: 'squash' as const }]) {
+      expect(sameMergeTarget(target, { ...target, ...change })).toBe(false);
+    }
   });
 });

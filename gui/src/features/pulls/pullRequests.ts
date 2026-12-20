@@ -131,13 +131,23 @@ export function openThreads(pr: PullRequestView): number {
  * Merge now: GitHub merges only while the head is still the commit shown (a push in between makes it refuse). Afterwards
  * the pull request is read again, merged or not.
  */
+/** What a merge confirmation stands for: if any of it changes, the person is asked again. */
+export type MergeTarget = Pick<PullRequestView, 'repo' | 'hostRepo' | 'number' | 'headSha' | 'base' | 'mergeMethod'>;
+
+export const mergeTargetOf = ({ repo, hostRepo, number, headSha, base, mergeMethod }: MergeTarget): MergeTarget =>
+  ({ repo, hostRepo, number, headSha, base, mergeMethod });
+
+export const sameMergeTarget = (a: MergeTarget | null, b: MergeTarget) =>
+  a !== null && a.repo === b.repo && a.hostRepo === b.hostRepo && a.number === b.number && a.headSha === b.headSha && a.base === b.base && a.mergeMethod === b.mergeMethod;
+
 export function useMergePullRequest(workspace: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (pr: Pick<PullRequestView, 'repo' | 'number' | 'headSha' | 'mergeMethod'>) =>
-      apiFetch<{ merged: true }>(`${base(workspace)}/${encodeURIComponent(pr.repo)}/${pr.number}/merge`, {
+    // Only what was confirmed is sent; the server asks GitHub again and refuses if any of it changed.
+    mutationFn: (target: MergeTarget) =>
+      apiFetch<{ merged: true }>(`${base(workspace)}/${encodeURIComponent(target.repo)}/${target.number}/merge`, {
         method: 'POST',
-        body: JSON.stringify({ headSha: pr.headSha, method: pr.mergeMethod }),
+        body: JSON.stringify({ headSha: target.headSha, method: target.mergeMethod, base: target.base, hostRepo: target.hostRepo }),
       }),
     onSettled: () => queryClient.invalidateQueries({ queryKey: pullRequestsKey(workspace) }),
   });

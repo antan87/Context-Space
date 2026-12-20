@@ -33,14 +33,9 @@ describe('listPullRequests', () => {
     await expect(listPullRequests('/ws')).rejects.toThrow('EACCES');
   });
 
-  it('merges only a pull request of the branch', async () => {
-    branch.prs = [{ number: 562, title: 'Answer page', state: 'OPEN', url: 'u' }];
-    await expect(mergePullRequest('/ws', 'NexusFlow', 999, 'a'.repeat(40), 'merge')).rejects.toMatchObject({
-      message: '#999 is not a pull request of this work’s branch, so it is not merged from here.', status: 400,
-    });
-    branch.prs = [];
-    branch.pending = true;
-    await expect(mergePullRequest('/ws', 'NexusFlow', 562, 'a'.repeat(40), 'merge')).rejects.toMatchObject({ status: 502 });
+  it('does not take a failed read of the workspace’s repositories for a missing repository when merging', async () => {
+    manifest.broken = true;
+    await expect(mergePullRequest('/ws', 'NexusFlow', 562, { hostRepo: 'o/r', base: 'main', headSha: 'a'.repeat(40) }, 'merge')).rejects.toThrow('EACCES');
   });
 
   it('lists the branch’s pull requests', async () => {

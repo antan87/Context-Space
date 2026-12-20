@@ -11,9 +11,10 @@ import { IconButton, Spinner } from '../../design/index.js';
 import { cn } from '../../lib/utils.js';
 import { whenText } from '../plan/planView.js';
 import {
-  askAboutText, countChecks, openThreads, readPullRequestsAgain, useMergePullRequest, usePullRequest, usePullRequests, waitsFor,
+  askAboutText, countChecks, mergeTargetOf, openThreads, readPullRequestsAgain, sameMergeTarget, useMergePullRequest, usePullRequest, usePullRequests, waitsFor,
   type CheckState, type DiffLine, type PullRequestCheck, type PullRequestFile, type PullRequestListItem,
   type PullRequestThread, type PullRequestView,
+  type MergeTarget,
 } from './pullRequests.js';
 
 type Tab = 'code' | 'comments' | 'checks';
@@ -28,7 +29,8 @@ const prKey = (pr: Pick<PullRequestListItem, 'repo' | 'number'>) => `${pr.repo}#
 /** Puts text into the chat's draft and shows the chat. */
 type Ask = (text: string) => void;
 
-export function PullRequestsView({ workspaceId, active, onAsk }: { workspaceId: string; active: boolean; onAsk?: Ask }) {
+/** `canMerge` is false for archived work: nothing is merged from it. */
+export function PullRequestsView({ workspaceId, active, onAsk, canMerge = true }: { workspaceId: string; active: boolean; onAsk?: Ask; canMerge?: boolean }) {
   const list = usePullRequests(workspaceId, active);
   const queryClient = useQueryClient();
   const [chosen, setChosen] = useState<string | null>(null);
@@ -66,7 +68,7 @@ export function PullRequestsView({ workspaceId, active, onAsk }: { workspaceId: 
       )}
       {view.isPending ? <Loading text={`Reading #${current.number} from GitHub`} />
         : view.isError ? <Problem text={view.error.message} onRetry={() => void view.refetch()} />
-          : <PullRequest workspaceId={workspaceId} pr={view.data} refreshing={view.isFetching} onRefresh={() => { refresh(); void view.refetch(); }} onAsk={onAsk} />}
+          : <PullRequest workspaceId={workspaceId} pr={view.data} refreshing={view.isFetching} onRefresh={() => { refresh(); void view.refetch(); }} onAsk={onAsk} canMerge={canMerge} />}
     </div>
   );
 }
@@ -84,7 +86,7 @@ function Problem({ text, onRetry }: { text: string; onRetry: () => void }) {
   );
 }
 
-function PullRequest({ workspaceId, pr, refreshing, onRefresh, onAsk }: { workspaceId: string; pr: PullRequestView; refreshing: boolean; onRefresh: () => void; onAsk?: Ask }) {
+function PullRequest({ workspaceId, pr, refreshing, onRefresh, onAsk, canMerge }: { workspaceId: string; pr: PullRequestView; refreshing: boolean; onRefresh: () => void; onAsk?: Ask; canMerge: boolean }) {
   const [tab, setTab] = useState<Tab>('code');
   const [file, setFile] = useState<string | null>(null);
   const [spot, setSpot] = useState<Spot>(null);
@@ -123,7 +125,7 @@ function PullRequest({ workspaceId, pr, refreshing, onRefresh, onAsk }: { worksp
         </p>
       </header>
 
-      <Status workspaceId={workspaceId} pr={pr} counts={counts} open={open} />
+      <Status workspaceId={workspaceId} pr={pr} counts={counts} open={open} canMerge={canMerge} />
 
       <div role="tablist" aria-label="Pull request" className="flex gap-1 border-b border-border">
         {tabs.map(([id, label]) => (
@@ -146,7 +148,7 @@ function Count({ icon, n, words }: { icon: ReactNode; n: number; words: string }
   return <span className="inline-flex items-center gap-1" title={`${n} ${words}`}>{icon}<span>{n}</span><span className="sr-only"> {words}</span></span>;
 }
 
-function Status({ workspaceId, pr, counts, open }: { workspaceId: string; pr: PullRequestView; counts: ReturnType<typeof countChecks>; open: number }) {
+function Status({ workspaceId, pr, counts, open, canMerge }: { workspaceId: string; pr: PullRequestView; counts: ReturnType<typeof countChecks>; open: number; canMerge: boolean }) {
   const box = 'flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1 rounded-md bg-muted/60 px-3 py-1 text-sm';
   if (pr.state === 'MERGED') {
     return (
@@ -170,7 +172,7 @@ function Status({ workspaceId, pr, counts, open }: { workspaceId: string; pr: Pu
           ? <Count icon={<MessageSquare className="size-4 text-muted-foreground" aria-hidden="true" />} n={threads} words={`comments read, none open; ${pr.threadsMore} more on GitHub`} />
           : <Count icon={<MessageSquare className="size-4 text-muted-foreground" aria-hidden="true" />} n={threads} words={threads === 1 ? 'comment, resolved' : 'comments, all resolved'} />)}
       <span className="min-w-0 flex-1 text-xs text-muted-foreground">{waits}</span>
-      <MergeNow workspaceId={workspaceId} pr={pr} />
+      {canMerge && <MergeNow workspaceId={workspaceId} pr={pr} />}
     </div>
   );
 }
@@ -178,7 +180,10 @@ function Status({ workspaceId, pr, counts, open }: { workspaceId: string; pr: Pu
 /** Merge now: an icon, then one more press to say yes. Not offered for a draft or a pull request with conflicts. */
 function MergeNow({ workspaceId, pr }: { workspaceId: string; pr: PullRequestView }) {
   const merge = useMergePullRequest(workspaceId);
-  const [asking, setAsking] = useState(false);
+  // The confirmation holds what it was asked for. When a refresh brings a new head, base or pull request, it no longer
+  // matches and the person is asked again; Yes sends only what was confirmed.
+  const [asked, setAsked] = useState<MergeTarget | null>(null);
+  const asking = sameMergeTarget(asked, pr);
   const yes = useRef<HTMLButtonElement>(null);
   useEffect(() => { if (asking) yes.current?.focus(); }, [asking]);
   if (pr.draft || pr.mergeable === 'CONFLICTING' || pr.mergeState === 'DIRTY') return null;
@@ -189,9 +194,9 @@ function MergeNow({ workspaceId, pr }: { workspaceId: string; pr: PullRequestVie
       {merge.isError && !asking && <span role="alert" className="mr-1 max-w-[28ch] truncate text-xs text-destructive" title={merge.error.message}>{merge.error.message}</span>}
       {asking ? <>
         <span className="mr-1 text-xs text-foreground">Merge {into}?</span>
-        <IconButton ref={yes} variant="outline" label={`Yes, merge ${into}`} icon={<Check />} onClick={() => { setAsking(false); merge.mutate(pr); }} />
-        <IconButton label="Don’t merge" icon={<X />} onClick={() => setAsking(false)} />
-      </> : <IconButton variant="outline" label={`Merge ${into}`} icon={<GitMerge />} onClick={() => { merge.reset(); setAsking(true); }} />}
+        <IconButton ref={yes} variant="outline" label={`Yes, merge ${into}`} icon={<Check />} onClick={() => { if (asked) merge.mutate(asked); setAsked(null); }} />
+        <IconButton label="Don’t merge" icon={<X />} onClick={() => setAsked(null)} />
+      </> : <IconButton variant="outline" label={`Merge ${into}`} icon={<GitMerge />} onClick={() => { merge.reset(); setAsked(mergeTargetOf(pr)); }} />}
     </span>
   );
 }

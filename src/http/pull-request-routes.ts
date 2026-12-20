@@ -42,7 +42,9 @@ export function registerPullRequestRoutes(app: Hono, resolveWorkspace: (id: stri
     const body = z.object({
       headSha: z.string().regex(/^[0-9a-f]{40}$/, 'Give the full commit id of the head that was shown.'),
       method: z.enum(['merge', 'squash', 'rebase']),
+      base: z.string().min(1).max(255),
+      hostRepo: z.string().regex(/^[\w.-]+\/[\w.-]+$/, 'Give the GitHub repository that was shown, as owner/name.'),
     }).strict().parse(await c.req.json());
-    return mergePullRequest(root, repo, number, body.headSha, body.method);
+    return mergePullRequest(root, repo, number, { hostRepo: body.hostRepo, base: body.base, headSha: body.headSha }, body.method);
   }));
 }

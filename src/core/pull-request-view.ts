@@ -486,16 +486,17 @@ async function diffAt(repoPath: string, hostRepo: string, number: number, base: 
 }
 
 /** The GitHub repository (owner/name) of a workspace repository, and its folder. */
-async function githubRepo(workspacePath: string, repoName: string, waitMs = 0): Promise<{ path: string; hostRepo: string; branchPrs: number[]; pending: boolean }> {
+async function githubRepo(workspacePath: string, repoName: string): Promise<{ path: string; hostRepo: string; branch: string | null; archived: boolean }> {
+  // A workspace whose repositories cannot be read is an error, not a missing repository.
   const [repos, feature] = await Promise.all([
-    getWorkspaceRepoPaths(workspacePath).catch(() => []),
+    getWorkspaceRepoPaths(workspacePath),
     loadFeatureConfig(workspacePath).catch(() => null),
   ]);
   const repo = repos.find((r) => r.name === repoName);
   if (!repo) throw new PullRequestViewError(`This workspace has no repository called ${repoName}.`, 404);
-  const ctx = await resolveRepoBranchContext(repo.path, repo.name, feature, false, waitMs);
+  const ctx = await resolveRepoBranchContext(repo.path, repo.name, feature, false, 0);
   if (!ctx.remoteRepo || ctx.remoteKind !== 'github') throw new PullRequestViewError('Only GitHub pull requests show here for now.');
-  return { path: repo.path, hostRepo: ctx.remoteRepo, branchPrs: ctx.sortedPrs.map((p) => p.number), pending: ctx.prsPending };
+  return { path: repo.path, hostRepo: ctx.remoteRepo, branch: ctx.branch, archived: Boolean(feature?.archivedAt) };
 }
 
 /**
@@ -503,12 +504,63 @@ async function githubRepo(workspacePath: string, repoName: string, waitMs = 0): 
  * a push in between makes GitHub refuse, so nothing unseen is merged. GitHub's own rules (required checks and reviews)
  * still apply, and its refusal is passed on.
  */
-export async function mergePullRequest(workspacePath: string, repoName: string, number: number, headSha: string, method: MergeMethod): Promise<{ merged: true }> {
-  const { path: repoPath, hostRepo, branchPrs, pending } = await githubRepo(workspacePath, repoName, LIST_WAIT_MS);
-  // Only a pull request of this work's branch, as the view lists them, is merged from here.
-  if (!branchPrs.includes(number)) {
-    throw new PullRequestViewError(pending ? 'GitHub is still saying which pull requests this branch has. Try again in a moment.' : `#${number} is not a pull request of this work’s branch, so it is not merged from here.`, pending ? 502 : 400);
+/** What the person saw and confirmed: a merge goes ahead only while GitHub still says the same. */
+export interface MergeTarget { hostRepo: string; base: string; headSha: string }
+
+/** The facts GitHub gives just before a merge. */
+export interface GqlMergeFacts {
+  mergeQueue: { id: string } | null;
+  pullRequest: { state: string; headRefName: string; headRefOid: string; baseRefName: string; isCrossRepository: boolean; headRepository: { nameWithOwner: string } | null } | null;
+}
+
+/**
+ * Why this merge must not go ahead, or null. The pull request must be the one confirmed (same GitHub repository, base
+ * and head commit), come from this work's own branch in that repository, be open, and its base must not use a merge
+ * queue (there `gh pr merge` turns on auto-merge instead of merging now).
+ */
+export function mergeRefusal(number: number, branch: string | null, hostRepo: string, shown: MergeTarget, facts: GqlMergeFacts): string | null {
+  const pr = facts.pullRequest;
+  if (hostRepo.toLowerCase() !== shown.hostRepo.toLowerCase()) return `This repository’s remote is now ${hostRepo}, not ${shown.hostRepo}. Read it again before merging.`;
+  if (!pr) return `${hostRepo} has no pull request #${number}.`;
+  if (pr.state !== 'OPEN') return `#${number} is ${pr.state.toLowerCase()} already.`;
+  if (pr.isCrossRepository || pr.headRepository?.nameWithOwner.toLowerCase() !== hostRepo.toLowerCase() || !branch || pr.headRefName !== branch) {
+    return `#${number} is not a pull request of this work’s branch, so it is not merged from here.`;
   }
-  await gh(['pr', 'merge', String(number), '--repo', hostRepo, `--${method}`, '--match-head-commit', headSha], repoPath, 'GitHub did not merge it');
+  if (pr.baseRefName !== shown.base) return `#${number} now goes into ${pr.baseRefName}, not ${shown.base}. Read it again before merging.`;
+  if (pr.headRefOid !== shown.headSha) return `#${number} has new commits since you looked. Read it again before merging.`;
+  if (facts.mergeQueue) return `${pr.baseRefName} uses a merge queue, so #${number} is merged on GitHub.`;
+  return null;
+}
+
+const MERGE_FACTS_QUERY = `query($owner:String!,$repo:String!,$n:Int!,$base:String!){repository(owner:$owner,name:$repo){
+mergeQueue(branch:$base){id}
+pullRequest(number:$n){state headRefName headRefOid baseRefName isCrossRepository headRepository{nameWithOwner}}}}`;
+
+async function mergeFacts(repoPath: string, hostRepo: string, number: number, base: string): Promise<GqlMergeFacts> {
+  const [owner, name] = hostRepo.split('/');
+  const answer = await gh(['api', 'graphql', '-f', `owner=${owner}`, '-f', `repo=${name}`, '-F', `n=${number}`, '-f', `base=${base}`, '-f', `query=${MERGE_FACTS_QUERY}`], repoPath)
+    .catch((error: unknown) => {
+      if (error instanceof PullRequestViewError && /Could not resolve to a PullRequest/i.test(error.message)) return '{"data":{"repository":{"mergeQueue":null,"pullRequest":null}}}';
+      throw error;
+    });
+  const repository = (JSON.parse(answer) as { data?: { repository?: GqlMergeFacts | null } }).data?.repository;
+  return repository ?? { mergeQueue: null, pullRequest: null };
+}
+
+/**
+ * Merges the pull request the person confirmed. GitHub is asked again just before, so a push, a new base or another
+ * remote since the view was read stops it; `--match-head-commit` keeps a push in the last moment out too. Afterwards
+ * GitHub is asked once more, so "merged" is only said when it is.
+ */
+export async function mergePullRequest(workspacePath: string, repoName: string, number: number, shown: MergeTarget, method: MergeMethod): Promise<{ merged: true }> {
+  const { path: repoPath, hostRepo, branch, archived } = await githubRepo(workspacePath, repoName);
+  if (archived) throw new PullRequestViewError('This work is archived, so nothing is merged from it.');
+  const refusal = mergeRefusal(number, branch, hostRepo, shown, await mergeFacts(repoPath, hostRepo, number, shown.base));
+  if (refusal) throw new PullRequestViewError(refusal);
+  await gh(['pr', 'merge', String(number), '--repo', hostRepo, `--${method}`, '--match-head-commit', shown.headSha], repoPath, 'GitHub did not merge it');
+  const after = await mergeFacts(repoPath, hostRepo, number, shown.base).catch(() => null);
+  if (after?.pullRequest && after.pullRequest.state !== 'MERGED') {
+    throw new PullRequestViewError(`GitHub took the merge of #${number} but has not merged it yet. Look on GitHub.`, 502);
+  }
   return { merged: true };
 }

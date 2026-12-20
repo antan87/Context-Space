@@ -1,10 +1,20 @@
+import * as fs from 'node:fs/promises';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import { Hono } from 'hono';
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { registerPullRequestRoutes } from './pull-request-routes.js';
 
 describe('pull request routes', () => {
   const app = new Hono();
-  registerPullRequestRoutes(app, async (id) => (id === 'known' ? '/nowhere/known' : null));
+  // A workspace with no repositories: its manifest reads, and it has no NexusFlow.
+  let known = '';
+  beforeAll(async () => {
+    known = await fs.mkdtemp(path.join(os.tmpdir(), 'pr-routes-'));
+    await fs.writeFile(path.join(known, 'contextspace.json'), JSON.stringify({ name: 'known', branchName: 'known', repos: [] }));
+  });
+  afterAll(async () => { await fs.rm(known, { recursive: true, force: true }); });
+  registerPullRequestRoutes(app, async (id) => (id === 'known' ? known : null));
   const merge = (workspace: string, body: unknown) => app.request(`/api/workspace/${workspace}/pull-requests/NexusFlow/562/merge`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
   });
@@ -25,7 +35,7 @@ describe('pull request routes', () => {
   });
 
   it('says when the workspace has no such repository', async () => {
-    const res = await merge('known', { headSha: 'a'.repeat(40), method: 'merge' });
+    const res = await merge('known', { headSha: 'a'.repeat(40), method: 'merge', base: 'main', hostRepo: 'o/r' });
     expect(res.status).toBe(404);
     expect((await res.json()).error).toBe('This workspace has no repository called NexusFlow.');
   });

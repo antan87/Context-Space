@@ -169,13 +169,38 @@ test.describe('Pull requests beside the chat', () => {
     await status.getByRole('button', { name: 'Merge #562 into main' }).click();
     await status.getByRole('button', { name: 'Yes, merge #562 into main' }).click();
     await expect(status.getByRole('alert')).toContainText('Required status check "build (windows)" is failing.');
-    expect(posts).toEqual([{ headSha: 'abc', method: 'merge' }]);
+    expect(posts).toEqual([{ headSha: 'abc', method: 'merge', base: 'main', hostRepo: view.hostRepo }]);
 
     refuse = false;
     await status.getByRole('button', { name: 'Merge #562 into main' }).click();
     await status.getByRole('button', { name: 'Yes, merge #562 into main' }).click();
     await expect(status).toHaveText('Merged now');
     expect(posts).toHaveLength(2);
+  });
+
+  test('a new head read while Merge now is asking takes the question back; Yes sends only what was confirmed', async ({ page }) => {
+    const posts: unknown[] = [];
+    let detail: object = view;
+    await mockPullRequests(page, listed);
+    await page.route('**/api/workspace/alpha/pull-requests/NexusFlow/562', (route) => route.fulfill({ json: detail }));
+    await page.route('**/api/workspace/alpha/pull-requests/NexusFlow/562/merge', (route) => {
+      posts.push(route.request().postDataJSON());
+      return route.fulfill({ json: { merged: true } });
+    });
+    await page.goto('/#/workspaces/alpha/pulls');
+    const status = page.getByTestId('pull-request-status');
+    await status.getByRole('button', { name: 'Merge #562 into main' }).click();
+    await expect(status.getByRole('button', { name: 'Yes, merge #562 into main' })).toBeVisible();
+
+    detail = { ...view, headSha: 'def' };
+    await page.getByRole('button', { name: 'Read it again from GitHub' }).click();
+    await expect(status.getByRole('button', { name: 'Yes, merge #562 into main' })).toHaveCount(0);
+    await expect(status.getByRole('button', { name: 'Merge #562 into main' })).toBeVisible();
+    expect(posts).toEqual([]);
+
+    await status.getByRole('button', { name: 'Merge #562 into main' }).click();
+    await status.getByRole('button', { name: 'Yes, merge #562 into main' }).click();
+    await expect.poll(() => posts).toEqual([{ headSha: 'def', method: 'merge', base: 'main', hostRepo: view.hostRepo }]);
   });
 
   test('a draft, or one with conflicts, offers no Merge now', async ({ page }) => {
