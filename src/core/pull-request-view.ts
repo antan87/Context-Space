@@ -10,7 +10,7 @@ import { execa } from 'execa';
 import { getWorkspaceRepoPaths } from '../utils/multi-git.js';
 import { detectGh } from '../utils/pr.js';
 import { resolveRepoBranchContext } from './whats-new.js';
-import { loadFeatureConfig } from './workspace.js';
+import { loadFeatureConfig, loadWorkspaceManifest } from './workspace.js';
 import { referenceRepoMessage, referenceRepoNames } from './edit-policy.js';
 import { forgetBranchPullRequests, BRANCH_PR_LIST_LIMIT, type PullRequestState } from './merge-detection.js';
 
@@ -574,10 +574,20 @@ export async function mergePullRequest(workspacePath: string, repoName: string, 
   if (!editable) throw new PullRequestViewError(`Nothing is merged from here: ${referenceRepoMessage(repoName)}`);
   const refusal = mergeRefusal(number, branch, hostRepo, shown, await mergeFacts(repoPath, hostRepo, number, shown.base));
   if (refusal) throw new PullRequestViewError(refusal);
-  // Archived while GitHub was being asked: still nothing is merged from it. A manifest that cannot be read stops it too.
-  const latest = await loadFeatureConfig(workspacePath).catch(() => null);
-  if (!latest) throw new PullRequestViewError('This work’s settings could not be read just now, so nothing was merged. Try again.');
+  // Archived, restored as a reference or moved while GitHub was being asked: nothing is merged from it. Only this
+  // work's own manifest counts here (no older copy elsewhere), and one that cannot be read stops it too.
+  const [latest, latestRepos] = await Promise.all([
+    loadWorkspaceManifest(workspacePath).catch(() => null),
+    getWorkspaceRepoPaths(workspacePath).catch(() => null),
+  ]);
+  if (!latest || !latestRepos) throw new PullRequestViewError('This work’s settings could not be read just now, so nothing was merged. Try again.');
   if (latest.archivedAt) throw new PullRequestViewError('This work is archived, so nothing is merged from it.');
+  if (referenceRepoNames(latest, workspacePath).includes(repoName)) {
+    throw new PullRequestViewError(`Nothing is merged from here: ${referenceRepoMessage(repoName)}`);
+  }
+  if (latestRepos.find((r) => r.name === repoName)?.path !== repoPath) {
+    throw new PullRequestViewError(`${repoName} moved to another folder just now, so nothing was merged. Try again.`);
+  }
   // A failed or timed-out merge may still have reached GitHub, so GitHub is asked afterwards either way.
   const mergeError = await gh(['pr', 'merge', String(number), '--repo', hostRepo, `--${method}`, '--match-head-commit', shown.headSha], repoPath, 'GitHub did not merge it')
     .then(() => null, (error: unknown) => error);

@@ -442,6 +442,36 @@ process.exit(1);
     expect((await listBranchPullRequestsState(tmpBin, 'feat/demo', 'https://github.com/acme/app.git')).prs[0]?.state).toBe('MERGED');
   });
 
+  it('does not let a sign-in check that started before a merge bring back "signed out"', async () => {
+    const authFile = path.join(tmpBin, 'auth.txt');
+    const askedFile = path.join(tmpBin, 'auth-asked');
+    const releaseFile = path.join(tmpBin, 'auth-release');
+    await fs.writeFile(authFile, 'out');
+    await writeGhNode(tmpBin, `const fs = require('node:fs');
+const args = process.argv.slice(2);
+if (args[0] === '--version') { console.log('gh version 2.40.0'); process.exit(0); }
+if (args[0] === 'auth') {
+  const signedIn = fs.readFileSync(${JSON.stringify(authFile)}, 'utf8').trim() === 'in';
+  fs.writeFileSync(${JSON.stringify(askedFile)}, '');
+  const done = () => process.exit(signedIn ? 0 : 1);
+  const wait = () => (fs.existsSync(${JSON.stringify(releaseFile)}) ? done() : setTimeout(wait, 20));
+  wait();
+} else if (args[0] === 'pr' && args[1] === 'list') { console.log(JSON.stringify([{ number: 10, title: 'T', state: 'MERGED', url: 'https://github.com/acme/app/pull/10', baseRefName: 'main', headRefOid: 'aaaa111' }])); process.exit(0); }
+else process.exit(1);
+`);
+    process.env.PATH = pathWith(tmpBin, originalPath);
+    resetMergeDetectionCache();
+    // A check of the sign-in is on its way and has read "signed out"…
+    const first = listBranchPullRequestsState(tmpBin, 'feat/demo', 'https://github.com/acme/app.git');
+    while (!(await fs.stat(askedFile).then(() => true, () => false))) await new Promise((r) => setTimeout(r, 20));
+    // …when the person signs in and a merge from here works.
+    await fs.writeFile(authFile, 'in');
+    forgetBranchPullRequests([tmpBin]);
+    await fs.writeFile(releaseFile, '');
+    expect((await first).prs).toEqual([]);
+    expect((await listBranchPullRequestsState(tmpBin, 'feat/demo', 'https://github.com/acme/app.git')).prs[0]?.state).toBe('MERGED');
+  });
+
   it('says GitHub did not answer when the first read of a branch fails, rather than "no pull requests"', async () => {
     await writeGhNode(tmpBin, `const args = process.argv.slice(2);
 if (args[0] === '--version') { console.log('gh version 2.40.0'); process.exit(0); }

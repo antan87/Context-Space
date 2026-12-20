@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const branch = vi.hoisted(() => ({ prs: [] as unknown[], pending: false, kind: 'github' as string | null, seenAt: undefined as number | undefined, failed: false }));
 const gh = vi.hoisted(() => ({ installed: true, authenticated: true }));
-const manifest = vi.hoisted(() => ({ broken: false }));
+const manifest = vi.hoisted(() => ({ broken: false, moveAfterReads: Infinity }));
 const ghCalls = vi.hoisted(() => ({ answers: [] as Array<{ exitCode: number; stdout: string; stderr: string }> }));
 
 vi.mock('execa', () => ({
@@ -12,17 +12,29 @@ vi.mock('execa', () => ({
 vi.mock('../utils/multi-git.js', () => ({
   getWorkspaceRepoPaths: async () => {
     if (manifest.broken) throw new Error('EACCES: permission denied, open contextspace.json');
-    return [{ name: 'NexusFlow', path: '/ws/NexusFlow' }];
+    const moved = manifest.moveAfterReads-- <= 0;
+    return [{ name: 'NexusFlow', path: moved ? '/src/NexusFlow' : '/ws/NexusFlow' }];
   },
 }));
-const feature = vi.hoisted(() => ({ mode: 'worktree' as 'worktree' | 'in-place' | null, cleared: [] as string[][], archiveAfterReads: Infinity }));
-vi.mock('./workspace.js', () => ({
-  loadFeatureConfig: async () => {
+const feature = vi.hoisted(() => ({
+  mode: 'worktree' as 'worktree' | 'in-place' | null, cleared: [] as string[][],
+  // After this many reads the manifest changes: archived, or restored with its repositories as read-only references.
+  changeAfterReads: Infinity, change: 'archived' as 'archived' | 'reference' | 'none',
+  // Only an older copy outside the workspace (the vault) can be read.
+  vaultOnly: false,
+}));
+vi.mock('./workspace.js', () => {
+  const read = () => {
     if (!feature.mode) return null;
-    const archived = feature.archiveAfterReads-- <= 0;
-    return { name: 'w', branchName: 'feat/x', repos: ['/src/NexusFlow'], mode: feature.mode, ...(archived ? { archivedAt: '2026-12-20T17:00:00Z' } : {}) };
-  },
-}));
+    const changed = feature.changeAfterReads-- <= 0;
+    const mode = changed && feature.change === 'reference' ? 'in-place' : feature.mode;
+    return { name: 'w', branchName: 'feat/x', repos: ['/src/NexusFlow'], mode, ...(changed && feature.change === 'archived' ? { archivedAt: '2026-12-20T17:00:00Z' } : {}) };
+  };
+  return {
+    loadFeatureConfig: async () => read(),
+    loadWorkspaceManifest: async () => (feature.vaultOnly && feature.changeAfterReads <= 0 ? null : read()),
+  };
+});
 vi.mock('./merge-detection.js', async (original) => ({
   ...(await original<typeof import('./merge-detection.js')>()),
   forgetBranchPullRequests: (paths: string[]) => { feature.cleared.push(paths); },
@@ -43,11 +55,9 @@ describe('listPullRequests', () => {
   beforeEach(() => {
     Object.assign(branch, { prs: [], pending: false, kind: 'github', seenAt: undefined, failed: false });
     Object.assign(gh, { installed: true, authenticated: true });
-    manifest.broken = false;
+    Object.assign(manifest, { broken: false, moveAfterReads: Infinity });
     ghCalls.answers = [];
-    feature.mode = 'worktree';
-    feature.cleared = [];
-    feature.archiveAfterReads = Infinity;
+    Object.assign(feature, { mode: 'worktree', cleared: [], changeAfterReads: Infinity, change: 'archived', vaultOnly: false });
   });
 
   it('fails when the workspace’s repositories cannot be read, rather than saying there is no pull request', async () => {
@@ -102,9 +112,22 @@ describe('listPullRequests', () => {
     const headSha = 'a'.repeat(40);
     const pr = { state: 'OPEN', headRefName: 'feat/x', headRefOid: headSha, baseRefName: 'main', isCrossRepository: false, headRepository: { nameWithOwner: 'o/r' } };
     ghCalls.answers = [{ exitCode: 0, stdout: JSON.stringify({ data: { repository: { mergeQueue: null, pullRequest: pr } } }), stderr: '' }];
-    feature.archiveAfterReads = 1;
+    feature.changeAfterReads = 1;
     await expect(mergePullRequest('/ws', 'NexusFlow', 562, { hostRepo: 'o/r', base: 'main', headSha }, 'merge')).rejects.toThrow('This work is archived');
     // Only the facts were asked for: no `gh pr merge`.
+    expect(ghCalls.answers).toEqual([]);
+  });
+
+  it.each([
+    ['restored with its repository as a read-only reference', () => { Object.assign(feature, { changeAfterReads: 1, change: 'reference' }); }, 'Nothing is merged from here'],
+    ['readable only from an older copy outside the workspace', () => { Object.assign(feature, { changeAfterReads: 1, change: 'none', vaultOnly: true }); }, 'could not be read just now'],
+    ['moved to another folder', () => { manifest.moveAfterReads = 1; }, 'moved to another folder'],
+  ])('merges nothing when the work was %s while GitHub was being asked', async (_name, change, refusal) => {
+    const headSha = 'a'.repeat(40);
+    const pr = { state: 'OPEN', headRefName: 'feat/x', headRefOid: headSha, baseRefName: 'main', isCrossRepository: false, headRepository: { nameWithOwner: 'o/r' } };
+    ghCalls.answers = [{ exitCode: 0, stdout: JSON.stringify({ data: { repository: { mergeQueue: null, pullRequest: pr } } }), stderr: '' }];
+    change();
+    await expect(mergePullRequest('/ws', 'NexusFlow', 562, { hostRepo: 'o/r', base: 'main', headSha }, 'merge')).rejects.toThrow(refusal);
     expect(ghCalls.answers).toEqual([]);
   });
 

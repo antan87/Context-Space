@@ -94,6 +94,8 @@ type PullRequestsSettledListener = (repoPath: string) => void;
 let ghStatus: { at: number; status: GhStatus } | null = null;
 let ghStatusInFlight: Promise<GhStatus> | null = null;
 let cacheGen = 0;
+/** Bumped when a merge from here makes the remembered sign-in doubtful: a probe started before it does not store its answer. */
+let ghStatusGen = 0;
 const branchPrCache = new Map<string, BranchPrCacheEntry>();
 const pullRequestSettledListeners = new Set<PullRequestsSettledListener>();
 
@@ -122,9 +124,10 @@ function ghAvailable(forceRefresh = false): Promise<GhStatus> {
     return Promise.resolve(ghStatus.status);
   }
   const gen = cacheGen;
+  const statusGen = ghStatusGen;
   const probe = detectGh()
     .then((status) => {
-      if (cacheGen === gen) {
+      if (cacheGen === gen && ghStatusGen === statusGen) {
         ghStatus = { at: Date.now(), status };
       }
       return status;
@@ -175,8 +178,11 @@ export function clearBranchPullRequestCache(repoPaths?: string[]): void {
  */
 export function forgetBranchPullRequests(repoPaths: string[]): void {
   const now = Date.now();
-  // gh's sign-in may have changed too (a merge just worked): ask again rather than trust a remembered "signed out".
+  // gh's sign-in may have changed too (a merge just worked): ask again rather than trust a remembered "signed out",
+  // and neither join nor store the answer of a sign-in check that started before. List reads on their way are kept.
   ghStatus = null;
+  ghStatusGen += 1;
+  ghStatusInFlight = null;
   const prefixes = repoPaths.map((p) => `${p}\0`);
   for (const [key, entry] of branchPrCache.entries()) {
     if (prefixes.some((prefix) => key.startsWith(prefix))) {
