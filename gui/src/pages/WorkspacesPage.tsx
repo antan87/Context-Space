@@ -114,6 +114,7 @@ import { useElementWidth } from '../lib/useElementWidth.js';
 import { WorkspaceTabs } from '../features/workspace-home/WorkspaceTabs.js';
 import { useRunningTerminals } from '../features/chat/useRunningTerminals.js';
 import { WorkspaceSkillsTab } from '../features/skills/WorkspaceSkillsTab.js';
+import { PullRequestsView } from '../features/pulls/PullRequestsView.js';
 import { ChatMarkdown } from '../components/ChatMarkdown.js';
 import { CodeWindowSlot } from '../features/changes/CodeWindowSlot.js';
 import { WorkspaceSummary } from '../features/overview/WorkspaceSummary.js';
@@ -1373,6 +1374,7 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
                 </section>
               )}
               {subTab === 'skills' && <WorkspaceSkillsTab ws={selected} showToast={showToast} />}
+              {subTab === 'pulls' && <PullRequestsView workspaceId={selected.branchName} active />}
           </div>
         </div>
           </div>

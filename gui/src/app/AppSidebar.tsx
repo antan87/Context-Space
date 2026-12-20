@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { useQueries, useQuery } from '@tanstack/react-query';
-import { ArrowLeft, Cable, FileDiff, FolderOpen, House, ListChecks, MessageSquare, PanelLeft, Plus, Search, X, Zap } from 'lucide-react';
+import { ArrowLeft, Cable, FileDiff, FolderOpen, GitPullRequest, House, ListChecks, MessageSquare, PanelLeft, Plus, Search, X, Zap } from 'lucide-react';
 import { Button, ContextRing, Dialog, DialogClose, DialogPopup, DialogTitle, IconButton, Sheet, SheetClose, SheetPopup, SheetTitle, useMediaQuery } from '../design/index.js';
 import { ContextSpaceIcon } from '../components/icons/ContextSpaceIcon.js';
 import { BRAND_NAME } from '../brand.js';
@@ -318,7 +318,7 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
     openQuickSwitch();
   };
 
-  const link = (entry: 'plan' | 'documents' | 'overview' | 'skills', label: string, icon: ReactNode, count?: ReactNode) =>
+  const link = (entry: 'plan' | 'documents' | 'overview' | 'skills' | 'pulls', label: string, icon: ReactNode, count?: ReactNode) =>
     <Link to={workspaceMenuPath(branch!, entry)} className={ROW} aria-current={
       !codeOpen && section === (entry === 'plan' ? 'board' : entry) ? 'page' : undefined
     } onClick={() => setSheet(false)}>
@@ -361,6 +361,7 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
       setSheet(false);
       pendingReview.current = { workspace: workspace.branchName, key, id: openCodeWindow(workspace.branchName, { opener, locationKey: key }) };
     }}><FileDiff size={15} /> Review</button>}
+    {!archived && link('pulls', 'Pull requests', <GitPullRequest size={15} />)}
     <div className="my-2 border-t border-[var(--divider)]" />
     {link('overview', archived ? 'Record' : 'Overview', <House size={15} />)}
     {!archived && link('skills', 'Skills', <Zap size={15} />)}

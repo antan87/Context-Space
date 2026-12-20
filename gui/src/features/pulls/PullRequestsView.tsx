@@ -1,0 +1,326 @@
+/**
+ * Pull requests, beside the chat: where the workspace's pull request is (checks, comments, what it waits for), its
+ * code with each comment at its line, the comments with their replies, and the checks. Agents do the work; this is
+ * where the person looks in when they want to, without opening GitHub.
+ */
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { CircleCheck, CircleDashed, CircleMinus, CircleX, ExternalLink, MessageSquare, RefreshCw } from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
+import { ChatMarkdown } from '../../components/ChatMarkdown.js';
+import { IconButton, Spinner } from '../../design/index.js';
+import { cn } from '../../lib/utils.js';
+import { whenText } from '../plan/planView.js';
+import {
+  countChecks, openThreads, pullRequestsKey, usePullRequest, usePullRequests, waitsFor,
+  type CheckState, type DiffLine, type PullRequestCheck, type PullRequestFile, type PullRequestListItem,
+  type PullRequestThread, type PullRequestView,
+} from './pullRequests.js';
+
+type Tab = 'code' | 'comments' | 'checks';
+
+const fileName = (path: string) => path.split('/').pop() ?? path;
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const prKey = (pr: Pick<PullRequestListItem, 'repo' | 'number'>) => `${pr.repo}#${pr.number}`;
+
+export function PullRequestsView({ workspaceId, active }: { workspaceId: string; active: boolean }) {
+  const list = usePullRequests(workspaceId, active);
+  const queryClient = useQueryClient();
+  const [chosen, setChosen] = useState<string | null>(null);
+  const prs = list.data?.pullRequests ?? [];
+  const current = prs.find((p) => prKey(p) === chosen) ?? prs[0] ?? null;
+  const view = usePullRequest(workspaceId, current, active);
+
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: pullRequestsKey(workspaceId) });
+  };
+
+  if (list.isPending) return <Loading text="Asking GitHub for this work’s pull requests" />;
+  if (list.isError) return <Problem text={list.error.message} onRetry={refresh} />;
+  if (!current) {
+    return (
+      <div className="space-y-3 text-sm">
+        <p className="text-foreground">{list.data.pending ? 'GitHub is still answering…' : 'This work has no pull request yet.'}</p>
+        {list.data.notes.map((n) => <p key={n.repo} className="text-xs text-muted-foreground"><b className="font-medium text-foreground">{n.repo}</b> · {n.note}</p>)}
+        <p className="text-xs text-muted-foreground">When an agent opens one for this branch, it shows here.</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4" data-testid="pull-request-view">
+      {prs.length > 1 && (
+        <label className="flex items-center gap-2 text-xs text-muted-foreground">
+          Pull request
+          <select className="min-h-7 rounded-md border border-border bg-background px-2 text-xs text-foreground" value={prKey(current)} onChange={(e) => setChosen(e.target.value)}>
+            {prs.map((p) => <option key={prKey(p)} value={prKey(p)}>{p.repo} #{p.number} · {p.title}{p.state !== 'OPEN' ? ` (${p.state.toLowerCase()})` : ''}</option>)}
+          </select>
+        </label>
+      )}
+      {view.isPending ? <Loading text={`Reading #${current.number} from GitHub`} />
+        : view.isError ? <Problem text={view.error.message} onRetry={() => void view.refetch()} />
+          : <PullRequest pr={view.data} refreshing={view.isFetching} onRefresh={() => { refresh(); void view.refetch(); }} />}
+    </div>
+  );
+}
+
+function Loading({ text }: { text: string }) {
+  return <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Spinner role="presentation" aria-hidden="true" className="size-4" />{text}</p>;
+}
+
+function Problem({ text, onRetry }: { text: string; onRetry: () => void }) {
+  return (
+    <div role="alert" className="flex items-start gap-2 text-sm">
+      <p className="min-w-0 flex-1 text-foreground">{text}</p>
+      <IconButton label="Try again" icon={<RefreshCw />} onClick={onRetry} />
+    </div>
+  );
+}
+
+function PullRequest({ pr, refreshing, onRefresh }: { pr: PullRequestView; refreshing: boolean; onRefresh: () => void }) {
+  const [tab, setTab] = useState<Tab>('code');
+  const [file, setFile] = useState<string | null>(null);
+  const [line, setLine] = useState<number | null>(null);
+  const counts = countChecks(pr.checks);
+  const open = openThreads(pr);
+  const commentCount = pr.threads.length + pr.reviews.length;
+
+  // Another pull request starts at its first file.
+  useEffect(() => { setFile(null); setLine(null); }, [pr.repo, pr.number]);
+
+  const goTo = (path: string, at: number | null) => {
+    setTab('code');
+    setFile(path);
+    setLine(at);
+  };
+
+  const tabs: Array<[Tab, string]> = [
+    ['code', `Code · ${pr.files.length + pr.filesMore} files`],
+    ['comments', `Comments · ${commentCount}`],
+    ['checks', `Checks · ${pr.checks.length + pr.checksMore}`],
+  ];
+
+  return (
+    <article aria-label={`Pull request #${pr.number}`} className="space-y-3">
+      <header className="space-y-1">
+        <div className="flex items-start gap-1">
+          <h2 className="min-w-0 flex-1 text-base font-semibold leading-snug text-foreground">{pr.title}</h2>
+          <IconButton label="Read it again from GitHub" icon={<RefreshCw className={cn(refreshing && 'animate-spin motion-reduce:animate-none')} />} onClick={onRefresh} />
+          <a href={pr.url} target="_blank" rel="noreferrer" aria-label={`Open #${pr.number} on GitHub`} title={`Open #${pr.number} on GitHub`}
+            className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground">
+            <ExternalLink className="size-3.5" />
+          </a>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          GitHub #{pr.number} · <b className="font-medium text-foreground">{pr.repo}</b> <span className="font-mono">{pr.head} → {pr.base}</span> · {plural(pr.commits, 'commit')} · <span className="text-success-foreground">+{pr.additions}</span> <span className="text-destructive">−{pr.deletions}</span>
+        </p>
+      </header>
+
+      <Status pr={pr} counts={counts} open={open} />
+
+      <div role="tablist" aria-label="Pull request" className="flex gap-1 border-b border-border">
+        {tabs.map(([id, label]) => (
+          <button key={id} type="button" role="tab" id={`pr-tab-${id}`} aria-selected={tab === id} aria-controls={`pr-panel-${id}`}
+            className={cn('-mb-px min-h-8 border-b-2 px-2 text-xs', tab === id ? 'border-primary font-medium text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground')}
+            onClick={() => setTab(id)}>{label}</button>
+        ))}
+      </div>
+      <div role="tabpanel" id={`pr-panel-${tab}`} aria-labelledby={`pr-tab-${tab}`}>
+        {tab === 'code' && <Code pr={pr} file={file} line={line} onFile={(p) => { setFile(p); setLine(null); }} />}
+        {tab === 'comments' && <Comments pr={pr} onGoTo={goTo} />}
+        {tab === 'checks' && <Checks checks={pr.checks} more={pr.checksMore} />}
+      </div>
+    </article>
+  );
+}
+
+function Status({ pr, counts, open }: { pr: PullRequestView; counts: ReturnType<typeof countChecks>; open: number }) {
+  if (pr.state === 'MERGED') return <p className="rounded-md bg-muted/60 px-3 py-2 text-sm" data-testid="pull-request-status"><span className="font-medium text-success-foreground">Merged</span>{pr.mergedAt && <> {whenText(pr.mergedAt)}</>}.</p>;
+  if (pr.state === 'CLOSED') return <p className="rounded-md bg-muted/60 px-3 py-2 text-sm" data-testid="pull-request-status">Closed without merging.</p>;
+  const parts: ReactNode[] = [];
+  if (counts.failed) parts.push(<span key="f" className="text-destructive">{counts.failed} of {pr.checks.length} checks failed</span>);
+  else if (counts.running) parts.push(<span key="r">{counts.running} of {pr.checks.length} checks running</span>);
+  else if (pr.checks.length) parts.push(<span key="p" className="text-success-foreground">✓ {plural(counts.passed, 'check')} passed</span>);
+  const threads = pr.threads.length;
+  if (threads) parts.push(<span key="c">{open ? `${plural(open, 'comment')} open of ${threads}` : `${plural(threads, 'comment')}, all resolved`}</span>);
+  const waits = waitsFor(pr, counts);
+  return (
+    <p className="rounded-md bg-muted/60 px-3 py-2 text-sm" data-testid="pull-request-status">
+      {parts.map((p, i) => <span key={i}>{i > 0 && ' · '}{p}</span>)}
+      {waits && <>{parts.length > 0 && ' · '}<span className="font-medium text-foreground">{waits}</span></>}
+    </p>
+  );
+}
+
+function Code({ pr, file, line, onFile }: { pr: PullRequestView; file: string | null; line: number | null; onFile: (path: string) => void }) {
+  const shown = pr.files.find((f) => f.path === file) ?? pr.files[0];
+  const comments = useMemo(() => {
+    const by = new Map<string, number>();
+    for (const t of pr.threads) by.set(t.path, (by.get(t.path) ?? 0) + 1);
+    return by;
+  }, [pr.threads]);
+  if (!shown) return <p className="text-sm text-muted-foreground">No files changed.</p>;
+  return (
+    <div className="@container">
+    <div className="grid gap-3 @2xl:grid-cols-[minmax(10rem,14rem)_minmax(0,1fr)]">
+      <ul aria-label="Files" className="space-y-0.5 @2xl:max-h-[70vh] @2xl:overflow-y-auto">
+        {pr.files.map((f) => {
+          const n = comments.get(f.path) ?? 0;
+          return (
+            <li key={f.path}>
+              <button type="button" aria-current={f.path === shown.path ? 'true' : undefined} title={f.path}
+                className={cn('flex min-h-7 w-full items-center gap-2 rounded-md px-2 text-left text-xs', f.path === shown.path ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-accent/60 hover:text-foreground')}
+                onClick={() => onFile(f.path)}>
+                <span className="min-w-0 flex-1 truncate">{fileName(f.path)}</span>
+                <span className="shrink-0 font-mono"><span className="text-success-foreground">+{f.additions}</span> <span className="text-destructive">−{f.deletions}</span></span>
+                {n > 0 && <span className="inline-flex shrink-0 items-center gap-0.5" aria-label={plural(n, 'comment')}><MessageSquare className="size-3" aria-hidden="true" />{n}</span>}
+              </button>
+            </li>
+          );
+        })}
+        {pr.filesMore > 0 && <li className="px-2 text-xs text-muted-foreground">and {pr.filesMore} more on GitHub</li>}
+      </ul>
+      <FileDiff key={shown.path} file={shown} threads={pr.threads.filter((t) => t.path === shown.path)} line={line} />
+    </div>
+    </div>
+  );
+}
+
+function FileDiff({ file, threads, line }: { file: PullRequestFile; threads: PullRequestThread[]; line: number | null }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (line === null) return;
+    box.current?.querySelector(`[data-new-line="${line}"]`)?.scrollIntoView({ block: 'center' });
+  }, [line]);
+  const at = (l: DiffLine) => l.new === undefined ? [] : threads.filter((t) => t.line === l.new);
+  const drawn = new Set<PullRequestThread>();
+  const diff = file.diff;
+  const lines = diff?.hunks.flatMap((h) => h.lines) ?? [];
+  for (const l of lines) for (const t of at(l)) drawn.add(t);
+  const elsewhere = threads.filter((t) => !drawn.has(t));
+  return (
+    <section ref={box} aria-label={file.path} className="min-w-0 space-y-2">
+      <p className="text-xs"><b className="font-medium text-foreground">{fileName(file.path)}</b> <span className="text-muted-foreground">{file.path}</span>
+        {diff?.from && <span className="text-muted-foreground"> · renamed from {diff.from}</span>}</p>
+      {elsewhere.length > 0 && (
+        <div className="space-y-2">
+          <p className="text-xs text-muted-foreground">On code that has changed since, or outside what is shown:</p>
+          {elsewhere.map((t, i) => <Thread key={i} thread={t} />)}
+        </div>
+      )}
+      {!diff ? <p className="text-xs text-muted-foreground">GitHub sent no diff for this file. Open it on GitHub to see it.</p>
+        : diff.binary ? <p className="text-xs text-muted-foreground">A binary file: no lines to show.</p>
+          : diff.hunks.map((h, hi) => (
+            <div key={hi} className="overflow-hidden rounded-md border border-border">
+              {h.header && <p className="truncate bg-muted/60 px-2 py-0.5 font-mono text-xs text-muted-foreground">{h.header}</p>}
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse font-mono text-xs">
+                  <tbody>
+                    {h.lines.map((l, li) => {
+                      const here = at(l);
+                      return [
+                        <tr key={li} data-new-line={l.new} className={cn(l.kind === '+' && 'bg-success/10', l.kind === '-' && 'bg-destructive/10', line !== null && l.new === line && 'outline outline-1 -outline-offset-1 outline-primary')}>
+                          <td className="w-10 select-none pr-1 text-right align-top text-muted-foreground">{l.kind === '-' ? l.old : l.new}</td>
+                          <td className="w-3 select-none align-top text-muted-foreground" aria-hidden="true">{l.kind === ' ' ? '' : l.kind === '+' ? '+' : '−'}</td>
+                          <td className="whitespace-pre pr-3 text-foreground">{l.text || ' '}</td>
+                        </tr>,
+                        ...here.map((t, ti) => (
+                          <tr key={`${li}-c${ti}`}><td colSpan={3} className="bg-background p-2 font-sans"><Thread thread={t} /></td></tr>
+                        )),
+                      ];
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ))}
+      {diff && diff.more > 0 && <p className="text-xs text-muted-foreground">{plural(diff.more, 'more line')} on GitHub.</p>}
+    </section>
+  );
+}
+
+function Thread({ thread, onGoTo }: { thread: PullRequestThread; onGoTo?: (path: string, line: number | null) => void }) {
+  const [first, ...replies] = thread.comments;
+  if (!first) return null;
+  return (
+    <div className="space-y-2 rounded-md border border-border bg-card p-3 text-sm" data-testid="pull-request-thread">
+      <Comment comment={first} extra={onGoTo && (
+        <> · <button type="button" className="min-h-6 text-primary underline-offset-4 hover:underline" onClick={() => onGoTo(thread.path, thread.line)}>
+          {fileName(thread.path)}{thread.line !== null ? ` line ${thread.line}` : ''}
+        </button></>
+      )} />
+      {replies.map((r, i) => <div key={i} className="border-l-2 border-border pl-3"><Comment comment={r} /></div>)}
+      <p className="text-xs">{thread.resolved ? <span className="text-success-foreground">Resolved</span> : <span className="font-medium text-warning-foreground">Open</span>}
+        {thread.outdated && <span className="text-muted-foreground"> · on code that has changed since</span>}</p>
+    </div>
+  );
+}
+
+/** Bots write long comments: past this many characters, a comment shows its start and a Show all. */
+const LONG_COMMENT = 600;
+
+function Comment({ comment, extra }: { comment: PullRequestThread['comments'][number]; extra?: ReactNode }) {
+  const long = comment.body.length > LONG_COMMENT;
+  const [all, setAll] = useState(false);
+  return (
+    <div className="space-y-1">
+      <p className="text-xs text-muted-foreground"><b className="font-medium text-foreground">{comment.author}</b> · {whenText(comment.at)}{extra}</p>
+      <div className={cn('min-w-0 text-sm', long && !all && 'max-h-40 overflow-hidden [mask-image:linear-gradient(to_bottom,black_70%,transparent)]')}>
+        <ChatMarkdown content={comment.body} compact localImagesOnly />
+      </div>
+      {long && <button type="button" aria-expanded={all} className="min-h-6 text-xs text-primary underline-offset-4 hover:underline" onClick={() => setAll(!all)}>{all ? 'Show less' : 'Show all'}</button>}
+    </div>
+  );
+}
+
+function Comments({ pr, onGoTo }: { pr: PullRequestView; onGoTo: (path: string, line: number | null) => void }) {
+  if (pr.threads.length === 0 && pr.reviews.length === 0) return <p className="text-sm text-muted-foreground">No comments yet.</p>;
+  const threads = [...pr.threads].sort((a, b) => Number(a.resolved) - Number(b.resolved));
+  return (
+    <div className="space-y-3">
+      {threads.map((t, i) => <Thread key={i} thread={t} onGoTo={onGoTo} />)}
+      {pr.threadsMore > 0 && <p className="text-xs text-muted-foreground">and {pr.threadsMore} more on GitHub</p>}
+      {pr.reviews.length > 0 && <h3 className="pt-2 text-xs font-medium text-muted-foreground">Reviews</h3>}
+      {[...pr.reviews].reverse().map((r, i) => (
+        <details key={i} className="rounded-md border border-border bg-card p-3 text-sm" open={i === 0}>
+          <summary className="min-h-6 cursor-pointer text-xs text-muted-foreground"><b className="font-medium text-foreground">{r.author}</b> · {whenText(r.at)}{r.state === 'changes_requested' ? ' · asked for changes' : r.state === 'approved' ? ' · approved' : ''}</summary>
+          <div className="mt-2"><ChatMarkdown content={r.body} compact localImagesOnly /></div>
+        </details>
+      ))}
+    </div>
+  );
+}
+
+const CHECK_ICON: Record<CheckState, ReactNode> = {
+  success: <CircleCheck className="size-3.5 text-success-foreground" aria-label="Passed" />,
+  neutral: <CircleCheck className="size-3.5 text-muted-foreground" aria-label="Neutral" />,
+  failure: <CircleX className="size-3.5 text-destructive" aria-label="Failed" />,
+  pending: <CircleDashed className="size-3.5 text-muted-foreground" aria-label="Running" />,
+  skipped: <CircleMinus className="size-3.5 text-muted-foreground" aria-label="Skipped" />,
+  cancelled: <CircleMinus className="size-3.5 text-muted-foreground" aria-label="Cancelled" />,
+};
+
+function Checks({ checks, more }: { checks: PullRequestCheck[]; more: number }) {
+  if (checks.length === 0) return <p className="text-sm text-muted-foreground">No checks ran on the last commit.</p>;
+  const groups = new Map<string, PullRequestCheck[]>();
+  for (const c of checks) groups.set(c.group, [...(groups.get(c.group) ?? []), c]);
+  const order = (c: PullRequestCheck) => ['failure', 'pending', 'success', 'neutral', 'cancelled', 'skipped'].indexOf(c.state);
+  return (
+    <div className="space-y-3">
+      {[...groups].map(([group, list]) => (
+        <section key={group} aria-label={group}>
+          <h3 className="text-xs font-medium text-foreground">{group}</h3>
+          <ul className="mt-1 space-y-0.5">
+            {[...list].sort((a, b) => order(a) - order(b)).map((c, i) => (
+              <li key={i} className="flex min-h-6 items-center gap-2 text-xs">
+                {CHECK_ICON[c.state]}
+                {c.url ? <a href={c.url} target="_blank" rel="noreferrer" className="min-w-0 truncate text-foreground underline-offset-4 hover:underline">{c.name}</a>
+                  : <span className="min-w-0 truncate text-foreground">{c.name}</span>}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+      {more > 0 && <p className="text-xs text-muted-foreground">and {more} more on GitHub</p>}
+    </div>
+  );
+}

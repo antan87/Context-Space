@@ -1,0 +1,145 @@
+import { describe, expect, it } from 'vitest';
+import { parseUnifiedDiff, plainCommentBody, toPullRequestView, type GqlPullRequest } from './pull-request-view.js';
+
+const DIFF = [
+  'diff --git a/src/a.ts b/src/a.ts',
+  'index 111..222 100644',
+  '--- a/src/a.ts',
+  '+++ b/src/a.ts',
+  '@@ -10,4 +10,5 @@ function main() {',
+  ' const a = 1;',
+  '-const b = 2;',
+  '+const b = 3;',
+  '+const c = 4;',
+  ' return a;',
+  '\\ No newline at end of file',
+  'diff --git a/old/name.ts b/new/name.ts',
+  'similarity index 90%',
+  'rename from old/name.ts',
+  'rename to new/name.ts',
+  '--- a/old/name.ts',
+  '+++ b/new/name.ts',
+  '@@ -1 +1 @@',
+  '-x',
+  '+y',
+  'diff --git a/logo.png b/logo.png',
+  'new file mode 100644',
+  'Binary files /dev/null and b/logo.png differ',
+  'diff --git a/gone.ts b/gone.ts',
+  'deleted file mode 100644',
+  '--- a/gone.ts',
+  '+++ /dev/null',
+  '@@ -1,2 +0,0 @@',
+  '-one',
+  '-two',
+  '',
+].join('\n');
+
+describe('parseUnifiedDiff', () => {
+  it('numbers each line in the old and the new file', () => {
+    const [file] = parseUnifiedDiff(DIFF);
+    expect(file!.path).toBe('src/a.ts');
+    expect(file!.hunks).toHaveLength(1);
+    expect(file!.hunks[0]!.header).toBe('function main() {');
+    expect(file!.hunks[0]!.lines).toEqual([
+      { kind: ' ', text: 'const a = 1;', old: 10, new: 10 },
+      { kind: '-', text: 'const b = 2;', old: 11 },
+      { kind: '+', text: 'const b = 3;', new: 11 },
+      { kind: '+', text: 'const c = 4;', new: 12 },
+      { kind: ' ', text: 'return a;', old: 12, new: 13 },
+    ]);
+  });
+
+  it('knows renamed, binary and deleted files', () => {
+    const [, renamed, binary, deleted] = parseUnifiedDiff(DIFF);
+    expect(renamed).toMatchObject({ path: 'new/name.ts', from: 'old/name.ts' });
+    expect(binary).toMatchObject({ path: 'logo.png', binary: true, hunks: [] });
+    expect(deleted!.path).toBe('gone.ts');
+    expect(deleted!.hunks[0]!.lines.map((l) => [l.kind, l.old])).toEqual([['-', 1], ['-', 2]]);
+  });
+
+  it('keeps the first lines of a long diff and counts the rest', () => {
+    const files = parseUnifiedDiff(DIFF, { file: 3, total: 4 });
+    expect(files[0]!.hunks[0]!.lines).toHaveLength(3);
+    expect(files[0]!.more).toBe(2);
+    expect(files[1]!.hunks[0]!.lines).toHaveLength(1);
+    expect(files[1]!.more).toBe(1);
+    expect(files[3]!.hunks).toEqual([]);
+    expect(files[3]!.more).toBe(2);
+  });
+});
+
+describe('plainCommentBody', () => {
+  it('keeps what a person reads and drops what was written for a machine', () => {
+    const body = [
+      '<!-- coderabbit-ai-generated:v1 -->',
+      '_⚠️ Potential issue_ | **<picture><img src="x.svg" /></picture> Minor**',
+      '',
+      '**Exclude generated answer timestamps.**',
+      '',
+      'Two reads compare unequal.<br>Normalize it.',
+      '',
+      '<details>',
+      '<summary>🤖 Prompt for AI Agents</summary>',
+      '',
+      'Verify each finding against the current code.',
+      '</details>',
+      '<details><summary>Why it matters</summary><dl><dd>The news stays.</dd></dl></details>',
+    ].join('\n');
+    expect(plainCommentBody(body)).toBe([
+      '_⚠️ Potential issue_ | **Minor**',
+      '',
+      '**Exclude generated answer timestamps.**',
+      '',
+      'Two reads compare unequal.',
+      'Normalize it.',
+      '',
+      '**Why it matters**',
+      '',
+      'The news stays.',
+    ].join('\n'));
+  });
+
+  it('opens nested folds from the inside out', () => {
+    expect(plainCommentBody('<details><summary>Outer</summary><details><summary>Review info</summary>secret</details>kept</details>'))
+      .toBe('**Outer**\n\nkept');
+  });
+});
+
+describe('toPullRequestView', () => {
+  const pr: GqlPullRequest = {
+    number: 562, title: 'Read an answer as a page', url: 'https://github.com/o/r/pull/562', state: 'OPEN', isDraft: false,
+    mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN', reviewDecision: null,
+    headRefName: 'feat/answer-document', baseRefName: 'main', headRefOid: 'abc', additions: 606, deletions: 335,
+    commits: { totalCount: 6 },
+    files: { totalCount: 101, nodes: [{ path: 'src/a.ts', additions: 2, deletions: 1, changeType: 'MODIFIED' }, { path: 'b.png', additions: 0, deletions: 0, changeType: 'ADDED' }] },
+    reviewThreads: { totalCount: 1, nodes: [{ isResolved: true, isOutdated: false, path: 'src/a.ts', line: 11, comments: { nodes: [
+      { author: { login: 'coderabbitai' }, body: '<!-- x -->Fix it.', createdAt: '2026-12-19T06:30:00Z', url: 'u1' },
+      { author: { login: 'antan87' }, body: 'Fixed in a729701f.', createdAt: '2026-12-19T07:00:00Z', url: 'u2' },
+    ] } }] },
+    reviews: { nodes: [{ author: { login: 'coderabbitai' }, state: 'COMMENTED', body: '<!-- only a marker -->', submittedAt: 't', url: 'r1' },
+      { author: { login: 'coderabbitai' }, state: 'COMMENTED', body: 'Two findings.', submittedAt: 't2', url: 'r2' }] },
+    last: { nodes: [{ commit: { statusCheckRollup: { contexts: { totalCount: 4, nodes: [
+      { __typename: 'CheckRun', name: 'build (ubuntu)', status: 'COMPLETED', conclusion: 'SUCCESS', detailsUrl: 'd1', checkSuite: { workflowRun: { workflow: { name: 'CI' } } } },
+      { __typename: 'CheckRun', name: 'build (macos)', status: 'COMPLETED', conclusion: 'CANCELLED', checkSuite: { workflowRun: { workflow: { name: 'CI' } } } },
+      { __typename: 'CheckRun', name: 'e2e 1', status: 'IN_PROGRESS', conclusion: null, checkSuite: null },
+      { __typename: 'StatusContext', context: 'CodeRabbit', state: 'SUCCESS', targetUrl: null },
+    ] } } } }] },
+  };
+
+  it('joins files with their diff, threads with their replies, and checks with their workflow', () => {
+    const view = toPullRequestView('NexusFlow', 'o/r', pr, parseUnifiedDiff(DIFF), new Date('2026-12-20T00:00:00Z'));
+    expect(view).toMatchObject({ repo: 'NexusFlow', hostRepo: 'o/r', number: 562, state: 'OPEN', commits: 6, filesMore: 99, at: '2026-12-20T00:00:00.000Z' });
+    expect(view.files[0]!.diff?.hunks[0]!.lines).toHaveLength(5);
+    expect(view.files[1]).toEqual({ path: 'b.png', additions: 0, deletions: 0, change: 'added' });
+    expect(view.threads[0]).toMatchObject({ path: 'src/a.ts', line: 11, resolved: true });
+    expect(view.threads[0]!.comments.map((c) => [c.author, c.body])).toEqual([['coderabbitai', 'Fix it.'], ['antan87', 'Fixed in a729701f.']]);
+    expect(view.reviews.map((r) => r.body)).toEqual(['Two findings.']);
+    expect(view.checks).toEqual([
+      { group: 'CI', name: 'build (ubuntu)', state: 'success', url: 'd1' },
+      { group: 'CI', name: 'build (macos)', state: 'cancelled' },
+      { group: 'Other', name: 'e2e 1', state: 'pending' },
+      { group: 'Other', name: 'CodeRabbit', state: 'success' },
+    ]);
+  });
+});

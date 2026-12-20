@@ -1,0 +1,392 @@
+/**
+ * @module core/pull-request-view
+ * A workspace's pull requests, read from GitHub with the `gh` CLI, for the app's Pull requests view beside the chat:
+ * where each one is (checks, comments, what it waits for), its files with their diff, its review comments with the
+ * replies, and its checks. Read-only. The parsers (`parseUnifiedDiff`, `plainCommentBody`, `toPullRequestView`) are
+ * pure and unit-tested; `listPullRequests` and `readPullRequest` shell out to `gh` and `git`.
+ */
+
+import { execa } from 'execa';
+import { getWorkspaceRepoPaths } from '../utils/multi-git.js';
+import { resolveRepoBranchContext } from './whats-new.js';
+import { loadFeatureConfig } from './workspace.js';
+import type { PullRequestState } from './merge-detection.js';
+
+/** One pull request of a workspace repository's branch, for the list. */
+export interface PullRequestListItem {
+  repo: string;
+  number: number;
+  title: string;
+  state: PullRequestState;
+  url: string;
+}
+
+/** Why a repository shows no pull request, said to the person. */
+export interface PullRequestRepoNote {
+  repo: string;
+  note: string;
+}
+
+export interface PullRequestList {
+  pullRequests: PullRequestListItem[];
+  notes: PullRequestRepoNote[];
+  /** True while `gh` is still answering for a repository: ask again shortly. */
+  pending: boolean;
+}
+
+export type DiffLineKind = ' ' | '+' | '-';
+export interface DiffLine {
+  kind: DiffLineKind;
+  text: string;
+  /** The line's number in the old file (context and removed lines). */
+  old?: number;
+  /** The line's number in the new file (context and added lines). */
+  new?: number;
+}
+export interface DiffHunk {
+  /** The text after the second `@@`, usually the enclosing function. */
+  header: string;
+  lines: DiffLine[];
+}
+export interface DiffFile {
+  path: string;
+  /** The old path when the file was renamed. */
+  from?: string;
+  binary: boolean;
+  hunks: DiffHunk[];
+  /** Lines left out because the file's diff is very long. */
+  more: number;
+}
+
+export interface PullRequestFile {
+  path: string;
+  additions: number;
+  deletions: number;
+  change: string;
+  diff?: DiffFile;
+}
+
+export interface PullRequestComment {
+  author: string;
+  body: string;
+  at: string;
+  url: string;
+}
+
+export interface PullRequestThread {
+  path: string;
+  /** The line in the new file; null when the code it was on has changed since. */
+  line: number | null;
+  resolved: boolean;
+  outdated: boolean;
+  comments: PullRequestComment[];
+}
+
+export type CheckState = 'success' | 'failure' | 'pending' | 'skipped' | 'neutral' | 'cancelled';
+export interface PullRequestCheck {
+  group: string;
+  name: string;
+  state: CheckState;
+  url?: string;
+}
+
+export interface PullRequestReview {
+  author: string;
+  state: string;
+  body: string;
+  at: string;
+  url: string;
+}
+
+export interface PullRequestView {
+  repo: string;
+  /** owner/name on the host. */
+  hostRepo: string;
+  number: number;
+  title: string;
+  url: string;
+  state: PullRequestState;
+  draft: boolean;
+  head: string;
+  base: string;
+  headSha: string;
+  commits: number;
+  additions: number;
+  deletions: number;
+  mergedAt: string | null;
+  /** MERGEABLE, CONFLICTING or UNKNOWN, as GitHub says. */
+  mergeable: string;
+  /** GitHub's merge state, such as CLEAN, BLOCKED or BEHIND. */
+  mergeState: string;
+  reviewDecision: string | null;
+  files: PullRequestFile[];
+  /** Files GitHub did not list (it lists the first 100). */
+  filesMore: number;
+  threads: PullRequestThread[];
+  threadsMore: number;
+  /** Reviews that say something beyond their comments, newest last. */
+  reviews: PullRequestReview[];
+  checks: PullRequestCheck[];
+  checksMore: number;
+  /** When this was read. */
+  at: string;
+}
+
+export class PullRequestViewError extends Error {
+  constructor(message: string, readonly status: 400 | 404 | 502 = 400) {
+    super(message);
+  }
+}
+
+/** Longest diff kept for one file, and for the whole pull request, in lines. */
+const FILE_DIFF_LINES = 3000;
+const TOTAL_DIFF_LINES = 20000;
+const GH_TIMEOUT_MS = 30_000;
+const LIST_WAIT_MS = 4000;
+
+const ghEnv = () => ({ ...process.env, GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0' });
+
+/**
+ * Splits `git diff` / `gh pr diff` output into files and hunks with each line's old and new numbers. Long files keep
+ * their first {@link FILE_DIFF_LINES} lines, and the whole diff its first {@link TOTAL_DIFF_LINES}; `more` counts the rest.
+ */
+export function parseUnifiedDiff(text: string, limits: { file?: number; total?: number } = {}): DiffFile[] {
+  const fileLimit = limits.file ?? FILE_DIFF_LINES;
+  let budget = limits.total ?? TOTAL_DIFF_LINES;
+  const files: DiffFile[] = [];
+  let file: DiffFile | null = null;
+  let hunk: DiffHunk | null = null;
+  let kept = 0;
+  let oldNo = 0;
+  let newNo = 0;
+  const unquote = (p: string) => p.startsWith('"') && p.endsWith('"') ? p.slice(1, -1).replace(/\\(.)/g, '$1') : p;
+  for (const raw of text.split('\n')) {
+    const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
+    if (line.startsWith('diff --git ')) {
+      const m = /^diff --git (?:"?a\/)(.+?)"? (?:"?b\/)(.+?)"?$/.exec(line);
+      file = { path: m ? unquote(m[2]!) : line.slice(11), binary: false, hunks: [], more: 0 };
+      if (m && m[1] !== m[2]) file.from = unquote(m[1]!);
+      files.push(file);
+      hunk = null;
+      kept = 0;
+      continue;
+    }
+    if (!file) continue;
+    if (!hunk) {
+      if (line.startsWith('rename from ')) { file.from = line.slice(12); continue; }
+      if (line.startsWith('rename to ')) { file.path = line.slice(10); continue; }
+      if (line.startsWith('+++ ')) {
+        const p = line.slice(4);
+        if (p !== '/dev/null') file.path = unquote(p).replace(/^b\//, '');
+        continue;
+      }
+      if (line.startsWith('Binary files ') || line === 'GIT binary patch') { file.binary = true; continue; }
+    }
+    const h = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@ ?(.*)$/.exec(line);
+    if (h) {
+      oldNo = Number(h[1]);
+      newNo = Number(h[2]);
+      hunk = { header: h[3] ?? '', lines: [] };
+      if (kept < fileLimit && budget > 0) file.hunks.push(hunk);
+      continue;
+    }
+    if (!hunk) continue;
+    const kind = line[0];
+    if (kind !== ' ' && kind !== '+' && kind !== '-') continue; // "\ No newline at end of file", or the blank last line
+    const entry: DiffLine = { kind, text: line.slice(1) };
+    if (kind !== '+') entry.old = oldNo++;
+    if (kind !== '-') entry.new = newNo++;
+    if (kept < fileLimit && budget > 0) {
+      hunk.lines.push(entry);
+      kept++;
+      budget--;
+    } else {
+      file.more++;
+    }
+  }
+  for (const f of files) f.hunks = f.hunks.filter((x) => x.lines.length > 0);
+  return files;
+}
+
+/** Folded sections bots add for other machines, not for the person reading. */
+const MACHINE_SECTION = /prompt for (all review comments with )?ai agents|prompt to fix|review info|run configuration|commits|files selected|files ignored|learnings|additional context used|tools/i;
+
+/**
+ * A review comment's body as Markdown a person reads: HTML comments and badges go, folded sections lose their fold
+ * (those written for an AI agent, or the bot's own settings, go entirely), and other HTML tags are dropped.
+ */
+export function plainCommentBody(body: string): string {
+  let s = body.replace(/<!--[\s\S]*?-->/g, '');
+  // Innermost first, so a folded section inside another is handled before the outer one.
+  const details = /<details>((?:(?!<details>)[\s\S])*?)<\/details>/i;
+  for (let guard = 0; guard < 200 && details.test(s); guard++) {
+    s = s.replace(details, (_all, inner: string) => {
+      const summary = /<summary>([\s\S]*?)<\/summary>/i.exec(inner);
+      const text = (summary?.[1] ?? '').replace(/<picture>[\s\S]*?<\/picture>|<[^>]+>/g, '').replace(/^[\s·]+/, '').trim();
+      const title = /[A-Za-z]/.test(text) ? text : '';
+      if (MACHINE_SECTION.test(title)) return '';
+      const rest = summary ? inner.replace(summary[0], '') : inner;
+      return `${title ? `**${title}**\n\n` : ''}${rest}`;
+    });
+  }
+  s = s
+    .replace(/<picture>[\s\S]*?<\/picture>/gi, '')
+    .replace(/<img[^>]*>/gi, '')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/?(?:dl|dd|dt|div|sub|sup|h\d|blockquote|p|span|b|i|em|strong|code|pre|summary|details|table|thead|tbody|tr|td|th|ul|ol|li|a)(?:\s[^>]*)?>/gi, '')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/\*\*[ \t]+([^*\n]+?)\*\*/g, '**$1**')
+    .replace(/^[ \t]*·[ \t]*/gm, '')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  return s;
+}
+
+/* The answer of the one GraphQL query, as far as this module reads it. */
+interface GqlActor { login?: string | null }
+interface GqlComment { author?: GqlActor | null; body?: string; createdAt?: string; url?: string }
+interface GqlContext {
+  __typename?: string;
+  name?: string; status?: string; conclusion?: string | null; detailsUrl?: string | null;
+  checkSuite?: { workflowRun?: { workflow?: { name?: string } | null } | null } | null;
+  context?: string; state?: string; targetUrl?: string | null;
+}
+export interface GqlPullRequest {
+  number: number; title: string; url: string; state: string; isDraft: boolean;
+  mergeable?: string; mergeStateStatus?: string; reviewDecision?: string | null;
+  headRefName: string; baseRefName: string; headRefOid: string;
+  additions: number; deletions: number; mergedAt?: string | null;
+  commits?: { totalCount?: number };
+  files?: { totalCount?: number; nodes?: Array<{ path: string; additions: number; deletions: number; changeType?: string }> };
+  reviewThreads?: { totalCount?: number; nodes?: Array<{ isResolved?: boolean; isOutdated?: boolean; path: string; line?: number | null; comments?: { nodes?: GqlComment[] } }> };
+  reviews?: { nodes?: Array<GqlComment & { state?: string; submittedAt?: string }> };
+  last?: { nodes?: Array<{ commit?: { statusCheckRollup?: { contexts?: { totalCount?: number; nodes?: GqlContext[] } } | null } }> };
+}
+
+const PR_QUERY = `query($owner:String!,$repo:String!,$n:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$n){
+number title url state isDraft mergeable mergeStateStatus reviewDecision headRefName baseRefName headRefOid additions deletions mergedAt
+commits{totalCount}
+files(first:100){totalCount nodes{path additions deletions changeType}}
+reviewThreads(first:100){totalCount nodes{isResolved isOutdated path line comments(first:50){nodes{author{login} body createdAt url}}}}
+reviews(last:30){nodes{author{login} state body submittedAt url}}
+last:commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){totalCount nodes{__typename
+... on CheckRun{name status conclusion detailsUrl checkSuite{workflowRun{workflow{name}}}}
+... on StatusContext{context state targetUrl}}}}}}}
+}}}`;
+
+function checkState(c: GqlContext): CheckState {
+  if (c.__typename === 'StatusContext') {
+    const s = (c.state ?? '').toUpperCase();
+    return s === 'SUCCESS' ? 'success' : s === 'PENDING' || s === 'EXPECTED' ? 'pending' : 'failure';
+  }
+  if ((c.status ?? '').toUpperCase() !== 'COMPLETED') return 'pending';
+  switch ((c.conclusion ?? '').toUpperCase()) {
+    case 'SUCCESS': return 'success';
+    case 'SKIPPED': return 'skipped';
+    case 'NEUTRAL': return 'neutral';
+    case 'CANCELLED': return 'cancelled';
+    default: return 'failure';
+  }
+}
+
+const login = (a?: GqlActor | null) => (a?.login ?? 'ghost').replace(/\[bot\]$/, '');
+
+/** Shapes GitHub's answer and the diff into the view the app draws. */
+export function toPullRequestView(repo: string, hostRepo: string, pr: GqlPullRequest, diff: DiffFile[], at: Date): PullRequestView {
+  const byPath = new Map(diff.map((f) => [f.path, f]));
+  const files = (pr.files?.nodes ?? []).map((f) => ({
+    path: f.path,
+    additions: f.additions,
+    deletions: f.deletions,
+    change: (f.changeType ?? 'MODIFIED').toLowerCase(),
+    ...(byPath.has(f.path) ? { diff: byPath.get(f.path) } : {}),
+  }));
+  const threads = (pr.reviewThreads?.nodes ?? []).map((t) => ({
+    path: t.path,
+    line: t.line ?? null,
+    resolved: t.isResolved === true,
+    outdated: t.isOutdated === true,
+    comments: (t.comments?.nodes ?? []).map((c) => ({ author: login(c.author), body: plainCommentBody(c.body ?? ''), at: c.createdAt ?? '', url: c.url ?? '' })),
+  }));
+  const reviews = (pr.reviews?.nodes ?? []).flatMap((r) => {
+    const body = plainCommentBody(r.body ?? '');
+    return body ? [{ author: login(r.author), state: (r.state ?? '').toLowerCase(), body, at: r.submittedAt ?? '', url: r.url ?? '' }] : [];
+  });
+  const contexts = pr.last?.nodes?.[0]?.commit?.statusCheckRollup?.contexts;
+  const checks = (contexts?.nodes ?? []).map((c) => ({
+    group: c.__typename === 'StatusContext' ? 'Other' : c.checkSuite?.workflowRun?.workflow?.name ?? 'Other',
+    name: c.__typename === 'StatusContext' ? c.context ?? 'Status' : c.name ?? 'Check',
+    state: checkState(c),
+    ...((c.detailsUrl ?? c.targetUrl) ? { url: (c.detailsUrl ?? c.targetUrl)! } : {}),
+  }));
+  const state = pr.state === 'MERGED' || pr.state === 'CLOSED' ? pr.state : 'OPEN';
+  return {
+    repo, hostRepo,
+    number: pr.number, title: pr.title, url: pr.url, state, draft: pr.isDraft,
+    head: pr.headRefName, base: pr.baseRefName, headSha: pr.headRefOid,
+    commits: pr.commits?.totalCount ?? 0, additions: pr.additions, deletions: pr.deletions,
+    mergedAt: pr.mergedAt ?? null,
+    mergeable: pr.mergeable ?? 'UNKNOWN', mergeState: pr.mergeStateStatus ?? 'UNKNOWN', reviewDecision: pr.reviewDecision ?? null,
+    files, filesMore: Math.max(0, (pr.files?.totalCount ?? files.length) - files.length),
+    threads, threadsMore: Math.max(0, (pr.reviewThreads?.totalCount ?? threads.length) - threads.length),
+    reviews,
+    checks, checksMore: Math.max(0, (contexts?.totalCount ?? checks.length) - checks.length),
+    at: at.toISOString(),
+  };
+}
+
+async function gh(args: string[], cwd: string): Promise<string> {
+  const result = await execa('gh', args, { cwd, reject: false, timeout: GH_TIMEOUT_MS, stdin: 'ignore', env: ghEnv() })
+    .catch((error: unknown) => ({ exitCode: -1, stdout: '', stderr: error instanceof Error ? error.message : String(error) }));
+  if (result.exitCode === 0) return result.stdout;
+  const why = `${result.stderr ?? ''}`.trim();
+  if (/ENOENT|not found|command not found/i.test(why) && result.exitCode === -1) throw new PullRequestViewError('The GitHub CLI (gh) is not installed, so pull requests can’t be read here.', 502);
+  if (/auth login|not logged|authentication/i.test(why)) throw new PullRequestViewError('The GitHub CLI is not signed in. Run gh auth login, then try again.', 502);
+  throw new PullRequestViewError(`GitHub did not answer: ${why.split('\n')[0] || `gh exited with ${result.exitCode}`}`, 502);
+}
+
+/** The pull requests of each repository's current branch, newest open first. */
+export async function listPullRequests(workspacePath: string, options: { refresh?: boolean; waitMs?: number } = {}): Promise<PullRequestList> {
+  const [repos, feature] = await Promise.all([
+    getWorkspaceRepoPaths(workspacePath).catch(() => []),
+    loadFeatureConfig(workspacePath).catch(() => null),
+  ]);
+  const read = await Promise.all(repos.map(async (repo) => {
+    const ctx = await resolveRepoBranchContext(repo.path, repo.name, feature, options.refresh === true, options.waitMs ?? LIST_WAIT_MS)
+      .catch(() => null);
+    return { repo, ctx };
+  }));
+  const pullRequests: PullRequestListItem[] = [];
+  const notes: PullRequestRepoNote[] = [];
+  let pending = false;
+  for (const { repo, ctx } of read) {
+    if (!ctx) { notes.push({ repo: repo.name, note: 'Its branch could not be read.' }); continue; }
+    if (ctx.prsPending) pending = true;
+    if (!ctx.remoteRepo) { notes.push({ repo: repo.name, note: 'It has no remote to open a pull request on.' }); continue; }
+    if (ctx.remoteKind !== 'github') { notes.push({ repo: repo.name, note: 'Only GitHub pull requests show here for now.' }); continue; }
+    for (const pr of ctx.sortedPrs) pullRequests.push({ repo: repo.name, number: pr.number, title: pr.title, state: pr.state, url: pr.url });
+    if (ctx.sortedPrs.length === 0 && !ctx.prsPending) notes.push({ repo: repo.name, note: ctx.branch ? `No pull request for ${ctx.branch} yet.` : 'It is not on a branch.' });
+  }
+  return { pullRequests, notes, pending };
+}
+
+/** One pull request with its files, diff, comments and checks. */
+export async function readPullRequest(workspacePath: string, repoName: string, number: number, now = new Date()): Promise<PullRequestView> {
+  const [repos, feature] = await Promise.all([
+    getWorkspaceRepoPaths(workspacePath).catch(() => []),
+    loadFeatureConfig(workspacePath).catch(() => null),
+  ]);
+  const repo = repos.find((r) => r.name === repoName);
+  if (!repo) throw new PullRequestViewError(`This workspace has no repository called ${repoName}.`, 404);
+  const ctx = await resolveRepoBranchContext(repo.path, repo.name, feature, false, 0);
+  if (!ctx.remoteRepo || ctx.remoteKind !== 'github') throw new PullRequestViewError('Only GitHub pull requests show here for now.');
+  const [owner, name] = ctx.remoteRepo.split('/');
+  const [answer, diffText] = await Promise.all([
+    gh(['api', 'graphql', '-F', `owner=${owner}`, '-F', `repo=${name}`, '-F', `n=${number}`, '-f', `query=${PR_QUERY}`], repo.path),
+    gh(['pr', 'diff', String(number), '--repo', ctx.remoteRepo], repo.path).catch(() => ''),
+  ]);
+  const pr = (JSON.parse(answer) as { data?: { repository?: { pullRequest?: GqlPullRequest | null } } }).data?.repository?.pullRequest;
+  if (!pr) throw new PullRequestViewError(`${ctx.remoteRepo} has no pull request #${number}.`, 404);
+  return toPullRequestView(repo.name, ctx.remoteRepo, pr, parseUnifiedDiff(diffText), now);
+}

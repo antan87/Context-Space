@@ -5,7 +5,7 @@ describe('the layout migration', () => {
   it('enables the homes delivered by the workspace menu, All work and the chat with one destination', () => {
     expect(Object.entries(DESTINATIONS).filter(([, entry]) => entry.live).map(([id]) => id)).toEqual([
       'chat', 'overview', 'documents', 'skills', 'viewModes', 'workspaceList', 'globalTools', 'start',
-      'archived', 'notifications', 'newConversation',
+      'archived', 'notifications', 'newConversation', 'pulls',
     ]);
   });
 
@@ -26,7 +26,7 @@ describe('the layout migration', () => {
 
 describe('workspace sections', () => {
   it('name every section once', () => {
-    expect(Object.keys(SECTION_LABELS).sort()).toEqual(['board', 'changes', 'chat', 'documents', 'overview', 'plan', 'services', 'sessions', 'skills']);
+    expect(Object.keys(SECTION_LABELS).sort()).toEqual(['board', 'changes', 'chat', 'documents', 'overview', 'plan', 'pulls', 'services', 'sessions', 'skills']);
     expect(SECTION_LABELS.changes).toBe('Review');
   });
 

@@ -1,0 +1,136 @@
+import type { Page } from '@playwright/test';
+import { test, expect } from './fixtures';
+import { openPlace, placeLink } from './workspaceMenu.js';
+
+/**
+ * Pull requests, beside the chat: where the work's pull request is, its code with each comment at its line, the
+ * comments with their replies, and the checks, read from GitHub by the server (mocked here).
+ */
+const workspaces = [
+  { repos: ['/ws/alpha/NexusFlow'], assistants: [], mode: 'in-place', createdAt: '2026-12-01T00:00:00.000Z', id: 'alpha', branchName: 'alpha', name: 'Alpha work', description: 'PR view test', workspacePath: '/ws/alpha' },
+];
+test.use({ workspacesData: [workspaces, { option: true }], viewport: { width: 1440, height: 900 } });
+
+const LONG = `**Exclude generated answer timestamps.**\n\n${'Two reads compare unequal when nothing changed. '.repeat(20)}\n\nThe last line of a long comment.`;
+
+const view = {
+  repo: 'NexusFlow', hostRepo: 'o/r', number: 562, title: 'Read an answer as a page', url: 'https://github.com/o/r/pull/562',
+  state: 'OPEN', draft: false, head: 'feat/answer-document', base: 'main', headSha: 'abc', commits: 6, additions: 4, deletions: 1,
+  mergedAt: null, mergeable: 'MERGEABLE', mergeState: 'BLOCKED', reviewDecision: null,
+  files: [
+    { path: 'src/a.ts', additions: 3, deletions: 1, change: 'modified', diff: { path: 'src/a.ts', binary: false, more: 0, hunks: [{ header: 'function main() {', lines: [
+      { kind: ' ', text: 'const a = 1;', old: 10, new: 10 },
+      { kind: '-', text: 'const b = 2;', old: 11 },
+      { kind: '+', text: 'const b = 3;', new: 11 },
+      { kind: '+', text: 'const c = 4;', new: 12 },
+    ] }] } },
+    { path: 'docs/readme.md', additions: 1, deletions: 0, change: 'modified', diff: { path: 'docs/readme.md', binary: false, more: 0, hunks: [{ header: '', lines: [{ kind: '+', text: 'Hello', new: 1 }] }] } },
+  ],
+  filesMore: 0,
+  threads: [
+    { path: 'docs/readme.md', line: 1, resolved: true, outdated: false, comments: [{ author: 'coderabbitai', body: 'Say who it is for.', at: '2026-12-19T06:30:00Z', url: 'u0' }, { author: 'antan87', body: 'Fixed in a729701f.', at: '2026-12-19T07:00:00Z', url: 'u1' }] },
+    { path: 'src/a.ts', line: 11, resolved: false, outdated: false, comments: [{ author: 'coderabbitai', body: LONG, at: '2026-12-19T08:00:00Z', url: 'u2' }] },
+  ],
+  threadsMore: 0,
+  reviews: [{ author: 'coderabbitai', state: 'commented', body: 'Two findings, both small.', at: '2026-12-19T08:00:00Z', url: 'r1' }],
+  checks: [
+    { group: 'CI', name: 'build (ubuntu)', state: 'success', url: 'https://github.com/o/r/actions/1' },
+    { group: 'CI', name: 'build (windows)', state: 'failure', url: 'https://github.com/o/r/actions/2' },
+    { group: 'Security Analysis', name: 'CodeQL', state: 'success' },
+  ],
+  checksMore: 0,
+  at: '2026-12-20T08:00:00Z',
+};
+
+async function mockPullRequests(page: Page, list: object, detail: object = view) {
+  await page.route('**/api/workspace/alpha/pull-requests', (route) => route.fulfill({ json: list }));
+  await page.route('**/api/workspace/alpha/pull-requests/NexusFlow/562', (route) => route.fulfill({ json: detail }));
+}
+
+const listed = { pullRequests: [{ repo: 'NexusFlow', number: 562, title: 'Read an answer as a page', state: 'OPEN', url: view.url }], notes: [], pending: false };
+const panel = (page: Page) => page.getByRole('article', { name: 'Pull request #562' });
+
+test.describe('Pull requests beside the chat', () => {
+  test('the menu opens the pull request: where it is, its code with the comment at its line', async ({ page }) => {
+    await mockPullRequests(page, listed);
+    await page.goto('/#/workspaces/alpha/chat');
+    await openPlace(page, 'Pull requests');
+    await expect(placeLink(page, 'Pull requests')).toHaveAttribute('aria-current', 'page');
+
+    await expect(panel(page).getByRole('heading', { name: 'Read an answer as a page' })).toBeVisible();
+    await expect(page.getByTestId('pull-request-status')).toHaveText('1 of 3 checks failed · 1 comment open of 2 · A check failed.');
+    await expect(panel(page).getByRole('link', { name: 'Open #562 on GitHub' })).toHaveAttribute('href', view.url);
+
+    // Code: the files with what changed and how many comments; the diff of the first, the comment under its line.
+    const files = panel(page).getByRole('list', { name: 'Files' });
+    await expect(files.getByRole('button')).toHaveText([/a\.ts\s*\+3 −1\s*1/, /readme\.md\s*\+1 −0\s*1/]);
+    const diff = panel(page).getByRole('region', { name: 'src/a.ts' });
+    await expect(diff.locator('tr[data-new-line="11"]')).toContainText('const b = 3;');
+    await expect(diff.getByTestId('pull-request-thread')).toContainText('Exclude generated answer timestamps.');
+    await expect(diff.getByTestId('pull-request-thread')).toContainText('Open');
+
+    await files.getByRole('button', { name: /readme\.md/ }).click();
+    const readme = panel(page).getByRole('region', { name: 'docs/readme.md' });
+    await expect(readme.getByTestId('pull-request-thread')).toContainText('Fixed in a729701f.');
+    await expect(readme.getByTestId('pull-request-thread')).toContainText('Resolved');
+  });
+
+  test('Comments lists the open ones first and goes to a comment’s line in the code', async ({ page }) => {
+    await mockPullRequests(page, listed);
+    await page.goto('/#/workspaces/alpha/pulls');
+    await panel(page).getByRole('tab', { name: 'Comments · 3' }).click();
+    const threads = panel(page).getByTestId('pull-request-thread');
+    await expect(threads).toHaveCount(2);
+    await expect(threads.first()).toContainText('Exclude generated answer timestamps.');
+
+    // A long comment shows its start, and the rest on Show all.
+    const last = threads.first().getByText('The last line of a long comment.');
+    await expect(threads.first().getByRole('button', { name: 'Show all' })).toBeVisible();
+    await threads.first().getByRole('button', { name: 'Show all' }).click();
+    await expect(last).toBeInViewport();
+    await expect(threads.first().getByRole('button', { name: 'Show less' })).toHaveAttribute('aria-expanded', 'true');
+
+    await expect(panel(page).getByText('Two findings, both small.')).toBeVisible();
+
+    await threads.first().getByRole('button', { name: 'a.ts line 11' }).click();
+    await expect(panel(page).getByRole('tab', { name: /Code/ })).toHaveAttribute('aria-selected', 'true');
+    await expect(panel(page).locator('tr[data-new-line="11"]')).toBeInViewport();
+  });
+
+  test('Checks are grouped by workflow, failed first, each linking to its run', async ({ page }) => {
+    await mockPullRequests(page, listed);
+    await page.goto('/#/workspaces/alpha/pulls');
+    await panel(page).getByRole('tab', { name: 'Checks · 3' }).click();
+    const ci = panel(page).getByRole('region', { name: 'CI' });
+    await expect(ci.getByRole('listitem')).toHaveText(['build (windows)', 'build (ubuntu)']);
+    await expect(ci.getByRole('img', { name: 'Failed' })).toHaveCount(1);
+    await expect(ci.getByRole('link', { name: 'build (windows)' })).toHaveAttribute('href', 'https://github.com/o/r/actions/2');
+    await expect(panel(page).getByRole('region', { name: 'Security Analysis' })).toContainText('CodeQL');
+  });
+
+  test('a merged pull request says so, and work without one says why', async ({ page }) => {
+    let list: object = { ...listed, pullRequests: [{ ...listed.pullRequests[0], state: 'MERGED' }] };
+    await page.route('**/api/workspace/alpha/pull-requests', (route) => route.fulfill({ json: list }));
+    await page.route('**/api/workspace/alpha/pull-requests/NexusFlow/562', (route) => route.fulfill({ json: { ...view, state: 'MERGED', mergedAt: new Date(Date.now() - 2 * 3600_000).toISOString() } }));
+    await page.goto('/#/workspaces/alpha/pulls');
+    await expect(page.getByTestId('pull-request-status')).toHaveText('Merged 2 h ago.');
+
+    list = { pullRequests: [], notes: [{ repo: 'NexusFlow', note: 'No pull request for feat/pr-view yet.' }], pending: false };
+    await page.reload();
+    await expect(page.getByText('This work has no pull request yet.')).toBeVisible();
+    await expect(page.getByText('No pull request for feat/pr-view yet.')).toBeVisible();
+  });
+
+  test('GitHub not answering shows its reason and a way to try again', async ({ page }) => {
+    let signedIn = false;
+    await page.route('**/api/workspace/alpha/pull-requests', (route) => signedIn
+      ? route.fulfill({ json: listed })
+      : route.fulfill({ status: 502, json: { error: 'The GitHub CLI is not signed in. Run gh auth login, then try again.' } }));
+    await page.route('**/api/workspace/alpha/pull-requests/NexusFlow/562', (route) => route.fulfill({ json: view }));
+    await page.goto('/#/workspaces/alpha/pulls');
+    await expect(page.getByRole('alert')).toContainText('The GitHub CLI is not signed in.');
+    signedIn = true;
+    await page.getByRole('button', { name: 'Try again' }).click();
+    await expect(panel(page).getByRole('heading', { name: 'Read an answer as a page' })).toBeVisible();
+  });
+});
