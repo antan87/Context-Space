@@ -26,6 +26,7 @@ import {
   type GoToFileEntry,
   type TextRange,
 } from './goToFileModel.js';
+import './goToFile.css';
 
 /** Overlays, menus, dialogs, and editor find boxes where Ctrl+P must stand down. */
 const BLOCKING_OVERLAY =
@@ -320,7 +321,7 @@ export function GoToFileDialog({
         <div className="fixed inset-0 z-50 flex items-start justify-center px-3 pt-[min(60px,8vh)]">
           <div
             aria-hidden="true"
-            className="fixed inset-0 bg-background/60 backdrop-blur-[2px]"
+            className="goto-veil fixed inset-0 bg-background/60 backdrop-blur-[2px]"
             onClick={closeAndRestoreFocus}
           />
           <div
@@ -328,7 +329,7 @@ export function GoToFileDialog({
             aria-modal="true"
             aria-label="Go to file"
             data-testid="go-to-file-dialog"
-            className="relative z-10 flex w-[min(720px,calc(100vw-24px))] max-w-full flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-2xl"
+            className="goto-panel relative z-10 flex w-[min(720px,calc(100vw-24px))] max-w-full flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-2xl"
           >
             {/* Search row */}
             <div className="flex items-center gap-2.5 border-b border-border px-4 py-2.5 has-[input:focus-visible]:ring-2 has-[input:focus-visible]:ring-inset has-[input:focus-visible]:ring-ring">
@@ -387,7 +388,7 @@ export function GoToFileDialog({
                 id={listboxId}
                 role="listbox"
                 aria-label="Files"
-                className="max-h-[min(430px,65vh)] overflow-y-auto overflow-x-hidden"
+                className="goto-list max-h-[min(430px,65vh)] overflow-y-auto overflow-x-hidden"
               >
                 {parsed.mode === 'line' ? (
                   openFileTarget ? (
@@ -444,7 +445,7 @@ export function GoToFileDialog({
                         }}
                         onClick={() => commitChoice(row.entry, parsed.line ?? undefined)}
                         className={cn(
-                          'flex min-h-8 w-full cursor-pointer flex-col gap-1 border-t border-border/60 px-4 py-2 text-left first:border-t-0 sm:grid sm:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)] sm:items-start sm:gap-3.5',
+                          'flex min-h-8 w-full cursor-pointer flex-col gap-1 border-t border-border/60 px-4 py-2 text-left transition-colors duration-100 first:border-t-0 sm:grid sm:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)] sm:items-start sm:gap-3.5',
                           selected ? 'bg-accent text-accent-foreground' : 'hover:bg-accent/60',
                         )}
                       >
