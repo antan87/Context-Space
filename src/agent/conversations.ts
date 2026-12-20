@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { AvailableCommand, SessionConfigOption } from '@agentclientprotocol/sdk/unstable';
-import { prepareConversationAdapter, type AcpCliAdapter, type AcpActivity, type AcpApprovalRequest, type AcpHistoryEntry, type AcpMcpStatus, type AcpQuestionRequest, type AcpSignInRequest } from './AcpCliAdapter.js';
+import { prepareConversationAdapter, type AcpCliAdapter, type AcpActivity, type AcpApprovalRequest, type AcpHistoryEntry, type AcpMcpStatus, type AcpQuestionRequest, type AcpSignInRequest, type AcpSubagentSnapshot } from './AcpCliAdapter.js';
 import { describeQuestion, formatQuestionAnswer, validateQuestionAnswer } from './describe-question.js';
 import { classifyConversationCommands, readWorkspaceSkillDescriptions } from './conversation-commands.js';
 import {
@@ -33,6 +33,7 @@ import type {
   ConversationRoomSnapshot,
   ConversationSignIn,
   ConversationSnapshot,
+  ConversationSubagent,
   PendingAgentHop,
   RoomAgentRole,
   RoomAgentsListing,
@@ -104,6 +105,8 @@ interface ParticipantSession {
   memorySize: number | null;
   limits: ConversationLimits | null;
   limitsReported: boolean;
+  subagents: Map<string, ConversationSubagent>;
+  subagentsReported: boolean;
   mcpProblems?: ConversationMcpProblem[];
   resume?: { sessionId: string };
   sessionId?: string;
@@ -908,9 +911,22 @@ export class Conversations {
   private spliceEntry(room: ConversationRoom, index: number): void {
     room.entries.splice(index, 1);
     room.entryMeta.splice(index, 1);
+    for (const participant of room.participants.values()) {
+      for (const sub of participant.subagents.values()) {
+        if (sub.anchorEntryIndex > index) {
+          sub.anchorEntryIndex = Math.max(0, sub.anchorEntryIndex - 1);
+        }
+      }
+    }
   }
 
   private participantSnapshot(room: ConversationRoom, participant: ParticipantSession): RoomParticipantSnapshot {
+    const participantSubagents = [...participant.subagents.values()]
+      .sort((a, b) => a.anchorEntryIndex - b.anchorEntryIndex || a.startedAt - b.startedAt)
+      .map((sub) => ({
+        ...sub,
+        trace: sub.trace.map((entry) => entry.kind === 'activity' ? { ...entry, paths: [...entry.paths] } : { ...entry }),
+      }));
     return {
       id: participant.id,
       alias: participant.alias,
@@ -928,6 +944,8 @@ export class Conversations {
       memorySize: participant.memorySize,
       limits: participant.limits,
       limitsReported: participant.limitsReported,
+      subagentsReported: participant.subagentsReported,
+      ...(participantSubagents.length ? { subagents: participantSubagents } : {}),
       commands: participant.commands,
       ...(participant.mcpProblems ? { mcpProblems: participant.mcpProblems } : {}),
       ...(participant.resume ? { resume: participant.resume } : {}),
@@ -963,6 +981,9 @@ export class Conversations {
     const focused = this.focusedParticipant(room);
     if (focused) room.lastAgent = focused.agent;
     const roomSnapshot = this.buildRoomSnapshot(room);
+    const allSubagents = roomSnapshot.participants
+      .flatMap((item) => item.subagents ?? [])
+      .sort((a, b) => a.anchorEntryIndex - b.anchorEntryIndex || a.startedAt - b.startedAt);
     const snapshot: ConversationSnapshot & { agent: ConversationAgent } = {
       id: room.id,
       agent: focused?.agent ?? room.lastAgent,
@@ -979,6 +1000,8 @@ export class Conversations {
       memorySize: focused?.memorySize ?? null,
       limits: focused?.limits ?? null,
       limitsReported: focused?.limitsReported ?? false,
+      subagentsReported: focused?.subagentsReported ?? false,
+      ...(allSubagents.length ? { subagents: allSubagents } : {}),
       queue: room.queue,
       queuePaused: room.queuePaused,
       queueHold: room.queueHold,
@@ -1015,6 +1038,7 @@ export class Conversations {
               memorySize: item.memorySize ?? null,
               limits: item.limits ?? null,
               limitsReported: Boolean(item.limitsReported ?? CHAT_HARNESSES[item.agent].readLimits),
+              subagentsReported: Boolean(CHAT_HARNESSES[item.agent].subagentsReported),
               commands: null,
               hasBaton: parsed.writerParticipantId === item.id,
               batonEnforcement: batonEnforcementFor(item.agent),
@@ -1053,6 +1077,7 @@ export class Conversations {
               memorySize: focused?.memorySize ?? null,
               limits: focused?.limits ?? null,
               limitsReported: focused?.limitsReported ?? Boolean(CHAT_HARNESSES[lastAgent].readLimits),
+              subagentsReported: focused?.subagentsReported ?? Boolean(CHAT_HARNESSES[lastAgent].subagentsReported),
               queue: Array.isArray(parsed.queue) ? parsed.queue : [],
               queuePaused: Boolean(parsed.queuePaused),
               queueHold: typeof parsed.queueHold === 'string' ? parsed.queueHold : null,
@@ -1187,6 +1212,8 @@ export class Conversations {
           memorySize: item.memorySize ?? null,
           limits: item.limits ?? null,
           limitsReported: Boolean(item.limitsReported ?? CHAT_HARNESSES[item.agent].readLimits),
+          subagents: new Map(),
+          subagentsReported: Boolean(CHAT_HARNESSES[item.agent].subagentsReported),
           ...(typeof item.sessionId === 'string' && item.sessionId ? { sessionId: item.sessionId } : {}),
           failedModelChanges: new Map(),
           deliveredIds: new Set(Array.isArray(item.deliveredIds) ? item.deliveredIds.filter((id): id is string => typeof id === 'string') : []),
@@ -1288,6 +1315,8 @@ export class Conversations {
       memorySize: null,
       limits: null,
       limitsReported: Boolean(CHAT_HARNESSES[agent].readLimits),
+      subagents: new Map(),
+      subagentsReported: Boolean(CHAT_HARNESSES[agent].subagentsReported),
       ...(options.resume ? { resume: { sessionId: options.resume.sessionId }, sessionId: options.resume.sessionId } : {}),
       failedModelChanges: new Map(),
       deliveredIds: this.seedDeliveredIds(room, contextScope),
@@ -1754,8 +1783,9 @@ export class Conversations {
       adapter.on('system', (text: string, context?: { approvalRequestId: string }) => {
         if (!context?.approvalRequestId) notice(text);
       });
-      adapter.on('approval_request', ({ requestId, card }: AcpApprovalRequest) => {
-        if (!participant.canReceive || participant.status !== 'working') {
+      adapter.on('approval_request', ({ requestId, card, childSessionId }: AcpApprovalRequest) => {
+        const allowChildReady = Boolean(childSessionId) && participant.status === 'ready';
+        if (!participant.canReceive || (participant.status !== 'working' && !allowChildReady)) {
           adapter.respondToApproval(requestId, 'deny');
           return;
         }
@@ -1766,7 +1796,7 @@ export class Conversations {
         }
         this.appendEntry(
           room,
-          { kind: 'permission', requestId, status: 'waiting', ...card },
+          { kind: 'permission', requestId, status: 'waiting', ...card, ...(childSessionId ? { childSessionId } : {}) },
           { participantId: participant.id, authorLabel: formatAuthorLabel(participant.alias, participant.role), authorHarness: participant.agent, authorRole: participant.role },
         );
         notify();
@@ -1779,14 +1809,15 @@ export class Conversations {
         entry.status = 'stopped';
         notify();
       });
-      adapter.on('question_request', ({ requestId, request }: AcpQuestionRequest) => {
-        if (!participant.canReceive || participant.status !== 'working') {
+      adapter.on('question_request', ({ requestId, request, childSessionId }: AcpQuestionRequest) => {
+        const allowChildReady = Boolean(childSessionId) && participant.status === 'ready';
+        if (!participant.canReceive || (participant.status !== 'working' && !allowChildReady)) {
           adapter.respondToQuestion(requestId, { action: 'decline' });
           return;
         }
         this.appendEntry(
           room,
-          { kind: 'question', requestId, status: 'waiting', ...describeQuestion(request) },
+          { kind: 'question', requestId, status: 'waiting', ...describeQuestion(request), ...(childSessionId ? { childSessionId } : {}) },
           { participantId: participant.id, authorLabel: formatAuthorLabel(participant.alias, participant.role), authorHarness: participant.agent, authorRole: participant.role },
         );
         notify();
@@ -1939,6 +1970,25 @@ export class Conversations {
           );
         }
         notify();
+      });
+      adapter.on('subagent_update', (update: AcpSubagentSnapshot) => {
+        if (!participant.canReceive || (ignoreReplayedHistory && update.replayed)) return;
+        const existing = participant.subagents.get(update.sessionId);
+        const anchorEntryIndex = existing?.anchorEntryIndex ?? Math.max(0, room.entries.length - 1);
+        const { replayed: _replayed, ...fields } = update;
+        participant.subagents.set(update.sessionId, {
+          ...fields,
+          participantId: participant.id,
+          participantLabel: participant.alias,
+          participantHarness: participant.agent,
+          anchorEntryIndex,
+          trace: fields.trace.map((entry) => entry.kind === 'activity' ? { ...entry, paths: [...entry.paths] } : { ...entry }),
+        });
+        notify();
+      });
+      adapter.on('subagent_removed', (sessionId: string) => {
+        if (!participant.canReceive) return;
+        if (participant.subagents.delete(sessionId)) notify();
       });
       adapter.on('idle', () => activities.clear());
       const replayed = new Map<string, number>();
@@ -2630,7 +2680,8 @@ export class Conversations {
         entry.kind === 'permission' && entry.requestId === requestId && entry.status === 'waiting')
       : undefined;
     const participant = match?.participant;
-    if (this.ending.has(cwd) || !room || room.id !== id || !participant || participant.status !== 'working' || !participant.adapter || !match) {
+    const statusOk = participant && (participant.status === 'working' || (Boolean(match.entry.childSessionId) && participant.status === 'ready'));
+    if (this.ending.has(cwd) || !room || room.id !== id || !participant || !statusOk || !participant.adapter || !match) {
       throw new ConversationError('This permission request is no longer waiting for an answer.', 409);
     }
     if (decision === 'allow' && match.entry.unknown) {
@@ -2658,7 +2709,8 @@ export class Conversations {
         candidate.kind === 'question' && candidate.requestId === requestId && candidate.status === 'waiting')
       : undefined;
     const participant = match?.participant;
-    if (this.ending.has(cwd) || !room || room.id !== id || !participant || participant.status !== 'working' || !participant.adapter || !match) {
+    const statusOk = participant && (participant.status === 'working' || (Boolean(match.entry.childSessionId) && participant.status === 'ready'));
+    if (this.ending.has(cwd) || !room || room.id !== id || !participant || !statusOk || !participant.adapter || !match) {
       throw new ConversationError('This question is no longer waiting for an answer.', 409);
     }
     if (decision === 'decline') {
@@ -2861,18 +2913,35 @@ export class Conversations {
     }
   }
 
-  private stopPermissions(room: ConversationRoom, participantId?: string): void {
+  private stopPermissions(room: ConversationRoom, participantId?: string, includeChildSessions = false): void {
     for (let i = 0; i < room.entries.length; i += 1) {
       if (participantId && room.entryMeta[i]?.participantId !== participantId) continue;
       const entry = room.entries[i]!;
       if ((entry.kind === 'permission' || entry.kind === 'question') && entry.status === 'waiting') {
+        if (!includeChildSessions && entry.childSessionId) continue;
         entry.status = 'stopped';
       }
     }
   }
 
-  private finishEntries(room: ConversationRoom, participantId?: string): void {
-    this.stopPermissions(room, participantId);
+  private finishSubagents(participant: ParticipantSession): void {
+    const now = Date.now();
+    for (const sub of participant.subagents.values()) {
+      if (sub.status === 'running' || sub.status === 'needs-input') {
+        sub.status = 'unknown';
+        sub.endedAt = now;
+        sub.updatedAt = now;
+      }
+      for (const entry of sub.trace) {
+        if (entry.kind === 'activity' && (entry.status === 'pending' || entry.status === 'in_progress')) {
+          entry.status = 'stopped';
+        }
+      }
+    }
+  }
+
+  private finishEntries(room: ConversationRoom, participantId?: string, includeChildSessions = false): void {
+    this.stopPermissions(room, participantId, includeChildSessions);
     for (let i = 0; i < room.entries.length; i += 1) {
       if (participantId && room.entryMeta[i]?.participantId !== participantId) continue;
       const entry = room.entries[i]!;
@@ -2886,6 +2955,7 @@ export class Conversations {
     participant.canReceive = false;
     participant.inFlightTurn = undefined;
     participant.status = 'ended';
+    this.finishSubagents(participant);
     this.revokeParticipantToken(participant);
     for (const hop of room.pendingHops) {
       if (hop.status === 'waiting' && (hop.fromParticipantId === participant.id || hop.toParticipantId === participant.id)) {
@@ -2896,7 +2966,7 @@ export class Conversations {
       delivery.toParticipantId !== participant.id && delivery.fromParticipantId !== participant.id);
     this.prunePendingHops(room);
     if (room.writerParticipantId === participant.id) room.writerParticipantId = null;
-    this.finishEntries(room, participant.id);
+    this.finishEntries(room, participant.id, true);
     for (let i = 0; i < room.entries.length; i += 1) {
       if (room.entryMeta[i]?.participantId !== participant.id) continue;
       const entry = room.entries[i]!;

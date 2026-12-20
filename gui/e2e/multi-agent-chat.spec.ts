@@ -3,6 +3,7 @@ import { expect, test } from './fixtures';
 import type {
   ChatAgentInfo,
   ConversationSnapshot,
+  ConversationSubagent,
   RoomAgentRole,
   RoomContextScope,
   RoomParticipantSnapshot,
@@ -133,9 +134,70 @@ function createInitialSnapshot(): ConversationSnapshot {
     ],
     hasBaton: false,
     batonEnforcement: 'enforced',
+    subagentsReported: true,
   };
 
   const createdAt = Date.now() - 60_000;
+  const subagents: ConversationSubagent[] = [
+    {
+      sessionId: 'sub-auth-1',
+      parentSessionId: 'codex-session-1',
+      participantId: 'p-codex',
+      participantLabel: 'Codex',
+      participantHarness: 'codex',
+      anchorEntryIndex: 3,
+      title: 'Audit auth middleware',
+      description: 'Check token expiry and signature verification paths.',
+      status: 'done',
+      latestAction: 'Read src/auth.ts',
+      finding: 'Auth middleware rejects expired tokens and checks issuer claims.',
+      startedAt: createdAt + 20_000,
+      updatedAt: createdAt + 34_000,
+      endedAt: createdAt + 34_000,
+      trace: [
+        { kind: 'task', text: 'Inspect src/auth.ts for token expiry edge cases.', createdAt: createdAt + 20_000 },
+        {
+          kind: 'activity',
+          id: 'sub-act-1',
+          title: 'Read src/auth.ts',
+          status: 'completed',
+          paths: ['src/auth.ts'],
+          tool: 'read',
+          createdAt: createdAt + 24_000,
+        },
+        {
+          kind: 'finding',
+          text: 'Auth middleware rejects expired tokens and checks issuer claims.',
+          createdAt: createdAt + 32_000,
+        },
+      ],
+    },
+    {
+      sessionId: 'sub-tests-2',
+      parentSessionId: 'codex-session-1',
+      participantId: 'p-codex',
+      participantLabel: 'Codex',
+      participantHarness: 'codex',
+      anchorEntryIndex: 3,
+      title: 'Verify relay tests',
+      status: 'running',
+      latestAction: 'Running conversation-room.test.ts',
+      startedAt: createdAt + 42_000,
+      updatedAt: createdAt + 55_000,
+      trace: [
+        {
+          kind: 'activity',
+          id: 'sub-act-2',
+          title: 'Running conversation-room.test.ts',
+          status: 'in_progress',
+          paths: ['src/agent/conversation-room.test.ts'],
+          tool: 'execute',
+          createdAt: createdAt + 44_000,
+        },
+      ],
+    },
+  ];
+  codex.subagents = subagents;
   return {
     id: 'room-multi',
     agent: claude.agent,
@@ -156,6 +218,8 @@ function createInitialSnapshot(): ConversationSnapshot {
     memorySize: claude.memorySize,
     limits: claude.limits,
     limitsReported: claude.limitsReported,
+    subagentsReported: true,
+    subagents,
     room: {
       participants: [claude, codex],
       leftParticipants: [
@@ -217,8 +281,9 @@ function syncLegacySnapshotFields(snapshot: ConversationSnapshot): ConversationS
   const room = snapshot.room;
   if (!room) return snapshot;
   const focused = room.participants.find((p) => p.id === room.focusedParticipantId) ?? room.participants[0];
+  const allSubagents = room.participants.flatMap((p) => p.subagents ?? []);
   if (!focused) {
-    return { ...snapshot, status: 'ended' };
+    return { ...snapshot, status: 'ended', subagents: allSubagents.length ? allSubagents : undefined };
   }
   return {
     ...snapshot,
@@ -234,6 +299,8 @@ function syncLegacySnapshotFields(snapshot: ConversationSnapshot): ConversationS
     memorySize: focused.memorySize,
     limits: focused.limits,
     limitsReported: focused.limitsReported,
+    subagentsReported: focused.subagentsReported,
+    ...(allSubagents.length ? { subagents: allSubagents } : { subagents: undefined }),
   };
 }
 
@@ -360,6 +427,7 @@ async function setupMultiAgentMock(page: Page, colorScheme: 'light' | 'dark' = '
         memorySize: 200_000,
         limitsReported: false,
         limits: null,
+        subagentsReported: agentInfo.id !== 'antigravity',
         commands: null,
         hasBaton: false,
         batonEnforcement: agentInfo.id === 'antigravity' ? 'asks-first' : 'enforced',
@@ -550,8 +618,28 @@ test('multi-agent chat UI renders rings, popout, memory popover, handoffs, remov
     && a.firstMessage === 'Verify the lock ordering only.')).toBe(true);
   await expect(activeAgents.locator('[data-agent-ring="Antigravity"]')).toBeVisible();
 
+  // Subagent helpers bar renders collapsed inline, expands to helper rows, and opens read-only trace dialog.
+  const helpersToggle = conversation.getByRole('button', { name: '2 helpers · 1 running' });
+  await expect(helpersToggle).toBeVisible();
+  await helpersToggle.click();
+  await expect(conversation.getByText('Audit auth middleware')).toBeVisible();
+  await expect(conversation.getByText('Verify relay tests')).toBeVisible();
+  await page.screenshot({ path: shotPath(testInfo, 'slice4-light.png'), animations: 'disabled' });
+
+  await conversation.getByRole('button', { name: 'Open trace for Audit auth middleware' }).click();
+  const traceDialog = page.getByRole('dialog');
+  await expect(traceDialog.getByText('Read-only helper trace. Questions and approvals stay in the main conversation.')).toBeVisible();
+  await expect(traceDialog.getByText('Inspect src/auth.ts for token expiry edge cases.')).toBeVisible();
+  await expect(traceDialog.getByText('src/auth.ts', { exact: true })).toBeVisible();
+  await expect(traceDialog.getByText('Auth middleware rejects expired tokens and checks issuer claims.')).toBeVisible();
+  await expect.poll(() => traceDialog.evaluate((el) => Number(getComputedStyle(el).opacity))).toBe(1);
+  await page.screenshot({ path: shotPath(testInfo, 'slice4-trace-light.png'), animations: 'disabled' });
+  await page.keyboard.press('Escape');
+  await expect(traceDialog).toHaveCount(0);
+
   // Remove secondary agents then the last agent -> empty-room launcher appears.
   await activeAgents.locator('[data-agent-ring="Antigravity"]').click();
+  await expect(page.getByText('Subagents: not reported')).toBeVisible();
   await page.getByRole('button', { name: 'Remove Antigravity from chat' }).last().click();
   await expect.poll(() => actions.some((a) => a.action === 'remove')).toBe(true);
   await expect(activeAgents.locator('[data-agent-ring="Antigravity"]')).toHaveCount(0);
@@ -588,8 +676,10 @@ test('multi-agent chat UI renders cleanly in dark mode', async ({ page }, testIn
   const conversation = page.getByRole('region', { name: 'Conversation', exact: true });
   await expect(conversation.getByRole('group', { name: 'Active agents' })).toBeVisible();
   await expect(page.locator('html')).toHaveClass(/dark/);
+  await conversation.getByRole('button', { name: '2 helpers · 1 running' }).click();
+  await expect(conversation.getByText('Audit auth middleware')).toBeVisible();
   await assertLayoutHygiene(page);
-  await page.screenshot({ path: shotPath(testInfo, 'slice3-dark.png') });
+  await page.screenshot({ path: shotPath(testInfo, 'slice4-dark.png'), animations: 'disabled' });
 
   expect(failedRequests.filter((line) => !line.includes('ERR_ABORTED')), `failed requests: ${failedRequests.join('\n')}`).toEqual([]);
   expect(consoleErrors, `console errors: ${consoleErrors.join('\n')}`).toEqual([]);

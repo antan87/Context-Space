@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import { ArrowRight, ArrowUp, BookOpen, Clock, Columns2, Ellipsis, ListOrdered, MessagesSquare, Square, Terminal } from 'lucide-react';
 
 import { parseMentionTargets } from '../../../../src/agent/conversation-mentions.js';
@@ -34,6 +34,7 @@ import { ConversationSignInCard } from './ConversationSignInCard.js';
 import { HARNESS_DRAG_TYPE, HarnessStackLauncher } from './HarnessStackLauncher.js';
 import { McpServers } from './McpServers.js';
 import { MemoryLimitsPopover } from './MemoryLimitsPopover.js';
+import { SubagentHelpersBar, SubagentTraceDialog } from './SubagentHelpersBar.js';
 import { conversationDraftState, moveConversationDraft, restartConversationDraft, subscribeToDrafts, updateConversationDrafts } from './conversationDrafts.js';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { conversationPath, useConversationView } from './useConversationView.js';
@@ -160,7 +161,9 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
   const isNew = (index: number) => arrived.current !== null && index >= arrived.current.from;
   // Runs of tool calls fold into one line; these are the ones the person opened.
   const [openRuns, setOpenRuns] = useState<ReadonlySet<string>>(() => new Set());
+  const [openHelpers, setOpenHelpers] = useState<ReadonlySet<string>>(() => new Set());
   const snapshotId = snapshot?.id ?? null;
+  const [openSubagentState, setOpenSubagentState] = useState<{ id: string | null; sessionId: string | null }>({ id: null, sessionId: null });
   const [launcherState, setLauncherState] = useState<{ id: string | null; agentId: string | null }>({ id: null, agentId: null });
   const [targetAllState, setTargetAllState] = useState<{ id: string | null; enabled: boolean }>({ id: null, enabled: false });
   const [intendedFocus, setIntendedFocus] = useState<{ id: string | null; participantId: string | null }>({ id: null, participantId: null });
@@ -252,6 +255,18 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
   const turnMode: RoomTurnMode = room?.turnMode ?? 'turns';
   const activeExchange = room?.activeExchange ?? null;
   const pendingHops = room?.pendingHops ?? [];
+  const allSubagents = snapshot?.subagents ?? [];
+  const helpersByAnchor = new Map<number, typeof allSubagents>();
+  const lastEntryIndex = Math.max(0, (snapshot?.entries.length ?? 0) - 1);
+  for (const helper of allSubagents) {
+    const anchor = Math.min(Math.max(0, helper.anchorEntryIndex), lastEntryIndex);
+    const list = helpersByAnchor.get(anchor) ?? [];
+    list.push(helper);
+    helpersByAnchor.set(anchor, list);
+  }
+  const openSubagent = openSubagentState.id === snapshotId && openSubagentState.sessionId
+    ? allSubagents.find((sub) => sub.sessionId === openSubagentState.sessionId) ?? null
+    : null;
   const isEmptyParticipants = Boolean(room && participants.length === 0);
   const choosing = picker?.previous === snapshot?.id && picker !== undefined;
   const selecting = (!snapshot && known) || choosing;
@@ -821,14 +836,50 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
             <p className="sr-only" aria-live="polite" data-conversation-announcer="">{announcement}</p>
             <div className="mx-auto max-w-[72ch] space-y-4">
               {!snapshot && !known && <p role="status" className="text-sm text-muted-foreground">Opening conversation…</p>}
-              {snapshot && groupWork(snapshot.entries).map((item) => {
-                if (item.type === 'work') return (
-                  <WorkRun key={item.key} steps={item.steps} arrive={isNew(item.index)} open={openRuns.has(`${snapshot.id}/${item.key}`)} onToggle={() => setOpenRuns((current) => {
+              {snapshot && snapshot.entries.length === 0 && (helpersByAnchor.get(0)?.length ?? 0) > 0 && (
+                <SubagentHelpersBar
+                  helpers={helpersByAnchor.get(0)!}
+                  open={openHelpers.has(`${snapshot.id}/empty`)}
+                  onToggle={() => setOpenHelpers((current) => {
                     const next = new Set(current);
-                    const key = `${snapshot.id}/${item.key}`;
+                    const key = `${snapshot.id}/empty`;
                     if (!next.delete(key)) next.add(key);
                     return next;
-                  })} />
+                  })}
+                  onOpenTrace={(sessionId) => setOpenSubagentState({ id: snapshotId, sessionId })}
+                />
+              )}
+              {snapshot && groupWork(snapshot.entries).map((item) => {
+                const startIndex = item.index;
+                const endIndex = item.type === 'work' ? item.index + item.steps.length - 1 : item.index;
+                const anchoredHelpers = [];
+                for (let idx = startIndex; idx <= endIndex; idx += 1) {
+                  const group = helpersByAnchor.get(idx);
+                  if (group) anchoredHelpers.push(...group);
+                }
+                const helperKey = item.type === 'work' ? `${snapshot.id}/helpers/${item.key}` : `${snapshot.id}/helpers/${item.index}`;
+                const helperNode = anchoredHelpers.length > 0 ? (
+                  <SubagentHelpersBar
+                    helpers={anchoredHelpers}
+                    open={openHelpers.has(helperKey)}
+                    onToggle={() => setOpenHelpers((current) => {
+                      const next = new Set(current);
+                      if (!next.delete(helperKey)) next.add(helperKey);
+                      return next;
+                    })}
+                    onOpenTrace={(sessionId) => setOpenSubagentState({ id: snapshotId, sessionId })}
+                  />
+                ) : null;
+                if (item.type === 'work') return (
+                  <Fragment key={item.key}>
+                    <WorkRun steps={item.steps} arrive={isNew(item.index)} open={openRuns.has(`${snapshot.id}/${item.key}`)} onToggle={() => setOpenRuns((current) => {
+                      const next = new Set(current);
+                      const key = `${snapshot.id}/${item.key}`;
+                      if (!next.delete(key)) next.add(key);
+                      return next;
+                    })} />
+                    {helperNode}
+                  </Fragment>
                 );
                 const { entry, index } = item;
                 const meta = room?.entryMeta[index];
@@ -836,67 +887,88 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                 const ownerAgent = meta?.authorHarness ?? entryOwner?.agent ?? snapshot.agent;
                 const ownerLabel = meta?.authorLabel || entryOwner?.alias || name;
                 const ownerLeft = Boolean(meta?.participantId && leftIds.has(meta.participantId));
+                const ownerStatus = entryOwner ? entryOwner.status : snapshot.status;
+                const canAnswerEntry = (entry.kind === 'permission' || entry.kind === 'question') && entry.childSessionId
+                  ? (ownerStatus === 'working' || ownerStatus === 'ready')
+                  : ownerStatus === 'working';
                 if (entry.kind === 'permission') return (
-                  <ConversationPermissionCard key={entry.requestId} entry={entry} agent={ownerAgent} name={ownerLabel}
-                    disabled={connection !== 'open' || (entryOwner ? entryOwner.status !== 'working' : snapshot.status !== 'working')}
-                    onAnswer={(decision) => answerPermission(entry.requestId, decision)} />
+                  <Fragment key={entry.requestId}>
+                    <ConversationPermissionCard entry={entry} agent={ownerAgent} name={ownerLabel}
+                      disabled={connection !== 'open' || !canAnswerEntry}
+                      onAnswer={(decision) => answerPermission(entry.requestId, decision)} />
+                    {helperNode}
+                  </Fragment>
                 );
                 if (entry.kind === 'question') return (
-                  <ConversationQuestionCard key={entry.requestId} entry={entry} agent={ownerAgent} name={ownerLabel}
-                    disabled={connection !== 'open' || (entryOwner ? entryOwner.status !== 'working' : snapshot.status !== 'working')}
-                    onAnswer={(decision, content) => answerQuestion(entry.requestId, decision, content)} />
+                  <Fragment key={entry.requestId}>
+                    <ConversationQuestionCard entry={entry} agent={ownerAgent} name={ownerLabel}
+                      disabled={connection !== 'open' || !canAnswerEntry}
+                      onAnswer={(decision, content) => answerQuestion(entry.requestId, decision, content)} />
+                    {helperNode}
+                  </Fragment>
                 );
                 if (entry.kind === 'sign-in') return (
-                  <ConversationSignInCard key={entry.requestId} entry={entry} agent={ownerAgent} name={ownerLabel}
-                    disabled={connection !== 'open' || (entryOwner ? entryOwner.status === 'ended' : snapshot.status === 'ended')}
-                    onAnswer={(decision) => answerSignIn(entry.requestId, decision)} />
+                  <Fragment key={entry.requestId}>
+                    <ConversationSignInCard entry={entry} agent={ownerAgent} name={ownerLabel}
+                      disabled={connection !== 'open' || (entryOwner ? entryOwner.status === 'ended' : snapshot.status === 'ended')}
+                      onAnswer={(decision) => answerSignIn(entry.requestId, decision)} />
+                    {helperNode}
+                  </Fragment>
                 );
-                if (entry.kind === 'notice') return <p key={index} className={`break-words text-sm text-muted-foreground ${isNew(index) ? 'motion-safe:animate-rise' : ''}`}>{entry.text}</p>;
+                if (entry.kind === 'notice') return (
+                  <Fragment key={index}>
+                    <p className={`break-words text-sm text-muted-foreground ${isNew(index) ? 'motion-safe:animate-rise' : ''}`}>{entry.text}</p>
+                    {helperNode}
+                  </Fragment>
+                );
                 return (
-                  <article key={index} aria-label={entry.kind === 'user' ? 'You' : ownerLabel}
-                    className={`group ${entry.kind === 'user' ? 'rounded-card rounded-br-sm bg-primary/[0.07] px-3 py-2 ring-1 ring-primary/10 dark:bg-primary/[0.14] dark:ring-primary/20' : 'px-1'} ${isNew(index) ? 'motion-safe:animate-rise' : ''}`}>
-                    {entry.kind === 'user' ? (
-                      <p className="mb-1 flex flex-wrap items-center gap-1.5 text-xs font-semibold">
-                        <span>You</span>
-                        {meta?.targetLabel && (
-                          <span className="font-normal text-muted-foreground">
-                            → {meta.targetLabel}{meta.turnModeLabel && meta.turnModeLabel !== 'single' ? ` · ${meta.turnModeLabel}` : ''}
-                          </span>
-                        )}
-                      </p>
-                    ) : (
-                      <div className="mb-1 flex items-center gap-1.5 text-xs">
-                        <p className="flex min-w-0 items-center gap-1.5 font-semibold">
-                          <HarnessIcon harness={ownerAgent} className="size-3.5 shrink-0" />
-                          <span className="truncate">{ownerLabel}</span>
+                  <Fragment key={index}>
+                    <article aria-label={entry.kind === 'user' ? 'You' : ownerLabel}
+                      className={`group ${entry.kind === 'user' ? 'rounded-card rounded-br-sm bg-primary/[0.07] px-3 py-2 ring-1 ring-primary/10 dark:bg-primary/[0.14] dark:ring-primary/20' : 'px-1'} ${isNew(index) ? 'motion-safe:animate-rise' : ''}`}>
+                      {entry.kind === 'user' ? (
+                        <p className="mb-1 flex flex-wrap items-center gap-1.5 text-xs font-semibold">
+                          <span>You</span>
+                          {meta?.targetLabel && (
+                            <span className="font-normal text-muted-foreground">
+                              → {meta.targetLabel}{meta.turnModeLabel && meta.turnModeLabel !== 'single' ? ` · ${meta.turnModeLabel}` : ''}
+                            </span>
+                          )}
                         </p>
-                        {meta?.turnModeLabel === 'agent-to-agent' && meta.targetLabel && (
-                          <span className="text-muted-foreground">→ {meta.targetLabel}</span>
-                        )}
-                        {ownerLeft && <span className="text-muted-foreground">· Left chat</span>}
-                        {!ownerLeft && (
-                          <MessageHandoffIcons
-                            authorParticipantId={meta?.participantId}
-                            authorLabel={ownerLabel}
-                            participants={participants}
-                            writerParticipantId={writerParticipantId}
-                            primaryParticipantId={participants[0]?.id ?? null}
-                            disabled={connection !== 'open' || pending}
-                            onPrefillReview={(peerId, peerAlias, author) => {
-                              setTargetAll(false);
-                              if (peerId !== focusedParticipantId) focusParticipant(peerId);
-                              fillPrompt(`@${peerAlias} Review ${author}'s response above.`);
-                            }}
-                            onPassBaton={(participantId) => void act({ action: 'baton', participantId })}
-                            onDismiss={(participantId) => void act({ action: 'remove', participantId })}
-                          />
-                        )}
-                      </div>
-                    )}
-                    {entry.kind === 'agent'
-                      ? <ChatMarkdown content={entry.text} onCard />
-                      : <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{entry.text}</p>}
-                  </article>
+                      ) : (
+                        <div className="mb-1 flex items-center gap-1.5 text-xs">
+                          <p className="flex min-w-0 items-center gap-1.5 font-semibold">
+                            <HarnessIcon harness={ownerAgent} className="size-3.5 shrink-0" />
+                            <span className="truncate">{ownerLabel}</span>
+                          </p>
+                          {meta?.turnModeLabel === 'agent-to-agent' && meta.targetLabel && (
+                            <span className="text-muted-foreground">→ {meta.targetLabel}</span>
+                          )}
+                          {ownerLeft && <span className="text-muted-foreground">· Left chat</span>}
+                          {!ownerLeft && (
+                            <MessageHandoffIcons
+                              authorParticipantId={meta?.participantId}
+                              authorLabel={ownerLabel}
+                              participants={participants}
+                              writerParticipantId={writerParticipantId}
+                              primaryParticipantId={participants[0]?.id ?? null}
+                              disabled={connection !== 'open' || pending}
+                              onPrefillReview={(peerId, peerAlias, author) => {
+                                setTargetAll(false);
+                                if (peerId !== focusedParticipantId) focusParticipant(peerId);
+                                fillPrompt(`@${peerAlias} Review ${author}'s response above.`);
+                              }}
+                              onPassBaton={(participantId) => void act({ action: 'baton', participantId })}
+                              onDismiss={(participantId) => void act({ action: 'remove', participantId })}
+                            />
+                          )}
+                        </div>
+                      )}
+                      {entry.kind === 'agent'
+                        ? <ChatMarkdown content={entry.text} onCard />
+                        : <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{entry.text}</p>}
+                    </article>
+                    {helperNode}
+                  </Fragment>
                 );
               })}
               {isEmptyParticipants && (
@@ -1194,6 +1266,12 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
       {connection === 'offline' && <p role="status" className="shrink-0 px-4 pb-2 text-xs text-muted-foreground">Conversation disconnected. Reconnecting…</p>}
       {(!saved || !legacy.saved) && <p role="alert" className="px-4 pb-2 text-xs text-destructive">The app could not save this draft for restart.</p>}
       {error && <p role="alert" className="shrink-0 break-words px-4 pb-2 text-xs text-destructive">{error}</p>}
+      <SubagentTraceDialog
+        helper={openSubagent}
+        onOpenChange={(open) => {
+          if (!open) setOpenSubagentState({ id: snapshotId, sessionId: null });
+        }}
+      />
     </section>
   );
 }

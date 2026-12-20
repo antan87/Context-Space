@@ -150,6 +150,9 @@ export function ActiveAgentRings({
                         {isWriter ? ' · Edit Baton' : ' · Read-only'}
                         {participant.batonEnforcement === 'asks-first' ? ' (asks first)' : ''}
                       </p>
+                      {participant.subagentsReported === false && (
+                        <p className="text-xs text-muted-foreground">Subagents: not reported</p>
+                      )}
                     </div>
                   </div>
 

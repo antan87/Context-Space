@@ -18,6 +18,8 @@ export interface ConversationPermission {
   unknown: boolean;
   status: 'waiting' | 'allowed' | 'denied' | 'not-run' | 'stopped';
   text?: string;
+  /** Present when requested by a child subagent session; survives parent turn end/cancel. */
+  childSessionId?: string;
 }
 
 const permissionAction: Record<Exclude<ConversationPermission['operation'], 'edit'>, string> = {
@@ -76,6 +78,8 @@ export interface ConversationQuestion {
   answerable: boolean;
   status: 'waiting' | 'answered' | 'skipped' | 'stopped' | 'withdrawn';
   answer?: string;
+  /** Present when requested by a child subagent session; survives parent turn end/cancel. */
+  childSessionId?: string;
 }
 
 export const MAX_QUESTION_PATTERN_LENGTH = 500;
@@ -248,6 +252,10 @@ export interface ConversationSnapshot {
   limits?: ConversationLimits | null;
   /** Whether this agent reports its usage limits at all (Claude does; Codex and Antigravity do not). */
   limitsReported?: boolean;
+  /** Whether this agent reports subagent child sessions over ACP. */
+  subagentsReported?: boolean;
+  /** Subagent helpers reported by active participants, sorted chronologically. Omitted when empty. */
+  subagents?: ConversationSubagent[];
   /** Messages written while the agent works. They go in order, one per finished turn. */
   queue?: ConversationQueued[];
   /** Stop or a failed turn pauses the queue until the person resumes it. */
@@ -283,6 +291,8 @@ export interface RoomParticipantSnapshot {
   memorySize?: number | null;
   limits?: ConversationLimits | null;
   limitsReported?: boolean;
+  subagentsReported?: boolean;
+  subagents?: ConversationSubagent[];
   commands: ConversationCommand[] | null;
   mcpProblems?: ConversationMcpProblem[];
   resume?: { sessionId: string };
@@ -418,4 +428,38 @@ export interface ConversationLimits {
   status: ConversationLimitStatus;
   resetsAt: number | null;
   windows: ConversationLimitWindow[];
+}
+
+export type ConversationSubagentStatus = 'running' | 'idle' | 'needs-input' | 'done' | 'failed' | 'stopped' | 'unknown';
+
+export type ConversationSubagentTraceEntry =
+  | { kind: 'task' | 'agent' | 'thought' | 'finding'; text: string; createdAt: number }
+  | {
+    kind: 'activity';
+    id: string;
+    title: string;
+    status: ConversationActivity['status'];
+    paths: string[];
+    tool?: string;
+    createdAt: number;
+  };
+
+export interface ConversationSubagent {
+  sessionId: string;
+  parentSessionId: string;
+  participantId: string;
+  participantLabel: string;
+  participantHarness: string;
+  anchorEntryIndex: number;
+  title: string;
+  description?: string;
+  status: ConversationSubagentStatus;
+  latestAction?: string;
+  finding?: string;
+  startedAt: number;
+  updatedAt: number;
+  endedAt?: number;
+  error?: string;
+  trace: ConversationSubagentTraceEntry[];
+  truncated?: boolean;
 }
