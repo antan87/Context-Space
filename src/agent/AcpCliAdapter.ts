@@ -1,4 +1,4 @@
-import * as acp from '@agentclientprotocol/sdk';
+import * as acp from '@agentclientprotocol/sdk/unstable';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { Readable, Writable } from 'node:stream';
@@ -106,16 +106,17 @@ export interface AcpTransport {
   connection: AcpConnection;
 }
 
-export interface AcpAdapterClient extends Omit<acp.Client, 'requestPermission' | 'createElicitation'> {
+export interface AcpAdapterClient {
+  sessionUpdate(params: acp.SessionNotification): Promise<void> | void;
   requestPermission(
     params: acp.RequestPermissionRequest,
     signal?: AbortSignal,
-  ): acp.MaybePromise<acp.RequestPermissionResponse>;
+  ): Promise<acp.RequestPermissionResponse> | acp.RequestPermissionResponse;
   createElicitation?(
     params: acp.CreateElicitationRequest,
     signal?: AbortSignal,
-  ): acp.MaybePromise<acp.CreateElicitationResponse>;
-  completeElicitation?(params: acp.CompleteElicitationNotification): acp.MaybePromise<void>;
+  ): Promise<acp.CreateElicitationResponse> | acp.CreateElicitationResponse;
+  completeElicitation?(params: acp.CompleteElicitationNotification): Promise<void> | void;
 }
 
 export interface AcpTransportOptions {

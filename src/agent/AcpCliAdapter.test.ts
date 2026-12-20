@@ -1,4 +1,4 @@
-import type * as acp from '@agentclientprotocol/sdk';
+import type * as acp from '@agentclientprotocol/sdk/unstable';
 import type { ChildProcess } from 'node:child_process';
 import * as childProcess from 'node:child_process';
 import { EventEmitter } from 'node:events';
@@ -17,6 +17,7 @@ import {
   isSafeAcpSessionId,
   signInPage,
   type AcpActivity,
+  type AcpAdapterClient,
   type AcpCliAdapterOptions,
   type AcpConnection,
   type AcpHistoryEntry,
@@ -61,7 +62,7 @@ function makeConnection(overrides: Partial<AcpConnection> = {}): AcpConnection {
 
 function makeHarness(connection: AcpConnection, options?: Partial<AcpCliAdapterOptions>) {
   const child = new FakeChild();
-  let client: acp.Client | undefined;
+  let client: AcpAdapterClient | undefined;
   const factory: AcpTransportFactory = vi.fn((options) => {
     client = options.client;
     return { process: child as unknown as ChildProcess, connection };
@@ -574,7 +575,7 @@ describe('AcpCliAdapter', () => {
   });
 
   it('creates a provider session and streams only agent text', async () => {
-    let client: acp.Client;
+    let client: AcpAdapterClient;
     const connection = makeConnection({
       prompt: vi.fn(async (): Promise<acp.PromptResponse> => {
         await client.sessionUpdate({
@@ -616,7 +617,7 @@ describe('AcpCliAdapter', () => {
   });
 
   it('loads an existing session without replaying its history into the persisted chat', async () => {
-    let client: acp.Client;
+    let client: AcpAdapterClient;
     const connection = makeConnection({
       loadSession: vi.fn(async () => {
         await client.sessionUpdate({
@@ -680,7 +681,7 @@ describe('AcpCliAdapter', () => {
   });
 
   it('handles agent_thought_chunk as active turn activity and streams thought tokens', async () => {
-    let client: acp.Client;
+    let client: AcpAdapterClient;
     const connection = makeConnection({
       prompt: vi.fn(async (): Promise<acp.PromptResponse> => {
         await client.sessionUpdate({
@@ -1007,7 +1008,7 @@ describe('AcpCliAdapter', () => {
 
   describe('an answer covers one request, on the connection that made it', () => {
     const NO_MESSAGE_LEFT = /tell the agent what to do instead/i;
-    const askFor = (client: acp.Client, options: acp.PermissionOption[]) => client.requestPermission({
+    const askFor = (client: AcpAdapterClient, options: acp.PermissionOption[]) => client.requestPermission({
       sessionId: SESSION_ID,
       options,
       toolCall: { toolCallId: 'tool', title: 'npm test', kind: 'execute', rawInput: { command: 'npm test' } },
@@ -1124,7 +1125,7 @@ describe('AcpCliAdapter', () => {
         const connB = makeConnection({ prompt: vi.fn(() => new Promise<acp.PromptResponse>(() => {})) });
         const childA = new FakeChild();
         const childB = new FakeChild();
-        const clients: acp.Client[] = [];
+        const clients: AcpAdapterClient[] = [];
         const made = [
           { process: childA as unknown as ChildProcess, connection: connA },
           { process: childB as unknown as ChildProcess, connection: connB },
@@ -1196,7 +1197,7 @@ describe('AcpCliAdapter', () => {
         const connB = makeConnection({ prompt: vi.fn(() => new Promise<acp.PromptResponse>(() => {})) });
         const childA = new FakeChild();
         const childB = new FakeChild();
-        const clients: acp.Client[] = [];
+        const clients: AcpAdapterClient[] = [];
         const made = [
           { process: childA as unknown as ChildProcess, connection: connA },
           { process: childB as unknown as ChildProcess, connection: connB },
@@ -1417,7 +1418,7 @@ describe('ACP usage extraction', () => {
 
 describe('AcpCliAdapter usage and quota events', () => {
   it('emits usage event when prompt response includes usage telemetry', async () => {
-    let client: acp.Client;
+    let client: AcpAdapterClient;
     const connection = makeConnection({
       prompt: vi.fn(async (): Promise<acp.PromptResponse> => {
         await client.sessionUpdate({
@@ -1464,7 +1465,7 @@ describe('AcpCliAdapter usage and quota events', () => {
   });
 
   it('emits quota event when receiving usage_update notification', async () => {
-    let client: acp.Client;
+    let client: AcpAdapterClient;
     const connection = makeConnection({
       prompt: vi.fn(async (): Promise<acp.PromptResponse> => {
         await client.sessionUpdate({
@@ -1506,7 +1507,7 @@ describe('AcpCliAdapter usage and quota events', () => {
   });
 
   it('handles usage_update with size=0 safely without NaN utilizationPercent', async () => {
-    let client: acp.Client;
+    let client: AcpAdapterClient;
     const connection = makeConnection({
       prompt: vi.fn(async (): Promise<acp.PromptResponse> => {
         await client.sessionUpdate({
@@ -1546,7 +1547,7 @@ describe('AcpCliAdapter usage and quota events', () => {
 
 describe('AcpCliAdapter activity events', () => {
   it('emits activity for tool_call and merges partial tool_call_update updates', async () => {
-    let client: acp.Client;
+    let client: AcpAdapterClient;
     const connection = makeConnection({
       prompt: vi.fn(async (): Promise<acp.PromptResponse> => {
         await client.sessionUpdate({
@@ -1604,7 +1605,7 @@ describe('AcpCliAdapter activity events', () => {
   });
 
   it('defaults missing kind/status/locations and replaces paths when locations are updated', async () => {
-    let client: acp.Client;
+    let client: AcpAdapterClient;
     const connection = makeConnection({
       prompt: vi.fn(async (): Promise<acp.PromptResponse> => {
         await client.sessionUpdate({
@@ -1664,7 +1665,7 @@ describe('AcpCliAdapter activity events', () => {
   });
 
   it('ignores tool_call_update for an unknown id when it has no title, and accepts one with a title', async () => {
-    let client: acp.Client;
+    let client: AcpAdapterClient;
     const connection = makeConnection({
       prompt: vi.fn(async (): Promise<acp.PromptResponse> => {
         await client.sessionUpdate({
@@ -1751,7 +1752,7 @@ describe('AcpCliAdapter activity events', () => {
   });
 
   it('clears the activity map when a turn ends and when the connection is replaced', async () => {
-    let client!: acp.Client;
+    let client!: AcpAdapterClient;
     let turnCount = 0;
     const connectionA = makeConnection({
       prompt: vi.fn(async (): Promise<acp.PromptResponse> => {
@@ -1788,7 +1789,7 @@ describe('AcpCliAdapter activity events', () => {
       }),
     });
     const connectionB = makeConnection();
-    const clients: acp.Client[] = [];
+    const clients: AcpAdapterClient[] = [];
     const conns = [connectionA, connectionB];
     const harness = new AcpCliAdapter({
       executable: 'copilot',
@@ -1839,7 +1840,7 @@ describe('AcpCliAdapter activity events', () => {
 
 describe('AcpCliAdapter history replay on session/load', () => {
   it('emits history events during session/load and history_end afterwards without emitting data or activity', async () => {
-    let client!: acp.Client;
+    let client!: AcpAdapterClient;
     const connection = makeConnection({
       loadSession: vi.fn(async () => {
         await client.sessionUpdate({
@@ -1974,7 +1975,7 @@ describe('AcpCliAdapter history replay on session/load', () => {
   it('drops replayed history and suppresses history_end from a replaced connection', async () => {
     let finishLoadA!: () => void;
     const loadA = new Promise<void>((resolve) => { finishLoadA = resolve; });
-    const clients: acp.Client[] = [];
+    const clients: AcpAdapterClient[] = [];
     const connA = makeConnection({
       loadSession: vi.fn(async () => {
         await clients[0].sessionUpdate({
@@ -2421,7 +2422,7 @@ describe('AcpCliAdapter stop() lifecycle', () => {
     await defaultFixture.harness.stop();
 
     const formConn = makeConnection();
-    let client: acp.Client | undefined;
+    let client: AcpAdapterClient | undefined;
     const formHarness = new AcpCliAdapter({
       executable: 'fake',
       args: [],
@@ -2482,7 +2483,7 @@ describe('AcpCliAdapter stop() lifecycle', () => {
 
   it('asks to open a sign-in page outside a turn, says when it is over, and ends it with the connection', async () => {
     const connection = makeConnection();
-    let client: acp.Client | undefined;
+    let client: AcpAdapterClient | undefined;
     const harness = new AcpCliAdapter({
       executable: 'fake',
       args: [],
@@ -2554,7 +2555,7 @@ describe('AcpCliAdapter stop() lifecycle', () => {
 
   it('declines form elicitations without a listener, answers once with a listener, and cancels pending questions on stop', async () => {
     const connection = makeConnection();
-    let client: acp.Client | undefined;
+    let client: AcpAdapterClient | undefined;
     const harness = new AcpCliAdapter({
       executable: 'fake',
       args: [],
@@ -2596,7 +2597,7 @@ describe('AcpCliAdapter stop() lifecycle', () => {
   });
 
   it('cancels pending questions on cancelTurn, transport close, and start replace', async () => {
-    const clients: acp.Client[] = [];
+    const clients: AcpAdapterClient[] = [];
     const closeResolvers: Array<() => void> = [];
     let releasePrompt: (() => void) | undefined;
     const makeConn = () => {
