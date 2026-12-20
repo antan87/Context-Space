@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
 import type { ChildProcess } from 'node:child_process';
-import type * as acp from '@agentclientprotocol/sdk';
+import type * as acp from '@agentclientprotocol/sdk/unstable';
 
 import {
   AcpCliAdapter,
+  type AcpAdapterClient,
   type AcpConnection,
   type AcpTransportFactory,
 } from '../AcpCliAdapter.js';
@@ -39,7 +40,7 @@ function makeAcpConnection(overrides: Partial<AcpConnection> = {}): AcpConnectio
 
 function makeAcpHarness(connection: AcpConnection) {
   const child = new FakeChild();
-  let client: acp.Client | undefined;
+  let client: AcpAdapterClient | undefined;
   const factory: AcpTransportFactory = vi.fn((options) => {
     client = options.client;
     return { process: child as unknown as ChildProcess, connection };
@@ -56,7 +57,7 @@ function makeAcpHarness(connection: AcpConnection) {
 
 describe('ACP quota utilization', () => {
   it('calculates 25% utilization for used: 32000, size: 128000', async () => {
-    let client: acp.Client;
+    let client: AcpAdapterClient;
     const connection = makeAcpConnection({
       prompt: vi.fn(async (): Promise<acp.PromptResponse> => {
         await client.sessionUpdate({
@@ -96,7 +97,7 @@ describe('ACP quota utilization', () => {
   });
 
   it('calculates 0% utilization for used: 0, size: 200000', async () => {
-    let client: acp.Client;
+    let client: AcpAdapterClient;
     const connection = makeAcpConnection({
       prompt: vi.fn(async (): Promise<acp.PromptResponse> => {
         await client.sessionUpdate({
@@ -134,7 +135,7 @@ describe('ACP quota utilization', () => {
   });
 
   it('calculates 100% utilization when used equals size', async () => {
-    let client: acp.Client;
+    let client: AcpAdapterClient;
     const connection = makeAcpConnection({
       prompt: vi.fn(async (): Promise<acp.PromptResponse> => {
         await client.sessionUpdate({
@@ -170,7 +171,7 @@ describe('ACP quota utilization', () => {
   });
 
   it('handles over-capacity context window safely (>100%)', async () => {
-    let client: acp.Client;
+    let client: AcpAdapterClient;
     const connection = makeAcpConnection({
       prompt: vi.fn(async (): Promise<acp.PromptResponse> => {
         await client.sessionUpdate({
@@ -208,7 +209,7 @@ describe('ACP quota utilization', () => {
   });
 
   it('omits utilizationPercent and prevents NaN when size is 0', async () => {
-    let client: acp.Client;
+    let client: AcpAdapterClient;
     const connection = makeAcpConnection({
       prompt: vi.fn(async (): Promise<acp.PromptResponse> => {
         await client.sessionUpdate({
@@ -247,7 +248,7 @@ describe('ACP quota utilization', () => {
   });
 
   it('emits quota even if the turn later fails with empty message response', async () => {
-    let client: acp.Client;
+    let client: AcpAdapterClient;
     const connection = makeAcpConnection({
       prompt: vi.fn(async (): Promise<acp.PromptResponse> => {
         await client.sessionUpdate({
@@ -283,7 +284,7 @@ describe('ACP quota utilization', () => {
 
 describe('ACP non-rate-limit events', () => {
   it('does NOT emit quota event on normal agent chunks or prompt completions', async () => {
-    let client: acp.Client;
+    let client: AcpAdapterClient;
     const connection = makeAcpConnection({
       prompt: vi.fn(async (): Promise<acp.PromptResponse> => {
         await client.sessionUpdate({

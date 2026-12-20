@@ -1,4 +1,4 @@
-import type { RequestPermissionRequest } from '@agentclientprotocol/sdk';
+import type { RequestPermissionRequest } from '@agentclientprotocol/sdk/unstable';
 import { describePermission } from '../describe-permission.js';
 import type { ChatHarness } from './types.js';
 

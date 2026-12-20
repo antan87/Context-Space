@@ -1,4 +1,4 @@
-import type { McpServer } from '@agentclientprotocol/sdk';
+import type { McpServer } from '@agentclientprotocol/sdk/unstable';
 import { customHomeEnv } from '../core/brand-config.js';
 import {
   MCP_ADAPTER_SERVER_NAME, LEGACY_MCP_ADAPTER_SERVER_NAME, MCP_SERVER_NAME, LEGACY_MCP_SERVER_NAME,

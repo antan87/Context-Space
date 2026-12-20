@@ -1,6 +1,6 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { AvailableCommand } from '@agentclientprotocol/sdk';
+import type { AvailableCommand } from '@agentclientprotocol/sdk/unstable';
 import { parseSkillMarkdown } from '../utils/skills-catalog.js';
 import { HARNESSES } from '../harnesses/registry.js';
 import { CHAT_HARNESSES, type ConversationAgent } from './acp/catalogue.js';

@@ -1,12 +1,13 @@
 import { describe, it, expect, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
 import type { ChildProcess } from 'node:child_process';
-import type * as acp from '@agentclientprotocol/sdk';
+import type * as acp from '@agentclientprotocol/sdk/unstable';
 
 import {
   AcpCliAdapter,
   extractAcpUsage,
   decideReadOnlyPermission,
+  type AcpAdapterClient,
   type AcpConnection,
 } from '../../../src/agent/AcpCliAdapter.js';
 import type { NormalizedRemainingQuota } from '../../../src/types.js';
@@ -76,7 +77,7 @@ describe('ACP telemetry and subprocess handling', () => {
   describe('ACP Context Window Usage Updates & Zero Size Protection', () => {
     it('omits utilizationPercent when context window size is 0 to prevent 0/0 = NaN', async () => {
       const { connection } = createMockAcpConnection();
-      let capturedClient: acp.Client | undefined;
+      let capturedClient: AcpAdapterClient | undefined;
 
       const harness = new AcpCliAdapter({
         executable: process.execPath,
@@ -114,7 +115,7 @@ describe('ACP telemetry and subprocess handling', () => {
 
     it('calculates over-100% utilization cleanly when context window is exceeded', async () => {
       const { connection } = createMockAcpConnection();
-      let capturedClient: acp.Client | undefined;
+      let capturedClient: AcpAdapterClient | undefined;
 
       const harness = new AcpCliAdapter({
         executable: process.execPath,
