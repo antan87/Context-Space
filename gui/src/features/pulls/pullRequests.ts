@@ -8,7 +8,13 @@ import { apiFetch } from '../../lib/api/client.js';
 export type PullRequestState = 'OPEN' | 'MERGED' | 'CLOSED';
 
 export interface PullRequestListItem { repo: string; number: number; title: string; state: PullRequestState; url: string }
-export interface PullRequestList { pullRequests: PullRequestListItem[]; notes: Array<{ repo: string; note: string }>; pending: boolean }
+export interface PullRequestList {
+  pullRequests: PullRequestListItem[];
+  notes: Array<{ repo: string; note: string }>;
+  pending: boolean;
+  /** The repositories whose list is a whole answer from GitHub, with when GitHub gave it (ISO). */
+  seen?: Array<{ repo: string; at: string }>;
+}
 
 export interface DiffLine { kind: ' ' | '+' | '-'; text: string; old?: number; new?: number }
 export interface DiffHunk { header: string; lines: DiffLine[] }

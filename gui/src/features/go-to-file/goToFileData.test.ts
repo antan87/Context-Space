@@ -3,31 +3,49 @@ import { describe, expect, it } from 'vitest';
 import { pullRequestKey, pullRequestsKey, type PullRequestList, type PullRequestView } from '../pulls/pullRequests.js';
 import { readCachedPrData } from './goToFileData.js';
 
-const detail = (state: string) => ({
-  repo: 'NexusFlow', number: 562, state, threads: [],
+const time = (n: number) => new Date(Date.UTC(2026, 11, 20, 13, n)).toISOString();
+const detail = (state: string, at: number) => ({
+  repo: 'NexusFlow', number: 562, state, threads: [], at: time(at),
   files: [{ path: 'src/a.ts', additions: 3, deletions: 1 }],
 }) as unknown as PullRequestView;
-const list = (pullRequests: Array<{ state: string }>) => ({
-  pullRequests: pullRequests.map((p) => ({ repo: 'NexusFlow', number: 562, title: 't', url: 'u', ...p })), notes: [], pending: false,
+/** A list GitHub answered whole at `at`; without `at`, one it has not answered for this repository yet. */
+const list = (pullRequests: Array<{ state: string }>, at?: number) => ({
+  pullRequests: pullRequests.map((p) => ({ repo: 'NexusFlow', number: 562, title: 't', url: 'u', ...p })), notes: [],
+  pending: at === undefined, seen: at === undefined ? [] : [{ repo: 'NexusFlow', at: time(at) }],
 }) as unknown as PullRequestList;
 
-function cache(listData: PullRequestList, listAt: number, detailData: PullRequestView, detailAt: number) {
+/** Cached in the order given: what the app received last is not what GitHub answered last. */
+function cache(first: 'list' | 'detail', listData: PullRequestList, detailData: PullRequestView) {
   const client = new QueryClient();
-  client.setQueryData(pullRequestsKey('ws'), listData, { updatedAt: listAt });
-  client.setQueryData(pullRequestKey('ws', 'NexusFlow', 562), detailData, { updatedAt: detailAt });
+  const put = {
+    list: () => client.setQueryData(pullRequestsKey('ws'), listData),
+    detail: () => client.setQueryData(pullRequestKey('ws', 'NexusFlow', 562), detailData),
+  };
+  put[first]();
+  put[first === 'list' ? 'detail' : 'list']();
   return readCachedPrData(client, 'ws').openPrFiles.map((f) => f.path);
 }
 
 describe('which cached pull request counts as open', () => {
-  it('goes by whichever was read last, the list or the detail', () => {
-    // Merged since: a newer list says so.
-    expect(cache(list([{ state: 'MERGED' }]), 2, detail('OPEN'), 1)).toEqual([]);
-    // Reopened: a newer detail says so, though the list still says closed.
-    expect(cache(list([{ state: 'CLOSED' }]), 1, detail('OPEN'), 2)).toEqual(['src/a.ts']);
-    // No longer on this branch: a newer list no longer has it.
-    expect(cache(list([]), 2, detail('OPEN'), 1)).toEqual([]);
-    // Not in the list yet: a newer detail counts.
-    expect(cache(list([]), 1, detail('OPEN'), 2)).toEqual(['src/a.ts']);
-    expect(cache(list([{ state: 'OPEN' }]), 1, detail('OPEN'), 2)).toEqual(['src/a.ts']);
+  it('goes by whichever GitHub answered last, the list or the detail', () => {
+    for (const first of ['list', 'detail'] as const) {
+      // Merged since: a newer list says so.
+      expect(cache(first, list([{ state: 'MERGED' }], 2), detail('OPEN', 1))).toEqual([]);
+      // Reopened: a newer detail says so, though the list still says closed.
+      expect(cache(first, list([{ state: 'CLOSED' }], 1), detail('OPEN', 2))).toEqual(['src/a.ts']);
+      // No longer on this branch: a newer list no longer has it.
+      expect(cache(first, list([], 2), detail('OPEN', 1))).toEqual([]);
+      // Not in the list yet: a newer detail counts.
+      expect(cache(first, list([], 1), detail('OPEN', 2))).toEqual(['src/a.ts']);
+      expect(cache(first, list([{ state: 'OPEN' }], 1), detail('OPEN', 2))).toEqual(['src/a.ts']);
+      // Merged: a list kept from before (received later, answered earlier) does not bring it back.
+      expect(cache(first, list([{ state: 'OPEN' }], 1), detail('MERGED', 2))).toEqual([]);
+    }
+  });
+
+  it('does not drop a pull request from a list GitHub has not answered for its repository', () => {
+    for (const first of ['list', 'detail'] as const) {
+      expect(cache(first, list([]), detail('OPEN', 1))).toEqual(['src/a.ts']);
+    }
   });
 });

@@ -33,6 +33,11 @@ export interface PullRequestList {
   notes: PullRequestRepoNote[];
   /** True while `gh` is still answering for a repository: ask again shortly. */
   pending: boolean;
+  /**
+   * The repositories whose list is a whole answer from GitHub, with when GitHub gave it (ISO). A pull request missing
+   * from such a list has left the branch; one missing from any other repository's list may only not be read yet.
+   */
+  seen: Array<{ repo: string; at: string }>;
 }
 
 export type DiffLineKind = ' ' | '+' | '-';
@@ -432,6 +437,7 @@ export async function listPullRequests(workspacePath: string, options: { refresh
   }));
   const pullRequests: PullRequestListItem[] = [];
   const notes: PullRequestRepoNote[] = [];
+  const seen: PullRequestList['seen'] = [];
   let pending = false;
   for (const { repo, ctx } of read) {
     if (!ctx) { notes.push({ repo: repo.name, note: 'Its branch could not be read.' }); continue; }
@@ -439,6 +445,7 @@ export async function listPullRequests(workspacePath: string, options: { refresh
     if (!ctx.remoteRepo) { notes.push({ repo: repo.name, note: 'It has no remote to open a pull request on.' }); continue; }
     if (ctx.remoteKind !== 'github') { notes.push({ repo: repo.name, note: 'Only GitHub pull requests show here for now.' }); continue; }
     for (const pr of ctx.sortedPrs) pullRequests.push({ repo: repo.name, number: pr.number, title: pr.title, state: pr.state, url: pr.url });
+    if (ctx.prsSeenAt !== undefined) seen.push({ repo: repo.name, at: new Date(ctx.prsSeenAt).toISOString() });
     if (ctx.sortedPrs.length === 0 && !ctx.prsPending) notes.push({ repo: repo.name, note: ctx.branch ? `No pull request for ${ctx.branch} yet.` : 'It is not on a branch.' });
   }
   // gh answers nothing at all when it is missing or signed out: say that, rather than "no pull request yet".
@@ -447,7 +454,7 @@ export async function listPullRequests(workspacePath: string, options: { refresh
     if (status && !status.installed) throw new PullRequestViewError('The GitHub CLI (gh) is not installed, so pull requests can’t be read here.', 502);
     if (status && !status.authenticated) throw new PullRequestViewError('The GitHub CLI is not signed in. Run gh auth login, then try again.', 502);
   }
-  return { pullRequests, notes, pending };
+  return { pullRequests, notes, pending, seen };
 }
 
 /** One pull request with its files, diff, comments and checks. */

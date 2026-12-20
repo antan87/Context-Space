@@ -64,13 +64,15 @@ export function readCachedPrData(queryClient: QueryClient, workspaceId: string):
   const seenPr = new Set<string>();
 
   const list = queryClient.getQueryData<PullRequestList>(pullRequestsKey(workspaceId));
-  const listAt = queryClient.getQueryState(pullRequestsKey(workspaceId))?.dataUpdatedAt ?? 0;
   const listState = new Map((list?.pullRequests ?? []).map((item) => [`${item.repo}#${item.number}`, item.state]));
-  // Whichever was read last says whether a pull request is open: the list (which also drops one no longer on this
-  // branch) or the PR's own detail (which sees a reopen before the list does).
+  const listSeen = new Map((list?.seen ?? []).map((s) => [s.repo, Date.parse(s.at)]));
+  // Whichever GitHub answered last says whether a pull request is open: its repository's list (which also drops one no
+  // longer on this branch) or the PR's own detail (which sees a reopen before the list does). A repository whose list
+  // GitHub has not answered whole (still asking, or its branch unread) never drops one.
   const isOpen = (pr: PullRequestView): boolean => {
-    const detailAt = queryClient.getQueryState(pullRequestKey(workspaceId, pr.repo, pr.number))?.dataUpdatedAt ?? 0;
-    return list && listAt >= detailAt ? listState.get(`${pr.repo}#${pr.number}`) === 'OPEN' : pr.state === 'OPEN';
+    const listAt = listSeen.get(pr.repo);
+    const detailAt = Date.parse(pr.at);
+    return listAt !== undefined && !(listAt < detailAt) ? listState.get(`${pr.repo}#${pr.number}`) === 'OPEN' : pr.state === 'OPEN';
   };
   const add = (pr: PullRequestView | undefined) => {
     if (!pr || !isOpen(pr)) return;

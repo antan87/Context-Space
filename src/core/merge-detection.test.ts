@@ -324,6 +324,8 @@ if (args[0] === 'pr' && args[1] === 'list') {
       // Cold load while gh is slow -> pending: true, hasCached: false, prs: []
       const cold = await listBranchPullRequestsState(tmpBin, 'feat/demo', 'https://github.com/acme/app.git', { waitMs: 50 });
       expect(cold).toMatchObject({ prs: [], pending: true, hasCached: false });
+      // Nothing read from GitHub yet, so no time it answered.
+      expect(cold.seenAt).toBeUndefined();
 
       await expect.poll(() => settledRepos.length, { timeout: 2_000 }).toBe(1);
       const warm = await listBranchPullRequestsState(tmpBin, 'feat/demo', 'https://github.com/acme/app.git', { waitMs: 50 });
@@ -332,6 +334,7 @@ if (args[0] === 'pr' && args[1] === 'list') {
         hasCached: true,
         prs: [expect.objectContaining({ number: 10, state: 'OPEN' })],
       });
+      expect(warm.seenAt).toEqual(expect.any(Number));
 
       // Clear cache for this repo while next gh response is slow and returns MERGED:
       // must keep OPEN PR for stale-while-revalidate and NOT spawn duplicate gh pr list calls
@@ -343,6 +346,8 @@ if (args[0] === 'pr' && args[1] === 'list') {
         hasCached: true,
         prs: [expect.objectContaining({ number: 10, state: 'OPEN' })],
       });
+      // The kept list says when GitHub gave it, not when it was handed out again.
+      expect(stale.seenAt).toBe(warm.seenAt);
 
       // Calling clearBranchPullRequestCache() + refresh while still in flight must reuse the in-flight call
       clearBranchPullRequestCache();
@@ -360,6 +365,7 @@ if (args[0] === 'pr' && args[1] === 'list') {
         hasCached: true,
         prs: [expect.objectContaining({ number: 10, state: 'MERGED' })],
       });
+      expect(settled.seenAt).toBeGreaterThan(warm.seenAt!);
 
       const prCalls = (await fs.readFile(prCallsLog, 'utf8')).trim().split('\n').filter(Boolean);
       expect(prCalls).toHaveLength(2);

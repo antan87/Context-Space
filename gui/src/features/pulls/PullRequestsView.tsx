@@ -219,11 +219,16 @@ function Count({ icon, n, words }: { icon: ReactNode; n: number; words: string }
 
 function Status({ workspaceId, pr, counts, open, canMerge }: { workspaceId: string; pr: PullRequestView; counts: ReturnType<typeof countChecks>; open: number; canMerge: boolean }) {
   const box = 'flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1 rounded-md bg-muted/60 px-3 py-1 text-sm';
+  // Here, not in Merge now: a merge that GitHub made from other commits (or into another branch) says so in its
+  // answer, and that must still show once the pull request reads as merged and Merge now is gone.
+  const merge = useMergePullRequest(workspaceId);
+  const mergeProblem = merge.isError && merge.variables?.hostRepo === pr.hostRepo && merge.variables.repo === pr.repo && merge.variables.number === pr.number ? merge.error.message : null;
   if (pr.state === 'MERGED') {
     return (
-      <p className={box} data-testid="pull-request-status" title={`Merged ${whenText(pr.mergedAt ?? undefined)}`}>
-        <span className="inline-flex items-center gap-1.5"><GitMerge className="size-4 text-primary" aria-hidden="true" /><span className="sr-only">Merged </span>{whenText(pr.mergedAt ?? undefined) || 'merged'}</span>
-      </p>
+      <div className={box} data-testid="pull-request-status">
+        <span className="inline-flex items-center gap-1.5" title={`Merged ${whenText(pr.mergedAt ?? undefined)}`}><GitMerge className="size-4 text-primary" aria-hidden="true" /><span className="sr-only">Merged </span>{whenText(pr.mergedAt ?? undefined) || 'merged'}</span>
+        {mergeProblem && <span role="alert" className="min-w-0 flex-1 text-xs text-destructive">{mergeProblem}</span>}
+      </div>
     );
   }
   if (pr.state === 'CLOSED') return <p className={box} data-testid="pull-request-status"><CircleX className="size-4 text-muted-foreground" aria-hidden="true" />Closed without merging.</p>;
@@ -241,14 +246,13 @@ function Status({ workspaceId, pr, counts, open, canMerge }: { workspaceId: stri
           ? <Count icon={<MessageSquare className="size-4 text-muted-foreground" aria-hidden="true" />} n={threads} words={`comments read, none open; ${pr.threadsMore} more on GitHub`} />
           : <Count icon={<MessageSquare className="size-4 text-muted-foreground" aria-hidden="true" />} n={threads} words={threads === 1 ? 'comment, resolved' : 'comments, all resolved'} />)}
       <span className="min-w-0 flex-1 text-xs text-muted-foreground">{waits}</span>
-      {canMerge && <MergeNow workspaceId={workspaceId} pr={pr} />}
+      {canMerge && <MergeNow pr={pr} merge={merge} problem={mergeProblem} />}
     </div>
   );
 }
 
 /** Merge now: an icon, then one more press to say yes. Not offered for a draft or a pull request with conflicts. */
-function MergeNow({ workspaceId, pr }: { workspaceId: string; pr: PullRequestView }) {
-  const merge = useMergePullRequest(workspaceId);
+function MergeNow({ pr, merge, problem }: { pr: PullRequestView; merge: ReturnType<typeof useMergePullRequest>; problem: string | null }) {
   // The confirmation holds what it was asked for. When a refresh brings a new head, base or pull request, it no longer
   // matches and the person is asked again; Yes sends only what was confirmed.
   const [asked, setAsked] = useState<MergeTarget | null>(null);
@@ -260,7 +264,7 @@ function MergeNow({ workspaceId, pr }: { workspaceId: string; pr: PullRequestVie
   if (merge.isPending) return <span role="status" className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"><Spinner role="presentation" aria-hidden="true" className="size-3.5" />Merging {into}</span>;
   return (
     <span className="inline-flex items-center gap-0.5">
-      {merge.isError && !asking && <span role="alert" className="mr-1 max-w-[28ch] truncate text-xs text-destructive" title={merge.error.message}>{merge.error.message}</span>}
+      {problem && !asking && <span role="alert" className="mr-1 max-w-[28ch] truncate text-xs text-destructive" title={problem}>{problem}</span>}
       {asking ? <>
         <span className="mr-1 text-xs text-foreground">Merge {into}?</span>
         <IconButton ref={yes} variant="outline" label={`Yes, merge ${into}`} icon={<Check />} onClick={() => { if (asked) merge.mutate(asked); setAsked(null); }} />

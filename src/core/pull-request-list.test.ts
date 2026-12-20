@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const branch = vi.hoisted(() => ({ prs: [] as unknown[], pending: false, kind: 'github' as string | null }));
+const branch = vi.hoisted(() => ({ prs: [] as unknown[], pending: false, kind: 'github' as string | null, seenAt: undefined as number | undefined }));
 const gh = vi.hoisted(() => ({ installed: true, authenticated: true }));
 const manifest = vi.hoisted(() => ({ broken: false }));
 const ghCalls = vi.hoisted(() => ({ answers: [] as Array<{ exitCode: number; stdout: string; stderr: string }> }));
@@ -20,6 +20,7 @@ vi.mock('./whats-new.js', () => ({
   resolveRepoBranchContext: async () => ({
     branch: 'feat/x', remoteName: 'origin', remoteRepo: branch.kind ? 'o/r' : null, remoteKind: branch.kind,
     sortedPrs: branch.prs, prsPending: branch.pending, prsStale: false, hasCached: false, base: 'main',
+    ...(branch.seenAt !== undefined ? { prsSeenAt: branch.seenAt } : {}),
   }),
 }));
 vi.mock('../utils/pr.js', () => ({ detectGh: async () => ({ ...gh }) }));
@@ -28,7 +29,7 @@ const { listPullRequests, mergePullRequest, PullRequestViewError } = await impor
 
 describe('listPullRequests', () => {
   beforeEach(() => {
-    Object.assign(branch, { prs: [], pending: false, kind: 'github' });
+    Object.assign(branch, { prs: [], pending: false, kind: 'github', seenAt: undefined });
     Object.assign(gh, { installed: true, authenticated: true });
     manifest.broken = false;
     ghCalls.answers = [];
@@ -91,7 +92,16 @@ describe('listPullRequests', () => {
 
   it('lists the branch’s pull requests', async () => {
     branch.prs = [{ number: 562, title: 'Answer page', state: 'OPEN', url: 'u' }];
-    expect(await listPullRequests('/ws')).toEqual({ pullRequests: [{ repo: 'NexusFlow', number: 562, title: 'Answer page', state: 'OPEN', url: 'u' }], notes: [], pending: false });
+    branch.seenAt = Date.parse('2026-12-20T13:00:00Z');
+    expect(await listPullRequests('/ws')).toEqual({
+      pullRequests: [{ repo: 'NexusFlow', number: 562, title: 'Answer page', state: 'OPEN', url: 'u' }], notes: [], pending: false,
+      seen: [{ repo: 'NexusFlow', at: '2026-12-20T13:00:00.000Z' }],
+    });
+  });
+
+  it('does not count a repository whose pull requests GitHub has not answered yet as read', async () => {
+    branch.pending = true;
+    expect(await listPullRequests('/ws')).toMatchObject({ pullRequests: [], pending: true, seen: [] });
   });
 
   it('says there is none yet only when gh could have found one', async () => {

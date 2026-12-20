@@ -61,6 +61,8 @@ interface BranchPrCacheEntry {
   hadTimeout: boolean;
   /** Set when the last `gh pr list` failed: {@link value} is then the last good result, kept (stale) instead of erased. */
   failedAt?: number;
+  /** When GitHub gave {@link value}. Unlike {@link at}, clearing the cache (which only marks it expired) keeps it. */
+  seenAt?: number;
 }
 
 /** After a failed `gh pr list`, the next plain read waits this long before asking again (an explicit refresh asks at once). */
@@ -300,7 +302,7 @@ export async function listBranchPullRequestsState(
   branch: string | null | undefined,
   remoteUrl: string | null | undefined,
   options: { refresh?: boolean; waitMs?: number } = {},
-): Promise<{ prs: BranchPullRequest[]; pending: boolean; hasCached: boolean; stale: boolean }> {
+): Promise<{ prs: BranchPullRequest[]; pending: boolean; hasCached: boolean; stale: boolean; seenAt?: number }> {
   if (!branch || !remoteUrl) return { prs: [], pending: false, hasCached: false, stale: false };
   const parsedRemote = parseRemoteUrl(remoteUrl);
   if (parsedRemote?.kind !== 'github') return { prs: [], pending: false, hasCached: false, stale: false };
@@ -311,11 +313,13 @@ export async function listBranchPullRequestsState(
   // The remote is part of the key, so changing it never reuses the old remote's entry.
   const cacheKey = `${repoPath}\0${branch}\0${remoteRepo.toLowerCase()}`;
   let entry = branchPrCache.get(cacheKey);
+  // When GitHub gave the pull requests returned (Date.now() ms), so a caller can tell them from a newer read of one.
+  const seen = () => (entry?.value !== undefined && entry.seenAt !== undefined ? { seenAt: entry.seenAt } : {});
   if (!options.refresh && entry && entry.value !== undefined && !entry.inFlight && entry.at > 0 && Date.now() - entry.at <= BRANCH_PR_TTL_MS && entry.failedAt === undefined) {
-    return { prs: entry.value, pending: false, hasCached: true, stale: false };
+    return { prs: entry.value, pending: false, hasCached: true, stale: false, ...seen() };
   }
   if (!options.refresh && entry && !entry.inFlight && entry.failedAt !== undefined && Date.now() - entry.failedAt <= BRANCH_PR_FAILURE_RETRY_MS) {
-    return { prs: entry.value ?? [], pending: false, hasCached: entry.value !== undefined, stale: entry.value !== undefined };
+    return { prs: entry.value ?? [], pending: false, hasCached: entry.value !== undefined, stale: entry.value !== undefined, ...seen() };
   }
 
   if (
@@ -326,7 +330,7 @@ export async function listBranchPullRequestsState(
     && Date.now() - ghStatus.at <= GH_STATUS_TTL_MS
     && (!ghStatus.status.installed || !ghStatus.status.authenticated)
   ) {
-    return { prs: entry?.value ?? [], pending: false, hasCached: entry?.value !== undefined, stale: entry?.value !== undefined };
+    return { prs: entry?.value ?? [], pending: false, hasCached: entry?.value !== undefined, stale: entry?.value !== undefined, ...seen() };
   }
 
   if (!entry?.inFlight) {
@@ -361,6 +365,7 @@ export async function listBranchPullRequestsState(
       .then((prs) => {
         if (cacheGen === gen) {
           targetEntry.at = Date.now();
+          targetEntry.seenAt = targetEntry.at;
           targetEntry.value = prs;
           targetEntry.failedAt = undefined;
         }
@@ -391,16 +396,17 @@ export async function listBranchPullRequestsState(
     pending: false,
     hasCached: true,
     stale: entry!.failedAt !== undefined && entry!.value !== undefined,
+    ...(prs === entry!.value ? seen() : {}),
   });
   if (options.waitMs === undefined) {
     return settledResult(await inFlight);
   }
   if (entry.hadTimeout) {
-    return { prs: entry.value ?? [], pending: true, hasCached: entry.value !== undefined, stale: false };
+    return { prs: entry.value ?? [], pending: true, hasCached: entry.value !== undefined, stale: false, ...seen() };
   }
   if (options.waitMs <= 0) {
     entry.hadTimeout = true;
-    return { prs: entry.value ?? [], pending: true, hasCached: entry.value !== undefined, stale: false };
+    return { prs: entry.value ?? [], pending: true, hasCached: entry.value !== undefined, stale: false, ...seen() };
   }
 
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -416,7 +422,7 @@ export async function listBranchPullRequestsState(
     return settledResult(settled.prs);
   }
   entry.hadTimeout = true;
-  return { prs: entry.value ?? [], pending: true, hasCached: entry.value !== undefined, stale: false };
+  return { prs: entry.value ?? [], pending: true, hasCached: entry.value !== undefined, stale: false, ...seen() };
 }
 
 /**

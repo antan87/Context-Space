@@ -178,6 +178,22 @@ test.describe('Pull requests beside the chat', () => {
     expect(posts).toHaveLength(2);
   });
 
+  test('a merge GitHub made from newer commits still says so once the pull request reads as merged', async ({ page }) => {
+    let merged = false;
+    await page.route(LIST, (route) => route.fulfill({ json: listed }));
+    await page.route('**/api/workspace/alpha/pull-requests/NexusFlow/562', (route) => route.fulfill({ json: merged ? { ...view, state: 'MERGED', headSha: 'fff', mergedAt: new Date().toISOString() } : view }));
+    await page.route('**/api/workspace/alpha/pull-requests/NexusFlow/562/merge', (route) => {
+      merged = true;
+      return route.fulfill({ status: 502, json: { error: '#562 was merged on GitHub with newer commits than the ones you saw, not from here. Look on GitHub.' } });
+    });
+    await page.goto('/#/workspaces/alpha/pulls');
+    const status = page.getByTestId('pull-request-status');
+    await status.getByRole('button', { name: 'Merge #562 into main' }).click();
+    await status.getByRole('button', { name: 'Yes, merge #562 into main' }).click();
+    await expect(status).toContainText('Merged now');
+    await expect(status.getByRole('alert')).toHaveText('#562 was merged on GitHub with newer commits than the ones you saw, not from here. Look on GitHub.');
+  });
+
   test('a new head read while Merge now is asking takes the question back; Yes sends only what was confirmed', async ({ page }) => {
     const posts: unknown[] = [];
     let detail: object = view;

@@ -730,6 +730,8 @@ export async function resolveRepoBranchContext(
   sortedPrs: BranchPullRequest[];
   prsPending: boolean;
   prsStale: boolean;
+  /** When GitHub gave {@link sortedPrs} (ms); absent when none were read yet. */
+  prsSeenAt?: number;
   hasCached: boolean;
   base: string | null;
 }> {
@@ -767,7 +769,7 @@ export async function resolveRepoBranchContext(
 
   const prState = branch && remoteUrl
     ? await listBranchPullRequestsState(repoPath, branch, remoteUrl, { refresh, waitMs: prWaitMs })
-    : { prs: [], pending: false, hasCached: false, stale: false };
+    : { prs: [], pending: false, hasCached: false, stale: false, seenAt: undefined };
   const sortedPrs = sortPullRequestsForDisplay(prState.prs);
   const prsPending = prState.pending;
   const hasCached = prState.hasCached;
@@ -805,7 +807,7 @@ export async function resolveRepoBranchContext(
     base = candidateBase && candidateBase !== branch ? candidateBase : null;
   }
 
-  return { branch, remoteName, remoteRepo, remoteKind, sortedPrs, prsPending, prsStale, hasCached, base };
+  return { branch, remoteName, remoteRepo, remoteKind, sortedPrs, prsPending, prsStale, ...(prState.seenAt !== undefined ? { prsSeenAt: prState.seenAt } : {}), hasCached, base };
 }
 
 async function resolveCommitPullRequestsAndBase(
