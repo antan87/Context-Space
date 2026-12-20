@@ -248,7 +248,8 @@ test.describe('Go to file (Ctrl+P)', () => {
     await expect(dialog.getByRole('listbox')).toBeVisible();
     await expect(dialog.getByRole('option').first()).toBeVisible();
     expect(listCalls).toBe(1);
-    expect(prCalls).toBe(0);
+    // Opening reads the work's pull requests too, for the rows' +/- (none before it was opened).
+    await expect.poll(() => prCalls).toBeGreaterThan(0);
 
     // Pressing Ctrl+P while open closes it and returns focus to opener
     await page.keyboard.press('Control+p');
@@ -535,6 +536,22 @@ test.describe('Go to file (Ctrl+P)', () => {
     await dialog.getByRole('combobox', { name: 'Go to file' }).press('Enter');
     await expect(dialog).toHaveCount(0);
     await expect(review).toContainText('useChat.ts:12');
+  });
+
+  test('rows show the pull request’s +/- in green and red without visiting the Pull requests view first', async ({ page }) => {
+    await mockCommonCodeRoutes(page);
+    await mockPullRequests(page);
+    await mockGoToFile(page, {});
+    await page.goto('/#/workspaces/alpha/board');
+    await expect(page.getByRole('heading', { name: 'Alpha work' })).toBeVisible();
+    await page.keyboard.press('Control+p');
+    const row = goToDialog(page).getByRole('option', { name: /a\.ts/ }).first();
+    await expect(row).toContainText('#562');
+    const colour = (text: string) => row.getByText(text, { exact: true }).evaluate((el) => getComputedStyle(el).color);
+    const [plus, minus, plain] = await Promise.all([colour('+3'), colour('−1'), row.getByText('#562').evaluate((el) => getComputedStyle(el).color)]);
+    expect(plus).not.toBe(plain);
+    expect(minus).not.toBe(plain);
+    expect(plus).not.toBe(minus);
   });
 
   test(':N says "Open a file first." when nothing is open', async ({ page }) => {

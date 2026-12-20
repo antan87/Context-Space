@@ -4,6 +4,8 @@ import { apiFetch } from '../../lib/api/client.js';
 import {
   pullRequestKey,
   pullRequestsKey,
+  usePullRequest,
+  usePullRequests,
   type PullRequestList,
   type PullRequestView,
 } from '../pulls/pullRequests.js';
@@ -114,6 +116,10 @@ export function readCachedPrData(queryClient: QueryClient, workspaceId: string):
 /** Subscribes to already-cached PR data for this workspace while the dialog is open (never fetches). */
 export function useCachedPrData(workspaceId: string, open: boolean): CachedPrData {
   const queryClient = useQueryClient();
+  // Opening Go to file reads the work's pull requests too (shared with the Pull requests view, and cached), so each
+  // row shows its +/- and comments without visiting that view first. The open one's detail comes with it.
+  const list = usePullRequests(workspaceId, open && Boolean(workspaceId));
+  usePullRequest(workspaceId, list.data?.pullRequests.find((p) => p.state === 'OPEN') ?? null, open);
   const [version, setVersion] = useState(0);
 
   useEffect(() => {

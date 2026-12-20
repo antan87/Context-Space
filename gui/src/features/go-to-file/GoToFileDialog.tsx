@@ -103,6 +103,8 @@ export function GoToFileDialog({
   const handledOpenSeqRef = useRef(openRequestSeq);
 
   const [open, setOpen] = useState(false);
+  // True from opening until the first rows have cascaded in, so rows that come while typing appear without it.
+  const [fresh, setFresh] = useState(false);
   const [query, setQuery] = useState('');
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [recent, setRecent] = useState<GoToFileEntry[]>(() => readRecentFiles(workspaceId));
@@ -116,6 +118,7 @@ export function GoToFileDialog({
     setQuery('');
     setSelectedKey(null);
     setVisibleKeys(new Set());
+    setFresh(true);
     setOpen(true);
   }, [workspaceId]);
 
@@ -332,8 +335,8 @@ export function GoToFileDialog({
             className="goto-panel relative z-10 flex w-[min(720px,calc(100vw-24px))] max-w-full flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-2xl"
           >
             {/* Search row */}
-            <div className="flex items-center gap-2.5 border-b border-border px-4 py-2.5 has-[input:focus-visible]:ring-2 has-[input:focus-visible]:ring-inset has-[input:focus-visible]:ring-ring">
-              <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <div className="goto-search flex items-center gap-2.5 border-b border-border px-4 py-2.5 has-[input:focus-visible]:ring-2 has-[input:focus-visible]:ring-inset has-[input:focus-visible]:ring-ring">
+              <Search className="goto-search-icon size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
               <input
                 ref={inputRef}
                 type="text"
@@ -389,6 +392,8 @@ export function GoToFileDialog({
                 role="listbox"
                 aria-label="Files"
                 className="goto-list max-h-[min(430px,65vh)] overflow-y-auto overflow-x-hidden"
+                data-fresh={fresh || undefined}
+                onAnimationEnd={(event) => { if (event.animationName === 'goto-row' && event.target !== event.currentTarget && !(event.target as Element).nextElementSibling) setFresh(false); }}
               >
                 {parsed.mode === 'line' ? (
                   openFileTarget ? (
