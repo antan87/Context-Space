@@ -256,6 +256,91 @@ export interface ConversationSnapshot {
   queueHold?: string | null;
   /** MCP servers the agent reported as not working, latest report per server. Absent: none reported. */
   mcpProblems?: ConversationMcpProblem[];
+  /** Multi-agent room metadata and per-entry attribution; entries itself stays backwards-compatible. */
+  room?: ConversationRoomSnapshot;
+}
+
+export type RoomAgentRole = 'ordinary' | 'builder' | 'reviewer' | 'architect';
+export type RoomContextScope = 'short' | 'all' | 'fresh';
+export type RoomAgentTalkMode = 'auto' | 'ask' | 'off';
+export type RoomTurnMode = 'turns' | 'parallel';
+export type RoomBatonEnforcement = 'enforced' | 'asks-first';
+
+export interface RoomParticipantSnapshot {
+  id: string;
+  alias: string;
+  agent: string;
+  agentName: string;
+  status: ConversationSnapshot['status'];
+  role: RoomAgentRole;
+  contextScope: RoomContextScope;
+  model: ConversationModel | null;
+  effort: ConversationModel | null;
+  mode: ConversationModel | null;
+  modeName: string | null;
+  turnId?: string;
+  memoryTokens: number | null;
+  memorySize?: number | null;
+  limits?: ConversationLimits | null;
+  limitsReported?: boolean;
+  commands: ConversationCommand[] | null;
+  mcpProblems?: ConversationMcpProblem[];
+  resume?: { sessionId: string };
+  hasBaton: boolean;
+  batonEnforcement: RoomBatonEnforcement;
+  pendingFirstMessage?: string;
+}
+
+export interface RoomLeftParticipant {
+  id: string;
+  alias: string;
+  agent: string;
+  agentName: string;
+  role: RoomAgentRole;
+  leftAt: number;
+}
+
+export interface RoomEntryMeta {
+  entryId: string;
+  participantId?: string;
+  authorLabel: string;
+  authorHarness?: string;
+  authorRole?: RoomAgentRole;
+  targetLabel?: string;
+  turnModeLabel?: 'single' | 'turns' | 'parallel' | 'agent-to-agent';
+  createdAt: number;
+}
+
+export interface RoomExchangeState {
+  exchangeId: string;
+  hopsUsed: number;
+  hopLimit: number;
+  paused: boolean;
+}
+
+export interface PendingAgentHop {
+  hopId: string;
+  exchangeId: string;
+  fromParticipantId: string;
+  fromLabel: string;
+  toParticipantId: string;
+  toLabel: string;
+  message: string;
+  offerBaton?: boolean;
+  status: 'waiting' | 'allowed' | 'denied' | 'cancelled';
+}
+
+export interface ConversationRoomSnapshot {
+  participants: RoomParticipantSnapshot[];
+  leftParticipants: RoomLeftParticipant[];
+  focusedParticipantId: string | null;
+  writerParticipantId: string | null;
+  agentTalkMode: RoomAgentTalkMode;
+  turnMode: RoomTurnMode;
+  activeExchange: RoomExchangeState | null;
+  pendingHops: PendingAgentHop[];
+  /** Parallel 1:1 attribution array indexed by ConversationSnapshot.entries position. */
+  entryMeta: RoomEntryMeta[];
 }
 
 /** An MCP server the agent says it could not start or that needs a sign-in. A configured server alone proves nothing. */
@@ -271,6 +356,8 @@ export interface ConversationMcpProblem {
 export interface ConversationQueued {
   id: string;
   text: string;
+  targetParticipantIds?: string[];
+  turnMode?: RoomTurnMode;
 }
 
 export type ConversationLimitStatus = 'ok' | 'warning' | 'reached';

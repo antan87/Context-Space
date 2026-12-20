@@ -5,13 +5,49 @@ import type { AvailableCommand, SessionConfigOption } from '@agentclientprotocol
 import { prepareConversationAdapter, type AcpCliAdapter, type AcpActivity, type AcpApprovalRequest, type AcpHistoryEntry, type AcpMcpStatus, type AcpQuestionRequest, type AcpSignInRequest } from './AcpCliAdapter.js';
 import { describeQuestion, formatQuestionAnswer, validateQuestionAnswer } from './describe-question.js';
 import { classifyConversationCommands, readWorkspaceSkillDescriptions } from './conversation-commands.js';
+import {
+  NOTE_END,
+  NOTE_START,
+  batonEnforcementFor,
+  buildRoomDeltaNote,
+  buildRoomRosterNote,
+  formatAuthorLabel,
+  isWritableMode,
+  nonWriterModeId,
+  parseMentionTargets,
+  stripContextSpaceEnvelopes,
+  writerModeId,
+} from './conversation-room-relay.js';
 import type {
-  ConversationLimits, ConversationModel, ConversationMcpProblem, ConversationPermission, ConversationQuestion, ConversationQueued, ConversationSignIn, ConversationSnapshot,
+  ConversationEntry,
+  ConversationLimits,
+  ConversationMcpProblem,
+  ConversationModel,
+  ConversationPermission,
+  ConversationQuestion,
+  ConversationQueued,
+  ConversationRoomSnapshot,
+  ConversationSignIn,
+  ConversationSnapshot,
+  PendingAgentHop,
+  RoomAgentRole,
+  RoomAgentTalkMode,
+  RoomContextScope,
+  RoomEntryMeta,
+  RoomExchangeState,
+  RoomLeftParticipant,
+  RoomParticipantSnapshot,
+  RoomTurnMode,
 } from './conversation-types.js';
 import { CHAT_HARNESSES, isConversationAgent, type ConversationAgent } from './acp/catalogue.js';
 import { isContextSpaceSessionServer } from './acp-mcp-config.js';
 
 const CANCEL_TIMEOUT = 5_000;
+const NOTE_WAIT_MS = 500;
+const MAX_REMINDED = 10;
+const MAX_QUEUED = 10;
+const SHORT_CONTEXT_ENTRY_COUNT = 5;
+const ROOM_RECORD_VERSION = 1;
 
 /** A past session to open in the chat: the agent's own id, and the folder it was recorded in (inside the workspace). */
 export interface ConversationResume {
@@ -19,8 +55,46 @@ export interface ConversationResume {
   cwd: string;
 }
 
-interface Conversation {
-  snapshot: ConversationSnapshot & { agent: ConversationAgent };
+/** Options for adding a participant into a live multi-agent room. */
+export interface JoinParticipantOptions {
+  agent: ConversationAgent;
+  model?: string;
+  effort?: string;
+  role?: RoomAgentRole;
+  contextScope?: RoomContextScope;
+  resume?: ConversationResume;
+  firstMessage?: string;
+  alias?: string;
+  reconnectParticipantId?: string;
+}
+
+/** Options for sending a user message in a room. */
+export interface SendMessageOptions {
+  targetParticipantIds?: string[];
+  turnMode?: RoomTurnMode;
+}
+
+interface ParticipantSession {
+  id: string;
+  alias: string;
+  agent: ConversationAgent;
+  agentName: string;
+  status: ConversationSnapshot['status'];
+  role: RoomAgentRole;
+  contextScope: RoomContextScope;
+  commands: ConversationSnapshot['commands'];
+  model: ConversationModel | null;
+  effort: ConversationModel | null;
+  modeName: string | null;
+  mode: ConversationModel | null;
+  turnId?: string;
+  memoryTokens: number | null;
+  memorySize: number | null;
+  limits: ConversationLimits | null;
+  limitsReported: boolean;
+  mcpProblems?: ConversationMcpProblem[];
+  resume?: { sessionId: string };
+  sessionId?: string;
   adapter?: AcpCliAdapter;
   turn?: Promise<void>;
   close?: Promise<void>;
@@ -29,12 +103,96 @@ interface Conversation {
   effortConfigId?: string;
   pendingModel?: { configId: string; model: NonNullable<ConversationSnapshot['model']>; effortConfigId?: string; effort: ConversationSnapshot['effort'] };
   failedModelChanges: Map<string, { previous: string; notice: { kind: 'notice'; text: string } }>;
-  /** Queued messages already sent or removed, so a retried request after a reconnect never adds one again. */
-  settledQueueIds?: Set<string>;
-  /** Send now stopped the turn: the queue goes on instead of pausing. */
-  queueAfterStop?: boolean;
-  /** The plan questions this conversation's agent was already told about. */
   remindedQuestions?: Set<string>;
+  deliveredIds: Set<string>;
+  lastRosterDigest: string | null;
+  requestedModel?: string;
+  requestedEffort?: string;
+  pendingFirstMessage?: string;
+  removing?: boolean;
+  /** The prompt entry ID and own entries currently in flight for rollback on failure/cancel. */
+  inFlightTurn?: {
+    turnId: string;
+    userEntryId: string;
+    batchEntryIds: string[];
+    rosterDigest: string | null;
+  };
+}
+
+interface PendingTurnSequence {
+  userEntryId: string;
+  activeParticipantId: string | null;
+  text: string;
+  remainingParticipantIds: string[];
+}
+
+interface ConversationRoom {
+  id: string;
+  lastAgent: ConversationAgent;
+  snapshot: ConversationSnapshot & { agent: ConversationAgent };
+  entries: ConversationEntry[];
+  entryMeta: RoomEntryMeta[];
+  participants: Map<string, ParticipantSession>;
+  leftParticipants: RoomLeftParticipant[];
+  focusedParticipantId: string | null;
+  writerParticipantId: string | null;
+  agentTalkMode: RoomAgentTalkMode;
+  turnMode: RoomTurnMode;
+  activeExchange: RoomExchangeState | null;
+  pendingHops: PendingAgentHop[];
+  queue: ConversationQueued[];
+  queuePaused: boolean;
+  queueHold: string | null;
+  /** Snapshotted targets for queued messages whose caller omitted explicit targetParticipantIds. */
+  queueTargets: Map<string, string[]>;
+  settledQueueIds: Set<string>;
+  queueAfterStop: boolean;
+  pendingSequence: PendingTurnSequence | null;
+  batonTransferInFlight: boolean;
+  batonTransfer: Promise<void> | null;
+  /** Preserved primary session id for legacy `<hash>.json` compatibility. */
+  primaryParticipantId: string | null;
+}
+
+interface PersistedParticipantRecord {
+  id: string;
+  alias: string;
+  agent: ConversationAgent;
+  role: RoomAgentRole;
+  contextScope: RoomContextScope;
+  sessionId?: string;
+  model: ConversationModel | null;
+  effort: ConversationModel | null;
+  modeName: string | null;
+  mode: ConversationModel | null;
+  memoryTokens: number | null;
+  memorySize: number | null;
+  limits: ConversationLimits | null;
+  limitsReported: boolean;
+  deliveredIds: string[];
+  lastRosterDigest: string | null;
+  pendingFirstMessage?: string;
+}
+
+interface PersistedRoomRecord {
+  version: number;
+  id: string;
+  lastAgent: ConversationAgent;
+  primaryParticipantId: string | null;
+  focusedParticipantId: string | null;
+  writerParticipantId: string | null;
+  agentTalkMode: RoomAgentTalkMode;
+  turnMode: RoomTurnMode;
+  activeExchange: RoomExchangeState | null;
+  pendingHops: PendingAgentHop[];
+  queue?: ConversationQueued[];
+  queuePaused?: boolean;
+  queueHold?: string | null;
+  queueTargets?: Record<string, string[]>;
+  participants: PersistedParticipantRecord[];
+  leftParticipants: RoomLeftParticipant[];
+  entries: ConversationEntry[];
+  entryMeta: RoomEntryMeta[];
 }
 
 /** An open plan question the agent is reminded of, so an answer given in the chat is recorded in the plan. */
@@ -42,12 +200,6 @@ export interface OpenQuestion {
   id: string;
   title: string;
 }
-
-// The app's own envelope: a person who types the bare tag keeps their words on replay.
-const NOTE_START = '<contextspace-note source="contextspace-app">';
-const NOTE_END = '</contextspace-note>';
-const NOTE_WAIT_MS = 500;
-const MAX_REMINDED = 10;
 
 /**
  * Owner, 18 Dec: questions answered in the chat "just lay there". The agent only closes a plan question when it
@@ -71,19 +223,8 @@ export function openQuestionsNote(questions: readonly OpenQuestion[]): string {
  * arriving at the end, and also when the agent replays two turns as one; a bare tag the person typed stays.
  */
 export function withoutNotes(text: string): string {
-  let shown = '';
-  let rest = text;
-  for (let at = rest.indexOf(NOTE_START); at >= 0; at = rest.indexOf(NOTE_START)) {
-    shown += rest.slice(0, at).replace(/\n+$/, '');
-    const end = rest.indexOf(NOTE_END, at);
-    if (end < 0) return shown;
-    rest = rest.slice(end + NOTE_END.length).replace(/^\n+/, '');
-    if (rest) shown += '\n\n';
-  }
-  return shown + rest;
+  return stripContextSpaceEnvelopes(text);
 }
-
-const MAX_QUEUED = 10;
 
 export class ConversationError extends Error {
   constructor(message: string, readonly status: 400 | 409, readonly field?: string) {
@@ -101,8 +242,54 @@ export function mcpDetail(text: string): string {
     .replace(/\*\*/g, '').replace(/\s+/g, ' ').trim().slice(0, 300);
 }
 
+function isRoomRole(value: unknown): value is RoomAgentRole {
+  return value === 'ordinary' || value === 'builder' || value === 'reviewer' || value === 'architect';
+}
+
+function isRoomContextScope(value: unknown): value is RoomContextScope {
+  return value === 'short' || value === 'all' || value === 'fresh';
+}
+
+function isRoomAgentTalkMode(value: unknown): value is RoomAgentTalkMode {
+  return value === 'auto' || value === 'ask' || value === 'off';
+}
+
+function isRoomTurnMode(value: unknown): value is RoomTurnMode {
+  return value === 'turns' || value === 'parallel';
+}
+
+function isNonWriterBlockedPermission(card: Pick<ConversationPermission, 'operation'>): boolean {
+  return card.operation === 'edit' || card.operation === 'access';
+}
+
+function isValidPersistedEntry(entry: unknown): entry is ConversationEntry {
+  if (!entry || typeof entry !== 'object') return false;
+  const candidate = entry as Record<string, unknown>;
+  const kind = candidate.kind;
+  if (kind === 'user' || kind === 'agent' || kind === 'notice') {
+    return typeof candidate.text === 'string';
+  }
+  if (kind === 'activity') {
+    return typeof candidate.id === 'string'
+      && typeof candidate.title === 'string'
+      && typeof candidate.status === 'string'
+      && Array.isArray(candidate.paths)
+      && candidate.paths.every((p) => typeof p === 'string');
+  }
+  if (kind === 'permission' || kind === 'question' || kind === 'sign-in') {
+    return typeof candidate.requestId === 'string' && typeof candidate.status === 'string';
+  }
+  return false;
+}
+
+function isValidPersistedMeta(meta: unknown): meta is RoomEntryMeta {
+  if (!meta || typeof meta !== 'object') return false;
+  const item = meta as { entryId?: unknown; authorLabel?: unknown };
+  return typeof item.entryId === 'string' && typeof item.authorLabel === 'string';
+}
+
 export class Conversations {
-  private readonly sessions = new Map<string, Conversation>();
+  private readonly rooms = new Map<string, ConversationRoom>();
   private readonly listeners = new Map<string, Set<() => void>>();
   private readonly closing = new Map<Promise<void>, string>();
   private readonly ending = new Set<string>();
@@ -115,34 +302,271 @@ export class Conversations {
     private readonly openQuestions?: (cwd: string) => Promise<readonly OpenQuestion[]>,
   ) {}
 
-  /**
-   * The open plan questions this conversation's agent has not been told about yet, as a note; none on failure. The
-   * caller marks `ids` as told only once the note is really sent, so a stopped turn leaves them for the next message.
-   */
-  private async questionNote(cwd: string, session: Conversation): Promise<{ notes: string[]; ids: string[] }> {
+  private async questionNote(cwd: string, participant: ParticipantSession): Promise<{ notes: string[]; ids: string[] }> {
     if (!this.openQuestions) return { notes: [], ids: [] };
     let timer: ReturnType<typeof setTimeout> | undefined;
     const questions = await Promise.race([
       this.openQuestions(cwd).catch(() => []),
       new Promise<readonly OpenQuestion[]>((resolve) => { timer = setTimeout(() => resolve([]), NOTE_WAIT_MS); }),
     ]).finally(() => clearTimeout(timer));
-    const reminded = session.remindedQuestions ?? new Set<string>();
+    const reminded = participant.remindedQuestions ?? new Set<string>();
     const fresh = questions.filter(({ id }) => !reminded.has(id)).slice(0, MAX_REMINDED);
     if (!fresh.length) return { notes: [], ids: [] };
     return { notes: [openQuestionsNote(fresh)], ids: fresh.map(({ id }) => id) };
   }
 
-  get(cwd: string): ConversationSnapshot | null {
-    const live = this.sessions.get(cwd)?.snapshot;
-    if (live) return live;
+  private isMultiAgentRoom(room: ConversationRoom): boolean {
+    return room.participants.size > 1 || room.leftParticipants.length > 0;
+  }
+
+  private makeAlias(room: ConversationRoom, agent: ConversationAgent, requested?: string): string {
+    const taken = new Set<string>();
+    for (const participant of room.participants.values()) taken.add(participant.alias.toLowerCase());
+    for (const left of room.leftParticipants) taken.add(left.alias.toLowerCase());
+    const cleaned = (requested ?? '').replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
+    const sanitized = cleaned && cleaned.toLowerCase() !== 'all' ? cleaned : CHAT_HARNESSES[agent].name;
+    const base = sanitized.slice(0, 48);
+    if (!taken.has(base.toLowerCase())) return base;
+    for (let suffix = 2; ; suffix += 1) {
+      const candidate = `${base} ${suffix}`;
+      if (!taken.has(candidate.toLowerCase())) return candidate;
+    }
+  }
+
+  private seedDeliveredIds(room: ConversationRoom, contextScope: RoomContextScope): Set<string> {
+    if (contextScope === 'all') return new Set();
+    if (contextScope === 'fresh') return new Set(room.entryMeta.map((meta) => meta.entryId));
+    const messageIndices: number[] = [];
+    for (let i = 0; i < room.entries.length; i += 1) {
+      const entry = room.entries[i];
+      if (entry && (entry.kind === 'user' || entry.kind === 'agent')) messageIndices.push(i);
+    }
+    const keepStart = messageIndices.length > SHORT_CONTEXT_ENTRY_COUNT
+      ? messageIndices[messageIndices.length - SHORT_CONTEXT_ENTRY_COUNT]!
+      : 0;
+    const delivered = new Set<string>();
+    for (let i = 0; i < keepStart; i += 1) {
+      const meta = room.entryMeta[i];
+      if (meta) delivered.add(meta.entryId);
+    }
+    return delivered;
+  }
+
+  private appendEntry(
+    room: ConversationRoom,
+    entry: ConversationEntry,
+    meta: Omit<RoomEntryMeta, 'entryId' | 'createdAt'> & { entryId?: string; createdAt?: number },
+  ): RoomEntryMeta {
+    const fullMeta: RoomEntryMeta = {
+      entryId: meta.entryId ?? randomUUID(),
+      createdAt: meta.createdAt ?? Date.now(),
+      authorLabel: meta.authorLabel,
+      ...(meta.participantId ? { participantId: meta.participantId } : {}),
+      ...(meta.authorHarness ? { authorHarness: meta.authorHarness } : {}),
+      ...(meta.authorRole ? { authorRole: meta.authorRole } : {}),
+      ...(meta.targetLabel ? { targetLabel: meta.targetLabel } : {}),
+      ...(meta.turnModeLabel ? { turnModeLabel: meta.turnModeLabel } : {}),
+    };
+    room.entries.push(entry);
+    room.entryMeta.push(fullMeta);
+    return fullMeta;
+  }
+
+  private spliceEntry(room: ConversationRoom, index: number): void {
+    room.entries.splice(index, 1);
+    room.entryMeta.splice(index, 1);
+  }
+
+  private participantSnapshot(room: ConversationRoom, participant: ParticipantSession): RoomParticipantSnapshot {
+    return {
+      id: participant.id,
+      alias: participant.alias,
+      agent: participant.agent,
+      agentName: participant.agentName,
+      status: participant.status,
+      role: participant.role,
+      contextScope: participant.contextScope,
+      model: participant.model,
+      effort: participant.effort,
+      mode: participant.mode,
+      modeName: participant.modeName,
+      ...(participant.turnId ? { turnId: participant.turnId } : {}),
+      memoryTokens: participant.memoryTokens,
+      memorySize: participant.memorySize,
+      limits: participant.limits,
+      limitsReported: participant.limitsReported,
+      commands: participant.commands,
+      ...(participant.mcpProblems ? { mcpProblems: participant.mcpProblems } : {}),
+      ...(participant.resume ? { resume: participant.resume } : {}),
+      hasBaton: room.writerParticipantId === participant.id,
+      batonEnforcement: batonEnforcementFor(participant.agent),
+      ...(participant.pendingFirstMessage ? { pendingFirstMessage: participant.pendingFirstMessage } : {}),
+    };
+  }
+
+  private buildRoomSnapshot(room: ConversationRoom): ConversationRoomSnapshot {
+    return {
+      participants: [...room.participants.values()].map((participant) => this.participantSnapshot(room, participant)),
+      leftParticipants: [...room.leftParticipants],
+      focusedParticipantId: room.focusedParticipantId,
+      writerParticipantId: room.writerParticipantId,
+      agentTalkMode: room.agentTalkMode,
+      turnMode: room.turnMode,
+      activeExchange: room.activeExchange ? { ...room.activeExchange } : null,
+      pendingHops: room.pendingHops.map((hop) => ({ ...hop })),
+      entryMeta: [...room.entryMeta],
+    };
+  }
+
+  private focusedParticipant(room: ConversationRoom): ParticipantSession | undefined {
+    if (room.focusedParticipantId) {
+      const focused = room.participants.get(room.focusedParticipantId);
+      if (focused) return focused;
+    }
+    return room.participants.values().next().value;
+  }
+
+  private syncSnapshot(room: ConversationRoom): ConversationSnapshot & { agent: ConversationAgent } {
+    const focused = this.focusedParticipant(room);
+    if (focused) room.lastAgent = focused.agent;
+    const roomSnapshot = this.buildRoomSnapshot(room);
+    const snapshot: ConversationSnapshot & { agent: ConversationAgent } = {
+      id: room.id,
+      agent: focused?.agent ?? room.lastAgent,
+      agentName: focused?.agentName ?? CHAT_HARNESSES[room.lastAgent].name,
+      status: focused?.status ?? 'ended',
+      entries: room.entries,
+      commands: focused?.commands ?? null,
+      model: focused?.model ?? null,
+      effort: focused?.effort ?? null,
+      modeName: focused?.modeName ?? null,
+      mode: focused?.mode ?? null,
+      ...(focused?.turnId ? { turnId: focused.turnId } : {}),
+      memoryTokens: focused?.memoryTokens ?? null,
+      memorySize: focused?.memorySize ?? null,
+      limits: focused?.limits ?? null,
+      limitsReported: focused?.limitsReported ?? false,
+      queue: room.queue,
+      queuePaused: room.queuePaused,
+      queueHold: room.queueHold,
+      ...(focused?.resume ? { resume: focused.resume } : {}),
+      ...(focused?.mcpProblems ? { mcpProblems: focused.mcpProblems } : {}),
+      room: roomSnapshot,
+    };
+    room.snapshot = snapshot;
+    return snapshot;
+  }
+
+  private getRoomSnapshotFromRecord(cwd: string): ConversationSnapshot | null {
+    const roomRecord = this.roomRecordPath(cwd);
+    if (roomRecord) {
+      try {
+        const parsed = JSON.parse(readFileSync(roomRecord, 'utf8')) as Partial<PersistedRoomRecord>;
+        if (parsed?.version === ROOM_RECORD_VERSION && typeof parsed.id === 'string' && Array.isArray(parsed.participants)) {
+          const lastAgent: ConversationAgent = isConversationAgent(parsed.lastAgent) ? parsed.lastAgent : 'claude';
+          const participants: RoomParticipantSnapshot[] = parsed.participants
+            .filter((item): item is PersistedParticipantRecord => Boolean(item && typeof item.id === 'string' && isConversationAgent(item.agent)))
+            .map((item) => ({
+              id: item.id,
+              alias: typeof item.alias === 'string' && item.alias ? item.alias : CHAT_HARNESSES[item.agent].name,
+              agent: item.agent,
+              agentName: CHAT_HARNESSES[item.agent].name,
+              status: 'ended',
+              role: isRoomRole(item.role) ? item.role : 'ordinary',
+              contextScope: isRoomContextScope(item.contextScope) ? item.contextScope : 'all',
+              model: item.model ?? null,
+              effort: item.effort ?? null,
+              mode: item.mode ?? null,
+              modeName: item.modeName ?? null,
+              memoryTokens: item.memoryTokens ?? null,
+              memorySize: item.memorySize ?? null,
+              limits: item.limits ?? null,
+              limitsReported: Boolean(item.limitsReported ?? CHAT_HARNESSES[item.agent].readLimits),
+              commands: null,
+              hasBaton: parsed.writerParticipantId === item.id,
+              batonEnforcement: batonEnforcementFor(item.agent),
+              ...(typeof item.pendingFirstMessage === 'string' && item.pendingFirstMessage ? { pendingFirstMessage: item.pendingFirstMessage } : {}),
+            }));
+          const rawEntries = parsed.entries;
+          const rawMeta = parsed.entryMeta;
+          const validEntries = Array.isArray(rawEntries) && rawEntries.every(isValidPersistedEntry)
+            && Array.isArray(rawMeta) && rawMeta.every(isValidPersistedMeta)
+            && rawEntries.length === rawMeta.length;
+          if (validEntries) {
+            const entries = rawEntries.map((entry) => {
+              if (entry.kind === 'sign-in' && 'url' in entry) {
+                const { url: _url, ...safe } = entry;
+                return safe;
+              }
+              return entry;
+            });
+            const entryMeta = rawMeta;
+            const focusedId = typeof parsed.focusedParticipantId === 'string' && participants.some((p) => p.id === parsed.focusedParticipantId)
+              ? parsed.focusedParticipantId
+              : (participants[0]?.id ?? null);
+            const focused = participants.find((p) => p.id === focusedId);
+            return {
+              id: parsed.id,
+              agent: focused?.agent ?? lastAgent,
+              agentName: focused?.agentName ?? CHAT_HARNESSES[lastAgent].name,
+              status: 'ended',
+              entries,
+              commands: null,
+              model: focused?.model ?? null,
+              effort: focused?.effort ?? null,
+              modeName: focused?.modeName ?? null,
+              mode: focused?.mode ?? null,
+              memoryTokens: focused?.memoryTokens ?? null,
+              memorySize: focused?.memorySize ?? null,
+              limits: focused?.limits ?? null,
+              limitsReported: focused?.limitsReported ?? Boolean(CHAT_HARNESSES[lastAgent].readLimits),
+              queue: Array.isArray(parsed.queue) ? parsed.queue : [],
+              queuePaused: Boolean(parsed.queuePaused),
+              queueHold: typeof parsed.queueHold === 'string' ? parsed.queueHold : null,
+              room: {
+                participants,
+                leftParticipants: Array.isArray(parsed.leftParticipants) ? parsed.leftParticipants : [],
+                focusedParticipantId: focusedId,
+                writerParticipantId: typeof parsed.writerParticipantId === 'string' ? parsed.writerParticipantId : null,
+                agentTalkMode: isRoomAgentTalkMode(parsed.agentTalkMode) ? parsed.agentTalkMode : 'auto',
+                turnMode: isRoomTurnMode(parsed.turnMode) ? parsed.turnMode : 'turns',
+                activeExchange: parsed.activeExchange ?? null,
+                pendingHops: Array.isArray(parsed.pendingHops) ? parsed.pendingHops : [],
+                entryMeta,
+              },
+            };
+          }
+        }
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
+      }
+    }
+
     const record = this.recordPath(cwd);
     if (!record) return null;
     try {
       const { id, agent } = JSON.parse(readFileSync(record, 'utf8'));
       if (typeof id === 'string' && isConversationAgent(agent)) {
-        return { id, agent, agentName: CHAT_HARNESSES[agent].name, status: 'ended',
-          entries: [], commands: null, model: null, effort: null, modeName: null, mode: null, memoryTokens: null, memorySize: null,
-          queue: [], queuePaused: false, queueHold: null, limits: null, limitsReported: Boolean(CHAT_HARNESSES[agent].readLimits) };
+        return {
+          id,
+          agent,
+          agentName: CHAT_HARNESSES[agent].name,
+          status: 'ended',
+          entries: [],
+          commands: null,
+          model: null,
+          effort: null,
+          modeName: null,
+          mode: null,
+          memoryTokens: null,
+          memorySize: null,
+          queue: [],
+          queuePaused: false,
+          queueHold: null,
+          limits: null,
+          limitsReported: Boolean(CHAT_HARNESSES[agent].readLimits),
+        };
       }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
@@ -150,8 +574,18 @@ export class Conversations {
     return null;
   }
 
+  get(cwd: string): ConversationSnapshot | null {
+    const live = this.rooms.get(cwd);
+    if (live) return live.snapshot;
+    return this.getRoomSnapshotFromRecord(cwd);
+  }
+
   private recordPath(cwd: string): string | undefined {
     return this.recordsDir && join(this.recordsDir(), createHash('sha256').update(cwd).digest('hex') + '.json');
+  }
+
+  private roomRecordPath(cwd: string): string | undefined {
+    return this.recordsDir && join(this.recordsDir(), 'rooms', createHash('sha256').update(cwd).digest('hex') + '.json');
   }
 
   subscribe(cwd: string, listener: () => void): () => void {
@@ -165,33 +599,481 @@ export class Conversations {
   }
 
   private publish(cwd: string): void {
+    const room = this.rooms.get(cwd);
+    if (room) this.syncSnapshot(room);
     for (const listener of this.listeners.get(cwd) ?? []) listener();
+  }
+
+  private assertCodexSessionNotOpen(agent: ConversationAgent, sessionId?: string): void {
+    if (agent !== 'codex' || !sessionId) return;
+    for (const room of this.rooms.values()) {
+      for (const participant of room.participants.values()) {
+        if (participant.status !== 'ended' && participant.agent === 'codex' && participant.sessionId === sessionId) {
+          throw new ConversationError('This Codex session is already open in the chat.', 409);
+        }
+      }
+    }
+  }
+
+  private isRoomBusy(room: ConversationRoom): boolean {
+    if (room.pendingSequence || room.batonTransferInFlight) return true;
+    for (const participant of room.participants.values()) {
+      if (participant.removing || participant.status === 'working' || participant.status === 'stopping' || participant.status === 'changing-model') {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private hydrateRoomFromRecord(cwd: string, roomId: string): ConversationRoom | null {
+    const roomRecord = this.roomRecordPath(cwd);
+    if (!roomRecord) return null;
+    try {
+      const parsed = JSON.parse(readFileSync(roomRecord, 'utf8')) as Partial<PersistedRoomRecord>;
+      if (parsed?.version !== ROOM_RECORD_VERSION || parsed.id !== roomId || !Array.isArray(parsed.participants)) {
+        return null;
+      }
+      const lastAgent: ConversationAgent = isConversationAgent(parsed.lastAgent) ? parsed.lastAgent : 'claude';
+      const participants = new Map<string, ParticipantSession>();
+      for (const item of parsed.participants) {
+        if (!item || typeof item.id !== 'string' || !isConversationAgent(item.agent)) continue;
+        const participant: ParticipantSession = {
+          id: item.id,
+          alias: typeof item.alias === 'string' && item.alias ? item.alias : CHAT_HARNESSES[item.agent].name,
+          agent: item.agent,
+          agentName: CHAT_HARNESSES[item.agent].name,
+          status: 'ended',
+          role: isRoomRole(item.role) ? item.role : 'ordinary',
+          contextScope: isRoomContextScope(item.contextScope) ? item.contextScope : 'short',
+          commands: null,
+          model: item.model ?? null,
+          effort: item.effort ?? null,
+          modeName: item.modeName ?? null,
+          mode: item.mode ?? null,
+          memoryTokens: item.memoryTokens ?? null,
+          memorySize: item.memorySize ?? null,
+          limits: item.limits ?? null,
+          limitsReported: Boolean(item.limitsReported ?? CHAT_HARNESSES[item.agent].readLimits),
+          ...(typeof item.sessionId === 'string' && item.sessionId ? { sessionId: item.sessionId } : {}),
+          failedModelChanges: new Map(),
+          deliveredIds: new Set(Array.isArray(item.deliveredIds) ? item.deliveredIds.filter((id): id is string => typeof id === 'string') : []),
+          lastRosterDigest: typeof item.lastRosterDigest === 'string' ? item.lastRosterDigest : null,
+          ...(typeof item.pendingFirstMessage === 'string' && item.pendingFirstMessage ? { pendingFirstMessage: item.pendingFirstMessage } : {}),
+        };
+        participants.set(participant.id, participant);
+      }
+      const rawEntries = parsed.entries;
+      const rawMeta = parsed.entryMeta;
+      if (!Array.isArray(rawEntries) || !rawEntries.every(isValidPersistedEntry)
+        || !Array.isArray(rawMeta) || !rawMeta.every(isValidPersistedMeta)
+        || rawEntries.length !== rawMeta.length) {
+        return null;
+      }
+      const entries = rawEntries.map((entry) => {
+        if (entry.kind === 'sign-in' && 'url' in entry) {
+          const { url: _url, ...safe } = entry;
+          return safe;
+        }
+        return entry;
+      });
+      const entryMeta = rawMeta;
+      const focusedParticipantId = typeof parsed.focusedParticipantId === 'string' && participants.has(parsed.focusedParticipantId)
+        ? parsed.focusedParticipantId
+        : (participants.keys().next().value ?? null);
+      const room: ConversationRoom = {
+        id: parsed.id,
+        lastAgent,
+        snapshot: null as unknown as ConversationSnapshot & { agent: ConversationAgent },
+        entries,
+        entryMeta,
+        participants,
+        leftParticipants: Array.isArray(parsed.leftParticipants) ? parsed.leftParticipants : [],
+        focusedParticipantId,
+        writerParticipantId: null,
+        agentTalkMode: isRoomAgentTalkMode(parsed.agentTalkMode) ? parsed.agentTalkMode : 'auto',
+        turnMode: isRoomTurnMode(parsed.turnMode) ? parsed.turnMode : 'turns',
+        activeExchange: parsed.activeExchange ?? null,
+        pendingHops: Array.isArray(parsed.pendingHops) ? parsed.pendingHops : [],
+        queue: Array.isArray(parsed.queue) ? parsed.queue : [],
+        queuePaused: Boolean(parsed.queuePaused),
+        queueHold: typeof parsed.queueHold === 'string' ? parsed.queueHold : null,
+        queueTargets: new Map(
+          parsed.queueTargets && typeof parsed.queueTargets === 'object'
+            ? Object.entries(parsed.queueTargets).filter((entry): entry is [string, string[]] =>
+              Array.isArray(entry[1]) && entry[1].every((item) => typeof item === 'string'))
+            : [],
+        ),
+        settledQueueIds: new Set(),
+        queueAfterStop: false,
+        pendingSequence: null,
+        batonTransferInFlight: false,
+        batonTransfer: null,
+        primaryParticipantId: typeof parsed.primaryParticipantId === 'string' ? parsed.primaryParticipantId : null,
+      };
+      this.syncSnapshot(room);
+      return room;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT' || error instanceof SyntaxError) return null;
+      throw error;
+    }
+  }
+
+  private createParticipant(
+    room: ConversationRoom,
+    agent: ConversationAgent,
+    options: {
+      role?: RoomAgentRole;
+      contextScope?: RoomContextScope;
+      resume?: ConversationResume;
+      firstMessage?: string;
+      alias?: string;
+      model?: string;
+      effort?: string;
+    } = {},
+  ): ParticipantSession {
+    const contextScope = options.contextScope ?? 'short';
+    const participant: ParticipantSession = {
+      id: randomUUID(),
+      alias: this.makeAlias(room, agent, options.alias),
+      agent,
+      agentName: CHAT_HARNESSES[agent].name,
+      status: 'starting',
+      role: options.role ?? 'ordinary',
+      contextScope,
+      commands: null,
+      model: null,
+      effort: null,
+      modeName: null,
+      mode: null,
+      memoryTokens: null,
+      memorySize: null,
+      limits: null,
+      limitsReported: Boolean(CHAT_HARNESSES[agent].readLimits),
+      ...(options.resume ? { resume: { sessionId: options.resume.sessionId }, sessionId: options.resume.sessionId } : {}),
+      failedModelChanges: new Map(),
+      deliveredIds: this.seedDeliveredIds(room, contextScope),
+      lastRosterDigest: null,
+      ...(options.model ? { requestedModel: options.model } : {}),
+      ...(options.effort ? { requestedEffort: options.effort } : {}),
+      ...(options.firstMessage?.trim() ? { pendingFirstMessage: options.firstMessage.trim() } : {}),
+    };
+    return participant;
   }
 
   start(cwd: string, agent: ConversationAgent, previous: string | null, resume?: ConversationResume): string {
     if (this.disposed) throw new ConversationError('The app is shutting down.', 409);
     if (this.ending.has(cwd)) throw new ConversationError('The workspace is closing.', 409);
-    const old = this.sessions.get(cwd);
+    const oldRoom = this.rooms.get(cwd);
     const current = this.get(cwd);
     if ((current?.id ?? null) !== previous || (current && !['ready', 'ended'].includes(current.status))) {
+      throw new ConversationError('The conversation changed. Wait for it to be ready and try again.', 409);
+    }
+    if (current?.room && current.room.participants.some((participant) => !['ready', 'ended'].includes(participant.status))) {
       throw new ConversationError('The conversation changed. Wait for it to be ready and try again.', 409);
     }
     // Waiting messages stay until sent, kept or removed, also after the agent disconnected.
     if (current?.queue?.length) {
       throw new ConversationError('Send or remove the waiting messages before starting another conversation.', 409);
     }
-    const session: Conversation = {
-      snapshot: { id: randomUUID(), agent, agentName: CHAT_HARNESSES[agent].name, status: 'starting',
-        entries: [], commands: null, model: null, effort: null, modeName: null, mode: null, memoryTokens: null, memorySize: null,
-        queue: [], queuePaused: false, queueHold: null, limits: null, limitsReported: Boolean(CHAT_HARNESSES[agent].readLimits),
-        ...(resume ? { resume: { sessionId: resume.sessionId } } : {}) },
-      failedModelChanges: new Map(),
+    this.assertCodexSessionNotOpen(agent, resume?.sessionId);
+
+    const room: ConversationRoom = {
+      id: randomUUID(),
+      lastAgent: agent,
+      snapshot: null as unknown as ConversationSnapshot & { agent: ConversationAgent },
+      entries: [],
+      entryMeta: [],
+      participants: new Map(),
+      leftParticipants: [],
+      focusedParticipantId: null,
+      writerParticipantId: null,
+      agentTalkMode: 'auto',
+      turnMode: 'turns',
+      activeExchange: null,
+      pendingHops: [],
+      queue: [],
+      queuePaused: false,
+      queueHold: null,
+      queueTargets: new Map(),
+      settledQueueIds: new Set(),
+      queueAfterStop: false,
+      pendingSequence: null,
+      batonTransferInFlight: false,
+      batonTransfer: null,
+      primaryParticipantId: null,
     };
-    this.writeRecord(cwd, session.snapshot.id, agent, resume?.sessionId);
-    this.sessions.set(cwd, session);
+    const participant = this.createParticipant(room, agent, { role: 'ordinary', contextScope: 'all', resume });
+    room.participants.set(participant.id, participant);
+    room.primaryParticipantId = participant.id;
+    room.focusedParticipantId = participant.id;
+    room.writerParticipantId = participant.id;
+    this.syncSnapshot(room);
+    this.writeRecord(cwd, room.id, agent, resume?.sessionId);
+    this.writeRoomRecord(cwd, room);
+    this.rooms.set(cwd, room);
     this.publish(cwd);
-    void this.connect(cwd, session, old, resume);
-    return session.snapshot.id;
+    void this.connectParticipant(cwd, room, participant, 'workspace-write', oldRoom, resume);
+    return room.id;
+  }
+
+  joinParticipant(cwd: string, roomId: string, options: JoinParticipantOptions): string {
+    if (this.disposed) throw new ConversationError('The app is shutting down.', 409);
+    if (this.ending.has(cwd)) throw new ConversationError('The workspace is closing.', 409);
+    let room = this.rooms.get(cwd);
+    if (!room) {
+      const hydrated = this.hydrateRoomFromRecord(cwd, roomId);
+      if (hydrated) {
+        this.rooms.set(cwd, hydrated);
+        room = hydrated;
+      }
+    }
+    if (!room || room.id !== roomId) {
+      throw new ConversationError('This conversation is no longer running.', 409);
+    }
+
+    const activeCount = [...room.participants.values()]
+      .filter((participant) => !participant.removing && participant.status !== 'ended').length;
+    const grantBaton = !options.reconnectParticipantId && !room.batonTransferInFlight && activeCount === 0 && room.writerParticipantId === null;
+
+    if (options.reconnectParticipantId) {
+      const existing = room.participants.get(options.reconnectParticipantId);
+      if (!existing || existing.removing) {
+        throw new ConversationError('This agent is no longer in the chat.', 409);
+      }
+      if (existing.status !== 'ended') {
+        throw new ConversationError('This agent is already running in the chat.', 409);
+      }
+      if (existing.agent !== options.agent) {
+        throw new ConversationError('Reconnect agent does not match the saved participant.', 400);
+      }
+      this.assertCodexSessionNotOpen(options.agent, options.resume?.sessionId ?? existing.sessionId);
+      existing.status = 'starting';
+      existing.canReceive = false;
+      existing.adapter = undefined;
+      existing.close = undefined;
+      existing.turn = undefined;
+      existing.turnId = undefined;
+      if (options.resume) {
+        existing.resume = { sessionId: options.resume.sessionId };
+        existing.sessionId = options.resume.sessionId;
+      } else {
+        // Without a resumed harness session the adapter starts empty, so reset delivery state to its contextScope.
+        existing.deliveredIds = this.seedDeliveredIds(room, existing.contextScope);
+        existing.lastRosterDigest = null;
+      }
+      if (options.model) existing.requestedModel = options.model;
+      if (options.effort) existing.requestedEffort = options.effort;
+      if (options.firstMessage?.trim()) existing.pendingFirstMessage = options.firstMessage.trim();
+      if (!room.focusedParticipantId) room.focusedParticipantId = existing.id;
+      this.writeRoomRecord(cwd, room);
+      this.publish(cwd);
+      void this.connectParticipant(
+        cwd,
+        room,
+        existing,
+        'review',
+        undefined,
+        options.resume,
+        room.entries.length > 0,
+      );
+      return existing.id;
+    }
+
+    this.assertCodexSessionNotOpen(options.agent, options.resume?.sessionId);
+    const participant = this.createParticipant(room, options.agent, options);
+    room.participants.set(participant.id, participant);
+    if (grantBaton) room.writerParticipantId = participant.id;
+    if (!room.focusedParticipantId) room.focusedParticipantId = participant.id;
+    this.writeRoomRecord(cwd, room);
+    this.publish(cwd);
+    void this.connectParticipant(
+      cwd,
+      room,
+      participant,
+      grantBaton ? 'workspace-write' : 'review',
+      undefined,
+      options.resume,
+      room.entries.length > 0,
+    );
+    return participant.id;
+  }
+
+  async removeParticipant(cwd: string, roomId: string, participantId: string): Promise<void> {
+    const room = this.requireRoom(cwd, roomId);
+    const participant = room.participants.get(participantId);
+    if (!participant || participant.removing) throw new ConversationError('This agent is no longer in the chat.', 409);
+    participant.removing = true;
+
+    if (room.batonTransfer) {
+      await room.batonTransfer.catch(() => undefined);
+    }
+
+    if (participant.status === 'working' && participant.turnId) {
+      await this.stopTurn(cwd, roomId, participant.turnId, participant.id);
+    }
+    await this.closeParticipant(cwd, participant);
+
+    this.markParticipantEnded(room, participant);
+    room.participants.delete(participantId);
+    room.leftParticipants.push({
+      id: participant.id,
+      alias: participant.alias,
+      agent: participant.agent,
+      agentName: participant.agentName,
+      role: participant.role,
+      leftAt: Date.now(),
+    });
+
+    if (room.pendingSequence) {
+      room.pendingSequence.remainingParticipantIds = room.pendingSequence.remainingParticipantIds.filter((id) => id !== participantId);
+      if (!room.pendingSequence.remainingParticipantIds.length) room.pendingSequence = null;
+    }
+
+    for (const hop of room.pendingHops) {
+      if (hop.status === 'waiting' && (hop.fromParticipantId === participantId || hop.toParticipantId === participantId)) {
+        hop.status = 'cancelled';
+      }
+    }
+
+    if (room.writerParticipantId === participantId) room.writerParticipantId = null;
+    if (room.focusedParticipantId === participantId) {
+      room.focusedParticipantId = room.participants.keys().next().value ?? null;
+    }
+
+    this.writeRoomRecord(cwd, room);
+    this.publish(cwd);
+    this.advanceQueue(cwd, room);
+  }
+
+  focusParticipant(cwd: string, roomId: string, participantId: string): void {
+    const room = this.requireRoom(cwd, roomId);
+    if (!room.participants.has(participantId)) {
+      throw new ConversationError('This agent is not in the chat.', 409);
+    }
+    room.focusedParticipantId = participantId;
+    this.writeRoomRecord(cwd, room);
+    this.publish(cwd);
+  }
+
+  setParticipantRole(cwd: string, roomId: string, participantId: string, role: RoomAgentRole): void {
+    const room = this.requireRoom(cwd, roomId);
+    const participant = room.participants.get(participantId);
+    if (!participant) throw new ConversationError('This agent is not in the chat.', 409);
+    participant.role = role;
+    this.writeRoomRecord(cwd, room);
+    this.publish(cwd);
+  }
+
+  setRoomSettings(
+    cwd: string,
+    roomId: string,
+    settings: { agentTalkMode?: RoomAgentTalkMode; turnMode?: RoomTurnMode },
+  ): void {
+    const room = this.requireRoom(cwd, roomId);
+    if (settings.agentTalkMode !== undefined) {
+      room.agentTalkMode = settings.agentTalkMode;
+      if (settings.agentTalkMode === 'off') {
+        for (const hop of room.pendingHops) {
+          if (hop.status === 'waiting') hop.status = 'cancelled';
+        }
+      }
+    }
+    if (settings.turnMode !== undefined) room.turnMode = settings.turnMode;
+    this.writeRoomRecord(cwd, room);
+    this.publish(cwd);
+  }
+
+  async transferBaton(cwd: string, roomId: string, targetParticipantId: string | null): Promise<void> {
+    const room = this.requireRoom(cwd, roomId);
+    if (room.batonTransferInFlight) {
+      throw new ConversationError('An Edit Baton transfer is already in progress. Wait for it to finish.', 409);
+    }
+    const oldWriter = room.writerParticipantId ? room.participants.get(room.writerParticipantId) : undefined;
+    const target = targetParticipantId !== null ? room.participants.get(targetParticipantId) : undefined;
+
+    if (targetParticipantId !== null && (!target || target.removing)) {
+      throw new ConversationError('This agent is not in the chat.', 409);
+    }
+    if (oldWriter && target && oldWriter.id === target.id) return;
+    if (oldWriter && oldWriter.status !== 'ready') {
+      throw new ConversationError(`${oldWriter.alias} is busy. Wait for its turn to finish before passing the Edit Baton.`, 409);
+    }
+    if (target && target.status !== 'ready') {
+      throw new ConversationError(`${target.alias} is busy. Wait for it to be ready before passing the Edit Baton.`, 409);
+    }
+
+    const revokeMode = oldWriter ? nonWriterModeId(oldWriter.agent, oldWriter.mode?.options) : undefined;
+    const grantMode = target ? writerModeId(target.agent, target.mode?.options) : undefined;
+
+    if (oldWriter && oldWriter.adapter && oldWriter.mode && !revokeMode) {
+      throw new ConversationError(`${oldWriter.alias} does not report a read-only mode to release the Edit Baton.`, 409);
+    }
+    if (target && !grantMode) {
+      throw new ConversationError(`${target.alias} does not report an editing mode to receive the Edit Baton.`, 409);
+    }
+
+    room.batonTransferInFlight = true;
+    if (oldWriter) oldWriter.status = 'changing-model';
+    if (target) target.status = 'changing-model';
+    this.publish(cwd);
+
+    const run = (async () => {
+      try {
+        if (oldWriter && oldWriter.adapter && revokeMode) {
+          try {
+            await oldWriter.adapter.setMode(revokeMode);
+          } catch (cause) {
+            const text = `Couldn't release the Edit Baton from ${oldWriter.alias}; it remains the writer.`;
+            this.appendEntry(room, { kind: 'notice', text }, { authorLabel: 'ContextSpace', participantId: oldWriter.id });
+            throw new ModelChangeError(text, { cause });
+          }
+          room.writerParticipantId = null;
+          this.writeRoomRecord(cwd, room);
+          this.publish(cwd);
+        } else if (oldWriter) {
+          room.writerParticipantId = null;
+        }
+
+        if (target && target.adapter && grantMode) {
+          try {
+            await target.adapter.setMode(grantMode);
+          } catch (cause) {
+            const timedOut = cause instanceof Error && /timed out/i.test(cause.message);
+            const becameWritable = Boolean(target.mode && isWritableMode(target.agent, target.mode.current));
+            if (timedOut || becameWritable) {
+              // Late acknowledgements on the wire could still flip target writable after a compensating revoke.
+              // Close the adapter unconditionally so no killed process can ever become a second writer.
+              await this.closeParticipant(cwd, target);
+              this.markParticipantEnded(room, target);
+              this.appendEntry(
+                room,
+                { kind: 'notice', text: `Stopped ${target.alias} because the Edit Baton grant timed out or changed mode unexpectedly.` },
+                { authorLabel: 'ContextSpace', participantId: target.id },
+              );
+            }
+            const text = `Couldn't grant the Edit Baton to ${target.alias}; the Edit Baton is unassigned.`;
+            this.appendEntry(room, { kind: 'notice', text }, { authorLabel: 'ContextSpace', participantId: target.id });
+            throw new ModelChangeError(text, { cause });
+          }
+          if (target.status === 'changing-model' && !target.removing && room.participants.has(target.id)) {
+            room.writerParticipantId = target.id;
+          }
+        }
+      } finally {
+        room.batonTransferInFlight = false;
+        room.batonTransfer = null;
+        if (oldWriter && oldWriter.status === 'changing-model') oldWriter.status = 'ready';
+        if (target && target.status === 'changing-model') target.status = 'ready';
+        this.writeRoomRecord(cwd, room);
+        this.publish(cwd);
+        this.advanceSequence(cwd, room);
+        this.advanceQueue(cwd, room);
+      }
+    })();
+
+    room.batonTransfer = run;
+    await run;
   }
 
   /** The record keeps the agent's own session id once known, so the conversation can be opened again later. */
@@ -204,25 +1086,100 @@ export class Conversations {
     renameSync(temporary, record);
   }
 
-  private async connect(cwd: string, session: Conversation, old?: Conversation, resume?: ConversationResume): Promise<void> {
-    const view = session.snapshot;
-    const isStarting = () => !this.disposed && view.status === 'starting' && this.sessions.get(cwd) === session;
+  private writeRoomRecord(cwd: string, room: ConversationRoom): void {
+    const record = this.roomRecordPath(cwd);
+    if (!record) return;
+    mkdirSync(dirname(record), { recursive: true, mode: 0o700 });
+    const safeEntries = room.entries.map((entry) => {
+      if (entry.kind === 'sign-in' && 'url' in entry) {
+        const { url: _url, ...rest } = entry;
+        return rest;
+      }
+      return entry;
+    });
+    const payload: PersistedRoomRecord = {
+      version: ROOM_RECORD_VERSION,
+      id: room.id,
+      lastAgent: room.lastAgent,
+      primaryParticipantId: room.primaryParticipantId,
+      focusedParticipantId: room.focusedParticipantId,
+      writerParticipantId: room.writerParticipantId,
+      agentTalkMode: room.agentTalkMode,
+      turnMode: room.turnMode,
+      activeExchange: room.activeExchange,
+      pendingHops: room.pendingHops,
+      queue: room.queue,
+      queuePaused: room.queuePaused,
+      queueHold: room.queueHold,
+      queueTargets: Object.fromEntries(room.queueTargets),
+      participants: [...room.participants.values()].map((participant) => ({
+        id: participant.id,
+        alias: participant.alias,
+        agent: participant.agent,
+        role: participant.role,
+        contextScope: participant.contextScope,
+        ...(participant.sessionId ? { sessionId: participant.sessionId } : {}),
+        model: participant.model,
+        effort: participant.effort,
+        modeName: participant.modeName,
+        mode: participant.mode,
+        memoryTokens: participant.memoryTokens,
+        memorySize: participant.memorySize,
+        limits: participant.limits,
+        limitsReported: participant.limitsReported,
+        deliveredIds: [...participant.deliveredIds],
+        lastRosterDigest: participant.lastRosterDigest,
+        ...(participant.pendingFirstMessage ? { pendingFirstMessage: participant.pendingFirstMessage } : {}),
+      })),
+      leftParticipants: room.leftParticipants,
+      entries: safeEntries,
+      entryMeta: room.entryMeta,
+    };
+    const temporary = `${record}.${randomUUID()}`;
+    writeFileSync(temporary, JSON.stringify(payload), { mode: 0o600 });
+    renameSync(temporary, record);
+  }
+
+  private async connectParticipant(
+    cwd: string,
+    room: ConversationRoom,
+    participant: ParticipantSession,
+    executionProfile: 'workspace-write' | 'review',
+    oldRoom?: ConversationRoom,
+    resume?: ConversationResume,
+    ignoreReplayedHistory = false,
+  ): Promise<void> {
+    const isStarting = () => !this.disposed
+      && participant.status === 'starting'
+      && this.rooms.get(cwd) === room
+      && room.participants.get(participant.id) === participant;
     const notify = () => this.publish(cwd);
     const notice = (text: string) => {
-      view.entries.push({ kind: 'notice', text });
+      this.appendEntry(room, { kind: 'notice', text }, { authorLabel: participant.alias, participantId: participant.id, authorHarness: participant.agent });
       notify();
+    };
+    const ownedEntry = <T extends ConversationEntry>(
+      predicate: (entry: ConversationEntry, index: number) => entry is T,
+    ): T | undefined => {
+      for (let i = 0; i < room.entries.length; i += 1) {
+        const entry = room.entries[i]!;
+        if (room.entryMeta[i]?.participantId === participant.id && predicate(entry, i)) return entry;
+      }
+      return undefined;
     };
 
     try {
-      if (old) await this.close(cwd, old);
-      const skills = await readWorkspaceSkillDescriptions(cwd, view.agent);
+      if (oldRoom) await this.closeRoom(cwd, oldRoom);
+      const skills = await readWorkspaceSkillDescriptions(cwd, participant.agent);
       if (!isStarting()) return;
-      const adapter = await this.makeAdapter(view.agent);
+      const adapter = await this.makeAdapter(participant.agent);
       if (!isStarting()) return;
-      session.adapter = adapter;
-      session.canReceive = true;
+      participant.adapter = adapter;
+      participant.canReceive = true;
+
       adapter.on('connection_error', () => {
-        this.markEnded(session);
+        this.markParticipantEnded(room, participant);
+        this.writeRoomRecord(cwd, room);
         notify();
       });
       adapter.on('error', (error: Error) => notice(error.message));
@@ -230,35 +1187,45 @@ export class Conversations {
         if (!context?.approvalRequestId) notice(text);
       });
       adapter.on('approval_request', ({ requestId, card }: AcpApprovalRequest) => {
-        if (!session.canReceive || view.status !== 'working') {
+        if (!participant.canReceive || participant.status !== 'working') {
           adapter.respondToApproval(requestId, 'deny');
           return;
         }
-        view.entries.push({ kind: 'permission', requestId, status: 'waiting', ...card });
+        if (isNonWriterBlockedPermission(card) && room.writerParticipantId !== participant.id) {
+          adapter.respondToApproval(requestId, 'deny');
+          notice(`${participant.alias} cannot edit files or gain write access without the Edit Baton.`);
+          return;
+        }
+        this.appendEntry(
+          room,
+          { kind: 'permission', requestId, status: 'waiting', ...card },
+          { participantId: participant.id, authorLabel: formatAuthorLabel(participant.alias, participant.role), authorHarness: participant.agent, authorRole: participant.role },
+        );
         notify();
       });
       adapter.on('approval_withdrawn', (requestId: string) => {
-        if (!session.canReceive) return;
-        const entry = view.entries.find((candidate): candidate is ConversationPermission =>
+        if (!participant.canReceive) return;
+        const entry = ownedEntry((candidate): candidate is ConversationPermission =>
           candidate.kind === 'permission' && candidate.requestId === requestId && candidate.status === 'waiting');
         if (!entry) return;
         entry.status = 'stopped';
         notify();
       });
       adapter.on('question_request', ({ requestId, request }: AcpQuestionRequest) => {
-        if (!session.canReceive || view.status !== 'working') {
+        if (!participant.canReceive || participant.status !== 'working') {
           adapter.respondToQuestion(requestId, { action: 'decline' });
           return;
         }
-        view.entries.push({
-          kind: 'question', requestId, status: 'waiting',
-          ...describeQuestion(request),
-        });
+        this.appendEntry(
+          room,
+          { kind: 'question', requestId, status: 'waiting', ...describeQuestion(request) },
+          { participantId: participant.id, authorLabel: formatAuthorLabel(participant.alias, participant.role), authorHarness: participant.agent, authorRole: participant.role },
+        );
         notify();
       });
       adapter.on('question_withdrawn', (requestId: string) => {
-        if (!session.canReceive) return;
-        const entry = view.entries.find((candidate): candidate is ConversationQuestion =>
+        if (!participant.canReceive) return;
+        const entry = ownedEntry((candidate): candidate is ConversationQuestion =>
           candidate.kind === 'question' && candidate.requestId === requestId && candidate.status === 'waiting');
         if (!entry) return;
         entry.status = 'withdrawn';
@@ -266,46 +1233,50 @@ export class Conversations {
       });
       // A page to open is not tied to a turn: Claude asks after its `/mcp reconnect` reply, and at the start.
       adapter.on('sign_in_request', ({ requestId, message, url, host }: AcpSignInRequest) => {
-        if (!session.canReceive) {
+        if (!participant.canReceive) {
           adapter.respondToSignIn(requestId, 'decline');
           return;
         }
-        view.entries.push({ kind: 'sign-in', requestId, message, host, url, status: 'waiting' });
+        this.appendEntry(
+          room,
+          { kind: 'sign-in', requestId, message, host, url, status: 'waiting' },
+          { participantId: participant.id, authorLabel: formatAuthorLabel(participant.alias, participant.role), authorHarness: participant.agent, authorRole: participant.role },
+        );
         notify();
       });
-      const signIn = (requestId: string) => view.entries.find((candidate): candidate is ConversationSignIn =>
+      const signIn = (requestId: string) => ownedEntry((candidate): candidate is ConversationSignIn =>
         candidate.kind === 'sign-in' && candidate.requestId === requestId);
       adapter.on('sign_in_withdrawn', (requestId: string) => {
         const entry = signIn(requestId);
-        if (!session.canReceive || !entry || (entry.status !== 'waiting' && entry.status !== 'opened')) return;
+        if (!participant.canReceive || !entry || (entry.status !== 'waiting' && entry.status !== 'opened')) return;
         entry.status = entry.status === 'waiting' ? 'withdrawn' : 'stopped';
         delete entry.url;
         notify();
       });
       adapter.on('sign_in_complete', (requestId: string) => {
         const entry = signIn(requestId);
-        if (!session.canReceive || !entry || (entry.status !== 'waiting' && entry.status !== 'opened')) return;
+        if (!participant.canReceive || !entry || (entry.status !== 'waiting' && entry.status !== 'opened')) return;
         entry.status = 'finished';
         delete entry.url;
         notify();
       });
       adapter.on('mcp_status', ({ servers, status, text }: AcpMcpStatus) => {
-        if (!session.canReceive) return;
+        if (!participant.canReceive) return;
         const detail = mcpDetail(text);
         const kind: ConversationMcpProblem['status'] = status === 'failed' || status === 'needs-auth' ? status : 'other';
         const reported = servers.map((server): ConversationMcpProblem => ({
           server, contextSpace: isContextSpaceSessionServer(server), status: kind, ...(detail ? { detail } : {}),
         }));
-        view.mcpProblems = [...(view.mcpProblems ?? []).filter(({ server }) => !servers.includes(server)), ...reported];
+        participant.mcpProblems = [...(participant.mcpProblems ?? []).filter(({ server }) => !servers.includes(server)), ...reported];
         notify();
       });
       adapter.on('commands', (commands: AvailableCommand[]) => {
-        if (!session.canReceive) return;
-        view.commands = classifyConversationCommands(commands, view.agent, skills);
+        if (!participant.canReceive) return;
+        participant.commands = classifyConversationCommands(commands, participant.agent, skills);
         notify();
       });
       adapter.on('config', (options: SessionConfigOption[], lateModelValue?: string) => {
-        if (!session.canReceive) return;
+        if (!participant.canReceive) return;
         const config = options.find((option) => option.type === 'select' && (option.category === 'model' || option.id === 'model'));
         if (config?.type !== 'select') return;
         const choices = (option: Extract<SessionConfigOption, { type: 'select' }>) => ({
@@ -314,89 +1285,139 @@ export class Conversations {
             .map(({ value, name }) => ({ value, label: name })),
         });
         const model = choices(config);
-        // Every agent reports effort as a thought_level choice; a model without one offers none.
         const effortConfig = options.find((option) => option.type === 'select' && option.category === 'thought_level');
         const effort = effortConfig?.type === 'select' ? choices(effortConfig) : null;
-        if (view.status === 'changing-model' && lateModelValue === undefined) {
-          session.pendingModel = { configId: config.id, model, effortConfigId: effortConfig?.id, effort };
+        if (participant.status === 'changing-model' && lateModelValue === undefined) {
+          participant.pendingModel = { configId: config.id, model, effortConfigId: effortConfig?.id, effort };
           return;
         }
-        session.modelConfigId = config.id;
-        session.effortConfigId = effortConfig?.id;
-        view.model = model;
-        view.effort = effort;
+        participant.modelConfigId = config.id;
+        participant.effortConfigId = effortConfig?.id;
+        participant.model = model;
+        participant.effort = effort;
         if (lateModelValue !== undefined) {
-          const failure = session.failedModelChanges.get(lateModelValue);
+          const failure = participant.failedModelChanges.get(lateModelValue);
           if (failure && model.current !== failure.previous) {
             const label = model.options.find((option) => option.value === model.current)?.label ?? model.current;
             failure.notice.text = `Switched to ${label} after all.`;
           }
-          session.failedModelChanges.delete(lateModelValue);
+          participant.failedModelChanges.delete(lateModelValue);
         }
         notify();
       });
       adapter.on('memory', (used: number | null) => {
-        if (!session.canReceive) return;
-        view.memoryTokens = used;
-        // The size comes with the same report (as 'quota' right after): an update without one never keeps an old size.
-        view.memorySize = null;
+        if (!participant.canReceive) return;
+        participant.memoryTokens = used;
+        participant.memorySize = null;
         notify();
       });
       adapter.on('quota', (quota: { contextWindow?: { usedTokens?: number; maxTokens?: number } }) => {
-        if (!session.canReceive) return;
+        if (!participant.canReceive) return;
         const size = quota.contextWindow?.maxTokens;
-        view.memorySize = typeof size === 'number' && Number.isFinite(size) && size > 0 ? size : null;
+        participant.memorySize = typeof size === 'number' && Number.isFinite(size) && size > 0 ? size : null;
         notify();
       });
       adapter.on('limits', (limits: ConversationLimits) => {
-        if (!session.canReceive) return;
-        view.limits = limits;
+        if (!participant.canReceive) return;
+        participant.limits = limits;
         notify();
       });
       adapter.on('modes', (choices: ConversationModel | null) => {
-        if (session.canReceive) view.mode = choices;
+        if (participant.canReceive) participant.mode = choices;
       });
       adapter.on('mode', (name: string | null) => {
-        if (!session.canReceive) return;
-        view.modeName = name;
+        if (!participant.canReceive) return;
+        participant.modeName = name;
         notify();
       });
       adapter.on('message', (text: string) => {
-        if (!session.canReceive || view.status !== 'working') return;
-        const last = view.entries.at(-1);
-        if (last?.kind === 'agent') last.text += text;
-        else view.entries.push({ kind: 'agent', text });
+        if (!participant.canReceive || participant.status !== 'working') return;
+        const last = room.entries.at(-1);
+        const lastMeta = room.entryMeta.at(-1);
+        if (last?.kind === 'agent' && lastMeta?.participantId === participant.id) {
+          last.text += text;
+        } else {
+          this.appendEntry(
+            room,
+            { kind: 'agent', text },
+            {
+              participantId: participant.id,
+              authorLabel: formatAuthorLabel(participant.alias, participant.role),
+              authorHarness: participant.agent,
+              authorRole: participant.role,
+            },
+          );
+        }
         notify();
       });
       const activities = new Map<string, number>();
       adapter.on('activity', ({ title, id, status, paths, kind }: AcpActivity) => {
-        if (!session.canReceive || view.status !== 'working') return;
-        // Only tool calls in this turn may update the existing row.
-        const index = activities.get(id) ?? view.entries.length;
-        activities.set(id, index);
-        view.entries[index] = { kind: 'activity', id, title, status, paths, tool: kind };
+        if (!participant.canReceive || participant.status !== 'working') return;
+        const existingIndex = activities.get(id);
+        const entry: ConversationEntry = { kind: 'activity', id, title, status, paths, tool: kind };
+        if (existingIndex !== undefined) {
+          room.entries[existingIndex] = entry;
+        } else {
+          activities.set(id, room.entries.length);
+          this.appendEntry(
+            room,
+            entry,
+            {
+              participantId: participant.id,
+              authorLabel: formatAuthorLabel(participant.alias, participant.role),
+              authorHarness: participant.agent,
+              authorRole: participant.role,
+            },
+          );
+        }
         notify();
       });
       adapter.on('idle', () => activities.clear());
-      // A loaded session replays its turns before the conversation is ready. They become entries as they were.
       const replayed = new Map<string, number>();
-      // What the agent replays for each user entry, the app's note included; the entry shows it without the note.
       const replayedUser = new Map<number, string>();
       adapter.on('history', (entry: AcpHistoryEntry) => {
-        if (!session.canReceive || view.status !== 'starting' || entry.role === 'thought') return;
+        if (ignoreReplayedHistory || !participant.canReceive || participant.status !== 'starting' || entry.role === 'thought') return;
         if (entry.role === 'activity') {
           const { title, id, status, paths, kind } = entry.activity;
-          const index = replayed.get(id) ?? view.entries.length;
-          replayed.set(id, index);
-          view.entries[index] = { kind: 'activity', id, title, status, paths, tool: kind };
+          const nextEntry: ConversationEntry = { kind: 'activity', id, title, status, paths, tool: kind };
+          const existingIndex = replayed.get(id);
+          if (existingIndex !== undefined) {
+            room.entries[existingIndex] = nextEntry;
+          } else {
+            replayed.set(id, room.entries.length);
+            this.appendEntry(
+              room,
+              nextEntry,
+              {
+                participantId: participant.id,
+                authorLabel: formatAuthorLabel(participant.alias, participant.role),
+                authorHarness: participant.agent,
+                authorRole: participant.role,
+              },
+            );
+          }
         } else {
-          const last = view.entries.at(-1);
-          if (last?.kind === entry.role) last.text += entry.text;
-          else view.entries.push({ kind: entry.role, text: entry.text });
-          const index = view.entries.length - 1;
-          const current = view.entries[index];
+          const last = room.entries.at(-1);
+          const lastMeta = room.entryMeta.at(-1);
+          const canMerge = last?.kind === entry.role
+            && (entry.role === 'user' ? lastMeta?.participantId === participant.id : lastMeta?.participantId === participant.id);
+          if (canMerge) {
+            last.text += entry.text;
+          } else {
+            this.appendEntry(
+              room,
+              { kind: entry.role, text: entry.text },
+              {
+                participantId: participant.id,
+                authorLabel: entry.role === 'user' ? 'You' : formatAuthorLabel(participant.alias, participant.role),
+                ...(entry.role === 'agent' ? { authorHarness: participant.agent, authorRole: participant.role } : {}),
+              },
+            );
+          }
+          const index = room.entries.length - 1;
+          const current = room.entries[index];
           if (entry.role === 'user' && current?.kind === 'user') {
-            const raw = (last === current ? replayedUser.get(index) ?? '' : '') + entry.text;
+            const raw = (canMerge ? replayedUser.get(index) ?? '' : '') + entry.text;
             replayedUser.set(index, raw);
             current.text = withoutNotes(raw);
           }
@@ -404,57 +1425,247 @@ export class Conversations {
         notify();
       });
       adapter.on('history_end', () => {
-        if (!session.canReceive) return;
-        this.finishEntries(view);
+        if (ignoreReplayedHistory || !participant.canReceive) return;
+        this.finishEntries(room, participant.id);
         notify();
       });
       adapter.on('session', (sessionId: string) => {
-        if (session.canReceive && this.sessions.get(cwd) === session) this.writeRecord(cwd, view.id, view.agent, sessionId);
+        if (!participant.canReceive || this.rooms.get(cwd) !== room || room.participants.get(participant.id) !== participant) return;
+        participant.sessionId = sessionId;
+        if (room.primaryParticipantId === participant.id && room.participants.size === 1) {
+          this.writeRecord(cwd, room.id, participant.agent, sessionId);
+        }
+        this.writeRoomRecord(cwd, room);
       });
-      await adapter.start(resume?.cwd ?? cwd, resume ? { id: resume.sessionId, resume: true, required: true } : undefined, 'workspace-write', cwd);
-      if (isStarting()) {
-        view.status = 'ready';
-        notify();
+
+      await adapter.start(
+        resume?.cwd ?? cwd,
+        resume ? { id: resume.sessionId, resume: true, required: true } : undefined,
+        executionProfile,
+        cwd,
+      );
+      if (!isStarting()) return;
+
+      if (executionProfile === 'review' && participant.mode && isWritableMode(participant.agent, participant.mode.current)) {
+        const safeMode = nonWriterModeId(participant.agent, participant.mode.options);
+        let enforced = false;
+        if (safeMode) {
+          try {
+            await adapter.setMode(safeMode);
+            enforced = !participant.mode || !isWritableMode(participant.agent, participant.mode.current);
+          } catch {
+            enforced = false;
+          }
+        }
+        if (!enforced) {
+          await this.closeParticipant(cwd, participant);
+          this.markParticipantEnded(room, participant);
+          notice(`${participant.alias} stayed in writable mode (${participant.mode?.current ?? 'unknown'}) without the Edit Baton and was stopped.`);
+          this.writeRoomRecord(cwd, room);
+          return;
+        }
       }
+      if (!isStarting()) return;
+
+      await this.applyInitialConfig(room, participant, notice);
+      if (!isStarting()) return;
+
+      participant.status = 'ready';
+      this.writeRoomRecord(cwd, room);
+      notify();
+      this.dispatchPendingFirstMessage(cwd, room, participant);
+      this.advanceSequence(cwd, room);
+      this.advanceQueue(cwd, room);
     } catch (error) {
       if (!isStarting()) return;
-      this.markEnded(session);
+      this.markParticipantEnded(room, participant);
       notice(error instanceof Error ? error.message : String(error));
+      this.writeRoomRecord(cwd, room);
     }
   }
 
-  private requireReady(cwd: string, id: string): Conversation {
-    const session = this.sessions.get(cwd);
-    if (this.ending.has(cwd) || !session || session.snapshot.id !== id || session.snapshot.status !== 'ready') {
+  private async applyInitialConfig(
+    room: ConversationRoom,
+    participant: ParticipantSession,
+    notice: (text: string) => void,
+  ): Promise<void> {
+    const { requestedModel, requestedEffort } = participant;
+    participant.requestedModel = undefined;
+    participant.requestedEffort = undefined;
+    if (requestedModel && participant.adapter) {
+      const modelOptions = participant.model;
+      if (participant.modelConfigId && modelOptions?.options.some((option) => option.value === requestedModel)) {
+        if (modelOptions.current !== requestedModel) {
+          try {
+            await participant.adapter.setConfigOption(participant.modelConfigId, requestedModel);
+          } catch {
+            notice(`Couldn't switch ${participant.alias} to ${requestedModel}; using its default model.`);
+          }
+        }
+      } else {
+        notice(`Requested model ${requestedModel} is not offered by ${participant.alias}.`);
+      }
+    }
+    if (requestedEffort && participant.adapter) {
+      const effortOptions = participant.effort;
+      if (participant.effortConfigId && effortOptions?.options.some((option) => option.value === requestedEffort)) {
+        if (effortOptions.current !== requestedEffort) {
+          try {
+            await participant.adapter.setConfigOption(participant.effortConfigId, requestedEffort);
+          } catch {
+            notice(`Couldn't set effort ${requestedEffort} for ${participant.alias}; using its default effort.`);
+          }
+        }
+      } else if (room.participants.has(participant.id)) {
+        notice(`Requested effort ${requestedEffort} is not offered by ${participant.alias}.`);
+      }
+    }
+  }
+
+  private dispatchPendingFirstMessage(cwd: string, room: ConversationRoom, participant: ParticipantSession): void {
+    const text = participant.pendingFirstMessage;
+    if (!text) return;
+    participant.pendingFirstMessage = undefined;
+    if (this.ending.has(cwd) || this.rooms.get(cwd) !== room || participant.status !== 'ready') return;
+    if (this.isRoomBusy(room)) {
+      if (room.queue.length < MAX_QUEUED) {
+        room.queue.push({ id: randomUUID(), text, targetParticipantIds: [participant.id], turnMode: 'turns' });
+        this.writeRoomRecord(cwd, room);
+        this.publish(cwd);
+      } else {
+        this.appendEntry(room, { kind: 'notice', text: `Queue is full; ${participant.alias}'s opening message could not be queued.` }, { authorLabel: participant.alias, participantId: participant.id });
+        this.publish(cwd);
+      }
+      return;
+    }
+    this.send(cwd, room.id, text, { targetParticipantIds: [participant.id], turnMode: 'turns' });
+  }
+
+  private requireRoom(cwd: string, id: string): ConversationRoom {
+    const room = this.rooms.get(cwd);
+    if (this.ending.has(cwd) || !room || room.id !== id) {
+      throw new ConversationError('This conversation is no longer running.', 409);
+    }
+    return room;
+  }
+
+  private requireReadyParticipant(cwd: string, id: string, participantId?: string): { room: ConversationRoom; participant: ParticipantSession } {
+    const room = this.requireRoom(cwd, id);
+    const participant = participantId ? room.participants.get(participantId) : this.focusedParticipant(room);
+    if (!participant || participant.removing || participant.status !== 'ready') {
       throw new ConversationError('The conversation is not ready. Try again when it is ready.', 409);
     }
-    return session;
+    return { room, participant };
   }
 
-  send(cwd: string, id: string, text: string): void {
-    const session = this.requireReady(cwd, id);
-    const adapter = session.adapter!;
-    const view = session.snapshot;
-    view.status = 'working';
-    view.turnId = randomUUID();
-    view.entries.push({ kind: 'user', text });
-    const replyStart = view.entries.length;
+  send(cwd: string, id: string, text: string, options?: SendMessageOptions): void {
+    const room = this.requireRoom(cwd, id);
+    const targets = this.resolveSendTargets(room, text, options?.targetParticipantIds);
+    for (const target of targets) {
+      if (target.removing || target.status !== 'ready' || !target.adapter) {
+        throw new ConversationError('The conversation is not ready. Try again when it is ready.', 409);
+      }
+    }
+    const turnMode = options?.turnMode ?? room.turnMode;
+    if (targets.length > 1 && turnMode === 'turns' && room.pendingSequence) {
+      throw new ConversationError('A sequential turn is already running. Wait for it to finish or queue this message.', 409);
+    }
+    if (room.pendingSequence) {
+      const reserved = new Set(room.pendingSequence.remainingParticipantIds);
+      const conflict = targets.find((target) => reserved.has(target.id));
+      if (conflict) {
+        throw new ConversationError(`${conflict.alias} is already waiting for its turn in the active sequence.`, 409);
+      }
+    }
+    const turnModeLabel: RoomEntryMeta['turnModeLabel'] = targets.length === 1 ? 'single' : turnMode;
+    const targetLabel = targets.map((target) => target.alias).join(', ');
+    const userMeta = this.appendEntry(
+      room,
+      { kind: 'user', text },
+      {
+        authorLabel: 'You',
+        ...(this.isMultiAgentRoom(room) || targets.length > 1 ? { targetLabel, turnModeLabel } : {}),
+      },
+    );
+
+    if (targets.length === 1) {
+      this.startParticipantTurn(cwd, room, targets[0]!, text, userMeta.entryId, false);
+    } else if (turnMode === 'parallel') {
+      for (const target of targets) {
+        this.startParticipantTurn(cwd, room, target, text, userMeta.entryId, false);
+      }
+    } else {
+      const [first, ...rest] = targets;
+      room.pendingSequence = rest.length
+        ? { userEntryId: userMeta.entryId, activeParticipantId: first!.id, text, remainingParticipantIds: rest.map((target) => target.id) }
+        : null;
+      this.startParticipantTurn(cwd, room, first!, text, userMeta.entryId, true);
+    }
     this.publish(cwd);
-    const quotaReply = CHAT_HARNESSES[view.agent].quotaReply;
+  }
+
+  private resolveSendTargets(
+    room: ConversationRoom,
+    text: string,
+    explicitIds?: string[],
+  ): ParticipantSession[] {
+    if (explicitIds?.length) {
+      const unique: ParticipantSession[] = [];
+      for (const id of explicitIds) {
+        const participant = room.participants.get(id);
+        if (!participant || participant.removing) {
+          throw new ConversationError('One of the selected agents is no longer in the chat.', 409);
+        }
+        if (!unique.some((existing) => existing.id === participant.id)) unique.push(participant);
+      }
+      return unique;
+    }
+
+    const active = [...room.participants.values()].filter((participant) => !participant.removing && participant.status !== 'ended');
+    const mentioned = parseMentionTargets(text, active);
+    if (mentioned.participantIds.length) {
+      return mentioned.participantIds
+        .map((participantId) => room.participants.get(participantId))
+        .filter((participant): participant is ParticipantSession => Boolean(participant && !participant.removing));
+    }
+
+    const focused = this.focusedParticipant(room);
+    if (!focused || focused.removing) throw new ConversationError('Add an agent before sending a message.', 409);
+    return [focused];
+  }
+
+  private startParticipantTurn(
+    cwd: string,
+    room: ConversationRoom,
+    participant: ParticipantSession,
+    text: string,
+    userEntryId: string,
+    partOfSequence: boolean,
+  ): void {
+    const adapter = participant.adapter!;
+    participant.status = 'working';
+    const turnId = randomUUID();
+    participant.turnId = turnId;
+    const replyStart = room.entries.length;
+    const quotaReply = CHAT_HARNESSES[participant.agent].quotaReply;
     let failed = false;
+
     const replaceQuotaReply = () => {
-      if (view.status !== 'working') return;
-      const messages = view.entries.slice(replyStart).flatMap((entry, index) =>
-        entry.kind === 'agent' ? [{ index: replyStart + index, text: entry.text }] : []);
-      const notice = quotaReply?.(messages.map(({ text }) => text).join(''));
+      if (participant.status !== 'working' || participant.turnId !== turnId) return;
+      const messages = room.entries.slice(replyStart).flatMap((entry, offset) => {
+        const index = replyStart + offset;
+        return entry.kind === 'agent' && room.entryMeta[index]?.participantId === participant.id
+          ? [{ index, text: entry.text }]
+          : [];
+      });
+      const notice = quotaReply?.(messages.map(({ text: body }) => body).join(''));
       if (!notice) return;
       const last = messages.pop();
       if (!last) return;
-      view.entries[last.index] = { kind: 'notice', text: notice };
+      room.entries[last.index] = { kind: 'notice', text: notice };
       failed = true;
-      // The agent said its quota is reached, though not when it resets.
-      view.limits = { status: 'reached', resetsAt: null, windows: [] };
-      for (const { index } of messages.reverse()) view.entries.splice(index, 1);
+      participant.limits = { status: 'reached', resetsAt: null, windows: [] };
+      for (const { index } of messages.reverse()) this.spliceEntry(room, index);
     };
     if (quotaReply) adapter.once('reply_complete', replaceQuotaReply);
     const markFailed = () => { failed = true; };
@@ -462,148 +1673,336 @@ export class Conversations {
     let completed = false;
     const markCompleted = () => { completed = true; };
     adapter.on('reply_complete', markCompleted);
-    const turnId = view.turnId;
-    // A slash command must reach the agent as it is; anything after it could change what it does.
-    const sent = !this.openQuestions || text.trimStart().startsWith('/') ? adapter.send(text)
-      : this.questionNote(cwd, session).then(({ notes, ids }) => {
-        // Stopped while the questions were read: nothing was sent, so nothing is cancelled and nothing was told.
-        if (view.status !== 'working' || view.turnId !== turnId) return;
-        const reminded = session.remindedQuestions ??= new Set();
+
+    const isSlash = text.trimStart().startsWith('/');
+    const notes: string[] = [];
+    let batchEntryIds: string[] = [];
+    let nextRosterDigest: string | null = null;
+
+    if (!isSlash && this.isMultiAgentRoom(room)) {
+      const streamingParticipantIds = new Set<string>();
+      for (const candidate of room.participants.values()) {
+        if (candidate.id !== participant.id && candidate.status === 'working') {
+          streamingParticipantIds.add(candidate.id);
+        }
+      }
+      const delta = buildRoomDeltaNote(
+        room.entries,
+        room.entryMeta,
+        participant.deliveredIds,
+        participant.id,
+        userEntryId,
+        12_000,
+        streamingParticipantIds,
+      );
+      if (delta.note) notes.push(delta.note);
+      batchEntryIds = delta.batchEntryIds;
+      const roster = buildRoomRosterNote(this.buildRoomSnapshot(room), participant.id, participant.lastRosterDigest);
+      if (roster.note) notes.push(roster.note);
+      nextRosterDigest = roster.digest;
+    }
+
+    participant.inFlightTurn = {
+      turnId,
+      userEntryId,
+      batchEntryIds,
+      rosterDigest: nextRosterDigest,
+    };
+
+    const sent = isSlash || !this.openQuestions
+      ? adapter.send(text, notes.length ? notes : undefined)
+      : this.questionNote(cwd, participant).then(({ notes: questionNotes, ids }) => {
+        if (participant.status !== 'working' || participant.turnId !== turnId) return;
+        const reminded = participant.remindedQuestions ??= new Set();
         for (const id of ids) reminded.add(id);
-        return adapter.send(text, notes);
+        const combined = [...notes, ...questionNotes];
+        return adapter.send(text, combined.length ? combined : undefined);
       });
-    session.turn = sent.catch((error: unknown) => {
+
+    participant.turn = sent.catch((error: unknown) => {
       failed = true;
       throw error;
     }).finally(() => {
       adapter.off('reply_complete', replaceQuotaReply);
       adapter.off('turn_failed', markFailed);
       adapter.off('reply_complete', markCompleted);
-      if (view.status === 'working') {
-        this.finishEntries(view);
-        view.status = 'ready';
-        // A failed turn holds the rest: the next message may depend on this one.
-        if (failed && view.queue?.length) view.queuePaused = true;
-        // An agent that never reports limits had "reached" only from its quota reply: a whole good reply
-        // ends it, and a cancelled turn proves nothing.
-        if (completed && !failed && !CHAT_HARNESSES[view.agent].readLimits && view.limits) view.limits = null;
+      if (participant.turnId !== turnId) return;
+
+      const inFlight = participant.inFlightTurn;
+      participant.inFlightTurn = undefined;
+      if (completed && !failed && participant.status === 'working' && inFlight?.turnId === turnId) {
+        participant.deliveredIds.add(inFlight.userEntryId);
+        for (const entryId of inFlight.batchEntryIds) participant.deliveredIds.add(entryId);
+        if (inFlight.rosterDigest !== null) participant.lastRosterDigest = inFlight.rosterDigest;
+      }
+
+      if (participant.status === 'working') {
+        this.finishEntries(room, participant.id);
+        participant.status = 'ready';
+        if (failed && room.queue.length) room.queuePaused = true;
+        if (completed && !failed && !CHAT_HARNESSES[participant.agent].readLimits && participant.limits) {
+          participant.limits = null;
+        }
+        this.writeRoomRecord(cwd, room);
         this.publish(cwd);
-        this.advanceQueue(cwd, session);
+
+        if (partOfSequence && room.pendingSequence?.userEntryId === userEntryId) {
+          if (failed || !completed) {
+            room.pendingSequence = null;
+          } else {
+            room.pendingSequence.activeParticipantId = null;
+            this.advanceSequence(cwd, room);
+          }
+        }
+        this.advanceQueue(cwd, room);
+      } else if (partOfSequence && room.pendingSequence?.userEntryId === userEntryId) {
+        room.pendingSequence = null;
       }
     });
   }
 
-  /** Sends the next queued message once the conversation is ready, unless the queue is paused or held. */
-  private advanceQueue(cwd: string, session: Conversation): void {
-    const view = session.snapshot;
-    if (this.sessions.get(cwd) !== session || this.ending.has(cwd) || view.status !== 'ready'
-      || view.queuePaused || view.queueHold || !view.queue?.length) return;
-    const next = view.queue.shift()!;
-    (session.settledQueueIds ??= new Set()).add(next.id);
-    this.send(cwd, view.id, next.text);
+  private advanceSequence(cwd: string, room: ConversationRoom): void {
+    const sequence = room.pendingSequence;
+    if (!sequence || sequence.activeParticipantId !== null || this.rooms.get(cwd) !== room || this.ending.has(cwd)) return;
+    while (sequence.remainingParticipantIds.length) {
+      const nextId = sequence.remainingParticipantIds[0]!;
+      const nextParticipant = room.participants.get(nextId);
+      if (!nextParticipant || nextParticipant.removing || nextParticipant.status === 'ended') {
+        sequence.remainingParticipantIds.shift();
+        continue;
+      }
+      if (nextParticipant.status !== 'ready' || !nextParticipant.adapter) {
+        // Temporarily busy (e.g. changing mode/model or starting): keep reserved until ready.
+        return;
+      }
+      sequence.remainingParticipantIds.shift();
+      sequence.activeParticipantId = nextParticipant.id;
+      if (!sequence.remainingParticipantIds.length) room.pendingSequence = null;
+      this.startParticipantTurn(cwd, room, nextParticipant, sequence.text, sequence.userEntryId, true);
+      this.publish(cwd);
+      return;
+    }
+    room.pendingSequence = null;
   }
 
-  private queueOf(cwd: string, id: string, live = true): Conversation & { snapshot: { queue: ConversationQueued[] } } {
-    const session = this.sessions.get(cwd);
-    if (!session || session.snapshot.id !== id || (live && (this.ending.has(cwd) || session.snapshot.status === 'ended'))) {
+  private advanceQueue(cwd: string, room: ConversationRoom): void {
+    if (this.rooms.get(cwd) !== room || this.ending.has(cwd) || room.queuePaused || room.queueHold || !room.queue.length) return;
+    if (this.isRoomBusy(room)) return;
+    const next = room.queue[0]!;
+    const effectiveTargetIds = next.targetParticipantIds?.length
+      ? next.targetParticipantIds
+      : room.queueTargets.get(next.id);
+    let resolvedTargets: ParticipantSession[];
+    if (effectiveTargetIds?.length) {
+      const present = effectiveTargetIds.map((id) => ({ id, participant: room.participants.get(id) }));
+      const removed = present.filter(({ participant }) => !participant || participant.removing);
+      const disconnected = present.filter(({ participant }) => participant && !participant.removing && participant.status === 'ended');
+      if (disconnected.length > 0) {
+        room.queuePaused = true;
+        this.appendEntry(
+          room,
+          { kind: 'notice', text: `Paused the queue because ${disconnected[0]!.participant!.alias} is disconnected.` },
+          { authorLabel: 'ContextSpace' },
+        );
+        this.writeRoomRecord(cwd, room);
+        this.publish(cwd);
+        return;
+      }
+      if (removed.length > 0) {
+        if (removed.length === effectiveTargetIds.length) {
+          room.queue.shift();
+          room.queueTargets.delete(next.id);
+          room.settledQueueIds.add(next.id);
+          this.appendEntry(room, { kind: 'notice', text: 'Dropped a queued message because its target agent left the chat.' }, { authorLabel: 'ContextSpace' });
+          this.writeRoomRecord(cwd, room);
+          this.publish(cwd);
+          this.advanceQueue(cwd, room);
+          return;
+        }
+        room.queuePaused = true;
+        this.appendEntry(room, { kind: 'notice', text: 'Paused the queue because one of the target agents left the chat.' }, { authorLabel: 'ContextSpace' });
+        this.writeRoomRecord(cwd, room);
+        this.publish(cwd);
+        return;
+      }
+      resolvedTargets = present.map(({ participant }) => participant!);
+    } else {
+      try {
+        resolvedTargets = this.resolveSendTargets(room, next.text);
+      } catch {
+        room.queuePaused = true;
+        this.writeRoomRecord(cwd, room);
+        this.publish(cwd);
+        return;
+      }
+    }
+    if (resolvedTargets.some((participant) => participant.removing || participant.status !== 'ready' || !participant.adapter)) return;
+    const dispatchOptions: SendMessageOptions = {
+      ...(effectiveTargetIds?.length ? { targetParticipantIds: effectiveTargetIds } : {}),
+      ...(next.turnMode ? { turnMode: next.turnMode } : {}),
+    };
+    try {
+      this.send(cwd, room.id, next.text, dispatchOptions);
+      room.queue.shift();
+      room.queueTargets.delete(next.id);
+      room.settledQueueIds.add(next.id);
+      this.writeRoomRecord(cwd, room);
+      this.publish(cwd);
+    } catch {
+      room.queuePaused = true;
+      this.writeRoomRecord(cwd, room);
+      this.publish(cwd);
+    }
+  }
+
+  private queueOf(cwd: string, id: string, live = true): ConversationRoom {
+    let room = this.rooms.get(cwd);
+    if (!room && !live) {
+      const hydrated = this.hydrateRoomFromRecord(cwd, id);
+      if (hydrated) {
+        this.rooms.set(cwd, hydrated);
+        room = hydrated;
+      }
+    }
+    if (!room || room.id !== id || (live && (this.ending.has(cwd) || (!room.participants.size && room.snapshot.status === 'ended')))) {
       throw new ConversationError('This conversation is no longer running.', 409);
     }
-    session.snapshot.queue ??= [];
-    return session as Conversation & { snapshot: { queue: ConversationQueued[] } };
+    if (live && room.participants.size > 0 && [...room.participants.values()].every((participant) => participant.status === 'ended')) {
+      throw new ConversationError('This conversation is no longer running.', 409);
+    }
+    return room;
   }
 
-  private queuedItem(session: { snapshot: { queue: ConversationQueued[] } }, queuedId: string): ConversationQueued {
-    const item = session.snapshot.queue.find((entry) => entry.id === queuedId);
+  private queuedItem(room: ConversationRoom, queuedId: string): ConversationQueued {
+    const item = room.queue.find((entry) => entry.id === queuedId);
     if (!item) throw new ConversationError('This message is no longer waiting.', 409);
     return item;
   }
 
-  /** Adds a message to send after the current turn. A repeated request with the same ID changes nothing. */
-  enqueue(cwd: string, id: string, queuedId: string, text: string): void {
-    const session = this.queueOf(cwd, id);
-    const view = session.snapshot;
-    if (session.settledQueueIds?.has(queuedId) || view.queue.some((entry) => entry.id === queuedId)) return;
-    if (view.queue.length >= MAX_QUEUED) {
+  enqueue(cwd: string, id: string, queuedId: string, text: string, options?: SendMessageOptions): void {
+    const room = this.queueOf(cwd, id);
+    if (room.settledQueueIds.has(queuedId) || room.queue.some((entry) => entry.id === queuedId)) return;
+    if (room.queue.length >= MAX_QUEUED) {
       throw new ConversationError(`Up to ${MAX_QUEUED} messages can wait. Send or remove one first.`, 409);
     }
-    view.queue.push({ id: queuedId, text });
+    let snapshotTargets: string[] | undefined;
+    if (!options?.targetParticipantIds?.length) {
+      const candidates = [...room.participants.values()].filter((participant) => !participant.removing);
+      const mentioned = parseMentionTargets(text, candidates);
+      if (mentioned.participantIds.length) {
+        snapshotTargets = mentioned.participantIds;
+      } else {
+        const focused = this.focusedParticipant(room);
+        if (focused && !focused.removing) snapshotTargets = [focused.id];
+      }
+      if (snapshotTargets?.length) room.queueTargets.set(queuedId, snapshotTargets);
+    }
+    room.queue.push({
+      id: queuedId,
+      text,
+      ...(options?.targetParticipantIds?.length ? { targetParticipantIds: options.targetParticipantIds } : {}),
+      ...(options?.turnMode ? { turnMode: options.turnMode } : {}),
+    });
+    this.writeRoomRecord(cwd, room);
     this.publish(cwd);
-    this.advanceQueue(cwd, session);
+    this.advanceQueue(cwd, room);
   }
 
   editQueued(cwd: string, id: string, queuedId: string, text: string): void {
-    const session = this.queueOf(cwd, id);
-    this.queuedItem(session, queuedId).text = text;
-    if (session.snapshot.queueHold === queuedId) session.snapshot.queueHold = null;
+    const room = this.queueOf(cwd, id);
+    this.queuedItem(room, queuedId).text = text;
+    if (room.queueHold === queuedId) room.queueHold = null;
+    this.writeRoomRecord(cwd, room);
     this.publish(cwd);
-    this.advanceQueue(cwd, session);
+    this.advanceQueue(cwd, room);
   }
 
-  /** Works after the conversation ended too, once the person has kept the text. */
   removeQueued(cwd: string, id: string, queuedId: string): void {
-    const session = this.queueOf(cwd, id, false);
-    const view = session.snapshot;
-    view.queue.splice(view.queue.indexOf(this.queuedItem(session, queuedId)), 1);
-    (session.settledQueueIds ??= new Set()).add(queuedId);
-    if (view.queueHold === queuedId) view.queueHold = null;
-    if (!view.queue.length) view.queuePaused = false;
+    const room = this.queueOf(cwd, id, false);
+    room.queue.splice(room.queue.indexOf(this.queuedItem(room, queuedId)), 1);
+    room.queueTargets.delete(queuedId);
+    room.settledQueueIds.add(queuedId);
+    if (room.queueHold === queuedId) room.queueHold = null;
+    if (!room.queue.length) room.queuePaused = false;
+    this.writeRoomRecord(cwd, room);
     this.publish(cwd);
-    this.advanceQueue(cwd, session);
+    this.advanceQueue(cwd, room);
   }
 
-  /** Holds the queue while someone edits a message or confirms Send now; null lets it go on. */
   holdQueue(cwd: string, id: string, queuedId: string | null): void {
-    const session = this.queueOf(cwd, id);
-    if (queuedId !== null) this.queuedItem(session, queuedId);
-    session.snapshot.queueHold = queuedId;
+    const room = this.queueOf(cwd, id);
+    if (queuedId !== null) this.queuedItem(room, queuedId);
+    room.queueHold = queuedId;
+    this.writeRoomRecord(cwd, room);
     this.publish(cwd);
-    this.advanceQueue(cwd, session);
+    this.advanceQueue(cwd, room);
   }
 
   resumeQueue(cwd: string, id: string): void {
-    const session = this.queueOf(cwd, id);
-    session.snapshot.queuePaused = false;
+    const room = this.queueOf(cwd, id);
+    room.queuePaused = false;
+    this.writeRoomRecord(cwd, room);
     this.publish(cwd);
-    this.advanceQueue(cwd, session);
+    this.advanceQueue(cwd, room);
   }
 
-  /** Moves a message to the front and sends it, stopping the current turn first if one runs. */
   async sendQueuedNow(cwd: string, id: string, queuedId: string): Promise<void> {
-    const session = this.queueOf(cwd, id);
-    const view = session.snapshot;
-    const item = this.queuedItem(session, queuedId);
-    view.queue.splice(view.queue.indexOf(item), 1);
-    view.queue.unshift(item);
-    view.queuePaused = false;
-    view.queueHold = null;
+    const room = this.queueOf(cwd, id);
+    const item = this.queuedItem(room, queuedId);
+    room.queue.splice(room.queue.indexOf(item), 1);
+    room.queue.unshift(item);
+    room.queuePaused = false;
+    room.queueHold = null;
+    this.writeRoomRecord(cwd, room);
     this.publish(cwd);
-    if (view.status === 'stopping') {
-      // A Stop already on its way ends the turn; it goes on with this message instead of pausing.
-      session.queueAfterStop = true;
-    } else if (view.status === 'working' && view.turnId) {
-      session.queueAfterStop = true;
-      await this.stopTurn(cwd, id, view.turnId);
-      session.queueAfterStop = false;
+    const working = [...room.participants.values()].filter((participant) => participant.status === 'working' && participant.turnId);
+    const stopping = [...room.participants.values()].some((participant) => participant.status === 'stopping');
+    if (stopping && !working.length) {
+      room.queueAfterStop = true;
+    } else if (working.length) {
+      room.queueAfterStop = true;
+      await Promise.all(working.map((participant) => this.stopTurn(cwd, id, participant.turnId!, participant.id)));
+      room.queueAfterStop = false;
+      this.advanceQueue(cwd, room);
     } else {
-      this.advanceQueue(cwd, session);
+      this.advanceQueue(cwd, room);
     }
+  }
+
+  private findOwnedEntry<T extends ConversationEntry>(
+    room: ConversationRoom,
+    predicate: (entry: ConversationEntry) => entry is T,
+  ): { entry: T; participant: ParticipantSession | undefined } | undefined {
+    for (let i = 0; i < room.entries.length; i += 1) {
+      const candidate = room.entries[i]!;
+      if (predicate(candidate)) {
+        const participantId = room.entryMeta[i]?.participantId;
+        const participant = participantId ? room.participants.get(participantId) : this.focusedParticipant(room);
+        return { entry: candidate, participant };
+      }
+    }
+    return undefined;
   }
 
   answerPermission(cwd: string, id: string, requestId: string, decision: 'allow' | 'deny'): void {
-    const session = this.sessions.get(cwd);
-    const view = session?.snapshot;
-    const entry = view?.entries.find((entry): entry is ConversationPermission =>
-      entry.kind === 'permission' && entry.requestId === requestId && entry.status === 'waiting');
-    if (this.ending.has(cwd) || view?.id !== id || view.status !== 'working' || !session?.adapter || !entry) {
+    const room = this.rooms.get(cwd);
+    const match = room?.id === id
+      ? this.findOwnedEntry(room, (entry): entry is ConversationPermission =>
+        entry.kind === 'permission' && entry.requestId === requestId && entry.status === 'waiting')
+      : undefined;
+    const participant = match?.participant;
+    if (this.ending.has(cwd) || !room || room.id !== id || !participant || participant.status !== 'working' || !participant.adapter || !match) {
       throw new ConversationError('This permission request is no longer waiting for an answer.', 409);
     }
-    if (decision === 'allow' && entry.unknown) {
+    if (decision === 'allow' && match.entry.unknown) {
       throw new ConversationError('This permission request does not describe what would be allowed.', 409);
     }
-    // The adapter removes the request synchronously before settling it.
-    const result = session.adapter.respondToApproval(requestId, decision);
+    if (decision === 'allow' && isNonWriterBlockedPermission(match.entry) && room.writerParticipantId !== participant.id) {
+      throw new ConversationError('Only the Edit Baton holder can approve edit or write-access requests.', 409);
+    }
+    const result = participant.adapter.respondToApproval(requestId, decision);
     if (!result) throw new ConversationError('This permission request is no longer waiting for an answer.', 409);
-    Object.assign(entry, result);
+    Object.assign(match.entry, result);
     this.publish(cwd);
   }
 
@@ -614,213 +2013,241 @@ export class Conversations {
     decision: 'accept' | 'decline',
     content?: unknown,
   ): void {
-    const session = this.sessions.get(cwd);
-    const view = session?.snapshot;
-    const entry = view?.entries.find((candidate): candidate is ConversationQuestion =>
-      candidate.kind === 'question' && candidate.requestId === requestId && candidate.status === 'waiting');
-    if (this.ending.has(cwd) || view?.id !== id || view.status !== 'working' || !session?.adapter || !entry) {
+    const room = this.rooms.get(cwd);
+    const match = room?.id === id
+      ? this.findOwnedEntry(room, (candidate): candidate is ConversationQuestion =>
+        candidate.kind === 'question' && candidate.requestId === requestId && candidate.status === 'waiting')
+      : undefined;
+    const participant = match?.participant;
+    if (this.ending.has(cwd) || !room || room.id !== id || !participant || participant.status !== 'working' || !participant.adapter || !match) {
       throw new ConversationError('This question is no longer waiting for an answer.', 409);
     }
     if (decision === 'decline') {
-      if (!session.adapter.respondToQuestion(requestId, { action: 'decline' })) {
+      if (!participant.adapter.respondToQuestion(requestId, { action: 'decline' })) {
         throw new ConversationError('This question is no longer waiting for an answer.', 409);
       }
-      entry.status = 'skipped';
+      match.entry.status = 'skipped';
       this.publish(cwd);
       return;
     }
-    const validated = validateQuestionAnswer(entry, content);
+    const validated = validateQuestionAnswer(match.entry, content);
     if (!validated.ok) throw new ConversationError(validated.error, 400, validated.field);
-    if (!session.adapter.respondToQuestion(requestId, { action: 'accept', content: validated.content })) {
+    if (!participant.adapter.respondToQuestion(requestId, { action: 'accept', content: validated.content })) {
       throw new ConversationError('This question is no longer waiting for an answer.', 409);
     }
-    entry.status = 'answered';
-    entry.answer = formatQuestionAnswer(entry, validated.content);
+    match.entry.status = 'answered';
+    match.entry.answer = formatQuestionAnswer(match.entry, validated.content);
     this.publish(cwd);
   }
 
-  /** Accept once the person opened the page (the agent then waits for the sign-in), or decline to cancel it. */
   answerSignIn(cwd: string, id: string, requestId: string, decision: 'accept' | 'decline'): void {
-    const session = this.sessions.get(cwd);
-    const view = session?.snapshot;
-    const entry = view?.entries.find((candidate): candidate is ConversationSignIn =>
-      candidate.kind === 'sign-in' && candidate.requestId === requestId && candidate.status === 'waiting');
-    if (this.ending.has(cwd) || view?.id !== id || view.status === 'ended' || !session?.adapter || !entry
-      || !session.adapter.respondToSignIn(requestId, decision)) {
+    const room = this.rooms.get(cwd);
+    const match = room?.id === id
+      ? this.findOwnedEntry(room, (candidate): candidate is ConversationSignIn =>
+        candidate.kind === 'sign-in' && candidate.requestId === requestId && candidate.status === 'waiting')
+      : undefined;
+    const participant = match?.participant;
+    if (this.ending.has(cwd) || !room || room.id !== id || !participant || participant.status === 'ended' || !participant.adapter || !match
+      || !participant.adapter.respondToSignIn(requestId, decision)) {
       throw new ConversationError('This sign-in is no longer waiting.', 409);
     }
-    // While the agent waits for the sign-in, the page can be opened again; a cancelled one cannot.
-    entry.status = decision === 'accept' ? 'opened' : 'cancelled';
-    if (decision === 'decline') delete entry.url;
+    match.entry.status = decision === 'accept' ? 'opened' : 'cancelled';
+    if (decision === 'decline') delete match.entry.url;
     this.publish(cwd);
   }
 
-  async changeModel(cwd: string, id: string, value: string): Promise<void> {
-    const session = this.requireReady(cwd, id);
-    const view = session.snapshot;
-    const previous = view.model;
+  async changeModel(cwd: string, id: string, value: string, participantId?: string): Promise<void> {
+    const { room, participant } = this.requireReadyParticipant(cwd, id, participantId);
+    const previous = participant.model;
     const choice = previous?.options.find((option) => option.value === value);
-    if (!session.modelConfigId || !previous || !choice) {
+    if (!participant.modelConfigId || !previous || !choice) {
       throw new ConversationError('Choose a model reported by the agent.', 400);
     }
-    view.status = 'changing-model';
+    participant.status = 'changing-model';
     this.publish(cwd);
     try {
-      await session.adapter!.setConfigOption(session.modelConfigId, value);
-      session.failedModelChanges.clear();
-      // Config updates can arrive before ACP acknowledges the request.
-      if (view.status === 'changing-model' && session.pendingModel) this.applyPendingConfig(session);
+      await participant.adapter!.setConfigOption(participant.modelConfigId, value);
+      participant.failedModelChanges.clear();
+      if (participant.status === 'changing-model' && participant.pendingModel) this.applyPendingConfig(participant);
     } catch (cause) {
-      const current = view.model ?? previous;
+      const current = participant.model ?? previous;
       const currentLabel = current.options.find((option) => option.value === current.current)?.label ?? current.current;
       if (current.current === value && current.current !== previous.current) {
-        // The original request already reached the selected model and corrected its notice.
         throw new ModelChangeError(`Couldn't confirm the retry. Still using ${currentLabel}.`, { cause });
       }
       const text = `Couldn't switch to ${choice.label}; still using ${currentLabel}.`;
-      const failure = session.failedModelChanges.get(value);
-      // Reuse the notice only while it is still the last line; otherwise the new failure would be out of sight.
-      if (failure && view.entries.at(-1) === failure.notice) {
+      const failure = participant.failedModelChanges.get(value);
+      if (failure && room.entries.at(-1) === failure.notice) {
         failure.previous = current.current;
         failure.notice.text = text;
       } else {
         const notice = { kind: 'notice', text } as const;
-        session.failedModelChanges.set(value, { previous: current.current, notice });
-        view.entries.push(notice);
+        participant.failedModelChanges.set(value, { previous: current.current, notice });
+        this.appendEntry(room, notice, { authorLabel: participant.alias, participantId: participant.id, authorHarness: participant.agent });
       }
       throw new ModelChangeError(text, { cause });
     } finally {
-      delete session.pendingModel;
-      if (view.status === 'changing-model') view.status = 'ready';
+      delete participant.pendingModel;
+      if (participant.status === 'changing-model') participant.status = 'ready';
+      this.writeRoomRecord(cwd, room);
       this.publish(cwd);
-      this.advanceQueue(cwd, session);
+      this.advanceSequence(cwd, room);
+      this.advanceQueue(cwd, room);
     }
   }
 
-  /** Sets how hard the agent thinks for the next turns. Only effort changes: model and permission mode stay. */
-  async changeEffort(cwd: string, id: string, value: string): Promise<void> {
-    const session = this.requireReady(cwd, id);
-    const view = session.snapshot;
-    const previous = view.effort;
+  async changeEffort(cwd: string, id: string, value: string, participantId?: string): Promise<void> {
+    const { room, participant } = this.requireReadyParticipant(cwd, id, participantId);
+    const previous = participant.effort;
     const choice = previous?.options.find((option) => option.value === value);
-    if (!session.effortConfigId || !previous || !choice) {
+    if (!participant.effortConfigId || !previous || !choice) {
       throw new ConversationError('Choose an effort the agent offers.', 400);
     }
-    view.status = 'changing-model';
+    participant.status = 'changing-model';
     this.publish(cwd);
     try {
-      await session.adapter!.setConfigOption(session.effortConfigId, value);
-      if (view.status === 'changing-model' && session.pendingModel) this.applyPendingConfig(session);
+      await participant.adapter!.setConfigOption(participant.effortConfigId, value);
+      if (participant.status === 'changing-model' && participant.pendingModel) this.applyPendingConfig(participant);
     } catch (cause) {
-      const current = view.effort ?? previous;
-      const label = (option: ConversationModel, value: string) => option.options.find((item) => item.value === value)?.label ?? value;
-      // A slow agent may still make the change, so only a refusal can say which effort stays.
+      const current = participant.effort ?? previous;
+      const label = (option: ConversationModel, currentValue: string) => option.options.find((item) => item.value === currentValue)?.label ?? currentValue;
       const text = cause instanceof Error && /timed out/.test(cause.message)
-        ? `Couldn't confirm effort ${choice.label} yet; the menu shows the effort ${view.agentName} reports.`
+        ? `Couldn't confirm effort ${choice.label} yet; the menu shows the effort ${participant.agentName} reports.`
         : `Couldn't set effort to ${choice.label}; still ${label(current, current.current)}.`;
-      view.entries.push({ kind: 'notice', text });
+      this.appendEntry(room, { kind: 'notice', text }, { authorLabel: participant.alias, participantId: participant.id, authorHarness: participant.agent });
       throw new ModelChangeError(text, { cause });
     } finally {
-      delete session.pendingModel;
-      if (view.status === 'changing-model') view.status = 'ready';
+      delete participant.pendingModel;
+      if (participant.status === 'changing-model') participant.status = 'ready';
+      this.writeRoomRecord(cwd, room);
       this.publish(cwd);
-      this.advanceQueue(cwd, session);
+      this.advanceSequence(cwd, room);
+      this.advanceQueue(cwd, room);
     }
   }
 
-  /** Switches what the agent may do without asking. Only modes the agent offers; model and effort stay. */
-  async changeMode(cwd: string, id: string, value: string): Promise<void> {
-    const session = this.requireReady(cwd, id);
-    const view = session.snapshot;
-    const previous = view.mode;
+  async changeMode(cwd: string, id: string, value: string, participantId?: string): Promise<void> {
+    const { room, participant } = this.requireReadyParticipant(cwd, id, participantId);
+    const previous = participant.mode;
     const choice = previous?.options.find((option) => option.value === value);
     if (!previous || !choice) throw new ConversationError('Choose a mode the agent offers.', 400);
-    view.status = 'changing-model';
+    if (room.batonTransferInFlight && isWritableMode(participant.agent, value)) {
+      throw new ConversationError('An Edit Baton transfer is in progress. Wait for it to finish.', 409);
+    }
+    if (room.writerParticipantId !== participant.id && isWritableMode(participant.agent, value)) {
+      throw new ConversationError('Only the Edit Baton holder can switch to an editing mode. Pass the Edit Baton first.', 409);
+    }
+    participant.status = 'changing-model';
     this.publish(cwd);
     try {
-      await session.adapter!.setMode(value);
+      await participant.adapter!.setMode(value);
     } catch (cause) {
-      const current = view.mode ?? previous;
+      const timedOut = cause instanceof Error && /timed out/i.test(cause.message);
+      const becameWritable = Boolean(participant.mode && isWritableMode(participant.agent, participant.mode.current));
+      if (this.isMultiAgentRoom(room) && isWritableMode(participant.agent, value) && (timedOut || becameWritable)) {
+        await this.closeParticipant(cwd, participant);
+        this.markParticipantEnded(room, participant);
+        this.appendEntry(
+          room,
+          { kind: 'notice', text: `Stopped ${participant.alias} because the writable mode switch timed out or changed unexpectedly.` },
+          { authorLabel: 'ContextSpace', participantId: participant.id },
+        );
+      }
+      const current = participant.mode ?? previous;
       const label = current.options.find((option) => option.value === current.current)?.label ?? current.current;
-      // A slow agent may still make the switch, so only a refusal can say which mode stays.
-      const text = cause instanceof Error && /timed out/.test(cause.message)
-        ? `Couldn't confirm the switch to ${choice.label} yet; the menu shows the mode ${view.agentName} reports.`
+      const text = timedOut
+        ? `Couldn't confirm the switch to ${choice.label} yet; the menu shows the mode ${participant.agentName} reports.`
         : `Couldn't switch to ${choice.label}; still ${label}.`;
-      view.entries.push({ kind: 'notice', text });
+      this.appendEntry(room, { kind: 'notice', text }, { authorLabel: participant.alias, participantId: participant.id, authorHarness: participant.agent });
       throw new ModelChangeError(text, { cause });
     } finally {
-      if (view.status === 'changing-model') view.status = 'ready';
+      if (participant.status === 'changing-model') participant.status = 'ready';
+      this.writeRoomRecord(cwd, room);
       this.publish(cwd);
-      this.advanceQueue(cwd, session);
+      this.advanceSequence(cwd, room);
+      this.advanceQueue(cwd, room);
     }
   }
 
-  private applyPendingConfig(session: Conversation): void {
-    const pending = session.pendingModel!;
-    session.modelConfigId = pending.configId;
-    session.snapshot.model = pending.model;
-    session.effortConfigId = pending.effortConfigId;
-    session.snapshot.effort = pending.effort;
+  private applyPendingConfig(participant: ParticipantSession): void {
+    const pending = participant.pendingModel!;
+    participant.modelConfigId = pending.configId;
+    participant.model = pending.model;
+    participant.effortConfigId = pending.effortConfigId;
+    participant.effort = pending.effort;
   }
 
-  async stopTurn(cwd: string, id: string, turnId: string): Promise<void> {
-    const session = this.sessions.get(cwd);
-    if (!session || session.snapshot.id !== id) return;
-    const view = session.snapshot;
-    if (view.status !== 'working' || view.turnId !== turnId) return;
-    view.status = 'stopping';
-    this.stopPermissions(view);
+  async stopTurn(cwd: string, id: string, turnId: string, participantId?: string): Promise<void> {
+    const room = this.rooms.get(cwd);
+    if (!room || room.id !== id) return;
+    const participant = participantId
+      ? room.participants.get(participantId)
+      : [...room.participants.values()].find((candidate) => candidate.turnId === turnId);
+    if (!participant || participant.status !== 'working' || participant.turnId !== turnId) return;
+    participant.status = 'stopping';
+    if (room.pendingSequence?.activeParticipantId === participant.id) room.pendingSequence = null;
+    this.stopPermissions(room, participant.id);
     this.publish(cwd);
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       await Promise.race([
-        Promise.all([session.adapter!.cancelTurn(), session.turn]),
+        Promise.all([participant.adapter!.cancelTurn(), participant.turn]),
         new Promise<never>((_, reject) => {
           timer = setTimeout(() => reject(new Error('The agent did not finish stopping.')), this.cancelTimeout);
         }),
       ]);
-      if (view.status === 'stopping') {
-        view.status = 'ready';
-        // Stop pauses what waits; Send now asked for the queue to go on.
-        if (!session.queueAfterStop && view.queue?.length) view.queuePaused = true;
+      if (participant.status === 'stopping') {
+        participant.status = 'ready';
+        if (!room.queueAfterStop && room.queue.length) room.queuePaused = true;
       }
     } catch {
       try {
-        await this.close(cwd, session);
-        view.entries.push({ kind: 'notice', text: 'The agent did not finish stopping.' });
+        await this.closeParticipant(cwd, participant);
+        this.appendEntry(room, { kind: 'notice', text: 'The agent did not finish stopping.' }, { authorLabel: participant.alias, participantId: participant.id, authorHarness: participant.agent });
       } catch {
-        view.entries.push({ kind: 'notice', text: 'The app could not confirm that the agent stopped. Check the agent process before starting again.' });
+        this.appendEntry(room, { kind: 'notice', text: 'The app could not confirm that the agent stopped. Check the agent process before starting again.' }, { authorLabel: participant.alias, participantId: participant.id, authorHarness: participant.agent });
       }
-      this.markEnded(session);
+      this.markParticipantEnded(room, participant);
     } finally {
       clearTimeout(timer);
-      session.queueAfterStop = false;
-      this.finishEntries(view);
+      if (participantId === undefined) room.queueAfterStop = false;
+      this.finishEntries(room, participant.id);
+      this.writeRoomRecord(cwd, room);
       this.publish(cwd);
-      this.advanceQueue(cwd, session);
+      this.advanceQueue(cwd, room);
     }
   }
 
-  private stopPermissions(view: ConversationSnapshot): void {
-    for (const entry of view.entries) {
+  private stopPermissions(room: ConversationRoom, participantId?: string): void {
+    for (let i = 0; i < room.entries.length; i += 1) {
+      if (participantId && room.entryMeta[i]?.participantId !== participantId) continue;
+      const entry = room.entries[i]!;
       if ((entry.kind === 'permission' || entry.kind === 'question') && entry.status === 'waiting') {
         entry.status = 'stopped';
       }
     }
   }
 
-  private finishEntries(view: ConversationSnapshot): void {
-    this.stopPermissions(view);
-    for (const entry of view.entries) {
-      if (entry.kind === 'activity' && (entry.status === 'pending' || entry.status === 'in_progress')) entry.status = 'stopped';
+  private finishEntries(room: ConversationRoom, participantId?: string): void {
+    this.stopPermissions(room, participantId);
+    for (let i = 0; i < room.entries.length; i += 1) {
+      if (participantId && room.entryMeta[i]?.participantId !== participantId) continue;
+      const entry = room.entries[i]!;
+      if (entry.kind === 'activity' && (entry.status === 'pending' || entry.status === 'in_progress')) {
+        entry.status = 'stopped';
+      }
     }
   }
 
-  private markEnded(session: Conversation): void {
-    session.canReceive = false;
-    session.snapshot.status = 'ended';
-    this.finishEntries(session.snapshot);
-    for (const entry of session.snapshot.entries) {
+  private markParticipantEnded(room: ConversationRoom, participant: ParticipantSession): void {
+    participant.canReceive = false;
+    participant.inFlightTurn = undefined;
+    participant.status = 'ended';
+    if (room.writerParticipantId === participant.id) room.writerParticipantId = null;
+    this.finishEntries(room, participant.id);
+    for (let i = 0; i < room.entries.length; i += 1) {
+      if (room.entryMeta[i]?.participantId !== participant.id) continue;
+      const entry = room.entries[i]!;
       if (entry.kind === 'sign-in' && (entry.status === 'waiting' || entry.status === 'opened')) {
         entry.status = 'stopped';
         delete entry.url;
@@ -829,17 +2256,20 @@ export class Conversations {
   }
 
   async endWorkspace(cwd: string, forget = false): Promise<void> {
-    const session = this.sessions.get(cwd);
-    if (session) {
-      this.markEnded(session);
+    const room = this.rooms.get(cwd);
+    if (room) {
+      room.pendingSequence = null;
+      for (const participant of room.participants.values()) this.markParticipantEnded(room, participant);
       this.publish(cwd);
-      void this.close(cwd, session).catch(() => undefined);
+      void this.closeRoom(cwd, room).catch(() => undefined);
     }
     await Promise.all([...this.closing].filter(([, workspace]) => workspace === cwd).map(([close]) => close));
     if (forget) {
       const record = this.recordPath(cwd);
+      const roomRecord = this.roomRecordPath(cwd);
       if (record) rmSync(record, { force: true });
-      this.sessions.delete(cwd);
+      if (roomRecord) rmSync(roomRecord, { force: true });
+      this.rooms.delete(cwd);
       this.publish(cwd);
     }
   }
@@ -851,29 +2281,34 @@ export class Conversations {
       return await operation();
     } finally {
       this.ending.delete(cwd);
-      // A close that failed leaves the conversation running: what waits goes on.
-      const session = this.sessions.get(cwd);
-      if (session) this.advanceQueue(cwd, session);
+      const room = this.rooms.get(cwd);
+      if (room) this.advanceQueue(cwd, room);
     }
   }
 
-  private close(cwd: string, session: Conversation): Promise<void> {
-    if (session.snapshot.status !== 'ended') {
-      this.markEnded(session);
-      if (this.sessions.get(cwd) === session) this.publish(cwd);
+  private closeParticipant(cwd: string, participant: ParticipantSession): Promise<void> {
+    const room = this.rooms.get(cwd);
+    if (room && participant.status !== 'ended') {
+      this.markParticipantEnded(room, participant);
+      this.publish(cwd);
     }
-    if (!session.close) {
-      const close = Promise.resolve().then(() => session.adapter?.stop());
+    if (!participant.close) {
+      const close = Promise.resolve().then(() => participant.adapter?.stop());
       this.closing.set(close, cwd);
-      session.close = close.finally(() => this.closing.delete(close));
+      participant.close = close.finally(() => this.closing.delete(close));
     }
-    return session.close;
+    return participant.close;
+  }
+
+  private closeRoom(cwd: string, room: ConversationRoom): Promise<void> {
+    return Promise.all([...room.participants.values()].map((participant) => this.closeParticipant(cwd, participant)))
+      .then(() => undefined);
   }
 
   async dispose(): Promise<void> {
     this.disposed = true;
     await Promise.allSettled([
-      ...[...this.sessions].map(([cwd, session]) => this.close(cwd, session)),
+      ...[...this.rooms].map(([cwd, room]) => this.closeRoom(cwd, room)),
       ...this.closing.keys(),
     ]);
   }
