@@ -2,6 +2,7 @@ import { planTools, planningTools } from './planning-tools.js';
 import { screenTools } from './screen-tools.js';
 import { boardTools } from './board-tools.js';
 import { commitNoteTools } from './commit-note-tools.js';
+import { roomTools } from './room-tools.js';
 /**
  * @module mcp/tools
  * Registry of MCP tools NexusFlow exposes to AI assistants. Each tool declares
@@ -178,6 +179,7 @@ export const tools: NexusFlowTool[] = [
   ...screenTools,
   ...boardTools,
   ...commitNoteTools,
+  ...roomTools,
   {
     name: 'get_work_context',
     description: 'Read the current assignment, work type, size, stage, source documents and IDs, shared sources, and the plan: `plan` is what `ctxspace plan` shows, with stable ids when moved. Returns guidance.revision for update_work_assignment/add_work_document/update_work_document. Read before starting work; reread after conflicts. Use change_plan for a moved workspace. Change the plan by editing PLAN.md on a file-based workspace.',
@@ -1493,6 +1495,7 @@ export const ROLE_TOOL_PERMISSIONS: Record<AgentRole, string[]> = {
     'read_work_document',
     'board_read',
     'notes_on_commit',
+    'list_room_agents',
   ],
   review: [
     'search_workspace',
@@ -1514,6 +1517,8 @@ export const ROLE_TOOL_PERMISSIONS: Record<AgentRole, string[]> = {
     'read_work_document',
     'board_read',
     'notes_on_commit',
+    'list_room_agents',
+    'message_agent',
   ],
   ci: [
     'search_workspace',

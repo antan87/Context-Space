@@ -326,6 +326,20 @@ export function registerConversationRoutes(
         await conversations.changeMode(cwd, body.id, body.value, participantId);
         return c.json({});
       }
+      if (body.action === 'hop-decision') {
+        if (typeof body.hopId !== 'string' || !body.hopId.trim() || (body.decision !== 'allow' && body.decision !== 'deny')) {
+          return c.json({ error: 'Invalid hop decision.' }, 400);
+        }
+        conversations.answerAgentHop(cwd, body.id, body.hopId, body.decision);
+        return c.json({});
+      }
+      if (body.action === 'continue-agent-talk') {
+        if (body.extraHops !== undefined && (typeof body.extraHops !== 'number' || !Number.isInteger(body.extraHops) || body.extraHops < 1 || body.extraHops > 10)) {
+          return c.json({ error: 'extraHops must be an integer between 1 and 10.' }, 400);
+        }
+        conversations.continueAgentTalk(cwd, body.id, body.extraHops);
+        return c.json({});
+      }
       return c.json({ error: 'Invalid conversation action.' }, 400);
     } catch (error) {
       if (error instanceof ArchivedWorkspaceError) return c.json({ error: error.message }, 409);
@@ -333,6 +347,55 @@ export function registerConversationRoutes(
       if (error instanceof ConversationError) {
         return c.json({ error: error.message, ...(error.field ? { field: error.field } : {}) }, error.status);
       }
+      return c.json({ error: error instanceof Error ? error.message : String(error) }, 502);
+    }
+  });
+
+  // Internal loopback broker routes authenticated strictly by ephemeral participant bearer tokens.
+  const extractBearerToken = (header: string | undefined): string | null => {
+    if (!header || !header.startsWith('Bearer ')) return null;
+    const token = header.slice('Bearer '.length).trim();
+    return token ? token : null;
+  };
+  const internalBase = '/api/internal/conversation-room';
+
+  app.get(`${internalBase}/agents`, (c) => {
+    c.header('Cache-Control', 'no-store');
+    const token = extractBearerToken(c.req.header('authorization'));
+    if (!token) return c.json({ error: 'Missing room bearer token.' }, 401);
+    try {
+      return c.json(conversations.listRoomAgentsForToken(token));
+    } catch (error) {
+      if (error instanceof ConversationError) return c.json({ error: error.message }, error.status);
+      return c.json({ error: error instanceof Error ? error.message : String(error) }, 502);
+    }
+  });
+
+  app.post(`${internalBase}/message`, bodyLimit({ maxSize: 650_000 }), async (c) => {
+    c.header('Cache-Control', 'no-store');
+    const token = extractBearerToken(c.req.header('authorization'));
+    if (!token) return c.json({ error: 'Missing room bearer token.' }, 401);
+    const body = await c.req.json().catch(() => null);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return c.json({ error: 'Invalid JSON request body.' }, 400);
+    }
+    const { to, message, messageId, offerBaton } = body as Record<string, unknown>;
+    if (typeof to !== 'string' || typeof message !== 'string' || typeof messageId !== 'string') {
+      return c.json({ error: 'to, message, and messageId are required strings.' }, 400);
+    }
+    if (offerBaton !== undefined && typeof offerBaton !== 'boolean') {
+      return c.json({ error: 'offerBaton must be a boolean.' }, 400);
+    }
+    try {
+      const result = conversations.dispatchAgentMessageForToken(token, {
+        to,
+        message,
+        messageId,
+        ...(offerBaton !== undefined ? { offerBaton } : {}),
+      });
+      return c.json(result, result.status === 'queued' ? 202 : 200);
+    } catch (error) {
+      if (error instanceof ConversationError) return c.json({ error: error.message }, error.status);
       return c.json({ error: error instanceof Error ? error.message : String(error) }, 502);
     }
   });

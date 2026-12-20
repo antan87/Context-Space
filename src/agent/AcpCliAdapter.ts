@@ -458,6 +458,7 @@ export class AcpCliAdapter extends EventEmitter {
     executionProfile: AgentExecutionProfile = 'review',
     /** The workspace ContextSpace's tools serve. A past session resumed in one of its repos still belongs to it. */
     toolsWorkspace: string = cwd,
+    mcpExtraEnv?: Record<string, string>,
   ): Promise<void> {
     this.stopTransport(false);
     this.stopped = false;
@@ -473,7 +474,7 @@ export class AcpCliAdapter extends EventEmitter {
 
     const generation = ++this.generation;
     const role = executionProfile === 'workspace-write' ? 'developer' : 'review';
-    this.ready = this.connect(cwd, session, generation, role, toolsWorkspace).catch((error) => {
+    this.ready = this.connect(cwd, session, generation, role, toolsWorkspace, mcpExtraEnv).catch((error) => {
       if (!this.stopped && this.generation === generation) this.reportConnectionFailure(error);
     });
     await this.ready;
@@ -485,6 +486,7 @@ export class AcpCliAdapter extends EventEmitter {
     generation: number,
     role: ChatRole,
     toolsWorkspace: string,
+    mcpExtraEnv?: Record<string, string>,
   ): Promise<void> {
     const replaced = () => this.generation !== generation || this.stopped;
     const mcpRole = this.options.contextSpaceMcp === false ? undefined : role;
@@ -501,7 +503,7 @@ export class AcpCliAdapter extends EventEmitter {
     const sessionMeta = mcpRole ? hooks?.mcp?.sessionMeta?.() : undefined;
     const sessionConfig = {
       cwd,
-      mcpServers: mcpRole ? [getAcpMcpServer(toolsWorkspace, mcpRole)] : [],
+      mcpServers: mcpRole ? [getAcpMcpServer(toolsWorkspace, mcpRole, mcpExtraEnv)] : [],
       ...(sessionMeta ? { _meta: sessionMeta } : {}),
     };
     // The transport this client belongs to; a request from any other (an old or closing one) is refused.

@@ -1,5 +1,6 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { AvailableCommand, SessionConfigOption } from '@agentclientprotocol/sdk/unstable';
 import { prepareConversationAdapter, type AcpCliAdapter, type AcpActivity, type AcpApprovalRequest, type AcpHistoryEntry, type AcpMcpStatus, type AcpQuestionRequest, type AcpSignInRequest } from './AcpCliAdapter.js';
@@ -9,8 +10,10 @@ import {
   NOTE_END,
   NOTE_START,
   batonEnforcementFor,
+  bucketPercent,
   buildRoomDeltaNote,
   buildRoomRosterNote,
+  coarsenLimits,
   formatAuthorLabel,
   isWritableMode,
   nonWriterModeId,
@@ -19,6 +22,7 @@ import {
   writerModeId,
 } from './conversation-room-relay.js';
 import type {
+  AgentMessageDispatchResult,
   ConversationEntry,
   ConversationLimits,
   ConversationMcpProblem,
@@ -31,6 +35,7 @@ import type {
   ConversationSnapshot,
   PendingAgentHop,
   RoomAgentRole,
+  RoomAgentsListing,
   RoomAgentTalkMode,
   RoomContextScope,
   RoomEntryMeta,
@@ -41,6 +46,7 @@ import type {
 } from './conversation-types.js';
 import { CHAT_HARNESSES, isConversationAgent, type ConversationAgent } from './acp/catalogue.js';
 import { isContextSpaceSessionServer } from './acp-mcp-config.js';
+import { MCP_ROOM_TOKEN_FILE_ENV, MCP_ROOM_URL_ENV } from '../core/constants.js';
 
 const CANCEL_TIMEOUT = 5_000;
 const NOTE_WAIT_MS = 500;
@@ -48,6 +54,12 @@ const MAX_REMINDED = 10;
 const MAX_QUEUED = 10;
 const SHORT_CONTEXT_ENTRY_COUNT = 5;
 const ROOM_RECORD_VERSION = 1;
+const DEFAULT_A2A_HOP_LIMIT = 3;
+const MAX_A2A_DEDUPE_ENTRIES = 500;
+const MAX_A2A_MESSAGE_LENGTH = 100_000;
+const MAX_WAITING_HOPS = 20;
+const MAX_SETTLED_HOPS = 20;
+const MESSAGE_ID_PATTERN = /^[\w-]{1,128}$/;
 
 /** A past session to open in the chat: the agent's own id, and the folder it was recorded in (inside the workspace). */
 export interface ConversationResume {
@@ -110,6 +122,10 @@ interface ParticipantSession {
   requestedEffort?: string;
   pendingFirstMessage?: string;
   removing?: boolean;
+  sessionGeneration: number;
+  activeToken?: string;
+  activeTokenFile?: string;
+  turnExchangeId?: string;
   /** The prompt entry ID and own entries currently in flight for rollback on failure/cancel. */
   inFlightTurn?: {
     turnId: string;
@@ -121,9 +137,22 @@ interface ParticipantSession {
 
 interface PendingTurnSequence {
   userEntryId: string;
+  exchangeId: string | undefined;
   activeParticipantId: string | null;
   text: string;
   remainingParticipantIds: string[];
+}
+
+interface PendingA2aDelivery {
+  exchangeId: string;
+  fromParticipantId: string;
+  fromLabel: string;
+  fromHarness: ConversationAgent;
+  fromRole: RoomAgentRole;
+  toParticipantId: string;
+  toLabel: string;
+  message: string;
+  offerBaton: boolean;
 }
 
 interface ConversationRoom {
@@ -140,6 +169,8 @@ interface ConversationRoom {
   turnMode: RoomTurnMode;
   activeExchange: RoomExchangeState | null;
   pendingHops: PendingAgentHop[];
+  processedA2aMessages: Map<string, { fingerprint: string; result: AgentMessageDispatchResult }>;
+  pendingA2aQueue: PendingA2aDelivery[];
   queue: ConversationQueued[];
   queuePaused: boolean;
   queueHold: string | null;
@@ -227,7 +258,7 @@ export function withoutNotes(text: string): string {
 }
 
 export class ConversationError extends Error {
-  constructor(message: string, readonly status: 400 | 409, readonly field?: string) {
+  constructor(message: string, readonly status: 400 | 401 | 403 | 409, readonly field?: string) {
     super(message);
   }
 }
@@ -290,10 +321,512 @@ function isValidPersistedMeta(meta: unknown): meta is RoomEntryMeta {
 
 export class Conversations {
   private readonly rooms = new Map<string, ConversationRoom>();
+  private readonly roomTokens = new Map<string, { cwd: string; roomId: string; participantId: string; sessionGeneration: number }>();
   private readonly listeners = new Map<string, Set<() => void>>();
   private readonly closing = new Map<Promise<void>, string>();
   private readonly ending = new Set<string>();
+  private roomBrokerUrl: string | null = null;
   private disposed = false;
+
+  setRoomBrokerUrl(url: string | null): void {
+    this.roomBrokerUrl = url ? url.replace(/\/+$/, '') : null;
+  }
+
+  private issueParticipantToken(cwd: string, room: ConversationRoom, participant: ParticipantSession): string {
+    this.revokeParticipantToken(participant);
+    participant.sessionGeneration += 1;
+    const token = randomBytes(32).toString('hex');
+    const tokenDir = this.recordsDir
+      ? join(this.recordsDir(), 'tokens')
+      : join(tmpdir(), 'ctxspace-room-tokens');
+    mkdirSync(tokenDir, { recursive: true, mode: 0o700 });
+    const tokenFile = join(tokenDir, `${randomUUID()}.tok`);
+    writeFileSync(tokenFile, token, { mode: 0o600 });
+    participant.activeToken = token;
+    participant.activeTokenFile = tokenFile;
+    this.roomTokens.set(token, {
+      cwd,
+      roomId: room.id,
+      participantId: participant.id,
+      sessionGeneration: participant.sessionGeneration,
+    });
+    return tokenFile;
+  }
+
+  private revokeParticipantToken(participant: ParticipantSession): void {
+    if (participant.activeToken) {
+      this.roomTokens.delete(participant.activeToken);
+      participant.activeToken = undefined;
+    }
+    if (participant.activeTokenFile) {
+      rmSync(participant.activeTokenFile, { force: true });
+      participant.activeTokenFile = undefined;
+    }
+  }
+
+  private prunePendingHops(room: ConversationRoom): void {
+    const waiting = room.pendingHops.filter((hop) => hop.status === 'waiting');
+    const settled = room.pendingHops.filter((hop) => hop.status !== 'waiting');
+    const keptSettled = settled.length > MAX_SETTLED_HOPS ? settled.slice(-MAX_SETTLED_HOPS) : settled;
+    room.pendingHops = [...keptSettled, ...waiting];
+  }
+
+  private authenticateRoomToken(token: string): { cwd: string; room: ConversationRoom; participant: ParticipantSession } {
+    const binding = this.roomTokens.get(token);
+    if (!binding) throw new ConversationError('Invalid or expired room token.', 401);
+    const room = this.rooms.get(binding.cwd);
+    if (!room || room.id !== binding.roomId || this.ending.has(binding.cwd)) {
+      throw new ConversationError('Invalid or expired room token.', 401);
+    }
+    const participant = room.participants.get(binding.participantId);
+    if (!participant || participant.removing || participant.status === 'ended' || participant.sessionGeneration !== binding.sessionGeneration) {
+      throw new ConversationError('Invalid or expired room token.', 401);
+    }
+    return { cwd: binding.cwd, room, participant };
+  }
+
+  private recordA2aDedupe(room: ConversationRoom, key: string, fingerprint: string, result: AgentMessageDispatchResult): void {
+    room.processedA2aMessages.set(key, { fingerprint, result });
+    if (room.processedA2aMessages.size > MAX_A2A_DEDUPE_ENTRIES) {
+      const oldest = room.processedA2aMessages.keys().next().value;
+      if (oldest !== undefined) room.processedA2aMessages.delete(oldest);
+    }
+  }
+
+  listRoomAgentsForToken(token: string): RoomAgentsListing {
+    const { room, participant: caller } = this.authenticateRoomToken(token);
+    return {
+      roomId: room.id,
+      agentTalkMode: room.agentTalkMode,
+      turnMode: room.turnMode,
+      writerParticipantId: room.writerParticipantId,
+      callerParticipantId: caller.id,
+      callerHasBaton: room.writerParticipantId === caller.id,
+      activeExchange: room.activeExchange ? { ...room.activeExchange } : null,
+      agents: [...room.participants.values()].map((participant) => {
+        const memoryTokens = (participant.memoryTokens !== null && participant.memorySize && participant.memorySize > 0)
+          ? Math.round(((bucketPercent((participant.memoryTokens / participant.memorySize) * 100) ?? 0) / 100) * participant.memorySize)
+          : null;
+        return {
+          id: participant.id,
+          alias: participant.alias,
+          agent: participant.agent,
+          agentName: participant.agentName,
+          status: participant.status,
+          role: participant.role,
+          contextScope: participant.contextScope,
+          model: participant.model?.current ?? null,
+          effort: participant.effort?.current ?? null,
+          hasBaton: room.writerParticipantId === participant.id,
+          batonEnforcement: batonEnforcementFor(participant.agent),
+          memoryTokens,
+          memorySize: participant.memorySize,
+          limitsReported: participant.limitsReported,
+          limits: participant.limitsReported ? coarsenLimits(participant.limits) : null,
+        };
+      }),
+      leftAgents: [...room.leftParticipants],
+    };
+  }
+
+  dispatchAgentMessageForToken(
+    token: string,
+    input: { to: string; message: string; messageId: string; offerBaton?: boolean },
+  ): AgentMessageDispatchResult {
+    const { cwd, room, participant: caller } = this.authenticateRoomToken(token);
+    const to = typeof input.to === 'string' ? input.to.trim() : '';
+    const message = typeof input.message === 'string' ? input.message.trim() : '';
+    const messageId = typeof input.messageId === 'string' ? input.messageId : '';
+    const offerBaton = Boolean(input.offerBaton);
+
+    if (!to) throw new ConversationError('Specify a recipient agent alias, ID, or "all".', 400);
+    if (!message || message.length > MAX_A2A_MESSAGE_LENGTH) {
+      throw new ConversationError('Message must be non-empty and within length limits.', 400);
+    }
+    if (!MESSAGE_ID_PATTERN.test(messageId)) {
+      throw new ConversationError('messageId must be 1–128 alphanumeric, underscore, or hyphen characters.', 400);
+    }
+
+    const normalizedTo = to.startsWith('@') ? to.slice(1).trim() : to;
+    if (!normalizedTo) throw new ConversationError('Specify a recipient agent alias, ID, or "all".', 400);
+
+    const fingerprint = createHash('sha256')
+      .update(JSON.stringify({ to: normalizedTo.toLowerCase(), message, offerBaton }))
+      .digest('hex');
+    const dedupeKey = `${caller.id}:${messageId}`;
+    const cached = room.processedA2aMessages.get(dedupeKey);
+    if (cached) {
+      if (cached.fingerprint !== fingerprint) {
+        throw new ConversationError('messageId was already used with different parameters.', 409);
+      }
+      return cached.result;
+    }
+
+    if (caller.turnExchangeId && room.activeExchange && caller.turnExchangeId !== room.activeExchange.exchangeId) {
+      return { status: 'blocked', reason: 'A new user message started a fresh exchange; previous turn can no longer dispatch agent messages.' };
+    }
+    if (offerBaton && room.writerParticipantId !== caller.id) {
+      throw new ConversationError('Only the current Edit Baton holder can offer the Edit Baton.', 403);
+    }
+    if (room.agentTalkMode === 'off') {
+      return { status: 'blocked', reason: 'Agent-to-agent messaging is turned off in this room.' };
+    }
+
+    const recipients: ParticipantSession[] = [];
+    if (normalizedTo.toLowerCase() === 'all') {
+      for (const candidate of room.participants.values()) {
+        if (candidate.id !== caller.id && !candidate.removing && candidate.status !== 'ended') {
+          recipients.push(candidate);
+        }
+      }
+      if (!recipients.length) {
+        throw new ConversationError('No other active agents are available to receive this message.', 409);
+      }
+    } else {
+      const target = [...room.participants.values()].find((candidate) =>
+        candidate.id === normalizedTo || candidate.alias.toLowerCase() === normalizedTo.toLowerCase());
+      if (!target || target.removing || target.status === 'ended') {
+        throw new ConversationError(`Recipient "${to}" is not active in this room.`, 409);
+      }
+      if (target.id === caller.id) {
+        throw new ConversationError('Agents cannot send agent-to-agent messages to themselves.', 400);
+      }
+      recipients.push(target);
+    }
+
+    const prevExchange = room.activeExchange ? { ...room.activeExchange } : null;
+    const prevPendingHops = [...room.pendingHops];
+    const prevQueue = [...room.pendingA2aQueue];
+    const prevEntriesLen = room.entries.length;
+    const rollback = () => {
+      room.activeExchange = prevExchange;
+      room.pendingHops = prevPendingHops;
+      room.pendingA2aQueue = prevQueue;
+      room.entries.length = prevEntriesLen;
+      room.entryMeta.length = prevEntriesLen;
+      room.processedA2aMessages.delete(dedupeKey);
+    };
+
+    const exchange = room.activeExchange ??= {
+      exchangeId: randomUUID(),
+      hopsUsed: 0,
+      hopLimit: DEFAULT_A2A_HOP_LIMIT,
+      paused: false,
+    };
+    const fromLabel = formatAuthorLabel(caller.alias, caller.role);
+    const waitingCount = room.pendingHops.filter((hop) => hop.status === 'waiting').length;
+
+    if (room.agentTalkMode === 'ask') {
+      if (waitingCount + recipients.length > MAX_WAITING_HOPS) {
+        rollback();
+        throw new ConversationError('Too many pending agent-to-agent messages waiting. Resolve them first.', 409);
+      }
+      const hopIds: string[] = [];
+      for (const recipient of recipients) {
+        const hopId = randomUUID();
+        hopIds.push(hopId);
+        room.pendingHops.push({
+          hopId,
+          exchangeId: exchange.exchangeId,
+          fromParticipantId: caller.id,
+          fromLabel,
+          toParticipantId: recipient.id,
+          toLabel: recipient.alias,
+          message,
+          ...(offerBaton ? { offerBaton: true } : {}),
+          reason: 'ask',
+          status: 'waiting',
+        });
+      }
+      this.prunePendingHops(room);
+      const result: AgentMessageDispatchResult = {
+        status: 'awaiting_approval',
+        exchangeId: exchange.exchangeId,
+        hop: exchange.hopsUsed,
+        hopsRemaining: Math.max(0, exchange.hopLimit - exchange.hopsUsed),
+        recipients: recipients.map((recipient) => ({ id: recipient.id, alias: recipient.alias })),
+        hopIds,
+      };
+      this.recordA2aDedupe(room, dedupeKey, fingerprint, result);
+      try {
+        this.writeRoomRecord(cwd, room);
+      } catch (error) {
+        rollback();
+        throw error;
+      }
+      this.publish(cwd);
+      return result;
+    }
+
+    const cost = recipients.length;
+    if (exchange.paused || exchange.hopsUsed + cost > exchange.hopLimit) {
+      if (waitingCount + recipients.length > MAX_WAITING_HOPS) {
+        rollback();
+        throw new ConversationError('Too many pending agent-to-agent messages waiting. Resolve them first.', 409);
+      }
+      const wasPaused = exchange.paused;
+      exchange.paused = true;
+      const hopIds: string[] = [];
+      for (const recipient of recipients) {
+        const hopId = randomUUID();
+        hopIds.push(hopId);
+        room.pendingHops.push({
+          hopId,
+          exchangeId: exchange.exchangeId,
+          fromParticipantId: caller.id,
+          fromLabel,
+          toParticipantId: recipient.id,
+          toLabel: recipient.alias,
+          message,
+          ...(offerBaton ? { offerBaton: true } : {}),
+          reason: 'hop-limit',
+          status: 'waiting',
+        });
+      }
+      this.prunePendingHops(room);
+      if (!wasPaused) {
+        this.appendEntry(
+          room,
+          { kind: 'notice', text: `Agent-to-agent limit reached (${exchange.hopsUsed}/${exchange.hopLimit} hops). Continue (+3) to allow more.` },
+          { authorLabel: 'ContextSpace' },
+        );
+      }
+      const result: AgentMessageDispatchResult = {
+        status: 'paused',
+        exchangeId: exchange.exchangeId,
+        hop: exchange.hopsUsed,
+        hopsRemaining: 0,
+        recipients: recipients.map((recipient) => ({ id: recipient.id, alias: recipient.alias })),
+        hopIds,
+      };
+      this.recordA2aDedupe(room, dedupeKey, fingerprint, result);
+      try {
+        this.writeRoomRecord(cwd, room);
+      } catch (error) {
+        rollback();
+        throw error;
+      }
+      this.publish(cwd);
+      return result;
+    }
+
+    exchange.hopsUsed += cost;
+    for (const recipient of recipients) {
+      room.pendingA2aQueue.push({
+        exchangeId: exchange.exchangeId,
+        fromParticipantId: caller.id,
+        fromLabel,
+        fromHarness: caller.agent,
+        fromRole: caller.role,
+        toParticipantId: recipient.id,
+        toLabel: recipient.alias,
+        message,
+        offerBaton,
+      });
+    }
+    const result: AgentMessageDispatchResult = {
+      status: 'queued',
+      exchangeId: exchange.exchangeId,
+      hop: exchange.hopsUsed,
+      hopsRemaining: Math.max(0, exchange.hopLimit - exchange.hopsUsed),
+      recipients: recipients.map((recipient) => ({ id: recipient.id, alias: recipient.alias })),
+    };
+    this.recordA2aDedupe(room, dedupeKey, fingerprint, result);
+    try {
+      this.writeRoomRecord(cwd, room);
+    } catch (error) {
+      rollback();
+      throw error;
+    }
+    this.publish(cwd);
+    setImmediate(() => this.pumpA2aQueue(cwd, room));
+    return result;
+  }
+
+  private pumpA2aQueue(cwd: string, room: ConversationRoom): void {
+    if (this.rooms.get(cwd) !== room || this.ending.has(cwd) || !room.pendingA2aQueue.length) return;
+    if (room.agentTalkMode === 'off') {
+      room.pendingA2aQueue = [];
+      return;
+    }
+    const activeExchangeId = room.activeExchange?.exchangeId;
+    const reserved = new Set(room.pendingSequence?.remainingParticipantIds ?? []);
+    const remaining: PendingA2aDelivery[] = [];
+    let dispatched = false;
+
+    for (const delivery of room.pendingA2aQueue) {
+      if (!activeExchangeId || delivery.exchangeId !== activeExchangeId) continue;
+      const sender = room.participants.get(delivery.fromParticipantId);
+      const recipient = room.participants.get(delivery.toParticipantId);
+      if (!sender || sender.removing || sender.status === 'ended') continue;
+      if (!recipient || recipient.removing || recipient.status === 'ended') continue;
+      if (recipient.status === 'ready' && recipient.adapter && !room.batonTransferInFlight && !reserved.has(recipient.id)) {
+        // Check baton ownership dynamically at delivery time, and append the transcript entry only on delivery
+        // so cancelled/dropped queued messages never leak through Context Relay deltas.
+        const effectiveOfferBaton = delivery.offerBaton && room.writerParticipantId === delivery.fromParticipantId;
+        const sourceMeta = this.appendEntry(
+          room,
+          { kind: 'agent', text: delivery.message },
+          {
+            participantId: delivery.fromParticipantId,
+            authorLabel: delivery.fromLabel,
+            authorHarness: delivery.fromHarness,
+            authorRole: delivery.fromRole,
+            targetLabel: delivery.toLabel,
+            turnModeLabel: 'agent-to-agent',
+          },
+        );
+        const prompt = `[Message from @${delivery.fromLabel}${effectiveOfferBaton ? ' (offering Edit Baton)' : ''}]: ${delivery.message}`;
+        this.startParticipantTurn(cwd, room, recipient, prompt, sourceMeta.entryId, false);
+        dispatched = true;
+      } else {
+        remaining.push(delivery);
+      }
+    }
+
+    room.pendingA2aQueue = remaining;
+    if (dispatched) this.publish(cwd);
+  }
+
+  answerAgentHop(cwd: string, roomId: string, hopId: string, decision: 'allow' | 'deny'): void {
+    const room = this.requireRoom(cwd, roomId);
+    const hop = room.pendingHops.find((candidate) => candidate.hopId === hopId);
+    if (!hop || hop.status !== 'waiting' || room.agentTalkMode === 'off'
+      || !room.activeExchange || hop.exchangeId !== room.activeExchange.exchangeId) {
+      throw new ConversationError('This agent-to-agent message is no longer waiting for approval.', 409);
+    }
+    const sender = room.participants.get(hop.fromParticipantId);
+    const recipient = room.participants.get(hop.toParticipantId);
+    if (!sender || sender.removing || sender.status === 'ended') {
+      hop.status = 'cancelled';
+      this.prunePendingHops(room);
+      this.writeRoomRecord(cwd, room);
+      this.publish(cwd);
+      throw new ConversationError('The sending agent is no longer active in this room.', 409);
+    }
+    if (!recipient || recipient.removing || recipient.status === 'ended') {
+      hop.status = 'cancelled';
+      this.prunePendingHops(room);
+      this.writeRoomRecord(cwd, room);
+      this.publish(cwd);
+      throw new ConversationError('The target agent is no longer active in this room.', 409);
+    }
+    if (decision === 'deny') {
+      hop.status = 'denied';
+      this.prunePendingHops(room);
+      this.writeRoomRecord(cwd, room);
+      this.publish(cwd);
+      return;
+    }
+    const exchange = room.activeExchange;
+    if (exchange.hopsUsed + 1 > exchange.hopLimit) {
+      exchange.paused = true;
+      hop.reason = 'hop-limit';
+      try {
+        this.writeRoomRecord(cwd, room);
+      } catch {
+        // Keep paused state in memory so Continue (+3) can unblock Ask mode cleanly.
+      }
+      this.publish(cwd);
+      throw new ConversationError('Hop limit reached. Continue (+3) before allowing another agent-to-agent message.', 409);
+    }
+    const prevStatus = hop.status;
+    const prevHopsUsed = exchange.hopsUsed;
+    const prevQueue = [...room.pendingA2aQueue];
+    hop.status = 'allowed';
+    exchange.hopsUsed += 1;
+    room.pendingA2aQueue.push({
+      exchangeId: exchange.exchangeId,
+      fromParticipantId: hop.fromParticipantId,
+      fromLabel: hop.fromLabel,
+      fromHarness: sender.agent,
+      fromRole: sender.role,
+      toParticipantId: hop.toParticipantId,
+      toLabel: hop.toLabel,
+      message: hop.message,
+      offerBaton: Boolean(hop.offerBaton),
+    });
+    const prevPendingHops = [...room.pendingHops];
+    this.prunePendingHops(room);
+    try {
+      this.writeRoomRecord(cwd, room);
+    } catch (error) {
+      hop.status = prevStatus;
+      exchange.hopsUsed = prevHopsUsed;
+      room.pendingA2aQueue = prevQueue;
+      room.pendingHops = prevPendingHops;
+      throw error;
+    }
+    this.publish(cwd);
+    setImmediate(() => this.pumpA2aQueue(cwd, room));
+  }
+
+  continueAgentTalk(cwd: string, roomId: string, extraHops = DEFAULT_A2A_HOP_LIMIT): void {
+    const room = this.requireRoom(cwd, roomId);
+    const exchange = room.activeExchange;
+    if (!exchange || !exchange.paused) {
+      throw new ConversationError('There is no paused agent-to-agent exchange to continue.', 409);
+    }
+    const clamped = Math.max(1, Math.min(10, Math.trunc(extraHops)));
+    const prevExchange = { ...exchange };
+    const prevPendingHops = room.pendingHops.map((hop) => ({ ...hop }));
+    const prevQueue = [...room.pendingA2aQueue];
+
+    exchange.hopLimit += clamped;
+    exchange.paused = false;
+
+    let promoted = false;
+    let remainingPaused = false;
+    if (room.agentTalkMode === 'ask') {
+      // Switching to Ask requires explicit human approval rather than auto-promoting paused hops.
+      for (const hop of room.pendingHops) {
+        if (hop.status === 'waiting' && hop.reason === 'hop-limit' && hop.exchangeId === exchange.exchangeId) {
+          hop.reason = 'ask';
+        }
+      }
+    } else if (room.agentTalkMode === 'auto') {
+      for (const hop of room.pendingHops) {
+        if (hop.status !== 'waiting' || hop.reason !== 'hop-limit' || hop.exchangeId !== exchange.exchangeId) continue;
+        const sender = room.participants.get(hop.fromParticipantId);
+        const recipient = room.participants.get(hop.toParticipantId);
+        if (!sender || sender.removing || sender.status === 'ended' || !recipient || recipient.removing || recipient.status === 'ended') {
+          hop.status = 'cancelled';
+          continue;
+        }
+        if (exchange.hopsUsed + 1 > exchange.hopLimit) {
+          remainingPaused = true;
+          break;
+        }
+        hop.status = 'allowed';
+        exchange.hopsUsed += 1;
+        room.pendingA2aQueue.push({
+          exchangeId: exchange.exchangeId,
+          fromParticipantId: hop.fromParticipantId,
+          fromLabel: hop.fromLabel,
+          fromHarness: sender.agent,
+          fromRole: sender.role,
+          toParticipantId: hop.toParticipantId,
+          toLabel: hop.toLabel,
+          message: hop.message,
+          offerBaton: Boolean(hop.offerBaton),
+        });
+        promoted = true;
+      }
+      if (remainingPaused) exchange.paused = true;
+    }
+
+    this.prunePendingHops(room);
+    try {
+      this.writeRoomRecord(cwd, room);
+    } catch (error) {
+      room.activeExchange = prevExchange;
+      room.pendingHops = prevPendingHops;
+      room.pendingA2aQueue = prevQueue;
+      throw error;
+    }
+    this.publish(cwd);
+    if (promoted) setImmediate(() => this.pumpA2aQueue(cwd, room));
+  }
 
   constructor(
     private readonly makeAdapter: (agent: ConversationAgent) => AcpCliAdapter | Promise<AcpCliAdapter> = prepareConversationAdapter,
@@ -658,6 +1191,7 @@ export class Conversations {
           failedModelChanges: new Map(),
           deliveredIds: new Set(Array.isArray(item.deliveredIds) ? item.deliveredIds.filter((id): id is string => typeof id === 'string') : []),
           lastRosterDigest: typeof item.lastRosterDigest === 'string' ? item.lastRosterDigest : null,
+          sessionGeneration: 0,
           ...(typeof item.pendingFirstMessage === 'string' && item.pendingFirstMessage ? { pendingFirstMessage: item.pendingFirstMessage } : {}),
         };
         participants.set(participant.id, participant);
@@ -692,8 +1226,12 @@ export class Conversations {
         writerParticipantId: null,
         agentTalkMode: isRoomAgentTalkMode(parsed.agentTalkMode) ? parsed.agentTalkMode : 'auto',
         turnMode: isRoomTurnMode(parsed.turnMode) ? parsed.turnMode : 'turns',
-        activeExchange: parsed.activeExchange ?? null,
-        pendingHops: Array.isArray(parsed.pendingHops) ? parsed.pendingHops : [],
+        activeExchange: parsed.activeExchange ? { ...parsed.activeExchange, paused: false } : null,
+        pendingHops: Array.isArray(parsed.pendingHops)
+          ? parsed.pendingHops.map((hop) => (hop.status === 'waiting' ? { ...hop, status: 'cancelled' as const } : hop))
+          : [],
+        processedA2aMessages: new Map(),
+        pendingA2aQueue: [],
         queue: Array.isArray(parsed.queue) ? parsed.queue : [],
         queuePaused: Boolean(parsed.queuePaused),
         queueHold: typeof parsed.queueHold === 'string' ? parsed.queueHold : null,
@@ -754,6 +1292,7 @@ export class Conversations {
       failedModelChanges: new Map(),
       deliveredIds: this.seedDeliveredIds(room, contextScope),
       lastRosterDigest: null,
+      sessionGeneration: 0,
       ...(options.model ? { requestedModel: options.model } : {}),
       ...(options.effort ? { requestedEffort: options.effort } : {}),
       ...(options.firstMessage?.trim() ? { pendingFirstMessage: options.firstMessage.trim() } : {}),
@@ -792,6 +1331,8 @@ export class Conversations {
       turnMode: 'turns',
       activeExchange: null,
       pendingHops: [],
+      processedA2aMessages: new Map(),
+      pendingA2aQueue: [],
       queue: [],
       queuePaused: false,
       queueHold: null,
@@ -935,6 +1476,10 @@ export class Conversations {
         hop.status = 'cancelled';
       }
     }
+    room.pendingA2aQueue = room.pendingA2aQueue.filter((delivery) =>
+      delivery.toParticipantId !== participantId && delivery.fromParticipantId !== participantId);
+    this.prunePendingHops(room);
+    this.revokeParticipantToken(participant);
 
     if (room.writerParticipantId === participantId) room.writerParticipantId = null;
     if (room.focusedParticipantId === participantId) {
@@ -971,16 +1516,30 @@ export class Conversations {
     settings: { agentTalkMode?: RoomAgentTalkMode; turnMode?: RoomTurnMode },
   ): void {
     const room = this.requireRoom(cwd, roomId);
+    const prevTalkMode = room.agentTalkMode;
+    const prevTurnMode = room.turnMode;
+    const prevPendingHops = room.pendingHops.map((hop) => ({ ...hop }));
+    const prevQueue = [...room.pendingA2aQueue];
     if (settings.agentTalkMode !== undefined) {
       room.agentTalkMode = settings.agentTalkMode;
       if (settings.agentTalkMode === 'off') {
         for (const hop of room.pendingHops) {
           if (hop.status === 'waiting') hop.status = 'cancelled';
         }
+        room.pendingA2aQueue = [];
+        this.prunePendingHops(room);
       }
     }
     if (settings.turnMode !== undefined) room.turnMode = settings.turnMode;
-    this.writeRoomRecord(cwd, room);
+    try {
+      this.writeRoomRecord(cwd, room);
+    } catch (error) {
+      room.agentTalkMode = prevTalkMode;
+      room.turnMode = prevTurnMode;
+      room.pendingHops = prevPendingHops;
+      room.pendingA2aQueue = prevQueue;
+      throw error;
+    }
     this.publish(cwd);
   }
 
@@ -1065,9 +1624,18 @@ export class Conversations {
         room.batonTransfer = null;
         if (oldWriter && oldWriter.status === 'changing-model') oldWriter.status = 'ready';
         if (target && target.status === 'changing-model') target.status = 'ready';
-        this.writeRoomRecord(cwd, room);
+        try {
+          this.writeRoomRecord(cwd, room);
+        } catch (error) {
+          this.appendEntry(
+            room,
+            { kind: 'notice', text: `Couldn't save conversation state: ${error instanceof Error ? error.message : String(error)}` },
+            { authorLabel: 'ContextSpace' },
+          );
+        }
         this.publish(cwd);
         this.advanceSequence(cwd, room);
+        this.pumpA2aQueue(cwd, room);
         this.advanceQueue(cwd, room);
       }
     })();
@@ -1334,7 +1902,7 @@ export class Conversations {
         if (!participant.canReceive || participant.status !== 'working') return;
         const last = room.entries.at(-1);
         const lastMeta = room.entryMeta.at(-1);
-        if (last?.kind === 'agent' && lastMeta?.participantId === participant.id) {
+        if (last?.kind === 'agent' && lastMeta?.participantId === participant.id && lastMeta?.turnModeLabel !== 'agent-to-agent') {
           last.text += text;
         } else {
           this.appendEntry(
@@ -1438,12 +2006,28 @@ export class Conversations {
         this.writeRoomRecord(cwd, room);
       });
 
-      await adapter.start(
-        resume?.cwd ?? cwd,
-        resume ? { id: resume.sessionId, resume: true, required: true } : undefined,
-        executionProfile,
-        cwd,
-      );
+      const roomExtraEnv = this.roomBrokerUrl
+        ? {
+          [MCP_ROOM_URL_ENV]: this.roomBrokerUrl,
+          [MCP_ROOM_TOKEN_FILE_ENV]: this.issueParticipantToken(cwd, room, participant),
+        }
+        : undefined;
+      if (roomExtraEnv) {
+        await adapter.start(
+          resume?.cwd ?? cwd,
+          resume ? { id: resume.sessionId, resume: true, required: true } : undefined,
+          executionProfile,
+          cwd,
+          roomExtraEnv,
+        );
+      } else {
+        await adapter.start(
+          resume?.cwd ?? cwd,
+          resume ? { id: resume.sessionId, resume: true, required: true } : undefined,
+          executionProfile,
+          cwd,
+        );
+      }
       if (!isStarting()) return;
 
       if (executionProfile === 'review' && participant.mode && isWritableMode(participant.agent, participant.mode.current)) {
@@ -1475,6 +2059,7 @@ export class Conversations {
       notify();
       this.dispatchPendingFirstMessage(cwd, room, participant);
       this.advanceSequence(cwd, room);
+      this.pumpA2aQueue(cwd, room);
       this.advanceQueue(cwd, room);
     } catch (error) {
       if (!isStarting()) return;
@@ -1530,7 +2115,15 @@ export class Conversations {
     if (this.isRoomBusy(room)) {
       if (room.queue.length < MAX_QUEUED) {
         room.queue.push({ id: randomUUID(), text, targetParticipantIds: [participant.id], turnMode: 'turns' });
-        this.writeRoomRecord(cwd, room);
+        try {
+          this.writeRoomRecord(cwd, room);
+        } catch (error) {
+          this.appendEntry(
+            room,
+            { kind: 'notice', text: `Couldn't save conversation state: ${error instanceof Error ? error.message : String(error)}` },
+            { authorLabel: 'ContextSpace' },
+          );
+        }
         this.publish(cwd);
       } else {
         this.appendEntry(room, { kind: 'notice', text: `Queue is full; ${participant.alias}'s opening message could not be queued.` }, { authorLabel: participant.alias, participantId: participant.id });
@@ -1579,6 +2172,17 @@ export class Conversations {
     }
     const turnModeLabel: RoomEntryMeta['turnModeLabel'] = targets.length === 1 ? 'single' : turnMode;
     const targetLabel = targets.map((target) => target.alias).join(', ');
+    for (const hop of room.pendingHops) {
+      if (hop.status === 'waiting') hop.status = 'cancelled';
+    }
+    this.prunePendingHops(room);
+    room.pendingA2aQueue = [];
+    room.activeExchange = {
+      exchangeId: randomUUID(),
+      hopsUsed: 0,
+      hopLimit: DEFAULT_A2A_HOP_LIMIT,
+      paused: false,
+    };
     const userMeta = this.appendEntry(
       room,
       { kind: 'user', text },
@@ -1597,7 +2201,7 @@ export class Conversations {
     } else {
       const [first, ...rest] = targets;
       room.pendingSequence = rest.length
-        ? { userEntryId: userMeta.entryId, activeParticipantId: first!.id, text, remainingParticipantIds: rest.map((target) => target.id) }
+        ? { userEntryId: userMeta.entryId, exchangeId: room.activeExchange.exchangeId, activeParticipantId: first!.id, text, remainingParticipantIds: rest.map((target) => target.id) }
         : null;
       this.startParticipantTurn(cwd, room, first!, text, userMeta.entryId, true);
     }
@@ -1641,11 +2245,13 @@ export class Conversations {
     text: string,
     userEntryId: string,
     partOfSequence: boolean,
+    exchangeIdOverride?: string,
   ): void {
     const adapter = participant.adapter!;
     participant.status = 'working';
     const turnId = randomUUID();
     participant.turnId = turnId;
+    participant.turnExchangeId = exchangeIdOverride ?? room.activeExchange?.exchangeId;
     const replyStart = room.entries.length;
     const quotaReply = CHAT_HARNESSES[participant.agent].quotaReply;
     let failed = false;
@@ -1743,7 +2349,15 @@ export class Conversations {
         if (completed && !failed && !CHAT_HARNESSES[participant.agent].readLimits && participant.limits) {
           participant.limits = null;
         }
-        this.writeRoomRecord(cwd, room);
+        try {
+          this.writeRoomRecord(cwd, room);
+        } catch (error) {
+          this.appendEntry(
+            room,
+            { kind: 'notice', text: `Couldn't save conversation state: ${error instanceof Error ? error.message : String(error)}` },
+            { authorLabel: 'ContextSpace' },
+          );
+        }
         this.publish(cwd);
 
         if (partOfSequence && room.pendingSequence?.userEntryId === userEntryId) {
@@ -1754,6 +2368,7 @@ export class Conversations {
             this.advanceSequence(cwd, room);
           }
         }
+        this.pumpA2aQueue(cwd, room);
         this.advanceQueue(cwd, room);
       } else if (partOfSequence && room.pendingSequence?.userEntryId === userEntryId) {
         room.pendingSequence = null;
@@ -1778,7 +2393,7 @@ export class Conversations {
       sequence.remainingParticipantIds.shift();
       sequence.activeParticipantId = nextParticipant.id;
       if (!sequence.remainingParticipantIds.length) room.pendingSequence = null;
-      this.startParticipantTurn(cwd, room, nextParticipant, sequence.text, sequence.userEntryId, true);
+      this.startParticipantTurn(cwd, room, nextParticipant, sequence.text, sequence.userEntryId, true, sequence.exchangeId);
       this.publish(cwd);
       return;
     }
@@ -1804,7 +2419,15 @@ export class Conversations {
           { kind: 'notice', text: `Paused the queue because ${disconnected[0]!.participant!.alias} is disconnected.` },
           { authorLabel: 'ContextSpace' },
         );
-        this.writeRoomRecord(cwd, room);
+        try {
+          this.writeRoomRecord(cwd, room);
+        } catch (error) {
+          this.appendEntry(
+            room,
+            { kind: 'notice', text: `Couldn't save conversation state: ${error instanceof Error ? error.message : String(error)}` },
+            { authorLabel: 'ContextSpace' },
+          );
+        }
         this.publish(cwd);
         return;
       }
@@ -1821,7 +2444,15 @@ export class Conversations {
         }
         room.queuePaused = true;
         this.appendEntry(room, { kind: 'notice', text: 'Paused the queue because one of the target agents left the chat.' }, { authorLabel: 'ContextSpace' });
-        this.writeRoomRecord(cwd, room);
+        try {
+          this.writeRoomRecord(cwd, room);
+        } catch (error) {
+          this.appendEntry(
+            room,
+            { kind: 'notice', text: `Couldn't save conversation state: ${error instanceof Error ? error.message : String(error)}` },
+            { authorLabel: 'ContextSpace' },
+          );
+        }
         this.publish(cwd);
         return;
       }
@@ -1831,7 +2462,15 @@ export class Conversations {
         resolvedTargets = this.resolveSendTargets(room, next.text);
       } catch {
         room.queuePaused = true;
-        this.writeRoomRecord(cwd, room);
+        try {
+          this.writeRoomRecord(cwd, room);
+        } catch (error) {
+          this.appendEntry(
+            room,
+            { kind: 'notice', text: `Couldn't save conversation state: ${error instanceof Error ? error.message : String(error)}` },
+            { authorLabel: 'ContextSpace' },
+          );
+        }
         this.publish(cwd);
         return;
       }
@@ -2092,6 +2731,7 @@ export class Conversations {
       this.writeRoomRecord(cwd, room);
       this.publish(cwd);
       this.advanceSequence(cwd, room);
+      this.pumpA2aQueue(cwd, room);
       this.advanceQueue(cwd, room);
     }
   }
@@ -2122,6 +2762,7 @@ export class Conversations {
       this.writeRoomRecord(cwd, room);
       this.publish(cwd);
       this.advanceSequence(cwd, room);
+      this.pumpA2aQueue(cwd, room);
       this.advanceQueue(cwd, room);
     }
   }
@@ -2165,6 +2806,7 @@ export class Conversations {
       this.writeRoomRecord(cwd, room);
       this.publish(cwd);
       this.advanceSequence(cwd, room);
+      this.pumpA2aQueue(cwd, room);
       this.advanceQueue(cwd, room);
     }
   }
@@ -2186,6 +2828,7 @@ export class Conversations {
     if (!participant || participant.status !== 'working' || participant.turnId !== turnId) return;
     participant.status = 'stopping';
     if (room.pendingSequence?.activeParticipantId === participant.id) room.pendingSequence = null;
+    room.pendingA2aQueue = room.pendingA2aQueue.filter((delivery) => delivery.toParticipantId !== participant.id);
     this.stopPermissions(room, participant.id);
     this.publish(cwd);
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -2243,6 +2886,15 @@ export class Conversations {
     participant.canReceive = false;
     participant.inFlightTurn = undefined;
     participant.status = 'ended';
+    this.revokeParticipantToken(participant);
+    for (const hop of room.pendingHops) {
+      if (hop.status === 'waiting' && (hop.fromParticipantId === participant.id || hop.toParticipantId === participant.id)) {
+        hop.status = 'cancelled';
+      }
+    }
+    room.pendingA2aQueue = room.pendingA2aQueue.filter((delivery) =>
+      delivery.toParticipantId !== participant.id && delivery.fromParticipantId !== participant.id);
+    this.prunePendingHops(room);
     if (room.writerParticipantId === participant.id) room.writerParticipantId = null;
     this.finishEntries(room, participant.id);
     for (let i = 0; i < room.entries.length; i += 1) {
@@ -2287,6 +2939,7 @@ export class Conversations {
   }
 
   private closeParticipant(cwd: string, participant: ParticipantSession): Promise<void> {
+    this.revokeParticipantToken(participant);
     const room = this.rooms.get(cwd);
     if (room && participant.status !== 'ended') {
       this.markParticipantEnded(room, participant);

@@ -327,7 +327,48 @@ export interface PendingAgentHop {
   toLabel: string;
   message: string;
   offerBaton?: boolean;
+  reason?: 'ask' | 'hop-limit';
   status: 'waiting' | 'allowed' | 'denied' | 'cancelled';
+}
+
+export interface RoomAgentSummary {
+  id: string;
+  alias: string;
+  agent: string;
+  agentName: string;
+  status: ConversationSnapshot['status'];
+  role: RoomAgentRole;
+  contextScope: RoomContextScope;
+  model: string | null;
+  effort: string | null;
+  hasBaton: boolean;
+  batonEnforcement: RoomBatonEnforcement;
+  memoryTokens: number | null;
+  memorySize: number | null;
+  limitsReported: boolean;
+  limits: ConversationLimits | null;
+}
+
+export interface RoomAgentsListing {
+  roomId: string;
+  agentTalkMode: RoomAgentTalkMode;
+  turnMode: RoomTurnMode;
+  writerParticipantId: string | null;
+  callerParticipantId: string;
+  callerHasBaton: boolean;
+  activeExchange: RoomExchangeState | null;
+  agents: RoomAgentSummary[];
+  leftAgents: RoomLeftParticipant[];
+}
+
+export interface AgentMessageDispatchResult {
+  status: 'queued' | 'awaiting_approval' | 'paused' | 'blocked';
+  exchangeId?: string;
+  hop?: number;
+  hopsRemaining?: number;
+  recipients?: { id: string; alias: string }[];
+  hopIds?: string[];
+  reason?: string;
 }
 
 export interface ConversationRoomSnapshot {

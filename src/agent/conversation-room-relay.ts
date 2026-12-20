@@ -207,6 +207,7 @@ export function buildRoomDeltaNote(
     if (!entry || !meta) continue;
     if (entry.kind !== 'user' && entry.kind !== 'agent') continue;
     if (meta.entryId === excludeEntryId) continue;
+    if (meta.turnModeLabel === 'agent-to-agent') continue;
     if (deliveredIds.has(meta.entryId)) continue;
     if (meta.participantId === recipientId) continue;
     if (entry.kind === 'agent' && meta.participantId && streamingParticipantIds?.has(meta.participantId)) continue;
@@ -252,10 +253,24 @@ export function buildRoomDeltaNote(
   return { note: lines.join('\n'), batchEntryIds };
 }
 
-function bucketPercent(percent: number | null): number | null {
+export function bucketPercent(percent: number | null): number | null {
   if (typeof percent !== 'number' || !Number.isFinite(percent)) return null;
   const clamped = Math.max(0, Math.min(100, percent));
   return Math.floor(clamped / 10) * 10;
+}
+
+export function coarsenLimits(limits: ConversationLimits | null | undefined): ConversationLimits | null {
+  if (!limits) return null;
+  return {
+    status: limits.status,
+    resetsAt: limits.resetsAt,
+    windows: limits.windows.map((window) => ({
+      label: window.label,
+      usedPercent: bucketPercent(window.usedPercent),
+      resetsAt: window.resetsAt,
+      status: window.status,
+    })),
+  };
 }
 
 function formatResetHint(resetsAt: number | null): string | null {
