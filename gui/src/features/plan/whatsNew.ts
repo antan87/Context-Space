@@ -155,9 +155,13 @@ async function readNews(workspace: string, signal?: AbortSignal): Promise<WhatsN
 
 /**
  * Two reads list the same things: only when they were made and from when differ. An out-of-date answer carries the
- * time of the read that found it, so its time is left out.
+ * time of the read that found it, so its time is left out. A list that leaves some out ("and 3 more") is never the
+ * same: what it left out may have changed unseen.
  */
 export function sameNewsItems(a: WhatsNewView, b: WhatsNewView): boolean {
+  const whole = (news: WhatsNewView) => [news.plan, news.documents, news.knowledge, news.notes, news.answers, news.lineNotes].every((section) => !section?.more)
+    && news.commits.every((repo) => !repo.more && !repo.moreAtLeast);
+  if (!whole(a) || !whole(b)) return false;
   const answers = (news: WhatsNewView) => news.answers && {
     ...news.answers,
     items: news.answers.items.map((answer) => (answer.change === 'out-of-date' ? { ...answer, at: '' } : answer)),

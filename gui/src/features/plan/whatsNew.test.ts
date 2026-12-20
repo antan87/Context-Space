@@ -221,6 +221,12 @@ describe('sameNewsItems', () => {
     expect(sameNewsItems(a, b)).toBe(true);
   });
 
+  it('never reads a list that leaves some out as the same: what it left out may have changed', () => {
+    const capped = { items: [{ at: '2026-12-19T09:00:00.000Z', by: 'claude', action: 'added', kind: 'step', key: 'f3', text: 'F3' }], more: 2 };
+    expect(sameNewsItems(news({ plan: capped }), news({ plan: capped }))).toBe(false);
+    expect(sameNewsItems(news({ commits: [{ repo: 'api', commits: [], more: 3 }] }), news({ commits: [{ repo: 'api', commits: [], more: 3 }] }))).toBe(false);
+  });
+
   it('reads them as different when an answer changed again, or a step was added', () => {
     expect(sameNewsItems(news({ answers: answer('added', '2026-12-19T09:00:00.000Z') }), news({ answers: answer('added', '2026-12-19T09:30:00.000Z') }))).toBe(false);
     expect(sameNewsItems(news(), news({ plan: { items: [{ at: '2026-12-19T09:00:00.000Z', by: 'claude', action: 'added', kind: 'step', key: 'f3', text: 'F3' }], more: 0 } }))).toBe(false);
