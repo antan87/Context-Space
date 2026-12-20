@@ -132,7 +132,9 @@ export function ChatPullRequestCard({
                 ) : (
                   <span className="inline-flex items-center gap-1">
                     <MessageSquare className="size-3.5 shrink-0" aria-hidden="true" />
-                    {threads === 1 ? '1 comment answered' : `${threads} comments answered`}
+                    {pr.threadsMore > 0
+                      ? `${threads} read, none open; ${pr.threadsMore} more on GitHub`
+                      : threads === 1 ? '1 comment answered' : `${threads} comments answered`}
                   </span>
                 )
               )}

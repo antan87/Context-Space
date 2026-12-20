@@ -20,7 +20,8 @@ import { useWhereAreWe } from '../progress/useWhereAreWe.js';
 import { dashboardSessionFetch } from '../terminal/client.js';
 import { toPromptText } from '../terminal/promptFill.js';
 import { useOpenFileReference } from '../workspace-shell/useOpenFileReference.js';
-import { closeCodeWindow, isCodeWindowOpen, pullRequestRequests, type PullRequestOpenRequest } from '../workspace-shell/openRequests.js';
+import { closeCodeWindow, invalidateReferenceIntent, isCodeWindowOpen, pullRequestRequests, type PullRequestOpenRequest } from '../workspace-shell/openRequests.js';
+import { isArchivedWorkspace } from '../../app/workspaceList.js';
 import { browserPath, goToWorkspace, parseWorkspacePath } from './chatRoute.js';
 import { usePullRequests } from '../pulls/pullRequests.js';
 import {
@@ -127,11 +128,14 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
   const composer = useRef<HTMLTextAreaElement>(null);
   const replyRef = useRef<((target: string) => void) | null>(null);
   const openFile = useOpenFileReference(workspace.branchName, workspace.workspacePath, workspace.repos);
-  const archived = Boolean(workspace.archivedAt || workspace.archive?.archivedAt);
+  // Only the work's own archivedAt: restored work keeps its old archive record.
+  const archived = isArchivedWorkspace(workspace);
   const prList = usePullRequests(workspace.branchName, active);
   const workspacePrs = useMemo(() => prList.data?.pullRequests ?? [], [prList.data?.pullRequests]);
   const openPr = useMemo(() => (archived ? null : (workspacePrs.find((p) => p.state === 'OPEN') ?? null)), [archived, workspacePrs]);
   const openPullRequest = useCallback((target: PullRequestOpenRequest) => {
+    // A file still being located would open over the PR view when it answers: this newer request wins.
+    invalidateReferenceIntent();
     pullRequestRequests.open(workspace.branchName, target);
     if (isCodeWindowOpen(workspace.branchName)) closeCodeWindow(workspace.branchName, null);
     const here = parseWorkspacePath(browserPath());

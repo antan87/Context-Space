@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { History } from 'lucide-react';
 import { IconButton } from '../../components/ui/icon-button.js';
 import { browserPath, goToWorkspace, parseWorkspacePath } from '../chat/chatRoute.js';
-import { closeCodeWindow, isCodeWindowOpen, pullRequestRequests, type PullRequestOpenRequest } from '../workspace-shell/openRequests.js';
+import { closeCodeWindow, invalidateReferenceIntent, isCodeWindowOpen, pullRequestRequests, type PullRequestOpenRequest } from '../workspace-shell/openRequests.js';
 import { useOpenFileReference } from '../workspace-shell/useOpenFileReference.js';
 import { SessionDeck } from './SessionDeck.js';
 import { WhereAreWeNotices, WhereAreWeSummary } from '../progress/WhereAreWeStrip.js';
@@ -47,6 +47,8 @@ export function TerminalWorkspace({ workspacePath, repoPaths, ...props }: Pick<C
   ];
 
   const openPullRequest = (target: PullRequestOpenRequest) => {
+    // A file still being located would open over the PR view when it answers: this newer request wins.
+    invalidateReferenceIntent();
     pullRequestRequests.open(props.workspace, target);
     if (isCodeWindowOpen(props.workspace)) closeCodeWindow(props.workspace, null);
     const current = parseWorkspacePath(browserPath());

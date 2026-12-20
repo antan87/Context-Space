@@ -189,6 +189,9 @@ describe('show_in_reader', () => {
       const byFile = await call('show_in_reader', { view: 'pull-request', path: 'src/a.ts', line: 11 });
       expect(byFile.isError).toBe(false);
       expect(byFile.body).toMatchObject({ view: 'pull-request', repo: 'NexusFlow', number: 562, path: 'src/a.ts', line: 11 });
+      // A folder named like the repository can be real: the path is kept, and the PR view matches it to the PR's files.
+      const repoFolder = await call('show_in_reader', { view: 'pull-request', path: 'NexusFlow/Program.cs' });
+      expect(repoFolder.body).toMatchObject({ path: 'NexusFlow/Program.cs' });
 
       const byUrl = await call('show_in_reader', {
         view: 'pull-request',

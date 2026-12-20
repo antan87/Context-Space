@@ -165,11 +165,9 @@ function cleanPullRequestComment(raw: string, pr: PullRequestListItem): string {
   return id;
 }
 
-function cleanPullRequestPath(raw: string, repoName: string): string {
-  const trimmed = raw.trim().replace(/\\/g, '/');
-  const prefix = `${repoName}/`;
-  const withoutRepo = trimmed.toLowerCase().startsWith(prefix.toLowerCase()) ? trimmed.slice(prefix.length) : trimmed;
-  const cleaned = cleanRelativePath(withoutRepo);
+/** The path as given (a folder named like the repository can be real); the PR view matches it to the PR's files. */
+function cleanPullRequestPath(raw: string): string {
+  const cleaned = cleanRelativePath(raw.trim().replace(/\\/g, '/'));
   if (!cleaned) throw new Error('The pull request file path must be a relative path inside the repository.');
   return cleaned;
 }
@@ -243,7 +241,7 @@ export const screenTools: NexusFlowTool[] = [
           }
           pr = open[0]!;
         }
-        const prPath = input.path !== undefined ? cleanPullRequestPath(input.path, pr.repo) : undefined;
+        const prPath = input.path !== undefined ? cleanPullRequestPath(input.path) : undefined;
         const commentId = input.comment !== undefined ? cleanPullRequestComment(input.comment, pr) : undefined;
         const { status, event } = await appendScreenEvent(root, {
           harness: input.harness,

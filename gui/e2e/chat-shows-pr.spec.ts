@@ -19,6 +19,19 @@ const workspaces = [
     workspacePath: '/ws/alpha',
   },
   {
+    repos: ['/ws/restored-work/NexusFlow'],
+    assistants: [],
+    mode: 'worktree',
+    createdAt: '2026-11-01T00:00:00.000Z',
+    // Archived once and restored: the old archive record stays, but the work is not archived.
+    archive: { archivedAt: '2026-12-05T00:00:00.000Z' },
+    id: 'restored-work',
+    branchName: 'restored-work',
+    name: 'Restored work',
+    description: 'Restored work test',
+    workspacePath: '/ws/restored-work',
+  },
+  {
     repos: ['/ws/archived-work/NexusFlow'],
     assistants: [],
     mode: 'worktree',
@@ -465,5 +478,70 @@ test.describe('The chat shows the pull request', () => {
     await expect(convo(page).getByTestId('chat-pr-card')).toBeVisible();
     await expect(chips.getByRole('button', { name: 'What changed?' })).toHaveCount(0);
     await expect(prPanel(page).getByRole('tab', { name: /Checks/ })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  test('links in a tight list get their cards', async ({ page }) => {
+    const state = makeState({ entries: [{ kind: 'agent', text: `Two things:\n\n- The pull request: ${PR_URL}\n- The open comment: ${COMMENT_2_URL}` }] });
+    await mockApp(page, state);
+    await page.goto('/#/workspaces/alpha/chat');
+    await expect(convo(page).getByTestId('chat-pr-card')).toHaveCount(1);
+    await expect(convo(page).getByTestId('chat-pr-comment-card')).toHaveCount(1);
+    await expect(convo(page).getByTestId('chat-pr-comment-card')).toContainText('Preserve line locations.');
+  });
+
+  test('restored work, which keeps its old archive record, offers the chips', async ({ page }) => {
+    const restored = makeState();
+    await mockApp(page, restored, { workspace: 'restored-work' });
+    await page.goto('/#/workspaces/restored-work/chat');
+    await expect(convo(page).getByTestId('pr-suggestion-chips').getByRole('button', { name: 'What changed?' })).toBeEnabled();
+  });
+
+  test('a comment newer than the PR view\'s read is found after one fresh read', async ({ page }) => {
+    const NEW_URL = `${PR_URL}#discussion_r909`;
+    const withNew = { ...basePrView, threads: [...basePrView.threads, { path: 'src/a.ts', line: 12, side: 'RIGHT' as const, resolved: false, outdated: false, comments: [{ author: 'coderabbitai', body: 'A brand new finding.', at: '2026-12-20T09:00:00Z', url: NEW_URL }] }] };
+    const state = makeState();
+    let sendFresh = false;
+    await mockApp(page, state, {
+      screenEvents: () => {
+        if (!sendFresh) return '';
+        const time = new Date(Date.now() + 5_000).toISOString();
+        return sseFrame('screen', { event: { id: 'fresh-new', timestamp: time, harness: 'claude', event: 'show', payload: { view: 'pull-request', repo: 'NexusFlow', number: 562, tab: 'comments', comment: NEW_URL } } }, time);
+      },
+    });
+    await page.goto('/#/workspaces/alpha/pulls');
+    await expect(prPanel(page)).toBeVisible();
+    // GitHub has the new comment now; the view still shows its earlier read.
+    state.prDetail = withNew;
+    sendFresh = true;
+    const highlighted = prPanel(page).locator('[data-highlighted="true"]');
+    await expect(highlighted).toContainText('A brand new finding.', { timeout: 10_000 });
+  });
+
+  test('choosing another pull request yourself leaves a request for one GitHub did not read behind', async ({ page }) => {
+    const other = { ...basePrView, number: 600, title: 'Another change', url: 'https://github.com/o/r/pull/600', threads: [], reviews: [], issueComments: [] };
+    const state = makeState({
+      prList: { pullRequests: [
+        { repo: 'NexusFlow', number: 562, title: 'Read an answer as a page', state: 'OPEN', url: PR_URL },
+        { repo: 'NexusFlow', number: 600, title: 'Another change', state: 'OPEN', url: 'https://github.com/o/r/pull/600' },
+      ], notes: [], pending: false },
+      detailFails: true,
+    });
+    let sendFresh = false;
+    await mockApp(page, state, {
+      screenEvents: () => {
+        if (!sendFresh) return '';
+        const time = new Date(Date.now() + 5_000).toISOString();
+        return sseFrame('screen', { event: { id: 'fresh-562', timestamp: time, harness: 'claude', event: 'show', payload: { view: 'pull-request', repo: 'NexusFlow', number: 562, tab: 'comments' } } }, time);
+      },
+    });
+    await page.route('**/api/workspace/alpha/pull-requests/NexusFlow/600', (route) => route.fulfill({ json: other }));
+    await page.goto('/#/workspaces/alpha/chat');
+    sendFresh = true;
+    await expect(page.getByRole('alert').filter({ hasText: 'GitHub did not answer' })).toBeVisible({ timeout: 10_000 });
+    await page.getByRole('combobox', { name: 'Pull request' }).selectOption({ label: 'NexusFlow #600 · Another change' });
+    await expect(page.getByRole('article', { name: 'Pull request #600' })).toBeVisible();
+    // It stays on the one you chose.
+    await page.waitForTimeout(1500);
+    await expect(page.getByRole('article', { name: 'Pull request #600' })).toBeVisible();
   });
 });

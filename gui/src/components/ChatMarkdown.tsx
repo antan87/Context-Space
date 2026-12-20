@@ -307,7 +307,8 @@ function collectHrefs(node: Element | undefined, out: string[] = []): string[] {
   if (!node) return out;
   for (const child of node.children) {
     if (child.type !== 'element') continue;
-    if (child.tagName === 'code' || child.tagName === 'pre') continue;
+    // Code is not a link to show; a nested list or paragraph shows its own links.
+    if (['code', 'pre', 'ul', 'ol', 'p'].includes(child.tagName)) continue;
     if (child.tagName === 'a' && typeof child.properties?.href === 'string') {
       const href = child.properties.href;
       if (!out.includes(href)) out.push(href);
@@ -316,6 +317,14 @@ function collectHrefs(node: Element | undefined, out: string[] = []): string[] {
     }
   }
   return out;
+}
+
+/** A tight list item has no paragraph inside, so its own links get their cards here, after its words. */
+function MarkdownListItem({ node, children, ...props }: React.ComponentProps<'li'> & { node?: Element }) {
+  const { renderAfterParagraph } = useContext(MarkdownRenderContext);
+  const tight = !node?.children.some((child) => child.type === 'element' && child.tagName === 'p');
+  const after = renderAfterParagraph && tight ? renderAfterParagraph(collectHrefs(node)) : null;
+  return <li {...props}>{children}{after}</li>;
 }
 
 function MarkdownParagraph({ node, children, ...props }: React.ComponentProps<'p'> & { node?: Element }) {
@@ -343,6 +352,7 @@ const MARKDOWN_COMPONENTS: Components = {
   pre: MarkdownPre,
   hr: ({ node, ...props }) => <SourceBlock node={node}><hr {...props} /></SourceBlock>,
   p: MarkdownParagraph,
+  li: MarkdownListItem,
   blockquote: ({ node, children, ...props }) => <SourceBlock node={node}><blockquote {...props}>{children}</blockquote></SourceBlock>,
   ul: ({ node, children, ...props }) => <SourceBlock node={node}><ul {...props}>{children}</ul></SourceBlock>,
   ol: ({ node, children, ...props }) => <SourceBlock node={node}><ol {...props}>{children}</ol></SourceBlock>,

@@ -164,4 +164,11 @@ describe('resolvePullRequestTarget and firstCommentLine', () => {
     expect(firstCommentLine('[!NOTE] Two findings, both small.')).toBe('Two findings, both small.');
     expect(firstCommentLine('### Summary\n\nBody')).toBe('Summary');
   });
+
+  it('opens a path named from the workspace folder, but keeps a real folder named like the repository', () => {
+    const pr = { repo: 'NexusFlow', files: [{ path: 'src/a.ts' }, { path: 'NexusFlow/Program.cs' }], threads: [], reviews: [] } as unknown as Parameters<typeof resolvePullRequestTarget>[0];
+    expect(resolvePullRequestTarget(pr, { path: 'NexusFlow/src/a.ts' }).file).toBe('src/a.ts');
+    expect(resolvePullRequestTarget(pr, { path: 'NexusFlow/Program.cs' }).file).toBe('NexusFlow/Program.cs');
+    expect(resolvePullRequestTarget(pr, { path: 'src/a.ts' }).file).toBe('src/a.ts');
+  });
 });

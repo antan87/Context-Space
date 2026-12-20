@@ -270,9 +270,13 @@ export function resolvePullRequestTarget(
     return { tab: target.tab ?? 'comments', file: null, spot: null, commentUrl: null };
   }
   if (target.path) {
+    const prefix = `${pr.repo.toLowerCase()}/`;
+    const listed = pr.files.some((f) => f.path === target.path);
+    const unprefixed = target.path.toLowerCase().startsWith(prefix) ? target.path.slice(prefix.length) : null;
+    const file = !listed && unprefixed && pr.files.some((f) => f.path === unprefixed) ? unprefixed : target.path;
     return {
       tab: target.tab ?? 'code',
-      file: target.path,
+      file,
       spot: target.line !== undefined ? { line: target.line, side: 'RIGHT' } : null,
       commentUrl: null,
     };

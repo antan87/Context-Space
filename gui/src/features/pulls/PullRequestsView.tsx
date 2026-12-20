@@ -121,14 +121,18 @@ export function PullRequestsView({
       {prs.length > 1 && (
         <label className="flex items-center gap-2 text-xs text-muted-foreground">
           Pull request
-          <select className="min-h-7 rounded-md border border-border bg-background px-2 text-xs text-foreground" value={prKey(current)} onChange={(e) => setChosen(e.target.value)}>
+          <select className="min-h-7 rounded-md border border-border bg-background px-2 text-xs text-foreground" value={prKey(current)} onChange={(e) => {
+            // Your own choice wins over a request from the chat that is still waiting (say, for a PR GitHub did not read).
+            pullRequestRequests.discard(workspaceId);
+            setChosen(e.target.value);
+          }}>
             {prs.map((p) => <option key={prKey(p)} value={prKey(p)}>{p.repo} #{p.number} · {p.title}{p.state !== 'OPEN' ? ` (${p.state.toLowerCase()})` : ''}</option>)}
           </select>
         </label>
       )}
       {view.isPending ? <Loading text={`Reading #${current.number} from GitHub`} />
         : view.isError ? <Problem text={view.error.message} onRetry={() => void view.refetch()} />
-          : <PullRequest workspaceId={workspaceId} pr={view.data} refreshing={view.isFetching} onRefresh={() => { refresh(); void view.refetch(); }} onAsk={onAsk} canMerge={canMerge} onOpenGoToFile={onOpenGoToFile} onShownPrChange={onShownPrChange} jump={jump} prRequest={prRequest} />}
+          : <PullRequest workspaceId={workspaceId} pr={view.data} refreshing={view.isFetching} onRefresh={() => { refresh(); void view.refetch(); }} readAgain={view.refetch} onAsk={onAsk} canMerge={canMerge} onOpenGoToFile={onOpenGoToFile} onShownPrChange={onShownPrChange} jump={jump} prRequest={prRequest} />}
     </div>
   );
 }
@@ -146,11 +150,13 @@ function Problem({ text, onRetry }: { text: string; onRetry: () => void }) {
   );
 }
 
-function PullRequest({ workspaceId, pr, refreshing, onRefresh, onAsk, canMerge, onOpenGoToFile, onShownPrChange, jump, prRequest }: {
+function PullRequest({ workspaceId, pr, refreshing, onRefresh, readAgain, onAsk, canMerge, onOpenGoToFile, onShownPrChange, jump, prRequest }: {
   workspaceId: string;
   pr: PullRequestView;
   refreshing: boolean;
   onRefresh: () => void;
+  /** Reads this pull request from GitHub again, past the few seconds it is kept. */
+  readAgain?: () => Promise<unknown>;
   onAsk?: Ask;
   canMerge: boolean;
   onOpenGoToFile?: () => void;
@@ -166,6 +172,8 @@ function PullRequest({ workspaceId, pr, refreshing, onRefresh, onAsk, canMerge, 
   const [scrollSeq, setScrollSeq] = useState(0);
   const handledJumpRef = useRef(0);
   const handledRequestRef = useRef(0);
+  // A request whose comment is newer than this read: read once more before giving up on finding it.
+  const [readAgainFor, setReadAgainFor] = useState<{ id: number; done: boolean } | null>(null);
   const counts = countChecks(pr.checks);
   const open = openThreads(pr);
   const commentCount = pr.threads.length + pr.reviews.length + (pr.issueComments?.length ?? 0);
@@ -197,8 +205,18 @@ function PullRequest({ workspaceId, pr, refreshing, onRefresh, onAsk, canMerge, 
     const req = prRequest.request;
     if (req.repo && req.repo.toLowerCase() !== pr.repo.toLowerCase()) return;
     if (req.number !== undefined && req.number !== pr.number) return;
-    handledRequestRef.current = prRequest.id;
     const resolved = resolvePullRequestTarget(pr, req);
+    // A comment newer than this read: open the tab now, read once more, and place the comment when the read is back.
+    const missing = Boolean(req.comment) && !resolved.commentUrl && Boolean(readAgain);
+    if (missing && readAgainFor?.id !== prRequest.id) {
+      const id = prRequest.id;
+      setReadAgainFor({ id, done: false });
+      setTab(resolved.tab);
+      void readAgain!().finally(() => setReadAgainFor((state) => (state?.id === id ? { id, done: true } : state)));
+      return;
+    }
+    if (missing && !readAgainFor?.done) return;
+    handledRequestRef.current = prRequest.id;
     setTab(resolved.tab);
     setFile(resolved.file);
     setSpot(resolved.spot);
@@ -206,7 +224,7 @@ function PullRequest({ workspaceId, pr, refreshing, onRefresh, onAsk, canMerge, 
     setJumpSeq(0);
     setScrollSeq((seq) => seq + 1);
     pullRequestRequests.acknowledge(workspaceId, prRequest.id);
-  }, [prRequest, pr, workspaceId]);
+  }, [prRequest, pr, workspaceId, readAgain, readAgainFor]);
 
   // The file shown: the chosen one, even one GitHub did not list, else the first.
   const currentFilePath = file ?? pr.files[0]?.path ?? null;
