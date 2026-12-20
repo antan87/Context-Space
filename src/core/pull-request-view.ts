@@ -557,13 +557,14 @@ export async function mergePullRequest(workspacePath: string, repoName: string, 
   if (archived) throw new PullRequestViewError('This work is archived, so nothing is merged from it.');
   const refusal = mergeRefusal(number, branch, hostRepo, shown, await mergeFacts(repoPath, hostRepo, number, shown.base));
   if (refusal) throw new PullRequestViewError(refusal);
-  await gh(['pr', 'merge', String(number), '--repo', hostRepo, `--${method}`, '--match-head-commit', shown.headSha], repoPath, 'GitHub did not merge it');
+  // A failed or timed-out merge may still have reached GitHub, so GitHub is asked afterwards either way.
+  const mergeError = await gh(['pr', 'merge', String(number), '--repo', hostRepo, `--${method}`, '--match-head-commit', shown.headSha], repoPath, 'GitHub did not merge it')
+    .then(() => null, (error: unknown) => error);
   const after = await mergeFacts(repoPath, hostRepo, number, shown.base).catch(() => null);
+  if (after?.pullRequest?.state === 'MERGED') return { merged: true };
+  if (mergeError) throw mergeError;
   if (!after?.pullRequest) {
     throw new PullRequestViewError(`GitHub took the merge of #${number}, but did not answer whether it is merged. Look on GitHub.`, 502);
   }
-  if (after.pullRequest.state !== 'MERGED') {
-    throw new PullRequestViewError(`GitHub took the merge of #${number} but has not merged it yet. Look on GitHub.`, 502);
-  }
-  return { merged: true };
+  throw new PullRequestViewError(`GitHub took the merge of #${number} but has not merged it yet. Look on GitHub.`, 502);
 }

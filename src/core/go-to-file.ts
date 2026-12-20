@@ -78,13 +78,21 @@ export function countLines(content: Buffer): number | undefined {
 
 /** The file's bytes for counting lines, only when it really is a file inside the repository (a linked folder that leads out is not). */
 async function readInside(realRoot: string, full: string): Promise<Buffer | null> {
+  let handle: fs.FileHandle | undefined;
   try {
     const real = await fs.realpath(full);
     if (!real.startsWith(realRoot + path.sep)) return null;
-    const stat = await fs.stat(real);
-    return stat.isFile() && stat.size <= COUNT_LIMIT_BYTES ? await fs.readFile(real) : null;
+    // Size and bytes come from the one opened file, so a file that grows or is swapped meanwhile is still bounded.
+    handle = await fs.open(real, 'r');
+    const stat = await handle.stat();
+    if (!stat.isFile() || stat.size > COUNT_LIMIT_BYTES) return null;
+    const bytes = Buffer.alloc(stat.size + 1);
+    const { bytesRead } = await handle.read(bytes, 0, bytes.length, 0);
+    return bytesRead > stat.size ? null : bytes.subarray(0, bytesRead);
   } catch {
     return null;
+  } finally {
+    await handle?.close().catch(() => undefined);
   }
 }
 

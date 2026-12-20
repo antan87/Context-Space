@@ -62,6 +62,17 @@ describe('listPullRequests', () => {
     await expect(mergePullRequest('/ws', 'NexusFlow', 562, shown, 'merge')).resolves.toEqual({ merged: true });
   });
 
+  it('says merged when gh fails or times out but GitHub merged it, and passes on gh’s refusal when it did not', async () => {
+    const headSha = 'b'.repeat(40);
+    const pr = { state: 'OPEN', headRefName: 'feat/x', headRefOid: headSha, baseRefName: 'main', isCrossRepository: false, headRepository: { nameWithOwner: 'o/r' } };
+    const facts = (state: string) => ({ exitCode: 0, stdout: JSON.stringify({ data: { repository: { mergeQueue: null, pullRequest: { ...pr, state } } } }), stderr: '' });
+    const shown = { hostRepo: 'o/r', base: 'main', headSha };
+    ghCalls.answers = [facts('OPEN'), { exitCode: 1, stdout: '', stderr: 'timed out' }, facts('MERGED')];
+    await expect(mergePullRequest('/ws', 'NexusFlow', 562, shown, 'merge')).resolves.toEqual({ merged: true });
+    ghCalls.answers = [facts('OPEN'), { exitCode: 1, stdout: '', stderr: 'Required status check "ci" is expected' }, facts('OPEN')];
+    await expect(mergePullRequest('/ws', 'NexusFlow', 562, shown, 'merge')).rejects.toThrow('Required status check');
+  });
+
   it('lists the branch’s pull requests', async () => {
     branch.prs = [{ number: 562, title: 'Answer page', state: 'OPEN', url: 'u' }];
     expect(await listPullRequests('/ws')).toEqual({ pullRequests: [{ repo: 'NexusFlow', number: 562, title: 'Answer page', state: 'OPEN', url: 'u' }], notes: [], pending: false });
