@@ -9,6 +9,7 @@ import { registerLineNoteRoutes } from './http/line-note-routes.js';
 import { registerNewsRoutes } from './http/news-routes.js';
 import { registerIncomingRoutes } from './http/incoming-routes.js';
 import { registerPullRequestRoutes } from './http/pull-request-routes.js';
+import { registerGoToFileRoutes } from './http/go-to-file-routes.js';
 import { registerCommitRoutes } from './http/commit-routes.js';
 import { registerCommitNotesRoutes } from './http/commit-notes-routes.js';
 import { registerQuestionsRoutes } from './http/questions-routes.js';
@@ -2915,6 +2916,10 @@ registerIncomingRoutes(app, async (id) => {
   return resolveExactWorkspaceById(config.workspacesDir, id);
 });
 registerPullRequestRoutes(app, async (id) => {
+  const config = await loadConfig();
+  return resolveExactWorkspaceById(config.workspacesDir, id);
+});
+registerGoToFileRoutes(app, async (id) => {
   const config = await loadConfig();
   return resolveExactWorkspaceById(config.workspacesDir, id);
 });
