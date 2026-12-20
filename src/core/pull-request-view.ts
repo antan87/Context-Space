@@ -561,7 +561,13 @@ export async function mergePullRequest(workspacePath: string, repoName: string, 
   const mergeError = await gh(['pr', 'merge', String(number), '--repo', hostRepo, `--${method}`, '--match-head-commit', shown.headSha], repoPath, 'GitHub did not merge it')
     .then(() => null, (error: unknown) => error);
   const after = await mergeFacts(repoPath, hostRepo, number, shown.base).catch(() => null);
-  if (after?.pullRequest?.state === 'MERGED') return { merged: true };
+  if (after?.pullRequest?.state === 'MERGED') {
+    // gh cannot bind the base to the merge: if the PR was retargeted in the moment between, say where it went.
+    if (after.pullRequest.baseRefName !== shown.base) {
+      throw new PullRequestViewError(`#${number} was merged into ${after.pullRequest.baseRefName}, not ${shown.base}: its target changed just before. Look on GitHub.`, 502);
+    }
+    return { merged: true };
+  }
   if (mergeError) throw mergeError;
   if (!after?.pullRequest) {
     throw new PullRequestViewError(`GitHub took the merge of #${number}, but did not answer whether it is merged. Look on GitHub.`, 502);

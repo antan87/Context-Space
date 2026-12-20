@@ -73,6 +73,14 @@ describe('listPullRequests', () => {
     await expect(mergePullRequest('/ws', 'NexusFlow', 562, shown, 'merge')).rejects.toThrow('Required status check');
   });
 
+  it('says so when the pull request was retargeted just before it merged', async () => {
+    const headSha = 'c'.repeat(40);
+    const pr = { headRefName: 'feat/x', headRefOid: headSha, isCrossRepository: false, headRepository: { nameWithOwner: 'o/r' } };
+    const facts = (state: string, baseRefName: string) => ({ exitCode: 0, stdout: JSON.stringify({ data: { repository: { mergeQueue: null, pullRequest: { ...pr, state, baseRefName } } } }), stderr: '' });
+    ghCalls.answers = [facts('OPEN', 'main'), { exitCode: 0, stdout: '', stderr: '' }, facts('MERGED', 'release')];
+    await expect(mergePullRequest('/ws', 'NexusFlow', 562, { hostRepo: 'o/r', base: 'main', headSha }, 'merge')).rejects.toThrow('was merged into release, not main');
+  });
+
   it('lists the branch’s pull requests', async () => {
     branch.prs = [{ number: 562, title: 'Answer page', state: 'OPEN', url: 'u' }];
     expect(await listPullRequests('/ws')).toEqual({ pullRequests: [{ repo: 'NexusFlow', number: 562, title: 'Answer page', state: 'OPEN', url: 'u' }], notes: [], pending: false });
