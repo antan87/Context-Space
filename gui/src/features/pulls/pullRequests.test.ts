@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { askAboutText, countChecks, waitsFor, type PullRequestThread, type PullRequestView } from './pullRequests.js';
 
 const thread = (body: string, line: number | null = 172): PullRequestThread => ({
-  path: 'gui/src/features/board/AnswerDocument.tsx', line, resolved: false, outdated: false,
+  path: 'gui/src/features/board/AnswerDocument.tsx', line, side: 'RIGHT', resolved: false, outdated: false,
   comments: [{ author: 'coderabbitai', body, at: '2026-12-19T09:51:00Z', url: 'https://github.com/o/r/pull/562#discussion_r1' }],
 });
 

@@ -2,7 +2,7 @@
  * The workspace's pull requests, read from GitHub by the server, for the Pull requests view beside the chat. The shapes
  * follow `src/core/pull-request-view.ts`.
  */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { apiFetch } from '../../lib/api/client.js';
 
 export type PullRequestState = 'OPEN' | 'MERGED' | 'CLOSED';
@@ -15,7 +15,7 @@ export interface DiffHunk { header: string; lines: DiffLine[] }
 export interface DiffFile { path: string; from?: string; binary: boolean; hunks: DiffHunk[]; more: number }
 export interface PullRequestFile { path: string; additions: number; deletions: number; change: string; diff?: DiffFile }
 export interface PullRequestComment { author: string; body: string; at: string; url: string }
-export interface PullRequestThread { path: string; line: number | null; resolved: boolean; outdated: boolean; comments: PullRequestComment[] }
+export interface PullRequestThread { path: string; line: number | null; side: 'LEFT' | 'RIGHT'; resolved: boolean; outdated: boolean; comments: PullRequestComment[] }
 export type CheckState = 'success' | 'failure' | 'pending' | 'skipped' | 'neutral' | 'cancelled';
 export interface PullRequestCheck { group: string; name: string; state: CheckState; url?: string }
 export interface PullRequestReview { author: string; state: string; body: string; at: string; url: string }
@@ -63,8 +63,21 @@ export function usePullRequests(workspace: string, enabled = true) {
     staleTime: 60_000,
     // A missing or signed-out gh does not mend itself: say so at once, with Try again.
     retry: false,
-    refetchInterval: (query) => query.state.data?.pending ? 3000 : false,
+    // While GitHub is still answering, soon; while there is none, now and then, so one an agent opens shows up.
+    refetchInterval: (query) => query.state.data?.pending ? 3000 : query.state.data?.pullRequests.length === 0 ? 60_000 : false,
   });
+}
+
+/** Read again, asking GitHub at once instead of the server's few minutes of cache; then the open pull request too. */
+export function readPullRequestsAgain(queryClient: QueryClient, workspace: string): void {
+  void queryClient.fetchQuery({
+    queryKey: pullRequestsKey(workspace),
+    queryFn: ({ signal }) => apiFetch<PullRequestList>(`${base(workspace)}?refresh=1`, { signal }),
+    staleTime: 0,
+  }).catch(() => undefined).finally(() => queryClient.invalidateQueries({
+    queryKey: pullRequestsKey(workspace),
+    predicate: (query) => query.queryKey.length > pullRequestsKey(workspace).length,
+  }));
 }
 
 /** One pull request in full. Read again every minute while it is open, since checks and comments come in. */
@@ -136,7 +149,7 @@ const QUOTE_LIMIT = 280;
  */
 export function askAboutText(pr: Pick<PullRequestView, 'number'>, thread: PullRequestThread): string {
   const first = thread.comments[0];
-  const where = `${thread.path}${thread.line !== null ? ` line ${thread.line}` : ''}`;
+  const where = `${thread.path}${thread.line !== null ? ` ${thread.side === 'LEFT' ? 'old line' : 'line'} ${thread.line}` : ''}`;
   const lines: string[] = [];
   let length = 0;
   for (const line of (first?.body ?? '').split('\n').map((l) => l.trim()).filter(Boolean)) {

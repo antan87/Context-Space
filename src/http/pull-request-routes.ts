@@ -20,7 +20,8 @@ export function registerPullRequestRoutes(app: Hono, resolveWorkspace: (id: stri
     } catch (error) {
       if (error instanceof z.ZodError) return c.json({ error: error.issues[0]?.message ?? 'Invalid request.' }, 400);
       if (error instanceof PullRequestViewError) return c.json({ error: error.message }, error.status);
-      return c.json({ error: error instanceof Error ? error.message : String(error) }, 400);
+      if (error instanceof SyntaxError) return c.json({ error: 'Send the request as JSON.' }, 400);
+      return c.json({ error: error instanceof Error ? error.message : String(error) }, 500);
     }
   };
 

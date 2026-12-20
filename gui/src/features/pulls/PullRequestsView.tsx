@@ -11,12 +11,15 @@ import { IconButton, Spinner } from '../../design/index.js';
 import { cn } from '../../lib/utils.js';
 import { whenText } from '../plan/planView.js';
 import {
-  askAboutText, countChecks, openThreads, pullRequestsKey, useMergePullRequest, usePullRequest, usePullRequests, waitsFor,
+  askAboutText, countChecks, openThreads, readPullRequestsAgain, useMergePullRequest, usePullRequest, usePullRequests, waitsFor,
   type CheckState, type DiffLine, type PullRequestCheck, type PullRequestFile, type PullRequestListItem,
   type PullRequestThread, type PullRequestView,
 } from './pullRequests.js';
 
 type Tab = 'code' | 'comments' | 'checks';
+/** A line of the diff: in the new file (RIGHT) or the old one (LEFT), as GitHub places a comment. */
+type Spot = { line: number; side: 'LEFT' | 'RIGHT' } | null;
+type GoTo = (path: string, spot: Spot) => void;
 
 const fileName = (path: string) => path.split('/').pop() ?? path;
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -33,16 +36,18 @@ export function PullRequestsView({ workspaceId, active, onAsk }: { workspaceId: 
   const current = prs.find((p) => prKey(p) === chosen) ?? prs[0] ?? null;
   const view = usePullRequest(workspaceId, current, active);
 
-  const refresh = () => {
-    void queryClient.invalidateQueries({ queryKey: pullRequestsKey(workspaceId) });
-  };
+  // An explicit Read again asks GitHub, past the server's few minutes of cache.
+  const refresh = () => readPullRequestsAgain(queryClient, workspaceId);
 
   if (list.isPending) return <Loading text="Asking GitHub for this work’s pull requests" />;
   if (list.isError) return <Problem text={list.error.message} onRetry={refresh} />;
   if (!current) {
     return (
       <div className="space-y-3 text-sm">
-        <p className="text-foreground">{list.data.pending ? 'GitHub is still answering…' : 'This work has no pull request yet.'}</p>
+        <div className="flex items-center gap-1">
+          <p className="min-w-0 flex-1 text-foreground">{list.data.pending ? 'GitHub is still answering…' : 'This work has no pull request yet.'}</p>
+          <IconButton label="Look on GitHub again" icon={<RefreshCw className={cn(list.isFetching && 'animate-spin motion-reduce:animate-none')} />} onClick={refresh} />
+        </div>
         {list.data.notes.map((n) => <p key={n.repo} className="text-xs text-muted-foreground"><b className="font-medium text-foreground">{n.repo}</b> · {n.note}</p>)}
         <p className="text-xs text-muted-foreground">When an agent opens one for this branch, it shows here.</p>
       </div>
@@ -82,18 +87,18 @@ function Problem({ text, onRetry }: { text: string; onRetry: () => void }) {
 function PullRequest({ workspaceId, pr, refreshing, onRefresh, onAsk }: { workspaceId: string; pr: PullRequestView; refreshing: boolean; onRefresh: () => void; onAsk?: Ask }) {
   const [tab, setTab] = useState<Tab>('code');
   const [file, setFile] = useState<string | null>(null);
-  const [line, setLine] = useState<number | null>(null);
+  const [spot, setSpot] = useState<Spot>(null);
   const counts = countChecks(pr.checks);
   const open = openThreads(pr);
   const commentCount = pr.threads.length + pr.reviews.length;
 
   // Another pull request starts at its first file.
-  useEffect(() => { setFile(null); setLine(null); }, [pr.repo, pr.number]);
+  useEffect(() => { setFile(null); setSpot(null); }, [pr.repo, pr.number]);
 
-  const goTo = (path: string, at: number | null) => {
+  const goTo: GoTo = (path, at) => {
     setTab('code');
     setFile(path);
-    setLine(at);
+    setSpot(at);
   };
 
   const tabs: Array<[Tab, string]> = [
@@ -128,7 +133,7 @@ function PullRequest({ workspaceId, pr, refreshing, onRefresh, onAsk }: { worksp
         ))}
       </div>
       <div role="tabpanel" id={`pr-panel-${tab}`} aria-labelledby={`pr-tab-${tab}`}>
-        {tab === 'code' && <Code pr={pr} file={file} line={line} onFile={(p) => { setFile(p); setLine(null); }} onAsk={onAsk} />}
+        {tab === 'code' && <Code pr={pr} file={file} spot={spot} onFile={(p) => { setFile(p); setSpot(null); }} onAsk={onAsk} />}
         {tab === 'comments' && <Comments pr={pr} onGoTo={goTo} onAsk={onAsk} />}
         {tab === 'checks' && <Checks checks={pr.checks} more={pr.checksMore} />}
       </div>
@@ -161,7 +166,9 @@ function Status({ workspaceId, pr, counts, open }: { workspaceId: string; pr: Pu
       {counts.passed > 0 && <Count icon={<CircleCheck className="size-4 text-success-foreground" aria-hidden="true" />} n={counts.passed} words={`of ${total} checks passed`} />}
       {threads > 0 && (open
         ? <Count icon={<MessageSquareDot className="size-4 text-warning-foreground" aria-hidden="true" />} n={open} words={`of ${threads} comments open`} />
-        : <Count icon={<MessageSquare className="size-4 text-muted-foreground" aria-hidden="true" />} n={threads} words={threads === 1 ? 'comment, resolved' : 'comments, all resolved'} />)}
+        : pr.threadsMore > 0
+          ? <Count icon={<MessageSquare className="size-4 text-muted-foreground" aria-hidden="true" />} n={threads} words={`comments read, none open; ${pr.threadsMore} more on GitHub`} />
+          : <Count icon={<MessageSquare className="size-4 text-muted-foreground" aria-hidden="true" />} n={threads} words={threads === 1 ? 'comment, resolved' : 'comments, all resolved'} />)}
       <span className="min-w-0 flex-1 text-xs text-muted-foreground">{waits}</span>
       <MergeNow workspaceId={workspaceId} pr={pr} />
     </div>
@@ -189,8 +196,11 @@ function MergeNow({ workspaceId, pr }: { workspaceId: string; pr: PullRequestVie
   );
 }
 
-function Code({ pr, file, line, onFile, onAsk }: { pr: PullRequestView; file: string | null; line: number | null; onFile: (path: string) => void; onAsk?: Ask }) {
-  const shown = pr.files.find((f) => f.path === file) ?? pr.files[0];
+function Code({ pr, file, spot, onFile, onAsk }: { pr: PullRequestView; file: string | null; spot: Spot; onFile: (path: string) => void; onAsk?: Ask }) {
+  const listed = pr.files.find((f) => f.path === file);
+  // A comment can be on a file past the first 100 that GitHub lists: say so, with the comment, rather than show another file.
+  const unlisted = file !== null && !listed;
+  const shown = listed ?? pr.files[0];
   const comments = useMemo(() => {
     const by = new Map<string, number>();
     for (const t of pr.threads) by.set(t.path, (by.get(t.path) ?? 0) + 1);
@@ -217,19 +227,28 @@ function Code({ pr, file, line, onFile, onAsk }: { pr: PullRequestView; file: st
         })}
         {pr.filesMore > 0 && <li className="px-2 text-xs text-muted-foreground">and {pr.filesMore} more on GitHub</li>}
       </ul>
-      <FileDiff key={shown.path} file={shown} threads={pr.threads.filter((t) => t.path === shown.path)} line={line} ask={onAsk && ((t) => onAsk(askAboutText(pr, t)))} />
+      {unlisted ? (
+        <section aria-label={file} className="min-w-0 space-y-2">
+          <p className="text-xs"><b className="font-medium text-foreground">{fileName(file)}</b> <span className="text-muted-foreground">{file}</span></p>
+          <p className="text-xs text-muted-foreground">GitHub lists only the first {pr.files.length} files of this pull request, and this is not one of them. Its comments:</p>
+          {pr.threads.filter((t) => t.path === file).map((t, i) => <Thread key={i} thread={t} onAsk={onAsk && (() => onAsk(askAboutText(pr, t)))} />)}
+          <a href={`${pr.url}/files`} target="_blank" rel="noreferrer" className="inline-flex min-h-6 items-center gap-1 text-xs text-primary underline-offset-4 hover:underline">The files on GitHub <ExternalLink className="size-3" aria-hidden="true" /></a>
+        </section>
+      ) : <FileDiff key={shown.path} file={shown} threads={pr.threads.filter((t) => t.path === shown.path)} spot={spot} ask={onAsk && ((t) => onAsk(askAboutText(pr, t)))} />}
     </div>
     </div>
   );
 }
 
-function FileDiff({ file, threads, line, ask }: { file: PullRequestFile; threads: PullRequestThread[]; line: number | null; ask?: (thread: PullRequestThread) => void }) {
+const onLine = (l: DiffLine, side: 'LEFT' | 'RIGHT', line: number) => side === 'LEFT' ? l.kind !== '+' && l.old === line : l.kind !== '-' && l.new === line;
+
+function FileDiff({ file, threads, spot, ask }: { file: PullRequestFile; threads: PullRequestThread[]; spot: Spot; ask?: (thread: PullRequestThread) => void }) {
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (line === null) return;
-    box.current?.querySelector(`[data-new-line="${line}"]`)?.scrollIntoView({ block: 'center' });
-  }, [line]);
-  const at = (l: DiffLine) => l.new === undefined ? [] : threads.filter((t) => t.line === l.new);
+    if (spot === null) return;
+    box.current?.querySelector(`[data-${spot.side === 'LEFT' ? 'old' : 'new'}-line="${spot.line}"]`)?.scrollIntoView({ block: 'center' });
+  }, [spot]);
+  const at = (l: DiffLine) => threads.filter((t) => t.line !== null && onLine(l, t.side, t.line));
   const drawn = new Set<PullRequestThread>();
   const diff = file.diff;
   const lines = diff?.hunks.flatMap((h) => h.lines) ?? [];
@@ -256,7 +275,7 @@ function FileDiff({ file, threads, line, ask }: { file: PullRequestFile; threads
                     {h.lines.map((l, li) => {
                       const here = at(l);
                       return [
-                        <tr key={li} data-new-line={l.new} className={cn(l.kind === '+' && 'bg-success/10', l.kind === '-' && 'bg-destructive/10', line !== null && l.new === line && 'outline outline-1 -outline-offset-1 outline-primary')}>
+                        <tr key={li} data-new-line={l.kind !== '-' ? l.new : undefined} data-old-line={l.kind !== '+' ? l.old : undefined} className={cn(l.kind === '+' && 'bg-success/10', l.kind === '-' && 'bg-destructive/10', spot !== null && onLine(l, spot.side, spot.line) && 'outline outline-1 -outline-offset-1 outline-primary')}>
                           <td className="w-10 select-none pr-1 text-right align-top text-muted-foreground">{l.kind === '-' ? l.old : l.new}</td>
                           <td className="w-3 select-none align-top text-muted-foreground" aria-hidden="true">{l.kind === ' ' ? '' : l.kind === '+' ? '+' : '−'}</td>
                           <td className="whitespace-pre pr-3 text-foreground">{l.text || ' '}</td>
@@ -276,7 +295,7 @@ function FileDiff({ file, threads, line, ask }: { file: PullRequestFile; threads
   );
 }
 
-function Thread({ thread, onGoTo, onAsk }: { thread: PullRequestThread; onGoTo?: (path: string, line: number | null) => void; onAsk?: () => void }) {
+function Thread({ thread, onGoTo, onAsk }: { thread: PullRequestThread; onGoTo?: GoTo; onAsk?: () => void }) {
   const [first, ...replies] = thread.comments;
   if (!first) return null;
   const state = thread.resolved
@@ -285,8 +304,8 @@ function Thread({ thread, onGoTo, onAsk }: { thread: PullRequestThread; onGoTo?:
   return (
     <div className="space-y-2 rounded-md border border-border bg-card p-3 text-sm" data-testid="pull-request-thread">
       <Comment comment={first} lead={<span className="inline-flex" title={thread.resolved ? 'Resolved' : 'Open'}>{state}</span>} extra={<>
-        {onGoTo && <> · <button type="button" className="min-h-6 text-primary underline-offset-4 hover:underline" onClick={() => onGoTo(thread.path, thread.line)}>
-          {fileName(thread.path)}{thread.line !== null ? ` line ${thread.line}` : ''}
+        {onGoTo && <> · <button type="button" className="min-h-6 text-primary underline-offset-4 hover:underline" onClick={() => onGoTo(thread.path, thread.line === null ? null : { line: thread.line, side: thread.side })}>
+          {fileName(thread.path)}{thread.line !== null ? ` ${thread.side === 'LEFT' ? 'old line' : 'line'} ${thread.line}` : ''}
         </button></>}
         {thread.outdated && <span className="ml-1 inline-flex align-middle" title="On code that has changed since"><History className="size-3.5" role="img" aria-label="On code that has changed since" /></span>}
       </>} action={onAsk && <IconButton label="Ask in the chat about this comment" icon={<MessageSquareShare />} onClick={onAsk} />} />
@@ -309,14 +328,14 @@ function Comment({ comment, lead, extra, action }: { comment: PullRequestThread[
         {long && <IconButton aria-expanded={all} label={all ? 'Show less of this comment' : 'Show all of this comment'} icon={all ? <ChevronUp /> : <ChevronDown />} onClick={() => setAll(!all)} />}
         {action}
       </div>
-      <div className={cn('min-w-0 text-sm', long && !all && 'max-h-40 overflow-hidden [mask-image:linear-gradient(to_bottom,black_70%,transparent)]')}>
+      <div className={cn('min-w-0 text-sm [&_code]:text-xs', long && !all && 'max-h-40 overflow-hidden [mask-image:linear-gradient(to_bottom,black_70%,transparent)]')}>
         <ChatMarkdown content={comment.body} compact localImagesOnly />
       </div>
     </div>
   );
 }
 
-function Comments({ pr, onGoTo, onAsk }: { pr: PullRequestView; onGoTo: (path: string, line: number | null) => void; onAsk?: Ask }) {
+function Comments({ pr, onGoTo, onAsk }: { pr: PullRequestView; onGoTo: GoTo; onAsk?: Ask }) {
   if (pr.threads.length === 0 && pr.reviews.length === 0) return <p className="text-sm text-muted-foreground">No comments yet.</p>;
   const threads = [...pr.threads].sort((a, b) => Number(a.resolved) - Number(b.resolved));
   return (

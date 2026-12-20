@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chooseMergeMethod, parseUnifiedDiff, plainCommentBody, toPullRequestView, type GqlPullRequest } from './pull-request-view.js';
+import { chooseMergeMethod, parseUnifiedDiff, plainCommentBody, toPullRequestView, unquoteGitPath, type GqlPullRequest } from './pull-request-view.js';
 
 const DIFF = [
   'diff --git a/src/a.ts b/src/a.ts',
@@ -69,7 +69,41 @@ describe('parseUnifiedDiff', () => {
   });
 });
 
+describe('unquoteGitPath', () => {
+  it('reads Git’s quoted paths back as their own text', () => {
+    expect(unquoteGitPath('"b/caf\\303\\251.ts"')).toBe('b/café.ts');
+    expect(unquoteGitPath('"a/tab\\there \\"q\\".ts"')).toBe('a/tab\there "q".ts');
+    expect(unquoteGitPath('src/plain.ts')).toBe('src/plain.ts');
+  });
+
+  it('keeps a quoted file’s diff under its real name', () => {
+    const [file] = parseUnifiedDiff([
+      'diff --git "a/caf\\303\\251.ts" "b/caf\\303\\251.ts"',
+      '--- "a/caf\\303\\251.ts"',
+      '+++ "b/caf\\303\\251.ts"',
+      '@@ -1 +1 @@',
+      '-a',
+      '+b',
+    ].join('\n'));
+    expect(file).toMatchObject({ path: 'café.ts' });
+    expect(file!.from).toBeUndefined();
+    expect(file!.hunks[0]!.lines).toHaveLength(2);
+  });
+});
+
 describe('plainCommentBody', () => {
+  it('keeps the reviewer’s code exactly, HTML and all', () => {
+    const body = 'Use this:\n\n```tsx\n<div className="x"><!-- note --><br/>Hello</div>\n```\n\nNot `<span>` but <b>bold</b>.';
+    expect(plainCommentBody(body)).toBe('Use this:\n\n```tsx\n<div className="x"><!-- note --><br/>Hello</div>\n```\n\nNot `<span>` but bold.');
+  });
+
+  it('keeps a person’s own folded sections, in any script, and drops only the bot’s machine ones', () => {
+    expect(plainCommentBody('<details><summary>Tools to reproduce</summary>Run it twice.</details>')).toBe('**Tools to reproduce**\n\nRun it twice.');
+    expect(plainCommentBody('<details><summary>Пояснение</summary>Текст.</details>')).toBe('**Пояснение**\n\nТекст.');
+    expect(plainCommentBody('Kept<details><summary>📒 Files selected for processing (2)</summary>a.ts</details>')).toBe('Kept');
+    expect(plainCommentBody('Kept<details><summary>🧰 Tools used</summary>x</details>')).toBe('Kept');
+  });
+
   it('keeps what a person reads and drops what was written for a machine', () => {
     const body = [
       '<!-- coderabbit-ai-generated:v1 -->',
@@ -119,7 +153,7 @@ describe('toPullRequestView', () => {
     headRefName: 'feat/answer-document', baseRefName: 'main', headRefOid: 'abc', additions: 606, deletions: 335,
     commits: { totalCount: 6 },
     files: { totalCount: 101, nodes: [{ path: 'src/a.ts', additions: 2, deletions: 1, changeType: 'MODIFIED' }, { path: 'b.png', additions: 0, deletions: 0, changeType: 'ADDED' }] },
-    reviewThreads: { totalCount: 1, nodes: [{ isResolved: true, isOutdated: false, path: 'src/a.ts', line: 11, comments: { nodes: [
+    reviewThreads: { totalCount: 2, nodes: [{ isResolved: false, isOutdated: false, path: 'src/a.ts', line: 11, diffSide: 'LEFT', comments: { nodes: [{ author: { login: 'coderabbitai' }, body: 'On the removed line.' }] } }, { isResolved: true, isOutdated: false, path: 'src/a.ts', line: 11, comments: { nodes: [
       { author: { login: 'coderabbitai' }, body: '<!-- x -->Fix it.', createdAt: '2026-12-19T06:30:00Z', url: 'u1' },
       { author: { login: 'antan87' }, body: 'Fixed in a729701f.', createdAt: '2026-12-19T07:00:00Z', url: 'u2' },
     ] } }] },
@@ -138,7 +172,8 @@ describe('toPullRequestView', () => {
     expect(view).toMatchObject({ repo: 'NexusFlow', hostRepo: 'o/r', number: 562, state: 'OPEN', commits: 6, filesMore: 99, at: '2026-12-20T00:00:00.000Z' });
     expect(view.files[0]!.diff?.hunks[0]!.lines).toHaveLength(5);
     expect(view.files[1]).toEqual({ path: 'b.png', additions: 0, deletions: 0, change: 'added' });
-    expect(view.threads[0]).toMatchObject({ path: 'src/a.ts', line: 11, resolved: true });
+    expect(view.threads.shift()).toMatchObject({ line: 11, side: 'LEFT', resolved: false });
+    expect(view.threads[0]).toMatchObject({ path: 'src/a.ts', line: 11, side: 'RIGHT', resolved: true });
     expect(view.threads[0]!.comments.map((c) => [c.author, c.body])).toEqual([['coderabbitai', 'Fix it.'], ['antan87', 'Fixed in a729701f.']]);
     expect(view.reviews.map((r) => r.body)).toEqual(['Two findings.']);
     expect(view.checks).toEqual([

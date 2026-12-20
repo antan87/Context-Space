@@ -8,6 +8,7 @@
 
 import { execa } from 'execa';
 import { getWorkspaceRepoPaths } from '../utils/multi-git.js';
+import { detectGh } from '../utils/pr.js';
 import { resolveRepoBranchContext } from './whats-new.js';
 import { loadFeatureConfig } from './workspace.js';
 import type { PullRequestState } from './merge-detection.js';
@@ -75,8 +76,9 @@ export interface PullRequestComment {
 
 export interface PullRequestThread {
   path: string;
-  /** The line in the new file; null when the code it was on has changed since. */
+  /** The line it is on, in the new file (RIGHT) or the old one (LEFT); null when the code it was on has changed since. */
   line: number | null;
+  side: 'LEFT' | 'RIGHT';
   resolved: boolean;
   outdated: boolean;
   comments: PullRequestComment[];
@@ -172,6 +174,26 @@ const LIST_WAIT_MS = 4000;
 
 const ghEnv = () => ({ ...process.env, GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0' });
 
+const ESCAPES: Record<string, number> = { n: 10, t: 9, r: 13, a: 7, b: 8, f: 12, v: 11, '"': 34, '\\': 92 };
+
+/** A path as Git quotes it when it has unusual characters ("caf\\303\\251.ts"), back to its own text (café.ts). */
+export function unquoteGitPath(p: string): string {
+  if (p.length < 2 || !p.startsWith('"') || !p.endsWith('"')) return p;
+  const inner = p.slice(1, -1);
+  const bytes: number[] = [];
+  for (let i = 0; i < inner.length; i++) {
+    const c = inner[i]!;
+    if (c !== '\\') { bytes.push(...Buffer.from(c, 'utf8')); continue; }
+    const octal = /^[0-7]{3}/.exec(inner.slice(i + 1));
+    if (octal) { bytes.push(parseInt(octal[0], 8)); i += 3; continue; }
+    const next = inner[i + 1];
+    if (next === undefined) break;
+    bytes.push(ESCAPES[next] ?? next.charCodeAt(0));
+    i++;
+  }
+  return Buffer.from(bytes).toString('utf8');
+}
+
 /**
  * Splits `git diff` / `gh pr diff` output into files and hunks with each line's old and new numbers. Long files keep
  * their first {@link FILE_DIFF_LINES} lines, and the whole diff its first {@link TOTAL_DIFF_LINES}; `more` counts the rest.
@@ -185,13 +207,14 @@ export function parseUnifiedDiff(text: string, limits: { file?: number; total?: 
   let kept = 0;
   let oldNo = 0;
   let newNo = 0;
-  const unquote = (p: string) => p.startsWith('"') && p.endsWith('"') ? p.slice(1, -1).replace(/\\(.)/g, '$1') : p;
+  const unquote = unquoteGitPath;
   for (const raw of text.split('\n')) {
     const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
     if (line.startsWith('diff --git ')) {
-      const m = /^diff --git (?:"?a\/)(.+?)"? (?:"?b\/)(.+?)"?$/.exec(line);
-      file = { path: m ? unquote(m[2]!) : line.slice(11), binary: false, hunks: [], more: 0 };
-      if (m && m[1] !== m[2]) file.from = unquote(m[1]!);
+      const m = /^diff --git ("(?:[^"\\]|\\.)*"|a\/.+?) ("(?:[^"\\]|\\.)*"|b\/.+)$/.exec(line);
+      const from = m ? unquote(m[1]!).replace(/^a\//, '') : '';
+      file = { path: m ? unquote(m[2]!).replace(/^b\//, '') : line.slice(11), binary: false, hunks: [], more: 0 };
+      if (m && from !== file.path) file.from = from;
       files.push(file);
       hunk = null;
       kept = 0;
@@ -199,8 +222,8 @@ export function parseUnifiedDiff(text: string, limits: { file?: number; total?: 
     }
     if (!file) continue;
     if (!hunk) {
-      if (line.startsWith('rename from ')) { file.from = line.slice(12); continue; }
-      if (line.startsWith('rename to ')) { file.path = line.slice(10); continue; }
+      if (line.startsWith('rename from ')) { file.from = unquote(line.slice(12)); continue; }
+      if (line.startsWith('rename to ')) { file.path = unquote(line.slice(10)); continue; }
       if (line.startsWith('+++ ')) {
         const p = line.slice(4);
         if (p !== '/dev/null') file.path = unquote(p).replace(/^b\//, '');
@@ -246,22 +269,30 @@ function removeUntilStable(text: string, pattern: RegExp): string {
 }
 
 /** Folded sections bots add for other machines, not for the person reading. */
-const MACHINE_SECTION = /prompt for (all review comments with )?ai agents|prompt to fix|review info|run configuration|commits|files selected|files ignored|learnings|additional context used|tools/i;
+const MACHINE_SECTION = /^(?:prompt for (?:all review comments with )?ai agents|prompt to fix all .*|review info|run configuration|configuration used|commits|files selected for processing|files ignored due to .*|files not reviewed .*|learnings|additional context used|tools used)(?:\s*\(\d+\))?$/i;
 
 /**
  * A review comment's body as Markdown a person reads: HTML comments and badges go, folded sections lose their fold
  * (those written for an AI agent, or the bot's own settings, go entirely), and other HTML tags are dropped.
  */
 export function plainCommentBody(body: string): string {
-  let s = removeUntilStable(body, /<!--[\s\S]*?(?:-->|$)/g);
+  // Code the reviewer wrote (fenced blocks and `spans`) is kept exactly; only the text around it is cleaned.
+  const code: string[] = [];
+  const kept = body
+    .replace(/\u0000/g, '')
+    .replace(/(?:^|\n)[ \t]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:\n[ \t]*\1[ \t]*(?=\n|$)|$(?![\s\S]))|`[^`\n]+`/g, (m) => {
+      code.push(m);
+      return `\u0000${code.length - 1}\u0000`;
+    });
+  let s = removeUntilStable(kept, /<!--[\s\S]*?(?:-->|$)/g);
   // Innermost first, so a folded section inside another is handled before the outer one.
   const details = /<details>((?:(?!<details>)[\s\S])*?)<\/details>/i;
   for (let guard = 0; guard < 200 && details.test(s); guard++) {
     s = s.replace(details, (_all, inner: string) => {
       const summary = /<summary>([\s\S]*?)<\/summary>/i.exec(inner);
       const text = removeUntilStable(summary?.[1] ?? '', /<picture>[\s\S]*?<\/picture>|<[^>]*>?/g).replace(/[<>]/g, '').replace(/^[\s·]+/, '').trim();
-      const title = /[A-Za-z]/.test(text) ? text : '';
-      if (MACHINE_SECTION.test(title)) return '';
+      const title = /\p{L}/u.test(text) ? text : '';
+      if (MACHINE_SECTION.test(title.replace(/^[^\p{L}]+/u, '').trim())) return '';
       const rest = summary ? inner.replace(summary[0], '') : inner;
       return `${title ? `**${title}**\n\n` : ''}${rest}`;
     });
@@ -277,7 +308,7 @@ export function plainCommentBody(body: string): string {
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
-  return s;
+  return s.replace(/\u0000(\d+)\u0000/g, (_m, i: string) => code[Number(i)] ?? '');
 }
 
 /* The answer of the one GraphQL query, as far as this module reads it. */
@@ -296,7 +327,7 @@ export interface GqlPullRequest {
   additions: number; deletions: number; mergedAt?: string | null;
   commits?: { totalCount?: number };
   files?: { totalCount?: number; nodes?: Array<{ path: string; additions: number; deletions: number; changeType?: string }> };
-  reviewThreads?: { totalCount?: number; nodes?: Array<{ isResolved?: boolean; isOutdated?: boolean; path: string; line?: number | null; comments?: { nodes?: GqlComment[] } }> };
+  reviewThreads?: { totalCount?: number; nodes?: Array<{ isResolved?: boolean; isOutdated?: boolean; path: string; line?: number | null; diffSide?: string | null; comments?: { nodes?: GqlComment[] } }> };
   reviews?: { nodes?: Array<GqlComment & { state?: string; submittedAt?: string }> };
   last?: { nodes?: Array<{ commit?: { statusCheckRollup?: { contexts?: { totalCount?: number; nodes?: GqlContext[] } } | null } }> };
 }
@@ -307,7 +338,7 @@ pullRequest(number:$n){
 number title url state isDraft mergeable mergeStateStatus reviewDecision headRefName baseRefName headRefOid additions deletions mergedAt
 commits{totalCount}
 files(first:100){totalCount nodes{path additions deletions changeType}}
-reviewThreads(first:100){totalCount nodes{isResolved isOutdated path line comments(first:50){nodes{author{login} body createdAt url}}}}
+reviewThreads(first:100){totalCount nodes{isResolved isOutdated path line diffSide comments(first:50){nodes{author{login} body createdAt url}}}}
 reviews(last:30){nodes{author{login} state body submittedAt url}}
 last:commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){totalCount nodes{__typename
 ... on CheckRun{name status conclusion detailsUrl checkSuite{workflowRun{workflow{name}}}}
@@ -344,6 +375,7 @@ export function toPullRequestView(repo: string, hostRepo: string, pr: GqlPullReq
   const threads = (pr.reviewThreads?.nodes ?? []).map((t) => ({
     path: t.path,
     line: t.line ?? null,
+    side: t.diffSide === 'LEFT' ? 'LEFT' as const : 'RIGHT' as const,
     resolved: t.isResolved === true,
     outdated: t.isOutdated === true,
     comments: (t.comments?.nodes ?? []).map((c) => ({ author: login(c.author), body: plainCommentBody(c.body ?? ''), at: c.createdAt ?? '', url: c.url ?? '' })),
@@ -408,6 +440,12 @@ export async function listPullRequests(workspacePath: string, options: { refresh
     for (const pr of ctx.sortedPrs) pullRequests.push({ repo: repo.name, number: pr.number, title: pr.title, state: pr.state, url: pr.url });
     if (ctx.sortedPrs.length === 0 && !ctx.prsPending) notes.push({ repo: repo.name, note: ctx.branch ? `No pull request for ${ctx.branch} yet.` : 'It is not on a branch.' });
   }
+  // gh answers nothing at all when it is missing or signed out: say that, rather than "no pull request yet".
+  if (pullRequests.length === 0 && !pending && read.some(({ ctx }) => ctx?.remoteKind === 'github')) {
+    const status = await detectGh().catch(() => null);
+    if (status && !status.installed) throw new PullRequestViewError('The GitHub CLI (gh) is not installed, so pull requests can’t be read here.', 502);
+    if (status && !status.authenticated) throw new PullRequestViewError('The GitHub CLI is not signed in. Run gh auth login, then try again.', 502);
+  }
   return { pullRequests, notes, pending };
 }
 
@@ -416,7 +454,14 @@ export async function readPullRequest(workspacePath: string, repoName: string, n
   const { path: repoPath, hostRepo } = await githubRepo(workspacePath, repoName);
   const [owner, name] = hostRepo.split('/');
   const [answer, diffText] = await Promise.all([
-    gh(['api', 'graphql', '-F', `owner=${owner}`, '-F', `repo=${name}`, '-F', `n=${number}`, '-f', `query=${PR_QUERY}`], repoPath),
+    // owner and repo stay strings (-f): -F would turn a name such as 2048 into a number. n is an Int (-F).
+    gh(['api', 'graphql', '-f', `owner=${owner}`, '-f', `repo=${name}`, '-F', `n=${number}`, '-f', `query=${PR_QUERY}`], repoPath)
+      .catch((error: unknown) => {
+        if (error instanceof PullRequestViewError && /Could not resolve to a PullRequest/i.test(error.message)) {
+          throw new PullRequestViewError(`${hostRepo} has no pull request #${number}.`, 404);
+        }
+        throw error;
+      }),
     gh(['pr', 'diff', String(number), '--repo', hostRepo], repoPath).catch(() => ''),
   ]);
   const repository = (JSON.parse(answer) as { data?: { repository?: (GqlRepositorySettings & { pullRequest?: GqlPullRequest | null }) | null } }).data?.repository;

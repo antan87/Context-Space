@@ -29,4 +29,11 @@ describe('pull request routes', () => {
     expect(res.status).toBe(404);
     expect((await res.json()).error).toBe('This workspace has no repository called NexusFlow.');
   });
+
+  it('answers 500 when something unexpected fails', async () => {
+    const broken = new Hono();
+    registerPullRequestRoutes(broken, async () => { throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' }); });
+    const res = await broken.request('/api/workspace/any/pull-requests');
+    expect(res.status).toBe(500);
+  });
 });

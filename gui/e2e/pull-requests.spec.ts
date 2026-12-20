@@ -28,8 +28,8 @@ const view = {
   ],
   filesMore: 0,
   threads: [
-    { path: 'docs/readme.md', line: 1, resolved: true, outdated: false, comments: [{ author: 'coderabbitai', body: 'Say who it is for.', at: '2026-12-19T06:30:00Z', url: 'u0' }, { author: 'antan87', body: 'Fixed in a729701f.', at: '2026-12-19T07:00:00Z', url: 'u1' }] },
-    { path: 'src/a.ts', line: 11, resolved: false, outdated: false, comments: [{ author: 'coderabbitai', body: LONG, at: '2026-12-19T08:00:00Z', url: 'u2' }] },
+    { path: 'docs/readme.md', line: 1, side: 'RIGHT', resolved: true, outdated: false, comments: [{ author: 'coderabbitai', body: 'Say who it is for.', at: '2026-12-19T06:30:00Z', url: 'u0' }, { author: 'antan87', body: 'Fixed in a729701f.', at: '2026-12-19T07:00:00Z', url: 'u1' }] },
+    { path: 'src/a.ts', line: 11, side: 'RIGHT', resolved: false, outdated: false, comments: [{ author: 'coderabbitai', body: LONG, at: '2026-12-19T08:00:00Z', url: 'u2' }] },
   ],
   threadsMore: 0,
   reviews: [{ author: 'coderabbitai', state: 'commented', body: 'Two findings, both small.', at: '2026-12-19T08:00:00Z', url: 'r1' }],
@@ -42,8 +42,11 @@ const view = {
   at: '2026-12-20T08:00:00Z',
 };
 
+/** The list's address, read plainly or with ?refresh=1. */
+const LIST = /\/api\/workspace\/alpha\/pull-requests(\?.*)?$/;
+
 async function mockPullRequests(page: Page, list: object, detail: object = view) {
-  await page.route('**/api/workspace/alpha/pull-requests', (route) => route.fulfill({ json: list }));
+  await page.route(LIST, (route) => route.fulfill({ json: list }));
   await page.route('**/api/workspace/alpha/pull-requests/NexusFlow/562', (route) => route.fulfill({ json: detail }));
 }
 
@@ -115,7 +118,7 @@ test.describe('Pull requests beside the chat', () => {
 
   test('a merged pull request says so, and work without one says why', async ({ page }) => {
     let list: object = { ...listed, pullRequests: [{ ...listed.pullRequests[0], state: 'MERGED' }] };
-    await page.route('**/api/workspace/alpha/pull-requests', (route) => route.fulfill({ json: list }));
+    await page.route(LIST, (route) => route.fulfill({ json: list }));
     await page.route('**/api/workspace/alpha/pull-requests/NexusFlow/562', (route) => route.fulfill({ json: { ...view, state: 'MERGED', mergedAt: new Date(Date.now() - 2 * 3600_000).toISOString() } }));
     await page.goto('/#/workspaces/alpha/pulls');
     await expect(page.getByTestId('pull-request-status')).toHaveText('Merged 2 h ago');
@@ -129,7 +132,7 @@ test.describe('Pull requests beside the chat', () => {
 
   test('GitHub not answering shows its reason and a way to try again', async ({ page }) => {
     let signedIn = false;
-    await page.route('**/api/workspace/alpha/pull-requests', (route) => signedIn
+    await page.route(LIST, (route) => signedIn
       ? route.fulfill({ json: listed })
       : route.fulfill({ status: 502, json: { error: 'The GitHub CLI is not signed in. Run gh auth login, then try again.' } }));
     await page.route('**/api/workspace/alpha/pull-requests/NexusFlow/562', (route) => route.fulfill({ json: view }));
@@ -143,7 +146,7 @@ test.describe('Pull requests beside the chat', () => {
   test('Merge now asks once, then merges the head that was shown; Don’t merge leaves it', async ({ page }) => {
     const posts: unknown[] = [];
     let merged = false;
-    await page.route('**/api/workspace/alpha/pull-requests', (route) => route.fulfill({ json: merged ? { ...listed, pullRequests: [{ ...listed.pullRequests[0], state: 'MERGED' }] } : listed }));
+    await page.route(LIST, (route) => route.fulfill({ json: merged ? { ...listed, pullRequests: [{ ...listed.pullRequests[0], state: 'MERGED' }] } : listed }));
     await page.route('**/api/workspace/alpha/pull-requests/NexusFlow/562', (route) => route.fulfill({ json: merged ? { ...view, state: 'MERGED', mergedAt: new Date().toISOString() } : view }));
     let refuse = true;
     await page.route('**/api/workspace/alpha/pull-requests/NexusFlow/562/merge', (route) => {
@@ -195,5 +198,46 @@ test.describe('Pull requests beside the chat', () => {
     await expect(page.getByRole('textbox', { name: 'Draft for a new conversation' })).toHaveValue(
       /^About coderabbitai’s comment on #562, src\/a\.ts line 11 \(u2\):\n> \*\*Exclude generated answer timestamps\.\*\*\n> …\n\n$/,
     );
+  });
+
+  test('a comment on a removed line sits under that line, and Comments goes back to it', async ({ page }) => {
+    const left = { path: 'src/a.ts', line: 11, side: 'LEFT', resolved: false, outdated: false, comments: [{ author: 'devon', body: 'Why drop b = 2?', at: '2026-12-19T09:00:00Z', url: 'u3' }] };
+    const far = { path: 'src/far/z.ts', line: 3, side: 'RIGHT', resolved: false, outdated: false, comments: [{ author: 'devon', body: 'Past the first hundred.', at: '2026-12-19T09:00:00Z', url: 'u4' }] };
+    await mockPullRequests(page, listed, { ...view, threads: [left, far] });
+    await page.goto('/#/workspaces/alpha/pulls');
+    const diff = panel(page).getByRole('region', { name: 'src/a.ts' });
+    // Under the removed line 11 (const b = 2), not the added one with the same number.
+    const removed = diff.locator('tr[data-old-line="11"]');
+    await expect(removed).toContainText('const b = 2;');
+    await expect(removed.locator('xpath=following-sibling::tr[1]')).toContainText('Why drop b = 2?');
+    await expect(diff.locator('tr[data-new-line="11"]').locator('xpath=following-sibling::tr[1]')).not.toContainText('Why drop b = 2?');
+
+    await panel(page).getByRole('tab', { name: /Comments/ }).click();
+    await panel(page).getByRole('button', { name: 'a.ts old line 11' }).click();
+    await expect(removed).toHaveClass(/outline-primary/);
+
+    // A comment on a file GitHub did not list shows with that file's name, not another file's diff.
+    await panel(page).getByRole('tab', { name: /Comments/ }).click();
+    await panel(page).getByRole('button', { name: 'z.ts line 3' }).click();
+    const unlisted = panel(page).getByRole('region', { name: 'src/far/z.ts' });
+    await expect(unlisted).toContainText('GitHub lists only the first 2 files of this pull request');
+    await expect(unlisted.getByTestId('pull-request-thread')).toContainText('Past the first hundred.');
+    await expect(panel(page).getByRole('region', { name: 'src/a.ts' })).toHaveCount(0);
+  });
+
+  test('looking again asks GitHub itself, past the server’s cache', async ({ page }) => {
+    const asked: string[] = [];
+    await page.route(LIST, (route) => {
+      const search = new URL(route.request().url()).search;
+      if (!search) return route.fulfill({ json: { pullRequests: [], notes: [], pending: false } });
+      asked.push(search);
+      return route.fulfill({ json: listed });
+    });
+    await page.route('**/api/workspace/alpha/pull-requests/NexusFlow/562', (route) => route.fulfill({ json: view }));
+    await page.goto('/#/workspaces/alpha/pulls');
+    await expect(page.getByText('This work has no pull request yet.')).toBeVisible();
+    await page.getByRole('button', { name: 'Look on GitHub again' }).click();
+    await expect(panel(page).getByRole('heading', { name: 'Read an answer as a page' })).toBeVisible();
+    expect(asked).toEqual(['?refresh=1']);
   });
 });
