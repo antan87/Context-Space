@@ -6,8 +6,8 @@ import type { colourDiff } from './monacoDiffTokens.js';
 
 export function useDiffTokens(file: PullRequestFile) {
   const language = colourableLanguage(file.path, file.diff);
-  // Depend on the text, so a fresh response with identical hunks keeps its colours.
-  const source = language ? JSON.stringify(file.diff?.hunks.map((hunk) => hunk.lines.map((line) => line.text))) : '';
+  // Depend on the lines (kind and text), so a fresh response with identical hunks keeps its colours.
+  const source = language ? JSON.stringify(file.diff?.hunks.map((hunk) => hunk.lines.map((line) => ({ kind: line.kind, text: line.text })))) : '';
   const [result, setResult] = useState<{ source: string; language: string; tokens: Awaited<ReturnType<typeof colourDiff>> }>();
   useEffect(() => {
     if (!language || !source) return;

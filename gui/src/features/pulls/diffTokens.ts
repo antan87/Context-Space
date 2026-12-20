@@ -36,3 +36,26 @@ export function sliceColourizedLine(line: string, spans: { length: number; class
   // Monaco can render control characters differently. Preserve the source in that case.
   return offset === line.length ? tokens : [];
 }
+
+export interface DiffSourceLine { kind: string; text: string }
+
+/** The old file's lines (unchanged and removed) and the new file's (unchanged and added), each in order, so a
+ * comment or string that spans lines is read within one file and a removed delimiter never colours added code. */
+export function diffSides(lines: DiffSourceLine[]): { old: string[]; new: string[] } {
+  return {
+    old: lines.filter((line) => line.kind !== '+').map((line) => line.text),
+    new: lines.filter((line) => line.kind !== '-').map((line) => line.text),
+  };
+}
+
+/** Each shown line's tokens from its own side: removed lines from the old stream, the others from the new one. */
+export function mergeSides<T>(lines: DiffSourceLine[], old: T[], added: T[]): T[] {
+  let o = 0;
+  let n = 0;
+  return lines.map((line) => {
+    if (line.kind === '-') return old[o++]!;
+    if (line.kind === '+') return added[n++]!;
+    o++;
+    return added[n++]!;
+  });
+}
