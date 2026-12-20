@@ -291,6 +291,9 @@ async function runGhPrList(repoPath: string, args: string[]): Promise<string | n
 
 class GhPrListFailed extends Error {}
 
+/** At most this many pull requests of one branch are read. */
+export const BRANCH_PR_LIST_LIMIT = 50;
+
 /**
  * Lists GitHub pull requests whose head branch matches `branch`, optionally bounding the wait
  * so callers like `/recent-commits` never stall on `gh` network calls. When `waitMs` expires,
@@ -339,11 +342,14 @@ export async function listBranchPullRequestsState(
     targetEntry.hadTimeout = false;
     branchPrCache.set(cacheKey, targetEntry);
 
+    // False when no GitHub answer stands behind the list (gh missing or signed out): it then carries no time.
+    let askedGitHub = true;
     const fetchPromise = (async (): Promise<BranchPullRequest[]> => {
       const gh = await ghAvailable(Boolean(options.refresh));
       // A failed probe (signed out, gh gone) with PRs already known keeps them, stale, like a failed `pr list`; with none known it is just "no PRs".
       if (!gh.installed || !gh.authenticated) {
         if (targetEntry.value !== undefined) throw new GhPrListFailed();
+        askedGitHub = false;
         return [];
       }
       const stdout = await runGhPrList(repoPath, [
@@ -356,7 +362,7 @@ export async function listBranchPullRequestsState(
         '--json',
         'number,title,state,url,baseRefName,headRefOid,mergeCommit',
         '--limit',
-        '50',
+        String(BRANCH_PR_LIST_LIMIT),
       ]);
       // A failed gh keeps the last good result (stale) rather than replacing it with an empty one.
       if (stdout === null) throw new GhPrListFailed();
@@ -365,7 +371,7 @@ export async function listBranchPullRequestsState(
       .then((prs) => {
         if (cacheGen === gen) {
           targetEntry.at = Date.now();
-          targetEntry.seenAt = targetEntry.at;
+          targetEntry.seenAt = askedGitHub ? targetEntry.at : undefined;
           targetEntry.value = prs;
           targetEntry.failedAt = undefined;
         }

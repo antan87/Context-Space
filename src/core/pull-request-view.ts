@@ -11,7 +11,8 @@ import { getWorkspaceRepoPaths } from '../utils/multi-git.js';
 import { detectGh } from '../utils/pr.js';
 import { resolveRepoBranchContext } from './whats-new.js';
 import { loadFeatureConfig } from './workspace.js';
-import type { PullRequestState } from './merge-detection.js';
+import { referenceRepoMessage, referenceRepoNames } from './edit-policy.js';
+import { clearBranchPullRequestCache, BRANCH_PR_LIST_LIMIT, type PullRequestState } from './merge-detection.js';
 
 /** One pull request of a workspace repository's branch, for the list. */
 export interface PullRequestListItem {
@@ -107,6 +108,8 @@ export interface PullRequestReview {
 
 export interface PullRequestView {
   repo: string;
+  /** False when the repository is a read-only reference in this workspace: nothing is merged from it. */
+  editable?: boolean;
   /** owner/name on the host. */
   hostRepo: string;
   number: number;
@@ -445,7 +448,8 @@ export async function listPullRequests(workspacePath: string, options: { refresh
     if (!ctx.remoteRepo) { notes.push({ repo: repo.name, note: 'It has no remote to open a pull request on.' }); continue; }
     if (ctx.remoteKind !== 'github') { notes.push({ repo: repo.name, note: 'Only GitHub pull requests show here for now.' }); continue; }
     for (const pr of ctx.sortedPrs) pullRequests.push({ repo: repo.name, number: pr.number, title: pr.title, state: pr.state, url: pr.url });
-    if (ctx.prsSeenAt !== undefined) seen.push({ repo: repo.name, at: new Date(ctx.prsSeenAt).toISOString() });
+    // A full page may leave some out, so it is not the whole answer.
+    if (ctx.prsSeenAt !== undefined && ctx.sortedPrs.length < BRANCH_PR_LIST_LIMIT) seen.push({ repo: repo.name, at: new Date(ctx.prsSeenAt).toISOString() });
     if (ctx.sortedPrs.length === 0 && !ctx.prsPending) notes.push({ repo: repo.name, note: ctx.branch ? `No pull request for ${ctx.branch} yet.` : 'It is not on a branch.' });
   }
   // gh answers nothing at all when it is missing or signed out: say that, rather than "no pull request yet".
@@ -459,7 +463,7 @@ export async function listPullRequests(workspacePath: string, options: { refresh
 
 /** One pull request with its files, diff, comments and checks. */
 export async function readPullRequest(workspacePath: string, repoName: string, number: number, now = new Date()): Promise<PullRequestView> {
-  const { path: repoPath, hostRepo } = await githubRepo(workspacePath, repoName);
+  const { path: repoPath, hostRepo, editable } = await githubRepo(workspacePath, repoName);
   const [owner, name] = hostRepo.split('/');
   const answer = await (
     // owner and repo stay strings (-f): -F would turn a name such as 2048 into a number. n is an Int (-F).
@@ -474,7 +478,7 @@ export async function readPullRequest(workspacePath: string, repoName: string, n
   const pr = repository?.pullRequest;
   if (!pr) throw new PullRequestViewError(`${hostRepo} has no pull request #${number}.`, 404);
   const diffText = await diffAt(repoPath, hostRepo, number, pr.baseRefName, pr.headRefOid, pr.state === 'OPEN');
-  return toPullRequestView(repoName, hostRepo, pr, parseUnifiedDiff(diffText), now, repository);
+  return { ...toPullRequestView(repoName, hostRepo, pr, parseUnifiedDiff(diffText), now, repository), editable };
 }
 
 /**
@@ -493,7 +497,7 @@ async function diffAt(repoPath: string, hostRepo: string, number: number, base: 
 }
 
 /** The GitHub repository (owner/name) of a workspace repository, and its folder. */
-async function githubRepo(workspacePath: string, repoName: string): Promise<{ path: string; hostRepo: string; branch: string | null; archived: boolean }> {
+async function githubRepo(workspacePath: string, repoName: string): Promise<{ path: string; hostRepo: string; branch: string | null; archived: boolean; editable: boolean }> {
   // A workspace whose repositories cannot be read is an error, not a missing repository.
   const [repos, feature] = await Promise.all([
     getWorkspaceRepoPaths(workspacePath),
@@ -503,7 +507,9 @@ async function githubRepo(workspacePath: string, repoName: string): Promise<{ pa
   if (!repo) throw new PullRequestViewError(`This workspace has no repository called ${repoName}.`, 404);
   const ctx = await resolveRepoBranchContext(repo.path, repo.name, feature, false, 0);
   if (!ctx.remoteRepo || ctx.remoteKind !== 'github') throw new PullRequestViewError('Only GitHub pull requests show here for now.');
-  return { path: repo.path, hostRepo: ctx.remoteRepo, branch: ctx.branch, archived: Boolean(feature?.archivedAt) };
+  // A read-only reference changes nothing, on GitHub either; unknown (no manifest read) counts as one.
+  const editable = feature !== null && !referenceRepoNames(feature, workspacePath).includes(repo.name);
+  return { path: repo.path, hostRepo: ctx.remoteRepo, branch: ctx.branch, archived: Boolean(feature?.archivedAt), editable };
 }
 
 /**
@@ -560,14 +566,17 @@ async function mergeFacts(repoPath: string, hostRepo: string, number: number, ba
  * GitHub is asked once more, so "merged" is only said when it is.
  */
 export async function mergePullRequest(workspacePath: string, repoName: string, number: number, shown: MergeTarget, method: MergeMethod): Promise<{ merged: true }> {
-  const { path: repoPath, hostRepo, branch, archived } = await githubRepo(workspacePath, repoName);
+  const { path: repoPath, hostRepo, branch, archived, editable } = await githubRepo(workspacePath, repoName);
   if (archived) throw new PullRequestViewError('This work is archived, so nothing is merged from it.');
+  if (!editable) throw new PullRequestViewError(`Nothing is merged from here: ${referenceRepoMessage(repoName)}`);
   const refusal = mergeRefusal(number, branch, hostRepo, shown, await mergeFacts(repoPath, hostRepo, number, shown.base));
   if (refusal) throw new PullRequestViewError(refusal);
   // A failed or timed-out merge may still have reached GitHub, so GitHub is asked afterwards either way.
   const mergeError = await gh(['pr', 'merge', String(number), '--repo', hostRepo, `--${method}`, '--match-head-commit', shown.headSha], repoPath, 'GitHub did not merge it')
     .then(() => null, (error: unknown) => error);
   const after = await mergeFacts(repoPath, hostRepo, number, shown.base).catch(() => null);
+  // The branch's pull requests read before this merge are out of date now: the next list asks GitHub again.
+  clearBranchPullRequestCache([repoPath]);
   // Merged with the head that was shown: someone else merging newer commits is not this merge.
   if (after?.pullRequest?.state === 'MERGED' && after.pullRequest.headRefOid !== shown.headSha) {
     throw new PullRequestViewError(`#${number} was merged on GitHub with newer commits than the ones you saw, not from here. Look on GitHub.`, 502);

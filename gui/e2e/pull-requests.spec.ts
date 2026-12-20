@@ -219,7 +219,7 @@ test.describe('Pull requests beside the chat', () => {
     await expect.poll(() => posts).toEqual([{ headSha: 'def', method: 'merge', base: 'main', hostRepo: view.hostRepo }]);
   });
 
-  test('a draft, or one with conflicts, offers no Merge now', async ({ page }) => {
+  test('a draft, one with conflicts, or one of a read-only reference offers no Merge now', async ({ page }) => {
     let detail: object = { ...view, draft: true };
     await mockPullRequests(page, listed);
     await page.route('**/api/workspace/alpha/pull-requests/NexusFlow/562', (route) => route.fulfill({ json: detail }));
@@ -230,6 +230,14 @@ test.describe('Pull requests beside the chat', () => {
     await page.getByRole('button', { name: 'Read it again from GitHub' }).click();
     await expect(page.getByTestId('pull-request-status')).toContainText('It has conflicts with main.');
     await expect(page.getByRole('button', { name: /^Merge #562/ })).toHaveCount(0);
+    // A read-only reference repository: nothing is merged from it.
+    detail = { ...view, editable: false };
+    await page.getByRole('button', { name: 'Read it again from GitHub' }).click();
+    await expect(page.getByTestId('pull-request-status')).not.toContainText('conflicts');
+    await expect(page.getByRole('button', { name: /^Merge #562/ })).toHaveCount(0);
+    detail = view;
+    await page.getByRole('button', { name: 'Read it again from GitHub' }).click();
+    await expect(page.getByRole('button', { name: 'Merge #562 into main' })).toBeVisible();
   });
 
   test('Ask in the chat puts the comment, its place and its link into the chat’s draft', async ({ page }) => {

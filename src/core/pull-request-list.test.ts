@@ -15,7 +15,14 @@ vi.mock('../utils/multi-git.js', () => ({
     return [{ name: 'NexusFlow', path: '/ws/NexusFlow' }];
   },
 }));
-vi.mock('./workspace.js', () => ({ loadFeatureConfig: async () => null }));
+const feature = vi.hoisted(() => ({ mode: 'worktree' as 'worktree' | 'in-place' | null, cleared: [] as string[][] }));
+vi.mock('./workspace.js', () => ({
+  loadFeatureConfig: async () => (feature.mode ? { name: 'w', branchName: 'feat/x', repos: ['/src/NexusFlow'], mode: feature.mode } : null),
+}));
+vi.mock('./merge-detection.js', async (original) => ({
+  ...(await original<typeof import('./merge-detection.js')>()),
+  clearBranchPullRequestCache: (paths: string[]) => { feature.cleared.push(paths); },
+}));
 vi.mock('./whats-new.js', () => ({
   resolveRepoBranchContext: async () => ({
     branch: 'feat/x', remoteName: 'origin', remoteRepo: branch.kind ? 'o/r' : null, remoteKind: branch.kind,
@@ -33,6 +40,8 @@ describe('listPullRequests', () => {
     Object.assign(gh, { installed: true, authenticated: true });
     manifest.broken = false;
     ghCalls.answers = [];
+    feature.mode = 'worktree';
+    feature.cleared = [];
   });
 
   it('fails when the workspace’s repositories cannot be read, rather than saying there is no pull request', async () => {
@@ -72,6 +81,32 @@ describe('listPullRequests', () => {
     await expect(mergePullRequest('/ws', 'NexusFlow', 562, shown, 'merge')).resolves.toEqual({ merged: true });
     ghCalls.answers = [facts('OPEN'), { exitCode: 1, stdout: '', stderr: 'Required status check "ci" is expected' }, facts('OPEN')];
     await expect(mergePullRequest('/ws', 'NexusFlow', 562, shown, 'merge')).rejects.toThrow('Required status check');
+  });
+
+  it('merges nothing from a read-only reference, or when the workspace cannot be read', async () => {
+    const shown = { hostRepo: 'o/r', base: 'main', headSha: 'a'.repeat(40) };
+    feature.mode = 'in-place';
+    await expect(mergePullRequest('/ws', 'NexusFlow', 562, shown, 'merge')).rejects.toThrow('"NexusFlow" is a read-only reference');
+    feature.mode = null;
+    await expect(mergePullRequest('/ws', 'NexusFlow', 562, shown, 'merge')).rejects.toThrow('Nothing is merged from here');
+    expect(ghCalls.answers).toEqual([]);
+  });
+
+  it('forgets the branch’s pull requests read before a merge, so the list asks GitHub again', async () => {
+    const headSha = 'f'.repeat(40);
+    const pr = { headRefName: 'feat/x', headRefOid: headSha, baseRefName: 'main', isCrossRepository: false, headRepository: { nameWithOwner: 'o/r' } };
+    const facts = (state: string) => ({ exitCode: 0, stdout: JSON.stringify({ data: { repository: { mergeQueue: null, pullRequest: { ...pr, state } } } }), stderr: '' });
+    ghCalls.answers = [facts('OPEN'), { exitCode: 0, stdout: '', stderr: '' }, facts('MERGED')];
+    await mergePullRequest('/ws', 'NexusFlow', 562, { hostRepo: 'o/r', base: 'main', headSha }, 'merge');
+    expect(feature.cleared).toEqual([['/ws/NexusFlow']]);
+  });
+
+  it('does not count a full page of pull requests as the whole answer', async () => {
+    branch.seenAt = Date.now();
+    branch.prs = Array.from({ length: 50 }, (_, i) => ({ number: i + 1, title: 't', state: 'CLOSED', url: 'u' }));
+    expect((await listPullRequests('/ws')).seen).toEqual([]);
+    branch.prs = branch.prs.slice(1);
+    expect((await listPullRequests('/ws')).seen).toHaveLength(1);
   });
 
   it('says so when the pull request was retargeted just before it merged', async () => {

@@ -28,6 +28,8 @@ export interface PullRequestReview { author: string; state: string; body: string
 
 export interface PullRequestView {
   repo: string;
+  /** False when the repository is a read-only reference in this workspace: nothing is merged from it. */
+  editable?: boolean;
   hostRepo: string;
   number: number;
   title: string;

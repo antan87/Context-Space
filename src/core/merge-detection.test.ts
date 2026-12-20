@@ -201,6 +201,8 @@ process.exit(1);
     expect(await listBranchPullRequests(tmpBin, 'feat/x', 'git@github.com:acme/app.git')).toEqual([]);
     const log = await fs.readFile(callsFile, 'utf8');
     expect(log).not.toContain('pr list');
+    // ...and that empty list is not GitHub's answer, so it carries no time GitHub gave it.
+    expect((await listBranchPullRequestsState(tmpBin, 'feat/x', 'git@github.com:acme/app.git')).seenAt).toBeUndefined();
   });
 
   it('calls gh non-interactively, caches for TTL, and refreshes on refresh=true or cache clear', async () => {

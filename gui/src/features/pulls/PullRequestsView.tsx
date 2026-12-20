@@ -246,7 +246,7 @@ function Status({ workspaceId, pr, counts, open, canMerge }: { workspaceId: stri
           ? <Count icon={<MessageSquare className="size-4 text-muted-foreground" aria-hidden="true" />} n={threads} words={`comments read, none open; ${pr.threadsMore} more on GitHub`} />
           : <Count icon={<MessageSquare className="size-4 text-muted-foreground" aria-hidden="true" />} n={threads} words={threads === 1 ? 'comment, resolved' : 'comments, all resolved'} />)}
       <span className="min-w-0 flex-1 text-xs text-muted-foreground">{waits}</span>
-      {canMerge && <MergeNow pr={pr} merge={merge} problem={mergeProblem} />}
+      {canMerge && pr.editable !== false && <MergeNow pr={pr} merge={merge} problem={mergeProblem} />}
     </div>
   );
 }
