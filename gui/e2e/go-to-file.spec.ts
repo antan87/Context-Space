@@ -220,6 +220,14 @@ async function mockGoToFile(
 const goToDialog = (page: Page) => page.getByRole('dialog', { name: 'Go to file' });
 
 test.describe('Go to file (Ctrl+P)', () => {
+  // A render loop is only logged by React, so it is caught here: no test may cause one.
+  let loops: string[] = [];
+  test.beforeEach(({ page }) => {
+    loops = [];
+    page.on('console', (message) => { if (message.type() === 'error' && message.text().includes('Maximum update depth exceeded')) loops.push(message.text()); });
+  });
+  test.afterEach(() => { expect(loops, 'a component re-rendered in a loop').toEqual([]); });
+
   test('opens on Ctrl+P without fetching on page load, toggles closed on Ctrl+P, and restores focus on Esc/veil', async ({ page }) => {
     let listCalls = 0;
     let prCalls = 0;

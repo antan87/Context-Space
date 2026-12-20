@@ -125,6 +125,9 @@ export function useCachedPrData(workspaceId: string, open: boolean): CachedPrDat
   useEffect(() => {
     if (!open || !workspaceId) return undefined;
     return queryClient.getQueryCache().subscribe((event) => {
+      // Only new data counts. Observer events (a query re-rendering with its options) would otherwise re-render this,
+      // whose own queries re-render, without end.
+      if (event.type !== 'added' && event.type !== 'removed' && !(event.type === 'updated' && event.action.type === 'success')) return;
       const key = event.query.queryKey;
       if (key[0] === 'pull-requests' && key[1] === workspaceId) {
         setVersion((v) => v + 1);
@@ -132,10 +135,11 @@ export function useCachedPrData(workspaceId: string, open: boolean): CachedPrDat
     });
   }, [open, queryClient, workspaceId]);
 
+  // Read again on opening, not only when the cache changes: what was cached while it was closed counts too.
   return useMemo(() => {
     void version;
-    return readCachedPrData(queryClient, workspaceId);
-  }, [queryClient, workspaceId, version]);
+    return open ? readCachedPrData(queryClient, workspaceId) : readCachedPrData(queryClient, '');
+  }, [queryClient, workspaceId, version, open]);
 }
 
 /**
