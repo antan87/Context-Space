@@ -61,8 +61,10 @@ interface BranchPrCacheEntry {
   hadTimeout: boolean;
   /** Set when the last `gh pr list` failed: {@link value} is then the last good result, kept (stale) instead of erased. */
   failedAt?: number;
-  /** When GitHub gave {@link value}. Unlike {@link at}, clearing the cache (which only marks it expired) keeps it. */
+  /** When GitHub gave {@link value} (when it was asked, at the latest). Clearing the cache (which only marks it expired) keeps it. */
   seenAt?: number;
+  /** Set by {@link forgetBranchPullRequests}: a read asked before then is kept, but not as fresh. */
+  forgottenAt?: number;
 }
 
 /** After a failed `gh pr list`, the next plain read waits this long before asking again (an explicit refresh asks at once). */
@@ -163,6 +165,22 @@ export function clearBranchPullRequestCache(repoPaths?: string[]): void {
     if (prefixes.some((prefix) => key.startsWith(prefix))) {
       entry.at = 0;
       entry.failedAt = undefined;
+    }
+  }
+}
+
+/**
+ * Forgets what is known of these repositories' branch pull requests because something changed them (a merge from
+ * here): the next read asks GitHub again, even when a read asked before the change is still on its way.
+ */
+export function forgetBranchPullRequests(repoPaths: string[]): void {
+  const now = Date.now();
+  const prefixes = repoPaths.map((p) => `${p}\0`);
+  for (const [key, entry] of branchPrCache.entries()) {
+    if (prefixes.some((prefix) => key.startsWith(prefix))) {
+      entry.at = 0;
+      entry.failedAt = undefined;
+      entry.forgottenAt = now;
     }
   }
 }
@@ -305,7 +323,7 @@ export async function listBranchPullRequestsState(
   branch: string | null | undefined,
   remoteUrl: string | null | undefined,
   options: { refresh?: boolean; waitMs?: number } = {},
-): Promise<{ prs: BranchPullRequest[]; pending: boolean; hasCached: boolean; stale: boolean; seenAt?: number }> {
+): Promise<{ prs: BranchPullRequest[]; pending: boolean; hasCached: boolean; stale: boolean; seenAt?: number; failed?: true }> {
   if (!branch || !remoteUrl) return { prs: [], pending: false, hasCached: false, stale: false };
   const parsedRemote = parseRemoteUrl(remoteUrl);
   if (parsedRemote?.kind !== 'github') return { prs: [], pending: false, hasCached: false, stale: false };
@@ -318,11 +336,13 @@ export async function listBranchPullRequestsState(
   let entry = branchPrCache.get(cacheKey);
   // When GitHub gave the pull requests returned (Date.now() ms), so a caller can tell them from a newer read of one.
   const seen = () => (entry?.value !== undefined && entry.seenAt !== undefined ? { seenAt: entry.seenAt } : {});
+  // GitHub was asked and did not answer, and nothing was read before: no pull request is known, which is not "none".
+  const failed = () => (entry?.failedAt !== undefined && entry.value === undefined ? { failed: true as const } : {});
   if (!options.refresh && entry && entry.value !== undefined && !entry.inFlight && entry.at > 0 && Date.now() - entry.at <= BRANCH_PR_TTL_MS && entry.failedAt === undefined) {
     return { prs: entry.value, pending: false, hasCached: true, stale: false, ...seen() };
   }
   if (!options.refresh && entry && !entry.inFlight && entry.failedAt !== undefined && Date.now() - entry.failedAt <= BRANCH_PR_FAILURE_RETRY_MS) {
-    return { prs: entry.value ?? [], pending: false, hasCached: entry.value !== undefined, stale: entry.value !== undefined, ...seen() };
+    return { prs: entry.value ?? [], pending: false, hasCached: entry.value !== undefined, stale: entry.value !== undefined, ...seen(), ...failed() };
   }
 
   if (
@@ -344,6 +364,7 @@ export async function listBranchPullRequestsState(
 
     // False when no GitHub answer stands behind the list (gh missing or signed out): it then carries no time.
     let askedGitHub = true;
+    const askedAt = Date.now();
     const fetchPromise = (async (): Promise<BranchPullRequest[]> => {
       const gh = await ghAvailable(Boolean(options.refresh));
       // A failed probe (signed out, gh gone) with PRs already known keeps them, stale, like a failed `pr list`; with none known it is just "no PRs".
@@ -370,8 +391,9 @@ export async function listBranchPullRequestsState(
     })()
       .then((prs) => {
         if (cacheGen === gen) {
-          targetEntry.at = Date.now();
-          targetEntry.seenAt = askedGitHub ? targetEntry.at : undefined;
+          // Asked before it was forgotten: kept, but the next read asks again.
+          targetEntry.at = (targetEntry.forgottenAt ?? 0) >= askedAt ? 0 : Date.now();
+          targetEntry.seenAt = askedGitHub ? askedAt : undefined;
           targetEntry.value = prs;
           targetEntry.failedAt = undefined;
         }
@@ -403,6 +425,7 @@ export async function listBranchPullRequestsState(
     hasCached: true,
     stale: entry!.failedAt !== undefined && entry!.value !== undefined,
     ...(prs === entry!.value ? seen() : {}),
+    ...failed(),
   });
   if (options.waitMs === undefined) {
     return settledResult(await inFlight);

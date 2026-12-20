@@ -732,6 +732,8 @@ export async function resolveRepoBranchContext(
   prsStale: boolean;
   /** When GitHub gave {@link sortedPrs} (ms); absent when none were read yet. */
   prsSeenAt?: number;
+  /** True when GitHub was asked and did not answer, with nothing read before. */
+  prsFailed?: true;
   hasCached: boolean;
   base: string | null;
 }> {
@@ -769,7 +771,7 @@ export async function resolveRepoBranchContext(
 
   const prState = branch && remoteUrl
     ? await listBranchPullRequestsState(repoPath, branch, remoteUrl, { refresh, waitMs: prWaitMs })
-    : { prs: [], pending: false, hasCached: false, stale: false, seenAt: undefined };
+    : { prs: [], pending: false, hasCached: false, stale: false, seenAt: undefined, failed: undefined };
   const sortedPrs = sortPullRequestsForDisplay(prState.prs);
   const prsPending = prState.pending;
   const hasCached = prState.hasCached;
@@ -807,7 +809,7 @@ export async function resolveRepoBranchContext(
     base = candidateBase && candidateBase !== branch ? candidateBase : null;
   }
 
-  return { branch, remoteName, remoteRepo, remoteKind, sortedPrs, prsPending, prsStale, ...(prState.seenAt !== undefined ? { prsSeenAt: prState.seenAt } : {}), hasCached, base };
+  return { branch, remoteName, remoteRepo, remoteKind, sortedPrs, prsPending, prsStale, ...(prState.seenAt !== undefined ? { prsSeenAt: prState.seenAt } : {}), ...(prState.failed ? { prsFailed: true as const } : {}), hasCached, base };
 }
 
 async function resolveCommitPullRequestsAndBase(

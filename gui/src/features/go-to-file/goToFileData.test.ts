@@ -8,10 +8,10 @@ const detail = (state: string, at: number) => ({
   repo: 'NexusFlow', number: 562, state, threads: [], at: time(at),
   files: [{ path: 'src/a.ts', additions: 3, deletions: 1 }],
 }) as unknown as PullRequestView;
-/** A list GitHub answered whole at `at`; without `at`, one it has not answered for this repository yet. */
-const list = (pullRequests: Array<{ state: string }>, at?: number) => ({
+/** A list GitHub answered at `at` (`whole` unless it was a full page); without `at`, one it has not answered yet. */
+const list = (pullRequests: Array<{ state: string }>, at?: number, whole = true) => ({
   pullRequests: pullRequests.map((p) => ({ repo: 'NexusFlow', number: 562, title: 't', url: 'u', ...p })), notes: [],
-  pending: at === undefined, seen: at === undefined ? [] : [{ repo: 'NexusFlow', at: time(at) }],
+  pending: at === undefined, seen: at === undefined ? [] : [{ repo: 'NexusFlow', at: time(at), whole }],
 }) as unknown as PullRequestList;
 
 /** Cached in the order given: what the app received last is not what GitHub answered last. */
@@ -46,6 +46,13 @@ describe('which cached pull request counts as open', () => {
   it('does not drop a pull request from a list GitHub has not answered for its repository', () => {
     for (const first of ['list', 'detail'] as const) {
       expect(cache(first, list([]), detail('OPEN', 1))).toEqual(['src/a.ts']);
+    }
+  });
+
+  it('takes a newer state from a full page of pull requests, but does not drop one the page left out', () => {
+    for (const first of ['list', 'detail'] as const) {
+      expect(cache(first, list([{ state: 'MERGED' }], 2, false), detail('OPEN', 1))).toEqual([]);
+      expect(cache(first, list([], 2, false), detail('OPEN', 1))).toEqual(['src/a.ts']);
     }
   });
 });

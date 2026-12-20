@@ -10,6 +10,7 @@ import {
   clearBranchPullRequestCache,
   fetchDefaultBranch,
   findMergedPullRequest,
+  forgetBranchPullRequests,
   listBranchPullRequests,
   listBranchPullRequestsState,
   parseBranchPullRequests,
@@ -387,5 +388,46 @@ if (args[0] === 'pr' && args[1] === 'list') {
     } finally {
       unsubscribe();
     }
+  });
+  it('asks GitHub again after a merge, even when a read asked before it was still on its way', async () => {
+    const prCallsLog = path.join(tmpBin, 'pr-calls.log');
+    const stateFile = path.join(tmpBin, 'pr-state.txt');
+    await fs.writeFile(stateFile, 'OPEN');
+    await writeGhNode(tmpBin, `const fs = require('node:fs');
+const args = process.argv.slice(2);
+if (args[0] === '--version') { console.log('gh version 2.40.0'); process.exit(0); }
+if (args[0] === 'auth') { process.exit(0); }
+if (args[0] === 'pr' && args[1] === 'list') {
+  fs.appendFileSync(${JSON.stringify(prCallsLog)}, 'x\\n');
+  const state = fs.readFileSync(${JSON.stringify(stateFile)}, 'utf8').trim();
+  setTimeout(() => { console.log(JSON.stringify([{ number: 10, title: 'T', state, url: 'https://github.com/acme/app/pull/10', baseRefName: 'main', headRefOid: 'aaaa111' }])); process.exit(0); }, 300);
+} else { process.exit(1); }
+`);
+    process.env.PATH = pathWith(tmpBin, originalPath);
+    resetMergeDetectionCache();
+    const before = listBranchPullRequestsState(tmpBin, 'feat/demo', 'https://github.com/acme/app.git');
+    await new Promise((r) => setTimeout(r, 100));
+    // The merge happens while that read is on its way.
+    await fs.writeFile(stateFile, 'MERGED');
+    forgetBranchPullRequests([tmpBin]);
+    expect((await before).prs[0]?.state).toBe('OPEN');
+    const after = await listBranchPullRequestsState(tmpBin, 'feat/demo', 'https://github.com/acme/app.git');
+    expect(after.prs[0]?.state).toBe('MERGED');
+    expect((await fs.readFile(prCallsLog, 'utf8')).trim().split('\n')).toHaveLength(2);
+  });
+
+  it('says GitHub did not answer when the first read of a branch fails, rather than "no pull requests"', async () => {
+    await writeGhNode(tmpBin, `const args = process.argv.slice(2);
+if (args[0] === '--version') { console.log('gh version 2.40.0'); process.exit(0); }
+if (args[0] === 'auth') { process.exit(0); }
+process.exit(1);
+`);
+    process.env.PATH = pathWith(tmpBin, originalPath);
+    resetMergeDetectionCache();
+    const first = await listBranchPullRequestsState(tmpBin, 'feat/demo', 'https://github.com/acme/app.git');
+    expect(first).toMatchObject({ prs: [], failed: true });
+    expect(first.seenAt).toBeUndefined();
+    // Still within the wait before asking again: the same.
+    expect(await listBranchPullRequestsState(tmpBin, 'feat/demo', 'https://github.com/acme/app.git')).toMatchObject({ prs: [], failed: true });
   });
 });

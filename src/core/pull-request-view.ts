@@ -12,7 +12,7 @@ import { detectGh } from '../utils/pr.js';
 import { resolveRepoBranchContext } from './whats-new.js';
 import { loadFeatureConfig } from './workspace.js';
 import { referenceRepoMessage, referenceRepoNames } from './edit-policy.js';
-import { clearBranchPullRequestCache, BRANCH_PR_LIST_LIMIT, type PullRequestState } from './merge-detection.js';
+import { forgetBranchPullRequests, BRANCH_PR_LIST_LIMIT, type PullRequestState } from './merge-detection.js';
 
 /** One pull request of a workspace repository's branch, for the list. */
 export interface PullRequestListItem {
@@ -35,10 +35,10 @@ export interface PullRequestList {
   /** True while `gh` is still answering for a repository: ask again shortly. */
   pending: boolean;
   /**
-   * The repositories whose list is a whole answer from GitHub, with when GitHub gave it (ISO). A pull request missing
-   * from such a list has left the branch; one missing from any other repository's list may only not be read yet.
+   * The repositories whose list GitHub gave, with when (ISO). Its states are as of then. `whole` when nothing was left
+   * out: a pull request missing from such a list has left the branch; one missing from any other may only be unread.
    */
-  seen: Array<{ repo: string; at: string }>;
+  seen: Array<{ repo: string; at: string; whole: boolean }>;
 }
 
 export type DiffLineKind = ' ' | '+' | '-';
@@ -449,7 +449,8 @@ export async function listPullRequests(workspacePath: string, options: { refresh
     if (ctx.remoteKind !== 'github') { notes.push({ repo: repo.name, note: 'Only GitHub pull requests show here for now.' }); continue; }
     for (const pr of ctx.sortedPrs) pullRequests.push({ repo: repo.name, number: pr.number, title: pr.title, state: pr.state, url: pr.url });
     // A full page may leave some out, so it is not the whole answer.
-    if (ctx.prsSeenAt !== undefined && ctx.sortedPrs.length < BRANCH_PR_LIST_LIMIT) seen.push({ repo: repo.name, at: new Date(ctx.prsSeenAt).toISOString() });
+    if (ctx.prsSeenAt !== undefined) seen.push({ repo: repo.name, at: new Date(ctx.prsSeenAt).toISOString(), whole: ctx.sortedPrs.length < BRANCH_PR_LIST_LIMIT });
+    if (ctx.prsFailed) { notes.push({ repo: repo.name, note: 'GitHub did not answer for its pull requests. Try again in a moment.' }); continue; }
     if (ctx.sortedPrs.length === 0 && !ctx.prsPending) notes.push({ repo: repo.name, note: ctx.branch ? `No pull request for ${ctx.branch} yet.` : 'It is not on a branch.' });
   }
   // gh answers nothing at all when it is missing or signed out: say that, rather than "no pull request yet".
@@ -576,7 +577,7 @@ export async function mergePullRequest(workspacePath: string, repoName: string, 
     .then(() => null, (error: unknown) => error);
   const after = await mergeFacts(repoPath, hostRepo, number, shown.base).catch(() => null);
   // The branch's pull requests read before this merge are out of date now: the next list asks GitHub again.
-  clearBranchPullRequestCache([repoPath]);
+  forgetBranchPullRequests([repoPath]);
   // Merged with the head that was shown: someone else merging newer commits is not this merge.
   if (after?.pullRequest?.state === 'MERGED' && after.pullRequest.headRefOid !== shown.headSha) {
     throw new PullRequestViewError(`#${number} was merged on GitHub with newer commits than the ones you saw, not from here. Look on GitHub.`, 502);

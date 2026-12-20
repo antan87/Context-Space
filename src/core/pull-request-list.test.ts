@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const branch = vi.hoisted(() => ({ prs: [] as unknown[], pending: false, kind: 'github' as string | null, seenAt: undefined as number | undefined }));
+const branch = vi.hoisted(() => ({ prs: [] as unknown[], pending: false, kind: 'github' as string | null, seenAt: undefined as number | undefined, failed: false }));
 const gh = vi.hoisted(() => ({ installed: true, authenticated: true }));
 const manifest = vi.hoisted(() => ({ broken: false }));
 const ghCalls = vi.hoisted(() => ({ answers: [] as Array<{ exitCode: number; stdout: string; stderr: string }> }));
@@ -21,13 +21,14 @@ vi.mock('./workspace.js', () => ({
 }));
 vi.mock('./merge-detection.js', async (original) => ({
   ...(await original<typeof import('./merge-detection.js')>()),
-  clearBranchPullRequestCache: (paths: string[]) => { feature.cleared.push(paths); },
+  forgetBranchPullRequests: (paths: string[]) => { feature.cleared.push(paths); },
 }));
 vi.mock('./whats-new.js', () => ({
   resolveRepoBranchContext: async () => ({
     branch: 'feat/x', remoteName: 'origin', remoteRepo: branch.kind ? 'o/r' : null, remoteKind: branch.kind,
     sortedPrs: branch.prs, prsPending: branch.pending, prsStale: false, hasCached: false, base: 'main',
     ...(branch.seenAt !== undefined ? { prsSeenAt: branch.seenAt } : {}),
+    ...(branch.failed ? { prsFailed: true } : {}),
   }),
 }));
 vi.mock('../utils/pr.js', () => ({ detectGh: async () => ({ ...gh }) }));
@@ -36,7 +37,7 @@ const { listPullRequests, mergePullRequest, PullRequestViewError } = await impor
 
 describe('listPullRequests', () => {
   beforeEach(() => {
-    Object.assign(branch, { prs: [], pending: false, kind: 'github', seenAt: undefined });
+    Object.assign(branch, { prs: [], pending: false, kind: 'github', seenAt: undefined, failed: false });
     Object.assign(gh, { installed: true, authenticated: true });
     manifest.broken = false;
     ghCalls.answers = [];
@@ -104,9 +105,14 @@ describe('listPullRequests', () => {
   it('does not count a full page of pull requests as the whole answer', async () => {
     branch.seenAt = Date.now();
     branch.prs = Array.from({ length: 50 }, (_, i) => ({ number: i + 1, title: 't', state: 'CLOSED', url: 'u' }));
-    expect((await listPullRequests('/ws')).seen).toEqual([]);
+    expect((await listPullRequests('/ws')).seen).toEqual([expect.objectContaining({ repo: 'NexusFlow', whole: false })]);
     branch.prs = branch.prs.slice(1);
-    expect((await listPullRequests('/ws')).seen).toHaveLength(1);
+    expect((await listPullRequests('/ws')).seen).toEqual([expect.objectContaining({ repo: 'NexusFlow', whole: true })]);
+  });
+
+  it('says GitHub did not answer, not that there is no pull request yet', async () => {
+    branch.failed = true;
+    expect((await listPullRequests('/ws')).notes).toEqual([{ repo: 'NexusFlow', note: 'GitHub did not answer for its pull requests. Try again in a moment.' }]);
   });
 
   it('says so when the pull request was retargeted just before it merged', async () => {
@@ -130,7 +136,7 @@ describe('listPullRequests', () => {
     branch.seenAt = Date.parse('2026-12-20T13:00:00Z');
     expect(await listPullRequests('/ws')).toEqual({
       pullRequests: [{ repo: 'NexusFlow', number: 562, title: 'Answer page', state: 'OPEN', url: 'u' }], notes: [], pending: false,
-      seen: [{ repo: 'NexusFlow', at: '2026-12-20T13:00:00.000Z' }],
+      seen: [{ repo: 'NexusFlow', at: '2026-12-20T13:00:00.000Z', whole: true }],
     });
   });
 

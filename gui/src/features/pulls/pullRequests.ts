@@ -12,8 +12,8 @@ export interface PullRequestList {
   pullRequests: PullRequestListItem[];
   notes: Array<{ repo: string; note: string }>;
   pending: boolean;
-  /** The repositories whose list is a whole answer from GitHub, with when GitHub gave it (ISO). */
-  seen?: Array<{ repo: string; at: string }>;
+  /** The repositories whose list GitHub gave, with when (ISO); `whole` when it left none out. */
+  seen?: Array<{ repo: string; at: string; whole: boolean }>;
 }
 
 export interface DiffLine { kind: ' ' | '+' | '-'; text: string; old?: number; new?: number }
