@@ -175,6 +175,8 @@ export function clearBranchPullRequestCache(repoPaths?: string[]): void {
  */
 export function forgetBranchPullRequests(repoPaths: string[]): void {
   const now = Date.now();
+  // gh's sign-in may have changed too (a merge just worked): ask again rather than trust a remembered "signed out".
+  ghStatus = null;
   const prefixes = repoPaths.map((p) => `${p}\0`);
   for (const [key, entry] of branchPrCache.entries()) {
     if (prefixes.some((prefix) => key.startsWith(prefix))) {
@@ -293,8 +295,9 @@ export function parseBranchPullRequests(stdout: string): BranchPullRequest[] {
   return prs;
 }
 
-async function runGhPrList(repoPath: string, args: string[]): Promise<string | null> {
+async function runGhPrList(repoPath: string, args: string[], onAsk?: () => void): Promise<string | null> {
   return withGhPrListSlot(async () => {
+    onAsk?.();
     const result = await execa('gh', ['pr', 'list', ...args], {
       cwd: repoPath,
       reject: false,
@@ -337,7 +340,8 @@ export async function listBranchPullRequestsState(
   // When GitHub gave the pull requests returned (Date.now() ms), so a caller can tell them from a newer read of one.
   const seen = () => (entry?.value !== undefined && entry.seenAt !== undefined ? { seenAt: entry.seenAt } : {});
   // GitHub was asked and did not answer, and nothing was read before: no pull request is known, which is not "none".
-  const failed = () => (entry?.failedAt !== undefined && entry.value === undefined ? { failed: true as const } : {});
+  // (A list kept with no time, made while gh was missing or signed out, is not an answer either.)
+  const failed = () => (entry?.failedAt !== undefined && (entry.value === undefined || entry.seenAt === undefined) ? { failed: true as const } : {});
   if (!options.refresh && entry && entry.value !== undefined && !entry.inFlight && entry.at > 0 && Date.now() - entry.at <= BRANCH_PR_TTL_MS && entry.failedAt === undefined) {
     return { prs: entry.value, pending: false, hasCached: true, stale: false, ...seen() };
   }
@@ -364,7 +368,8 @@ export async function listBranchPullRequestsState(
 
     // False when no GitHub answer stands behind the list (gh missing or signed out): it then carries no time.
     let askedGitHub = true;
-    const askedAt = Date.now();
+    // When `gh pr list` itself starts (after the probe and any wait for a slot), set just before it runs.
+    let askedAt = Date.now();
     const fetchPromise = (async (): Promise<BranchPullRequest[]> => {
       const gh = await ghAvailable(Boolean(options.refresh));
       // A failed probe (signed out, gh gone) with PRs already known keeps them, stale, like a failed `pr list`; with none known it is just "no PRs".
@@ -384,7 +389,7 @@ export async function listBranchPullRequestsState(
         'number,title,state,url,baseRefName,headRefOid,mergeCommit',
         '--limit',
         String(BRANCH_PR_LIST_LIMIT),
-      ]);
+      ], () => { askedAt = Date.now(); });
       // A failed gh keeps the last good result (stale) rather than replacing it with an empty one.
       if (stdout === null) throw new GhPrListFailed();
       return parseBranchPullRequests(stdout);

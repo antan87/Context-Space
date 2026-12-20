@@ -15,9 +15,13 @@ vi.mock('../utils/multi-git.js', () => ({
     return [{ name: 'NexusFlow', path: '/ws/NexusFlow' }];
   },
 }));
-const feature = vi.hoisted(() => ({ mode: 'worktree' as 'worktree' | 'in-place' | null, cleared: [] as string[][] }));
+const feature = vi.hoisted(() => ({ mode: 'worktree' as 'worktree' | 'in-place' | null, cleared: [] as string[][], archiveAfterReads: Infinity }));
 vi.mock('./workspace.js', () => ({
-  loadFeatureConfig: async () => (feature.mode ? { name: 'w', branchName: 'feat/x', repos: ['/src/NexusFlow'], mode: feature.mode } : null),
+  loadFeatureConfig: async () => {
+    if (!feature.mode) return null;
+    const archived = feature.archiveAfterReads-- <= 0;
+    return { name: 'w', branchName: 'feat/x', repos: ['/src/NexusFlow'], mode: feature.mode, ...(archived ? { archivedAt: '2026-12-20T17:00:00Z' } : {}) };
+  },
 }));
 vi.mock('./merge-detection.js', async (original) => ({
   ...(await original<typeof import('./merge-detection.js')>()),
@@ -43,6 +47,7 @@ describe('listPullRequests', () => {
     ghCalls.answers = [];
     feature.mode = 'worktree';
     feature.cleared = [];
+    feature.archiveAfterReads = Infinity;
   });
 
   it('fails when the workspace’s repositories cannot be read, rather than saying there is no pull request', async () => {
@@ -90,6 +95,16 @@ describe('listPullRequests', () => {
     await expect(mergePullRequest('/ws', 'NexusFlow', 562, shown, 'merge')).rejects.toThrow('"NexusFlow" is a read-only reference');
     feature.mode = null;
     await expect(mergePullRequest('/ws', 'NexusFlow', 562, shown, 'merge')).rejects.toThrow('Nothing is merged from here');
+    expect(ghCalls.answers).toEqual([]);
+  });
+
+  it('merges nothing when the work is archived while GitHub is being asked', async () => {
+    const headSha = 'a'.repeat(40);
+    const pr = { state: 'OPEN', headRefName: 'feat/x', headRefOid: headSha, baseRefName: 'main', isCrossRepository: false, headRepository: { nameWithOwner: 'o/r' } };
+    ghCalls.answers = [{ exitCode: 0, stdout: JSON.stringify({ data: { repository: { mergeQueue: null, pullRequest: pr } } }), stderr: '' }];
+    feature.archiveAfterReads = 1;
+    await expect(mergePullRequest('/ws', 'NexusFlow', 562, { hostRepo: 'o/r', base: 'main', headSha }, 'merge')).rejects.toThrow('This work is archived');
+    // Only the facts were asked for: no `gh pr merge`.
     expect(ghCalls.answers).toEqual([]);
   });
 

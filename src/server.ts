@@ -558,7 +558,7 @@ app.use('/api/*', async (c, next) => {
 // operations refuse them too, so CLI and MCP callers get the same answer.
 const ARCHIVE_REFUSED_ACTIONS = new Set([
   'launch', 'terminal', 'stream', 'resume', 'sync', 'commit', 'push', 'finish', 'isolate', 'repo',
-  'verify', 'migrate', 'update-spec', 'domain-packs', 'services', 'orchestrators', 'changes',
+  'verify', 'migrate', 'update-spec', 'domain-packs', 'services', 'orchestrators', 'changes', 'pull-requests',
 ]);
 
 /** The workspace action a mutating request targets, when archive must refuse it. */

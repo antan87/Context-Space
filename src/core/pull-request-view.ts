@@ -463,9 +463,11 @@ export async function listPullRequests(workspacePath: string, options: { refresh
 }
 
 /** One pull request with its files, diff, comments and checks. */
-export async function readPullRequest(workspacePath: string, repoName: string, number: number, now = new Date()): Promise<PullRequestView> {
+export async function readPullRequest(workspacePath: string, repoName: string, number: number, now?: Date): Promise<PullRequestView> {
   const { path: repoPath, hostRepo, editable } = await githubRepo(workspacePath, repoName);
   const [owner, name] = hostRepo.split('/');
+  // The detail's time is when GitHub is asked, so it compares fairly with a list's (see listPullRequests' `seen`).
+  const askedAt = now ?? new Date();
   const answer = await (
     // owner and repo stay strings (-f): -F would turn a name such as 2048 into a number. n is an Int (-F).
     gh(['api', 'graphql', '-f', `owner=${owner}`, '-f', `repo=${name}`, '-F', `n=${number}`, '-f', `query=${PR_QUERY}`], repoPath)
@@ -479,7 +481,7 @@ export async function readPullRequest(workspacePath: string, repoName: string, n
   const pr = repository?.pullRequest;
   if (!pr) throw new PullRequestViewError(`${hostRepo} has no pull request #${number}.`, 404);
   const diffText = await diffAt(repoPath, hostRepo, number, pr.baseRefName, pr.headRefOid, pr.state === 'OPEN');
-  return { ...toPullRequestView(repoName, hostRepo, pr, parseUnifiedDiff(diffText), now, repository), editable };
+  return { ...toPullRequestView(repoName, hostRepo, pr, parseUnifiedDiff(diffText), askedAt, repository), editable };
 }
 
 /**
@@ -572,6 +574,10 @@ export async function mergePullRequest(workspacePath: string, repoName: string, 
   if (!editable) throw new PullRequestViewError(`Nothing is merged from here: ${referenceRepoMessage(repoName)}`);
   const refusal = mergeRefusal(number, branch, hostRepo, shown, await mergeFacts(repoPath, hostRepo, number, shown.base));
   if (refusal) throw new PullRequestViewError(refusal);
+  // Archived while GitHub was being asked: still nothing is merged from it. A manifest that cannot be read stops it too.
+  const latest = await loadFeatureConfig(workspacePath).catch(() => null);
+  if (!latest) throw new PullRequestViewError('This work’s settings could not be read just now, so nothing was merged. Try again.');
+  if (latest.archivedAt) throw new PullRequestViewError('This work is archived, so nothing is merged from it.');
   // A failed or timed-out merge may still have reached GitHub, so GitHub is asked afterwards either way.
   const mergeError = await gh(['pr', 'merge', String(number), '--repo', hostRepo, `--${method}`, '--match-head-commit', shown.headSha], repoPath, 'GitHub did not merge it')
     .then(() => null, (error: unknown) => error);
