@@ -276,6 +276,24 @@ export function useCodeWindowOpen(workspace: string): boolean {
   return useSyncExternalStore((listener) => { openListeners.add(listener); return () => { openListeners.delete(listener); }; }, () => openWindows.has(workspace), () => false);
 }
 
+const codeWindowFiles = new Map<string, RepoFile>();
+const codeFileListeners = new Set<() => void>();
+/** Tracks the file currently open in a workspace's Code window, so Go to file (`:N`) knows which file to jump in. */
+export function setCodeWindowFile(workspace: string, file: RepoFile | null): void {
+  const prev = codeWindowFiles.get(workspace) ?? null;
+  if (prev?.repoName === file?.repoName && prev?.repoPath === file?.repoPath && prev?.file === file?.file) return;
+  if (file) codeWindowFiles.set(workspace, { repoName: file.repoName, repoPath: file.repoPath, file: file.file });
+  else codeWindowFiles.delete(workspace);
+  for (const listener of codeFileListeners) listener();
+}
+export function useCodeWindowFile(workspace: string): RepoFile | null {
+  return useSyncExternalStore(
+    (listener) => { codeFileListeners.add(listener); return () => { codeFileListeners.delete(listener); }; },
+    () => codeWindowFiles.get(workspace) ?? null,
+    () => null,
+  );
+}
+
 export function useCodeWindowRequest(workspace: string): OpenRequest<CodeWindowRequest> | null {
   return useSyncExternalStore(codeWindowRequests.subscribe, () => codeWindowRequests.get(workspace), () => null);
 }

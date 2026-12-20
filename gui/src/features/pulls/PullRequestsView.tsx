@@ -4,7 +4,7 @@
  * where the person looks in when they want to, without opening GitHub.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Check, ChevronDown, ChevronUp, CircleCheck, CircleDashed, CircleDot, CircleMinus, CircleX, ExternalLink, GitMerge, History, MessageSquare, MessageSquareDot, MessageSquareShare, RefreshCw, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronUp, CircleCheck, CircleDashed, CircleDot, CircleMinus, CircleX, ExternalLink, GitMerge, History, MessageSquare, MessageSquareDot, MessageSquareShare, RefreshCw, Search, X } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { ChatMarkdown } from '../../components/ChatMarkdown.js';
 import { IconButton, Spinner } from '../../design/index.js';
@@ -29,14 +29,51 @@ const prKey = (pr: Pick<PullRequestListItem, 'repo' | 'number'>) => `${pr.repo}#
 /** Puts text into the chat's draft and shows the chat. */
 type Ask = (text: string) => void;
 
+/** Summary of the pull request currently shown in PullRequestsView, for Go to file (Ctrl+P). */
+export interface ShownPullRequest {
+  repo: string;
+  number: number;
+  files: string[];
+  currentFile: string | null;
+}
+
+/** External request from Go to file (Ctrl+P) to show a file (and optional line) in the Code tab. */
+export interface PullRequestJump {
+  path: string;
+  line?: number;
+  seq: number;
+}
+
 /** `canMerge` is false for archived work: nothing is merged from it. */
-export function PullRequestsView({ workspaceId, active, onAsk, canMerge = true }: { workspaceId: string; active: boolean; onAsk?: Ask; canMerge?: boolean }) {
+export function PullRequestsView({
+  workspaceId,
+  active,
+  onAsk,
+  canMerge = true,
+  onOpenGoToFile,
+  onShownPrChange,
+  jump,
+}: {
+  workspaceId: string;
+  active: boolean;
+  onAsk?: Ask;
+  canMerge?: boolean;
+  onOpenGoToFile?: () => void;
+  onShownPrChange?: (shown: ShownPullRequest | null) => void;
+  jump?: PullRequestJump | null;
+}) {
   const list = usePullRequests(workspaceId, active);
   const queryClient = useQueryClient();
   const [chosen, setChosen] = useState<string | null>(null);
   const prs = list.data?.pullRequests ?? [];
   const current = prs.find((p) => prKey(p) === chosen) ?? prs[0] ?? null;
   const view = usePullRequest(workspaceId, current, active);
+
+  // Clear shown PR when none is displayed or when this view unmounts.
+  useEffect(() => {
+    if (!current || !view.data) onShownPrChange?.(null);
+  }, [current, view.data, onShownPrChange]);
+  useEffect(() => () => { onShownPrChange?.(null); }, [onShownPrChange]);
 
   // An explicit Read again asks GitHub, past the server's few minutes of cache.
   const refresh = () => readPullRequestsAgain(queryClient, workspaceId);
@@ -68,7 +105,7 @@ export function PullRequestsView({ workspaceId, active, onAsk, canMerge = true }
       )}
       {view.isPending ? <Loading text={`Reading #${current.number} from GitHub`} />
         : view.isError ? <Problem text={view.error.message} onRetry={() => void view.refetch()} />
-          : <PullRequest workspaceId={workspaceId} pr={view.data} refreshing={view.isFetching} onRefresh={() => { refresh(); void view.refetch(); }} onAsk={onAsk} canMerge={canMerge} />}
+          : <PullRequest workspaceId={workspaceId} pr={view.data} refreshing={view.isFetching} onRefresh={() => { refresh(); void view.refetch(); }} onAsk={onAsk} canMerge={canMerge} onOpenGoToFile={onOpenGoToFile} onShownPrChange={onShownPrChange} jump={jump} />}
     </div>
   );
 }
@@ -86,16 +123,44 @@ function Problem({ text, onRetry }: { text: string; onRetry: () => void }) {
   );
 }
 
-function PullRequest({ workspaceId, pr, refreshing, onRefresh, onAsk, canMerge }: { workspaceId: string; pr: PullRequestView; refreshing: boolean; onRefresh: () => void; onAsk?: Ask; canMerge: boolean }) {
+function PullRequest({ workspaceId, pr, refreshing, onRefresh, onAsk, canMerge, onOpenGoToFile, onShownPrChange, jump }: {
+  workspaceId: string;
+  pr: PullRequestView;
+  refreshing: boolean;
+  onRefresh: () => void;
+  onAsk?: Ask;
+  canMerge: boolean;
+  onOpenGoToFile?: () => void;
+  onShownPrChange?: (shown: ShownPullRequest | null) => void;
+  jump?: PullRequestJump | null;
+}) {
   const [tab, setTab] = useState<Tab>('code');
   const [file, setFile] = useState<string | null>(null);
   const [spot, setSpot] = useState<Spot>(null);
+  const [jumpSeq, setJumpSeq] = useState(0);
+  const handledJumpRef = useRef(0);
   const counts = countChecks(pr.checks);
   const open = openThreads(pr);
   const commentCount = pr.threads.length + pr.reviews.length;
 
   // Another pull request starts at its first file.
-  useEffect(() => { setFile(null); setSpot(null); }, [pr.repo, pr.number]);
+  useEffect(() => { setFile(null); setSpot(null); setJumpSeq(0); }, [pr.repo, pr.number]);
+
+  // Apply external Go to file jump into this PR's Code tab.
+  useEffect(() => {
+    if (!jump || jump.seq === handledJumpRef.current) return;
+    handledJumpRef.current = jump.seq;
+    setTab('code');
+    setFile(jump.path);
+    setSpot(jump.line ? { line: jump.line, side: 'RIGHT' } : null);
+    setJumpSeq(jump.seq);
+  }, [jump]);
+
+  const currentFilePath = (pr.files.find((f) => f.path === file) ?? pr.files[0])?.path ?? null;
+  const prFilePaths = useMemo(() => pr.files.map((f) => f.path), [pr.files]);
+  useEffect(() => {
+    onShownPrChange?.({ repo: pr.repo, number: pr.number, files: prFilePaths, currentFile: currentFilePath });
+  }, [onShownPrChange, pr.repo, pr.number, prFilePaths, currentFilePath]);
 
   const goTo: GoTo = (path, at) => {
     setTab('code');
@@ -135,7 +200,7 @@ function PullRequest({ workspaceId, pr, refreshing, onRefresh, onAsk, canMerge }
         ))}
       </div>
       <div role="tabpanel" id={`pr-panel-${tab}`} aria-labelledby={`pr-tab-${tab}`}>
-        {tab === 'code' && <Code pr={pr} file={file} spot={spot} onFile={(p) => { setFile(p); setSpot(null); }} onAsk={onAsk} />}
+        {tab === 'code' && <Code pr={pr} file={file} spot={spot} jumpSeq={jumpSeq} onFile={(p) => { setFile(p); setSpot(null); setJumpSeq(0); }} onAsk={onAsk} onOpenGoToFile={onOpenGoToFile} />}
         {tab === 'comments' && <Comments pr={pr} onGoTo={goTo} onAsk={onAsk} />}
         {tab === 'checks' && <Checks checks={pr.checks} more={pr.checksMore} />}
       </div>
@@ -201,7 +266,7 @@ function MergeNow({ workspaceId, pr }: { workspaceId: string; pr: PullRequestVie
   );
 }
 
-function Code({ pr, file, spot, onFile, onAsk }: { pr: PullRequestView; file: string | null; spot: Spot; onFile: (path: string) => void; onAsk?: Ask }) {
+function Code({ pr, file, spot, jumpSeq, onFile, onAsk, onOpenGoToFile }: { pr: PullRequestView; file: string | null; spot: Spot; jumpSeq: number; onFile: (path: string) => void; onAsk?: Ask; onOpenGoToFile?: () => void }) {
   const listed = pr.files.find((f) => f.path === file);
   // A comment can be on a file past the first 100 that GitHub lists: say so, with the comment, rather than show another file.
   const unlisted = file !== null && !listed;
@@ -215,23 +280,30 @@ function Code({ pr, file, spot, onFile, onAsk }: { pr: PullRequestView; file: st
   return (
     <div className="@container">
     <div className="grid gap-3 @2xl:grid-cols-[minmax(10rem,14rem)_minmax(0,1fr)]">
-      <ul aria-label="Files" className="space-y-0.5 @2xl:max-h-[70vh] @2xl:overflow-y-auto">
-        {pr.files.map((f) => {
-          const n = comments.get(f.path) ?? 0;
-          return (
-            <li key={f.path}>
-              <button type="button" aria-current={f.path === shown.path ? 'true' : undefined} title={f.path}
-                className={cn('flex min-h-7 w-full items-center gap-2 rounded-md px-2 text-left text-xs', f.path === shown.path ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-accent/60 hover:text-foreground')}
-                onClick={() => onFile(f.path)}>
-                <span className="min-w-0 flex-1 truncate">{fileName(f.path)}</span>
-                <span className="shrink-0 font-mono"><span className="text-success-foreground">+{f.additions}</span> <span className="text-destructive">−{f.deletions}</span></span>
-                {n > 0 && <span className="inline-flex shrink-0 items-center gap-0.5" aria-label={plural(n, 'comment')}><MessageSquare className="size-3" aria-hidden="true" />{n}</span>}
-              </button>
-            </li>
-          );
-        })}
-        {pr.filesMore > 0 && <li className="px-2 text-xs text-muted-foreground">and {pr.filesMore} more on GitHub</li>}
-      </ul>
+      <div className="space-y-1 @2xl:max-h-[70vh] @2xl:overflow-y-auto">
+        {onOpenGoToFile && (
+          <div className="flex items-center justify-end px-1">
+            <IconButton label="Go to file (Ctrl+P)" icon={<Search />} onClick={onOpenGoToFile} />
+          </div>
+        )}
+        <ul aria-label="Files" className="space-y-0.5">
+          {pr.files.map((f) => {
+            const n = comments.get(f.path) ?? 0;
+            return (
+              <li key={f.path}>
+                <button type="button" aria-current={f.path === shown.path ? 'true' : undefined} title={f.path}
+                  className={cn('flex min-h-7 w-full items-center gap-2 rounded-md px-2 text-left text-xs', f.path === shown.path ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-accent/60 hover:text-foreground')}
+                  onClick={() => onFile(f.path)}>
+                  <span className="min-w-0 flex-1 truncate">{fileName(f.path)}</span>
+                  <span className="shrink-0 font-mono"><span className="text-success-foreground">+{f.additions}</span> <span className="text-destructive">−{f.deletions}</span></span>
+                  {n > 0 && <span className="inline-flex shrink-0 items-center gap-0.5" aria-label={plural(n, 'comment')}><MessageSquare className="size-3" aria-hidden="true" />{n}</span>}
+                </button>
+              </li>
+            );
+          })}
+          {pr.filesMore > 0 && <li className="px-2 text-xs text-muted-foreground">and {pr.filesMore} more on GitHub</li>}
+        </ul>
+      </div>
       {unlisted ? (
         <section aria-label={file} className="min-w-0 space-y-2">
           <p className="text-xs"><b className="font-medium text-foreground">{fileName(file)}</b> <span className="text-muted-foreground">{file}</span></p>
@@ -239,7 +311,7 @@ function Code({ pr, file, spot, onFile, onAsk }: { pr: PullRequestView; file: st
           {pr.threads.filter((t) => t.path === file).map((t, i) => <Thread key={i} thread={t} onAsk={onAsk && (() => onAsk(askAboutText(pr, t)))} />)}
           <a href={`${pr.url}/files`} target="_blank" rel="noreferrer" className="inline-flex min-h-6 items-center gap-1 text-xs text-primary underline-offset-4 hover:underline">The files on GitHub <ExternalLink className="size-3" aria-hidden="true" /></a>
         </section>
-      ) : <FileDiff key={shown.path} file={shown} threads={pr.threads.filter((t) => t.path === shown.path)} spot={spot} ask={onAsk && ((t) => onAsk(askAboutText(pr, t)))} />}
+      ) : <FileDiff key={shown.path} file={shown} threads={pr.threads.filter((t) => t.path === shown.path)} spot={spot} jumpSeq={jumpSeq} ask={onAsk && ((t) => onAsk(askAboutText(pr, t)))} />}
     </div>
     </div>
   );
@@ -247,12 +319,20 @@ function Code({ pr, file, spot, onFile, onAsk }: { pr: PullRequestView; file: st
 
 const onLine = (l: DiffLine, side: 'LEFT' | 'RIGHT', line: number) => side === 'LEFT' ? l.kind !== '+' && l.old === line : l.kind !== '-' && l.new === line;
 
-function FileDiff({ file, threads, spot, ask }: { file: PullRequestFile; threads: PullRequestThread[]; spot: Spot; ask?: (thread: PullRequestThread) => void }) {
+function FileDiff({ file, threads, spot, jumpSeq, ask }: { file: PullRequestFile; threads: PullRequestThread[]; spot: Spot; jumpSeq: number; ask?: (thread: PullRequestThread) => void }) {
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (spot === null) return;
-    box.current?.querySelector(`[data-${spot.side === 'LEFT' ? 'old' : 'new'}-line="${spot.line}"]`)?.scrollIntoView({ block: 'center' });
-  }, [spot]);
+    if (spot !== null) {
+      const target = box.current?.querySelector(`[data-${spot.side === 'LEFT' ? 'old' : 'new'}-line="${spot.line}"]`);
+      target?.scrollIntoView({ block: 'center' });
+      if (jumpSeq > 0) box.current?.focus({ preventScroll: true });
+      return;
+    }
+    if (jumpSeq > 0) {
+      box.current?.scrollIntoView({ block: 'start' });
+      box.current?.focus({ preventScroll: true });
+    }
+  }, [spot, jumpSeq]);
   const at = (l: DiffLine) => threads.filter((t) => t.line !== null && onLine(l, t.side, t.line));
   const drawn = new Set<PullRequestThread>();
   const diff = file.diff;
@@ -260,7 +340,7 @@ function FileDiff({ file, threads, spot, ask }: { file: PullRequestFile; threads
   for (const l of lines) for (const t of at(l)) drawn.add(t);
   const elsewhere = threads.filter((t) => !drawn.has(t));
   return (
-    <section ref={box} aria-label={file.path} className="min-w-0 space-y-2">
+    <section ref={box} tabIndex={-1} aria-label={file.path} className="min-w-0 space-y-2 outline-none">
       <p className="text-xs"><b className="font-medium text-foreground">{fileName(file.path)}</b> <span className="text-muted-foreground">{file.path}</span>
         {diff?.from && <span className="text-muted-foreground"> · renamed from {diff.from}</span>}</p>
       {elsewhere.length > 0 && (

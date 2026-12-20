@@ -114,7 +114,8 @@ import { useElementWidth } from '../lib/useElementWidth.js';
 import { WorkspaceTabs } from '../features/workspace-home/WorkspaceTabs.js';
 import { useRunningTerminals } from '../features/chat/useRunningTerminals.js';
 import { WorkspaceSkillsTab } from '../features/skills/WorkspaceSkillsTab.js';
-import { PullRequestsView } from '../features/pulls/PullRequestsView.js';
+import { PullRequestsView, type PullRequestJump, type ShownPullRequest } from '../features/pulls/PullRequestsView.js';
+import { GoToFileDialog, type GoToFileChoice, type GoToFileEntry } from '../features/go-to-file/index.js';
 import { ChatMarkdown } from '../components/ChatMarkdown.js';
 import { CodeWindowSlot } from '../features/changes/CodeWindowSlot.js';
 import { WorkspaceSummary } from '../features/overview/WorkspaceSummary.js';
@@ -122,7 +123,7 @@ import { summaryRepositories, summarySource } from '../features/overview/workspa
 import { useRepoChanges } from '../features/changes/useRepoChanges.js';
 import { workspaceTitle } from '../features/overview/workspaceTitle.js';
 import type { WorktreeTitleOverride } from '../features/worktrees/worktreeStore.js';
-import { boardOverviewRequests, openBoardStep, reopenParkedCodeWindow, showBoardOverview, useCodeWindowOpen, useCodeWindowParked } from '../features/workspace-shell/openRequests.js';
+import { boardOverviewRequests, openBoardStep, openCodeWindow, reopenParkedCodeWindow, showBoardOverview, useCodeWindowFile, useCodeWindowOpen, useCodeWindowParked } from '../features/workspace-shell/openRequests.js';
 import type { CommitStepLink } from '../features/board/commitContext.js';
 
 type SubTab = WorkspaceSection;
@@ -273,7 +274,51 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
   const repositoryQuery = useWorkspaceRepositories(selected?.branchName ?? null);
   const liveRepositories = repositoryQuery.data;
   const codeOpen = useCodeWindowOpen(selectedBranch ?? '');
+  const codeWindowFile = useCodeWindowFile(selectedBranch ?? '');
   const reviewParked = useCodeWindowParked(selectedBranch ?? '');
+  const [goToFileOpenSeq, setGoToFileOpenSeq] = useState(0);
+  const [shownPr, setShownPr] = useState<ShownPullRequest | null>(null);
+  const [lastPrFile, setLastPrFile] = useState<GoToFileEntry | null>(null);
+  const [prJump, setPrJump] = useState<PullRequestJump | null>(null);
+
+  // Reset PR view tracking when switching workspaces so state stays scoped per workspace.
+  useEffect(() => {
+    setShownPr(null);
+    setLastPrFile(null);
+    setPrJump(null);
+  }, [selectedBranch]);
+
+  const handleShownPrChange = useCallback((next: ShownPullRequest | null) => {
+    setShownPr(next);
+    if (next?.currentFile) setLastPrFile({ repo: next.repo, path: next.currentFile });
+  }, []);
+
+  const openGoToFile = useCallback(() => {
+    setGoToFileOpenSeq((seq) => seq + 1);
+  }, []);
+
+  const goToFileOpenTarget: GoToFileEntry | null = codeOpen && codeWindowFile
+    ? { repo: codeWindowFile.repoName, path: codeWindowFile.file }
+    : subTab === 'pulls' && shownPr?.currentFile
+      ? { repo: shownPr.repo, path: shownPr.currentFile }
+      : codeWindowFile
+        ? { repo: codeWindowFile.repoName, path: codeWindowFile.file }
+        : lastPrFile;
+
+  const handleGoToFileChoose = useCallback((choice: GoToFileChoice) => {
+    if (!selected) return;
+    if (subTab === 'pulls' && !codeOpen && shownPr && shownPr.repo === choice.repo && shownPr.files.includes(choice.path)) {
+      setPrJump((prev) => ({ path: choice.path, line: choice.line, seq: (prev?.seq ?? 0) + 1 }));
+      return;
+    }
+    const repoPath = liveRepositories?.find((r) => r.name === choice.repo)?.path
+      ?? selected.repos.find((p) => repoName(p) === choice.repo)
+      ?? '';
+    openCodeWindow(selected.branchName, {
+      file: { repoName: choice.repo, repoPath, file: choice.path, line: choice.line },
+      opener: choice.opener,
+    });
+  }, [selected, subTab, codeOpen, shownPr, liveRepositories]);
   const reviewPlacement = reviewChatPlacement(roomBeside, layout.hidden);
   // Review beside the chat while it is open and there is room; otherwise it has the page to itself.
   const reviewBeside = codeOpen && !archived && reviewPlacement === 'beside';
@@ -1374,7 +1419,18 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
                 </section>
               )}
               {subTab === 'skills' && <WorkspaceSkillsTab ws={selected} showToast={showToast} />}
-              {subTab === 'pulls' && <PullRequestsView key={selected.branchName} workspaceId={selected.branchName} active onAsk={archived ? undefined : (text) => void askInChat(text)} canMerge={!archived} />}
+              {subTab === 'pulls' && (
+                <PullRequestsView
+                  key={selected.branchName}
+                  workspaceId={selected.branchName}
+                  active
+                  onAsk={archived ? undefined : (text) => void askInChat(text)}
+                  canMerge={!archived}
+                  onOpenGoToFile={archived ? undefined : openGoToFile}
+                  onShownPrChange={handleShownPrChange}
+                  jump={prJump}
+                />
+              )}
           </div>
         </div>
           </div>
@@ -1408,6 +1464,14 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
           <div className="flex w-full flex-1 min-h-0 min-w-0 flex-col">
             {renderInspector()}
           </div>
+          {/* Archived work has returned its worktrees: there are no files to go to. */}
+          {!archived && <GoToFileDialog
+            key={selected.branchName}
+            workspaceId={selected.branchName}
+            openRequestSeq={goToFileOpenSeq}
+            openFileTarget={goToFileOpenTarget}
+            onChoose={handleGoToFileChoose}
+          />}
         </div>
       )}
 
