@@ -208,6 +208,17 @@ export function parseUnifiedDiff(text: string, limits: { file?: number; total?: 
   return files;
 }
 
+/** Removes every match, again and again, so that taking one out cannot join the text around it into another. */
+function removeUntilStable(text: string, pattern: RegExp): string {
+  let before: string;
+  let after = text;
+  do {
+    before = after;
+    after = before.replace(pattern, '');
+  } while (after !== before);
+  return after;
+}
+
 /** Folded sections bots add for other machines, not for the person reading. */
 const MACHINE_SECTION = /prompt for (all review comments with )?ai agents|prompt to fix|review info|run configuration|commits|files selected|files ignored|learnings|additional context used|tools/i;
 
@@ -216,13 +227,13 @@ const MACHINE_SECTION = /prompt for (all review comments with )?ai agents|prompt
  * (those written for an AI agent, or the bot's own settings, go entirely), and other HTML tags are dropped.
  */
 export function plainCommentBody(body: string): string {
-  let s = body.replace(/<!--[\s\S]*?-->/g, '');
+  let s = removeUntilStable(body, /<!--[\s\S]*?(?:-->|$)/g);
   // Innermost first, so a folded section inside another is handled before the outer one.
   const details = /<details>((?:(?!<details>)[\s\S])*?)<\/details>/i;
   for (let guard = 0; guard < 200 && details.test(s); guard++) {
     s = s.replace(details, (_all, inner: string) => {
       const summary = /<summary>([\s\S]*?)<\/summary>/i.exec(inner);
-      const text = (summary?.[1] ?? '').replace(/<picture>[\s\S]*?<\/picture>|<[^>]+>/g, '').replace(/^[\s·]+/, '').trim();
+      const text = removeUntilStable(summary?.[1] ?? '', /<picture>[\s\S]*?<\/picture>|<[^>]*>?/g).replace(/[<>]/g, '').replace(/^[\s·]+/, '').trim();
       const title = /[A-Za-z]/.test(text) ? text : '';
       if (MACHINE_SECTION.test(title)) return '';
       const rest = summary ? inner.replace(summary[0], '') : inner;

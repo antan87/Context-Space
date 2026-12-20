@@ -100,6 +100,12 @@ describe('plainCommentBody', () => {
     ].join('\n'));
   });
 
+  it('leaves no comment or tag that taking one out would put together', () => {
+    expect(plainCommentBody('<!<!-- a -->-- b -->Kept')).toBe('Kept');
+    expect(plainCommentBody('Kept<!-- never closed')).toBe('Kept');
+    expect(plainCommentBody('<details><summary><scr<b>ipt>Why</summary>Body</details>')).toBe('**iptWhy**\n\nBody');
+  });
+
   it('opens nested folds from the inside out', () => {
     expect(plainCommentBody('<details><summary>Outer</summary><details><summary>Review info</summary>secret</details>kept</details>'))
       .toBe('**Outer**\n\nkept');
