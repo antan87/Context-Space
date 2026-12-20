@@ -290,3 +290,41 @@ test.describe('Pull requests beside the chat', () => {
     expect(asked).toEqual(['?refresh=1']);
   });
 });
+
+test('PR code colours follow the theme and survive a refetch', async ({ page }) => {
+  const path = 'src/colours.ts';
+  const detail = { ...view, files: [{ ...view.files[0], path, diff: { path, binary: false, more: 0, hunks: [{ header: '', lines: [
+    { kind: '+', text: 'const label = "hello"; // comment', new: 1 },
+    { kind: '+', text: '<script>alert(1)</script>', new: 2 },
+  ] }] } }, { ...view.files[0], path: 'example.unknown', diff: { path: 'example.unknown', binary: false, more: 0, hunks: [{ header: '', lines: [{ kind: '+', text: 'const label = 1;', new: 1 }] }] } }] };
+  await page.emulateMedia({ colorScheme: 'light' });
+  await mockPullRequests(page, listed, detail);
+  await page.goto('/#/workspaces/alpha/pulls');
+  const diff = panel(page).getByRole('region', { name: path });
+  const cell = diff.locator('tr[data-new-line="1"] td').last();
+  const colours = async () => cell.evaluate((td) => {
+    const spans = [...td.querySelectorAll('span')];
+    return ['const', '"hello"', '// comment'].map((word) => {
+      const token = spans.find((s) => s.textContent === word);
+      return token ? getComputedStyle(token).color : getComputedStyle(td).color;
+    });
+  });
+  const distinct = async () => new Set([...await colours(), await cell.evaluate((td) => getComputedStyle(td).color)]).size;
+  await expect.poll(distinct).toBe(4);
+  const light = await colours();
+  await expect(diff.locator('tr[data-new-line="2"] td').last()).toHaveText('<script>alert(1)</script>');
+  await expect(diff.locator('script')).toHaveCount(0);
+  await page.evaluate(() => document.documentElement.classList.add('dark'));
+  await expect.poll(colours).not.toEqual(light);
+  await expect.poll(distinct).toBe(4);
+  const dark = await colours();
+  await Promise.all([
+    page.waitForResponse((response) => response.url().endsWith('/pull-requests/NexusFlow/562')),
+    page.getByRole('button', { name: 'Read it again from GitHub' }).click(),
+  ]);
+  await expect.poll(colours).toEqual(dark);
+  await panel(page).getByRole('button', { name: /example\.unknown/ }).click();
+  const unknown = panel(page).getByRole('region', { name: 'example.unknown' }).locator('tr[data-new-line="1"] td').last();
+  await expect(unknown).toHaveText('const label = 1;');
+  await expect(unknown.locator('span')).toHaveCount(0);
+});

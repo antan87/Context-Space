@@ -51,10 +51,13 @@ export default defineConfig({
     emptyOutDir: true,
     rollupOptions: {
       output: {
-        manualChunks(id) {
-          if (id.includes('monaco-editor')) {
-            return 'monaco';
-          }
+        codeSplitting: {
+          groups: [{
+            name: 'monaco',
+            test: /[/]monaco-editor[/]/,
+            // Keep Vite's shared preload helper outside the lazy editor chunk.
+            includeDependenciesRecursively: false,
+          }],
         },
       },
     },
