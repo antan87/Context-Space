@@ -151,12 +151,13 @@ test('Claude and Codex stream, change model, stop, and restore the app conversat
   await expect(message).toBeVisible();
   const share = conversation.locator('[data-memory-share]');
   await expect(share).toHaveText(/^Memory · 14% \(1[,.]?432 of 10[,.]?000 tokens used\)$/);
-  // Keyboard focus (not only hover) shows the counts.
+  // Keyboard focus stays on the share trigger; opening the popover shows the full counts.
   await share.focus();
   await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Tab');
   await expect(share).toBeFocused();
-  await expect(page.getByText(/^1[,.]?432 of 10[,.]?000 tokens used$/)).toBeVisible();
+  await share.click();
+  await expect(page.getByText('Memory & limits').locator('xpath=ancestor::*[contains(@class,"w-80")][1]').getByText(/1[,.]?432 of 10[,.]?000 tokens used/)).toBeVisible();
   await page.keyboard.press('Escape');
   await conversation.getByRole('button', { name: 'Stop', exact: true }).click();
   await expect(conversation.getByRole('img', { name: 'Stopped', exact: true })).toBeVisible();
@@ -1500,9 +1501,10 @@ test('a run of work folds into one line, a failed step stays in view, and openin
 test('Free up memory runs the agent\'s own compact command and keeps the draft', async ({ page }) => {
   await startConversation(page);
   const conversation = conversationFor(page);
-  const free = conversation.getByRole('button', { name: 'Free up memory (/compact)' });
-  await expect(free).toBeEnabled();
   await messageFor(page).fill('A draft to keep');
+  await conversation.locator('[data-memory-share]').click();
+  const free = page.getByRole('button', { name: 'Free up memory (/compact)' });
+  await expect(free).toBeEnabled();
   await free.click();
   await expect(conversation.getByRole('article', { name: 'You' }).getByText('/compact', { exact: true })).toBeVisible();
   await expect(messageFor(page)).toHaveValue('A draft to keep');
