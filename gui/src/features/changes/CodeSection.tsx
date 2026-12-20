@@ -16,7 +16,7 @@ import { useConfig, useWorkspaceRepositories } from '../../lib/api/queries.js';
 import type { Feature } from '../../types.js';
 import { Button, Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from '../../design/index.js';
 import { usePaneHotkey } from '../terminal/usePaneHotkey.js';
-import { codeRequests, invalidateReferenceIntent, referenceRequestIsCurrent, useCodeRequest, type CodeRequest, type ReferenceTarget, type RepoFile } from '../workspace-shell/openRequests.js';
+import { codeRequests, invalidateReferenceIntent, referenceRequestIsCurrent, setCodeWindowFile, useCodeRequest, type CodeRequest, type ReferenceTarget, type RepoFile } from '../workspace-shell/openRequests.js';
 import { openReferenceTarget } from '../workspace-shell/useOpenFileReference.js';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { parseWorkspacePath } from '../chat/chatRoute.js';
@@ -156,6 +156,10 @@ export function CodeSection(props: CodeSectionProps) {
   const [loading, setLoading] = useState(false);
   const [revision, setRevision] = useState(0);
   const [selection, setSelection] = useState<Selection | null>(null);
+  useEffect(() => {
+    setCodeWindowFile(workspace, selection ? { repoName: selection.repoName, repoPath: selection.repoPath, file: selection.file } : null);
+  }, [workspace, selection]);
+  useEffect(() => () => setCodeWindowFile(workspace, null), [workspace]);
   // Every file opened, as a tab; the one on screen is `selection`. Each stays mounted behind it, so going back finds its place.
   const [tabs, setTabs] = useState<Selection[]>([]);
   // What each open file's diff said when it was read (empty for a file with no change), for telling a changed file from one that is not.

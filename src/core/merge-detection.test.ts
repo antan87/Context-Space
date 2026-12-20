@@ -10,6 +10,7 @@ import {
   clearBranchPullRequestCache,
   fetchDefaultBranch,
   findMergedPullRequest,
+  forgetBranchPullRequests,
   listBranchPullRequests,
   listBranchPullRequestsState,
   parseBranchPullRequests,
@@ -201,6 +202,8 @@ process.exit(1);
     expect(await listBranchPullRequests(tmpBin, 'feat/x', 'git@github.com:acme/app.git')).toEqual([]);
     const log = await fs.readFile(callsFile, 'utf8');
     expect(log).not.toContain('pr list');
+    // ...and that empty list is not GitHub's answer, so it carries no time GitHub gave it.
+    expect((await listBranchPullRequestsState(tmpBin, 'feat/x', 'git@github.com:acme/app.git')).seenAt).toBeUndefined();
   });
 
   it('calls gh non-interactively, caches for TTL, and refreshes on refresh=true or cache clear', async () => {
@@ -324,6 +327,8 @@ if (args[0] === 'pr' && args[1] === 'list') {
       // Cold load while gh is slow -> pending: true, hasCached: false, prs: []
       const cold = await listBranchPullRequestsState(tmpBin, 'feat/demo', 'https://github.com/acme/app.git', { waitMs: 50 });
       expect(cold).toMatchObject({ prs: [], pending: true, hasCached: false });
+      // Nothing read from GitHub yet, so no time it answered.
+      expect(cold.seenAt).toBeUndefined();
 
       await expect.poll(() => settledRepos.length, { timeout: 2_000 }).toBe(1);
       const warm = await listBranchPullRequestsState(tmpBin, 'feat/demo', 'https://github.com/acme/app.git', { waitMs: 50 });
@@ -332,6 +337,7 @@ if (args[0] === 'pr' && args[1] === 'list') {
         hasCached: true,
         prs: [expect.objectContaining({ number: 10, state: 'OPEN' })],
       });
+      expect(warm.seenAt).toEqual(expect.any(Number));
 
       // Clear cache for this repo while next gh response is slow and returns MERGED:
       // must keep OPEN PR for stale-while-revalidate and NOT spawn duplicate gh pr list calls
@@ -343,6 +349,8 @@ if (args[0] === 'pr' && args[1] === 'list') {
         hasCached: true,
         prs: [expect.objectContaining({ number: 10, state: 'OPEN' })],
       });
+      // The kept list says when GitHub gave it, not when it was handed out again.
+      expect(stale.seenAt).toBe(warm.seenAt);
 
       // Calling clearBranchPullRequestCache() + refresh while still in flight must reuse the in-flight call
       clearBranchPullRequestCache();
@@ -360,6 +368,7 @@ if (args[0] === 'pr' && args[1] === 'list') {
         hasCached: true,
         prs: [expect.objectContaining({ number: 10, state: 'MERGED' })],
       });
+      expect(settled.seenAt).toBeGreaterThan(warm.seenAt!);
 
       const prCalls = (await fs.readFile(prCallsLog, 'utf8')).trim().split('\n').filter(Boolean);
       expect(prCalls).toHaveLength(2);
@@ -379,5 +388,118 @@ if (args[0] === 'pr' && args[1] === 'list') {
     } finally {
       unsubscribe();
     }
+  });
+  it('asks GitHub again after a merge, even when a read asked before it was still on its way', async () => {
+    const prCallsLog = path.join(tmpBin, 'pr-calls.log');
+    const stateFile = path.join(tmpBin, 'pr-state.txt');
+    const askedFile = path.join(tmpBin, 'pr-asked.txt');
+    const releaseFile = path.join(tmpBin, 'pr-release.txt');
+    await fs.writeFile(stateFile, 'OPEN');
+    // The fake gh reads the state, says so, then answers only once released.
+    await writeGhNode(tmpBin, `const fs = require('node:fs');
+const args = process.argv.slice(2);
+if (args[0] === '--version') { console.log('gh version 2.40.0'); process.exit(0); }
+if (args[0] === 'auth') { process.exit(0); }
+if (args[0] === 'pr' && args[1] === 'list') {
+  fs.appendFileSync(${JSON.stringify(prCallsLog)}, 'x\\n');
+  const state = fs.readFileSync(${JSON.stringify(stateFile)}, 'utf8').trim();
+  fs.writeFileSync(${JSON.stringify(askedFile)}, state);
+  const answer = () => { console.log(JSON.stringify([{ number: 10, title: 'T', state, url: 'https://github.com/acme/app/pull/10', baseRefName: 'main', headRefOid: 'aaaa111' }])); process.exit(0); };
+  const wait = () => (fs.existsSync(${JSON.stringify(releaseFile)}) ? answer() : setTimeout(wait, 20));
+  wait();
+} else { process.exit(1); }
+`);
+    process.env.PATH = pathWith(tmpBin, originalPath);
+    resetMergeDetectionCache();
+    const before = listBranchPullRequestsState(tmpBin, 'feat/demo', 'https://github.com/acme/app.git');
+    await expect.poll(() => fs.readFile(askedFile, 'utf8').catch(() => ''), { timeout: 10_000 }).toBe('OPEN');
+    // The merge happens while that read is on its way.
+    await fs.writeFile(stateFile, 'MERGED');
+    forgetBranchPullRequests([tmpBin]);
+    await fs.writeFile(releaseFile, '');
+    expect((await before).prs[0]?.state).toBe('OPEN');
+    const after = await listBranchPullRequestsState(tmpBin, 'feat/demo', 'https://github.com/acme/app.git');
+    expect(after.prs[0]?.state).toBe('MERGED');
+    expect((await fs.readFile(prCallsLog, 'utf8')).trim().split('\n')).toHaveLength(2);
+  });
+
+  it('asks gh about its sign-in again after a merge', async () => {
+    const authFile = path.join(tmpBin, 'auth.txt');
+    await fs.writeFile(authFile, 'out');
+    await writeGhNode(tmpBin, `const fs = require('node:fs');
+const args = process.argv.slice(2);
+if (args[0] === '--version') { console.log('gh version 2.40.0'); process.exit(0); }
+if (args[0] === 'auth') { process.exit(fs.readFileSync(${JSON.stringify(authFile)}, 'utf8').trim() === 'in' ? 0 : 1); }
+if (args[0] === 'pr' && args[1] === 'list') { console.log(JSON.stringify([{ number: 10, title: 'T', state: 'MERGED', url: 'https://github.com/acme/app/pull/10', baseRefName: 'main', headRefOid: 'aaaa111' }])); process.exit(0); }
+process.exit(1);
+`);
+    process.env.PATH = pathWith(tmpBin, originalPath);
+    resetMergeDetectionCache();
+    expect((await listBranchPullRequestsState(tmpBin, 'feat/demo', 'https://github.com/acme/app.git')).prs).toEqual([]);
+    // Signed in since, and a merge from here just worked.
+    await fs.writeFile(authFile, 'in');
+    forgetBranchPullRequests([tmpBin]);
+    expect((await listBranchPullRequestsState(tmpBin, 'feat/demo', 'https://github.com/acme/app.git')).prs[0]?.state).toBe('MERGED');
+  });
+
+  it('does not let a sign-in check that started before a merge bring back "signed out"', async () => {
+    const authFile = path.join(tmpBin, 'auth.txt');
+    const askedFile = path.join(tmpBin, 'auth-asked');
+    const releaseFile = path.join(tmpBin, 'auth-release');
+    await fs.writeFile(authFile, 'out');
+    await writeGhNode(tmpBin, `const fs = require('node:fs');
+const args = process.argv.slice(2);
+if (args[0] === '--version') { console.log('gh version 2.40.0'); process.exit(0); }
+if (args[0] === 'auth') {
+  const signedIn = fs.readFileSync(${JSON.stringify(authFile)}, 'utf8').trim() === 'in';
+  fs.writeFileSync(${JSON.stringify(askedFile)}, '');
+  const done = () => process.exit(signedIn ? 0 : 1);
+  const wait = () => (fs.existsSync(${JSON.stringify(releaseFile)}) ? done() : setTimeout(wait, 20));
+  wait();
+} else if (args[0] === 'pr' && args[1] === 'list') { console.log(JSON.stringify([{ number: 10, title: 'T', state: 'MERGED', url: 'https://github.com/acme/app/pull/10', baseRefName: 'main', headRefOid: 'aaaa111' }])); process.exit(0); }
+else process.exit(1);
+`);
+    process.env.PATH = pathWith(tmpBin, originalPath);
+    resetMergeDetectionCache();
+    // A check of the sign-in is on its way and has read "signed out"…
+    const first = listBranchPullRequestsState(tmpBin, 'feat/demo', 'https://github.com/acme/app.git');
+    while (!(await fs.stat(askedFile).then(() => true, () => false))) await new Promise((r) => setTimeout(r, 20));
+    // …when the person signs in and a merge from here works.
+    await fs.writeFile(authFile, 'in');
+    forgetBranchPullRequests([tmpBin]);
+    await fs.writeFile(releaseFile, '');
+    expect((await first).prs).toEqual([]);
+    expect((await listBranchPullRequestsState(tmpBin, 'feat/demo', 'https://github.com/acme/app.git')).prs[0]?.state).toBe('MERGED');
+  });
+
+  it('says GitHub did not answer when the first read of a branch fails, rather than "no pull requests"', async () => {
+    await writeGhNode(tmpBin, `const args = process.argv.slice(2);
+if (args[0] === '--version') { console.log('gh version 2.40.0'); process.exit(0); }
+if (args[0] === 'auth') { process.exit(0); }
+process.exit(1);
+`);
+    process.env.PATH = pathWith(tmpBin, originalPath);
+    resetMergeDetectionCache();
+    const first = await listBranchPullRequestsState(tmpBin, 'feat/demo', 'https://github.com/acme/app.git');
+    expect(first).toMatchObject({ prs: [], failed: true });
+    expect(first.seenAt).toBeUndefined();
+    // Still within the wait before asking again: the same.
+    expect(await listBranchPullRequestsState(tmpBin, 'feat/demo', 'https://github.com/acme/app.git')).toMatchObject({ prs: [], failed: true });
+  });
+
+  it('says GitHub did not answer when the only list known was made while gh was signed out', async () => {
+    const authFile = path.join(tmpBin, 'auth.txt');
+    await fs.writeFile(authFile, 'out');
+    await writeGhNode(tmpBin, `const fs = require('node:fs');
+const args = process.argv.slice(2);
+if (args[0] === '--version') { console.log('gh version 2.40.0'); process.exit(0); }
+if (args[0] === 'auth') { process.exit(fs.readFileSync(${JSON.stringify(authFile)}, 'utf8').trim() === 'in' ? 0 : 1); }
+process.exit(1);
+`);
+    process.env.PATH = pathWith(tmpBin, originalPath);
+    resetMergeDetectionCache();
+    expect(await listBranchPullRequestsState(tmpBin, 'feat/demo', 'https://github.com/acme/app.git')).not.toHaveProperty('failed');
+    await fs.writeFile(authFile, 'in');
+    expect(await listBranchPullRequestsState(tmpBin, 'feat/demo', 'https://github.com/acme/app.git', { refresh: true })).toMatchObject({ prs: [], failed: true });
   });
 });

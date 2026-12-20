@@ -2,7 +2,7 @@ import { isChatToggleKey } from '../app/chatToggleKey.js';
 import { workspaceDraftKeys } from '../lib/draftStorage.js';
 import { isAskLine, type AskLine } from '../features/board/askText.js';
 import { pointAndAskText, type LineRange } from '../features/board/lineNotes.js';
-import { lazy, Suspense, useState, useEffect, useCallback, type ComponentProps } from 'react';
+import { lazy, Suspense, useState, useEffect, useCallback, useRef, type ComponentProps } from 'react';
 import {
   Archive,
   ArchiveRestore,
@@ -114,6 +114,8 @@ import { useElementWidth } from '../lib/useElementWidth.js';
 import { WorkspaceTabs } from '../features/workspace-home/WorkspaceTabs.js';
 import { useRunningTerminals } from '../features/chat/useRunningTerminals.js';
 import { WorkspaceSkillsTab } from '../features/skills/WorkspaceSkillsTab.js';
+import { PullRequestsView, type PullRequestJump, type ShownPullRequest } from '../features/pulls/PullRequestsView.js';
+import { GoToFileDialog, type GoToFileChoice, type GoToFileEntry } from '../features/go-to-file/index.js';
 import { ChatMarkdown } from '../components/ChatMarkdown.js';
 import { CodeWindowSlot } from '../features/changes/CodeWindowSlot.js';
 import { WorkspaceSummary } from '../features/overview/WorkspaceSummary.js';
@@ -121,10 +123,13 @@ import { summaryRepositories, summarySource } from '../features/overview/workspa
 import { useRepoChanges } from '../features/changes/useRepoChanges.js';
 import { workspaceTitle } from '../features/overview/workspaceTitle.js';
 import type { WorktreeTitleOverride } from '../features/worktrees/worktreeStore.js';
-import { boardOverviewRequests, openBoardStep, reopenParkedCodeWindow, showBoardOverview, useCodeWindowOpen, useCodeWindowParked } from '../features/workspace-shell/openRequests.js';
+import { boardOverviewRequests, openBoardStep, openCodeWindow, reopenParkedCodeWindow, showBoardOverview, useCodeWindowFile, useCodeWindowOpen, useCodeWindowParked } from '../features/workspace-shell/openRequests.js';
 import type { CommitStepLink } from '../features/board/commitContext.js';
 
 type SubTab = WorkspaceSection;
+
+/** The Pull requests view's PR, the last PR file it showed, and a Go to file jump for it: all for one work. */
+interface PrTrack { ws: string; shown: ShownPullRequest | null; lastFile: GoToFileEntry | null; jump: PullRequestJump | null }
 
 // React Flow is only needed once the Board is opened, so it loads then, in a chunk of its own.
 const BoardSection = lazy(() => import('../features/board/BoardSection.js').then((module) => ({ default: module.BoardSection })));
@@ -272,7 +277,60 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
   const repositoryQuery = useWorkspaceRepositories(selected?.branchName ?? null);
   const liveRepositories = repositoryQuery.data;
   const codeOpen = useCodeWindowOpen(selectedBranch ?? '');
+  const codeWindowFile = useCodeWindowFile(selectedBranch ?? '');
   const reviewParked = useCodeWindowParked(selectedBranch ?? '');
+  const [goToFileOpenSeq, setGoToFileOpenSeq] = useState(0);
+  // What the Pull requests view shows, kept with the work it belongs to: another work never reads it. (Not reset in an
+  // effect: the new work's view tells its PR first, and a reset after that would wipe it.)
+  const [prTrack, setPrTrack] = useState<PrTrack | null>(null);
+  const prMine = prTrack && prTrack.ws === selectedBranch ? prTrack : null;
+  const shownPr = prMine?.shown ?? null;
+  const lastPrFile = prMine?.lastFile ?? null;
+  const prJump = prMine?.jump ?? null;
+  const prJumpSeq = useRef(0);
+
+  const handleShownPrChange = useCallback((next: ShownPullRequest | null) => {
+    if (!selectedBranch) return;
+    setPrTrack((prev) => {
+      const mine = prev && prev.ws === selectedBranch ? prev : { ws: selectedBranch, shown: null, lastFile: null, jump: null };
+      return {
+        ws: selectedBranch,
+        shown: next,
+        lastFile: next?.currentFile ? { repo: next.repo, path: next.currentFile } : mine.lastFile,
+        // A jump is for the PR on screen: once none is (the view left, or shows an error), it is done with.
+        jump: next ? mine.jump : null,
+      };
+    });
+  }, [selectedBranch]);
+
+  const openGoToFile = useCallback(() => {
+    setGoToFileOpenSeq((seq) => seq + 1);
+  }, []);
+
+  const goToFileOpenTarget: GoToFileEntry | null = codeOpen && codeWindowFile
+    ? { repo: codeWindowFile.repoName, path: codeWindowFile.file }
+    : subTab === 'pulls' && shownPr?.currentFile
+      ? { repo: shownPr.repo, path: shownPr.currentFile }
+      : codeWindowFile
+        ? { repo: codeWindowFile.repoName, path: codeWindowFile.file }
+        : lastPrFile;
+
+  const handleGoToFileChoose = useCallback((choice: GoToFileChoice) => {
+    if (!selected) return;
+    if (subTab === 'pulls' && !codeOpen && shownPr && shownPr.repo === choice.repo && shownPr.files.includes(choice.path)) {
+      prJumpSeq.current += 1;
+      const jump: PullRequestJump = { repo: shownPr.repo, number: shownPr.number, path: choice.path, line: choice.line, seq: prJumpSeq.current };
+      setPrTrack((prev) => (prev && prev.ws === selected.branchName ? { ...prev, jump } : prev));
+      return;
+    }
+    const repoPath = liveRepositories?.find((r) => r.name === choice.repo)?.path
+      ?? selected.repos.find((p) => repoName(p) === choice.repo)
+      ?? '';
+    openCodeWindow(selected.branchName, {
+      file: { repoName: choice.repo, repoPath, file: choice.path, line: choice.line },
+      opener: choice.opener,
+    });
+  }, [selected, subTab, codeOpen, shownPr, liveRepositories]);
   const reviewPlacement = reviewChatPlacement(roomBeside, layout.hidden);
   // Review beside the chat while it is open and there is room; otherwise it has the page to itself.
   const reviewBeside = codeOpen && !archived && reviewPlacement === 'beside';
@@ -1373,6 +1431,18 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
                 </section>
               )}
               {subTab === 'skills' && <WorkspaceSkillsTab ws={selected} showToast={showToast} />}
+              {subTab === 'pulls' && (
+                <PullRequestsView
+                  key={selected.branchName}
+                  workspaceId={selected.branchName}
+                  active
+                  onAsk={archived ? undefined : (text) => void askInChat(text)}
+                  canMerge={!archived}
+                  onOpenGoToFile={archived ? undefined : openGoToFile}
+                  onShownPrChange={handleShownPrChange}
+                  jump={prJump}
+                />
+              )}
           </div>
         </div>
           </div>
@@ -1406,6 +1476,14 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
           <div className="flex w-full flex-1 min-h-0 min-w-0 flex-col">
             {renderInspector()}
           </div>
+          {/* Archived work has returned its worktrees: there are no files to go to. */}
+          {!archived && <GoToFileDialog
+            key={selected.branchName}
+            workspaceId={selected.branchName}
+            openRequestSeq={goToFileOpenSeq}
+            openFileTarget={goToFileOpenTarget}
+            onChoose={handleGoToFileChoose}
+          />}
         </div>
       )}
 

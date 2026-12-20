@@ -36,7 +36,7 @@ export const DESTINATIONS = {
   newConversation: { job: 'Start a conversation in the current workspace', home: 'Menu → Conversation → New conversation', live: true },
   review: { job: 'Choose a repo, review Summary, Code and Answers, wait for the agent or get a second opinion', home: 'Menu → Review, full-width while the agent produces the initial change or responds to notes', live: false },
   connections: { job: 'See the connection count and configure agents, sign-in and models', home: 'Menu → Connections → Inline card', live: false },
-  pullRequests: { job: 'Prepare and track delivery per repo, including retries, replies and merge order', home: 'Menu → Pull requests', live: false },
+  pulls: { sectionLabel: 'Pull requests', job: 'See the work’s pull request beside the chat: where it is, its code with the comments at their lines, the comments and the checks', home: 'Menu → Pull requests', live: true },
 } as const satisfies Record<string, Destination>;
 
 type DestinationId = keyof typeof DESTINATIONS;
@@ -108,6 +108,6 @@ export function shownSection(pathname: string, archived: boolean): WorkspaceSect
 }
 
 /** The menu opens today's working surfaces while their final layouts are built. */
-export function workspaceMenuPath(branch: string, entry: 'chat' | 'plan' | 'documents' | 'overview' | 'skills' | 'sessions'): string {
+export function workspaceMenuPath(branch: string, entry: 'chat' | 'plan' | 'documents' | 'overview' | 'skills' | 'sessions' | 'pulls'): string {
   return `/workspaces/${encodeURIComponent(branch)}/${entry === 'plan' ? 'board' : entry}`;
 }
