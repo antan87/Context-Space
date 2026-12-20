@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import { ArrowRight, BookOpen, Ellipsis, Gauge, Shrink, Terminal } from 'lucide-react';
 
 import { FULL_ACCESS_MODES, isWaitingForPerson, type ConversationCommand, type ConversationLimits } from '../../../../src/agent/conversation-types.js';
@@ -20,6 +20,17 @@ import { useWhereAreWe } from '../progress/useWhereAreWe.js';
 import { dashboardSessionFetch } from '../terminal/client.js';
 import { toPromptText } from '../terminal/promptFill.js';
 import { useOpenFileReference } from '../workspace-shell/useOpenFileReference.js';
+import { closeCodeWindow, isCodeWindowOpen, pullRequestRequests, type PullRequestOpenRequest } from '../workspace-shell/openRequests.js';
+import { browserPath, goToWorkspace, parseWorkspacePath } from './chatRoute.js';
+import { usePullRequests } from '../pulls/pullRequests.js';
+import {
+  matchWorkspacePullRequestLink,
+  normalizeSuggestionText,
+  type PullRequestSuggestion,
+  type WorkspacePullRequestLink,
+} from '../pulls/pullRequestLinks.js';
+import { ChatPullRequestCard } from '../pulls/ChatPullRequestCard.js';
+import { PullRequestSuggestions } from '../pulls/PullRequestSuggestions.js';
 import { ConversationPermissionCard } from './ConversationPermissionCard.js';
 import { ConversationQuestionCard, type QuestionAnswerContent, type QuestionAnswerResult } from './ConversationQuestionCard.js';
 import { ConversationSignInCard } from './ConversationSignInCard.js';
@@ -81,6 +92,8 @@ function CommandList({ commands }: { commands: ConversationCommand[] | null }) {
   );
 }
 
+const EMPTY_ASKED: ReadonlySet<string> = new Set();
+
 export function ConversationPane({ workspace, active, onTerminal, incomingDraft: queuedDraft, onDraftSeen }: {
   workspace: Feature;
   active: boolean;
@@ -114,6 +127,19 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
   const composer = useRef<HTMLTextAreaElement>(null);
   const replyRef = useRef<((target: string) => void) | null>(null);
   const openFile = useOpenFileReference(workspace.branchName, workspace.workspacePath, workspace.repos);
+  const archived = Boolean(workspace.archivedAt || workspace.archive?.archivedAt);
+  const prList = usePullRequests(workspace.branchName, active);
+  const workspacePrs = useMemo(() => prList.data?.pullRequests ?? [], [prList.data?.pullRequests]);
+  const openPr = useMemo(() => (archived ? null : (workspacePrs.find((p) => p.state === 'OPEN') ?? null)), [archived, workspacePrs]);
+  const openPullRequest = useCallback((target: PullRequestOpenRequest) => {
+    pullRequestRequests.open(workspace.branchName, target);
+    if (isCodeWindowOpen(workspace.branchName)) closeCodeWindow(workspace.branchName, null);
+    const here = parseWorkspacePath(browserPath());
+    if (here?.workspace !== workspace.branchName || here.section !== 'pulls') {
+      goToWorkspace(navigate, workspace.branchName, 'pulls');
+    }
+  }, [navigate, workspace.branchName]);
+  const [askedChipsByConv, setAskedChipsByConv] = useState<Record<string, ReadonlySet<string>>>({});
   const { snapshot, connection } = view;
   const { canSend, canStop, ended } = conversationAvailability(view);
   // New notices (a refused model, effort or mode change, a stopped agent) are read out once. Notices already
@@ -208,7 +234,59 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
       : undefined,
     replyRef,
     openFile: (reference) => { void openFile(reference); },
+    openPullRequest,
   });
+
+  const convKey = snapshot ? `${workspaceKey}:${snapshot.id}` : null;
+  const askedChipIds = (convKey ? askedChipsByConv[convKey] : undefined) ?? EMPTY_ASKED;
+  const askedChipTexts = useMemo(() => {
+    const texts = new Set<string>();
+    for (const entry of snapshot?.entries ?? []) {
+      if (entry.kind === 'user') texts.add(normalizeSuggestionText(entry.text));
+    }
+    for (const item of snapshot?.queue ?? []) {
+      texts.add(normalizeSuggestionText(item.text));
+    }
+    return texts;
+  }, [snapshot?.entries, snapshot?.queue]);
+
+  const markChipAsked = useCallback((id: string) => {
+    if (!convKey) return;
+    setAskedChipsByConv((prev) => {
+      const current = prev[convKey];
+      if (current?.has(id)) return prev;
+      const next = new Set(current);
+      next.add(id);
+      return { ...prev, [convKey]: next };
+    });
+  }, [convKey]);
+
+  const renderPrCards = useCallback((hrefs: string[]) => {
+    if (hrefs.length === 0 || workspacePrs.length === 0) return null;
+    const matched: WorkspacePullRequestLink[] = [];
+    const seen = new Set<string>();
+    for (const href of hrefs) {
+      const link = matchWorkspacePullRequestLink(href, workspacePrs);
+      if (!link || seen.has(link.url)) continue;
+      seen.add(link.url);
+      matched.push(link);
+    }
+    if (matched.length === 0) return null;
+    return (
+      <>
+        {matched.map((link) => (
+          <ChatPullRequestCard
+            key={link.url}
+            workspaceId={workspace.branchName}
+            link={link}
+            active={active}
+            canMerge={!archived}
+            onShow={openPullRequest}
+          />
+        ))}
+      </>
+    );
+  }, [workspacePrs, workspace.branchName, active, archived, openPullRequest]);
 
   /**
    * A message the ended conversation never sent goes back to the message box, after what is there.
@@ -445,6 +523,24 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
     });
   }
 
+  function askSuggestion(id: PullRequestSuggestion['id'], text: string) {
+    if (pending || !snapshot || ended) return;
+    if (!canSend && canQueue) {
+      const queuedId = crypto.randomUUID();
+      void act({ action: 'queue', queuedId, text }, () => {
+        markChipAsked(id);
+      });
+      return;
+    }
+    if (!canSend) return;
+    const target = snapshot.agent;
+    follow.current = true;
+    void act({ action: 'send', text }, () => {
+      if (target) replyRef.current?.(target);
+      markChipAsked(id);
+    });
+  }
+
   function recover(source: string, id: string, text: string) {
     if ((draft ? draft.length + 2 : 0) + text.length > MAX_DRAFT_LENGTH) {
       setError(DRAFT_LENGTH_MESSAGE);
@@ -638,7 +734,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                       ? <p className="mb-1 text-xs font-semibold">You</p>
                       : <p className="mb-1 flex items-center gap-1.5 text-xs font-semibold">{snapshot && <HarnessIcon harness={snapshot.agent} className="size-3.5 shrink-0" />}{name}</p>}
                     {entry.kind === 'agent'
-                      ? <ChatMarkdown content={entry.text} onCard />
+                      ? <ChatMarkdown content={entry.text} onCard renderAfterParagraph={renderPrCards} />
                       : <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{entry.text}</p>}
                   </article>
                 );
@@ -700,6 +796,17 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                     }} />
                   <CommandList commands={snapshot.commands} />
                 </div>
+                {!archived && !waitingForAnswer && openPr && (
+                  <PullRequestSuggestions
+                    workspaceId={workspace.branchName}
+                    pr={openPr}
+                    active={active}
+                    disabled={!(canSend || canQueue) || pending}
+                    askedIds={askedChipIds}
+                    askedTexts={askedChipTexts}
+                    onAsk={askSuggestion}
+                  />
+                )}
                 <div className="rounded-card border border-border bg-background px-2 py-1">
                   <Composer ref={composer} value={draft} onChange={editDraft}
                     data-conversation-composer="" aria-label="Message" placeholder={`Write to ${name}`}

@@ -9,7 +9,7 @@
  * read here into its own kind of live event, so the strip, which shows screen events, can never be handed one.
  */
 
-import type { AnnotationTag, LiveEvent, OpenQuestion, ScreenEvent } from '../../types';
+import type { AnnotationTag, LiveEvent, OpenQuestion, PullRequestTab, ScreenEvent } from '../../types';
 
 /** The most events kept on screen. Older ones are dropped first. */
 export const FEED_MAX_EVENTS = 100;
@@ -17,7 +17,9 @@ const OPTIONS_MAX = 6;
 
 const isText = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
 const optionalText = <K extends string>(key: K, value: unknown) => (isText(value) ? { [key]: value } : {}) as { [P in K]?: string };
-const optionalLine = (key: 'line' | 'endLine', value: unknown) => (typeof value === 'number' && Number.isInteger(value) && value > 0 ? { [key]: value } : {}) as { [P in typeof key]?: number };
+const optionalLine = (key: 'line' | 'endLine' | 'number', value: unknown) => (typeof value === 'number' && Number.isInteger(value) && value > 0 ? { [key]: value } : {}) as { [P in typeof key]?: number };
+const optionalTab = (value: unknown): { tab?: PullRequestTab } =>
+  value === 'code' || value === 'comments' || value === 'checks' ? { tab: value } : {};
 
 /** A screen event rebuilt from untrusted JSON, or null when it is not a usable one. */
 export function cleanScreenEvent(raw: unknown): ScreenEvent | null {
@@ -28,8 +30,25 @@ export function cleanScreenEvent(raw: unknown): ScreenEvent | null {
   const p = e.payload as Record<string, unknown>;
   switch (e.event) {
     case 'show': {
-      const view = p.view === 'document' || p.view === 'file' || p.view === 'diff' ? p.view : null;
+      const view = p.view === 'document' || p.view === 'file' || p.view === 'diff' || p.view === 'pull-request' ? p.view : null;
       if (!view) return null;
+      if (view === 'pull-request') {
+        return {
+          ...base,
+          event: 'show',
+          payload: {
+            view,
+            ...optionalText('repo', p.repo),
+            ...optionalLine('number', p.number),
+            ...optionalTab(p.tab),
+            ...optionalText('path', p.path),
+            ...optionalLine('line', p.line),
+            ...optionalLine('endLine', p.endLine),
+            ...optionalText('comment', p.comment),
+            ...optionalText('note', p.note),
+          },
+        };
+      }
       return { ...base, event: 'show', payload: { view, ...optionalText('path', p.path), ...optionalText('repo', p.repo), ...optionalLine('line', p.line), ...optionalLine('endLine', p.endLine), ...optionalText('note', p.note) } };
     }
     case 'annotate': {

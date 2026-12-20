@@ -69,8 +69,11 @@ export const SCREEN_TITLE_LIMIT = 120;
 export const SCREEN_REASON_LIMIT = 300;
 export const SCREEN_TEXT_LIMIT = 500;
 export const SCREEN_NOTE_LIMIT = 300;
+export const SCREEN_COMMENT_LIMIT = 500;
 
-export type ScreenReaderView = 'document' | 'file' | 'diff';
+export type ScreenReaderView = 'document' | 'file' | 'diff' | 'pull-request';
+export type PullRequestTab = 'code' | 'comments' | 'checks';
+const PULL_REQUEST_TABS: readonly string[] = ['code', 'comments', 'checks'];
 export type AnnotationTag = 'question' | 'risk' | 'todo';
 export type MilestoneProposalKind = 'reopen' | 'complete';
 /** What the AI did to a milestone: started, blocked, finished or reopened it. */
@@ -79,7 +82,7 @@ const MILESTONE_EVENT_STATES: readonly string[] = ['in_progress', 'blocked', 'do
 
 interface Base { id: string; timestamp: string; harness: string }
 export type ScreenEvent = Base & (
-  | { event: 'show'; payload: { view: ScreenReaderView; path?: string; repo?: string; line?: number; endLine?: number; note?: string } }
+  | { event: 'show'; payload: { view: ScreenReaderView; path?: string; repo?: string; line?: number; endLine?: number; note?: string; number?: number; tab?: PullRequestTab; comment?: string } }
   | { event: 'annotate'; payload: { path: string; repo?: string; line: number; endLine?: number; text: string; tag: AnnotationTag } }
   | { event: 'next'; payload: { title: string; reason: string; path?: string; repo?: string; line?: number } }
   | { event: 'milestone'; payload: { stepId: string; state: MilestoneEventState; note?: string } }
@@ -115,9 +118,25 @@ function cleanPayload(event: ScreenEventName, raw: unknown): ScreenEvent['payloa
 
   switch (event) {
     case 'show': {
-      const view = p.view === 'document' || p.view === 'file' || p.view === 'diff' ? p.view : null;
+      const view = p.view === 'document' || p.view === 'file' || p.view === 'diff' || p.view === 'pull-request' ? p.view : null;
       if (!view) return null;
       const target = relativePath(p.path);
+      if (view === 'pull-request') {
+        const line = target ? lineNumber(p.line) : undefined;
+        const endLine = target ? lineNumber(p.endLine) : undefined;
+        const tab = typeof p.tab === 'string' && PULL_REQUEST_TABS.includes(p.tab) ? p.tab as PullRequestTab : undefined;
+        return {
+          view,
+          ...optional('repo', repoName(p.repo)),
+          ...optional('number', lineNumber(p.number)),
+          ...optional('tab', tab),
+          ...optional('path', target),
+          ...optional('line', line),
+          ...optional('endLine', line !== undefined && endLine !== undefined && endLine >= line ? endLine : undefined),
+          ...optional('comment', text(p.comment, SCREEN_COMMENT_LIMIT)),
+          ...optional('note', text(p.note, SCREEN_NOTE_LIMIT)),
+        };
+      }
       // A diff may name no file, meaning every change in the repository. Anything else needs a path.
       if (!target && view !== 'diff') return null;
       const line = lineNumber(p.line);

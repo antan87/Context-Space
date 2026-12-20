@@ -2,7 +2,8 @@ import { useRef, useEffect, type ComponentProps } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { History } from 'lucide-react';
 import { IconButton } from '../../components/ui/icon-button.js';
-import { goToWorkspace, parseWorkspacePath } from '../chat/chatRoute.js';
+import { browserPath, goToWorkspace, parseWorkspacePath } from '../chat/chatRoute.js';
+import { closeCodeWindow, isCodeWindowOpen, pullRequestRequests, type PullRequestOpenRequest } from '../workspace-shell/openRequests.js';
 import { useOpenFileReference } from '../workspace-shell/useOpenFileReference.js';
 import { SessionDeck } from './SessionDeck.js';
 import { WhereAreWeNotices, WhereAreWeSummary } from '../progress/WhereAreWeStrip.js';
@@ -45,7 +46,16 @@ export function TerminalWorkspace({ workspacePath, repoPaths, ...props }: Pick<C
       icon={<History />} className={section === 'sessions' ? 'bg-secondary text-foreground' : 'text-muted-foreground'} />,
   ];
 
-  const strip = useWhereAreWe({ workspace: props.workspace, active: props.active, fillPrompt: text => fillPromptRef.current?.(text) ?? false, replyRef, openFile: reference => { void openFile(reference); } });
+  const openPullRequest = (target: PullRequestOpenRequest) => {
+    pullRequestRequests.open(props.workspace, target);
+    if (isCodeWindowOpen(props.workspace)) closeCodeWindow(props.workspace, null);
+    const current = parseWorkspacePath(browserPath());
+    if (current?.workspace !== props.workspace || current.section !== 'pulls') {
+      goToWorkspace(navigate, props.workspace, 'pulls');
+    }
+  };
+
+  const strip = useWhereAreWe({ workspace: props.workspace, active: props.active, fillPrompt: text => fillPromptRef.current?.(text) ?? false, replyRef, openFile: reference => { void openFile(reference); }, openPullRequest });
 
   return <div className="flex h-full min-h-0 flex-col">
     <WhereAreWeNotices strip={strip} />

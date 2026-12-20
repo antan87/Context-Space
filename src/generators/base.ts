@@ -324,7 +324,7 @@ If \`ctxspace\` is not on PATH, use \`./.contextspace/bin/ctxspace\` (bash) or \
 - \`contextspace-work.json\` — assignment and sources. Read live guidance with \`ctxspace flow --assignment\` or MCP \`get_work_context\`.
 - \`.agents/skills/\` — enabled playbooks; Claude copies: \`.claude/skills/\`.
 - Need the user's answer or approval? Run \`${CLI_NAME} ask "<question>" --option "<answer>" ...\` (or MCP \`request_user_input\`) so this chat is flagged, then ask in the chat and end your turn.
-- Show your work: MCP \`show_in_reader\`, \`annotate_document\` and \`suggest_next\` put it beside the user's chat. They only show things. No MCP: say it in the chat.
+- Show your work: MCP \`show_in_reader\`, \`annotate_document\` and \`suggest_next\` put it beside the user's chat. When the person asks about the pull request (what a reviewer said, what changed, what is left before merge), open that place in the PR view (\`view: "pull-request"\`) and say so in your answer. They only show things. No MCP: say it in the chat.
 - Force-push only with \`git push --force-with-lease --force-if-includes\`: ContextSpace fetches your branch in the background, so a plain lease no longer protects others' commits.
 - After a merge, pull or rebase that needed decisions or went wrong, or when you find something in a commit (yours or someone else's), leave a note on it with \`${CLI_NAME} note <commit> "<what happened and what to check>"\`.
 ${explainLine}${ownInstructions}${customCommands}${teamwork}${enterpriseSection}`;
