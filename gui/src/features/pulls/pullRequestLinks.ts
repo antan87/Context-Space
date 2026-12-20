@@ -287,10 +287,13 @@ export function resolvePullRequestTarget(
 
 /** First non-empty line of a comment body, cleaned of leading heading/quote/bold markdown markers. */
 export function firstCommentLine(body: string): string {
-  const raw = body.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? '';
+  // A GitHub alert marker such as "> [!IMPORTANT]" (CodeRabbit opens with one) is not the comment's first words.
+  const alert = /^\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*/i;
+  const raw = body.split(/\r?\n/)
+    .map((line) => line.trim().replace(/^>\s*/, '').replace(alert, '').trim())
+    .find(Boolean) ?? '';
   return raw
     .replace(/^#{1,6}\s+/, '')
-    .replace(/^>\s*/, '')
     .replace(/^[-*+]\s+/, '')
     .replace(/\*\*(.+?)\*\*/g, '$1')
     .replace(/__(.+?)__/g, '$1')

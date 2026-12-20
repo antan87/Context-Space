@@ -159,6 +159,9 @@ describe('resolvePullRequestTarget and firstCommentLine', () => {
 
   it('cleans markdown bold/heading markers from the first line', () => {
     expect(firstCommentLine('**Preserve line locations.**\n\nMore text.')).toBe('Preserve line locations.');
+    // CodeRabbit opens with a GitHub alert marker: the card shows the words after it.
+    expect(firstCommentLine('> [!IMPORTANT]\n> Review skipped\n>\n> Auto reviews are disabled.')).toBe('Review skipped');
+    expect(firstCommentLine('[!NOTE] Two findings, both small.')).toBe('Two findings, both small.');
     expect(firstCommentLine('### Summary\n\nBody')).toBe('Summary');
   });
 });
