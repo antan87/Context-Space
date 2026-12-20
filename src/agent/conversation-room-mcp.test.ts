@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { serve } from '@hono/node-server';
 import { Hono } from 'hono';
 import type * as http from 'node:http';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -374,6 +374,22 @@ describe('participant-scoped room MCP tools and broker', () => {
       { name: MCP_ROOM_URL_ENV, value: 'http://127.0.0.1:9999/api/internal/conversation-room' },
       { name: MCP_ROOM_TOKEN_ENV, value: 'tok' },
     ]));
+
+    // Reject non-loopback broker URLs and non-token file contents.
+    const listTool = roomTools.find((t) => t.name === 'list_room_agents')!;
+    process.env[MCP_ROOM_URL_ENV] = 'https://evil.example/api/internal/conversation-room';
+    expect(enabledTools(mockConfig, 'developer').map((t) => t.name)).not.toContain('list_room_agents');
+    const nonLoopback = await listTool.handler({}, { config: mockConfig, workspacePath: cwd } as ToolContext);
+    expect(nonLoopback.isError).toBe(true);
+
+    const bogusFile = join(cwd, 'not-a-token.txt');
+    writeFileSync(bogusFile, 'root:x:0:0:root:/root:/bin/bash\n', 'utf8');
+    delete process.env[MCP_ROOM_TOKEN_ENV];
+    process.env[MCP_ROOM_URL_ENV] = 'http://127.0.0.1:43123/api/internal/conversation-room';
+    process.env[MCP_ROOM_TOKEN_FILE_ENV] = bogusFile;
+    expect(enabledTools(mockConfig, 'developer').map((t) => t.name)).not.toContain('list_room_agents');
+    const bogusToken = await listTool.handler({}, { config: mockConfig, workspacePath: cwd } as ToolContext);
+    expect(bogusToken.isError).toBe(true);
   });
 
   it('delivers room broker env to Claude fake-acp-agent on session/new and round-trips roomTools over real loopback HTTP', async () => {

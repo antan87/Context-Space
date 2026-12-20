@@ -11,6 +11,8 @@ import { MCP_ROOM_TOKEN_ENV, MCP_ROOM_TOKEN_FILE_ENV, MCP_ROOM_URL_ENV } from '.
 import type { NexusFlowTool, ToolResult } from './tools.js';
 
 const REQUEST_TIMEOUT_MS = 10_000;
+const ROOM_TOKEN_FILE_PATTERN = /^[0-9a-f]{64}$/;
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
 
 const emptySchema = z.object({}).strict();
 const messageAgentSchema = z.object({
@@ -20,12 +22,26 @@ const messageAgentSchema = z.object({
   offerBaton: z.boolean().optional().describe('Set true only if you currently hold the Edit Baton and want to offer it.'),
 }).strict();
 
+function parseLoopbackBrokerUrl(raw: string | undefined): string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' || !LOOPBACK_HOSTS.has(parsed.hostname)) return null;
+    if (parsed.username || parsed.password || parsed.search || parsed.hash) return null;
+    return `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`;
+  } catch {
+    return null;
+  }
+}
+
 function readRoomToken(): string | null {
   const tokenFile = process.env[MCP_ROOM_TOKEN_FILE_ENV]?.trim();
   if (tokenFile) {
     try {
       const token = readFileSync(tokenFile, 'utf8').trim();
-      if (token) return token;
+      if (ROOM_TOKEN_FILE_PATTERN.test(token)) return token;
+      return null;
     } catch {
       return null;
     }
@@ -35,7 +51,7 @@ function readRoomToken(): string | null {
 }
 
 function roomConfig(): { url: string; token: string } | null {
-  const url = process.env[MCP_ROOM_URL_ENV]?.trim().replace(/\/+$/, '');
+  const url = parseLoopbackBrokerUrl(process.env[MCP_ROOM_URL_ENV]);
   const token = readRoomToken();
   if (!url || !token) return null;
   return { url, token };
@@ -61,6 +77,10 @@ async function callRoomBroker(
     };
   }
   try {
+    // codeql[js/file-access-to-http] — CTXSPACE_ROOM_TOKEN_FILE is restricted to a 64-char hex
+    // ephemeral participant token (ROOM_TOKEN_FILE_PATTERN), and parseLoopbackBrokerUrl restricts
+    // the destination strictly to a local loopback HTTP URL (127.0.0.1 / localhost / [::1]).
+    // Locked in by non-loopback URL and non-token file rejection tests in conversation-room-mcp.test.ts.
     const response = await fetch(`${config.url}${path}`, {
       method: init.method,
       headers: {

@@ -9,12 +9,14 @@ import { Conversations } from './conversations.js';
 describe('subagent helpers visibility', () => {
   let cwd: string;
   let recordsDir: string;
+  let extraDirs: string[];
   let conversations: Conversations;
   const fake = fileURLToPath(new URL('./fixtures/fake-acp-agent.mjs', import.meta.url));
 
   beforeEach(async () => {
     cwd = await mkdtemp(join(tmpdir(), 'ctxspace-subagents-'));
     recordsDir = await mkdtemp(join(tmpdir(), 'ctxspace-subagents-records-'));
+    extraDirs = [];
     conversations = new Conversations(
       (agent) => new AcpCliAdapter({
         executable: process.execPath,
@@ -30,8 +32,9 @@ describe('subagent helpers visibility', () => {
 
   afterEach(async () => {
     await conversations.dispose();
-    await rm(cwd, { recursive: true, force: true });
-    await rm(recordsDir, { recursive: true, force: true });
+    for (const dir of [cwd, recordsDir, ...extraDirs]) {
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
   });
 
   it('tracks live subagents, deduplicates paired session_message, and isolates parent state', async () => {
@@ -155,18 +158,15 @@ describe('subagent helpers visibility', () => {
 
     // Resume a session that replays child updates during session/load (before sessionId returns).
     const replayCwd = await mkdtemp(join(tmpdir(), 'ctxspace-subagents-replay-'));
-    try {
-      conversations.start(replayCwd, 'claude', null, { sessionId: '5e55a0e0-0000-4000-8000-000000000004', cwd: replayCwd });
-      await vi.waitFor(() => expect(conversations.get(replayCwd)?.status).toBe('ready'), { timeout: 10_000 });
-      const snap = conversations.get(replayCwd)!;
-      expect(snap.memoryTokens).toBeNull();
-      expect(snap.entries.some((entry) => entry.kind === 'activity' && entry.id === 'sub-replayed-tool')).toBe(false);
-      expect(snap.entries.some((entry) => entry.kind === 'agent' && entry.text.includes('Child replay output.'))).toBe(false);
-      expect(snap.entries.some((entry) => entry.kind === 'agent' && entry.text.includes('Parent replay done.'))).toBe(true);
-      expect(snap.subagents?.find((sub) => sub.sessionId === 'sub-replayed-1')?.status).toBe('done');
-    } finally {
-      await rm(replayCwd, { recursive: true, force: true });
-    }
+    extraDirs.push(replayCwd);
+    conversations.start(replayCwd, 'claude', null, { sessionId: '5e55a0e0-0000-4000-8000-000000000004', cwd: replayCwd });
+    await vi.waitFor(() => expect(conversations.get(replayCwd)?.status).toBe('ready'), { timeout: 10_000 });
+    const snap = conversations.get(replayCwd)!;
+    expect(snap.memoryTokens).toBeNull();
+    expect(snap.entries.some((entry) => entry.kind === 'activity' && entry.id === 'sub-replayed-tool')).toBe(false);
+    expect(snap.entries.some((entry) => entry.kind === 'agent' && entry.text.includes('Child replay output.'))).toBe(false);
+    expect(snap.entries.some((entry) => entry.kind === 'agent' && entry.text.includes('Parent replay done.'))).toBe(true);
+    expect(snap.subagents?.find((sub) => sub.sessionId === 'sub-replayed-1')?.status).toBe('done');
   });
 
   it('reports subagentsReported per harness and finalizes stuck running helpers and steps on disconnect/removal', async () => {
