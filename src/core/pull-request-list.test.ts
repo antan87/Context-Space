@@ -81,6 +81,14 @@ describe('listPullRequests', () => {
     await expect(mergePullRequest('/ws', 'NexusFlow', 562, { hostRepo: 'o/r', base: 'main', headSha }, 'merge')).rejects.toThrow('was merged into release, not main');
   });
 
+  it('does not take a merge of newer commits by someone else for this one', async () => {
+    const headSha = 'd'.repeat(40);
+    const pr = { headRefName: 'feat/x', baseRefName: 'main', isCrossRepository: false, headRepository: { nameWithOwner: 'o/r' } };
+    const facts = (state: string, headRefOid: string) => ({ exitCode: 0, stdout: JSON.stringify({ data: { repository: { mergeQueue: null, pullRequest: { ...pr, state, headRefOid } } } }), stderr: '' });
+    ghCalls.answers = [facts('OPEN', headSha), { exitCode: 1, stdout: '', stderr: 'Head branch was modified' }, facts('MERGED', 'e'.repeat(40))];
+    await expect(mergePullRequest('/ws', 'NexusFlow', 562, { hostRepo: 'o/r', base: 'main', headSha }, 'merge')).rejects.toThrow('newer commits than the ones you saw');
+  });
+
   it('lists the branch’s pull requests', async () => {
     branch.prs = [{ number: 562, title: 'Answer page', state: 'OPEN', url: 'u' }];
     expect(await listPullRequests('/ws')).toEqual({ pullRequests: [{ repo: 'NexusFlow', number: 562, title: 'Answer page', state: 'OPEN', url: 'u' }], notes: [], pending: false });

@@ -561,6 +561,10 @@ export async function mergePullRequest(workspacePath: string, repoName: string, 
   const mergeError = await gh(['pr', 'merge', String(number), '--repo', hostRepo, `--${method}`, '--match-head-commit', shown.headSha], repoPath, 'GitHub did not merge it')
     .then(() => null, (error: unknown) => error);
   const after = await mergeFacts(repoPath, hostRepo, number, shown.base).catch(() => null);
+  // Merged with the head that was shown: someone else merging newer commits is not this merge.
+  if (after?.pullRequest?.state === 'MERGED' && after.pullRequest.headRefOid !== shown.headSha) {
+    throw new PullRequestViewError(`#${number} was merged on GitHub with newer commits than the ones you saw, not from here. Look on GitHub.`, 502);
+  }
   if (after?.pullRequest?.state === 'MERGED') {
     // gh cannot bind the base to the merge: if the PR was retargeted in the moment between, say where it went.
     if (after.pullRequest.baseRefName !== shown.base) {

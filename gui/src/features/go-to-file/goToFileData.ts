@@ -64,31 +64,25 @@ export function readCachedPrData(queryClient: QueryClient, workspaceId: string):
   const seenPr = new Set<string>();
 
   const list = queryClient.getQueryData<PullRequestList>(pullRequestsKey(workspaceId));
-  // A pull request the list now calls merged or closed is not open, whatever an older cached detail says.
+  const listAt = queryClient.getQueryState(pullRequestsKey(workspaceId))?.dataUpdatedAt ?? 0;
   const listState = new Map((list?.pullRequests ?? []).map((item) => [`${item.repo}#${item.number}`, item.state]));
-  if (list) {
-    for (const item of list.pullRequests) {
-      if (item.state !== 'OPEN') continue;
-      const pr = queryClient.getQueryData<PullRequestView>(pullRequestKey(workspaceId, item.repo, item.number));
-      if (pr && pr.state === 'OPEN') {
-        const id = `${pr.repo}#${pr.number}`;
-        if (!seenPr.has(id)) {
-          seenPr.add(id);
-          views.push(pr);
-        }
-      }
-    }
-  }
-
+  // Whichever was read last says whether a pull request is open: the list (which also drops one no longer on this
+  // branch) or the PR's own detail (which sees a reopen before the list does).
+  const isOpen = (pr: PullRequestView): boolean => {
+    const detailAt = queryClient.getQueryState(pullRequestKey(workspaceId, pr.repo, pr.number))?.dataUpdatedAt ?? 0;
+    return list && listAt >= detailAt ? listState.get(`${pr.repo}#${pr.number}`) === 'OPEN' : pr.state === 'OPEN';
+  };
+  const add = (pr: PullRequestView | undefined) => {
+    if (!pr || !isOpen(pr)) return;
+    const id = `${pr.repo}#${pr.number}`;
+    if (seenPr.has(id)) return;
+    seenPr.add(id);
+    views.push(pr);
+  };
+  // The list's order first, then details the list does not have yet.
+  for (const item of list?.pullRequests ?? []) add(queryClient.getQueryData<PullRequestView>(pullRequestKey(workspaceId, item.repo, item.number)));
   for (const [key, data] of queryClient.getQueriesData<PullRequestView>({ queryKey: pullRequestsKey(workspaceId) })) {
-    if (key.length !== 4 || !data || data.state !== 'OPEN') continue;
-    const id = `${data.repo}#${data.number}`;
-    const stateNow = listState.get(id);
-    if (stateNow !== undefined && stateNow !== 'OPEN') continue;
-    if (!seenPr.has(id)) {
-      seenPr.add(id);
-      views.push(data);
-    }
+    if (key.length === 4) add(data);
   }
 
   for (const pr of views) {

@@ -79,4 +79,11 @@ describe('a real repository', () => {
     expect(bracket).toEqual({ path: '[a].ts', lines: 1 });
     expect(linked).toEqual({ path: 'link/private.txt' });
   });
+
+  it.skipIf(process.platform === 'win32')('answers at once for a named pipe, without waiting for a writer', async () => {
+    const repo = path.join(ws, 'app');
+    await execa('mkfifo', [path.join(repo, 'pipe')]);
+    const [pipe] = await readFileFacts(ws, 'app', ['pipe']);
+    expect(pipe).toEqual({ path: 'pipe' });
+  }, 5000);
 });

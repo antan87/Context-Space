@@ -5,6 +5,7 @@
  * touched each one and how many lines it has.
  */
 
+import { constants as fsConstants } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { execa } from 'execa';
@@ -83,7 +84,9 @@ async function readInside(realRoot: string, full: string): Promise<Buffer | null
     const real = await fs.realpath(full);
     if (!real.startsWith(realRoot + path.sep)) return null;
     // Size and bytes come from the one opened file, so a file that grows or is swapped meanwhile is still bounded.
-    handle = await fs.open(real, 'r');
+    // Only a regular file is opened (a pipe would wait for a writer), and without waiting, should it change meanwhile.
+    if (!(await fs.stat(real)).isFile()) return null;
+    handle = await fs.open(real, fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0));
     const stat = await handle.stat();
     if (!stat.isFile() || stat.size > COUNT_LIMIT_BYTES) return null;
     const bytes = Buffer.alloc(stat.size + 1);
