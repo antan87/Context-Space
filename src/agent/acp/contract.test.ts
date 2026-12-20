@@ -17,7 +17,7 @@ interface ContractProfile {
   modes: { id: string; name: string }[];
   editModeId: string;
   modelOptions: { value: string; name: string }[];
-  effort: { id: string; initialValue: string; options: { value: string; name: string }[]; noEffortModel?: string };
+  effort: { id: string; initialValue: string; options: { value: string; name: string }[]; noEffortModel: string };
   loginProbe?: { exitCode: number; stdout: string };
   capabilityProbe?: { exitCode: number; stdout: string };
   quotaReply?: string;
@@ -178,11 +178,11 @@ describe.each(Object.keys(CHAT_HARNESSES).filter(isConversationAgent))('%s ACP c
     }
   });
 
-  it.runIf(agent !== 'antigravity')('drops effort for a model that offers none, and brings it back with the model', async () => {
+  it('drops effort for a model that offers none, and brings it back with the model', async () => {
     await start();
     const [initial] = profile.modelOptions;
     await conversations.changeEffort(cwd, id, 'xhigh');
-    await conversations.changeModel(cwd, id, profile.effort.noEffortModel!);
+    await conversations.changeModel(cwd, id, profile.effort.noEffortModel);
     expect(view().effort).toBeNull();
     await expect(conversations.changeEffort(cwd, id, 'low')).rejects.toMatchObject({ status: 400 });
     await conversations.changeModel(cwd, id, initial.value);
