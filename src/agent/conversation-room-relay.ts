@@ -281,6 +281,9 @@ export function buildRoomRosterNote(
     ...memberLines,
     writerLine,
     `Agent-to-agent mode: ${room.agentTalkMode}`,
+    ...(room.agentTalkMode !== 'off'
+      ? ['To talk to another agent in this room, call the `message_agent` MCP tool (use `list_room_agents` to check live status).']
+      : []),
   ];
   const instruction = recipient ? roleInstruction(recipient.role) : null;
   if (instruction) lines.push(instruction);

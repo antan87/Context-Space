@@ -1,12 +1,15 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
-import { ArrowRight, ArrowUp, BookOpen, Clock, Columns2, Ellipsis, ListOrdered, MessagesSquare, Square, Terminal } from 'lucide-react';
+import { ArrowDown, ArrowRight, ArrowUp, BookOpen, Clock, Columns2, Ellipsis, ListOrdered, MessagesSquare, Square, Terminal } from 'lucide-react';
 
 import { parseMentionTargets } from '../../../../src/agent/conversation-mentions.js';
 import {
   FULL_ACCESS_MODES,
   isWaitingForPerson,
   type ConversationCommand,
+  type ConversationModel,
+  type RoomAgentRole,
   type RoomAgentTalkMode,
+  type RoomContextScope,
   type RoomParticipantSnapshot,
   type RoomTurnMode,
 } from '../../../../src/agent/conversation-types.js';
@@ -14,8 +17,9 @@ import { ChatMarkdown } from '../../components/ChatMarkdown.js';
 import { DraftRecovery } from '../../components/DraftRecovery.js';
 import { HarnessIcon } from '../../components/icons/HarnessIcon.js';
 import {
-  Button, Composer, IconButton, Menu, MenuItem, MenuPopup, MenuTrigger,
+  Button, Card, Composer, IconButton, Menu, MenuItem, MenuPopup, MenuTrigger,
   Popover, PopoverPopup, PopoverTrigger, Select, SelectItem, SelectPopup, SelectTrigger, SelectValue,
+  needsSurface,
 } from '../../design/index.js';
 import { useLaunchTerminal, useWorkspaceRepositories } from '../../lib/api/queries.js';
 import { DRAFT_LENGTH_MESSAGE, isDraftRecovery, MAX_DRAFT_LENGTH, withoutDraft, workspaceDraftKeys } from '../../lib/draftStorage.js';
@@ -89,6 +93,13 @@ function CommandList({ commands }: { commands: ConversationCommand[] | null }) {
   );
 }
 
+function harnessAccent(harness: string): { border: string; badge: string } {
+  if (harness === 'claude') return { border: 'border-l-sunset-coral', badge: 'bg-sunset-coral/15 text-sunset-coral' };
+  if (harness === 'codex') return { border: 'border-l-foreground/70', badge: 'bg-foreground text-background' };
+  if (harness === 'antigravity') return { border: 'border-l-primary', badge: 'bg-primary/15 text-primary' };
+  return { border: 'border-l-state-ai', badge: 'bg-state-ai/15 text-state-ai' };
+}
+
 export function ConversationPane({ workspace, active, onTerminal, incomingDraft: queuedDraft, onDraftSeen }: {
   workspace: Feature;
   active: boolean;
@@ -114,6 +125,11 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
   const legacy = useSyncExternalStore(subscribeToDrafts, () => conversationDraftState(legacyKey));
   const draftSeen = useRef<string>(undefined);
   const [pending, setPending] = useState(false);
+  const [stopPending, setStopPending] = useState(false);
+  const [configPendingIds, setConfigPendingIds] = useState<Set<string>>(() => new Set());
+  const configPendingRef = useRef<Set<string>>(new Set());
+  const [switchPending, setSwitchPending] = useState(false);
+  const switchPendingRef = useRef(false);
   const request = useRef(false);
   const [error, setError] = useState('');
   const messages = useRef<HTMLDivElement>(null);
@@ -217,17 +233,59 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
     ? (room ? (writerParticipantId === focusedParticipant.id || focusedParticipant.hasBaton) : true)
     : false;
   const activeLiveParticipants = participants.filter((p) => p.status !== 'ended');
+  const turnOrderIds = room?.turnOrder ?? [];
+  const turnOrderRank = new Map(turnOrderIds.map((id, idx) => [id, idx]));
+  const orderedLiveParticipants = [...activeLiveParticipants].sort((a, b) =>
+    (turnOrderRank.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (turnOrderRank.get(b.id) ?? Number.MAX_SAFE_INTEGER));
+  const turnSequence = room?.turnSequence ?? null;
+  const activeSeqParticipant = turnSequence?.activeParticipantId
+    ? participants.find((p) => p.id === turnSequence.activeParticipantId) ?? null
+    : null;
+  const remainingSeqParticipants = (turnSequence?.remainingParticipantIds ?? [])
+    .map((id) => participants.find((p) => p.id === id))
+    .filter((p): p is RoomParticipantSnapshot => Boolean(p && p.status !== 'ended'));
   const hasLiveParticipant = activeLiveParticipants.length > 0;
   const firstLiveParticipant = activeLiveParticipants[0];
   const roomEnded = room ? (participants.length > 0 && !hasLiveParticipant) : ended;
   const workingParticipants = participants.filter((p) =>
     p.status === 'working' || p.status === 'stopping' || p.status === 'changing-model');
+  const sequenceShutdownTarget = turnSequence && activeSeqParticipant && turnSequence.activeTurnId
+    && (
+      activeSeqParticipant.status === 'stopping'
+      || activeSeqParticipant.status === 'ended'
+      || activeSeqParticipant.turnId !== turnSequence.activeTurnId
+    )
+    ? activeSeqParticipant
+    : null;
+  const fallbackWorkingTarget = workingParticipants.find((p) => p.status === 'working' || p.status === 'stopping') ?? null;
+  const stopTarget: { participant: RoomParticipantSnapshot; turnId: string | undefined; canStop: boolean } | null =
+    sequenceShutdownTarget
+      ? {
+        participant: sequenceShutdownTarget,
+        turnId: turnSequence!.activeTurnId!,
+        canStop: true,
+      }
+      : focusedParticipant && (focusedParticipant.status === 'working' || focusedParticipant.status === 'stopping')
+        ? {
+          participant: focusedParticipant,
+          turnId: focusedParticipant.turnId ?? snapshot?.turnId,
+          canStop: focusedParticipant.status === 'working' || Boolean(turnSequence),
+        }
+        : activeSeqParticipant && (activeSeqParticipant.status === 'working' || activeSeqParticipant.status === 'stopping')
+          ? {
+            participant: activeSeqParticipant,
+            turnId: activeSeqParticipant.turnId ?? turnSequence?.activeTurnId ?? snapshot?.turnId,
+            canStop: true,
+          }
+          : fallbackWorkingTarget
+            ? {
+              participant: fallbackWorkingTarget,
+              turnId: fallbackWorkingTarget.turnId ?? snapshot?.turnId,
+              canStop: fallbackWorkingTarget.status === 'working' || Boolean(turnSequence),
+            }
+            : null;
   const roomTurnRunning = workingParticipants.length > 0 || turnRunning;
-  const roomCanStop = connection === 'open' && (
-    focusedParticipant
-      ? focusedParticipant.status === 'working'
-      : canStop
-  );
+  const roomCanStop = connection === 'open' && !stopPending && (stopTarget ? stopTarget.canStop : canStop);
   const participantCount = participants.length;
   const roomFocusedId = room?.focusedParticipantId ?? null;
   const hasIntendedParticipant = intendedFocus.participantId !== null
@@ -255,6 +313,14 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
   const turnMode: RoomTurnMode = room?.turnMode ?? 'turns';
   const activeExchange = room?.activeExchange ?? null;
   const pendingHops = room?.pendingHops ?? [];
+  const distinctAuthorHarnesses = new Set<string>();
+  const distinctParticipantIds = new Set<string>();
+  for (const m of room?.entryMeta ?? []) {
+    if (m.authorHarness) distinctAuthorHarnesses.add(m.authorHarness);
+    if (m.participantId) distinctParticipantIds.add(m.participantId);
+  }
+  const isMultiAgentChat = participants.length > 1 || distinctAuthorHarnesses.size > 1 || distinctParticipantIds.size > 1;
+  const activelyWorkingParticipants = participants.filter((p) => p.status === 'working');
   const allSubagents = snapshot?.subagents ?? [];
   const helpersByAnchor = new Map<number, typeof allSubagents>();
   const lastEntryIndex = Math.max(0, (snapshot?.entries.length ?? 0) - 1);
@@ -271,6 +337,25 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
   const choosing = picker?.previous === snapshot?.id && picker !== undefined;
   const selecting = (!snapshot && known) || choosing;
   const agents = useConversationAgents(path, active);
+  const knownConfigByAgent: Record<string, { model?: ConversationModel | null; effort?: ConversationModel | null }> = {};
+  for (const info of agents.data ?? []) {
+    if (info.model || info.effort) {
+      knownConfigByAgent[info.id] = { model: info.model ?? null, effort: info.effort ?? null };
+    }
+  }
+  for (const participant of activeLiveParticipants) {
+    if (participant.model !== null) {
+      knownConfigByAgent[participant.agent] = {
+        model: participant.model,
+        effort: participant.effort,
+      };
+    } else if (participant.effort) {
+      knownConfigByAgent[participant.agent] = {
+        model: knownConfigByAgent[participant.agent]?.model ?? null,
+        effort: participant.effort,
+      };
+    }
+  }
   const repos = useWorkspaceRepositories(active ? workspace.branchName : null).data;
   const firstMessage = snapshot?.entries.find((entry) => entry.kind === 'user');
   const name = snapshot?.agentName ?? snapshot?.agent ?? '';
@@ -292,7 +377,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
   const draftRecipient = draftAgentId ? name : undefined;
   const draft = drafts[draftKey]?.text ?? '';
   const parsedDraftMentions = participants.length > 1
-    ? parseMentionTargets(draft, activeLiveParticipants)
+    ? parseMentionTargets(draft, orderedLiveParticipants)
     : { explicitAll: false, participantIds: [] as string[] };
   const resolvedDraftTargets: RoomParticipantSnapshot[] = targetAll
     ? activeLiveParticipants
@@ -303,10 +388,11 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
       : focusedParticipant && focusedParticipant.status !== 'ended'
         ? [focusedParticipant]
         : [];
+  const focusedConfigPending = Boolean(focusedParticipant && configPendingIds.has(focusedParticipant.id));
   const targetsAllReady = resolvedDraftTargets.length > 0
-    && resolvedDraftTargets.every((p) => p.status === 'ready');
+    && resolvedDraftTargets.every((p) => p.status === 'ready' && !configPendingIds.has(p.id));
   const targetsAnyWorking = resolvedDraftTargets.some((p) =>
-    p.status === 'working' || p.status === 'stopping' || p.status === 'changing-model');
+    p.status === 'working' || p.status === 'stopping' || p.status === 'changing-model' || configPendingIds.has(p.id));
   const roomCanSend = connection === 'open' && !roomEnded && (room ? targetsAllReady : canSend);
   // While a targeted agent works, a message waits in the queue and goes after the turn.
   const canQueue = connection === 'open' && !roomEnded && queue.length < 10 && (
@@ -561,6 +647,60 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
     }
   }
 
+  async function stopActiveTurn(participantId: string | undefined, turnId: string | undefined) {
+    if (stopPending || connection !== 'open') return;
+    setStopPending(true);
+    setError('');
+    try {
+      await postAction({ action: 'stop', participantId, turnId });
+    } catch (reason) {
+      if (!(reason instanceof ConversationActionError && reason.reported)) {
+        setError(reason instanceof Error ? reason.message : 'The app could not reach the conversation.');
+      }
+    } finally {
+      setStopPending(false);
+    }
+  }
+
+  async function changeParticipantConfig(action: 'model' | 'effort' | 'mode', participantId: string, value: string) {
+    if (connection !== 'open' || configPendingRef.current.has(participantId)) return;
+    configPendingRef.current.add(participantId);
+    setConfigPendingIds(new Set(configPendingRef.current));
+    setError('');
+    try {
+      await postAction({ action, participantId, value });
+    } catch (reason) {
+      if (!(reason instanceof ConversationActionError && reason.reported)) {
+        setError(reason instanceof Error ? reason.message : 'The app could not reach the conversation.');
+      }
+    } finally {
+      configPendingRef.current.delete(participantId);
+      setConfigPendingIds(new Set(configPendingRef.current));
+    }
+  }
+
+  async function switchTurn(body: {
+    participantId: string;
+    expectedSequenceId: string;
+    expectedActiveParticipantId: string | null;
+    expectedActiveTurnId: string | null;
+  }) {
+    if (connection !== 'open' || switchPendingRef.current) return;
+    switchPendingRef.current = true;
+    setSwitchPending(true);
+    setError('');
+    try {
+      await postAction({ action: 'switch-turn', ...body });
+    } catch (reason) {
+      if (!(reason instanceof ConversationActionError && reason.reported)) {
+        setError(reason instanceof Error ? reason.message : 'The app could not reach the conversation.');
+      }
+    } finally {
+      switchPendingRef.current = false;
+      setSwitchPending(false);
+    }
+  }
+
   function focusParticipant(participantId: string) {
     if (connection !== 'open' || pending) return;
     setTargetAll(false);
@@ -575,16 +715,33 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
     });
   }
 
+  function handleJoin(options: {
+    agent: string;
+    contextScope: RoomContextScope;
+    role: RoomAgentRole;
+    model?: string;
+    effort?: string;
+    firstMessage?: string;
+  }) {
+    return act({ action: 'join', ...options }, (result) => {
+      const joinedId = typeof result?.participantId === 'string' ? result.participantId : null;
+      if (joinedId) {
+        setTargetAll(false);
+        setIntendedFocus({ id: snapshotId, participantId: joinedId });
+      }
+    });
+  }
+
   function send(event: FormEvent) {
     event.preventDefault();
     const text = draft;
     const parsed = participants.length > 1
-      ? parseMentionTargets(text, activeLiveParticipants)
+      ? parseMentionTargets(text, orderedLiveParticipants)
       : { explicitAll: false, participantIds: [] as string[] };
-    const computedTargets: { targetParticipantIds?: string[]; turnMode?: RoomTurnMode } = targetAll && activeLiveParticipants.length > 0
+    const computedTargets: { targetParticipantIds?: string[]; turnMode?: RoomTurnMode } = targetAll && orderedLiveParticipants.length > 0
       ? {
-        targetParticipantIds: activeLiveParticipants.map((p) => p.id),
-        ...(activeLiveParticipants.length > 1 ? { turnMode } : {}),
+        targetParticipantIds: orderedLiveParticipants.map((p) => p.id),
+        ...(orderedLiveParticipants.length > 1 ? { turnMode } : {}),
       }
       : participants.length > 1 && parsed.participantIds.length > 0
         ? {
@@ -712,7 +869,17 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                 writerParticipantId={writerParticipantId}
                 disabled={connection !== 'open' || pending}
                 onFocus={(participantId) => focusParticipant(participantId)}
-                onAct={(body) => void act(body)}
+                onAct={(body) => {
+                  if (
+                    (body.action === 'model' || body.action === 'effort' || body.action === 'mode')
+                    && typeof body.participantId === 'string'
+                    && typeof body.value === 'string'
+                  ) {
+                    void changeParticipantConfig(body.action, body.participantId, body.value);
+                    return;
+                  }
+                  void act(body);
+                }}
                 onCompact={(participantId, invocation) => {
                   follow.current = true;
                   void act({ action: 'send', text: invocation, targetParticipantIds: [participantId] });
@@ -915,58 +1082,101 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                     {helperNode}
                   </Fragment>
                 );
-                if (entry.kind === 'notice') return (
-                  <Fragment key={index}>
-                    <p className={`break-words text-sm text-muted-foreground ${isNew(index) ? 'motion-safe:animate-rise' : ''}`}>{entry.text}</p>
-                    {helperNode}
-                  </Fragment>
+                if (entry.kind === 'notice') {
+                  if (isMultiAgentChat && meta?.authorHarness) {
+                    return (
+                      <Fragment key={index}>
+                        <div className={`${needsSurface()} px-3 py-2 text-xs text-muted-foreground ${isNew(index) ? 'motion-safe:animate-rise' : ''}`}>
+                          <div className="flex items-start gap-2">
+                            <HarnessIcon harness={ownerAgent} className="mt-0.5 size-3.5 shrink-0 text-foreground" />
+                            <p className="min-w-0 break-words">{entry.text}</p>
+                          </div>
+                        </div>
+                        {helperNode}
+                      </Fragment>
+                    );
+                  }
+                  return (
+                    <Fragment key={index}>
+                      <p className={`break-words text-sm text-muted-foreground ${isNew(index) ? 'motion-safe:animate-rise' : ''}`}>{entry.text}</p>
+                      {helperNode}
+                    </Fragment>
+                  );
+                }
+                const isMultiAgentReply = entry.kind === 'agent' && isMultiAgentChat;
+                const accent = isMultiAgentReply ? harnessAccent(ownerAgent) : null;
+                const ownerModelLabel = meta?.authorModelLabel ?? null;
+                const articleContent = (
+                  <>
+                    {entry.kind === 'user' ? (
+                      <p className="mb-1 flex flex-wrap items-center gap-1.5 text-xs font-semibold">
+                        <span>You</span>
+                        {meta?.targetLabel && (
+                          <span className="font-normal text-muted-foreground">
+                            → {meta.targetLabel}{meta.turnModeLabel && meta.turnModeLabel !== 'single' ? ` · ${meta.turnModeLabel}` : ''}
+                          </span>
+                        )}
+                      </p>
+                    ) : (
+                      <div className={isMultiAgentReply ? 'mb-2 flex items-center gap-2 border-b border-border/60 pb-1.5 text-xs' : 'mb-1 flex items-center gap-1.5 text-xs'}>
+                        <p className={isMultiAgentReply ? 'flex min-w-0 items-center gap-2 font-semibold text-foreground' : 'flex min-w-0 items-center gap-1.5 font-semibold'}>
+                          {isMultiAgentReply && accent ? (
+                            <span className={`inline-flex size-5 shrink-0 items-center justify-center rounded-md ${accent.badge}`}>
+                              <HarnessIcon harness={ownerAgent} className="size-3.5 shrink-0" />
+                            </span>
+                          ) : (
+                            <HarnessIcon harness={ownerAgent} className="size-3.5 shrink-0" />
+                          )}
+                          <span className="truncate">{ownerLabel}</span>
+                        </p>
+                        {isMultiAgentReply && ownerModelLabel && !ownerLeft && (
+                          <span className="truncate font-normal text-muted-foreground">{ownerModelLabel}</span>
+                        )}
+                        {meta?.turnModeLabel === 'agent-to-agent' && meta.targetLabel && (
+                          <span className="text-muted-foreground">→ {meta.targetLabel}</span>
+                        )}
+                        {ownerLeft && <span className="text-muted-foreground">· Left chat</span>}
+                        {!ownerLeft && (
+                          <MessageHandoffIcons
+                            authorParticipantId={meta?.participantId}
+                            authorLabel={ownerLabel}
+                            participants={participants}
+                            writerParticipantId={writerParticipantId}
+                            primaryParticipantId={participants[0]?.id ?? null}
+                            disabled={connection !== 'open' || pending}
+                            onPrefillReview={(peerId, peerAlias, author) => {
+                              setTargetAll(false);
+                              if (peerId !== focusedParticipantId) focusParticipant(peerId);
+                              fillPrompt(`@${peerAlias} Review ${author}'s response above.`);
+                            }}
+                            onPassBaton={(participantId) => void act({ action: 'baton', participantId })}
+                            onDismiss={(participantId) => void act({ action: 'remove', participantId })}
+                          />
+                        )}
+                      </div>
+                    )}
+                    {entry.kind === 'agent'
+                      ? <ChatMarkdown content={entry.text} onCard />
+                      : <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{entry.text}</p>}
+                  </>
                 );
                 return (
                   <Fragment key={index}>
-                    <article aria-label={entry.kind === 'user' ? 'You' : ownerLabel}
-                      className={`group ${entry.kind === 'user' ? 'rounded-card rounded-br-sm bg-primary/[0.07] px-3 py-2 ring-1 ring-primary/10 dark:bg-primary/[0.14] dark:ring-primary/20' : 'px-1'} ${isNew(index) ? 'motion-safe:animate-rise' : ''}`}>
-                      {entry.kind === 'user' ? (
-                        <p className="mb-1 flex flex-wrap items-center gap-1.5 text-xs font-semibold">
-                          <span>You</span>
-                          {meta?.targetLabel && (
-                            <span className="font-normal text-muted-foreground">
-                              → {meta.targetLabel}{meta.turnModeLabel && meta.turnModeLabel !== 'single' ? ` · ${meta.turnModeLabel}` : ''}
-                            </span>
-                          )}
-                        </p>
-                      ) : (
-                        <div className="mb-1 flex items-center gap-1.5 text-xs">
-                          <p className="flex min-w-0 items-center gap-1.5 font-semibold">
-                            <HarnessIcon harness={ownerAgent} className="size-3.5 shrink-0" />
-                            <span className="truncate">{ownerLabel}</span>
-                          </p>
-                          {meta?.turnModeLabel === 'agent-to-agent' && meta.targetLabel && (
-                            <span className="text-muted-foreground">→ {meta.targetLabel}</span>
-                          )}
-                          {ownerLeft && <span className="text-muted-foreground">· Left chat</span>}
-                          {!ownerLeft && (
-                            <MessageHandoffIcons
-                              authorParticipantId={meta?.participantId}
-                              authorLabel={ownerLabel}
-                              participants={participants}
-                              writerParticipantId={writerParticipantId}
-                              primaryParticipantId={participants[0]?.id ?? null}
-                              disabled={connection !== 'open' || pending}
-                              onPrefillReview={(peerId, peerAlias, author) => {
-                                setTargetAll(false);
-                                if (peerId !== focusedParticipantId) focusParticipant(peerId);
-                                fillPrompt(`@${peerAlias} Review ${author}'s response above.`);
-                              }}
-                              onPassBaton={(participantId) => void act({ action: 'baton', participantId })}
-                              onDismiss={(participantId) => void act({ action: 'remove', participantId })}
-                            />
-                          )}
-                        </div>
-                      )}
-                      {entry.kind === 'agent'
-                        ? <ChatMarkdown content={entry.text} onCard />
-                        : <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{entry.text}</p>}
-                    </article>
+                    {isMultiAgentReply && accent ? (
+                      <Card
+                        render={<article aria-label={ownerLabel} />}
+                        className={`group rounded-card border-l-3 ${accent.border} px-3.5 py-2.5 shadow-none ${isNew(index) ? 'motion-safe:animate-rise' : ''}`}
+                      >
+                        {articleContent}
+                      </Card>
+                    ) : (
+                      <article aria-label={entry.kind === 'user' ? 'You' : ownerLabel}
+                        className={`group ${entry.kind === 'user'
+                          ? 'rounded-card rounded-br-sm bg-primary/[0.07] px-3 py-2 ring-1 ring-primary/10 dark:bg-primary/[0.14] dark:ring-primary/20'
+                          : 'px-1'} ${isNew(index) ? 'motion-safe:animate-rise' : ''}`}>
+                        {articleContent}
+                      </article>
+                    )}
                     {helperNode}
                   </Fragment>
                 );
@@ -979,9 +1189,10 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                     entryCount={snapshot?.entries.length ?? 0}
                     isEmptyRoom
                     openAgentId={openLauncherAgentId}
+                    knownConfigByAgent={knownConfigByAgent}
                     disabled={connection !== 'open' || pending}
                     onOpenChange={setOpenLauncherAgentId}
-                    onJoin={(options) => act({ action: 'join', ...options })}
+                    onJoin={handleJoin}
                   />
                 </div>
               )}
@@ -1000,7 +1211,29 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                 </div>
               )}
               {connection === 'open' && snapshot?.status === 'starting' && <p role="status" className="text-sm text-muted-foreground">Starting {name}…</p>}
-              {connection === 'open' && snapshot?.status === 'working' && (waitingForAnswer
+              {connection === 'open' && isMultiAgentChat && activelyWorkingParticipants.length > 0 && (
+                activelyWorkingParticipants.map((worker, idx) => {
+                  const workerWaiting = (snapshot?.entries ?? []).some((entry, entryIdx) =>
+                    isWaitingForPerson(entry)
+                    && (room?.entryMeta[entryIdx]?.participantId === worker.id || (!room && participants.length === 1)));
+                  const workerStatusId = idx === 0 ? workingStatusId : `${workingStatusId}-${worker.id}`;
+                  return workerWaiting ? (
+                    <p key={worker.id} id={workerStatusId} role="status" className="text-xs text-muted-foreground">
+                      {worker.alias} is waiting for your answer above.
+                    </p>
+                  ) : (
+                    <AgentWorking
+                      key={worker.id}
+                      id={workerStatusId}
+                      agent={worker.agent}
+                      name={worker.alias}
+                      since={turnStarted(worker.turnId) ?? Date.now()}
+                      detail=". Write your next message now: Queue sends it after this turn. Press Stop to interrupt."
+                    />
+                  );
+                })
+              )}
+              {connection === 'open' && (!isMultiAgentChat || activelyWorkingParticipants.length === 0) && snapshot?.status === 'working' && (waitingForAnswer
                 ? <p id={workingStatusId} role="status" className="text-xs text-muted-foreground">{name} is waiting for your answer above.</p>
                 : <AgentWorking id={workingStatusId} agent={snapshot.agent} name={name} since={workingSince ?? Date.now()}
                     detail=". Write your next message now: Queue sends it after this turn. Press Stop to interrupt." />)}
@@ -1067,6 +1300,42 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                     </Button>
                   </div>
                 )}
+                {turnSequence && remainingSeqParticipants.length > 0 && (
+                  <div
+                    role="region"
+                    aria-label="Active turn sequence"
+                    className="mb-1.5 flex flex-wrap items-center gap-1.5 rounded-card border border-border bg-card px-2.5 py-1.5 text-xs"
+                  >
+                    {activeSeqParticipant && (
+                      <span className="inline-flex items-center gap-1 text-muted-foreground">
+                        <span>Turn:</span>
+                        <HarnessIcon harness={activeSeqParticipant.agent} className="size-3 shrink-0" />
+                        <span className="font-semibold text-foreground">{activeSeqParticipant.alias}</span>
+                      </span>
+                    )}
+                    <span className="text-muted-foreground">Switch to:</span>
+                    {remainingSeqParticipants.map((peer) => (
+                      <Button
+                        key={peer.id}
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-6 px-2 text-xs font-medium shadow-none"
+                        disabled={connection !== 'open' || switchPending}
+                        title={`Switch turn to ${peer.alias} now`}
+                        onClick={() => void switchTurn({
+                          participantId: peer.id,
+                          expectedSequenceId: turnSequence.sequenceId,
+                          expectedActiveParticipantId: turnSequence.activeParticipantId,
+                          expectedActiveTurnId: turnSequence.activeTurnId,
+                        })}
+                      >
+                        <HarnessIcon harness={peer.agent} className="size-3 shrink-0" />
+                        <span>{peer.alias}</span>
+                      </Button>
+                    ))}
+                  </div>
+                )}
                 {participants.length > 1 && (
                   <div className="mb-1.5 flex flex-wrap items-center gap-1" role="group" aria-label="Message target">
                     {participants.map((participant) => {
@@ -1106,16 +1375,88 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                       @all
                     </button>
                     {targetAll && (
-                      <IconButton
-                        type="button"
-                        size="xs"
-                        label={turnMode === 'turns' ? 'Turn order: Take turns (switch to Parallel)' : 'Turn order: Parallel (switch to Take turns)'}
-                        icon={turnMode === 'turns'
-                          ? <ListOrdered className="size-3.5" aria-hidden="true" />
-                          : <Columns2 className="size-3.5" aria-hidden="true" />}
-                        disabled={connection !== 'open' || pending}
-                        onClick={() => void act({ action: 'room-settings', turnMode: turnMode === 'turns' ? 'parallel' : 'turns' })}
-                      />
+                      <>
+                        <IconButton
+                          type="button"
+                          size="xs"
+                          label={turnMode === 'turns' ? 'Turn order: Take turns (switch to Parallel)' : 'Turn order: Parallel (switch to Take turns)'}
+                          icon={turnMode === 'turns'
+                            ? <ListOrdered className="size-3.5" aria-hidden="true" />
+                            : <Columns2 className="size-3.5" aria-hidden="true" />}
+                          disabled={connection !== 'open' || pending}
+                          onClick={() => void act({ action: 'room-settings', turnMode: turnMode === 'turns' ? 'parallel' : 'turns' })}
+                        />
+                        {turnMode === 'turns' && orderedLiveParticipants.length > 1 && (
+                          <Popover>
+                            <PopoverTrigger
+                              render={
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  aria-label="Change turn order"
+                                  disabled={connection !== 'open' || pending}
+                                  className="h-6 px-2 text-xs font-medium text-muted-foreground shadow-none hover:text-foreground"
+                                >
+                                  <span>1st:</span>
+                                  <HarnessIcon harness={orderedLiveParticipants[0]!.agent} className="size-3 shrink-0" />
+                                  <span>{orderedLiveParticipants[0]!.alias}</span>
+                                </Button>
+                              }
+                            />
+                            <PopoverPopup side="top" className="w-64 p-3">
+                              <p className="text-xs font-semibold text-foreground">Turn order</p>
+                              <p className="mb-2 text-xs text-muted-foreground">Who answers first in Take turns mode.</p>
+                              <ul className="space-y-1.5">
+                                {orderedLiveParticipants.map((participant, idx) => {
+                                  const moveTo = (nextIdx: number) => {
+                                    const nextIds = orderedLiveParticipants.map((p) => p.id);
+                                    const [moved] = nextIds.splice(idx, 1);
+                                    if (!moved) return;
+                                    nextIds.splice(nextIdx, 0, moved);
+                                    void act({ action: 'turn-order', participantIds: nextIds });
+                                  };
+                                  return (
+                                    <li key={participant.id} className="flex items-center gap-1.5 text-xs">
+                                      <span className="w-4 shrink-0 text-right tabular-nums text-muted-foreground">{idx + 1}</span>
+                                      <HarnessIcon harness={participant.agent} className="size-3.5 shrink-0" />
+                                      <span className="min-w-0 flex-1 truncate font-medium text-foreground">{participant.alias}</span>
+                                      {idx > 0 && (
+                                        <Button
+                                          type="button"
+                                          size="sm"
+                                          variant="ghost"
+                                          className="h-6 px-1.5 text-xs"
+                                          disabled={connection !== 'open' || pending}
+                                          onClick={() => moveTo(0)}
+                                        >
+                                          1st
+                                        </Button>
+                                      )}
+                                      <IconButton
+                                        type="button"
+                                        size="xs"
+                                        label={`Move ${participant.alias} earlier`}
+                                        icon={<ArrowUp className="size-3" aria-hidden="true" />}
+                                        disabled={idx === 0 || connection !== 'open' || pending}
+                                        onClick={() => moveTo(idx - 1)}
+                                      />
+                                      <IconButton
+                                        type="button"
+                                        size="xs"
+                                        label={`Move ${participant.alias} later`}
+                                        icon={<ArrowDown className="size-3" aria-hidden="true" />}
+                                        disabled={idx === orderedLiveParticipants.length - 1 || connection !== 'open' || pending}
+                                        onClick={() => moveTo(idx + 1)}
+                                      />
+                                    </li>
+                                  );
+                                })}
+                              </ul>
+                            </PopoverPopup>
+                          </Popover>
+                        )}
+                      </>
                     )}
                   </div>
                 )}
@@ -1139,14 +1480,18 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                           entryCount={snapshot.entries.length}
                           isEmptyRoom={false}
                           openAgentId={openLauncherAgentId}
+                          knownConfigByAgent={knownConfigByAgent}
                           disabled={connection !== 'open' || pending}
                           onOpenChange={setOpenLauncherAgentId}
-                          onJoin={(options) => act({ action: 'join', ...options })}
+                          onJoin={handleJoin}
                         />
                       )}
+                      {focusedParticipant?.status === 'starting' && !focusedParticipant.model && (
+                        <span className="px-2 text-xs text-muted-foreground">Starting {focusedLabel}…</span>
+                      )}
                       {focusedParticipant?.model && (
-                        <Select value={focusedParticipant.model.current} disabled={!focusedReady || connection !== 'open' || pending} onValueChange={(value) => {
-                          if (value !== null) void act({ action: 'model', participantId: focusedParticipant.id, value });
+                        <Select value={focusedParticipant.model.current} disabled={!focusedReady || focusedConfigPending || connection !== 'open' || pending} onValueChange={(value) => {
+                          if (value !== null) void changeParticipantConfig('model', focusedParticipant.id, value);
                         }}>
                           <SelectTrigger aria-label="Model" variant="ghost" size="sm" className="max-w-full min-w-0 text-xs sm:text-xs">
                             <SelectValue>{focusedParticipant.model.options.find((item) => item.value === focusedParticipant.model?.current)?.label ?? focusedParticipant.model.current}</SelectValue>
@@ -1157,8 +1502,8 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                         </Select>
                       )}
                       {focusedParticipant?.effort && (
-                        <Select value={focusedParticipant.effort.current} disabled={!focusedReady || connection !== 'open' || pending} onValueChange={(value) => {
-                          if (value !== null) void act({ action: 'effort', participantId: focusedParticipant.id, value });
+                        <Select value={focusedParticipant.effort.current} disabled={!focusedReady || focusedConfigPending || connection !== 'open' || pending} onValueChange={(value) => {
+                          if (value !== null) void changeParticipantConfig('effort', focusedParticipant.id, value);
                         }}>
                           <SelectTrigger aria-label={`Effort for ${focusedLabel}`} title="Effort: more thinking is slower and uses more of your limit"
                             variant="ghost" size="sm" className="min-w-0 text-xs text-muted-foreground sm:text-xs">
@@ -1172,9 +1517,9 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                       {focusedParticipant?.mode && (
                         <Select
                           value={focusedParticipant.mode.current}
-                          disabled={!focusedReady || connection !== 'open' || pending || !focusedIsWriter}
+                          disabled={!focusedReady || focusedConfigPending || connection !== 'open' || pending || !focusedIsWriter}
                           onValueChange={(value) => {
-                            if (value !== null) void act({ action: 'mode', participantId: focusedParticipant.id, value });
+                            if (value !== null) void changeParticipantConfig('mode', focusedParticipant.id, value);
                           }}
                         >
                           <SelectTrigger aria-label={`What ${focusedLabel} may do without asking`} title="Mode: what the agent may do without asking you"
@@ -1220,15 +1565,15 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                         </Menu>
                       )}
                     </div>
-                    {!isEmptyParticipants && (focusedStatus === 'working' || focusedStatus === 'stopping') && (
+                    {!isEmptyParticipants && stopTarget && (
                       <IconButton
                         type="button"
                         size="sm"
                         variant="outline"
-                        label="Stop"
+                        label={isMultiAgentChat ? `Stop ${stopTarget.participant.alias}` : 'Stop'}
                         icon={<Square className="size-3.5" aria-hidden="true" />}
-                        disabled={!roomCanStop || pending}
-                        onClick={() => void act({ action: 'stop', participantId: focusedParticipant?.id, turnId: focusedParticipant?.turnId ?? snapshot.turnId })}
+                        disabled={!roomCanStop}
+                        onClick={() => void stopActiveTurn(stopTarget.participant.id, stopTarget.turnId)}
                       />
                     )}
                     {!isEmptyParticipants && !roomCanSend && (canQueue || targetsAnyWorking || (!room && (snapshot.status === 'working' || snapshot.status === 'stopping'))) ? (

@@ -135,15 +135,19 @@ interface ParticipantSession {
     userEntryId: string;
     batchEntryIds: string[];
     rosterDigest: string | null;
+    replyStart: number;
   };
 }
 
 interface PendingTurnSequence {
+  sequenceId: string;
   userEntryId: string;
   exchangeId: string | undefined;
   activeParticipantId: string | null;
+  activeTurnId: string | null;
   text: string;
   remainingParticipantIds: string[];
+  followDefaultOrder: boolean;
 }
 
 interface PendingA2aDelivery {
@@ -170,6 +174,7 @@ interface ConversationRoom {
   writerParticipantId: string | null;
   agentTalkMode: RoomAgentTalkMode;
   turnMode: RoomTurnMode;
+  turnOrder: string[];
   activeExchange: RoomExchangeState | null;
   pendingHops: PendingAgentHop[];
   processedA2aMessages: Map<string, { fingerprint: string; result: AgentMessageDispatchResult }>;
@@ -180,7 +185,7 @@ interface ConversationRoom {
   /** Snapshotted targets for queued messages whose caller omitted explicit targetParticipantIds. */
   queueTargets: Map<string, string[]>;
   settledQueueIds: Set<string>;
-  queueAfterStop: boolean;
+  queueAfterStopTurnIds: Set<string>;
   pendingSequence: PendingTurnSequence | null;
   batonTransferInFlight: boolean;
   batonTransfer: Promise<void> | null;
@@ -217,6 +222,7 @@ interface PersistedRoomRecord {
   writerParticipantId: string | null;
   agentTalkMode: RoomAgentTalkMode;
   turnMode: RoomTurnMode;
+  turnOrder?: string[];
   activeExchange: RoomExchangeState | null;
   pendingHops: PendingAgentHop[];
   queue?: ConversationQueued[];
@@ -328,8 +334,18 @@ export class Conversations {
   private readonly listeners = new Map<string, Set<() => void>>();
   private readonly closing = new Map<Promise<void>, string>();
   private readonly ending = new Set<string>();
+  private readonly knownAgentConfig = new Map<ConversationAgent, { model?: ConversationModel; effort?: ConversationModel }>();
   private roomBrokerUrl: string | null = null;
   private disposed = false;
+
+  getKnownAgentConfig(agent: ConversationAgent): { model?: ConversationModel; effort?: ConversationModel } | undefined {
+    const cached = this.knownAgentConfig.get(agent);
+    if (!cached) return undefined;
+    return {
+      ...(cached.model ? { model: { current: cached.model.current, options: cached.model.options.map((option) => ({ ...option })) } } : {}),
+      ...(cached.effort ? { effort: { current: cached.effort.current, options: cached.effort.options.map((option) => ({ ...option })) } } : {}),
+    };
+  }
 
   setRoomBrokerUrl(url: string | null): void {
     this.roomBrokerUrl = url ? url.replace(/\/+$/, '') : null;
@@ -680,7 +696,7 @@ export class Conversations {
           },
         );
         const prompt = `[Message from @${delivery.fromLabel}${effectiveOfferBaton ? ' (offering Edit Baton)' : ''}]: ${delivery.message}`;
-        this.startParticipantTurn(cwd, room, recipient, prompt, sourceMeta.entryId, false);
+        this.startParticipantTurn(cwd, room, recipient, prompt, sourceMeta.entryId, undefined);
         dispatched = true;
       } else {
         remaining.push(delivery);
@@ -899,6 +915,7 @@ export class Conversations {
       authorLabel: meta.authorLabel,
       ...(meta.participantId ? { participantId: meta.participantId } : {}),
       ...(meta.authorHarness ? { authorHarness: meta.authorHarness } : {}),
+      ...(meta.authorModelLabel ? { authorModelLabel: meta.authorModelLabel } : {}),
       ...(meta.authorRole ? { authorRole: meta.authorRole } : {}),
       ...(meta.targetLabel ? { targetLabel: meta.targetLabel } : {}),
       ...(meta.turnModeLabel ? { turnModeLabel: meta.turnModeLabel } : {}),
@@ -912,12 +929,36 @@ export class Conversations {
     room.entries.splice(index, 1);
     room.entryMeta.splice(index, 1);
     for (const participant of room.participants.values()) {
+      if (participant.inFlightTurn && index < participant.inFlightTurn.replyStart) {
+        participant.inFlightTurn.replyStart = Math.max(0, participant.inFlightTurn.replyStart - 1);
+      }
       for (const sub of participant.subagents.values()) {
         if (sub.anchorEntryIndex > index) {
           sub.anchorEntryIndex = Math.max(0, sub.anchorEntryIndex - 1);
         }
       }
     }
+  }
+
+  private participantModelLabel(participant: ParticipantSession): string | undefined {
+    if (!participant.model) return undefined;
+    return participant.model.options.find((option) => option.value === participant.model!.current)?.label
+      ?? participant.model.current;
+  }
+
+  private cacheAgentConfig(
+    agent: ConversationAgent,
+    model: ConversationModel | null,
+    effort: ConversationModel | null,
+  ): void {
+    if (!model && !effort) {
+      this.knownAgentConfig.delete(agent);
+      return;
+    }
+    this.knownAgentConfig.set(agent, {
+      ...(model ? { model: { current: model.current, options: model.options.map((option) => ({ ...option })) } } : {}),
+      ...(effort ? { effort: { current: effort.current, options: effort.options.map((option) => ({ ...option })) } } : {}),
+    });
   }
 
   private participantSnapshot(room: ConversationRoom, participant: ParticipantSession): RoomParticipantSnapshot {
@@ -955,6 +996,24 @@ export class Conversations {
     };
   }
 
+  private normalizedTurnOrder(room: ConversationRoom): string[] {
+    const ordered: string[] = [];
+    const seen = new Set<string>();
+    for (const id of room.turnOrder) {
+      if (room.participants.has(id) && !seen.has(id)) {
+        seen.add(id);
+        ordered.push(id);
+      }
+    }
+    for (const id of room.participants.keys()) {
+      if (!seen.has(id)) {
+        seen.add(id);
+        ordered.push(id);
+      }
+    }
+    return ordered;
+  }
+
   private buildRoomSnapshot(room: ConversationRoom): ConversationRoomSnapshot {
     return {
       participants: [...room.participants.values()].map((participant) => this.participantSnapshot(room, participant)),
@@ -963,6 +1022,15 @@ export class Conversations {
       writerParticipantId: room.writerParticipantId,
       agentTalkMode: room.agentTalkMode,
       turnMode: room.turnMode,
+      turnOrder: this.normalizedTurnOrder(room),
+      turnSequence: room.pendingSequence
+        ? {
+          sequenceId: room.pendingSequence.sequenceId,
+          activeParticipantId: room.pendingSequence.activeParticipantId,
+          activeTurnId: room.pendingSequence.activeTurnId,
+          remainingParticipantIds: [...room.pendingSequence.remainingParticipantIds],
+        }
+        : null,
       activeExchange: room.activeExchange ? { ...room.activeExchange } : null,
       pendingHops: room.pendingHops.map((hop) => ({ ...hop })),
       entryMeta: [...room.entryMeta],
@@ -1253,6 +1321,9 @@ export class Conversations {
         writerParticipantId: null,
         agentTalkMode: isRoomAgentTalkMode(parsed.agentTalkMode) ? parsed.agentTalkMode : 'auto',
         turnMode: isRoomTurnMode(parsed.turnMode) ? parsed.turnMode : 'turns',
+        turnOrder: Array.isArray(parsed.turnOrder)
+          ? parsed.turnOrder.filter((id): id is string => typeof id === 'string' && participants.has(id))
+          : [...participants.keys()],
         activeExchange: parsed.activeExchange ? { ...parsed.activeExchange, paused: false } : null,
         pendingHops: Array.isArray(parsed.pendingHops)
           ? parsed.pendingHops.map((hop) => (hop.status === 'waiting' ? { ...hop, status: 'cancelled' as const } : hop))
@@ -1269,7 +1340,7 @@ export class Conversations {
             : [],
         ),
         settledQueueIds: new Set(),
-        queueAfterStop: false,
+        queueAfterStopTurnIds: new Set(),
         pendingSequence: null,
         batonTransferInFlight: false,
         batonTransfer: null,
@@ -1358,6 +1429,7 @@ export class Conversations {
       writerParticipantId: null,
       agentTalkMode: 'auto',
       turnMode: 'turns',
+      turnOrder: [],
       activeExchange: null,
       pendingHops: [],
       processedA2aMessages: new Map(),
@@ -1367,7 +1439,7 @@ export class Conversations {
       queueHold: null,
       queueTargets: new Map(),
       settledQueueIds: new Set(),
-      queueAfterStop: false,
+      queueAfterStopTurnIds: new Set(),
       pendingSequence: null,
       batonTransferInFlight: false,
       batonTransfer: null,
@@ -1375,6 +1447,7 @@ export class Conversations {
     };
     const participant = this.createParticipant(room, agent, { role: 'ordinary', contextScope: 'all', resume });
     room.participants.set(participant.id, participant);
+    room.turnOrder.push(participant.id);
     room.primaryParticipantId = participant.id;
     room.focusedParticipantId = participant.id;
     room.writerParticipantId = participant.id;
@@ -1419,6 +1492,7 @@ export class Conversations {
       }
       this.assertCodexSessionNotOpen(options.agent, options.resume?.sessionId ?? existing.sessionId);
       existing.status = 'starting';
+      existing.sessionGeneration += 1;
       existing.canReceive = false;
       existing.adapter = undefined;
       existing.close = undefined;
@@ -1435,7 +1509,7 @@ export class Conversations {
       if (options.model) existing.requestedModel = options.model;
       if (options.effort) existing.requestedEffort = options.effort;
       if (options.firstMessage?.trim()) existing.pendingFirstMessage = options.firstMessage.trim();
-      if (!room.focusedParticipantId) room.focusedParticipantId = existing.id;
+      room.focusedParticipantId = existing.id;
       this.writeRoomRecord(cwd, room);
       this.publish(cwd);
       void this.connectParticipant(
@@ -1453,8 +1527,9 @@ export class Conversations {
     this.assertCodexSessionNotOpen(options.agent, options.resume?.sessionId);
     const participant = this.createParticipant(room, options.agent, options);
     room.participants.set(participant.id, participant);
+    if (!room.turnOrder.includes(participant.id)) room.turnOrder.push(participant.id);
     if (grantBaton) room.writerParticipantId = participant.id;
-    if (!room.focusedParticipantId) room.focusedParticipantId = participant.id;
+    room.focusedParticipantId = participant.id;
     this.writeRoomRecord(cwd, room);
     this.publish(cwd);
     void this.connectParticipant(
@@ -1486,6 +1561,7 @@ export class Conversations {
 
     this.markParticipantEnded(room, participant);
     room.participants.delete(participantId);
+    room.turnOrder = room.turnOrder.filter((id) => id !== participantId);
     room.leftParticipants.push({
       id: participant.id,
       alias: participant.alias,
@@ -1570,6 +1646,90 @@ export class Conversations {
       throw error;
     }
     this.publish(cwd);
+  }
+
+  setTurnOrder(cwd: string, roomId: string, participantIds: string[]): void {
+    const room = this.requireRoom(cwd, roomId);
+    const nextOrder: string[] = [];
+    const seen = new Set<string>();
+    for (const participantId of participantIds) {
+      if (room.participants.has(participantId) && !seen.has(participantId)) {
+        seen.add(participantId);
+        nextOrder.push(participantId);
+      }
+    }
+    for (const participantId of this.normalizedTurnOrder(room)) {
+      if (!seen.has(participantId)) {
+        seen.add(participantId);
+        nextOrder.push(participantId);
+      }
+    }
+    const prevOrder = [...room.turnOrder];
+    const prevRemaining = room.pendingSequence?.followDefaultOrder
+      ? [...room.pendingSequence.remainingParticipantIds]
+      : null;
+    room.turnOrder = nextOrder;
+    if (room.pendingSequence?.followDefaultOrder) {
+      const rank = new Map(nextOrder.map((id, index) => [id, index]));
+      room.pendingSequence.remainingParticipantIds.sort(
+        (a, b) => (rank.get(a) ?? Number.MAX_SAFE_INTEGER) - (rank.get(b) ?? Number.MAX_SAFE_INTEGER),
+      );
+    }
+    try {
+      this.writeRoomRecord(cwd, room);
+    } catch (error) {
+      room.turnOrder = prevOrder;
+      if (prevRemaining && room.pendingSequence) {
+        room.pendingSequence.remainingParticipantIds = prevRemaining;
+      }
+      throw error;
+    }
+    this.publish(cwd);
+    if (room.pendingSequence?.followDefaultOrder && room.pendingSequence.activeParticipantId === null) {
+      this.advanceSequence(cwd, room);
+    }
+  }
+
+  async switchSequenceTurn(
+    cwd: string,
+    roomId: string,
+    participantId: string,
+    expected: { sequenceId: string; activeParticipantId: string | null; activeTurnId: string | null },
+  ): Promise<void> {
+    const room = this.requireRoom(cwd, roomId);
+    const sequence = room.pendingSequence;
+    if (!sequence) throw new ConversationError('No turn-based sequence is active.', 409);
+    if (sequence.sequenceId !== expected.sequenceId) {
+      throw new ConversationError('The active turn sequence already changed.', 409);
+    }
+    if (sequence.activeParticipantId !== expected.activeParticipantId) {
+      throw new ConversationError('The active speaker already changed.', 409);
+    }
+    if (sequence.activeTurnId !== expected.activeTurnId) {
+      throw new ConversationError('The active turn already changed.', 409);
+    }
+    const waitingIndex = sequence.remainingParticipantIds.indexOf(participantId);
+    const target = room.participants.get(participantId);
+    if (waitingIndex < 0 || !target || target.removing || target.status === 'ended') {
+      throw new ConversationError('That agent is not waiting in the current turn sequence.', 409);
+    }
+    sequence.remainingParticipantIds.splice(waitingIndex, 1);
+    sequence.remainingParticipantIds.unshift(participantId);
+    this.publish(cwd);
+
+    if (sequence.activeParticipantId !== null && sequence.activeParticipantId !== participantId) {
+      const active = room.participants.get(sequence.activeParticipantId);
+      if (
+        active
+        && active.status === 'working'
+        && active.turnId
+        && (sequence.activeTurnId === null || active.turnId === sequence.activeTurnId)
+      ) {
+        await this.stopTurn(cwd, roomId, active.turnId, active.id, true);
+      }
+    } else if (sequence.activeParticipantId === null) {
+      this.advanceSequence(cwd, room);
+    }
   }
 
   async transferBaton(cwd: string, roomId: string, targetParticipantId: string | null): Promise<void> {
@@ -1703,6 +1863,7 @@ export class Conversations {
       writerParticipantId: room.writerParticipantId,
       agentTalkMode: room.agentTalkMode,
       turnMode: room.turnMode,
+      turnOrder: this.normalizedTurnOrder(room),
       activeExchange: room.activeExchange,
       pendingHops: room.pendingHops,
       queue: room.queue,
@@ -1735,6 +1896,18 @@ export class Conversations {
     const temporary = `${record}.${randomUUID()}`;
     writeFileSync(temporary, JSON.stringify(payload), { mode: 0o600 });
     renameSync(temporary, record);
+  }
+
+  private tryWriteRoomRecord(cwd: string, room: ConversationRoom): void {
+    try {
+      this.writeRoomRecord(cwd, room);
+    } catch (error) {
+      this.appendEntry(
+        room,
+        { kind: 'notice', text: `Couldn't save conversation state: ${error instanceof Error ? error.message : String(error)}` },
+        { authorLabel: 'ContextSpace' },
+      );
+    }
   }
 
   private async connectParticipant(
@@ -1775,11 +1948,63 @@ export class Conversations {
       participant.canReceive = true;
 
       adapter.on('connection_error', () => {
+        if (participant.adapter !== adapter || this.rooms.get(cwd) !== room) return;
+        const disconnectedTurnId = participant.turnId;
+        if (disconnectedTurnId) room.queueAfterStopTurnIds.delete(disconnectedTurnId);
+        const activeSeqId = room.pendingSequence?.activeParticipantId === participant.id
+          ? room.pendingSequence.sequenceId
+          : undefined;
         this.markParticipantEnded(room, participant);
-        this.writeRoomRecord(cwd, room);
+        try {
+          this.writeRoomRecord(cwd, room);
+        } catch (error) {
+          this.appendEntry(
+            room,
+            { kind: 'notice', text: `Couldn't save conversation state: ${error instanceof Error ? error.message : String(error)}` },
+            { authorLabel: 'ContextSpace' },
+          );
+        }
         notify();
+        if (activeSeqId) this.completeSequenceStep(cwd, room, activeSeqId, participant.id, disconnectedTurnId);
+        this.advanceQueue(cwd, room);
       });
-      adapter.on('error', (error: Error) => notice(error.message));
+      adapter.on('error', (error: Error) => {
+        if (participant.inFlightTurn) {
+          const start = Math.max(0, participant.inFlightTurn.replyStart);
+          const ownedIndices: number[] = [];
+          for (let idx = start; idx < room.entries.length; idx += 1) {
+            const candidate = room.entries[idx];
+            const candidateMeta = room.entryMeta[idx];
+            if (
+              candidate?.kind === 'agent'
+              && candidateMeta?.participantId === participant.id
+              && candidateMeta.turnModeLabel !== 'agent-to-agent'
+            ) {
+              ownedIndices.push(idx);
+            }
+          }
+          const matchesError = (text: string) =>
+            Boolean(text) && (error.message === text || error.message.endsWith(`failed: ${text}`));
+          if (ownedIndices.length > 0) {
+            const combined = ownedIndices.map((idx) => (room.entries[idx] as { text: string }).text).join('').trim();
+            if (matchesError(combined)) {
+              const targetIdx = ownedIndices.pop()!;
+              room.entries[targetIdx] = { kind: 'notice', text: error.message };
+              for (const extraIdx of ownedIndices.reverse()) this.spliceEntry(room, extraIdx);
+              notify();
+              return;
+            }
+            const lastIdx = ownedIndices.at(-1)!;
+            const lastTrimmed = (room.entries[lastIdx] as { text: string }).text.trim();
+            if (matchesError(lastTrimmed)) {
+              room.entries[lastIdx] = { kind: 'notice', text: error.message };
+              notify();
+              return;
+            }
+          }
+        }
+        notice(error.message);
+      });
       adapter.on('system', (text: string, context?: { approvalRequestId: string }) => {
         if (!context?.approvalRequestId) notice(text);
       });
@@ -1894,6 +2119,7 @@ export class Conversations {
         participant.effortConfigId = effortConfig?.id;
         participant.model = model;
         participant.effort = effort;
+        this.cacheAgentConfig(participant.agent, participant.model, participant.effort);
         if (lateModelValue !== undefined) {
           const failure = participant.failedModelChanges.get(lateModelValue);
           if (failure && model.current !== failure.previous) {
@@ -1943,22 +2169,25 @@ export class Conversations {
               participantId: participant.id,
               authorLabel: formatAuthorLabel(participant.alias, participant.role),
               authorHarness: participant.agent,
+              ...(this.participantModelLabel(participant) ? { authorModelLabel: this.participantModelLabel(participant) } : {}),
               authorRole: participant.role,
             },
           );
         }
         notify();
       });
-      const activities = new Map<string, number>();
+      const activities = new Map<string, string>();
       adapter.on('activity', ({ title, id, status, paths, kind }: AcpActivity) => {
         if (!participant.canReceive || participant.status !== 'working') return;
-        const existingIndex = activities.get(id);
+        const trackedEntryId = activities.get(id);
+        const existingIndex = trackedEntryId
+          ? room.entryMeta.findIndex((meta) => meta.entryId === trackedEntryId)
+          : -1;
         const entry: ConversationEntry = { kind: 'activity', id, title, status, paths, tool: kind };
-        if (existingIndex !== undefined) {
+        if (existingIndex >= 0) {
           room.entries[existingIndex] = entry;
         } else {
-          activities.set(id, room.entries.length);
-          this.appendEntry(
+          const meta = this.appendEntry(
             room,
             entry,
             {
@@ -1968,6 +2197,7 @@ export class Conversations {
               authorRole: participant.role,
             },
           );
+          activities.set(id, meta.entryId);
         }
         notify();
       });
@@ -1991,19 +2221,21 @@ export class Conversations {
         if (participant.subagents.delete(sessionId)) notify();
       });
       adapter.on('idle', () => activities.clear());
-      const replayed = new Map<string, number>();
-      const replayedUser = new Map<number, string>();
+      const replayed = new Map<string, string>();
+      const replayedUser = new Map<string, string>();
       adapter.on('history', (entry: AcpHistoryEntry) => {
         if (ignoreReplayedHistory || !participant.canReceive || participant.status !== 'starting' || entry.role === 'thought') return;
         if (entry.role === 'activity') {
           const { title, id, status, paths, kind } = entry.activity;
           const nextEntry: ConversationEntry = { kind: 'activity', id, title, status, paths, tool: kind };
-          const existingIndex = replayed.get(id);
-          if (existingIndex !== undefined) {
+          const trackedEntryId = replayed.get(id);
+          const existingIndex = trackedEntryId
+            ? room.entryMeta.findIndex((meta) => meta.entryId === trackedEntryId)
+            : -1;
+          if (existingIndex >= 0) {
             room.entries[existingIndex] = nextEntry;
           } else {
-            replayed.set(id, room.entries.length);
-            this.appendEntry(
+            const meta = this.appendEntry(
               room,
               nextEntry,
               {
@@ -2013,30 +2245,38 @@ export class Conversations {
                 authorRole: participant.role,
               },
             );
+            replayed.set(id, meta.entryId);
           }
         } else {
           const last = room.entries.at(-1);
           const lastMeta = room.entryMeta.at(-1);
           const canMerge = last?.kind === entry.role
             && (entry.role === 'user' ? lastMeta?.participantId === participant.id : lastMeta?.participantId === participant.id);
-          if (canMerge) {
+          let targetMeta: RoomEntryMeta;
+          if (canMerge && lastMeta) {
             last.text += entry.text;
+            targetMeta = lastMeta;
           } else {
-            this.appendEntry(
+            targetMeta = this.appendEntry(
               room,
               { kind: entry.role, text: entry.text },
               {
                 participantId: participant.id,
                 authorLabel: entry.role === 'user' ? 'You' : formatAuthorLabel(participant.alias, participant.role),
-                ...(entry.role === 'agent' ? { authorHarness: participant.agent, authorRole: participant.role } : {}),
+                ...(entry.role === 'agent'
+                  ? {
+                    authorHarness: participant.agent,
+                    ...(this.participantModelLabel(participant) ? { authorModelLabel: this.participantModelLabel(participant) } : {}),
+                    authorRole: participant.role,
+                  }
+                  : {}),
               },
             );
           }
-          const index = room.entries.length - 1;
-          const current = room.entries[index];
+          const current = room.entries.at(-1);
           if (entry.role === 'user' && current?.kind === 'user') {
-            const raw = (canMerge ? replayedUser.get(index) ?? '' : '') + entry.text;
-            replayedUser.set(index, raw);
+            const raw = (canMerge ? replayedUser.get(targetMeta.entryId) ?? '' : '') + entry.text;
+            replayedUser.set(targetMeta.entryId, raw);
             current.text = withoutNotes(raw);
           }
         }
@@ -2203,7 +2443,7 @@ export class Conversations {
 
   send(cwd: string, id: string, text: string, options?: SendMessageOptions): void {
     const room = this.requireRoom(cwd, id);
-    const targets = this.resolveSendTargets(room, text, options?.targetParticipantIds);
+    const { targets, followDefaultOrder } = this.resolveSendTargets(room, text, options?.targetParticipantIds);
     for (const target of targets) {
       if (target.removing || target.status !== 'ready' || !target.adapter) {
         throw new ConversationError('The conversation is not ready. Try again when it is ready.', 409);
@@ -2243,17 +2483,27 @@ export class Conversations {
     );
 
     if (targets.length === 1) {
-      this.startParticipantTurn(cwd, room, targets[0]!, text, userMeta.entryId, false);
+      this.startParticipantTurn(cwd, room, targets[0]!, text, userMeta.entryId, undefined);
     } else if (turnMode === 'parallel') {
       for (const target of targets) {
-        this.startParticipantTurn(cwd, room, target, text, userMeta.entryId, false);
+        this.startParticipantTurn(cwd, room, target, text, userMeta.entryId, undefined);
       }
     } else {
       const [first, ...rest] = targets;
-      room.pendingSequence = rest.length
-        ? { userEntryId: userMeta.entryId, exchangeId: room.activeExchange.exchangeId, activeParticipantId: first!.id, text, remainingParticipantIds: rest.map((target) => target.id) }
+      const sequenceId = rest.length ? randomUUID() : undefined;
+      room.pendingSequence = sequenceId
+        ? {
+          sequenceId,
+          userEntryId: userMeta.entryId,
+          exchangeId: room.activeExchange.exchangeId,
+          activeParticipantId: first!.id,
+          activeTurnId: null,
+          text,
+          remainingParticipantIds: rest.map((target) => target.id),
+          followDefaultOrder,
+        }
         : null;
-      this.startParticipantTurn(cwd, room, first!, text, userMeta.entryId, true);
+      this.startParticipantTurn(cwd, room, first!, text, userMeta.entryId, sequenceId);
     }
     this.publish(cwd);
   }
@@ -2262,7 +2512,11 @@ export class Conversations {
     room: ConversationRoom,
     text: string,
     explicitIds?: string[],
-  ): ParticipantSession[] {
+  ): { targets: ParticipantSession[]; followDefaultOrder: boolean } {
+    const active = this.normalizedTurnOrder(room)
+      .map((participantId) => room.participants.get(participantId))
+      .filter((participant): participant is ParticipantSession => Boolean(participant && !participant.removing && participant.status !== 'ended'));
+    const mentioned = parseMentionTargets(text, active);
     if (explicitIds?.length) {
       const unique: ParticipantSession[] = [];
       for (const id of explicitIds) {
@@ -2272,20 +2526,23 @@ export class Conversations {
         }
         if (!unique.some((existing) => existing.id === participant.id)) unique.push(participant);
       }
-      return unique;
+      const followDefaultOrder = mentioned.explicitAll
+        || (mentioned.participantIds.length === 0
+          && unique.length === active.length
+          && unique.every((target, index) => target.id === active[index]?.id));
+      return { targets: unique, followDefaultOrder };
     }
 
-    const active = [...room.participants.values()].filter((participant) => !participant.removing && participant.status !== 'ended');
-    const mentioned = parseMentionTargets(text, active);
     if (mentioned.participantIds.length) {
-      return mentioned.participantIds
+      const targets = mentioned.participantIds
         .map((participantId) => room.participants.get(participantId))
         .filter((participant): participant is ParticipantSession => Boolean(participant && !participant.removing));
+      return { targets, followDefaultOrder: mentioned.explicitAll };
     }
 
     const focused = this.focusedParticipant(room);
     if (!focused || focused.removing) throw new ConversationError('Add an agent before sending a message.', 409);
-    return [focused];
+    return { targets: [focused], followDefaultOrder: false };
   }
 
   private startParticipantTurn(
@@ -2294,7 +2551,7 @@ export class Conversations {
     participant: ParticipantSession,
     text: string,
     userEntryId: string,
-    partOfSequence: boolean,
+    sequenceId?: string,
     exchangeIdOverride?: string,
   ): void {
     const adapter = participant.adapter!;
@@ -2302,14 +2559,19 @@ export class Conversations {
     const turnId = randomUUID();
     participant.turnId = turnId;
     participant.turnExchangeId = exchangeIdOverride ?? room.activeExchange?.exchangeId;
+    if (sequenceId && room.pendingSequence?.sequenceId === sequenceId) {
+      room.pendingSequence.activeParticipantId = participant.id;
+      room.pendingSequence.activeTurnId = turnId;
+    }
     const replyStart = room.entries.length;
     const quotaReply = CHAT_HARNESSES[participant.agent].quotaReply;
     let failed = false;
 
     const replaceQuotaReply = () => {
       if (participant.status !== 'working' || participant.turnId !== turnId) return;
-      const messages = room.entries.slice(replyStart).flatMap((entry, offset) => {
-        const index = replyStart + offset;
+      const start = Math.max(0, participant.inFlightTurn?.turnId === turnId ? participant.inFlightTurn.replyStart : replyStart);
+      const messages = room.entries.slice(start).flatMap((entry, offset) => {
+        const index = start + offset;
         return entry.kind === 'agent' && room.entryMeta[index]?.participantId === participant.id
           ? [{ index, text: entry.text }]
           : [];
@@ -2363,6 +2625,7 @@ export class Conversations {
       userEntryId,
       batchEntryIds,
       rosterDigest: nextRosterDigest,
+      replyStart,
     };
 
     const sent = isSlash || !this.openQuestions
@@ -2375,9 +2638,8 @@ export class Conversations {
         return adapter.send(text, combined.length ? combined : undefined);
       });
 
-    participant.turn = sent.catch((error: unknown) => {
+    participant.turn = sent.catch(() => {
       failed = true;
-      throw error;
     }).finally(() => {
       adapter.off('reply_complete', replaceQuotaReply);
       adapter.off('turn_failed', markFailed);
@@ -2386,6 +2648,7 @@ export class Conversations {
 
       const inFlight = participant.inFlightTurn;
       participant.inFlightTurn = undefined;
+      if (this.rooms.get(cwd) !== room) return;
       if (completed && !failed && participant.status === 'working' && inFlight?.turnId === turnId) {
         participant.deliveredIds.add(inFlight.userEntryId);
         for (const entryId of inFlight.batchEntryIds) participant.deliveredIds.add(entryId);
@@ -2410,20 +2673,31 @@ export class Conversations {
         }
         this.publish(cwd);
 
-        if (partOfSequence && room.pendingSequence?.userEntryId === userEntryId) {
-          if (failed || !completed) {
-            room.pendingSequence = null;
-          } else {
-            room.pendingSequence.activeParticipantId = null;
-            this.advanceSequence(cwd, room);
-          }
+        if (sequenceId) {
+          this.completeSequenceStep(cwd, room, sequenceId, participant.id, turnId);
         }
         this.pumpA2aQueue(cwd, room);
         this.advanceQueue(cwd, room);
-      } else if (partOfSequence && room.pendingSequence?.userEntryId === userEntryId) {
-        room.pendingSequence = null;
+      } else if (sequenceId && participant.status !== 'stopping') {
+        this.completeSequenceStep(cwd, room, sequenceId, participant.id, turnId);
       }
     });
+  }
+
+  private completeSequenceStep(
+    cwd: string,
+    room: ConversationRoom,
+    sequenceId: string,
+    participantId: string,
+    turnId?: string,
+  ): void {
+    const sequence = room.pendingSequence;
+    if (!sequence || sequence.sequenceId !== sequenceId) return;
+    if (sequence.activeParticipantId !== participantId) return;
+    if (sequence.activeTurnId !== null && sequence.activeTurnId !== turnId) return;
+    sequence.activeParticipantId = null;
+    sequence.activeTurnId = null;
+    this.advanceSequence(cwd, room);
   }
 
   private advanceSequence(cwd: string, room: ConversationRoom): void {
@@ -2437,17 +2711,29 @@ export class Conversations {
         continue;
       }
       if (nextParticipant.status !== 'ready' || !nextParticipant.adapter) {
-        // Temporarily busy (e.g. changing mode/model or starting): keep reserved until ready.
+        // Temporarily busy (e.g. changing mode/model or starting): publish cleared speaker and keep reserved until ready.
+        this.publish(cwd);
         return;
       }
       sequence.remainingParticipantIds.shift();
       sequence.activeParticipantId = nextParticipant.id;
-      if (!sequence.remainingParticipantIds.length) room.pendingSequence = null;
-      this.startParticipantTurn(cwd, room, nextParticipant, sequence.text, sequence.userEntryId, true, sequence.exchangeId);
+      sequence.activeTurnId = null;
+      const keepSequence = sequence.remainingParticipantIds.length > 0;
+      if (!keepSequence) room.pendingSequence = null;
+      this.startParticipantTurn(
+        cwd,
+        room,
+        nextParticipant,
+        sequence.text,
+        sequence.userEntryId,
+        keepSequence ? sequence.sequenceId : undefined,
+        sequence.exchangeId,
+      );
       this.publish(cwd);
       return;
     }
     room.pendingSequence = null;
+    this.publish(cwd);
   }
 
   private advanceQueue(cwd: string, room: ConversationRoom): void {
@@ -2464,20 +2750,13 @@ export class Conversations {
       const disconnected = present.filter(({ participant }) => participant && !participant.removing && participant.status === 'ended');
       if (disconnected.length > 0) {
         room.queuePaused = true;
+        room.queueAfterStopTurnIds.clear();
         this.appendEntry(
           room,
           { kind: 'notice', text: `Paused the queue because ${disconnected[0]!.participant!.alias} is disconnected.` },
           { authorLabel: 'ContextSpace' },
         );
-        try {
-          this.writeRoomRecord(cwd, room);
-        } catch (error) {
-          this.appendEntry(
-            room,
-            { kind: 'notice', text: `Couldn't save conversation state: ${error instanceof Error ? error.message : String(error)}` },
-            { authorLabel: 'ContextSpace' },
-          );
-        }
+        this.tryWriteRoomRecord(cwd, room);
         this.publish(cwd);
         return;
       }
@@ -2487,40 +2766,26 @@ export class Conversations {
           room.queueTargets.delete(next.id);
           room.settledQueueIds.add(next.id);
           this.appendEntry(room, { kind: 'notice', text: 'Dropped a queued message because its target agent left the chat.' }, { authorLabel: 'ContextSpace' });
-          this.writeRoomRecord(cwd, room);
+          this.tryWriteRoomRecord(cwd, room);
           this.publish(cwd);
           this.advanceQueue(cwd, room);
           return;
         }
         room.queuePaused = true;
+        room.queueAfterStopTurnIds.clear();
         this.appendEntry(room, { kind: 'notice', text: 'Paused the queue because one of the target agents left the chat.' }, { authorLabel: 'ContextSpace' });
-        try {
-          this.writeRoomRecord(cwd, room);
-        } catch (error) {
-          this.appendEntry(
-            room,
-            { kind: 'notice', text: `Couldn't save conversation state: ${error instanceof Error ? error.message : String(error)}` },
-            { authorLabel: 'ContextSpace' },
-          );
-        }
+        this.tryWriteRoomRecord(cwd, room);
         this.publish(cwd);
         return;
       }
       resolvedTargets = present.map(({ participant }) => participant!);
     } else {
       try {
-        resolvedTargets = this.resolveSendTargets(room, next.text);
+        resolvedTargets = this.resolveSendTargets(room, next.text).targets;
       } catch {
         room.queuePaused = true;
-        try {
-          this.writeRoomRecord(cwd, room);
-        } catch (error) {
-          this.appendEntry(
-            room,
-            { kind: 'notice', text: `Couldn't save conversation state: ${error instanceof Error ? error.message : String(error)}` },
-            { authorLabel: 'ContextSpace' },
-          );
-        }
+        room.queueAfterStopTurnIds.clear();
+        this.tryWriteRoomRecord(cwd, room);
         this.publish(cwd);
         return;
       }
@@ -2530,18 +2795,17 @@ export class Conversations {
       ...(effectiveTargetIds?.length ? { targetParticipantIds: effectiveTargetIds } : {}),
       ...(next.turnMode ? { turnMode: next.turnMode } : {}),
     };
+    room.queueAfterStopTurnIds.clear();
     try {
       this.send(cwd, room.id, next.text, dispatchOptions);
       room.queue.shift();
       room.queueTargets.delete(next.id);
       room.settledQueueIds.add(next.id);
-      this.writeRoomRecord(cwd, room);
-      this.publish(cwd);
     } catch {
       room.queuePaused = true;
-      this.writeRoomRecord(cwd, room);
-      this.publish(cwd);
     }
+    this.tryWriteRoomRecord(cwd, room);
+    this.publish(cwd);
   }
 
   private queueOf(cwd: string, id: string, live = true): ConversationRoom {
@@ -2576,7 +2840,9 @@ export class Conversations {
     }
     let snapshotTargets: string[] | undefined;
     if (!options?.targetParticipantIds?.length) {
-      const candidates = [...room.participants.values()].filter((participant) => !participant.removing);
+      const candidates = this.normalizedTurnOrder(room)
+        .map((participantId) => room.participants.get(participantId))
+        .filter((participant): participant is ParticipantSession => Boolean(participant && !participant.removing));
       const mentioned = parseMentionTargets(text, candidates);
       if (mentioned.participantIds.length) {
         snapshotTargets = mentioned.participantIds;
@@ -2638,22 +2904,40 @@ export class Conversations {
   async sendQueuedNow(cwd: string, id: string, queuedId: string): Promise<void> {
     const room = this.queueOf(cwd, id);
     const item = this.queuedItem(room, queuedId);
+    const prevQueue = [...room.queue];
+    const prevPaused = room.queuePaused;
+    const prevHold = room.queueHold;
+    const prevPendingSequence = room.pendingSequence;
     room.queue.splice(room.queue.indexOf(item), 1);
     room.queue.unshift(item);
     room.queuePaused = false;
     room.queueHold = null;
-    this.writeRoomRecord(cwd, room);
+    room.pendingSequence = null;
+    try {
+      this.writeRoomRecord(cwd, room);
+    } catch (error) {
+      room.queue.splice(0, room.queue.length, ...prevQueue);
+      room.queuePaused = prevPaused;
+      room.queueHold = prevHold;
+      room.pendingSequence = prevPendingSequence;
+      throw error;
+    }
     this.publish(cwd);
-    const working = [...room.participants.values()].filter((participant) => participant.status === 'working' && participant.turnId);
-    const stopping = [...room.participants.values()].some((participant) => participant.status === 'stopping');
-    if (stopping && !working.length) {
-      room.queueAfterStop = true;
-    } else if (working.length) {
-      room.queueAfterStop = true;
-      await Promise.all(working.map((participant) => this.stopTurn(cwd, id, participant.turnId!, participant.id)));
-      room.queueAfterStop = false;
-      this.advanceQueue(cwd, room);
-    } else {
+    const workingStops = [...room.participants.values()]
+      .filter((participant) => participant.status === 'working' && participant.turnId)
+      .map((participant) => ({ participantId: participant.id, turnId: participant.turnId! }));
+    const stoppingTurnIds = [...room.participants.values()]
+      .filter((participant) => participant.status === 'stopping' && participant.turnId)
+      .map((participant) => participant.turnId!);
+    for (const { turnId } of workingStops) room.queueAfterStopTurnIds.add(turnId);
+    for (const turnId of stoppingTurnIds) room.queueAfterStopTurnIds.add(turnId);
+    if (workingStops.length) {
+      await Promise.all(workingStops.map(({ participantId, turnId }) => this.stopTurn(cwd, id, turnId, participantId)));
+      if (this.rooms.get(cwd) === room) {
+        for (const { turnId } of workingStops) room.queueAfterStopTurnIds.delete(turnId);
+        this.advanceQueue(cwd, room);
+      }
+    } else if (!stoppingTurnIds.length) {
       this.advanceQueue(cwd, room);
     }
   }
@@ -2754,10 +3038,16 @@ export class Conversations {
     if (!participant.modelConfigId || !previous || !choice) {
       throw new ConversationError('Choose a model reported by the agent.', 400);
     }
+    const adapter = participant.adapter!;
+    const changeGeneration = participant.sessionGeneration;
+    const isSameSession = () => this.rooms.get(cwd) === room
+      && participant.adapter === adapter
+      && participant.sessionGeneration === changeGeneration;
     participant.status = 'changing-model';
     this.publish(cwd);
     try {
-      await participant.adapter!.setConfigOption(participant.modelConfigId, value);
+      await adapter.setConfigOption(participant.modelConfigId, value);
+      if (!isSameSession()) return;
       participant.failedModelChanges.clear();
       if (participant.status === 'changing-model' && participant.pendingModel) this.applyPendingConfig(participant);
     } catch (cause) {
@@ -2767,20 +3057,23 @@ export class Conversations {
         throw new ModelChangeError(`Couldn't confirm the retry. Still using ${currentLabel}.`, { cause });
       }
       const text = `Couldn't switch to ${choice.label}; still using ${currentLabel}.`;
-      const failure = participant.failedModelChanges.get(value);
-      if (failure && room.entries.at(-1) === failure.notice) {
-        failure.previous = current.current;
-        failure.notice.text = text;
-      } else {
-        const notice = { kind: 'notice', text } as const;
-        participant.failedModelChanges.set(value, { previous: current.current, notice });
-        this.appendEntry(room, notice, { authorLabel: participant.alias, participantId: participant.id, authorHarness: participant.agent });
+      if (isSameSession()) {
+        const failure = participant.failedModelChanges.get(value);
+        if (failure && room.entries.at(-1) === failure.notice) {
+          failure.previous = current.current;
+          failure.notice.text = text;
+        } else {
+          const notice = { kind: 'notice', text } as const;
+          participant.failedModelChanges.set(value, { previous: current.current, notice });
+          this.appendEntry(room, notice, { authorLabel: participant.alias, participantId: participant.id, authorHarness: participant.agent });
+        }
       }
       throw new ModelChangeError(text, { cause });
     } finally {
+      if (!isSameSession()) return;
       delete participant.pendingModel;
       if (participant.status === 'changing-model') participant.status = 'ready';
-      this.writeRoomRecord(cwd, room);
+      this.tryWriteRoomRecord(cwd, room);
       this.publish(cwd);
       this.advanceSequence(cwd, room);
       this.pumpA2aQueue(cwd, room);
@@ -2795,10 +3088,16 @@ export class Conversations {
     if (!participant.effortConfigId || !previous || !choice) {
       throw new ConversationError('Choose an effort the agent offers.', 400);
     }
+    const adapter = participant.adapter!;
+    const changeGeneration = participant.sessionGeneration;
+    const isSameSession = () => this.rooms.get(cwd) === room
+      && participant.adapter === adapter
+      && participant.sessionGeneration === changeGeneration;
     participant.status = 'changing-model';
     this.publish(cwd);
     try {
-      await participant.adapter!.setConfigOption(participant.effortConfigId, value);
+      await adapter.setConfigOption(participant.effortConfigId, value);
+      if (!isSameSession()) return;
       if (participant.status === 'changing-model' && participant.pendingModel) this.applyPendingConfig(participant);
     } catch (cause) {
       const current = participant.effort ?? previous;
@@ -2806,12 +3105,15 @@ export class Conversations {
       const text = cause instanceof Error && /timed out/.test(cause.message)
         ? `Couldn't confirm effort ${choice.label} yet; the menu shows the effort ${participant.agentName} reports.`
         : `Couldn't set effort to ${choice.label}; still ${label(current, current.current)}.`;
-      this.appendEntry(room, { kind: 'notice', text }, { authorLabel: participant.alias, participantId: participant.id, authorHarness: participant.agent });
+      if (isSameSession()) {
+        this.appendEntry(room, { kind: 'notice', text }, { authorLabel: participant.alias, participantId: participant.id, authorHarness: participant.agent });
+      }
       throw new ModelChangeError(text, { cause });
     } finally {
+      if (!isSameSession()) return;
       delete participant.pendingModel;
       if (participant.status === 'changing-model') participant.status = 'ready';
-      this.writeRoomRecord(cwd, room);
+      this.tryWriteRoomRecord(cwd, room);
       this.publish(cwd);
       this.advanceSequence(cwd, room);
       this.pumpA2aQueue(cwd, room);
@@ -2830,32 +3132,42 @@ export class Conversations {
     if (room.writerParticipantId !== participant.id && isWritableMode(participant.agent, value)) {
       throw new ConversationError('Only the Edit Baton holder can switch to an editing mode. Pass the Edit Baton first.', 409);
     }
+    const adapter = participant.adapter!;
+    const changeGeneration = participant.sessionGeneration;
+    const isSameSession = () => this.rooms.get(cwd) === room
+      && participant.adapter === adapter
+      && participant.sessionGeneration === changeGeneration;
     participant.status = 'changing-model';
     this.publish(cwd);
     try {
-      await participant.adapter!.setMode(value);
+      await adapter.setMode(value);
     } catch (cause) {
       const timedOut = cause instanceof Error && /timed out/i.test(cause.message);
-      const becameWritable = Boolean(participant.mode && isWritableMode(participant.agent, participant.mode.current));
+      const becameWritable = isSameSession() && Boolean(participant.mode && isWritableMode(participant.agent, participant.mode.current));
       if (this.isMultiAgentRoom(room) && isWritableMode(participant.agent, value) && (timedOut || becameWritable)) {
-        await this.closeParticipant(cwd, participant);
-        this.markParticipantEnded(room, participant);
-        this.appendEntry(
-          room,
-          { kind: 'notice', text: `Stopped ${participant.alias} because the writable mode switch timed out or changed unexpectedly.` },
-          { authorLabel: 'ContextSpace', participantId: participant.id },
-        );
+        await this.closeParticipant(cwd, participant, adapter);
+        if (isSameSession()) {
+          this.markParticipantEnded(room, participant);
+          this.appendEntry(
+            room,
+            { kind: 'notice', text: `Stopped ${participant.alias} because the writable mode switch timed out or changed unexpectedly.` },
+            { authorLabel: 'ContextSpace', participantId: participant.id },
+          );
+        }
       }
       const current = participant.mode ?? previous;
       const label = current.options.find((option) => option.value === current.current)?.label ?? current.current;
       const text = timedOut
         ? `Couldn't confirm the switch to ${choice.label} yet; the menu shows the mode ${participant.agentName} reports.`
         : `Couldn't switch to ${choice.label}; still ${label}.`;
-      this.appendEntry(room, { kind: 'notice', text }, { authorLabel: participant.alias, participantId: participant.id, authorHarness: participant.agent });
+      if (isSameSession()) {
+        this.appendEntry(room, { kind: 'notice', text }, { authorLabel: participant.alias, participantId: participant.id, authorHarness: participant.agent });
+      }
       throw new ModelChangeError(text, { cause });
     } finally {
+      if (!isSameSession()) return;
       if (participant.status === 'changing-model') participant.status = 'ready';
-      this.writeRoomRecord(cwd, room);
+      this.tryWriteRoomRecord(cwd, room);
       this.publish(cwd);
       this.advanceSequence(cwd, room);
       this.pumpA2aQueue(cwd, room);
@@ -2869,45 +3181,82 @@ export class Conversations {
     participant.model = pending.model;
     participant.effortConfigId = pending.effortConfigId;
     participant.effort = pending.effort;
+    this.cacheAgentConfig(participant.agent, participant.model, participant.effort);
   }
 
-  async stopTurn(cwd: string, id: string, turnId: string, participantId?: string): Promise<void> {
+  async stopTurn(cwd: string, id: string, turnId: string, participantId?: string, preserveSequence = false): Promise<void> {
     const room = this.rooms.get(cwd);
     if (!room || room.id !== id) return;
     const participant = participantId
       ? room.participants.get(participantId)
       : [...room.participants.values()].find((candidate) => candidate.turnId === turnId);
+    const sequenceMatchesStop = Boolean(
+      participant
+      && room.pendingSequence
+      && room.pendingSequence.activeParticipantId === participant.id
+      && (
+        (room.pendingSequence.activeTurnId !== null && room.pendingSequence.activeTurnId === turnId)
+        || (room.pendingSequence.activeTurnId === null && participant.turnId === turnId)
+      ),
+    );
+    if (!preserveSequence && sequenceMatchesStop) {
+      room.pendingSequence = null;
+      if (!room.queueAfterStopTurnIds.has(turnId) && room.queue.length) room.queuePaused = true;
+      this.tryWriteRoomRecord(cwd, room);
+      this.publish(cwd);
+    }
     if (!participant || participant.status !== 'working' || participant.turnId !== turnId) return;
+    const adapter = participant.adapter!;
+    const stopGeneration = participant.sessionGeneration;
+    const isSameSession = () => participant.adapter === adapter && participant.sessionGeneration === stopGeneration;
+    const preservedSeqId = preserveSequence
+      && room.pendingSequence?.activeParticipantId === participant.id
+      && (room.pendingSequence.activeTurnId === null || room.pendingSequence.activeTurnId === turnId)
+      ? room.pendingSequence.sequenceId
+      : undefined;
     participant.status = 'stopping';
-    if (room.pendingSequence?.activeParticipantId === participant.id) room.pendingSequence = null;
+    const pauseBeforeCancel = !preserveSequence && !room.queueAfterStopTurnIds.has(turnId) && room.queue.length > 0 && !room.queuePaused;
+    if (pauseBeforeCancel) room.queuePaused = true;
     room.pendingA2aQueue = room.pendingA2aQueue.filter((delivery) => delivery.toParticipantId !== participant.id);
     this.stopPermissions(room, participant.id);
+    if (pauseBeforeCancel) this.tryWriteRoomRecord(cwd, room);
     this.publish(cwd);
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       await Promise.race([
-        Promise.all([participant.adapter!.cancelTurn(), participant.turn]),
+        Promise.all([adapter.cancelTurn(), participant.turn]),
         new Promise<never>((_, reject) => {
           timer = setTimeout(() => reject(new Error('The agent did not finish stopping.')), this.cancelTimeout);
         }),
       ]);
-      if (participant.status === 'stopping') {
+      if (this.rooms.get(cwd) === room && isSameSession() && participant.status === 'stopping') {
         participant.status = 'ready';
-        if (!room.queueAfterStop && room.queue.length) room.queuePaused = true;
       }
     } catch {
-      try {
-        await this.closeParticipant(cwd, participant);
-        this.appendEntry(room, { kind: 'notice', text: 'The agent did not finish stopping.' }, { authorLabel: participant.alias, participantId: participant.id, authorHarness: participant.agent });
-      } catch {
-        this.appendEntry(room, { kind: 'notice', text: 'The app could not confirm that the agent stopped. Check the agent process before starting again.' }, { authorLabel: participant.alias, participantId: participant.id, authorHarness: participant.agent });
+      if (this.rooms.get(cwd) === room && isSameSession()) {
+        try {
+          await this.closeParticipant(cwd, participant, adapter);
+          if (this.rooms.get(cwd) === room) {
+            this.appendEntry(room, { kind: 'notice', text: 'The agent did not finish stopping.' }, { authorLabel: participant.alias, participantId: participant.id, authorHarness: participant.agent });
+          }
+        } catch {
+          if (this.rooms.get(cwd) === room) {
+            this.appendEntry(room, { kind: 'notice', text: 'The app could not confirm that the agent stopped. Check the agent process before starting again.' }, { authorLabel: participant.alias, participantId: participant.id, authorHarness: participant.agent });
+          }
+        }
+        if (this.rooms.get(cwd) === room && isSameSession()) this.markParticipantEnded(room, participant);
+      } else {
+        await Promise.resolve().then(() => adapter.stop()).catch(() => undefined);
       }
-      this.markParticipantEnded(room, participant);
     } finally {
       clearTimeout(timer);
-      if (participantId === undefined) room.queueAfterStop = false;
-      this.finishEntries(room, participant.id);
-      this.writeRoomRecord(cwd, room);
+      if (this.rooms.get(cwd) !== room) return;
+      room.queueAfterStopTurnIds.delete(turnId);
+      if (isSameSession()) this.finishEntries(room, participant.id);
+      if (preservedSeqId) {
+        this.completeSequenceStep(cwd, room, preservedSeqId, participant.id, turnId);
+      }
+      this.tryWriteRoomRecord(cwd, room);
       this.publish(cwd);
       this.advanceQueue(cwd, room);
     }
@@ -2954,6 +3303,7 @@ export class Conversations {
   private markParticipantEnded(room: ConversationRoom, participant: ParticipantSession): void {
     participant.canReceive = false;
     participant.inFlightTurn = undefined;
+    participant.turnId = undefined;
     participant.status = 'ended';
     this.finishSubagents(participant);
     this.revokeParticipantToken(participant);
@@ -3008,15 +3358,22 @@ export class Conversations {
     }
   }
 
-  private closeParticipant(cwd: string, participant: ParticipantSession): Promise<void> {
+  private closeParticipant(cwd: string, participant: ParticipantSession, expectedAdapter?: AcpCliAdapter): Promise<void> {
+    const adapterToStop = expectedAdapter ?? participant.adapter;
+    const matchesParticipant = !expectedAdapter || participant.adapter === expectedAdapter;
+    if (!matchesParticipant) {
+      const close = Promise.resolve().then(() => adapterToStop?.stop());
+      this.closing.set(close, cwd);
+      return close.finally(() => this.closing.delete(close));
+    }
     this.revokeParticipantToken(participant);
     const room = this.rooms.get(cwd);
-    if (room && participant.status !== 'ended') {
+    if (room && room.participants.get(participant.id) === participant && participant.status !== 'ended') {
       this.markParticipantEnded(room, participant);
       this.publish(cwd);
     }
     if (!participant.close) {
-      const close = Promise.resolve().then(() => participant.adapter?.stop());
+      const close = Promise.resolve().then(() => adapterToStop?.stop());
       this.closing.set(close, cwd);
       participant.close = close.finally(() => this.closing.delete(close));
     }

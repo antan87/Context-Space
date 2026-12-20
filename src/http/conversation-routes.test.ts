@@ -567,6 +567,10 @@ describe('multi-agent room routes', () => {
     expect((await post({ action: 'baton', id, participantId: '' })).status).toBe(400);
 
     const claudeId = conversations.get(cwd)!.room!.participants[0]!.id;
+    expect((await post({ action: 'switch-turn', id, participantId: claudeId })).status).toBe(400);
+    expect((await post({ action: 'switch-turn', id, participantId: claudeId, expectedSequenceId: 's1' })).status).toBe(400);
+    expect((await post({ action: 'switch-turn', id, participantId: claudeId, expectedSequenceId: 's1', expectedActiveParticipantId: null })).status).toBe(400);
+    expect((await post({ action: 'switch-turn', id, participantId: claudeId, expectedSequenceId: '', expectedActiveParticipantId: null, expectedActiveTurnId: null })).status).toBe(400);
     expect((await post({ action: 'queue', id, queuedId: 'q-ok', text: 'Wait here', targetParticipantIds: [claudeId], turnMode: 'turns' })).status).toBe(202);
   });
 });

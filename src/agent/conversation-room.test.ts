@@ -429,7 +429,10 @@ describe('ConversationRoom lifecycle, relay, baton, and persistence', () => {
 
     // Next parallel turn: Claude sees Codex's previous reply (not its own).
     conversations.send(cwd, roomId, 'Compare options', { targetParticipantIds: [claudeId, codexId], turnMode: 'parallel' });
-    await vi.waitFor(() => expect(claude.sent.length).toBe(2) && expect(codex.sent.length).toBe(2));
+    await vi.waitFor(() => {
+      expect(claude.sent.length).toBe(2);
+      expect(codex.sent.length).toBe(2);
+    });
     const claudeSecondNotes = claude.sent[1]!.notes?.join('\n') ?? '';
     expect(claudeSecondNotes).toContain('Codex second take');
     expect(claudeSecondNotes).not.toContain('Claude first take');
@@ -730,9 +733,9 @@ describe('ConversationRoom lifecycle, relay, baton, and persistence', () => {
     const codexId = conversations.joinParticipant(cwd, roomId, { agent: 'codex' });
     const agyId = conversations.joinParticipant(cwd, roomId, { agent: 'antigravity' });
     await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
-    const claude = handles[0]!;
-    const codex = handles[1]!;
-    const agy = handles[2]!;
+    const claude = handleFor('claude');
+    const codex = handleFor('codex');
+    const agy = handleFor('antigravity');
 
     // Single-agent-style queued deletion persists across restart.
     conversations.send(cwd, roomId, 'Hold busy', { targetParticipantIds: [claudeId] });
@@ -771,6 +774,1180 @@ describe('ConversationRoom lifecycle, relay, baton, and persistence', () => {
     finishTurn(claude, 'Claude finished');
     await vi.waitFor(() => expect(conversations.get(cwd)?.queuePaused).toBe(true));
     expect(conversations.get(cwd)?.queue?.some((item) => item.id === 'q-disc')).toBe(true);
+  });
+
+  it('advances sequential turns past a failing peer, deduplicates identical streamed error text, and still cancels on stopTurn', async () => {
+    const roomId = conversations.start(cwd, 'claude', null);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    const claudeId = conversations.get(cwd)!.room!.participants[0]!.id;
+    const codexId = conversations.joinParticipant(cwd, roomId, { agent: 'codex' });
+    const agyId = conversations.joinParticipant(cwd, roomId, { agent: 'antigravity' });
+    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
+    const claude = handleFor('claude');
+    const codex = handleFor('codex');
+    const agy = handleFor('antigravity');
+
+    // Reject codex.send after emitting matching streamed text + error + turn_failed.
+    vi.spyOn(codex.adapter, 'send').mockImplementation((text, notes) => new Promise<void>((_, reject) => {
+      codex.sent.push({ text, notes, resolve: () => undefined });
+      queueMicrotask(() => {
+        const msg = 'You hit your usage limit.';
+        codex.adapter.emit('message', msg);
+        codex.adapter.emit('error', new Error(`Codex failed: ${msg}`));
+        codex.adapter.emit('turn_failed');
+        reject(new Error(`Codex failed: ${msg}`));
+      });
+    }));
+
+    conversations.send(cwd, roomId, 'Hi all', { targetParticipantIds: [claudeId, codexId, agyId], turnMode: 'turns' });
+    await vi.waitFor(() => expect(claude.sent.length).toBe(1));
+    finishTurn(claude, 'Claude says hi');
+
+    await vi.waitFor(() => expect(codex.sent.length).toBe(1));
+    await vi.waitFor(() => expect(agy.sent.length).toBe(1));
+    finishTurn(agy, 'Antigravity says hi');
+    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
+
+    const snap = conversations.get(cwd)!;
+    const codexEntries = snap.entries.filter((_, idx) => snap.room?.entryMeta[idx]?.participantId === codexId);
+    expect(codexEntries.filter((entry) => entry.kind === 'agent' && entry.text.includes('usage limit'))).toHaveLength(0);
+    expect(codexEntries.filter((entry) => entry.kind === 'notice' && entry.text.includes('Codex failed: You hit your usage limit.'))).toHaveLength(1);
+    expect(snap.entries.some((entry) => entry.kind === 'agent' && entry.text === 'Claude says hi')).toBe(true);
+    expect(snap.entries.some((entry) => entry.kind === 'agent' && entry.text === 'Antigravity says hi')).toBe(true);
+
+    // Calling stopTurn during a sequence still cancels remaining peers.
+    conversations.send(cwd, roomId, 'Stop mid-seq', { targetParticipantIds: [claudeId, agyId], turnMode: 'turns' });
+    await vi.waitFor(() => expect(claude.sent.length).toBe(2));
+    const claudeTurnId = conversations.get(cwd)!.room!.participants.find((p) => p.id === claudeId)!.turnId!;
+    await conversations.stopTurn(cwd, roomId, claudeTurnId, claudeId);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
+    expect(agy.sent.length).toBe(1);
+  });
+
+  it('persists custom turn order for @all and switches active speaker mid-sequence', async () => {
+    const roomId = conversations.start(cwd, 'claude', null);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    const claudeId = conversations.get(cwd)!.room!.participants[0]!.id;
+    const codexId = conversations.joinParticipant(cwd, roomId, { agent: 'codex' });
+    const agyId = conversations.joinParticipant(cwd, roomId, { agent: 'antigravity' });
+    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
+    const claude = handleFor('claude');
+    const codex = handleFor('codex');
+    const agy = handleFor('antigravity');
+
+    // Reorder so Antigravity answers first for @all in turns mode.
+    conversations.setTurnOrder(cwd, roomId, [agyId, claudeId, codexId]);
+    expect(conversations.get(cwd)?.room?.turnOrder).toEqual([agyId, claudeId, codexId]);
+    conversations.send(cwd, roomId, '@all hello');
+    await vi.waitFor(() => expect(agy.sent.length).toBe(1));
+    expect(claude.sent.length).toBe(0);
+    expect(codex.sent.length).toBe(0);
+    finishTurn(agy, 'Antigravity first');
+    await vi.waitFor(() => expect(claude.sent.length).toBe(1));
+    finishTurn(claude, 'Claude second');
+    await vi.waitFor(() => expect(codex.sent.length).toBe(1));
+    finishTurn(codex, 'Codex third');
+    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
+
+    // Start [claude -> codex -> agy], then switch directly from claude to agy mid-turn.
+    conversations.send(cwd, roomId, 'Deep review', { targetParticipantIds: [claudeId, codexId, agyId], turnMode: 'turns' });
+    await vi.waitFor(() => expect(claude.sent.length).toBe(2));
+    const initialSeq = conversations.get(cwd)!.room!.turnSequence!;
+    expect(initialSeq).toMatchObject({
+      activeParticipantId: claudeId,
+      remainingParticipantIds: [codexId, agyId],
+    });
+
+    await conversations.switchSequenceTurn(cwd, roomId, agyId, {
+      sequenceId: initialSeq.sequenceId,
+      activeParticipantId: initialSeq.activeParticipantId,
+      activeTurnId: initialSeq.activeTurnId,
+    });
+    expect(claude.cancelCalls).toBe(1);
+    await vi.waitFor(() => expect(agy.sent.length).toBe(2));
+    expect(conversations.get(cwd)?.room?.turnSequence).toMatchObject({
+      activeParticipantId: agyId,
+      remainingParticipantIds: [codexId],
+    });
+    finishTurn(agy, 'Antigravity jumped in');
+    await vi.waitFor(() => expect(codex.sent.length).toBe(2));
+    finishTurn(codex, 'Codex wrapped up');
+    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
+    expect(conversations.get(cwd)?.room?.turnSequence).toBeNull();
+  });
+
+  it('focuses newly joined participants, caches observed config, and applies requested model and effort', async () => {
+    const roomId = conversations.start(cwd, 'claude', null);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+
+    const codexId = conversations.joinParticipant(cwd, roomId, { agent: 'codex' });
+    expect(conversations.get(cwd)?.room?.focusedParticipantId).toBe(codexId);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === codexId)?.status).toBe('ready'));
+
+    const cached = conversations.getKnownAgentConfig('codex');
+    expect(cached?.model?.options.map((o) => o.value)).toEqual(['default', 'fast']);
+    expect(cached?.effort?.options.map((o) => o.value)).toEqual(['low', 'medium', 'high']);
+
+    const codex2Id = conversations.joinParticipant(cwd, roomId, {
+      agent: 'codex',
+      model: 'fast',
+      effort: 'high',
+    });
+    expect(conversations.get(cwd)?.room?.focusedParticipantId).toBe(codex2Id);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === codex2Id)?.status).toBe('ready'));
+    const codex2Handle = handles[2]!;
+    expect(codex2Handle.adapter.setConfigOption).toHaveBeenCalledWith('model', 'fast');
+    expect(codex2Handle.adapter.setConfigOption).toHaveBeenCalledWith('effort', 'high');
+  });
+
+  it('prevents double-advance on failed cancelTurn, handles disconnect+reconnect, guards stale switches, respects Stop precedence, orders typed/queued @all, deduplicates interleaved errors, refreshes config cache, and freezes reply model labels', async () => {
+    const roomId = conversations.start(cwd, 'claude', null);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    const claudeId = conversations.get(cwd)!.room!.participants[0]!.id;
+    const codexId = conversations.joinParticipant(cwd, roomId, { agent: 'codex' });
+    const agyId = conversations.joinParticipant(cwd, roomId, { agent: 'antigravity' });
+    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
+    const claude = handleFor('claude');
+    const codex = handleFor('codex');
+    const agy = handleFor('antigravity');
+
+    // 1. Freeze historical reply model label across model change, and refresh knownAgentConfig (clearing effort when omitted).
+    conversations.send(cwd, roomId, 'Before model change', { targetParticipantIds: [claudeId] });
+    await vi.waitFor(() => expect(claude.sent.length).toBe(1));
+    finishTurn(claude, 'Reply on default model');
+    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === claudeId)?.status).toBe('ready'));
+    const beforeMeta = conversations.get(cwd)!.room!.entryMeta.find((_, idx) => conversations.get(cwd)!.entries[idx]?.kind === 'agent')!;
+    expect(beforeMeta.authorModelLabel).toBe('Default Model');
+
+    vi.spyOn(claude.adapter, 'setConfigOption').mockImplementationOnce(async () => {
+      claude.adapter.emit('config', [
+        {
+          id: 'model',
+          category: 'model',
+          type: 'select',
+          name: 'Model',
+          currentValue: 'fast',
+          options: [
+            { value: 'default', name: 'Default Model' },
+            { value: 'fast', name: 'Fast Model' },
+          ],
+        },
+      ]);
+    });
+    await conversations.changeModel(cwd, roomId, 'fast', claudeId);
+    expect(conversations.getKnownAgentConfig('claude')?.model?.current).toBe('fast');
+    expect(conversations.getKnownAgentConfig('claude')?.effort).toBeUndefined();
+    const afterMeta = conversations.get(cwd)!.room!.entryMeta.find((m) => m.entryId === beforeMeta.entryId)!;
+    expect(afterMeta.authorModelLabel).toBe('Default Model');
+
+    // 2. Typed @all (direct and queued) respects room.turnOrder, while explicit @Codex @Claude preserves typed order.
+    conversations.setTurnOrder(cwd, roomId, [agyId, codexId, claudeId]);
+    conversations.send(cwd, roomId, '@all ordered');
+    await vi.waitFor(() => expect(agy.sent.length).toBe(1));
+    expect(codex.sent.length).toBe(0);
+    expect(claude.sent.length).toBe(1);
+    conversations.enqueue(cwd, roomId, 'q-all-order', '@all queued');
+    finishTurn(agy, 'Agy 1');
+    await vi.waitFor(() => expect(codex.sent.length).toBe(1));
+    finishTurn(codex, 'Codex 1');
+    await vi.waitFor(() => expect(claude.sent.length).toBe(2));
+    finishTurn(claude, 'Claude 1');
+    await vi.waitFor(() => expect(agy.sent.length).toBe(2));
+    finishTurn(agy, 'Agy queued');
+    await vi.waitFor(() => expect(codex.sent.length).toBe(2));
+    finishTurn(codex, 'Codex queued');
+    await vi.waitFor(() => expect(claude.sent.length).toBe(3));
+    finishTurn(claude, 'Claude queued');
+    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
+
+    conversations.send(cwd, roomId, '@Codex @Claude explicit pair');
+    await vi.waitFor(() => expect(codex.sent.length).toBe(3));
+    expect(claude.sent.length).toBe(3);
+    finishTurn(codex, 'Codex first');
+    await vi.waitFor(() => expect(claude.sent.length).toBe(4));
+    finishTurn(claude, 'Claude second');
+    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
+
+    // 3. Interleaved error deduplication: Codex streams error -> Claude replies -> Codex emits matching error event.
+    conversations.send(cwd, roomId, 'Parallel err', { targetParticipantIds: [codexId, claudeId], turnMode: 'parallel' });
+    await vi.waitFor(() => {
+      expect(codex.sent.length).toBe(4);
+      expect(claude.sent.length).toBe(5);
+    });
+    const interleavedMsg = 'Quota exceeded interleaved.';
+    codex.adapter.emit('message', interleavedMsg);
+    claude.adapter.emit('message', 'Claude reply between');
+    codex.adapter.emit('error', new Error(`Codex failed: ${interleavedMsg}`));
+    codex.adapter.emit('turn_failed');
+    codex.sent.at(-1)?.resolve();
+    finishTurn(claude, undefined);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
+    const codexInterleaved = conversations.get(cwd)!.entries.filter((_, idx) => conversations.get(cwd)!.room?.entryMeta[idx]?.participantId === codexId);
+    expect(codexInterleaved.filter((entry) => entry.kind === 'agent' && entry.text.includes(interleavedMsg))).toHaveLength(0);
+    expect(codexInterleaved.filter((entry) => entry.kind === 'notice' && entry.text.includes(interleavedMsg))).toHaveLength(1);
+
+    // 4. Stale switchSequenceTurn rejects with 409 without cancelling the active speaker.
+    conversations.send(cwd, roomId, 'Seq guard', { targetParticipantIds: [claudeId, codexId, agyId], turnMode: 'turns' });
+    await vi.waitFor(() => expect(claude.sent.length).toBe(6));
+    const seqSnap = conversations.get(cwd)!.room!.turnSequence!;
+    await expect(
+      conversations.switchSequenceTurn(cwd, roomId, agyId, {
+        sequenceId: 'wrong-seq',
+        activeParticipantId: claudeId,
+        activeTurnId: seqSnap.activeTurnId,
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(claude.cancelCalls).toBe(0);
+
+    // 5. Explicit Stop during an in-flight preserving switch cancels the remaining sequence.
+    let releaseCancel!: () => void;
+    vi.spyOn(claude.adapter, 'cancelTurn').mockImplementationOnce(() => new Promise<void>((resolve) => {
+      claude.cancelCalls += 1;
+      releaseCancel = resolve;
+    }));
+    const switchPromise = conversations.switchSequenceTurn(cwd, roomId, agyId, {
+      sequenceId: seqSnap.sequenceId,
+      activeParticipantId: claudeId,
+      activeTurnId: seqSnap.activeTurnId,
+    });
+    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === claudeId)?.status).toBe('stopping'));
+    await conversations.stopTurn(cwd, roomId, seqSnap.activeTurnId!, claudeId);
+    releaseCancel();
+    claude.sent.at(-1)?.resolve();
+    await switchPromise;
+    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
+    expect(conversations.get(cwd)?.room?.turnSequence).toBeNull();
+    expect(agy.sent.length).toBe(2);
+
+    // 6. Failed cancelTurn during preserving switch + late original send() settlement never double-advances.
+    conversations.send(cwd, roomId, 'Double advance check', { targetParticipantIds: [claudeId, codexId, agyId], turnMode: 'turns' });
+    await vi.waitFor(() => expect(claude.sent.length).toBe(7));
+    const seq2 = conversations.get(cwd)!.room!.turnSequence!;
+    const lateClaudeSend = claude.sent.at(-1)!;
+    vi.spyOn(claude.adapter, 'cancelTurn').mockImplementationOnce(async () => {
+      claude.cancelCalls += 1;
+      throw new Error('cancel boom');
+    });
+    vi.spyOn(claude.adapter, 'stop').mockImplementationOnce(async () => {
+      claude.stopCalls += 1;
+    });
+    await conversations.switchSequenceTurn(cwd, roomId, codexId, {
+      sequenceId: seq2.sequenceId,
+      activeParticipantId: claudeId,
+      activeTurnId: seq2.activeTurnId,
+    });
+    await vi.waitFor(() => expect(codex.sent.length).toBe(5));
+    // Now settle the late Claude send: Antigravity MUST NOT start alongside Codex!
+    lateClaudeSend.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(agy.sent.length).toBe(2);
+    expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === agyId)?.status).toBe('ready');
+
+    // 7. Disconnect during active sequence followed by immediate reconnect advances cleanly to Antigravity instead of stalling.
+    codex.adapter.emit('connection_error', new Error('dropped'));
+    conversations.joinParticipant(cwd, roomId, { agent: 'codex', reconnectParticipantId: codexId });
+    await vi.waitFor(() => expect(agy.sent.length).toBe(3));
+    finishTurn(agy, 'Agy took over after reconnect');
+    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === agyId)?.status).toBe('ready'));
+    expect(conversations.get(cwd)?.room?.turnSequence).toBeNull();
+  });
+
+  it('defers advancement while stopping, protects replacement adapters on stop timeout, survives write failure on stop, publishes cleared busy speakers, merges split interleaved errors, and keeps explicit mention order on setTurnOrder', async () => {
+    const roomId = conversations.start(cwd, 'claude', null);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    const claudeId = conversations.get(cwd)!.room!.participants[0]!.id;
+    const codexId = conversations.joinParticipant(cwd, roomId, { agent: 'codex' });
+    const agyId = conversations.joinParticipant(cwd, roomId, { agent: 'antigravity' });
+    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
+    const claude = handleFor('claude');
+    const codex = handleFor('codex');
+    const agy = handleFor('antigravity');
+
+    // 1. send() settling before cancelTurn() resolves during preserving switch does NOT advance before explicit Stop cancels.
+    conversations.send(cwd, roomId, 'Stop race', { targetParticipantIds: [claudeId, codexId, agyId], turnMode: 'turns' });
+    await vi.waitFor(() => expect(claude.sent.length).toBe(1));
+    const seq1 = conversations.get(cwd)!.room!.turnSequence!;
+    let releaseCancel1!: () => void;
+    vi.spyOn(claude.adapter, 'cancelTurn').mockImplementationOnce(() => new Promise<void>((resolve) => {
+      claude.cancelCalls += 1;
+      releaseCancel1 = resolve;
+    }));
+    const switch1 = conversations.switchSequenceTurn(cwd, roomId, agyId, {
+      sequenceId: seq1.sequenceId,
+      activeParticipantId: seq1.activeParticipantId,
+      activeTurnId: seq1.activeTurnId,
+    });
+    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === claudeId)?.status).toBe('stopping'));
+    // Original send settles while cancelTurn is still hanging.
+    claude.sent.at(-1)?.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(agy.sent.length).toBe(0);
+    await conversations.stopTurn(cwd, roomId, seq1.activeTurnId!, claudeId);
+    releaseCancel1();
+    await switch1;
+    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
+    expect(conversations.get(cwd)?.room?.turnSequence).toBeNull();
+    expect(agy.sent.length).toBe(0);
+
+    // 2. Deliberate individual mentions keep their order even when setTurnOrder runs mid-sequence.
+    conversations.send(cwd, roomId, '@Claude @Antigravity @Codex keep order');
+    await vi.waitFor(() => expect(claude.sent.length).toBe(2));
+    conversations.setTurnOrder(cwd, roomId, [codexId, agyId, claudeId]);
+    finishTurn(claude, 'Claude done');
+    await vi.waitFor(() => expect(agy.sent.length).toBe(1));
+    expect(codex.sent.length).toBe(0);
+    finishTurn(agy, 'Agy second');
+    await vi.waitFor(() => expect(codex.sent.length).toBe(1));
+    finishTurn(codex, 'Codex third');
+    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
+
+    // 3. Split interleaved error chunks collapse into one notice without shifting another participant's tool activity index.
+    conversations.send(cwd, roomId, 'Split error', { targetParticipantIds: [claudeId, codexId], turnMode: 'parallel' });
+    await vi.waitFor(() => {
+      expect(claude.sent.length).toBe(3);
+      expect(codex.sent.length).toBe(2);
+    });
+    claude.adapter.emit('message', 'Quota ');
+    codex.adapter.emit('activity', { id: 'tool-1', title: 'Read src/a.ts', status: 'in_progress', paths: ['src/a.ts'], kind: 'read' });
+    codex.adapter.emit('message', 'Codex between');
+    claude.adapter.emit('message', 'exceeded.');
+    claude.adapter.emit('error', new Error('Claude failed: Quota exceeded.'));
+    claude.adapter.emit('turn_failed');
+    claude.sent.at(-1)?.resolve();
+    codex.adapter.emit('activity', { id: 'tool-1', title: 'Read src/a.ts', status: 'completed', paths: ['src/a.ts'], kind: 'read' });
+    finishTurn(codex, undefined);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
+    const entriesAfterSplit = conversations.get(cwd)!.entries;
+    const claudeSplit = entriesAfterSplit.filter((_, idx) => conversations.get(cwd)!.room?.entryMeta[idx]?.participantId === claudeId);
+    expect(claudeSplit.filter((e) => e.kind === 'agent' && (e.text.includes('Quota') || e.text.includes('exceeded')))).toHaveLength(0);
+    expect(claudeSplit.filter((e) => e.kind === 'notice' && e.text.includes('Quota exceeded.'))).toHaveLength(1);
+    const codexToolEntries = entriesAfterSplit.filter((e) => e.kind === 'activity' && e.id === 'tool-1');
+    expect(codexToolEntries).toHaveLength(1);
+    expect(codexToolEntries[0]).toMatchObject({ kind: 'activity', id: 'tool-1', status: 'completed' });
+
+    // 4. Next participant changing-model publishes cleared activeParticipantId/activeTurnId so switchSequenceTurn succeeds.
+    conversations.send(cwd, roomId, 'Busy next', { targetParticipantIds: [claudeId, codexId, agyId], turnMode: 'turns' });
+    await vi.waitFor(() => expect(claude.sent.length).toBe(4));
+    let releaseModel!: () => void;
+    vi.spyOn(codex.adapter, 'setConfigOption').mockImplementationOnce(() => new Promise<void>((resolve) => {
+      releaseModel = resolve;
+    }));
+    const modelPromise = conversations.changeModel(cwd, roomId, 'fast', codexId);
+    finishTurn(claude, 'Claude finished before busy codex');
+    await vi.waitFor(() => {
+      const seq = conversations.get(cwd)?.room?.turnSequence;
+      expect(seq?.activeParticipantId).toBeNull();
+      expect(seq?.activeTurnId).toBeNull();
+    });
+    const waitingSeq = conversations.get(cwd)!.room!.turnSequence!;
+    await conversations.switchSequenceTurn(cwd, roomId, agyId, {
+      sequenceId: waitingSeq.sequenceId,
+      activeParticipantId: waitingSeq.activeParticipantId,
+      activeTurnId: waitingSeq.activeTurnId,
+    });
+    await vi.waitFor(() => expect(agy.sent.length).toBe(2));
+    finishTurn(agy, 'Agy jumped while codex changed model');
+    releaseModel();
+    await modelPromise;
+    await vi.waitFor(() => expect(codex.sent.length).toBe(3));
+    finishTurn(codex, 'Codex ran after model change');
+    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
+
+    // 5. Mismatched Stop does not cancel sequence; persistence write failure does not prevent stopTurn or disconnect advance.
+    conversations.send(cwd, roomId, 'Write fail stop', { targetParticipantIds: [claudeId, agyId], turnMode: 'turns' });
+    await vi.waitFor(() => expect(claude.sent.length).toBe(5));
+    const seqWrite = conversations.get(cwd)!.room!.turnSequence!;
+    await conversations.stopTurn(cwd, roomId, seqWrite.activeTurnId!, codexId);
+    expect(conversations.get(cwd)?.room?.turnSequence?.sequenceId).toBe(seqWrite.sequenceId);
+    const writeSpy = vi.spyOn(conversations as unknown as { writeRoomRecord: () => void }, 'writeRoomRecord')
+      .mockImplementation(() => { throw new Error('disk full'); });
+    const cancelsBefore = claude.cancelCalls;
+    await conversations.stopTurn(cwd, roomId, seqWrite.activeTurnId!, claudeId);
+    writeSpy.mockRestore();
+    expect(claude.cancelCalls).toBe(cancelsBefore + 1);
+    expect(conversations.get(cwd)?.room?.turnSequence).toBeNull();
+
+    // Persistence failure inside connection_error still advances the sequence to the next peer.
+    conversations.send(cwd, roomId, 'Write fail disconnect', { targetParticipantIds: [claudeId, agyId], turnMode: 'turns' });
+    await vi.waitFor(() => expect(claude.sent.length).toBe(6));
+    const discWriteSpy = vi.spyOn(conversations as unknown as { writeRoomRecord: () => void }, 'writeRoomRecord')
+      .mockImplementation(() => { throw new Error('disk full'); });
+    claude.adapter.emit('connection_error', new Error('dropped during write fail'));
+    discWriteSpy.mockRestore();
+    await vi.waitFor(() => expect(agy.sent.length).toBe(3));
+    finishTurn(agy, 'Agy advanced despite write failure');
+    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === agyId)?.status).toBe('ready'));
+
+    // 6. Reconnect during async stop() shutdown after stopTurn timeout never ends the replacement adapter.
+    const timedOutConversations = new Conversations((agent) => {
+      const handle = makeMockHandle(agent);
+      handles.push(handle);
+      return handle.adapter;
+    }, 50, () => records);
+    const prevHandlesLen = handles.length;
+    try {
+      const room2 = timedOutConversations.start(cwd + '-timeout', 'claude', null);
+      await vi.waitFor(() => expect(timedOutConversations.get(cwd + '-timeout')?.status).toBe('ready'));
+      const c2Id = timedOutConversations.get(cwd + '-timeout')!.room!.participants[0]!.id;
+      const oldClaude = handles[prevHandlesLen]!;
+      timedOutConversations.send(cwd + '-timeout', room2, 'Will time out', { targetParticipantIds: [c2Id] });
+      await vi.waitFor(() => expect(oldClaude.sent.length).toBe(1));
+      const t2 = timedOutConversations.get(cwd + '-timeout')!.room!.participants[0]!.turnId!;
+      vi.spyOn(oldClaude.adapter, 'cancelTurn').mockImplementationOnce(() => new Promise<void>(() => {}));
+      let releaseOldStop!: () => void;
+      vi.spyOn(oldClaude.adapter, 'stop').mockImplementationOnce(() => new Promise<void>((resolve) => {
+        oldClaude.stopCalls += 1;
+        releaseOldStop = resolve;
+      }));
+      const stopPromise = timedOutConversations.stopTurn(cwd + '-timeout', room2, t2, c2Id);
+      // Wait until timeout calls closeParticipant and marks participant ended while old stop() is still pending.
+      await vi.waitFor(() => expect(timedOutConversations.get(cwd + '-timeout')?.room?.participants[0]?.status).toBe('ended'));
+      timedOutConversations.joinParticipant(cwd + '-timeout', room2, { agent: 'claude', reconnectParticipantId: c2Id });
+      await vi.waitFor(() => expect(timedOutConversations.get(cwd + '-timeout')?.room?.participants[0]?.status).toBe('ready'));
+      const newClaude = handles[prevHandlesLen + 1]!;
+      releaseOldStop();
+      await stopPromise;
+      expect(oldClaude.stopCalls).toBe(1);
+      expect(newClaude.stopCalls).toBe(0);
+      expect(timedOutConversations.get(cwd + '-timeout')?.room?.participants[0]?.status).toBe('ready');
+    } finally {
+      await timedOutConversations.dispose();
+    }
+  });
+
+  it('protects replacement turns during pending preserving-switch stop()', async () => {
+    const roomId = conversations.start(cwd, 'claude', null);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    const claudeId = conversations.get(cwd)!.room!.participants[0]!.id;
+    const codexId = conversations.joinParticipant(cwd, roomId, { agent: 'codex' });
+    const agyId = conversations.joinParticipant(cwd, roomId, { agent: 'antigravity' });
+    await vi.waitFor(() => {
+      const participants = conversations.get(cwd)?.room?.participants ?? [];
+      expect(participants.every((p) => p.status === 'ready')).toBe(true);
+    });
+    const oldClaude = handles.find((h) => h.agent === 'claude')!;
+    const agy = handles.find((h) => h.agent === 'antigravity')!;
+
+    conversations.send(cwd, roomId, '@all Coordinate', { turnMode: 'turns' });
+    await vi.waitFor(() => expect(oldClaude.sent.length).toBe(1));
+    const origSeq = conversations.get(cwd)!.room!.turnSequence!;
+    expect(origSeq.activeParticipantId).toBe(claudeId);
+    expect(origSeq.activeTurnId).toBeTruthy();
+
+    vi.spyOn(oldClaude.adapter, 'cancelTurn').mockRejectedValueOnce(new Error('cancel failed'));
+    let releaseOldStop!: () => void;
+    vi.spyOn(oldClaude.adapter, 'stop').mockImplementationOnce(() => new Promise<void>((resolve) => {
+      oldClaude.stopCalls += 1;
+      releaseOldStop = resolve;
+    }));
+
+    const firstSwitch = conversations.switchSequenceTurn(cwd, roomId, codexId, {
+      sequenceId: origSeq.sequenceId,
+      activeParticipantId: origSeq.activeParticipantId,
+      activeTurnId: origSeq.activeTurnId,
+    });
+    await vi.waitFor(() => {
+      expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === claudeId)?.status).toBe('ended');
+    });
+
+    const handlesBeforeReconnect = handles.length;
+    conversations.joinParticipant(cwd, roomId, { agent: 'claude', reconnectParticipantId: claudeId });
+    await vi.waitFor(() => {
+      expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === claudeId)?.status).toBe('ready');
+    });
+    const newClaude = handles[handlesBeforeReconnect]!;
+    expect(newClaude.agent).toBe('claude');
+
+    conversations.send(cwd, roomId, 'Replacement direct turn', { targetParticipantIds: [claudeId] });
+    await vi.waitFor(() => expect(newClaude.sent.length).toBe(1));
+    const newTurnId = conversations.get(cwd)!.room!.participants.find((p) => p.id === claudeId)!.turnId!;
+    expect(newTurnId).not.toBe(origSeq.activeTurnId);
+
+    // A second switch using the original sequence snapshot must not cancel the replacement turn.
+    await conversations.switchSequenceTurn(cwd, roomId, agyId, {
+      sequenceId: origSeq.sequenceId,
+      activeParticipantId: origSeq.activeParticipantId,
+      activeTurnId: origSeq.activeTurnId,
+    });
+    expect(newClaude.cancelCalls).toBe(0);
+    expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === claudeId)?.status).toBe('working');
+
+    // Explicitly stopping the replacement turn must not clear the original pending sequence.
+    await conversations.stopTurn(cwd, roomId, newTurnId, claudeId);
+    expect(newClaude.cancelCalls).toBe(1);
+    expect(conversations.get(cwd)?.room?.turnSequence?.sequenceId).toBe(origSeq.sequenceId);
+
+    releaseOldStop();
+    await firstSwitch;
+    await vi.waitFor(() => expect(agy.sent.length).toBe(1));
+    finishTurn(agy, 'Agy took over after old stop resolved');
+    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === agyId)?.status).toBe('ready'));
+  });
+
+  it('survives writeRoomRecord failure when disconnect releases a queued message for a surviving peer', async () => {
+    const roomId = conversations.start(cwd, 'claude', null);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    const claudeId = conversations.get(cwd)!.room!.participants[0]!.id;
+    const codexId = conversations.joinParticipant(cwd, roomId, { agent: 'codex' });
+    await vi.waitFor(() => {
+      expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === codexId)?.status).toBe('ready');
+    });
+    const claude = handles.find((h) => h.agent === 'claude')!;
+    const codex = handles.find((h) => h.agent === 'codex')!;
+
+    conversations.send(cwd, roomId, 'Claude working', { targetParticipantIds: [claudeId] });
+    await vi.waitFor(() => expect(claude.sent.length).toBe(1));
+    conversations.enqueue(cwd, roomId, 'q-codex', 'Surviving peer message', { targetParticipantIds: [codexId] });
+    expect(conversations.get(cwd)?.queue).toHaveLength(1);
+
+    const writeSpy = vi.spyOn(conversations as unknown as { writeRoomRecord: () => void }, 'writeRoomRecord')
+      .mockImplementation(() => { throw new Error('disk full'); });
+    try {
+      expect(() => {
+        claude.adapter.emit('connection_error', new Error('claude dropped'));
+      }).not.toThrow();
+    } finally {
+      writeSpy.mockRestore();
+    }
+
+    await vi.waitFor(() => expect(codex.sent.length).toBe(1));
+    expect(codex.sent[0]!.text).toBe('Surviving peer message');
+    const snap = conversations.get(cwd)!;
+    expect(snap.queue).toHaveLength(0);
+    expect(snap.queuePaused).toBe(false);
+    expect(snap.entries.some((e) => e.kind === 'notice' && e.text.includes("Couldn't save conversation state: disk full"))).toBe(true);
+    finishTurn(codex, 'Codex handled queued message');
+    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === codexId)?.status).toBe('ready'));
+  });
+
+  it('uses splice-adjusted replyStart when replacing Antigravity quota replies after interleaved split errors', async () => {
+    const roomId = conversations.start(cwd, 'claude', null);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    const claudeId = conversations.get(cwd)!.room!.participants[0]!.id;
+    const agyId = conversations.joinParticipant(cwd, roomId, { agent: 'antigravity' });
+    await vi.waitFor(() => {
+      expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === agyId)?.status).toBe('ready');
+    });
+    const claude = handles.find((h) => h.agent === 'claude')!;
+    const agy = handles.find((h) => h.agent === 'antigravity')!;
+
+    // Stagger turns so Antigravity's initial replyStart sits between Claude's two split fragments.
+    conversations.send(cwd, roomId, 'Claude starts first', { targetParticipantIds: [claudeId] });
+    await vi.waitFor(() => expect(claude.sent.length).toBe(1));
+    claude.adapter.emit('message', 'Rate ');
+
+    conversations.send(cwd, roomId, 'Agy checks quota', { targetParticipantIds: [agyId] });
+    await vi.waitFor(() => expect(agy.sent.length).toBe(1));
+    agy.adapter.emit('message', 'Individual quota reached');
+
+    // Claude's second fragment is a separate entry after Agy; splicing both shifts Agy left below its initial replyStart.
+    claude.adapter.emit('message', 'limit exceeded');
+    claude.adapter.emit('error', new Error('Rate limit exceeded'));
+    claude.adapter.emit('turn_failed');
+    claude.sent.at(-1)?.resolve();
+    agy.adapter.emit('reply_complete');
+    agy.sent.at(-1)?.resolve();
+
+    await vi.waitFor(() => {
+      const participants = conversations.get(cwd)?.room?.participants ?? [];
+      expect(participants.every((p) => p.status === 'ready')).toBe(true);
+    });
+    const snap = conversations.get(cwd)!;
+    const agyEntries = snap.entries.filter((_, idx) => snap.room?.entryMeta[idx]?.participantId === agyId);
+    expect(agyEntries.filter((e) => e.kind === 'agent')).toHaveLength(0);
+    expect(agyEntries.some((e) => e.kind === 'notice' && e.text.toLowerCase().includes('quota'))).toBe(true);
+    expect(snap.room?.participants.find((p) => p.id === agyId)?.limits?.status).toBe('reached');
+  });
+
+  it('advances a waiting default-order sequence immediately when setTurnOrder puts a ready peer first', async () => {
+    const roomId = conversations.start(cwd, 'claude', null);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    const claudeId = conversations.get(cwd)!.room!.participants[0]!.id;
+    const codexId = conversations.joinParticipant(cwd, roomId, { agent: 'codex' });
+    const agyId = conversations.joinParticipant(cwd, roomId, { agent: 'antigravity' });
+    await vi.waitFor(() => {
+      const participants = conversations.get(cwd)?.room?.participants ?? [];
+      expect(participants.every((p) => p.status === 'ready')).toBe(true);
+    });
+    const claude = handles.find((h) => h.agent === 'claude')!;
+    const codex = handles.find((h) => h.agent === 'codex')!;
+    const agy = handles.find((h) => h.agent === 'antigravity')!;
+
+    conversations.send(cwd, roomId, '@all Run in order', { turnMode: 'turns' });
+    await vi.waitFor(() => expect(claude.sent.length).toBe(1));
+
+    let releaseModel!: () => void;
+    vi.spyOn(codex.adapter, 'setConfigOption').mockImplementationOnce(() => new Promise<void>((resolve) => {
+      releaseModel = resolve;
+    }));
+    const modelPromise = conversations.changeModel(cwd, roomId, 'fast', codexId);
+    finishTurn(claude, 'Claude done before codex model change');
+
+    await vi.waitFor(() => {
+      const seq = conversations.get(cwd)?.room?.turnSequence;
+      expect(seq?.activeParticipantId).toBeNull();
+      expect(seq?.remainingParticipantIds).toEqual([codexId, agyId]);
+    });
+
+    conversations.setTurnOrder(cwd, roomId, [agyId, claudeId, codexId]);
+    await vi.waitFor(() => expect(agy.sent.length).toBe(1));
+    finishTurn(agy, 'Agy started right after reorder');
+    releaseModel();
+    await modelPromise;
+    await vi.waitFor(() => expect(codex.sent.length).toBe(1));
+    finishTurn(codex, 'Codex finished after model change');
+    await vi.waitFor(() => {
+      const participants = conversations.get(cwd)?.room?.participants ?? [];
+      expect(participants.every((p) => p.status === 'ready')).toBe(true);
+    });
+  });
+
+  it('does not let a pending switch from an old room overwrite a replacement conversation record', async () => {
+    const room1 = conversations.start(cwd, 'claude', null);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    const claudeId = conversations.get(cwd)!.room!.participants[0]!.id;
+    const codexId = conversations.joinParticipant(cwd, room1, { agent: 'codex' });
+    conversations.joinParticipant(cwd, room1, { agent: 'antigravity' });
+    await vi.waitFor(() => {
+      const participants = conversations.get(cwd)?.room?.participants ?? [];
+      expect(participants.every((p) => p.status === 'ready')).toBe(true);
+    });
+    const oldClaude = handles.find((h) => h.agent === 'claude')!;
+    const oldCodex = handles.find((h) => h.agent === 'codex')!;
+
+    conversations.send(cwd, room1, '@all Old room sequence', { turnMode: 'turns' });
+    await vi.waitFor(() => expect(oldClaude.sent.length).toBe(1));
+    const origSeq = conversations.get(cwd)!.room!.turnSequence!;
+
+    vi.spyOn(oldClaude.adapter, 'cancelTurn').mockRejectedValueOnce(new Error('cancel failed'));
+    let releaseOldStop!: () => void;
+    vi.spyOn(oldClaude.adapter, 'stop').mockImplementationOnce(() => new Promise<void>((resolve) => {
+      oldClaude.stopCalls += 1;
+      releaseOldStop = resolve;
+    }));
+
+    const switchPromise = conversations.switchSequenceTurn(cwd, room1, codexId, {
+      sequenceId: origSeq.sequenceId,
+      activeParticipantId: claudeId,
+      activeTurnId: origSeq.activeTurnId,
+    });
+    try {
+      await vi.waitFor(() => {
+        expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === claudeId)?.status).toBe('ended');
+      });
+
+      // Reconnect before replacing so room2 finishes connecting and writes its record before oldClaude.stop() resolves.
+      conversations.joinParticipant(cwd, room1, { agent: 'claude', reconnectParticipantId: claudeId });
+      await vi.waitFor(() => {
+        expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === claudeId)?.status).toBe('ready');
+      });
+
+      const room2 = conversations.start(cwd, 'claude', room1);
+      await vi.waitFor(() => {
+        expect(conversations.get(cwd)?.id).toBe(room2);
+        expect(conversations.get(cwd)?.status).toBe('ready');
+      });
+
+      releaseOldStop();
+      await switchPromise;
+
+      expect(conversations.get(cwd)?.id).toBe(room2);
+      expect(oldCodex.sent).toHaveLength(0);
+      const roomDir = join(records, 'rooms');
+      const [roomFile] = readdirSync(roomDir).filter((name) => name.endsWith('.json'));
+      const persisted = JSON.parse(readFileSync(join(roomDir, roomFile!), 'utf8')) as { id: string };
+      expect(persisted.id).toBe(room2);
+    } finally {
+      releaseOldStop?.();
+    }
+  });
+
+  it('guards timed-out writable changeMode shutdown against ending a reconnected participant or overwriting a replacement conversation', async () => {
+    const room1 = conversations.start(cwd, 'claude', null);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    const claudeId = conversations.get(cwd)!.room!.participants[0]!.id;
+    conversations.joinParticipant(cwd, room1, { agent: 'codex' });
+    await vi.waitFor(() => {
+      const participants = conversations.get(cwd)?.room?.participants ?? [];
+      expect(participants.every((p) => p.status === 'ready')).toBe(true);
+    });
+    const oldClaude = handles.find((h) => h.agent === 'claude')!;
+    vi.spyOn(oldClaude.adapter, 'setMode').mockRejectedValueOnce(new Error('timed out'));
+    let releaseOldStop!: () => void;
+    vi.spyOn(oldClaude.adapter, 'stop').mockImplementationOnce(() => new Promise<void>((resolve) => {
+      oldClaude.stopCalls += 1;
+      releaseOldStop = resolve;
+    }));
+
+    const modePromise = conversations.changeMode(cwd, room1, 'bypassPermissions', claudeId).catch(() => undefined);
+    try {
+      await vi.waitFor(() => {
+        expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === claudeId)?.status).toBe('ended');
+      });
+
+      conversations.joinParticipant(cwd, room1, { agent: 'claude', reconnectParticipantId: claudeId });
+      await vi.waitFor(() => {
+        expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === claudeId)?.status).toBe('ready');
+      });
+
+      const room2 = conversations.start(cwd, 'claude', room1);
+      await vi.waitFor(() => {
+        expect(conversations.get(cwd)?.id).toBe(room2);
+        expect(conversations.get(cwd)?.status).toBe('ready');
+      });
+
+      releaseOldStop();
+      await modePromise;
+
+      expect(conversations.get(cwd)?.id).toBe(room2);
+      const roomDir = join(records, 'rooms');
+      const [roomFile] = readdirSync(roomDir).filter((name) => name.endsWith('.json'));
+      const persisted = JSON.parse(readFileSync(join(roomDir, roomFile!), 'utf8')) as { id: string };
+      expect(persisted.id).toBe(room2);
+    } finally {
+      releaseOldStop?.();
+    }
+
+    // Same-room reconnect case: late completion of timed-out mode switch must not end the reconnected ready participant.
+    const sameRoomCwd = `${cwd}-mode-reconnect`;
+    const roomB = conversations.start(sameRoomCwd, 'claude', null);
+    await vi.waitFor(() => expect(conversations.get(sameRoomCwd)?.status).toBe('ready'));
+    const cBId = conversations.get(sameRoomCwd)!.room!.participants[0]!.id;
+    const handlesBeforeB = handles.length;
+    conversations.joinParticipant(sameRoomCwd, roomB, { agent: 'codex' });
+    await vi.waitFor(() => {
+      const participants = conversations.get(sameRoomCwd)?.room?.participants ?? [];
+      expect(participants.every((p) => p.status === 'ready')).toBe(true);
+    });
+    const oldClaudeB = handles[handlesBeforeB - 1]!;
+    vi.spyOn(oldClaudeB.adapter, 'setMode').mockRejectedValueOnce(new Error('timed out'));
+    let releaseOldStopB!: () => void;
+    vi.spyOn(oldClaudeB.adapter, 'stop').mockImplementationOnce(() => new Promise<void>((resolve) => {
+      oldClaudeB.stopCalls += 1;
+      releaseOldStopB = resolve;
+    }));
+    const modePromiseB = conversations.changeMode(sameRoomCwd, roomB, 'bypassPermissions', cBId).catch(() => undefined);
+    try {
+      await vi.waitFor(() => {
+        expect(conversations.get(sameRoomCwd)?.room?.participants.find((p) => p.id === cBId)?.status).toBe('ended');
+      });
+      conversations.joinParticipant(sameRoomCwd, roomB, { agent: 'claude', reconnectParticipantId: cBId });
+      await vi.waitFor(() => {
+        expect(conversations.get(sameRoomCwd)?.room?.participants.find((p) => p.id === cBId)?.status).toBe('ready');
+      });
+      releaseOldStopB();
+      await modePromiseB;
+      expect(conversations.get(sameRoomCwd)?.room?.participants.find((p) => p.id === cBId)?.status).toBe('ready');
+    } finally {
+      releaseOldStopB?.();
+    }
+  });
+
+  it('does not let an idle replacement disconnect prematurely advance the original pending sequence', async () => {
+    const roomId = conversations.start(cwd, 'claude', null);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    const claudeId = conversations.get(cwd)!.room!.participants[0]!.id;
+    const codexId = conversations.joinParticipant(cwd, roomId, { agent: 'codex' });
+    conversations.joinParticipant(cwd, roomId, { agent: 'antigravity' });
+    await vi.waitFor(() => {
+      const participants = conversations.get(cwd)?.room?.participants ?? [];
+      expect(participants.every((p) => p.status === 'ready')).toBe(true);
+    });
+    const oldClaude = handles.find((h) => h.agent === 'claude')!;
+    const codex = handles.find((h) => h.agent === 'codex')!;
+    const agy = handles.find((h) => h.agent === 'antigravity')!;
+
+    conversations.send(cwd, roomId, '@all Wait for real shutdown', { turnMode: 'turns' });
+    await vi.waitFor(() => expect(oldClaude.sent.length).toBe(1));
+    const origSeq = conversations.get(cwd)!.room!.turnSequence!;
+
+    vi.spyOn(oldClaude.adapter, 'cancelTurn').mockRejectedValueOnce(new Error('cancel failed'));
+    let releaseOldStop!: () => void;
+    vi.spyOn(oldClaude.adapter, 'stop').mockImplementationOnce(() => new Promise<void>((resolve) => {
+      oldClaude.stopCalls += 1;
+      releaseOldStop = resolve;
+    }));
+
+    const firstSwitch = conversations.switchSequenceTurn(cwd, roomId, codexId, {
+      sequenceId: origSeq.sequenceId,
+      activeParticipantId: origSeq.activeParticipantId,
+      activeTurnId: origSeq.activeTurnId,
+    });
+    try {
+      await vi.waitFor(() => {
+        expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === claudeId)?.status).toBe('ended');
+      });
+
+      const handlesBeforeReconnect = handles.length;
+      conversations.joinParticipant(cwd, roomId, { agent: 'claude', reconnectParticipantId: claudeId });
+      await vi.waitFor(() => {
+        expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === claudeId)?.status).toBe('ready');
+      });
+      const newClaude = handles[handlesBeforeReconnect]!;
+      expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === claudeId)?.turnId).toBeUndefined();
+
+      newClaude.adapter.emit('connection_error', new Error('replacement dropped'));
+      expect(codex.sent).toHaveLength(0);
+      expect(agy.sent).toHaveLength(0);
+      expect(conversations.get(cwd)?.room?.turnSequence?.sequenceId).toBe(origSeq.sequenceId);
+
+      releaseOldStop();
+      await firstSwitch;
+      await vi.waitFor(() => expect(codex.sent).toHaveLength(1));
+      finishTurn(codex, 'Codex ran after original shutdown');
+      await vi.waitFor(() => expect(agy.sent).toHaveLength(1));
+      finishTurn(agy, 'Agy finished');
+      await vi.waitFor(() => {
+        expect(conversations.get(cwd)?.room?.participants.find((p) => p.agent === 'antigravity')?.status).toBe('ready');
+      });
+    } finally {
+      releaseOldStop?.();
+    }
+  });
+
+  it('cancels the preserved sequence on sendQueuedNow during an in-flight switch and clears queueAfterStop', async () => {
+    const roomId = conversations.start(cwd, 'claude', null);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    const claudeId = conversations.get(cwd)!.room!.participants[0]!.id;
+    const codexId = conversations.joinParticipant(cwd, roomId, { agent: 'codex' });
+    conversations.joinParticipant(cwd, roomId, { agent: 'antigravity' });
+    await vi.waitFor(() => {
+      const participants = conversations.get(cwd)?.room?.participants ?? [];
+      expect(participants.every((p) => p.status === 'ready')).toBe(true);
+    });
+    const claude = handles.find((h) => h.agent === 'claude')!;
+    const codex = handles.find((h) => h.agent === 'codex')!;
+    const agy = handles.find((h) => h.agent === 'antigravity')!;
+
+    conversations.send(cwd, roomId, '@all Original sequence', { turnMode: 'turns' });
+    await vi.waitFor(() => expect(claude.sent).toHaveLength(1));
+    const origSeq = conversations.get(cwd)!.room!.turnSequence!;
+    conversations.enqueue(cwd, roomId, 'q-prio', 'Priority now', { targetParticipantIds: [claudeId] });
+
+    let releaseCancel!: () => void;
+    vi.spyOn(claude.adapter, 'cancelTurn').mockImplementationOnce(() => new Promise<void>((resolve) => {
+      claude.cancelCalls += 1;
+      releaseCancel = resolve;
+    }));
+    const switchPromise = conversations.switchSequenceTurn(cwd, roomId, codexId, {
+      sequenceId: origSeq.sequenceId,
+      activeParticipantId: origSeq.activeParticipantId,
+      activeTurnId: origSeq.activeTurnId,
+    });
+    try {
+      await vi.waitFor(() => {
+        expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === claudeId)?.status).toBe('stopping');
+      });
+
+      await conversations.sendQueuedNow(cwd, roomId, 'q-prio');
+      expect(conversations.get(cwd)?.room?.turnSequence).toBeNull();
+
+      releaseCancel();
+      claude.sent[0]!.resolve();
+      await switchPromise;
+
+      await vi.waitFor(() => expect(claude.sent).toHaveLength(2));
+      expect(claude.sent[1]!.text).toBe('Priority now');
+      expect(codex.sent).toHaveLength(0);
+      expect(agy.sent).toHaveLength(0);
+
+      conversations.enqueue(cwd, roomId, 'q-later', 'After stop', { targetParticipantIds: [claudeId] });
+      const prioTurnId = conversations.get(cwd)!.room!.participants.find((p) => p.id === claudeId)!.turnId!;
+      await conversations.stopTurn(cwd, roomId, prioTurnId, claudeId);
+
+      expect(conversations.get(cwd)?.queuePaused).toBe(true);
+      expect(claude.sent).toHaveLength(2);
+    } finally {
+      releaseCancel?.();
+    }
+  });
+
+  it('rolls back default and sequence order when setTurnOrder persistence fails', async () => {
+    const roomId = conversations.start(cwd, 'claude', null);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    const claudeId = conversations.get(cwd)!.room!.participants[0]!.id;
+    const codexId = conversations.joinParticipant(cwd, roomId, { agent: 'codex' });
+    const agyId = conversations.joinParticipant(cwd, roomId, { agent: 'antigravity' });
+    await vi.waitFor(() => {
+      const participants = conversations.get(cwd)?.room?.participants ?? [];
+      expect(participants.every((p) => p.status === 'ready')).toBe(true);
+    });
+    const claude = handles.find((h) => h.agent === 'claude')!;
+    const codex = handles.find((h) => h.agent === 'codex')!;
+    const agy = handles.find((h) => h.agent === 'antigravity')!;
+
+    conversations.send(cwd, roomId, '@all Original order', { turnMode: 'turns' });
+    await vi.waitFor(() => expect(claude.sent).toHaveLength(1));
+
+    const writeSpy = vi.spyOn(conversations as unknown as { writeRoomRecord: () => void }, 'writeRoomRecord')
+      .mockImplementationOnce(() => { throw new Error('disk full'); });
+    try {
+      expect(() => conversations.setTurnOrder(cwd, roomId, [agyId, claudeId, codexId])).toThrow('disk full');
+    } finally {
+      writeSpy.mockRestore();
+    }
+
+    expect(conversations.get(cwd)?.room?.turnOrder).toEqual([claudeId, codexId, agyId]);
+    expect(conversations.get(cwd)?.room?.turnSequence?.remainingParticipantIds).toEqual([codexId, agyId]);
+
+    finishTurn(claude, 'Claude finished');
+    await vi.waitFor(() => expect(codex.sent).toHaveLength(1));
+    expect(agy.sent).toHaveLength(0);
+
+    finishTurn(codex, 'Codex second');
+    await vi.waitFor(() => expect(agy.sent).toHaveLength(1));
+    finishTurn(agy, 'Agy third');
+    await vi.waitFor(() => {
+      const participants = conversations.get(cwd)?.room?.participants ?? [];
+      expect(participants.every((p) => p.status === 'ready')).toBe(true);
+    });
+
+    const roomDir = join(records, 'rooms');
+    const [roomFile] = readdirSync(roomDir).filter((name) => name.endsWith('.json'));
+    const persisted = JSON.parse(readFileSync(join(roomDir, roomFile!), 'utf8')) as { turnOrder: string[] };
+    expect(persisted.turnOrder[0]).toBe(claudeId);
+  });
+
+  it('clears queueAfterStop when a disconnect dispatches the priority message before switch shutdown finishes', async () => {
+    const roomId = conversations.start(cwd, 'claude', null);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    const codexId = conversations.joinParticipant(cwd, roomId, { agent: 'codex' });
+    conversations.joinParticipant(cwd, roomId, { agent: 'antigravity' });
+    await vi.waitFor(() => {
+      const participants = conversations.get(cwd)?.room?.participants ?? [];
+      expect(participants.every((p) => p.status === 'ready')).toBe(true);
+    });
+    const claude = handles.find((h) => h.agent === 'claude')!;
+    const codex = handles.find((h) => h.agent === 'codex')!;
+
+    conversations.send(cwd, roomId, '@all Original sequence', { turnMode: 'turns' });
+    await vi.waitFor(() => expect(claude.sent).toHaveLength(1));
+    const origSeq = conversations.get(cwd)!.room!.turnSequence!;
+
+    conversations.enqueue(cwd, roomId, 'q-prio', 'Priority on codex', { targetParticipantIds: [codexId] });
+    conversations.enqueue(cwd, roomId, 'q-second', 'Second queued', { targetParticipantIds: [codexId] });
+
+    let releaseCancel!: () => void;
+    vi.spyOn(claude.adapter, 'cancelTurn').mockImplementationOnce(() => new Promise<void>((resolve) => {
+      claude.cancelCalls += 1;
+      releaseCancel = resolve;
+    }));
+    const switchPromise = conversations.switchSequenceTurn(cwd, roomId, codexId, {
+      sequenceId: origSeq.sequenceId,
+      activeParticipantId: origSeq.activeParticipantId,
+      activeTurnId: origSeq.activeTurnId,
+    });
+    try {
+      await vi.waitFor(() => {
+        expect(conversations.get(cwd)?.room?.participants.find((p) => p.agent === 'claude')?.status).toBe('stopping');
+      });
+
+      await conversations.sendQueuedNow(cwd, roomId, 'q-prio');
+      claude.adapter.emit('connection_error', new Error('claude dropped'));
+
+      await vi.waitFor(() => expect(codex.sent).toHaveLength(1));
+      expect(codex.sent[0]!.text).toBe('Priority on codex');
+
+      releaseCancel();
+      claude.sent[0]!.resolve();
+      await switchPromise;
+
+      const codexTurnId = conversations.get(cwd)!.room!.participants.find((p) => p.id === codexId)!.turnId!;
+      await conversations.stopTurn(cwd, roomId, codexTurnId, codexId);
+
+      expect(conversations.get(cwd)?.queuePaused).toBe(true);
+      expect(codex.sent).toHaveLength(1);
+    } finally {
+      releaseCancel?.();
+    }
+  });
+
+  it('rolls back queue, pause, hold, and pendingSequence when sendQueuedNow persistence fails', async () => {
+    const roomId = conversations.start(cwd, 'claude', null);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    conversations.joinParticipant(cwd, roomId, { agent: 'codex' });
+    const agyId = conversations.joinParticipant(cwd, roomId, { agent: 'antigravity' });
+    await vi.waitFor(() => {
+      const participants = conversations.get(cwd)?.room?.participants ?? [];
+      expect(participants.every((p) => p.status === 'ready')).toBe(true);
+    });
+    const claude = handles.find((h) => h.agent === 'claude')!;
+    const codex = handles.find((h) => h.agent === 'codex')!;
+    const agy = handles.find((h) => h.agent === 'antigravity')!;
+
+    conversations.send(cwd, roomId, '@all Original sequence', { turnMode: 'turns' });
+    await vi.waitFor(() => expect(claude.sent).toHaveLength(1));
+    const origSeq = conversations.get(cwd)!.room!.turnSequence!;
+
+    conversations.enqueue(cwd, roomId, 'q-a', 'Queued A', { targetParticipantIds: [agyId] });
+    conversations.enqueue(cwd, roomId, 'q-b', 'Queued B', { targetParticipantIds: [agyId] });
+    conversations.holdQueue(cwd, roomId, 'q-a');
+
+    const writeSpy = vi.spyOn(conversations as unknown as { writeRoomRecord: () => void }, 'writeRoomRecord')
+      .mockImplementationOnce(() => { throw new Error('disk full'); });
+    try {
+      await expect(conversations.sendQueuedNow(cwd, roomId, 'q-b')).rejects.toThrow('disk full');
+    } finally {
+      writeSpy.mockRestore();
+    }
+
+    const snap = conversations.get(cwd)!;
+    expect(snap.queue.map((q) => q.id)).toEqual(['q-a', 'q-b']);
+    expect(snap.queueHold).toBe('q-a');
+    expect(snap.room?.turnSequence?.sequenceId).toBe(origSeq.sequenceId);
+
+    finishTurn(claude, 'Claude done');
+    await vi.waitFor(() => expect(codex.sent).toHaveLength(1));
+    expect(agy.sent).toHaveLength(0);
+
+    finishTurn(codex, 'Codex done');
+    await vi.waitFor(() => expect(agy.sent).toHaveLength(1));
+    expect(agy.sent[0]!.text).toBe('@all Original sequence');
+    finishTurn(agy, 'Agy done');
+  });
+
+  it('does not leak queueAfterStop from sendQueuedNow into an unrelated ordinary Stop on another participant', async () => {
+    const roomId = conversations.start(cwd, 'claude', null);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    const codexId = conversations.joinParticipant(cwd, roomId, { agent: 'codex' });
+    conversations.joinParticipant(cwd, roomId, { agent: 'antigravity' });
+    await vi.waitFor(() => {
+      const participants = conversations.get(cwd)?.room?.participants ?? [];
+      expect(participants.every((p) => p.status === 'ready')).toBe(true);
+    });
+    const claude = handles.find((h) => h.agent === 'claude')!;
+    const codex = handles.find((h) => h.agent === 'codex')!;
+
+    conversations.send(cwd, roomId, '@all Original sequence', { turnMode: 'turns' });
+    await vi.waitFor(() => expect(claude.sent).toHaveLength(1));
+    const origSeq = conversations.get(cwd)!.room!.turnSequence!;
+    conversations.enqueue(cwd, roomId, 'q-prio', 'Priority later', { targetParticipantIds: [codexId] });
+
+    let releaseCancel!: () => void;
+    vi.spyOn(claude.adapter, 'cancelTurn').mockImplementationOnce(() => new Promise<void>((resolve) => {
+      claude.cancelCalls += 1;
+      releaseCancel = resolve;
+    }));
+    const switchPromise = conversations.switchSequenceTurn(cwd, roomId, codexId, {
+      sequenceId: origSeq.sequenceId,
+      activeParticipantId: origSeq.activeParticipantId,
+      activeTurnId: origSeq.activeTurnId,
+    });
+    try {
+      await vi.waitFor(() => {
+        expect(conversations.get(cwd)?.room?.participants.find((p) => p.agent === 'claude')?.status).toBe('stopping');
+      });
+
+      await conversations.sendQueuedNow(cwd, roomId, 'q-prio');
+
+      conversations.send(cwd, roomId, 'Direct codex turn', { targetParticipantIds: [codexId] });
+      await vi.waitFor(() => expect(codex.sent).toHaveLength(1));
+      expect(codex.sent[0]!.text).toBe('Direct codex turn');
+
+      claude.adapter.emit('connection_error', new Error('claude dropped'));
+      const codexTurnId = conversations.get(cwd)!.room!.participants.find((p) => p.id === codexId)!.turnId!;
+      await conversations.stopTurn(cwd, roomId, codexTurnId, codexId);
+
+      expect(conversations.get(cwd)?.queuePaused).toBe(true);
+      expect(conversations.get(cwd)?.queue.map((q) => q.id)).toEqual(['q-prio']);
+      expect(codex.sent).toHaveLength(1);
+
+      releaseCancel();
+      claude.sent[0]!.resolve();
+      await switchPromise;
+
+      expect(conversations.get(cwd)?.queuePaused).toBe(true);
+      expect(codex.sent).toHaveLength(1);
+    } finally {
+      releaseCancel?.();
+    }
+  });
+
+  it('pauses the queue upfront on ordinary Stop without overwriting a later resume during cancellation', async () => {
+    const roomId = conversations.start(cwd, 'codex', null);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    const codexId = conversations.get(cwd)!.room!.participants[0]!.id;
+    const agyId = conversations.joinParticipant(cwd, roomId, { agent: 'antigravity' });
+    await vi.waitFor(() => {
+      const participants = conversations.get(cwd)?.room?.participants ?? [];
+      expect(participants.every((p) => p.status === 'ready')).toBe(true);
+    });
+    const codex = handles.find((h) => h.agent === 'codex')!;
+    const agy = handles.find((h) => h.agent === 'antigravity')!;
+
+    conversations.send(cwd, roomId, 'Direct codex work', { targetParticipantIds: [codexId] });
+    await vi.waitFor(() => expect(codex.sent).toHaveLength(1));
+    conversations.enqueue(cwd, roomId, 'q-wait', 'Wait for me', { targetParticipantIds: [agyId] });
+    const codexTurnId = conversations.get(cwd)!.room!.participants.find((p) => p.id === codexId)!.turnId!;
+
+    let releaseCancel!: () => void;
+    vi.spyOn(codex.adapter, 'cancelTurn').mockImplementationOnce(() => new Promise<void>((resolve) => {
+      codex.cancelCalls += 1;
+      releaseCancel = resolve;
+    }));
+    const stopPromise = conversations.stopTurn(cwd, roomId, codexTurnId, codexId);
+
+    const cwd2 = `${cwd}-resume-while-stopping`;
+    let releaseCancel2!: () => void;
+    try {
+      await vi.waitFor(() => {
+        expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === codexId)?.status).toBe('stopping');
+      });
+      expect(conversations.get(cwd)?.queuePaused).toBe(true);
+
+      codex.adapter.emit('connection_error', new Error('codex dropped while stopping'));
+      expect(agy.sent).toHaveLength(0);
+      expect(conversations.get(cwd)?.queuePaused).toBe(true);
+      expect(conversations.get(cwd)?.queue.map((q) => q.id)).toEqual(['q-wait']);
+
+      releaseCancel();
+      codex.sent[0]!.resolve();
+      await stopPromise;
+      expect(agy.sent).toHaveLength(0);
+      expect(conversations.get(cwd)?.queuePaused).toBe(true);
+
+      // Explicitly resuming while ordinary Stop cancellation is pending must survive settlement.
+      const handlesBefore2 = handles.length;
+      const room2 = conversations.start(cwd2, 'claude', null);
+      await vi.waitFor(() => expect(conversations.get(cwd2)?.status).toBe('ready'));
+      const claude2Id = conversations.get(cwd2)!.room!.participants[0]!.id;
+      const codex2Id = conversations.joinParticipant(cwd2, room2, { agent: 'codex' });
+      await vi.waitFor(() => {
+        const participants = conversations.get(cwd2)?.room?.participants ?? [];
+        expect(participants.every((p) => p.status === 'ready')).toBe(true);
+      });
+      const claude2 = handles.slice(handlesBefore2).find((h) => h.agent === 'claude')!;
+      const codex2 = handles.slice(handlesBefore2).find((h) => h.agent === 'codex')!;
+
+      conversations.send(cwd2, room2, 'Will stop then resume', { targetParticipantIds: [claude2Id] });
+      await vi.waitFor(() => expect(claude2.sent).toHaveLength(1));
+      conversations.enqueue(cwd2, room2, 'q-resume', 'Resume me', { targetParticipantIds: [codex2Id] });
+      const turn2 = conversations.get(cwd2)!.room!.participants.find((p) => p.id === claude2Id)!.turnId!;
+
+      vi.spyOn(claude2.adapter, 'cancelTurn').mockImplementationOnce(() => new Promise<void>((resolve) => {
+        claude2.cancelCalls += 1;
+        releaseCancel2 = resolve;
+      }));
+      const stopPromise2 = conversations.stopTurn(cwd2, room2, turn2, claude2Id);
+      await vi.waitFor(() => {
+        expect(conversations.get(cwd2)?.room?.participants.find((p) => p.id === claude2Id)?.status).toBe('stopping');
+      });
+      expect(conversations.get(cwd2)?.queuePaused).toBe(true);
+
+      conversations.resumeQueue(cwd2, room2);
+      expect(conversations.get(cwd2)?.queuePaused).toBe(false);
+
+      releaseCancel2();
+      claude2.sent[0]!.resolve();
+      await stopPromise2;
+
+      await vi.waitFor(() => expect(codex2.sent).toHaveLength(1));
+      expect(codex2.sent[0]!.text).toBe('Resume me');
+      expect(conversations.get(cwd2)?.queuePaused).toBe(false);
+    } finally {
+      releaseCancel?.();
+      releaseCancel2?.();
+    }
   });
 
   it('works with fake-acp-agent.mjs for multi-agent join and send', async () => {

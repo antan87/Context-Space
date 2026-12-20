@@ -1,4 +1,4 @@
-import type { ChatAgentInfo, RoomAgentRole, RoomContextScope } from '../../../../src/agent/conversation-types.js';
+import type { ChatAgentInfo, ConversationModel, RoomAgentRole, RoomContextScope } from '../../../../src/agent/conversation-types.js';
 import { HarnessIcon } from '../../components/icons/HarnessIcon.js';
 import { Popover, PopoverPopup, PopoverTrigger, Tooltip, TooltipPopup, TooltipTrigger } from '../../design/index.js';
 import { HarnessPopout } from './HarnessPopout.js';
@@ -10,6 +10,7 @@ export function HarnessStackLauncher({
   entryCount,
   isEmptyRoom,
   openAgentId,
+  knownConfigByAgent,
   disabled,
   onOpenChange,
   onJoin,
@@ -18,12 +19,15 @@ export function HarnessStackLauncher({
   entryCount: number;
   isEmptyRoom: boolean;
   openAgentId: string | null;
+  knownConfigByAgent?: Record<string, { model?: ConversationModel | null; effort?: ConversationModel | null }>;
   disabled: boolean;
   onOpenChange: (agentId: string | null) => void;
   onJoin: (options: {
     agent: string;
     contextScope: RoomContextScope;
     role: RoomAgentRole;
+    model?: string;
+    effort?: string;
     firstMessage?: string;
   }) => Promise<boolean>;
 }) {
@@ -35,7 +39,11 @@ export function HarnessStackLauncher({
       role="group"
       aria-label="Add agent harness"
     >
-      {agents.map((agent, index) => (
+      {agents.map((agent, index) => {
+        const known = knownConfigByAgent && Object.hasOwn(knownConfigByAgent, agent.id)
+          ? knownConfigByAgent[agent.id]
+          : undefined;
+        return (
         <Popover
           key={agent.id}
           open={openAgentId === agent.id}
@@ -79,6 +87,8 @@ export function HarnessStackLauncher({
               agent={agent}
               entryCount={entryCount}
               hasHistory={entryCount > 0}
+              knownModel={known ? (known.model ?? null) : (agent.model ?? null)}
+              knownEffort={known ? (known.effort ?? null) : (agent.effort ?? null)}
               disabled={disabled}
               onJoin={async (options) => {
                 const ok = await onJoin(options);
@@ -89,7 +99,8 @@ export function HarnessStackLauncher({
             />
           </PopoverPopup>
         </Popover>
-      ))}
+        );
+      })}
     </div>
   );
 }

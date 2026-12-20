@@ -227,6 +227,8 @@ export interface ChatAgentInfo {
   problem?: string;
   recoveryCommand?: string;
   permissionNote?: string;
+  model?: ConversationModel;
+  effort?: ConversationModel;
 }
 
 export interface ConversationSnapshot {
@@ -315,6 +317,7 @@ export interface RoomEntryMeta {
   participantId?: string;
   authorLabel: string;
   authorHarness?: string;
+  authorModelLabel?: string;
   authorRole?: RoomAgentRole;
   targetLabel?: string;
   turnModeLabel?: 'single' | 'turns' | 'parallel' | 'agent-to-agent';
@@ -388,6 +391,13 @@ export interface ConversationRoomSnapshot {
   writerParticipantId: string | null;
   agentTalkMode: RoomAgentTalkMode;
   turnMode: RoomTurnMode;
+  turnOrder?: string[];
+  turnSequence?: {
+    sequenceId: string;
+    activeParticipantId: string | null;
+    activeTurnId: string | null;
+    remainingParticipantIds: string[];
+  } | null;
   activeExchange: RoomExchangeState | null;
   pendingHops: PendingAgentHop[];
   /** Parallel 1:1 attribution array indexed by ConversationSnapshot.entries position. */

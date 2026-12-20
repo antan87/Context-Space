@@ -54,7 +54,17 @@ export function registerConversationRoutes(
       return c.json({ error: 'Workspace unavailable.' }, 404);
     }
     try {
-      return c.json(await listAgents(c.req.query('refresh') === '1'));
+      const items = await listAgents(c.req.query('refresh') === '1');
+      return c.json(items.map((item) => {
+        if (!isConversationAgent(item.id)) return item;
+        const known = conversations.getKnownAgentConfig(item.id);
+        if (!known?.model && !known?.effort) return item;
+        return {
+          ...item,
+          ...(known.model ? { model: known.model } : {}),
+          ...(known.effort ? { effort: known.effort } : {}),
+        };
+      }));
     } catch {
       return c.json({ error: 'Could not check which agents are installed. Try again.' }, 503);
     }
@@ -236,6 +246,40 @@ export function registerConversationRoutes(
         conversations.setRoomSettings(cwd, body.id, {
           ...(body.agentTalkMode !== undefined ? { agentTalkMode: body.agentTalkMode } : {}),
           ...(body.turnMode !== undefined ? { turnMode: body.turnMode } : {}),
+        });
+        return c.json({});
+      }
+      if (body.action === 'turn-order') {
+        const participantIds = validTargetIds(body.participantIds);
+        if (!participantIds) {
+          return c.json({ error: 'Invalid turn order participants.' }, 400);
+        }
+        conversations.setTurnOrder(cwd, body.id, participantIds);
+        return c.json({});
+      }
+      if (body.action === 'switch-turn') {
+        if (typeof body.participantId !== 'string' || !body.participantId.trim()) {
+          return c.json({ error: 'Invalid participant ID.' }, 400);
+        }
+        if (typeof body.expectedSequenceId !== 'string' || !body.expectedSequenceId.trim()) {
+          return c.json({ error: 'Missing expected sequence ID.' }, 400);
+        }
+        if (
+          body.expectedActiveParticipantId !== null
+          && (typeof body.expectedActiveParticipantId !== 'string' || !body.expectedActiveParticipantId.trim())
+        ) {
+          return c.json({ error: 'Invalid expected active participant ID.' }, 400);
+        }
+        if (
+          body.expectedActiveTurnId !== null
+          && (typeof body.expectedActiveTurnId !== 'string' || !body.expectedActiveTurnId.trim())
+        ) {
+          return c.json({ error: 'Invalid expected active turn ID.' }, 400);
+        }
+        await conversations.switchSequenceTurn(cwd, body.id, body.participantId, {
+          sequenceId: body.expectedSequenceId,
+          activeParticipantId: body.expectedActiveParticipantId,
+          activeTurnId: body.expectedActiveTurnId,
         });
         return c.json({});
       }

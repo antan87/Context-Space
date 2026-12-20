@@ -232,7 +232,10 @@ describe('participant-scoped room MCP tools and broker', () => {
     // Broadcast to 'all' counts 2 recipients (hops 2 and 3).
     const rAll = await (await postMessage(claudeToken, { to: 'all', message: 'Broadcast', messageId: 'm-all' })).json();
     expect(rAll).toMatchObject({ status: 'queued', hop: 3, hopsRemaining: 0 });
-    await vi.waitFor(() => expect(handles[1]!.sent).toHaveLength(2) && expect(handles[2]!.sent).toHaveLength(1));
+    await vi.waitFor(() => {
+      expect(handles[1]!.sent).toHaveLength(2);
+      expect(handles[2]!.sent).toHaveLength(1);
+    });
     finishTurn(handles[1]!, 'Codex broadcast');
     finishTurn(handles[2]!, 'Agy broadcast');
     await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === agyId)?.status).toBe('ready'));
@@ -276,6 +279,7 @@ describe('participant-scoped room MCP tools and broker', () => {
   it('supports Ask approval, invalidates waiting gates when switching to Off, handles non-blocking ping-pong, and drops cancelled queued messages without leaking them into deltas', async () => {
     const roomId = conversations.start(cwd, 'claude', null);
     await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    const claudeId = conversations.get(cwd)!.room!.participants[0]!.id;
     const codexId = conversations.joinParticipant(cwd, roomId, { agent: 'codex' });
     await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
     const claudeToken = tokenOf(handles[0]!);
@@ -300,13 +304,13 @@ describe('participant-scoped room MCP tools and broker', () => {
 
     // Agent prose @mentions never auto-dispatch.
     expect((await postDashboard({ action: 'room-settings', id: roomId, agentTalkMode: 'auto' })).status).toBe(200);
-    conversations.send(cwd, roomId, 'Talk prose only');
+    conversations.send(cwd, roomId, 'Talk prose only', { targetParticipantIds: [claudeId] });
     finishTurn(handles[0]!, '@Codex please check this prose mention');
     await new Promise((resolve) => setTimeout(resolve, 40));
     expect(handles[1]!.sent).toHaveLength(1);
 
     // Non-blocking ping-pong: both agents are working when calling message_agent and neither deadlocks.
-    conversations.send(cwd, roomId, 'Start Claude');
+    conversations.send(cwd, roomId, 'Start Claude', { targetParticipantIds: [claudeId] });
     const ping1 = await (await postMessage(claudeToken, { to: 'Codex', message: 'Ping Codex', messageId: 'pp-1' })).json();
     expect(ping1).toMatchObject({ status: 'queued' });
     await vi.waitFor(() => expect(handles[1]!.sent).toHaveLength(2));
@@ -395,10 +399,11 @@ describe('participant-scoped room MCP tools and broker', () => {
 
       const roomId = liveConversations.start(cwd, 'claude', null);
       await vi.waitFor(() => expect(liveConversations.get(cwd)?.status).toBe('ready'), { timeout: 10_000 });
+      const claudeId = liveConversations.get(cwd)!.room!.participants[0]!.id;
       liveConversations.joinParticipant(cwd, roomId, { agent: 'codex' });
       await vi.waitFor(() => expect(liveConversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true), { timeout: 10_000 });
 
-      liveConversations.send(cwd, roomId, 'Report session delivery');
+      liveConversations.send(cwd, roomId, 'Report session delivery', { targetParticipantIds: [claudeId] });
       await vi.waitFor(() => {
         expect(liveConversations.get(cwd)?.entries.some((e) => e.kind === 'agent' && e.text.includes(MCP_ROOM_TOKEN_FILE_ENV))).toBe(true);
       }, { timeout: 10_000 });
