@@ -4,14 +4,14 @@
  * where the person looks in when they want to, without opening GitHub.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { CircleCheck, CircleDashed, CircleMinus, CircleX, ExternalLink, MessageSquare, RefreshCw } from 'lucide-react';
+import { Check, ChevronDown, ChevronUp, CircleCheck, CircleDashed, CircleDot, CircleMinus, CircleX, ExternalLink, GitMerge, History, MessageSquare, MessageSquareDot, MessageSquareShare, RefreshCw, X } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { ChatMarkdown } from '../../components/ChatMarkdown.js';
 import { IconButton, Spinner } from '../../design/index.js';
 import { cn } from '../../lib/utils.js';
 import { whenText } from '../plan/planView.js';
 import {
-  countChecks, openThreads, pullRequestsKey, usePullRequest, usePullRequests, waitsFor,
+  askAboutText, countChecks, openThreads, pullRequestsKey, useMergePullRequest, usePullRequest, usePullRequests, waitsFor,
   type CheckState, type DiffLine, type PullRequestCheck, type PullRequestFile, type PullRequestListItem,
   type PullRequestThread, type PullRequestView,
 } from './pullRequests.js';
@@ -22,7 +22,10 @@ const fileName = (path: string) => path.split('/').pop() ?? path;
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const prKey = (pr: Pick<PullRequestListItem, 'repo' | 'number'>) => `${pr.repo}#${pr.number}`;
 
-export function PullRequestsView({ workspaceId, active }: { workspaceId: string; active: boolean }) {
+/** Puts text into the chat's draft and shows the chat. */
+type Ask = (text: string) => void;
+
+export function PullRequestsView({ workspaceId, active, onAsk }: { workspaceId: string; active: boolean; onAsk?: Ask }) {
   const list = usePullRequests(workspaceId, active);
   const queryClient = useQueryClient();
   const [chosen, setChosen] = useState<string | null>(null);
@@ -58,7 +61,7 @@ export function PullRequestsView({ workspaceId, active }: { workspaceId: string;
       )}
       {view.isPending ? <Loading text={`Reading #${current.number} from GitHub`} />
         : view.isError ? <Problem text={view.error.message} onRetry={() => void view.refetch()} />
-          : <PullRequest pr={view.data} refreshing={view.isFetching} onRefresh={() => { refresh(); void view.refetch(); }} />}
+          : <PullRequest workspaceId={workspaceId} pr={view.data} refreshing={view.isFetching} onRefresh={() => { refresh(); void view.refetch(); }} onAsk={onAsk} />}
     </div>
   );
 }
@@ -76,7 +79,7 @@ function Problem({ text, onRetry }: { text: string; onRetry: () => void }) {
   );
 }
 
-function PullRequest({ pr, refreshing, onRefresh }: { pr: PullRequestView; refreshing: boolean; onRefresh: () => void }) {
+function PullRequest({ workspaceId, pr, refreshing, onRefresh, onAsk }: { workspaceId: string; pr: PullRequestView; refreshing: boolean; onRefresh: () => void; onAsk?: Ask }) {
   const [tab, setTab] = useState<Tab>('code');
   const [file, setFile] = useState<string | null>(null);
   const [line, setLine] = useState<number | null>(null);
@@ -115,7 +118,7 @@ function PullRequest({ pr, refreshing, onRefresh }: { pr: PullRequestView; refre
         </p>
       </header>
 
-      <Status pr={pr} counts={counts} open={open} />
+      <Status workspaceId={workspaceId} pr={pr} counts={counts} open={open} />
 
       <div role="tablist" aria-label="Pull request" className="flex gap-1 border-b border-border">
         {tabs.map(([id, label]) => (
@@ -125,33 +128,68 @@ function PullRequest({ pr, refreshing, onRefresh }: { pr: PullRequestView; refre
         ))}
       </div>
       <div role="tabpanel" id={`pr-panel-${tab}`} aria-labelledby={`pr-tab-${tab}`}>
-        {tab === 'code' && <Code pr={pr} file={file} line={line} onFile={(p) => { setFile(p); setLine(null); }} />}
-        {tab === 'comments' && <Comments pr={pr} onGoTo={goTo} />}
+        {tab === 'code' && <Code pr={pr} file={file} line={line} onFile={(p) => { setFile(p); setLine(null); }} onAsk={onAsk} />}
+        {tab === 'comments' && <Comments pr={pr} onGoTo={goTo} onAsk={onAsk} />}
         {tab === 'checks' && <Checks checks={pr.checks} more={pr.checksMore} />}
       </div>
     </article>
   );
 }
 
-function Status({ pr, counts, open }: { pr: PullRequestView; counts: ReturnType<typeof countChecks>; open: number }) {
-  if (pr.state === 'MERGED') return <p className="rounded-md bg-muted/60 px-3 py-2 text-sm" data-testid="pull-request-status"><span className="font-medium text-success-foreground">Merged</span>{pr.mergedAt && <> {whenText(pr.mergedAt)}</>}.</p>;
-  if (pr.state === 'CLOSED') return <p className="rounded-md bg-muted/60 px-3 py-2 text-sm" data-testid="pull-request-status">Closed without merging.</p>;
-  const parts: ReactNode[] = [];
-  if (counts.failed) parts.push(<span key="f" className="text-destructive">{counts.failed} of {pr.checks.length} checks failed</span>);
-  else if (counts.running) parts.push(<span key="r">{counts.running} of {pr.checks.length} checks running</span>);
-  else if (pr.checks.length) parts.push(<span key="p" className="text-success-foreground">✓ {plural(counts.passed, 'check')} passed</span>);
+/** A count with its icon; the words are for screen readers and the tooltip. */
+function Count({ icon, n, words }: { icon: ReactNode; n: number; words: string }) {
+  return <span className="inline-flex items-center gap-1" title={`${n} ${words}`}>{icon}<span>{n}</span><span className="sr-only"> {words}</span></span>;
+}
+
+function Status({ workspaceId, pr, counts, open }: { workspaceId: string; pr: PullRequestView; counts: ReturnType<typeof countChecks>; open: number }) {
+  const box = 'flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1 rounded-md bg-muted/60 px-3 py-1 text-sm';
+  if (pr.state === 'MERGED') {
+    return (
+      <p className={box} data-testid="pull-request-status" title={`Merged ${whenText(pr.mergedAt ?? undefined)}`}>
+        <span className="inline-flex items-center gap-1.5"><GitMerge className="size-4 text-primary" aria-hidden="true" /><span className="sr-only">Merged </span>{whenText(pr.mergedAt ?? undefined) || 'merged'}</span>
+      </p>
+    );
+  }
+  if (pr.state === 'CLOSED') return <p className={box} data-testid="pull-request-status"><CircleX className="size-4 text-muted-foreground" aria-hidden="true" />Closed without merging.</p>;
   const threads = pr.threads.length;
-  if (threads) parts.push(<span key="c">{open ? `${plural(open, 'comment')} open of ${threads}` : `${plural(threads, 'comment')}, all resolved`}</span>);
   const waits = waitsFor(pr, counts);
+  const total = pr.checks.length;
   return (
-    <p className="rounded-md bg-muted/60 px-3 py-2 text-sm" data-testid="pull-request-status">
-      {parts.map((p, i) => <span key={i}>{i > 0 && ' · '}{p}</span>)}
-      {waits && <>{parts.length > 0 && ' · '}<span className="font-medium text-foreground">{waits}</span></>}
-    </p>
+    <div className={box} data-testid="pull-request-status">
+      {counts.failed > 0 && <Count icon={<CircleX className="size-4 text-destructive" aria-hidden="true" />} n={counts.failed} words={`of ${total} checks failed`} />}
+      {counts.running > 0 && <Count icon={<CircleDashed className="size-4 text-muted-foreground" aria-hidden="true" />} n={counts.running} words={`of ${total} checks running`} />}
+      {counts.passed > 0 && <Count icon={<CircleCheck className="size-4 text-success-foreground" aria-hidden="true" />} n={counts.passed} words={`of ${total} checks passed`} />}
+      {threads > 0 && (open
+        ? <Count icon={<MessageSquareDot className="size-4 text-warning-foreground" aria-hidden="true" />} n={open} words={`of ${threads} comments open`} />
+        : <Count icon={<MessageSquare className="size-4 text-muted-foreground" aria-hidden="true" />} n={threads} words={threads === 1 ? 'comment, resolved' : 'comments, all resolved'} />)}
+      <span className="min-w-0 flex-1 text-xs text-muted-foreground">{waits}</span>
+      <MergeNow workspaceId={workspaceId} pr={pr} />
+    </div>
   );
 }
 
-function Code({ pr, file, line, onFile }: { pr: PullRequestView; file: string | null; line: number | null; onFile: (path: string) => void }) {
+/** Merge now: an icon, then one more press to say yes. Not offered for a draft or a pull request with conflicts. */
+function MergeNow({ workspaceId, pr }: { workspaceId: string; pr: PullRequestView }) {
+  const merge = useMergePullRequest(workspaceId);
+  const [asking, setAsking] = useState(false);
+  const yes = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (asking) yes.current?.focus(); }, [asking]);
+  if (pr.draft || pr.mergeable === 'CONFLICTING' || pr.mergeState === 'DIRTY') return null;
+  const into = `#${pr.number} into ${pr.base}`;
+  if (merge.isPending) return <span role="status" className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"><Spinner role="presentation" aria-hidden="true" className="size-3.5" />Merging {into}</span>;
+  return (
+    <span className="inline-flex items-center gap-0.5">
+      {merge.isError && !asking && <span role="alert" className="mr-1 max-w-[28ch] truncate text-xs text-destructive" title={merge.error.message}>{merge.error.message}</span>}
+      {asking ? <>
+        <span className="mr-1 text-xs text-foreground">Merge {into}?</span>
+        <IconButton ref={yes} variant="outline" label={`Yes, merge ${into}`} icon={<Check />} onClick={() => { setAsking(false); merge.mutate(pr); }} />
+        <IconButton label="Don’t merge" icon={<X />} onClick={() => setAsking(false)} />
+      </> : <IconButton variant="outline" label={`Merge ${into}`} icon={<GitMerge />} onClick={() => { merge.reset(); setAsking(true); }} />}
+    </span>
+  );
+}
+
+function Code({ pr, file, line, onFile, onAsk }: { pr: PullRequestView; file: string | null; line: number | null; onFile: (path: string) => void; onAsk?: Ask }) {
   const shown = pr.files.find((f) => f.path === file) ?? pr.files[0];
   const comments = useMemo(() => {
     const by = new Map<string, number>();
@@ -179,13 +217,13 @@ function Code({ pr, file, line, onFile }: { pr: PullRequestView; file: string | 
         })}
         {pr.filesMore > 0 && <li className="px-2 text-xs text-muted-foreground">and {pr.filesMore} more on GitHub</li>}
       </ul>
-      <FileDiff key={shown.path} file={shown} threads={pr.threads.filter((t) => t.path === shown.path)} line={line} />
+      <FileDiff key={shown.path} file={shown} threads={pr.threads.filter((t) => t.path === shown.path)} line={line} ask={onAsk && ((t) => onAsk(askAboutText(pr, t)))} />
     </div>
     </div>
   );
 }
 
-function FileDiff({ file, threads, line }: { file: PullRequestFile; threads: PullRequestThread[]; line: number | null }) {
+function FileDiff({ file, threads, line, ask }: { file: PullRequestFile; threads: PullRequestThread[]; line: number | null; ask?: (thread: PullRequestThread) => void }) {
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (line === null) return;
@@ -204,7 +242,7 @@ function FileDiff({ file, threads, line }: { file: PullRequestFile; threads: Pul
       {elsewhere.length > 0 && (
         <div className="space-y-2">
           <p className="text-xs text-muted-foreground">On code that has changed since, or outside what is shown:</p>
-          {elsewhere.map((t, i) => <Thread key={i} thread={t} />)}
+          {elsewhere.map((t, i) => <Thread key={i} thread={t} onAsk={ask && (() => ask(t))} />)}
         </div>
       )}
       {!diff ? <p className="text-xs text-muted-foreground">GitHub sent no diff for this file. Open it on GitHub to see it.</p>
@@ -224,7 +262,7 @@ function FileDiff({ file, threads, line }: { file: PullRequestFile; threads: Pul
                           <td className="whitespace-pre pr-3 text-foreground">{l.text || ' '}</td>
                         </tr>,
                         ...here.map((t, ti) => (
-                          <tr key={`${li}-c${ti}`}><td colSpan={3} className="bg-background p-2 font-sans"><Thread thread={t} /></td></tr>
+                          <tr key={`${li}-c${ti}`}><td colSpan={3} className="bg-background p-2 font-sans"><Thread thread={t} onAsk={ask && (() => ask(t))} /></td></tr>
                         )),
                       ];
                     })}
@@ -238,19 +276,21 @@ function FileDiff({ file, threads, line }: { file: PullRequestFile; threads: Pul
   );
 }
 
-function Thread({ thread, onGoTo }: { thread: PullRequestThread; onGoTo?: (path: string, line: number | null) => void }) {
+function Thread({ thread, onGoTo, onAsk }: { thread: PullRequestThread; onGoTo?: (path: string, line: number | null) => void; onAsk?: () => void }) {
   const [first, ...replies] = thread.comments;
   if (!first) return null;
+  const state = thread.resolved
+    ? <CircleCheck className="size-3.5 text-success-foreground" role="img" aria-label="Resolved" />
+    : <CircleDot className="size-3.5 text-warning-foreground" role="img" aria-label="Open" />;
   return (
     <div className="space-y-2 rounded-md border border-border bg-card p-3 text-sm" data-testid="pull-request-thread">
-      <Comment comment={first} extra={onGoTo && (
-        <> · <button type="button" className="min-h-6 text-primary underline-offset-4 hover:underline" onClick={() => onGoTo(thread.path, thread.line)}>
+      <Comment comment={first} lead={<span className="inline-flex" title={thread.resolved ? 'Resolved' : 'Open'}>{state}</span>} extra={<>
+        {onGoTo && <> · <button type="button" className="min-h-6 text-primary underline-offset-4 hover:underline" onClick={() => onGoTo(thread.path, thread.line)}>
           {fileName(thread.path)}{thread.line !== null ? ` line ${thread.line}` : ''}
-        </button></>
-      )} />
+        </button></>}
+        {thread.outdated && <span className="ml-1 inline-flex align-middle" title="On code that has changed since"><History className="size-3.5" role="img" aria-label="On code that has changed since" /></span>}
+      </>} action={onAsk && <IconButton label="Ask in the chat about this comment" icon={<MessageSquareShare />} onClick={onAsk} />} />
       {replies.map((r, i) => <div key={i} className="border-l-2 border-border pl-3"><Comment comment={r} /></div>)}
-      <p className="text-xs">{thread.resolved ? <span className="text-success-foreground">Resolved</span> : <span className="font-medium text-warning-foreground">Open</span>}
-        {thread.outdated && <span className="text-muted-foreground"> · on code that has changed since</span>}</p>
     </div>
   );
 }
@@ -258,26 +298,30 @@ function Thread({ thread, onGoTo }: { thread: PullRequestThread; onGoTo?: (path:
 /** Bots write long comments: past this many characters, a comment shows its start and a Show all. */
 const LONG_COMMENT = 600;
 
-function Comment({ comment, extra }: { comment: PullRequestThread['comments'][number]; extra?: ReactNode }) {
+function Comment({ comment, lead, extra, action }: { comment: PullRequestThread['comments'][number]; lead?: ReactNode; extra?: ReactNode; action?: ReactNode }) {
   const long = comment.body.length > LONG_COMMENT;
   const [all, setAll] = useState(false);
   return (
     <div className="space-y-1">
-      <p className="text-xs text-muted-foreground"><b className="font-medium text-foreground">{comment.author}</b> · {whenText(comment.at)}{extra}</p>
+      <div className="flex items-center gap-1.5">
+        {lead}
+        <p className="min-w-0 flex-1 text-xs text-muted-foreground"><b className="font-medium text-foreground">{comment.author}</b> · {whenText(comment.at)}{extra}</p>
+        {long && <IconButton aria-expanded={all} label={all ? 'Show less of this comment' : 'Show all of this comment'} icon={all ? <ChevronUp /> : <ChevronDown />} onClick={() => setAll(!all)} />}
+        {action}
+      </div>
       <div className={cn('min-w-0 text-sm', long && !all && 'max-h-40 overflow-hidden [mask-image:linear-gradient(to_bottom,black_70%,transparent)]')}>
         <ChatMarkdown content={comment.body} compact localImagesOnly />
       </div>
-      {long && <button type="button" aria-expanded={all} className="min-h-6 text-xs text-primary underline-offset-4 hover:underline" onClick={() => setAll(!all)}>{all ? 'Show less' : 'Show all'}</button>}
     </div>
   );
 }
 
-function Comments({ pr, onGoTo }: { pr: PullRequestView; onGoTo: (path: string, line: number | null) => void }) {
+function Comments({ pr, onGoTo, onAsk }: { pr: PullRequestView; onGoTo: (path: string, line: number | null) => void; onAsk?: Ask }) {
   if (pr.threads.length === 0 && pr.reviews.length === 0) return <p className="text-sm text-muted-foreground">No comments yet.</p>;
   const threads = [...pr.threads].sort((a, b) => Number(a.resolved) - Number(b.resolved));
   return (
     <div className="space-y-3">
-      {threads.map((t, i) => <Thread key={i} thread={t} onGoTo={onGoTo} />)}
+      {threads.map((t, i) => <Thread key={i} thread={t} onGoTo={onGoTo} onAsk={onAsk && (() => onAsk(askAboutText(pr, t)))} />)}
       {pr.threadsMore > 0 && <p className="text-xs text-muted-foreground">and {pr.threadsMore} more on GitHub</p>}
       {pr.reviews.length > 0 && <h3 className="pt-2 text-xs font-medium text-muted-foreground">Reviews</h3>}
       {[...pr.reviews].reverse().map((r, i) => (

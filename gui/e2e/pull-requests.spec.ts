@@ -16,7 +16,7 @@ const LONG = `**Exclude generated answer timestamps.**\n\n${'Two reads compare u
 const view = {
   repo: 'NexusFlow', hostRepo: 'o/r', number: 562, title: 'Read an answer as a page', url: 'https://github.com/o/r/pull/562',
   state: 'OPEN', draft: false, head: 'feat/answer-document', base: 'main', headSha: 'abc', commits: 6, additions: 4, deletions: 1,
-  mergedAt: null, mergeable: 'MERGEABLE', mergeState: 'BLOCKED', reviewDecision: null,
+  mergedAt: null, mergeable: 'MERGEABLE', mergeState: 'BLOCKED', reviewDecision: null, mergeMethod: 'merge',
   files: [
     { path: 'src/a.ts', additions: 3, deletions: 1, change: 'modified', diff: { path: 'src/a.ts', binary: false, more: 0, hunks: [{ header: 'function main() {', lines: [
       { kind: ' ', text: 'const a = 1;', old: 10, new: 10 },
@@ -58,7 +58,13 @@ test.describe('Pull requests beside the chat', () => {
     await expect(placeLink(page, 'Pull requests')).toHaveAttribute('aria-current', 'page');
 
     await expect(panel(page).getByRole('heading', { name: 'Read an answer as a page' })).toBeVisible();
-    await expect(page.getByTestId('pull-request-status')).toHaveText('1 of 3 checks failed · 1 comment open of 2 · A check failed.');
+    // Where it is, in icons with counts: their words are the tooltip and what a screen reader says.
+    const status = page.getByTestId('pull-request-status');
+    await expect(status.getByTitle('1 of 3 checks failed')).toBeVisible();
+    await expect(status.getByTitle('2 of 3 checks passed')).toBeVisible();
+    await expect(status.getByTitle('1 of 2 comments open')).toBeVisible();
+    await expect(status).toContainText('A check failed.');
+    await expect(status.getByRole('button', { name: 'Merge #562 into main' })).toBeVisible();
     await expect(panel(page).getByRole('link', { name: 'Open #562 on GitHub' })).toHaveAttribute('href', view.url);
 
     // Code: the files with what changed and how many comments; the diff of the first, the comment under its line.
@@ -67,12 +73,12 @@ test.describe('Pull requests beside the chat', () => {
     const diff = panel(page).getByRole('region', { name: 'src/a.ts' });
     await expect(diff.locator('tr[data-new-line="11"]')).toContainText('const b = 3;');
     await expect(diff.getByTestId('pull-request-thread')).toContainText('Exclude generated answer timestamps.');
-    await expect(diff.getByTestId('pull-request-thread')).toContainText('Open');
+    await expect(diff.getByTestId('pull-request-thread').getByRole('img', { name: 'Open' })).toBeVisible();
 
     await files.getByRole('button', { name: /readme\.md/ }).click();
     const readme = panel(page).getByRole('region', { name: 'docs/readme.md' });
     await expect(readme.getByTestId('pull-request-thread')).toContainText('Fixed in a729701f.');
-    await expect(readme.getByTestId('pull-request-thread')).toContainText('Resolved');
+    await expect(readme.getByTestId('pull-request-thread').getByRole('img', { name: 'Resolved' })).toBeVisible();
   });
 
   test('Comments lists the open ones first and goes to a comment’s line in the code', async ({ page }) => {
@@ -85,10 +91,9 @@ test.describe('Pull requests beside the chat', () => {
 
     // A long comment shows its start, and the rest on Show all.
     const last = threads.first().getByText('The last line of a long comment.');
-    await expect(threads.first().getByRole('button', { name: 'Show all' })).toBeVisible();
-    await threads.first().getByRole('button', { name: 'Show all' }).click();
+    await threads.first().getByRole('button', { name: 'Show all of this comment' }).click();
     await expect(last).toBeInViewport();
-    await expect(threads.first().getByRole('button', { name: 'Show less' })).toHaveAttribute('aria-expanded', 'true');
+    await expect(threads.first().getByRole('button', { name: 'Show less of this comment' })).toHaveAttribute('aria-expanded', 'true');
 
     await expect(panel(page).getByText('Two findings, both small.')).toBeVisible();
 
@@ -113,7 +118,8 @@ test.describe('Pull requests beside the chat', () => {
     await page.route('**/api/workspace/alpha/pull-requests', (route) => route.fulfill({ json: list }));
     await page.route('**/api/workspace/alpha/pull-requests/NexusFlow/562', (route) => route.fulfill({ json: { ...view, state: 'MERGED', mergedAt: new Date(Date.now() - 2 * 3600_000).toISOString() } }));
     await page.goto('/#/workspaces/alpha/pulls');
-    await expect(page.getByTestId('pull-request-status')).toHaveText('Merged 2 h ago.');
+    await expect(page.getByTestId('pull-request-status')).toHaveText('Merged 2 h ago');
+    await expect(page.getByRole('button', { name: /^Merge #562/ })).toHaveCount(0);
 
     list = { pullRequests: [], notes: [{ repo: 'NexusFlow', note: 'No pull request for feat/pr-view yet.' }], pending: false };
     await page.reload();
@@ -132,5 +138,62 @@ test.describe('Pull requests beside the chat', () => {
     signedIn = true;
     await page.getByRole('button', { name: 'Try again' }).click();
     await expect(panel(page).getByRole('heading', { name: 'Read an answer as a page' })).toBeVisible();
+  });
+
+  test('Merge now asks once, then merges the head that was shown; Don’t merge leaves it', async ({ page }) => {
+    const posts: unknown[] = [];
+    let merged = false;
+    await page.route('**/api/workspace/alpha/pull-requests', (route) => route.fulfill({ json: merged ? { ...listed, pullRequests: [{ ...listed.pullRequests[0], state: 'MERGED' }] } : listed }));
+    await page.route('**/api/workspace/alpha/pull-requests/NexusFlow/562', (route) => route.fulfill({ json: merged ? { ...view, state: 'MERGED', mergedAt: new Date().toISOString() } : view }));
+    let refuse = true;
+    await page.route('**/api/workspace/alpha/pull-requests/NexusFlow/562/merge', (route) => {
+      posts.push(route.request().postDataJSON());
+      if (refuse) return route.fulfill({ status: 502, json: { error: 'GitHub did not merge it: Required status check "build (windows)" is failing.' } });
+      merged = true;
+      return route.fulfill({ json: { merged: true } });
+    });
+    await page.goto('/#/workspaces/alpha/pulls');
+    const status = page.getByTestId('pull-request-status');
+
+    await status.getByRole('button', { name: 'Merge #562 into main' }).click();
+    await expect(status).toContainText('Merge #562 into main?');
+    await expect(status.getByRole('button', { name: 'Yes, merge #562 into main' })).toBeFocused();
+    await status.getByRole('button', { name: 'Don’t merge' }).click();
+    await expect(status.getByRole('button', { name: 'Merge #562 into main' })).toBeVisible();
+    expect(posts).toEqual([]);
+
+    // GitHub's own refusal is passed on.
+    await status.getByRole('button', { name: 'Merge #562 into main' }).click();
+    await status.getByRole('button', { name: 'Yes, merge #562 into main' }).click();
+    await expect(status.getByRole('alert')).toContainText('Required status check "build (windows)" is failing.');
+    expect(posts).toEqual([{ headSha: 'abc', method: 'merge' }]);
+
+    refuse = false;
+    await status.getByRole('button', { name: 'Merge #562 into main' }).click();
+    await status.getByRole('button', { name: 'Yes, merge #562 into main' }).click();
+    await expect(status).toHaveText('Merged now');
+    expect(posts).toHaveLength(2);
+  });
+
+  test('a draft, or one with conflicts, offers no Merge now', async ({ page }) => {
+    let detail: object = { ...view, draft: true };
+    await mockPullRequests(page, listed);
+    await page.route('**/api/workspace/alpha/pull-requests/NexusFlow/562', (route) => route.fulfill({ json: detail }));
+    await page.goto('/#/workspaces/alpha/pulls');
+    await expect(page.getByTestId('pull-request-status')).toContainText('It is a draft.');
+    await expect(page.getByRole('button', { name: /^Merge #562/ })).toHaveCount(0);
+    detail = { ...view, mergeable: 'CONFLICTING', mergeState: 'DIRTY' };
+    await page.getByRole('button', { name: 'Read it again from GitHub' }).click();
+    await expect(page.getByTestId('pull-request-status')).toContainText('It has conflicts with main.');
+    await expect(page.getByRole('button', { name: /^Merge #562/ })).toHaveCount(0);
+  });
+
+  test('Ask in the chat puts the comment, its place and its link into the chat’s draft', async ({ page }) => {
+    await mockPullRequests(page, listed);
+    await page.goto('/#/workspaces/alpha/pulls');
+    await panel(page).getByRole('region', { name: 'src/a.ts' }).getByRole('button', { name: 'Ask in the chat about this comment' }).click();
+    await expect(page.getByRole('textbox', { name: 'Draft for a new conversation' })).toHaveValue(
+      /^About coderabbitai’s comment on #562, src\/a\.ts line 11 \(u2\):\n> \*\*Exclude generated answer timestamps\.\*\*\n> …\n\n$/,
+    );
   });
 });

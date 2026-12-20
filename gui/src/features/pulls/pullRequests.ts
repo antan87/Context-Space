@@ -2,7 +2,7 @@
  * The workspace's pull requests, read from GitHub by the server, for the Pull requests view beside the chat. The shapes
  * follow `src/core/pull-request-view.ts`.
  */
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from '../../lib/api/client.js';
 
 export type PullRequestState = 'OPEN' | 'MERGED' | 'CLOSED';
@@ -38,6 +38,7 @@ export interface PullRequestView {
   mergeable: string;
   mergeState: string;
   reviewDecision: string | null;
+  mergeMethod: 'merge' | 'squash' | 'rebase';
   files: PullRequestFile[];
   filesMore: number;
   threads: PullRequestThread[];
@@ -109,4 +110,44 @@ export function waitsFor(pr: PullRequestView, counts: CheckCounts): string {
 /** Comments that open a conversation and are not resolved. */
 export function openThreads(pr: PullRequestView): number {
   return pr.threads.filter((t) => !t.resolved).length;
+}
+
+/**
+ * Merge now: GitHub merges only while the head is still the commit shown (a push in between makes it refuse). Afterwards
+ * the pull request is read again, merged or not.
+ */
+export function useMergePullRequest(workspace: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (pr: Pick<PullRequestView, 'repo' | 'number' | 'headSha' | 'mergeMethod'>) =>
+      apiFetch<{ merged: true }>(`${base(workspace)}/${encodeURIComponent(pr.repo)}/${pr.number}/merge`, {
+        method: 'POST',
+        body: JSON.stringify({ headSha: pr.headSha, method: pr.mergeMethod }),
+      }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: pullRequestsKey(workspace) }),
+  });
+}
+
+const QUOTE_LIMIT = 280;
+
+/**
+ * What "Ask about this comment" puts into the chat's draft: where the comment is, who wrote it and its link, and its
+ * first lines quoted, so the agent can read the rest on GitHub. The person writes their question after it.
+ */
+export function askAboutText(pr: Pick<PullRequestView, 'number'>, thread: PullRequestThread): string {
+  const first = thread.comments[0];
+  const where = `${thread.path}${thread.line !== null ? ` line ${thread.line}` : ''}`;
+  const lines: string[] = [];
+  let length = 0;
+  for (const line of (first?.body ?? '').split('\n').map((l) => l.trim()).filter(Boolean)) {
+    if (length + line.length > QUOTE_LIMIT) {
+      if (lines.length === 0) lines.push(`${line.slice(0, QUOTE_LIMIT).trimEnd()}…`);
+      else lines.push('…');
+      break;
+    }
+    lines.push(line);
+    length += line.length;
+  }
+  const who = first?.author ? `${first.author}’s comment` : 'a comment';
+  return `About ${who} on #${pr.number}, ${where}${first?.url ? ` (${first.url})` : ''}:\n${lines.map((l) => `> ${l}`).join('\n')}\n\n`;
 }

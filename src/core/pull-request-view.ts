@@ -2,7 +2,7 @@
  * @module core/pull-request-view
  * A workspace's pull requests, read from GitHub with the `gh` CLI, for the app's Pull requests view beside the chat:
  * where each one is (checks, comments, what it waits for), its files with their diff, its review comments with the
- * replies, and its checks. Read-only. The parsers (`parseUnifiedDiff`, `plainCommentBody`, `toPullRequestView`) are
+ * replies, and its checks; and Merge now, tied to the head commit that was shown. The parsers (`parseUnifiedDiff`, `plainCommentBody`, `toPullRequestView`) are
  * pure and unit-tested; `listPullRequests` and `readPullRequest` shell out to `gh` and `git`.
  */
 
@@ -119,6 +119,8 @@ export interface PullRequestView {
   /** GitHub's merge state, such as CLEAN, BLOCKED or BEHIND. */
   mergeState: string;
   reviewDecision: string | null;
+  /** How this repository merges by default (GitHub's viewerDefaultMergeMethod, if allowed). */
+  mergeMethod: MergeMethod;
   files: PullRequestFile[];
   /** Files GitHub did not list (it lists the first 100). */
   filesMore: number;
@@ -130,6 +132,30 @@ export interface PullRequestView {
   checksMore: number;
   /** When this was read. */
   at: string;
+}
+
+export type MergeMethod = 'merge' | 'squash' | 'rebase';
+
+/** The repository's merge settings, read with the pull request. */
+export interface GqlRepositorySettings {
+  viewerDefaultMergeMethod?: string | null;
+  mergeCommitAllowed?: boolean;
+  squashMergeAllowed?: boolean;
+  rebaseMergeAllowed?: boolean;
+}
+
+/** The repository's default way to merge when it is allowed, else the first allowed one, else a merge commit. */
+export function chooseMergeMethod(repo: GqlRepositorySettings | null | undefined): MergeMethod {
+  const allowed: Record<MergeMethod, boolean> = {
+    merge: repo?.mergeCommitAllowed !== false,
+    squash: repo?.squashMergeAllowed === true,
+    rebase: repo?.rebaseMergeAllowed === true,
+  };
+  const preferred = (repo?.viewerDefaultMergeMethod ?? '').toLowerCase();
+  if (preferred === 'merge' || preferred === 'squash' || preferred === 'rebase') {
+    if (allowed[preferred]) return preferred;
+  }
+  return (['merge', 'squash', 'rebase'] as const).find((m) => allowed[m]) ?? 'merge';
 }
 
 export class PullRequestViewError extends Error {
@@ -275,7 +301,9 @@ export interface GqlPullRequest {
   last?: { nodes?: Array<{ commit?: { statusCheckRollup?: { contexts?: { totalCount?: number; nodes?: GqlContext[] } } | null } }> };
 }
 
-const PR_QUERY = `query($owner:String!,$repo:String!,$n:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$n){
+const PR_QUERY = `query($owner:String!,$repo:String!,$n:Int!){repository(owner:$owner,name:$repo){
+viewerDefaultMergeMethod mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed
+pullRequest(number:$n){
 number title url state isDraft mergeable mergeStateStatus reviewDecision headRefName baseRefName headRefOid additions deletions mergedAt
 commits{totalCount}
 files(first:100){totalCount nodes{path additions deletions changeType}}
@@ -304,7 +332,7 @@ function checkState(c: GqlContext): CheckState {
 const login = (a?: GqlActor | null) => (a?.login ?? 'ghost').replace(/\[bot\]$/, '');
 
 /** Shapes GitHub's answer and the diff into the view the app draws. */
-export function toPullRequestView(repo: string, hostRepo: string, pr: GqlPullRequest, diff: DiffFile[], at: Date): PullRequestView {
+export function toPullRequestView(repo: string, hostRepo: string, pr: GqlPullRequest, diff: DiffFile[], at: Date, settings?: GqlRepositorySettings | null): PullRequestView {
   const byPath = new Map(diff.map((f) => [f.path, f]));
   const files = (pr.files?.nodes ?? []).map((f) => ({
     path: f.path,
@@ -339,6 +367,7 @@ export function toPullRequestView(repo: string, hostRepo: string, pr: GqlPullReq
     commits: pr.commits?.totalCount ?? 0, additions: pr.additions, deletions: pr.deletions,
     mergedAt: pr.mergedAt ?? null,
     mergeable: pr.mergeable ?? 'UNKNOWN', mergeState: pr.mergeStateStatus ?? 'UNKNOWN', reviewDecision: pr.reviewDecision ?? null,
+    mergeMethod: chooseMergeMethod(settings),
     files, filesMore: Math.max(0, (pr.files?.totalCount ?? files.length) - files.length),
     threads, threadsMore: Math.max(0, (pr.reviewThreads?.totalCount ?? threads.length) - threads.length),
     reviews,
@@ -347,14 +376,14 @@ export function toPullRequestView(repo: string, hostRepo: string, pr: GqlPullReq
   };
 }
 
-async function gh(args: string[], cwd: string): Promise<string> {
+async function gh(args: string[], cwd: string, failure = 'GitHub did not answer'): Promise<string> {
   const result = await execa('gh', args, { cwd, reject: false, timeout: GH_TIMEOUT_MS, stdin: 'ignore', env: ghEnv() })
     .catch((error: unknown) => ({ exitCode: -1, stdout: '', stderr: error instanceof Error ? error.message : String(error) }));
   if (result.exitCode === 0) return result.stdout;
   const why = `${result.stderr ?? ''}`.trim();
   if (/ENOENT|not found|command not found/i.test(why) && result.exitCode === -1) throw new PullRequestViewError('The GitHub CLI (gh) is not installed, so pull requests can’t be read here.', 502);
   if (/auth login|not logged|authentication/i.test(why)) throw new PullRequestViewError('The GitHub CLI is not signed in. Run gh auth login, then try again.', 502);
-  throw new PullRequestViewError(`GitHub did not answer: ${why.split('\n')[0] || `gh exited with ${result.exitCode}`}`, 502);
+  throw new PullRequestViewError(`${failure}: ${why.split('\n').find((l) => l.trim()) || `gh exited with ${result.exitCode}`}`, 502);
 }
 
 /** The pull requests of each repository's current branch, newest open first. */
@@ -384,6 +413,20 @@ export async function listPullRequests(workspacePath: string, options: { refresh
 
 /** One pull request with its files, diff, comments and checks. */
 export async function readPullRequest(workspacePath: string, repoName: string, number: number, now = new Date()): Promise<PullRequestView> {
+  const { path: repoPath, hostRepo } = await githubRepo(workspacePath, repoName);
+  const [owner, name] = hostRepo.split('/');
+  const [answer, diffText] = await Promise.all([
+    gh(['api', 'graphql', '-F', `owner=${owner}`, '-F', `repo=${name}`, '-F', `n=${number}`, '-f', `query=${PR_QUERY}`], repoPath),
+    gh(['pr', 'diff', String(number), '--repo', hostRepo], repoPath).catch(() => ''),
+  ]);
+  const repository = (JSON.parse(answer) as { data?: { repository?: (GqlRepositorySettings & { pullRequest?: GqlPullRequest | null }) | null } }).data?.repository;
+  const pr = repository?.pullRequest;
+  if (!pr) throw new PullRequestViewError(`${hostRepo} has no pull request #${number}.`, 404);
+  return toPullRequestView(repoName, hostRepo, pr, parseUnifiedDiff(diffText), now, repository);
+}
+
+/** The GitHub repository (owner/name) of a workspace repository, and its folder. */
+async function githubRepo(workspacePath: string, repoName: string): Promise<{ path: string; hostRepo: string }> {
   const [repos, feature] = await Promise.all([
     getWorkspaceRepoPaths(workspacePath).catch(() => []),
     loadFeatureConfig(workspacePath).catch(() => null),
@@ -392,12 +435,16 @@ export async function readPullRequest(workspacePath: string, repoName: string, n
   if (!repo) throw new PullRequestViewError(`This workspace has no repository called ${repoName}.`, 404);
   const ctx = await resolveRepoBranchContext(repo.path, repo.name, feature, false, 0);
   if (!ctx.remoteRepo || ctx.remoteKind !== 'github') throw new PullRequestViewError('Only GitHub pull requests show here for now.');
-  const [owner, name] = ctx.remoteRepo.split('/');
-  const [answer, diffText] = await Promise.all([
-    gh(['api', 'graphql', '-F', `owner=${owner}`, '-F', `repo=${name}`, '-F', `n=${number}`, '-f', `query=${PR_QUERY}`], repo.path),
-    gh(['pr', 'diff', String(number), '--repo', ctx.remoteRepo], repo.path).catch(() => ''),
-  ]);
-  const pr = (JSON.parse(answer) as { data?: { repository?: { pullRequest?: GqlPullRequest | null } } }).data?.repository?.pullRequest;
-  if (!pr) throw new PullRequestViewError(`${ctx.remoteRepo} has no pull request #${number}.`, 404);
-  return toPullRequestView(repo.name, ctx.remoteRepo, pr, parseUnifiedDiff(diffText), now);
+  return { path: repo.path, hostRepo: ctx.remoteRepo };
+}
+
+/**
+ * Merges a pull request on GitHub, only if its head is still the commit the person looked at (`--match-head-commit`):
+ * a push in between makes GitHub refuse, so nothing unseen is merged. GitHub's own rules (required checks and reviews)
+ * still apply, and its refusal is passed on.
+ */
+export async function mergePullRequest(workspacePath: string, repoName: string, number: number, headSha: string, method: MergeMethod): Promise<{ merged: true }> {
+  const { path: repoPath, hostRepo } = await githubRepo(workspacePath, repoName);
+  await gh(['pr', 'merge', String(number), '--repo', hostRepo, `--${method}`, '--match-head-commit', headSha], repoPath, 'GitHub did not merge it');
+  return { merged: true };
 }

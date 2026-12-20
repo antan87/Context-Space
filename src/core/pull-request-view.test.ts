@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseUnifiedDiff, plainCommentBody, toPullRequestView, type GqlPullRequest } from './pull-request-view.js';
+import { chooseMergeMethod, parseUnifiedDiff, plainCommentBody, toPullRequestView, type GqlPullRequest } from './pull-request-view.js';
 
 const DIFF = [
   'diff --git a/src/a.ts b/src/a.ts',
@@ -147,5 +147,14 @@ describe('toPullRequestView', () => {
       { group: 'Other', name: 'e2e 1', state: 'pending' },
       { group: 'Other', name: 'CodeRabbit', state: 'success' },
     ]);
+  });
+});
+
+describe('chooseMergeMethod', () => {
+  it('takes the repository default when it is allowed, else the first allowed way', () => {
+    expect(chooseMergeMethod({ viewerDefaultMergeMethod: 'SQUASH', mergeCommitAllowed: true, squashMergeAllowed: true })).toBe('squash');
+    expect(chooseMergeMethod({ viewerDefaultMergeMethod: 'REBASE', mergeCommitAllowed: true, rebaseMergeAllowed: false })).toBe('merge');
+    expect(chooseMergeMethod({ mergeCommitAllowed: false, squashMergeAllowed: true })).toBe('squash');
+    expect(chooseMergeMethod(null)).toBe('merge');
   });
 });

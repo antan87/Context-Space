@@ -1374,7 +1374,7 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
                 </section>
               )}
               {subTab === 'skills' && <WorkspaceSkillsTab ws={selected} showToast={showToast} />}
-              {subTab === 'pulls' && <PullRequestsView workspaceId={selected.branchName} active />}
+              {subTab === 'pulls' && <PullRequestsView workspaceId={selected.branchName} active onAsk={archived ? undefined : (text) => void askInChat(text)} />}
           </div>
         </div>
           </div>
