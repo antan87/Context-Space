@@ -474,6 +474,8 @@ test.describe('Go to file (Ctrl+P)', () => {
     const requestedBeforeScrollBack = new Set(factRequests.flatMap((r) => r.paths.map((p) => `${r.repo}/${p}`)));
     await listbox.evaluate((el) => { el.scrollTop = 0; });
     await expect(dialog.getByRole('option').first()).toContainText('344 lines');
+    // Cached facts show at once, so wait out the visibility update and the facts debounce before looking at requests.
+    await page.waitForTimeout(450); // three times the 150 ms facts debounce
     // Ensure no already-cached path is requested a second time
     const laterRequests = factRequests.slice(countAtBottom);
     for (const req of laterRequests) {
@@ -560,6 +562,46 @@ test.describe('Go to file (Ctrl+P)', () => {
     expect(plus).not.toBe(plain);
     expect(minus).not.toBe(plain);
     expect(plus).not.toBe(minus);
+  });
+
+  test('shows the badges of every repository’s open pull request, not only the first', async ({ page }) => {
+    await mockCommonCodeRoutes(page);
+    const docsItem = { ...PR_LIST.pullRequests[0], repo: 'DocsRepo', hostRepo: 'o/docs', number: 90, url: 'https://github.com/o/docs/pull/90' };
+    const docsView = {
+      ...PR_VIEW, repo: 'DocsRepo', hostRepo: 'o/docs', number: 90, url: 'https://github.com/o/docs/pull/90', threads: [],
+      files: [{ path: 'guides/chat-overview.md', additions: 7, deletions: 2, change: 'modified', diff: { path: 'guides/chat-overview.md', binary: false, more: 0, hunks: [] } }],
+    };
+    await page.route(PR_LIST_RE, (route) => route.fulfill({ json: { ...PR_LIST, pullRequests: [...PR_LIST.pullRequests, docsItem] } }));
+    await page.route('**/api/workspace/alpha/pull-requests/NexusFlow/562', (route) => route.fulfill({ json: PR_VIEW }));
+    await page.route('**/api/workspace/alpha/pull-requests/DocsRepo/90', (route) => route.fulfill({ json: docsView }));
+    await mockGoToFile(page, {});
+    await page.goto('/#/workspaces/alpha/board');
+    await expect(page.getByRole('heading', { name: 'Alpha work' })).toBeVisible();
+    await page.keyboard.press('Control+p');
+    const dialog = goToDialog(page);
+    await expect(dialog.getByRole('option', { name: /a\.ts/ }).first()).toContainText('#562');
+    await expect(dialog.getByRole('option', { name: /chat-overview\.md/ })).toContainText('#90');
+  });
+
+  test('Tab and Shift+Tab stay inside the dialog', async ({ page }) => {
+    await mockCommonCodeRoutes(page);
+    await mockPullRequests(page);
+    await mockGoToFile(page, {});
+    await page.goto('/#/workspaces/alpha/board');
+    await expect(page.getByRole('heading', { name: 'Alpha work' })).toBeVisible();
+    await page.keyboard.press('Control+p');
+    const dialog = goToDialog(page);
+    const search = dialog.getByRole('combobox', { name: 'Go to file' });
+    const close = dialog.getByRole('button', { name: 'Close' });
+    await expect(search).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(close).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(search).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(close).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(search).toBeFocused();
   });
 
   test(':N says "Open a file first." when nothing is open', async ({ page }) => {

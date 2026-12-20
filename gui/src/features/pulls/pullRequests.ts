@@ -81,15 +81,20 @@ export function readPullRequestsAgain(queryClient: QueryClient, workspace: strin
 }
 
 /** One pull request in full. Read again every minute while it is open, since checks and comments come in. */
-export function usePullRequest(workspace: string, pr: Pick<PullRequestListItem, 'repo' | 'number' | 'state'> | null, enabled = true) {
-  return useQuery({
+/** One pull request's query, shared by the Pull requests view and Go to file (which reads every open one). */
+export function pullRequestQuery(workspace: string, pr: Pick<PullRequestListItem, 'repo' | 'number' | 'state'> | null, enabled = true) {
+  return {
     queryKey: pullRequestKey(workspace, pr?.repo ?? '', pr?.number ?? 0),
-    queryFn: ({ signal }) => apiFetch<PullRequestView>(`${base(workspace)}/${encodeURIComponent(pr!.repo)}/${pr!.number}`, { signal }),
+    queryFn: ({ signal }: { signal: AbortSignal }) => apiFetch<PullRequestView>(`${base(workspace)}/${encodeURIComponent(pr!.repo)}/${pr!.number}`, { signal }),
     enabled: enabled && pr !== null,
     staleTime: 30_000,
     retry: false,
-    refetchInterval: enabled && pr?.state === 'OPEN' ? 60_000 : false,
-  });
+    refetchInterval: enabled && pr?.state === 'OPEN' ? 60_000 : (false as const),
+  };
+}
+
+export function usePullRequest(workspace: string, pr: Pick<PullRequestListItem, 'repo' | 'number' | 'state'> | null, enabled = true) {
+  return useQuery(pullRequestQuery(workspace, pr, enabled));
 }
 
 export interface CheckCounts { passed: number; failed: number; running: number; skipped: number }

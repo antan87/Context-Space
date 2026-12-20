@@ -2,7 +2,7 @@ import { isChatToggleKey } from '../app/chatToggleKey.js';
 import { workspaceDraftKeys } from '../lib/draftStorage.js';
 import { isAskLine, type AskLine } from '../features/board/askText.js';
 import { pointAndAskText, type LineRange } from '../features/board/lineNotes.js';
-import { lazy, Suspense, useState, useEffect, useCallback, type ComponentProps } from 'react';
+import { lazy, Suspense, useState, useEffect, useCallback, useRef, type ComponentProps } from 'react';
 import {
   Archive,
   ArchiveRestore,
@@ -127,6 +127,9 @@ import { boardOverviewRequests, openBoardStep, openCodeWindow, reopenParkedCodeW
 import type { CommitStepLink } from '../features/board/commitContext.js';
 
 type SubTab = WorkspaceSection;
+
+/** The Pull requests view's PR, the last PR file it showed, and a Go to file jump for it: all for one work. */
+interface PrTrack { ws: string; shown: ShownPullRequest | null; lastFile: GoToFileEntry | null; jump: PullRequestJump | null }
 
 // React Flow is only needed once the Board is opened, so it loads then, in a chunk of its own.
 const BoardSection = lazy(() => import('../features/board/BoardSection.js').then((module) => ({ default: module.BoardSection })));
@@ -277,21 +280,28 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
   const codeWindowFile = useCodeWindowFile(selectedBranch ?? '');
   const reviewParked = useCodeWindowParked(selectedBranch ?? '');
   const [goToFileOpenSeq, setGoToFileOpenSeq] = useState(0);
-  const [shownPr, setShownPr] = useState<ShownPullRequest | null>(null);
-  const [lastPrFile, setLastPrFile] = useState<GoToFileEntry | null>(null);
-  const [prJump, setPrJump] = useState<PullRequestJump | null>(null);
-
-  // Reset PR view tracking when switching workspaces so state stays scoped per workspace.
-  useEffect(() => {
-    setShownPr(null);
-    setLastPrFile(null);
-    setPrJump(null);
-  }, [selectedBranch]);
+  // What the Pull requests view shows, kept with the work it belongs to: another work never reads it. (Not reset in an
+  // effect: the new work's view tells its PR first, and a reset after that would wipe it.)
+  const [prTrack, setPrTrack] = useState<PrTrack | null>(null);
+  const prMine = prTrack && prTrack.ws === selectedBranch ? prTrack : null;
+  const shownPr = prMine?.shown ?? null;
+  const lastPrFile = prMine?.lastFile ?? null;
+  const prJump = prMine?.jump ?? null;
+  const prJumpSeq = useRef(0);
 
   const handleShownPrChange = useCallback((next: ShownPullRequest | null) => {
-    setShownPr(next);
-    if (next?.currentFile) setLastPrFile({ repo: next.repo, path: next.currentFile });
-  }, []);
+    if (!selectedBranch) return;
+    setPrTrack((prev) => {
+      const mine = prev && prev.ws === selectedBranch ? prev : { ws: selectedBranch, shown: null, lastFile: null, jump: null };
+      return {
+        ws: selectedBranch,
+        shown: next,
+        lastFile: next?.currentFile ? { repo: next.repo, path: next.currentFile } : mine.lastFile,
+        // A jump is for the PR on screen: once none is (the view left, or shows an error), it is done with.
+        jump: next ? mine.jump : null,
+      };
+    });
+  }, [selectedBranch]);
 
   const openGoToFile = useCallback(() => {
     setGoToFileOpenSeq((seq) => seq + 1);
@@ -308,7 +318,9 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
   const handleGoToFileChoose = useCallback((choice: GoToFileChoice) => {
     if (!selected) return;
     if (subTab === 'pulls' && !codeOpen && shownPr && shownPr.repo === choice.repo && shownPr.files.includes(choice.path)) {
-      setPrJump((prev) => ({ path: choice.path, line: choice.line, seq: (prev?.seq ?? 0) + 1 }));
+      prJumpSeq.current += 1;
+      const jump: PullRequestJump = { repo: shownPr.repo, number: shownPr.number, path: choice.path, line: choice.line, seq: prJumpSeq.current };
+      setPrTrack((prev) => (prev && prev.ws === selected.branchName ? { ...prev, jump } : prev));
       return;
     }
     const repoPath = liveRepositories?.find((r) => r.name === choice.repo)?.path

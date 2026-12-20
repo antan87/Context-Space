@@ -559,7 +559,10 @@ export async function mergePullRequest(workspacePath: string, repoName: string, 
   if (refusal) throw new PullRequestViewError(refusal);
   await gh(['pr', 'merge', String(number), '--repo', hostRepo, `--${method}`, '--match-head-commit', shown.headSha], repoPath, 'GitHub did not merge it');
   const after = await mergeFacts(repoPath, hostRepo, number, shown.base).catch(() => null);
-  if (after?.pullRequest && after.pullRequest.state !== 'MERGED') {
+  if (!after?.pullRequest) {
+    throw new PullRequestViewError(`GitHub took the merge of #${number}, but did not answer whether it is merged. Look on GitHub.`, 502);
+  }
+  if (after.pullRequest.state !== 'MERGED') {
     throw new PullRequestViewError(`GitHub took the merge of #${number} but has not merged it yet. Look on GitHub.`, 502);
   }
   return { merged: true };

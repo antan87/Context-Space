@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useQueries, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { apiFetch } from '../../lib/api/client.js';
 import {
   pullRequestKey,
+  pullRequestQuery,
   pullRequestsKey,
-  usePullRequest,
   usePullRequests,
   type PullRequestList,
   type PullRequestView,
@@ -64,6 +64,8 @@ export function readCachedPrData(queryClient: QueryClient, workspaceId: string):
   const seenPr = new Set<string>();
 
   const list = queryClient.getQueryData<PullRequestList>(pullRequestsKey(workspaceId));
+  // A pull request the list now calls merged or closed is not open, whatever an older cached detail says.
+  const listState = new Map((list?.pullRequests ?? []).map((item) => [`${item.repo}#${item.number}`, item.state]));
   if (list) {
     for (const item of list.pullRequests) {
       if (item.state !== 'OPEN') continue;
@@ -81,6 +83,8 @@ export function readCachedPrData(queryClient: QueryClient, workspaceId: string):
   for (const [key, data] of queryClient.getQueriesData<PullRequestView>({ queryKey: pullRequestsKey(workspaceId) })) {
     if (key.length !== 4 || !data || data.state !== 'OPEN') continue;
     const id = `${data.repo}#${data.number}`;
+    const stateNow = listState.get(id);
+    if (stateNow !== undefined && stateNow !== 'OPEN') continue;
     if (!seenPr.has(id)) {
       seenPr.add(id);
       views.push(data);
@@ -117,9 +121,11 @@ export function readCachedPrData(queryClient: QueryClient, workspaceId: string):
 export function useCachedPrData(workspaceId: string, open: boolean): CachedPrData {
   const queryClient = useQueryClient();
   // Opening Go to file reads the work's pull requests too (shared with the Pull requests view, and cached), so each
-  // row shows its +/- and comments without visiting that view first. The open one's detail comes with it.
+  // row shows its +/- and comments without visiting that view first. Each repository's open one's detail comes with it.
   const list = usePullRequests(workspaceId, open && Boolean(workspaceId));
-  usePullRequest(workspaceId, list.data?.pullRequests.find((p) => p.state === 'OPEN') ?? null, open);
+  useQueries({
+    queries: (list.data?.pullRequests ?? []).filter((p) => p.state === 'OPEN').map((p) => pullRequestQuery(workspaceId, p, open)),
+  });
   const [version, setVersion] = useState(0);
 
   useEffect(() => {
@@ -157,8 +163,9 @@ export function useVisibleFileFacts(
   const [factsVersion, setFactsVersion] = useState(0);
   const inFlightRef = useRef(new Set<string>());
 
+  // JSON keeps every name whole (Git allows a newline in one).
   const visibleSignature = useMemo(
-    () => visibleEntries.map(fileKeyOf).join('\n'),
+    () => (visibleEntries.length ? JSON.stringify(visibleEntries.map((e) => [e.repo, e.path])) : ''),
     [visibleEntries],
   );
 
@@ -167,11 +174,8 @@ export function useVisibleFileFacts(
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       const byRepo = new Map<string, string[]>();
-      for (const key of visibleSignature.split('\n')) {
-        const sep = key.indexOf('\0');
-        if (sep <= 0) continue;
-        const repo = key.slice(0, sep);
-        const filePath = key.slice(sep + 1);
+      for (const [repo, filePath] of JSON.parse(visibleSignature) as Array<[string, string]>) {
+        const key = fileKeyOf({ repo, path: filePath });
         if (inFlightRef.current.has(key)) continue;
         if (queryClient.getQueryData<GoToFileFact>(goToFileFactKey(workspaceId, repo, filePath)) !== undefined) {
           continue;

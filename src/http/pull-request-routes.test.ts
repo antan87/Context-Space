@@ -28,9 +28,9 @@ describe('pull request routes', () => {
     const short = await merge('known', { headSha: 'abc123', method: 'merge' });
     expect(short.status).toBe(400);
     expect((await short.json()).error).toBe('Give the full commit id of the head that was shown.');
-    const odd = await merge('known', { headSha: 'a'.repeat(40), method: 'force' });
+    const odd = await merge('known', { headSha: 'a'.repeat(40), method: 'force', base: 'main', hostRepo: 'o/r' });
     expect(odd.status).toBe(400);
-    const extra = await merge('known', { headSha: 'a'.repeat(40), method: 'merge', admin: true });
+    const extra = await merge('known', { headSha: 'a'.repeat(40), method: 'merge', base: 'main', hostRepo: 'o/r', admin: true });
     expect(extra.status).toBe(400);
   });
 

@@ -312,6 +312,23 @@ export function GoToFileDialog({
     }
   };
 
+  // Tab and Shift+Tab go round the dialog's own controls, never to the page behind it.
+  const keepFocusInside = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'Tab') return;
+    const focusable = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('input, button, [href], [tabindex]:not([tabindex="-1"])'))
+      .filter((el) => !el.hasAttribute('disabled'));
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (!first || !last) return;
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
+
   const anchor = <span ref={anchorRef} hidden aria-hidden="true" />;
   if (!open || typeof document === 'undefined') return anchor;
 
@@ -332,6 +349,7 @@ export function GoToFileDialog({
             aria-modal="true"
             aria-label="Go to file"
             data-testid="go-to-file-dialog"
+            onKeyDown={keepFocusInside}
             className="goto-panel relative z-10 flex w-[min(720px,calc(100vw-24px))] max-w-full flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-2xl"
           >
             {/* Search row */}

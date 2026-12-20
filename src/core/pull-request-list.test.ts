@@ -3,6 +3,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const branch = vi.hoisted(() => ({ prs: [] as unknown[], pending: false, kind: 'github' as string | null }));
 const gh = vi.hoisted(() => ({ installed: true, authenticated: true }));
 const manifest = vi.hoisted(() => ({ broken: false }));
+const ghCalls = vi.hoisted(() => ({ answers: [] as Array<{ exitCode: number; stdout: string; stderr: string }> }));
+
+vi.mock('execa', () => ({
+  execa: async () => ghCalls.answers.shift() ?? { exitCode: 1, stdout: '', stderr: 'no answer prepared' },
+}));
 
 vi.mock('../utils/multi-git.js', () => ({
   getWorkspaceRepoPaths: async () => {
@@ -26,6 +31,7 @@ describe('listPullRequests', () => {
     Object.assign(branch, { prs: [], pending: false, kind: 'github' });
     Object.assign(gh, { installed: true, authenticated: true });
     manifest.broken = false;
+    ghCalls.answers = [];
   });
 
   it('fails when the workspace’s repositories cannot be read, rather than saying there is no pull request', async () => {
@@ -36,6 +42,24 @@ describe('listPullRequests', () => {
   it('does not take a failed read of the workspace’s repositories for a missing repository when merging', async () => {
     manifest.broken = true;
     await expect(mergePullRequest('/ws', 'NexusFlow', 562, { hostRepo: 'o/r', base: 'main', headSha: 'a'.repeat(40) }, 'merge')).rejects.toThrow('EACCES');
+  });
+
+  it('does not say merged when GitHub cannot say so afterwards', async () => {
+    const headSha = 'a'.repeat(40);
+    const open = { data: { repository: { mergeQueue: null, pullRequest: { state: 'OPEN', headRefName: 'feat/x', headRefOid: headSha, baseRefName: 'main', isCrossRepository: false, headRepository: { nameWithOwner: 'o/r' } } } } };
+    const shown = { hostRepo: 'o/r', base: 'main', headSha };
+    ghCalls.answers = [
+      { exitCode: 0, stdout: JSON.stringify(open), stderr: '' },
+      { exitCode: 0, stdout: '', stderr: '' },
+      { exitCode: 1, stdout: '', stderr: 'HTTP 502' },
+    ];
+    await expect(mergePullRequest('/ws', 'NexusFlow', 562, shown, 'merge')).rejects.toThrow('did not answer whether it is merged');
+    ghCalls.answers = [
+      { exitCode: 0, stdout: JSON.stringify(open), stderr: '' },
+      { exitCode: 0, stdout: '', stderr: '' },
+      { exitCode: 0, stdout: JSON.stringify({ data: { repository: { ...open.data.repository, pullRequest: { ...open.data.repository.pullRequest, state: 'MERGED' } } } }), stderr: '' },
+    ];
+    await expect(mergePullRequest('/ws', 'NexusFlow', 562, shown, 'merge')).resolves.toEqual({ merged: true });
   });
 
   it('lists the branch’s pull requests', async () => {

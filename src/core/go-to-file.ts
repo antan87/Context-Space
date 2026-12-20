@@ -76,20 +76,34 @@ export function countLines(content: Buffer): number | undefined {
   return content[content.length - 1] === 10 ? n : n + 1;
 }
 
+/** The file's bytes for counting lines, only when it really is a file inside the repository (a linked folder that leads out is not). */
+async function readInside(realRoot: string, full: string): Promise<Buffer | null> {
+  try {
+    const real = await fs.realpath(full);
+    if (!real.startsWith(realRoot + path.sep)) return null;
+    const stat = await fs.stat(real);
+    return stat.isFile() && stat.size <= COUNT_LIMIT_BYTES ? await fs.readFile(real) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The last commit and the line count of a few files of one repository. */
 export async function readFileFacts(workspacePath: string, repoName: string, paths: string[]): Promise<FileFacts[]> {
   if (paths.length > MAX_FACTS) throw new GoToFileError(`Ask for at most ${MAX_FACTS} files at once.`);
   const repo = (await getWorkspaceRepoPaths(workspacePath)).find((r) => r.name === repoName);
   if (!repo) throw new GoToFileError(`This workspace has no repository called ${repoName}.`, 404);
   const root = path.resolve(repo.path);
+  const realRoot = await fs.realpath(root).catch(() => root);
   return Promise.all(paths.map(async (file): Promise<FileFacts> => {
     const full = path.resolve(root, file);
     // Only files inside the repository, named as Git names them.
     if (path.isAbsolute(file) || full === root || !full.startsWith(root + path.sep)) throw new GoToFileError(`${file} is not a file of ${repoName}.`);
     const [log, content] = await Promise.all([
-      execa('git', ['log', '-1', '--format=%h%x1f%cI%x1f%s', '--', file], { cwd: root, reject: false, timeout: GIT_TIMEOUT_MS, stdin: 'ignore' })
+      // Literal: a name such as [a].ts is that file, not a pattern that matches a.ts.
+      execa('git', ['--literal-pathspecs', 'log', '-1', '--format=%h%x1f%cI%x1f%s', '--', file], { cwd: root, reject: false, timeout: GIT_TIMEOUT_MS, stdin: 'ignore' })
         .catch(() => null),
-      fs.lstat(full).then((stat) => stat.isFile() && stat.size <= COUNT_LIMIT_BYTES ? fs.readFile(full) : null).catch(() => null),
+      readInside(realRoot, full),
     ]);
     const commit = log && log.exitCode === 0 ? parseLastCommit(log.stdout) : undefined;
     const lines = content ? countLines(content) : undefined;

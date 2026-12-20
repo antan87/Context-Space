@@ -64,4 +64,19 @@ describe('a real repository', () => {
     await expect(readFileFacts(ws, 'app', ['../contextspace.json'])).rejects.toThrow('is not a file of app');
     await expect(readFileFacts(ws, 'nope', ['a.ts'])).rejects.toMatchObject({ status: 404 });
   });
+
+  it('takes a name with [ ] as that file, and counts nothing behind a link that leads out of the repository', async () => {
+    const repo = path.join(ws, 'app');
+    await fs.writeFile(path.join(repo, '[a].ts'), 'one\n');
+    await fs.mkdir(path.join(root, 'outside'));
+    await fs.writeFile(path.join(root, 'outside', 'private.txt'), 'a\nb\nc\n');
+    await fs.symlink(path.join(root, 'outside'), path.join(repo, 'link'));
+    await execa('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'Touch'], { cwd: repo });
+    await fs.writeFile(path.join(repo, 'a.ts'), 'x\n');
+    await execa('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', 'add', 'a.ts'], { cwd: repo });
+    await execa('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'Add a.ts'], { cwd: repo });
+    const [bracket, linked] = await readFileFacts(ws, 'app', ['[a].ts', 'link/private.txt']);
+    expect(bracket).toEqual({ path: '[a].ts', lines: 1 });
+    expect(linked).toEqual({ path: 'link/private.txt' });
+  });
 });

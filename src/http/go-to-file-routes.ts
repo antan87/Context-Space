@@ -26,7 +26,7 @@ export function registerGoToFileRoutes(app: Hono, resolveWorkspace: (id: string)
   app.get('/api/workspace/:id/go-to-file', handle(async (root) => listRepoFiles(root)));
 
   app.get('/api/workspace/:id/go-to-file/facts', handle(async (root, c) => {
-    const repo = z.string().trim().min(1).max(200).parse(c.req.query('repo'));
+    const repo = z.string().min(1).max(200).parse(c.req.query('repo'));
     const paths = z.array(z.string().min(1).max(1000)).min(1).max(MAX_FACTS, `Ask for at most ${MAX_FACTS} files at once.`).parse(c.req.queries('path') ?? []);
     return { facts: await readFileFacts(root, repo, paths) };
   }));

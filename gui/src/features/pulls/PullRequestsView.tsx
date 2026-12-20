@@ -39,6 +39,9 @@ export interface ShownPullRequest {
 
 /** External request from Go to file (Ctrl+P) to show a file (and optional line) in the Code tab. */
 export interface PullRequestJump {
+  /** The pull request it is for: another one shown by then ignores it. */
+  repo: string;
+  number: number;
   path: string;
   line?: number;
   seq: number;
@@ -69,10 +72,10 @@ export function PullRequestsView({
   const current = prs.find((p) => prKey(p) === chosen) ?? prs[0] ?? null;
   const view = usePullRequest(workspaceId, current, active);
 
-  // Clear shown PR when none is displayed or when this view unmounts.
+  // Clear shown PR when none is displayed (an error shows instead, even with older data cached) or when this view unmounts.
   useEffect(() => {
-    if (!current || !view.data) onShownPrChange?.(null);
-  }, [current, view.data, onShownPrChange]);
+    if (!current || !view.data || view.isError || list.isError) onShownPrChange?.(null);
+  }, [current, view.data, view.isError, list.isError, onShownPrChange]);
   useEffect(() => () => { onShownPrChange?.(null); }, [onShownPrChange]);
 
   // An explicit Read again asks GitHub, past the server's few minutes of cache.
@@ -148,15 +151,16 @@ function PullRequest({ workspaceId, pr, refreshing, onRefresh, onAsk, canMerge, 
 
   // Apply external Go to file jump into this PR's Code tab.
   useEffect(() => {
-    if (!jump || jump.seq === handledJumpRef.current) return;
+    if (!jump || jump.seq === handledJumpRef.current || jump.repo !== pr.repo || jump.number !== pr.number) return;
     handledJumpRef.current = jump.seq;
     setTab('code');
     setFile(jump.path);
     setSpot(jump.line ? { line: jump.line, side: 'RIGHT' } : null);
     setJumpSeq(jump.seq);
-  }, [jump]);
+  }, [jump, pr.repo, pr.number]);
 
-  const currentFilePath = (pr.files.find((f) => f.path === file) ?? pr.files[0])?.path ?? null;
+  // The file shown: the chosen one, even one GitHub did not list, else the first.
+  const currentFilePath = file ?? pr.files[0]?.path ?? null;
   const prFilePaths = useMemo(() => pr.files.map((f) => f.path), [pr.files]);
   useEffect(() => {
     onShownPrChange?.({ repo: pr.repo, number: pr.number, files: prFilePaths, currentFile: currentFilePath });

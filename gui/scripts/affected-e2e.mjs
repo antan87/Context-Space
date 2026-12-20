@@ -1132,10 +1132,11 @@ const FOLDER_ROWS = [
     specs: ['e2e/pull-requests.spec.ts', 'e2e/go-to-file.spec.ts'],
     safety: 'Pull requests view beside the chat and its Go to file Code-tab icon and file-jump integration; verified by pull-requests and go-to-file specs.',
   })),
-  ...['GoToFileDialog.tsx', 'goToFileData.ts', 'goToFileModel.ts', 'index.ts'].map((file) => ({
+  // Not index.ts: a bare "index.ts" would match it by name and run only this spec.
+  ...['GoToFileDialog.tsx', 'goToFileData.ts', 'goToFileModel.ts'].map((file) => ({
     folder: `src/features/go-to-file/${file.replace(/\.tsx?$/, '')}`,
     path: `gui/src/features/go-to-file/${file}`,
-    bareNames: file === 'index.ts' ? [] : [file.replace(/\.tsx?$/, ''), file],
+    bareNames: [file.replace(/\.tsx?$/, ''), file],
     specs: ['e2e/go-to-file.spec.ts'],
     safety: 'Go to file (Ctrl+P) dialog, matcher, parser, recent list, and visible-row facts loader; verified by go-to-file unit and E2E specs.',
   })),
