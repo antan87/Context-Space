@@ -56,10 +56,10 @@ export default defineConfig({
 
   /* Keep React's development StrictMode checks active in E2E. Production
    * bundling is verified separately by `npm run build`.
-   * E2E_DIST serves a development-mode build made once (scripts/e2e-full.mjs) instead of the dev server:
-   * the same React checks, without transforming modules for every page load. Tests tagged @dev-server import
-   * app source in the page and need the dev server; tests tagged @alone slow the CPU on purpose and run by
-   * themselves. scripts/e2e-full.mjs runs both groups in their own passes. */
+   * E2E_DIST serves a build made once (scripts/e2e-full.mjs, a production build unless E2E_BUILD=development)
+   * instead of the dev server, without transforming modules for every page load; CI keeps the dev server and so
+   * the React checks. Tests tagged @dev-server import app source in the page and need the dev server; tests tagged
+   * @alone slow the CPU on purpose and run by themselves. scripts/e2e-full.mjs runs both groups in their own passes. */
   webServer: {
     command: process.env.E2E_DIST
       ? `npx vite preview --outDir ${JSON.stringify(process.env.E2E_DIST)} --port ${port} --host 127.0.0.1 --strictPort`

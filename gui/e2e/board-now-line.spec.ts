@@ -644,3 +644,57 @@ test.describe('fd2: news button label without raw count', () => {
     await expect(news).toBeFocused();
   });
 });
+
+test.describe('Got it while a read is under way', () => {
+  // Every read makes a newer list on the server, which then refuses Got it for the older one. A read that was under way
+  // when Got it was pressed must not leave the news up when it lists nothing new; something new keeps it up.
+  async function routeRace(page: Page, nextHasMore: boolean) {
+    await routeNow(page, { now: { key: 'f1', by: 'claude', at: minutesAgo(1) } });
+    const items = newsOf(3).plan.items;
+    const commits = newsOf(3).commits;
+    const state = { reads: 0, pending: '', posts: [] as string[], seen: false };
+    const list = (extra: boolean) => {
+      state.reads += 1;
+      state.pending = new Date(Date.parse('2026-12-19T10:00:00Z') + state.reads * 1000).toISOString();
+      // Once Got it went through, the server lists nothing more
+      if (state.seen) return whatsNew({ at: state.pending });
+      const more = extra ? [{ at: minutesAgo(0), by: 'claude', action: 'added', kind: 'step', key: 'f3', text: 'F3: a step added meanwhile' }] : [];
+      return whatsNew({ at: state.pending, plan: { more: 0, items: [...items, ...more] as typeof items }, commits });
+    };
+    await page.route('**/api/workspace/demo/news', (route) => route.fulfill({ json: list(nextHasMore && state.posts.length > 0) }));
+    await page.route('**/api/workspace/demo/news/seen', (route) => {
+      const { at } = route.request().postDataJSON() as { at: string };
+      state.posts.push(at);
+      // The first Got it arrives just after a read the page has not had back: the server holds a newer list
+      if (state.posts.length === 1) list(false);
+      if (at !== state.pending) return route.fulfill({ status: 409, json: { error: 'The list changed; read it again.' } });
+      state.seen = true;
+      return route.fulfill({ json: { ok: true } });
+    });
+    return state;
+  }
+
+  test('the same things read again: Got it goes through and the news goes', async ({ page }) => {
+    const state = await routeRace(page, false);
+    await openBoard(page, false);
+    const news = page.getByTestId('board-now-news');
+    await news.click();
+    await page.getByTestId('board-news-list').getByRole('button', { name: 'Got it' }).click();
+    await expect(news).toHaveCount(0);
+    expect(state.posts).toHaveLength(2);
+    expect(state.posts[1]).not.toBe(state.posts[0]);
+  });
+
+  test('something new came meanwhile: the news stays, with the new line', async ({ page }) => {
+    const state = await routeRace(page, true);
+    await openBoard(page, false);
+    const news = page.getByTestId('board-now-news');
+    await news.click();
+    await page.getByTestId('board-news-list').getByRole('button', { name: 'Got it' }).click();
+    await expect.poll(() => state.reads).toBeGreaterThanOrEqual(3);
+    await expect(news).toBeVisible();
+    expect(state.posts).toHaveLength(1);
+    await news.click();
+    await expect(page.getByTestId('board-news-list')).toContainText('F3: a step added meanwhile');
+  });
+});

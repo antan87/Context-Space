@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildBoardAreas, extractFreshSets } from '../board/boardAreas.js';
-import { boardNews, agoText, newsCounts, newsEntries, newsGroups, newsHeading, newsSummary, newsTotal, type WhatsNewView } from './whatsNew.js';
+import { boardNews, agoText, newsCounts, newsEntries, newsGroups, newsHeading, newsSummary, newsTotal, sameNewsItems, type WhatsNewView } from './whatsNew.js';
 
 const NOW = new Date('2026-06-17T12:00:00.000Z');
 const ago = (minutes: number) => new Date(NOW.getTime() - minutes * 60_000).toISOString();
@@ -209,5 +209,26 @@ describe('boardNews: what the Board draws its commits from', () => {
       text: 'AI note on 3bc923f (NexusFlow): Merge conflict in boardRows.ts — kept both · 5 min ago',
       ref: { kind: 'commitNote', repo: 'NexusFlow', sha: '3bc923fabcdef0123456789', noteId: 'note-1' },
     });
+  });
+});
+
+describe('sameNewsItems', () => {
+  const answer = (change: 'added' | 'out-of-date', at: string) => ({ items: [{ path: 'explain/saving.md', question: 'How is it saved?', change, copies: 1, at }], more: 0 });
+
+  it('reads two lists as the same when only their time, and an out-of-date answer’s read time, differ', () => {
+    const a = news({ at: '2026-12-19T10:00:00.000Z', answers: answer('out-of-date', '2026-12-19T10:00:00.000Z') });
+    const b = news({ at: '2026-12-19T10:00:01.000Z', answers: answer('out-of-date', '2026-12-19T10:00:01.000Z') });
+    expect(sameNewsItems(a, b)).toBe(true);
+  });
+
+  it('never reads a list that leaves some out as the same: what it left out may have changed', () => {
+    const capped = { items: [{ at: '2026-12-19T09:00:00.000Z', by: 'claude', action: 'added', kind: 'step', key: 'f3', text: 'F3' }], more: 2 };
+    expect(sameNewsItems(news({ plan: capped }), news({ plan: capped }))).toBe(false);
+    expect(sameNewsItems(news({ commits: [{ repo: 'api', commits: [], more: 3 }] }), news({ commits: [{ repo: 'api', commits: [], more: 3 }] }))).toBe(false);
+  });
+
+  it('reads them as different when an answer changed again, or a step was added', () => {
+    expect(sameNewsItems(news({ answers: answer('added', '2026-12-19T09:00:00.000Z') }), news({ answers: answer('added', '2026-12-19T09:30:00.000Z') }))).toBe(false);
+    expect(sameNewsItems(news(), news({ plan: { items: [{ at: '2026-12-19T09:00:00.000Z', by: 'claude', action: 'added', kind: 'step', key: 'f3', text: 'F3' }], more: 0 } }))).toBe(false);
   });
 });

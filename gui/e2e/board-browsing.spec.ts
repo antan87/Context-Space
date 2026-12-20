@@ -273,7 +273,8 @@ test.describe('Board Browsing S2 (Browser Reader)', () => {
 
     const iframe = page.locator('iframe[title="Preview of overview.html"]');
     const iframeSrc = await iframe.getAttribute('src');
-    expect(iframeSrc).toMatch(/^http:\/\/localhost:3000\/view\//);
+    // The development build calls the API on localhost:3000 (src/lib/apiBase.ts); a production build uses the page's own origin.
+    expect(iframeSrc).toMatch(/^(http:\/\/localhost:3000)?\/view\//);
 
     const frame = page.frameLocator('iframe[title="Preview of overview.html"]');
     await expect(frame.locator('#heading')).toBeVisible();
