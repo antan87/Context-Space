@@ -24,11 +24,13 @@ describe('askAboutText', () => {
 });
 
 describe('waitsFor', () => {
-  const pr = { state: 'OPEN', draft: false, mergeable: 'MERGEABLE', mergeState: 'CLEAN', reviewDecision: null, base: 'main' } as PullRequestView;
+  const pr = { state: 'OPEN', draft: false, mergeable: 'MERGEABLE', mergeState: 'CLEAN', reviewDecision: null, base: 'main', checks: [], checksMore: 0 } as unknown as PullRequestView;
   it('names the first thing that holds the pull request', () => {
     expect(waitsFor(pr, countChecks([{ group: 'CI', name: 'a', state: 'success' }]))).toBe('Ready to merge.');
     expect(waitsFor(pr, countChecks([{ group: 'CI', name: 'a', state: 'pending' }]))).toBe('Checks are running.');
     expect(waitsFor({ ...pr, mergeable: 'CONFLICTING' }, countChecks([]))).toBe('It has conflicts with main.');
     expect(waitsFor({ ...pr, state: 'MERGED' }, countChecks([]))).toBe('');
+    expect(waitsFor({ ...pr, checksMore: 3, checks: [{ group: 'CI', name: 'a', state: 'success' }] }, countChecks([{ group: 'CI', name: 'a', state: 'success' }])))
+      .toBe('GitHub sent 1 of 4 checks; the rest are on GitHub.');
   });
 });

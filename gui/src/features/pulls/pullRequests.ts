@@ -112,6 +112,8 @@ export function waitsFor(pr: PullRequestView, counts: CheckCounts): string {
   if (pr.mergeable === 'CONFLICTING' || pr.mergeState === 'DIRTY') return `It has conflicts with ${pr.base}.`;
   if (counts.failed > 0) return 'A check failed.';
   if (counts.running > 0) return 'Checks are running.';
+  // Past the first 100 checks GitHub sends, one could be failing: no readiness is claimed then.
+  if (pr.checksMore > 0) return `GitHub sent ${pr.checks.length} of ${pr.checks.length + pr.checksMore} checks; the rest are on GitHub.`;
   if (pr.reviewDecision === 'CHANGES_REQUESTED') return 'A reviewer asked for changes.';
   if (pr.reviewDecision === 'REVIEW_REQUIRED') return 'It needs an approving review.';
   if (pr.mergeState === 'BEHIND') return `It is behind ${pr.base}.`;

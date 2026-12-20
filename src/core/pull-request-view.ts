@@ -420,8 +420,9 @@ async function gh(args: string[], cwd: string, failure = 'GitHub did not answer'
 
 /** The pull requests of each repository's current branch, newest open first. */
 export async function listPullRequests(workspacePath: string, options: { refresh?: boolean; waitMs?: number } = {}): Promise<PullRequestList> {
+  // A workspace whose repositories cannot be read is an error, not a workspace without pull requests.
   const [repos, feature] = await Promise.all([
-    getWorkspaceRepoPaths(workspacePath).catch(() => []),
+    getWorkspaceRepoPaths(workspacePath),
     loadFeatureConfig(workspacePath).catch(() => null),
   ]);
   const read = await Promise.all(repos.map(async (repo) => {
@@ -453,7 +454,7 @@ export async function listPullRequests(workspacePath: string, options: { refresh
 export async function readPullRequest(workspacePath: string, repoName: string, number: number, now = new Date()): Promise<PullRequestView> {
   const { path: repoPath, hostRepo } = await githubRepo(workspacePath, repoName);
   const [owner, name] = hostRepo.split('/');
-  const [answer, diffText] = await Promise.all([
+  const answer = await (
     // owner and repo stay strings (-f): -F would turn a name such as 2048 into a number. n is an Int (-F).
     gh(['api', 'graphql', '-f', `owner=${owner}`, '-f', `repo=${name}`, '-F', `n=${number}`, '-f', `query=${PR_QUERY}`], repoPath)
       .catch((error: unknown) => {
@@ -461,26 +462,40 @@ export async function readPullRequest(workspacePath: string, repoName: string, n
           throw new PullRequestViewError(`${hostRepo} has no pull request #${number}.`, 404);
         }
         throw error;
-      }),
-    gh(['pr', 'diff', String(number), '--repo', hostRepo], repoPath).catch(() => ''),
-  ]);
+      }));
   const repository = (JSON.parse(answer) as { data?: { repository?: (GqlRepositorySettings & { pullRequest?: GqlPullRequest | null }) | null } }).data?.repository;
   const pr = repository?.pullRequest;
   if (!pr) throw new PullRequestViewError(`${hostRepo} has no pull request #${number}.`, 404);
+  const diffText = await diffAt(repoPath, hostRepo, number, pr.baseRefName, pr.headRefOid, pr.state === 'OPEN');
   return toPullRequestView(repoName, hostRepo, pr, parseUnifiedDiff(diffText), now, repository);
 }
 
+/**
+ * The pull request's diff at exactly the head the comments were read with, so a push in between cannot put a comment
+ * beside other code: GitHub's compare of the base and that commit. If GitHub will not compare them (a very large
+ * diff), `gh pr diff`, kept only when the head is still the same commit afterwards; otherwise no diff.
+ */
+async function diffAt(repoPath: string, hostRepo: string, number: number, base: string, headSha: string, open: boolean): Promise<string> {
+  // A merged or closed pull request no longer moves, and its head is in the base already, so its own diff is the one.
+  if (!open) return gh(['pr', 'diff', String(number), '--repo', hostRepo], repoPath).catch(() => '');
+  const compared = await gh(['api', '-H', 'Accept: application/vnd.github.diff', `repos/${hostRepo}/compare/${base}...${headSha}`], repoPath).catch(() => null);
+  if (compared !== null) return compared;
+  const diff = await gh(['pr', 'diff', String(number), '--repo', hostRepo], repoPath).catch(() => '');
+  const head = await gh(['pr', 'view', String(number), '--repo', hostRepo, '--json', 'headRefOid', '--jq', '.headRefOid'], repoPath).catch(() => '');
+  return head.trim() === headSha ? diff : '';
+}
+
 /** The GitHub repository (owner/name) of a workspace repository, and its folder. */
-async function githubRepo(workspacePath: string, repoName: string): Promise<{ path: string; hostRepo: string }> {
+async function githubRepo(workspacePath: string, repoName: string, waitMs = 0): Promise<{ path: string; hostRepo: string; branchPrs: number[]; pending: boolean }> {
   const [repos, feature] = await Promise.all([
     getWorkspaceRepoPaths(workspacePath).catch(() => []),
     loadFeatureConfig(workspacePath).catch(() => null),
   ]);
   const repo = repos.find((r) => r.name === repoName);
   if (!repo) throw new PullRequestViewError(`This workspace has no repository called ${repoName}.`, 404);
-  const ctx = await resolveRepoBranchContext(repo.path, repo.name, feature, false, 0);
+  const ctx = await resolveRepoBranchContext(repo.path, repo.name, feature, false, waitMs);
   if (!ctx.remoteRepo || ctx.remoteKind !== 'github') throw new PullRequestViewError('Only GitHub pull requests show here for now.');
-  return { path: repo.path, hostRepo: ctx.remoteRepo };
+  return { path: repo.path, hostRepo: ctx.remoteRepo, branchPrs: ctx.sortedPrs.map((p) => p.number), pending: ctx.prsPending };
 }
 
 /**
@@ -489,7 +504,11 @@ async function githubRepo(workspacePath: string, repoName: string): Promise<{ pa
  * still apply, and its refusal is passed on.
  */
 export async function mergePullRequest(workspacePath: string, repoName: string, number: number, headSha: string, method: MergeMethod): Promise<{ merged: true }> {
-  const { path: repoPath, hostRepo } = await githubRepo(workspacePath, repoName);
+  const { path: repoPath, hostRepo, branchPrs, pending } = await githubRepo(workspacePath, repoName, LIST_WAIT_MS);
+  // Only a pull request of this work's branch, as the view lists them, is merged from here.
+  if (!branchPrs.includes(number)) {
+    throw new PullRequestViewError(pending ? 'GitHub is still saying which pull requests this branch has. Try again in a moment.' : `#${number} is not a pull request of this work’s branch, so it is not merged from here.`, pending ? 502 : 400);
+  }
   await gh(['pr', 'merge', String(number), '--repo', hostRepo, `--${method}`, '--match-head-commit', headSha], repoPath, 'GitHub did not merge it');
   return { merged: true };
 }
