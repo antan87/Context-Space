@@ -342,6 +342,8 @@ function Status({ workspaceId, pr, counts, open, canMerge }: { workspaceId: stri
   );
 }
 
+const AZURE_STRATEGY_WORDS = { noFastForward: 'merge commit', squash: 'squash', rebase: 'rebase', rebaseMerge: 'rebase and merge commit' } as const;
+
 /** Merge now: an icon, then one more press to say yes. Not offered for a draft or a pull request with conflicts. */
 export function MergeNow({ pr, merge, problem }: { pr: PullRequestView; merge: ReturnType<typeof useMergePullRequest>; problem: string | null }) {
   // The confirmation holds what it was asked for. When a refresh brings a new head, base or pull request, it no longer
@@ -351,7 +353,9 @@ export function MergeNow({ pr, merge, problem }: { pr: PullRequestView; merge: R
   const yes = useRef<HTMLButtonElement>(null);
   useEffect(() => { if (asking) yes.current?.focus(); }, [asking]);
   if (pr.draft || pr.mergeable === 'CONFLICTING' || pr.mergeState === 'DIRTY') return null;
-  const into = `#${pr.number} into ${pr.base}`;
+  // Azure DevOps: offered only when its merge rules were read, and the confirmation names exactly how it merges.
+  if (pr.host === 'azure' && !pr.azureStrategy) return null;
+  const into = `#${pr.number} into ${pr.base}${pr.host === 'azure' && pr.azureStrategy ? ` by ${AZURE_STRATEGY_WORDS[pr.azureStrategy]}` : ''}`;
   if (merge.isPending) return <span role="status" className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"><Spinner role="presentation" aria-hidden="true" className="size-3.5" />Merging {into}</span>;
   return (
     <span className="inline-flex items-center gap-0.5">

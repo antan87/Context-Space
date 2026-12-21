@@ -316,12 +316,14 @@ export class AzureClient {
       if (before.status !== 'active') forgetAzureList(cwd);
       throw new PullRequestViewError(refusal);
     }
+    // The confirmation must have named a strategy read from Azure's rules; without one it stood for no verified way to merge.
+    if (!shownStrategy) throw new PullRequestViewError('This confirmation did not say how Azure DevOps would merge. Read it again before merging.');
     const rule = await this.mergeRule(urls, header, before);
     if (!rule.verified) throw new PullRequestViewError('Azure DevOps did not give the repository’s merge rules just now, so nothing was merged. Try again.', 502);
     if (!rule.strategy) throw new PullRequestViewError(`The repository’s merge rules allow no way to merge into ${shown.base}, so nothing was merged. Look on Azure DevOps.`);
     const mergeStrategy = rule.strategy;
     // The confirmation named how it merges: a merge rule changed since then is not followed silently.
-    if ((shownStrategy && shownStrategy !== mergeStrategy) || (method && azureStrategyToMethod(mergeStrategy) !== method)) {
+    if (shownStrategy !== mergeStrategy || (method && azureStrategyToMethod(mergeStrategy) !== method)) {
       throw new PullRequestViewError(`The repository’s merge rule changed since you looked: it now merges by ${mergeStrategy}. Read it again before merging.`);
     }
     await beforeMerge();
@@ -387,12 +389,14 @@ export class AzureClient {
     if (!base || !head || ![base, head].every(sha => /^[a-f0-9]{40}$/i.test(sha))) return null;
     // A checkout that may not be fetched into must not be written by git's own on-demand downloads either (a partial
     // clone downloads missing objects while reading a diff): those reads run with lazy fetching off.
-    const allowed = await mayFetch().catch(() => false);
-    const readOnly = allowed ? undefined : { GIT_NO_LAZY_FETCH: '1' };
+    const noLazy = { GIT_NO_LAZY_FETCH: '1' };
     const missing: string[] = [];
-    for (const sha of [base, head]) if (await this.runner('git', ['cat-file', '-e', sha + '^{commit}'], cwd, undefined, readOnly) === null) missing.push(sha);
-    // Archived work and read-only references stay as they are: nothing is fetched into them. Asked now, just before.
-    if (missing.length && !(await mayFetch().catch(() => false))) return null;
+    for (const sha of [base, head]) if (await this.runner('git', ['cat-file', '-e', sha + '^{commit}'], cwd, undefined, noLazy) === null) missing.push(sha);
+    // Archived work and read-only references stay as they are: nothing is fetched into them. Asked now, just before the
+    // fetch and the diff reads, so work archived meanwhile is not written to by either.
+    const allowed = await mayFetch().catch(() => false);
+    if (missing.length && !allowed) return null;
+    const readOnly = allowed ? undefined : noLazy;
     if (missing.length) await this.runner('git', ['fetch', '--no-tags', '--refmap=', '--', remoteName, ...new Set(missing)], cwd);
     const diff = await this.runner('git', ['diff', '--no-color', '--src-prefix=a/', '--dst-prefix=b/', '--no-ext-diff', '--no-textconv', '--no-renames', base + '...' + head, '--'], cwd, undefined, readOnly);
     if (diff === null) return null;

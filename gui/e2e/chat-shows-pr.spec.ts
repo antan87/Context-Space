@@ -601,6 +601,7 @@ test.describe('The chat shows the pull request', () => {
       ...basePrView,
       host: 'azure' as const,
       editable: true,
+      azureStrategy: 'noFastForward' as const,
       hostRepo: 'org/My Project/repo',
       url: AZURE_PR_URL,
       threads: [
@@ -643,7 +644,7 @@ test.describe('The chat shows the pull request', () => {
     await expect(prCard).toContainText('Read an answer as a page');
     await expect(prCard).toContainText('1 passed');
     await expect(prCard).toContainText('1 of 1 open');
-    await expect(prCard.getByRole('button', { name: 'Merge #562 into main' })).toBeVisible();
+    await expect(prCard.getByRole('button', { name: 'Merge #562 into main by merge commit' })).toBeVisible();
 
     const commentCard = convo(page).getByTestId('chat-pr-comment-card');
     await expect(commentCard).toHaveCount(1);
@@ -679,6 +680,7 @@ test.describe('The chat shows the pull request', () => {
       ...basePrView,
       host: 'azure' as const,
       editable: true,
+      azureStrategy: 'noFastForward' as const,
       hostRepo: 'org/My Project/repo',
       url: AZURE_PR_URL,
       threads: [
