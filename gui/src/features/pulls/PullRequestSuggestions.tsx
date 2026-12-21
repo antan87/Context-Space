@@ -29,7 +29,9 @@ export function PullRequestSuggestions({
   askedTexts,
   onAsk,
 }: PullRequestSuggestionsProps) {
-  const view = usePullRequest(workspaceId, pr, active);
+  // Once every question was asked there is nothing left to show, so stop reading the PR for it.
+  const anyLeft = (['reviewer', 'changed', 'left'] as const).some((id) => !askedIds.has(id));
+  const view = usePullRequest(workspaceId, pr, active && anyLeft);
   if (!pr || pr.state !== 'OPEN' || !view.data || view.data.state !== 'OPEN') return null;
 
   const visible = pullRequestSuggestions(view.data).filter(

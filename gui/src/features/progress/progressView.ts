@@ -196,11 +196,15 @@ export function freshPullRequestReveals(events: readonly ScreenEvent[], since: n
 export function freshRevealsInOrder(events: readonly ScreenEvent[], since: number, opened: ReadonlySet<string>): Array<
   { id: string; kind: 'file'; target: { path: string; line?: number } } | { id: string; kind: 'pull-request'; target: PullRequestRevealTarget }
 > {
-  const time = new Map(events.map((event) => [event.id, at(event.timestamp) ?? 0]));
+  const time = new Map(events.map((event, index) => [event.id, [at(event.timestamp) ?? 0, index] as const]));
   return [
     ...freshReveals(events, since, opened).map((reveal) => ({ ...reveal, kind: 'file' as const })),
     ...freshPullRequestReveals(events, since, opened).map((reveal) => ({ ...reveal, kind: 'pull-request' as const })),
-  ].sort((a, b) => (time.get(a.id) ?? 0) - (time.get(b.id) ?? 0));
+  ].sort((a, b) => {
+    const [ta, ia] = time.get(a.id) ?? [0, 0];
+    const [tb, ib] = time.get(b.id) ?? [0, 0];
+    return ta - tb || ia - ib;
+  });
 }
 
 /** The AI's most recent suggestion for what to do next, or undefined when it has made none. */

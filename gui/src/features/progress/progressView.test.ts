@@ -213,6 +213,12 @@ describe('freshReveals', () => {
       show('pr', '2026-10-02T10:01:00.000Z', { view: 'pull-request', repo: 'api', number: 562 }),
     ];
     expect(freshRevealsInOrder(events, since, new Set()).map((r) => `${r.kind}:${r.id}`)).toEqual(['pull-request:pr', 'file:file']);
+    // Made in the same second: the feed's own order decides.
+    const same = [
+      show('pr2', '2026-10-02T10:03:00.000Z', { view: 'pull-request', repo: 'api', number: 562 }),
+      show('file2', '2026-10-02T10:03:00.000Z', { path: 'later.md' }),
+    ];
+    expect(freshRevealsInOrder(same, since, new Set()).map((r) => r.id)).toEqual(['pr2', 'file2']);
   });
 
   it('leaves out the replay from before, what is already open, changes with no file, PR reveals, suggestions and bad times', () => {

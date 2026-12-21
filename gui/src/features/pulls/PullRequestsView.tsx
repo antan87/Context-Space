@@ -174,6 +174,7 @@ function PullRequest({ workspaceId, pr, refreshing, onRefresh, readAgain, onAsk,
   const handledRequestRef = useRef(0);
   // A request whose comment is newer than this read: read once more before giving up on finding it.
   const [readAgainFor, setReadAgainFor] = useState<{ id: number; done: boolean } | null>(null);
+  const readAgainStartedRef = useRef(0);
   const counts = countChecks(pr.checks);
   const open = openThreads(pr);
   const commentCount = pr.threads.length + pr.reviews.length + (pr.issueComments?.length ?? 0);
@@ -210,6 +211,8 @@ function PullRequest({ workspaceId, pr, refreshing, onRefresh, readAgain, onAsk,
     const missing = Boolean(req.comment) && !resolved.commentUrl && Boolean(readAgain);
     if (missing && readAgainFor?.id !== prRequest.id) {
       const id = prRequest.id;
+      if (readAgainStartedRef.current === id) return;
+      readAgainStartedRef.current = id;
       setReadAgainFor({ id, done: false });
       setTab(resolved.tab);
       void readAgain!().finally(() => setReadAgainFor((state) => (state?.id === id ? { id, done: true } : state)));
@@ -346,6 +349,10 @@ function Code({ pr, file, spot, jumpSeq, scrollSeq, highlightedCommentUrl, onFil
   const listed = pr.files.find((f) => f.path === file);
   // A comment can be on a file past the first 100 that GitHub lists: say so, with the comment, rather than show another file.
   const unlisted = file !== null && !listed;
+  const unlistedBox = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (unlisted && highlightedCommentUrl) unlistedBox.current?.querySelector('[data-highlighted="true"]')?.scrollIntoView({ block: 'center' });
+  }, [unlisted, file, highlightedCommentUrl, scrollSeq]);
   const shown = listed ?? pr.files[0];
   const comments = useMemo(() => {
     const by = new Map<string, number>();
@@ -381,7 +388,7 @@ function Code({ pr, file, spot, jumpSeq, scrollSeq, highlightedCommentUrl, onFil
         </ul>
       </div>
       {unlisted ? (
-        <section aria-label={file} className="min-w-0 space-y-2">
+        <section ref={unlistedBox} aria-label={file} className="min-w-0 space-y-2">
           <p className="text-xs"><b className="font-medium text-foreground">{fileName(file)}</b> <span className="text-muted-foreground">{file}</span></p>
           <p className="text-xs text-muted-foreground">GitHub lists only the first {pr.files.length} files of this pull request, and this is not one of them. Its comments:</p>
           {pr.threads.filter((t) => t.path === file).map((t, i) => (
@@ -401,14 +408,16 @@ function FileDiff({ file, threads, spot, jumpSeq, scrollSeq, highlightedCommentU
   const box = useRef<HTMLDivElement>(null);
   const tokens = useDiffTokens(file);
   useEffect(() => {
+    const outlined = highlightedCommentUrl ? box.current?.querySelector('[data-highlighted="true"]') : null;
     if (spot !== null) {
-      const target = box.current?.querySelector(`[data-${spot.side === 'LEFT' ? 'old' : 'new'}-line="${spot.line}"]`);
+      // The comment's line can lie past the diff GitHub kept: then go to its thread, drawn below the diff.
+      const target = box.current?.querySelector(`[data-${spot.side === 'LEFT' ? 'old' : 'new'}-line="${spot.line}"]`) ?? outlined;
       target?.scrollIntoView({ block: 'center' });
       if (jumpSeq > 0) box.current?.focus({ preventScroll: true });
       return;
     }
-    if (highlightedCommentUrl) {
-      box.current?.querySelector('[data-highlighted="true"]')?.scrollIntoView({ block: 'center' });
+    if (outlined) {
+      outlined.scrollIntoView({ block: 'center' });
       return;
     }
     if (jumpSeq > 0) {
