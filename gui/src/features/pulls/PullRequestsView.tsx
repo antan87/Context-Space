@@ -9,6 +9,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { ChatMarkdown } from '../../components/ChatMarkdown.js';
 import { IconButton, Spinner } from '../../design/index.js';
 import { cn } from '../../lib/utils.js';
+import { useDiffTokens } from './useDiffTokens.js';
 import { whenText } from '../plan/planView.js';
 import {
   askAboutText, countChecks, mergeTargetOf, openThreads, readPullRequestsAgain, sameMergeTarget, useMergePullRequest, usePullRequest, usePullRequests, waitsFor,
@@ -329,6 +330,7 @@ const onLine = (l: DiffLine, side: 'LEFT' | 'RIGHT', line: number) => side === '
 
 function FileDiff({ file, threads, spot, jumpSeq, ask }: { file: PullRequestFile; threads: PullRequestThread[]; spot: Spot; jumpSeq: number; ask?: (thread: PullRequestThread) => void }) {
   const box = useRef<HTMLDivElement>(null);
+  const tokens = useDiffTokens(file);
   useEffect(() => {
     if (spot !== null) {
       const target = box.current?.querySelector(`[data-${spot.side === 'LEFT' ? 'old' : 'new'}-line="${spot.line}"]`);
@@ -371,7 +373,7 @@ function FileDiff({ file, threads, spot, jumpSeq, ask }: { file: PullRequestFile
                         <tr key={li} data-new-line={l.kind !== '-' ? l.new : undefined} data-old-line={l.kind !== '+' ? l.old : undefined} className={cn(l.kind === '+' && 'bg-success/10', l.kind === '-' && 'bg-destructive/10', spot !== null && onLine(l, spot.side, spot.line) && 'outline outline-1 -outline-offset-1 outline-primary')}>
                           <td className="w-10 select-none pr-1 text-right align-top text-muted-foreground">{l.kind === '-' ? l.old : l.new}</td>
                           <td className="w-3 select-none align-top text-muted-foreground" aria-hidden="true">{l.kind === ' ' ? '' : l.kind === '+' ? '+' : '−'}</td>
-                          <td className="whitespace-pre pr-3 text-foreground">{l.text || ' '}</td>
+                          <td className="whitespace-pre pr-3 text-foreground">{tokens?.[hi]?.[li]?.length && l.text ? tokens[hi][li].map((token, i) => <span key={i} style={{ color: token.colour }}>{token.text}</span>) : l.text || ' '}</td>
                         </tr>,
                         ...here.map((t, ti) => (
                           <tr key={`${li}-c${ti}`}><td colSpan={3} className="bg-background p-2 font-sans"><Thread thread={t} onAsk={ask && (() => ask(t))} /></td></tr>

@@ -290,3 +290,81 @@ test.describe('Pull requests beside the chat', () => {
     expect(asked).toEqual(['?refresh=1']);
   });
 });
+
+test('PR code colours follow the theme and survive a refetch', async ({ page }) => {
+  const path = 'src/colours.ts';
+  const detail = { ...view, files: [{ ...view.files[0], path, diff: { path, binary: false, more: 0, hunks: [{ header: '', lines: [
+    { kind: '+', text: 'const label = "hello"; // comment', new: 1 },
+    { kind: '+', text: '<script>alert(1)</script>', new: 2 },
+  ] }] } }, { ...view.files[0], path: 'example.unknown', diff: { path: 'example.unknown', binary: false, more: 0, hunks: [{ header: '', lines: [{ kind: '+', text: 'const label = 1;', new: 1 }] }] } }] };
+  await page.emulateMedia({ colorScheme: 'light' });
+  await mockPullRequests(page, listed, detail);
+  await page.goto('/#/workspaces/alpha/pulls');
+  const diff = panel(page).getByRole('region', { name: path });
+  const cell = diff.locator('tr[data-new-line="1"] td').last();
+  const colours = async () => cell.evaluate((td) => {
+    const spans = [...td.querySelectorAll('span')];
+    return ['const', '"hello"', '// comment'].map((word) => {
+      const token = spans.find((s) => s.textContent === word);
+      return token ? getComputedStyle(token).color : getComputedStyle(td).color;
+    });
+  });
+  const distinct = async () => new Set([...await colours(), await cell.evaluate((td) => getComputedStyle(td).color)]).size;
+  await expect.poll(distinct).toBe(4);
+  const light = await colours();
+  await expect(diff.locator('tr[data-new-line="2"] td').last()).toHaveText('<script>alert(1)</script>');
+  await expect(diff.locator('script')).toHaveCount(0);
+  await page.evaluate(() => document.documentElement.classList.add('dark'));
+  await expect.poll(colours).not.toEqual(light);
+  await expect.poll(distinct).toBe(4);
+  const dark = await colours();
+  await Promise.all([
+    page.waitForResponse((response) => response.url().endsWith('/pull-requests/NexusFlow/562')),
+    page.getByRole('button', { name: 'Read it again from GitHub' }).click(),
+  ]);
+  await expect.poll(colours).toEqual(dark);
+  await panel(page).getByRole('button', { name: /example\.unknown/ }).click();
+  const unknown = panel(page).getByRole('region', { name: 'example.unknown' }).locator('tr[data-new-line="1"] td').last();
+  await expect(unknown).toHaveText('const label = 1;');
+  await expect(unknown.locator('span')).toHaveCount(0);
+});
+
+test('a removed comment opener does not colour added code, and light comment colours stay readable on tinted rows', async ({ page }) => {
+  const path = 'src/sides.ts';
+  const detail = { ...view, files: [{ ...view.files[0], path, diff: { path, binary: false, more: 0, hunks: [{ header: '', lines: [
+    { kind: '-', text: '/*', old: 1 },
+    { kind: '+', text: 'if (ready) { // go', new: 1 },
+    { kind: ' ', text: 'doWork();', old: 2, new: 2 },
+    { kind: '-', text: '*/', old: 3 },
+    { kind: '+', text: '}', new: 3 },
+  ] }] } }] };
+  await page.emulateMedia({ colorScheme: 'light' });
+  await mockPullRequests(page, listed, detail);
+  await page.goto('/#/workspaces/alpha/pulls');
+  const diff = panel(page).getByRole('region', { name: path });
+  const added = diff.locator('tr[data-new-line="1"]');
+  const colourOf = (word: string) => added.locator('td').last().evaluate((td, w) => {
+    const span = [...td.querySelectorAll('span')].find((s) => s.textContent === w);
+    return span ? getComputedStyle(span).color : null;
+  }, word);
+  await expect.poll(() => colourOf('if')).not.toBeNull();
+  // "if" is a keyword in the new file, not part of a comment the old file opened.
+  expect(await colourOf('if')).not.toEqual(await colourOf('// go'));
+  const contrast = await added.evaluate((row) => {
+    // Any CSS colour (oklab included) as sRGB 0-255 and alpha 0-1, through a canvas.
+    const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+    const parse = (c: string) => { ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = c; ctx.fillRect(0, 0, 1, 1); const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data; return [r!, g!, b!, a! / 255]; };
+    const lum = ([r, g, b]: number[]) => [r!, g!, b!].reduce((s, v, i) => { const x = v / 255; return s + [0.2126, 0.7152, 0.0722][i]! * (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4); }, 0);
+    // The row's tint over the surface it sits on.
+    let el: HTMLElement | null = row as HTMLElement;
+    const layers: number[][] = [];
+    while (el) { const bg = parse(getComputedStyle(el).backgroundColor); if (bg.length >= 3 && (bg[3] ?? 1) > 0) { layers.push(bg); if ((bg[3] ?? 1) >= 1) break; } el = el.parentElement; }
+    const base = layers.pop() ?? [255, 255, 255];
+    const bg = layers.reverse().reduce((acc, [r, g, b, a = 1]) => [r! * a + acc[0]! * (1 - a), g! * a + acc[1]! * (1 - a), b! * a + acc[2]! * (1 - a)], base.slice(0, 3));
+    const span = [...row.querySelectorAll('td:last-child span')].find((s) => s.textContent === '// go')!;
+    const fg = parse(getComputedStyle(span).color);
+    const [hi, lo] = [lum(bg), lum(fg)].sort((a, b) => b - a);
+    return (hi! + 0.05) / (lo! + 0.05);
+  });
+  expect(contrast).toBeGreaterThanOrEqual(4.5);
+});
