@@ -39,6 +39,7 @@ export function ActiveAgentRings({
   participants,
   focusedParticipantId,
   writerParticipantId,
+  reservedParticipantIds,
   disabled,
   onFocus,
   onAct,
@@ -49,6 +50,7 @@ export function ActiveAgentRings({
   participants: readonly RoomParticipantSnapshot[];
   focusedParticipantId: string | null;
   writerParticipantId: string | null;
+  reservedParticipantIds?: ReadonlySet<string>;
   disabled: boolean;
   onFocus: (participantId: string) => void;
   onAct: (body: Record<string, unknown>) => void;
@@ -281,7 +283,7 @@ export function ActiveAgentRings({
                         size="sm"
                         label={`Free up memory (${compactCommand.invocation})`}
                         icon={<Shrink className="size-3.5" aria-hidden="true" />}
-                        disabled={disabled || participant.status !== 'ready'}
+                        disabled={disabled || participant.status !== 'ready' || Boolean(reservedParticipantIds?.has(participant.id))}
                         onClick={() => {
                           onCompact(participant.id, compactCommand.invocation);
                           setOpenId(null);

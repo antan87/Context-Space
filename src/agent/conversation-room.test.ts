@@ -2113,6 +2113,125 @@ describe('ConversationRoom lifecycle, relay, baton, and persistence', () => {
     finishTurn(codex, 'Codex done');
   });
 
+  it('covers CodeRabbit round-2 fixes: All Hands mention priority, Continue hopId delivery, start rollback, self-history boundary, reconnect queue pause, and enqueue rollback', async () => {
+    // 1. Registered longer alias matching @all prefix wins over @all; standalone @all still works.
+    const team = [{ id: 'p-all-hands', alias: 'All Hands' }, { id: 'p-other', alias: 'Codex' }];
+    expect(parseMentionTargets('@All Hands review this', team)).toEqual({ explicitAll: false, participantIds: ['p-all-hands'] });
+    expect(parseMentionTargets('@all review this', team)).toEqual({ explicitAll: true, participantIds: ['p-all-hands', 'p-other'] });
+
+    const roomId = conversations.start(cwd, 'claude', null);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    const claudeId = conversations.get(cwd)!.room!.participants[0]!.id;
+    const codexId = conversations.joinParticipant(cwd, roomId, { agent: 'codex' });
+    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
+    const claude = handles.find((h) => h.agent === 'claude')!;
+    const codex = handles.find((h) => h.agent === 'codex')!;
+
+    // 2. Continue-promoted hop carries hopId so delivered handoffs stay settled across restart.
+    const internal = conversations as unknown as {
+      rooms: Map<string, { participants: Map<string, unknown> }>;
+      issueParticipantToken: (c: string, r: unknown, p: unknown) => string;
+    };
+    const roomObj = internal.rooms.get(cwd)!;
+    const claudeToken = readFileSync(internal.issueParticipantToken(cwd, roomObj, roomObj.participants.get(claudeId)!), 'utf8').trim();
+    conversations.setRoomSettings(cwd, roomId, { agentTalkMode: 'auto' });
+    for (let i = 1; i <= 3; i += 1) {
+      const h = conversations.dispatchAgentMessageForToken(claudeToken, { to: codexId, message: `Hop ${i}`, messageId: `cont-${i}` });
+      expect(h.status).toBe('queued');
+      await vi.waitFor(() => expect(codex.sent).toHaveLength(i));
+      finishTurn(codex, `Hop ${i} done`);
+      await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === codexId)?.status).toBe('ready'));
+    }
+
+    const paused = conversations.dispatchAgentMessageForToken(claudeToken, { to: codexId, message: 'Fourth hop paused', messageId: 'cont-4' });
+    expect(paused.status).toBe('paused');
+    const pausedHopId = paused.hopIds![0]!;
+    conversations.continueAgentTalk(cwd, roomId, 2);
+    await vi.waitFor(() => expect(codex.sent).toHaveLength(4));
+    finishTurn(codex, 'Fourth done');
+    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === codexId)?.status).toBe('ready'));
+
+    const afterContinue = new Conversations(() => makeMockHandle('claude').adapter, 1_000, () => records);
+    try {
+      const recovered = afterContinue.get(cwd);
+      expect(recovered?.room?.pendingHops.find((h) => h.hopId === pausedHopId)?.status).toBe('allowed');
+      expect(recovered?.room?.activeExchange?.hopsUsed).toBe(4);
+    } finally {
+      await afterContinue.dispose();
+    }
+
+    // 3. start() restores the previous legacy pointer if writeRoomRecord fails.
+    const writeSpyStart = vi.spyOn(conversations as unknown as { writeRoomRecord: () => void }, 'writeRoomRecord')
+      .mockImplementationOnce(() => { throw new Error('room disk full'); });
+    try {
+      expect(() => conversations.start(cwd, 'antigravity', roomId)).toThrow('room disk full');
+    } finally {
+      writeSpyStart.mockRestore();
+    }
+    const afterFailedStart = new Conversations(() => makeMockHandle('claude').adapter, 1_000, () => records);
+    try {
+      expect(afterFailedStart.get(cwd)?.id).toBe(roomId);
+      expect(afterFailedStart.get(cwd)?.room?.participants).toHaveLength(2);
+    } finally {
+      await afterFailedStart.dispose();
+    }
+
+    // 4. enqueue() rolls back queue and target snapshot on write failure so retry succeeds and dispatches.
+    const writeSpyEnqueue = vi.spyOn(conversations as unknown as { writeRoomRecord: () => void }, 'writeRoomRecord')
+      .mockImplementationOnce(() => { throw new Error('enqueue disk full'); });
+    try {
+      expect(() => conversations.enqueue(cwd, roomId, 'q-retry', 'Retry after failure', { targetParticipantIds: [claudeId] })).toThrow('enqueue disk full');
+    } finally {
+      writeSpyEnqueue.mockRestore();
+    }
+    expect(conversations.get(cwd)?.queue).toHaveLength(0);
+    conversations.enqueue(cwd, roomId, 'q-retry', 'Retry after failure', { targetParticipantIds: [claudeId] });
+    await vi.waitFor(() => expect(claude.sent).toHaveLength(1));
+    expect(claude.sent[0]!.text).toBe('Retry after failure');
+    finishTurn(claude, 'Claude reply');
+    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === claudeId)?.status).toBe('ready'));
+
+    // 5. Self-history recovery relays pre-reconnect self replies once and does not echo post-reconnect replies.
+    const singleCwd = `${cwd}-self-boundary`;
+    const handlesBeforeSingle = handles.length;
+    const singleRoom = conversations.start(singleCwd, 'claude', null);
+    await vi.waitFor(() => expect(conversations.get(singleCwd)?.status).toBe('ready'));
+    const sClaude1 = handles[handlesBeforeSingle]!;
+    conversations.send(singleCwd, singleRoom, 'Before disconnect');
+    await vi.waitFor(() => expect(sClaude1.sent).toHaveLength(1));
+    finishTurn(sClaude1, 'Pre-reconnect self text');
+    await vi.waitFor(() => expect(conversations.get(singleCwd)?.status).toBe('ready'));
+
+    sClaude1.adapter.emit('connection_error', new Error('dropped'));
+    await vi.waitFor(() => expect(conversations.get(singleCwd)?.status).toBe('ended'));
+    const sClaudeId = conversations.get(singleCwd)!.room!.participants[0]!.id;
+    const handlesBeforeSingleRec = handles.length;
+    conversations.joinParticipant(singleCwd, singleRoom, { agent: 'claude', reconnectParticipantId: sClaudeId });
+    await vi.waitFor(() => expect(conversations.get(singleCwd)?.status).toBe('ready'));
+    const sClaude2 = handles[handlesBeforeSingleRec]!;
+    conversations.send(singleCwd, singleRoom, 'Turn 1 after reconnect');
+    await vi.waitFor(() => expect(sClaude2.sent).toHaveLength(1));
+    expect(sClaude2.sent[0]!.notes?.join('\n') ?? '').toContain('Pre-reconnect self text');
+    finishTurn(sClaude2, 'Post-reconnect reply one');
+    await vi.waitFor(() => expect(conversations.get(singleCwd)?.status).toBe('ready'));
+    conversations.send(singleCwd, singleRoom, 'Turn 2 after reconnect');
+    await vi.waitFor(() => expect(sClaude2.sent).toHaveLength(2));
+    expect(sClaude2.sent[1]!.notes?.join('\n') ?? '').not.toContain('Post-reconnect reply one');
+    finishTurn(sClaude2, 'Post-reconnect reply two');
+    await vi.waitFor(() => expect(conversations.get(singleCwd)?.status).toBe('ready'));
+
+    // 6. Reconnecting without resume while messages are queued pauses the queue.
+    conversations.send(singleCwd, singleRoom, 'Busy before queue');
+    await vi.waitFor(() => expect(sClaude2.sent).toHaveLength(3));
+    conversations.enqueue(singleCwd, singleRoom, 'q-after-drop', 'Wait for confirmation');
+    sClaude2.adapter.emit('connection_error', new Error('dropped again'));
+    await vi.waitFor(() => expect(conversations.get(singleCwd)?.status).toBe('ended'));
+    conversations.joinParticipant(singleCwd, singleRoom, { agent: 'claude', reconnectParticipantId: sClaudeId });
+    await vi.waitFor(() => expect(conversations.get(singleCwd)?.status).toBe('ready'));
+    expect(conversations.get(singleCwd)?.queuePaused).toBe(true);
+    expect(handles.at(-1)!.sent).toHaveLength(0);
+  });
+
   it('works with fake-acp-agent.mjs for multi-agent join and send', async () => {
     const fake = fileURLToPath(new URL('./fixtures/fake-acp-agent.mjs', import.meta.url));
     const live = new Conversations((agent) => new AcpCliAdapter({

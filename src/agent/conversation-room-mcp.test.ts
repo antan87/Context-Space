@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { serve } from '@hono/node-server';
 import { Hono } from 'hono';
 import type * as http from 'node:http';
-import { readFileSync, existsSync, writeFileSync } from 'node:fs';
+import { readFileSync, existsSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -13,6 +13,9 @@ import { getAcpMcpServer } from './acp-mcp-config.js';
 import type { ConversationAgent } from './acp/catalogue.js';
 import { registerConversationRoutes } from '../http/conversation-routes.js';
 import { TerminalAccess } from '../terminal/routes.js';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { createMcpServer } from '../mcp/server.js';
 import { MCP_ROLE_CEILING_ENV, MCP_ROOM_TOKEN_ENV, MCP_ROOM_TOKEN_FILE_ENV, MCP_ROOM_URL_ENV } from '../core/constants.js';
 import { enabledTools, type ToolContext } from '../mcp/tools.js';
 import { roomTools, queryCallerHasEditBaton } from '../mcp/room-tools.js';
@@ -456,9 +459,54 @@ describe('participant-scoped room MCP tools and broker', () => {
       await vi.waitFor(() => {
         expect(liveConversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true);
       }, { timeout: 10_000 });
-      const codexId = liveConversations.get(cwd)!.room!.participants.find((p) => p.agent === 'codex')!.id;
-      await liveConversations.transferBaton(cwd, roomId, codexId);
-      expect(await queryCallerHasEditBaton()).toBe(false);
+
+      // Room-bound MCP server holding the baton still blocks global skill writes.
+      const roomMcp = createMcpServer({ workspacePath: cwd, role: 'developer' });
+      const roomClient = new Client({ name: 'room-policy-test', version: '1' });
+      const [roomClientTransport, roomServerTransport] = InMemoryTransport.createLinkedPair();
+      try {
+        await roomMcp.connect(roomServerTransport);
+        await roomClient.connect(roomClientTransport);
+        const globalSkill = await roomClient.callTool({
+          name: 'create_skill',
+          arguments: { title: 'Global', description: 'Should fail', content: 'Body', id: 'g-skill', scope: 'global' },
+        });
+        expect(globalSkill).toMatchObject({
+          isError: true,
+          content: [{ text: expect.stringContaining('workspace-scoped skills') }],
+        });
+
+        const codexId = liveConversations.get(cwd)!.room!.participants.find((p) => p.agent === 'codex')!.id;
+        await liveConversations.transferBaton(cwd, roomId, codexId);
+        expect(await queryCallerHasEditBaton()).toBe(false);
+
+        // Deleting/revoking the room token file keeps baton enforcement active (fail-closed) on room-bound servers.
+        rmSync(injectedTokenFile!, { force: true });
+        const afterRevoke = await roomClient.callTool({ name: 'sync_workspace', arguments: {} });
+        expect(afterRevoke).toMatchObject({
+          isError: true,
+          content: [{ text: expect.stringContaining('Edit Baton') }],
+        });
+      } finally {
+        await roomClient.close();
+        await roomMcp.close();
+      }
+
+      // Standalone MCP server without room env vars is unaffected by baton checks.
+      delete process.env[MCP_ROOM_URL_ENV];
+      delete process.env[MCP_ROOM_TOKEN_FILE_ENV];
+      const standaloneMcp = createMcpServer({ role: 'developer' });
+      const standaloneClient = new Client({ name: 'standalone-policy-test', version: '1' });
+      const [standaloneClientTransport, standaloneServerTransport] = InMemoryTransport.createLinkedPair();
+      try {
+        await standaloneMcp.connect(standaloneServerTransport);
+        await standaloneClient.connect(standaloneClientTransport);
+        const standaloneResult = await standaloneClient.callTool({ name: 'sync_workspace', arguments: {} });
+        expect(JSON.stringify(standaloneResult)).not.toContain('Edit Baton');
+      } finally {
+        await standaloneClient.close();
+        await standaloneMcp.close();
+      }
     } finally {
       liveConversations.setRoomBrokerUrl(null);
       await liveConversations.dispose();

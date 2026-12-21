@@ -14,12 +14,14 @@ function barFillClass(tone: 'normal' | 'warning' | 'danger'): string {
 export function MemoryLimitsPopover({
   participants,
   focusedParticipantId,
+  reservedParticipantIds,
   disabled,
   onCompact,
   onRemove,
 }: {
   participants: readonly RoomParticipantSnapshot[];
   focusedParticipantId: string | null;
+  reservedParticipantIds?: ReadonlySet<string>;
   disabled: boolean;
   onCompact: (participantId: string, invocation: string) => void;
   onRemove: (participantId: string) => void;
@@ -90,7 +92,7 @@ export function MemoryLimitsPopover({
                               ? `Free up memory (${compactCommand.invocation})`
                               : `Free up memory for ${participant.alias} (${compactCommand.invocation})`}
                             icon={<Shrink className="size-3" aria-hidden="true" />}
-                            disabled={disabled || participant.status !== 'ready'}
+                            disabled={disabled || participant.status !== 'ready' || Boolean(reservedParticipantIds?.has(participant.id))}
                             onClick={() => onCompact(participant.id, compactCommand.invocation)}
                           />
                         )}

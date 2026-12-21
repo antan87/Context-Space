@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { AvailableCommand, SessionConfigOption } from '@agentclientprotocol/sdk/unstable';
@@ -121,7 +121,7 @@ interface ParticipantSession {
   remindedQuestions?: Set<string>;
   deliveredIds: Set<string>;
   lastRosterDigest: string | null;
-  needsSelfHistoryRelay?: boolean;
+  selfHistoryRelayBeforeIndex?: number;
   requestedModel?: string;
   requestedEffort?: string;
   pendingFirstMessage?: string;
@@ -839,6 +839,8 @@ export class Conversations {
         exchange.hopsUsed += 1;
         room.pendingA2aQueue.push({
           exchangeId: exchange.exchangeId,
+          hopId: hop.hopId,
+          approvedByUser: true,
           fromParticipantId: hop.fromParticipantId,
           fromLabel: hop.fromLabel,
           fromHarness: sender.agent,
@@ -1504,8 +1506,34 @@ export class Conversations {
     room.focusedParticipantId = participant.id;
     room.writerParticipantId = participant.id;
     this.syncSnapshot(room);
+    const legacyPath = this.recordPath(cwd);
+    let prevLegacy: Buffer | null = null;
+    if (legacyPath) {
+      try {
+        prevLegacy = readFileSync(legacyPath);
+      } catch {
+        prevLegacy = null;
+      }
+    }
     this.writeRecord(cwd, room.id, agent, resume?.sessionId);
-    this.writeRoomRecord(cwd, room);
+    try {
+      this.writeRoomRecord(cwd, room);
+    } catch (error) {
+      if (legacyPath) {
+        try {
+          if (prevLegacy !== null) {
+            const tempRestore = `${legacyPath}.restore.${randomUUID()}`;
+            writeFileSync(tempRestore, prevLegacy, { mode: 0o600 });
+            renameSync(tempRestore, legacyPath);
+          } else {
+            unlinkSync(legacyPath);
+          }
+        } catch {
+          // Best-effort rollback of the legacy pointer when room creation failed.
+        }
+      }
+      throw error;
+    }
     this.rooms.set(cwd, room);
     this.publish(cwd);
     void this.connectParticipant(cwd, room, participant, 'workspace-write', oldRoom, resume);
@@ -1555,11 +1583,12 @@ export class Conversations {
         sessionId: existing.sessionId,
         deliveredIds: new Set(existing.deliveredIds),
         lastRosterDigest: existing.lastRosterDigest,
-        needsSelfHistoryRelay: existing.needsSelfHistoryRelay,
+        selfHistoryRelayBeforeIndex: existing.selfHistoryRelayBeforeIndex,
         requestedModel: existing.requestedModel,
         requestedEffort: existing.requestedEffort,
         pendingFirstMessage: existing.pendingFirstMessage,
         focusedParticipantId: room.focusedParticipantId,
+        queuePaused: room.queuePaused,
       };
       existing.status = 'starting';
       existing.sessionGeneration += 1;
@@ -1571,13 +1600,16 @@ export class Conversations {
       if (options.resume) {
         existing.resume = { sessionId: options.resume.sessionId };
         existing.sessionId = options.resume.sessionId;
-        existing.needsSelfHistoryRelay = false;
+        existing.selfHistoryRelayBeforeIndex = undefined;
       } else {
         // Without a resumed harness session the adapter starts empty, so reset delivery state to its contextScope
-        // and include its own earlier replies when relaying history.
+        // and include its own earlier replies (up to the reconnect boundary) when relaying history.
         existing.deliveredIds = this.seedDeliveredIds(room, existing.contextScope);
         existing.lastRosterDigest = null;
-        existing.needsSelfHistoryRelay = room.entries.length > 0;
+        existing.selfHistoryRelayBeforeIndex = room.entries.length > 0 ? room.entries.length : undefined;
+      }
+      if (room.queue.length > 0 && (!options.resume || options.resume.sessionId !== prevSnapshot.sessionId)) {
+        room.queuePaused = true;
       }
       if (options.model) existing.requestedModel = options.model;
       if (options.effort) existing.requestedEffort = options.effort;
@@ -1597,11 +1629,12 @@ export class Conversations {
         existing.sessionId = prevSnapshot.sessionId;
         existing.deliveredIds = prevSnapshot.deliveredIds;
         existing.lastRosterDigest = prevSnapshot.lastRosterDigest;
-        existing.needsSelfHistoryRelay = prevSnapshot.needsSelfHistoryRelay;
+        existing.selfHistoryRelayBeforeIndex = prevSnapshot.selfHistoryRelayBeforeIndex;
         existing.requestedModel = prevSnapshot.requestedModel;
         existing.requestedEffort = prevSnapshot.requestedEffort;
         existing.pendingFirstMessage = prevSnapshot.pendingFirstMessage;
         room.focusedParticipantId = prevSnapshot.focusedParticipantId;
+        room.queuePaused = prevSnapshot.queuePaused;
         throw error;
       }
       this.publish(cwd);
@@ -2749,7 +2782,7 @@ export class Conversations {
     let batchEntryIds: string[] = [];
     let nextRosterDigest: string | null = null;
 
-    if (!isSlash && (this.isMultiAgentRoom(room) || participant.needsSelfHistoryRelay)) {
+    if (!isSlash && (this.isMultiAgentRoom(room) || participant.selfHistoryRelayBeforeIndex !== undefined)) {
       const streamingParticipantIds = new Set<string>();
       for (const candidate of room.participants.values()) {
         if (candidate.id !== participant.id && candidate.status === 'working') {
@@ -2764,7 +2797,7 @@ export class Conversations {
         userEntryId,
         12_000,
         streamingParticipantIds,
-        Boolean(participant.needsSelfHistoryRelay),
+        participant.selfHistoryRelayBeforeIndex ?? false,
       );
       if (delta.note) notes.push(delta.note);
       batchEntryIds = delta.batchEntryIds;
@@ -2808,18 +2841,25 @@ export class Conversations {
         participant.deliveredIds.add(inFlight.userEntryId);
         for (const entryId of inFlight.batchEntryIds) participant.deliveredIds.add(entryId);
         if (inFlight.rosterDigest !== null) participant.lastRosterDigest = inFlight.rosterDigest;
-        if (participant.needsSelfHistoryRelay) {
-          const hasUndeliveredSelf = room.entries.some((entry, idx) => {
+        if (participant.selfHistoryRelayBeforeIndex !== undefined) {
+          const upper = Math.min(participant.selfHistoryRelayBeforeIndex, room.entries.length);
+          let hasUndeliveredSelf = false;
+          for (let idx = 0; idx < upper; idx += 1) {
+            const entry = room.entries[idx];
             const meta = room.entryMeta[idx];
-            return Boolean(
-              meta
+            if (
+              entry
+              && meta
               && meta.participantId === participant.id
               && (entry.kind === 'user' || entry.kind === 'agent')
               && meta.turnModeLabel !== 'agent-to-agent'
-              && !participant.deliveredIds.has(meta.entryId),
-            );
-          });
-          if (!hasUndeliveredSelf) participant.needsSelfHistoryRelay = false;
+              && !participant.deliveredIds.has(meta.entryId)
+            ) {
+              hasUndeliveredSelf = true;
+              break;
+            }
+          }
+          if (!hasUndeliveredSelf) participant.selfHistoryRelayBeforeIndex = undefined;
         }
       }
 
@@ -3007,6 +3047,7 @@ export class Conversations {
       throw new ConversationError(`Up to ${MAX_QUEUED} messages can wait. Send or remove one first.`, 409);
     }
     let snapshotTargets: string[] | undefined;
+    let insertedTarget = false;
     if (!options?.targetParticipantIds?.length) {
       const candidates = this.normalizedTurnOrder(room)
         .map((participantId) => room.participants.get(participantId))
@@ -3018,7 +3059,10 @@ export class Conversations {
         const focused = this.focusedParticipant(room);
         if (focused && !focused.removing) snapshotTargets = [focused.id];
       }
-      if (snapshotTargets?.length) room.queueTargets.set(queuedId, snapshotTargets);
+      if (snapshotTargets?.length) {
+        room.queueTargets.set(queuedId, snapshotTargets);
+        insertedTarget = true;
+      }
     }
     room.queue.push({
       id: queuedId,
@@ -3026,7 +3070,14 @@ export class Conversations {
       ...(options?.targetParticipantIds?.length ? { targetParticipantIds: options.targetParticipantIds } : {}),
       ...(options?.turnMode ? { turnMode: options.turnMode } : {}),
     });
-    this.writeRoomRecord(cwd, room);
+    try {
+      this.writeRoomRecord(cwd, room);
+    } catch (error) {
+      const pushedIndex = room.queue.findIndex((entry) => entry.id === queuedId);
+      if (pushedIndex !== -1) room.queue.splice(pushedIndex, 1);
+      if (insertedTarget) room.queueTargets.delete(queuedId);
+      throw error;
+    }
     this.publish(cwd);
     this.advanceQueue(cwd, room);
   }

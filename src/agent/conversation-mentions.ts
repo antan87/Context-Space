@@ -91,11 +91,6 @@ export function parseMentionTargets(
   participants: readonly Pick<RoomParticipantSnapshot, 'id' | 'alias'>[],
 ): { explicitAll: boolean; participantIds: string[] } {
   const scrubbed = stripCodeSpans(text);
-  const allPattern = /(?:^|[\s([{"'])@all(?=$|[\s,.:;!?)\]}"'])/i;
-  if (allPattern.test(scrubbed)) {
-    return { explicitAll: true, participantIds: participants.map((participant) => participant.id) };
-  }
-
   const ordered = [...participants].sort((a, b) => b.alias.length - a.alias.length);
   const matches: { index: number; id: string }[] = [];
   const usedSpans: { start: number; end: number }[] = [];
@@ -111,6 +106,16 @@ export function parseMentionTargets(
       if (usedSpans.some((span) => start < span.end && end > span.start)) continue;
       usedSpans.push({ start, end });
       matches.push({ index: start, id: participant.id });
+    }
+  }
+
+  const allPattern = /(^|[\s([{"'])@all(?=$|[\s,.:;!?)\]}"'])/gi;
+  for (const match of scrubbed.matchAll(allPattern)) {
+    const prefixLen = match[1]?.length ?? 0;
+    const start = (match.index ?? 0) + prefixLen;
+    const end = start + 4;
+    if (!usedSpans.some((span) => start < span.end && end > span.start)) {
+      return { explicitAll: true, participantIds: participants.map((participant) => participant.id) };
     }
   }
 

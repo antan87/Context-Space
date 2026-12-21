@@ -200,12 +200,15 @@ const STOP_WAIT_TIMEOUT_MS = 5_000;
 const MAX_SUBAGENTS_PER_SESSION = 50;
 const MAX_SUBAGENT_TRACE_ENTRIES = 120;
 const MAX_SUBAGENT_ENTRY_CHARS = 12_000;
+const MAX_PENDING_SUBAGENT_CHUNKS = 32;
+const PENDING_SUBAGENT_CHUNK_TTL_MS = 30_000;
 
 interface InternalSubagentState {
   sessionId: string;
   parentSessionId: string;
   title: string;
   description?: string;
+  descriptionExplicit?: boolean;
   status: ConversationSubagentStatus;
   sawRunning: boolean;
   pendingInputs: number;
@@ -468,7 +471,7 @@ export class AcpCliAdapter extends EventEmitter {
   private readonly subagents = new Map<string, InternalSubagentState>();
   private readonly subagentMessages = new Map<string, { sessionId: string; entryIndex: number }>();
   private readonly subagentMessageMeta = new Map<string, { childSessionId: string; entryKind: 'task' | 'finding'; candidateIds: string[] }>();
-  private readonly pendingSubagentChunks = new Map<string, string>();
+  private readonly pendingSubagentChunks = new Map<string, { text: string; updatedAt: number }>();
   private readonly liveProcesses = new Set<ChildProcess>();
   private readonly processExitWaiters = new Set<() => void>();
   private readonly pendingPermissions = new Map<string, {
@@ -1501,8 +1504,13 @@ export class AcpCliAdapter extends EventEmitter {
       else if (typeof update.title === 'string') child.title = update.title.trim().slice(0, 200);
     }
     if (Object.hasOwn(update, 'description')) {
-      if (update.description === null) child.description = undefined;
-      else if (typeof update.description === 'string') child.description = this.clampSubagentText(child, update.description);
+      if (update.description === null) {
+        child.description = undefined;
+        child.descriptionExplicit = false;
+      } else if (typeof update.description === 'string') {
+        child.description = this.clampSubagentText(child, update.description);
+        child.descriptionExplicit = true;
+      }
     }
     if (Object.hasOwn(update, 'state')) {
       const stateObj = update.state;
@@ -1598,9 +1606,26 @@ export class AcpCliAdapter extends EventEmitter {
     }
     if (!child) {
       if (kindName === 'session_message_chunk' && rawText) {
-        const prev = this.pendingSubagentChunks.get(metaKey) ?? '';
-        const combined = (prev + rawText).slice(0, MAX_SUBAGENT_ENTRY_CHARS);
-        this.pendingSubagentChunks.set(metaKey, combined);
+        const now = Date.now();
+        for (const [key, entry] of this.pendingSubagentChunks) {
+          if (now - entry.updatedAt > PENDING_SUBAGENT_CHUNK_TTL_MS) {
+            this.pendingSubagentChunks.delete(key);
+          }
+        }
+        const prev = this.pendingSubagentChunks.get(metaKey)?.text ?? '';
+        if (this.pendingSubagentChunks.has(metaKey)) {
+          this.pendingSubagentChunks.delete(metaKey);
+        } else {
+          while (this.pendingSubagentChunks.size >= MAX_PENDING_SUBAGENT_CHUNKS) {
+            const oldestKey = this.pendingSubagentChunks.keys().next().value;
+            if (oldestKey === undefined) break;
+            this.pendingSubagentChunks.delete(oldestKey);
+          }
+        }
+        this.pendingSubagentChunks.set(metaKey, {
+          text: (prev + rawText).slice(0, MAX_SUBAGENT_ENTRY_CHARS),
+          updatedAt: now,
+        });
       }
       return;
     }
@@ -1621,9 +1646,11 @@ export class AcpCliAdapter extends EventEmitter {
 
     const bufferedChunk = this.pendingSubagentChunks.get(metaKey);
     if (bufferedChunk !== undefined) this.pendingSubagentChunks.delete(metaKey);
-    const text = bufferedChunk
-      ? (kindName === 'session_message_chunk' ? `${bufferedChunk}${rawText}` : (rawText || bufferedChunk))
-      : rawText;
+    const text = explicitClear
+      ? ''
+      : bufferedChunk
+        ? (kindName === 'session_message_chunk' ? `${bufferedChunk.text}${rawText}` : (rawText || bufferedChunk.text))
+        : rawText;
 
     const candidateKeys = mergedCandidateIds.map((id) => `${child!.sessionId}:${id}`);
     let existing: { sessionId: string; entryIndex: number } | undefined;
@@ -1650,7 +1677,7 @@ export class AcpCliAdapter extends EventEmitter {
         if (explicitClear) {
           target.text = '';
           if (target.kind === 'finding') child.finding = undefined;
-          if (target.kind === 'task') child.description = undefined;
+          if (target.kind === 'task' && !child.descriptionExplicit) child.description = undefined;
           child.updatedAt = now;
           this.emitSubagent(child);
         } else if (text) {
@@ -1660,7 +1687,7 @@ export class AcpCliAdapter extends EventEmitter {
             target.text = this.clampSubagentText(child, text);
           }
           if (target.kind === 'finding') child.finding = target.text.slice(0, 400);
-          if (target.kind === 'task' && !child.description) child.description = target.text.slice(0, 400);
+          if (target.kind === 'task' && !child.descriptionExplicit) child.description = target.text.slice(0, 400);
           child.updatedAt = now;
           this.emitSubagent(child);
         }
@@ -1674,7 +1701,7 @@ export class AcpCliAdapter extends EventEmitter {
     storeKeys(entryIndex);
     if (clamped) {
       if (entryKind === 'finding') child.finding = clamped.slice(0, 400);
-      if (entryKind === 'task' && !child.description) child.description = clamped.slice(0, 400);
+      if (entryKind === 'task' && !child.descriptionExplicit) child.description = clamped.slice(0, 400);
     }
     child.updatedAt = now;
     this.emitSubagent(child);

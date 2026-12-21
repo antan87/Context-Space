@@ -265,8 +265,9 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
   const activeLiveParticipants = participants.filter((p) => p.status !== 'ended');
   const turnOrderIds = room?.turnOrder ?? [];
   const turnOrderRank = new Map(turnOrderIds.map((id, idx) => [id, idx]));
-  const orderedLiveParticipants = [...activeLiveParticipants].sort((a, b) =>
+  const orderedParticipants = [...participants].sort((a, b) =>
     (turnOrderRank.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (turnOrderRank.get(b.id) ?? Number.MAX_SAFE_INTEGER));
+  const orderedLiveParticipants = orderedParticipants.filter((p) => p.status !== 'ended');
   const turnSequence = room?.turnSequence ?? null;
   const activeSeqParticipant = turnSequence?.activeParticipantId
     ? participants.find((p) => p.id === turnSequence.activeParticipantId) ?? null
@@ -406,14 +407,14 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
   const draftAgentId = draftKey === 'unassigned' ? undefined : snapshot?.agent;
   const draftRecipient = draftAgentId ? name : undefined;
   const draft = drafts[draftKey]?.text ?? '';
-  const parsedDraftMentions = participants.length > 1
-    ? parseMentionTargets(draft, orderedLiveParticipants)
+  const parsedDraftMentions = participants.length > 0
+    ? parseMentionTargets(draft, orderedParticipants)
     : { explicitAll: false, participantIds: [] as string[] };
-  const resolvedDraftTargets: RoomParticipantSnapshot[] = targetAll
+  const resolvedDraftTargets: RoomParticipantSnapshot[] = targetAll || parsedDraftMentions.explicitAll
     ? activeLiveParticipants
     : parsedDraftMentions.participantIds.length > 0
       ? parsedDraftMentions.participantIds
-        .map((id) => activeLiveParticipants.find((p) => p.id === id))
+        .map((id) => participants.find((p) => p.id === id))
         .filter((p): p is RoomParticipantSnapshot => Boolean(p))
       : focusedParticipant && focusedParticipant.status !== 'ended'
         ? [focusedParticipant]
@@ -818,20 +819,23 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
   function send(event: FormEvent) {
     event.preventDefault();
     const text = draft;
-    const parsed = participants.length > 1
-      ? parseMentionTargets(text, orderedLiveParticipants)
+    const parsed = participants.length > 0
+      ? parseMentionTargets(text, orderedParticipants)
       : { explicitAll: false, participantIds: [] as string[] };
+    const mentionTargetIds = parsed.explicitAll
+      ? orderedLiveParticipants.map((p) => p.id)
+      : parsed.participantIds;
     const computedTargets: { targetParticipantIds?: string[]; turnMode?: RoomTurnMode } = targetAll && orderedLiveParticipants.length > 0
       ? {
         targetParticipantIds: orderedLiveParticipants.map((p) => p.id),
         ...(orderedLiveParticipants.length > 1 ? { turnMode } : {}),
       }
-      : participants.length > 1 && parsed.participantIds.length > 0
+      : mentionTargetIds.length > 0
         ? {
-          targetParticipantIds: parsed.participantIds,
-          ...(parsed.participantIds.length > 1 ? { turnMode } : {}),
+          targetParticipantIds: mentionTargetIds,
+          ...(mentionTargetIds.length > 1 ? { turnMode } : {}),
         }
-        : participants.length > 1 && focusedParticipantId && activeLiveParticipants.some((p) => p.id === focusedParticipantId)
+        : room && focusedParticipantId && activeLiveParticipants.some((p) => p.id === focusedParticipantId)
           ? { targetParticipantIds: [focusedParticipantId] }
           : {};
     // A queued request whose answer was lost is retried as itself in the same conversation, even once the
@@ -984,6 +988,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                 participants={participants}
                 focusedParticipantId={focusedParticipantId}
                 writerParticipantId={writerParticipantId}
+                reservedParticipantIds={reservedSeqIds}
                 disabled={connection !== 'open' || pending}
                 onFocus={(participantId) => focusParticipant(participantId)}
                 onAct={(body) => {
@@ -998,6 +1003,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                   void act(body);
                 }}
                 onCompact={(participantId, invocation) => {
+                  if (reservedSeqIds.has(participantId)) return;
                   follow.current = true;
                   void act({ action: 'send', text: invocation, targetParticipantIds: [participantId] });
                 }}
@@ -1378,8 +1384,10 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                   <MemoryLimitsPopover
                     participants={participants}
                     focusedParticipantId={focusedParticipantId}
+                    reservedParticipantIds={reservedSeqIds}
                     disabled={connection !== 'open' || pending}
                     onCompact={(participantId, invocation) => {
+                      if (reservedSeqIds.has(participantId)) return;
                       follow.current = true;
                       void act({ action: 'send', text: invocation, targetParticipantIds: [participantId] });
                     }}
@@ -1390,7 +1398,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                       <span className="text-xs text-muted-foreground" title="The agent decides which steps need your OK.">{snapshot.modeName}</span>
                     )}
                     <McpServers name={focusedLabel} commands={focusedCommands} problems={focusedMcpProblems}
-                      canRun={roomCanSend && !pending && focusedReady && queue.length === 0}
+                      canRun={roomCanSend && !pending && focusedReady && !(focusedParticipantId && reservedSeqIds.has(focusedParticipantId)) && queue.length === 0}
                       busyReason={focusedStatus === 'working' ? `Wait until ${focusedLabel} finishes.` : undefined}
                       onRun={(text) => {
                         follow.current = true;

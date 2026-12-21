@@ -245,6 +245,7 @@ describe('subagent helpers visibility', () => {
         endedAt?: number;
         anchorEntryIndex: number;
       }>;
+      pendingSubagentChunks: Map<string, { text: string; updatedAt: number }>;
       pendingPermissions: Map<string, {
         resolve: (response: { outcome: { outcome: string } }) => void;
         plan: Record<string, never>;
@@ -305,5 +306,50 @@ describe('subagent helpers visibility', () => {
     expect(outcomes['perm-grand']).toBe('cancelled');
     expect(outcomes['perm-other']).toBeUndefined();
     expect(internal.pendingPermissions.has('perm-other')).toBe(true);
+
+    // Explicit clear discards buffered chunk text without creating a trace entry.
+    internal.handleSubagentSessionMessage('root', 'session_message_chunk', {
+      messageId: 'm-clear-buf',
+      content: { type: 'text', text: 'Should be discarded' },
+    });
+    internal.handleSubagentSessionMessage('root', 'session_message', {
+      messageId: 'm-clear-buf',
+      recipientSessionId: 'c-other',
+      content: null,
+    });
+    expect(internal.subagents.get('c-other')?.trace.some((t) => t.text?.includes('Should be discarded'))).toBe(false);
+
+    // Streamed task chunks refresh derived description, while explicit description stays preserved.
+    internal.handleSubagentUpdate('root', { sessionId: 'c-derived', state: { state: 'running' } });
+    internal.handleSubagentSessionMessage('root', 'session_message', {
+      messageId: 'm-derived',
+      recipientSessionId: 'c-derived',
+      content: [{ type: 'text', text: 'Inspect ' }],
+    });
+    internal.handleSubagentSessionMessage('root', 'session_message_chunk', {
+      messageId: 'm-derived',
+      content: { type: 'text', text: 'auth' },
+    });
+    expect(internal.subagents.get('c-derived')?.description).toBe('Inspect auth');
+
+    internal.handleSubagentUpdate('root', { sessionId: 'c-explicit', description: 'Pinned title', state: { state: 'running' } });
+    internal.handleSubagentSessionMessage('root', 'session_message', {
+      messageId: 'm-explicit',
+      recipientSessionId: 'c-explicit',
+      content: [{ type: 'text', text: 'Longer task text' }],
+    });
+    expect(internal.subagents.get('c-explicit')?.description).toBe('Pinned title');
+
+    // Unowned pendingSubagentChunks stay bounded to 32 entries and expire stale buffers.
+    internal.pendingSubagentChunks.set('stale-msg', { text: 'stale', updatedAt: Date.now() - 60_000 });
+    for (let i = 0; i < 40; i += 1) {
+      internal.handleSubagentSessionMessage('root', 'session_message_chunk', {
+        messageId: `unowned-${i}`,
+        content: { type: 'text', text: `chunk-${i}` },
+      });
+    }
+    expect(internal.pendingSubagentChunks.size).toBeLessThanOrEqual(32);
+    expect(internal.pendingSubagentChunks.has('stale-msg')).toBe(false);
+    expect(internal.pendingSubagentChunks.has('root:unowned-39')).toBe(true);
   });
 });

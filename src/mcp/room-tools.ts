@@ -106,6 +106,14 @@ async function roomBrokerFetch(
   }
 }
 
+export function isRoomBoundSession(): boolean {
+  return Boolean(
+    process.env[MCP_ROOM_URL_ENV]?.trim()
+    || process.env[MCP_ROOM_TOKEN_FILE_ENV]?.trim()
+    || process.env[MCP_ROOM_TOKEN_ENV]?.trim(),
+  );
+}
+
 export function hasRoomBrokerConfig(): boolean {
   return roomConfig() !== null;
 }
