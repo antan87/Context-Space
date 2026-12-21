@@ -45,6 +45,7 @@ import {
 import { ChatPullRequestCard } from '../pulls/ChatPullRequestCard.js';
 import { PullRequestSuggestions } from '../pulls/PullRequestSuggestions.js';
 import { ConversationPermissionCard } from './ConversationPermissionCard.js';
+import { ModeOption } from './ModeOption.js';
 import { ConversationQuestionCard, type QuestionAnswerContent, type QuestionAnswerResult } from './ConversationQuestionCard.js';
 import { ConversationSignInCard } from './ConversationSignInCard.js';
 import { HARNESS_DRAG_TYPE, HarnessStackLauncher } from './HarnessStackLauncher.js';
@@ -753,7 +754,8 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
     setConfigPendingIds(new Set(configPendingRef.current));
     setError('');
     try {
-      await postAction({ action, participantId, value });
+      // Choosing an editing mode is the user's say on who edits: the agent takes the Edit Baton over if it has to.
+      await postAction({ action, participantId, value, ...(action === 'mode' ? { passBaton: true } : {}) });
     } catch (reason) {
       if (!(reason instanceof ConversationActionError && reason.reported)) {
         setError(reason instanceof Error ? reason.message : 'The app could not reach the conversation.');
@@ -1654,7 +1656,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                       {focusedParticipant?.mode && (
                         <Select
                           value={focusedParticipant.mode.current}
-                          disabled={!focusedReady || focusedConfigPending || connection !== 'open' || pending || !focusedIsWriter}
+                          disabled={!focusedReady || focusedConfigPending || connection !== 'open' || pending}
                           onValueChange={(value) => {
                             if (value !== null) void changeParticipantConfig('mode', focusedParticipant.id, value);
                           }}
@@ -1667,9 +1669,8 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                           <SelectPopup side="top" alignItemWithTrigger={false}>
                             {focusedParticipant.mode.options.map(({ value, label }) => (
                               <SelectItem key={value} value={value}>
-                                {FULL_ACCESS_MODES.has(value)
-                                  ? <span className="flex flex-col"><span>{label}</span><span className="text-xs text-destructive">Runs commands and changes files without asking</span></span>
-                                  : label}
+                                <ModeOption value={value} label={label} isWriter={focusedIsWriter}
+                                  writerAlias={participants.find((item) => item.id === writerParticipantId)?.alias} />
                               </SelectItem>
                             ))}
                           </SelectPopup>

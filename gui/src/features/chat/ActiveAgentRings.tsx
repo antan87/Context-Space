@@ -18,6 +18,7 @@ import {
   SelectValue,
 } from '../../design/index.js';
 import { memoryShare, memoryTone } from './chatLimits.js';
+import { ModeOption } from './ModeOption.js';
 
 const ROLE_OPTIONS: { value: RoomAgentRole; label: string }[] = [
   { value: 'ordinary', label: 'Ordinary' },
@@ -59,6 +60,7 @@ export function ActiveAgentRings({
   onRemove: (participantId: string) => void;
 }) {
   const [openId, setOpenId] = useState<string | null>(null);
+  const writerAlias = participants.find((participant) => participant.id === writerParticipantId)?.alias;
 
   if (participants.length === 0) return null;
 
@@ -213,7 +215,7 @@ export function ActiveAgentRings({
                           <span className="text-xs text-muted-foreground">Mode</span>
                           <Select
                             value={participant.mode.current}
-                            disabled={disabled || participant.status !== 'ready' || !isWriter}
+                            disabled={disabled || participant.status !== 'ready'}
                             onValueChange={(value) => {
                               if (value !== null) onAct({ action: 'mode', participantId: participant.id, value });
                             }}
@@ -230,13 +232,15 @@ export function ActiveAgentRings({
                             </SelectTrigger>
                             <SelectPopup>
                               {participant.mode.options.map(({ value, label }) => (
-                                <SelectItem key={value} value={value}>{label}</SelectItem>
+                                <SelectItem key={value} value={value}>
+                                  <ModeOption value={value} label={label} isWriter={isWriter} writerAlias={writerAlias} />
+                                </SelectItem>
                               ))}
                             </SelectPopup>
                           </Select>
                         </div>
                         {!isWriter && (
-                          <p className="text-xs text-muted-foreground">Pass the Edit Baton to change editing mode.</p>
+                          <p className="text-xs text-muted-foreground">An editing mode passes the Edit Baton to {participant.alias}.</p>
                         )}
                       </div>
                     )}

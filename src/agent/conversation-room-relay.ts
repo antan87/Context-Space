@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { CHAT_HARNESSES, type ConversationAgent } from './acp/catalogue.js';
 export { parseMentionTargets } from './conversation-mentions.js';
+import { isEditingMode } from './conversation-types.js';
 import type {
   ConversationEntry,
   ConversationLimits,
@@ -23,8 +24,6 @@ const ENVELOPES: readonly { start: string; end: string }[] = [
   { start: ROOM_DELTA_START, end: ROOM_DELTA_END },
   { start: ROOM_ROSTER_START, end: ROOM_ROSTER_END },
 ];
-
-const SAFE_NON_WRITER_MODES: ReadonlySet<string> = new Set(['default', 'read-only', 'plan']);
 
 /** Escape envelope tag openings inside injected content so replay stripping never cuts at the wrong boundary. */
 export function escapeEnvelopeTags(text: string): string {
@@ -317,5 +316,5 @@ export function writerModeId(agent: ConversationAgent, availableModes?: readonly
 
 export function isWritableMode(agent: ConversationAgent, modeId: string): boolean {
   if (CHAT_HARNESSES[agent].editMode?.from === modeId) return false;
-  return !SAFE_NON_WRITER_MODES.has(modeId);
+  return isEditingMode(modeId);
 }

@@ -721,6 +721,44 @@ describe('ConversationRoom lifecycle, relay, baton, and persistence', () => {
     }
   });
 
+  it('passes the Edit Baton to the agent the user switches to an editing mode, straight into that mode', async () => {
+    const roomId = conversations.start(cwd, 'codex', null);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    const codexId = conversations.get(cwd)!.room!.participants[0]!.id;
+    const claudeId = conversations.joinParticipant(cwd, roomId, { agent: 'claude' });
+    const room = () => conversations.get(cwd)!.room!;
+    const modeOf = (id: string) => room().participants.find((p) => p.id === id)?.mode?.current;
+    await vi.waitFor(() => expect(room().participants.every((p) => p.status === 'ready')).toBe(true));
+    const codex = handles[0]!;
+    const claude = handles[1]!;
+
+    // Not without the user's say, and not while the holder is working.
+    await expect(conversations.changeMode(cwd, roomId, 'bypassPermissions', claudeId)).rejects.toMatchObject({ status: 409 });
+    conversations.send(cwd, roomId, 'Edit this', { targetParticipantIds: [codexId] });
+    await expect(conversations.changeMode(cwd, roomId, 'bypassPermissions', claudeId, true)).rejects.toMatchObject({ status: 409 });
+    expect(room().writerParticipantId).toBe(codexId);
+    expect(claude.setModeCalls).toEqual([]);
+    finishTurn(codex, 'Done');
+    await vi.waitFor(() => expect(room().participants.every((p) => p.status === 'ready')).toBe(true));
+
+    // The holder keeps the baton when it cannot be made read-only.
+    codex.setModeImpl = async () => { throw new Error('revoke failed'); };
+    await expect(conversations.changeMode(cwd, roomId, 'bypassPermissions', claudeId, true)).rejects.toMatchObject({ status: 502 });
+    expect(room().writerParticipantId).toBe(codexId);
+    expect(claude.setModeCalls).toEqual([]);
+    codex.setModeImpl = undefined;
+
+    await conversations.changeMode(cwd, roomId, 'bypassPermissions', claudeId, true);
+    expect(room().writerParticipantId).toBe(claudeId);
+    expect(modeOf(codexId)).toBe('read-only');
+    expect(claude.setModeCalls).toEqual(['bypassPermissions']);
+    expect(modeOf(claudeId)).toBe('bypassPermissions');
+
+    // A mode that cannot edit leaves the baton where it is.
+    await conversations.changeMode(cwd, roomId, 'read-only', codexId, true);
+    expect(room().writerParticipantId).toBe(claudeId);
+  });
+
   it('allows clearing persisted queues after restart, keeps mentions targeting disconnected agents, and closes timed-out writable changeMode', async () => {
     const roomId = conversations.start(cwd, 'claude', null);
     await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));

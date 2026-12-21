@@ -1895,7 +1895,8 @@ export class Conversations {
     }
   }
 
-  async transferBaton(cwd: string, roomId: string, targetParticipantId: string | null): Promise<void> {
+  /** `mode` is the editing mode the new holder switches to; its usual one when left out. */
+  async transferBaton(cwd: string, roomId: string, targetParticipantId: string | null, mode?: string): Promise<void> {
     const room = this.requireRoom(cwd, roomId);
     if (room.batonTransferInFlight) {
       throw new ConversationError('An Edit Baton transfer is already in progress. Wait for it to finish.', 409);
@@ -1915,7 +1916,7 @@ export class Conversations {
     }
 
     const revokeMode = oldWriter ? nonWriterModeId(oldWriter.agent, oldWriter.mode?.options) : undefined;
-    const grantMode = target ? writerModeId(target.agent, target.mode?.options) : undefined;
+    const grantMode = target ? mode ?? writerModeId(target.agent, target.mode?.options) : undefined;
 
     if (oldWriter && oldWriter.adapter && oldWriter.mode && !revokeMode) {
       throw new ConversationError(`${oldWriter.alias} does not report a read-only mode to release the Edit Baton.`, 409);
@@ -3370,7 +3371,8 @@ export class Conversations {
     }
   }
 
-  async changeMode(cwd: string, id: string, value: string, participantId?: string): Promise<void> {
+  /** With `passBaton`, an agent without the Edit Baton takes it over when it is switched to an editing mode. */
+  async changeMode(cwd: string, id: string, value: string, participantId?: string, passBaton = false): Promise<void> {
     const { room, participant } = this.requireReadyParticipant(cwd, id, participantId);
     const previous = participant.mode;
     const choice = previous?.options.find((option) => option.value === value);
@@ -3379,6 +3381,7 @@ export class Conversations {
       throw new ConversationError('An Edit Baton transfer is in progress. Wait for it to finish.', 409);
     }
     if (room.writerParticipantId !== participant.id && isWritableMode(participant.agent, value)) {
+      if (passBaton) return this.transferBaton(cwd, id, participant.id, value);
       throw new ConversationError('Only the Edit Baton holder can switch to an editing mode. Pass the Edit Baton first.', 409);
     }
     const adapter = participant.adapter!;

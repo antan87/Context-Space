@@ -367,7 +367,7 @@ export function registerConversationRoutes(
       if (body.action === 'mode' && typeof body.value === 'string') {
         if (!validOptionalParticipantId(body.participantId)) return c.json({ error: 'Invalid participant ID.' }, 400);
         const participantId = typeof body.participantId === 'string' ? body.participantId : undefined;
-        await conversations.changeMode(cwd, body.id, body.value, participantId);
+        await conversations.changeMode(cwd, body.id, body.value, participantId, body.passBaton === true);
         return c.json({});
       }
       if (body.action === 'hop-decision') {
