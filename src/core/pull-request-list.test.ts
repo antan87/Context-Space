@@ -42,6 +42,7 @@ vi.mock('./merge-detection.js', async (original) => ({
 vi.mock('./whats-new.js', () => ({
   resolveRepoBranchContext: async () => ({
     branch: 'feat/x', remoteName: 'origin', remoteRepo: branch.kind ? 'o/r' : null, remoteKind: branch.kind,
+    ...(branch.kind === 'azure' ? { parsedRemote: { kind: 'azure', host: 'dev.azure.com', owner: 'org', project: 'project', repo: 'repo' } } : {}),
     sortedPrs: branch.prs, prsPending: branch.pending, prsStale: false, hasCached: false, base: 'main',
     ...(branch.seenAt !== undefined ? { prsSeenAt: branch.seenAt } : {}),
     ...(branch.failed ? { prsFailed: true } : {}),
@@ -49,7 +50,8 @@ vi.mock('./whats-new.js', () => ({
 }));
 vi.mock('../utils/pr.js', () => ({ detectGh: async () => ({ ...gh }) }));
 
-const { listPullRequests, mergePullRequest, PullRequestViewError } = await import('./pull-request-view.js');
+const { listPullRequests, mergePullRequest, readPullRequest, PullRequestViewError } = await import('./pull-request-view.js');
+const { azureClient } = await import('./forges/azure-devops.js');
 
 describe('listPullRequests', () => {
   beforeEach(() => {
@@ -58,6 +60,24 @@ describe('listPullRequests', () => {
     Object.assign(manifest, { broken: false, moveAfterReads: Infinity });
     ghCalls.answers = [];
     Object.assign(feature, { mode: 'worktree', cleared: [], changeAfterReads: Infinity, change: 'archived', vaultOnly: false });
+  });
+
+  it('fetches a missing Azure commit only into this work’s own editable checkout, as the work is just then', async () => {
+    (branch as { kind: string }).kind = 'azure';
+    let mayFetch: (() => Promise<boolean>) | undefined;
+    const spy = vi.spyOn(azureClient, 'detail').mockImplementation(async (...args) => { mayFetch = args[6]; return {} as never; });
+    try {
+      await readPullRequest('/ws', 'NexusFlow', 42);
+      expect(await mayFetch!()).toBe(true);
+      feature.mode = 'in-place';
+      await readPullRequest('/ws', 'NexusFlow', 42);
+      expect(await mayFetch!()).toBe(false);
+      feature.mode = 'worktree';
+      await readPullRequest('/ws', 'NexusFlow', 42);
+      // Archived while Azure was answering: asked again just before the fetch.
+      Object.assign(feature, { changeAfterReads: 0, change: 'archived' });
+      expect(await mayFetch!()).toBe(false);
+    } finally { spy.mockRestore(); }
   });
 
   it('fails when the workspace’s repositories cannot be read, rather than saying there is no pull request', async () => {

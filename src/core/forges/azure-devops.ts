@@ -77,6 +77,7 @@ export class AzureClient {
       const target = new URL(url);
       target.searchParams.set('api-version', version);
       const response = await this.request(target, { headers: { Accept: 'application/json', Authorization: header }, redirect: 'manual', signal: AbortSignal.timeout(timeout) });
+      if (response.status >= 500) throw new PullRequestViewError('Azure DevOps did not answer for its pull requests.', 502);
       if ([401, 403, 203].includes(response.status) || response.headers.get('content-type')?.includes('text/html') || response.status >= 300 && response.status < 400) throw new PullRequestViewError(refused, 502);
       if (response.status === 404) throw new PullRequestViewError('Azure DevOps could not find this pull request or repository.', 404);
       if (!response.ok) throw new PullRequestViewError('Azure DevOps did not answer for its pull requests.', 502);
@@ -97,7 +98,7 @@ export class AzureClient {
     return data.value.filter(pr => pr.sourceRefName === 'refs/heads/' + branch).slice(0, 50).map(pr => mapList(repo, urls.web, pr)).sort((a,b) => Number(b.state === 'OPEN') - Number(a.state === 'OPEN') || b.number - a.number);
   }
 
-  async detail(remote: ParsedRemote, repo: string, cwd: string, number: number, at: Date, remoteName: string, mayFetch = true) {
+  async detail(remote: ParsedRemote, repo: string, cwd: string, number: number, at: Date, remoteName: string, mayFetch: () => Promise<boolean> = async () => true) {
     const urls = azureUrls(remote);
     const header = await this.authorization(urls.organization, cwd, urls.web);
     const endpoint = urls.api + '/pullrequests/' + number;
@@ -132,16 +133,16 @@ export class AzureClient {
     return mapDetail(repo, remote, pr, threads.value, policies.value, statuses.value, files ?? fallback.map(c => ({ path: c.item.path.replace(/^\//, ''), change: c.changeType, additions: 0, deletions: 0 })), at, commits, placed);
   }
 
-  async localFiles(cwd: string, pr: AzurePr, remoteName: string, mayFetch = true): Promise<PullRequestFile[] | null> {
+  async localFiles(cwd: string, pr: AzurePr, remoteName: string, mayFetch: () => Promise<boolean> = async () => true): Promise<PullRequestFile[] | null> {
     const base = pr.lastMergeTargetCommit?.commitId;
     const head = pr.lastMergeSourceCommit?.commitId;
     if (!base || !head || ![base, head].every(sha => /^[a-f0-9]{40}$/i.test(sha))) return null;
     const missing: string[] = [];
     for (const sha of [base, head]) if (await this.runner('git', ['cat-file', '-e', sha + '^{commit}'], cwd) === null) missing.push(sha);
-    // Archived work stays as it is: nothing is fetched into it.
-    if (missing.length && !mayFetch) return null;
+    // Archived work and read-only references stay as they are: nothing is fetched into them. Asked now, just before.
+    if (missing.length && !(await mayFetch().catch(() => false))) return null;
     if (missing.length) await this.runner('git', ['fetch', '--no-tags', '--refmap=', '--', remoteName, ...new Set(missing)], cwd);
-    const diff = await this.runner('git', ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', base + '...' + head, '--'], cwd);
+    const diff = await this.runner('git', ['diff', '--no-color', '--src-prefix=a/', '--dst-prefix=b/', '--no-ext-diff', '--no-textconv', '--no-renames', base + '...' + head, '--'], cwd);
     if (diff === null) return null;
     const stats = await this.runner('git', ['diff', '--no-color', '--numstat', '-z', '--no-ext-diff', '--no-textconv', '--no-renames', base + '...' + head, '--'], cwd);
     const counts = new Map((stats ?? '').split('\0').filter(Boolean).map(row => {

@@ -492,7 +492,15 @@ export async function listPullRequests(workspacePath: string, options: { refresh
 /** One pull request with its files, diff, comments and checks. */
 export async function readPullRequest(workspacePath: string, repoName: string, number: number, now?: Date): Promise<PullRequestView> {
   const { path: repoPath, hostRepo, editable, archived, ctx } = await githubRepo(workspacePath, repoName, true);
-  if (ctx.parsedRemote?.kind === 'azure') return azureClient.detail(ctx.parsedRemote, repoName, repoPath, number, now ?? new Date(), ctx.remoteName ?? 'origin', !archived);
+  if (ctx.parsedRemote?.kind === 'azure') {
+    // A missing commit is fetched only into this work's own editable checkout, as the work is just then.
+    const mayFetch = async () => {
+      if (archived || !editable) return false;
+      const latest = await loadWorkspaceManifest(workspacePath).catch(() => null);
+      return Boolean(latest) && !latest!.archivedAt && !referenceRepoNames(latest!, workspacePath).includes(repoName);
+    };
+    return azureClient.detail(ctx.parsedRemote, repoName, repoPath, number, now ?? new Date(), ctx.remoteName ?? 'origin', mayFetch);
+  }
   const [owner, name] = hostRepo.split('/');
   // The detail's time is when GitHub is asked, so it compares fairly with a list's (see listPullRequests' `seen`).
   const askedAt = now ?? new Date();

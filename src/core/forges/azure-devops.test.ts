@@ -116,9 +116,12 @@ describe('Azure DevOps', () => {
   it('reads diffs without colour, and never fetches into archived work', async () => {
     const runner = vi.fn().mockResolvedValue('');
     await new AzureClient(fakeFetch, runner, {}).localFiles(cwd, pr, 'origin');
-    for (const call of runner.mock.calls.filter(c => c[1][0] === 'diff')) expect(call[1]).toContain('--no-color');
+    const diffs = runner.mock.calls.filter(c => c[1][0] === 'diff');
+    for (const call of diffs) expect(call[1]).toContain('--no-color');
+    // The patch names files with a/ and b/ whatever diff.noprefix says (numstat lists bare paths).
+    expect(diffs.find(c => !c[1].includes('--numstat'))![1]).toEqual(expect.arrayContaining(['--src-prefix=a/', '--dst-prefix=b/']));
     const missing = vi.fn().mockResolvedValue(null);
-    expect(await new AzureClient(fakeFetch, missing, {}).localFiles(cwd, pr, 'origin', false)).toBeNull();
+    expect(await new AzureClient(fakeFetch, missing, {}).localFiles(cwd, pr, 'origin', async () => false)).toBeNull();
     expect(missing.mock.calls.filter(c => c[1][0] === 'fetch')).toHaveLength(0);
   });
   it('reads every page of the changed files when there is no local diff', async () => {
@@ -153,6 +156,10 @@ describe('Azure DevOps', () => {
     expect(base({ reviewers: [{ vote: 10 }, { vote: -10 }] }).reviewDecision).toBe('CHANGES_REQUESTED');
     expect(base({ mergeStatus: 'succeeded' }).mergeState).toBe('CLEAN');
     expect(base({ mergeStatus: 'queued' }).mergeState).toBe('UNKNOWN');
+  });
+  it('treats a server error, even an HTML page, as an outage and not a refused sign-in', async () => {
+    const request = vi.fn<typeof fetch>().mockResolvedValue(new Response('<html>Service Unavailable</html>', { status: 503, headers: { 'content-type': 'text/html' } }));
+    await expect(new AzureClient(request, vi.fn(), {AZURE_DEVOPS_EXT_PAT:'pat'}).list(remote,'repo',cwd,'feature')).rejects.toThrow('Azure DevOps did not answer');
   });
   it('stops showing the list read before when Azure refuses the sign-in', async () => {
     const repo = { name: 'repo', path: '/mock/refused' };
