@@ -727,6 +727,7 @@ export async function resolveRepoBranchContext(
   remoteRepo: string | null;
   /** The remote's host kind, such as github; null without a remote. */
   remoteKind: ForgeKind | null;
+  parsedRemote?: ReturnType<typeof parseRemoteUrl>;
   sortedPrs: BranchPullRequest[];
   prsPending: boolean;
   prsStale: boolean;
@@ -809,7 +810,7 @@ export async function resolveRepoBranchContext(
     base = candidateBase && candidateBase !== branch ? candidateBase : null;
   }
 
-  return { branch, remoteName, remoteRepo, remoteKind, sortedPrs, prsPending, prsStale, ...(prState.seenAt !== undefined ? { prsSeenAt: prState.seenAt } : {}), ...(prState.failed ? { prsFailed: true as const } : {}), hasCached, base };
+  return { branch, remoteName, remoteRepo, remoteKind, parsedRemote: remoteUrl ? parseRemoteUrl(remoteUrl) : null, sortedPrs, prsPending, prsStale, ...(prState.seenAt !== undefined ? { prsSeenAt: prState.seenAt } : {}), ...(prState.failed ? { prsFailed: true as const } : {}), hasCached, base };
 }
 
 async function resolveCommitPullRequestsAndBase(

@@ -12,7 +12,7 @@ import { cn } from '../../lib/utils.js';
 import { useDiffTokens } from './useDiffTokens.js';
 import { whenText } from '../plan/planView.js';
 import {
-  askAboutText, countChecks, mergeTargetOf, openThreads, readPullRequestsAgain, sameMergeTarget, useMergePullRequest, usePullRequest, usePullRequests, waitsFor,
+  hostLabel, askAboutText, countChecks, mergeTargetOf, openThreads, readPullRequestsAgain, sameMergeTarget, useMergePullRequest, usePullRequest, usePullRequests, waitsFor,
   type CheckState, type DiffLine, type PullRequestCheck, type PullRequestFile, type PullRequestListItem,
   type PullRequestThread, type PullRequestView,
   type MergeTarget,
@@ -101,14 +101,14 @@ export function PullRequestsView({
   // An explicit Read again asks GitHub, past the server's few minutes of cache.
   const refresh = () => readPullRequestsAgain(queryClient, workspaceId);
 
-  if (list.isPending) return <Loading text="Asking GitHub for this work’s pull requests" />;
+  if (list.isPending) return <Loading text="Reading this work’s pull requests" />;
   if (list.isError) return <Problem text={list.error.message} onRetry={refresh} />;
   if (!current) {
     return (
       <div className="space-y-3 text-sm">
         <div className="flex items-center gap-1">
-          <p className="min-w-0 flex-1 text-foreground">{list.data.pending ? 'GitHub is still answering…' : 'This work has no pull request yet.'}</p>
-          <IconButton label="Look on GitHub again" icon={<RefreshCw className={cn(list.isFetching && 'animate-spin motion-reduce:animate-none')} />} onClick={refresh} />
+          <p className="min-w-0 flex-1 text-foreground">{list.data.pending ? `${list.data.hosts?.map(hostLabel).join(' and ') || hostLabel()} is still answering…` : 'This work has no pull request yet.'}</p>
+          <IconButton label={`Look on ${list.data.hosts?.map(hostLabel).join(' and ') || hostLabel()} again`} icon={<RefreshCw className={cn(list.isFetching && 'animate-spin motion-reduce:animate-none')} />} onClick={refresh} />
         </div>
         {list.data.notes.map((n) => <p key={n.repo} className="text-xs text-muted-foreground"><b className="font-medium text-foreground">{n.repo}</b> · {n.note}</p>)}
         <p className="text-xs text-muted-foreground">When an agent opens one for this branch, it shows here.</p>
@@ -130,7 +130,8 @@ export function PullRequestsView({
           </select>
         </label>
       )}
-      {view.isPending ? <Loading text={`Reading #${current.number} from GitHub`} />
+      {list.data.notes.filter(n => n.note.includes('Azure DevOps')).map(n => <p key={n.repo} className="text-xs text-muted-foreground"><b className="font-medium text-foreground">{n.repo}</b> · {n.note}</p>)}
+      {view.isPending ? <Loading text={`Reading #${current.number} from ${hostLabel(current.host)}`} />
         : view.isError ? <Problem text={view.error.message} onRetry={() => void view.refetch()} />
           : <PullRequest workspaceId={workspaceId} pr={view.data} refreshing={view.isFetching} onRefresh={() => { refresh(); void view.refetch(); }} readAgain={view.refetch} onAsk={onAsk} canMerge={canMerge} onOpenGoToFile={onOpenGoToFile} onShownPrChange={onShownPrChange} jump={jump} prRequest={prRequest} />}
     </div>
@@ -267,14 +268,14 @@ function PullRequest({ workspaceId, pr, refreshing, onRefresh, readAgain, onAsk,
       <header className="space-y-1">
         <div className="flex items-start gap-1">
           <h2 className="min-w-0 flex-1 text-base font-semibold leading-snug text-foreground">{pr.title}</h2>
-          <IconButton label="Read it again from GitHub" icon={<RefreshCw className={cn(refreshing && 'animate-spin motion-reduce:animate-none')} />} onClick={onRefresh} />
-          <a href={pr.url} target="_blank" rel="noreferrer" aria-label={`Open #${pr.number} on GitHub`} title={`Open #${pr.number} on GitHub`}
+          <IconButton label={`Read it again from ${hostLabel(pr.host)}`} icon={<RefreshCw className={cn(refreshing && 'animate-spin motion-reduce:animate-none')} />} onClick={onRefresh} />
+          <a href={pr.url} target="_blank" rel="noreferrer" aria-label={`Open #${pr.number} on ${hostLabel(pr.host)}`} title={`Open #${pr.number} on ${hostLabel(pr.host)}`}
             className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground">
             <ExternalLink className="size-3.5" />
           </a>
         </div>
         <p className="text-xs text-muted-foreground">
-          GitHub #{pr.number} · <b className="font-medium text-foreground">{pr.repo}</b> <span className="font-mono">{pr.head} → {pr.base}</span> · {plural(pr.commits, 'commit')} · <span className="text-success-foreground">+{pr.additions}</span> <span className="text-destructive">−{pr.deletions}</span>
+          {hostLabel(pr.host)} #{pr.number} · <b className="font-medium text-foreground">{pr.repo}</b> <span className="font-mono">{pr.head} → {pr.base}</span> · {pr.commits > 0 && <>{plural(pr.commits, 'commit')} · </>}<span className="text-success-foreground">+{pr.additions}</span> <span className="text-destructive">−{pr.deletions}</span>
         </p>
       </header>
 
@@ -290,7 +291,7 @@ function PullRequest({ workspaceId, pr, refreshing, onRefresh, readAgain, onAsk,
       <div role="tabpanel" id={`pr-panel-${tab}`} aria-labelledby={`pr-tab-${tab}`}>
         {tab === 'code' && <Code pr={pr} file={file} spot={spot} jumpSeq={jumpSeq} scrollSeq={scrollSeq} highlightedCommentUrl={highlightedCommentUrl} onFile={(p) => { dropWaitingReveal(); setFile(p); setSpot(null); setJumpSeq(0); setHighlightedCommentUrl(null); }} onAsk={onAsk} onOpenGoToFile={onOpenGoToFile} />}
         {tab === 'comments' && <Comments pr={pr} onGoTo={goTo} onAsk={onAsk} highlightedCommentUrl={highlightedCommentUrl} scrollSeq={scrollSeq} />}
-        {tab === 'checks' && <Checks checks={pr.checks} more={pr.checksMore} />}
+        {tab === 'checks' && <Checks host={pr.host} checks={pr.checks} more={pr.checksMore} />}
       </div>
     </article>
   );
@@ -327,10 +328,16 @@ function Status({ workspaceId, pr, counts, open, canMerge }: { workspaceId: stri
       {threads > 0 && (open
         ? <Count icon={<MessageSquareDot className="size-4 text-warning-foreground" aria-hidden="true" />} n={open} words={`of ${threads} comments open`} />
         : pr.threadsMore > 0
-          ? <Count icon={<MessageSquare className="size-4 text-muted-foreground" aria-hidden="true" />} n={threads} words={`comments read, none open; ${pr.threadsMore} more on GitHub`} />
+          ? <Count icon={<MessageSquare className="size-4 text-muted-foreground" aria-hidden="true" />} n={threads} words={`comments read, none open; ${pr.threadsMore} more on ${hostLabel(pr.host)}`} />
           : <Count icon={<MessageSquare className="size-4 text-muted-foreground" aria-hidden="true" />} n={threads} words={threads === 1 ? 'comment, resolved' : 'comments, all resolved'} />)}
       <span className="min-w-0 flex-1 text-xs text-muted-foreground">{waits}</span>
-      {canMerge && pr.editable !== false && <MergeNow pr={pr} merge={merge} problem={mergeProblem} />}
+      {pr.host === 'azure' && <span className="text-xs text-muted-foreground">{[
+        pr.draft && 'Draft',
+        pr.mergeable === 'MERGEABLE' ? 'Mergeable' : pr.mergeable === 'CONFLICTING' ? 'Conflicting' : 'Mergeability unknown',
+        pr.reviewDecision === 'CHANGES_REQUESTED' ? 'Changes requested' : pr.reviewDecision === 'APPROVED' ? 'Approved' : 'Review required',
+        pr.mergeState === 'BLOCKED' ? 'Blocked by policy' : 'Policies clear',
+      ].filter(Boolean).join(' · ')}</span>}
+      {canMerge && pr.host !== 'azure' && pr.editable !== false && <MergeNow pr={pr} merge={merge} problem={mergeProblem} />}
     </div>
   );
 }
@@ -397,19 +404,19 @@ function Code({ pr, file, spot, jumpSeq, scrollSeq, highlightedCommentUrl, onFil
               </li>
             );
           })}
-          {pr.filesMore > 0 && <li className="px-2 text-xs text-muted-foreground">and {pr.filesMore} more on GitHub</li>}
+          {pr.filesMore > 0 && <li className="px-2 text-xs text-muted-foreground">and {pr.filesMore} more on {hostLabel(pr.host)}</li>}
         </ul>
       </div>
       {unlisted ? (
         <section ref={unlistedBox} aria-label={file} className="min-w-0 space-y-2">
           <p className="text-xs"><b className="font-medium text-foreground">{fileName(file)}</b> <span className="text-muted-foreground">{file}</span></p>
-          <p className="text-xs text-muted-foreground">GitHub lists only the first {pr.files.length} files of this pull request, and this is not one of them. Its comments:</p>
+          <p className="text-xs text-muted-foreground">{hostLabel(pr.host)} lists only the first {pr.files.length} files of this pull request, and this is not one of them. Its comments:</p>
           {pr.threads.filter((t) => t.path === file).map((t, i) => (
             <Thread key={i} thread={t} highlighted={Boolean(highlightedCommentUrl && t.comments.some((c) => c.url === highlightedCommentUrl))} onAsk={onAsk && (() => onAsk(askAboutText(pr, t)))} />
           ))}
-          <a href={`${pr.url}/files`} target="_blank" rel="noreferrer" className="inline-flex min-h-6 items-center gap-1 text-xs text-primary underline-offset-4 hover:underline">The files on GitHub <ExternalLink className="size-3" aria-hidden="true" /></a>
+          <a href={pr.host === 'azure' ? pr.url : `${pr.url}/files`} target="_blank" rel="noreferrer" className="inline-flex min-h-6 items-center gap-1 text-xs text-primary underline-offset-4 hover:underline">The files on {hostLabel(pr.host)} <ExternalLink className="size-3" aria-hidden="true" /></a>
         </section>
-      ) : <FileDiff key={shown.path} file={shown} threads={pr.threads.filter((t) => t.path === shown.path)} spot={spot} jumpSeq={jumpSeq} scrollSeq={scrollSeq} highlightedCommentUrl={highlightedCommentUrl} ask={onAsk && ((t) => onAsk(askAboutText(pr, t)))} />}
+      ) : <FileDiff host={pr.host} key={shown.path} file={shown} threads={pr.threads.filter((t) => t.path === shown.path)} spot={spot} jumpSeq={jumpSeq} scrollSeq={scrollSeq} highlightedCommentUrl={highlightedCommentUrl} ask={onAsk && ((t) => onAsk(askAboutText(pr, t)))} />}
     </div>
     </div>
   );
@@ -417,7 +424,7 @@ function Code({ pr, file, spot, jumpSeq, scrollSeq, highlightedCommentUrl, onFil
 
 const onLine = (l: DiffLine, side: 'LEFT' | 'RIGHT', line: number) => side === 'LEFT' ? l.kind !== '+' && l.old === line : l.kind !== '-' && l.new === line;
 
-function FileDiff({ file, threads, spot, jumpSeq, scrollSeq, highlightedCommentUrl, ask }: { file: PullRequestFile; threads: PullRequestThread[]; spot: Spot; jumpSeq: number; scrollSeq: number; highlightedCommentUrl: string | null; ask?: (thread: PullRequestThread) => void }) {
+function FileDiff({ host, file, threads, spot, jumpSeq, scrollSeq, highlightedCommentUrl, ask }: { host?: PullRequestView['host']; file: PullRequestFile; threads: PullRequestThread[]; spot: Spot; jumpSeq: number; scrollSeq: number; highlightedCommentUrl: string | null; ask?: (thread: PullRequestThread) => void }) {
   const box = useRef<HTMLDivElement>(null);
   const tokens = useDiffTokens(file);
   useEffect(() => {
@@ -456,7 +463,7 @@ function FileDiff({ file, threads, spot, jumpSeq, scrollSeq, highlightedCommentU
           {elsewhere.map((t, i) => <Thread key={i} thread={t} highlighted={isThreadHighlighted(t)} onAsk={ask && (() => ask(t))} />)}
         </div>
       )}
-      {!diff ? <p className="text-xs text-muted-foreground">GitHub sent no diff for this file. Open it on GitHub to see it.</p>
+      {!diff ? <p className="text-xs text-muted-foreground">{hostLabel(host)} sent no diff for this file. Open it on {hostLabel(host)} to see it.</p>
         : diff.binary ? <p className="text-xs text-muted-foreground">A binary file: no lines to show.</p>
           : diff.hunks.map((h, hi) => (
             <div key={hi} className="overflow-hidden rounded-md border border-border">
@@ -482,7 +489,7 @@ function FileDiff({ file, threads, spot, jumpSeq, scrollSeq, highlightedCommentU
               </div>
             </div>
           ))}
-      {diff && diff.more > 0 && <p className="text-xs text-muted-foreground">{plural(diff.more, 'more line')} on GitHub.</p>}
+      {diff && diff.more > 0 && <p className="text-xs text-muted-foreground">{plural(diff.more, 'more line')} on {hostLabel(host)}.</p>}
     </section>
   );
 }
@@ -499,7 +506,7 @@ function Thread({ thread, highlighted = false, onGoTo, onAsk }: { thread: PullRe
       data-testid="pull-request-thread"
       data-highlighted={highlighted ? 'true' : undefined}
     >
-      <Comment comment={first} lead={<span className="inline-flex" title={thread.resolved ? 'Resolved' : 'Open'}>{state}</span>} extra={<>
+      <Comment comment={first} lead={<span className="inline-flex" title={thread.resolved ? 'Resolved' : 'Open'}>{state}{thread.resolution && <span className="ml-1">{thread.resolution}</span>}</span>} extra={<>
         {onGoTo && <> · <button type="button" className="min-h-6 text-primary underline-offset-4 hover:underline" onClick={() => onGoTo(thread.path, thread.line === null ? null : { line: thread.line, side: thread.side })}>
           {fileName(thread.path)}{thread.line !== null ? ` ${thread.side === 'LEFT' ? 'old line' : 'line'} ${thread.line}` : ''}
         </button></>}
@@ -549,11 +556,11 @@ function Comments({ pr, onGoTo, onAsk, highlightedCommentUrl, scrollSeq }: { pr:
           key={i}
           thread={t}
           highlighted={Boolean(highlightedCommentUrl && t.comments.some((c) => c.url === highlightedCommentUrl))}
-          onGoTo={onGoTo}
+          onGoTo={t.path ? onGoTo : undefined}
           onAsk={onAsk && (() => onAsk(askAboutText(pr, t)))}
         />
       ))}
-      {pr.threadsMore > 0 && <p className="text-xs text-muted-foreground">and {pr.threadsMore} more on GitHub</p>}
+      {pr.threadsMore > 0 && <p className="text-xs text-muted-foreground">and {pr.threadsMore} more on {hostLabel(pr.host)}</p>}
       {issueComments.length > 0 && <h3 className="pt-2 text-xs font-medium text-muted-foreground">Conversation</h3>}
       {issueComments.map((c, i) => {
         const highlighted = Boolean(highlightedCommentUrl && c.url === highlightedCommentUrl);
@@ -595,7 +602,7 @@ const CHECK_ICON: Record<CheckState, ReactNode> = {
   cancelled: <CircleMinus className="size-3.5 text-muted-foreground" aria-label="Cancelled" />,
 };
 
-function Checks({ checks, more }: { checks: PullRequestCheck[]; more: number }) {
+function Checks({ host, checks, more }: { host?: PullRequestView['host']; checks: PullRequestCheck[]; more: number }) {
   if (checks.length === 0) return <p className="text-sm text-muted-foreground">No checks ran on the last commit.</p>;
   const groups = new Map<string, PullRequestCheck[]>();
   for (const c of checks) groups.set(c.group, [...(groups.get(c.group) ?? []), c]);
@@ -616,7 +623,7 @@ function Checks({ checks, more }: { checks: PullRequestCheck[]; more: number }) 
           </ul>
         </section>
       ))}
-      {more > 0 && <p className="text-xs text-muted-foreground">and {more} more on GitHub</p>}
+      {more > 0 && <p className="text-xs text-muted-foreground">and {more} more on {hostLabel(host)}</p>}
     </div>
   );
 }

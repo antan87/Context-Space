@@ -368,3 +368,42 @@ test('a removed comment opener does not colour added code, and light comment col
   });
   expect(contrast).toBeGreaterThanOrEqual(4.5);
 });
+
+test.describe('Azure DevOps pull requests', () => {
+  test.use({ viewport: { width: 1280, height: 800 } });
+  const url = 'https://dev.azure.com/org/project/_git/repo/pullrequest/562';
+  const azure = {
+    ...view, host: 'azure', hostRepo: 'org/project/repo', url,
+    threads: view.threads.map((thread, index) => ({
+      ...thread, resolution: thread.resolved ? "Won't fix" : undefined,
+      comments: thread.comments.map(comment => ({ ...comment, url: url + '?discussionId=' + index + '#comment-' + comment.url })),
+    })),
+    checks: [{ group: 'Policies', name: 'Required review', state: 'failure' }, { group: 'Build', name: 'CI', state: 'pending' }],
+  };
+  test('shows Azure code, resolution and checks without merging', async ({ page }) => {
+    await mockPullRequests(page, { ...listed, pullRequests: [{ ...listed.pullRequests[0], host: 'azure', url }] }, azure);
+    await page.goto('/#/workspaces/alpha/chat');
+    await openPlace(page, 'Pull requests');
+    await expect(panel(page)).toContainText('Azure DevOps #562');
+    await expect(panel(page).getByRole('link', { name: 'Open #562 on Azure DevOps' })).toHaveAttribute('href', url);
+    await expect(panel(page).getByRole('button', { name: 'Merge #562 into main' })).toHaveCount(0);
+    await expect(panel(page).locator('tr[data-new-line="11"] + tr')).toContainText('Exclude generated answer timestamps.');
+    await panel(page).getByRole('tab', { name: /Comments/ }).click();
+    await expect(panel(page).getByText("Won't fix", { exact: true })).toBeVisible();
+    await panel(page).getByRole('tab', { name: /Checks/ }).click();
+    await expect(panel(page).getByRole('region', { name: 'Policies' })).toContainText('Required review');
+    await expect(panel(page).getByRole('region', { name: 'Policies' }).getByLabel('Failed')).toBeVisible();
+    await panel(page).getByRole('tab', { name: /Code/ }).click();
+    if (process.env.AZURE_PR_PICTURES) {
+      await page.screenshot({path: process.env.AZURE_PR_PICTURES + '/azure-light.png'});
+      await page.evaluate(() => document.documentElement.classList.add('dark'));
+      await page.screenshot({path: process.env.AZURE_PR_PICTURES + '/azure-dark.png'});
+    }
+  });
+  test('shows Azure sign-in note', async ({ page }) => {
+    await mockPullRequests(page, { pullRequests: [], pending: false, hosts: ['azure'], notes: [{ repo: 'NexusFlow', note: 'Sign in to Azure DevOps to see its pull requests: run az login, or set AZURE_DEVOPS_EXT_PAT.' }] });
+    await page.goto('/#/workspaces/alpha/pulls');
+    await expect(page.getByText('Sign in to Azure DevOps to see its pull requests: run az login, or set AZURE_DEVOPS_EXT_PAT.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Look on Azure DevOps again' })).toBeVisible();
+  });
+});

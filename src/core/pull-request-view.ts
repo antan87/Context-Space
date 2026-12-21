@@ -6,6 +6,7 @@
  * pure and unit-tested; `listPullRequests` and `readPullRequest` shell out to `gh` and `git`.
  */
 
+import { azureClient, readAzureList } from './forges/azure-devops.js';
 import { execa } from 'execa';
 import { getWorkspaceRepoPaths } from '../utils/multi-git.js';
 import { detectGh } from '../utils/pr.js';
@@ -16,6 +17,7 @@ import { forgetBranchPullRequests, BRANCH_PR_LIST_LIMIT, type PullRequestState }
 
 /** One pull request of a workspace repository's branch, for the list. */
 export interface PullRequestListItem {
+  host?: 'github' | 'azure';
   repo: string;
   number: number;
   title: string;
@@ -34,6 +36,7 @@ export interface PullRequestList {
   notes: PullRequestRepoNote[];
   /** True while `gh` is still answering for a repository: ask again shortly. */
   pending: boolean;
+  hosts?: Array<'github' | 'azure'>;
   /**
    * The repositories whose list GitHub gave, with when (ISO). Its states are as of then. `whole` when nothing was left
    * out: a pull request missing from such a list has left the branch; one missing from any other may only be unread.
@@ -86,6 +89,7 @@ export interface PullRequestThread {
   line: number | null;
   side: 'LEFT' | 'RIGHT';
   resolved: boolean;
+  resolution?: string;
   outdated: boolean;
   comments: PullRequestComment[];
 }
@@ -107,6 +111,7 @@ export interface PullRequestReview {
 }
 
 export interface PullRequestView {
+  host?: 'github' | 'azure';
   repo: string;
   /** False when the repository is a read-only reference in this workspace: nothing is merged from it. */
   editable?: boolean;
@@ -409,7 +414,7 @@ export function toPullRequestView(repo: string, hostRepo: string, pr: GqlPullReq
   }));
   const state = pr.state === 'MERGED' || pr.state === 'CLOSED' ? pr.state : 'OPEN';
   return {
-    repo, hostRepo,
+    repo, hostRepo, host: 'github',
     number: pr.number, title: pr.title, url: pr.url, state, draft: pr.isDraft,
     head: pr.headRefName, base: pr.baseRefName, headSha: pr.headRefOid,
     commits: pr.commits?.totalCount ?? 0, additions: pr.additions, deletions: pr.deletions,
@@ -445,18 +450,30 @@ export async function listPullRequests(workspacePath: string, options: { refresh
   const read = await Promise.all(repos.map(async (repo) => {
     const ctx = await resolveRepoBranchContext(repo.path, repo.name, feature, options.refresh === true, options.waitMs ?? LIST_WAIT_MS)
       .catch(() => null);
-    return { repo, ctx };
+    const azure = ctx?.remoteKind === 'azure' && ctx.parsedRemote && ctx.branch
+      ? await readAzureList(repo, ctx.parsedRemote, ctx.branch, options) : null;
+    return { repo, ctx, azure };
   }));
   const pullRequests: PullRequestListItem[] = [];
   const notes: PullRequestRepoNote[] = [];
   const seen: PullRequestList['seen'] = [];
   let pending = false;
-  for (const { repo, ctx } of read) {
+  for (const { repo, ctx, azure } of read) {
     if (!ctx) { notes.push({ repo: repo.name, note: 'Its branch could not be read.' }); continue; }
     if (ctx.prsPending) pending = true;
     if (!ctx.remoteRepo) { notes.push({ repo: repo.name, note: 'It has no remote to open a pull request on.' }); continue; }
+    if (ctx.remoteKind === 'azure' && ctx.parsedRemote) {
+      if (!ctx.branch) { notes.push({ repo: repo.name, note: 'It is not on a branch.' }); continue; }
+      const result = azure!;
+      pullRequests.push(...result.items);
+      pending ||= result.pending;
+      if (result.at) seen.push({ repo: repo.name, at: new Date(result.at).toISOString(), whole: result.items.length < 50 });
+      if (result.note) notes.push({ repo: repo.name, note: result.note });
+      else if (!result.pending && !result.items.length) notes.push({ repo: repo.name, note: `No pull request for ${ctx.branch} yet.` });
+      continue;
+    }
     if (ctx.remoteKind !== 'github') { notes.push({ repo: repo.name, note: 'Only GitHub pull requests show here for now.' }); continue; }
-    for (const pr of ctx.sortedPrs) pullRequests.push({ repo: repo.name, number: pr.number, title: pr.title, state: pr.state, url: pr.url });
+    for (const pr of ctx.sortedPrs) pullRequests.push({ host: 'github', repo: repo.name, number: pr.number, title: pr.title, state: pr.state, url: pr.url });
     // A full page may leave some out, so it is not the whole answer.
     if (ctx.prsSeenAt !== undefined) seen.push({ repo: repo.name, at: new Date(ctx.prsSeenAt).toISOString(), whole: ctx.sortedPrs.length < BRANCH_PR_LIST_LIMIT });
     if (ctx.prsFailed) { notes.push({ repo: repo.name, note: 'GitHub did not answer for its pull requests. Try again in a moment.' }); continue; }
@@ -468,12 +485,22 @@ export async function listPullRequests(workspacePath: string, options: { refresh
     if (status && !status.installed) throw new PullRequestViewError('The GitHub CLI (gh) is not installed, so pull requests can’t be read here.', 502);
     if (status && !status.authenticated) throw new PullRequestViewError('The GitHub CLI is not signed in. Run gh auth login, then try again.', 502);
   }
-  return { pullRequests, notes, pending, seen };
+  const hosts = [...new Set(read.flatMap(({ ctx }) => ctx?.remoteKind === 'azure' || ctx?.remoteKind === 'github' ? [ctx.remoteKind] : []))];
+  return { pullRequests, notes, pending, seen, ...(hosts.includes('azure') ? { hosts } : {}) };
 }
 
 /** One pull request with its files, diff, comments and checks. */
 export async function readPullRequest(workspacePath: string, repoName: string, number: number, now?: Date): Promise<PullRequestView> {
-  const { path: repoPath, hostRepo, editable } = await githubRepo(workspacePath, repoName);
+  const { path: repoPath, hostRepo, editable, archived, ctx } = await githubRepo(workspacePath, repoName, true);
+  if (ctx.parsedRemote?.kind === 'azure') {
+    // A missing commit is fetched only into this work's own editable checkout, as the work is just then.
+    const mayFetch = async () => {
+      if (archived || !editable) return false;
+      const latest = await loadWorkspaceManifest(workspacePath).catch(() => null);
+      return Boolean(latest) && !latest!.archivedAt && !referenceRepoNames(latest!, workspacePath).includes(repoName);
+    };
+    return azureClient.detail(ctx.parsedRemote, repoName, repoPath, number, now ?? new Date(), ctx.remoteName ?? 'origin', mayFetch);
+  }
   const [owner, name] = hostRepo.split('/');
   // The detail's time is when GitHub is asked, so it compares fairly with a list's (see listPullRequests' `seen`).
   const askedAt = now ?? new Date();
@@ -509,7 +536,7 @@ async function diffAt(repoPath: string, hostRepo: string, number: number, base: 
 }
 
 /** The GitHub repository (owner/name) of a workspace repository, and its folder. */
-async function githubRepo(workspacePath: string, repoName: string): Promise<{ path: string; hostRepo: string; branch: string | null; archived: boolean; editable: boolean }> {
+async function githubRepo(workspacePath: string, repoName: string, allowAzure = false) {
   // A workspace whose repositories cannot be read is an error, not a missing repository.
   const [repos, feature] = await Promise.all([
     getWorkspaceRepoPaths(workspacePath),
@@ -518,10 +545,10 @@ async function githubRepo(workspacePath: string, repoName: string): Promise<{ pa
   const repo = repos.find((r) => r.name === repoName);
   if (!repo) throw new PullRequestViewError(`This workspace has no repository called ${repoName}.`, 404);
   const ctx = await resolveRepoBranchContext(repo.path, repo.name, feature, false, 0);
-  if (!ctx.remoteRepo || ctx.remoteKind !== 'github') throw new PullRequestViewError('Only GitHub pull requests show here for now.');
+  if (!ctx.remoteRepo || (ctx.remoteKind !== 'github' && !(allowAzure && ctx.remoteKind === 'azure'))) throw new PullRequestViewError('Only GitHub pull requests show here for now.');
   // A read-only reference changes nothing, on GitHub either; unknown (no manifest read) counts as one.
   const editable = feature !== null && !referenceRepoNames(feature, workspacePath).includes(repo.name);
-  return { path: repo.path, hostRepo: ctx.remoteRepo, branch: ctx.branch, archived: Boolean(feature?.archivedAt), editable };
+  return { ctx, path: repo.path, hostRepo: ctx.remoteRepo, branch: ctx.branch, archived: Boolean(feature?.archivedAt), editable };
 }
 
 /**

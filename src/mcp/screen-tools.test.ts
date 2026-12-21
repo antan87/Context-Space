@@ -206,6 +206,22 @@ describe('show_in_reader', () => {
       expect(byId.body).toMatchObject({ comment: 'issuecomment-303' });
     });
 
+    it('shows an Azure discussion comment with a unique canonical URL and rejects foreign links', async () => {
+      const url = 'https://dev.azure.com/org/project/_git/repo/pullrequest/562';
+      vi.mocked(listPullRequests).mockResolvedValue({
+        pullRequests: [{ host: 'azure', repo: 'NexusFlow', number: 562, title: 'Update service', state: 'OPEN', url }],
+        notes: [], pending: false, seen: [],
+      });
+      const comment = url + '?discussionId=12#comment-2';
+      const result = await call('show_in_reader', { view: 'pull-request', comment: url + '?discussionId=12&extra=discard#comment-2' });
+      expect(result.isError).toBe(false);
+      expect(result.body).toMatchObject({ comment });
+      expect((await screenLines())[0].payload).toMatchObject({ comment });
+      const foreign = await call('show_in_reader', { view: 'pull-request', comment: comment.replace('/org/', '/other/') });
+      expect(foreign.isError).toBe(true);
+      expect(await screenLines()).toHaveLength(1);
+    });
+
     it('refuses an unknown number, unknown repo, foreign comment, or PR fields on non-PR views', async () => {
       const unknownNum = await call('show_in_reader', { view: 'pull-request', number: 999 });
       expect(unknownNum.isError).toBe(true);
