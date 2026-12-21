@@ -27,6 +27,7 @@ export interface ContextSpaceConfig {
   storageProvider?: string;
   adapterConfig?: Record<string, Record<string, unknown>>;
   plugins?: string[];
+  continueAtReset?: boolean;
 }
 
 export type NexusFlowConfig = ContextSpaceConfig;

@@ -57,6 +57,8 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { conversationPath, useConversationView } from './useConversationView.js';
 import { conversationAvailability, conversationTitle } from './conversationViewState.js';
 import { useConversationAgents } from './useConversationAgents.js';
+import { resumeCandidate } from './chatLimits.js';
+import { LimitResume } from './LimitResume.js';
 import { QueuedMessages } from './QueuedMessages.js';
 import { groupWork } from './chatWork.js';
 import { WorkRun } from './WorkRun.js';
@@ -1404,8 +1406,16 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                       follow.current = true;
                       void act({ action: 'send', text: invocation, targetParticipantIds: [participantId] });
                     }}
+                    planned={snapshot.limitResume !== undefined}
+                    onAlwaysContinue={() => {
+                      const stopped = snapshot.limitResume || roomTurnRunning ? null : resumeCandidate(participants, focusedParticipantId);
+                      if (stopped) void act({ action: 'limit-resume', participantId: stopped.id, then: 'continue' });
+                    }}
                     onRemove={(participantId) => void act({ action: 'remove', participantId })}
                   />
+                  <LimitResume participants={participants} focusedId={focusedParticipantId} plan={snapshot.limitResume}
+                    queued={queue.length} busy={roomTurnRunning} disabled={connection !== 'open' || pending}
+                    act={(body) => void act(body)} />
                   <div className="flex shrink-0 items-center gap-1">
                     {snapshot.modeName && !snapshot.mode && (
                       <span className="text-xs text-muted-foreground" title="The agent decides which steps need your OK.">{snapshot.modeName}</span>

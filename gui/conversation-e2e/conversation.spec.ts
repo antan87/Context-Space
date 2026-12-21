@@ -1953,6 +1953,55 @@ test('the account limit shows beside the message box only when close or reached,
   await expect(notice).toHaveText(/^5-hour limit reached, continue \S+/);
 });
 
+test('a reached limit offers to continue at the reset, or only to tell, and writing takes over', async ({ page }) => {
+  await startConversation(page);
+  const conversation = conversationFor(page);
+  const line = conversation.locator('[data-limit-resume]');
+  await send(page, 'Report limit warning');
+  await expect(line).toHaveCount(0);
+  await send(page, 'Report limit reached');
+  await expect(line).toHaveAttribute('data-limit-resume', 'offer');
+  await line.getByRole('button', { name: 'Continue at reset' }).click();
+  await expect(line).toHaveAttribute('data-limit-resume', 'waiting');
+  await expect(line).toHaveText(/^Continues at .+, in (2h|1h 5\dm)$/);
+  // Decided, so the red warning is gone; the numbers stay one click away.
+  await expect(conversation.locator('[data-limit-notice]')).toHaveCount(0);
+  await expect(conversation.locator('[data-memory-share]')).toHaveText(/^Memory 14% · Usage /);
+  await line.getByRole('button', { name: 'Cancel' }).click();
+  await line.getByRole('button', { name: 'Only tell me at the reset' }).click();
+  await expect(line).toHaveText(/^Tells you at /);
+  await send(page, 'Report limit');
+  await expect(line).toHaveCount(0);
+});
+
+test('Always continue is one setting in the usage popup, and plans the reset when a limit stops the agent', async ({ page }) => {
+  // The tests block writes outside the chat; this setting is one, kept in the test server's own config.
+  await page.route('**/api/config', (request) => request.continue());
+  await startConversation(page);
+  const conversation = conversationFor(page);
+  const line = conversation.locator('[data-limit-resume]');
+  const setting = page.getByRole('checkbox', { name: 'Always continue when a limit resets' });
+  try {
+    await send(page, 'Stop at the limit');
+    await expect(line).toHaveAttribute('data-limit-resume', 'offer');
+    await conversation.locator('[data-memory-share]').click();
+    await expect(setting).not.toBeChecked();
+    await setting.click();
+    await expect(setting).toBeChecked();
+    // Turned on while a limit is reached: it counts for this one too.
+    await expect(line).toHaveAttribute('data-limit-resume', 'waiting');
+    await page.keyboard.press('Escape');
+    await send(page, 'Report limit');
+    await expect(line).toHaveCount(0);
+    await send(page, 'Stop at the limit');
+    await expect(line).toHaveText(/^Continues at /);
+    await line.getByRole('button', { name: 'Cancel' }).click();
+    await expect(line).toHaveAttribute('data-limit-resume', 'offer');
+  } finally {
+    await page.request.post('/api/config', { data: { continueAtReset: false } });
+  }
+});
+
 test('a reset time that passes drops out of the limit line on an idle screen', async ({ page }) => {
   await page.clock.install();
   await startConversation(page);
