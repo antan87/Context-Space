@@ -271,9 +271,9 @@ export function resolvePullRequestTarget(
   }
   if (target.path) {
     const prefix = `${pr.repo.toLowerCase()}/`;
-    const listed = pr.files.some((f) => f.path === target.path);
+    const known = (path: string) => pr.files.some((f) => f.path === path) || pr.threads.some((t) => t.path === path);
     const unprefixed = target.path.toLowerCase().startsWith(prefix) ? target.path.slice(prefix.length) : null;
-    const file = !listed && unprefixed && pr.files.some((f) => f.path === unprefixed) ? unprefixed : target.path;
+    const file = !known(target.path) && unprefixed && known(unprefixed) ? unprefixed : target.path;
     return {
       tab: target.tab ?? 'code',
       file,

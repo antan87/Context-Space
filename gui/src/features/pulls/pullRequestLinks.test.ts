@@ -170,5 +170,8 @@ describe('resolvePullRequestTarget and firstCommentLine', () => {
     expect(resolvePullRequestTarget(pr, { path: 'NexusFlow/src/a.ts' }).file).toBe('src/a.ts');
     expect(resolvePullRequestTarget(pr, { path: 'NexusFlow/Program.cs' }).file).toBe('NexusFlow/Program.cs');
     expect(resolvePullRequestTarget(pr, { path: 'src/a.ts' }).file).toBe('src/a.ts');
+    // A file past GitHub's file list is known from its comment threads.
+    const longPr = { ...pr, files: [], threads: [{ path: 'src/x.ts', line: 1, side: 'RIGHT', resolved: false, outdated: false, comments: [] }] } as unknown as typeof pr;
+    expect(resolvePullRequestTarget(longPr, { path: 'NexusFlow/src/x.ts' }).file).toBe('src/x.ts');
   });
 });

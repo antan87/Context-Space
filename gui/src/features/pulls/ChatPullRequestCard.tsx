@@ -51,7 +51,8 @@ export function ChatPullRequestCard({
   const merge = useMergePullRequest(workspaceId);
 
   // While loading or when GitHub did not answer, keep the plain link without showing an empty card or error box.
-  if (!view.data) return null;
+  // The same for a read of another GitHub repository (the remote changed since the list): only the linked PR shows.
+  if (!view.data || view.data.hostRepo.toLowerCase() !== link.hostRepo.toLowerCase()) return null;
   const pr = view.data;
 
   if (link.kind === 'pr') {

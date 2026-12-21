@@ -544,4 +544,17 @@ test.describe('The chat shows the pull request', () => {
     await page.waitForTimeout(1500);
     await expect(page.getByRole('article', { name: 'Pull request #600' })).toBeVisible();
   });
+
+  test('a link keeps no card when the read PR is in another GitHub repository (the remote changed)', async ({ page }) => {
+    const state = makeState({
+      entries: [{ kind: 'agent', text: `See ${PR_URL}` }],
+      prDetail: { ...basePrView, hostRepo: 'someone-else/r', url: 'https://github.com/someone-else/r/pull/562', title: 'Another repo' },
+    });
+    await mockApp(page, state);
+    await page.goto('/#/workspaces/alpha/chat');
+    await expect(convo(page).getByRole('link', { name: PR_URL })).toBeVisible();
+    await expect.poll(() => state.detailRequests).toBeGreaterThan(0);
+    await page.waitForTimeout(500);
+    await expect(convo(page).getByTestId('chat-pr-card')).toHaveCount(0);
+  });
 });

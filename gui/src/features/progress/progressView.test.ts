@@ -5,6 +5,7 @@ import {
   answersQuestion,
   freshPullRequestReveals,
   freshReveals,
+  freshRevealsInOrder,
   activeProposals, checkIsFailing, currentMilestoneIndex, factsLine, formatAge, goalLine, latestNext, nextAction, ringMilestones, stripState, verificationLine,
  headline } from './progressView';
 
@@ -204,6 +205,14 @@ describe('freshReveals', () => {
       { id: 'a', target: { path: 'notes.md' } },
       { id: 'b', target: { path: 'api/src/a.ts', line: 7 } },
     ]);
+  });
+
+  it('opens files and pull requests together in the order the AI made them, so an older PR does not cover a newer file', () => {
+    const events = [
+      show('file', '2026-10-02T10:02:00.000Z', { path: 'notes.md' }),
+      show('pr', '2026-10-02T10:01:00.000Z', { view: 'pull-request', repo: 'api', number: 562 }),
+    ];
+    expect(freshRevealsInOrder(events, since, new Set()).map((r) => `${r.kind}:${r.id}`)).toEqual(['pull-request:pr', 'file:file']);
   });
 
   it('leaves out the replay from before, what is already open, changes with no file, PR reveals, suggestions and bad times', () => {

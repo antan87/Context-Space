@@ -6,7 +6,7 @@ import { useChangePlanFile, usePlanFile, usePlanReadFailed } from '../plan/planF
 import { focusOf } from '../plan/focus.js';
 import { useClockTick } from '../../lib/useClockTick.js';
 import type { OpenQuestion } from '../../types.js';
-import { activeProposals, answersQuestion, freshPullRequestReveals, freshReveals, latestNext, nextAction, type NextAction, type PullRequestRevealTarget } from './progressView.js';
+import { activeProposals, answersQuestion, freshRevealsInOrder, latestNext, nextAction, type NextAction, type PullRequestRevealTarget } from './progressView.js';
 import { aiCloses, planQuestionsForYou, readSeenCloses, rememberSeenCloses } from './stripPlan.js';
 import { useScreenFeed } from './useScreenFeed.js';
 
@@ -102,13 +102,10 @@ export function useWhereAreWe({ workspace, active, fillPrompt, fillUnavailableNo
   });
   useEffect(() => { revealSince.current = Date.now(); revealed.current = new Set(); }, [workspace, active]);
   useEffect(() => {
-    for (const reveal of freshReveals(feed.events, revealSince.current, revealed.current)) {
+    for (const reveal of freshRevealsInOrder(feed.events, revealSince.current, revealed.current)) {
       revealed.current.add(reveal.id);
-      openFileRef.current(reveal.target);
-    }
-    for (const reveal of freshPullRequestReveals(feed.events, revealSince.current, revealed.current)) {
-      revealed.current.add(reveal.id);
-      openPullRequestRef.current?.(reveal.target);
+      if (reveal.kind === 'file') openFileRef.current(reveal.target);
+      else openPullRequestRef.current?.(reveal.target);
     }
   }, [feed.events]);
 

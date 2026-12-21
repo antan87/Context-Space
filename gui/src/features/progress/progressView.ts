@@ -191,6 +191,18 @@ export function freshPullRequestReveals(events: readonly ScreenEvent[], since: n
   return out.sort((a, b) => a.time - b.time).map(({ id, target }) => ({ id, target }));
 }
 
+/** Every fresh reveal, files and pull requests together, in the order the AI made them: a newer file is not
+ * covered by an older pull request that came in the same update. */
+export function freshRevealsInOrder(events: readonly ScreenEvent[], since: number, opened: ReadonlySet<string>): Array<
+  { id: string; kind: 'file'; target: { path: string; line?: number } } | { id: string; kind: 'pull-request'; target: PullRequestRevealTarget }
+> {
+  const time = new Map(events.map((event) => [event.id, at(event.timestamp) ?? 0]));
+  return [
+    ...freshReveals(events, since, opened).map((reveal) => ({ ...reveal, kind: 'file' as const })),
+    ...freshPullRequestReveals(events, since, opened).map((reveal) => ({ ...reveal, kind: 'pull-request' as const })),
+  ].sort((a, b) => (time.get(a.id) ?? 0) - (time.get(b.id) ?? 0));
+}
+
 /** The AI's most recent suggestion for what to do next, or undefined when it has made none. */
 export function latestNext(events: readonly ScreenEvent[]): NextEvent | undefined {
   let latest: NextEvent | undefined;
