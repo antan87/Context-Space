@@ -191,8 +191,23 @@ export interface ConversationSignIn {
 }
 
 /** A card that holds the agent until the person answers it. */
-export function isWaitingForPerson(entry: ConversationEntry): boolean {
+export function isWaitingForPerson(entry: ConversationEntry): entry is (ConversationQuestion | ConversationPermission | ConversationSignIn) & { status: 'waiting' } {
   return (entry.kind === 'permission' || entry.kind === 'question' || entry.kind === 'sign-in') && entry.status === 'waiting';
+}
+
+/** The menu needs no transcript, form fields, commands or sign-in links. */
+export function waitingPrompts(snapshot: ConversationSnapshot) {
+  return snapshot.entries.flatMap((entry, index) => {
+    if (!isWaitingForPerson(entry)) return [];
+    const meta = snapshot.room?.entryMeta[index];
+    return [{
+      conversationId: snapshot.id, requestId: entry.requestId, kind: entry.kind,
+      answerable: entry.kind === 'question' && entry.answerable,
+      text: entry.kind === 'question' ? entry.message : entry.kind === 'permission' ? 'Permission request' : 'Sign-in required',
+      by: meta?.authorLabel ?? snapshot.agentName ?? snapshot.agent,
+      at: meta?.createdAt ?? 0,
+    }];
+  });
 }
 
 export type ConversationEntry =

@@ -1,0 +1,29 @@
+import { describe, expect, it } from 'vitest';
+import { waitingWork } from './waitingWork.js';
+import type { Feature } from '../types.js';
+
+const alpha = { branchName: 'alpha', id: 'one' } as Feature;
+const beta = { branchName: 'beta', id: 'two' } as Feature;
+const at = '2026-10-12T10:00:00Z';
+const summary = { workspaceId: alpha.id, failedChecks: [], proposals: [], closedByAi: [],
+  questions: [{ id: 'd1', title: 'Format?', waiting: true as const, holdsUp: [], at },
+    { id: 'd2', title: 'Optional', holdsUp: [], at }] };
+const prompt = { workspaceId: beta.branchName, kind: 'question' as const, conversationId: 'room',
+  requestId: '1', by: 'Codex', text: 'Which files?', at: Date.parse(at) - 1000, answerable: true };
+
+describe('Waiting for you', () => {
+  it('orders requests across sources and shows a CLI question recorded in the plan once', () => {
+    const cli = { workspaceId: 'alpha', message: 'Format?', timestamp: at, id: 'r', harness: 'codex' };
+    const items = waitingWork([alpha, beta], [summary], [cli], [prompt]);
+    expect(items.map(item => [item.branch, item.kind])).toEqual([['beta', 'conversation'], ['alpha', 'plan']]);
+  });
+  it('drops archived workspaces and supersedes a stale poll with the current stream', () => {
+    expect(waitingWork([{ ...alpha, archivedAt: at }, beta], [summary], [], [prompt],
+      { branch: 'beta', snapshot: null })).toEqual([]);
+  });
+  it('does not reuse a pending answer for a revised decision', () => {
+    const before = waitingWork([alpha], [summary], [], []);
+    const after = waitingWork([alpha], [{ ...summary, questions: [{ ...summary.questions[0]!, rev: 2 }] }], [], []);
+    expect(after[0]?.key).not.toBe(before[0]?.key);
+  });
+});

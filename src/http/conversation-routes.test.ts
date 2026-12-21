@@ -251,6 +251,24 @@ describe('workspace conversation API', () => {
     ));
   });
 
+  it('only lists live prompts for matching workspaces in an authenticated dashboard', async () => {
+    const id = await start('claude');
+    const api = new Hono();
+    const name = cwd.split(/[\\/]/).at(-1)!;
+    registerConversationRoutes(api, async key => key === name ? cwd : null, conversations, access);
+    const url = '/api/conversations/waiting?workspace=' + name + '&workspace=other/' + name;
+    expect((await api.request(url)).status).toBe(403);
+    const read = async () => (await api.request(url, { headers: sessionHeaders })).json();
+    expect(await read()).toEqual([]);
+    await post({ action: 'send', id, text: 'Please ask me' });
+    await vi.waitFor(async () => expect(await read()).toEqual([expect.objectContaining({ workspaceId: name, conversationId: id, kind: 'question' })]));
+    const [prompt] = await read();
+    expect(prompt).not.toHaveProperty('fields');
+    expect(prompt.at).toBeGreaterThan(0);
+    expect((await post({ action: 'answer', id, requestId: prompt.requestId, decision: 'decline' })).status).toBe(200);
+    expect(await read()).toEqual([]);
+  });
+
   it('validates, answers, declines and rejects invalid or stale question answers', async () => {
     const id = await start('claude');
     expect((await post({ action: 'answer', id, requestId: 'unknown', decision: 'accept', content: {} })).status).toBe(409);

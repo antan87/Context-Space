@@ -166,6 +166,7 @@ function AppInner() {
   
   // App Config
   const [config, setConfig] = useState<ContextSpaceConfig | null>(null);
+  const [settingsDirty, setSettingsDirty] = useState(false);
   const [configLoading, setConfigLoading] = useState(true);
   const startupLoad = useRef<AbortController | null>(null);
   const [configExists, setConfigExists] = useState<boolean>(true);
@@ -434,6 +435,7 @@ function AppInner() {
       void fetchUpdateStatus();
       // Queries started alongside config may have exhausted their own retries.
       void queryClient.invalidateQueries({ predicate: (query) => query.state.status === 'error' });
+      setSettingsDirty(false);
       setConfig(data.config);
       setConfigExists(data.exists);
       setServerPlatform(typeof data.platform === 'string' ? data.platform : undefined);
@@ -463,6 +465,7 @@ function AppInner() {
     try {
       const result = await postConfig(newConfig);
       setSaveStatus('success');
+      setSettingsDirty(false);
       setConfig({ ...newConfig, ...result.config });
       setConfigExists(true);
       queryClient.invalidateQueries({ queryKey: ['repos'] });
@@ -1047,7 +1050,7 @@ Core Instructions:
   const settingsPage = config ? (
     <SettingsPage
       workspaces={workspaces}
-      config={config} setConfig={setConfig} saveStatus={saveStatus} saveError={saveError} editors={editors} adapters={adapters}
+      config={config} setConfig={next => { setSettingsDirty(true); setConfig(next); }} saveStatus={saveStatus} saveError={saveError} editors={editors} adapters={adapters}
       saveAppConfig={saveAppConfig} isSettingsFormValid={isSettingsFormValid}
       toolsStatus={toolsStatus} toolsLoading={toolsLoading} updatingToolId={updatingToolId}
       fetchToolsStatus={fetchToolsStatus} handleUpdateTool={handleUpdateTool}
@@ -1060,6 +1063,7 @@ Core Instructions:
 
   return (
     <AppSidebar
+        defaults={{ config, hasDraft: settingsDirty, save: saveAppConfig, saveStatus, saveError }}
         customTitles={customTitles}
         places={places}
         appVersion={appVersion}

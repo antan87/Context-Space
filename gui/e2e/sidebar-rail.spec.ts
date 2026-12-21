@@ -416,7 +416,7 @@ for (const [width, height, dark] of [[1440, 900, false], [1100, 900, false], [96
     await boardIn(page, width === 1100 ? 'split' : 'board');
     const shot = (state: string) => page.screenshot({ path: `${pictures}/app-${width}-${state}.png`, animations: 'disabled' });
     if (width <= 960) {
-      await expect(page.getByRole('button', { name: 'Question', exact: true })).toBeVisible();
+      await expect(page.getByRole('button', { name: /Waiting for you.*1 workspace/ })).toBeVisible();
       if (width === 960) await expectBoardClearsToolbar(page);
       await shot('folded');
     }
@@ -428,3 +428,142 @@ for (const [width, height, dark] of [[1440, 900, false], [1100, 900, false], [96
     await closeAllWork(page);
   });
 }
+
+test('Waiting for you counts workspaces, keeps the draft and scroll position, and saves the observed decision', async ({ page }) => {
+  const others = Array.from({ length: 24 }, (_, i) => workspace('team-' + i, 'Team project ' + i));
+  await page.route('**/api/workspaces', route => route.fulfill({ json: [alpha, ...others, beta, old] }));
+  let answered = false;
+  const question = { id: 'format', title: 'Which **export** format?', detail: 'Suggested answers: CSV · Excel',
+    rev: 8, dbId: '0123456789abcdef', at: '2026-01-01T10:00:00Z', holdsUp: ['Release reports'] };
+  await page.route('**/api/needs-you?*', route => route.fulfill({ json: { workspaces: [
+    { workspaceId: 'beta', questions: answered ? [] : [question], proposals: [], closedByAi: [], failedChecks: [] },
+  ] } }));
+  await page.route('**/api/conversations/waiting?*', route => route.fulfill({ json: [
+    { workspaceId: 'beta', conversationId: 'room', requestId: 'test', text: 'Run the suite?', by: 'Codex',
+      kind: 'permission', at: Date.parse('2026-01-02T09:00:00Z') },
+  ] }));
+  await page.route('**/api/workspace/beta/plan/decisions/format/answer', async route => {
+    expect(route.request().postDataJSON()).toEqual({ answer: 'CSV', expected: question.title, rev: 8, dbId: question.dbId });
+    answered = true;
+    await route.fulfill({ json: { plan: planFile(), message: 'Saved' } });
+  });
+  await page.goto('/#/workspaces/alpha/chat');
+  const draft = page.getByRole('textbox', { name: 'Message', exact: true });
+  await draft.fill('Keep this draft');
+  const list = page.getByRole('region', { name: 'Other workspaces' });
+  await expect(list.getByRole('link')).toHaveCount(25);
+  await list.evaluate(node => { node.scrollTop = 470; });
+  const menu = workspaceMenu(page);
+  await expect(menu.getByRole('button', { name: 'Review', exact: true })).toBeInViewport();
+  await expect(menu.getByRole('link', { name: 'Pull requests' })).toBeInViewport();
+  const waiting = page.getByRole('button', { name: /Waiting for you.*2 workspaces/ });
+  if (pictures) await page.screenshot({ path: pictures + '/menu.png' });
+  await waiting.click();
+  const panel = page.getByRole('dialog', { name: 'Waiting for you' });
+  await expect(panel.getByRole('heading', { level: 3 }).first()).toHaveText(beta.name);
+  await expect(panel.getByText('Which export format?')).toBeVisible();
+  await panel.getByRole('button', { name: 'Review & reply' }).first().click();
+  await panel.getByRole('button', { name: 'CSV' }).click();
+  if (pictures) await page.screenshot({ path: pictures + '/reply.png' });
+  await panel.getByRole('button', { name: 'Answer', exact: true }).click();
+  await expect(panel.getByText('Which export format?')).toHaveCount(0);
+  expect(answered).toBe(true);
+  await expect(panel.getByText('Run the suite?')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(waiting).toBeFocused();
+  await expect(draft).toHaveValue('Keep this draft');
+  expect(await list.evaluate(node => node.scrollTop)).toBe(470);
+  await expect(page).toHaveURL(/alpha\/chat$/);
+});
+
+test('Settings separates app defaults from the active workspace and opens its brief', async ({ page }) => {
+  await page.route('**/api/editor-detect', route => route.fulfill({ json: [{ name: 'VS Code', command: 'code', detected: true }] }));
+  await page.route('**/api/workspace/alpha/sessions', route => route.fulfill({ json: { sessions: [] } }));
+  await page.goto('/#/workspaces/alpha/overview');
+  const settings = page.getByRole('banner').getByRole('button', { name: 'Settings', exact: true });
+  await settings.click();
+  const panel = page.getByRole('dialog', { name: 'Settings', exact: true });
+  await expect(panel.getByText('All workspaces')).toBeVisible();
+  await expect(panel.getByText(alpha.name)).toBeVisible();
+  await panel.getByRole('combobox', { name: 'Preferred Editor' }).click();
+  await page.getByRole('option', { name: /VS Code/ }).click();
+  await page.route('**/api/config', route => {
+    const config = route.request().postDataJSON();
+    expect(config.defaultEditor).toBe('code');
+    return route.fulfill({ json: { success: true, config } });
+  });
+  await panel.getByRole('button', { name: 'Save defaults' }).click();
+  await expect(panel.getByText('App settings saved')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(settings).toBeFocused();
+  for (const width of [1100, 420, 340]) {
+    await page.setViewportSize({ width, height: 700 });
+    if (width < 900) {
+      const shortcuts = page.getByRole('navigation', { name: 'Workspace shortcuts' });
+      await expect(shortcuts.getByRole('button', { name: 'Review' })).toBeInViewport();
+      await expect(shortcuts.getByRole('link', { name: 'Pull requests' })).toBeInViewport();
+    }
+    await settings.click();
+    await expect(panel.getByRole('link', { name: 'Skills' })).toHaveAttribute('href', '#/workspaces/alpha/skills');
+    if (pictures) await page.screenshot({ path: pictures + '/settings-' + width + '.png', animations: 'disabled' });
+    expect(await page.getByRole('banner').evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+    await page.keyboard.press('Escape');
+    await expect(settings).toBeFocused();
+  }
+  await settings.click();
+  await panel.getByRole('link', { name: 'Task brief and rules' }).click();
+  await expect(page.getByRole('button', { name: 'Edit brief' })).toBeInViewport();
+});
+
+test('reply to a live agent in another workspace without switching conversations', async ({ page }) => {
+  const prompt = { workspaceId: 'beta', conversationId: 'beta-chat', requestId: 'storage', text: 'Where should reports go?',
+    kind: 'question', by: 'Codex', answerable: true, at: Date.parse('2026-01-02T09:00:00Z') };
+  let answered = false;
+  await page.route('**/api/conversations/waiting?*', route => route.fulfill({ json: answered ? [] : [prompt] }));
+  // Keep the stream open until the user finishes answering, like the app server.
+  await page.addInitScript(prompt => {
+    const originalFetch = window.fetch.bind(window);
+    window.fetch = (input, init) => {
+      if (input === '/api/workspace/beta/conversation' && !init?.method) {
+        const snapshot = { id: prompt.conversationId, agent: 'codex', agentName: prompt.by, status: 'working',
+          entries: [{ kind: 'question', requestId: prompt.requestId, message: prompt.text, status: 'waiting', answerable: true,
+            fields: [{ key: 'location', kind: 'choice', required: true, choices: [{ value: 'local', label: 'On this device' }] }] }] };
+        return Promise.resolve(new Response(new ReadableStream({
+          start(controller) { controller.enqueue(new TextEncoder().encode('data: ' + JSON.stringify(snapshot) + '\n\n')); },
+        })));
+      }
+      return originalFetch(input, init);
+    };
+  }, prompt);
+  await page.route('**/api/workspace/beta/conversation', route => {
+    expect(route.request().postDataJSON()).toEqual({ action: 'answer', id: 'beta-chat', requestId: 'storage',
+      decision: 'accept', content: { location: 'local' } });
+    answered = true;
+    return route.fulfill({ json: { success: true } });
+  });
+  await page.goto('/#/workspaces/alpha/chat');
+  await page.getByRole('button', { name: /Waiting for you.*2 workspaces/ }).click();
+  const panel = page.getByRole('dialog', { name: 'Waiting for you' });
+  await panel.getByRole('button', { name: 'Review & reply' }).click();
+  await panel.getByRole('button', { name: 'On this device' }).click();
+  await expect(panel.getByText('1 workspace · Oldest first')).toBeVisible();
+  expect(answered).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(page).toHaveURL(/alpha\/chat$/);
+});
+
+test('the phone menu keeps waiting requests and settings in reach while browsing workspaces', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 760 });
+  await page.goto('/#/workspaces/alpha/overview');
+  await openWorkspaceMenu(page);
+  const sheet = page.getByRole('dialog', { name: 'Workspace menu' });
+  await sheet.getByRole('button', { name: /Waiting for you.*1 workspace/ }).click();
+  const waiting = page.getByRole('dialog', { name: 'Waiting for you' });
+  await expect(waiting.getByText('How long should a draft be kept?')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(waiting).toHaveCount(0);
+  await sheet.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Settings', exact: true }).getByRole('link', { name: 'Skills' }).click();
+  await expect(page).toHaveURL(/alpha\/skills$/);
+  await expect(sheet).toHaveCount(0);
+});

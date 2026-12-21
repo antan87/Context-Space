@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Check, RefreshCw } from 'lucide-react';
+import { DefaultFields } from '../features/settings/DefaultFields.js';
 import { DataPrivacyPanel } from '../features/settings/DataPrivacyPanel.js';
 
 import { Alert } from '../components/ui/alert.js';
@@ -77,7 +78,6 @@ export function SettingsPage({
     setFolderReport((report) => report && { ...report, [field]: undefined });
   };
 
-  const selectedEditor = editors.find((ed) => ed.command === config.defaultEditor);
   const selectedAdapter = adapters.find((a) => a.name === (config.storageProvider || 'local'));
 
 
@@ -144,70 +144,7 @@ export function SettingsPage({
             </span>
           </div>
 
-          <div className="flex flex-col gap-1.5">
-            <Label className="text-sm">Default Assistant</Label>
-            <Select
-              value={config.defaultAssistant || ''}
-              onValueChange={(value) =>
-                typeof value === 'string' && setConfig({ ...config, defaultAssistant: value || null })
-              }
-            >
-              <SelectTrigger aria-label="Default Assistant">
-                <SelectValue>
-                  {config.defaultAssistant === 'claude'
-                    ? 'Claude Code'
-                    : config.defaultAssistant === 'antigravity'
-                      ? 'Antigravity'
-                      : config.defaultAssistant === 'codex'
-                        ? 'Codex'
-                        : config.defaultAssistant === 'copilot'
-                          ? 'GitHub Copilot'
-                          : config.defaultAssistant === 'cursor'
-                            ? 'Cursor'
-                            : config.defaultAssistant === 'pi'
-                              ? 'Pi'
-                              : 'None (Prompt me)'}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectPopup alignItemWithTrigger={false}>
-                <SelectItem value="">None (Prompt me)</SelectItem>
-                <SelectItem value="claude">Claude Code</SelectItem>
-                <SelectItem value="antigravity">Antigravity</SelectItem>
-                <SelectItem value="codex">Codex</SelectItem>
-                <SelectItem value="copilot">GitHub Copilot</SelectItem>
-                <SelectItem value="cursor">Cursor</SelectItem>
-                <SelectItem value="pi">Pi</SelectItem>
-              </SelectPopup>
-            </Select>
-            <span className="text-xs text-muted-foreground">Your preferred workspace context manager.</span>
-          </div>
-
-          <div className="flex flex-col gap-1.5">
-            <Label className="text-sm">Preferred Editor</Label>
-            <Select
-              value={config.defaultEditor || ''}
-              onValueChange={(value) =>
-                typeof value === 'string' && setConfig({ ...config, defaultEditor: value || null })
-              }
-            >
-              <SelectTrigger aria-label="Preferred Editor">
-                <SelectValue>
-                  {selectedEditor
-                    ? `${selectedEditor.name} ${selectedEditor.detected ? '(Detected)' : '(Not found)'}`
-                    : 'No preference'}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectPopup alignItemWithTrigger={false}>
-                <SelectItem value="">No preference</SelectItem>
-                {editors.map((ed) => (
-                  <SelectItem key={ed.command} value={ed.command}>
-                    {ed.name} {ed.detected ? '(Detected)' : '(Not found)'}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-            <span className="text-xs text-muted-foreground">Shown first in the “Open with…” workspace chooser.</span>
-          </div>
+          <DefaultFields config={config} setConfig={setConfig} editors={editors} />
 
           <div className="flex flex-col gap-4 md:col-span-2">
             <Separator className="mt-1" />
