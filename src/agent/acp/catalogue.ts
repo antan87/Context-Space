@@ -12,8 +12,14 @@ export function isConversationAgent(value: unknown): value is ConversationAgent 
   return typeof value === 'string' && Object.hasOwn(CHAT_HARNESSES, value);
 }
 
-type AdapterHooks = Pick<ChatHarness, 'editMode' | 'mcp' | 'explainError' | 'turnLongAllowIds' | 'readLimits' | 'readMcpStatus' | 'subagentsReported'>;
+type AdapterHooks = Pick<ChatHarness, 'editMode' | 'mcp' | 'explainError' | 'turnLongAllowIds' | 'readLimits' | 'readQuota' | 'readMcpStatus' | 'subagentsReported'>;
 
 export function getAdapterHooks(id: string | undefined): AdapterHooks | undefined {
   return isConversationAgent(id) ? CHAT_HARNESSES[id] : undefined;
+}
+
+/** Whether this kind of agent tells its account's usage limits at all. */
+export function reportsLimits(agent: ConversationAgent): boolean {
+  const { readLimits, readQuota } = CHAT_HARNESSES[agent];
+  return Boolean(readLimits ?? readQuota);
 }

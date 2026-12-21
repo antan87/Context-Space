@@ -1,4 +1,5 @@
 {
+  "reportsQuota": true,
   "modes": [
     {
       "id": "read-only",

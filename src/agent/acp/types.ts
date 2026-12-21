@@ -1,3 +1,4 @@
+import type { QuotaStatusResponse } from '@agentclientprotocol/sdk/unstable';
 import type { ConversationLimits } from '../conversation-types.js';
 import type { AgentLaunch, ResolveInstalledAgentOptions, resolveDirectExecutable, resolveInstalledAgent } from '../cliAvailability.js';
 
@@ -51,8 +52,10 @@ export interface ChatHarness {
   };
 
   explainError?(error: unknown, operation: string): Failure | undefined;
-  /** Reads the account's usage limits from a usage update's `_meta`. Absent when the agent never reports them. */
+  /** Reads the account's usage limits from a usage update's `_meta`. Absent when the agent does not send them there. */
   readLimits?(meta: Record<string, unknown>): ConversationLimits | undefined;
+  /** Reads them from the protocol's own `quota/status` answer and updates (Codex). */
+  readQuota?(quota: QuotaStatusResponse): ConversationLimits | undefined;
   /** Whether the agent reports subagent child sessions over ACP. Absent/false means not reported. */
   subagentsReported?: boolean;
   /** MCP servers a message's `_meta` reports as not working (Claude: `claudeCode.kind = "mcpServerStatus"`). */

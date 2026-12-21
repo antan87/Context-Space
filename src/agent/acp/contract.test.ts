@@ -22,6 +22,7 @@ interface ContractProfile {
   capabilityProbe?: { exitCode: number; stdout: string };
   quotaReply?: string;
   reportsLimits?: boolean;
+  reportsQuota?: boolean;
   sandboxAllowScope: 'once' | 'turn';
   sessionMetadata?: Record<string, unknown>;
   disabledRegistrations: string[];
@@ -350,6 +351,16 @@ describe.each(Object.keys(CHAT_HARNESSES).filter(isConversationAgent))('%s ACP c
 
   it('reports the account limits only when the agent does, apart from memory', async () => {
     await start();
+    if (profile.reportsQuota) {
+      // Asked for on connecting, before any message.
+      await expect.poll(() => view().limits).toMatchObject({ status: 'ok', windows: [
+        { label: 'Five-hour limit', usedPercent: 12, status: 'ok' }, { label: 'Weekly limit', usedPercent: 21, status: 'ok' },
+      ] });
+      expect(view().limitsReported).toBe(true);
+      await say('Report limit reached');
+      await expect.poll(() => view().limits).toMatchObject({ status: 'reached', windows: [{ usedPercent: 100, status: 'reached' }, { status: 'ok' }] });
+      return;
+    }
     expect(view()).toMatchObject({ limits: null, limitsReported: Boolean(profile.reportsLimits) });
     await say('Report limit warning');
     if (!profile.reportsLimits) {

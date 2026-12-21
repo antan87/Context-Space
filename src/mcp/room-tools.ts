@@ -163,7 +163,7 @@ export const roomTools: NexusFlowTool[] = [
   },
   {
     name: 'message_agent',
-    description: 'Send a direct message to another agent in this conversation room (or "all"). Sender identity is derived from your session token. Returns immediately once queued, awaiting approval, paused at the hop cap, or blocked.',
+    description: 'Send a direct message to another agent in this conversation room (or "all"). Sender identity is derived from your session token. Returns immediately once queued, awaiting approval, paused at the hop cap, or blocked. A limitNote in the result means a recipient is close to its account limit or has reached it: consider waiting for the reset or asking another agent.',
     enabled: () => roomConfig() !== null,
     annotations: {
       title: 'Message another agent in the room',

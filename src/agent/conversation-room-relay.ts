@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { CHAT_HARNESSES, type ConversationAgent } from './acp/catalogue.js';
 export { parseMentionTargets } from './conversation-mentions.js';
 import { isEditingMode } from './conversation-types.js';
+import { limitAttention, newestLimits, shortLimitName } from './usage-limits.js';
 import type {
   ConversationEntry,
   ConversationLimits,
@@ -194,15 +195,35 @@ function formatCoarseLimits(limits: ConversationLimits | null | undefined, limit
   }
   const parts = limits.windows.map((window) => {
     const bucket = bucketPercent(window.usedPercent);
-    const label = window.label.toLowerCase();
-    const shortLabel = label.includes('5') || label.includes('five') ? '5h'
-      : label.includes('week') || label.includes('7') ? 'weekly'
-        : window.label;
+    const name = shortLimitName(window.label);
+    const shortLabel = name === '5-hour' ? '5h' : name;
     const value = bucket === null ? window.status : `~${bucket}%`;
     const reset = formatResetHint(window.resetsAt);
     return reset ? `${shortLabel} ${value} (resets ${reset})` : `${shortLabel} ${value}`;
   });
   return `limits: ${parts.join(', ')}`;
+}
+
+/**
+ * What the sender of an agent message should know about the recipients' account limits, so it can wait or ask another
+ * agent. Null while every recipient has room. Coarse like the roster: tens of percent, and never another agent's text.
+ */
+export function recipientLimitNote(
+  recipients: readonly Pick<RoomParticipantSnapshot, 'agent' | 'alias'>[],
+  participants: readonly Pick<RoomParticipantSnapshot, 'agent' | 'limits'>[],
+  now = Date.now(),
+): string | null {
+  const notes = recipients.flatMap((recipient) => {
+    const attention = limitAttention(newestLimits(participants, recipient.agent), now);
+    if (!attention) return [];
+    const limit = attention.window ? `${shortLimitName(attention.window.label)} limit` : 'usage limit';
+    const reset = formatResetHint(attention.resetsAt);
+    const share = bucketPercent(attention.window?.usedPercent ?? null);
+    const state = attention.reached ? `has reached its ${limit}`
+      : share === null ? `is close to its ${limit}` : `has used ~${share}% of its ${limit}`;
+    return [`${escapeEnvelopeTags(recipient.alias)} ${state}${reset ? ` (resets ${reset})` : ''}.`];
+  });
+  return notes.length ? notes.join(' ') : null;
 }
 
 function roleInstruction(role: RoomAgentRole): string | null {

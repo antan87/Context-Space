@@ -389,6 +389,8 @@ export interface AgentMessageDispatchResult {
   recipients?: { id: string; alias: string }[];
   hopIds?: string[];
   reason?: string;
+  /** Present only when a recipient is close to its account limit or has reached it. */
+  limitNote?: string;
 }
 
 export interface ConversationRoomSnapshot {
@@ -445,6 +447,8 @@ export interface ConversationLimits {
   status: ConversationLimitStatus;
   resetsAt: number | null;
   windows: ConversationLimitWindow[];
+  /** When the agent reported this, in milliseconds since 1970; absent in chats saved by an older version. */
+  reportedAt?: number;
 }
 
 export type ConversationSubagentStatus = 'running' | 'idle' | 'needs-input' | 'done' | 'failed' | 'stopped' | 'unknown';

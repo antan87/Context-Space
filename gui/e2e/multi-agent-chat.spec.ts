@@ -84,8 +84,8 @@ function createInitialSnapshot(): ConversationSnapshot {
       status: 'warning',
       resetsAt: Date.now() + 2 * 3_600_000,
       windows: [
-        { label: '5-hour', usedPercent: 48, resetsAt: Date.now() + 2 * 3_600_000, status: 'ok' },
-        { label: 'Weekly', usedPercent: 84, resetsAt: Date.now() + 48 * 3_600_000, status: 'warning' },
+        { label: 'Five-hour limit', usedPercent: 48, resetsAt: Date.now() + 2 * 3_600_000, status: 'ok' },
+        { label: 'Weekly limit', usedPercent: 84, resetsAt: Date.now() + 48 * 3_600_000, status: 'warning' },
       ],
     },
     commands: [
@@ -563,7 +563,13 @@ test('multi-agent chat UI renders rings, popout, memory popover, handoffs, remov
   // Quiet single memory line above composer.
   const memoryTrigger = conversation.locator('[data-memory-share]');
   await expect(memoryTrigger).toBeVisible();
-  await expect(conversation.locator('[data-limit-notice="near"]')).toBeVisible();
+  await expect(memoryTrigger.locator('[data-limit-notice="near"]')).toHaveText(/^Claude: Weekly 84%, resets in (2d|1d 23h)$/);
+  // The waiting message to Claude says Claude is close to its limit; the one to Codex, which reports none, says nothing.
+  const recipientLimit = conversation.locator('[data-recipient-limit]');
+  await expect(recipientLimit).toHaveCount(1);
+  await expect(recipientLimit.locator('[aria-hidden="true"]').last()).toHaveText(/^Claude has used 84% of its weekly limit\. Resets in (2d|1d 23h)\.$/);
+  // A screen reader hears the clock time, which does not change every minute like the countdown.
+  await expect(recipientLimit.locator('.sr-only')).toHaveText(/^Claude has used 84% of its weekly limit\. Resets \w{3} \d\d:\d\d( [AP]M)?\.$/);
 
   // Capture clean light screenshot before opening popovers.
   await assertLayoutHygiene(page);
@@ -594,13 +600,14 @@ test('multi-agent chat UI renders rings, popout, memory popover, handoffs, remov
   await expect(page.getByRole('combobox', { name: 'Mode for Claude' }).locator('xpath=ancestor::*[contains(@class,"w-72")][1]').getByRole('button', { name: 'Pass Edit Baton to Claude' })).toBeVisible();
   await page.keyboard.press('Escape');
 
-  // Open Memory & limits popover: bars, token windows, "Limits not reported", compact & remove icons.
+  // Open the usage popup: the next reset, each limit, the agent that reports none, memory with compact & remove icons.
   await memoryTrigger.click();
-  await expect(page.getByText('Memory & limits')).toBeVisible();
+  const memoryPopover = page.getByRole('dialog', { name: 'Usage and memory' });
+  await expect(memoryPopover.locator('[data-usage-headline]')).toHaveText(/^Next resetin (2h|1h 5\dm)Claude: five-hour limit, /);
+  await expect(memoryPopover.getByText('84% used')).toBeVisible();
   await expect(page.getByText("Codex doesn't report its usage limits.")).toBeVisible();
   await expect(page.getByRole('button', { name: 'Free up memory for Claude (/compact)' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Remove Codex from chat' }).first()).toBeVisible();
-  const memoryPopover = page.getByText('Memory & limits').locator('xpath=ancestor::*[contains(@class,"w-80")][1]');
   await assertInsideViewport(page, memoryPopover);
   await expect.poll(() => memoryPopover.evaluate((el) => Number(getComputedStyle(el.closest('[data-slot="popover-popup"]') ?? el).opacity))).toBe(1);
   await page.screenshot({ path: shotPath(testInfo, 'slice3-popover-light.png') });

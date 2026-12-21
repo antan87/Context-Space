@@ -104,6 +104,7 @@ export interface AcpConnection {
   prompt(params: acp.PromptRequest): Promise<acp.PromptResponse>;
   setSessionMode?(params: acp.SetSessionModeRequest): Promise<acp.SetSessionModeResponse>;
   setConfigOption?(params: acp.SetSessionConfigOptionRequest): Promise<acp.SetSessionConfigOptionResponse>;
+  quotaStatus?(): Promise<acp.QuotaStatusResponse>;
   cancel(params: acp.CancelNotification): Promise<void>;
   close(): Promise<void>;
   readonly closed: Promise<void>;
@@ -116,6 +117,7 @@ export interface AcpTransport {
 
 export interface AcpAdapterClient {
   sessionUpdate(params: acp.SessionNotification): Promise<void> | void;
+  quotaUpdate?(params: acp.QuotaStatusUpdateNotification): void;
   requestPermission(
     params: acp.RequestPermissionRequest,
     signal?: AbortSignal,
@@ -281,6 +283,7 @@ class FluentAcpConnection implements AcpConnection {
       .onNotification(acp.methods.client.session.update, ({ params }) => (
         client.sessionUpdate(params)
       ))
+      .onNotification(acp.methods.client.quota.statusUpdate, ({ params }) => client.quotaUpdate?.(params))
       .onNotification(acp.methods.client.elicitation.complete, ({ params }) => client.completeElicitation?.(params));
 
     this.connection = app.connect(stream);
@@ -331,6 +334,10 @@ class FluentAcpConnection implements AcpConnection {
 
   public setConfigOption(params: acp.SetSessionConfigOptionRequest): Promise<acp.SetSessionConfigOptionResponse> {
     return this.request(acp.methods.agent.session.setConfigOption, params);
+  }
+
+  public quotaStatus(): Promise<acp.QuotaStatusResponse> {
+    return this.request(acp.methods.agent.quota.status, {});
   }
 
   public async cancel(params: acp.CancelNotification): Promise<void> {
@@ -454,6 +461,8 @@ export class AcpCliAdapter extends EventEmitter {
   private generation = 0;
   private ready: Promise<void> = Promise.resolve();
   private sessionId: string | null = null;
+  /** The connection whose agent answers `quota/status`. */
+  private quotaTransport: AcpTransport | null = null;
   private rootSessionId: string | null = null;
   private confirmMode?: (sessionId: string, modeId: string) => void;
   private configRequest = 0;
@@ -683,6 +692,9 @@ export class AcpCliAdapter extends EventEmitter {
         this.emit('sign_in_complete', signIn.requestId);
       },
       // Only the current connection speaks for the conversation: text or usage from a replaced one is dropped.
+      quotaUpdate: (params) => {
+        if (own && own === this.transport) this.reportQuota(params);
+      },
       sessionUpdate: async (params) => {
         if (replaced() || !own || this.transport !== own) return;
         const { update } = params;
@@ -844,6 +856,34 @@ export class AcpCliAdapter extends EventEmitter {
     publishMode();
     if (loadedSession) this.emit('history_end');
     if (!replaced()) this.emit('session', this.sessionId);
+    if (initialized.agentCapabilities?.quota) this.quotaTransport = transport;
+    void this.refreshQuota();
+  }
+
+  /**
+   * Asks the agent for its account limits, without holding up the chat: they are extra. Asked again after each turn,
+   * because an update between reads carries only part of the account's state.
+   */
+  private async refreshQuota(): Promise<void> {
+    const transport = this.transport;
+    if (!transport || this.quotaTransport !== transport || !transport.connection.quotaStatus) return;
+    try {
+      const quota = await withTimeout(transport.connection.quotaStatus(), 10_000, `${this.options.label} usage limits`);
+      if (this.transport === transport) this.reportQuota(quota);
+    } catch {
+      // Unknown limits stay as they were; the next turn asks again.
+    }
+  }
+
+  private reportQuota(quota: acp.QuotaStatusResponse): void {
+    if (this.stopped) return;
+    let limits;
+    try {
+      limits = getAdapterHooks(this.options.harness)?.readQuota?.(quota);
+    } catch {
+      limits = undefined;
+    }
+    if (limits) this.emit('limits', limits);
   }
 
   private handleSessionUpdate(params: acp.SessionNotification): void {
@@ -1107,6 +1147,7 @@ export class AcpCliAdapter extends EventEmitter {
       if (this.currentTurn === turn) {
         this.currentTurn = null;
         if (!this.stopped) this.emit('idle');
+        void this.refreshQuota();
       }
     }
   }
