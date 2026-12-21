@@ -48,9 +48,11 @@ export function registerPullRequestRoutes(app: Hono, resolveWorkspace: (id: stri
     const body = z.object({
       headSha: z.string().regex(/^[0-9a-f]{40}$/, 'Give the full commit id of the head that was shown.'),
       method: z.enum(['merge', 'squash', 'rebase']),
+      // Azure DevOps: the exact strategy the confirmation stood for.
+      strategy: z.enum(['noFastForward', 'squash', 'rebase', 'rebaseMerge']).optional(),
       base: z.string().min(1).max(255),
       hostRepo: z.string().max(500).refine(isValidHostRepo, 'Give the repository that was shown, as owner/name or org/project/repo.'),
     }).strict().parse(await c.req.json());
-    return mergePullRequest(root, repo, number, { hostRepo: body.hostRepo, base: body.base, headSha: body.headSha }, body.method);
+    return mergePullRequest(root, repo, number, { hostRepo: body.hostRepo, base: body.base, headSha: body.headSha }, body.method, body.strategy);
   }));
 }

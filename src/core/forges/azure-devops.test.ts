@@ -200,9 +200,65 @@ describe('Azure DevOps', () => {
       gets += 1;
       return Response.json(live);
     });
-    const client = new AzureClient(request, vi.fn(), { AZURE_DEVOPS_EXT_PAT: 'pat' }, { sleep: async () => {}, pollTimeoutMs: 0 });
-    await expect(client.merge(remote, cwd, 42, 'feature', 'org/project/repo', shown, async () => {}, 'merge')).rejects.toThrow('did not answer');
+    const client = new AzureClient(request, vi.fn(), { AZURE_DEVOPS_EXT_PAT: 'pat' }, { sleep: async () => {}, pollTimeoutMs: 20 });
+    // A 503 is not a refusal: the merge may still be running, so it is not called failed.
+    await expect(client.merge(remote, cwd, 42, 'feature', 'org/project/repo', shown, async () => {}, 'merge')).rejects.toThrow(/has not confirmed the merge/);
     expect(gets).toBeGreaterThan(1);
+  });
+
+  describe('merge safety', () => {
+    const shown = { hostRepo: 'org/project/repo', base: 'main', headSha: pr.lastMergeSourceCommit.commitId };
+    const live = { ...pr, status: 'active', isDraft: false, sourceRefName: 'refs/heads/feature', targetRefName: 'refs/heads/main', mergeStatus: 'succeeded' };
+    const rule = (settings: Record<string, unknown>) => ({ value: [{ isEnabled: true, type: { id: 'fa4e907d-c16b-4a4c-9dfa-4916e5d171ab' }, settings: { ...settings, scope: [{ refName: 'refs/heads/main', matchKind: 'exact' }] } }] });
+    const azureWith = (opts: { configs?: unknown; configsStatus?: number; patch?: () => Response | Promise<Response>; after?: unknown }) => {
+      const patches: unknown[] = [];
+      let merged = false;
+      const request = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+        if (init?.method === 'PATCH') { patches.push(JSON.parse(String(init.body))); const r = opts.patch ? await opts.patch() : Response.json(live); merged = r.ok; return r; }
+        if (String(url).includes('/policy/configurations')) return opts.configsStatus ? new Response('x', { status: opts.configsStatus }) : Response.json(opts.configs ?? { value: [] });
+        return Response.json(patches.length ? (opts.after ?? (merged ? { ...live, status: 'completed' } : live)) : live);
+      });
+      return { request, patches };
+    };
+
+    it('stands for the exact Azure strategy the confirmation showed, rebase and rebaseMerge apart', async () => {
+      const { request, patches } = azureWith({ configs: rule({ allowRebaseMerge: true }) });
+      await expect(new AzureClient(request, vi.fn(), { AZURE_DEVOPS_EXT_PAT: 'pat' }).merge(remote, cwd, 42, 'feature', 'org/project/repo', shown, async () => {}, 'rebase', 'rebase'))
+        .rejects.toThrow(/merge rule changed/);
+      expect(patches).toHaveLength(0);
+    });
+    it('merges nothing when the merge rules could not be read, or allow no way to merge', async () => {
+      const unread = azureWith({ configsStatus: 500 });
+      await expect(new AzureClient(unread.request, vi.fn(), { AZURE_DEVOPS_EXT_PAT: 'pat' }).merge(remote, cwd, 42, 'feature', 'org/project/repo', shown, async () => {}, 'merge'))
+        .rejects.toThrow(/did not give the repository’s merge rules/);
+      expect(unread.patches).toHaveLength(0);
+      const none = azureWith({ configs: { value: [...rule({ allowSquash: true }).value, ...rule({ allowRebase: true }).value] } });
+      await expect(new AzureClient(none.request, vi.fn(), { AZURE_DEVOPS_EXT_PAT: 'pat' }).merge(remote, cwd, 42, 'feature', 'org/project/repo', shown, async () => {}, 'merge'))
+        .rejects.toThrow(/allow no way to merge/);
+      expect(none.patches).toHaveLength(0);
+    });
+    it('asks git for the repository’s credential when merging, as reading does', async () => {
+      const { request } = azureWith({});
+      const runner = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce('username=u\npassword=p');
+      await new AzureClient(request, runner, {}, { sleep: async () => {} }).merge(remote, cwd, 42, 'feature', 'org/project/repo', shown, async () => {}, 'merge');
+      expect(runner.mock.calls[1][3]).toBe('url=' + azureUrls(remote).web + '\n\n');
+    });
+    it('does not call a merge failed when Azure’s answer was lost, but does when Azure refused it', async () => {
+      const lost = azureWith({ patch: () => { throw new TypeError('network'); }, after: live });
+      await expect(new AzureClient(lost.request, vi.fn(), { AZURE_DEVOPS_EXT_PAT: 'pat' }, { sleep: async () => {}, pollTimeoutMs: 20 }).merge(remote, cwd, 42, 'feature', 'org/project/repo', shown, async () => {}, 'merge'))
+        .rejects.toThrow(/has not confirmed the merge/);
+      const refused = azureWith({ patch: () => Response.json({ message: 'TF401181: The pull request cannot be completed.' }, { status: 409 }), after: live });
+      await expect(new AzureClient(refused.request, vi.fn(), { AZURE_DEVOPS_EXT_PAT: 'pat' }, { sleep: async () => {}, pollTimeoutMs: 20 }).merge(remote, cwd, 42, 'feature', 'org/project/repo', shown, async () => {}, 'merge'))
+        .rejects.toThrow(/TF401181/);
+    });
+    it('starts no read after the promised wait, and keeps each read within it', async () => {
+      let clock = 0;
+      const { request } = azureWith({ after: { ...live, mergeStatus: 'queued' } });
+      const client = new AzureClient(request, vi.fn(), { AZURE_DEVOPS_EXT_PAT: 'pat' }, { sleep: async (ms) => { clock += ms; }, now: () => clock, pollTimeoutMs: 3_000, pollDelayMs: 1_000 });
+      await expect(client.merge(remote, cwd, 42, 'feature', 'org/project/repo', shown, async () => {}, 'merge')).rejects.toThrow(/not finished it yet/);
+      // One read before the merge, then one each at 0, 1 and 2 s: none at or after 3 s.
+      expect(request.mock.calls.filter(([url, init]) => !init?.method && !String(url).includes('configurations')).length).toBe(1 + 3);
+    });
   });
 
   it('refuses a merge whose merge rule changed since the confirmation', async () => {
@@ -254,6 +310,8 @@ describe('Azure DevOps', () => {
       ], 'repo-id', 'refs/heads/main')).toBe('squash');
       expect(azure.chooseAzureMergeStrategy([policy({ useSquashMerge: true })], 'repo-id', 'refs/heads/main')).toBe('squash');
       expect(azure.chooseAzureMergeStrategy([policy({ useSquashMerge: false })], 'repo-id', 'refs/heads/main')).toBe('noFastForward');
+      // Rules whose intersection allows nothing: none, not a guess.
+      expect(azure.chooseAzureMergeStrategy([policy({ allowSquash: true }), policy({ allowRebase: true })], 'repo-id', 'refs/heads/main')).toBeNull();
     });
 
     it('reads policy configurations and editable flag in detail()', async () => {

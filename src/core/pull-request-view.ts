@@ -6,7 +6,7 @@
  * pure and unit-tested; `listPullRequests` and `readPullRequest` shell out to `gh` and `git`.
  */
 
-import { azureClient, readAzureList } from './forges/azure-devops.js';
+import { azureClient, readAzureList, type AzureMergeStrategy } from './forges/azure-devops.js';
 import { execa } from 'execa';
 import { getWorkspaceRepoPaths } from '../utils/multi-git.js';
 import { detectGh } from '../utils/pr.js';
@@ -134,6 +134,8 @@ export interface PullRequestView {
   /** GitHub's merge state, such as CLEAN, BLOCKED or BEHIND. */
   mergeState: string;
   reviewDecision: string | null;
+  /** Azure DevOps only: exactly how Azure will merge (merge, squash, rebase or rebaseMerge), when its rules were read. */
+  azureStrategy?: 'noFastForward' | 'squash' | 'rebase' | 'rebaseMerge';
   /** How this repository merges by default (GitHub's viewerDefaultMergeMethod, if allowed). */
   mergeMethod: MergeMethod;
   files: PullRequestFile[];
@@ -623,13 +625,13 @@ async function recheckWorkspaceBeforeMerge(workspacePath: string, repoName: stri
  * remote since the view was read stops it; head-commit binding keeps a push in the last moment out too. Afterwards
  * the host is asked once more, so "merged" is only said when it is.
  */
-export async function mergePullRequest(workspacePath: string, repoName: string, number: number, shown: MergeTarget, method: MergeMethod): Promise<{ merged: true }> {
+export async function mergePullRequest(workspacePath: string, repoName: string, number: number, shown: MergeTarget, method: MergeMethod, azureStrategy?: AzureMergeStrategy): Promise<{ merged: true }> {
   const { ctx, path: repoPath, hostRepo, branch, archived, editable } = await githubRepo(workspacePath, repoName, true);
   if (archived) throw new PullRequestViewError('This work is archived, so nothing is merged from it.');
   if (!editable) throw new PullRequestViewError(`Nothing is merged from here: ${referenceRepoMessage(repoName)}`);
   const recheck = () => recheckWorkspaceBeforeMerge(workspacePath, repoName, repoPath);
   if (ctx.parsedRemote?.kind === 'azure') {
-    return azureClient.merge(ctx.parsedRemote, repoPath, number, branch, hostRepo, shown, recheck, method);
+    return azureClient.merge(ctx.parsedRemote, repoPath, number, branch, hostRepo, shown, recheck, method, azureStrategy);
   }
   const refusal = mergeRefusal(number, branch, hostRepo, shown, await mergeFacts(repoPath, hostRepo, number, shown.base));
   if (refusal) throw new PullRequestViewError(refusal);

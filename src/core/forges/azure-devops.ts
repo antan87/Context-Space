@@ -51,6 +51,9 @@ interface PollOptions {
   pollTimeoutMs?: number;
 }
 
+/** Errors of a merge that Azure answered with a refusal: it did not merge. Any other failure may have merged. */
+const confirmedRefusals = new WeakSet<object>();
+const confirmed = <E extends object>(error: E): E => { confirmedRefusals.add(error); return error; };
 type Runner = (command: string, args: string[], cwd: string, input?: string, env?: Record<string, string>) => Promise<string | null>;
 const run: Runner = async (command, args, cwd, input, extraEnv) => {
   try {
@@ -160,11 +163,11 @@ export class AzureClient {
     throw new PullRequestViewError(signIn, 502);
   }
 
-  private async get<T>(url: string, header: string, version = '7.1'): Promise<T> {
+  private async get<T>(url: string, header: string, version = '7.1', timeoutMs = timeout): Promise<T> {
     try {
       const target = new URL(url);
       target.searchParams.set('api-version', version);
-      const response = await this.request(target, { headers: { Accept: 'application/json', Authorization: header }, redirect: 'manual', signal: AbortSignal.timeout(timeout) });
+      const response = await this.request(target, { headers: { Accept: 'application/json', Authorization: header }, redirect: 'manual', signal: AbortSignal.timeout(timeoutMs) });
       if (response.status >= 500) throw new PullRequestViewError('Azure DevOps did not answer for its pull requests.', 502);
       if ([401, 403, 203].includes(response.status) || response.headers.get('content-type')?.toLowerCase().includes('text/html') || response.status >= 300 && response.status < 400) throw new PullRequestViewError(refused, 502);
       if (response.status === 404) throw new PullRequestViewError('Azure DevOps could not find this pull request or repository.', 404);
@@ -191,10 +194,10 @@ export class AzureClient {
       });
       // A server error is an outage, not a refused sign-in; whether it merged anyway is asked afterwards.
       if (response.status >= 500) throw new PullRequestViewError('Azure DevOps did not merge it: it did not answer.', 502);
-      if ([401, 403, 203].includes(response.status) || response.headers.get('content-type')?.toLowerCase().includes('text/html') || response.status >= 300 && response.status < 400) throw new PullRequestViewError(refused, 502);
-      if (response.status === 404) throw new PullRequestViewError('Azure DevOps could not find this pull request or repository.', 404);
+      if ([401, 403, 203].includes(response.status) || response.headers.get('content-type')?.toLowerCase().includes('text/html') || response.status >= 300 && response.status < 400) throw confirmed(new PullRequestViewError(refused, 502));
+      if (response.status === 404) throw confirmed(new PullRequestViewError('Azure DevOps could not find this pull request or repository.', 404));
       const body = await response.text();
-      if (/^\s*</.test(body)) throw new PullRequestViewError(refused, 502);
+      if (/^\s*</.test(body)) throw confirmed(new PullRequestViewError(refused, 502));
       if (!response.ok) {
         let detail = '';
         try {
@@ -204,7 +207,7 @@ export class AzureClient {
             if (firstLine && !containsSecret(firstLine, header)) detail = firstLine.slice(0, 300);
           }
         } catch { /* Non-JSON error body. */ }
-        throw new PullRequestViewError(detail ? `Azure DevOps did not merge it: ${detail}` : 'Azure DevOps did not merge it.', 502);
+        throw confirmed(new PullRequestViewError(detail ? `Azure DevOps did not merge it: ${detail}` : 'Azure DevOps did not merge it.', 502));
       }
       return JSON.parse(body) as T;
     } catch (error) {
@@ -213,10 +216,23 @@ export class AzureClient {
     }
   }
 
-  private async mergeStrategyConfigs(root: string, header: string): Promise<AzurePolicyConfiguration[]> {
+  /** The repository's merge-strategy policies; null when Azure did not give them (not the same as none). */
+  private async mergeStrategyConfigs(root: string, header: string): Promise<AzurePolicyConfiguration[] | null> {
     const query = new URLSearchParams({ policyType: MERGE_STRATEGY_POLICY_TYPE });
     return this.get<{ value?: AzurePolicyConfiguration[] }>(root + '/_apis/policy/configurations?' + query, header)
-      .then((data) => (Array.isArray(data?.value) ? data.value : []), () => []);
+      .then((data) => (Array.isArray(data?.value) ? data.value : null), () => null);
+  }
+
+  /**
+   * How Azure will merge into the pull request's target, and whether that was established: `verified` is false when
+   * the rules or the default branch they name could not be read. `strategy` is null when the rules allow none.
+   */
+  private async mergeRule(urls: ReturnType<typeof azureUrls>, header: string, pr: AzurePr): Promise<{ strategy: AzureMergeStrategy | null; verified: boolean }> {
+    const configs = await this.mergeStrategyConfigs(urls.root, header);
+    if (!configs) return { strategy: 'noFastForward', verified: false };
+    const defaultBranch = await this.resolveDefaultBranch(urls.api, header, configs, pr.repository);
+    if (defaultBranch === null) return { strategy: 'noFastForward', verified: false };
+    return { strategy: chooseAzureMergeStrategy(configs, pr.repository.id, pr.targetRefName, defaultBranch), verified: true };
   }
 
   private async resolveDefaultBranch(
@@ -224,10 +240,11 @@ export class AzureClient {
     header: string,
     configs: readonly AzurePolicyConfiguration[],
     repository: AzurePr['repository'],
-  ): Promise<string | undefined> {
+  ): Promise<string | undefined | null> {
     if (repository.defaultBranch) return repository.defaultBranch;
     if (!needsDefaultBranch(configs, repository.id)) return undefined;
-    return this.get<{ defaultBranch?: string }>(repoApiUrl, header).then((r) => r.defaultBranch, () => undefined);
+    // Needed but not given: null, so a policy for the default branch is not silently left out.
+    return this.get<{ defaultBranch?: string }>(repoApiUrl, header).then((r) => r.defaultBranch ?? null, () => null);
   }
 
   async list(remote: ParsedRemote, repo: string, cwd: string, branch: string) {
@@ -249,11 +266,11 @@ export class AzureClient {
     // Comment lines are placed only when Azure tracked them for the very commit the diff is of.
     const placed = matching.length > 0;
     const threadQuery = Number.isFinite(last) ? '?' + new URLSearchParams({ '$iteration': String(last), '$baseIteration': '0' }) : '';
-    const [threads, policies, statuses, configs] = await Promise.all([
+    const [threads, policies, statuses, rule] = await Promise.all([
       this.get<{ value: AzureThread[] }>(endpoint + '/threads' + threadQuery, header),
       this.get<{ value: Policy[] }>(urls.root + '/_apis/policy/evaluations?' + new URLSearchParams({ artifactId: 'vstfs:///CodeReview/CodeReviewId/' + pr.repository.project.id + '/' + number }), header, '7.1-preview.1'),
       this.get<{ value: Status[] }>(endpoint + '/statuses', header),
-      this.mergeStrategyConfigs(urls.root, header),
+      this.mergeRule(urls, header, pr),
     ]);
     const files = await this.localFiles(cwd, pr, remoteName, mayFetch);
     let fallback: Change[] = [];
@@ -271,9 +288,9 @@ export class AzureClient {
     const head = pr.lastMergeSourceCommit?.commitId;
     const counted = files !== null && base && head ? await this.runner('git', ['rev-list', '--count', base + '..' + head], cwd) : null;
     const commits = Number(counted?.trim()) || 0;
-    const defaultBranch = await this.resolveDefaultBranch(urls.api, header, configs, pr.repository);
-    const strategy = chooseAzureMergeStrategy(configs, pr.repository.id, pr.targetRefName, defaultBranch);
-    return mapDetail(repo, remote, pr, threads.value, policies.value, statuses.value, files ?? fallback.map(c => ({ path: c.item.path.replace(/^\//, ''), change: c.changeType, additions: 0, deletions: 0 })), at, commits, azureStrategyToMethod(strategy), editable, placed);
+    const view = mapDetail(repo, remote, pr, threads.value, policies.value, statuses.value, files ?? fallback.map(c => ({ path: c.item.path.replace(/^\//, ''), change: c.changeType, additions: 0, deletions: 0 })), at, commits, azureStrategyToMethod(rule.strategy ?? 'noFastForward'), editable, placed);
+    // The exact way Azure will merge, carried to the confirmation so a change between rebase kinds is seen too.
+    return rule.verified && rule.strategy ? { ...view, azureStrategy: rule.strategy } : view;
   }
 
   async merge(
@@ -285,12 +302,13 @@ export class AzureClient {
     shown: MergeTarget,
     beforeMerge: () => Promise<void>,
     method?: MergeMethod,
+    shownStrategy?: AzureMergeStrategy,
   ): Promise<{ merged: true }> {
     if (hostRepo.toLowerCase() !== shown.hostRepo.toLowerCase()) {
       throw new PullRequestViewError(`This repository’s remote is now ${hostRepo}, not ${shown.hostRepo}. Read it again before merging.`);
     }
     const urls = azureUrls(remote);
-    const header = await this.authorization(urls.organization, cwd);
+    const header = await this.authorization(urls.organization, cwd, urls.web);
     const endpoint = urls.api + '/pullrequests/' + number;
     const before = await this.get<AzurePr>(endpoint, header);
     const refusal = azureMergeRefusal(number, branch, hostRepo, shown, before);
@@ -298,16 +316,19 @@ export class AzureClient {
       if (before.status !== 'active') forgetAzureList(cwd);
       throw new PullRequestViewError(refusal);
     }
-    const configs = await this.mergeStrategyConfigs(urls.root, header);
-    const defaultBranch = await this.resolveDefaultBranch(urls.api, header, configs, before.repository);
-    const mergeStrategy = chooseAzureMergeStrategy(configs, before.repository.id, before.targetRefName, defaultBranch);
+    const rule = await this.mergeRule(urls, header, before);
+    if (!rule.verified) throw new PullRequestViewError('Azure DevOps did not give the repository’s merge rules just now, so nothing was merged. Try again.', 502);
+    if (!rule.strategy) throw new PullRequestViewError(`The repository’s merge rules allow no way to merge into ${shown.base}, so nothing was merged. Look on Azure DevOps.`);
+    const mergeStrategy = rule.strategy;
     // The confirmation named how it merges: a merge rule changed since then is not followed silently.
-    if (method && azureStrategyToMethod(mergeStrategy) !== method) {
-      throw new PullRequestViewError(`The repository’s merge rule changed since you looked: it now merges by ${azureStrategyToMethod(mergeStrategy)}. Read it again before merging.`);
+    if ((shownStrategy && shownStrategy !== mergeStrategy) || (method && azureStrategyToMethod(mergeStrategy) !== method)) {
+      throw new PullRequestViewError(`The repository’s merge rule changed since you looked: it now merges by ${mergeStrategy}. Read it again before merging.`);
     }
     await beforeMerge();
 
     let mergeError: unknown = null;
+    // True when Azure answered the merge with a refusal; false when its answer was lost (the merge may still be running).
+    let refusedForSure = false;
     try {
       await this.patch<AzurePr>(endpoint, header, {
         status: 'completed',
@@ -316,14 +337,24 @@ export class AzureClient {
       });
     } catch (error) {
       mergeError = error;
+      refusedForSure = confirmedRefusals.has(error as object);
     }
+    const unconfirmed = () => new PullRequestViewError(`Azure DevOps has not confirmed the merge of #${number}; it may still be completing it. Look on Azure DevOps.`, 502);
 
     try {
       const deadline = this.now() + this.pollTimeoutMs;
       while (true) {
-        const after = await this.get<AzurePr>(endpoint, header).catch(() => null);
+        // No read starts after the promised wait, and each read stays within it.
+        const left = deadline - this.now();
+        if (left <= 0) {
+          if (mergeError && refusedForSure) throw mergeError;
+          if (mergeError) throw unconfirmed();
+          throw new PullRequestViewError(`Azure DevOps took the merge of #${number} but has not finished it yet. Look on Azure DevOps.`, 502);
+        }
+        const after = await this.get<AzurePr>(endpoint, header, '7.1', Math.min(timeout, left)).catch(() => null);
         if (!after) {
-          if (mergeError) throw mergeError;
+          if (mergeError && refusedForSure) throw mergeError;
+          if (mergeError) throw unconfirmed();
           throw new PullRequestViewError(`Azure DevOps took the merge of #${number}, but did not answer whether it is merged. Look on Azure DevOps.`, 502);
         }
         const outcome = azureMergeOutcome(number, shown, after);
@@ -331,7 +362,7 @@ export class AzureClient {
           if (outcome.kind === 'merged') return { merged: true };
           if (outcome.kind === 'failed') throw new PullRequestViewError(outcome.reason, 502);
         }
-        if (mergeError) throw mergeError;
+        if (mergeError && refusedForSure) throw mergeError;
         if (outcome.kind === 'failed') {
           const reason = containsSecret(outcome.reason, header)
             ? `Azure DevOps did not merge #${number}: the merge failed.`
@@ -340,6 +371,7 @@ export class AzureClient {
         }
         const remaining = deadline - this.now();
         if (remaining <= 0) {
+          if (mergeError) throw unconfirmed();
           throw new PullRequestViewError(`Azure DevOps took the merge of #${number} but has not finished it yet. Look on Azure DevOps.`, 502);
         }
         await this.sleep(Math.min(this.pollDelayMs, remaining));
@@ -405,7 +437,7 @@ export function chooseAzureMergeStrategy(
   repositoryId: string | undefined,
   targetRefName: string,
   defaultBranch?: string,
-): AzureMergeStrategy {
+): AzureMergeStrategy | null {
   const allowed: Record<AzureMergeStrategy, boolean> = {
     noFastForward: true,
     squash: true,
@@ -435,7 +467,8 @@ export function chooseAzureMergeStrategy(
       allowed.rebaseMerge = false;
     }
   }
-  return (['noFastForward', 'squash', 'rebase', 'rebaseMerge'] as const).find((s) => allowed[s]) ?? 'noFastForward';
+  // None allowed: null, so Merge now refuses instead of guessing.
+  return (['noFastForward', 'squash', 'rebase', 'rebaseMerge'] as const).find((s) => allowed[s]) ?? null;
 }
 
 export function azureStrategyToMethod(strategy: AzureMergeStrategy): MergeMethod {
