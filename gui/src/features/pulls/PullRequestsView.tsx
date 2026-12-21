@@ -193,12 +193,17 @@ function PullRequest({ workspaceId, pr, refreshing, onRefresh, readAgain, onAsk,
   useEffect(() => {
     if (!jump || jump.seq === handledJumpRef.current || jump.repo !== pr.repo || jump.number !== pr.number) return;
     handledJumpRef.current = jump.seq;
+    // A Go to file the person chose wins over a chat request still waiting on a fresh read.
+    if (readAgainFor && !readAgainFor.done) {
+      pullRequestRequests.discard(workspaceId);
+      setReadAgainFor(null);
+    }
     setTab('code');
     setFile(jump.path);
     setSpot(jump.line ? { line: jump.line, side: 'RIGHT' } : null);
     setHighlightedCommentUrl(null);
     setJumpSeq(jump.seq);
-  }, [jump, pr.repo, pr.number]);
+  }, [jump, pr.repo, pr.number, readAgainFor, workspaceId]);
 
   // Apply external request from chat cards or show_in_reader without stealing focus from the chat message box.
   useEffect(() => {

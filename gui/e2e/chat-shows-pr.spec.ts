@@ -542,9 +542,12 @@ test.describe('The chat shows the pull request', () => {
     await expect.poll(() => state.detailRequests, { timeout: 10_000 }).toBeGreaterThan(before);
     await expect(prPanel(page).getByRole('tab', { name: /Comments/ })).toHaveAttribute('aria-selected', 'true');
     await prPanel(page).getByRole('tab', { name: /Checks/ }).click();
+    // Wait for the fresh read to land (the comment count grows), so the checks below follow it.
+    const comments = prPanel(page).getByRole('tab', { name: /Comments/ });
+    const countBefore = await comments.textContent();
     release();
     state.detailHold = undefined;
-    await page.waitForTimeout(1_000);
+    await expect(comments).not.toHaveText(countBefore ?? '', { timeout: 10_000 });
     await expect(prPanel(page).getByRole('tab', { name: /Checks/ })).toHaveAttribute('aria-selected', 'true');
     await expect(prPanel(page).locator('[data-highlighted="true"]')).toHaveCount(0);
   });
