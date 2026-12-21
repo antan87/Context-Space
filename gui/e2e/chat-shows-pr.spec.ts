@@ -166,6 +166,8 @@ interface MockState {
   prDetail: object | null;
   detailFails: boolean;
   detailRequests: number;
+  /** While set, detail reads wait for it: a slow GitHub. */
+  detailHold?: Promise<void>;
   posted: Array<Record<string, unknown>>;
 }
 
@@ -196,8 +198,9 @@ async function mockApp(page: Page, state: MockState, options: { screenEvents?: (
   await page.route(new RegExp(`/api/workspace/${ws}/pull-requests(\\?.*)?$`), (route) =>
     route.fulfill({ json: state.prList }),
   );
-  await page.route(`**/api/workspace/${ws}/pull-requests/NexusFlow/562`, (route) => {
+  await page.route(`**/api/workspace/${ws}/pull-requests/NexusFlow/562`, async (route) => {
     state.detailRequests += 1;
+    if (state.detailHold) await state.detailHold;
     if (state.detailFails || !state.prDetail) {
       return route.fulfill({ status: 502, json: { error: 'GitHub did not answer' } });
     }
@@ -515,6 +518,35 @@ test.describe('The chat shows the pull request', () => {
     sendFresh = true;
     const highlighted = prPanel(page).locator('[data-highlighted="true"]');
     await expect(highlighted).toContainText('A brand new finding.', { timeout: 10_000 });
+  });
+
+  test('a tab you choose while a chat request waits on a fresh read stays chosen', async ({ page }) => {
+    const NEW_URL = `${PR_URL}#discussion_r909`;
+    const withNew = { ...basePrView, threads: [...basePrView.threads, { path: 'src/a.ts', line: 12, side: 'RIGHT' as const, resolved: false, outdated: false, comments: [{ author: 'coderabbitai', body: 'A brand new finding.', at: '2026-12-20T09:00:00Z', url: NEW_URL }] }] };
+    const state = makeState();
+    let sendFresh = false;
+    await mockApp(page, state, {
+      screenEvents: () => {
+        if (!sendFresh) return '';
+        const time = new Date(Date.now() + 5_000).toISOString();
+        return sseFrame('screen', { event: { id: 'fresh-wait', timestamp: time, harness: 'claude', event: 'show', payload: { view: 'pull-request', repo: 'NexusFlow', number: 562, tab: 'comments', comment: NEW_URL } } }, time);
+      },
+    });
+    await page.goto('/#/workspaces/alpha/pulls');
+    await expect(prPanel(page)).toBeVisible();
+    let release!: () => void;
+    state.detailHold = new Promise<void>((resolve) => { release = resolve; });
+    state.prDetail = withNew;
+    const before = state.detailRequests;
+    sendFresh = true;
+    await expect.poll(() => state.detailRequests, { timeout: 10_000 }).toBeGreaterThan(before);
+    await expect(prPanel(page).getByRole('tab', { name: /Comments/ })).toHaveAttribute('aria-selected', 'true');
+    await prPanel(page).getByRole('tab', { name: /Checks/ }).click();
+    release();
+    state.detailHold = undefined;
+    await page.waitForTimeout(1_000);
+    await expect(prPanel(page).getByRole('tab', { name: /Checks/ })).toHaveAttribute('aria-selected', 'true');
+    await expect(prPanel(page).locator('[data-highlighted="true"]')).toHaveCount(0);
   });
 
   test('choosing another pull request yourself leaves a request for one GitHub did not read behind', async ({ page }) => {

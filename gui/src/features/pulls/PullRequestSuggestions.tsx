@@ -1,6 +1,7 @@
 /**
  * Quiet suggestion chips above the chat message box when the workspace's branch has an open pull request.
  */
+import { useEffect, useState } from 'react';
 import { chipClass } from '../../design/index.js';
 import { cn } from '../../lib/utils.js';
 import { usePullRequest, type PullRequestListItem } from './pullRequests.js';
@@ -29,15 +30,18 @@ export function PullRequestSuggestions({
   askedTexts,
   onAsk,
 }: PullRequestSuggestionsProps) {
-  // Once every question was asked there is nothing left to show, so stop reading the PR for it.
-  const anyLeft = (['reviewer', 'changed', 'left'] as const).some((id) => !askedIds.has(id));
-  const view = usePullRequest(workspaceId, pr, active && anyLeft);
-  if (!pr || pr.state !== 'OPEN' || !view.data || view.data.state !== 'OPEN') return null;
-
-  const visible = pullRequestSuggestions(view.data).filter(
-    (chip) => !askedIds.has(chip.id) && !askedTexts.has(normalizeSuggestionText(chip.text)),
-  );
-  if (visible.length === 0) return null;
+  // With no question left to show, stop reading the PR for the chips. The PR view and the cards share this read,
+  // so a newer read from them (a reviewer's first comment, say) still brings a chip back.
+  const [nothingLeft, setNothingLeft] = useState(false);
+  const view = usePullRequest(workspaceId, pr, active && !nothingLeft);
+  const visible = view.data
+    ? pullRequestSuggestions(view.data).filter(
+      (chip) => !askedIds.has(chip.id) && !askedTexts.has(normalizeSuggestionText(chip.text)),
+    )
+    : null;
+  const empty = visible !== null && visible.length === 0;
+  useEffect(() => setNothingLeft(empty), [empty]);
+  if (!pr || pr.state !== 'OPEN' || !view.data || view.data.state !== 'OPEN' || !visible || visible.length === 0) return null;
 
   return (
     <div

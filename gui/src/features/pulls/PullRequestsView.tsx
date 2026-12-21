@@ -236,7 +236,15 @@ function PullRequest({ workspaceId, pr, refreshing, onRefresh, readAgain, onAsk,
     onShownPrChange?.({ repo: pr.repo, number: pr.number, files: prFilePaths, currentFile: currentFilePath });
   }, [onShownPrChange, pr.repo, pr.number, prFilePaths, currentFilePath]);
 
+  // The person's own choice of tab or file wins over a chat request still waiting on a fresh read.
+  const dropWaitingReveal = () => {
+    if (readAgainFor && !readAgainFor.done) {
+      pullRequestRequests.discard(workspaceId);
+      setReadAgainFor(null);
+    }
+  };
   const goTo: GoTo = (path, at) => {
+    dropWaitingReveal();
     setTab('code');
     setFile(path);
     setSpot(at);
@@ -271,11 +279,11 @@ function PullRequest({ workspaceId, pr, refreshing, onRefresh, readAgain, onAsk,
         {tabs.map(([id, label]) => (
           <button key={id} type="button" role="tab" id={`pr-tab-${id}`} aria-selected={tab === id} aria-controls={`pr-panel-${id}`}
             className={cn('-mb-px min-h-8 border-b-2 px-2 text-xs', tab === id ? 'border-primary font-medium text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground')}
-            onClick={() => setTab(id)}>{label}</button>
+            onClick={() => { dropWaitingReveal(); setTab(id); }}>{label}</button>
         ))}
       </div>
       <div role="tabpanel" id={`pr-panel-${tab}`} aria-labelledby={`pr-tab-${tab}`}>
-        {tab === 'code' && <Code pr={pr} file={file} spot={spot} jumpSeq={jumpSeq} scrollSeq={scrollSeq} highlightedCommentUrl={highlightedCommentUrl} onFile={(p) => { setFile(p); setSpot(null); setJumpSeq(0); setHighlightedCommentUrl(null); }} onAsk={onAsk} onOpenGoToFile={onOpenGoToFile} />}
+        {tab === 'code' && <Code pr={pr} file={file} spot={spot} jumpSeq={jumpSeq} scrollSeq={scrollSeq} highlightedCommentUrl={highlightedCommentUrl} onFile={(p) => { dropWaitingReveal(); setFile(p); setSpot(null); setJumpSeq(0); setHighlightedCommentUrl(null); }} onAsk={onAsk} onOpenGoToFile={onOpenGoToFile} />}
         {tab === 'comments' && <Comments pr={pr} onGoTo={goTo} onAsk={onAsk} highlightedCommentUrl={highlightedCommentUrl} scrollSeq={scrollSeq} />}
         {tab === 'checks' && <Checks checks={pr.checks} more={pr.checksMore} />}
       </div>
