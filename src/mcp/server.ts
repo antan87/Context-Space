@@ -12,6 +12,7 @@ import { format } from 'node:util';
 import { loadConfig } from '../core/config.js';
 import type { NexusFlowConfig } from '../types.js';
 import { enabledTools, isAgentRole, type AgentRole, type ToolContext } from './tools.js';
+import { isRoomBoundSession, queryCallerHasEditBaton } from './room-tools.js';
 import { MCP_ROLE_CEILING_CAPABILITY, MCP_ROLE_CEILING_ENV, MCP_SERVER_NAME } from '../core/constants.js';
 import { toErrorMessage, getErrorCode } from '../utils/errors.js';
 
@@ -109,6 +110,7 @@ export function createMcpServer(options: McpServerOptions = {}): Server {
   const role = resolveMcpExecutionRole(options.role);
   const rawCeiling = process.env[MCP_ROLE_CEILING_ENV];
   const ceiling = rawCeiling === undefined ? undefined : resolveMcpExecutionRole(rawCeiling);
+  const roomBound = isRoomBoundSession();
   const availableTools = (config: NexusFlowConfig) => enabledTools(config, role, allowList, denyList, ceiling);
 
   const server = new Server(
@@ -146,6 +148,25 @@ export function createMcpServer(options: McpServerOptions = {}): Server {
         content: [{ type: 'text', text: `Tool not found or denied by execution policy: ${name}` }],
         isError: true,
       };
+    }
+
+    if (roomBound || isRoomBoundSession()) {
+      if (name === 'create_skill' && (args as Record<string, unknown> | undefined)?.scope === 'global') {
+        return {
+          content: [{ type: 'text', text: 'Room participants can only create workspace-scoped skills (omit scope or use scope: "workspace").' }],
+          isError: true,
+        };
+      }
+      const reviewAllowed = enabledTools(config, 'review', allowList, denyList, ceiling).some((t) => t.name === name);
+      if (!reviewAllowed) {
+        const hasBaton = await queryCallerHasEditBaton();
+        if (!hasBaton) {
+          return {
+            content: [{ type: 'text', text: `Tool "${name}" requires the Edit Baton. Ask to pass the Edit Baton first.` }],
+            isError: true,
+          };
+        }
+      }
     }
 
     let resolvedWorkspacePath: string;

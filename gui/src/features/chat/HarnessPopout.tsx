@@ -1,0 +1,226 @@
+import { useState } from 'react';
+import type { ChatAgentInfo, ConversationModel, RoomAgentRole, RoomContextScope } from '../../../../src/agent/conversation-types.js';
+import { HarnessIcon } from '../../components/icons/HarnessIcon.js';
+import {
+  Button,
+  Input,
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from '../../design/index.js';
+
+const CONTEXT_OPTIONS: { value: RoomContextScope; label: string }[] = [
+  { value: 'short', label: 'Short' },
+  { value: 'all', label: 'All' },
+  { value: 'fresh', label: 'Fresh (0)' },
+];
+
+const ROLE_OPTIONS: { value: RoomAgentRole; label: string }[] = [
+  { value: 'ordinary', label: 'Ordinary' },
+  { value: 'builder', label: 'Builder' },
+  { value: 'reviewer', label: 'Reviewer' },
+  { value: 'architect', label: 'Architect' },
+];
+
+const AGENT_DEFAULT_VALUE = '__agent_default__';
+
+export function HarnessPopout({
+  agent,
+  entryCount,
+  hasHistory,
+  knownModel,
+  knownEffort,
+  disabled,
+  onJoin,
+  onCancel,
+}: {
+  agent: ChatAgentInfo;
+  entryCount: number;
+  hasHistory: boolean;
+  knownModel?: ConversationModel | null;
+  knownEffort?: ConversationModel | null;
+  disabled: boolean;
+  onJoin: (options: {
+    agent: string;
+    contextScope: RoomContextScope;
+    role: RoomAgentRole;
+    model?: string;
+    effort?: string;
+    firstMessage?: string;
+  }) => Promise<boolean> | void;
+  onCancel: () => void;
+}) {
+  const [contextScope, setContextScope] = useState<RoomContextScope>('short');
+  const [role, setRole] = useState<RoomAgentRole>('ordinary');
+  const [selectedModel, setSelectedModel] = useState<string>(AGENT_DEFAULT_VALUE);
+  const [selectedEffort, setSelectedEffort] = useState<string>(AGENT_DEFAULT_VALUE);
+  const [firstMessage, setFirstMessage] = useState('');
+
+  const activeModel = selectedModel !== AGENT_DEFAULT_VALUE
+    && knownModel?.options.some((option) => option.value === selectedModel)
+    ? selectedModel
+    : AGENT_DEFAULT_VALUE;
+  const activeEffort = selectedEffort !== AGENT_DEFAULT_VALUE
+    && knownEffort?.options.some((option) => option.value === selectedEffort)
+    ? selectedEffort
+    : AGENT_DEFAULT_VALUE;
+  const hasModelOptions = Boolean(agent.installed && knownModel?.options.length);
+  const hasEffortOptions = Boolean(agent.installed && knownEffort?.options.length);
+
+  const trimmed = firstMessage.trim();
+  const longThreadWarning = hasHistory && contextScope === 'all' && entryCount >= 12;
+
+  const buildJoinPayload = () => ({
+    agent: agent.id,
+    contextScope,
+    role,
+    ...(hasModelOptions && activeModel !== AGENT_DEFAULT_VALUE ? { model: activeModel } : {}),
+    ...(hasEffortOptions && activeEffort !== AGENT_DEFAULT_VALUE ? { effort: activeEffort } : {}),
+    ...(trimmed ? { firstMessage: trimmed } : {}),
+  });
+
+  return (
+    <div className="w-72 max-w-[calc(100vw-32px)] space-y-3 p-1">
+      <div className="space-y-0.5">
+        <p className="flex items-center gap-1.5 text-sm font-semibold">
+          <HarnessIcon harness={agent.id} className="size-4 shrink-0" />
+          <span>{agent.name}</span>
+        </p>
+        {agent.installed ? (
+          <p className="text-xs text-muted-foreground">
+            {agent.permissionNote ?? 'Ready to join this conversation.'}
+          </p>
+        ) : (
+          <div className="space-y-1 text-xs text-destructive">
+            <p>{agent.problem ?? `${agent.name} is not installed.`}</p>
+            {agent.recoveryCommand && <code className="block break-words text-muted-foreground">{agent.recoveryCommand}</code>}
+          </div>
+        )}
+      </div>
+
+      {hasHistory && (
+        <div className="space-y-1.5">
+          <span className="block text-xs font-medium text-muted-foreground">Share context</span>
+          <div className="flex gap-1" role="group" aria-label="Share context">
+            {CONTEXT_OPTIONS.map((option) => {
+              const selected = contextScope === option.value;
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => setContextScope(option.value)}
+                  className={`flex-1 rounded-md border px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                    selected
+                      ? 'border-primary bg-primary/10 text-foreground'
+                      : 'border-border bg-card text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  {option.label}
+                </button>
+              );
+            })}
+          </div>
+          {longThreadWarning && (
+            <p className="text-xs text-state-needs">
+              This thread has {entryCount} messages. Sharing All uses more of {agent.name}&apos;s context window.
+            </p>
+          )}
+        </div>
+      )}
+
+      {hasModelOptions && knownModel && (
+        <div className="flex items-center justify-between gap-2">
+          <label className="text-xs font-medium text-muted-foreground">Model</label>
+          <Select value={activeModel} onValueChange={(value) => { if (value !== null) setSelectedModel(value); }}>
+            <SelectTrigger aria-label="Model" variant="default" size="sm" className="h-7 w-40 text-xs">
+              <SelectValue>
+                {activeModel === AGENT_DEFAULT_VALUE
+                  ? 'Agent default'
+                  : (knownModel.options.find((item) => item.value === activeModel)?.label ?? activeModel)}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectPopup>
+              <SelectItem value={AGENT_DEFAULT_VALUE}>Agent default</SelectItem>
+              {knownModel.options.map((option) => (
+                <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+        </div>
+      )}
+
+      {hasEffortOptions && knownEffort && (
+        <div className="flex items-center justify-between gap-2">
+          <label className="text-xs font-medium text-muted-foreground">Effort</label>
+          <Select value={activeEffort} onValueChange={(value) => { if (value !== null) setSelectedEffort(value); }}>
+            <SelectTrigger aria-label="Effort" variant="default" size="sm" className="h-7 w-40 text-xs">
+              <SelectValue>
+                {activeEffort === AGENT_DEFAULT_VALUE
+                  ? 'Agent default'
+                  : (knownEffort.options.find((item) => item.value === activeEffort)?.label ?? activeEffort)}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectPopup>
+              <SelectItem value={AGENT_DEFAULT_VALUE}>Agent default</SelectItem>
+              {knownEffort.options.map((option) => (
+                <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+        </div>
+      )}
+
+      {agent.installed && !hasModelOptions && !hasEffortOptions && (
+        <p className="text-xs text-muted-foreground">
+          Model and effort options load in the bar right after joining.
+        </p>
+      )}
+
+      <div className="flex items-center justify-between gap-2">
+        <label className="text-xs font-medium text-muted-foreground">Role</label>
+        <Select value={role} onValueChange={(value) => { if (value !== null) setRole(value as RoomAgentRole); }}>
+          <SelectTrigger aria-label="Role" variant="default" size="sm" className="h-7 w-40 text-xs">
+            <SelectValue>{ROLE_OPTIONS.find((item) => item.value === role)?.label ?? 'Ordinary'}</SelectValue>
+          </SelectTrigger>
+          <SelectPopup>
+            {ROLE_OPTIONS.map((option) => (
+              <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      </div>
+
+      <div className="space-y-1">
+        <Input
+          value={firstMessage}
+          onChange={(event) => setFirstMessage(event.target.value)}
+          placeholder="Optional first message…"
+          aria-label={`First message for ${agent.name}`}
+          className="h-8 text-xs"
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+            if (agent.installed && !disabled) {
+              event.preventDefault();
+              void onJoin(buildJoinPayload());
+            }
+          }}
+        />
+      </div>
+
+      <div className="flex items-center justify-end gap-2 pt-1">
+        <Button type="button" size="sm" variant="ghost" onClick={onCancel}>Cancel</Button>
+        <Button
+          type="button"
+          size="sm"
+          disabled={!agent.installed || disabled}
+          onClick={() => void onJoin(buildJoinPayload())}
+        >
+          {trimmed ? 'Bring in & send' : 'Bring into chat'}
+        </Button>
+      </div>
+    </div>
+  );
+}

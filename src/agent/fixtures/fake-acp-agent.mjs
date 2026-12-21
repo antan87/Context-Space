@@ -9,7 +9,9 @@ const SESSION_ID = '123e4567-e89b-12d3-a456-426614174000';
 export const PAST_SESSION = '5e55a0e0-0000-4000-8000-000000000001';
 const BROKEN_SESSION = '5e55a0e0-0000-4000-8000-000000000002';
 const LOCKED_SESSION = '5e55a0e0-0000-4000-8000-000000000003';
+const PAST_SUBAGENT_SESSION = '5e55a0e0-0000-4000-8000-000000000004';
 let activeSession = SESSION_ID;
+let negotiatedClientCapabilities = null;
 const profileIndex = process.argv.indexOf('--profile');
 const profile = profileIndex < 0 ? null : JSON.parse(readFileSync(process.argv[profileIndex + 1], 'utf8'));
 let currentModeId = profile?.modes[0].id;
@@ -42,16 +44,57 @@ const stream = acp.ndJsonStream(
 );
 
 const app = acp.agent({ name: 'NexusFlow ACP test harness' })
-  .onRequest(acp.methods.agent.initialize, ({ params }) => ({
-    protocolVersion: params.protocolVersion,
-    agentCapabilities: { loadSession: !process.argv.includes('--no-load') },
-  }))
+  .onRequest(acp.methods.agent.initialize, ({ params }) => {
+    negotiatedClientCapabilities = params.clientCapabilities ?? null;
+    return {
+      protocolVersion: params.protocolVersion,
+      agentCapabilities: { loadSession: !process.argv.includes('--no-load') },
+    };
+  })
   .onRequest(acp.methods.agent.session.load, async ({ client, params }) => {
     if (process.argv.includes('--session-missing')) throw new acp.RequestError(-32002, 'Session not found');
     if (params.sessionId === BROKEN_SESSION) throw new acp.RequestError(-32603, 'trajectory not found');
     if (params.sessionId === LOCKED_SESSION) throw new acp.RequestError(-32603, 'thread_active_writer: thread is open in another process');
     activeSession = params.sessionId;
     sessionDelivery = { operation: 'load', ...params };
+    if (params.sessionId === PAST_SUBAGENT_SESSION) {
+      await update(client, { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'Replayed parent task.' } });
+      await update(client, {
+        sessionUpdate: 'subagent_update',
+        sessionId: 'sub-replayed-1',
+        title: 'Replayed helper',
+        state: { state: 'running' },
+      });
+      await client.notify(acp.methods.client.session.update, {
+        sessionId: 'sub-replayed-1',
+        update: {
+          sessionUpdate: 'tool_call',
+          toolCallId: 'sub-replayed-tool',
+          title: 'Read src/secret.ts',
+          kind: 'read',
+          status: 'completed',
+        },
+      });
+      await client.notify(acp.methods.client.session.update, {
+        sessionId: 'sub-replayed-1',
+        update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Child replay output.' } },
+      });
+      await client.notify(acp.methods.client.session.update, {
+        sessionId: 'sub-replayed-1',
+        update: { sessionUpdate: 'usage_update', used: 88_888, size: 100_000 },
+      });
+      await client.notify(acp.methods.client.session.update, {
+        sessionId: 'sub-replayed-1',
+        update: { sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'replayed-child-cmd', description: 'Nope' }] },
+      });
+      await update(client, {
+        sessionUpdate: 'subagent_update',
+        sessionId: 'sub-replayed-1',
+        state: { state: 'idle' },
+      });
+      await update(client, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Parent replay done.' } });
+      return profile ? { configOptions: configOptions(), modes: modes() } : {};
+    }
     // Only the past session has a history to replay; any other load answers the way it always did.
     if (params.sessionId !== PAST_SESSION) return profile ? { modes: modes() } : {};
     await update(client, { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'Where is the CSV export?' } });
@@ -151,6 +194,300 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
         currentModeId = prompt === 'Report Auto mode' ? profile.alternateModeId : 'unlisted';
         await update(client, { sessionUpdate: 'current_mode_update', currentModeId });
         await reply(client, 'Mode update sent.');
+        return { stopReason: 'end_turn' };
+      }
+      const hasSubagentsCap = () =>
+        typeof negotiatedClientCapabilities?.subagents === 'object'
+        && negotiatedClientCapabilities.subagents !== null
+        && !Array.isArray(negotiatedClientCapabilities.subagents);
+      if (prompt === 'Run subagents') {
+        if (!hasSubagentsCap()) {
+          await reply(client, 'Client did not advertise subagents capability.');
+          return { stopReason: 'end_turn' };
+        }
+        const childSessionId = 'sub-1';
+        await update(client, {
+          sessionUpdate: 'subagent_update',
+          sessionId: childSessionId,
+          title: 'Audit auth middleware',
+          description: 'Inspect token verification and expiry.',
+          state: { state: 'running' },
+        });
+        await update(client, {
+          sessionUpdate: 'session_message',
+          messageId: 'msg-out-1',
+          senderSessionId: activeSession,
+          recipientSessionId: childSessionId,
+          content: [{ type: 'text', text: 'Check token expiry edge cases in src/auth.ts.' }],
+        });
+        await client.notify(acp.methods.client.session.update, {
+          sessionId: childSessionId,
+          update: {
+            sessionUpdate: 'session_message',
+            messageId: 'msg-in-1',
+            senderSessionId: activeSession,
+            recipientSessionId: childSessionId,
+            senderMessageId: 'msg-out-1',
+            content: [{ type: 'text', text: 'Check token expiry edge cases in src/auth.ts.' }],
+          },
+        });
+        await client.notify(acp.methods.client.session.update, {
+          sessionId: childSessionId,
+          update: {
+            sessionUpdate: 'tool_call',
+            toolCallId: 'sub-read-1',
+            title: 'Read src/auth.ts',
+            kind: 'read',
+            status: 'completed',
+            locations: [{ path: 'src/auth.ts' }],
+          },
+        });
+        await client.notify(acp.methods.client.session.update, {
+          sessionId: childSessionId,
+          update: {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: 'Auth middleware checks token expiry cleanly.' },
+          },
+        });
+        // These must stay isolated and never overwrite parent memory or commands.
+        await client.notify(acp.methods.client.session.update, {
+          sessionId: childSessionId,
+          update: { sessionUpdate: 'usage_update', used: 99_999, size: 100_000 },
+        });
+        await client.notify(acp.methods.client.session.update, {
+          sessionId: childSessionId,
+          update: { sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'child-only', description: 'Must not leak' }] },
+        });
+        await update(client, {
+          sessionUpdate: 'subagent_update',
+          sessionId: childSessionId,
+          state: { state: 'idle' },
+        });
+        await reply(client, 'Subagent audit finished.');
+        return { stopReason: 'end_turn' };
+      }
+      if (prompt === 'Run subagent approval') {
+        if (!hasSubagentsCap()) {
+          await reply(client, 'Client did not advertise subagents capability.');
+          return { stopReason: 'end_turn' };
+        }
+        const childSessionId = 'sub-2';
+        await update(client, {
+          sessionUpdate: 'subagent_update',
+          sessionId: childSessionId,
+          title: 'Run security check',
+          state: { state: 'running' },
+        });
+        await client.notify(acp.methods.client.session.update, {
+          sessionId: childSessionId,
+          update: {
+            sessionUpdate: 'tool_call',
+            toolCallId: 'sub-exec-1',
+            title: 'Run npm audit',
+            kind: 'execute',
+            status: 'pending',
+          },
+        });
+        await client.request(acp.methods.client.session.requestPermission, {
+          sessionId: childSessionId,
+          toolCall: { toolCallId: 'sub-exec-1', kind: 'execute', title: 'Bash', rawInput: { command: 'npm audit' } },
+          options: [
+            { optionId: 'once', kind: 'allow_once', name: 'Allow once' },
+            { optionId: 'deny', kind: 'reject_once', name: 'Deny' },
+          ],
+        });
+        await update(client, {
+          sessionUpdate: 'subagent_update',
+          sessionId: childSessionId,
+          state: { state: 'idle' },
+        });
+        await reply(client, 'Subagent approval finished.');
+        return { stopReason: 'end_turn' };
+      }
+      if (prompt === 'Run subagent patches') {
+        if (!hasSubagentsCap()) {
+          await reply(client, 'Client did not advertise subagents capability.');
+          return { stopReason: 'end_turn' };
+        }
+        const childSessionId = 'sub-3';
+        await update(client, {
+          sessionUpdate: 'subagent_update',
+          sessionId: childSessionId,
+          title: 'Initial title',
+          description: 'Initial description',
+          state: { state: 'running' },
+        });
+        for (let i = 0; i < 130; i += 1) {
+          await client.notify(acp.methods.client.session.update, {
+            sessionId: childSessionId,
+            update: {
+              sessionUpdate: 'tool_call',
+              toolCallId: `sub-step-${i}`,
+              title: `Inspect file ${i}`,
+              kind: 'read',
+              status: 'completed',
+            },
+          });
+        }
+        // Create a paired message right before trimming so we verify separate ref objects survive trim.
+        await update(client, {
+          sessionUpdate: 'session_message',
+          messageId: 'trim-out',
+          recipientMessageId: 'trim-in',
+          senderSessionId: activeSession,
+          recipientSessionId: childSessionId,
+          content: [{ type: 'text', text: 'Original trim-safe message' }],
+        });
+        for (let i = 0; i < 5; i += 1) {
+          await client.notify(acp.methods.client.session.update, {
+            sessionId: childSessionId,
+            update: {
+              sessionUpdate: 'tool_call',
+              toolCallId: `sub-after-${i}`,
+              title: `After step ${i}`,
+              kind: 'read',
+              status: 'completed',
+            },
+          });
+        }
+        await client.notify(acp.methods.client.session.update, {
+          sessionId: childSessionId,
+          update: {
+            sessionUpdate: 'session_message',
+            messageId: 'trim-in',
+            senderMessageId: 'trim-out',
+            senderSessionId: activeSession,
+            recipientSessionId: childSessionId,
+            content: [{ type: 'text', text: 'Patched trim-safe message' }],
+          },
+        });
+        await update(client, {
+          sessionUpdate: 'subagent_update',
+          sessionId: childSessionId,
+          title: null,
+          description: null,
+          state: { state: 'idle' },
+        });
+        await reply(client, 'Subagent patch test finished.');
+        return { stopReason: 'end_turn' };
+      }
+      if (prompt === 'Run background subagent approval') {
+        if (!hasSubagentsCap()) {
+          await reply(client, 'Client did not advertise subagents capability.');
+          return { stopReason: 'end_turn' };
+        }
+        const childSessionId = 'sub-bg-approval';
+        await update(client, {
+          sessionUpdate: 'subagent_update',
+          sessionId: childSessionId,
+          title: 'Background check',
+          state: { state: 'running' },
+        });
+        setTimeout(async () => {
+          try {
+            await client.request(acp.methods.client.session.requestPermission, {
+              sessionId: childSessionId,
+              toolCall: { toolCallId: 'sub-bg-exec', kind: 'execute', title: 'Bash', rawInput: { command: 'npm run verify' } },
+              options: [
+                { optionId: 'once', kind: 'allow_once', name: 'Allow once' },
+                { optionId: 'deny', kind: 'reject_once', name: 'Deny' },
+              ],
+            });
+            await update(client, {
+              sessionUpdate: 'subagent_update',
+              sessionId: childSessionId,
+              state: { state: 'idle' },
+            });
+          } catch {
+            // Connection closed during test teardown.
+          }
+        }, 40);
+        await reply(client, 'Parent done while helper works.');
+        return { stopReason: 'end_turn' };
+      }
+      if (prompt === 'Run failed subagent') {
+        if (!hasSubagentsCap()) {
+          await reply(client, 'Client did not advertise subagents capability.');
+          return { stopReason: 'end_turn' };
+        }
+        const childSessionId = 'sub-failed';
+        await update(client, {
+          sessionUpdate: 'subagent_update',
+          sessionId: childSessionId,
+          title: 'Broken helper',
+          state: { state: 'running' },
+        });
+        // Incoming copy arrives BEFORE outgoing copy, linked via recipientMessageId on outgoing.
+        await client.notify(acp.methods.client.session.update, {
+          sessionId: childSessionId,
+          update: {
+            sessionUpdate: 'session_message',
+            messageId: 'pair-in',
+            senderSessionId: activeSession,
+            recipientSessionId: childSessionId,
+            content: [{ type: 'text', text: 'Incoming first task text' }],
+          },
+        });
+        await update(client, {
+          sessionUpdate: 'session_message',
+          messageId: 'pair-out',
+          recipientMessageId: 'pair-in',
+          senderSessionId: activeSession,
+          recipientSessionId: childSessionId,
+          content: [{ type: 'text', text: 'Incoming first task text' }],
+        });
+        await update(client, {
+          sessionUpdate: 'subagent_update',
+          sessionId: childSessionId,
+          state: { state: 'idle', stopReason: 'error', error: { code: -32603, message: 'Helper crashed cleanly' } },
+        });
+        await reply(client, 'Failed helper reported.');
+        return { stopReason: 'end_turn' };
+      }
+      if (prompt === 'Run stuck subagent') {
+        if (!hasSubagentsCap()) {
+          await reply(client, 'Client did not advertise subagents capability.');
+          return { stopReason: 'end_turn' };
+        }
+        await update(client, {
+          sessionUpdate: 'subagent_update',
+          sessionId: 'sub-stuck',
+          title: 'Long scan',
+          state: { state: 'running' },
+        });
+        await client.notify(acp.methods.client.session.update, {
+          sessionId: 'sub-stuck',
+          update: {
+            sessionUpdate: 'tool_call',
+            toolCallId: 'sub-stuck-tool',
+            title: 'Scanning repo',
+            kind: 'search',
+            status: 'in_progress',
+          },
+        });
+        await reply(client, 'Helper is still running.');
+        return { stopReason: 'end_turn' };
+      }
+      if (prompt === 'Run 51 subagents') {
+        if (!hasSubagentsCap()) {
+          await reply(client, 'Client did not advertise subagents capability.');
+          return { stopReason: 'end_turn' };
+        }
+        for (let i = 0; i < 51; i += 1) {
+          const childSessionId = `sub-evict-${i}`;
+          await update(client, {
+            sessionUpdate: 'subagent_update',
+            sessionId: childSessionId,
+            title: `Helper ${i}`,
+            state: { state: 'running' },
+          });
+          await update(client, {
+            sessionUpdate: 'subagent_update',
+            sessionId: childSessionId,
+            state: { state: 'idle' },
+          });
+        }
+        await reply(client, 'Eviction test done.');
         return { stopReason: 'end_turn' };
       }
       if (prompt === 'Withdraw permission') {

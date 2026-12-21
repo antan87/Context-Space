@@ -54,7 +54,17 @@ export function registerConversationRoutes(
       return c.json({ error: 'Workspace unavailable.' }, 404);
     }
     try {
-      return c.json(await listAgents(c.req.query('refresh') === '1'));
+      const items = await listAgents(c.req.query('refresh') === '1');
+      return c.json(items.map((item) => {
+        if (!isConversationAgent(item.id)) return item;
+        const known = conversations.getKnownAgentConfig(item.id);
+        if (!known?.model && !known?.effort) return item;
+        return {
+          ...item,
+          ...(known.model ? { model: known.model } : {}),
+          ...(known.effort ? { effort: known.effort } : {}),
+        };
+      }));
     } catch {
       return c.json({ error: 'Could not check which agents are installed. Try again.' }, 503);
     }
@@ -107,7 +117,13 @@ export function registerConversationRoutes(
     const body = await c.req.json().catch(() => null);
     const cwd = await resolveWorkspace(c.req.param('id'));
     if (body?.action === 'stop' && typeof body.id === 'string') {
-      if (cwd && typeof body.turnId === 'string') await conversations.stopTurn(cwd, body.id, body.turnId);
+      if (body.participantId !== undefined && (typeof body.participantId !== 'string' || !body.participantId.trim())) {
+        return c.json({ error: 'Invalid participant ID.' }, 400);
+      }
+      if (cwd && typeof body.turnId === 'string') {
+        const participantId = typeof body.participantId === 'string' ? body.participantId : undefined;
+        await conversations.stopTurn(cwd, body.id, body.turnId, participantId);
+      }
       return c.json({});
     }
     if (!cwd) return c.json({ error: 'Workspace unavailable.' }, 404);
@@ -131,8 +147,154 @@ export function registerConversationRoutes(
         return c.json({ id: conversations.start(cwd, body.agent, body.id, resume) }, 202);
       }
       if (typeof body?.id !== 'string') return c.json({ error: 'Choose a conversation.' }, 400);
+      const validRole = (value: unknown): value is 'ordinary' | 'builder' | 'reviewer' | 'architect' =>
+        value === 'ordinary' || value === 'builder' || value === 'reviewer' || value === 'architect';
+      const validContextScope = (value: unknown): value is 'short' | 'all' | 'fresh' =>
+        value === 'short' || value === 'all' || value === 'fresh';
+      const validTalkMode = (value: unknown): value is 'auto' | 'ask' | 'off' =>
+        value === 'auto' || value === 'ask' || value === 'off';
+      const validTurnMode = (value: unknown): value is 'turns' | 'parallel' =>
+        value === 'turns' || value === 'parallel';
+      const validTargetIds = (value: unknown): string[] | undefined => {
+        if (!Array.isArray(value) || value.length === 0 || value.some((item) => typeof item !== 'string' || !item.trim())) return undefined;
+        return value;
+      };
+      const validOptionalParticipantId = (value: unknown): boolean =>
+        value === undefined || (typeof value === 'string' && value.trim() !== '');
+      if (body.action === 'join') {
+        if (!isConversationAgent(body.agent)) {
+          return c.json({ error: 'Invalid conversation agent.' }, 400);
+        }
+        if (body.role !== undefined && !validRole(body.role)) {
+          return c.json({ error: 'Invalid participant role.' }, 400);
+        }
+        if (body.contextScope !== undefined && !validContextScope(body.contextScope)) {
+          return c.json({ error: 'Invalid context scope.' }, 400);
+        }
+        if (body.model !== undefined && (typeof body.model !== 'string' || !body.model.trim())) {
+          return c.json({ error: 'Invalid model.' }, 400);
+        }
+        if (body.effort !== undefined && (typeof body.effort !== 'string' || !body.effort.trim())) {
+          return c.json({ error: 'Invalid effort.' }, 400);
+        }
+        if (body.alias !== undefined && (typeof body.alias !== 'string' || !body.alias.trim())) {
+          return c.json({ error: 'Invalid alias.' }, 400);
+        }
+        if (body.firstMessage !== undefined && (typeof body.firstMessage !== 'string' || body.firstMessage.length > maxMessageLength)) {
+          return c.json({ error: 'Invalid first message.' }, 400);
+        }
+        if (body.reconnectParticipantId !== undefined && (typeof body.reconnectParticipantId !== 'string' || !body.reconnectParticipantId.trim())) {
+          return c.json({ error: 'Invalid reconnect participant ID.' }, 400);
+        }
+        let resume: ConversationResume | undefined;
+        if (body.resume !== undefined) {
+          const sessionId: unknown = body.resume?.sessionId;
+          if (!isValidSessionId(sessionId)) return c.json({ error: 'Invalid session ID.' }, 400);
+          const found = await findSession(cwd, body.agent, sessionId);
+          if (!found) return c.json({ error: 'This session is not one of this workspace\'s sessions for that agent.' }, 400);
+          assertWorkspaceActive(await loadWorkspaceManifest(cwd), 'start assistant sessions');
+          resume = { sessionId, cwd: found.cwd };
+        }
+        const participantId = conversations.joinParticipant(cwd, body.id, {
+          agent: body.agent,
+          ...(body.model !== undefined ? { model: body.model } : {}),
+          ...(body.effort !== undefined ? { effort: body.effort } : {}),
+          ...(body.role !== undefined ? { role: body.role } : {}),
+          ...(body.contextScope !== undefined ? { contextScope: body.contextScope } : {}),
+          ...(body.alias !== undefined ? { alias: body.alias } : {}),
+          ...(body.firstMessage !== undefined ? { firstMessage: body.firstMessage } : {}),
+          ...(body.reconnectParticipantId !== undefined ? { reconnectParticipantId: body.reconnectParticipantId } : {}),
+          ...(resume ? { resume } : {}),
+        });
+        return c.json({ participantId }, 202);
+      }
+      if (body.action === 'remove') {
+        if (typeof body.participantId !== 'string' || !body.participantId.trim()) {
+          return c.json({ error: 'Invalid participant ID.' }, 400);
+        }
+        await conversations.removeParticipant(cwd, body.id, body.participantId);
+        return c.json({});
+      }
+      if (body.action === 'focus') {
+        if (typeof body.participantId !== 'string' || !body.participantId.trim()) {
+          return c.json({ error: 'Invalid participant ID.' }, 400);
+        }
+        conversations.focusParticipant(cwd, body.id, body.participantId);
+        return c.json({});
+      }
+      if (body.action === 'baton') {
+        if (body.participantId !== null && (typeof body.participantId !== 'string' || !body.participantId.trim())) {
+          return c.json({ error: 'Invalid participant ID.' }, 400);
+        }
+        await conversations.transferBaton(cwd, body.id, body.participantId);
+        return c.json({});
+      }
+      if (body.action === 'role') {
+        if (typeof body.participantId !== 'string' || !body.participantId.trim() || !validRole(body.role)) {
+          return c.json({ error: 'Invalid participant ID or role.' }, 400);
+        }
+        conversations.setParticipantRole(cwd, body.id, body.participantId, body.role);
+        return c.json({});
+      }
+      if (body.action === 'room-settings') {
+        if (body.agentTalkMode !== undefined && !validTalkMode(body.agentTalkMode)) {
+          return c.json({ error: 'Invalid agent talk mode.' }, 400);
+        }
+        if (body.turnMode !== undefined && !validTurnMode(body.turnMode)) {
+          return c.json({ error: 'Invalid turn mode.' }, 400);
+        }
+        conversations.setRoomSettings(cwd, body.id, {
+          ...(body.agentTalkMode !== undefined ? { agentTalkMode: body.agentTalkMode } : {}),
+          ...(body.turnMode !== undefined ? { turnMode: body.turnMode } : {}),
+        });
+        return c.json({});
+      }
+      if (body.action === 'turn-order') {
+        const participantIds = validTargetIds(body.participantIds);
+        if (!participantIds) {
+          return c.json({ error: 'Invalid turn order participants.' }, 400);
+        }
+        conversations.setTurnOrder(cwd, body.id, participantIds);
+        return c.json({});
+      }
+      if (body.action === 'switch-turn') {
+        if (typeof body.participantId !== 'string' || !body.participantId.trim()) {
+          return c.json({ error: 'Invalid participant ID.' }, 400);
+        }
+        if (typeof body.expectedSequenceId !== 'string' || !body.expectedSequenceId.trim()) {
+          return c.json({ error: 'Missing expected sequence ID.' }, 400);
+        }
+        if (
+          body.expectedActiveParticipantId !== null
+          && (typeof body.expectedActiveParticipantId !== 'string' || !body.expectedActiveParticipantId.trim())
+        ) {
+          return c.json({ error: 'Invalid expected active participant ID.' }, 400);
+        }
+        if (
+          body.expectedActiveTurnId !== null
+          && (typeof body.expectedActiveTurnId !== 'string' || !body.expectedActiveTurnId.trim())
+        ) {
+          return c.json({ error: 'Invalid expected active turn ID.' }, 400);
+        }
+        await conversations.switchSequenceTurn(cwd, body.id, body.participantId, {
+          sequenceId: body.expectedSequenceId,
+          activeParticipantId: body.expectedActiveParticipantId,
+          activeTurnId: body.expectedActiveTurnId,
+        });
+        return c.json({});
+      }
       if (body.action === 'send' && typeof body.text === 'string' && body.text.trim() && body.text.length <= maxMessageLength) {
-        conversations.send(cwd, body.id, body.text);
+        if (body.targetParticipantIds !== undefined && !validTargetIds(body.targetParticipantIds)) {
+          return c.json({ error: 'Invalid target participants.' }, 400);
+        }
+        if (body.turnMode !== undefined && !validTurnMode(body.turnMode)) {
+          return c.json({ error: 'Invalid turn mode.' }, 400);
+        }
+        const targetParticipantIds = body.targetParticipantIds !== undefined ? validTargetIds(body.targetParticipantIds) : undefined;
+        const turnMode = validTurnMode(body.turnMode) ? body.turnMode : undefined;
+        conversations.send(cwd, body.id, body.text, (targetParticipantIds || turnMode)
+          ? { ...(targetParticipantIds ? { targetParticipantIds } : {}), ...(turnMode ? { turnMode } : {}) }
+          : undefined);
         return c.json({}, 202);
       }
       if (typeof body.action === 'string' && body.action.startsWith('queue')) {
@@ -140,7 +302,17 @@ export function registerConversationRoutes(
         const validId = typeof queuedId === 'string' && /^[\w-]{1,64}$/.test(queuedId);
         const validText = typeof body.text === 'string' && body.text.trim() !== '' && body.text.length <= maxMessageLength;
         if (body.action === 'queue' && validId && validText) {
-          conversations.enqueue(cwd, body.id, queuedId, body.text);
+          if (body.targetParticipantIds !== undefined && !validTargetIds(body.targetParticipantIds)) {
+            return c.json({ error: 'Invalid target participants.' }, 400);
+          }
+          if (body.turnMode !== undefined && !validTurnMode(body.turnMode)) {
+            return c.json({ error: 'Invalid turn mode.' }, 400);
+          }
+          const targetParticipantIds = body.targetParticipantIds !== undefined ? validTargetIds(body.targetParticipantIds) : undefined;
+          const turnMode = validTurnMode(body.turnMode) ? body.turnMode : undefined;
+          conversations.enqueue(cwd, body.id, queuedId, body.text, (targetParticipantIds || turnMode)
+            ? { ...(targetParticipantIds ? { targetParticipantIds } : {}), ...(turnMode ? { turnMode } : {}) }
+            : undefined);
           return c.json({}, 202);
         }
         if (body.action === 'queue-edit' && validId && validText) {
@@ -181,15 +353,35 @@ export function registerConversationRoutes(
         return c.json({});
       }
       if (body.action === 'model' && typeof body.value === 'string') {
-        await conversations.changeModel(cwd, body.id, body.value);
+        if (!validOptionalParticipantId(body.participantId)) return c.json({ error: 'Invalid participant ID.' }, 400);
+        const participantId = typeof body.participantId === 'string' ? body.participantId : undefined;
+        await conversations.changeModel(cwd, body.id, body.value, participantId);
         return c.json({});
       }
       if (body.action === 'effort' && typeof body.value === 'string') {
-        await conversations.changeEffort(cwd, body.id, body.value);
+        if (!validOptionalParticipantId(body.participantId)) return c.json({ error: 'Invalid participant ID.' }, 400);
+        const participantId = typeof body.participantId === 'string' ? body.participantId : undefined;
+        await conversations.changeEffort(cwd, body.id, body.value, participantId);
         return c.json({});
       }
       if (body.action === 'mode' && typeof body.value === 'string') {
-        await conversations.changeMode(cwd, body.id, body.value);
+        if (!validOptionalParticipantId(body.participantId)) return c.json({ error: 'Invalid participant ID.' }, 400);
+        const participantId = typeof body.participantId === 'string' ? body.participantId : undefined;
+        await conversations.changeMode(cwd, body.id, body.value, participantId);
+        return c.json({});
+      }
+      if (body.action === 'hop-decision') {
+        if (typeof body.hopId !== 'string' || !body.hopId.trim() || (body.decision !== 'allow' && body.decision !== 'deny')) {
+          return c.json({ error: 'Invalid hop decision.' }, 400);
+        }
+        conversations.answerAgentHop(cwd, body.id, body.hopId, body.decision);
+        return c.json({});
+      }
+      if (body.action === 'continue-agent-talk') {
+        if (body.extraHops !== undefined && (typeof body.extraHops !== 'number' || !Number.isInteger(body.extraHops) || body.extraHops < 1 || body.extraHops > 10)) {
+          return c.json({ error: 'extraHops must be an integer between 1 and 10.' }, 400);
+        }
+        conversations.continueAgentTalk(cwd, body.id, body.extraHops);
         return c.json({});
       }
       return c.json({ error: 'Invalid conversation action.' }, 400);
@@ -199,6 +391,55 @@ export function registerConversationRoutes(
       if (error instanceof ConversationError) {
         return c.json({ error: error.message, ...(error.field ? { field: error.field } : {}) }, error.status);
       }
+      return c.json({ error: error instanceof Error ? error.message : String(error) }, 502);
+    }
+  });
+
+  // Internal loopback broker routes authenticated strictly by ephemeral participant bearer tokens.
+  const extractBearerToken = (header: string | undefined): string | null => {
+    if (!header || !header.startsWith('Bearer ')) return null;
+    const token = header.slice('Bearer '.length).trim();
+    return token ? token : null;
+  };
+  const internalBase = '/api/internal/conversation-room';
+
+  app.get(`${internalBase}/agents`, (c) => {
+    c.header('Cache-Control', 'no-store');
+    const token = extractBearerToken(c.req.header('authorization'));
+    if (!token) return c.json({ error: 'Missing room bearer token.' }, 401);
+    try {
+      return c.json(conversations.listRoomAgentsForToken(token));
+    } catch (error) {
+      if (error instanceof ConversationError) return c.json({ error: error.message }, error.status);
+      return c.json({ error: error instanceof Error ? error.message : String(error) }, 502);
+    }
+  });
+
+  app.post(`${internalBase}/message`, bodyLimit({ maxSize: 650_000 }), async (c) => {
+    c.header('Cache-Control', 'no-store');
+    const token = extractBearerToken(c.req.header('authorization'));
+    if (!token) return c.json({ error: 'Missing room bearer token.' }, 401);
+    const body = await c.req.json().catch(() => null);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return c.json({ error: 'Invalid JSON request body.' }, 400);
+    }
+    const { to, message, messageId, offerBaton } = body as Record<string, unknown>;
+    if (typeof to !== 'string' || typeof message !== 'string' || typeof messageId !== 'string') {
+      return c.json({ error: 'to, message, and messageId are required strings.' }, 400);
+    }
+    if (offerBaton !== undefined && typeof offerBaton !== 'boolean') {
+      return c.json({ error: 'offerBaton must be a boolean.' }, 400);
+    }
+    try {
+      const result = conversations.dispatchAgentMessageForToken(token, {
+        to,
+        message,
+        messageId,
+        ...(offerBaton !== undefined ? { offerBaton } : {}),
+      });
+      return c.json(result, result.status === 'queued' ? 202 : 200);
+    } catch (error) {
+      if (error instanceof ConversationError) return c.json({ error: error.message }, error.status);
       return c.json({ error: error instanceof Error ? error.message : String(error) }, 502);
     }
   });

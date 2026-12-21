@@ -18,6 +18,8 @@ export interface ConversationPermission {
   unknown: boolean;
   status: 'waiting' | 'allowed' | 'denied' | 'not-run' | 'stopped';
   text?: string;
+  /** Present when requested by a child subagent session; survives parent turn end/cancel. */
+  childSessionId?: string;
 }
 
 const permissionAction: Record<Exclude<ConversationPermission['operation'], 'edit'>, string> = {
@@ -76,6 +78,8 @@ export interface ConversationQuestion {
   answerable: boolean;
   status: 'waiting' | 'answered' | 'skipped' | 'stopped' | 'withdrawn';
   answer?: string;
+  /** Present when requested by a child subagent session; survives parent turn end/cancel. */
+  childSessionId?: string;
 }
 
 export const MAX_QUESTION_PATTERN_LENGTH = 500;
@@ -223,6 +227,8 @@ export interface ChatAgentInfo {
   problem?: string;
   recoveryCommand?: string;
   permissionNote?: string;
+  model?: ConversationModel;
+  effort?: ConversationModel;
 }
 
 export interface ConversationSnapshot {
@@ -248,6 +254,10 @@ export interface ConversationSnapshot {
   limits?: ConversationLimits | null;
   /** Whether this agent reports its usage limits at all (Claude does; Codex and Antigravity do not). */
   limitsReported?: boolean;
+  /** Whether this agent reports subagent child sessions over ACP. */
+  subagentsReported?: boolean;
+  /** Subagent helpers reported by active participants, sorted chronologically. Omitted when empty. */
+  subagents?: ConversationSubagent[];
   /** Messages written while the agent works. They go in order, one per finished turn. */
   queue?: ConversationQueued[];
   /** Stop or a failed turn pauses the queue until the person resumes it. */
@@ -256,6 +266,144 @@ export interface ConversationSnapshot {
   queueHold?: string | null;
   /** MCP servers the agent reported as not working, latest report per server. Absent: none reported. */
   mcpProblems?: ConversationMcpProblem[];
+  /** Multi-agent room metadata and per-entry attribution; entries itself stays backwards-compatible. */
+  room?: ConversationRoomSnapshot;
+}
+
+export type RoomAgentRole = 'ordinary' | 'builder' | 'reviewer' | 'architect';
+export type RoomContextScope = 'short' | 'all' | 'fresh';
+export type RoomAgentTalkMode = 'auto' | 'ask' | 'off';
+export type RoomTurnMode = 'turns' | 'parallel';
+export type RoomBatonEnforcement = 'enforced' | 'asks-first';
+
+export interface RoomParticipantSnapshot {
+  id: string;
+  alias: string;
+  agent: string;
+  agentName: string;
+  status: ConversationSnapshot['status'];
+  role: RoomAgentRole;
+  contextScope: RoomContextScope;
+  model: ConversationModel | null;
+  effort: ConversationModel | null;
+  mode: ConversationModel | null;
+  modeName: string | null;
+  turnId?: string;
+  memoryTokens: number | null;
+  memorySize?: number | null;
+  limits?: ConversationLimits | null;
+  limitsReported?: boolean;
+  subagentsReported?: boolean;
+  subagents?: ConversationSubagent[];
+  commands: ConversationCommand[] | null;
+  mcpProblems?: ConversationMcpProblem[];
+  resume?: { sessionId: string };
+  hasBaton: boolean;
+  batonEnforcement: RoomBatonEnforcement;
+  pendingFirstMessage?: string;
+}
+
+export interface RoomLeftParticipant {
+  id: string;
+  alias: string;
+  agent: string;
+  agentName: string;
+  role: RoomAgentRole;
+  leftAt: number;
+}
+
+export interface RoomEntryMeta {
+  entryId: string;
+  participantId?: string;
+  authorLabel: string;
+  authorHarness?: string;
+  authorModelLabel?: string;
+  authorRole?: RoomAgentRole;
+  targetLabel?: string;
+  turnModeLabel?: 'single' | 'turns' | 'parallel' | 'agent-to-agent';
+  createdAt: number;
+}
+
+export interface RoomExchangeState {
+  exchangeId: string;
+  hopsUsed: number;
+  hopLimit: number;
+  paused: boolean;
+}
+
+export interface PendingAgentHop {
+  hopId: string;
+  exchangeId: string;
+  fromParticipantId: string;
+  fromLabel: string;
+  toParticipantId: string;
+  toLabel: string;
+  message: string;
+  offerBaton?: boolean;
+  reason?: 'ask' | 'hop-limit';
+  status: 'waiting' | 'allowed' | 'denied' | 'cancelled';
+  /** True once the authorized delivery actually started a turn (so un-delivered allowed hops recover on restart). */
+  delivered?: boolean;
+}
+
+export interface RoomAgentSummary {
+  id: string;
+  alias: string;
+  agent: string;
+  agentName: string;
+  status: ConversationSnapshot['status'];
+  role: RoomAgentRole;
+  contextScope: RoomContextScope;
+  model: string | null;
+  effort: string | null;
+  hasBaton: boolean;
+  batonEnforcement: RoomBatonEnforcement;
+  memoryTokens: number | null;
+  memorySize: number | null;
+  limitsReported: boolean;
+  limits: ConversationLimits | null;
+}
+
+export interface RoomAgentsListing {
+  roomId: string;
+  agentTalkMode: RoomAgentTalkMode;
+  turnMode: RoomTurnMode;
+  writerParticipantId: string | null;
+  callerParticipantId: string;
+  callerHasBaton: boolean;
+  activeExchange: RoomExchangeState | null;
+  agents: RoomAgentSummary[];
+  leftAgents: RoomLeftParticipant[];
+}
+
+export interface AgentMessageDispatchResult {
+  status: 'queued' | 'awaiting_approval' | 'paused' | 'blocked';
+  exchangeId?: string;
+  hop?: number;
+  hopsRemaining?: number;
+  recipients?: { id: string; alias: string }[];
+  hopIds?: string[];
+  reason?: string;
+}
+
+export interface ConversationRoomSnapshot {
+  participants: RoomParticipantSnapshot[];
+  leftParticipants: RoomLeftParticipant[];
+  focusedParticipantId: string | null;
+  writerParticipantId: string | null;
+  agentTalkMode: RoomAgentTalkMode;
+  turnMode: RoomTurnMode;
+  turnOrder?: string[];
+  turnSequence?: {
+    sequenceId: string;
+    activeParticipantId: string | null;
+    activeTurnId: string | null;
+    remainingParticipantIds: string[];
+  } | null;
+  activeExchange: RoomExchangeState | null;
+  pendingHops: PendingAgentHop[];
+  /** Parallel 1:1 attribution array indexed by ConversationSnapshot.entries position. */
+  entryMeta: RoomEntryMeta[];
 }
 
 /** An MCP server the agent says it could not start or that needs a sign-in. A configured server alone proves nothing. */
@@ -271,6 +419,8 @@ export interface ConversationMcpProblem {
 export interface ConversationQueued {
   id: string;
   text: string;
+  targetParticipantIds?: string[];
+  turnMode?: RoomTurnMode;
 }
 
 export type ConversationLimitStatus = 'ok' | 'warning' | 'reached';
@@ -290,4 +440,38 @@ export interface ConversationLimits {
   status: ConversationLimitStatus;
   resetsAt: number | null;
   windows: ConversationLimitWindow[];
+}
+
+export type ConversationSubagentStatus = 'running' | 'idle' | 'needs-input' | 'done' | 'failed' | 'stopped' | 'unknown';
+
+export type ConversationSubagentTraceEntry =
+  | { kind: 'task' | 'agent' | 'thought' | 'finding'; text: string; createdAt: number }
+  | {
+    kind: 'activity';
+    id: string;
+    title: string;
+    status: ConversationActivity['status'];
+    paths: string[];
+    tool?: string;
+    createdAt: number;
+  };
+
+export interface ConversationSubagent {
+  sessionId: string;
+  parentSessionId: string;
+  participantId: string;
+  participantLabel: string;
+  participantHarness: string;
+  anchorEntryIndex: number;
+  title: string;
+  description?: string;
+  status: ConversationSubagentStatus;
+  latestAction?: string;
+  finding?: string;
+  startedAt: number;
+  updatedAt: number;
+  endedAt?: number;
+  error?: string;
+  trace: ConversationSubagentTraceEntry[];
+  truncated?: boolean;
 }

@@ -53,6 +53,8 @@ export interface ChatHarness {
   explainError?(error: unknown, operation: string): Failure | undefined;
   /** Reads the account's usage limits from a usage update's `_meta`. Absent when the agent never reports them. */
   readLimits?(meta: Record<string, unknown>): ConversationLimits | undefined;
+  /** Whether the agent reports subagent child sessions over ACP. Absent/false means not reported. */
+  subagentsReported?: boolean;
   /** MCP servers a message's `_meta` reports as not working (Claude: `claudeCode.kind = "mcpServerStatus"`). */
   readMcpStatus?(meta: Record<string, unknown>): { servers: string[]; status: string } | undefined;
   quotaReply?(completeReply: string): string | undefined;

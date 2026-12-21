@@ -318,7 +318,7 @@ describe.each(Object.keys(CHAT_HARNESSES).filter(isConversationAgent))('%s ACP c
       await start();
       conversations.send(cwd, id, 'Wait here');
       conversations.enqueue(cwd, id, 'q1', 'Not sent yet');
-      const live = (conversations as unknown as { sessions: Map<string, { adapter?: AcpCliAdapter }> }).sessions.get(cwd)!.adapter!;
+      const live = [...(conversations as unknown as { rooms: Map<string, { participants: Map<string, { adapter?: AcpCliAdapter }> }> }).rooms.get(cwd)!.participants.values()][0]!.adapter!;
       live.emit('connection_error', new Error('Gone.'));
       await vi.waitFor(() => expect(view().status).toBe('ended'));
       expect(view().queue).toEqual([{ id: 'q1', text: 'Not sent yet' }]);

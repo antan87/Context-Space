@@ -19,10 +19,11 @@ export const REGISTERED_SERVER_NAMES = [
   MCP_SERVER_NAME, LEGACY_MCP_SERVER_NAME, MCP_ADAPTER_SERVER_NAME, LEGACY_MCP_ADAPTER_SERVER_NAME,
 ];
 
-export function getAcpMcpServer(workspacePath: string, role: AgentRole): McpServer {
+export function getAcpMcpServer(workspacePath: string, role: AgentRole, extraEnv?: Record<string, string>): McpServer {
   const env = {
     ...customHomeEnv(),
     ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
+    ...(extraEnv ?? {}),
     [MCP_ROLE_CEILING_ENV]: role,
   };
   return {

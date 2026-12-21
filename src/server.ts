@@ -5126,6 +5126,7 @@ export function startServer(
 ): Promise<{ port: number; server: http.Server }> {
   return new Promise((resolve, reject) => {
     const server = serve({ fetch: app.fetch, port, hostname: '127.0.0.1' }, (info) => {
+      conversations.setRoomBrokerUrl(`http://127.0.0.1:${info.port}/api/internal/conversation-room`);
       // The dashboard server doubles as the host for recurring workspace
       // jobs (nexusflow schedule ...); jobs are re-read from disk each tick.
       startScheduler({ log: (message) => console.log(`[scheduler] ${message}`) });
@@ -5140,6 +5141,7 @@ export function startServer(
     process.on('SIGTERM', stopSessions);
     process.on('SIGINT', stopSessions);
     server.once('close', () => {
+      conversations.setRoomBrokerUrl(null);
       process.removeListener('SIGTERM', stopSessions);
       process.removeListener('SIGINT', stopSessions);
     });

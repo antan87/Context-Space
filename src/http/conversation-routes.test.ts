@@ -512,3 +512,65 @@ describe('resuming a past session from the start route', () => {
     expect(conversations.get(cwd)).toBeNull();
   });
 });
+
+describe('multi-agent room routes', () => {
+  it('validates and executes join, focus, role, room-settings, baton, and remove actions', async () => {
+    const id = await start('claude');
+    expect((await post({ action: 'join', id, agent: 'invented' })).status).toBe(400);
+    expect((await post({ action: 'join', id, agent: 'codex', role: 'invalid' })).status).toBe(400);
+    expect((await post({ action: 'join', id, agent: 'codex', contextScope: 'huge' })).status).toBe(400);
+
+    const joinResponse = await post({
+      action: 'join',
+      id,
+      agent: 'codex',
+      role: 'reviewer',
+      contextScope: 'short',
+    });
+    expect(joinResponse.status).toBe(202);
+    const { participantId: codexId } = await joinResponse.json() as { participantId: string };
+    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === codexId)?.status).toBe('ready'), { timeout: 5_000 });
+
+    expect((await post({ action: 'focus', id, participantId: codexId })).status).toBe(200);
+    expect(conversations.get(cwd)?.room?.focusedParticipantId).toBe(codexId);
+
+    expect((await post({ action: 'role', id, participantId: codexId, role: 'architect' })).status).toBe(200);
+    expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === codexId)?.role).toBe('architect');
+
+    expect((await post({ action: 'room-settings', id, agentTalkMode: 'ask', turnMode: 'parallel' })).status).toBe(200);
+    expect(conversations.get(cwd)?.room).toMatchObject({ agentTalkMode: 'ask', turnMode: 'parallel' });
+
+    // Non-writer cannot switch to a writable mode over HTTP.
+    expect((await post({ action: 'mode', id, participantId: codexId, value: 'workspace-write' })).status).toBe(409);
+
+    expect((await post({ action: 'baton', id, participantId: codexId })).status).toBe(200);
+    expect(conversations.get(cwd)?.room?.writerParticipantId).toBe(codexId);
+
+    expect((await post({ action: 'remove', id, participantId: codexId })).status).toBe(200);
+    expect(conversations.get(cwd)?.room?.writerParticipantId).toBeNull();
+    expect(conversations.get(cwd)?.room?.participants.some((p) => p.id === codexId)).toBe(false);
+    expect(conversations.get(cwd)?.room?.leftParticipants.some((p) => p.id === codexId)).toBe(true);
+  });
+
+  it('rejects empty targetParticipantIds and invalid optional participantId with 400 and forwards queue targeting', async () => {
+    const id = await start('claude');
+    expect((await post({ action: 'send', id, text: 'hi', targetParticipantIds: [] })).status).toBe(400);
+    expect((await post({ action: 'queue', id, queuedId: 'q1', text: 'hi', targetParticipantIds: [] })).status).toBe(400);
+    expect((await post({ action: 'model', id, value: 'default', participantId: '' })).status).toBe(400);
+    expect((await post({ action: 'effort', id, value: 'medium', participantId: '   ' })).status).toBe(400);
+    expect((await post({ action: 'mode', id, value: 'default', participantId: 123 })).status).toBe(400);
+    expect((await post({ action: 'stop', id, turnId: 't1', participantId: '' })).status).toBe(400);
+    expect((await post({ action: 'join', id, agent: 'codex', reconnectParticipantId: '' })).status).toBe(400);
+    expect((await post({ action: 'remove', id, participantId: '   ' })).status).toBe(400);
+    expect((await post({ action: 'focus', id, participantId: '   ' })).status).toBe(400);
+    expect((await post({ action: 'role', id, participantId: '   ', role: 'reviewer' })).status).toBe(400);
+    expect((await post({ action: 'baton', id, participantId: '' })).status).toBe(400);
+
+    const claudeId = conversations.get(cwd)!.room!.participants[0]!.id;
+    expect((await post({ action: 'switch-turn', id, participantId: claudeId })).status).toBe(400);
+    expect((await post({ action: 'switch-turn', id, participantId: claudeId, expectedSequenceId: 's1' })).status).toBe(400);
+    expect((await post({ action: 'switch-turn', id, participantId: claudeId, expectedSequenceId: 's1', expectedActiveParticipantId: null })).status).toBe(400);
+    expect((await post({ action: 'switch-turn', id, participantId: claudeId, expectedSequenceId: '', expectedActiveParticipantId: null, expectedActiveTurnId: null })).status).toBe(400);
+    expect((await post({ action: 'queue', id, queuedId: 'q-ok', text: 'Wait here', targetParticipantIds: [claudeId], turnMode: 'turns' })).status).toBe(202);
+  });
+});

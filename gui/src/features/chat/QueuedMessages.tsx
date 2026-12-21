@@ -9,6 +9,8 @@ interface Props {
   hold: string | null;
   /** A turn is running, so Send now has to stop it first. */
   working: boolean;
+  /** Names of currently working agents in a multi-agent room. */
+  workingNames?: readonly string[];
   /** The conversation ended: what waits can only go back to the message box. */
   ended: boolean;
   disabled: boolean;
@@ -21,7 +23,7 @@ interface Props {
  * Messages written while the agent works. They go in order after each turn. Editing one or
  * confirming Send now holds the queue, so nothing is sent while someone is still deciding.
  */
-export function QueuedMessages({ queue, paused, hold, working, ended, disabled, act, keep }: Props) {
+export function QueuedMessages({ queue, paused, hold, working, workingNames, ended, disabled, act, keep }: Props) {
   const [editing, setEditing] = useState<string | null>(null);
   const [revision, setRevision] = useState('');
   const [confirming, setConfirming] = useState<string | null>(null);
@@ -86,7 +88,13 @@ export function QueuedMessages({ queue, paused, hold, working, ended, disabled, 
                 <span className="min-w-0 flex-[1_1_11em] whitespace-pre-wrap break-words">{item.text}</span>
                 {confirming === item.id ? (
                   <span className="flex basis-full flex-wrap items-center justify-end gap-1">
-                    <strong className="mr-auto text-xs font-medium">{working ? 'Stop this turn and send this instead?' : 'Turn finished. Send this first?'}</strong>
+                    <strong className="mr-auto text-xs font-medium">
+                      {working
+                        ? workingNames && workingNames.length > 0
+                          ? `Stop ${workingNames.join(', ')} and send this instead?`
+                          : 'Stop this turn and send this instead?'
+                        : 'Turn finished. Send this first?'}
+                    </strong>
                     <Button type="button" size="sm" variant="ghost" onClick={release}>Cancel</Button>
                     <Button type="button" size="sm" autoFocus disabled={disabled}
                       onClick={() => act({ action: 'queue-now', queuedId: item.id }, () => setConfirming(null))}>
