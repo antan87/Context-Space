@@ -41,7 +41,7 @@ vi.mock('./merge-detection.js', async (original) => ({
 }));
 vi.mock('./whats-new.js', () => ({
   resolveRepoBranchContext: async () => ({
-    branch: 'feat/x', remoteName: 'origin', remoteRepo: branch.kind ? 'o/r' : null, remoteKind: branch.kind,
+    branch: 'feat/x', remoteName: 'origin', remoteRepo: branch.kind === 'azure' ? 'org/project/repo' : branch.kind ? 'o/r' : null, remoteKind: branch.kind,
     ...(branch.kind === 'azure' ? { parsedRemote: { kind: 'azure', host: 'dev.azure.com', owner: 'org', project: 'project', repo: 'repo' } } : {}),
     sortedPrs: branch.prs, prsPending: branch.pending, prsStale: false, hasCached: false, base: 'main',
     ...(branch.seenAt !== undefined ? { prsSeenAt: branch.seenAt } : {}),
@@ -216,5 +216,30 @@ describe('listPullRequests', () => {
     branch.kind = 'gitlab';
     gh.installed = false;
     expect((await listPullRequests('/ws')).notes).toEqual([{ repo: 'NexusFlow', note: 'Only GitHub pull requests show here for now.' }]);
+  });
+
+  it('reuses the workspace guards for Azure DevOps merge and editable flag', async () => {
+    branch.kind = 'azure';
+    const shown = { hostRepo: 'org/project/repo', base: 'main', headSha: 'a'.repeat(40) };
+    const detailSpy = vi.spyOn(azureClient, 'detail').mockImplementation(async (_r, _repo, _cwd, _n, _at, _rn, _mayFetch, editable) => ({ editable } as never));
+    const mergeSpy = vi.spyOn(azureClient, 'merge').mockImplementation(async (_r, _cwd, _n, _b, _h, _s, beforeMerge) => {
+      await beforeMerge();
+      return { merged: true };
+    });
+    try {
+      feature.mode = 'worktree';
+      expect((await readPullRequest('/ws', 'NexusFlow', 42)).editable).toBe(true);
+      feature.mode = 'in-place';
+      expect((await readPullRequest('/ws', 'NexusFlow', 42)).editable).toBe(false);
+      await expect(mergePullRequest('/ws', 'NexusFlow', 42, shown, 'merge')).rejects.toThrow('read-only reference');
+      expect(mergeSpy).not.toHaveBeenCalled();
+
+      // Archived while Azure is being asked: stopped by the shared recheck callback before PATCH.
+      feature.mode = 'worktree';
+      feature.changeAfterReads = 1;
+      feature.change = 'archived';
+      await expect(mergePullRequest('/ws', 'NexusFlow', 42, shown, 'merge')).rejects.toThrow('This work is archived');
+      expect(mergeSpy).toHaveBeenCalledOnce();
+    } finally { detailSpy.mockRestore(); mergeSpy.mockRestore(); }
   });
 });

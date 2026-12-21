@@ -151,7 +151,9 @@ export function ChatPullRequestCard({
   if (!matched) return null;
 
   if (matched.kind === 'thread') {
-    const location = `${fileName(matched.thread.path)}${matched.thread.line !== null ? ` ${matched.thread.side === 'LEFT' ? 'old line' : 'line'} ${matched.thread.line}` : ''}`;
+    const location = matched.thread.path
+      ? `${fileName(matched.thread.path)}${matched.thread.line !== null ? ` ${matched.thread.side === 'LEFT' ? 'old line' : 'line'} ${matched.thread.line}` : ''}`
+      : null;
     const headline = firstCommentLine(matched.comment.body);
     return (
       <div
@@ -161,13 +163,17 @@ export function ChatPullRequestCard({
         <div className="flex items-center gap-1.5">
           <span className="shrink-0 font-medium text-foreground">{matched.comment.author}</span>
           <span className="text-muted-foreground" aria-hidden="true">·</span>
-          <span className="min-w-0 flex-1 truncate font-mono text-muted-foreground" title={matched.thread.path}>
-            {location}
-          </span>
+          {location ? (
+            <span className="min-w-0 flex-1 truncate font-mono text-muted-foreground" title={matched.thread.path}>
+              {location}
+            </span>
+          ) : (
+            <span className="min-w-0 flex-1 truncate text-muted-foreground">#{pr.number}</span>
+          )}
           <IconButton
-            label={`Show comment on ${location}`}
+            label={location ? `Show comment on ${location}` : `Show comment by ${matched.comment.author}`}
             icon={<PanelRightOpen />}
-            onClick={() => onShow({ repo: pr.repo, number: pr.number, comment: matched.comment.url })}
+            onClick={() => onShow({ repo: pr.repo, number: pr.number, ...(!location ? { tab: 'comments' } : {}), comment: matched.comment.url })}
           />
         </div>
         {headline && (

@@ -380,8 +380,8 @@ test.describe('Azure DevOps pull requests', () => {
     })),
     checks: [{ group: 'Policies', name: 'Required review', state: 'failure' }, { group: 'Build', name: 'CI', state: 'pending' }],
   };
-  test('shows Azure code, resolution and checks without merging', async ({ page }) => {
-    await mockPullRequests(page, { ...listed, pullRequests: [{ ...listed.pullRequests[0], host: 'azure', url }] }, azure);
+  test('shows Azure code, resolution and checks, and hides Merge now for a read-only reference', async ({ page }) => {
+    await mockPullRequests(page, { ...listed, pullRequests: [{ ...listed.pullRequests[0], host: 'azure', url }] }, { ...azure, editable: false });
     await page.goto('/#/workspaces/alpha/chat');
     await openPlace(page, 'Pull requests');
     await expect(panel(page)).toContainText('Azure DevOps #562');
@@ -394,11 +394,65 @@ test.describe('Azure DevOps pull requests', () => {
     await expect(panel(page).getByRole('region', { name: 'Policies' })).toContainText('Required review');
     await expect(panel(page).getByRole('region', { name: 'Policies' }).getByLabel('Failed')).toBeVisible();
     await panel(page).getByRole('tab', { name: /Code/ }).click();
+  });
+
+  test('Merge now on an Azure PR confirms, merges, and reads the list again', async ({ page }) => {
+    const posts: unknown[] = [];
+    let listReads = 0;
+    let merged = false;
+    const azureEditable = {
+      ...azure,
+      editable: true,
+      mergeState: 'CLEAN',
+      reviewDecision: 'APPROVED',
+      mergeMethod: 'squash',
+      checks: [{ group: 'Policies', name: 'Required review', state: 'success' }],
+    };
+    const azureListed = { ...listed, pullRequests: [{ ...listed.pullRequests[0], host: 'azure', url }] };
+    await page.route(LIST, (route) => {
+      listReads += 1;
+      return route.fulfill({ json: merged ? { ...azureListed, pullRequests: [{ ...azureListed.pullRequests[0], state: 'MERGED' }] } : azureListed });
+    });
+    await page.route('**/api/workspace/alpha/pull-requests/NexusFlow/562', (route) =>
+      route.fulfill({ json: merged ? { ...azureEditable, state: 'MERGED', mergedAt: new Date().toISOString() } : azureEditable }),
+    );
+    await page.route('**/api/workspace/alpha/pull-requests/NexusFlow/562/merge', (route) => {
+      posts.push(route.request().postDataJSON());
+      merged = true;
+      return route.fulfill({ json: { merged: true } });
+    });
+
+    await page.goto('/#/workspaces/alpha/pulls');
+    const status = page.getByTestId('pull-request-status');
+    await status.getByRole('button', { name: 'Merge #562 into main' }).click();
+    await expect(status).toContainText('Merge #562 into main?');
+    await expect(status.getByRole('button', { name: 'Yes, merge #562 into main' })).toBeFocused();
     if (process.env.AZURE_PR_PICTURES) {
-      await page.screenshot({path: process.env.AZURE_PR_PICTURES + '/azure-light.png'});
+      await page.screenshot({ path: process.env.AZURE_PR_PICTURES + '/azure-merge-confirm-light.png' });
       await page.evaluate(() => document.documentElement.classList.add('dark'));
-      await page.screenshot({path: process.env.AZURE_PR_PICTURES + '/azure-dark.png'});
+      await page.screenshot({ path: process.env.AZURE_PR_PICTURES + '/azure-merge-confirm-dark.png' });
+      await page.evaluate(() => document.documentElement.classList.remove('dark'));
     }
+    const listBefore = listReads;
+    await status.getByRole('button', { name: 'Yes, merge #562 into main' }).click();
+    await expect(status).toHaveText('Merged now');
+    expect(posts).toEqual([{ headSha: 'abc', method: 'squash', base: 'main', hostRepo: 'org/project/repo' }]);
+    await expect.poll(() => listReads).toBeGreaterThan(listBefore);
+  });
+
+  test('a refused Azure merge shows Azure’s reason', async ({ page }) => {
+    const azureEditable = { ...azure, editable: true };
+    const azureListed = { ...listed, pullRequests: [{ ...listed.pullRequests[0], host: 'azure', url }] };
+    await mockPullRequests(page, azureListed, azureEditable);
+    await page.route('**/api/workspace/alpha/pull-requests/NexusFlow/562/merge', (route) =>
+      route.fulfill({ status: 502, json: { error: 'Azure DevOps did not merge #562: a branch policy rejected it.' } }),
+    );
+
+    await page.goto('/#/workspaces/alpha/pulls');
+    const status = page.getByTestId('pull-request-status');
+    await status.getByRole('button', { name: 'Merge #562 into main' }).click();
+    await status.getByRole('button', { name: 'Yes, merge #562 into main' }).click();
+    await expect(status.getByRole('alert')).toContainText('Azure DevOps did not merge #562: a branch policy rejected it.');
   });
   test('shows Azure sign-in note', async ({ page }) => {
     await mockPullRequests(page, { pullRequests: [], pending: false, hosts: ['azure'], notes: [{ repo: 'NexusFlow', note: 'Sign in to Azure DevOps to see its pull requests: run az login, or set AZURE_DEVOPS_EXT_PAT.' }] });

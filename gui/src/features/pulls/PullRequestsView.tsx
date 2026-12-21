@@ -337,7 +337,7 @@ function Status({ workspaceId, pr, counts, open, canMerge }: { workspaceId: stri
         pr.reviewDecision === 'CHANGES_REQUESTED' ? 'Changes requested' : pr.reviewDecision === 'APPROVED' ? 'Approved' : 'Review required',
         pr.mergeState === 'BLOCKED' ? 'Blocked by policy' : 'Policies clear',
       ].filter(Boolean).join(' · ')}</span>}
-      {canMerge && pr.host !== 'azure' && pr.editable !== false && <MergeNow pr={pr} merge={merge} problem={mergeProblem} />}
+      {canMerge && pr.editable !== false && <MergeNow pr={pr} merge={merge} problem={mergeProblem} />}
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
+import * as azure from './azure-devops.js';
 import { AzureClient, azureUrls, mapList, mapDetail, azureClient, readAzureList, AZURE_DEVOPS_RESOURCE } from './azure-devops.js';
 import { PullRequestViewError } from '../pull-request-view.js';
 import { parseRemoteUrl } from '../../utils/pr.js';
@@ -177,5 +178,277 @@ describe('Azure DevOps', () => {
       // An outage keeps what was read.
       expect((await readAzureList(repo, remote, 'feature', { waitMs: 100, refresh: true })).items).toHaveLength(1);
     } finally { spy.mockRestore(); }
+  });
+
+  it('says a server error during the merge is an outage, and still asks Azure afterwards', async () => {
+    const shown = { hostRepo: 'org/project/repo', base: 'main', headSha: pr.lastMergeSourceCommit.commitId };
+    const live = { ...pr, status: 'active', isDraft: false, sourceRefName: 'refs/heads/feature', targetRefName: 'refs/heads/main', mergeStatus: 'succeeded' };
+    let gets = 0;
+    const request = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+      if (init?.method === 'PATCH') return new Response('<html>busy</html>', { status: 503, headers: { 'content-type': 'text/html' } });
+      if (String(url).includes('/policy/configurations')) return Response.json({ value: [] });
+      gets += 1;
+      return Response.json(live);
+    });
+    const client = new AzureClient(request, vi.fn(), { AZURE_DEVOPS_EXT_PAT: 'pat' }, { sleep: async () => {}, pollTimeoutMs: 0 });
+    await expect(client.merge(remote, cwd, 42, 'feature', 'org/project/repo', shown, async () => {}, 'merge')).rejects.toThrow('did not answer');
+    expect(gets).toBeGreaterThan(1);
+  });
+
+  it('refuses a merge whose merge rule changed since the confirmation', async () => {
+    const shown = { hostRepo: 'org/project/repo', base: 'main', headSha: pr.lastMergeSourceCommit.commitId };
+    const live = { ...pr, status: 'active', isDraft: false, sourceRefName: 'refs/heads/feature', targetRefName: 'refs/heads/main' };
+    const squashOnly = { value: [{ isEnabled: true, type: { id: 'fa4e907d-c16b-4a4c-9dfa-4916e5d171ab' }, settings: { allowSquash: true, allowNoFastForward: false, scope: [{ refName: 'refs/heads/main', matchKind: 'exact' }] } }] };
+    const request = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+      if (init?.method === 'PATCH') throw new Error('must not merge');
+      return Response.json(String(url).includes('/policy/configurations') ? squashOnly : live);
+    });
+    const before = vi.fn(async () => {});
+    await expect(new AzureClient(request, vi.fn(), { AZURE_DEVOPS_EXT_PAT: 'pat' }).merge(remote, cwd, 42, 'feature', 'org/project/repo', shown, before, 'merge'))
+      .rejects.toThrow(/merge rule changed/);
+    expect(before).not.toHaveBeenCalled();
+  });
+
+  describe('merge strategy choice', () => {
+    const configs = fixture('policy-configurations').value;
+
+    it('defaults to noFastForward when no enabled matching policy applies', () => {
+      expect(azure.chooseAzureMergeStrategy([], 'repo-id', 'refs/heads/main')).toBe('noFastForward');
+      expect(azure.chooseAzureMergeStrategy(configs, 'other-repo', 'refs/heads/main')).toBe('noFastForward');
+      expect(azure.chooseAzureMergeStrategy(configs, 'repo-id', 'refs/heads/develop')).toBe('noFastForward');
+      expect(azure.azureStrategyToMethod('noFastForward')).toBe('merge');
+    });
+
+    it('picks squash when a matching policy allows only squash, and maps to squash', () => {
+      expect(azure.chooseAzureMergeStrategy(configs, 'repo-id', 'refs/heads/main')).toBe('squash');
+      expect(azure.azureStrategyToMethod('squash')).toBe('squash');
+    });
+
+    it('picks rebaseMerge when a matching prefix policy allows only rebaseMerge, and maps to rebase', () => {
+      expect(azure.chooseAzureMergeStrategy(configs, 'repo-id', 'refs/heads/release/2.0')).toBe('rebaseMerge');
+      expect(azure.azureStrategyToMethod('rebaseMerge')).toBe('rebase');
+      expect(azure.azureStrategyToMethod('rebase')).toBe('rebase');
+    });
+
+    it('prefers noFastForward, then squash, then rebase, then rebaseMerge across intersecting policies', () => {
+      const policy = (settings: Record<string, unknown>) => ({
+        isEnabled: true,
+        type: { id: 'fa4e907d-c16b-4a4c-9dfa-4916e5d171ab' },
+        settings: { ...settings, scope: [{ repositoryId: null, refName: 'refs/heads/main', matchKind: 'Exact' }] },
+      });
+      expect(azure.chooseAzureMergeStrategy([policy({ allowSquash: true, allowRebase: true })], 'repo-id', 'refs/heads/main')).toBe('squash');
+      expect(azure.chooseAzureMergeStrategy([policy({ allowRebase: true, allowRebaseMerge: true })], 'repo-id', 'refs/heads/main')).toBe('rebase');
+      expect(azure.chooseAzureMergeStrategy([
+        policy({ allowNoFastForward: true, allowSquash: true }),
+        policy({ allowSquash: true, allowRebase: true }),
+      ], 'repo-id', 'refs/heads/main')).toBe('squash');
+      expect(azure.chooseAzureMergeStrategy([policy({ useSquashMerge: true })], 'repo-id', 'refs/heads/main')).toBe('squash');
+      expect(azure.chooseAzureMergeStrategy([policy({ useSquashMerge: false })], 'repo-id', 'refs/heads/main')).toBe('noFastForward');
+    });
+
+    it('reads policy configurations and editable flag in detail()', async () => {
+      const runner = vi.fn().mockResolvedValue(null);
+      const request = vi.fn<typeof fetch>().mockImplementation(async url => {
+        const path = String(url).split('?')[0];
+        const name = path.endsWith('/threads') ? 'threads' : path.endsWith('/evaluations') ? 'policies' : path.endsWith('/statuses') ? 'statuses' : path.endsWith('/iterations') ? 'iterations' : path.endsWith('/changes') ? 'changes' : path.endsWith('/configurations') ? 'policy-configurations' : 'pr';
+        return Response.json(fixture(name));
+      });
+      const detail = await new AzureClient(request, runner, { AZURE_DEVOPS_EXT_PAT: 'pat' }).detail(remote, 'repo', cwd, 42, now, 'origin', async () => true, true);
+      expect(detail.mergeMethod).toBe('squash');
+      expect(detail.editable).toBe(true);
+    });
+
+    it('resolves repository defaultBranch lazily when a cross-repo DefaultBranch merge strategy policy applies', async () => {
+      const defaultBranchPolicy = {
+        value: [{
+          id: 9,
+          isEnabled: true,
+          isBlocking: true,
+          isDeleted: false,
+          type: { id: 'fa4e907d-c16b-4a4c-9dfa-4916e5d171ab' },
+          settings: {
+            allowNoFastForward: false,
+            allowSquash: true,
+            allowRebase: false,
+            allowRebaseMerge: false,
+            scope: [{ repositoryId: null, refName: null, matchKind: 'DefaultBranch' }],
+          },
+        }],
+      };
+      const runner = vi.fn().mockResolvedValue(null);
+      const headSha = 'a'.repeat(40);
+      const activePrNoDefault = { ...pr, status: 'active', isDraft: false, mergeStatus: 'succeeded', sourceRefName: 'refs/heads/feature', targetRefName: 'refs/heads/main', lastMergeSourceCommit: { commitId: headSha } };
+      let patchBody: Record<string, unknown> | null = null;
+      let mergeGets = 0;
+      const request = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+        const path = String(url).split('?')[0];
+        if (init?.method === 'PATCH') {
+          patchBody = JSON.parse(String(init.body));
+          return Response.json(fixture('pr-updated'));
+        }
+        if (path.endsWith('/configurations')) return Response.json(defaultBranchPolicy);
+        if (path.endsWith('/_apis/git/repositories/repo')) return Response.json({ id: 'repo-id', defaultBranch: 'refs/heads/main' });
+        if (path.endsWith('/threads')) return Response.json(fixture('threads'));
+        if (path.endsWith('/evaluations')) return Response.json(fixture('policies'));
+        if (path.endsWith('/statuses')) return Response.json(fixture('statuses'));
+        if (path.endsWith('/iterations')) return Response.json(fixture('iterations'));
+        if (path.endsWith('/changes')) return Response.json(fixture('changes'));
+        mergeGets++;
+        return Response.json(mergeGets > 2 ? fixture('pr-updated') : activePrNoDefault);
+      });
+      const client = new AzureClient(request, runner, { AZURE_DEVOPS_EXT_PAT: 'pat' });
+      const detail = await client.detail(remote, 'repo', cwd, 42, now, 'origin', async () => true, true);
+      expect(detail.mergeMethod).toBe('squash');
+      await client.merge(remote, cwd, 42, 'feature', 'org/project/repo', { hostRepo: 'org/project/repo', base: 'main', headSha }, async () => {});
+      expect(patchBody).toMatchObject({ completionOptions: { mergeStrategy: 'squash', deleteSourceBranch: false } });
+    });
+  });
+
+  describe('merge before/after checks and PATCH execution', () => {
+    const headSha = 'a'.repeat(40);
+    const shown = { hostRepo: 'org/project/repo', base: 'main', headSha };
+    const activePr = { ...pr, status: 'active', isDraft: false, mergeStatus: 'succeeded', sourceRefName: 'refs/heads/feature', targetRefName: 'refs/heads/main', lastMergeSourceCommit: { commitId: headSha } };
+    const updatedPr = fixture('pr-updated');
+
+    it('refuses completed, abandoned, draft, new head, retargeted, another branch, and another remote before merging', () => {
+      expect(azure.azureMergeRefusal(42, 'feature', 'org/project/repo', shown, activePr)).toBeNull();
+      expect(azure.azureMergeRefusal(42, 'feature', 'ORG/Project/REPO', shown, activePr)).toBeNull();
+      expect(azure.azureMergeRefusal(42, 'feature', 'org/project/repo', shown, { ...activePr, status: 'completed' })).toMatch(/already/i);
+      expect(azure.azureMergeRefusal(42, 'feature', 'org/project/repo', shown, { ...activePr, status: 'abandoned' })).toMatch(/already/i);
+      expect(azure.azureMergeRefusal(42, 'feature', 'org/project/repo', shown, { ...activePr, isDraft: true })).toMatch(/draft/i);
+      expect(azure.azureMergeRefusal(42, 'feature', 'org/project/repo', shown, { ...activePr, lastMergeSourceCommit: { commitId: 'c'.repeat(40) } })).toMatch(/new commits/i);
+      expect(azure.azureMergeRefusal(42, 'feature', 'org/project/repo', shown, { ...activePr, targetRefName: 'refs/heads/release' })).toMatch(/release.*not main/i);
+      expect(azure.azureMergeRefusal(42, 'feature', 'org/project/repo', shown, { ...activePr, sourceRefName: 'refs/heads/other' })).toMatch(/not a pull request of this work/i);
+      expect(azure.azureMergeRefusal(42, null, 'org/project/repo', shown, activePr)).toMatch(/not a pull request of this work/i);
+      expect(azure.azureMergeRefusal(42, 'feature', 'other/project/repo', shown, activePr)).toMatch(/remote is now other\/project\/repo/i);
+    });
+
+    it('sends the exact PATCH body with policy strategy, runs workspace recheck before PATCH, polls until completed, and forgets the cached list', async () => {
+      let nowMs = 1_000;
+      const order: string[] = [];
+      let getCount = 0;
+      const request = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+        const href = String(url);
+        const method = init?.method ?? 'GET';
+        order.push(`${method} ${new URL(href).pathname}`);
+        if (method === 'PATCH') {
+          expect(init?.redirect).toBe('manual');
+          expect(JSON.parse(String(init?.body))).toEqual({
+            status: 'completed',
+            lastMergeSourceCommit: { commitId: headSha },
+            completionOptions: { mergeStrategy: 'squash', deleteSourceBranch: false },
+          });
+          return Response.json({ ...activePr, mergeStatus: 'queued' });
+        }
+        if (href.includes('/_apis/policy/configurations')) {
+          return Response.json(fixture('policy-configurations'));
+        }
+        getCount++;
+        if (getCount === 1) return Response.json(activePr);
+        if (getCount === 2) return Response.json({ ...activePr, mergeStatus: 'queued' });
+        return Response.json(updatedPr);
+      });
+      const listSpy = vi.spyOn(azureClient, 'list').mockResolvedValue([mapList('repo', azureUrls(remote).web, activePr)]);
+      try {
+        await readAzureList({ name: 'repo', path: '/mock/forget-me' }, remote, 'feature', { waitMs: 100 });
+        expect(listSpy).toHaveBeenCalledTimes(1);
+        const client = new AzureClient(request, vi.fn(), { AZURE_DEVOPS_EXT_PAT: 'secret-pat' }, { sleep: async (ms) => { nowMs += ms; }, now: () => nowMs });
+        const result = await client.merge(remote, '/mock/forget-me', 42, 'feature', 'org/project/repo', shown, async () => { order.push('recheck'); });
+        expect(result).toEqual({ merged: true });
+        expect(order.indexOf('recheck')).toBeGreaterThan(0);
+        expect(order.indexOf('recheck')).toBeLessThan(order.findIndex(e => e.startsWith('PATCH ')));
+        // Cached list was forgotten so the next read asks Azure again.
+        await readAzureList({ name: 'repo', path: '/mock/forget-me' }, remote, 'feature', { waitMs: 100 });
+        expect(listSpy).toHaveBeenCalledTimes(2);
+      } finally { listSpy.mockRestore(); }
+    });
+
+    it('reports conflicts, rejectedByPolicy, failure, still-running timeout, and completed with another head or base', async () => {
+      const runWithAfter = async (afterPr: object, maxPolls = 1) => {
+        let nowMs = 0;
+        let gets = 0;
+        const request = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+          const href = String(url);
+          if (init?.method === 'PATCH') return Response.json({ ...activePr, mergeStatus: 'queued' });
+          if (href.includes('/_apis/policy/configurations')) return Response.json({ value: [] });
+          gets++;
+          return Response.json(gets === 1 ? activePr : afterPr);
+        });
+        const client = new AzureClient(request, vi.fn(), { AZURE_DEVOPS_EXT_PAT: 'secret-pat' }, {
+          sleep: async (ms) => { nowMs += ms; },
+          now: () => nowMs,
+          pollTimeoutMs: maxPolls * 1000,
+          pollDelayMs: 1000,
+        });
+        return client.merge(remote, cwd, 42, 'feature', 'org/project/repo', shown, async () => {});
+      };
+
+      await expect(runWithAfter({ ...activePr, mergeStatus: 'conflicts' })).rejects.toThrow(/conflicts/i);
+      await expect(runWithAfter({ ...activePr, mergeStatus: 'rejectedByPolicy' })).rejects.toThrow(/policy/i);
+      await expect(runWithAfter({ ...activePr, mergeStatus: 'failure', mergeFailureMessage: 'Server error' })).rejects.toThrow(/Server error/i);
+      await expect(runWithAfter({ ...activePr, mergeStatus: 'queued' }, 20)).rejects.toThrow('Azure DevOps took the merge of #42 but has not finished it yet. Look on Azure DevOps.');
+      await expect(runWithAfter({ ...updatedPr, lastMergeSourceCommit: { commitId: 'd'.repeat(40) } })).rejects.toThrow(/newer commits.*Azure DevOps/i);
+      await expect(runWithAfter({ ...updatedPr, targetRefName: 'refs/heads/release' })).rejects.toThrow(/merged into release, not main/i);
+    });
+
+    it('stops before PATCH when workspace recheck fails and never leaks the token in PATCH errors', async () => {
+      const request = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+        const href = String(url);
+        if (init?.method === 'PATCH') return Response.json({ message: 'TF401020: Policy check failed.' }, { status: 400 });
+        if (href.includes('/_apis/policy/configurations')) return Response.json({ value: [] });
+        return Response.json(activePr);
+      });
+      const client = new AzureClient(request, vi.fn(), { AZURE_DEVOPS_EXT_PAT: 'super-secret-pat' });
+      await expect(client.merge(remote, cwd, 42, 'feature', 'org/project/repo', shown, async () => { throw new Error('This work is archived'); }))
+        .rejects.toThrow('This work is archived');
+      expect(request.mock.calls.filter(c => c[1]?.method === 'PATCH')).toHaveLength(0);
+
+      let errMessage = '';
+      try {
+        await client.merge(remote, cwd, 42, 'feature', 'org/project/repo', shown, async () => {});
+      } catch (e) { errMessage = e instanceof Error ? e.message : String(e); }
+      expect(errMessage).toContain('TF401020: Policy check failed.');
+      expect(errMessage).not.toContain('super-secret-pat');
+
+      // Raw PAT or git password echoed by a server/proxy in PATCH 400 message must never leak.
+      const leakyRequest = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+        const href = String(url);
+        if (init?.method === 'PATCH') return Response.json({ message: 'Bad credential super-secret-pat rejected' }, { status: 400 });
+        if (href.includes('/_apis/policy/configurations')) return Response.json({ value: [] });
+        return Response.json(activePr);
+      });
+      const leakyClient = new AzureClient(leakyRequest, vi.fn(), { AZURE_DEVOPS_EXT_PAT: 'super-secret-pat' });
+      let leakyMsg = '';
+      try {
+        await leakyClient.merge(remote, cwd, 42, 'feature', 'org/project/repo', shown, async () => {});
+      } catch (e) { leakyMsg = e instanceof Error ? e.message : String(e); }
+      expect(leakyMsg).toBe('Azure DevOps did not merge it.');
+      expect(leakyMsg).not.toContain('super-secret-pat');
+
+      // PATCH auth refusal (401/403/203/302) is treated as refused sign-in without leaking token.
+      for (const status of [401, 403, 203, 302]) {
+        const authRequest = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+          const href = String(url);
+          if (init?.method === 'PATCH') return new Response('super-secret-pat', { status });
+          if (href.includes('/_apis/policy/configurations')) return Response.json({ value: [] });
+          return Response.json(activePr);
+        });
+        const authClient = new AzureClient(authRequest, vi.fn(), { AZURE_DEVOPS_EXT_PAT: 'super-secret-pat' });
+        await expect(authClient.merge(remote, cwd, 42, 'feature', 'org/project/repo', shown, async () => {}))
+          .rejects.toThrow('Azure DevOps refused the sign-in');
+      }
+
+      // If PATCH times out after reaching Azure and the follow-up GET shows completed with the shown head, report merged.
+      let gets = 0;
+      const timedOutRequest = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+        const href = String(url);
+        if (init?.method === 'PATCH') throw new Error('network timeout');
+        if (href.includes('/_apis/policy/configurations')) return Response.json({ value: [] });
+        gets++;
+        return Response.json(gets === 1 ? activePr : updatedPr);
+      });
+      const timedOutClient = new AzureClient(timedOutRequest, vi.fn(), { AZURE_DEVOPS_EXT_PAT: 'pat' });
+      await expect(timedOutClient.merge(remote, cwd, 42, 'feature', 'org/project/repo', shown, async () => {})).resolves.toEqual({ merged: true });
+    });
   });
 });
