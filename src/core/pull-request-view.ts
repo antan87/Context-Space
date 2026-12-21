@@ -491,8 +491,8 @@ export async function listPullRequests(workspacePath: string, options: { refresh
 
 /** One pull request with its files, diff, comments and checks. */
 export async function readPullRequest(workspacePath: string, repoName: string, number: number, now?: Date): Promise<PullRequestView> {
-  const { path: repoPath, hostRepo, editable, ctx } = await githubRepo(workspacePath, repoName, true);
-  if (ctx.parsedRemote?.kind === 'azure') return azureClient.detail(ctx.parsedRemote, repoName, repoPath, number, now ?? new Date(), ctx.remoteName ?? 'origin');
+  const { path: repoPath, hostRepo, editable, archived, ctx } = await githubRepo(workspacePath, repoName, true);
+  if (ctx.parsedRemote?.kind === 'azure') return azureClient.detail(ctx.parsedRemote, repoName, repoPath, number, now ?? new Date(), ctx.remoteName ?? 'origin', !archived);
   const [owner, name] = hostRepo.split('/');
   // The detail's time is when GitHub is asked, so it compares fairly with a list's (see listPullRequests' `seen`).
   const askedAt = now ?? new Date();

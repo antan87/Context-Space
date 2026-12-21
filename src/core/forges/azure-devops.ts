@@ -5,6 +5,8 @@ import { parseUnifiedDiff, plainCommentBody, PullRequestViewError, type PullRequ
 const signIn = 'Sign in to Azure DevOps to see its pull requests: run az login, or set AZURE_DEVOPS_EXT_PAT.';
 const refused = 'Azure DevOps refused the sign-in. ' + signIn;
 const timeout = 30_000;
+/** Azure DevOps' own resource id, for a token from `az login`. */
+export const AZURE_DEVOPS_RESOURCE = '499b84ac-1321-427f-aa17-267ca6975798';
 
 type Runner = (command: string, args: string[], cwd: string, input?: string) => Promise<string | null>;
 const run: Runner = async (command, args, cwd, input) => {
@@ -48,11 +50,11 @@ export class AzureClient {
   private token?: { header: string; until: number };
   constructor(private readonly request: typeof fetch = fetch, private readonly runner: Runner = run, private readonly env = process.env) {}
 
-  async authorization(organization: string, cwd: string): Promise<string> {
+  async authorization(organization: string, cwd: string, repositoryUrl = organization): Promise<string> {
     if (this.env.AZURE_DEVOPS_EXT_PAT) return basic('', this.env.AZURE_DEVOPS_EXT_PAT);
     if (this.token && this.token.until > Date.now()) return this.token.header;
     try {
-      const response = await this.runner('az', ['account', 'get-access-token', '--resource', '499b84ac-1321-427f-aa17-267ca6aa798d', '-o', 'json'], cwd);
+      const response = await this.runner('az', ['account', 'get-access-token', '--resource', AZURE_DEVOPS_RESOURCE, '-o', 'json'], cwd);
       if (response) {
         const { accessToken, expiresOn, expires_on } = JSON.parse(response);
         if (typeof accessToken === 'string' && accessToken) {
@@ -63,7 +65,7 @@ export class AzureClient {
       }
     } catch { /* Try the credential helper. */ }
     try {
-      const credential = await this.runner('git', ['credential', 'fill'], cwd, 'url=' + organization + '\n\n');
+      const credential = await this.runner('git', ['credential', 'fill'], cwd, 'url=' + repositoryUrl + '\n\n');
       const password = credential?.match(/^password=(.+)$/m)?.[1];
       if (password) return basic(credential?.match(/^username=(.*)$/m)?.[1] ?? '', password);
     } catch { /* No credential available. */ }
@@ -89,49 +91,59 @@ export class AzureClient {
 
   async list(remote: ParsedRemote, repo: string, cwd: string, branch: string) {
     const urls = azureUrls(remote);
-    const header = await this.authorization(urls.organization, cwd);
+    const header = await this.authorization(urls.organization, cwd, urls.web);
     const query = new URLSearchParams({ 'searchCriteria.sourceRefName': 'refs/heads/' + branch, 'searchCriteria.status': 'all', '$top': '50' });
     const data = await this.get<{ value: AzurePr[] }>(urls.api + '/pullrequests?' + query, header);
     return data.value.filter(pr => pr.sourceRefName === 'refs/heads/' + branch).slice(0, 50).map(pr => mapList(repo, urls.web, pr)).sort((a,b) => Number(b.state === 'OPEN') - Number(a.state === 'OPEN') || b.number - a.number);
   }
 
-  async detail(remote: ParsedRemote, repo: string, cwd: string, number: number, at: Date, remoteName: string) {
+  async detail(remote: ParsedRemote, repo: string, cwd: string, number: number, at: Date, remoteName: string, mayFetch = true) {
     const urls = azureUrls(remote);
-    const header = await this.authorization(urls.organization, cwd);
+    const header = await this.authorization(urls.organization, cwd, urls.web);
     const endpoint = urls.api + '/pullrequests/' + number;
     const pr = await this.get<AzurePr>(endpoint, header);
     const iterations = await this.get<{ value: { id: number; sourceRefCommit?: { commitId: string } }[] }>(endpoint + '/iterations', header);
     const matching = iterations.value.filter(i => i.sourceRefCommit?.commitId === pr.lastMergeSourceCommit?.commitId);
     const last = Math.max(...(matching.length ? matching : iterations.value).map(i => i.id));
+    // Comment lines are placed only when Azure tracked them for the very commit the diff is of.
+    const placed = matching.length > 0;
     const threadQuery = Number.isFinite(last) ? '?' + new URLSearchParams({ '$iteration': String(last), '$baseIteration': '0' }) : '';
     const [threads, policies, statuses] = await Promise.all([
       this.get<{ value: AzureThread[] }>(endpoint + '/threads' + threadQuery, header),
       this.get<{ value: Policy[] }>(urls.root + '/_apis/policy/evaluations?' + new URLSearchParams({ artifactId: 'vstfs:///CodeReview/CodeReviewId/' + pr.repository.project.id + '/' + number }), header, '7.1-preview.1'),
       this.get<{ value: Status[] }>(endpoint + '/statuses', header),
     ]);
-    const files = await this.localFiles(cwd, pr, remoteName);
+    const files = await this.localFiles(cwd, pr, remoteName, mayFetch);
     let fallback: Change[] = [];
     if (files === null) {
-      if (Number.isFinite(last)) fallback = (await this.get<{ changeEntries: Change[] }>(endpoint + '/iterations/' + last + '/changes?$top=2000', header)).changeEntries;
+      // Every page of the last iteration's changes (Azure says where the next starts), at most 20 pages.
+      for (let skip = 0, page = 0; Number.isFinite(last) && skip !== undefined && page < 20; page++) {
+        const answer = await this.get<{ changeEntries: Change[]; nextSkip?: number }>(endpoint + '/iterations/' + last + '/changes?$top=2000&$skip=' + skip, header);
+        fallback.push(...answer.changeEntries);
+        if (!answer.nextSkip) break;
+        skip = answer.nextSkip;
+      }
     }
     // The commits the pull request adds, counted locally when both ends are here (0 when not known).
     const base = pr.lastMergeTargetCommit?.commitId;
     const head = pr.lastMergeSourceCommit?.commitId;
     const counted = files !== null && base && head ? await this.runner('git', ['rev-list', '--count', base + '..' + head], cwd) : null;
     const commits = Number(counted?.trim()) || 0;
-    return mapDetail(repo, remote, pr, threads.value, policies.value, statuses.value, files ?? fallback.map(c => ({ path: c.item.path.replace(/^\//, ''), change: c.changeType, additions: 0, deletions: 0 })), at, commits);
+    return mapDetail(repo, remote, pr, threads.value, policies.value, statuses.value, files ?? fallback.map(c => ({ path: c.item.path.replace(/^\//, ''), change: c.changeType, additions: 0, deletions: 0 })), at, commits, placed);
   }
 
-  async localFiles(cwd: string, pr: AzurePr, remoteName: string): Promise<PullRequestFile[] | null> {
+  async localFiles(cwd: string, pr: AzurePr, remoteName: string, mayFetch = true): Promise<PullRequestFile[] | null> {
     const base = pr.lastMergeTargetCommit?.commitId;
     const head = pr.lastMergeSourceCommit?.commitId;
     if (!base || !head || ![base, head].every(sha => /^[a-f0-9]{40}$/i.test(sha))) return null;
     const missing: string[] = [];
     for (const sha of [base, head]) if (await this.runner('git', ['cat-file', '-e', sha + '^{commit}'], cwd) === null) missing.push(sha);
+    // Archived work stays as it is: nothing is fetched into it.
+    if (missing.length && !mayFetch) return null;
     if (missing.length) await this.runner('git', ['fetch', '--no-tags', '--refmap=', '--', remoteName, ...new Set(missing)], cwd);
-    const diff = await this.runner('git', ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', base + '...' + head, '--'], cwd);
+    const diff = await this.runner('git', ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', base + '...' + head, '--'], cwd);
     if (diff === null) return null;
-    const stats = await this.runner('git', ['diff', '--numstat', '-z', '--no-ext-diff', '--no-textconv', '--no-renames', base + '...' + head, '--'], cwd);
+    const stats = await this.runner('git', ['diff', '--no-color', '--numstat', '-z', '--no-ext-diff', '--no-textconv', '--no-renames', base + '...' + head, '--'], cwd);
     const counts = new Map((stats ?? '').split('\0').filter(Boolean).map(row => {
       const [added, deleted, ...path] = row.split('\t');
       return [path.join('\t'), { additions: Number(added) || 0, deletions: Number(deleted) || 0 }] as const;
@@ -153,7 +165,7 @@ export function checkState(state: string): CheckState {
   }
 }
 
-export function mapDetail(repo: string, remote: ParsedRemote, pr: AzurePr, rawThreads: AzureThread[], policies: Policy[], statuses: Status[], files: PullRequestFile[], at: Date, commits = 0): PullRequestView {
+export function mapDetail(repo: string, remote: ParsedRemote, pr: AzurePr, rawThreads: AzureThread[], policies: Policy[], statuses: Status[], files: PullRequestFile[], at: Date, commits = 0, placed = true): PullRequestView {
   const list = mapList(repo, azureUrls(remote).web, pr);
   const threads: PullRequestView['threads'] = [];
   const resolutions: Record<string, string> = { fixed: 'Fixed', wontFix: "Won't fix", closed: 'Closed', byDesign: 'By design' };
@@ -166,7 +178,7 @@ export function mapDetail(repo: string, remote: ParsedRemote, pr: AzurePr, rawTh
     if (!comments.length) continue;
     const context = thread.threadContext;
     const candidate = context?.rightFileStart?.line ?? context?.leftFileStart?.line;
-    const line = candidate && candidate > 0 ? candidate : null;
+    const line = placed && candidate && candidate > 0 ? candidate : null;
     threads.push({ path: context?.filePath.replace(/^\//, '') ?? '', line, side: context?.leftFileStart && !context.rightFileStart ? 'LEFT' : 'RIGHT', outdated: Boolean(context && line === null), resolved: Boolean(resolutions[thread.status]), resolution: resolutions[thread.status], comments });
   }
   const checks = [
@@ -180,8 +192,12 @@ export function mapDetail(repo: string, remote: ParsedRemote, pr: AzurePr, rawTh
     commits, additions: files.reduce((n,f) => n + f.additions, 0), deletions: files.reduce((n,f) => n + f.deletions, 0),
     mergedAt: list.state === 'MERGED' ? pr.closedDate ?? null : null,
     mergeable: pr.mergeStatus === 'succeeded' ? 'MERGEABLE' : pr.mergeStatus === 'conflicts' ? 'CONFLICTING' : 'UNKNOWN',
-    mergeState: policies.some(p => p.configuration.isBlocking && ['failure','pending'].includes(checkState(p.status))) ? 'BLOCKED' : 'CLEAN',
-    reviewDecision: reviewers.some(r => r.vote === -10) ? 'CHANGES_REQUESTED' : required.length > 0 && required.every(r => r.vote >= 5) ? 'APPROVED' : 'REVIEW_REQUIRED',
+    // Ready (CLEAN) only when Azure itself says the merge would succeed and no blocking policy holds it.
+    mergeState: policies.some(p => p.configuration.isBlocking && ['failure','pending'].includes(checkState(p.status))) ? 'BLOCKED'
+      : pr.mergeStatus === 'succeeded' ? 'CLEAN' : 'UNKNOWN',
+    // A rejection decides; else every required reviewer approved, or (none required) someone approved.
+    reviewDecision: reviewers.some(r => r.vote === -10) ? 'CHANGES_REQUESTED'
+      : (required.length > 0 ? required.every(r => r.vote >= 5) : reviewers.some(r => r.vote >= 5)) ? 'APPROVED' : 'REVIEW_REQUIRED',
     mergeMethod: 'merge', files, filesMore: 0, threads, threadsMore: 0, reviews: [], checks, checksMore: 0, at: at.toISOString(),
   };
 }
@@ -209,6 +225,11 @@ export async function readAzureList(repo: { name: string; path: string }, remote
       next.at = asked;
     }, error => {
       next.note = error instanceof PullRequestViewError ? error.message : 'Azure DevOps did not answer for its pull requests.';
+      // Signed out or refused: what was read with the old sign-in is not shown any more. An outage keeps it.
+      if (error instanceof PullRequestViewError && (error.message === signIn || error.message === refused)) {
+        next.items = [];
+        next.at = undefined;
+      }
     }).finally(() => { next.pending = false; next.task = undefined; next.finished = Date.now(); });
     azureLists.set(key, next);
     entry = next;

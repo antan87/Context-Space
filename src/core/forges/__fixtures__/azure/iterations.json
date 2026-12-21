@@ -1,10 +1,16 @@
 {
   "value": [
     {
-      "id": 1
+      "id": 1,
+      "sourceRefCommit": {
+        "commitId": "cccccccccccccccccccccccccccccccccccccccc"
+      }
     },
     {
-      "id": 2
+      "id": 2,
+      "sourceRefCommit": {
+        "commitId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
     }
   ]
 }

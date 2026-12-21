@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { AzureClient, azureUrls, mapList, mapDetail, azureClient, readAzureList } from './azure-devops.js';
+import { AzureClient, azureUrls, mapList, mapDetail, azureClient, readAzureList, AZURE_DEVOPS_RESOURCE } from './azure-devops.js';
+import { PullRequestViewError } from '../pull-request-view.js';
 import { parseRemoteUrl } from '../../utils/pr.js';
 
 const fixture = (name: string) => JSON.parse(readFileSync(new URL('./__fixtures__/azure/' + name + '.json', import.meta.url), 'utf8'));
@@ -103,5 +104,71 @@ describe('Azure DevOps', () => {
     const threads = new URL(urls.find(u => u.split('?')[0].endsWith('/threads'))!);
     expect(threads.searchParams.get('$baseIteration')).toBe('0');
     expect(detail.commits).toBe(3);
+  });
+  it('asks az for Azure DevOps itself and git for the repository URL', async () => {
+    expect(AZURE_DEVOPS_RESOURCE).toBe('499b84ac-1321-427f-aa17-267ca6975798');
+    const runner = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce('username=u\npassword=p');
+    const urls = azureUrls(remote);
+    await new AzureClient(fakeFetch, runner, {}).authorization(urls.organization, cwd, urls.web);
+    expect(runner.mock.calls[0][1]).toEqual(expect.arrayContaining(['--resource', AZURE_DEVOPS_RESOURCE]));
+    expect(runner.mock.calls[1][3]).toBe('url=' + urls.web + '\n\n');
+  });
+  it('reads diffs without colour, and never fetches into archived work', async () => {
+    const runner = vi.fn().mockResolvedValue('');
+    await new AzureClient(fakeFetch, runner, {}).localFiles(cwd, pr, 'origin');
+    for (const call of runner.mock.calls.filter(c => c[1][0] === 'diff')) expect(call[1]).toContain('--no-color');
+    const missing = vi.fn().mockResolvedValue(null);
+    expect(await new AzureClient(fakeFetch, missing, {}).localFiles(cwd, pr, 'origin', false)).toBeNull();
+    expect(missing.mock.calls.filter(c => c[1][0] === 'fetch')).toHaveLength(0);
+  });
+  it('reads every page of the changed files when there is no local diff', async () => {
+    const request = vi.fn<typeof fetch>().mockImplementation(async url => {
+      const u = new URL(String(url)); const path = u.pathname;
+      if (path.endsWith('/changes')) return Response.json(u.searchParams.get('$skip') === '0'
+        ? { changeEntries: [{ item: { path: '/a.ts' }, changeType: 'edit' }], nextSkip: 2000, nextTop: 2000 }
+        : { changeEntries: [{ item: { path: '/b.ts' }, changeType: 'add' }] });
+      const name = path.endsWith('/threads') ? 'threads' : path.endsWith('/evaluations') ? 'policies' : path.endsWith('/statuses') ? 'statuses' : path.endsWith('/iterations') ? 'iterations' : 'pr';
+      return Response.json(fixture(name));
+    });
+    const detail = await new AzureClient(request, vi.fn().mockResolvedValue(null), {AZURE_DEVOPS_EXT_PAT:'pat'}).detail(remote,'repo',cwd,42,now,'origin');
+    expect(detail.files.map(f => f.path)).toEqual(['a.ts', 'b.ts']);
+  });
+  it('places comment lines only from the iteration of the shown head', async () => {
+    const request = (iterations: unknown) => vi.fn<typeof fetch>().mockImplementation(async url => {
+      const path = String(url).split('?')[0];
+      if (path.endsWith('/iterations')) return Response.json(iterations);
+      const name = path.endsWith('/threads') ? 'threads' : path.endsWith('/evaluations') ? 'policies' : path.endsWith('/statuses') ? 'statuses' : path.endsWith('/changes') ? 'changes' : 'pr';
+      return Response.json(fixture(name));
+    });
+    const runner = () => vi.fn().mockResolvedValue(null);
+    const shown = await new AzureClient(request(fixture('iterations')), runner(), {AZURE_DEVOPS_EXT_PAT:'pat'}).detail(remote,'repo',cwd,42,now,'origin');
+    expect(shown.threads.some(t => t.line !== null)).toBe(true);
+    const other = await new AzureClient(request({ value: [{ id: 3, sourceRefCommit: { commitId: 'd'.repeat(40) } }] }), runner(), {AZURE_DEVOPS_EXT_PAT:'pat'}).detail(remote,'repo',cwd,42,now,'origin');
+    expect(other.threads.every(t => t.line === null)).toBe(true);
+  });
+  it('counts an approval without required reviewers, and is ready only when Azure says the merge would succeed', () => {
+    const base = (over: object) => mapDetail('repo', remote, { ...pr, ...over }, [], [], [], [], now);
+    expect(base({ reviewers: [{ vote: 10, isRequired: false }] }).reviewDecision).toBe('APPROVED');
+    expect(base({ reviewers: [{ vote: 10 }, { vote: 0, isRequired: true }] }).reviewDecision).toBe('REVIEW_REQUIRED');
+    expect(base({ reviewers: [{ vote: 10 }, { vote: -10 }] }).reviewDecision).toBe('CHANGES_REQUESTED');
+    expect(base({ mergeStatus: 'succeeded' }).mergeState).toBe('CLEAN');
+    expect(base({ mergeStatus: 'queued' }).mergeState).toBe('UNKNOWN');
+  });
+  it('stops showing the list read before when Azure refuses the sign-in', async () => {
+    const repo = { name: 'repo', path: '/mock/refused' };
+    const item = mapList('repo', azureUrls(remote).web, pr);
+    const spy = vi.spyOn(azureClient, 'list').mockResolvedValueOnce([item])
+      .mockRejectedValueOnce(new PullRequestViewError('Azure DevOps refused the sign-in. Sign in to Azure DevOps to see its pull requests: run az login, or set AZURE_DEVOPS_EXT_PAT.', 502))
+      .mockResolvedValueOnce([item])
+      .mockRejectedValueOnce(new PullRequestViewError('Azure DevOps did not answer for its pull requests.', 502));
+    try {
+      expect((await readAzureList(repo, remote, 'feature', { waitMs: 100 })).items).toHaveLength(1);
+      const refused = await readAzureList(repo, remote, 'feature', { waitMs: 100, refresh: true });
+      expect(refused.items).toHaveLength(0);
+      expect(refused.note).toMatch(/refused the sign-in/);
+      await readAzureList(repo, remote, 'feature', { waitMs: 100, refresh: true });
+      // An outage keeps what was read.
+      expect((await readAzureList(repo, remote, 'feature', { waitMs: 100, refresh: true })).items).toHaveLength(1);
+    } finally { spy.mockRestore(); }
   });
 });
