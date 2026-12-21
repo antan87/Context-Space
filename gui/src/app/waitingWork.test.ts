@@ -17,6 +17,16 @@ describe('Waiting for you', () => {
     const items = waitingWork([alpha, beta], [summary], [cli], [prompt]);
     expect(items.map(item => [item.branch, item.kind])).toEqual([['beta', 'conversation'], ['alpha', 'plan']]);
   });
+  it('keeps a terminal question the plan does not hold, also while the summary still describes an older one', () => {
+    const ask = (message: string, minute: number) => ({ workspaceId: 'alpha', message, id: message, harness: 'codex',
+      timestamp: `2026-10-12T10:0${minute}:00Z` });
+    const items = waitingWork([alpha], [summary], [ask('Format?', 0), ask('Which port?', 1), ask('Delete it?', 2)], []);
+    expect(items.map(item => [item.kind, item.text])).toEqual([['plan', 'Format?'], ['cli', 'Which port?'], ['cli', 'Delete it?']]);
+  });
+  it('lists the terminal question once its plan answer is saved, because the agent still waits', () => {
+    const cli = { workspaceId: 'alpha', message: 'Format?', timestamp: at, id: 'r', harness: 'codex' };
+    expect(waitingWork([alpha], [{ ...summary, questions: [] }], [cli], []).map(item => item.kind)).toEqual(['cli']);
+  });
   it('drops archived workspaces and supersedes a stale poll with the current stream', () => {
     expect(waitingWork([{ ...alpha, archivedAt: at }, beta], [summary], [], [prompt],
       { branch: 'beta', snapshot: null })).toEqual([]);

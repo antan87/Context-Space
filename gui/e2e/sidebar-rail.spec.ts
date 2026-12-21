@@ -487,13 +487,18 @@ test('Settings separates app defaults from the active workspace and opens its br
   await expect(panel.getByText(alpha.name)).toBeVisible();
   await panel.getByRole('combobox', { name: 'Preferred Editor' }).click();
   await page.getByRole('option', { name: /VS Code/ }).click();
+  let readAgain = false;
   await page.route('**/api/config', route => {
+    if (route.request().method() !== 'POST') { readAgain = true; return route.fallback(); }
     const config = route.request().postDataJSON();
+    // Only what the menu shows is sent: a folder or storage change made elsewhere is not undone.
+    expect(Object.keys(config).filter(key => !['defaultAssistant', 'defaultEditor'].includes(key))).toEqual([]);
     expect(config.defaultEditor).toBe('code');
     return route.fulfill({ json: { success: true, config } });
   });
   await panel.getByRole('button', { name: 'Save defaults' }).click();
   await expect(panel.getByText('App settings saved')).toBeVisible();
+  await expect.poll(() => readAgain).toBe(true);
   await page.keyboard.press('Escape');
   await expect(settings).toBeFocused();
   for (const width of [1100, 420, 340]) {
@@ -513,6 +518,31 @@ test('Settings separates app defaults from the active workspace and opens its br
   await settings.click();
   await panel.getByRole('link', { name: 'Task brief and rules' }).click();
   await expect(page.getByRole('button', { name: 'Edit brief' })).toBeInViewport();
+});
+
+test('an app settings edit made while the menu saves is kept', async ({ page }) => {
+  await page.route('**/api/editor-detect', route => route.fulfill({ json: [{ name: 'VS Code', command: 'code', detected: true }] }));
+  await page.goto('/#/workspaces/alpha/overview');
+  await page.getByRole('banner').getByRole('button', { name: 'Settings', exact: true }).click();
+  const panel = page.getByRole('dialog', { name: 'Settings', exact: true });
+  await panel.getByRole('combobox', { name: 'Preferred Editor' }).click();
+  await page.getByRole('option', { name: /VS Code/ }).click();
+  let finish = () => {};
+  const held = new Promise<void>(resolve => { finish = resolve; });
+  await page.route('**/api/config', async route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    const config = route.request().postDataJSON();
+    await held;
+    return route.fulfill({ json: { success: true, config } });
+  });
+  await panel.getByRole('button', { name: 'Save defaults' }).click();
+  await panel.getByRole('link', { name: /all app settings/ }).click();
+  const assistant = page.getByRole('combobox', { name: 'Default Assistant' });
+  await assistant.click();
+  await page.getByRole('option', { name: 'Cursor' }).click();
+  finish();
+  await expect(page.getByRole('combobox', { name: 'Preferred Editor' })).toContainText('VS Code');
+  await expect(assistant).toContainText('Cursor');
 });
 
 test('reply to a live agent in another workspace without switching conversations', async ({ page }) => {

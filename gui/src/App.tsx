@@ -4,6 +4,7 @@ import { workspaceDraftKeys } from './lib/draftStorage.js';
 import { lazy, Suspense, useState, useEffect, useRef, useMemo } from 'react';
 import { HashRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { AppSidebar } from './app/AppSidebar.js';
+import type { DefaultValues } from './app/SettingsMenu.js';
 import { ALL_WORK_PATH, isAllWorkPath } from './app/allWorkPath.js';
 import { UpdateNotice } from './app/UpdateNotice.js';
 import { defaultWorkspaceTarget } from './app/workspaceList.js';
@@ -460,15 +461,16 @@ function AppInner() {
     }
   };
 
-  const saveAppConfig = async (newConfig: ContextSpaceConfig) => {
+  const submitConfig = async (patch: Partial<ContextSpaceConfig>, apply: (saved: ContextSpaceConfig) => void) => {
     setSaveError(null);
     try {
-      const result = await postConfig(newConfig);
+      const result = await postConfig(patch);
       setSaveStatus('success');
-      setSettingsDirty(false);
-      setConfig({ ...newConfig, ...result.config });
+      apply(result.config);
       setConfigExists(true);
       queryClient.invalidateQueries({ queryKey: ['repos'] });
+      // The workspace page stays open under the menu: its "Open in" editor reads this query.
+      queryClient.invalidateQueries({ queryKey: ['config'] });
       fetchWorkspaces();
       setTimeout(() => setSaveStatus((status) => status === 'success' ? null : status), 3000);
     } catch (error) {
@@ -476,6 +478,25 @@ function AppInner() {
       setSaveStatus('error');
       setSaveError({ message: error instanceof Error ? error.message : 'Could not save settings.', fields: folderErrors(error) });
     }
+  };
+
+  const saveAppConfig = (newConfig: ContextSpaceConfig) => submitConfig(newConfig, (saved) => {
+    setSettingsDirty(false);
+    setConfig({ ...newConfig, ...saved });
+  });
+
+  // The menu sends only the two settings it shows, so it cannot undo a folder or storage change made elsewhere.
+  // Edits made in app settings while it saves are newer: they stay, and stay unsaved.
+  const saveDefaults = (defaults: DefaultValues) => {
+    const before = config;
+    return submitConfig(defaults, (saved) => setConfig((current) => {
+      if (!before || !current || current === before) return { ...before, ...saved };
+      return {
+        ...current,
+        ...(current.defaultAssistant === before.defaultAssistant && { defaultAssistant: saved.defaultAssistant }),
+        ...(current.defaultEditor === before.defaultEditor && { defaultEditor: saved.defaultEditor }),
+      };
+    }));
   };
 
   // Kept as the single "refresh workspaces" entry point for the handlers and
@@ -1063,7 +1084,7 @@ Core Instructions:
 
   return (
     <AppSidebar
-        defaults={{ config, hasDraft: settingsDirty, save: saveAppConfig, saveStatus, saveError }}
+        defaults={{ config, hasDraft: settingsDirty, save: saveDefaults, saveStatus, saveError }}
         customTitles={customTitles}
         places={places}
         appVersion={appVersion}

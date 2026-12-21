@@ -7,10 +7,12 @@ import { DefaultFields } from '../features/settings/DefaultFields.js';
 import { workspaceMenuPath } from '../features/workspace-shell/destinations.js';
 import type { ContextSpaceConfig } from '../types.js';
 
+export type DefaultValues = Pick<ContextSpaceConfig, 'defaultAssistant' | 'defaultEditor'>;
+
 export interface AppDefaults {
   config: ContextSpaceConfig;
   hasDraft: boolean;
-  save: (config: ContextSpaceConfig) => Promise<void>;
+  save: (defaults: DefaultValues) => Promise<void>;
   saveStatus: 'success' | 'error' | null;
   saveError?: { message: string } | null;
 }
@@ -26,7 +28,7 @@ function QuickDefaults({ config, hasDraft, save, saveStatus, saveError }: AppDef
     {editors.isError && <p role="alert" className="text-xs">Could not check installed editors.</p>}
     {dirty && <Button size="sm" disabled={saving} onClick={async () => {
       setSaving(true);
-      try { await save({ ...config, defaultAssistant: draft.defaultAssistant, defaultEditor: draft.defaultEditor }); }
+      try { await save({ defaultAssistant: draft.defaultAssistant, defaultEditor: draft.defaultEditor }); }
       finally { setSaving(false); }
     }}>{saving ? 'Saving…' : 'Save defaults'}</Button>}
     {!dirty && saveStatus === 'success' && <p role="status" className="text-xs">App settings saved</p>}

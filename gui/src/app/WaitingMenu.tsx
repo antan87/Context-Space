@@ -15,10 +15,11 @@ import { waitingKey, type WaitingItem } from './waitingWork.js';
 function PlanReply({ item }: { item: WaitingItem & { kind: 'plan' } }) {
   const { question } = item;
   const save = useAnswerDecision(item.branch);
-  if (save.isSuccess) return <p role="status">Answer saved</p>;
+  if (save.isSuccess) return <p role="status">{question.waiting ? 'Answer saved in the plan. Now tell the agent in its terminal.' : 'Answer saved'}</p>;
   return <>
     {questionWhy(question.detail) && <p className="whitespace-pre-wrap">{questionWhy(question.detail)}</p>}
     {question.holdsUp.length > 0 && <p className="text-xs text-muted-foreground">Holding up {question.holdsUp.join(', ')}</p>}
+    {question.waiting && <p className="text-xs text-muted-foreground">The agent waits in its terminal. Your answer is saved in the plan; open the terminal to tell the agent to continue.</p>}
     <AnswerBox question={question.title} detail={question.detail} busy={save.isPending} error={save.error?.message}
       onAnswer={answer => save.mutateAsync({ key: question.id, expected: question.title,
         rev: question.rev, dbId: question.dbId, answer, optimistic: false }).then(() => true, () => false)} />

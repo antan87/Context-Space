@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { waitingPrompts, type ConversationSnapshot } from '../../../src/agent/conversation-types.js';
 import { dashboardSessionFetch } from '../features/terminal/client.js';
 import { isUrgent, type WorkspaceNeeds } from '../features/overview/needsYou.js';
+import { sameQuestion } from '../features/progress/stripPlan.js';
 import type { Feature, InputRequest } from '../types.js';
 
 type Prompt = ReturnType<typeof waitingPrompts>[number];
@@ -46,7 +47,6 @@ export function waitingWork(
 ) {
   const items: WaitingItem[] = [];
   const summaries = new Map(needs.map(summary => [summary.workspaceId, summary]));
-  const requests = new Map(open.map(request => [request.workspaceId, request]));
   for (const workspace of workspaces) {
     if (workspace.archivedAt) continue;
     const { branchName: branch, id } = workspace;
@@ -56,10 +56,12 @@ export function waitingWork(
       items.push({ key: JSON.stringify([branch, 'plan', question.id, question.dbId, question.rev, question.title]),
         kind: 'plan', branch, question, text: question.title, by: question.askedBy, at: Date.parse(question.at) || 0 });
     }
-    // A CLI question also recorded as a waiting decision has a single answer target.
-    const chat = requests.get(branch) ?? requests.get(id) ?? summary?.chatQuestion;
-    if (chat && !decisions.some(question => question.waiting && !summary?.chatQuestion)) {
-      items.push({ key: JSON.stringify([branch, 'cli', chat.timestamp]), kind: 'cli', branch,
+    // A terminal question that the plan also holds is listed once, as the decision. Any other one stays listed.
+    const asked = open.filter(request => request.workspaceId === branch || request.workspaceId === id);
+    const chats = asked.length ? asked : summary?.chatQuestion ? [summary.chatQuestion] : [];
+    for (const chat of chats) {
+      if (decisions.some(question => sameQuestion(question.title, chat.message))) continue;
+      items.push({ key: JSON.stringify([branch, 'cli', chat.timestamp, chat.message]), kind: 'cli', branch,
         text: chat.message, by: chat.harness, at: Date.parse(chat.timestamp) || 0 });
     }
     const prompts = current?.branch === branch
