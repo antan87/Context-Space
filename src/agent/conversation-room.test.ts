@@ -693,6 +693,34 @@ describe('ConversationRoom lifecycle, relay, baton, and persistence', () => {
     await fallback.dispose();
   });
 
+  it('gives the Edit Baton back when the only agent in a chat reconnects, so its mode can be changed', async () => {
+    const roomId = conversations.start(cwd, 'codex', null);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    const codexId = conversations.get(cwd)!.room!.participants[0]!.id;
+
+    // The connection dropped: ending the agent releases the baton.
+    handles[0]!.adapter.emit('connection_error', new Error('gone'));
+    expect(conversations.get(cwd)?.room?.writerParticipantId).toBeNull();
+    conversations.joinParticipant(cwd, roomId, { agent: 'codex', reconnectParticipantId: codexId });
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    expect(conversations.get(cwd)?.room?.writerParticipantId).toBe(codexId);
+    await conversations.changeMode(cwd, roomId, 'agent-full-access', codexId);
+    expect(conversations.get(cwd)?.mode?.current).toBe('agent-full-access');
+
+    // The app restarted: the room comes back from its record.
+    const fresh = new Conversations(() => makeMockHandle('codex').adapter, 1_000, () => records);
+    try {
+      expect(fresh.get(cwd)?.status).toBe('ended');
+      fresh.joinParticipant(cwd, roomId, { agent: 'codex', reconnectParticipantId: codexId });
+      await vi.waitFor(() => expect(fresh.get(cwd)?.status).toBe('ready'));
+      expect(fresh.get(cwd)?.room?.writerParticipantId).toBe(codexId);
+      await fresh.changeMode(cwd, roomId, 'agent-full-access', codexId);
+      expect(fresh.get(cwd)?.mode?.current).toBe('agent-full-access');
+    } finally {
+      await fresh.dispose();
+    }
+  });
+
   it('allows clearing persisted queues after restart, keeps mentions targeting disconnected agents, and closes timed-out writable changeMode', async () => {
     const roomId = conversations.start(cwd, 'claude', null);
     await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
