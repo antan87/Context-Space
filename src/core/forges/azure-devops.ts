@@ -51,11 +51,11 @@ interface PollOptions {
   pollTimeoutMs?: number;
 }
 
-type Runner = (command: string, args: string[], cwd: string, input?: string) => Promise<string | null>;
-const run: Runner = async (command, args, cwd, input) => {
+type Runner = (command: string, args: string[], cwd: string, input?: string, env?: Record<string, string>) => Promise<string | null>;
+const run: Runner = async (command, args, cwd, input, extraEnv) => {
   try {
     // On Windows `az` is a .cmd script, which needs a shell; the arguments are fixed words, never the person's input.
-    const result = await execa(command, args, { cwd, input, timeout, reject: false, shell: process.platform === 'win32' && command === 'az', env: { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', GIT_ASKPASS: '', SSH_ASKPASS: '' } });
+    const result = await execa(command, args, { cwd, input, timeout, reject: false, shell: process.platform === 'win32' && command === 'az', env: { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', GIT_ASKPASS: '', SSH_ASKPASS: '', ...extraEnv } });
     return result.exitCode === 0 ? result.stdout : null;
   } catch { return null; }
 };
@@ -353,14 +353,18 @@ export class AzureClient {
     const base = pr.lastMergeTargetCommit?.commitId;
     const head = pr.lastMergeSourceCommit?.commitId;
     if (!base || !head || ![base, head].every(sha => /^[a-f0-9]{40}$/i.test(sha))) return null;
+    // A checkout that may not be fetched into must not be written by git's own on-demand downloads either (a partial
+    // clone downloads missing objects while reading a diff): those reads run with lazy fetching off.
+    const allowed = await mayFetch().catch(() => false);
+    const readOnly = allowed ? undefined : { GIT_NO_LAZY_FETCH: '1' };
     const missing: string[] = [];
-    for (const sha of [base, head]) if (await this.runner('git', ['cat-file', '-e', sha + '^{commit}'], cwd) === null) missing.push(sha);
+    for (const sha of [base, head]) if (await this.runner('git', ['cat-file', '-e', sha + '^{commit}'], cwd, undefined, readOnly) === null) missing.push(sha);
     // Archived work and read-only references stay as they are: nothing is fetched into them. Asked now, just before.
     if (missing.length && !(await mayFetch().catch(() => false))) return null;
     if (missing.length) await this.runner('git', ['fetch', '--no-tags', '--refmap=', '--', remoteName, ...new Set(missing)], cwd);
-    const diff = await this.runner('git', ['diff', '--no-color', '--src-prefix=a/', '--dst-prefix=b/', '--no-ext-diff', '--no-textconv', '--no-renames', base + '...' + head, '--'], cwd);
+    const diff = await this.runner('git', ['diff', '--no-color', '--src-prefix=a/', '--dst-prefix=b/', '--no-ext-diff', '--no-textconv', '--no-renames', base + '...' + head, '--'], cwd, undefined, readOnly);
     if (diff === null) return null;
-    const stats = await this.runner('git', ['diff', '--no-color', '--numstat', '-z', '--no-ext-diff', '--no-textconv', '--no-renames', base + '...' + head, '--'], cwd);
+    const stats = await this.runner('git', ['diff', '--no-color', '--numstat', '-z', '--no-ext-diff', '--no-textconv', '--no-renames', base + '...' + head, '--'], cwd, undefined, readOnly);
     const counts = new Map((stats ?? '').split('\0').filter(Boolean).map(row => {
       const [added, deleted, ...path] = row.split('\t');
       return [path.join('\t'), { additions: Number(added) || 0, deletions: Number(deleted) || 0 }] as const;

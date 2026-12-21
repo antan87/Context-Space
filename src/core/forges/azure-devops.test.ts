@@ -180,6 +180,16 @@ describe('Azure DevOps', () => {
     } finally { spy.mockRestore(); }
   });
 
+  it('keeps git from downloading objects on its own into a checkout that may not be fetched into', async () => {
+    const runner = vi.fn().mockResolvedValue('');
+    await new AzureClient(fakeFetch, runner, {}).localFiles(cwd, pr, 'origin', async () => false);
+    expect(runner.mock.calls.length).toBeGreaterThan(0);
+    for (const call of runner.mock.calls) expect(call[4]).toEqual({ GIT_NO_LAZY_FETCH: '1' });
+    const own = vi.fn().mockResolvedValue('');
+    await new AzureClient(fakeFetch, own, {}).localFiles(cwd, pr, 'origin', async () => true);
+    for (const call of own.mock.calls) expect(call[4]).toBeUndefined();
+  });
+
   it('says a server error during the merge is an outage, and still asks Azure afterwards', async () => {
     const shown = { hostRepo: 'org/project/repo', base: 'main', headSha: pr.lastMergeSourceCommit.commitId };
     const live = { ...pr, status: 'active', isDraft: false, sourceRefName: 'refs/heads/feature', targetRefName: 'refs/heads/main', mergeStatus: 'succeeded' };
