@@ -353,14 +353,15 @@ export function MergeNow({ pr, merge, problem }: { pr: PullRequestView; merge: R
   const yes = useRef<HTMLButtonElement>(null);
   useEffect(() => { if (asking) yes.current?.focus(); }, [asking]);
   if (pr.draft || pr.mergeable === 'CONFLICTING' || pr.mergeState === 'DIRTY') return null;
-  // Azure DevOps: offered only when its merge rules were read, and the confirmation names exactly how it merges.
-  if (pr.host === 'azure' && !pr.azureStrategy) return null;
+  // Azure DevOps: offered only when its merge rules were read, and the confirmation names exactly how it merges. A merge
+  // already running, or its outcome, still shows when a later read could not get the rules.
+  const offered = pr.host !== 'azure' || Boolean(pr.azureStrategy);
   const into = `#${pr.number} into ${pr.base}${pr.host === 'azure' && pr.azureStrategy ? ` by ${AZURE_STRATEGY_WORDS[pr.azureStrategy]}` : ''}`;
   if (merge.isPending) return <span role="status" className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"><Spinner role="presentation" aria-hidden="true" className="size-3.5" />Merging {into}</span>;
   return (
     <span className="inline-flex items-center gap-0.5">
       {problem && !asking && <span role="alert" className="mr-1 max-w-[28ch] truncate text-xs text-destructive" title={problem}>{problem}</span>}
-      {asking ? <>
+      {!offered ? null : asking ? <>
         <span className="mr-1 text-xs text-foreground">Merge {into}?</span>
         <IconButton ref={yes} variant="outline" label={`Yes, merge ${into}`} icon={<Check />} onClick={() => { if (asked) merge.mutate(asked); setAsked(null); }} />
         <IconButton label="Don’t merge" icon={<X />} onClick={() => setAsked(null)} />

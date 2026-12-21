@@ -77,6 +77,7 @@ interface AzurePr {
   sourceRefName: string; targetRefName: string; mergeStatus?: string; mergeFailureMessage?: string; closedDate?: string;
   forkSource?: unknown;
   lastMergeSourceCommit?: { commitId: string }; lastMergeTargetCommit?: { commitId: string };
+  completionOptions?: { mergeStrategy?: string };
   repository: { id?: string; defaultBranch?: string; project: { id: string } };
   reviewers?: { vote: number; isRequired?: boolean }[];
 }
@@ -359,7 +360,7 @@ export class AzureClient {
           if (mergeError) throw unconfirmed();
           throw new PullRequestViewError(`Azure DevOps took the merge of #${number}, but did not answer whether it is merged. Look on Azure DevOps.`, 502);
         }
-        const outcome = azureMergeOutcome(number, shown, after);
+        const outcome = azureMergeOutcome(number, shown, after, mergeStrategy);
         if (after.status === 'completed') {
           if (outcome.kind === 'merged') return { merged: true };
           if (outcome.kind === 'failed') throw new PullRequestViewError(outcome.reason, 502);
@@ -512,13 +513,18 @@ export type AzureMergeOutcome =
   | { kind: 'pending' }
   | { kind: 'failed'; reason: string };
 
-export function azureMergeOutcome(number: number, shown: MergeTarget, pr: AzurePr): AzureMergeOutcome {
+export function azureMergeOutcome(number: number, shown: MergeTarget, pr: AzurePr, strategy?: AzureMergeStrategy): AzureMergeOutcome {
   if (pr.status === 'completed') {
     if (pr.lastMergeSourceCommit?.commitId?.toLowerCase() !== shown.headSha.toLowerCase()) {
       return { kind: 'failed', reason: `#${number} was merged on Azure DevOps with newer commits than the ones you saw, not from here. Look on Azure DevOps.` };
     }
     if (pr.targetRefName !== `refs/heads/${shown.base}`) {
       return { kind: 'failed', reason: `#${number} was merged into ${branchName(pr.targetRefName)}, not ${shown.base}: its target changed just before. Look on Azure DevOps.` };
+    }
+    // Merged, but not the way that was confirmed (someone else completed it): said so, not reported as this merge.
+    const used = pr.completionOptions?.mergeStrategy;
+    if (strategy && used && used !== strategy) {
+      return { kind: 'failed', reason: `#${number} was merged on Azure DevOps by ${used}, not by ${strategy} as you confirmed: not from here. Look on Azure DevOps.` };
     }
     return { kind: 'merged' };
   }

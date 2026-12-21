@@ -233,6 +233,11 @@ describe('Azure DevOps', () => {
         .rejects.toThrow(/merge rule changed/);
       expect(patches).toHaveLength(0);
     });
+    it('does not call it this merge when Azure completed the PR another way', async () => {
+      const { request } = azureWith({ patch: () => Response.json({ message: 'TF401181: already completing' }, { status: 409 }), after: { ...live, status: 'completed', completionOptions: { mergeStrategy: 'rebase' } } });
+      await expect(new AzureClient(request, vi.fn(), { AZURE_DEVOPS_EXT_PAT: 'pat' }, { sleep: async () => {} }).merge(remote, cwd, 42, 'feature', 'org/project/repo', shown, async () => {}, 'merge', 'noFastForward'))
+        .rejects.toThrow(/merged on Azure DevOps by rebase, not by noFastForward/);
+    });
     it('merges nothing for a confirmation that named no strategy', async () => {
       const { request, patches } = azureWith({});
       await expect(new AzureClient(request, vi.fn(), { AZURE_DEVOPS_EXT_PAT: 'pat' }).merge(remote, cwd, 42, 'feature', 'org/project/repo', shown, async () => {}, 'merge'))
@@ -364,7 +369,7 @@ describe('Azure DevOps', () => {
         const path = String(url).split('?')[0];
         if (init?.method === 'PATCH') {
           patchBody = JSON.parse(String(init.body));
-          return Response.json(fixture('pr-updated'));
+          return Response.json({ ...fixture('pr-updated'), completionOptions: { mergeStrategy: 'squash' } });
         }
         if (path.endsWith('/configurations')) return Response.json(defaultBranchPolicy);
         if (path.endsWith('/_apis/git/repositories/repo')) return Response.json({ id: 'repo-id', defaultBranch: 'refs/heads/main' });
@@ -374,7 +379,7 @@ describe('Azure DevOps', () => {
         if (path.endsWith('/iterations')) return Response.json(fixture('iterations'));
         if (path.endsWith('/changes')) return Response.json(fixture('changes'));
         mergeGets++;
-        return Response.json(mergeGets > 2 ? fixture('pr-updated') : activePrNoDefault);
+        return Response.json(mergeGets > 2 ? { ...fixture('pr-updated'), completionOptions: { mergeStrategy: 'squash' } } : activePrNoDefault);
       });
       const client = new AzureClient(request, runner, { AZURE_DEVOPS_EXT_PAT: 'pat' });
       const detail = await client.detail(remote, 'repo', cwd, 42, now, 'origin', async () => true, true);
@@ -426,7 +431,7 @@ describe('Azure DevOps', () => {
         getCount++;
         if (getCount === 1) return Response.json(activePr);
         if (getCount === 2) return Response.json({ ...activePr, mergeStatus: 'queued' });
-        return Response.json(updatedPr);
+        return Response.json({ ...updatedPr, completionOptions: { mergeStrategy: 'squash' } });
       });
       const listSpy = vi.spyOn(azureClient, 'list').mockResolvedValue([mapList('repo', azureUrls(remote).web, activePr)]);
       try {
