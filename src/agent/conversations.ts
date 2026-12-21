@@ -1588,8 +1588,12 @@ export class Conversations {
         requestedEffort: existing.requestedEffort,
         pendingFirstMessage: existing.pendingFirstMessage,
         focusedParticipantId: room.focusedParticipantId,
+        writerParticipantId: room.writerParticipantId,
         queuePaused: room.queuePaused,
       };
+      // Ending an agent releases the Edit Baton. Alone in the chat there is nobody to pass it back, and without it
+      // the mode menu stays locked. With other agents present the user decides who edits.
+      const restoreBaton = room.participants.size === 1 && !room.batonTransferInFlight && room.writerParticipantId === null;
       existing.status = 'starting';
       existing.sessionGeneration += 1;
       existing.canReceive = false;
@@ -1615,6 +1619,7 @@ export class Conversations {
       if (options.effort) existing.requestedEffort = options.effort;
       if (options.firstMessage?.trim()) existing.pendingFirstMessage = options.firstMessage.trim();
       room.focusedParticipantId = existing.id;
+      if (restoreBaton) room.writerParticipantId = existing.id;
       try {
         this.writeRoomRecord(cwd, room);
       } catch (error) {
@@ -1634,6 +1639,7 @@ export class Conversations {
         existing.requestedEffort = prevSnapshot.requestedEffort;
         existing.pendingFirstMessage = prevSnapshot.pendingFirstMessage;
         room.focusedParticipantId = prevSnapshot.focusedParticipantId;
+        room.writerParticipantId = prevSnapshot.writerParticipantId;
         room.queuePaused = prevSnapshot.queuePaused;
         throw error;
       }
@@ -1642,7 +1648,7 @@ export class Conversations {
         cwd,
         room,
         existing,
-        'review',
+        restoreBaton ? 'workspace-write' : 'review',
         undefined,
         options.resume,
         room.entries.length > 0,
