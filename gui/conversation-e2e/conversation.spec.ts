@@ -116,7 +116,7 @@ test('Claude and Codex stream, change model, stop, and restore the app conversat
   await expect(agentIcon).toHaveCount(1);
   await expect(agentIcon).toHaveAttribute('aria-hidden', 'true');
   const claudeIcon = await agentIcon.innerHTML();
-  await expect(conversation.getByText('Memory · Unknown')).toBeVisible();
+  await expect(conversation.locator('[data-memory-share]')).toHaveText(/^Memory unknown · Usage/);
   await model.click();
   await expect(page.getByRole('option')).toHaveText(['Opus 5.5', 'Sonnet 5.5']);
   await page.getByRole('option', { name: 'Sonnet 5.5' }).click();
@@ -150,14 +150,14 @@ test('Claude and Codex stream, change model, stop, and restore the app conversat
   await expect(conversation.getByText('src/chat/draft.ts', { exact: true })).toBeVisible();
   await expect(message).toBeVisible();
   const share = conversation.locator('[data-memory-share]');
-  await expect(share).toHaveText(/^Memory · 14% \(1[,.]?432 of 10[,.]?000 tokens used\)$/);
+  await expect(share).toHaveText(/^Memory 14% · Usage \(1[,.]?432 of 10[,.]?000 tokens used\)$/);
   // Keyboard focus stays on the share trigger; opening the popover shows the full counts.
   await share.focus();
   await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Tab');
   await expect(share).toBeFocused();
   await share.click();
-  await expect(page.getByText('Memory & limits').locator('xpath=ancestor::*[contains(@class,"w-80")][1]').getByText(/1[,.]?432 of 10[,.]?000 tokens used/)).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Usage and memory' }).getByText(/1[,.]?432 of 10[,.]?000 tokens used/)).toBeVisible();
   await page.keyboard.press('Escape');
   await conversation.getByRole('button', { name: 'Stop', exact: true }).click();
   await expect(conversation.getByRole('img', { name: 'Stopped', exact: true })).toBeVisible();
@@ -233,7 +233,7 @@ test('model and memory follow agent reports, including zero usage', async ({ pag
   await startConversation(page);
   const conversation = conversationFor(page);
   const model = modelFor(page);
-  await expect(conversation.getByText('Memory · Unknown', { exact: true })).toBeVisible();
+  await expect(conversation.locator('[data-memory-share]')).toHaveText(/^Memory unknown · Usage/);
   await messageFor(page).fill('Keep current model on next change');
   await conversation.getByRole('button', { name: 'Send', exact: true }).click();
   await expect(conversation.getByText('Model change fixture ready.', { exact: true })).toBeVisible();
@@ -249,9 +249,9 @@ test('model and memory follow agent reports, including zero usage', async ({ pag
 
   await messageFor(page).fill('Report zero usage');
   await conversation.getByRole('button', { name: 'Send', exact: true }).click();
-  await expect(conversation.locator('[data-memory-share]')).toHaveText(/^Memory · 0% /);
+  await expect(conversation.locator('[data-memory-share]')).toHaveText(/^Memory 0% /);
   await page.reload();
-  await expect(conversation.locator('[data-memory-share]')).toHaveText(/^Memory · 0% /);
+  await expect(conversation.locator('[data-memory-share]')).toHaveText(/^Memory 0% /);
   await expect(model).toHaveText('Opus 5.5');
 });
 
@@ -1394,13 +1394,13 @@ test('shows the reported mode beside effort, updates it, and hides an unlisted m
   const conversation = conversationFor(page);
   const mode = conversation.getByRole('combobox', { name: 'What Claude may do without asking' });
   await expect(mode).toHaveText('Accept workspace edits');
-  await expect(conversation.getByText('Memory · Unknown', { exact: true }).locator('..')).toHaveText('Memory · Unknown');
+  await expect(conversation.locator('[data-memory-share]')).toHaveText('Memory unknown · Usage');
   await send(page, 'Report Auto mode');
   await expect(mode).toHaveText('Auto');
   await expect(conversation.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0);
   await send(page, 'Report an unlisted mode');
   await expect(mode).toHaveCount(0);
-  await expect(conversation.getByText('Memory · Unknown', { exact: true }).locator('..')).toHaveText('Memory · Unknown');
+  await expect(conversation.locator('[data-memory-share]')).toHaveText('Memory unknown · Usage');
 });
 
 test('the mode menu lists what the agent offers, warns at full access, and changes only the mode', async ({ page }) => {
@@ -1920,23 +1920,37 @@ test('the account limit shows beside the message box only when close or reached,
   const notice = conversation.locator('[data-limit-notice]');
   const share = conversation.locator('[data-memory-share]');
   await send(page, 'Report limit');
-  // 19% used: nothing beside the message box, the windows only in the memory details.
+  // 19% used: no number beside the message box, the windows only in the popup.
   await expect(notice).toHaveCount(0);
   await expect(share).toHaveText(/Five-hour limit · 19% used · resets .+; Weekly limit · 21% used · resets .+\)$/);
+  await expect(share).toHaveText(/^Memory 14% · Usage /);
+  await share.click();
+  const popup = page.getByRole('dialog', { name: 'Usage and memory' });
+  await expect(popup.locator('[data-usage-headline]')).toHaveText(/^Next resetin (2h|1h 5\dm)Five-hour limit, /);
+  await expect(popup.getByText('19% used')).toBeVisible();
+  await expect(popup.getByText('21% used')).toBeVisible();
+  await expect(popup.getByText('Updated just now')).toBeVisible();
+  await page.keyboard.press('Escape');
   await send(page, 'Report limit warning');
   await expect(notice).toHaveAttribute('data-limit-notice', 'near');
-  await expect(notice).toHaveText(/^Five-hour limit · 84% used · resets \S+/);
+  await expect(notice).toHaveText(/^5-hour 84%, resets in (2h|1h 5\dm)$/);
   await send(page, 'Report limit reached');
   await expect(notice).toHaveAttribute('data-limit-notice', 'reached');
-  await expect(notice).toHaveText(/^Claude reached its five-hour limit\. It resets \S+/);
-  await expect(share).toHaveText(/^Memory · 14% /);
+  await expect(notice).toHaveText(/^5-hour limit reached, continue \S+/);
+  await expect(share).toHaveText(/^Memory 14% /);
+  await share.click();
+  await expect(popup.locator('[data-usage-headline]')).toHaveText(/^You can continuein (2h|1h 5\dm)When the five-hour limit resets, /);
+  await page.keyboard.press('Escape');
 
-  // Codex never reports its limits, and the details say so.
+  // Codex answers with its limits as soon as it connects, before any message, and again after each turn.
   await showAgentPicker(page);
   await conversation.getByRole('button', { name: 'Start Codex conversation' }).click();
-  await send(page, 'Report limit warning');
+  await expect(share).toHaveText(/Five-hour limit · 12% used · resets .+; Weekly limit · 21% used · resets .+\)$/);
   await expect(notice).toHaveCount(0);
-  await expect(share).toHaveText(/; Codex doesn't report its usage limits\.\)$/);
+  await send(page, 'Report limit warning');
+  await expect(notice).toHaveText(/^5-hour 84%, resets in (2h|1h 5\dm)$/);
+  await send(page, 'Report limit reached');
+  await expect(notice).toHaveText(/^5-hour limit reached, continue \S+/);
 });
 
 test('a reset time that passes drops out of the limit line on an idle screen', async ({ page }) => {
@@ -1944,8 +1958,10 @@ test('a reset time that passes drops out of the limit line on an idle screen', a
   await startConversation(page);
   const notice = conversationFor(page).locator('[data-limit-notice]');
   await send(page, 'Report limit warning');
-  await expect(notice).toHaveText(/^Five-hour limit · 84% used · resets \S+/);
+  await expect(notice).toHaveText(/^5-hour 84%, resets in (2h|1h 5\dm)$/);
   // The fake agent's reset is two hours ahead; nothing else happens on the screen meanwhile.
   await page.clock.fastForward('02:01:00');
-  await expect(notice).toHaveText('Five-hour limit · 84% used');
+  await expect(notice).toHaveCount(0);
+  await conversationFor(page).locator('[data-memory-share]').click();
+  await expect(page.getByRole('dialog', { name: 'Usage and memory' }).getByText('Has reset. New numbers come with the next reply.')).toBeVisible();
 });

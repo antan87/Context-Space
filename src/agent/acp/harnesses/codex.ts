@@ -4,6 +4,7 @@ import { classifyInstalledAgentError, detectCodexCliStatus, hasCodexAuthEnv } fr
 import { HARNESSES } from '../../../harnesses/registry.js';
 import { findBridged } from '../launch.js';
 import type { ChatHarness } from '../types.js';
+import { readCodexQuota } from './codex-quota.js';
 
 const require = createRequire(import.meta.url);
 
@@ -13,6 +14,7 @@ export const codex: ChatHarness = {
   editMode: { from: 'read-only', to: 'workspace-write' },
   skillPrefix: '$',
   subagentsReported: true,
+  readQuota: readCodexQuota,
   turnLongAllowIds: ['allow_permissions_turn', 'allow_permissions_turn_strict_auto_review'],
   find: (ctx, checkSignIn) => findBridged('codex', 'CODEX_PATH', () => require.resolve('@agentclientprotocol/codex-acp'), ctx,
     checkSignIn ? async (launch, probe) => detectCodexCliStatus({

@@ -312,6 +312,10 @@ describe('conversation-room-relay helpers', () => {
     const shifted = buildRoomRosterNote(bucketShift, 'p1', first.digest);
     expect(shifted.note).toContain('weekly ~90%');
 
+    const opusWeek = structuredClone(baseRoom);
+    opusWeek.participants[0]!.limits!.windows.push({ label: 'Weekly Opus limit', usedPercent: 71, resetsAt: null, status: 'ok' });
+    expect(buildRoomRosterNote(opusWeek, 'p1', first.digest).note).toContain('5h ~20%, weekly ~80%, weekly Opus ~70%');
+
     const memShift = structuredClone(baseRoom);
     memShift.participants[0]!.memoryTokens = 75_000;
     memShift.participants[0]!.memorySize = 100_000;
@@ -618,8 +622,14 @@ describe('ConversationRoom lifecycle, relay, baton, and persistence', () => {
     const internalTargets = (conversations as unknown as { rooms: Map<string, { queueTargets: Map<string, string[]> }> }).rooms.get(cwd)!.queueTargets.get('q-snap');
     expect(internalTargets).toEqual([claudeId]);
 
+    // The second Claude reported first; the newest report of the shared account outlives the agent that sent it.
+    const week = (usedPercent: number) => ({ status: 'warning' as const, resetsAt: null, windows: [{ label: 'Weekly limit', usedPercent, resetsAt: null, status: 'warning' as const }] });
+    handles[3]!.adapter.emit('limits', week(20));
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    claude.adapter.emit('limits', week(91));
     // Removing actively working Claude cancels its turn AND calls stop().
     await conversations.removeParticipant(cwd, roomId, claudeId);
+    expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === claude2Id)?.limits?.windows[0]?.usedPercent).toBe(91);
     expect(claude.cancelCalls).toBe(1);
     expect(claude.stopCalls).toBe(1);
     // Removing Codex closes its adapter and unblocks reopening the same Codex session ID.

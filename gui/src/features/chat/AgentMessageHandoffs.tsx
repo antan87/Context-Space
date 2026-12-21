@@ -1,4 +1,4 @@
-import { Eye, Pencil, UserMinus } from 'lucide-react';
+import { Eye, Gauge, Pencil, UserMinus } from 'lucide-react';
 import { useState } from 'react';
 import type {
   PendingAgentHop,
@@ -6,6 +6,8 @@ import type {
   RoomParticipantSnapshot,
 } from '../../../../src/agent/conversation-types.js';
 import { Button, IconButton, questionSurface } from '../../design/index.js';
+import { useClockTick } from '../../lib/useClockTick.js';
+import { recipientLimitText, usageNow } from './chatLimits.js';
 
 const LONG_MESSAGE_CHARS = 180;
 
@@ -49,19 +51,39 @@ function HopMessageText({
   );
 }
 
+/** Only when the agent a message is for is close to its account limit or has reached it. */
+function RecipientLimit({ participants, recipientId, now }: {
+  participants: readonly RoomParticipantSnapshot[];
+  recipientId: string;
+  now: number;
+}) {
+  const limit = recipientLimitText(participants, recipientId, now);
+  if (!limit) return null;
+  return (
+    <p data-recipient-limit={limit.reached ? 'reached' : 'near'} className={`mt-1.5 flex items-start gap-1.5 font-medium ${limit.reached ? 'text-destructive' : 'text-state-needs'}`}>
+      <Gauge className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+      <span aria-hidden="true" className="min-w-0 break-words">{limit.text}</span>
+      <span className="sr-only">{limit.spoken}</span>
+    </p>
+  );
+}
+
 export function PendingHopsBar({
   pendingHops,
+  participants,
   activeExchange,
   disabled,
   onHopDecision,
   onContinue,
 }: {
   pendingHops: readonly PendingAgentHop[];
+  participants: readonly RoomParticipantSnapshot[];
   activeExchange: RoomExchangeState | null;
   disabled: boolean;
   onHopDecision: (hopId: string, decision: 'allow' | 'deny') => void;
   onContinue: () => void;
 }) {
+  const now = usageNow(useClockTick(), participants);
   const [expandedHops, setExpandedHops] = useState<ReadonlySet<string>>(() => new Set());
   const waitingAsk = pendingHops.filter((hop) => hop.status === 'waiting' && hop.reason !== 'hop-limit');
   const waitingPaused = pendingHops.filter((hop) => hop.status === 'waiting' && hop.reason === 'hop-limit');
@@ -94,6 +116,7 @@ export function PendingHopsBar({
             {hop.offerBaton ? ' · offers Edit Baton' : ''}
           </p>
           <HopMessageText hop={hop} expanded={expandedHops.has(hop.hopId)} onToggle={() => toggleHop(hop.hopId)} />
+          <RecipientLimit participants={participants} recipientId={hop.toParticipantId} now={now} />
           <div className="mt-2 flex items-center gap-2">
             <Button type="button" size="sm" disabled={disabled} onClick={() => onHopDecision(hop.hopId, 'allow')}>
               Allow once
@@ -128,6 +151,7 @@ export function PendingHopsBar({
                     {hop.offerBaton ? ' · offers Edit Baton' : ''}
                   </p>
                   <HopMessageText hop={hop} expanded={expandedHops.has(hop.hopId)} onToggle={() => toggleHop(hop.hopId)} />
+                  <RecipientLimit participants={participants} recipientId={hop.toParticipantId} now={now} />
                 </li>
               ))}
             </ul>

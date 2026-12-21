@@ -1387,6 +1387,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                 {earlierMessages.length > 0 && <div className="mb-1 max-h-36 overflow-auto">{earlierMessages}</div>}
                 <PendingHopsBar
                   pendingHops={pendingHops}
+                  participants={participants}
                   activeExchange={activeExchange}
                   disabled={connection !== 'open' || pending}
                   onHopDecision={(hopId, decision) => void act({ action: 'hop-decision', hopId, decision })}

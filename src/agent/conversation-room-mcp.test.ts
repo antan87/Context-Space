@@ -226,6 +226,8 @@ describe('participant-scoped room MCP tools and broker', () => {
     const r1 = await (await postMessage(claudeToken, { to: 'Codex', message: 'Hop 1', messageId: 'm-1' })).json();
     const r1Dup = await (await postMessage(claudeToken, { to: 'Codex', message: 'Hop 1', messageId: 'm-1' })).json();
     expect(r1).toMatchObject({ status: 'queued', hop: 1, hopsRemaining: 2 });
+    // Codex reports no limits: nothing to say. (Claude, at 84% of its week, is not the recipient.)
+    expect(r1).not.toHaveProperty('limitNote');
     expect(r1Dup).toEqual(r1);
     expect((await postMessage(claudeToken, { to: 'Codex', message: 'Different text', messageId: 'm-1' })).status).toBe(409);
     await vi.waitFor(() => expect(handles[1]!.sent).toHaveLength(1));
@@ -277,6 +279,11 @@ describe('participant-scoped room MCP tools and broker', () => {
     await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
     const rReset = await (await postMessage(claudeToken, { to: 'Codex', message: 'Fresh exchange', messageId: 'm-new' })).json();
     expect(rReset).toMatchObject({ status: 'queued', hop: 1, hopsRemaining: 2 });
+    // The sender hears that the recipient is close to its limit, and a retry gets the same answer.
+    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === codexId)?.status).toBe('working'));
+    const toClaude = await (await postMessage(codexToken, { to: 'Claude', message: 'Please check', messageId: 'm-near' })).json();
+    expect(toClaude).toMatchObject({ status: 'queued', limitNote: 'Claude has used ~80% of its weekly limit.' });
+    expect(await (await postMessage(codexToken, { to: 'Claude', message: 'Please check', messageId: 'm-near' })).json()).toEqual(toClaude);
   });
 
   it('supports Ask approval, invalidates waiting gates when switching to Off, handles non-blocking ping-pong, and drops cancelled queued messages without leaking them into deltas', async () => {

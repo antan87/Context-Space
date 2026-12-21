@@ -43,14 +43,25 @@ const stream = acp.ndJsonStream(
   Readable.toWeb(process.stdin),
 );
 
+// Codex's shape, as codex-acp 2.16 answers quota/status: percentages and ISO times, asked for on the connection.
+let quotaUsed = 12;
+const codexQuota = () => ({ pools: [
+  { poolId: 'codex', state: quotaUsed >= 100 ? 'exhausted' : 'available', meters: [
+    { meterId: 'primary', usedPercent: quotaUsed, window: 'PT5H', label: '5h limit', resetsAt: new Date(Date.now() + 7_200_000).toISOString(), ...(quotaUsed >= 100 ? { status: 'exceeded' } : {}) },
+    { meterId: 'secondary', usedPercent: 21, window: 'P7D', label: 'Weekly limit', resetsAt: new Date(Date.now() + 3 * 86_400_000).toISOString() },
+  ] },
+  { poolId: 'credits', label: 'Credits', state: 'exhausted', meters: [{ meterId: 'balance', unit: 'credits', remaining: 0, status: 'exceeded' }] },
+] });
+
 const app = acp.agent({ name: 'NexusFlow ACP test harness' })
   .onRequest(acp.methods.agent.initialize, ({ params }) => {
     negotiatedClientCapabilities = params.clientCapabilities ?? null;
     return {
       protocolVersion: params.protocolVersion,
-      agentCapabilities: { loadSession: !process.argv.includes('--no-load') },
+      agentCapabilities: { loadSession: !process.argv.includes('--no-load'), ...(profile?.reportsQuota ? { quota: {} } : {}) },
     };
   })
+  .onRequest(acp.methods.agent.quota.status, () => codexQuota())
   .onRequest(acp.methods.agent.session.load, async ({ client, params }) => {
     if (process.argv.includes('--session-missing')) throw new acp.RequestError(-32002, 'Session not found');
     if (params.sessionId === BROKEN_SESSION) throw new acp.RequestError(-32603, 'trajectory not found');
@@ -543,6 +554,7 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
       const limitLevel = new Map([['Report limit', [0.19, 'allowed']], ['Report limit warning', [0.84, 'allowed_warning']], ['Report limit reached', [1, 'rejected']]]).get(prompt);
       if (limitLevel) {
         const [used, status] = limitLevel;
+        quotaUsed = Math.round(used * 100);
         const now = Math.floor(Date.now() / 1000);
         const rateLimit = { status, resetsAt: now + 7200, rateLimitType: 'five_hour', unifiedWindows: {
           five_hour: { utilization: used, resetsAt: now + 7200, status },

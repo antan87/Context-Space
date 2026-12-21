@@ -18,6 +18,7 @@ import {
   isWritableMode,
   nonWriterModeId,
   parseMentionTargets,
+  recipientLimitNote,
   stripContextSpaceEnvelopes,
   writerModeId,
 } from './conversation-room-relay.js';
@@ -45,7 +46,7 @@ import type {
   RoomParticipantSnapshot,
   RoomTurnMode,
 } from './conversation-types.js';
-import { CHAT_HARNESSES, isConversationAgent, type ConversationAgent } from './acp/catalogue.js';
+import { CHAT_HARNESSES, isConversationAgent, reportsLimits, type ConversationAgent } from './acp/catalogue.js';
 import { isContextSpaceSessionServer } from './acp-mcp-config.js';
 import { MCP_ROOM_TOKEN_FILE_ENV, MCP_ROOM_URL_ENV } from '../core/constants.js';
 
@@ -548,6 +549,8 @@ export class Conversations {
       paused: false,
     };
     const fromLabel = formatAuthorLabel(caller.alias, caller.role);
+    const recipientNote = recipientLimitNote(recipients, [...room.participants.values()]);
+    const limitNote = recipientNote ? { limitNote: recipientNote } : {};
     const waitingCount = room.pendingHops.filter((hop) => hop.status === 'waiting').length;
 
     if (room.agentTalkMode === 'ask') {
@@ -580,6 +583,7 @@ export class Conversations {
         hopsRemaining: Math.max(0, exchange.hopLimit - exchange.hopsUsed),
         recipients: recipients.map((recipient) => ({ id: recipient.id, alias: recipient.alias })),
         hopIds,
+        ...limitNote,
       };
       this.recordA2aDedupe(room, dedupeKey, fingerprint, result);
       try {
@@ -632,6 +636,7 @@ export class Conversations {
         hopsRemaining: 0,
         recipients: recipients.map((recipient) => ({ id: recipient.id, alias: recipient.alias })),
         hopIds,
+        ...limitNote,
       };
       this.recordA2aDedupe(room, dedupeKey, fingerprint, result);
       try {
@@ -665,6 +670,7 @@ export class Conversations {
       hop: exchange.hopsUsed,
       hopsRemaining: Math.max(0, exchange.hopLimit - exchange.hopsUsed),
       recipients: recipients.map((recipient) => ({ id: recipient.id, alias: recipient.alias })),
+      ...limitNote,
     };
     this.recordA2aDedupe(room, dedupeKey, fingerprint, result);
     try {
@@ -1172,7 +1178,7 @@ export class Conversations {
               memoryTokens: item.memoryTokens ?? null,
               memorySize: item.memorySize ?? null,
               limits: item.limits ?? null,
-              limitsReported: Boolean(item.limitsReported ?? CHAT_HARNESSES[item.agent].readLimits),
+              limitsReported: reportsLimits(item.agent),
               subagentsReported: Boolean(CHAT_HARNESSES[item.agent].subagentsReported),
               commands: null,
               hasBaton: parsed.writerParticipantId === item.id,
@@ -1212,7 +1218,7 @@ export class Conversations {
               memoryTokens: focused?.memoryTokens ?? null,
               memorySize: focused?.memorySize ?? null,
               limits: focused?.limits ?? null,
-              limitsReported: focused?.limitsReported ?? Boolean(CHAT_HARNESSES[lastAgent].readLimits),
+              limitsReported: focused?.limitsReported ?? reportsLimits(lastAgent),
               subagentsReported: focused?.subagentsReported ?? Boolean(CHAT_HARNESSES[lastAgent].subagentsReported),
               queue: Array.isArray(parsed.queue) ? parsed.queue : [],
               queuePaused: Boolean(parsed.queuePaused),
@@ -1259,7 +1265,7 @@ export class Conversations {
           queuePaused: false,
           queueHold: null,
           limits: null,
-          limitsReported: Boolean(CHAT_HARNESSES[agent].readLimits),
+          limitsReported: reportsLimits(agent),
         };
       }
     } catch (error) {
@@ -1349,7 +1355,7 @@ export class Conversations {
           memoryTokens: item.memoryTokens ?? null,
           memorySize: item.memorySize ?? null,
           limits: item.limits ?? null,
-          limitsReported: Boolean(item.limitsReported ?? CHAT_HARNESSES[item.agent].readLimits),
+          limitsReported: reportsLimits(item.agent),
           subagents: new Map(),
           subagentsReported: Boolean(CHAT_HARNESSES[item.agent].subagentsReported),
           ...(typeof item.sessionId === 'string' && item.sessionId ? { sessionId: item.sessionId } : {}),
@@ -1452,7 +1458,7 @@ export class Conversations {
       memoryTokens: null,
       memorySize: null,
       limits: null,
-      limitsReported: Boolean(CHAT_HARNESSES[agent].readLimits),
+      limitsReported: reportsLimits(agent),
       subagents: new Map(),
       subagentsReported: Boolean(CHAT_HARNESSES[agent].subagentsReported),
       ...(options.resume ? { resume: { sessionId: options.resume.sessionId }, sessionId: options.resume.sessionId } : {}),
@@ -1717,6 +1723,12 @@ export class Conversations {
 
     this.markParticipantEnded(room, participant);
     room.participants.delete(participantId);
+    // Agents of one kind share an account: its newest report stays with one that remains, so an older one does not come back.
+    const newest = participant.limits?.reportedAt;
+    const sameKind = [...room.participants.values()].filter((each) => each.agent === participant.agent);
+    if (newest !== undefined && sameKind.length && sameKind.every((each) => (each.limits?.reportedAt ?? 0) < newest)) {
+      sameKind[0]!.limits = participant.limits;
+    }
     room.turnOrder = room.turnOrder.filter((id) => id !== participantId);
     room.leftParticipants.push({
       id: participant.id,
@@ -2336,7 +2348,7 @@ export class Conversations {
       });
       adapter.on('limits', (limits: ConversationLimits) => {
         if (!participant.canReceive) return;
-        participant.limits = limits;
+        participant.limits = { ...limits, reportedAt: Date.now() };
         notify();
       });
       adapter.on('modes', (choices: ConversationModel | null) => {
@@ -2778,7 +2790,7 @@ export class Conversations {
       if (!last) return;
       room.entries[last.index] = { kind: 'notice', text: notice };
       failed = true;
-      participant.limits = { status: 'reached', resetsAt: null, windows: [] };
+      participant.limits = { status: 'reached', resetsAt: null, windows: [], reportedAt: Date.now() };
       for (const { index } of messages.reverse()) this.spliceEntry(room, index);
     };
     if (quotaReply) adapter.once('reply_complete', replaceQuotaReply);
@@ -2877,7 +2889,7 @@ export class Conversations {
         this.finishEntries(room, participant.id);
         participant.status = 'ready';
         if (failed && room.queue.length) room.queuePaused = true;
-        if (completed && !failed && !CHAT_HARNESSES[participant.agent].readLimits && participant.limits) {
+        if (completed && !failed && !reportsLimits(participant.agent) && participant.limits) {
           participant.limits = null;
         }
         try {
