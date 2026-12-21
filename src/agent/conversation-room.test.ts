@@ -721,6 +721,33 @@ describe('ConversationRoom lifecycle, relay, baton, and persistence', () => {
     }
   });
 
+  it('keeps the history when a power cut damaged the pointer file, and never fails to load', async () => {
+    const roomId = conversations.start(cwd, 'claude', null);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    conversations.send(cwd, roomId, 'Remember this');
+    finishTurn(handles[0]!, 'Remembered');
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    const claudeId = conversations.get(cwd)!.room!.participants[0]!.id;
+    await conversations.dispose();
+
+    const pointer = join(records, readdirSync(records).find((name) => name.endsWith('.json'))!);
+    writeFileSync(pointer, Buffer.alloc(80));
+    const restored = new Conversations(() => makeMockHandle('claude').adapter, 1_000, () => records);
+    expect(restored.get(cwd)?.entries.map((entry) => entry.kind)).toEqual(['user', 'agent']);
+    restored.joinParticipant(cwd, roomId, { agent: 'claude', reconnectParticipantId: claudeId });
+    await vi.waitFor(() => expect(restored.get(cwd)?.status).toBe('ready'));
+    await restored.dispose();
+
+    // With both files damaged there is nothing to restore, but a new conversation can start.
+    writeFileSync(pointer, Buffer.alloc(80));
+    writeFileSync(join(records, 'rooms', readdirSync(join(records, 'rooms')).find((name) => name.endsWith('.json'))!), Buffer.alloc(80));
+    const empty = new Conversations(() => makeMockHandle('claude').adapter, 1_000, () => records);
+    expect(empty.get(cwd)).toBeNull();
+    empty.start(cwd, 'claude', null);
+    await vi.waitFor(() => expect(empty.get(cwd)?.status).toBe('ready'));
+    await empty.dispose();
+  });
+
   it('passes the Edit Baton to the agent the user switches to an editing mode, straight into that mode', async () => {
     const roomId = conversations.start(cwd, 'codex', null);
     await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));

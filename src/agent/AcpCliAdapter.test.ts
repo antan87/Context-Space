@@ -2765,3 +2765,29 @@ describe('AcpCliAdapter stop() lifecycle', () => {
   });
 });
 
+describe('a process that dies', () => {
+  const run = async (script: string) => {
+    const adapter = new AcpCliAdapter({ executable: process.execPath, args: ['-e', script], label: 'Claude', contextSpaceMcp: false });
+    const errors: string[] = [];
+    adapter.on('error', (error: Error) => errors.push(error.message));
+    const quiet = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await adapter.start(process.cwd());
+      await vi.waitFor(() => expect(errors).toHaveLength(1), { timeout: 5_000 });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      return errors;
+    } finally {
+      quiet.mockRestore();
+      await adapter.stop();
+    }
+  };
+
+  it('says once why it stopped instead of only that the connection closed', async () => {
+    expect(await run("console.error('settings file is damaged'); process.exit(3)"))
+      .toEqual(['Claude failed: Claude ACP process exited with code 3: settings file is damaged']);
+  });
+
+  it('gives the exit code when it printed nothing', async () => {
+    expect(await run('process.exit(4)')).toEqual(['Claude failed: Claude ACP process exited with code 4']);
+  });
+});
