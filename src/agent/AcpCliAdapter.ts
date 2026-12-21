@@ -1199,7 +1199,10 @@ export class AcpCliAdapter extends EventEmitter {
         if (!this.stopped && this.generation === generation) this.emit('error', this.toActionableError(reason, 'connection'));
       });
     } else {
-      this.emit('error', this.toActionableError(error, 'connection'));
+      // A start that timed out says more with what the process printed while it hung.
+      const printed = child && error instanceof Error && / timed out after \d+ms\.$/.test(error.message)
+        ? this.stderrTails.get(child)?.trim() : undefined;
+      this.emit('error', this.toActionableError(printed ? new Error(`${(error as Error).message} It printed: ${printed}`) : error, 'connection'));
     }
     // An in-flight prompt owns the idle transition in send(). Publishing idle
     // here would let the server admit a second prompt while a turn is running.
