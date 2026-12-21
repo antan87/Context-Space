@@ -1,0 +1,26 @@
+{
+  "pullRequestId": 42,
+  "title": "Update service",
+  "status": "active",
+  "isDraft": false,
+  "sourceRefName": "refs/heads/feature",
+  "targetRefName": "refs/heads/main",
+  "mergeStatus": "conflicts",
+  "lastMergeSourceCommit": {
+    "commitId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "lastMergeTargetCommit": {
+    "commitId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "repository": {
+    "project": {
+      "id": "project-id"
+    }
+  },
+  "reviewers": [
+    {
+      "vote": -10,
+      "isRequired": true
+    }
+  ]
+}

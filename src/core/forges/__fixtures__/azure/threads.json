@@ -1,0 +1,109 @@
+{
+  "value": [
+    {
+      "id": 1,
+      "status": "active",
+      "comments": [
+        {
+          "id": 1,
+          "author": {
+            "displayName": "Reviewer"
+          },
+          "content": "Check this",
+          "publishedDate": "2026-12-20T12:00:00Z",
+          "commentType": "text"
+        },
+        {
+          "id": 2,
+          "isDeleted": true,
+          "content": "Deleted"
+        },
+        {
+          "id": 3,
+          "commentType": "system",
+          "content": "System"
+        }
+      ],
+      "threadContext": {
+        "filePath": "/service.ts",
+        "rightFileStart": {
+          "line": 1
+        }
+      }
+    },
+    {
+      "id": 2,
+      "status": "wontFix",
+      "comments": [
+        {
+          "id": 1,
+          "author": {
+            "displayName": "Reviewer"
+          },
+          "content": "Check this",
+          "publishedDate": "2026-12-20T12:00:00Z",
+          "commentType": "text"
+        }
+      ],
+      "threadContext": {
+        "filePath": "/service.ts",
+        "leftFileStart": {
+          "line": 1
+        }
+      }
+    },
+    {
+      "id": 3,
+      "status": "pending",
+      "comments": [
+        {
+          "id": 1,
+          "author": {
+            "displayName": "Reviewer"
+          },
+          "content": "Check this",
+          "publishedDate": "2026-12-20T12:00:00Z",
+          "commentType": "text"
+        }
+      ],
+      "threadContext": {
+        "filePath": "/service.ts"
+      }
+    },
+    {
+      "id": 4,
+      "status": "active",
+      "comments": [
+        {
+          "id": 1,
+          "author": {
+            "displayName": "Reviewer"
+          },
+          "content": "Check this",
+          "publishedDate": "2026-12-20T12:00:00Z",
+          "commentType": "text"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "status": "active",
+      "comments": [
+        {
+          "id": 1,
+          "author": {
+            "displayName": "Reviewer"
+          },
+          "content": "Check this",
+          "publishedDate": "2026-12-20T12:00:00Z",
+          "commentType": "text"
+        }
+      ],
+      "properties": {
+        "CodeReviewThreadType": {
+          "$value": "System"
+        }
+      }
+    }
+  ]
+}

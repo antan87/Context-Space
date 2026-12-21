@@ -1,0 +1,13 @@
+{
+  "value": [
+    {
+      "status": "rejected",
+      "configuration": {
+        "isBlocking": true,
+        "type": {
+          "displayName": "Required review"
+        }
+      }
+    }
+  ]
+}

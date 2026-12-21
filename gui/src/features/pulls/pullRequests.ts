@@ -5,13 +5,16 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { apiFetch } from '../../lib/api/client.js';
 
+export const hostLabel = (host?: 'github' | 'azure') => host === 'azure' ? 'Azure DevOps' : 'GitHub';
+
 export type PullRequestState = 'OPEN' | 'MERGED' | 'CLOSED';
 
-export interface PullRequestListItem { repo: string; number: number; title: string; state: PullRequestState; url: string }
+export interface PullRequestListItem { host?: 'github' | 'azure'; repo: string; number: number; title: string; state: PullRequestState; url: string }
 export interface PullRequestList {
   pullRequests: PullRequestListItem[];
   notes: Array<{ repo: string; note: string }>;
   pending: boolean;
+  hosts?: Array<'github' | 'azure'>;
   /** The repositories whose list GitHub gave, with when (ISO); `whole` when it left none out. */
   seen?: Array<{ repo: string; at: string; whole: boolean }>;
 }
@@ -21,12 +24,13 @@ export interface DiffHunk { header: string; lines: DiffLine[] }
 export interface DiffFile { path: string; from?: string; binary: boolean; hunks: DiffHunk[]; more: number }
 export interface PullRequestFile { path: string; additions: number; deletions: number; change: string; diff?: DiffFile }
 export interface PullRequestComment { author: string; body: string; at: string; url: string }
-export interface PullRequestThread { path: string; line: number | null; side: 'LEFT' | 'RIGHT'; resolved: boolean; outdated: boolean; comments: PullRequestComment[] }
+export interface PullRequestThread { path: string; line: number | null; side: 'LEFT' | 'RIGHT'; resolved: boolean; resolution?: string; outdated: boolean; comments: PullRequestComment[] }
 export type CheckState = 'success' | 'failure' | 'pending' | 'skipped' | 'neutral' | 'cancelled';
 export interface PullRequestCheck { group: string; name: string; state: CheckState; url?: string }
 export interface PullRequestReview { author: string; state: string; body: string; at: string; url: string }
 
 export interface PullRequestView {
+  host?: 'github' | 'azure';
   repo: string;
   /** False when the repository is a read-only reference in this workspace: nothing is merged from it. */
   editable?: boolean;
@@ -127,11 +131,11 @@ export function waitsFor(pr: PullRequestView, counts: CheckCounts): string {
   if (counts.failed > 0) return 'A check failed.';
   if (counts.running > 0) return 'Checks are running.';
   // Past the first 100 checks GitHub sends, one could be failing: no readiness is claimed then.
-  if (pr.checksMore > 0) return `GitHub sent ${pr.checks.length} of ${pr.checks.length + pr.checksMore} checks; the rest are on GitHub.`;
+  if (pr.checksMore > 0) return `${hostLabel(pr.host)} sent ${pr.checks.length} of ${pr.checks.length + pr.checksMore} checks; the rest are on ${hostLabel(pr.host)}.`;
   if (pr.reviewDecision === 'CHANGES_REQUESTED') return 'A reviewer asked for changes.';
   if (pr.reviewDecision === 'REVIEW_REQUIRED') return 'It needs an approving review.';
   if (pr.mergeState === 'BEHIND') return `It is behind ${pr.base}.`;
-  if (pr.mergeState === 'BLOCKED') return 'GitHub holds it: a rule of the branch is not met.';
+  if (pr.mergeState === 'BLOCKED') return `${hostLabel(pr.host)} holds it: a rule of the branch is not met.`;
   if (pr.mergeState === 'CLEAN' || pr.mergeState === 'HAS_HOOKS' || pr.mergeState === 'UNSTABLE') return 'Ready to merge.';
   return '';
 }
@@ -175,7 +179,7 @@ const QUOTE_LIMIT = 280;
  */
 export function askAboutText(pr: Pick<PullRequestView, 'number'>, thread: PullRequestThread): string {
   const first = thread.comments[0];
-  const where = `${thread.path}${thread.line !== null ? ` ${thread.side === 'LEFT' ? 'old line' : 'line'} ${thread.line}` : ''}`;
+  const where = `${thread.path || 'conversation'}${thread.line !== null ? ` ${thread.side === 'LEFT' ? 'old line' : 'line'} ${thread.line}` : ''}`;
   const lines: string[] = [];
   let length = 0;
   for (const line of (first?.body ?? '').split('\n').map((l) => l.trim()).filter(Boolean)) {

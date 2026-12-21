@@ -254,8 +254,8 @@ export function resolvePullRequestTarget(
     const found = findCommentInPullRequest(pr, target.comment);
     if (found) {
       if (found.kind === 'thread') {
-        if (target.tab === 'comments' || target.tab === 'checks') {
-          return { tab: target.tab, file: null, spot: null, commentUrl: found.comment.url };
+        if (!found.thread.path || target.tab === 'comments' || target.tab === 'checks') {
+          return { tab: target.tab === 'checks' ? 'checks' : 'comments', file: null, spot: null, commentUrl: found.comment.url };
         }
         return {
           tab: 'code',

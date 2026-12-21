@@ -173,7 +173,7 @@ describe('listPullRequests', () => {
     branch.prs = [{ number: 562, title: 'Answer page', state: 'OPEN', url: 'u' }];
     branch.seenAt = Date.parse('2026-12-20T13:00:00Z');
     expect(await listPullRequests('/ws')).toEqual({
-      pullRequests: [{ repo: 'NexusFlow', number: 562, title: 'Answer page', state: 'OPEN', url: 'u' }], notes: [], pending: false,
+      pullRequests: [{ host: 'github', repo: 'NexusFlow', number: 562, title: 'Answer page', state: 'OPEN', url: 'u' }], notes: [], pending: false,
       seen: [{ repo: 'NexusFlow', at: '2026-12-20T13:00:00.000Z', whole: true }],
     });
   });

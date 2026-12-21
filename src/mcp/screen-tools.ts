@@ -106,7 +106,7 @@ const showSchema = z.object({
   endLine: line.optional().describe('Last line of a highlighted range. Not before line.'),
   number: line.optional().describe('Pull request number (view "pull-request" only). Defaults to the branch’s one open pull request.'),
   tab: z.enum(['code', 'comments', 'checks']).optional().describe('Pull request tab to open (view "pull-request" only): code, comments, or checks.'),
-  comment: z.string().min(1).max(SCREEN_COMMENT_LIMIT).optional().describe('A pull request comment id (such as discussion_r123 or issuecomment-456) or its GitHub URL (view "pull-request" only).'),
+  comment: z.string().min(1).max(SCREEN_COMMENT_LIMIT).optional().describe('A pull request comment id (such as discussion_r123 or issuecomment-456) or its pull request comment URL (view "pull-request" only).'),
   note: z.string().max(SCREEN_NOTE_LIMIT).optional().describe('One short sentence on why you are showing it.'),
   harness,
 });
@@ -131,6 +131,18 @@ function parseGithubPrUrl(raw: string): { hostRepo: string; number: number } | n
 
 function cleanPullRequestComment(raw: string, pr: PullRequestListItem): string {
   const trimmed = raw.trim();
+  if (pr.host === 'azure') {
+    try {
+      const expected = new URL(pr.url);
+      const url = new URL(trimmed);
+      const thread = url.searchParams.get('discussionId');
+      if (url.origin === expected.origin && url.pathname === expected.pathname &&
+          thread && /^\d+$/.test(thread) && /^#comment-\d+$/.test(url.hash)) {
+        return expected.href + '?discussionId=' + thread + url.hash;
+      }
+    } catch { /* Invalid comment URL. */ }
+    throw new Error(`Give an Azure DevOps comment link on ${pr.repo} #${pr.number}.`);
+  }
   if (/^https?:\/\//i.test(trimmed)) {
     let url: URL;
     try {

@@ -1,0 +1,11 @@
+{
+  "value": [
+    {
+      "state": "pending",
+      "context": {
+        "genre": "Build",
+        "name": "CI"
+      }
+    }
+  ]
+}

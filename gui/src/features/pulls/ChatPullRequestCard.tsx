@@ -16,7 +16,7 @@ import {
 import { IconButton } from '../../design/index.js';
 import { whenText } from '../plan/planView.js';
 import {
-  countChecks,
+  hostLabel, countChecks,
   openThreads,
   useMergePullRequest,
   usePullRequest,
@@ -134,7 +134,7 @@ export function ChatPullRequestCard({
                   <span className="inline-flex items-center gap-1">
                     <MessageSquare className="size-3.5 shrink-0" aria-hidden="true" />
                     {pr.threadsMore > 0
-                      ? `${threads} read, none open; ${pr.threadsMore} more on GitHub`
+                      ? `${threads} read, none open; ${pr.threadsMore} more on ${hostLabel(pr.host)}`
                       : threads === 1 ? '1 comment answered' : `${threads} comments answered`}
                   </span>
                 )
