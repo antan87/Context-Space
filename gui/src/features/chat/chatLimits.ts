@@ -50,14 +50,18 @@ export function roomMemorySummary(
     }
   };
 
-  for (const participant of participants) {
+  const liveParticipants = participants.filter((p) => p.status !== 'ended');
+  for (const participant of liveParticipants) {
     const share = memoryShare(participant.memoryTokens, participant.memorySize ?? null);
     if (share !== null && (!maxMemParticipant || share > maxMemParticipant.share)) {
       maxMemParticipant = { alias: participant.alias, share };
     }
     const notice = limitNotice(participant.limits, participant.alias, now);
     if (notice) {
-      consider(notice.reached ? 4 : 2, notice);
+      const attributed = participants.length > 1 && !notice.text.startsWith(participant.alias)
+        ? { ...notice, text: `${participant.alias}: ${notice.text}` }
+        : notice;
+      consider(notice.reached ? 4 : 2, attributed);
     }
     if (share !== null && share >= MEMORY_DANGER_PERCENT) {
       consider(3, {
@@ -88,8 +92,9 @@ export function roomMemorySummary(
   }
 
   if (maxMemParticipant) {
+    const activeCount = liveParticipants.length || participants.length;
     return {
-      label: `Memory · ${maxMemParticipant.alias} ${maxMemParticipant.share}% (max of ${participants.length})`,
+      label: `Memory · ${maxMemParticipant.alias} ${maxMemParticipant.share}% (max of ${activeCount})`,
       highestWarning,
     };
   }

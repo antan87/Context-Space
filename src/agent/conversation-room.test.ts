@@ -1950,6 +1950,169 @@ describe('ConversationRoom lifecycle, relay, baton, and persistence', () => {
     }
   });
 
+  it('covers CodeRabbit fixes: multiline inline code mentions, disconnected mentions, editQueued retargeting, join/startup persistence, baton guard, empty reconnect history, Ask conversion, hop recovery, and legacy coordination', async () => {
+    // 1. Multiline inline code span ignores @all.
+    expect(parseMentionTargets('Example: `first line\n@all\nlast line`', [{ id: 'a', alias: 'Claude' }, { id: 'b', alias: 'Codex' }]))
+      .toEqual({ explicitAll: false, participantIds: [] });
+
+    const roomId = conversations.start(cwd, 'claude', null);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    const claudeId = conversations.get(cwd)!.room!.participants[0]!.id;
+    const codexId = conversations.joinParticipant(cwd, roomId, { agent: 'codex' });
+    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
+    const claude = handles.find((h) => h.agent === 'claude')!;
+    const codex = handles.find((h) => h.agent === 'codex')!;
+
+    // 2. Fresh join rollback when writeRoomRecord throws.
+    const writeSpyJoin = vi.spyOn(conversations as unknown as { writeRoomRecord: () => void }, 'writeRoomRecord')
+      .mockImplementationOnce(() => { throw new Error('disk full'); });
+    try {
+      expect(() => conversations.joinParticipant(cwd, roomId, { agent: 'antigravity' })).toThrow('disk full');
+    } finally {
+      writeSpyJoin.mockRestore();
+    }
+    expect(conversations.get(cwd)?.room?.participants).toHaveLength(2);
+    expect(conversations.get(cwd)?.room?.focusedParticipantId).toBe(codexId);
+
+    // 3. Startup completion still publishes ready even when writeRoomRecord fails.
+    const startFailCwd = `${cwd}-start-fail`;
+    const handlesBeforeStartFail = handles.length;
+    const startFailRoom = conversations.start(startFailCwd, 'claude', null);
+    await vi.waitFor(() => expect(conversations.get(startFailCwd)?.status).toBe('ready'));
+    const sfClaude = handles[handlesBeforeStartFail]!;
+    const sfSpy = vi.spyOn(conversations as unknown as { writeRoomRecord: () => void }, 'writeRoomRecord')
+      .mockImplementation(() => { throw new Error('disk full'); });
+    try {
+      conversations.send(startFailCwd, startFailRoom, 'Hello before reconnect');
+      await vi.waitFor(() => expect(sfClaude.sent).toHaveLength(1));
+      finishTurn(sfClaude, 'Claude earlier self reply');
+      await vi.waitFor(() => expect(conversations.get(startFailCwd)?.status).toBe('ready'));
+    } finally {
+      sfSpy.mockRestore();
+    }
+
+    // 4. Empty reconnect relays earlier history including own replies (single-agent room too).
+    sfClaude.adapter.emit('connection_error', new Error('dropped'));
+    await vi.waitFor(() => expect(conversations.get(startFailCwd)?.status).toBe('ended'));
+    const sfClaudeId = conversations.get(startFailCwd)!.room!.participants[0]!.id;
+    const handlesBeforeSfReconnect = handles.length;
+    conversations.joinParticipant(startFailCwd, startFailRoom, { agent: 'claude', reconnectParticipantId: sfClaudeId });
+    await vi.waitFor(() => expect(conversations.get(startFailCwd)?.status).toBe('ready'));
+    const sfClaudeNew = handles[handlesBeforeSfReconnect]!;
+    conversations.send(startFailCwd, startFailRoom, 'After reconnect');
+    await vi.waitFor(() => expect(sfClaudeNew.sent).toHaveLength(1));
+    expect(sfClaudeNew.sent[0]!.notes?.join('\n') ?? '').toContain('Claude earlier self reply');
+    finishTurn(sfClaudeNew, 'Welcome back');
+
+    // 5. Named mention of disconnected participant rejects instead of redirecting to focused peer.
+    conversations.focusParticipant(cwd, roomId, claudeId);
+    codex.adapter.emit('connection_error', new Error('codex offline'));
+    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === codexId)?.status).toBe('ended'));
+    expect(() => conversations.send(cwd, roomId, '@Codex check this')).toThrow();
+    expect(claude.sent).toHaveLength(0);
+
+    // 6. editQueued recomputes mention targets when no explicit targets exist.
+    conversations.joinParticipant(cwd, roomId, { agent: 'codex', reconnectParticipantId: codexId });
+    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === codexId)?.status).toBe('ready'));
+    const codexNew = handles.filter((h) => h.agent === 'codex').at(-1)!;
+    conversations.send(cwd, roomId, 'Claude busy', { targetParticipantIds: [claudeId] });
+    await vi.waitFor(() => expect(claude.sent).toHaveLength(1));
+    conversations.enqueue(cwd, roomId, 'q-edit', '@Claude handle this');
+    conversations.editQueued(cwd, roomId, 'q-edit', '@Codex handle this instead');
+    finishTurn(claude, 'Claude done');
+    await vi.waitFor(() => expect(codexNew.sent).toHaveLength(1));
+    expect(codexNew.sent[0]!.text).toBe('@Codex handle this instead');
+    finishTurn(codexNew, 'Codex got edited mention');
+    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
+
+    // 7. transferBaton timeout + reconnect must not end the replacement session.
+    vi.spyOn(codexNew.adapter, 'setMode').mockRejectedValueOnce(new Error('timed out'));
+    let releaseBatonStop!: () => void;
+    vi.spyOn(codexNew.adapter, 'stop').mockImplementationOnce(() => new Promise<void>((resolve) => {
+      codexNew.stopCalls += 1;
+      releaseBatonStop = resolve;
+    }));
+    const batonPromise = conversations.transferBaton(cwd, roomId, codexId).catch(() => undefined);
+    try {
+      await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === codexId)?.status).toBe('ended'));
+      conversations.joinParticipant(cwd, roomId, { agent: 'codex', reconnectParticipantId: codexId });
+      await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === codexId)?.status).toBe('ready'));
+      releaseBatonStop();
+      await batonPromise;
+      expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === codexId)?.status).toBe('ready');
+    } finally {
+      releaseBatonStop?.();
+    }
+
+    // 8. Legacy record mismatch ignores stale room record.
+    const legacyFiles = readdirSync(records).filter((name) => name.endsWith('.json'));
+    const matchingLegacy = legacyFiles.find((f) => (JSON.parse(readFileSync(join(records, f), 'utf8')) as { id: string }).id === roomId);
+    expect(matchingLegacy).toBeTruthy();
+    writeFileSync(join(records, matchingLegacy!), JSON.stringify({ id: 'newer-legacy-id', agent: 'claude' }), 'utf8');
+    const afterMismatch = new Conversations(() => makeMockHandle('claude').adapter, 1_000, () => records);
+    expect(afterMismatch.get(cwd)?.id).toBe('newer-legacy-id');
+    await afterMismatch.dispose();
+  });
+
+  it('converts unapproved queued Auto handoffs to waiting hops on Ask switch and recovers undelivered allowed hops on restart', async () => {
+    const roomId = conversations.start(cwd, 'claude', null);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    const claudeId = conversations.get(cwd)!.room!.participants[0]!.id;
+    const codexId = conversations.joinParticipant(cwd, roomId, { agent: 'codex' });
+    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
+    const codex = handles.find((h) => h.agent === 'codex')!;
+    const internal = conversations as unknown as {
+      rooms: Map<string, { participants: Map<string, unknown> }>;
+      issueParticipantToken: (c: string, r: unknown, p: unknown) => string;
+    };
+    const roomObj = internal.rooms.get(cwd)!;
+    const claudeTokenFile = internal.issueParticipantToken(cwd, roomObj, roomObj.participants.get(claudeId)!);
+    const claudeToken = readFileSync(claudeTokenFile, 'utf8').trim();
+
+    conversations.send(cwd, roomId, 'Hold codex busy', { targetParticipantIds: [codexId] });
+    await vi.waitFor(() => expect(codex.sent).toHaveLength(1));
+
+    const autoRes = conversations.dispatchAgentMessageForToken(claudeToken, {
+      to: codexId,
+      message: 'Auto handoff waiting for codex',
+      messageId: 'auto-to-ask-1',
+    });
+    expect(autoRes.status).toBe('queued');
+    expect(conversations.get(cwd)?.room?.activeExchange?.hopsUsed).toBe(1);
+
+    // Switch to Ask while Auto delivery is still queued: convert it to a waiting hop without charging twice.
+    conversations.setRoomSettings(cwd, roomId, { agentTalkMode: 'ask' });
+    finishTurn(codex, 'Codex ready again');
+    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === codexId)?.status).toBe('ready'));
+    expect(codex.sent).toHaveLength(1);
+    const waitingHops = conversations.get(cwd)!.room!.pendingHops.filter((h) => h.status === 'waiting');
+    expect(waitingHops).toHaveLength(1);
+    expect(conversations.get(cwd)?.room?.activeExchange?.hopsUsed).toBe(0);
+
+    // Allow once while codex is busy so delivery hasn't started yet; simulate restart before dispatch.
+    conversations.send(cwd, roomId, 'Hold codex busy again', { targetParticipantIds: [codexId] });
+    await vi.waitFor(() => expect(codex.sent).toHaveLength(2));
+    const askRes = conversations.dispatchAgentMessageForToken(claudeToken, {
+      to: codexId,
+      message: 'Ask handoff waiting for restart',
+      messageId: 'ask-restart-1',
+    });
+    expect(askRes.status).toBe('awaiting_approval');
+    const askHopId = askRes.hopIds![0]!;
+    conversations.answerAgentHop(cwd, roomId, askHopId, 'allow');
+    expect(conversations.get(cwd)?.room?.activeExchange?.hopsUsed).toBe(1);
+
+    const fresh = new Conversations(() => makeMockHandle('claude').adapter, 1_000, () => records);
+    try {
+      const recovered = fresh.get(cwd);
+      expect(recovered?.room?.activeExchange?.hopsUsed).toBe(0);
+      expect(recovered?.room?.pendingHops.some((h) => h.hopId === askHopId && h.status === 'waiting')).toBe(true);
+    } finally {
+      await fresh.dispose();
+    }
+    finishTurn(codex, 'Codex done');
+  });
+
   it('works with fake-acp-agent.mjs for multi-agent join and send', async () => {
     const fake = fileURLToPath(new URL('./fixtures/fake-acp-agent.mjs', import.meta.url));
     const live = new Conversations((agent) => new AcpCliAdapter({

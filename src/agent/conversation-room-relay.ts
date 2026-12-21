@@ -88,6 +88,7 @@ export function buildRoomDeltaNote(
   excludeEntryId: string,
   maxChars = 12_000,
   streamingParticipantIds?: ReadonlySet<string>,
+  includeSelfHistory = false,
 ): { note: string | null; batchEntryIds: string[] } {
   const collected: { entryId: string; line: string }[] = [];
   for (let i = 0; i < entries.length; i += 1) {
@@ -98,12 +99,13 @@ export function buildRoomDeltaNote(
     if (meta.entryId === excludeEntryId) continue;
     if (meta.turnModeLabel === 'agent-to-agent') continue;
     if (deliveredIds.has(meta.entryId)) continue;
-    if (meta.participantId === recipientId) continue;
+    const isSelf = meta.participantId === recipientId;
+    if (isSelf && !includeSelfHistory) continue;
     if (entry.kind === 'agent' && meta.participantId && streamingParticipantIds?.has(meta.participantId)) continue;
     const text = escapeEnvelopeTags(entry.text).trim();
     if (!text) continue;
     const speaker = entry.kind === 'user' ? 'You' : escapeEnvelopeTags(meta.authorLabel);
-    collected.push({ entryId: meta.entryId, line: `[${speaker}]: ${text}` });
+    collected.push({ entryId: meta.entryId, line: `[${isSelf ? `${speaker} (earlier)` : speaker}]: ${text}` });
   }
 
   if (!collected.length) return { note: null, batchEntryIds: [] };

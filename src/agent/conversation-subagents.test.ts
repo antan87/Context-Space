@@ -222,4 +222,88 @@ describe('subagent helpers visibility', () => {
     expect(subagents.some((sub) => sub.sessionId === 'sub-evict-0')).toBe(false);
     expect(subagents.some((sub) => sub.sessionId === 'sub-evict-50')).toBe(true);
   });
+
+  it('buffers chunks arriving before metadata, retains empty metadata upserts, and cancels pending requests on child cancel', () => {
+    const adapter = new AcpCliAdapter({ executable: '', args: [], label: 'claude', contextSpaceMcp: false });
+    const internal = adapter as unknown as {
+      subagents: Map<string, {
+        sessionId: string;
+        parentSessionId: string;
+        status: string;
+        preInputStatus: string;
+        pendingInputs: number;
+        title: string;
+        description?: string;
+        finding?: string;
+        latestAction?: string;
+        error?: string;
+        trace: { kind: string; text?: string }[];
+        activities: Map<string, unknown>;
+        sawRunning: boolean;
+        startedAt: number;
+        updatedAt: number;
+        endedAt?: number;
+        anchorEntryIndex: number;
+      }>;
+      pendingPermissions: Map<string, {
+        resolve: (response: { outcome: { outcome: string } }) => void;
+        plan: Record<string, never>;
+        childSessionId?: string;
+        transport: unknown;
+      }>;
+      handleSubagentUpdate: (parentSessionId: string, update: Record<string, unknown>) => void;
+      handleSubagentSessionMessage: (notificationSessionId: string, kindName: 'session_message' | 'session_message_chunk', update: Record<string, unknown>) => void;
+    };
+
+    const withdrawn: string[] = [];
+    adapter.on('approval_withdrawn', (id: string) => withdrawn.push(id));
+
+    // Register root child and grandchild, plus an unrelated sibling.
+    internal.handleSubagentUpdate('root', { sessionId: 'c-parent', state: { state: 'running' } });
+    internal.handleSubagentUpdate('c-parent', { sessionId: 'c-grand', state: { state: 'running' } });
+    internal.handleSubagentUpdate('root', { sessionId: 'c-other', state: { state: 'running' } });
+
+    // Metadata-only upsert followed by content chunk routes cleanly.
+    internal.handleSubagentSessionMessage('root', 'session_message', {
+      messageId: 'm-meta-first',
+      recipientSessionId: 'c-parent',
+    });
+    internal.handleSubagentSessionMessage('root', 'session_message_chunk', {
+      messageId: 'm-meta-first',
+      content: { type: 'text', text: 'Task after empty metadata' },
+    });
+    expect(internal.subagents.get('c-parent')?.trace.some((t) => t.kind === 'task' && t.text === 'Task after empty metadata')).toBe(true);
+
+    // Chunk arriving before metadata is buffered and flushed once metadata arrives.
+    internal.handleSubagentSessionMessage('root', 'session_message_chunk', {
+      messageId: 'm-chunk-first',
+      content: { type: 'text', text: 'Early chunk ' },
+    });
+    internal.handleSubagentSessionMessage('root', 'session_message', {
+      messageId: 'm-chunk-first',
+      recipientSessionId: 'c-other',
+      content: [{ type: 'text', text: 'final' }],
+    });
+    expect(internal.subagents.get('c-other')?.trace.some((t) => t.kind === 'task' && t.text === 'final')).toBe(true);
+
+    const outcomes: Record<string, string> = {};
+    internal.pendingPermissions.set('perm-grand', {
+      resolve: (r) => { outcomes['perm-grand'] = r.outcome.outcome; },
+      plan: {},
+      childSessionId: 'c-grand',
+      transport: {},
+    });
+    internal.pendingPermissions.set('perm-other', {
+      resolve: (r) => { outcomes['perm-other'] = r.outcome.outcome; },
+      plan: {},
+      childSessionId: 'c-other',
+      transport: {},
+    });
+
+    internal.handleSubagentUpdate('root', { sessionId: 'c-parent', state: { state: 'idle', stopReason: 'cancelled' } });
+    expect(withdrawn).toEqual(['perm-grand']);
+    expect(outcomes['perm-grand']).toBe('cancelled');
+    expect(outcomes['perm-other']).toBeUndefined();
+    expect(internal.pendingPermissions.has('perm-other')).toBe(true);
+  });
 });

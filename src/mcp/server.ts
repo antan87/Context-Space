@@ -12,6 +12,7 @@ import { format } from 'node:util';
 import { loadConfig } from '../core/config.js';
 import type { NexusFlowConfig } from '../types.js';
 import { enabledTools, isAgentRole, type AgentRole, type ToolContext } from './tools.js';
+import { hasRoomBrokerConfig, queryCallerHasEditBaton } from './room-tools.js';
 import { MCP_ROLE_CEILING_CAPABILITY, MCP_ROLE_CEILING_ENV, MCP_SERVER_NAME } from '../core/constants.js';
 import { toErrorMessage, getErrorCode } from '../utils/errors.js';
 
@@ -146,6 +147,19 @@ export function createMcpServer(options: McpServerOptions = {}): Server {
         content: [{ type: 'text', text: `Tool not found or denied by execution policy: ${name}` }],
         isError: true,
       };
+    }
+
+    if (hasRoomBrokerConfig()) {
+      const reviewAllowed = enabledTools(config, 'review', allowList, denyList, ceiling).some((t) => t.name === name);
+      if (!reviewAllowed) {
+        const hasBaton = await queryCallerHasEditBaton();
+        if (!hasBaton) {
+          return {
+            content: [{ type: 'text', text: `Tool "${name}" requires the Edit Baton. Ask to pass the Edit Baton first.` }],
+            isError: true,
+          };
+        }
+      }
     }
 
     let resolvedWorkspacePath: string;

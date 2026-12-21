@@ -15,7 +15,7 @@ import { registerConversationRoutes } from '../http/conversation-routes.js';
 import { TerminalAccess } from '../terminal/routes.js';
 import { MCP_ROLE_CEILING_ENV, MCP_ROOM_TOKEN_ENV, MCP_ROOM_TOKEN_FILE_ENV, MCP_ROOM_URL_ENV } from '../core/constants.js';
 import { enabledTools, type ToolContext } from '../mcp/tools.js';
-import { roomTools } from '../mcp/room-tools.js';
+import { roomTools, queryCallerHasEditBaton } from '../mcp/room-tools.js';
 import type { NexusFlowConfig } from '../types.js';
 
 interface MockHandle {
@@ -450,6 +450,15 @@ describe('participant-scoped room MCP tools and broker', () => {
       );
       expect(msgResult.isError).toBeUndefined();
       expect(JSON.parse(msgResult.content[0]!.text)).toMatchObject({ status: 'queued', hop: 1, hopsRemaining: 2 });
+
+      // Dynamic Edit Baton authority tracks live transfers rather than launch-time MCP profile.
+      expect(await queryCallerHasEditBaton()).toBe(true);
+      await vi.waitFor(() => {
+        expect(liveConversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true);
+      }, { timeout: 10_000 });
+      const codexId = liveConversations.get(cwd)!.room!.participants.find((p) => p.agent === 'codex')!.id;
+      await liveConversations.transferBaton(cwd, roomId, codexId);
+      expect(await queryCallerHasEditBaton()).toBe(false);
     } finally {
       liveConversations.setRoomBrokerUrl(null);
       await liveConversations.dispose();

@@ -65,16 +65,13 @@ function friendlyError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-async function callRoomBroker(
+async function roomBrokerFetch(
   path: string,
   init: { method: 'GET' | 'POST'; body?: string },
-): Promise<ToolResult> {
+): Promise<{ ok: true; parsed: unknown } | { ok: false; error: string }> {
   const config = roomConfig();
   if (!config) {
-    return {
-      isError: true,
-      content: [{ type: 'text', text: 'Room tools are unavailable outside a live multi-agent chat session.' }],
-    };
+    return { ok: false, error: 'Room tools are unavailable outside a live multi-agent chat session.' };
   }
   try {
     // codeql[js/file-access-to-http] — CTXSPACE_ROOM_TOKEN_FILE is restricted to a 64-char hex
@@ -101,12 +98,34 @@ async function callRoomBroker(
       const errorMessage = parsed && typeof parsed === 'object' && 'error' in parsed && typeof (parsed as { error?: unknown }).error === 'string'
         ? (parsed as { error: string }).error
         : `Room broker request failed (${response.status}).`;
-      return { isError: true, content: [{ type: 'text', text: errorMessage }] };
+      return { ok: false, error: errorMessage };
     }
-    return { content: [{ type: 'text', text: JSON.stringify(parsed, null, 2) }] };
+    return { ok: true, parsed };
   } catch (error) {
-    return { isError: true, content: [{ type: 'text', text: friendlyError(error) }] };
+    return { ok: false, error: friendlyError(error) };
   }
+}
+
+export function hasRoomBrokerConfig(): boolean {
+  return roomConfig() !== null;
+}
+
+/** Fail-closed dynamic Edit Baton check for non-review MCP tools in multi-agent rooms. */
+export async function queryCallerHasEditBaton(): Promise<boolean> {
+  const result = await roomBrokerFetch('/agents', { method: 'GET' });
+  if (!result.ok || !result.parsed || typeof result.parsed !== 'object') return false;
+  return (result.parsed as { callerHasBaton?: unknown }).callerHasBaton === true;
+}
+
+async function callRoomBroker(
+  path: string,
+  init: { method: 'GET' | 'POST'; body?: string },
+): Promise<ToolResult> {
+  const result = await roomBrokerFetch(path, init);
+  if (!result.ok) {
+    return { isError: true, content: [{ type: 'text', text: result.error }] };
+  }
+  return { content: [{ type: 'text', text: JSON.stringify(result.parsed, null, 2) }] };
 }
 
 export const roomTools: NexusFlowTool[] = [

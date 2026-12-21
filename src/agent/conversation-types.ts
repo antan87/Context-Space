@@ -342,6 +342,8 @@ export interface PendingAgentHop {
   offerBaton?: boolean;
   reason?: 'ask' | 'hop-limit';
   status: 'waiting' | 'allowed' | 'denied' | 'cancelled';
+  /** True once the authorized delivery actually started a turn (so un-delivered allowed hops recover on restart). */
+  delivered?: boolean;
 }
 
 export interface RoomAgentSummary {

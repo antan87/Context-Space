@@ -365,6 +365,9 @@ async function setupMultiAgentMock(page: Page, colorScheme: 'light' | 'dark' = '
   }, state);
 
   await page.route('**/api/workspace/*/repositories', (route) => route.fulfill({ json: { repositories: [] } }));
+  await page.route(/\/api\/workspace\/[^/]+\/pull-requests(\?.*)?$/, (route) =>
+    route.fulfill({ json: { pullRequests: [], notes: [], pending: false } }),
+  );
   await page.route('**/api/workspace/*/documents/catalog', (route) => route.fulfill({ json: { documents: [] } }));
   await page.route('**/api/workspace/*/backup', (route) => route.fulfill({ json: null }));
   await page.route('**/api/workspace/*/lifecycle', (route) => route.fulfill({ json: null }));

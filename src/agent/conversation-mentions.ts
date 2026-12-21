@@ -41,24 +41,33 @@ function stripCodeSpans(text: string): string {
   let fenceChar: '`' | '~' | null = null;
   let fenceLen = 0;
 
+  let plainLines: string[] = [];
+  const flushPlain = () => {
+    if (!plainLines.length) return;
+    kept.push(stripInlineCodeSpans(plainLines.join('\n')));
+    plainLines = [];
+  };
+
   for (const line of lines) {
     if (fenceChar === null) {
       const open = /^[ ]{0,3}(`{3,}|~{3,})(.*)$/.exec(line);
       if (open && (open[1]![0] === '~' || !open[2]!.includes('`'))) {
+        flushPlain();
         fenceChar = open[1]![0] as '`' | '~';
         fenceLen = open[1]!.length;
         kept.push(' ');
         continue;
       }
-      const stripped = stripInlineCodeSpans(line);
-      const inlineOpen = /(?:^|\s)(`{3,}|~{3,})([^\n]*)$/.exec(stripped);
+      const inlineOpen = /(?:^|\s)(`{3,}|~{3,})([^\n]*)$/.exec(line);
       if (inlineOpen && (inlineOpen[1]![0] === '~' || !inlineOpen[2]!.includes('`'))) {
+        plainLines.push(line.slice(0, inlineOpen.index));
+        flushPlain();
         fenceChar = inlineOpen[1]![0] as '`' | '~';
         fenceLen = inlineOpen[1]!.length;
-        kept.push(stripped.slice(0, inlineOpen.index));
+        kept.push(' ');
         continue;
       }
-      kept.push(stripped);
+      plainLines.push(line);
     } else {
       const close = new RegExp(`^[ ]{0,3}${fenceChar}{${fenceLen},}[ \\t]*$`);
       if (close.test(line)) {
@@ -68,6 +77,7 @@ function stripCodeSpans(text: string): string {
       kept.push(' ');
     }
   }
+  flushPlain();
 
   return kept.join('\n');
 }

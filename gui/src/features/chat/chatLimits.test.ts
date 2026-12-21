@@ -86,5 +86,24 @@ describe('chat limits', () => {
     const expectedReached = { reached: true, text: `Claude reached its five-hour limit. It resets ${time(at(0, 15))}.` };
     expect(roomMemorySummary([codexDanger, claudeReached], 'p1', now).highestWarning).toEqual(expectedReached);
     expect(roomMemorySummary([claudeReached, codexDanger], 'p1', now).highestWarning).toEqual(expectedReached);
+
+    // Ended participants are excluded from active warning and max-memory selection.
+    const endedHigh: RoomParticipantSnapshot = { ...p2, status: 'ended', memoryTokens: 95_000, limits: limits(100, 'reached') };
+    const liveWarn: RoomParticipantSnapshot = { ...p1, memoryTokens: 91_000, limits: null };
+    const activeOnly = roomMemorySummary([endedHigh, liveWarn], 'p1', now);
+    expect(activeOnly.label).toBe('Memory · Claude 91% (max of 1)');
+    expect(activeOnly.highestWarning).toEqual({ reached: true, text: 'Claude memory is at 91% — compact soon.' });
+
+    // Multi-agent usage-window warnings identify the participant; single-agent keeps original wording.
+    const codexNear: RoomParticipantSnapshot = { ...p2, memoryTokens: 20_000, limits: limits(84, 'warning') };
+    const claudeOk: RoomParticipantSnapshot = { ...p1, memoryTokens: 20_000, limits: limits(10) };
+    expect(roomMemorySummary([claudeOk, codexNear], 'p1', now).highestWarning).toEqual({
+      reached: false,
+      text: `Codex: Five-hour limit · 84% used · resets ${time(at(0, 15))}`,
+    });
+    expect(roomMemorySummary([codexNear], 'p2', now).highestWarning).toEqual({
+      reached: false,
+      text: `Five-hour limit · 84% used · resets ${time(at(0, 15))}`,
+    });
   });
 });

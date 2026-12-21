@@ -392,8 +392,8 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
   const focusedLabel = focusedParticipant?.alias ?? name;
   const focusedReady = focusedParticipant ? focusedParticipant.status === 'ready' : snapshot?.status === 'ready';
   const focusedStatus = focusedParticipant?.status ?? snapshot?.status;
-  const focusedCommands = focusedParticipant?.commands ?? snapshot?.commands ?? null;
-  const focusedMcpProblems = focusedParticipant?.mcpProblems ?? snapshot?.mcpProblems;
+  const focusedCommands = focusedParticipant ? (focusedParticipant.commands ?? null) : (snapshot?.commands ?? null);
+  const focusedMcpProblems = focusedParticipant ? focusedParticipant.mcpProblems : snapshot?.mcpProblems;
   const title = snapshot ? conversationTitle(firstMessage?.kind === 'user' ? firstMessage.text : undefined, name, roomEnded) : 'Conversation';
   const draftInputId = useId();
   const draftHintId = useId();
@@ -419,10 +419,11 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
         ? [focusedParticipant]
         : [];
   const focusedConfigPending = Boolean(focusedParticipant && configPendingIds.has(focusedParticipant.id));
+  const reservedSeqIds = new Set(turnSequence?.remainingParticipantIds ?? []);
   const targetsAllReady = resolvedDraftTargets.length > 0
-    && resolvedDraftTargets.every((p) => p.status === 'ready' && !configPendingIds.has(p.id));
+    && resolvedDraftTargets.every((p) => p.status === 'ready' && !configPendingIds.has(p.id) && !reservedSeqIds.has(p.id));
   const targetsAnyWorking = resolvedDraftTargets.some((p) =>
-    p.status === 'working' || p.status === 'stopping' || p.status === 'changing-model' || configPendingIds.has(p.id));
+    p.status === 'working' || p.status === 'stopping' || p.status === 'changing-model' || configPendingIds.has(p.id) || reservedSeqIds.has(p.id));
   const roomCanSend = connection === 'open' && !roomEnded && (room ? targetsAllReady : canSend);
   // While a targeted agent works, a message waits in the queue and goes after the turn.
   const canQueue = connection === 'open' && !roomEnded && queue.length < 10 && (
@@ -1728,7 +1729,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                 <QueuedMessages queue={queue} paused={snapshot.queuePaused ?? false} hold={snapshot.queueHold ?? null}
                   working={roomTurnRunning}
                   workingNames={participants.length > 1 ? workingParticipants.map((p) => p.alias) : undefined}
-                  ended={false} disabled={pending || connection !== 'open'}
+                  ended={isEmptyParticipants} disabled={pending || connection !== 'open'}
                   act={(body, after) => void act(body, after)} keep={keepQueued} />
               </div>
             </form>

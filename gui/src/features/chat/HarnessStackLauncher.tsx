@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import type { ChatAgentInfo, ConversationModel, RoomAgentRole, RoomContextScope } from '../../../../src/agent/conversation-types.js';
 import { HarnessIcon } from '../../components/icons/HarnessIcon.js';
 import { Popover, PopoverPopup, PopoverTrigger, Tooltip, TooltipPopup, TooltipTrigger } from '../../design/index.js';
@@ -31,6 +32,11 @@ export function HarnessStackLauncher({
     firstMessage?: string;
   }) => Promise<boolean>;
 }) {
+  const openAgentRef = useRef<string | null>(openAgentId);
+  useEffect(() => {
+    openAgentRef.current = openAgentId;
+  }, [openAgentId]);
+
   if (!agents.length) return null;
 
   return (
@@ -91,8 +97,9 @@ export function HarnessStackLauncher({
               knownEffort={known ? (known.effort ?? null) : (agent.effort ?? null)}
               disabled={disabled}
               onJoin={async (options) => {
+                const submittedAgent = agent.id;
                 const ok = await onJoin(options);
-                if (ok) onOpenChange(null);
+                if (ok && openAgentRef.current === submittedAgent) onOpenChange(null);
                 return ok;
               }}
               onCancel={() => onOpenChange(null)}

@@ -12,7 +12,7 @@ import { planPermission, preparePermission, type PermissionPlan } from './acp/re
 import type { ChatRole, LookupContext } from './acp/types.js';
 import type { NormalizedUsage, NormalizedRemainingQuota } from '../types.js';
 import type { ConversationSubagent, ConversationSubagentStatus, ConversationSubagentTraceEntry } from './conversation-types.js';
-import { BRAND_NAME } from '../core/constants.js';
+import { BRAND_NAME, MCP_ROOM_URL_ENV } from '../core/constants.js';
 
 export type AcpSubagentSnapshot = Omit<
   ConversationSubagent,
@@ -467,6 +467,8 @@ export class AcpCliAdapter extends EventEmitter {
   private readonly activities = new Map<string, AcpActivity>();
   private readonly subagents = new Map<string, InternalSubagentState>();
   private readonly subagentMessages = new Map<string, { sessionId: string; entryIndex: number }>();
+  private readonly subagentMessageMeta = new Map<string, { childSessionId: string; entryKind: 'task' | 'finding'; candidateIds: string[] }>();
+  private readonly pendingSubagentChunks = new Map<string, string>();
   private readonly liveProcesses = new Set<ChildProcess>();
   private readonly processExitWaiters = new Set<() => void>();
   private readonly pendingPermissions = new Map<string, {
@@ -517,6 +519,8 @@ export class AcpCliAdapter extends EventEmitter {
     this.activities.clear();
     this.subagents.clear();
     this.subagentMessages.clear();
+    this.subagentMessageMeta.clear();
+    this.pendingSubagentChunks.clear();
     this.stderrTail = '';
     this.sessionId = null;
     this.rootSessionId = null;
@@ -551,9 +555,12 @@ export class AcpCliAdapter extends EventEmitter {
       if (replaced()) return;
     }
     const sessionMeta = mcpRole ? hooks?.mcp?.sessionMeta?.() : undefined;
+    // Multi-agent room participants use a dynamic Edit Baton gate in src/mcp/server.ts; launch the session
+    // server with 'developer' so clients that cache tools/list can call write tools once they receive the baton.
+    const sessionMcpRole: ChatRole | undefined = mcpRole && mcpExtraEnv?.[MCP_ROOM_URL_ENV] ? 'developer' : mcpRole;
     const sessionConfig = {
       cwd,
-      mcpServers: mcpRole ? [getAcpMcpServer(toolsWorkspace, mcpRole, mcpExtraEnv)] : [],
+      mcpServers: sessionMcpRole ? [getAcpMcpServer(toolsWorkspace, sessionMcpRole, mcpExtraEnv)] : [],
       ...(sessionMeta ? { _meta: sessionMeta } : {}),
     };
     // The transport this client belongs to; a request from any other (an old or closing one) is refused.
@@ -590,8 +597,9 @@ export class AcpCliAdapter extends EventEmitter {
           const childSessionId = typeof params.sessionId === 'string' && this.subagents.has(params.sessionId)
             ? params.sessionId
             : undefined;
-          const earlierTool = this.activities.get(params.toolCall?.toolCallId)
-            ?? (childSessionId ? this.subagents.get(childSessionId)?.activities.get(params.toolCall?.toolCallId) : undefined);
+          const earlierTool = childSessionId
+            ? this.subagents.get(childSessionId)?.activities.get(params.toolCall?.toolCallId)
+            : this.activities.get(params.toolCall?.toolCallId);
           const { plan, card } = preparePermission(params, hooks, earlierTool);
           return new Promise<acp.RequestPermissionResponse>((resolve) => {
             const requestId = crypto.randomUUID();
@@ -1119,6 +1127,8 @@ export class AcpCliAdapter extends EventEmitter {
     this.activities.clear();
     this.subagents.clear();
     this.subagentMessages.clear();
+    this.subagentMessageMeta.clear();
+    this.pendingSubagentChunks.clear();
 
     this.pruneExitedProcesses();
     const targets = new Set(this.liveProcesses);
@@ -1202,6 +1212,34 @@ export class AcpCliAdapter extends EventEmitter {
     pending.cleanup?.();
     if (pending.childSessionId) this.releaseSubagentInput(pending.childSessionId);
     return pending;
+  }
+
+  private cancelSubtreePendingRequests(rootChildId: string): void {
+    const subtree = new Set<string>([rootChildId]);
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const candidate of this.subagents.values()) {
+        if (!subtree.has(candidate.sessionId) && subtree.has(candidate.parentSessionId)) {
+          subtree.add(candidate.sessionId);
+          grew = true;
+        }
+      }
+    }
+    for (const [id, pending] of this.pendingPermissions) {
+      if (!pending.childSessionId || !subtree.has(pending.childSessionId)) continue;
+      this.takePendingPermission(id);
+      pending.resolve({ outcome: { outcome: 'cancelled' } });
+      this.emit('approval_withdrawn', id);
+    }
+    for (const [id, pending] of this.pendingQuestions) {
+      if (!pending.childSessionId || !subtree.has(pending.childSessionId)) continue;
+      pending.cleanup?.();
+      this.releaseSubagentInput(pending.childSessionId);
+      pending.resolve({ action: 'cancel' });
+      this.pendingQuestions.delete(id);
+      this.emit('question_withdrawn', id);
+    }
   }
 
   /** An unanswered question ends with its connection: it can't be answered later. */
@@ -1405,6 +1443,12 @@ export class AcpCliAdapter extends EventEmitter {
     for (const [key, ref] of this.subagentMessages) {
       if (ref.sessionId === victim.sessionId) this.subagentMessages.delete(key);
     }
+    for (const [key, meta] of this.subagentMessageMeta) {
+      if (meta.childSessionId === victim.sessionId) {
+        this.subagentMessageMeta.delete(key);
+        this.pendingSubagentChunks.delete(key);
+      }
+    }
     this.emit('subagent_removed', victim.sessionId);
     return true;
   }
@@ -1490,6 +1534,7 @@ export class AcpCliAdapter extends EventEmitter {
             child.error = errText ? this.clampSubagentText(child, errText) : undefined;
           } else if (stateRecord.stopReason === 'cancelled') {
             nextStatus = 'stopped';
+            this.cancelSubtreePendingRequests(child.sessionId);
           } else {
             nextStatus = child.sawRunning ? 'done' : 'idle';
           }
@@ -1523,7 +1568,16 @@ export class AcpCliAdapter extends EventEmitter {
     const recipientMessageId = typeof update.recipientMessageId === 'string' ? update.recipientMessageId : undefined;
     if (!messageId) return;
 
-    // Priority: known recipient (task) -> known sender (finding) -> notification owner.
+    const metaKey = `${notificationSessionId}:${messageId}`;
+    const hasExplicitContent = Object.hasOwn(update, 'content');
+    const explicitClear = kindName === 'session_message'
+      && hasExplicitContent
+      && (update.content === null || (Array.isArray(update.content) && update.content.length === 0));
+    const rawText = kindName === 'session_message'
+      ? textFromContentArray(update.content)
+      : textFromContentBlock(update.content);
+
+    // Priority: known recipient (task) -> known sender (finding) -> notification owner -> cached metadata.
     let child: InternalSubagentState | undefined;
     let entryKind: 'task' | 'finding' = 'task';
     if (recipientSessionId && this.subagents.has(recipientSessionId)) {
@@ -1535,22 +1589,43 @@ export class AcpCliAdapter extends EventEmitter {
     } else if (this.subagents.has(notificationSessionId)) {
       child = this.subagents.get(notificationSessionId);
       entryKind = senderSessionId === notificationSessionId ? 'finding' : 'task';
+    } else {
+      const savedMeta = this.subagentMessageMeta.get(metaKey);
+      if (savedMeta && this.subagents.has(savedMeta.childSessionId)) {
+        child = this.subagents.get(savedMeta.childSessionId);
+        entryKind = savedMeta.entryKind;
+      }
     }
-    if (!child) return;
+    if (!child) {
+      if (kindName === 'session_message_chunk' && rawText) {
+        const prev = this.pendingSubagentChunks.get(metaKey) ?? '';
+        const combined = (prev + rawText).slice(0, MAX_SUBAGENT_ENTRY_CHARS);
+        this.pendingSubagentChunks.set(metaKey, combined);
+      }
+      return;
+    }
 
-    const hasExplicitContent = Object.hasOwn(update, 'content');
-    const explicitClear = kindName === 'session_message'
-      && hasExplicitContent
-      && (update.content === null || (Array.isArray(update.content) && update.content.length === 0));
-    const text = kindName === 'session_message'
-      ? textFromContentArray(update.content)
-      : textFromContentBlock(update.content);
+    const priorMeta = this.subagentMessageMeta.get(metaKey);
+    const mergedCandidateIds = [...new Set([
+      messageId,
+      ...(senderMessageId ? [senderMessageId] : []),
+      ...(recipientMessageId ? [recipientMessageId] : []),
+      ...(priorMeta?.childSessionId === child.sessionId ? priorMeta.candidateIds : []),
+    ])];
+    // Retain metadata even when this upsert carries no content yet so subsequent chunks route correctly.
+    this.subagentMessageMeta.set(metaKey, {
+      childSessionId: child.sessionId,
+      entryKind,
+      candidateIds: mergedCandidateIds,
+    });
 
-    const candidateKeys = [
-      `${child.sessionId}:${messageId}`,
-      ...(senderMessageId ? [`${child.sessionId}:${senderMessageId}`] : []),
-      ...(recipientMessageId ? [`${child.sessionId}:${recipientMessageId}`] : []),
-    ];
+    const bufferedChunk = this.pendingSubagentChunks.get(metaKey);
+    if (bufferedChunk !== undefined) this.pendingSubagentChunks.delete(metaKey);
+    const text = bufferedChunk
+      ? (kindName === 'session_message_chunk' ? `${bufferedChunk}${rawText}` : (rawText || bufferedChunk))
+      : rawText;
+
+    const candidateKeys = mergedCandidateIds.map((id) => `${child!.sessionId}:${id}`);
     let existing: { sessionId: string; entryIndex: number } | undefined;
     for (const key of candidateKeys) {
       const hit = this.subagentMessages.get(key);
