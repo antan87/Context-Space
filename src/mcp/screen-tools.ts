@@ -12,9 +12,11 @@ import { addLineNote, lineAnchor } from '../core/line-notes.js';
 
 import { readScreenContext } from '../core/screen-context.js';
 import {
-  SCREEN_NOTE_LIMIT, SCREEN_REASON_LIMIT, SCREEN_TEXT_LIMIT, SCREEN_TITLE_LIMIT,
+  SCREEN_COMMENT_LIMIT, SCREEN_NOTE_LIMIT, SCREEN_REASON_LIMIT, SCREEN_TEXT_LIMIT, SCREEN_TITLE_LIMIT,
   appendScreenEvent,
 } from '../core/screen-events.js';
+import { listPullRequests, type PullRequestListItem } from '../core/pull-request-view.js';
+import { cleanRelativePath } from '../core/screen-clean.js';
 import { PLAN_LINE_MAX, findPlanItem } from '../core/plan-file.js';
 import { changePlanDbForApp, planDbParts } from '../core/plan-db-app.js';
 import { storeOf } from '../core/workspace-db-app.js';
@@ -97,14 +99,78 @@ async function lineText(absolute: string): Promise<string | undefined> {
 const SHOWN = 'It is shown to the user beside their chat. This only opens it: they decide whether to look, so keep going and say in the chat what to look at.';
 
 const showSchema = z.object({
-  path: z.string().max(SCREEN_PATH_MAX_LENGTH).optional().describe('A file or document inside the workspace, relative to the workspace folder or to a repository, or an absolute path inside either. Required unless you are showing every change in a repository.'),
+  path: z.string().max(SCREEN_PATH_MAX_LENGTH).optional().describe('A file or document inside the workspace, relative to the workspace folder or to a repository, or an absolute path inside either. For view "pull-request", a file path in that pull request. Required unless you are showing every change in a repository or a pull request.'),
   repo,
-  view: z.enum(['document', 'file', 'diff']).optional().describe('document for something to read, file for code, diff for changes. Chosen from the path when left out.'),
+  view: z.enum(['document', 'file', 'diff', 'pull-request']).optional().describe('document for something to read, file for code, diff for changes, pull-request for the pull request view beside the chat. Chosen from the path when left out.'),
   line: line.optional().describe('First line to bring into view and highlight.'),
   endLine: line.optional().describe('Last line of a highlighted range. Not before line.'),
+  number: line.optional().describe('Pull request number (view "pull-request" only). Defaults to the branch’s one open pull request.'),
+  tab: z.enum(['code', 'comments', 'checks']).optional().describe('Pull request tab to open (view "pull-request" only): code, comments, or checks.'),
+  comment: z.string().min(1).max(SCREEN_COMMENT_LIMIT).optional().describe('A pull request comment id (such as discussion_r123 or issuecomment-456) or its GitHub URL (view "pull-request" only).'),
   note: z.string().max(SCREEN_NOTE_LIMIT).optional().describe('One short sentence on why you are showing it.'),
   harness,
 });
+
+const GITHUB_PR_PATH = /^\/([^/]+\/[^/]+)\/pull\/(\d+)\/?$/;
+const GITHUB_COMMENT_FRAGMENT = /^(discussion_r\d+|issuecomment-\d+|pullrequestreview-\d+)$/;
+const COMMENT_ID_PLAIN = /^(?:discussion_r\d+|issuecomment-\d+|pullrequestreview-\d+|\d+)$/;
+
+function parseGithubPrUrl(raw: string): { hostRepo: string; number: number } | null {
+  try {
+    const url = new URL(raw);
+    if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.hostname.toLowerCase() !== 'github.com') return null;
+    const match = GITHUB_PR_PATH.exec(url.pathname);
+    if (!match) return null;
+    const num = Number(match[2]);
+    if (!Number.isInteger(num) || num < 1) return null;
+    return { hostRepo: match[1]!, number: num };
+  } catch {
+    return null;
+  }
+}
+
+function cleanPullRequestComment(raw: string, pr: PullRequestListItem): string {
+  const trimmed = raw.trim();
+  if (/^https?:\/\//i.test(trimmed)) {
+    let url: URL;
+    try {
+      url = new URL(trimmed);
+    } catch {
+      throw new Error('Give a GitHub pull request comment link or comment id.');
+    }
+    if (url.hostname.toLowerCase() !== 'github.com') {
+      throw new Error(`That comment is not on ${pr.repo} #${pr.number}.`);
+    }
+    const pathMatch = GITHUB_PR_PATH.exec(url.pathname);
+    const fragment = url.hash.startsWith('#') ? url.hash.slice(1) : '';
+    const fragmentMatch = GITHUB_COMMENT_FRAGMENT.exec(fragment);
+    if (!pathMatch || !fragmentMatch) {
+      throw new Error('Give a GitHub pull request comment link (with #discussion_r… or #issuecomment-…) or comment id.');
+    }
+    const expected = parseGithubPrUrl(pr.url);
+    const linkHostRepo = pathMatch[1]!.toLowerCase();
+    const linkNumber = Number(pathMatch[2]);
+    if (expected && (linkHostRepo !== expected.hostRepo.toLowerCase() || linkNumber !== expected.number)) {
+      throw new Error(`That comment is not on ${pr.repo} #${pr.number}.`);
+    }
+    if (!expected && linkNumber !== pr.number) {
+      throw new Error(`That comment is not on ${pr.repo} #${pr.number}.`);
+    }
+    return fragmentMatch[1]!;
+  }
+  const id = trimmed.startsWith('#') ? trimmed.slice(1) : trimmed;
+  if (!COMMENT_ID_PLAIN.test(id)) {
+    throw new Error('Give a GitHub pull request comment link or comment id (such as discussion_r123 or issuecomment-456).');
+  }
+  return id;
+}
+
+/** The path as given (a folder named like the repository can be real); the PR view matches it to the PR's files. */
+function cleanPullRequestPath(raw: string): string {
+  const cleaned = cleanRelativePath(raw.trim().replace(/\\/g, '/'));
+  if (!cleaned) throw new Error('The pull request file path must be a relative path inside the repository.');
+  return cleaned;
+}
 
 const annotateSchema = z.object({
   path: z.string().min(1).max(SCREEN_PATH_MAX_LENGTH).describe('The file or document the note is about.'),
@@ -136,9 +202,78 @@ const currentStepSchema = z.object({
 export const screenTools: NexusFlowTool[] = [
   screenTool(
     'show_in_reader',
-    `Open a document, a file at a line, or a diff in the reader beside the user's chat. Use it when you want the user to read something you wrote or changed instead of pasting it into the chat. It only shows the thing: nothing is edited, and the user decides whether to look. The file must exist inside the workspace. Showing the same thing twice within a minute is ignored. Still say in the chat what to look at.`,
+    `Open a document, a file at a line, a diff, or a pull request (view "pull-request") beside the user's chat. Use it when you want the user to read something you wrote or changed, or when they ask about the pull request (what a reviewer said, what changed, what is left before merge), and say in your answer what you opened. It only shows the thing: nothing is edited, and the user decides whether to look. Showing the same thing twice within a minute is ignored.`,
     showSchema,
     async (input, { root, workspacePath }) => {
+      if (input.view === 'pull-request') {
+        if (input.line !== undefined && input.path === undefined) {
+          throw new Error('line needs a path.');
+        }
+        if (input.endLine !== undefined && (input.line === undefined || input.endLine < input.line)) {
+          throw new Error('endLine needs a line, and cannot come before it.');
+        }
+        const resolvedRepo = input.repo !== undefined ? await resolveScreenRepo(workspacePath, input.repo) : undefined;
+        const list = await listPullRequests(root, { refresh: false });
+        const candidates = resolvedRepo
+          ? list.pullRequests.filter((p) => p.repo.toLowerCase() === resolvedRepo.name.toLowerCase())
+          : list.pullRequests;
+        let pr: PullRequestListItem;
+        if (input.number !== undefined) {
+          const matches = candidates.filter((p) => p.number === input.number);
+          if (matches.length === 0) {
+            throw new Error(resolvedRepo
+              ? `Pull request #${input.number} is not on ${resolvedRepo.name} in this workspace.`
+              : `Pull request #${input.number} is not one of this workspace’s pull requests.`);
+          }
+          if (matches.length > 1) {
+            throw new Error(`Several repositories have pull request #${input.number} (${matches.map((p) => p.repo).join(', ')}); pass repo to choose one.`);
+          }
+          pr = matches[0]!;
+        } else {
+          const open = candidates.filter((p) => p.state === 'OPEN');
+          if (open.length === 0) {
+            throw new Error(resolvedRepo
+              ? `${resolvedRepo.name} has no open pull request on this branch.`
+              : 'This workspace has no open pull request on its branch.');
+          }
+          if (open.length > 1) {
+            throw new Error(`Several repositories have open pull requests (${open.map((p) => `${p.repo} #${p.number}`).join(', ')}); pass repo or number to choose one.`);
+          }
+          pr = open[0]!;
+        }
+        const prPath = input.path !== undefined ? cleanPullRequestPath(input.path) : undefined;
+        const commentId = input.comment !== undefined ? cleanPullRequestComment(input.comment, pr) : undefined;
+        const { status, event } = await appendScreenEvent(root, {
+          harness: input.harness,
+          event: 'show',
+          payload: {
+            view: 'pull-request',
+            repo: pr.repo,
+            number: pr.number,
+            ...(input.tab ? { tab: input.tab } : {}),
+            ...(prPath ? { path: prPath } : {}),
+            ...(input.line !== undefined ? { line: input.line } : {}),
+            ...(input.endLine !== undefined ? { endLine: input.endLine } : {}),
+            ...(commentId ? { comment: commentId } : {}),
+            ...(input.note ? { note: input.note } : {}),
+          },
+        });
+        return {
+          status,
+          view: 'pull-request' as const,
+          repo: pr.repo,
+          number: pr.number,
+          ...(input.tab ? { tab: input.tab } : {}),
+          ...(prPath ? { path: prPath } : {}),
+          ...(input.line !== undefined ? { line: input.line } : {}),
+          ...(commentId ? { comment: commentId } : {}),
+          message: status === 'shown' ? SHOWN : 'The user was already shown this a moment ago.',
+          eventId: event.id,
+        };
+      }
+      if (input.number !== undefined || input.tab !== undefined || input.comment !== undefined) {
+        throw new Error('number, tab and comment only apply when view is "pull-request".');
+      }
       let target: { path?: string; repo?: string } = {};
       let view = input.view;
       if (input.path !== undefined) {

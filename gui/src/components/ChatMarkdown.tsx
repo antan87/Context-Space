@@ -60,6 +60,8 @@ interface ChatMarkdownProps {
   cut?: boolean;
   /** Compact dialog/panel variant: keeps headings semantic and links intact, while scaling headings calmly to <= 15 px. */
   compact?: boolean;
+  /** Optional renderer placed right after each paragraph when it contains links (used by chat answers for PR cards). */
+  renderAfterParagraph?: (hrefs: string[]) => React.ReactNode;
 }
 
 function nodeText(node: React.ReactNode): string {
@@ -138,6 +140,7 @@ interface MarkdownRenderConfig {
   scrollToAnchor: (id: string) => void;
   document?: boolean;
   localImagesOnly?: boolean;
+  renderAfterParagraph?: (hrefs: string[]) => React.ReactNode;
 }
 
 const MarkdownRenderContext = createContext<MarkdownRenderConfig>({
@@ -300,6 +303,42 @@ function MarkdownSourceLayout({ node, children, ...props }: React.ComponentProps
   return <div {...props}>{children}</div>;
 }
 
+function collectHrefs(node: Element | undefined, out: string[] = []): string[] {
+  if (!node) return out;
+  for (const child of node.children) {
+    if (child.type !== 'element') continue;
+    // Code is not a link to show; a nested list or paragraph shows its own links.
+    if (['code', 'pre', 'ul', 'ol', 'p'].includes(child.tagName)) continue;
+    if (child.tagName === 'a' && typeof child.properties?.href === 'string') {
+      const href = child.properties.href;
+      if (!out.includes(href)) out.push(href);
+    } else {
+      collectHrefs(child, out);
+    }
+  }
+  return out;
+}
+
+/** A tight list item has no paragraph inside, so its own links get their cards here, after its words. */
+function MarkdownListItem({ node, children, ...props }: React.ComponentProps<'li'> & { node?: Element }) {
+  const { renderAfterParagraph } = useContext(MarkdownRenderContext);
+  const tight = !node?.children.some((child) => child.type === 'element' && child.tagName === 'p');
+  const after = renderAfterParagraph && tight ? renderAfterParagraph(collectHrefs(node)) : null;
+  return <li {...props}>{children}{after}</li>;
+}
+
+function MarkdownParagraph({ node, children, ...props }: React.ComponentProps<'p'> & { node?: Element }) {
+  const { renderAfterParagraph } = useContext(MarkdownRenderContext);
+  const after = renderAfterParagraph ? renderAfterParagraph(collectHrefs(node)) : null;
+  if (!after) return <SourceBlock node={node}><p {...props}>{children}</p></SourceBlock>;
+  return (
+    <SourceBlock node={node}>
+      <p {...props}>{children}</p>
+      {after}
+    </SourceBlock>
+  );
+}
+
 // Keep components identity constant across prop/link updates so live links are not unmounted while focused or returning focus.
 const MARKDOWN_COMPONENTS: Components = {
   h1: makeHeading('h1'),
@@ -312,7 +351,8 @@ const MARKDOWN_COMPONENTS: Components = {
   img: MarkdownImage,
   pre: MarkdownPre,
   hr: ({ node, ...props }) => <SourceBlock node={node}><hr {...props} /></SourceBlock>,
-  p: ({ node, children, ...props }) => <SourceBlock node={node}><p {...props}>{children}</p></SourceBlock>,
+  p: MarkdownParagraph,
+  li: MarkdownListItem,
   blockquote: ({ node, children, ...props }) => <SourceBlock node={node}><blockquote {...props}>{children}</blockquote></SourceBlock>,
   ul: ({ node, children, ...props }) => <SourceBlock node={node}><ul {...props}>{children}</ul></SourceBlock>,
   ol: ({ node, children, ...props }) => <SourceBlock node={node}><ol {...props}>{children}</ol></SourceBlock>,
@@ -321,14 +361,14 @@ const MARKDOWN_COMPONENTS: Components = {
 
 const SOURCE_MARKDOWN_COMPONENTS: Components = { ...MARKDOWN_COMPONENTS, div: MarkdownSourceLayout };
 
-export const ChatMarkdown: React.FC<ChatMarkdownProps> = ({ content, links, onCard = false, cut = false, compact = false, renderSource, document = false, localImagesOnly = false }) => {
+export const ChatMarkdown: React.FC<ChatMarkdownProps> = ({ content, links, onCard = false, cut = false, compact = false, renderSource, document = false, localImagesOnly = false, renderAfterParagraph }) => {
   const container = useRef<HTMLDivElement>(null);
   const scrollToAnchor = useCallback((id: string) => {
     container.current?.querySelector(`[id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'start' });
   }, []);
   const renderConfig = useMemo<MarkdownRenderConfig>(
-    () => ({ links, onCard, cut, compact, scrollToAnchor, renderSource, document, localImagesOnly }),
-    [links, onCard, cut, compact, scrollToAnchor, renderSource, document, localImagesOnly],
+    () => ({ links, onCard, cut, compact, scrollToAnchor, renderSource, document, localImagesOnly, renderAfterParagraph }),
+    [links, onCard, cut, compact, scrollToAnchor, renderSource, document, localImagesOnly, renderAfterParagraph],
   );
 
   const rehypePlugins = document ? (renderSource ? documentSourceLayoutPlugins : documentPlugins) : renderSource ? sourceLayoutPlugins : undefined;

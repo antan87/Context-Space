@@ -138,6 +138,8 @@ export interface PullRequestView {
   threadsMore: number;
   /** Reviews that say something beyond their comments, newest last. */
   reviews: PullRequestReview[];
+  /** General PR conversation comments (`#issuecomment-<id>`), newest last. */
+  issueComments?: PullRequestComment[];
   checks: PullRequestCheck[];
   checksMore: number;
   /** When this was read. */
@@ -337,6 +339,7 @@ export interface GqlPullRequest {
   files?: { totalCount?: number; nodes?: Array<{ path: string; additions: number; deletions: number; changeType?: string }> };
   reviewThreads?: { totalCount?: number; nodes?: Array<{ isResolved?: boolean; isOutdated?: boolean; path: string; line?: number | null; diffSide?: string | null; comments?: { nodes?: GqlComment[] } }> };
   reviews?: { nodes?: Array<GqlComment & { state?: string; submittedAt?: string }> };
+  comments?: { nodes?: GqlComment[] };
   last?: { nodes?: Array<{ commit?: { statusCheckRollup?: { contexts?: { totalCount?: number; nodes?: GqlContext[] } } | null } }> };
 }
 
@@ -348,6 +351,7 @@ commits{totalCount}
 files(first:100){totalCount nodes{path additions deletions changeType}}
 reviewThreads(first:100){totalCount nodes{isResolved isOutdated path line diffSide comments(first:50){nodes{author{login} body createdAt url}}}}
 reviews(last:30){nodes{author{login} state body submittedAt url}}
+comments(last:30){nodes{author{login} body createdAt url}}
 last:commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){totalCount nodes{__typename
 ... on CheckRun{name status conclusion detailsUrl checkSuite{workflowRun{workflow{name}}}}
 ... on StatusContext{context state targetUrl}}}}}}}
@@ -392,6 +396,10 @@ export function toPullRequestView(repo: string, hostRepo: string, pr: GqlPullReq
     const body = plainCommentBody(r.body ?? '');
     return body ? [{ author: login(r.author), state: (r.state ?? '').toLowerCase(), body, at: r.submittedAt ?? '', url: r.url ?? '' }] : [];
   });
+  const issueComments = (pr.comments?.nodes ?? []).flatMap((c) => {
+    const body = plainCommentBody(c.body ?? '');
+    return body ? [{ author: login(c.author), body, at: c.createdAt ?? '', url: c.url ?? '' }] : [];
+  });
   const contexts = pr.last?.nodes?.[0]?.commit?.statusCheckRollup?.contexts;
   const checks = (contexts?.nodes ?? []).map((c) => ({
     group: c.__typename === 'StatusContext' ? 'Other' : c.checkSuite?.workflowRun?.workflow?.name ?? 'Other',
@@ -411,6 +419,7 @@ export function toPullRequestView(repo: string, hostRepo: string, pr: GqlPullReq
     files, filesMore: Math.max(0, (pr.files?.totalCount ?? files.length) - files.length),
     threads, threadsMore: Math.max(0, (pr.reviewThreads?.totalCount ?? threads.length) - threads.length),
     reviews,
+    ...(issueComments.length > 0 ? { issueComments } : {}),
     checks, checksMore: Math.max(0, (contexts?.totalCount ?? checks.length) - checks.length),
     at: at.toISOString(),
   };

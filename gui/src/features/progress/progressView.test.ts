@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest';
 import type { MilestoneFact, ProgressFacts, ScreenEvent, WorkGuidance } from '../../types';
 import {
   answersQuestion,
+  freshPullRequestReveals,
   freshReveals,
+  freshRevealsInOrder,
   activeProposals, checkIsFailing, currentMilestoneIndex, factsLine, formatAge, goalLine, latestNext, nextAction, ringMilestones, stripState, verificationLine,
  headline } from './progressView';
 
@@ -205,15 +207,36 @@ describe('freshReveals', () => {
     ]);
   });
 
-  it('leaves out the replay from before, what is already open, changes with no file, suggestions and bad times', () => {
+  it('opens files and pull requests together in the order the AI made them, so an older PR does not cover a newer file', () => {
+    const events = [
+      show('file', '2026-10-02T10:02:00.000Z', { path: 'notes.md' }),
+      show('pr', '2026-10-02T10:01:00.000Z', { view: 'pull-request', repo: 'api', number: 562 }),
+    ];
+    expect(freshRevealsInOrder(events, since, new Set()).map((r) => `${r.kind}:${r.id}`)).toEqual(['pull-request:pr', 'file:file']);
+    // Made in the same second: the feed's own order decides.
+    const same = [
+      show('pr2', '2026-10-02T10:03:00.000Z', { view: 'pull-request', repo: 'api', number: 562 }),
+      show('file2', '2026-10-02T10:03:00.000Z', { path: 'later.md' }),
+    ];
+    expect(freshRevealsInOrder(same, since, new Set()).map((r) => r.id)).toEqual(['pr2', 'file2']);
+  });
+
+  it('leaves out the replay from before, what is already open, changes with no file, PR reveals, suggestions and bad times', () => {
     const events = [
       show('old', '2026-10-02T09:59:59.000Z', { path: 'old.md' }),
       show('done', '2026-10-02T10:01:00.000Z', { path: 'done.md' }),
       show('diff', '2026-10-02T10:01:00.000Z', { view: 'diff', repo: 'api' }),
+      show('pr', '2026-10-02T10:01:00.000Z', { view: 'pull-request', repo: 'api', number: 562, path: 'src/a.ts', line: 11 }),
       show('garbled', 'not a time', { path: 'x.md' }),
       next('a suggestion', '2026-10-02T10:01:00.000Z', { path: 'y.md' }),
     ];
     expect(freshReveals(events, since, new Set(['done']))).toEqual([]);
+    expect(freshPullRequestReveals(events, since, new Set())).toEqual([
+      { id: 'pr', target: { repo: 'api', number: 562, path: 'src/a.ts', line: 11 } },
+    ]);
+    expect(freshPullRequestReveals([
+      show('old-pr', '2026-10-02T09:59:59.000Z', { view: 'pull-request', repo: 'api', number: 562, tab: 'comments', comment: 'discussion_r202' }),
+    ], since, new Set())).toEqual([]);
   });
 });
 

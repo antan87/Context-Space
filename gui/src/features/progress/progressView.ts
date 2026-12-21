@@ -5,7 +5,7 @@
  * shown are its own suggestions and questions, labelled as such by the caller.
  */
 
-import type { MilestoneFact, OpenQuestion, ProgressFacts, ScreenEvent, SessionAssistant, WorkGuidance } from '../../types';
+import type { MilestoneFact, OpenQuestion, ProgressFacts, PullRequestTab, ScreenEvent, SessionAssistant, WorkGuidance } from '../../types';
 import type { RingMilestone } from './ringGeometry';
 import { checkpointProgressText, checkpointReadyToFinish } from '../plan/planLabels.js';
 import { focusText, type Focus } from '../plan/focus';
@@ -140,6 +140,15 @@ const at = (timestamp: string) => {
   return Number.isFinite(time) ? time : undefined;
 };
 
+export interface PullRequestRevealTarget {
+  repo?: string;
+  number?: number;
+  tab?: PullRequestTab;
+  path?: string;
+  line?: number;
+  comment?: string;
+}
+
 /**
  * The files the AI asked to put in front of the developer (show, or a note on a line) since `since`, oldest first, and
  * not yet opened. Older ones come back in the replay when a stream opens; opening them again would steal the panel.
@@ -147,13 +156,55 @@ const at = (timestamp: string) => {
 export function freshReveals(events: readonly ScreenEvent[], since: number, opened: ReadonlySet<string>): { id: string; target: { path: string; line?: number } }[] {
   const out: { id: string; time: number; target: { path: string; line?: number } }[] = [];
   for (const event of events) {
-    if ((event.event !== 'show' && event.event !== 'annotate') || opened.has(event.id) || !event.payload.path) continue;
+    if ((event.event !== 'show' && event.event !== 'annotate') || opened.has(event.id)) continue;
+    if (event.event === 'show' && event.payload.view === 'pull-request') continue;
+    if (!event.payload.path) continue;
     const time = at(event.timestamp);
     if (time === undefined || time < since) continue;
     const { path, repo, line } = event.payload;
     out.push({ id: event.id, time, target: { path: repo ? `${repo}/${path}` : path, ...(line !== undefined ? { line } : {}) } });
   }
   return out.sort((a, b) => a.time - b.time).map(({ id, target }) => ({ id, target }));
+}
+
+/** Pull request views the AI asked to open beside the chat since `since`, oldest first. Replays before `since` are ignored. */
+export function freshPullRequestReveals(events: readonly ScreenEvent[], since: number, opened: ReadonlySet<string>): { id: string; target: PullRequestRevealTarget }[] {
+  const out: { id: string; time: number; target: PullRequestRevealTarget }[] = [];
+  for (const event of events) {
+    if (event.event !== 'show' || event.payload.view !== 'pull-request' || opened.has(event.id)) continue;
+    const time = at(event.timestamp);
+    if (time === undefined || time < since) continue;
+    const { repo, number, tab, path, line, comment } = event.payload;
+    out.push({
+      id: event.id,
+      time,
+      target: {
+        ...(repo !== undefined ? { repo } : {}),
+        ...(number !== undefined ? { number } : {}),
+        ...(tab !== undefined ? { tab } : {}),
+        ...(path !== undefined ? { path } : {}),
+        ...(line !== undefined ? { line } : {}),
+        ...(comment !== undefined ? { comment } : {}),
+      },
+    });
+  }
+  return out.sort((a, b) => a.time - b.time).map(({ id, target }) => ({ id, target }));
+}
+
+/** Every fresh reveal, files and pull requests together, in the order the AI made them: a newer file is not
+ * covered by an older pull request that came in the same update. */
+export function freshRevealsInOrder(events: readonly ScreenEvent[], since: number, opened: ReadonlySet<string>): Array<
+  { id: string; kind: 'file'; target: { path: string; line?: number } } | { id: string; kind: 'pull-request'; target: PullRequestRevealTarget }
+> {
+  const time = new Map(events.map((event, index) => [event.id, [at(event.timestamp) ?? 0, index] as const]));
+  return [
+    ...freshReveals(events, since, opened).map((reveal) => ({ ...reveal, kind: 'file' as const })),
+    ...freshPullRequestReveals(events, since, opened).map((reveal) => ({ ...reveal, kind: 'pull-request' as const })),
+  ].sort((a, b) => {
+    const [ta, ia] = time.get(a.id) ?? [0, 0];
+    const [tb, ib] = time.get(b.id) ?? [0, 0];
+    return ta - tb || ia - ib;
+  });
 }
 
 /** The AI's most recent suggestion for what to do next, or undefined when it has made none. */

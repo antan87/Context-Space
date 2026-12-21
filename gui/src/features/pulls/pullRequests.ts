@@ -52,6 +52,7 @@ export interface PullRequestView {
   threads: PullRequestThread[];
   threadsMore: number;
   reviews: PullRequestReview[];
+  issueComments?: PullRequestComment[];
   checks: PullRequestCheck[];
   checksMore: number;
   at: string;

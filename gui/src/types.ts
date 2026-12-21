@@ -980,10 +980,11 @@ export interface ProgressFacts {
 }
 
 export type AnnotationTag = 'question' | 'risk' | 'todo';
+export type PullRequestTab = 'code' | 'comments' | 'checks';
 
 /** What the AI told the screen to show (GET /api/workspace/:id/screen-events). */
 export type ScreenEvent = { id: string; timestamp: string; harness: string } & (
-  | { event: 'show'; payload: { view: 'document' | 'file' | 'diff'; path?: string; repo?: string; line?: number; endLine?: number; note?: string } }
+  | { event: 'show'; payload: { view: 'document' | 'file' | 'diff' | 'pull-request'; path?: string; repo?: string; line?: number; endLine?: number; note?: string; number?: number; tab?: PullRequestTab; comment?: string } }
   | { event: 'annotate'; payload: { path: string; repo?: string; line: number; text: string; tag: AnnotationTag } }
   | { event: 'next'; payload: { title: string; reason: string; path?: string; repo?: string; line?: number } }
   | { event: 'milestone'; payload: { stepId: string; state: 'in_progress' | 'blocked' | 'done' | 'reopened'; note?: string } }

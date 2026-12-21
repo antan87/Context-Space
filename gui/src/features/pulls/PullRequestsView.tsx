@@ -17,6 +17,8 @@ import {
   type PullRequestThread, type PullRequestView,
   type MergeTarget,
 } from './pullRequests.js';
+import { pullRequestRequests, usePullRequestRequest, type OpenRequest, type PullRequestOpenRequest } from '../workspace-shell/openRequests.js';
+import { resolvePullRequestTarget } from './pullRequestLinks.js';
 
 type Tab = 'code' | 'comments' | 'checks';
 /** A line of the diff: in the new file (RIGHT) or the old one (LEFT), as GitHub places a comment. */
@@ -68,10 +70,27 @@ export function PullRequestsView({
 }) {
   const list = usePullRequests(workspaceId, active);
   const queryClient = useQueryClient();
+  const prRequest = usePullRequestRequest(workspaceId);
   const [chosen, setChosen] = useState<string | null>(null);
-  const prs = list.data?.pullRequests ?? [];
+  const prs = useMemo(() => list.data?.pullRequests ?? [], [list.data?.pullRequests]);
   const current = prs.find((p) => prKey(p) === chosen) ?? prs[0] ?? null;
   const view = usePullRequest(workspaceId, current, active);
+
+  // Select the pull request requested by a chat card or show_in_reader event once the list is ready.
+  useEffect(() => {
+    if (!active || !prRequest || !list.isSuccess) return;
+    const req = prRequest.request;
+    const match = prs.find((p) =>
+      (!req.repo || p.repo.toLowerCase() === req.repo.toLowerCase())
+      && (req.number === undefined || p.number === req.number),
+    ) ?? (!req.repo && req.number === undefined ? prs.find((p) => p.state === 'OPEN') ?? prs[0] : undefined);
+    if (match) {
+      const key = prKey(match);
+      if (!current || prKey(current) !== key) setChosen(key);
+    } else if (!list.data.pending) {
+      pullRequestRequests.acknowledge(workspaceId, prRequest.id);
+    }
+  }, [active, prRequest, list.isSuccess, list.data?.pending, prs, current, workspaceId]);
 
   // Clear shown PR when none is displayed (an error shows instead, even with older data cached) or when this view unmounts.
   useEffect(() => {
@@ -102,14 +121,18 @@ export function PullRequestsView({
       {prs.length > 1 && (
         <label className="flex items-center gap-2 text-xs text-muted-foreground">
           Pull request
-          <select className="min-h-7 rounded-md border border-border bg-background px-2 text-xs text-foreground" value={prKey(current)} onChange={(e) => setChosen(e.target.value)}>
+          <select className="min-h-7 rounded-md border border-border bg-background px-2 text-xs text-foreground" value={prKey(current)} onChange={(e) => {
+            // Your own choice wins over a request from the chat that is still waiting (say, for a PR GitHub did not read).
+            pullRequestRequests.discard(workspaceId);
+            setChosen(e.target.value);
+          }}>
             {prs.map((p) => <option key={prKey(p)} value={prKey(p)}>{p.repo} #{p.number} · {p.title}{p.state !== 'OPEN' ? ` (${p.state.toLowerCase()})` : ''}</option>)}
           </select>
         </label>
       )}
       {view.isPending ? <Loading text={`Reading #${current.number} from GitHub`} />
         : view.isError ? <Problem text={view.error.message} onRetry={() => void view.refetch()} />
-          : <PullRequest workspaceId={workspaceId} pr={view.data} refreshing={view.isFetching} onRefresh={() => { refresh(); void view.refetch(); }} onAsk={onAsk} canMerge={canMerge} onOpenGoToFile={onOpenGoToFile} onShownPrChange={onShownPrChange} jump={jump} />}
+          : <PullRequest workspaceId={workspaceId} pr={view.data} refreshing={view.isFetching} onRefresh={() => { refresh(); void view.refetch(); }} readAgain={view.refetch} onAsk={onAsk} canMerge={canMerge} onOpenGoToFile={onOpenGoToFile} onShownPrChange={onShownPrChange} jump={jump} prRequest={prRequest} />}
     </div>
   );
 }
@@ -127,38 +150,89 @@ function Problem({ text, onRetry }: { text: string; onRetry: () => void }) {
   );
 }
 
-function PullRequest({ workspaceId, pr, refreshing, onRefresh, onAsk, canMerge, onOpenGoToFile, onShownPrChange, jump }: {
+function PullRequest({ workspaceId, pr, refreshing, onRefresh, readAgain, onAsk, canMerge, onOpenGoToFile, onShownPrChange, jump, prRequest }: {
   workspaceId: string;
   pr: PullRequestView;
   refreshing: boolean;
   onRefresh: () => void;
+  /** Reads this pull request from GitHub again, past the few seconds it is kept. */
+  readAgain?: () => Promise<unknown>;
   onAsk?: Ask;
   canMerge: boolean;
   onOpenGoToFile?: () => void;
   onShownPrChange?: (shown: ShownPullRequest | null) => void;
   jump?: PullRequestJump | null;
+  prRequest?: OpenRequest<PullRequestOpenRequest> | null;
 }) {
   const [tab, setTab] = useState<Tab>('code');
   const [file, setFile] = useState<string | null>(null);
   const [spot, setSpot] = useState<Spot>(null);
+  const [highlightedCommentUrl, setHighlightedCommentUrl] = useState<string | null>(null);
   const [jumpSeq, setJumpSeq] = useState(0);
+  const [scrollSeq, setScrollSeq] = useState(0);
   const handledJumpRef = useRef(0);
+  const handledRequestRef = useRef(0);
+  // A request whose comment is newer than this read: read once more before giving up on finding it.
+  const [readAgainFor, setReadAgainFor] = useState<{ id: number; done: boolean } | null>(null);
+  const readAgainStartedRef = useRef(0);
   const counts = countChecks(pr.checks);
   const open = openThreads(pr);
-  const commentCount = pr.threads.length + pr.reviews.length;
+  const commentCount = pr.threads.length + pr.reviews.length + (pr.issueComments?.length ?? 0);
 
-  // Another pull request starts at its first file.
-  useEffect(() => { setFile(null); setSpot(null); setJumpSeq(0); }, [pr.repo, pr.number]);
+  // Another pull request starts at its first file. Only a change of pull request resets: a mount (or React's second
+  // mount in development) keeps what a jump or a request from the chat has just chosen.
+  const shownPrRef = useRef(`${pr.repo}#${pr.number}`);
+  useEffect(() => {
+    const shown = `${pr.repo}#${pr.number}`;
+    if (shownPrRef.current === shown) return;
+    shownPrRef.current = shown;
+    setFile(null); setSpot(null); setHighlightedCommentUrl(null); setJumpSeq(0);
+  }, [pr.repo, pr.number]);
 
-  // Apply external Go to file jump into this PR's Code tab.
+  // Apply external Go to file jump into this PR's Code tab (moves focus to the diff).
   useEffect(() => {
     if (!jump || jump.seq === handledJumpRef.current || jump.repo !== pr.repo || jump.number !== pr.number) return;
     handledJumpRef.current = jump.seq;
+    // A Go to file the person chose wins over a chat request still waiting on a fresh read.
+    if (readAgainFor && !readAgainFor.done) {
+      pullRequestRequests.discard(workspaceId);
+      setReadAgainFor(null);
+    }
     setTab('code');
     setFile(jump.path);
     setSpot(jump.line ? { line: jump.line, side: 'RIGHT' } : null);
+    setHighlightedCommentUrl(null);
     setJumpSeq(jump.seq);
-  }, [jump, pr.repo, pr.number]);
+  }, [jump, pr.repo, pr.number, readAgainFor, workspaceId]);
+
+  // Apply external request from chat cards or show_in_reader without stealing focus from the chat message box.
+  useEffect(() => {
+    if (!prRequest || prRequest.id === handledRequestRef.current) return;
+    const req = prRequest.request;
+    if (req.repo && req.repo.toLowerCase() !== pr.repo.toLowerCase()) return;
+    if (req.number !== undefined && req.number !== pr.number) return;
+    const resolved = resolvePullRequestTarget(pr, req);
+    // A comment newer than this read: open the tab now, read once more, and place the comment when the read is back.
+    const missing = Boolean(req.comment) && !resolved.commentUrl && Boolean(readAgain);
+    if (missing && readAgainFor?.id !== prRequest.id) {
+      const id = prRequest.id;
+      if (readAgainStartedRef.current === id) return;
+      readAgainStartedRef.current = id;
+      setReadAgainFor({ id, done: false });
+      setTab(resolved.tab);
+      void readAgain!().finally(() => setReadAgainFor((state) => (state?.id === id ? { id, done: true } : state)));
+      return;
+    }
+    if (missing && !readAgainFor?.done) return;
+    handledRequestRef.current = prRequest.id;
+    setTab(resolved.tab);
+    setFile(resolved.file);
+    setSpot(resolved.spot);
+    setHighlightedCommentUrl(resolved.commentUrl);
+    setJumpSeq(0);
+    setScrollSeq((seq) => seq + 1);
+    pullRequestRequests.acknowledge(workspaceId, prRequest.id);
+  }, [prRequest, pr, workspaceId, readAgain, readAgainFor]);
 
   // The file shown: the chosen one, even one GitHub did not list, else the first.
   const currentFilePath = file ?? pr.files[0]?.path ?? null;
@@ -167,10 +241,19 @@ function PullRequest({ workspaceId, pr, refreshing, onRefresh, onAsk, canMerge, 
     onShownPrChange?.({ repo: pr.repo, number: pr.number, files: prFilePaths, currentFile: currentFilePath });
   }, [onShownPrChange, pr.repo, pr.number, prFilePaths, currentFilePath]);
 
+  // The person's own choice of tab or file wins over a chat request still waiting on a fresh read.
+  const dropWaitingReveal = () => {
+    if (readAgainFor && !readAgainFor.done) {
+      pullRequestRequests.discard(workspaceId);
+      setReadAgainFor(null);
+    }
+  };
   const goTo: GoTo = (path, at) => {
+    dropWaitingReveal();
     setTab('code');
     setFile(path);
     setSpot(at);
+    setHighlightedCommentUrl(null);
   };
 
   const tabs: Array<[Tab, string]> = [
@@ -201,12 +284,12 @@ function PullRequest({ workspaceId, pr, refreshing, onRefresh, onAsk, canMerge, 
         {tabs.map(([id, label]) => (
           <button key={id} type="button" role="tab" id={`pr-tab-${id}`} aria-selected={tab === id} aria-controls={`pr-panel-${id}`}
             className={cn('-mb-px min-h-8 border-b-2 px-2 text-xs', tab === id ? 'border-primary font-medium text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground')}
-            onClick={() => setTab(id)}>{label}</button>
+            onClick={() => { dropWaitingReveal(); setTab(id); }}>{label}</button>
         ))}
       </div>
       <div role="tabpanel" id={`pr-panel-${tab}`} aria-labelledby={`pr-tab-${tab}`}>
-        {tab === 'code' && <Code pr={pr} file={file} spot={spot} jumpSeq={jumpSeq} onFile={(p) => { setFile(p); setSpot(null); setJumpSeq(0); }} onAsk={onAsk} onOpenGoToFile={onOpenGoToFile} />}
-        {tab === 'comments' && <Comments pr={pr} onGoTo={goTo} onAsk={onAsk} />}
+        {tab === 'code' && <Code pr={pr} file={file} spot={spot} jumpSeq={jumpSeq} scrollSeq={scrollSeq} highlightedCommentUrl={highlightedCommentUrl} onFile={(p) => { dropWaitingReveal(); setFile(p); setSpot(null); setJumpSeq(0); setHighlightedCommentUrl(null); }} onAsk={onAsk} onOpenGoToFile={onOpenGoToFile} />}
+        {tab === 'comments' && <Comments pr={pr} onGoTo={goTo} onAsk={onAsk} highlightedCommentUrl={highlightedCommentUrl} scrollSeq={scrollSeq} />}
         {tab === 'checks' && <Checks checks={pr.checks} more={pr.checksMore} />}
       </div>
     </article>
@@ -253,7 +336,7 @@ function Status({ workspaceId, pr, counts, open, canMerge }: { workspaceId: stri
 }
 
 /** Merge now: an icon, then one more press to say yes. Not offered for a draft or a pull request with conflicts. */
-function MergeNow({ pr, merge, problem }: { pr: PullRequestView; merge: ReturnType<typeof useMergePullRequest>; problem: string | null }) {
+export function MergeNow({ pr, merge, problem }: { pr: PullRequestView; merge: ReturnType<typeof useMergePullRequest>; problem: string | null }) {
   // The confirmation holds what it was asked for. When a refresh brings a new head, base or pull request, it no longer
   // matches and the person is asked again; Yes sends only what was confirmed.
   const [asked, setAsked] = useState<MergeTarget | null>(null);
@@ -275,10 +358,14 @@ function MergeNow({ pr, merge, problem }: { pr: PullRequestView; merge: ReturnTy
   );
 }
 
-function Code({ pr, file, spot, jumpSeq, onFile, onAsk, onOpenGoToFile }: { pr: PullRequestView; file: string | null; spot: Spot; jumpSeq: number; onFile: (path: string) => void; onAsk?: Ask; onOpenGoToFile?: () => void }) {
+function Code({ pr, file, spot, jumpSeq, scrollSeq, highlightedCommentUrl, onFile, onAsk, onOpenGoToFile }: { pr: PullRequestView; file: string | null; spot: Spot; jumpSeq: number; scrollSeq: number; highlightedCommentUrl: string | null; onFile: (path: string) => void; onAsk?: Ask; onOpenGoToFile?: () => void }) {
   const listed = pr.files.find((f) => f.path === file);
   // A comment can be on a file past the first 100 that GitHub lists: say so, with the comment, rather than show another file.
   const unlisted = file !== null && !listed;
+  const unlistedBox = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (unlisted && highlightedCommentUrl) unlistedBox.current?.querySelector('[data-highlighted="true"]')?.scrollIntoView({ block: 'center' });
+  }, [unlisted, file, highlightedCommentUrl, scrollSeq]);
   const shown = listed ?? pr.files[0];
   const comments = useMemo(() => {
     const by = new Map<string, number>();
@@ -314,13 +401,15 @@ function Code({ pr, file, spot, jumpSeq, onFile, onAsk, onOpenGoToFile }: { pr: 
         </ul>
       </div>
       {unlisted ? (
-        <section aria-label={file} className="min-w-0 space-y-2">
+        <section ref={unlistedBox} aria-label={file} className="min-w-0 space-y-2">
           <p className="text-xs"><b className="font-medium text-foreground">{fileName(file)}</b> <span className="text-muted-foreground">{file}</span></p>
           <p className="text-xs text-muted-foreground">GitHub lists only the first {pr.files.length} files of this pull request, and this is not one of them. Its comments:</p>
-          {pr.threads.filter((t) => t.path === file).map((t, i) => <Thread key={i} thread={t} onAsk={onAsk && (() => onAsk(askAboutText(pr, t)))} />)}
+          {pr.threads.filter((t) => t.path === file).map((t, i) => (
+            <Thread key={i} thread={t} highlighted={Boolean(highlightedCommentUrl && t.comments.some((c) => c.url === highlightedCommentUrl))} onAsk={onAsk && (() => onAsk(askAboutText(pr, t)))} />
+          ))}
           <a href={`${pr.url}/files`} target="_blank" rel="noreferrer" className="inline-flex min-h-6 items-center gap-1 text-xs text-primary underline-offset-4 hover:underline">The files on GitHub <ExternalLink className="size-3" aria-hidden="true" /></a>
         </section>
-      ) : <FileDiff key={shown.path} file={shown} threads={pr.threads.filter((t) => t.path === shown.path)} spot={spot} jumpSeq={jumpSeq} ask={onAsk && ((t) => onAsk(askAboutText(pr, t)))} />}
+      ) : <FileDiff key={shown.path} file={shown} threads={pr.threads.filter((t) => t.path === shown.path)} spot={spot} jumpSeq={jumpSeq} scrollSeq={scrollSeq} highlightedCommentUrl={highlightedCommentUrl} ask={onAsk && ((t) => onAsk(askAboutText(pr, t)))} />}
     </div>
     </div>
   );
@@ -328,27 +417,35 @@ function Code({ pr, file, spot, jumpSeq, onFile, onAsk, onOpenGoToFile }: { pr: 
 
 const onLine = (l: DiffLine, side: 'LEFT' | 'RIGHT', line: number) => side === 'LEFT' ? l.kind !== '+' && l.old === line : l.kind !== '-' && l.new === line;
 
-function FileDiff({ file, threads, spot, jumpSeq, ask }: { file: PullRequestFile; threads: PullRequestThread[]; spot: Spot; jumpSeq: number; ask?: (thread: PullRequestThread) => void }) {
+function FileDiff({ file, threads, spot, jumpSeq, scrollSeq, highlightedCommentUrl, ask }: { file: PullRequestFile; threads: PullRequestThread[]; spot: Spot; jumpSeq: number; scrollSeq: number; highlightedCommentUrl: string | null; ask?: (thread: PullRequestThread) => void }) {
   const box = useRef<HTMLDivElement>(null);
   const tokens = useDiffTokens(file);
   useEffect(() => {
+    const outlined = highlightedCommentUrl ? box.current?.querySelector('[data-highlighted="true"]') : null;
     if (spot !== null) {
-      const target = box.current?.querySelector(`[data-${spot.side === 'LEFT' ? 'old' : 'new'}-line="${spot.line}"]`);
+      // The comment's line can lie past the diff GitHub kept: then go to its thread, drawn below the diff.
+      const target = box.current?.querySelector(`[data-${spot.side === 'LEFT' ? 'old' : 'new'}-line="${spot.line}"]`) ?? outlined;
       target?.scrollIntoView({ block: 'center' });
       if (jumpSeq > 0) box.current?.focus({ preventScroll: true });
+      return;
+    }
+    if (outlined) {
+      outlined.scrollIntoView({ block: 'center' });
       return;
     }
     if (jumpSeq > 0) {
       box.current?.scrollIntoView({ block: 'start' });
       box.current?.focus({ preventScroll: true });
     }
-  }, [spot, jumpSeq]);
+  }, [spot, jumpSeq, scrollSeq, highlightedCommentUrl]);
   const at = (l: DiffLine) => threads.filter((t) => t.line !== null && onLine(l, t.side, t.line));
   const drawn = new Set<PullRequestThread>();
   const diff = file.diff;
   const lines = diff?.hunks.flatMap((h) => h.lines) ?? [];
   for (const l of lines) for (const t of at(l)) drawn.add(t);
   const elsewhere = threads.filter((t) => !drawn.has(t));
+  const isThreadHighlighted = (t: PullRequestThread) =>
+    Boolean(highlightedCommentUrl && t.comments.some((c) => c.url === highlightedCommentUrl));
   return (
     <section ref={box} tabIndex={-1} aria-label={file.path} className="min-w-0 space-y-2 outline-none">
       <p className="text-xs"><b className="font-medium text-foreground">{fileName(file.path)}</b> <span className="text-muted-foreground">{file.path}</span>
@@ -356,7 +453,7 @@ function FileDiff({ file, threads, spot, jumpSeq, ask }: { file: PullRequestFile
       {elsewhere.length > 0 && (
         <div className="space-y-2">
           <p className="text-xs text-muted-foreground">On code that has changed since, or outside what is shown:</p>
-          {elsewhere.map((t, i) => <Thread key={i} thread={t} onAsk={ask && (() => ask(t))} />)}
+          {elsewhere.map((t, i) => <Thread key={i} thread={t} highlighted={isThreadHighlighted(t)} onAsk={ask && (() => ask(t))} />)}
         </div>
       )}
       {!diff ? <p className="text-xs text-muted-foreground">GitHub sent no diff for this file. Open it on GitHub to see it.</p>
@@ -376,7 +473,7 @@ function FileDiff({ file, threads, spot, jumpSeq, ask }: { file: PullRequestFile
                           <td className="whitespace-pre pr-3 text-foreground">{tokens?.[hi]?.[li]?.length && l.text ? tokens[hi][li].map((token, i) => <span key={i} style={{ color: token.colour }}>{token.text}</span>) : l.text || ' '}</td>
                         </tr>,
                         ...here.map((t, ti) => (
-                          <tr key={`${li}-c${ti}`}><td colSpan={3} className="bg-background p-2 font-sans"><Thread thread={t} onAsk={ask && (() => ask(t))} /></td></tr>
+                          <tr key={`${li}-c${ti}`}><td colSpan={3} className="bg-background p-2 font-sans"><Thread thread={t} highlighted={isThreadHighlighted(t)} onAsk={ask && (() => ask(t))} /></td></tr>
                         )),
                       ];
                     })}
@@ -390,14 +487,18 @@ function FileDiff({ file, threads, spot, jumpSeq, ask }: { file: PullRequestFile
   );
 }
 
-function Thread({ thread, onGoTo, onAsk }: { thread: PullRequestThread; onGoTo?: GoTo; onAsk?: () => void }) {
+function Thread({ thread, highlighted = false, onGoTo, onAsk }: { thread: PullRequestThread; highlighted?: boolean; onGoTo?: GoTo; onAsk?: () => void }) {
   const [first, ...replies] = thread.comments;
   if (!first) return null;
   const state = thread.resolved
     ? <CircleCheck className="size-3.5 text-success-foreground" role="img" aria-label="Resolved" />
     : <CircleDot className="size-3.5 text-warning-foreground" role="img" aria-label="Open" />;
   return (
-    <div className="space-y-2 rounded-md border border-border bg-card p-3 text-sm" data-testid="pull-request-thread">
+    <div
+      className={cn('space-y-2 rounded-md border border-border bg-card p-3 text-sm', highlighted && 'ring-2 ring-primary')}
+      data-testid="pull-request-thread"
+      data-highlighted={highlighted ? 'true' : undefined}
+    >
       <Comment comment={first} lead={<span className="inline-flex" title={thread.resolved ? 'Resolved' : 'Open'}>{state}</span>} extra={<>
         {onGoTo && <> · <button type="button" className="min-h-6 text-primary underline-offset-4 hover:underline" onClick={() => onGoTo(thread.path, thread.line === null ? null : { line: thread.line, side: thread.side })}>
           {fileName(thread.path)}{thread.line !== null ? ` ${thread.side === 'LEFT' ? 'old line' : 'line'} ${thread.line}` : ''}
@@ -430,20 +531,57 @@ function Comment({ comment, lead, extra, action }: { comment: PullRequestThread[
   );
 }
 
-function Comments({ pr, onGoTo, onAsk }: { pr: PullRequestView; onGoTo: GoTo; onAsk?: Ask }) {
-  if (pr.threads.length === 0 && pr.reviews.length === 0) return <p className="text-sm text-muted-foreground">No comments yet.</p>;
+function Comments({ pr, onGoTo, onAsk, highlightedCommentUrl, scrollSeq }: { pr: PullRequestView; onGoTo: GoTo; onAsk?: Ask; highlightedCommentUrl: string | null; scrollSeq: number }) {
+  const box = useRef<HTMLDivElement>(null);
+  const issueComments = pr.issueComments ?? [];
+  useEffect(() => {
+    if (!highlightedCommentUrl) return;
+    box.current?.querySelector('[data-highlighted="true"]')?.scrollIntoView({ block: 'center' });
+  }, [highlightedCommentUrl, scrollSeq]);
+  if (pr.threads.length === 0 && pr.reviews.length === 0 && issueComments.length === 0) {
+    return <p className="text-sm text-muted-foreground">No comments yet.</p>;
+  }
   const threads = [...pr.threads].sort((a, b) => Number(a.resolved) - Number(b.resolved));
   return (
-    <div className="space-y-3">
-      {threads.map((t, i) => <Thread key={i} thread={t} onGoTo={onGoTo} onAsk={onAsk && (() => onAsk(askAboutText(pr, t)))} />)}
-      {pr.threadsMore > 0 && <p className="text-xs text-muted-foreground">and {pr.threadsMore} more on GitHub</p>}
-      {pr.reviews.length > 0 && <h3 className="pt-2 text-xs font-medium text-muted-foreground">Reviews</h3>}
-      {[...pr.reviews].reverse().map((r, i) => (
-        <details key={i} className="rounded-md border border-border bg-card p-3 text-sm" open={i === 0}>
-          <summary className="min-h-6 cursor-pointer text-xs text-muted-foreground"><b className="font-medium text-foreground">{r.author}</b> · {whenText(r.at)}{r.state === 'changes_requested' ? ' · asked for changes' : r.state === 'approved' ? ' · approved' : ''}</summary>
-          <div className="mt-2"><ChatMarkdown content={r.body} compact localImagesOnly /></div>
-        </details>
+    <div ref={box} className="space-y-3">
+      {threads.map((t, i) => (
+        <Thread
+          key={i}
+          thread={t}
+          highlighted={Boolean(highlightedCommentUrl && t.comments.some((c) => c.url === highlightedCommentUrl))}
+          onGoTo={onGoTo}
+          onAsk={onAsk && (() => onAsk(askAboutText(pr, t)))}
+        />
       ))}
+      {pr.threadsMore > 0 && <p className="text-xs text-muted-foreground">and {pr.threadsMore} more on GitHub</p>}
+      {issueComments.length > 0 && <h3 className="pt-2 text-xs font-medium text-muted-foreground">Conversation</h3>}
+      {issueComments.map((c, i) => {
+        const highlighted = Boolean(highlightedCommentUrl && c.url === highlightedCommentUrl);
+        return (
+          <div
+            key={c.url || i}
+            className={cn('rounded-md border border-border bg-card p-3 text-sm', highlighted && 'ring-2 ring-primary')}
+            data-highlighted={highlighted ? 'true' : undefined}
+          >
+            <Comment comment={c} />
+          </div>
+        );
+      })}
+      {pr.reviews.length > 0 && <h3 className="pt-2 text-xs font-medium text-muted-foreground">Reviews</h3>}
+      {[...pr.reviews].reverse().map((r, i) => {
+        const highlighted = Boolean(highlightedCommentUrl && r.url === highlightedCommentUrl);
+        return (
+          <details
+            key={r.url || i}
+            className={cn('rounded-md border border-border bg-card p-3 text-sm', highlighted && 'ring-2 ring-primary')}
+            data-highlighted={highlighted ? 'true' : undefined}
+            open={highlighted || i === 0}
+          >
+            <summary className="min-h-6 cursor-pointer text-xs text-muted-foreground"><b className="font-medium text-foreground">{r.author}</b> · {whenText(r.at)}{r.state === 'changes_requested' ? ' · asked for changes' : r.state === 'approved' ? ' · approved' : ''}</summary>
+            <div className="mt-2"><ChatMarkdown content={r.body} compact localImagesOnly /></div>
+          </details>
+        );
+      })}
     </div>
   );
 }
