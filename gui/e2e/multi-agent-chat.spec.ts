@@ -389,6 +389,11 @@ async function setupMultiAgentMock(page: Page, colorScheme: 'light' | 'dark' = '
     } else if (body.action === 'baton') {
       room.writerParticipantId = typeof body.participantId === 'string' ? body.participantId : null;
       for (const p of room.participants) p.hasBaton = p.id === room.writerParticipantId;
+    } else if (body.action === 'mode' && typeof body.participantId === 'string') {
+      const target = room.participants.find((p) => p.id === body.participantId);
+      if (target?.mode) target.mode.current = String(body.value);
+      room.writerParticipantId = String(body.participantId);
+      for (const p of room.participants) p.hasBaton = p.id === room.writerParticipantId;
     } else if (body.action === 'role' && typeof body.participantId === 'string') {
       const target = room.participants.find((p) => p.id === body.participantId);
       if (target) target.role = body.role as RoomAgentRole;
@@ -564,22 +569,27 @@ test('multi-agent chat UI renders rings, popout, memory popover, handoffs, remov
   await assertLayoutHygiene(page);
   await page.screenshot({ path: shotPath(testInfo, 'slice3-light.png') });
 
-  // Open non-writer ring popover: mode selector must be locked because Codex doesn't hold the baton.
+  // Open non-writer ring popover: its mode can be chosen, and an editing mode says who stops editing.
   await codexRing.click();
   await expect.poll(() => actions.some((a) => a.action === 'focus' && a.participantId === 'p-codex')).toBe(true);
-  const codexPopover = page.getByText('Pass the Edit Baton to change editing mode.');
+  const codexPopover = page.getByText('An editing mode passes the Edit Baton to Codex.');
   await expect(codexPopover).toBeVisible();
-  await expect(page.getByRole('combobox', { name: 'Mode for Codex' })).toBeDisabled();
+  await page.getByRole('combobox', { name: 'Mode for Codex' }).click();
+  await expect(page.getByRole('option', { name: /^Read-only/ })).not.toContainText('becomes read-only');
+  await expect(page.getByRole('option', { name: /^Full access/ })).toContainText('Claude becomes read-only');
+  await page.screenshot({ path: shotPath(testInfo, 'mode-takeover-light.png') });
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('option')).toHaveCount(0);
   await assertInsideViewport(page, codexPopover.locator('xpath=ancestor::*[@data-slot="popover-popup" or contains(@class,"w-72")][1]'));
   await page.keyboard.press('Escape');
 
-  // Releasing the Edit Baton leaves writerParticipantId=null: no false baton badge and mode stays disabled.
+  // Releasing the Edit Baton leaves writerParticipantId=null: no false baton badge, and a mode can still be chosen.
   await claudeRing.click();
   await expect.poll(() => actions.some((a) => a.action === 'focus' && a.participantId === 'p-claude')).toBe(true);
   await page.getByRole('button', { name: 'Release Edit Baton' }).click();
   await expect.poll(() => actions.some((a) => a.action === 'baton' && a.participantId === null)).toBe(true);
   await expect(claudeRing.locator('[title="Holds the Edit Baton"]')).toHaveCount(0);
-  await expect(page.getByRole('combobox', { name: 'What Claude may do without asking' })).toBeDisabled();
+  await expect(page.getByRole('combobox', { name: 'What Claude may do without asking' })).toBeEnabled();
   await claudeRing.click();
   await expect(page.getByRole('combobox', { name: 'Mode for Claude' }).locator('xpath=ancestor::*[contains(@class,"w-72")][1]').getByRole('button', { name: 'Pass Edit Baton to Claude' })).toBeVisible();
   await page.keyboard.press('Escape');
@@ -687,4 +697,23 @@ test('multi-agent chat UI renders cleanly in dark mode', async ({ page }, testIn
   expect(failedRequests.filter((line) => !line.includes('ERR_ABORTED')), `failed requests: ${failedRequests.join('\n')}`).toEqual([]);
   expect(consoleErrors, `console errors: ${consoleErrors.join('\n')}`).toEqual([]);
   expect(pageErrors, `page errors: ${pageErrors.join('\n')}`).toEqual([]);
+});
+
+test('choosing an editing mode for the agent without the Edit Baton takes editing over', async ({ page }) => {
+  const { actions } = await setupMultiAgentMock(page, 'light');
+  await page.goto('/#/workspaces/multi/chat');
+  const conversation = page.getByRole('region', { name: 'Conversation', exact: true });
+  const codexRing = conversation.locator('[data-agent-ring="Codex"]');
+  await codexRing.click();
+  await expect.poll(() => actions.some((a) => a.action === 'focus' && a.participantId === 'p-codex')).toBe(true);
+  await page.keyboard.press('Escape');
+
+  await conversation.getByRole('combobox', { name: 'What Codex may do without asking' }).click();
+  const fullAccess = page.getByRole('option', { name: /^Full access/ });
+  await expect(fullAccess).toContainText('Claude becomes read-only');
+  await fullAccess.click();
+  await expect.poll(() => actions.find((a) => a.action === 'mode')).toMatchObject({
+    participantId: 'p-codex', value: 'agent-full-access', passBaton: true,
+  });
+  await expect(codexRing.locator('[title="Holds the Edit Baton"]')).toBeVisible();
 });

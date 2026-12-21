@@ -542,6 +542,12 @@ describe('multi-agent room routes', () => {
 
     // Non-writer cannot switch to a writable mode over HTTP.
     expect((await post({ action: 'mode', id, participantId: codexId, value: 'workspace-write' })).status).toBe(409);
+    // Unless the user's choice passes the Edit Baton along with it.
+    const claudeId = conversations.get(cwd)!.room!.writerParticipantId;
+    expect((await post({ action: 'mode', id, participantId: codexId, value: 'agent-full-access', passBaton: true })).status).toBe(200);
+    expect(conversations.get(cwd)?.room?.writerParticipantId).toBe(codexId);
+    expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === codexId)?.mode?.current).toBe('agent-full-access');
+    expect((await post({ action: 'baton', id, participantId: claudeId })).status).toBe(200);
 
     expect((await post({ action: 'baton', id, participantId: codexId })).status).toBe(200);
     expect(conversations.get(cwd)?.room?.writerParticipantId).toBe(codexId);

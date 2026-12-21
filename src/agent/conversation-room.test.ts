@@ -721,6 +721,71 @@ describe('ConversationRoom lifecycle, relay, baton, and persistence', () => {
     }
   });
 
+  it('keeps the history when a power cut damaged the pointer file, and never fails to load', async () => {
+    const roomId = conversations.start(cwd, 'claude', null);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    conversations.send(cwd, roomId, 'Remember this');
+    finishTurn(handles[0]!, 'Remembered');
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    const claudeId = conversations.get(cwd)!.room!.participants[0]!.id;
+    await conversations.dispose();
+
+    const pointer = join(records, readdirSync(records).find((name) => name.endsWith('.json'))!);
+    writeFileSync(pointer, Buffer.alloc(80));
+    const restored = new Conversations(() => makeMockHandle('claude').adapter, 1_000, () => records);
+    expect(restored.get(cwd)?.entries.map((entry) => entry.kind)).toEqual(['user', 'agent']);
+    restored.joinParticipant(cwd, roomId, { agent: 'claude', reconnectParticipantId: claudeId });
+    await vi.waitFor(() => expect(restored.get(cwd)?.status).toBe('ready'));
+    await restored.dispose();
+
+    // With both files damaged there is nothing to restore, but a new conversation can start.
+    writeFileSync(pointer, Buffer.alloc(80));
+    writeFileSync(join(records, 'rooms', readdirSync(join(records, 'rooms')).find((name) => name.endsWith('.json'))!), Buffer.alloc(80));
+    const empty = new Conversations(() => makeMockHandle('claude').adapter, 1_000, () => records);
+    expect(empty.get(cwd)).toBeNull();
+    empty.start(cwd, 'claude', null);
+    await vi.waitFor(() => expect(empty.get(cwd)?.status).toBe('ready'));
+    await empty.dispose();
+  });
+
+  it('passes the Edit Baton to the agent the user switches to an editing mode, straight into that mode', async () => {
+    const roomId = conversations.start(cwd, 'codex', null);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    const codexId = conversations.get(cwd)!.room!.participants[0]!.id;
+    const claudeId = conversations.joinParticipant(cwd, roomId, { agent: 'claude' });
+    const room = () => conversations.get(cwd)!.room!;
+    const modeOf = (id: string) => room().participants.find((p) => p.id === id)?.mode?.current;
+    await vi.waitFor(() => expect(room().participants.every((p) => p.status === 'ready')).toBe(true));
+    const codex = handles[0]!;
+    const claude = handles[1]!;
+
+    // Not without the user's say, and not while the holder is working.
+    await expect(conversations.changeMode(cwd, roomId, 'bypassPermissions', claudeId)).rejects.toMatchObject({ status: 409 });
+    conversations.send(cwd, roomId, 'Edit this', { targetParticipantIds: [codexId] });
+    await expect(conversations.changeMode(cwd, roomId, 'bypassPermissions', claudeId, true)).rejects.toMatchObject({ status: 409 });
+    expect(room().writerParticipantId).toBe(codexId);
+    expect(claude.setModeCalls).toEqual([]);
+    finishTurn(codex, 'Done');
+    await vi.waitFor(() => expect(room().participants.every((p) => p.status === 'ready')).toBe(true));
+
+    // The holder keeps the baton when it cannot be made read-only.
+    codex.setModeImpl = async () => { throw new Error('revoke failed'); };
+    await expect(conversations.changeMode(cwd, roomId, 'bypassPermissions', claudeId, true)).rejects.toMatchObject({ status: 502 });
+    expect(room().writerParticipantId).toBe(codexId);
+    expect(claude.setModeCalls).toEqual([]);
+    codex.setModeImpl = undefined;
+
+    await conversations.changeMode(cwd, roomId, 'bypassPermissions', claudeId, true);
+    expect(room().writerParticipantId).toBe(claudeId);
+    expect(modeOf(codexId)).toBe('read-only');
+    expect(claude.setModeCalls).toEqual(['bypassPermissions']);
+    expect(modeOf(claudeId)).toBe('bypassPermissions');
+
+    // A mode that cannot edit leaves the baton where it is.
+    await conversations.changeMode(cwd, roomId, 'read-only', codexId, true);
+    expect(room().writerParticipantId).toBe(claudeId);
+  });
+
   it('allows clearing persisted queues after restart, keeps mentions targeting disconnected agents, and closes timed-out writable changeMode', async () => {
     const roomId = conversations.start(cwd, 'claude', null);
     await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));

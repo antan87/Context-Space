@@ -466,7 +466,7 @@ export class AcpCliAdapter extends EventEmitter {
   private acceptAgentMessages = false;
   private replayingHistory = false;
   private turnProducedMessage = false;
-  private stderrTail = '';
+  private readonly stderrTails = new WeakMap<ChildProcess, string>();
   private readonly activities = new Map<string, AcpActivity>();
   private readonly subagents = new Map<string, InternalSubagentState>();
   private readonly subagentMessages = new Map<string, { sessionId: string; entryIndex: number }>();
@@ -524,7 +524,6 @@ export class AcpCliAdapter extends EventEmitter {
     this.subagentMessages.clear();
     this.subagentMessageMeta.clear();
     this.pendingSubagentChunks.clear();
-    this.stderrTail = '';
     this.sessionId = null;
     this.rootSessionId = null;
     this.turnProducedMessage = false;
@@ -1157,7 +1156,7 @@ export class AcpCliAdapter extends EventEmitter {
     child.once('close', markExited);
     child.stderr?.on('data', (chunk) => {
       const text = chunk.toString();
-      if (this.transport === transport) this.stderrTail = (this.stderrTail + text).slice(-2_000);
+      this.stderrTails.set(child, ((this.stderrTails.get(child) ?? '') + text).slice(-2_000));
       console.warn(`[${this.options.label} stderr]`, text.trimEnd());
     });
     child.once('error', (error) => {
@@ -1165,19 +1164,43 @@ export class AcpCliAdapter extends EventEmitter {
     });
     child.once('close', (code) => {
       if (!this.stopped && this.transport === transport && !this.reportedProcessFailure) {
-        const suffix = this.stderrTail ? `: ${this.stderrTail.trim()}` : '';
-        this.reportConnectionFailure(
-          new Error(`${this.options.label} ACP process exited with code ${code}${suffix}`),
-        );
+        this.reportConnectionFailure(this.processExitError(child, code));
       }
     });
+  }
+
+  private processExitError(child: ChildProcess, code: number | null): Error {
+    const stderr = this.stderrTails.get(child)?.trim();
+    return new Error(`${this.options.label} ACP process exited with code ${code}${stderr ? `: ${stderr}` : ''}`);
+  }
+
+  /**
+   * A process that dies closes its connection a moment before its exit and last words arrive. "Connection closed" tells
+   * the person nothing, so wait briefly for the reason; without one, the first error stands.
+   */
+  private async closedConnectionReason(child: ChildProcess, error: unknown): Promise<unknown> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const code = await Promise.race([
+      new Promise<number | null>((resolve) => { child.once('close', resolve); }),
+      new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), 500); }),
+    ]);
+    clearTimeout(timer);
+    return code !== null || this.stderrTails.get(child)?.trim() ? this.processExitError(child, code) : error;
   }
 
   private reportConnectionFailure(error: unknown): void {
     if (this.reportedProcessFailure) return;
     this.reportedProcessFailure = true;
+    const child = this.transport?.process;
+    const generation = this.generation;
     this.emit('connection_error');
-    this.emit('error', this.toActionableError(error, 'connection'));
+    if (child && error instanceof Error && error.message === 'ACP connection closed') {
+      void this.closedConnectionReason(child, error).then((reason) => {
+        if (!this.stopped && this.generation === generation) this.emit('error', this.toActionableError(reason, 'connection'));
+      });
+    } else {
+      this.emit('error', this.toActionableError(error, 'connection'));
+    }
     // An in-flight prompt owns the idle transition in send(). Publishing idle
     // here would let the server admit a second prompt while a turn is running.
     if (!this.currentTurn) this.emit('idle');

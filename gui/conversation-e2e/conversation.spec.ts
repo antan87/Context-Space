@@ -530,6 +530,20 @@ for (const agent of ['Claude', 'Antigravity']) test(`${agent} leaves one ended n
   await expect(message).toHaveValue('Still typing when the agent stopped');
 });
 
+test('an ended conversation continues with the same agent and its earlier messages', async ({ page }) => {
+  await startConversation(page, 'Claude');
+  const conversation = conversationFor(page);
+  await messageFor(page).fill('End the conversation');
+  await conversation.getByRole('button', { name: 'Send' }).click();
+  await expect(conversation.getByText('This conversation ended.', { exact: true })).toBeVisible();
+  await page.reload();
+  await conversation.getByRole('button', { name: 'Continue with Claude', exact: true }).click();
+  await expect(conversation.getByText('This conversation ended.', { exact: true })).toHaveCount(0);
+  await expect(conversation.getByText('End the conversation', { exact: true }).first()).toBeVisible();
+  await messageFor(page).fill('Still there?');
+  await expect(conversation.getByRole('button', { name: 'Send' })).toBeEnabled();
+});
+
 test('disconnecting the feed no longer says the agent is working', async ({ page }) => {
   await page.route('**/api/workspace/demo/conversation', (request) => request.fulfill({
     contentType: 'text/event-stream',
@@ -1824,6 +1838,7 @@ test.describe('Resume in chat from a past session', () => {
     await expect(pane.getByText('This conversation ended.')).toBeVisible();
     await expect(pane.getByRole('button', { name: 'Resume in terminal' })).toBeVisible();
     await expect(pane.getByText('Where is the CSV export?')).toHaveCount(0);
+    await expect(pane.getByRole('button', { name: /^Continue with/ })).toHaveCount(0);
   });
 });
 

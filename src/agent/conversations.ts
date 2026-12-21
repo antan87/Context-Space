@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { AvailableCommand, SessionConfigOption } from '@agentclientprotocol/sdk/unstable';
@@ -267,6 +267,18 @@ export function openQuestionsNote(questions: readonly OpenQuestion[]): string {
  */
 export function withoutNotes(text: string): string {
   return stripContextSpaceEnvelopes(text);
+}
+
+/** Flushes the bytes before the rename: otherwise a power cut can leave the new name on an empty or zero-filled file. */
+function replaceFileSynced(temporary: string, target: string, data: string): void {
+  const file = openSync(temporary, 'w', 0o600);
+  try {
+    writeFileSync(file, data);
+    fsyncSync(file);
+  } finally {
+    closeSync(file);
+  }
+  renameSync(temporary, target);
 }
 
 export class ConversationError extends Error {
@@ -1108,8 +1120,9 @@ export class Conversations {
     try {
       const parsed = JSON.parse(readFileSync(record, 'utf8')) as { id?: unknown };
       return typeof parsed?.id === 'string' ? parsed.id : null;
-    } catch {
-      return null;
+    } catch (error) {
+      // A damaged pointer says nothing about which conversation is current, so an intact room record still counts.
+      return error instanceof SyntaxError ? undefined : null;
     }
   }
 
@@ -1250,7 +1263,7 @@ export class Conversations {
         };
       }
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
     }
     return null;
   }
@@ -1895,7 +1908,8 @@ export class Conversations {
     }
   }
 
-  async transferBaton(cwd: string, roomId: string, targetParticipantId: string | null): Promise<void> {
+  /** `mode` is the editing mode the new holder switches to; its usual one when left out. */
+  async transferBaton(cwd: string, roomId: string, targetParticipantId: string | null, mode?: string): Promise<void> {
     const room = this.requireRoom(cwd, roomId);
     if (room.batonTransferInFlight) {
       throw new ConversationError('An Edit Baton transfer is already in progress. Wait for it to finish.', 409);
@@ -1915,7 +1929,7 @@ export class Conversations {
     }
 
     const revokeMode = oldWriter ? nonWriterModeId(oldWriter.agent, oldWriter.mode?.options) : undefined;
-    const grantMode = target ? writerModeId(target.agent, target.mode?.options) : undefined;
+    const grantMode = target ? mode ?? writerModeId(target.agent, target.mode?.options) : undefined;
 
     if (oldWriter && oldWriter.adapter && oldWriter.mode && !revokeMode) {
       throw new ConversationError(`${oldWriter.alias} does not report a read-only mode to release the Edit Baton.`, 409);
@@ -2019,8 +2033,7 @@ export class Conversations {
     if (!record) return;
     mkdirSync(dirname(record), { recursive: true, mode: 0o700 });
     const temporary = record + '.' + id;
-    writeFileSync(temporary, JSON.stringify({ id, agent, ...(sessionId ? { sessionId } : {}) }), { mode: 0o600 });
-    renameSync(temporary, record);
+    replaceFileSynced(temporary, record, JSON.stringify({ id, agent, ...(sessionId ? { sessionId } : {}) }));
   }
 
   private writeRoomRecord(cwd: string, room: ConversationRoom): void {
@@ -2074,8 +2087,7 @@ export class Conversations {
       entryMeta: room.entryMeta,
     };
     const temporary = `${record}.${randomUUID()}`;
-    writeFileSync(temporary, JSON.stringify(payload), { mode: 0o600 });
-    renameSync(temporary, record);
+    replaceFileSynced(temporary, record, JSON.stringify(payload));
   }
 
   private tryWriteRoomRecord(cwd: string, room: ConversationRoom): void {
@@ -3370,7 +3382,8 @@ export class Conversations {
     }
   }
 
-  async changeMode(cwd: string, id: string, value: string, participantId?: string): Promise<void> {
+  /** With `passBaton`, an agent without the Edit Baton takes it over when it is switched to an editing mode. */
+  async changeMode(cwd: string, id: string, value: string, participantId?: string, passBaton = false): Promise<void> {
     const { room, participant } = this.requireReadyParticipant(cwd, id, participantId);
     const previous = participant.mode;
     const choice = previous?.options.find((option) => option.value === value);
@@ -3379,6 +3392,7 @@ export class Conversations {
       throw new ConversationError('An Edit Baton transfer is in progress. Wait for it to finish.', 409);
     }
     if (room.writerParticipantId !== participant.id && isWritableMode(participant.agent, value)) {
+      if (passBaton) return this.transferBaton(cwd, id, participant.id, value);
       throw new ConversationError('Only the Edit Baton holder can switch to an editing mode. Pass the Edit Baton first.', 409);
     }
     const adapter = participant.adapter!;

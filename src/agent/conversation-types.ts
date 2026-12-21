@@ -220,6 +220,11 @@ export interface ConversationModel {
 /** Modes that run commands and change files without asking: Codex's Full access, Claude's Bypass permissions. */
 export const FULL_ACCESS_MODES: ReadonlySet<string> = new Set(['agent-full-access', 'bypassPermissions']);
 
+const NON_EDITING_MODES: ReadonlySet<string> = new Set(['default', 'read-only', 'plan']);
+
+/** Modes only the Edit Baton holder may be in. A mode this app does not know counts as one. */
+export const isEditingMode = (modeId: string): boolean => !NON_EDITING_MODES.has(modeId);
+
 export interface ChatAgentInfo {
   id: string;
   name: string;
