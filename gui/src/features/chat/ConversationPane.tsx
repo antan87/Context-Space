@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import { ArrowDown, ArrowRight, ArrowUp, BookOpen, Clock, Columns2, Ellipsis, ListOrdered, MessagesSquare, Square, Terminal } from 'lucide-react';
 
 import { parseMentionTargets } from '../../../../src/agent/conversation-mentions.js';
@@ -32,6 +32,18 @@ import { toPromptText } from '../terminal/promptFill.js';
 import { useOpenFileReference } from '../workspace-shell/useOpenFileReference.js';
 import { ActiveAgentRings } from './ActiveAgentRings.js';
 import { MessageHandoffIcons, PendingHopsBar } from './AgentMessageHandoffs.js';
+import { closeCodeWindow, invalidateReferenceIntent, isCodeWindowOpen, pullRequestRequests, type PullRequestOpenRequest } from '../workspace-shell/openRequests.js';
+import { isArchivedWorkspace } from '../../app/workspaceList.js';
+import { browserPath, goToWorkspace, parseWorkspacePath } from './chatRoute.js';
+import { usePullRequests } from '../pulls/pullRequests.js';
+import {
+  matchWorkspacePullRequestLink,
+  normalizeSuggestionText,
+  type PullRequestSuggestion,
+  type WorkspacePullRequestLink,
+} from '../pulls/pullRequestLinks.js';
+import { ChatPullRequestCard } from '../pulls/ChatPullRequestCard.js';
+import { PullRequestSuggestions } from '../pulls/PullRequestSuggestions.js';
 import { ConversationPermissionCard } from './ConversationPermissionCard.js';
 import { ConversationQuestionCard, type QuestionAnswerContent, type QuestionAnswerResult } from './ConversationQuestionCard.js';
 import { ConversationSignInCard } from './ConversationSignInCard.js';
@@ -100,6 +112,8 @@ function harnessAccent(harness: string): { border: string; badge: string } {
   return { border: 'border-l-state-ai', badge: 'bg-state-ai/15 text-state-ai' };
 }
 
+const EMPTY_ASKED: ReadonlySet<string> = new Set();
+
 export function ConversationPane({ workspace, active, onTerminal, incomingDraft: queuedDraft, onDraftSeen }: {
   workspace: Feature;
   active: boolean;
@@ -138,6 +152,22 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
   const composer = useRef<HTMLTextAreaElement>(null);
   const replyRef = useRef<((target: string) => void) | null>(null);
   const openFile = useOpenFileReference(workspace.branchName, workspace.workspacePath, workspace.repos);
+  // Only the work's own archivedAt: restored work keeps its old archive record.
+  const archived = isArchivedWorkspace(workspace);
+  const prList = usePullRequests(workspace.branchName, active);
+  const workspacePrs = useMemo(() => prList.data?.pullRequests ?? [], [prList.data?.pullRequests]);
+  const openPr = useMemo(() => (archived ? null : (workspacePrs.find((p) => p.state === 'OPEN') ?? null)), [archived, workspacePrs]);
+  const openPullRequest = useCallback((target: PullRequestOpenRequest) => {
+    // A file still being located would open over the PR view when it answers: this newer request wins.
+    invalidateReferenceIntent();
+    pullRequestRequests.open(workspace.branchName, target);
+    if (isCodeWindowOpen(workspace.branchName)) closeCodeWindow(workspace.branchName, null);
+    const here = parseWorkspacePath(browserPath());
+    if (here?.workspace !== workspace.branchName || here.section !== 'pulls') {
+      goToWorkspace(navigate, workspace.branchName, 'pulls');
+    }
+  }, [navigate, workspace.branchName]);
+  const [askedChipsByConv, setAskedChipsByConv] = useState<Record<string, ReadonlySet<string>>>({});
   const { snapshot, connection } = view;
   const { canSend, canStop, ended } = conversationAvailability(view);
   // New notices (a refused model, effort or mode change, a stopped agent) are read out once. Notices already
@@ -436,7 +466,59 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
       : undefined,
     replyRef,
     openFile: (reference) => { void openFile(reference); },
+    openPullRequest,
   });
+
+  const convKey = snapshot ? `${workspaceKey}:${snapshot.id}` : null;
+  const askedChipIds = (convKey ? askedChipsByConv[convKey] : undefined) ?? EMPTY_ASKED;
+  const askedChipTexts = useMemo(() => {
+    const texts = new Set<string>();
+    for (const entry of snapshot?.entries ?? []) {
+      if (entry.kind === 'user') texts.add(normalizeSuggestionText(entry.text));
+    }
+    for (const item of snapshot?.queue ?? []) {
+      texts.add(normalizeSuggestionText(item.text));
+    }
+    return texts;
+  }, [snapshot?.entries, snapshot?.queue]);
+
+  const markChipAsked = useCallback((id: string) => {
+    if (!convKey) return;
+    setAskedChipsByConv((prev) => {
+      const current = prev[convKey];
+      if (current?.has(id)) return prev;
+      const next = new Set(current);
+      next.add(id);
+      return { ...prev, [convKey]: next };
+    });
+  }, [convKey]);
+
+  const renderPrCards = useCallback((hrefs: string[]) => {
+    if (hrefs.length === 0 || workspacePrs.length === 0) return null;
+    const matched: WorkspacePullRequestLink[] = [];
+    const seen = new Set<string>();
+    for (const href of hrefs) {
+      const link = matchWorkspacePullRequestLink(href, workspacePrs);
+      if (!link || seen.has(link.url)) continue;
+      seen.add(link.url);
+      matched.push(link);
+    }
+    if (matched.length === 0) return null;
+    return (
+      <>
+        {matched.map((link) => (
+          <ChatPullRequestCard
+            key={link.url}
+            workspaceId={workspace.branchName}
+            link={link}
+            active={active}
+            canMerge={!archived}
+            onShow={openPullRequest}
+          />
+        ))}
+      </>
+    );
+  }, [workspacePrs, workspace.branchName, active, archived, openPullRequest]);
 
   /**
    * A message the ended conversation never sent goes back to the message box, after what is there.
@@ -794,6 +876,40 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
     }, () => {
       if (target) replyRef.current?.(target);
       updateConversationDrafts(workspaceKey, (current) => withoutDraft(current, draftKey, sent));
+    });
+  }
+
+  function askSuggestion(id: PullRequestSuggestion['id'], text: string) {
+    if (pending || !snapshot || roomEnded || isEmptyParticipants) return;
+    const explicitTargetIds = targetAll && participants.length > 1
+      ? orderedLiveParticipants.map((p) => p.id)
+      : resolvedDraftTargets.length > 0
+        ? resolvedDraftTargets.map((p) => p.id)
+        : undefined;
+    if (!roomCanSend && canQueue) {
+      const queuedId = crypto.randomUUID();
+      void act({
+        action: 'queue',
+        queuedId,
+        text,
+        ...(explicitTargetIds ? { targetParticipantIds: explicitTargetIds } : {}),
+        ...(targetAll && participants.length > 1 ? { turnMode } : {}),
+      }, () => {
+        markChipAsked(id);
+      });
+      return;
+    }
+    if (!roomCanSend) return;
+    const target = focusedParticipant?.agent ?? snapshot.agent;
+    follow.current = true;
+    void act({
+      action: 'send',
+      text,
+      ...(explicitTargetIds ? { targetParticipantIds: explicitTargetIds } : {}),
+      ...(targetAll && participants.length > 1 ? { turnMode } : {}),
+    }, () => {
+      if (target) replyRef.current?.(target);
+      markChipAsked(id);
     });
   }
 
@@ -1156,7 +1272,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                       </div>
                     )}
                     {entry.kind === 'agent'
-                      ? <ChatMarkdown content={entry.text} onCard />
+                      ? <ChatMarkdown content={entry.text} onCard renderAfterParagraph={renderPrCards} />
                       : <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{entry.text}</p>}
                   </>
                 );
@@ -1335,6 +1451,17 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                       </Button>
                     ))}
                   </div>
+                )}
+                {!archived && !waitingForAnswer && !isEmptyParticipants && openPr && (
+                  <PullRequestSuggestions
+                    workspaceId={workspace.branchName}
+                    pr={openPr}
+                    active={active}
+                    disabled={!(roomCanSend || canQueue) || pending}
+                    askedIds={askedChipIds}
+                    askedTexts={askedChipTexts}
+                    onAsk={askSuggestion}
+                  />
                 )}
                 {participants.length > 1 && (
                   <div className="mb-1.5 flex flex-wrap items-center gap-1" role="group" aria-label="Message target">

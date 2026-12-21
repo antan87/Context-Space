@@ -1083,6 +1083,9 @@ describe('Server API Endpoints Unit Tests', () => {
       expect(archiveRefusedAction('POST', '/api/workspace/ws/services/api/start')).toEqual({ id: 'ws', action: 'services' });
       expect(archiveRefusedAction('POST', '/api/workspace/ws/services/stop')).toBeNull();
       expect(archiveRefusedAction('POST', '/api/workspace/ws/archive')).toBeNull();
+      // Merge now, but not reading a pull request.
+      expect(archiveRefusedAction('POST', '/api/workspace/ws/pull-requests/NexusFlow/562/merge')).toEqual({ id: 'ws', action: 'pull-requests' });
+      expect(archiveRefusedAction('GET', '/api/workspace/ws/pull-requests/NexusFlow/562')).toBeNull();
       expect(archiveRefusedAction('POST', '/api/workspace/ws/unarchive')).toBeNull();
       expect(archiveRefusedAction('POST', '/api/workspace/ws/knowledge/entry')).toBeNull();
       expect(archiveRefusedAction('DELETE', '/api/workspace/ws')).toBeNull();

@@ -114,19 +114,19 @@ function renderSidebar(
 describe('workspace menu', () => {
   it('shows the workspace, its live destinations, and its repository count', () => {
     const html = renderSidebar();
-    for (const label of ['All work', 'Conversation', 'New conversation', 'Plan', 'Artifacts', 'Review', 'Overview', 'Skills', 'Other work', 'Switch back', 'Connections', 'Find']) {
+    for (const label of ['All work', 'Conversation', 'New conversation', 'Plan', 'Artifacts', 'Review', 'Pull requests', 'Overview', 'Skills', 'Other work', 'Switch back', 'Connections', 'Find']) {
       expect(html).toContain(label);
     }
     expect(html).toContain('href="/workspaces/feat%2Falpha/board"');
     expect(html).toContain('href="/workspaces/feat%2Falpha/documents"');
+    expect(html).toContain('href="/workspaces/feat%2Falpha/pulls"');
     expect(html).toContain('1 repo');
-    expect(html).not.toContain('Pull requests');
   });
 
   it('keeps archive destinations and removes actions that require a live workspace', () => {
     const html = renderSidebar({ workspaces: [{ ...mockWorkspaces[0]!, archivedAt: '2026-10-10' }] });
     for (const label of ['Record', 'Plan', 'Artifacts']) expect(html).toContain(label);
-    for (const label of ['New conversation', 'Connections']) expect(html).not.toContain(label);
+    for (const label of ['New conversation', 'Connections', 'Pull requests']) expect(html).not.toContain(label);
   });
 
   it('starts folded under 1040 px with the window bar, content and a route to All work', () => {

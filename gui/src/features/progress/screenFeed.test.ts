@@ -16,6 +16,10 @@ describe('cleanScreenEvent', () => {
     expect(cleanScreenEvent({ ...base, event: 'milestone', payload: { stepId: 'a', state: 'blocked', note: 'Needs a key' } }))
       .toEqual({ ...base, event: 'milestone', payload: { stepId: 'a', state: 'blocked', note: 'Needs a key' } });
     expect(cleanScreenEvent({ ...base, event: 'show', payload: { view: 'diff' } })).toEqual({ ...base, event: 'show', payload: { view: 'diff' } });
+    expect(cleanScreenEvent({ ...base, event: 'show', payload: { view: 'pull-request', repo: 'NexusFlow', number: 562, tab: 'comments', comment: 'discussion_r202', evil: 1 } }))
+      .toEqual({ ...base, event: 'show', payload: { view: 'pull-request', repo: 'NexusFlow', number: 562, tab: 'comments', comment: 'discussion_r202' } });
+    expect(cleanScreenEvent({ ...base, event: 'show', payload: { view: 'pull-request', tab: 'bogus', number: -1 } }))
+      .toEqual({ ...base, event: 'show', payload: { view: 'pull-request' } });
     expect(cleanScreenEvent({ ...base, event: 'annotate', payload: { path: 'a.ts', line: 4, text: 'Why?', tag: 'nonsense' } }))
       .toEqual({ ...base, event: 'annotate', payload: { path: 'a.ts', line: 4, text: 'Why?', tag: 'question' } });
   });

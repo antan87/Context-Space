@@ -6,7 +6,7 @@ import { useChangePlanFile, usePlanFile, usePlanReadFailed } from '../plan/planF
 import { focusOf } from '../plan/focus.js';
 import { useClockTick } from '../../lib/useClockTick.js';
 import type { OpenQuestion } from '../../types.js';
-import { activeProposals, answersQuestion, freshReveals, latestNext, nextAction, type NextAction } from './progressView.js';
+import { activeProposals, answersQuestion, freshRevealsInOrder, latestNext, nextAction, type NextAction, type PullRequestRevealTarget } from './progressView.js';
 import { aiCloses, planQuestionsForYou, readSeenCloses, rememberSeenCloses } from './stripPlan.js';
 import { useScreenFeed } from './useScreenFeed.js';
 
@@ -25,6 +25,7 @@ export interface WhereAreWeProps {
   /** Set by the strip: called with the CLI's target when the developer sends a line to it in this chat. */
   replyRef?: { current: ((target: string) => void) | null };
   openFile: (reference: { path: string; line?: number }) => void;
+  openPullRequest?: (target: PullRequestRevealTarget) => void;
 }
 
 /**
@@ -32,7 +33,7 @@ export interface WhereAreWeProps {
  * suggestions and reveals, and the panel's state. The summary sits in the chat's toolbar and the notices
  * above it, so the chat keeps two bars above its content.
  */
-export function useWhereAreWe({ workspace, active, fillPrompt, fillUnavailableNotice, replyRef, openFile }: WhereAreWeProps) {
+export function useWhereAreWe({ workspace, active, fillPrompt, fillUnavailableNotice, replyRef, openFile, openPullRequest }: WhereAreWeProps) {
   const panelId = useId();
   const toggleRef = useRef<HTMLButtonElement>(null);
   const navigate = useNavigate();
@@ -94,12 +95,17 @@ export function useWhereAreWe({ workspace, active, fillPrompt, fillUnavailableNo
   const revealSince = useRef(0);
   const revealed = useRef(new Set<string>());
   const openFileRef = useRef(openFile);
-  useEffect(() => { openFileRef.current = openFile; });
+  const openPullRequestRef = useRef(openPullRequest);
+  useEffect(() => {
+    openFileRef.current = openFile;
+    openPullRequestRef.current = openPullRequest;
+  });
   useEffect(() => { revealSince.current = Date.now(); revealed.current = new Set(); }, [workspace, active]);
   useEffect(() => {
-    for (const reveal of freshReveals(feed.events, revealSince.current, revealed.current)) {
+    for (const reveal of freshRevealsInOrder(feed.events, revealSince.current, revealed.current)) {
       revealed.current.add(reveal.id);
-      openFileRef.current(reveal.target);
+      if (reveal.kind === 'file') openFileRef.current(reveal.target);
+      else openPullRequestRef.current?.(reveal.target);
     }
   }, [feed.events]);
 

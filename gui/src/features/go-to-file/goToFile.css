@@ -1,0 +1,47 @@
+/* Go to file (Ctrl P), opening: the page dims and blurs, the window pops in from above with a small spring and a
+   glow in the brand's colours, a light sweeps across the search box, and the first rows cascade in one after another.
+   The chosen row carries a thin brand bar. It closes at once, as VS Code's does. Reduced motion turns it all off. */
+.goto-veil { animation: goto-veil 200ms ease-out both; }
+.goto-panel { transform-origin: 50% 0; animation: goto-pop 460ms cubic-bezier(0.34, 1.45, 0.64, 1) both, goto-glow 900ms ease-out 80ms both; }
+.goto-search { position: relative; overflow: hidden; }
+.goto-search::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(100deg, transparent 30%, color-mix(in oklab, var(--brand-middle, #fb923c) 22%, transparent) 50%, transparent 70%);
+  transform: translateX(-100%); animation: goto-sweep 700ms cubic-bezier(0.4, 0, 0.2, 1) 120ms both;
+}
+.goto-search-icon { animation: goto-icon 520ms cubic-bezier(0.34, 1.6, 0.64, 1) 60ms both; }
+.goto-list[data-fresh] > [role='option'] { animation: goto-row 360ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+.goto-list[data-fresh] > [role='option']:nth-child(2) { animation-delay: 35ms; }
+.goto-list[data-fresh] > [role='option']:nth-child(3) { animation-delay: 70ms; }
+.goto-list[data-fresh] > [role='option']:nth-child(4) { animation-delay: 105ms; }
+.goto-list[data-fresh] > [role='option']:nth-child(5) { animation-delay: 140ms; }
+.goto-list[data-fresh] > [role='option']:nth-child(6) { animation-delay: 175ms; }
+.goto-list[data-fresh] > [role='option']:nth-child(7) { animation-delay: 210ms; }
+.goto-list[data-fresh] > [role='option']:nth-child(n + 8) { animation-delay: 245ms; }
+.goto-list > [role='option'] { position: relative; }
+.goto-list > [role='option'][aria-selected='true']::before {
+  content: ''; position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px; border-radius: 0 3px 3px 0;
+  background: linear-gradient(180deg, var(--brand-first, #fde047), var(--brand-middle, #fb923c), var(--brand-last, #f43f5e));
+  animation: goto-bar 220ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+@keyframes goto-veil { from { opacity: 0; backdrop-filter: blur(0); } }
+@keyframes goto-pop {
+  0% { opacity: 0; transform: translateY(-22px) scale(0.92); filter: blur(6px); }
+  55% { opacity: 1; filter: blur(0); }
+  100% { opacity: 1; transform: none; filter: none; }
+}
+@keyframes goto-glow {
+  0% { box-shadow: 0 0 0 1px color-mix(in oklab, var(--brand-middle, #fb923c) 0%, transparent), 0 25px 50px -12px rgb(0 0 0 / 0.25); }
+  30% { box-shadow: 0 0 0 1px color-mix(in oklab, var(--brand-middle, #fb923c) 70%, transparent), 0 0 48px -6px color-mix(in oklab, var(--brand-last, #f43f5e) 45%, transparent), 0 25px 50px -12px rgb(0 0 0 / 0.25); }
+  100% { box-shadow: 0 0 0 1px transparent, 0 25px 50px -12px rgb(0 0 0 / 0.25); }
+}
+@keyframes goto-sweep { to { transform: translateX(100%); } }
+@keyframes goto-icon { from { transform: scale(0.4) rotate(-40deg); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes goto-row { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+@keyframes goto-bar { from { transform: scaleY(0.2); opacity: 0; } to { transform: none; opacity: 1; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .goto-veil, .goto-panel, .goto-search::after, .goto-search-icon, .goto-list[data-fresh] > [role='option'], .goto-list > [role='option']::before { animation: none; }
+  .goto-search::after { display: none; }
+}

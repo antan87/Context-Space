@@ -275,6 +275,27 @@ export function useCodeWindowReopens(workspace: string): number {
 export function useCodeWindowOpen(workspace: string): boolean {
   return useSyncExternalStore((listener) => { openListeners.add(listener); return () => { openListeners.delete(listener); }; }, () => openWindows.has(workspace), () => false);
 }
+export function isCodeWindowOpen(workspace: string): boolean {
+  return openWindows.has(workspace);
+}
+
+const codeWindowFiles = new Map<string, RepoFile>();
+const codeFileListeners = new Set<() => void>();
+/** Tracks the file currently open in a workspace's Code window, so Go to file (`:N`) knows which file to jump in. */
+export function setCodeWindowFile(workspace: string, file: RepoFile | null): void {
+  const prev = codeWindowFiles.get(workspace) ?? null;
+  if (prev?.repoName === file?.repoName && prev?.repoPath === file?.repoPath && prev?.file === file?.file) return;
+  if (file) codeWindowFiles.set(workspace, { repoName: file.repoName, repoPath: file.repoPath, file: file.file });
+  else codeWindowFiles.delete(workspace);
+  for (const listener of codeFileListeners) listener();
+}
+export function useCodeWindowFile(workspace: string): RepoFile | null {
+  return useSyncExternalStore(
+    (listener) => { codeFileListeners.add(listener); return () => { codeFileListeners.delete(listener); }; },
+    () => codeWindowFiles.get(workspace) ?? null,
+    () => null,
+  );
+}
 
 export function useCodeWindowRequest(workspace: string): OpenRequest<CodeWindowRequest> | null {
   return useSyncExternalStore(codeWindowRequests.subscribe, () => codeWindowRequests.get(workspace), () => null);
@@ -286,6 +307,20 @@ export function useCodeRequest(workspace: string): OpenRequest<CodeRequest> | nu
 
 export function useDocumentRequest(workspace: string): OpenRequest<DocumentRequest> | null {
   return useSyncExternalStore(documentRequests.subscribe, () => documentRequests.get(workspace), () => null);
+}
+
+/** Opens the workspace's Pull requests view at a specific pull request, tab, file/line, or comment without stealing chat focus. */
+export interface PullRequestOpenRequest {
+  repo?: string;
+  number?: number;
+  tab?: 'code' | 'comments' | 'checks';
+  path?: string;
+  line?: number;
+  comment?: string;
+}
+export const pullRequestRequests = createRequestStore<PullRequestOpenRequest>();
+export function usePullRequestRequest(workspace: string): OpenRequest<PullRequestOpenRequest> | null {
+  return useSyncExternalStore(pullRequestRequests.subscribe, () => pullRequestRequests.get(workspace), () => null);
 }
 
 export interface BoardStepRequest { step: CommitStepLink }

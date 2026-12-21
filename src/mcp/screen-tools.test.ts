@@ -12,8 +12,12 @@ import type { NexusFlowConfig } from '../types.js';
 
 vi.mock('../core/planning-refresh.js', () => ({ refreshPlanningContext: vi.fn(async () => ({ contextRefreshed: true })) }));
 vi.mock('../utils/multi-git.js', () => ({ getWorkspaceRepoPaths: vi.fn(async () => []) }));
+vi.mock('../core/pull-request-view.js', () => ({
+  listPullRequests: vi.fn(async () => ({ pullRequests: [], notes: [], pending: false, seen: [] })),
+}));
 import { refreshPlanningContext } from '../core/planning-refresh.js';
 import { getWorkspaceRepoPaths } from '../utils/multi-git.js';
+import { listPullRequests } from '../core/pull-request-view.js';
 
 const config: NexusFlowConfig = { version: '1.0', devDir: '/dev', workspacesDir: '/dev/workspaces', defaultAssistant: null, scanDepth: 2 };
 
@@ -39,6 +43,14 @@ beforeEach(async () => {
     id: 'ws-one', branchName: 'ws-one', description: 'x', mode: 'worktree', repos: [], assistants: [], workspacePath: dir, createdAt: new Date().toISOString(),
   });
   vi.mocked(getWorkspaceRepoPaths).mockResolvedValue([{ name: 'NexusFlow', path: path.join(dir, 'NexusFlow') }]);
+  vi.mocked(listPullRequests).mockResolvedValue({
+    pullRequests: [
+      { repo: 'NexusFlow', number: 562, title: 'Read an answer as a page', state: 'OPEN', url: 'https://github.com/o/r/pull/562' },
+    ],
+    notes: [],
+    pending: false,
+    seen: [],
+  });
   vi.mocked(refreshPlanningContext).mockClear();
 });
 afterEach(async () => {
@@ -160,6 +172,94 @@ describe('show_in_reader', () => {
     const before = await fs.readFile(path.join(dir, 'plan.md'), 'utf8');
     await call('show_in_reader', { path: 'plan.md', line: 2 });
     expect(await fs.readFile(path.join(dir, 'plan.md'), 'utf8')).toBe(before);
+  });
+
+  describe('view: pull-request', () => {
+    it('defaults to the branch’s one open pull request and uses the cached list', async () => {
+      const { isError, body } = await call('show_in_reader', { view: 'pull-request', tab: 'checks' });
+      expect(isError).toBe(false);
+      expect(body).toMatchObject({ status: 'shown', view: 'pull-request', repo: 'NexusFlow', number: 562, tab: 'checks' });
+      expect(listPullRequests).toHaveBeenCalledWith(dir, { refresh: false });
+      expect((await screenLines())[0].payload).toEqual({
+        view: 'pull-request', repo: 'NexusFlow', number: 562, tab: 'checks',
+      });
+    });
+
+    it('opens a pull request at a file, line or comment (by id or GitHub URL)', async () => {
+      const byFile = await call('show_in_reader', { view: 'pull-request', path: 'src/a.ts', line: 11 });
+      expect(byFile.isError).toBe(false);
+      expect(byFile.body).toMatchObject({ view: 'pull-request', repo: 'NexusFlow', number: 562, path: 'src/a.ts', line: 11 });
+      // A folder named like the repository can be real: the path is kept, and the PR view matches it to the PR's files.
+      const repoFolder = await call('show_in_reader', { view: 'pull-request', path: 'NexusFlow/Program.cs' });
+      expect(repoFolder.body).toMatchObject({ path: 'NexusFlow/Program.cs' });
+
+      const byUrl = await call('show_in_reader', {
+        view: 'pull-request',
+        tab: 'comments',
+        comment: 'https://github.com/o/r/pull/562#discussion_r202',
+      });
+      expect(byUrl.isError).toBe(false);
+      expect(byUrl.body).toMatchObject({ view: 'pull-request', repo: 'NexusFlow', number: 562, tab: 'comments', comment: 'discussion_r202' });
+
+      const byId = await call('show_in_reader', { view: 'pull-request', comment: 'issuecomment-303' });
+      expect(byId.isError).toBe(false);
+      expect(byId.body).toMatchObject({ comment: 'issuecomment-303' });
+    });
+
+    it('refuses an unknown number, unknown repo, foreign comment, or PR fields on non-PR views', async () => {
+      const unknownNum = await call('show_in_reader', { view: 'pull-request', number: 999 });
+      expect(unknownNum.isError).toBe(true);
+      expect(unknownNum.text).toMatch(/#999/);
+
+      const unknownRepo = await call('show_in_reader', { view: 'pull-request', repo: 'ghost' });
+      expect(unknownRepo.isError).toBe(true);
+      expect(unknownRepo.text).toMatch(/not a repository/i);
+
+      const foreignRepoComment = await call('show_in_reader', {
+        view: 'pull-request',
+        comment: 'https://github.com/other/repo/pull/562#discussion_r202',
+      });
+      expect(foreignRepoComment.isError).toBe(true);
+      expect(foreignRepoComment.text).toMatch(/not on/i);
+
+      const foreignPrComment = await call('show_in_reader', {
+        view: 'pull-request',
+        comment: 'https://github.com/o/r/pull/563#discussion_r202',
+      });
+      expect(foreignPrComment.isError).toBe(true);
+      expect(foreignPrComment.text).toMatch(/not on/i);
+
+      const badComment = await call('show_in_reader', { view: 'pull-request', comment: 'not-a-comment' });
+      expect(badComment.isError).toBe(true);
+
+      const wrongView = await call('show_in_reader', { view: 'file', path: 'plan.md', tab: 'comments' });
+      expect(wrongView.isError).toBe(true);
+
+      expect(await screenLines()).toEqual([]);
+    });
+
+    it('requires repo when several repositories have open pull requests', async () => {
+      vi.mocked(getWorkspaceRepoPaths).mockResolvedValue([
+        { name: 'NexusFlow', path: path.join(dir, 'NexusFlow') },
+        { name: 'Docs', path: path.join(dir, 'Docs') },
+      ]);
+      vi.mocked(listPullRequests).mockResolvedValue({
+        pullRequests: [
+          { repo: 'NexusFlow', number: 562, title: 'A', state: 'OPEN', url: 'https://github.com/o/r/pull/562' },
+          { repo: 'Docs', number: 12, title: 'B', state: 'OPEN', url: 'https://github.com/o/docs/pull/12' },
+        ],
+        notes: [],
+        pending: false,
+        seen: [],
+      });
+      const ambiguous = await call('show_in_reader', { view: 'pull-request' });
+      expect(ambiguous.isError).toBe(true);
+      expect(ambiguous.text).toMatch(/repo/i);
+
+      const picked = await call('show_in_reader', { view: 'pull-request', repo: 'Docs' });
+      expect(picked.isError).toBe(false);
+      expect(picked.body).toMatchObject({ repo: 'Docs', number: 12 });
+    });
   });
 });
 

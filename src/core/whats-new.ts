@@ -33,7 +33,7 @@ import { assertNoLinkedPathComponents, atomicWriteFile } from '../resources/fs-s
 import { getIsolatedRepo } from '../utils/feature.js';
 import { detectDefaultBranch, isGitRepo } from '../utils/git.js';
 import { getWorkspaceRepoPaths } from '../utils/multi-git.js';
-import { formatRemoteRepo, parseRemoteUrl, resolvePreferredRemoteUrl } from '../utils/pr.js';
+import { formatRemoteRepo, parseRemoteUrl, resolvePreferredRemoteUrl, type ForgeKind } from '../utils/pr.js';
 import type { Feature } from '../types.js';
 import { DETAILED_COMMIT_FORMAT, parseDetailedCommitLog, parsePlanStepTrailers, type ParsedDetailedCommit } from './commit-log-format.js';
 import { readLocalIncomingForRepo, type IncomingCommit, type IncomingHost } from './incoming-commits.js';
@@ -714,7 +714,8 @@ function orderPullRequestsForClaiming(prs: BranchPullRequest[]): BranchPullReque
   return [...merged, ...open, ...closed];
 }
 
-async function resolveRepoBranchContext(
+/** A repository's branch, its remote, that branch's pull requests and the branch it goes into. Also read by the pull request view. */
+export async function resolveRepoBranchContext(
   repoPath: string,
   repoName: string,
   feature: Feature | null,
@@ -724,9 +725,15 @@ async function resolveRepoBranchContext(
   branch: string | null;
   remoteName: string | null;
   remoteRepo: string | null;
+  /** The remote's host kind, such as github; null without a remote. */
+  remoteKind: ForgeKind | null;
   sortedPrs: BranchPullRequest[];
   prsPending: boolean;
   prsStale: boolean;
+  /** When GitHub gave {@link sortedPrs} (ms); absent when none were read yet. */
+  prsSeenAt?: number;
+  /** True when GitHub was asked and did not answer, with nothing read before. */
+  prsFailed?: true;
   hasCached: boolean;
   base: string | null;
 }> {
@@ -750,18 +757,21 @@ async function resolveRepoBranchContext(
 
   let remoteUrl: string | null = null;
   let remoteRepo: string | null = null;
+  let remoteKind: ForgeKind | null = null;
   if (remoteName) {
     const cfgUrl = await git(repoPath, ['config', '--get', `remote.${remoteName}.url`]);
     remoteUrl = await resolvePreferredRemoteUrl(cfgUrl.ok ? cfgUrl.stdout : '', async () => {
       const effective = await git(repoPath, ['remote', 'get-url', remoteName]);
       return effective.ok ? effective.stdout : null;
     });
-    remoteRepo = formatRemoteRepo(remoteUrl ? parseRemoteUrl(remoteUrl) : null);
+    const parsedRemote = remoteUrl ? parseRemoteUrl(remoteUrl) : null;
+    remoteRepo = formatRemoteRepo(parsedRemote);
+    remoteKind = parsedRemote?.kind ?? null;
   }
 
   const prState = branch && remoteUrl
     ? await listBranchPullRequestsState(repoPath, branch, remoteUrl, { refresh, waitMs: prWaitMs })
-    : { prs: [], pending: false, hasCached: false, stale: false };
+    : { prs: [], pending: false, hasCached: false, stale: false, seenAt: undefined, failed: undefined };
   const sortedPrs = sortPullRequestsForDisplay(prState.prs);
   const prsPending = prState.pending;
   const hasCached = prState.hasCached;
@@ -799,7 +809,7 @@ async function resolveRepoBranchContext(
     base = candidateBase && candidateBase !== branch ? candidateBase : null;
   }
 
-  return { branch, remoteName, remoteRepo, sortedPrs, prsPending, prsStale, hasCached, base };
+  return { branch, remoteName, remoteRepo, remoteKind, sortedPrs, prsPending, prsStale, ...(prState.seenAt !== undefined ? { prsSeenAt: prState.seenAt } : {}), ...(prState.failed ? { prsFailed: true as const } : {}), hasCached, base };
 }
 
 async function resolveCommitPullRequestsAndBase(
