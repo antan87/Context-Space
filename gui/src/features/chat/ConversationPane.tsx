@@ -425,10 +425,11 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
     && resolvedDraftTargets.every((p) => p.status === 'ready' && !configPendingIds.has(p.id) && !reservedSeqIds.has(p.id));
   const targetsAnyWorking = resolvedDraftTargets.some((p) =>
     p.status === 'working' || p.status === 'stopping' || p.status === 'changing-model' || configPendingIds.has(p.id) || reservedSeqIds.has(p.id));
+  const targetsAnyEnded = resolvedDraftTargets.some((p) => p.status === 'ended');
   const roomCanSend = connection === 'open' && !roomEnded && (room ? targetsAllReady : canSend);
   // While a targeted agent works, a message waits in the queue and goes after the turn.
   const canQueue = connection === 'open' && !roomEnded && queue.length < 10 && (
-    room ? (!targetsAllReady && (targetsAnyWorking || (targetAll && roomTurnRunning))) : turnRunning
+    room ? (!targetsAllReady && !targetsAnyEnded && (targetsAnyWorking || (targetAll && roomTurnRunning))) : turnRunning
   );
   const pickerSession = selecting ? `${workspaceKey}:${snapshot?.id ?? 'none'}` : null;
   const [waitingQuestionSession, setWaitingQuestionSession] = useState<string | null>(null);

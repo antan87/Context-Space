@@ -1644,8 +1644,11 @@ export class AcpCliAdapter extends EventEmitter {
       candidateIds: mergedCandidateIds,
     });
 
-    const bufferedChunk = this.pendingSubagentChunks.get(metaKey);
-    if (bufferedChunk !== undefined) this.pendingSubagentChunks.delete(metaKey);
+    const rawBuffered = this.pendingSubagentChunks.get(metaKey);
+    if (rawBuffered !== undefined) this.pendingSubagentChunks.delete(metaKey);
+    const bufferedChunk = rawBuffered && Date.now() - rawBuffered.updatedAt <= PENDING_SUBAGENT_CHUNK_TTL_MS
+      ? rawBuffered
+      : undefined;
     const text = explicitClear
       ? ''
       : bufferedChunk

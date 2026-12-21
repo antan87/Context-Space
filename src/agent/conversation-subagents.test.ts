@@ -340,8 +340,25 @@ describe('subagent helpers visibility', () => {
     });
     expect(internal.subagents.get('c-explicit')?.description).toBe('Pinned title');
 
-    // Unowned pendingSubagentChunks stay bounded to 32 entries and expire stale buffers.
+    // Expired chunk buffers are discarded before replay when routing metadata arrives.
+    internal.pendingSubagentChunks.set('root:stale-replay', { text: 'Expired chunk', updatedAt: Date.now() - 60_000 });
+    internal.handleSubagentSessionMessage('root', 'session_message', {
+      messageId: 'stale-replay',
+      recipientSessionId: 'c-other',
+    });
+    expect(internal.subagents.get('c-other')?.trace.some((t) => t.text?.includes('Expired chunk'))).toBe(false);
+
+    // TTL expiry removes stale entries even while below the 32-entry cap.
     internal.pendingSubagentChunks.set('stale-msg', { text: 'stale', updatedAt: Date.now() - 60_000 });
+    internal.handleSubagentSessionMessage('root', 'session_message_chunk', {
+      messageId: 'unowned-fresh',
+      content: { type: 'text', text: 'fresh' },
+    });
+    expect(internal.pendingSubagentChunks.size).toBeLessThan(32);
+    expect(internal.pendingSubagentChunks.has('stale-msg')).toBe(false);
+    expect(internal.pendingSubagentChunks.has('root:unowned-fresh')).toBe(true);
+
+    // Unowned pendingSubagentChunks stay bounded to 32 entries under bursty unowned traffic.
     for (let i = 0; i < 40; i += 1) {
       internal.handleSubagentSessionMessage('root', 'session_message_chunk', {
         messageId: `unowned-${i}`,
@@ -349,7 +366,6 @@ describe('subagent helpers visibility', () => {
       });
     }
     expect(internal.pendingSubagentChunks.size).toBeLessThanOrEqual(32);
-    expect(internal.pendingSubagentChunks.has('stale-msg')).toBe(false);
     expect(internal.pendingSubagentChunks.has('root:unowned-39')).toBe(true);
   });
 });

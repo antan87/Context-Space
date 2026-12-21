@@ -1713,14 +1713,7 @@ export class Conversations {
       if (!room.pendingSequence.remainingParticipantIds.length) room.pendingSequence = null;
     }
 
-    for (const hop of room.pendingHops) {
-      if (hop.status === 'waiting' && (hop.fromParticipantId === participantId || hop.toParticipantId === participantId)) {
-        hop.status = 'cancelled';
-      }
-    }
-    room.pendingA2aQueue = room.pendingA2aQueue.filter((delivery) =>
-      delivery.toParticipantId !== participantId && delivery.fromParticipantId !== participantId);
-    this.prunePendingHops(room);
+    this.cancelPendingA2aForParticipant(room, participantId);
     this.revokeParticipantToken(participant);
 
     if (room.writerParticipantId === participantId) room.writerParticipantId = null;
@@ -2843,23 +2836,22 @@ export class Conversations {
         if (inFlight.rosterDigest !== null) participant.lastRosterDigest = inFlight.rosterDigest;
         if (participant.selfHistoryRelayBeforeIndex !== undefined) {
           const upper = Math.min(participant.selfHistoryRelayBeforeIndex, room.entries.length);
-          let hasUndeliveredSelf = false;
+          let hasUndeliveredPreReconnect = false;
           for (let idx = 0; idx < upper; idx += 1) {
             const entry = room.entries[idx];
             const meta = room.entryMeta[idx];
             if (
               entry
               && meta
-              && meta.participantId === participant.id
               && (entry.kind === 'user' || entry.kind === 'agent')
               && meta.turnModeLabel !== 'agent-to-agent'
               && !participant.deliveredIds.has(meta.entryId)
             ) {
-              hasUndeliveredSelf = true;
+              hasUndeliveredPreReconnect = true;
               break;
             }
           }
-          if (!hasUndeliveredSelf) participant.selfHistoryRelayBeforeIndex = undefined;
+          if (!hasUndeliveredPreReconnect) participant.selfHistoryRelayBeforeIndex = undefined;
         }
       }
 
@@ -3087,23 +3079,24 @@ export class Conversations {
     const item = this.queuedItem(room, queuedId);
     const prevText = item.text;
     const prevHold = room.queueHold;
+    const prevItemTargets = item.targetParticipantIds ? [...item.targetParticipantIds] : undefined;
     const prevTargets = room.queueTargets.get(queuedId);
     item.text = text;
-    if (!item.targetParticipantIds?.length) {
-      const candidates = this.normalizedTurnOrder(room)
-        .map((participantId) => room.participants.get(participantId))
-        .filter((participant): participant is ParticipantSession => Boolean(participant && !participant.removing));
-      const mentioned = parseMentionTargets(text, candidates);
-      let nextTargets: string[] | undefined;
-      if (mentioned.explicitAll) {
-        nextTargets = candidates.filter((participant) => participant.status !== 'ended').map((participant) => participant.id);
-      } else if (mentioned.participantIds.length) {
-        nextTargets = mentioned.participantIds;
-      } else {
-        const focused = this.focusedParticipant(room);
-        if (focused && !focused.removing) nextTargets = [focused.id];
-      }
-      if (nextTargets?.length) room.queueTargets.set(queuedId, nextTargets);
+    const candidates = this.normalizedTurnOrder(room)
+      .map((participantId) => room.participants.get(participantId))
+      .filter((participant): participant is ParticipantSession => Boolean(participant && !participant.removing));
+    const mentioned = parseMentionTargets(text, candidates);
+    if (mentioned.explicitAll) {
+      delete item.targetParticipantIds;
+      const liveIds = candidates.filter((participant) => participant.status !== 'ended').map((participant) => participant.id);
+      if (liveIds.length) room.queueTargets.set(queuedId, liveIds);
+      else room.queueTargets.delete(queuedId);
+    } else if (mentioned.participantIds.length) {
+      delete item.targetParticipantIds;
+      room.queueTargets.set(queuedId, mentioned.participantIds);
+    } else if (!item.targetParticipantIds?.length) {
+      const focused = this.focusedParticipant(room);
+      if (focused && !focused.removing) room.queueTargets.set(queuedId, [focused.id]);
       else room.queueTargets.delete(queuedId);
     }
     if (room.queueHold === queuedId) room.queueHold = null;
@@ -3112,6 +3105,8 @@ export class Conversations {
     } catch (error) {
       item.text = prevText;
       room.queueHold = prevHold;
+      if (prevItemTargets !== undefined) item.targetParticipantIds = prevItemTargets;
+      else delete item.targetParticipantIds;
       if (prevTargets !== undefined) room.queueTargets.set(queuedId, prevTargets);
       else room.queueTargets.delete(queuedId);
       throw error;
@@ -3548,6 +3543,32 @@ export class Conversations {
     }
   }
 
+  private cancelPendingA2aForParticipant(room: ConversationRoom, participantId: string): void {
+    for (const hop of room.pendingHops) {
+      if (hop.fromParticipantId !== participantId && hop.toParticipantId !== participantId) continue;
+      if (hop.status === 'waiting') {
+        hop.status = 'cancelled';
+      } else if (hop.status === 'allowed' && !hop.delivered) {
+        hop.status = 'cancelled';
+        if (room.activeExchange && hop.exchangeId === room.activeExchange.exchangeId) {
+          room.activeExchange.hopsUsed = Math.max(0, room.activeExchange.hopsUsed - 1);
+        }
+      }
+    }
+    const kept: PendingA2aDelivery[] = [];
+    for (const delivery of room.pendingA2aQueue) {
+      if (delivery.toParticipantId !== participantId && delivery.fromParticipantId !== participantId) {
+        kept.push(delivery);
+        continue;
+      }
+      if (!delivery.hopId && room.activeExchange && delivery.exchangeId === room.activeExchange.exchangeId) {
+        room.activeExchange.hopsUsed = Math.max(0, room.activeExchange.hopsUsed - 1);
+      }
+    }
+    room.pendingA2aQueue = kept;
+    this.prunePendingHops(room);
+  }
+
   private markParticipantEnded(room: ConversationRoom, participant: ParticipantSession): void {
     participant.canReceive = false;
     participant.inFlightTurn = undefined;
@@ -3555,14 +3576,7 @@ export class Conversations {
     participant.status = 'ended';
     this.finishSubagents(participant);
     this.revokeParticipantToken(participant);
-    for (const hop of room.pendingHops) {
-      if (hop.status === 'waiting' && (hop.fromParticipantId === participant.id || hop.toParticipantId === participant.id)) {
-        hop.status = 'cancelled';
-      }
-    }
-    room.pendingA2aQueue = room.pendingA2aQueue.filter((delivery) =>
-      delivery.toParticipantId !== participant.id && delivery.fromParticipantId !== participant.id);
-    this.prunePendingHops(room);
+    this.cancelPendingA2aForParticipant(room, participant.id);
     if (room.writerParticipantId === participant.id) room.writerParticipantId = null;
     this.finishEntries(room, participant.id, true);
     for (let i = 0; i < room.entries.length; i += 1) {

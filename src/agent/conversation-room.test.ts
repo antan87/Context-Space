@@ -2232,6 +2232,104 @@ describe('ConversationRoom lifecycle, relay, baton, and persistence', () => {
     expect(handles.at(-1)!.sent).toHaveLength(0);
   });
 
+  it('covers CodeRabbit round-3 fixes: deferred user relay boundary, editQueued explicit-target retarget/rollback, and allowed-hop refund on disconnect', async () => {
+    // 1. Single-agent empty reconnect keeps relay enabled while a >12k pre-reconnect user prompt remains deferred.
+    const longCwd = `${cwd}-deferred-user`;
+    const handlesBeforeLong = handles.length;
+    const longRoom = conversations.start(longCwd, 'claude', null);
+    await vi.waitFor(() => expect(conversations.get(longCwd)?.status).toBe('ready'));
+    const lClaude1 = handles[handlesBeforeLong]!;
+    conversations.send(longCwd, longRoom, 'Short opener');
+    await vi.waitFor(() => expect(lClaude1.sent).toHaveLength(1));
+    finishTurn(lClaude1, 'Short reply');
+    await vi.waitFor(() => expect(conversations.get(longCwd)?.status).toBe('ready'));
+    const bigPrompt = `DEFERRED_USER_MARKER ${'x'.repeat(13_000)}`;
+    conversations.send(longCwd, longRoom, bigPrompt);
+    await vi.waitFor(() => expect(lClaude1.sent).toHaveLength(2));
+    lClaude1.adapter.emit('connection_error', new Error('dropped before reply'));
+    await vi.waitFor(() => expect(conversations.get(longCwd)?.status).toBe('ended'));
+
+    const lClaudeId = conversations.get(longCwd)!.room!.participants[0]!.id;
+    const handlesBeforeLongRec = handles.length;
+    conversations.joinParticipant(longCwd, longRoom, { agent: 'claude', reconnectParticipantId: lClaudeId });
+    await vi.waitFor(() => expect(conversations.get(longCwd)?.status).toBe('ready'));
+    const lClaude2 = handles[handlesBeforeLongRec]!;
+    conversations.send(longCwd, longRoom, 'First turn after reconnect');
+    await vi.waitFor(() => expect(lClaude2.sent).toHaveLength(1));
+    expect(lClaude2.sent[0]!.notes?.join('\n') ?? '').toContain('Short opener');
+    expect(lClaude2.sent[0]!.notes?.join('\n') ?? '').not.toContain('DEFERRED_USER_MARKER');
+    finishTurn(lClaude2, 'First reply back');
+    await vi.waitFor(() => expect(conversations.get(longCwd)?.status).toBe('ready'));
+    conversations.send(longCwd, longRoom, 'Second turn after reconnect');
+    await vi.waitFor(() => expect(lClaude2.sent).toHaveLength(2));
+    expect(lClaude2.sent[1]!.notes?.join('\n') ?? '').toContain('DEFERRED_USER_MARKER');
+    finishTurn(lClaude2, 'Got deferred prompt');
+
+    // 2. editQueued retargets items created with explicit targetParticipantIds and rolls them back on write failure.
+    const handlesBeforeEdit = handles.length;
+    const roomId = conversations.start(cwd, 'claude', null);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    const claudeId = conversations.get(cwd)!.room!.participants[0]!.id;
+    const codexId = conversations.joinParticipant(cwd, roomId, { agent: 'codex' });
+    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
+    const claude = handles.slice(handlesBeforeEdit).find((h) => h.agent === 'claude')!;
+    const codex = handles.slice(handlesBeforeEdit).find((h) => h.agent === 'codex')!;
+
+    conversations.send(cwd, roomId, 'Hold claude busy', { targetParticipantIds: [claudeId] });
+    await vi.waitFor(() => expect(claude.sent).toHaveLength(1));
+    conversations.enqueue(cwd, roomId, 'q-retarget', 'Original for Claude', { targetParticipantIds: [claudeId] });
+
+    const writeSpyEdit = vi.spyOn(conversations as unknown as { writeRoomRecord: () => void }, 'writeRoomRecord')
+      .mockImplementationOnce(() => { throw new Error('edit disk full'); });
+    try {
+      expect(() => conversations.editQueued(cwd, roomId, 'q-retarget', '@Codex take this')).toThrow('edit disk full');
+    } finally {
+      writeSpyEdit.mockRestore();
+    }
+    expect(conversations.get(cwd)?.queue[0]?.targetParticipantIds).toEqual([claudeId]);
+    expect(conversations.get(cwd)?.queue[0]?.text).toBe('Original for Claude');
+
+    conversations.editQueued(cwd, roomId, 'q-retarget', '@Codex take this');
+    expect(conversations.get(cwd)?.queue[0]?.targetParticipantIds).toBeUndefined();
+    finishTurn(claude, 'Claude done');
+    await vi.waitFor(() => expect(codex.sent).toHaveLength(1));
+    expect(codex.sent[0]!.text).toBe('@Codex take this');
+
+    // 3. Disconnecting a participant with an undelivered allowed hop cancels the hop and refunds hopsUsed.
+    const askCwd = `${cwd}-ask-refund`;
+    const handlesBeforeAsk = handles.length;
+    const askRoomId = conversations.start(askCwd, 'claude', null);
+    await vi.waitFor(() => expect(conversations.get(askCwd)?.status).toBe('ready'));
+    const aClaudeId = conversations.get(askCwd)!.room!.participants[0]!.id;
+    const aCodexId = conversations.joinParticipant(askCwd, askRoomId, { agent: 'codex' });
+    await vi.waitFor(() => expect(conversations.get(askCwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
+    const aCodex = handles.slice(handlesBeforeAsk).find((h) => h.agent === 'codex')!;
+
+    conversations.send(askCwd, askRoomId, 'Hold codex busy', { targetParticipantIds: [aCodexId] });
+    await vi.waitFor(() => expect(aCodex.sent).toHaveLength(1));
+    conversations.setRoomSettings(askCwd, askRoomId, { agentTalkMode: 'ask' });
+    const internal = conversations as unknown as {
+      rooms: Map<string, { participants: Map<string, unknown> }>;
+      issueParticipantToken: (c: string, r: unknown, p: unknown) => string;
+    };
+    const roomObj = internal.rooms.get(askCwd)!;
+    const claudeToken = readFileSync(internal.issueParticipantToken(askCwd, roomObj, roomObj.participants.get(aClaudeId)!), 'utf8').trim();
+    const askRes = conversations.dispatchAgentMessageForToken(claudeToken, {
+      to: aCodexId,
+      message: 'Allowed then dropped',
+      messageId: 'drop-allowed-1',
+    });
+    expect(askRes.status).toBe('awaiting_approval');
+    const hopId = askRes.hopIds![0]!;
+    conversations.answerAgentHop(askCwd, askRoomId, hopId, 'allow');
+    expect(conversations.get(askCwd)?.room?.activeExchange?.hopsUsed).toBe(1);
+
+    aCodex.adapter.emit('connection_error', new Error('codex dropped'));
+    await vi.waitFor(() => expect(conversations.get(askCwd)?.room?.participants.find((p) => p.id === aCodexId)?.status).toBe('ended'));
+    expect(conversations.get(askCwd)?.room?.pendingHops.find((h) => h.hopId === hopId)?.status).toBe('cancelled');
+    expect(conversations.get(askCwd)?.room?.activeExchange?.hopsUsed).toBe(0);
+  });
+
   it('works with fake-acp-agent.mjs for multi-agent join and send', async () => {
     const fake = fileURLToPath(new URL('./fixtures/fake-acp-agent.mjs', import.meta.url));
     const live = new Conversations((agent) => new AcpCliAdapter({
