@@ -9,7 +9,7 @@ export const hostLabel = (host?: 'github' | 'azure') => host === 'azure' ? 'Azur
 
 export type PullRequestState = 'OPEN' | 'MERGED' | 'CLOSED';
 
-export interface PullRequestListItem { host?: 'github' | 'azure'; repo: string; number: number; title: string; state: PullRequestState; url: string }
+export interface PullRequestListItem { host?: 'github' | 'azure'; repo: string; number: number; title: string; state: PullRequestState; url: string; /** Its branch, when the repository has moved on to another since. */ earlierBranch?: string }
 export interface PullRequestList {
   pullRequests: PullRequestListItem[];
   notes: Array<{ repo: string; note: string }>;
@@ -67,7 +67,7 @@ const base = (workspace: string) => `/api/workspace/${encodeURIComponent(workspa
 export const pullRequestsKey = (workspace: string) => ['pull-requests', workspace] as const;
 export const pullRequestKey = (workspace: string, repo: string, number: number) => ['pull-requests', workspace, repo, number] as const;
 
-/** The pull requests of each repository's branch. Asks again while GitHub is still answering. */
+/** The pull requests of each repository's branch, then of its earlier branches. Asks again while GitHub is still answering. */
 export function usePullRequests(workspace: string, enabled = true) {
   return useQuery({
     queryKey: pullRequestsKey(workspace),
@@ -76,8 +76,8 @@ export function usePullRequests(workspace: string, enabled = true) {
     staleTime: 60_000,
     // A missing or signed-out gh does not mend itself: say so at once, with Try again.
     retry: false,
-    // While GitHub is still answering, soon; while there is none, now and then, so one an agent opens shows up.
-    refetchInterval: (query) => query.state.data?.pending ? 3000 : query.state.data?.pullRequests.length === 0 ? 60_000 : false,
+    // While GitHub is still answering, soon; while the current branch has none, now and then, so one an agent opens shows up.
+    refetchInterval: (query) => query.state.data?.pending ? 3000 : query.state.data?.pullRequests.every((pr) => pr.earlierBranch) ? 60_000 : false,
   });
 }
 

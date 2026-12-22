@@ -201,11 +201,11 @@ describe('mergeRefusal', () => {
     mergeQueue: queue ? { id: 'q' } : null,
     pullRequest: { state: 'OPEN', headRefName: 'feat/pr-view', headRefOid: sha, baseRefName: 'main', isCrossRepository: false, headRepository: { nameWithOwner: 'antan87/Context-Space' }, ...pr },
   });
-  const refuse = (f: ReturnType<typeof facts>, branch: string | null = 'feat/pr-view', host = 'antan87/Context-Space') => mergeRefusal(569, branch, host, shown, f);
+  const refuse = (f: ReturnType<typeof facts>, branch: string | null = 'feat/pr-view', host = 'antan87/Context-Space') => mergeRefusal(569, branch ? ['feat/next', branch] : [], host, shown, f);
 
   it('lets the pull request that was shown and confirmed through', () => {
     expect(refuse(facts())).toBeNull();
-    expect(mergeRefusal(569, 'feat/pr-view', 'ANTAN87/context-space', shown, facts())).toBeNull();
+    expect(mergeRefusal(569, ['feat/pr-view'], 'ANTAN87/context-space', shown, facts())).toBeNull();
   });
 
   it('stops it when anything the person confirmed has changed', () => {
@@ -215,7 +215,7 @@ describe('mergeRefusal', () => {
     expect(refuse(facts({ state: 'MERGED' }))).toBe('#569 is merged already.');
   });
 
-  it('merges only a pull request of this work’s own branch, from this repository', () => {
+  it('merges only a pull request of one of this work’s own branches, from this repository', () => {
     const notOurs = '#569 is not a pull request of this work’s branch, so it is not merged from here.';
     expect(refuse(facts({ headRefName: 'other' }))).toBe(notOurs);
     expect(refuse(facts({ isCrossRepository: true, headRepository: { nameWithOwner: 'someone/Context-Space' } }))).toBe(notOurs);

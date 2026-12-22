@@ -130,6 +130,30 @@ test.describe('Pull requests beside the chat', () => {
     await expect(page.getByText('No pull request for feat/pr-view yet.')).toBeVisible();
   });
 
+  test('pull requests of earlier branches stay, under the current branch’s', async ({ page }) => {
+    const earlier = { repo: 'NexusFlow', number: 562, title: 'Read an answer as a page', state: 'OPEN', url: view.url, earlierBranch: 'feat/answer-document' };
+    const now = { repo: 'NexusFlow', number: 570, title: 'The next thing, with a title much too long for the narrow panel beside the chat to show in full', state: 'OPEN', url: 'u' };
+    let list: object = { pullRequests: [earlier], notes: [{ repo: 'NexusFlow', note: 'No pull request for feat/next yet.' }], pending: false };
+    await page.route(LIST, (route) => route.fulfill({ json: list }));
+    await page.route('**/api/workspace/alpha/pull-requests/NexusFlow/*', (route) => route.fulfill({ json: route.request().url().endsWith('570') ? { ...view, number: 570, title: now.title } : view }));
+    await page.goto('/#/workspaces/alpha/pulls');
+    await expect(panel(page)).toBeVisible();
+    await expect(page.getByText('From an earlier branch. No pull request for feat/next yet.')).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Merge #562/ })).toBeVisible();
+
+    list = { pullRequests: [now, earlier], notes: [], pending: false };
+    await page.reload();
+    await expect(page.getByRole('article', { name: 'Pull request #570' })).toBeVisible();
+    await expect(page.getByText('From an earlier branch.')).toHaveCount(0);
+    const choose = page.getByRole('combobox', { name: 'Pull request' });
+    await expect(choose.locator('optgroup[label="Earlier branches"] option')).toHaveText(['NexusFlow #562 · Read an answer as a page']);
+    // A long title is cut short instead of pushing the choice out of the panel.
+    const [box, inside] = await Promise.all([choose.boundingBox(), page.getByTestId('pull-request-view').boundingBox()]);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(inside!.x + inside!.width + 1);
+    await choose.selectOption({ label: 'NexusFlow #562 · Read an answer as a page' });
+    await expect(panel(page)).toBeVisible();
+  });
+
   test('GitHub not answering shows its reason and a way to try again', async ({ page }) => {
     let signedIn = false;
     await page.route(LIST, (route) => signedIn
