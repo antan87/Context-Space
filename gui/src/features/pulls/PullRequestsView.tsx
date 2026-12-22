@@ -347,31 +347,35 @@ function Status({ workspaceId, pr, counts, open, canMerge }: { workspaceId: stri
         pr.reviewDecision === 'CHANGES_REQUESTED' ? 'Changes requested' : pr.reviewDecision === 'APPROVED' ? 'Approved' : 'Review required',
         pr.mergeState === 'BLOCKED' ? 'Blocked by policy' : 'Policies clear',
       ].filter(Boolean).join(' · ')}</span>}
-      {canMerge && pr.editable !== false && <MergeNow pr={pr} merge={merge} problem={mergeProblem} />}
+      <MergeNow pr={pr} merge={merge} problem={mergeProblem} canMerge={canMerge} />
     </div>
   );
 }
 
 const AZURE_STRATEGY_WORDS = { noFastForward: 'merge commit', squash: 'squash', rebase: 'rebase', rebaseMerge: 'rebase and merge commit' } as const;
 
-/** Merge now: an icon, then one more press to say yes. Not offered for a draft or a pull request with conflicts. */
-export function MergeNow({ pr, merge, problem }: { pr: PullRequestView; merge: ReturnType<typeof useMergePullRequest>; problem: string | null }) {
+/**
+ * Merge now: an icon, then one more press to say yes. Not offered for a draft, a pull request with conflicts, archived
+ * work or a read-only reference; a merge already running, or why it was refused, still shows then.
+ */
+export function MergeNow({ pr, merge, problem, canMerge }: { pr: PullRequestView; merge: ReturnType<typeof useMergePullRequest>; problem: string | null; canMerge: boolean }) {
   // The confirmation holds what it was asked for. When a refresh brings a new head, base or pull request, it no longer
   // matches and the person is asked again; Yes sends only what was confirmed.
   const [asked, setAsked] = useState<MergeTarget | null>(null);
   const asking = sameMergeTarget(asked, pr);
   const yes = useRef<HTMLButtonElement>(null);
   useEffect(() => { if (asking) yes.current?.focus(); }, [asking]);
-  if (pr.draft || pr.mergeable === 'CONFLICTING' || pr.mergeState === 'DIRTY') return null;
-  // Azure DevOps: offered only when its merge rules were read, and the confirmation names exactly how it merges. A merge
-  // already running, or its outcome, still shows when a later read could not get the rules.
-  const offered = pr.host !== 'azure' || Boolean(pr.azureStrategy);
+  // Azure DevOps: offered only when its merge rules were read, and the confirmation names exactly how it merges.
+  const offered = canMerge && pr.editable !== false && !pr.draft && pr.mergeable !== 'CONFLICTING' && pr.mergeState !== 'DIRTY'
+    && (pr.host !== 'azure' || Boolean(pr.azureStrategy));
   const into = `#${pr.number} into ${pr.base}${pr.host === 'azure' && pr.azureStrategy ? ` by ${AZURE_STRATEGY_WORDS[pr.azureStrategy]}` : ''}`;
   if (merge.isPending) return <span role="status" className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"><Spinner role="presentation" aria-hidden="true" className="size-3.5" />Merging {into}</span>;
+  const confirming = offered && asking;
+  if (!offered && !problem) return null;
   return (
     <span className="inline-flex items-center gap-0.5">
-      {problem && !asking && <span role="alert" className="mr-1 max-w-[28ch] truncate text-xs text-destructive" title={problem}>{problem}</span>}
-      {!offered ? null : asking ? <>
+      {problem && !confirming && <span role="alert" className="mr-1 max-w-[28ch] truncate text-xs text-destructive" title={problem}>{problem}</span>}
+      {!offered ? null : confirming ? <>
         <span className="mr-1 text-xs text-foreground">Merge {into}?</span>
         <IconButton ref={yes} variant="outline" label={`Yes, merge ${into}`} icon={<Check />} onClick={() => { if (asked) merge.mutate(asked); setAsked(null); }} />
         <IconButton label="Don’t merge" icon={<X />} onClick={() => setAsked(null)} />

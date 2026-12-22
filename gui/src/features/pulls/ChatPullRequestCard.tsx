@@ -86,8 +86,8 @@ export function ChatPullRequestCard({
             {pr.title}
           </span>
           <span className="flex shrink-0 items-center gap-0.5">
-            {pr.state === 'OPEN' && canMerge && pr.editable !== false && (
-              <MergeNow pr={pr} merge={merge} problem={mergeProblem} />
+            {pr.state === 'OPEN' && (
+              <MergeNow pr={pr} merge={merge} problem={mergeProblem} canMerge={canMerge} />
             )}
             <IconButton
               label={`Show pull request #${pr.number}`}

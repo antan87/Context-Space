@@ -497,6 +497,24 @@ test.describe('Azure DevOps pull requests', () => {
     await expect(status.getByRole('button', { name: /^Merge #562/ })).toHaveCount(0);
   });
 
+  test('keeps a refused Azure merge’s reason when the pull request has conflicts by the next read', async ({ page }) => {
+    let refused = false;
+    const ruled = { ...azure, editable: true, azureStrategy: 'noFastForward' };
+    await page.route(LIST, (route) => route.fulfill({ json: { ...listed, pullRequests: [{ ...listed.pullRequests[0], host: 'azure', url }] } }));
+    await page.route('**/api/workspace/alpha/pull-requests/NexusFlow/562', (route) => route.fulfill({ json: refused ? { ...ruled, mergeable: 'CONFLICTING', mergeState: 'DIRTY' } : ruled }));
+    await page.route('**/api/workspace/alpha/pull-requests/NexusFlow/562/merge', (route) => {
+      refused = true;
+      return route.fulfill({ status: 502, json: { error: 'Azure DevOps did not merge #562: it has conflicts.' } });
+    });
+    await page.goto('/#/workspaces/alpha/pulls');
+    const status = page.getByTestId('pull-request-status');
+    await status.getByRole('button', { name: 'Merge #562 into main by merge commit' }).click();
+    await status.getByRole('button', { name: 'Yes, merge #562 into main by merge commit' }).click();
+    await expect(status).toContainText('Conflicting');
+    await expect(status.getByRole('alert')).toContainText('it has conflicts.');
+    await expect(status.getByRole('button', { name: /^Merge #562/ })).toHaveCount(0);
+  });
+
   test('offers no Azure Merge now when its merge rules were not read', async ({ page }) => {
     const unread = { ...azure, editable: true, mergeState: 'CLEAN' };
     await mockPullRequests(page, { ...listed, pullRequests: [{ ...listed.pullRequests[0], host: 'azure', url }] }, unread);
