@@ -297,6 +297,18 @@ export function registerConversationRoutes(
           : undefined);
         return c.json({}, 202);
       }
+      if (body.action === 'limit-resume' && typeof body.participantId === 'string' && (body.then === 'continue' || body.then === 'notify')) {
+        conversations.planLimitResume(cwd, body.id, body.participantId, body.then);
+        return c.json({});
+      }
+      if (body.action === 'limit-resume-cancel') {
+        conversations.cancelLimitResume(cwd, body.id);
+        return c.json({});
+      }
+      if (body.action === 'limit-resume-now') {
+        await conversations.continueAfterLimit(cwd, body.id);
+        return c.json({}, 202);
+      }
       if (typeof body.action === 'string' && body.action.startsWith('queue')) {
         const queuedId = body.queuedId;
         const validId = typeof queuedId === 'string' && /^[\w-]{1,64}$/.test(queuedId);

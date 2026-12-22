@@ -864,7 +864,7 @@ export class AcpCliAdapter extends EventEmitter {
    * Asks the agent for its account limits, without holding up the chat: they are extra. Asked again after each turn,
    * because an update between reads carries only part of the account's state.
    */
-  private async refreshQuota(): Promise<void> {
+  public async refreshQuota(): Promise<void> {
     const transport = this.transport;
     if (!transport || this.quotaTransport !== transport || !transport.connection.quotaStatus) return;
     try {

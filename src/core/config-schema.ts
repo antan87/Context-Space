@@ -31,6 +31,7 @@ export const configPatchSchema = z
     scanDepth: z.number().int().min(1).max(10).optional(),
     storageProvider: z.string().min(1).optional(),
     adapterConfig: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
+    continueAtReset: z.boolean().optional(),
   })
   .strip();
 
@@ -54,6 +55,7 @@ const PERSISTED_CONFIG_KEYS: Record<keyof NexusFlowConfig, true> = {
   latestVersion: true,
   latestDownloadUrl: true,
   latestReleaseNotes: true,
+  continueAtReset: true,
 };
 
 /** The config reduced to the keys that may be stored. Keeps the original key order. */

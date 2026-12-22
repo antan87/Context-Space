@@ -25,6 +25,7 @@ import {
 import type {
   AgentMessageDispatchResult,
   ConversationEntry,
+  ConversationLimitResume,
   ConversationLimits,
   ConversationMcpProblem,
   ConversationModel,
@@ -46,6 +47,8 @@ import type {
   RoomParticipantSnapshot,
   RoomTurnMode,
 } from './conversation-types.js';
+import { CONTINUE_MESSAGE, resumeStep, RESUME_MISSED_MS } from './limit-resume.js';
+import { limitAttention, newestLimits } from './usage-limits.js';
 import { CHAT_HARNESSES, isConversationAgent, reportsLimits, type ConversationAgent } from './acp/catalogue.js';
 import { isContextSpaceSessionServer } from './acp-mcp-config.js';
 import { MCP_ROOM_TOKEN_FILE_ENV, MCP_ROOM_URL_ENV } from '../core/constants.js';
@@ -186,6 +189,10 @@ interface ConversationRoom {
   queue: ConversationQueued[];
   queuePaused: boolean;
   queueHold: string | null;
+  limitResume?: ConversationLimitResume;
+  limitResumeTimer?: ReturnType<typeof setTimeout>;
+  /** When this chat last continued by itself, so a wrong reset time cannot make it try again and again. */
+  limitResumedAt?: number;
   /** Snapshotted targets for queued messages whose caller omitted explicit targetParticipantIds. */
   queueTargets: Map<string, string[]>;
   settledQueueIds: Set<string>;
@@ -891,6 +898,8 @@ export class Conversations {
     private readonly cancelTimeout = CANCEL_TIMEOUT,
     private readonly recordsDir?: () => string,
     private readonly openQuestions?: (cwd: string) => Promise<readonly OpenQuestion[]>,
+    /** The person's "Always continue" setting, read when a limit stops an agent. */
+    private readonly alwaysContinue?: () => Promise<boolean>,
   ) {}
 
   private async questionNote(cwd: string, participant: ParticipantSession): Promise<{ notes: string[]; ids: string[] }> {
@@ -1112,6 +1121,7 @@ export class Conversations {
       queue: room.queue,
       queuePaused: room.queuePaused,
       queueHold: room.queueHold,
+      ...(room.limitResume ? { limitResume: { ...room.limitResume } } : {}),
       ...(focused?.resume ? { resume: focused.resume } : {}),
       ...(focused?.mcpProblems ? { mcpProblems: focused.mcpProblems } : {}),
       room: roomSnapshot,
@@ -2664,6 +2674,8 @@ export class Conversations {
         throw new ConversationError(`${conflict.alias} is already waiting for its turn in the active sequence.`, 409);
       }
     }
+    // Writing first takes over from what was planned for the reset.
+    this.clearLimitResume(room);
     const turnModeLabel: RoomEntryMeta['turnModeLabel'] = targets.length === 1 ? 'single' : turnMode;
     const targetLabel = targets.map((target) => target.alias).join(', ');
     for (const hop of room.pendingHops) {
@@ -2908,6 +2920,7 @@ export class Conversations {
         }
         this.pumpA2aQueue(cwd, room);
         this.advanceQueue(cwd, room);
+        if (failed) void this.planAlwaysContinue(cwd, room, participant, turnId);
       } else if (sequenceId && participant.status !== 'stopping') {
         this.completeSequenceStep(cwd, room, sequenceId, participant.id, turnId);
       }
@@ -3168,10 +3181,131 @@ export class Conversations {
 
   resumeQueue(cwd: string, id: string): void {
     const room = this.queueOf(cwd, id);
+    this.clearLimitResume(room);
     room.queuePaused = false;
     this.writeRoomRecord(cwd, room);
     this.publish(cwd);
     this.advanceQueue(cwd, room);
+  }
+
+  /**
+   * After a limit stopped an agent: continue by itself when that limit resets, or only say that it has. Decided for this
+   * chat and this reset; if the limit is reached again, the person is asked again.
+   */
+  planLimitResume(cwd: string, id: string, participantId: string, action: 'continue' | 'notify'): void {
+    const room = this.requireRoom(cwd, id);
+    const participant = room.participants.get(participantId);
+    if (!participant || participant.removing || participant.status !== 'ready' || !participant.adapter) {
+      throw new ConversationError('The agent is not ready. Try again when it is.', 409);
+    }
+    const attention = limitAttention(newestLimits(room.participants.values(), participant.agent));
+    if (!attention?.reached) throw new ConversationError('The limit is not reached any more. You can write to the agent.', 409);
+    if (attention.resetsAt === null) throw new ConversationError(`${participant.alias} did not say when this limit resets.`, 409);
+    this.clearLimitResume(room);
+    room.limitResume = {
+      participantId, action, state: 'waiting', limit: attention.window?.label ?? null, resetsAt: attention.resetsAt,
+    };
+    // What is queued waits for the reset too, instead of being spent on a limit that refuses it.
+    if (action === 'continue' && room.queue.length) room.queuePaused = true;
+    this.tryWriteRoomRecord(cwd, room);
+    this.publish(cwd);
+    this.stepLimitResume(cwd, room, room.limitResume);
+  }
+
+  /** With "Always continue" on, a turn a limit stopped is planned as if the person had pressed "Continue at reset". */
+  private async planAlwaysContinue(cwd: string, room: ConversationRoom, participant: ParticipantSession, turnId: string): Promise<void> {
+    if (!this.alwaysContinue || !await this.alwaysContinue().catch(() => false)) return;
+    await participant.adapter?.refreshQuota?.();
+    // Since then the person wrote, chose something themselves, or left the chat.
+    if (this.disposed || this.rooms.get(cwd) !== room || room.limitResume || participant.turnId !== turnId || participant.status !== 'ready') return;
+    const attention = limitAttention(newestLimits(room.participants.values(), participant.agent));
+    if (!attention?.reached || attention.resetsAt === null) return;
+    if (room.limitResumedAt !== undefined && attention.resetsAt < room.limitResumedAt + RESUME_MISSED_MS) return;
+    try {
+      this.planLimitResume(cwd, room.id, participant.id, 'continue');
+    } catch {
+      // Not possible after all: the chat offers it as usual.
+    }
+  }
+
+  cancelLimitResume(cwd: string, id: string): void {
+    this.clearLimitResume(this.requireRoom(cwd, id));
+    this.publish(cwd);
+  }
+
+  /** The person's own click, after a missed reset or after being told of it. */
+  async continueAfterLimit(cwd: string, id: string): Promise<void> {
+    const room = this.requireRoom(cwd, id);
+    const plan = room.limitResume;
+    if (!plan || plan.state === 'waiting') throw new ConversationError('There is nothing to continue now.', 409);
+    if (this.isRoomBusy(room) || room.participants.get(plan.participantId)?.status !== 'ready') {
+      throw new ConversationError('The conversation is not ready. Try again when it is ready.', 409);
+    }
+    await this.runLimitResume(cwd, room, plan);
+  }
+
+  private clearLimitResume(room: ConversationRoom): void {
+    clearTimeout(room.limitResumeTimer);
+    room.limitResumeTimer = undefined;
+    room.limitResume = undefined;
+  }
+
+  private dropLimitResume(room: ConversationRoom, why: string): void {
+    const waiting = room.limitResume?.state === 'waiting' && room.limitResume.action === 'continue';
+    this.clearLimitResume(room);
+    if (waiting) this.appendEntry(room, { kind: 'notice', text: `Will not continue at the reset: ${why}.` }, { authorLabel: 'ContextSpace' });
+  }
+
+  private stepLimitResume(cwd: string, room: ConversationRoom, plan: ConversationLimitResume): void {
+    if (this.disposed || this.rooms.get(cwd) !== room || room.limitResume !== plan || plan.state !== 'waiting') return;
+    const again = (ms: number) => {
+      room.limitResumeTimer = setTimeout(() => this.stepLimitResume(cwd, room, plan), ms);
+      room.limitResumeTimer.unref?.();
+    };
+    const step = resumeStep(plan.resetsAt, Date.now());
+    if (step.do === 'wait') return again(step.ms);
+    if (plan.action === 'notify' || step.do === 'missed') {
+      plan.state = plan.action === 'notify' ? 'reset' : 'missed';
+      this.publish(cwd);
+      return;
+    }
+    // Another agent is at work, or the workspace is closing: look again shortly, until it counts as missed.
+    if (this.ending.has(cwd) || room.queueHold || this.isRoomBusy(room) || room.participants.get(plan.participantId)?.status !== 'ready') return again(5_000);
+    void this.runLimitResume(cwd, room, plan);
+  }
+
+  private async runLimitResume(cwd: string, room: ConversationRoom, plan: ConversationLimitResume): Promise<void> {
+    const participant = room.participants.get(plan.participantId)!;
+    // An agent that can be asked says whether the limit is really free; for the others the reset time has to do.
+    await participant.adapter?.refreshQuota?.();
+    if (this.disposed || this.rooms.get(cwd) !== room || room.limitResume !== plan) return;
+    const attention = limitAttention(newestLimits(room.participants.values(), participant.agent));
+    if (attention?.reached) {
+      this.clearLimitResume(room);
+      const name = attention.window ? attention.window.label.toLowerCase() : 'usage limit';
+      this.appendEntry(room, { kind: 'notice', text: `Did not continue: ${participant.alias}'s ${name} is still reached.` }, { authorLabel: 'ContextSpace' });
+      this.tryWriteRoomRecord(cwd, room);
+      this.publish(cwd);
+      return;
+    }
+    // Something else began while the limit was read: wait for it like before.
+    if (this.isRoomBusy(room) || participant.status !== 'ready') return this.stepLimitResume(cwd, room, plan);
+    this.clearLimitResume(room);
+    room.limitResumedAt = Date.now();
+    const time = new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+    this.appendEntry(room, { kind: 'notice', text: `Continued at ${time}, after the ${plan.limit?.toLowerCase() ?? 'usage limit'} reset.` }, { authorLabel: 'ContextSpace' });
+    if (room.queue.length) {
+      room.queuePaused = false;
+      this.advanceQueue(cwd, room);
+    } else {
+      try {
+        this.send(cwd, room.id, CONTINUE_MESSAGE, { targetParticipantIds: [participant.id] });
+      } catch (error) {
+        this.appendEntry(room, { kind: 'notice', text: `Could not continue: ${error instanceof Error ? error.message : String(error)}` }, { authorLabel: 'ContextSpace' });
+      }
+    }
+    this.tryWriteRoomRecord(cwd, room);
+    this.publish(cwd);
   }
 
   async sendQueuedNow(cwd: string, id: string, queuedId: string): Promise<void> {
@@ -3186,6 +3320,7 @@ export class Conversations {
     room.queuePaused = false;
     room.queueHold = null;
     room.pendingSequence = null;
+    this.clearLimitResume(room);
     try {
       this.writeRoomRecord(cwd, room);
     } catch (error) {
@@ -3611,6 +3746,7 @@ export class Conversations {
     this.cancelPendingA2aForParticipant(room, participant.id);
     if (room.writerParticipantId === participant.id) room.writerParticipantId = null;
     this.finishEntries(room, participant.id, true);
+    if (room.limitResume?.participantId === participant.id) this.dropLimitResume(room, `${participant.alias} disconnected`);
     for (let i = 0; i < room.entries.length; i += 1) {
       if (room.entryMeta[i]?.participantId !== participant.id) continue;
       const entry = room.entries[i]!;
@@ -3681,6 +3817,11 @@ export class Conversations {
 
   async dispose(): Promise<void> {
     this.disposed = true;
+    for (const [cwd, room] of this.rooms) {
+      if (!room.limitResume) continue;
+      this.dropLimitResume(room, 'the app was closed');
+      this.tryWriteRoomRecord(cwd, room);
+    }
     await Promise.allSettled([
       ...[...this.rooms].map(([cwd, room]) => this.closeRoom(cwd, room)),
       ...this.closing.keys(),

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ConversationLimits, RoomParticipantSnapshot } from '../../../../src/agent/conversation-types.js';
 import {
   describeWindow, formatIn, formatReset, limitAnnouncement, memoryLabel, memoryNotice, memoryShare, memoryTone,
-  recipientLimitText, usageAccounts, usageNow, usageAttention, usageDetails, usageHeadline, usageLine, windowTone,
+  recipientLimitText, resumeCandidate, usageAccounts, usageNow, usageAttention, usageDetails, usageHeadline, usageLine, windowTone,
 } from './chatLimits.js';
 
 const now = new Date(2026, 11, 18, 10, 0).getTime();
@@ -136,5 +136,15 @@ describe('chat limits', () => {
     const full: RoomParticipantSnapshot = { ...claude, memoryTokens: 91_000 };
     expect(memoryLabel([ended, full], 'p1')).toBe('Claude memory 91% (max of 1)');
     expect(memoryNotice([ended, full])).toEqual({ danger: true, text: 'Claude memory is at 91% — compact soon.' });
+  });
+
+  it('offers to continue only for a ready agent at a limit with a known reset, the focused one first', () => {
+    const stopped = { ...claude, limits: limits(100, 'reached') };
+    const second = { ...stopped, id: 'p9', alias: 'Claude 2' };
+    expect(resumeCandidate([claude], 'p1', now)).toBeNull();
+    expect(resumeCandidate([stopped, second], 'p9', now)?.id).toBe('p9');
+    expect(resumeCandidate([stopped, second], 'other', now)?.id).toBe(stopped.id);
+    expect(resumeCandidate([{ ...stopped, status: 'ended' }], stopped.id, now)).toBeNull();
+    expect(resumeCandidate([{ ...stopped, limits: { status: 'reached', resetsAt: null, windows: [] } }], stopped.id, now)).toBeNull();
   });
 });

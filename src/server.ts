@@ -241,7 +241,8 @@ const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app });
 // The chat reminds the agent of the plan's open questions, so an answer given in the chat closes them.
 const conversations = new Conversations(undefined, undefined, () => path.join(getConfigDir(), 'conversations'),
   // Only a plan in the workspace database takes the answer op; a workspace still on PLAN.md is not reminded.
-  (cwd) => workspaceNeeds('', cwd).then(({ questions }) => questions.filter(({ dbId }) => dbId).map(({ id, title }) => ({ id, title }))));
+  (cwd) => workspaceNeeds('', cwd).then(({ questions }) => questions.filter(({ dbId }) => dbId).map(({ id, title }) => ({ id, title }))),
+  () => loadConfig({ quiet: true }).then(({ continueAtReset }) => continueAtReset === true));
 
 function hasTrustedLocalOrigin(origin: string | undefined): boolean {
   if (!origin) return false;
