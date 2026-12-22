@@ -18,6 +18,8 @@ export interface ConversationPermission {
   unknown: boolean;
   status: 'waiting' | 'allowed' | 'denied' | 'not-run' | 'stopped';
   text?: string;
+  /** Present when requested by a child subagent session; survives parent turn end/cancel. */
+  childSessionId?: string;
 }
 
 const permissionAction: Record<Exclude<ConversationPermission['operation'], 'edit'>, string> = {
@@ -76,6 +78,8 @@ export interface ConversationQuestion {
   answerable: boolean;
   status: 'waiting' | 'answered' | 'skipped' | 'stopped' | 'withdrawn';
   answer?: string;
+  /** Present when requested by a child subagent session; survives parent turn end/cancel. */
+  childSessionId?: string;
 }
 
 export const MAX_QUESTION_PATTERN_LENGTH = 500;
@@ -187,16 +191,50 @@ export interface ConversationSignIn {
 }
 
 /** A card that holds the agent until the person answers it. */
-export function isWaitingForPerson(entry: ConversationEntry): boolean {
+export function isWaitingForPerson(entry: ConversationEntry): entry is (ConversationQuestion | ConversationPermission | ConversationSignIn) & { status: 'waiting' } {
   return (entry.kind === 'permission' || entry.kind === 'question' || entry.kind === 'sign-in') && entry.status === 'waiting';
+}
+
+/** The menu needs no transcript, form fields, commands or sign-in links. */
+export function waitingPrompts(snapshot: ConversationSnapshot) {
+  return snapshot.entries.flatMap((entry, index) => {
+    if (!isWaitingForPerson(entry)) return [];
+    const meta = snapshot.room?.entryMeta[index];
+    return [{
+      conversationId: snapshot.id, requestId: entry.requestId, kind: entry.kind,
+      answerable: entry.kind === 'question' && entry.answerable,
+      text: entry.kind === 'question' ? entry.message : entry.kind === 'permission' ? 'Permission request' : 'Sign-in required',
+      by: meta?.authorLabel ?? snapshot.agentName ?? snapshot.agent,
+      at: meta?.createdAt ?? 0,
+    }];
+  });
 }
 
 export type ConversationEntry =
   | ConversationPermission
   | ConversationQuestion
   | ConversationSignIn
-  | { kind: 'user' | 'agent' | 'notice'; text: string }
+  | { kind: 'user' | 'agent' | 'notice'; text: string; files?: ConversationFile[] }
   | ConversationActivity;
+
+/** A file attached to a message, or a picture an agent sent. The bytes are in the workspace; see conversation-files.ts. */
+export interface ConversationFile {
+  /** The hash of the bytes. */
+  id: string;
+  name: string;
+  size: number;
+  /** The picture's type, for the kinds the chat shows; absent for every other file. */
+  picture?: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
+}
+
+export const MAX_CHAT_FILES = 10;
+export const MAX_CHAT_FILE_BYTES = 25 * 1024 * 1024;
+
+/** Both lists, each file once. A later one never replaces an earlier one. */
+export function joinFiles(first: readonly ConversationFile[] = [], second: readonly ConversationFile[] = []): ConversationFile[] {
+  const seen = new Set<string>();
+  return [...first, ...second].filter(({ id }) => !seen.has(id) && seen.add(id));
+}
 
 /** One tool call. `tool` is the ACP tool kind (read, edit, search, execute, fetch, think, …) when the agent sent one. */
 export interface ConversationActivity {
@@ -206,6 +244,8 @@ export interface ConversationActivity {
   status: 'pending' | 'in_progress' | 'completed' | 'failed' | 'stopped';
   paths: string[];
   tool?: string;
+  /** Pictures the tool made, such as a screenshot or a generated image. */
+  files?: ConversationFile[];
 }
 
 export interface ConversationModel {
@@ -216,6 +256,27 @@ export interface ConversationModel {
 /** Modes that run commands and change files without asking: Codex's Full access, Claude's Bypass permissions. */
 export const FULL_ACCESS_MODES: ReadonlySet<string> = new Set(['agent-full-access', 'bypassPermissions']);
 
+const NON_EDITING_MODES: ReadonlySet<string> = new Set(['default', 'read-only', 'plan']);
+
+/** Modes in which an agent changes files without asking. A mode this app does not know counts as one. */
+export const isEditingMode = (modeId: string): boolean => !NON_EDITING_MODES.has(modeId);
+
+/** What an agent may do with files: change them, ask the person each time, or only read. */
+export type AgentAccess = 'edits' | 'asks' | 'read-only';
+
+/** Every agent has its own access, read from the mode it reports. Codex's "read-only" mode asks, so only Plan is read-only. */
+export function agentAccess(mode: Pick<ConversationModel, 'current'> | null | undefined): AgentAccess {
+  if (!mode) return 'asks';
+  if (mode.current === 'plan') return 'read-only';
+  return isEditingMode(mode.current) ? 'edits' : 'asks';
+}
+
+/** How much a mode lets an agent do, to tell a stricter one from a looser one: from Plan (0) to Full access (3). */
+export function accessRank(mode: Pick<ConversationModel, 'current'> | null | undefined): number {
+  if (mode && FULL_ACCESS_MODES.has(mode.current)) return 3;
+  return ['read-only', 'asks', 'edits'].indexOf(agentAccess(mode));
+}
+
 export interface ChatAgentInfo {
   id: string;
   name: string;
@@ -223,6 +284,8 @@ export interface ChatAgentInfo {
   problem?: string;
   recoveryCommand?: string;
   permissionNote?: string;
+  model?: ConversationModel;
+  effort?: ConversationModel;
 }
 
 export interface ConversationSnapshot {
@@ -246,16 +309,162 @@ export interface ConversationSnapshot {
   memorySize?: number | null;
   /** The account's usage limits as the agent last reported them; null until it reports any. Not the context memory. */
   limits?: ConversationLimits | null;
-  /** Whether this agent reports its usage limits at all (Claude does; Codex and Antigravity do not). */
+  /** Whether this agent reports its usage limits at all (Claude and Codex do; Antigravity does not). */
   limitsReported?: boolean;
+  /** Whether this agent reports subagent child sessions over ACP. */
+  subagentsReported?: boolean;
+  /** Subagent helpers reported by active participants, sorted chronologically. Omitted when empty. */
+  subagents?: ConversationSubagent[];
   /** Messages written while the agent works. They go in order, one per finished turn. */
   queue?: ConversationQueued[];
   /** Stop or a failed turn pauses the queue until the person resumes it. */
   queuePaused?: boolean;
   /** The queued message someone is editing or about to send first: nothing goes until they finish. */
   queueHold?: string | null;
+  /** What the person chose to happen when a reached limit resets. Absent: nothing. */
+  limitResume?: ConversationLimitResume;
   /** MCP servers the agent reported as not working, latest report per server. Absent: none reported. */
   mcpProblems?: ConversationMcpProblem[];
+  /** Multi-agent room metadata and per-entry attribution; entries itself stays backwards-compatible. */
+  room?: ConversationRoomSnapshot;
+}
+
+export type RoomAgentRole = 'ordinary' | 'builder' | 'reviewer' | 'architect';
+export type RoomContextScope = 'short' | 'all' | 'fresh';
+export type RoomAgentTalkMode = 'auto' | 'ask' | 'off';
+export type RoomTurnMode = 'turns' | 'parallel';
+
+export interface RoomParticipantSnapshot {
+  id: string;
+  alias: string;
+  agent: string;
+  agentName: string;
+  status: ConversationSnapshot['status'];
+  role: RoomAgentRole;
+  contextScope: RoomContextScope;
+  model: ConversationModel | null;
+  effort: ConversationModel | null;
+  mode: ConversationModel | null;
+  modeName: string | null;
+  turnId?: string;
+  memoryTokens: number | null;
+  memorySize?: number | null;
+  limits?: ConversationLimits | null;
+  limitsReported?: boolean;
+  subagentsReported?: boolean;
+  subagents?: ConversationSubagent[];
+  commands: ConversationCommand[] | null;
+  mcpProblems?: ConversationMcpProblem[];
+  resume?: { sessionId: string };
+  /** The modes the short choices "ask before edits" and "can edit" switch to, when the agent offers them. */
+  accessModes?: { asks?: string; edits?: string };
+  /** A mode the person chose that the agent is not in yet: it counts from its next answer, or when it is back. */
+  nextMode?: string;
+  /** Files this agent changed lately, newest last. */
+  changedFiles?: string[];
+  pendingFirstMessage?: string;
+}
+
+export interface RoomLeftParticipant {
+  id: string;
+  alias: string;
+  agent: string;
+  agentName: string;
+  role: RoomAgentRole;
+  leftAt: number;
+}
+
+export interface RoomEntryMeta {
+  entryId: string;
+  participantId?: string;
+  authorLabel: string;
+  authorHarness?: string;
+  authorModelLabel?: string;
+  authorRole?: RoomAgentRole;
+  targetLabel?: string;
+  turnModeLabel?: 'single' | 'turns' | 'parallel' | 'agent-to-agent';
+  createdAt: number;
+}
+
+export interface RoomExchangeState {
+  exchangeId: string;
+  hopsUsed: number;
+  hopLimit: number;
+  paused: boolean;
+}
+
+export interface PendingAgentHop {
+  hopId: string;
+  exchangeId: string;
+  fromParticipantId: string;
+  fromLabel: string;
+  toParticipantId: string;
+  toLabel: string;
+  message: string;
+  reason?: 'ask' | 'hop-limit';
+  status: 'waiting' | 'allowed' | 'denied' | 'cancelled';
+  /** True once the authorized delivery actually started a turn (so un-delivered allowed hops recover on restart). */
+  delivered?: boolean;
+}
+
+export interface RoomAgentSummary {
+  id: string;
+  alias: string;
+  agent: string;
+  agentName: string;
+  status: ConversationSnapshot['status'];
+  role: RoomAgentRole;
+  contextScope: RoomContextScope;
+  model: string | null;
+  effort: string | null;
+  access: AgentAccess;
+  memoryTokens: number | null;
+  memorySize: number | null;
+  limitsReported: boolean;
+  limits: ConversationLimits | null;
+}
+
+export interface RoomAgentsListing {
+  roomId: string;
+  agentTalkMode: RoomAgentTalkMode;
+  turnMode: RoomTurnMode;
+  callerParticipantId: string;
+  /** Whether the caller may use tools that change the workspace. */
+  callerMayChange: boolean;
+  activeExchange: RoomExchangeState | null;
+  agents: RoomAgentSummary[];
+  leftAgents: RoomLeftParticipant[];
+}
+
+export interface AgentMessageDispatchResult {
+  status: 'queued' | 'awaiting_approval' | 'paused' | 'blocked';
+  exchangeId?: string;
+  hop?: number;
+  hopsRemaining?: number;
+  recipients?: { id: string; alias: string }[];
+  hopIds?: string[];
+  reason?: string;
+  /** Present only when a recipient is close to its account limit or has reached it. */
+  limitNote?: string;
+}
+
+export interface ConversationRoomSnapshot {
+  participants: RoomParticipantSnapshot[];
+  leftParticipants: RoomLeftParticipant[];
+  focusedParticipantId: string | null;
+  agentTalkMode: RoomAgentTalkMode;
+  turnMode: RoomTurnMode;
+  turnOrder?: string[];
+  turnSequence?: {
+    sequenceId: string;
+    activeParticipantId: string | null;
+    activeTurnId: string | null;
+    remainingParticipantIds: string[];
+  } | null;
+  activeExchange: RoomExchangeState | null;
+  pendingHops: PendingAgentHop[];
+  /** Parallel 1:1 attribution array indexed by ConversationSnapshot.entries position. */
+  entryMeta: RoomEntryMeta[];
 }
 
 /** An MCP server the agent says it could not start or that needs a sign-in. A configured server alone proves nothing. */
@@ -271,9 +480,23 @@ export interface ConversationMcpProblem {
 export interface ConversationQueued {
   id: string;
   text: string;
+  files?: ConversationFile[];
+  targetParticipantIds?: string[];
+  turnMode?: RoomTurnMode;
 }
 
 export type ConversationLimitStatus = 'ok' | 'warning' | 'reached';
+
+/** Set by the person after a limit stopped an agent. It lives only while the app runs. */
+export interface ConversationLimitResume {
+  participantId: string;
+  /** The limit's own name, such as "Five-hour limit"; null when the agent did not name one. */
+  limit: string | null;
+  resetsAt: number;
+  action: 'continue' | 'notify';
+  /** `missed`: the reset went by without a chance to continue. `reset`: the limit is free, as they asked to be told. */
+  state: 'waiting' | 'missed' | 'reset';
+}
 
 /** One usage window of the account, such as the five-hour or the weekly limit. */
 export interface ConversationLimitWindow {
@@ -290,4 +513,40 @@ export interface ConversationLimits {
   status: ConversationLimitStatus;
   resetsAt: number | null;
   windows: ConversationLimitWindow[];
+  /** When the agent reported this, in milliseconds since 1970; absent in chats saved by an older version. */
+  reportedAt?: number;
+}
+
+export type ConversationSubagentStatus = 'running' | 'idle' | 'needs-input' | 'done' | 'failed' | 'stopped' | 'unknown';
+
+export type ConversationSubagentTraceEntry =
+  | { kind: 'task' | 'agent' | 'thought' | 'finding'; text: string; createdAt: number }
+  | {
+    kind: 'activity';
+    id: string;
+    title: string;
+    status: ConversationActivity['status'];
+    paths: string[];
+    tool?: string;
+    createdAt: number;
+  };
+
+export interface ConversationSubagent {
+  sessionId: string;
+  parentSessionId: string;
+  participantId: string;
+  participantLabel: string;
+  participantHarness: string;
+  anchorEntryIndex: number;
+  title: string;
+  description?: string;
+  status: ConversationSubagentStatus;
+  latestAction?: string;
+  finding?: string;
+  startedAt: number;
+  updatedAt: number;
+  endedAt?: number;
+  error?: string;
+  trace: ConversationSubagentTraceEntry[];
+  truncated?: boolean;
 }

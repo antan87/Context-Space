@@ -1,8 +1,8 @@
 import { useId, useRef, useState } from 'react';
 import { Check, ExternalLink, LoaderCircle } from 'lucide-react';
 import type { ConversationSignIn } from '../../../../src/agent/conversation-types.js';
-import { HarnessIcon } from '../../components/icons/HarnessIcon.js';
 import { Button } from '../../design/index.js';
+import { AgentSign } from './AgentSign.js';
 
 /** The page opens in the person's own browser, never inside the app: the sign-in is between them and that site. */
 function openPage(url: string): void {
@@ -37,7 +37,7 @@ export function ConversationSignInCard({ entry, agent, name, disabled, onAnswer 
   return (
     <article aria-labelledby={titleId} className="flex w-full flex-col rounded-card border border-border bg-card px-3.5 py-2 text-card-foreground">
       <h3 id={titleId} className="flex items-center gap-1.5 text-xs font-semibold">
-        <HarnessIcon harness={agent} className="size-3.5 shrink-0" />
+        <AgentSign agent={agent} size="md" />
         <span>{name} {entry.status === 'waiting' ? 'asks' : 'asked'} you to sign in</span>
       </h3>
       <p className="mt-2 text-sm [overflow-wrap:anywhere]">{entry.message}</p>

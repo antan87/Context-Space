@@ -242,7 +242,10 @@ export const screenTools: NexusFlowTool[] = [
           }
           pr = matches[0]!;
         } else {
-          const open = candidates.filter((p) => p.state === 'OPEN');
+          // The current branch's comes before one left open on an earlier branch.
+          const allOpen = candidates.filter((p) => p.state === 'OPEN');
+          const ofNow = allOpen.filter((p) => !p.earlierBranch);
+          const open = ofNow.length ? ofNow : allOpen;
           if (open.length === 0) {
             throw new Error(resolvedRepo
               ? `${resolvedRepo.name} has no open pull request on this branch.`

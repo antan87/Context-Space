@@ -15,6 +15,7 @@ export const claude: ChatHarness = {
   loginCommand: `${HARNESSES.claude.binary} /login`,
   editMode: { from: 'default', to: 'acceptEdits' },
   skillPrefix: '/',
+  subagentsReported: true,
   find: (ctx, checkSignIn) => findBridged('claude', 'CLAUDE_CODE_EXECUTABLE', bridgeEntry, ctx,
     checkSignIn ? async (launch, probe) => detectClaudeCliStatus({
       hasBinary: true,

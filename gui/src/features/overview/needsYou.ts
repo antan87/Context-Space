@@ -140,7 +140,16 @@ export function useNeedsYou(ids: readonly string[], { enabled = true }: { enable
   const asked = useMemo(() => open.map((request) => request.id).sort().join(','), [open]);
   return useQuery({
     queryKey: needsYouKey(ids, asked),
-    queryFn: ({ signal }) => apiFetch<{ workspaces: WorkspaceNeeds[] }>(`/api/needs-you?workspaces=${encodeURIComponent(ids.join(','))}`, { signal }),
+    queryFn: async ({ signal }) => {
+      // The server caps each request at 100. Include the rest of a long workspace list too.
+      const workspaces: WorkspaceNeeds[] = [];
+      for (let i = 0; i < ids.length; i += 100) {
+        const batch = encodeURIComponent(ids.slice(i, i + 100).join(','));
+        const result = await apiFetch<{ workspaces: WorkspaceNeeds[] }>(`/api/needs-you?workspaces=${batch}`, { signal });
+        workspaces.push(...result.workspaces);
+      }
+      return { workspaces };
+    },
     enabled: enabled && ids.length > 0,
     refetchInterval: 30_000,
     // No grace period: a key that comes back (a question asked, then answered) holds an older answer, so it is read again.

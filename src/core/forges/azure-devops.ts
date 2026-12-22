@@ -298,7 +298,7 @@ export class AzureClient {
     remote: ParsedRemote,
     cwd: string,
     number: number,
-    branch: string | null,
+    branches: readonly string[],
     hostRepo: string,
     shown: MergeTarget,
     beforeMerge: () => Promise<void>,
@@ -312,7 +312,7 @@ export class AzureClient {
     const header = await this.authorization(urls.organization, cwd, urls.web);
     const endpoint = urls.api + '/pullrequests/' + number;
     const before = await this.get<AzurePr>(endpoint, header);
-    const refusal = azureMergeRefusal(number, branch, hostRepo, shown, before);
+    const refusal = azureMergeRefusal(number, branches, hostRepo, shown, before);
     if (refusal) {
       if (before.status !== 'active') forgetAzureList(cwd);
       throw new PullRequestViewError(refusal);
@@ -482,7 +482,7 @@ export function azureStrategyToMethod(strategy: AzureMergeStrategy): MergeMethod
 
 export function azureMergeRefusal(
   number: number,
-  branch: string | null,
+  branches: readonly string[],
   hostRepo: string,
   shown: MergeTarget,
   pr: AzurePr | null,
@@ -496,7 +496,7 @@ export function azureMergeRefusal(
     return `#${number} is ${state} already.`;
   }
   if (pr.isDraft === true) return `#${number} is a draft, so it cannot be merged yet.`;
-  if (pr.forkSource || !branch || pr.sourceRefName !== `refs/heads/${branch}`) {
+  if (pr.forkSource || !branches.some((branch) => pr.sourceRefName === `refs/heads/${branch}`)) {
     return `#${number} is not a pull request of this work’s branch, so it is not merged from here.`;
   }
   if (pr.targetRefName !== `refs/heads/${shown.base}`) {

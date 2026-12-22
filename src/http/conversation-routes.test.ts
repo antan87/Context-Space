@@ -227,6 +227,9 @@ describe('workspace conversation API', () => {
     if (entry?.kind !== 'permission') throw new Error('Missing permission');
     const request = { ...answer, requestId: entry.requestId };
     expect((await post({ ...request, id: 'other-conversation' })).status).toBe(409);
+    // Letting it edit goes with an edit request only, and refusing that leaves the request open.
+    expect((await post({ ...request, letEdit: 'yes' })).status).toBe(400);
+    expect((await post({ ...request, letEdit: true })).status).toBe(409);
     expect((await post(request)).status).toBe(200);
     expect((await post(request)).status).toBe(409);
   });
@@ -249,6 +252,24 @@ describe('workspace conversation API', () => {
     await vi.waitFor(() => expect(conversations.get(cwd)?.entries).toContainEqual(
       expect.objectContaining({ kind: 'sign-in', status: 'finished' }),
     ));
+  });
+
+  it('only lists live prompts for matching workspaces in an authenticated dashboard', async () => {
+    const id = await start('claude');
+    const api = new Hono();
+    const name = cwd.split(/[\\/]/).at(-1)!;
+    registerConversationRoutes(api, async key => key === name ? cwd : null, conversations, access);
+    const url = '/api/conversations/waiting?workspace=' + name + '&workspace=other/' + name;
+    expect((await api.request(url)).status).toBe(403);
+    const read = async () => (await api.request(url, { headers: sessionHeaders })).json();
+    expect(await read()).toEqual([]);
+    await post({ action: 'send', id, text: 'Please ask me' });
+    await vi.waitFor(async () => expect(await read()).toEqual([expect.objectContaining({ workspaceId: name, conversationId: id, kind: 'question' })]));
+    const [prompt] = await read();
+    expect(prompt).not.toHaveProperty('fields');
+    expect(prompt.at).toBeGreaterThan(0);
+    expect((await post({ action: 'answer', id, requestId: prompt.requestId, decision: 'decline' })).status).toBe(200);
+    expect(await read()).toEqual([]);
   });
 
   it('validates, answers, declines and rejects invalid or stale question answers', async () => {
@@ -510,5 +531,72 @@ describe('resuming a past session from the start route', () => {
     expect((await postResume({ action: 'start', agent: 'claude', id: null, resume: { sessionId: other } })).status).toBe(400);
     expect((await postResume({ action: 'start', agent: 'codex', id: null, resume: { sessionId: past } })).status).toBe(400);
     expect(conversations.get(cwd)).toBeNull();
+  });
+});
+
+describe('multi-agent room routes', () => {
+  it('validates and executes join, focus, role, room-settings, mode, and remove actions', async () => {
+    const id = await start('claude');
+    expect((await post({ action: 'join', id, agent: 'invented' })).status).toBe(400);
+    expect((await post({ action: 'join', id, agent: 'codex', role: 'invalid' })).status).toBe(400);
+    expect((await post({ action: 'join', id, agent: 'codex', contextScope: 'huge' })).status).toBe(400);
+
+    expect((await post({ action: 'join', id, agent: 'codex', canEdit: 'yes' })).status).toBe(400);
+
+    const joinResponse = await post({
+      action: 'join',
+      id,
+      agent: 'codex',
+      role: 'reviewer',
+      contextScope: 'short',
+      canEdit: false,
+    });
+    expect(joinResponse.status).toBe(202);
+    const { participantId: codexId } = await joinResponse.json() as { participantId: string };
+    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === codexId)?.status).toBe('ready'), { timeout: 5_000 });
+
+    expect((await post({ action: 'focus', id, participantId: codexId })).status).toBe(200);
+    expect(conversations.get(cwd)?.room?.focusedParticipantId).toBe(codexId);
+
+    expect((await post({ action: 'role', id, participantId: codexId, role: 'architect' })).status).toBe(200);
+    expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === codexId)?.role).toBe('architect');
+
+    expect((await post({ action: 'room-settings', id, agentTalkMode: 'ask', turnMode: 'parallel' })).status).toBe(200);
+    expect(conversations.get(cwd)?.room).toMatchObject({ agentTalkMode: 'ask', turnMode: 'parallel' });
+
+    // Every agent has its own permission; the action that passed one editor's permission on is gone.
+    const claudeId = conversations.get(cwd)!.room!.participants[0]!.id;
+    const modeOf = (participantId: string) => conversations.get(cwd)?.room?.participants.find((p) => p.id === participantId)?.mode?.current;
+    const claudeMode = modeOf(claudeId);
+    expect(modeOf(codexId)).toBe('read-only');
+    expect((await post({ action: 'mode', id, participantId: codexId, value: 'agent-full-access' })).status).toBe(200);
+    expect(modeOf(codexId)).toBe('agent-full-access');
+    expect(modeOf(claudeId)).toBe(claudeMode);
+    expect((await post({ action: 'baton', id, participantId: codexId })).status).toBe(400);
+
+    expect((await post({ action: 'remove', id, participantId: codexId })).status).toBe(200);
+    expect(conversations.get(cwd)?.room?.participants.some((p) => p.id === codexId)).toBe(false);
+    expect(conversations.get(cwd)?.room?.leftParticipants.some((p) => p.id === codexId)).toBe(true);
+  });
+
+  it('rejects empty targetParticipantIds and invalid optional participantId with 400 and forwards queue targeting', async () => {
+    const id = await start('claude');
+    expect((await post({ action: 'send', id, text: 'hi', targetParticipantIds: [] })).status).toBe(400);
+    expect((await post({ action: 'queue', id, queuedId: 'q1', text: 'hi', targetParticipantIds: [] })).status).toBe(400);
+    expect((await post({ action: 'model', id, value: 'default', participantId: '' })).status).toBe(400);
+    expect((await post({ action: 'effort', id, value: 'medium', participantId: '   ' })).status).toBe(400);
+    expect((await post({ action: 'mode', id, value: 'default', participantId: 123 })).status).toBe(400);
+    expect((await post({ action: 'stop', id, turnId: 't1', participantId: '' })).status).toBe(400);
+    expect((await post({ action: 'join', id, agent: 'codex', reconnectParticipantId: '' })).status).toBe(400);
+    expect((await post({ action: 'remove', id, participantId: '   ' })).status).toBe(400);
+    expect((await post({ action: 'focus', id, participantId: '   ' })).status).toBe(400);
+    expect((await post({ action: 'role', id, participantId: '   ', role: 'reviewer' })).status).toBe(400);
+
+    const claudeId = conversations.get(cwd)!.room!.participants[0]!.id;
+    expect((await post({ action: 'switch-turn', id, participantId: claudeId })).status).toBe(400);
+    expect((await post({ action: 'switch-turn', id, participantId: claudeId, expectedSequenceId: 's1' })).status).toBe(400);
+    expect((await post({ action: 'switch-turn', id, participantId: claudeId, expectedSequenceId: 's1', expectedActiveParticipantId: null })).status).toBe(400);
+    expect((await post({ action: 'switch-turn', id, participantId: claudeId, expectedSequenceId: '', expectedActiveParticipantId: null, expectedActiveTurnId: null })).status).toBe(400);
+    expect((await post({ action: 'queue', id, queuedId: 'q-ok', text: 'Wait here', targetParticipantIds: [claudeId], turnMode: 'turns' })).status).toBe(202);
   });
 });

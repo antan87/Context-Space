@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { conversationTitle } from '../features/chat/conversationViewState.js';
+import { conversationTitle, messageTopic } from '../features/chat/conversationViewState.js';
 import { conversationDraftState, subscribeToDrafts } from '../features/chat/conversationDrafts.js';
 import { workspaceDraftKeys } from '../lib/draftStorage.js';
 import { isWaitingForPerson, type ConversationSnapshot } from '../../../src/agent/conversation-types.js';
@@ -15,6 +15,6 @@ export function useConversationMenuState(workspace: Feature | undefined, snapsho
   const waiting = snapshot?.entries.find(isWaitingForPerson);
   const status = waiting ? waiting.kind === 'permission' ? 'Command request' : waiting.kind === 'sign-in' ? 'Sign-in' : 'Question'
     : snapshot?.status === 'working' || snapshot?.status === 'starting' || snapshot?.status === 'stopping' ? 'Running'
-      : Object.values(drafts).some(draft => draft.text.trim()) ? 'Unsent' : undefined;
-  return { agent, status, waiting: Boolean(waiting), title: first?.kind === 'user' ? conversationTitle(first.text, agent) : agent };
+      : Object.values(drafts).some(draft => draft.text.trim() || draft.files?.length) ? 'Unsent' : undefined;
+  return { agent, status, waiting: Boolean(waiting), title: first?.kind === 'user' ? conversationTitle(messageTopic(first), agent) : agent };
 }

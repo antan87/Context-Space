@@ -2596,6 +2596,33 @@ describe('AcpCliAdapter stop() lifecycle', () => {
     expect(harness.respondToQuestion(received[1], { action: 'accept', content: { pick: 'b' } })).toBe(false);
   });
 
+  it('sends no prompt for a turn stopped while its pictures were read, and still takes the next one', async () => {
+    const prompt = vi.fn().mockResolvedValue({ stopReason: 'end_turn' });
+    const harness = new AcpCliAdapter({
+      executable: 'fake',
+      args: [],
+      label: 'Fake',
+      validateSessionId: (id) => id === SESSION_ID,
+      transportFactory: () => ({
+        process: new FakeChild() as unknown as ChildProcess,
+        connection: makeConnection({
+          prompt,
+          initialize: vi.fn().mockResolvedValue({ protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: true } } }),
+        }),
+      }),
+    });
+    harness.on('error', () => {});
+    await harness.start('C:\\workspace');
+    const picture = { data: 'AAAA', mimeType: 'image/png' };
+    await harness.send('Look', [], async () => {
+      await harness.cancelTurn();
+      return [picture];
+    });
+    expect(prompt).not.toHaveBeenCalled();
+    await harness.send('Look again', [], async () => [picture]);
+    expect(prompt).toHaveBeenCalledWith(expect.objectContaining({ prompt: [{ type: 'text', text: 'Look again' }, { type: 'image', ...picture }] }));
+  });
+
   it('cancels pending questions on cancelTurn, transport close, and start replace', async () => {
     const clients: AcpAdapterClient[] = [];
     const closeResolvers: Array<() => void> = [];
@@ -2765,3 +2792,34 @@ describe('AcpCliAdapter stop() lifecycle', () => {
   });
 });
 
+describe('a process that dies', () => {
+  const run = async (script: string, timeout = 5_000) => {
+    const adapter = new AcpCliAdapter({ executable: process.execPath, args: ['-e', script], label: 'Claude', contextSpaceMcp: false });
+    const errors: string[] = [];
+    adapter.on('error', (error: Error) => errors.push(error.message));
+    const quiet = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await adapter.start(process.cwd());
+      await vi.waitFor(() => expect(errors).toHaveLength(1), { timeout });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      return errors;
+    } finally {
+      quiet.mockRestore();
+      await adapter.stop();
+    }
+  };
+
+  it('says once why it stopped instead of only that the connection closed', async () => {
+    expect(await run("console.error('settings file is damaged'); process.exit(3)"))
+      .toEqual(['Claude failed: Claude ACP process exited with code 3: settings file is damaged']);
+  });
+
+  it('says what a process printed when it hangs at the start', async () => {
+    const [error] = await run("console.error('waiting for a lock'); setInterval(() => {}, 1000)", 15_000);
+    expect(error).toMatch(/^Claude failed: Claude ACP initialization timed out after 10000ms\. It printed: waiting for a lock$/);
+  }, 20_000);
+
+  it('gives the exit code when it printed nothing', async () => {
+    expect(await run('process.exit(4)')).toEqual(['Claude failed: Claude ACP process exited with code 4']);
+  });
+});

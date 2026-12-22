@@ -120,15 +120,21 @@ export function PullRequestsView({
     <div className="space-y-4" data-testid="pull-request-view">
       {prs.length > 1 && (
         <label className="flex items-center gap-2 text-xs text-muted-foreground">
-          Pull request
-          <select className="min-h-7 rounded-md border border-border bg-background px-2 text-xs text-foreground" value={prKey(current)} onChange={(e) => {
+          <span className="shrink-0">Pull request</span>
+          <select className="min-h-7 min-w-0 flex-1 truncate rounded-md border border-border bg-background px-2 text-xs text-foreground" value={prKey(current)} onChange={(e) => {
             // Your own choice wins over a request from the chat that is still waiting (say, for a PR GitHub did not read).
             pullRequestRequests.discard(workspaceId);
             setChosen(e.target.value);
           }}>
-            {prs.map((p) => <option key={prKey(p)} value={prKey(p)}>{p.repo} #{p.number} · {p.title}{p.state !== 'OPEN' ? ` (${p.state.toLowerCase()})` : ''}</option>)}
+            {prs.filter((p) => !p.earlierBranch).map(prOption)}
+            {prs.some((p) => p.earlierBranch) && <optgroup label="Earlier branches">{prs.filter((p) => p.earlierBranch).map(prOption)}</optgroup>}
           </select>
         </label>
+      )}
+      {current.earlierBranch && (
+        <p className="text-xs text-muted-foreground">
+          From an earlier branch. {list.data.notes.find((n) => n.repo === current.repo && n.note.startsWith('No pull request for'))?.note}
+        </p>
       )}
       {list.data.notes.filter(n => n.note.includes('Azure DevOps')).map(n => <p key={n.repo} className="text-xs text-muted-foreground"><b className="font-medium text-foreground">{n.repo}</b> · {n.note}</p>)}
       {view.isPending ? <Loading text={`Reading #${current.number} from ${hostLabel(current.host)}`} />
@@ -137,6 +143,10 @@ export function PullRequestsView({
     </div>
   );
 }
+
+const prOption = (p: PullRequestListItem) => (
+  <option key={prKey(p)} value={prKey(p)}>{p.repo} #{p.number} · {p.title}{p.state !== 'OPEN' ? ` (${p.state.toLowerCase()})` : ''}</option>
+);
 
 function Loading({ text }: { text: string }) {
   return <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Spinner role="presentation" aria-hidden="true" className="size-4" />{text}</p>;

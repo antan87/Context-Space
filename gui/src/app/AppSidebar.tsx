@@ -41,7 +41,10 @@ import { useWorkspaceRepositories } from '../lib/api/queries.js';
 import { apiFetch } from '../lib/api/client.js';
 import { useClockTick } from '../lib/useClockTick.js';
 import { cn } from '../lib/utils.js';
-import { isWaitingForPerson, type ConversationSnapshot } from '../../../src/agent/conversation-types.js';
+import { WaitingMenu } from './WaitingMenu.js';
+import { SettingsMenu, type AppDefaults } from './SettingsMenu.js';
+import { waitingWork, useWaitingPrompts } from './waitingWork.js';
+import type { ConversationSnapshot } from '../../../src/agent/conversation-types.js';
 import type { Feature, WorkspaceStatus } from '../types.js';
 
 const NO_PLACES: WorkspacePlaces = new Map();
@@ -53,6 +56,7 @@ const META = 'text-xs text-muted-foreground';
 
 export interface AppSidebarProps {
   appVersion: string;
+  defaults?: AppDefaults;
   workspaces?: Feature[];
   workspaceStatuses?: Record<string, WorkspaceStatus>;
   places?: WorkspacePlaces;
@@ -75,14 +79,14 @@ function isVisible(element: HTMLElement) {
   return element.isConnected && element.getClientRects().length > 0 && !element.closest('[inert]');
 }
 
-function OtherWorkLink({ workspace, snapshot, title, to, fallback, tab, activity, onSelect }: {
-  workspace: Feature; snapshot?: ConversationSnapshot | null; title: string; to: string; fallback: string; tab?: string; activity: string; onSelect: () => void;
+function OtherWorkLink({ workspace, snapshot, title, to, fallback, waiting, tab, activity, onSelect }: {
+  workspace: Feature; snapshot?: ConversationSnapshot | null; title: string; to: string; fallback: string; waiting: boolean; tab?: string; activity: string; onSelect: () => void;
 }) {
   const conversation = useConversationMenuState(workspace, snapshot);
-  return <Link to={to} onClick={onSelect} data-sidebar-session={tab} aria-description={activity || undefined} aria-label={title} className={cn(ROW, 'block')}>
+  return <Link to={to} onClick={onSelect} data-sidebar-session={tab} aria-description={activity || undefined} aria-label={title} className={cn(ROW, 'block py-2')}>
     <span className="block truncate font-medium" title={title}>{title}</span>
-    <span className={cn('block truncate', conversation.waiting ? 'text-xs text-warning-foreground' : META)}>
-      {conversation.status ?? fallback}
+    <span className={cn('block truncate', waiting || conversation.waiting ? 'text-xs text-warning-foreground' : META)}>
+      {waiting ? 'Waiting for you' : conversation.status ?? fallback}
     </span>
   </Link>;
 }
@@ -231,9 +235,12 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
 
   const other = workspaces.filter(entry => !entry.archivedAt && entry !== workspace);
   const previous = recentWorkspaces(other, places, 1)[0];
-  const waitingWork = other.filter(entry => questionStatus(entry.branchName, entry.id).count > 0);
-  const recent = recentWorkspaces(other, places, 4);
-  const shortList = [...new Set([...recent, ...waitingWork, ...other])].slice(0, 4);
+  const prompts = useWaitingPrompts(activeIds, attentive);
+  const waiting = waitingWork(workspaces, needs.data?.workspaces ?? [], questions, prompts.data ?? [],
+    branch && view.known ? { branch, snapshot: view.snapshot } : undefined);
+  const waitingBranches = new Set(waiting.map(item => item.branch));
+  const ordered = [...new Set([...recentWorkspaces(other, places, other.length), ...other])];
+  const shortList = ordered.slice(0, 4);
   // Only the open workspace has a live stream. The short list takes snapshots
   // so it does not occupy the browser's connections with idle background streams.
   const otherConversations = useQueries({
@@ -246,10 +253,6 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
     })),
   });
   const waitingHere = workspace && !archived && (conversation.waiting || questionStatus(workspace.branchName, workspace.id).count > 0);
-  const otherWaitingIndex = otherConversations.findIndex(({ data }) =>
-    data?.entries.some(isWaitingForPerson),
-  );
-  const waitingElsewhere = shortList[otherWaitingIndex] ?? waitingWork[0];
 
   function switchBack() {
     if (!previous) return;
@@ -325,58 +328,87 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
       {icon}<span className="min-w-0 flex-1 truncate">{label}</span>{count && <span className={META}>{count}</span>}
     </Link>;
 
-  const menu = workspace && <nav aria-label="This work" className="flex h-full w-full min-h-0 min-w-0 flex-col overflow-y-auto border-r border-[var(--divider)] bg-card px-3 py-3">
-    <div className="flex min-h-8 items-center justify-between gap-2 px-2">
-      <span className={cn(META, 'font-medium')}>Workspace</span>
-      <button ref={menuFirst} type="button" data-workspace-navigation-opener="" className="min-h-6 rounded text-xs text-primary underline-offset-4 hover:underline" onClick={showAllWork}>All work</button>
-    </div>
-    <Link to={workspaceMenuPath(workspace.branchName, 'overview')} onClick={() => setSheet(false)} className={cn(ROW, 'my-2 py-2 font-semibold')}>
-      <ContextRing size={30} aria-hidden="true" className="shrink-0" milestones={milestones} currentIndex={focus?.checkpoint ? plan?.checkpoints.indexOf(focus.checkpoint) : undefined} />
-      <span className="min-w-0 wrap-anywhere" title={title}>{title}</span>
-    </Link>
-    {!archived && <>
-      <button type="button" className={ROW} aria-current={section === 'chat' && !codeOpen && modes[workspace.branchName] !== 'cli' ? 'page' : undefined}
-        data-sidebar-session={openTabs.includes(workspace.branchName) ? workspace.branchName : undefined}
-        onClick={() => openConversation(workspace.branchName)}>
-        <MessageSquare size={15} /> <span>Conversation</span>
-      </button>
-      <div className="mb-1 pl-4">
-        {(conversation.title || conversation.status || waitingHere) && <button type="button" className={cn(ROW, 'block')}
-          onClick={() => openConversation(workspace.branchName)}>
-          <span className="block truncate font-medium" title={conversation.title}>{conversation.title || 'Current conversation'}</span>
-          <span className={cn('block', META)}>
-            {conversation.agent && conversation.agent !== conversation.title && <>{conversation.agent}{(conversation.status || waitingHere) && ' · '}</>}
-            <span className={waitingHere ? 'text-warning-foreground' : undefined}>{conversation.status ?? (waitingHere ? 'Question' : undefined)}</span>
-          </span>
-        </button>}
-        <button type="button" className={cn(ROW, 'text-muted-foreground')} data-testid="menu-new-conversation"
-          disabled={conversationBusy}
-          onClick={() => openConversation(workspace.branchName, true)}><Plus size={14} /> New conversation</button>
+  function review(event: MouseEvent<HTMLButtonElement>) {
+    if (!branch || archived) return;
+    const opener = docked ? event.currentTarget : menuButton.current;
+    setSheet(false);
+    pendingReview.current = { workspace: branch, key, id: openCodeWindow(branch, { opener, locationKey: key }) };
+  }
+
+  const menuActions = <>
+    <WaitingMenu items={waiting} title={id => {
+      const entry = workspaces.find(ws => ws.branchName === id);
+      return entry ? titleOf(entry) : id;
+    }} loading={activeIds.length > 0 && (needs.isPending || prompts.isPending)}
+      failed={needs.isError || prompts.isError}
+      openChat={(id, cli) => {
+        if (!cli) return openConversation(id);
+        setSheet(false);
+        if (codeOpen && branch === id) closeCodeWindow(id, null);
+        setMode(id, 'cli');
+        reveal(id);
+        navigate(chatPath(id));
+      }} />
+    <SettingsMenu branch={archived ? undefined : branch} title={title} defaults={props.defaults}
+      onNavigate={global => {
+        setSheet(false);
+        if (global) leaveForGlobalDestination();
+      }} />
+  </>;
+
+  const menu = workspace && <nav aria-label="This work" className="flex h-full w-full min-h-0 min-w-0 flex-col overflow-hidden border-r border-[var(--divider)] bg-card">
+    <div className="max-h-[68%] shrink-0 overflow-y-auto overscroll-contain px-3 py-2">
+      <div className="flex min-h-8 items-center justify-between gap-2 px-2">
+        <span className={cn(META, 'font-medium')}>Workspace</span>
+        <button ref={menuFirst} type="button" data-workspace-navigation-opener="" className="min-h-6 rounded text-xs text-primary underline-offset-4 hover:underline" onClick={showAllWork}>All work</button>
       </div>
-    </>}
-    {link('plan', 'Plan', <ListChecks size={15} />, section !== 'board' && !!progress?.total && `${progress.done} of ${progress.total}`)}
-    {link('documents', ARTIFACTS_LABEL, <FolderOpen size={15} />, catalog.data?.items.length || undefined)}
-    {!archived && <button type="button" className={ROW} aria-current={codeOpen ? 'page' : undefined} onClick={event => {
-      const opener = docked ? event.currentTarget : menuButton.current;
-      setSheet(false);
-      pendingReview.current = { workspace: workspace.branchName, key, id: openCodeWindow(workspace.branchName, { opener, locationKey: key }) };
-    }}><FileDiff size={15} /> Review</button>}
-    {!archived && link('pulls', 'Pull requests', <GitPullRequest size={15} />)}
-    <div className="my-2 border-t border-[var(--divider)]" />
-    {link('overview', archived ? 'Record' : 'Overview', <House size={15} />)}
-    {!archived && link('skills', 'Skills', <Zap size={15} />)}
-    <div className="mt-auto pt-5">
-      <div className="border-t border-[var(--divider)] pt-2">
-        <div className="flex min-h-7 flex-wrap items-center justify-between gap-x-1 px-2">
-          <span className={META}>Other work</span>
-          <button type="button" className="min-h-6 rounded text-xs text-muted-foreground hover:text-foreground disabled:opacity-50"
-            aria-keyshortcuts="Alt+J" disabled={!previous} onClick={switchBack} title={previous && titleOf(previous)}>Switch back <kbd>Alt J</kbd></button>
+      <Link to={workspaceMenuPath(workspace.branchName, 'overview')} onClick={() => setSheet(false)} className={cn(ROW, 'mb-1 font-semibold')}>
+        <ContextRing size={30} aria-hidden="true" className="shrink-0" milestones={milestones} currentIndex={focus?.checkpoint ? plan?.checkpoints.indexOf(focus.checkpoint) : undefined} />
+        <span className="min-w-0 truncate" title={title}>{title}</span>
+      </Link>
+      {!archived && <>
+        <button type="button" className={ROW} aria-current={section === 'chat' && !codeOpen && modes[workspace.branchName] !== 'cli' ? 'page' : undefined}
+          data-sidebar-session={openTabs.includes(workspace.branchName) ? workspace.branchName : undefined}
+          onClick={() => openConversation(workspace.branchName)}>
+          <MessageSquare size={15} /> <span>Conversation</span>
+        </button>
+        <div className="mb-1 pl-4">
+          {(conversation.title || conversation.status || waitingHere) && <button type="button" className={cn(ROW, 'block')}
+            onClick={() => openConversation(workspace.branchName)}>
+            <span className="block truncate font-medium" title={conversation.title}>{conversation.title || 'Current conversation'}</span>
+            <span className={cn('block', META)}>
+              {conversation.agent && conversation.agent !== conversation.title && <>{conversation.agent}{(conversation.status || waitingHere) && ' · '}</>}
+              <span className={waitingHere ? 'text-warning-foreground' : undefined}>{conversation.status ?? (waitingHere ? 'Question' : undefined)}</span>
+            </span>
+          </button>}
+          <button type="button" className={cn(ROW, 'text-muted-foreground')} data-testid="menu-new-conversation"
+            disabled={conversationBusy}
+            onClick={() => openConversation(workspace.branchName, true)}><Plus size={14} /> New conversation</button>
         </div>
-        {shortList.map((entry, index) => <OtherWorkLink key={entry.id} workspace={entry} snapshot={otherConversations[index]?.data} title={titleOf(entry)}
-          to={workspaceSwitchPath(entry, pathname, places)} fallback={statusOf(entry.branchName, entry.id)}
+      </>}
+      {link('plan', 'Plan', <ListChecks size={15} />, section !== 'board' && !!progress?.total && `${progress.done} of ${progress.total}`)}
+      {link('documents', ARTIFACTS_LABEL, <FolderOpen size={15} />, catalog.data?.items.length || undefined)}
+      {!archived && <button type="button" className={ROW} aria-current={codeOpen ? 'page' : undefined} onClick={review}><FileDiff size={15} /> Review</button>}
+      {!archived && link('pulls', 'Pull requests', <GitPullRequest size={15} />)}
+      <div className="my-1 border-t border-[var(--divider)]" />
+      {link('overview', archived ? 'Record' : 'Overview', <House size={15} />)}
+      {!archived && link('skills', 'Skills', <Zap size={15} />)}
+    </div>
+    <div className="flex min-h-0 flex-1 flex-col border-t border-[var(--divider)] bg-muted/30">
+      <div className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-x-1 px-4">
+        <span className={META}>Other workspaces · {ordered.length}</span>
+        <button type="button" className="min-h-6 rounded text-xs text-muted-foreground hover:text-foreground disabled:opacity-50"
+          aria-keyshortcuts="Alt+J" disabled={!previous} onClick={switchBack} title={previous && titleOf(previous)}>Switch back <kbd className="sr-only">Alt J</kbd></button>
+      </div>
+      <div role="region" aria-label="Other workspaces" tabIndex={0} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-2">
+        {!ordered.length && <p className={cn(META, 'px-2')}>No other active workspaces</p>}
+        {ordered.map((entry, index) => <OtherWorkLink key={entry.id} workspace={entry} snapshot={otherConversations[index]?.data} title={titleOf(entry)}
+          waiting={waitingBranches.has(entry.branchName)} to={workspaceSwitchPath(entry, pathname, places)} fallback={statusOf(entry.branchName, entry.id)}
           tab={openTabs.find(tab => tab === entry.branchName || tab === entry.id)} onSelect={() => setSheet(false)}
           activity={activityNotes(activity[entry.branchName]).join(', ')} />)}
       </div>
+    </div>
+    <div className="shrink-0 border-t border-[var(--divider)] px-3 py-1">
       {!archived && <button type="button" className={ROW} onClick={showConnections}>
         <Cable size={15} /> <span className="flex-1">Connections</span>{connected !== undefined && <span className={META}>{connected}</span>}
       </button>}
@@ -390,28 +422,40 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
     <div className="flex h-dvh min-h-0 flex-col bg-background text-foreground">
       <QuickSwitch customTitles={customTitles} workspaces={workspaces} places={places} statusOf={statusOf}
         onOpen={() => setSheet(false)} fallbackFocus={() => findButton.current} />
-      <header className="flex h-11 shrink-0 items-center gap-2 border-b border-[var(--divider)] bg-card px-3 sm:gap-3">
+      <header className="flex h-11 shrink-0 items-center gap-1 border-b border-[var(--divider)] bg-card px-2 sm:gap-2">
         {!narrow && <Link to="/overview" aria-label={`${BRAND_NAME} Home`} className="flex shrink-0 items-center gap-2 text-sm font-semibold">
           <ContextSpaceIcon size={20} />{BRAND_NAME}
         </Link>}
         {!allWork && <button type="button" ref={menuButton} data-testid="workspace-menu-toggle" data-workspace-navigation-opener="" onClick={toggleMenu} aria-label={workspace ? 'Menu' : 'All work'}
           aria-expanded={workspace ? docked || sheet : undefined} aria-keyshortcuts="z ["
           className="flex min-h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm hover:bg-accent">
-          <PanelLeft size={15} /> {workspace ? 'Menu' : 'All work'}
+          <PanelLeft size={15} /> <span className="max-[380px]:sr-only">{workspace ? 'Menu' : 'All work'}</span>
         </button>}
-        {narrow && <span className="min-w-0 flex-1 truncate text-sm font-semibold" title={title}>{title ?? BRAND_NAME}</span>}
+        {narrow && <span className="min-w-0 flex-1 truncate text-sm font-semibold max-[540px]:invisible" title={title}>{title ?? BRAND_NAME}</span>}
         {(!sheet || docked) && <button type="button" ref={findButton} onClick={() => find()} aria-keyshortcuts="Control+k Meta+k"
           className={cn('flex min-h-7 shrink-0 items-center gap-2 rounded-md px-2 text-xs hover:bg-accent',
-            !narrow && 'mx-auto w-full max-w-sm border border-border text-muted-foreground')} aria-label="Find">
-          <Search size={14} /> <span>{narrow ? 'Find' : 'Find workspaces, files and conversations'}</span>
+            !narrow && 'mx-auto min-w-0 w-full max-w-sm shrink border border-border text-muted-foreground')} aria-label="Find">
+          <Search size={14} /> <span className="max-sm:sr-only truncate">{narrow ? 'Find' : 'Find workspaces, files and conversations'}</span>
           {!narrow && <kbd className="ml-auto">Ctrl K</kbd>}
         </button>}
         {!narrow && workspace && !docked && <Button variant="ghost" size="sm" disabled={!previous}
           onClick={switchBack} aria-keyshortcuts="Alt+J" title={previous && titleOf(previous)}>
           <ArrowLeft size={14} /> Switch back <kbd>Alt J</kbd>
         </Button>}
+        {(!sheet || docked) && menuActions}
         {props.updateNotice && <div aria-label={props.updateFailed ? "Update needs attention" : "Update available"}>{props.updateNotice}</div>}
       </header>
+      {workspace && !archived && narrow && <nav inert={sheet || undefined} aria-label="Workspace shortcuts"
+        className="flex shrink-0 justify-around border-b bg-muted/30 px-1 text-xs [&>*]:flex [&>*]:min-h-9 [&>*]:items-center [&>*]:gap-1 [&>*]:rounded-md [&>*]:px-1 [&>*:hover]:bg-accent [&>*[aria-current]]:bg-primary/10 [&>*[aria-current]]:text-primary">
+        <button type="button" onClick={() => openConversation(workspace.branchName)}
+          aria-current={section === 'chat' && !codeOpen && modes[workspace.branchName] !== 'cli' ? 'page' : undefined}>
+          <MessageSquare size={14} /> Conversation
+        </button>
+        <button type="button" onClick={review} aria-current={codeOpen ? 'page' : undefined}><FileDiff size={14} /> Review</button>
+        <Link to={workspaceMenuPath(workspace.branchName, 'pulls')} aria-current={!codeOpen && section === 'pulls' ? 'page' : undefined}>
+          <GitPullRequest size={14} /> Pull requests
+        </Link>
+      </nav>}
       <div className="flex min-h-0 min-w-0 flex-1" inert={sheet && !docked || undefined}
         aria-hidden={sheet && !docked || undefined}>
         {docked && <div className={cn('relative flex shrink-0', !resizing && 'motion-safe:transition-[width] motion-safe:duration-150')}
@@ -431,14 +475,6 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
       </div>
       {workspace && <footer className="flex min-h-7 shrink-0 items-center gap-2 border-t border-[var(--divider)] bg-card px-3 text-xs text-muted-foreground">
         <span className="min-w-0 max-w-[45%] shrink-0 truncate" title={title}>{title}</span>
-        {!docked && (waitingHere || waitingElsewhere) && <button type="button" className="ml-auto min-h-6 shrink-0 rounded px-1 text-warning-foreground hover:bg-accent"
-          onClick={() => {
-            if (waitingHere && conversation.waiting) openConversation(workspace.branchName);
-            else if (!waitingHere && otherWaitingIndex >= 0 && waitingElsewhere) openConversation(waitingElsewhere.branchName);
-            else navigate(chatPath(waitingHere ? workspace.branchName : waitingElsewhere!.branchName));
-          }}>
-          {waitingHere && conversation.waiting ? conversation.status : 'Waiting work'}
-        </button>}
         <FooterRepositories key={workspace.branchName} workspace={workspace.branchName} groups={groups} readonly={archived}
           warning={needsPreparing ? 'A reference repo needs preparing for editing' : drift ? 'A repo is on a different branch' : undefined} />
       </footer>}
@@ -446,7 +482,8 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
         <SheetPopup side="left" showCloseButton={false} finalFocus={() => connections ? false : allWork ? allWorkHeading() : finalFocus(menuButton.current)}
           initialFocus={menuFirst} className={narrow ? 'w-full max-w-none' : 'w-[min(280px,88vw)]'}>
           <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[var(--divider)] px-3">
-            <SheetTitle className="text-sm">Workspace menu</SheetTitle>
+            <SheetTitle className="sr-only">Workspace menu</SheetTitle>
+            {sheet && !docked && menuActions}
             <SheetClose render={<IconButton label="Close menu" icon={<X />} />} />
           </div>
           {menu}

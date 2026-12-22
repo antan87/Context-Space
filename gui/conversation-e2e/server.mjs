@@ -10,6 +10,7 @@ import { serveStatic } from '@hono/node-server/serve-static';
 import { prepareConversationAdapter } from '../../dist/agent/AcpCliAdapter.js';
 import { cacheChatAgents, inspectChatAgents } from '../../dist/agent/acp/installation.js';
 import { Conversations } from '../../dist/agent/conversations.js';
+import { loadConfig } from '../../dist/core/config.js';
 import { registerTerminalRoutes } from '../../dist/terminal/routes.js';
 import { registerConversationRoutes } from '../../dist/http/conversation-routes.js';
 
@@ -24,7 +25,7 @@ await mkdir(configHome, { recursive: true });
 await writeFile(join(configHome, 'config.json'), JSON.stringify({
   version: '1.0.0', devDir: root, workspacesDir: dirname(workspace), storageProvider: 'local',
 }));
-const workspaces = new Map(['demo', 'beta', 'gamma', 'picker', 'picker-draft', 'resume'].map((id) => [id, join(dirname(workspace), id)]));
+const workspaces = new Map(['demo', 'beta', 'gamma', 'picker', 'picker-draft', 'resume', 'files'].map((id) => [id, join(dirname(workspace), id)]));
 for (const [id, cwd] of workspaces) {
   await mkdir(cwd, { recursive: true });
   await writeFile(join(cwd, 'contextspace.json'), JSON.stringify({
@@ -55,7 +56,8 @@ const lookup = {
 };
 const conversations = new Conversations((agent) => prepareConversationAdapter(agent, {
   ...lookup, bridgeArgs: fakeArgs(agent),
-}, 1_000), undefined, () => join(configHome, 'conversations'));
+}, 1_000), undefined, () => join(configHome, 'conversations'), undefined,
+  () => loadConfig({ quiet: true }).then(({ continueAtReset }) => continueAtReset === true));
 const server = new Hono();
 console.log(`Conversation test PID ${process.pid}`);
 const { app } = await import('../../dist/server.js');

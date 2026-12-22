@@ -208,7 +208,7 @@ describe('Azure DevOps', () => {
     });
     const client = new AzureClient(request, vi.fn(), { AZURE_DEVOPS_EXT_PAT: 'pat' }, { sleep: async () => {}, pollTimeoutMs: 20 });
     // A 503 is not a refusal: the merge may still be running, so it is not called failed.
-    await expect(client.merge(remote, cwd, 42, 'feature', 'org/project/repo', shown, async () => {}, 'merge', 'noFastForward')).rejects.toThrow(/has not confirmed the merge/);
+    await expect(client.merge(remote, cwd, 42, ['feature'], 'org/project/repo', shown, async () => {}, 'merge', 'noFastForward')).rejects.toThrow(/has not confirmed the merge/);
     expect(gets).toBeGreaterThan(1);
   });
 
@@ -229,50 +229,50 @@ describe('Azure DevOps', () => {
 
     it('stands for the exact Azure strategy the confirmation showed, rebase and rebaseMerge apart', async () => {
       const { request, patches } = azureWith({ configs: rule({ allowRebaseMerge: true }) });
-      await expect(new AzureClient(request, vi.fn(), { AZURE_DEVOPS_EXT_PAT: 'pat' }).merge(remote, cwd, 42, 'feature', 'org/project/repo', shown, async () => {}, 'rebase', 'rebase'))
+      await expect(new AzureClient(request, vi.fn(), { AZURE_DEVOPS_EXT_PAT: 'pat' }).merge(remote, cwd, 42, ['feature'], 'org/project/repo', shown, async () => {}, 'rebase', 'rebase'))
         .rejects.toThrow(/merge rule changed/);
       expect(patches).toHaveLength(0);
     });
     it('does not call it this merge when Azure completed the PR another way', async () => {
       const { request } = azureWith({ patch: () => Response.json({ message: 'TF401181: already completing' }, { status: 409 }), after: { ...live, status: 'completed', completionOptions: { mergeStrategy: 'rebase' } } });
-      await expect(new AzureClient(request, vi.fn(), { AZURE_DEVOPS_EXT_PAT: 'pat' }, { sleep: async () => {} }).merge(remote, cwd, 42, 'feature', 'org/project/repo', shown, async () => {}, 'merge', 'noFastForward'))
+      await expect(new AzureClient(request, vi.fn(), { AZURE_DEVOPS_EXT_PAT: 'pat' }, { sleep: async () => {} }).merge(remote, cwd, 42, ['feature'], 'org/project/repo', shown, async () => {}, 'merge', 'noFastForward'))
         .rejects.toThrow(/merged on Azure DevOps by rebase, not by noFastForward/);
     });
     it('merges nothing for a confirmation that named no strategy', async () => {
       const { request, patches } = azureWith({});
-      await expect(new AzureClient(request, vi.fn(), { AZURE_DEVOPS_EXT_PAT: 'pat' }).merge(remote, cwd, 42, 'feature', 'org/project/repo', shown, async () => {}, 'merge'))
+      await expect(new AzureClient(request, vi.fn(), { AZURE_DEVOPS_EXT_PAT: 'pat' }).merge(remote, cwd, 42, ['feature'], 'org/project/repo', shown, async () => {}, 'merge'))
         .rejects.toThrow(/did not say how Azure DevOps would merge/);
       expect(patches).toHaveLength(0);
     });
     it('merges nothing when the merge rules could not be read, or allow no way to merge', async () => {
       const unread = azureWith({ configsStatus: 500 });
-      await expect(new AzureClient(unread.request, vi.fn(), { AZURE_DEVOPS_EXT_PAT: 'pat' }).merge(remote, cwd, 42, 'feature', 'org/project/repo', shown, async () => {}, 'merge', 'noFastForward'))
+      await expect(new AzureClient(unread.request, vi.fn(), { AZURE_DEVOPS_EXT_PAT: 'pat' }).merge(remote, cwd, 42, ['feature'], 'org/project/repo', shown, async () => {}, 'merge', 'noFastForward'))
         .rejects.toThrow(/did not give the repository’s merge rules/);
       expect(unread.patches).toHaveLength(0);
       const none = azureWith({ configs: { value: [...rule({ allowSquash: true }).value, ...rule({ allowRebase: true }).value] } });
-      await expect(new AzureClient(none.request, vi.fn(), { AZURE_DEVOPS_EXT_PAT: 'pat' }).merge(remote, cwd, 42, 'feature', 'org/project/repo', shown, async () => {}, 'merge', 'noFastForward'))
+      await expect(new AzureClient(none.request, vi.fn(), { AZURE_DEVOPS_EXT_PAT: 'pat' }).merge(remote, cwd, 42, ['feature'], 'org/project/repo', shown, async () => {}, 'merge', 'noFastForward'))
         .rejects.toThrow(/allow no way to merge/);
       expect(none.patches).toHaveLength(0);
     });
     it('asks git for the repository’s credential when merging, as reading does', async () => {
       const { request } = azureWith({});
       const runner = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce('username=u\npassword=p');
-      await new AzureClient(request, runner, {}, { sleep: async () => {} }).merge(remote, cwd, 42, 'feature', 'org/project/repo', shown, async () => {}, 'merge', 'noFastForward');
+      await new AzureClient(request, runner, {}, { sleep: async () => {} }).merge(remote, cwd, 42, ['feature'], 'org/project/repo', shown, async () => {}, 'merge', 'noFastForward');
       expect(runner.mock.calls[1][3]).toBe('url=' + azureUrls(remote).web + '\n\n');
     });
     it('does not call a merge failed when Azure’s answer was lost, but does when Azure refused it', async () => {
       const lost = azureWith({ patch: () => { throw new TypeError('network'); }, after: live });
-      await expect(new AzureClient(lost.request, vi.fn(), { AZURE_DEVOPS_EXT_PAT: 'pat' }, { sleep: async () => {}, pollTimeoutMs: 20 }).merge(remote, cwd, 42, 'feature', 'org/project/repo', shown, async () => {}, 'merge', 'noFastForward'))
+      await expect(new AzureClient(lost.request, vi.fn(), { AZURE_DEVOPS_EXT_PAT: 'pat' }, { sleep: async () => {}, pollTimeoutMs: 20 }).merge(remote, cwd, 42, ['feature'], 'org/project/repo', shown, async () => {}, 'merge', 'noFastForward'))
         .rejects.toThrow(/has not confirmed the merge/);
       const refused = azureWith({ patch: () => Response.json({ message: 'TF401181: The pull request cannot be completed.' }, { status: 409 }), after: live });
-      await expect(new AzureClient(refused.request, vi.fn(), { AZURE_DEVOPS_EXT_PAT: 'pat' }, { sleep: async () => {}, pollTimeoutMs: 20 }).merge(remote, cwd, 42, 'feature', 'org/project/repo', shown, async () => {}, 'merge', 'noFastForward'))
+      await expect(new AzureClient(refused.request, vi.fn(), { AZURE_DEVOPS_EXT_PAT: 'pat' }, { sleep: async () => {}, pollTimeoutMs: 20 }).merge(remote, cwd, 42, ['feature'], 'org/project/repo', shown, async () => {}, 'merge', 'noFastForward'))
         .rejects.toThrow(/TF401181/);
     });
     it('starts no read after the promised wait, and keeps each read within it', async () => {
       let clock = 0;
       const { request } = azureWith({ after: { ...live, mergeStatus: 'queued' } });
       const client = new AzureClient(request, vi.fn(), { AZURE_DEVOPS_EXT_PAT: 'pat' }, { sleep: async (ms) => { clock += ms; }, now: () => clock, pollTimeoutMs: 3_000, pollDelayMs: 1_000 });
-      await expect(client.merge(remote, cwd, 42, 'feature', 'org/project/repo', shown, async () => {}, 'merge', 'noFastForward')).rejects.toThrow(/not finished it yet/);
+      await expect(client.merge(remote, cwd, 42, ['feature'], 'org/project/repo', shown, async () => {}, 'merge', 'noFastForward')).rejects.toThrow(/not finished it yet/);
       // One read before the merge, then one each at 0, 1 and 2 s: none at or after 3 s.
       expect(request.mock.calls.filter(([url, init]) => !init?.method && !String(url).includes('configurations')).length).toBe(1 + 3);
     });
@@ -287,7 +287,7 @@ describe('Azure DevOps', () => {
       return Response.json(String(url).includes('/policy/configurations') ? squashOnly : live);
     });
     const before = vi.fn(async () => {});
-    await expect(new AzureClient(request, vi.fn(), { AZURE_DEVOPS_EXT_PAT: 'pat' }).merge(remote, cwd, 42, 'feature', 'org/project/repo', shown, before, 'merge', 'noFastForward'))
+    await expect(new AzureClient(request, vi.fn(), { AZURE_DEVOPS_EXT_PAT: 'pat' }).merge(remote, cwd, 42, ['feature'], 'org/project/repo', shown, before, 'merge', 'noFastForward'))
       .rejects.toThrow(/merge rule changed/);
     expect(before).not.toHaveBeenCalled();
   });
@@ -384,7 +384,7 @@ describe('Azure DevOps', () => {
       const client = new AzureClient(request, runner, { AZURE_DEVOPS_EXT_PAT: 'pat' });
       const detail = await client.detail(remote, 'repo', cwd, 42, now, 'origin', async () => true, true);
       expect(detail.mergeMethod).toBe('squash');
-      await client.merge(remote, cwd, 42, 'feature', 'org/project/repo', { hostRepo: 'org/project/repo', base: 'main', headSha }, async () => {}, undefined, 'squash');
+      await client.merge(remote, cwd, 42, ['feature'], 'org/project/repo', { hostRepo: 'org/project/repo', base: 'main', headSha }, async () => {}, undefined, 'squash');
       expect(patchBody).toMatchObject({ completionOptions: { mergeStrategy: 'squash', deleteSourceBranch: false } });
     });
   });
@@ -396,16 +396,17 @@ describe('Azure DevOps', () => {
     const updatedPr = fixture('pr-updated');
 
     it('refuses completed, abandoned, draft, new head, retargeted, another branch, and another remote before merging', () => {
-      expect(azure.azureMergeRefusal(42, 'feature', 'org/project/repo', shown, activePr)).toBeNull();
-      expect(azure.azureMergeRefusal(42, 'feature', 'ORG/Project/REPO', shown, activePr)).toBeNull();
-      expect(azure.azureMergeRefusal(42, 'feature', 'org/project/repo', shown, { ...activePr, status: 'completed' })).toMatch(/already/i);
-      expect(azure.azureMergeRefusal(42, 'feature', 'org/project/repo', shown, { ...activePr, status: 'abandoned' })).toMatch(/already/i);
-      expect(azure.azureMergeRefusal(42, 'feature', 'org/project/repo', shown, { ...activePr, isDraft: true })).toMatch(/draft/i);
-      expect(azure.azureMergeRefusal(42, 'feature', 'org/project/repo', shown, { ...activePr, lastMergeSourceCommit: { commitId: 'c'.repeat(40) } })).toMatch(/new commits/i);
-      expect(azure.azureMergeRefusal(42, 'feature', 'org/project/repo', shown, { ...activePr, targetRefName: 'refs/heads/release' })).toMatch(/release.*not main/i);
-      expect(azure.azureMergeRefusal(42, 'feature', 'org/project/repo', shown, { ...activePr, sourceRefName: 'refs/heads/other' })).toMatch(/not a pull request of this work/i);
-      expect(azure.azureMergeRefusal(42, null, 'org/project/repo', shown, activePr)).toMatch(/not a pull request of this work/i);
-      expect(azure.azureMergeRefusal(42, 'feature', 'other/project/repo', shown, activePr)).toMatch(/remote is now other\/project\/repo/i);
+      expect(azure.azureMergeRefusal(42, ['feature'], 'org/project/repo', shown, activePr)).toBeNull();
+      expect(azure.azureMergeRefusal(42, ['feature'], 'ORG/Project/REPO', shown, activePr)).toBeNull();
+      expect(azure.azureMergeRefusal(42, ['feature'], 'org/project/repo', shown, { ...activePr, status: 'completed' })).toMatch(/already/i);
+      expect(azure.azureMergeRefusal(42, ['feature'], 'org/project/repo', shown, { ...activePr, status: 'abandoned' })).toMatch(/already/i);
+      expect(azure.azureMergeRefusal(42, ['feature'], 'org/project/repo', shown, { ...activePr, isDraft: true })).toMatch(/draft/i);
+      expect(azure.azureMergeRefusal(42, ['feature'], 'org/project/repo', shown, { ...activePr, lastMergeSourceCommit: { commitId: 'c'.repeat(40) } })).toMatch(/new commits/i);
+      expect(azure.azureMergeRefusal(42, ['feature'], 'org/project/repo', shown, { ...activePr, targetRefName: 'refs/heads/release' })).toMatch(/release.*not main/i);
+      expect(azure.azureMergeRefusal(42, ['feature'], 'org/project/repo', shown, { ...activePr, sourceRefName: 'refs/heads/other' })).toMatch(/not a pull request of this work/i);
+      expect(azure.azureMergeRefusal(42, ['next', 'feature'], 'org/project/repo', shown, activePr)).toBeNull();
+      expect(azure.azureMergeRefusal(42, [], 'org/project/repo', shown, activePr)).toMatch(/not a pull request of this work/i);
+      expect(azure.azureMergeRefusal(42, ['feature'], 'other/project/repo', shown, activePr)).toMatch(/remote is now other\/project\/repo/i);
     });
 
     it('sends the exact PATCH body with policy strategy, runs workspace recheck before PATCH, polls until completed, and forgets the cached list', async () => {
@@ -438,7 +439,7 @@ describe('Azure DevOps', () => {
         await readAzureList({ name: 'repo', path: '/mock/forget-me' }, remote, 'feature', { waitMs: 100 });
         expect(listSpy).toHaveBeenCalledTimes(1);
         const client = new AzureClient(request, vi.fn(), { AZURE_DEVOPS_EXT_PAT: 'secret-pat' }, { sleep: async (ms) => { nowMs += ms; }, now: () => nowMs });
-        const result = await client.merge(remote, '/mock/forget-me', 42, 'feature', 'org/project/repo', shown, async () => { order.push('recheck'); }, undefined, 'squash');
+        const result = await client.merge(remote, '/mock/forget-me', 42, ['feature'], 'org/project/repo', shown, async () => { order.push('recheck'); }, undefined, 'squash');
         expect(result).toEqual({ merged: true });
         expect(order.indexOf('recheck')).toBeGreaterThan(0);
         expect(order.indexOf('recheck')).toBeLessThan(order.findIndex(e => e.startsWith('PATCH ')));
@@ -465,7 +466,7 @@ describe('Azure DevOps', () => {
           pollTimeoutMs: maxPolls * 1000,
           pollDelayMs: 1000,
         });
-        return client.merge(remote, cwd, 42, 'feature', 'org/project/repo', shown, async () => {}, undefined, 'noFastForward');
+        return client.merge(remote, cwd, 42, ['feature'], 'org/project/repo', shown, async () => {}, undefined, 'noFastForward');
       };
 
       await expect(runWithAfter({ ...activePr, mergeStatus: 'conflicts' })).rejects.toThrow(/conflicts/i);
@@ -484,13 +485,13 @@ describe('Azure DevOps', () => {
         return Response.json(activePr);
       });
       const client = new AzureClient(request, vi.fn(), { AZURE_DEVOPS_EXT_PAT: 'super-secret-pat' });
-      await expect(client.merge(remote, cwd, 42, 'feature', 'org/project/repo', shown, async () => { throw new Error('This work is archived'); }, undefined, 'noFastForward'))
+      await expect(client.merge(remote, cwd, 42, ['feature'], 'org/project/repo', shown, async () => { throw new Error('This work is archived'); }, undefined, 'noFastForward'))
         .rejects.toThrow('This work is archived');
       expect(request.mock.calls.filter(c => c[1]?.method === 'PATCH')).toHaveLength(0);
 
       let errMessage = '';
       try {
-        await client.merge(remote, cwd, 42, 'feature', 'org/project/repo', shown, async () => {}, undefined, 'noFastForward');
+        await client.merge(remote, cwd, 42, ['feature'], 'org/project/repo', shown, async () => {}, undefined, 'noFastForward');
       } catch (e) { errMessage = e instanceof Error ? e.message : String(e); }
       expect(errMessage).toContain('TF401020: Policy check failed.');
       expect(errMessage).not.toContain('super-secret-pat');
@@ -505,7 +506,7 @@ describe('Azure DevOps', () => {
       const leakyClient = new AzureClient(leakyRequest, vi.fn(), { AZURE_DEVOPS_EXT_PAT: 'super-secret-pat' });
       let leakyMsg = '';
       try {
-        await leakyClient.merge(remote, cwd, 42, 'feature', 'org/project/repo', shown, async () => {}, undefined, 'noFastForward');
+        await leakyClient.merge(remote, cwd, 42, ['feature'], 'org/project/repo', shown, async () => {}, undefined, 'noFastForward');
       } catch (e) { leakyMsg = e instanceof Error ? e.message : String(e); }
       expect(leakyMsg).toBe('Azure DevOps did not merge it.');
       expect(leakyMsg).not.toContain('super-secret-pat');
@@ -519,7 +520,7 @@ describe('Azure DevOps', () => {
           return Response.json(activePr);
         });
         const authClient = new AzureClient(authRequest, vi.fn(), { AZURE_DEVOPS_EXT_PAT: 'super-secret-pat' });
-        await expect(authClient.merge(remote, cwd, 42, 'feature', 'org/project/repo', shown, async () => {}, undefined, 'noFastForward'))
+        await expect(authClient.merge(remote, cwd, 42, ['feature'], 'org/project/repo', shown, async () => {}, undefined, 'noFastForward'))
           .rejects.toThrow('Azure DevOps refused the sign-in');
       }
 
@@ -533,7 +534,7 @@ describe('Azure DevOps', () => {
         return Response.json(gets === 1 ? activePr : updatedPr);
       });
       const timedOutClient = new AzureClient(timedOutRequest, vi.fn(), { AZURE_DEVOPS_EXT_PAT: 'pat' });
-      await expect(timedOutClient.merge(remote, cwd, 42, 'feature', 'org/project/repo', shown, async () => {}, undefined, 'noFastForward')).resolves.toEqual({ merged: true });
+      await expect(timedOutClient.merge(remote, cwd, 42, ['feature'], 'org/project/repo', shown, async () => {}, undefined, 'noFastForward')).resolves.toEqual({ merged: true });
     });
   });
 });

@@ -37,7 +37,7 @@ import { formatRemoteRepo, parseRemoteUrl, resolvePreferredRemoteUrl, type Forge
 import type { Feature } from '../types.js';
 import { DETAILED_COMMIT_FORMAT, parseDetailedCommitLog, parsePlanStepTrailers, type ParsedDetailedCommit } from './commit-log-format.js';
 import { readLocalIncomingForRepo, type IncomingCommit, type IncomingHost } from './incoming-commits.js';
-import { listBranchPullRequestsState, type BranchPullRequest, type PullRequestState } from './merge-detection.js';
+import { listBranchPullRequestsState, type BranchPullRequest, type PullRequestState, sortPullRequestsForDisplay } from './merge-detection.js';
 import { BoardWorkspaceError } from './board.js';
 import { readLineNotes, type LineNote } from './line-notes.js';
 import { listCommitNotes, queryCommitNotes } from './commit-notes.js';
@@ -659,12 +659,6 @@ interface ParsedCommitWithFullSha extends NewsCommit {
   fullSha: string;
 }
 
-const PR_STATE_RANK: Record<PullRequestState, number> = {
-  OPEN: 0,
-  MERGED: 1,
-  CLOSED: 2,
-};
-
 function parseDetailedCommitsWithFullSha(stdout: string, unpushed: Set<string> | null): ParsedCommitWithFullSha[] {
   return parseDetailedCommitLog(stdout).map(({ fullSha, ...commit }) => ({
     fullSha,
@@ -700,13 +694,6 @@ async function resolveBranchRef(repoPath: string, remoteName: string | null, bra
   return null;
 }
 
-function sortPullRequestsForDisplay(prs: BranchPullRequest[]): BranchPullRequest[] {
-  return [...prs].sort((a, b) => {
-    const rankDiff = PR_STATE_RANK[a.state] - PR_STATE_RANK[b.state];
-    return rankDiff !== 0 ? rankDiff : b.number - a.number;
-  });
-}
-
 function orderPullRequestsForClaiming(prs: BranchPullRequest[]): BranchPullRequest[] {
   const merged = prs.filter((p) => p.state === 'MERGED').sort((a, b) => a.number - b.number);
   const open = prs.filter((p) => p.state === 'OPEN').sort((a, b) => b.number - a.number);
@@ -728,6 +715,7 @@ export async function resolveRepoBranchContext(
   /** The remote's host kind, such as github; null without a remote. */
   remoteKind: ForgeKind | null;
   parsedRemote?: ReturnType<typeof parseRemoteUrl>;
+  remoteUrl?: string | null;
   sortedPrs: BranchPullRequest[];
   prsPending: boolean;
   prsStale: boolean;
@@ -810,7 +798,7 @@ export async function resolveRepoBranchContext(
     base = candidateBase && candidateBase !== branch ? candidateBase : null;
   }
 
-  return { branch, remoteName, remoteRepo, remoteKind, parsedRemote: remoteUrl ? parseRemoteUrl(remoteUrl) : null, sortedPrs, prsPending, prsStale, ...(prState.seenAt !== undefined ? { prsSeenAt: prState.seenAt } : {}), ...(prState.failed ? { prsFailed: true as const } : {}), hasCached, base };
+  return { branch, remoteName, remoteRepo, remoteKind, remoteUrl, parsedRemote: remoteUrl ? parseRemoteUrl(remoteUrl) : null, sortedPrs, prsPending, prsStale, ...(prState.seenAt !== undefined ? { prsSeenAt: prState.seenAt } : {}), ...(prState.failed ? { prsFailed: true as const } : {}), hasCached, base };
 }
 
 async function resolveCommitPullRequestsAndBase(

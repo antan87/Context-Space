@@ -13,9 +13,10 @@ import { detectGh } from '../utils/pr.js';
 import { resolveRepoBranchContext } from './whats-new.js';
 import { loadFeatureConfig, loadWorkspaceManifest } from './workspace.js';
 import { referenceRepoMessage, referenceRepoNames } from './edit-policy.js';
-import { forgetBranchPullRequests, BRANCH_PR_LIST_LIMIT, type PullRequestState } from './merge-detection.js';
+import { earlierBranches } from './earlier-branches.js';
+import { forgetBranchPullRequests, listBranchPullRequestsState, sortPullRequestsForDisplay, BRANCH_PR_LIST_LIMIT, type PullRequestState } from './merge-detection.js';
 
-/** One pull request of a workspace repository's branch, for the list. */
+/** One pull request of a workspace repository, for the list. */
 export interface PullRequestListItem {
   host?: 'github' | 'azure';
   repo: string;
@@ -23,6 +24,8 @@ export interface PullRequestListItem {
   title: string;
   state: PullRequestState;
   url: string;
+  /** The branch it is from, when the repository has moved on to another one since. */
+  earlierBranch?: string;
 }
 
 /** Why a repository shows no pull request, said to the person. */
@@ -39,7 +42,7 @@ export interface PullRequestList {
   hosts?: Array<'github' | 'azure'>;
   /**
    * The repositories whose list GitHub gave, with when (ISO). Its states are as of then. `whole` when nothing was left
-   * out: a pull request missing from such a list has left the branch; one missing from any other may only be unread.
+   * out: a pull request missing from such a list has left this work's branches; one missing from any other may only be unread.
    */
   seen: Array<{ repo: string; at: string; whole: boolean }>;
 }
@@ -442,7 +445,41 @@ async function gh(args: string[], cwd: string, failure = 'GitHub did not answer'
   throw new PullRequestViewError(`${failure}: ${why.split('\n').find((l) => l.trim()) || `gh exited with ${result.exitCode}`}`, 502);
 }
 
-/** The pull requests of each repository's current branch, newest open first. */
+interface EarlierPullRequests { items: PullRequestListItem[]; pending: boolean; at?: number; whole: boolean }
+
+/** The pull requests of the branches this work's copy was on before: starting the next piece of work must not hide them. */
+async function readEarlier(
+  workspacePath: string,
+  repo: { name: string; path: string },
+  feature: Awaited<ReturnType<typeof loadFeatureConfig>> | null,
+  ctx: Awaited<ReturnType<typeof resolveRepoBranchContext>>,
+  options: { refresh?: boolean; waitMs?: number },
+): Promise<EarlierPullRequests> {
+  const { remoteUrl, parsedRemote } = ctx;
+  if (!remoteUrl || !parsedRemote || (ctx.remoteKind !== 'github' && ctx.remoteKind !== 'azure')) return { items: [], pending: false, whole: true };
+  const waitMs = options.waitMs ?? LIST_WAIT_MS;
+  const branches = await earlierBranches(workspacePath, repo, feature, ctx.branch).catch(() => []);
+  const reads = await Promise.all(branches.map(async (branch): Promise<EarlierPullRequests> => {
+    if (ctx.remoteKind === 'azure') {
+      const { items, pending, at } = await readAzureList(repo, parsedRemote, branch, { ...options, waitMs });
+      return { items: items.map((item) => ({ ...item, earlierBranch: branch })), pending, at, whole: at !== undefined && items.length < 50 };
+    }
+    const { prs, pending, seenAt } = await listBranchPullRequestsState(repo.path, branch, remoteUrl, { refresh: options.refresh, waitMs });
+    return {
+      items: sortPullRequestsForDisplay(prs).map(({ number, title, state, url }) => ({ host: 'github', repo: repo.name, number, title, state, url, earlierBranch: branch })),
+      pending, at: seenAt, whole: seenAt !== undefined && prs.length < BRANCH_PR_LIST_LIMIT,
+    };
+  }));
+  const times = reads.flatMap(({ at }) => (at === undefined ? [] : [at]));
+  return {
+    items: reads.flatMap(({ items }) => items),
+    pending: reads.some(({ pending }) => pending),
+    whole: reads.every(({ whole }) => whole),
+    ...(times.length ? { at: Math.min(...times) } : {}),
+  };
+}
+
+/** The pull requests of each repository: its current branch's, newest open first, then those of its earlier branches. */
 export async function listPullRequests(workspacePath: string, options: { refresh?: boolean; waitMs?: number } = {}): Promise<PullRequestList> {
   // A workspace whose repositories cannot be read is an error, not a workspace without pull requests.
   const [repos, feature] = await Promise.all([
@@ -454,22 +491,27 @@ export async function listPullRequests(workspacePath: string, options: { refresh
       .catch(() => null);
     const azure = ctx?.remoteKind === 'azure' && ctx.parsedRemote && ctx.branch
       ? await readAzureList(repo, ctx.parsedRemote, ctx.branch, options) : null;
-    return { repo, ctx, azure };
+    const earlier = ctx ? await readEarlier(workspacePath, repo, feature, ctx, options) : null;
+    return { repo, ctx, azure, earlier };
   }));
   const pullRequests: PullRequestListItem[] = [];
   const notes: PullRequestRepoNote[] = [];
   const seen: PullRequestList['seen'] = [];
   let pending = false;
-  for (const { repo, ctx, azure } of read) {
-    if (!ctx) { notes.push({ repo: repo.name, note: 'Its branch could not be read.' }); continue; }
-    if (ctx.prsPending) pending = true;
+  // The states are as of the oldest answer, and the list is whole only when every branch's is.
+  const saw = (repo: string, at: number, whole: boolean, earlier: EarlierPullRequests) => {
+    seen.push({ repo, at: new Date(Math.min(at, earlier.at ?? at)).toISOString(), whole: whole && earlier.whole });
+  };
+  for (const { repo, ctx, azure, earlier } of read) {
+    if (!ctx || !earlier) { notes.push({ repo: repo.name, note: 'Its branch could not be read.' }); continue; }
+    if (ctx.prsPending || earlier.pending) pending = true;
     if (!ctx.remoteRepo) { notes.push({ repo: repo.name, note: 'It has no remote to open a pull request on.' }); continue; }
     if (ctx.remoteKind === 'azure' && ctx.parsedRemote) {
       if (!ctx.branch) { notes.push({ repo: repo.name, note: 'It is not on a branch.' }); continue; }
       const result = azure!;
       pullRequests.push(...result.items);
       pending ||= result.pending;
-      if (result.at) seen.push({ repo: repo.name, at: new Date(result.at).toISOString(), whole: result.items.length < 50 });
+      if (result.at) saw(repo.name, result.at, result.items.length < 50, earlier);
       if (result.note) notes.push({ repo: repo.name, note: result.note });
       else if (!result.pending && !result.items.length) notes.push({ repo: repo.name, note: `No pull request for ${ctx.branch} yet.` });
       continue;
@@ -477,9 +519,15 @@ export async function listPullRequests(workspacePath: string, options: { refresh
     if (ctx.remoteKind !== 'github') { notes.push({ repo: repo.name, note: 'Only GitHub pull requests show here for now.' }); continue; }
     for (const pr of ctx.sortedPrs) pullRequests.push({ host: 'github', repo: repo.name, number: pr.number, title: pr.title, state: pr.state, url: pr.url });
     // A full page may leave some out, so it is not the whole answer.
-    if (ctx.prsSeenAt !== undefined) seen.push({ repo: repo.name, at: new Date(ctx.prsSeenAt).toISOString(), whole: ctx.sortedPrs.length < BRANCH_PR_LIST_LIMIT });
+    if (ctx.prsSeenAt !== undefined) saw(repo.name, ctx.prsSeenAt, ctx.sortedPrs.length < BRANCH_PR_LIST_LIMIT, earlier);
     if (ctx.prsFailed) { notes.push({ repo: repo.name, note: 'GitHub did not answer for its pull requests. Try again in a moment.' }); continue; }
     if (ctx.sortedPrs.length === 0 && !ctx.prsPending) notes.push({ repo: repo.name, note: ctx.branch ? `No pull request for ${ctx.branch} yet.` : 'It is not on a branch.' });
+  }
+  // After every repository's current ones, so the first of the list is still the work of now.
+  for (const { repo, earlier } of read) {
+    for (const item of earlier?.items ?? []) {
+      if (!pullRequests.some((each) => each.repo === repo.name && each.number === item.number)) pullRequests.push(item);
+    }
   }
   // gh answers nothing at all when it is missing or signed out: say that, rather than "no pull request yet".
   if (pullRequests.length === 0 && !pending && read.some(({ ctx }) => ctx?.remoteKind === 'github')) {
@@ -550,7 +598,7 @@ async function githubRepo(workspacePath: string, repoName: string, allowAzure = 
   if (!ctx.remoteRepo || (ctx.remoteKind !== 'github' && !(allowAzure && ctx.remoteKind === 'azure'))) throw new PullRequestViewError('Only GitHub pull requests show here for now.');
   // A read-only reference changes nothing, on GitHub either; unknown (no manifest read) counts as one.
   const editable = feature !== null && !referenceRepoNames(feature, workspacePath).includes(repo.name);
-  return { ctx, path: repo.path, hostRepo: ctx.remoteRepo, branch: ctx.branch, archived: Boolean(feature?.archivedAt), editable };
+  return { ctx, path: repo.path, hostRepo: ctx.remoteRepo, branch: ctx.branch, feature, archived: Boolean(feature?.archivedAt), editable };
 }
 
 /**
@@ -569,15 +617,15 @@ export interface GqlMergeFacts {
 
 /**
  * Why this merge must not go ahead, or null. The pull request must be the one confirmed (same GitHub repository, base
- * and head commit), come from this work's own branch in that repository, be open, and its base must not use a merge
+ * and head commit), come from one of this work's own branches in that repository, be open, and its base must not use a merge
  * queue (there `gh pr merge` turns on auto-merge instead of merging now).
  */
-export function mergeRefusal(number: number, branch: string | null, hostRepo: string, shown: MergeTarget, facts: GqlMergeFacts): string | null {
+export function mergeRefusal(number: number, branches: readonly string[], hostRepo: string, shown: MergeTarget, facts: GqlMergeFacts): string | null {
   const pr = facts.pullRequest;
   if (hostRepo.toLowerCase() !== shown.hostRepo.toLowerCase()) return `This repository’s remote is now ${hostRepo}, not ${shown.hostRepo}. Read it again before merging.`;
   if (!pr) return `${hostRepo} has no pull request #${number}.`;
   if (pr.state !== 'OPEN') return `#${number} is ${pr.state.toLowerCase()} already.`;
-  if (pr.isCrossRepository || pr.headRepository?.nameWithOwner.toLowerCase() !== hostRepo.toLowerCase() || !branch || pr.headRefName !== branch) {
+  if (pr.isCrossRepository || pr.headRepository?.nameWithOwner.toLowerCase() !== hostRepo.toLowerCase() || !branches.includes(pr.headRefName)) {
     return `#${number} is not a pull request of this work’s branch, so it is not merged from here.`;
   }
   if (pr.baseRefName !== shown.base) return `#${number} now goes into ${pr.baseRefName}, not ${shown.base}. Read it again before merging.`;
@@ -626,14 +674,15 @@ async function recheckWorkspaceBeforeMerge(workspacePath: string, repoName: stri
  * the host is asked once more, so "merged" is only said when it is.
  */
 export async function mergePullRequest(workspacePath: string, repoName: string, number: number, shown: MergeTarget, method: MergeMethod, azureStrategy?: AzureMergeStrategy): Promise<{ merged: true }> {
-  const { ctx, path: repoPath, hostRepo, branch, archived, editable } = await githubRepo(workspacePath, repoName, true);
+  const { ctx, path: repoPath, hostRepo, branch, feature, archived, editable } = await githubRepo(workspacePath, repoName, true);
   if (archived) throw new PullRequestViewError('This work is archived, so nothing is merged from it.');
   if (!editable) throw new PullRequestViewError(`Nothing is merged from here: ${referenceRepoMessage(repoName)}`);
+  const branches = [...(branch ? [branch] : []), ...await earlierBranches(workspacePath, { name: repoName, path: repoPath }, feature, branch)];
   const recheck = () => recheckWorkspaceBeforeMerge(workspacePath, repoName, repoPath);
   if (ctx.parsedRemote?.kind === 'azure') {
-    return azureClient.merge(ctx.parsedRemote, repoPath, number, branch, hostRepo, shown, recheck, method, azureStrategy);
+    return azureClient.merge(ctx.parsedRemote, repoPath, number, branches, hostRepo, shown, recheck, method, azureStrategy);
   }
-  const refusal = mergeRefusal(number, branch, hostRepo, shown, await mergeFacts(repoPath, hostRepo, number, shown.base));
+  const refusal = mergeRefusal(number, branches, hostRepo, shown, await mergeFacts(repoPath, hostRepo, number, shown.base));
   if (refusal) throw new PullRequestViewError(refusal);
   // Archived, restored as a reference or moved while GitHub was being asked: nothing is merged from it. Only this
   // work's own manifest counts here (no older copy elsewhere), and one that cannot be read stops it too.
