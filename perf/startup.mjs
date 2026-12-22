@@ -10,7 +10,7 @@
  *
  * A limit is a ceiling to lower when a change makes a start lighter. Raising one needs a reason in the same change.
  */
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -191,7 +191,9 @@ async function endWithChildren(child) {
   if (process.platform === 'win32') {
     if (child.exitCode !== null || child.signalCode !== null || !child.pid) return;
     const ended = new Promise((resolve) => child.once('exit', resolve));
-    child.kill();
+    // Ending only the bridge would leave Claude and its servers running, and they hold the scratch folder open.
+    const { status } = spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+    if (status !== 0) child.kill();
     await ended;
     return;
   }
