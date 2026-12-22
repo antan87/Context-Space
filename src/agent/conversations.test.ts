@@ -551,6 +551,16 @@ describe('files in the conversation', () => {
     expect(conversations.get(cwd)?.entries.at(-1)).toEqual({ kind: 'user', text: 'Look at this', files: [file] });
   });
 
+  it('does not stop the running work to send a queued message whose file is gone', async () => {
+    const file = saveConversationFile(cwd, 'notes.txt', Buffer.from('notes'));
+    conversations.enqueue(cwd, id, 'q1', 'Read this', { files: [file] });
+    await rm(join(cwd, conversationFilePath(file)));
+    await expect(conversations.sendQueuedNow(cwd, id, 'q1')).rejects.toThrow('notes.txt is no longer saved');
+    expect(adapter.cancelTurn).not.toHaveBeenCalled();
+    expect(conversations.get(cwd)).toMatchObject({ status: 'working', queue: [{ id: 'q1' }] });
+    expect(() => conversations.enqueue(cwd, id, 'q2', 'And this', { files: [file] })).toThrow('no longer saved');
+  });
+
   it('puts words that follow a picture after it, and says when a picture cannot be shown', () => {
     adapter.emit('message', 'Before');
     adapter.emit('picture', bytes.toString('base64'));

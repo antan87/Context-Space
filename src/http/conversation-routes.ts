@@ -6,7 +6,7 @@ import { ArchivedWorkspaceError, assertWorkspaceActive } from '../core/archive-g
 import { loadWorkspaceManifest } from '../core/workspace.js';
 import { containedTerminalCwd, dashboardSessionAccess, hasDashboardSession, trustedDashboardRequest } from '../terminal/routes.js';
 import { ConversationError, Conversations, ModelChangeError, type ConversationResume } from '../agent/conversations.js';
-import { ConversationFileError, readConversationFile, resolveConversationFiles, saveConversationFile } from '../agent/conversation-files.js';
+import { ConversationFileError, readConversationFile, saveConversationFile } from '../agent/conversation-files.js';
 import { MAX_CHAT_FILES, MAX_CHAT_FILE_BYTES, type ConversationFile } from '../agent/conversation-types.js';
 import { isConversationAgent, type ConversationAgent } from '../agent/acp/catalogue.js';
 import { cacheChatAgents } from '../agent/acp/installation.js';
@@ -209,7 +209,7 @@ export function registerConversationRoutes(
       const validFiles = Array.isArray(wantedFiles) && wantedFiles.length <= MAX_CHAT_FILES
         && wantedFiles.every((file) => typeof file?.id === 'string' && typeof file.name === 'string');
       if (!validFiles) return c.json({ error: `Attach up to ${MAX_CHAT_FILES} files to a message.` }, 400);
-      const messageFiles = (): ConversationFile[] => resolveConversationFiles(cwd, wantedFiles);
+      const files = (wantedFiles as Pick<ConversationFile, 'id' | 'name'>[]).map(({ id, name }) => ({ id, name }));
       const validMessage = typeof body.text === 'string' && body.text.length <= maxMessageLength
         && (body.text.trim() !== '' || wantedFiles.length > 0);
       const validOptionalParticipantId = (value: unknown): boolean =>
@@ -345,7 +345,6 @@ export function registerConversationRoutes(
         }
         const targetParticipantIds = body.targetParticipantIds !== undefined ? validTargetIds(body.targetParticipantIds) : undefined;
         const turnMode = validTurnMode(body.turnMode) ? body.turnMode : undefined;
-        const files = messageFiles();
         conversations.send(cwd, body.id, body.text, (targetParticipantIds || turnMode || files.length)
           ? { ...(targetParticipantIds ? { targetParticipantIds } : {}), ...(turnMode ? { turnMode } : {}), ...(files.length ? { files } : {}) }
           : undefined);
@@ -375,8 +374,7 @@ export function registerConversationRoutes(
           }
           const targetParticipantIds = body.targetParticipantIds !== undefined ? validTargetIds(body.targetParticipantIds) : undefined;
           const turnMode = validTurnMode(body.turnMode) ? body.turnMode : undefined;
-          const files = messageFiles();
-          conversations.enqueue(cwd, body.id, queuedId, body.text, (targetParticipantIds || turnMode || files.length)
+            conversations.enqueue(cwd, body.id, queuedId, body.text, (targetParticipantIds || turnMode || files.length)
             ? { ...(targetParticipantIds ? { targetParticipantIds } : {}), ...(turnMode ? { turnMode } : {}), ...(files.length ? { files } : {}) }
             : undefined);
           return c.json({}, 202);

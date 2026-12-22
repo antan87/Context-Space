@@ -42,7 +42,7 @@ export function safeFileName(name: string): string {
     .replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, '')
     .replace(/[<>:"|?*]/g, '_')
     .replace(/^[.\s]+|[.\s]+$/g, '');
-  const extension = path.extname(base).slice(0, 20);
+  const extension = Array.from(path.extname(base)).slice(0, 20).join('');
   const stem = Array.from(base.slice(0, base.length - path.extname(base).length)).slice(0, 80).join('').trim() || 'file';
   return `${/^(?:con|prn|aux|nul|com\d|lpt\d)$/i.test(stem.split('.')[0]!) ? '_' : ''}${stem}${extension}`;
 }
@@ -97,6 +97,15 @@ function findFile(root: string, id: string, name: string): { path: string; file:
 
 const fileId = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex').slice(0, 32);
 
+function isUnchanged(target: string, id: string): boolean {
+  const opened = openSync(target, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  try {
+    return fileId(readFileSync(opened)) === id;
+  } finally {
+    closeSync(opened);
+  }
+}
+
 /** Saves a file, or finds the same one saved before. Synchronous, so an agent's picture keeps its place among its words. */
 export function saveConversationFile(root: string, name: string, bytes: Uint8Array): ConversationFile {
   if (!bytes.byteLength) throw new ConversationFileError('This file is empty.');
@@ -107,14 +116,7 @@ export function saveConversationFile(root: string, name: string, bytes: Uint8Arr
   const picture = pictureType(bytes);
   const file: ConversationFile = { id, name: safeFileName(name), size: bytes.byteLength, ...(picture ? { picture } : {}) };
   const saved = findFile(root, id, file.name);
-  if (saved?.file.size === file.size) {
-    const opened = openSync(saved.path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-    try {
-      if (fileId(readFileSync(opened)) === id) return file;
-    } finally {
-      closeSync(opened);
-    }
-  }
+  if (saved?.file.size === file.size && isUnchanged(saved.path, id)) return file;
 
   const folder = fileFolder(root, id, true)!;
   // The folder ignores itself, so an older workspace's .gitignore (or a repository that is the workspace) never commits it.
@@ -158,11 +160,14 @@ export async function readConversationFile(root: string, id: string, name: strin
   }
 }
 
-/** The saved files a message names, with their real size and type. Throws when one is gone. */
+/** The saved files a message names, with their real size and type. Throws when one is gone or is not what was attached. */
 export function resolveConversationFiles(root: string, wanted: readonly { id: string; name: string }[]): ConversationFile[] {
   return wanted.map(({ id, name }) => {
     const found = findFile(root, id, name);
     if (!found) throw new ConversationFileError(`${safeFileName(name)} is no longer saved. Remove it and attach it again.`);
+    if (found.file.size > MAX_CHAT_FILE_BYTES || !isUnchanged(found.path, id)) {
+      throw new ConversationFileError(`${name} was changed after it was attached. Remove it and attach it again.`);
+    }
     return found.file;
   });
 }

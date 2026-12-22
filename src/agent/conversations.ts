@@ -95,8 +95,8 @@ export interface JoinParticipantOptions {
 export interface SendMessageOptions {
   targetParticipantIds?: string[];
   turnMode?: RoomTurnMode;
-  /** Files already saved in the workspace. */
-  files?: ConversationFile[];
+  /** Files already saved in the workspace. They are looked up and checked before anything is sent or queued. */
+  files?: readonly Pick<ConversationFile, 'id' | 'name'>[];
 }
 
 interface ParticipantSession {
@@ -3158,6 +3158,7 @@ export class Conversations {
     if (room.queue.length >= MAX_QUEUED) {
       throw new ConversationError(`Up to ${MAX_QUEUED} messages can wait. Send or remove one first.`, 409);
     }
+    const files = options?.files?.length ? resolveConversationFiles(cwd, options.files) : undefined;
     let snapshotTargets: string[] | undefined;
     let insertedTarget = false;
     if (!options?.targetParticipantIds?.length) {
@@ -3179,7 +3180,7 @@ export class Conversations {
     room.queue.push({
       id: queuedId,
       text,
-      ...(options?.files?.length ? { files: options.files } : {}),
+      ...(files ? { files } : {}),
       ...(options?.targetParticipantIds?.length ? { targetParticipantIds: options.targetParticipantIds } : {}),
       ...(options?.turnMode ? { turnMode: options.turnMode } : {}),
     });
@@ -3390,6 +3391,8 @@ export class Conversations {
   async sendQueuedNow(cwd: string, id: string, queuedId: string): Promise<void> {
     const room = this.queueOf(cwd, id);
     const item = this.queuedItem(room, queuedId);
+    // Before the running work is stopped for it.
+    if (item.files) resolveConversationFiles(cwd, item.files);
     const prevQueue = [...room.queue];
     const prevPaused = room.queuePaused;
     const prevHold = room.queueHold;

@@ -46,6 +46,10 @@ describe('chat files', () => {
     expect(safeFileName(safe)).toBe(safe);
   });
 
+  it('never cuts an emoji in half, so the name can be part of an address', () => {
+    for (const name of [`a.${'😀'.repeat(30)}`, `${'😀'.repeat(90)}.png`]) expect(() => encodeURIComponent(safeFileName(name))).not.toThrow();
+  });
+
   it('refuses an empty file and one over the limit', () => {
     expect(() => saveConversationFile(root, 'a.txt', new Uint8Array())).toThrow('empty');
     expect(() => saveConversationFile(root, 'a.bin', new Uint8Array(MAX_CHAT_FILE_BYTES + 1))).toThrow('25 MB');
@@ -79,6 +83,7 @@ describe('chat files', () => {
     await writeFile(join(root, conversationFilePath(file)), other);
     expect(await readConversationFile(root, file.id, file.name)).toBeNull();
     await expect(readPromptPictures(root, [file])).rejects.toThrow('was changed');
+    expect(() => resolveConversationFiles(root, [file])).toThrow('shot.png was changed after it was attached');
     expect(saveConversationFile(root, 'shot.png', png())).toEqual(file);
     expect((await readConversationFile(root, file.id, file.name))?.bytes).toEqual(png());
   });

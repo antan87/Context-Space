@@ -571,7 +571,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
       return 'refused';
     }
     const files = joinFiles(draftFiles, item.files);
-    if (files.length > MAX_CHAT_FILES) {
+    if (files.length + draftUploads.length > MAX_CHAT_FILES) {
       setError(FILE_COUNT_MESSAGE);
       return 'refused';
     }
@@ -973,7 +973,11 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
       setError(DRAFT_LENGTH_MESSAGE);
       return;
     }
-    if (joinFiles(draftFiles, files).length > MAX_CHAT_FILES) {
+    if (uploads.some((upload) => upload.draftKey === id)) {
+      setError('A file is still being attached to that draft. Try again in a moment.');
+      return;
+    }
+    if (joinFiles(draftFiles, files).length + draftUploads.length > MAX_CHAT_FILES) {
       setError(FILE_COUNT_MESSAGE);
       return;
     }
@@ -1000,7 +1004,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
   ));
   const earlierMessages = Object.entries(drafts).filter(([id]) => isDraftRecovery(id)).map(([id, earlier]) => (
     <DraftRecovery key={id} label="Your earlier unsent message" text={[earlier.text, earlier.files && `Attached: ${earlier.files.map((file) => file.name).join(', ')}`].filter(Boolean).join('\n')}
-      restoreBlocked={hasDraft(drafts[draftKey]) ? 'Clear the message box to restore the earlier draft' : undefined}
+      restoreBlocked={hasDraft(drafts[draftKey]) || draftUploads.length ? 'Clear the message box to restore the earlier draft' : undefined}
       restore={() => updateConversationDrafts(workspaceKey, (current) =>
         current[draftKey] || current[id] !== earlier ? current
           : moveConversationDraft(current, id, draftKey, { agentId: draftAgentId, recipient: draftRecipient }))}
