@@ -12,7 +12,7 @@ test.use({
 });
 
 // The chat of the workspace you left stays mounted but hidden, so it can be shown again at once. It must not hold on to
-// what it was still reading: each read costs the server Git or GitHub work, which delays the workspace now on screen.
+// what it was still reading: a browser keeps only six connections to one server, and the workspace now on screen needs them.
 test('switching workspace cancels what the hidden chat was still reading, and keeps what the new one reads', async ({ page }) => {
   const reads = ['pull-requests', 'progress-facts', 'conversation/agents'];
   const waiting = new Set<Request>();
