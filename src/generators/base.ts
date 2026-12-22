@@ -317,7 +317,7 @@ ${moved && moved.state !== 'on'
 
 ${renderLessonsSection(ctx.lessons ?? [])}## Where to look
 
-Run \`./.contextspace/bin/ctxspace\` (Bash) or \`.\\.contextspace\\bin\\ctxspace.cmd\` (PowerShell). If it is missing, or says its program is missing, use \`ctxspace\` from PATH. Trust workspace MCP configs.
+Run \`./.contextspace/bin/ctxspace\` (Bash) or \`.\\.contextspace\\bin\\ctxspace.cmd\` (PowerShell). If missing, use \`ctxspace\` from PATH. Trust workspace MCP configs.
 
 - When you start, and again after your context is compacted, run \`${CLI_NAME} news\`: it lists what changed since you last looked (plan, documents, knowledge, commits) and who made it.
 - \`${PRIMARY_KNOWLEDGE_FILE}\` — decisions and gotchas, one per \`###\` heading. Search it, not the whole file, with \`${CLI_NAME} knowledge search <words>\` (MCP \`search_knowledge\` also works). Add a rule and its reason, if they cannot be recovered from the code or git history, with \`${CLI_NAME} knowledge add -t decision|gotcha --title "..." -m "..."\` (title at most ${MAX_TITLE_CHARS} characters, message at most ${MAX_ENTRY_CHARS}).

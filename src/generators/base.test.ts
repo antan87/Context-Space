@@ -267,7 +267,7 @@ describe('buildContextContent', () => {
       const guidance = content.split('\n').find((line) => line.includes('./.contextspace/bin/ctxspace'));
 
       expect(guidance).toContain('.\\.contextspace\\bin\\ctxspace.cmd');
-      expect(guidance).toContain('If it is missing, or says its program is missing, use `ctxspace` from PATH.');
+      expect(guidance).toContain('If missing, use `ctxspace` from PATH.');
     });
 
     it('steers knowledge capture toward facts not recoverable from code', async () => {
