@@ -55,6 +55,9 @@ jobs:
       - name: Verify native terminal with the backend runtime
         run: node dist/terminal/smoke.js
 
+      - name: Check what a start loads
+        run: npm run check:startup
+
       - name: Validate development skills and documented commands
         run: npm run check:skills
 
