@@ -195,7 +195,7 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
   // An archived workspace shows only its record; deep links elsewhere land on its overview. With no section in the
   // address, it opens on that record rather than on the plan, where an active workspace opens.
   const archived = Boolean(selected?.archivedAt);
-  const { pathname } = useLocation();
+  const { pathname, state: routeState, key: routeKey } = useLocation();
   const bareAddress = parseWorkspacePath(pathname) !== null && !/^\/workspaces\/[^/]+\/[^/]+/.test(pathname);
   const subTab = archived && bareAddress ? 'overview' : visibleSection(requestedSubTab, archived);
   const [restoring, setRestoring] = useState(false);
@@ -1051,6 +1051,7 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
                 <WorkspaceSummary
                   key={selected.branchName}
                   workspace={selected}
+                  settingsRequest={routeState?.workspaceSettings ? routeKey : undefined}
                   changes={summaryChanges}
                   verification={summaryVerification}
                   repositories={repositoryQuery}
@@ -1074,7 +1075,7 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
                     }}
                   />}
                   settings={<>
-                        <details className="group/domain">
+                        <details key={routeKey} open={routeState?.workspaceSettings === 'brief'} className="group/domain">
                           <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-xs font-semibold text-foreground [&::-webkit-details-marker]:hidden">
                             <span>Domain context: <span className="font-normal text-muted-foreground">optional rules for this kind of work</span></span>
                             <ChevronDown aria-hidden="true" size={14} className="text-muted-foreground transition-transform group-open/domain:rotate-180" />

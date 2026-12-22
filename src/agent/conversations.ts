@@ -22,6 +22,7 @@ import {
   stripContextSpaceEnvelopes,
   writerModeId,
 } from './conversation-room-relay.js';
+import { waitingPrompts } from './conversation-types.js';
 import type {
   AgentMessageDispatchResult,
   ConversationEntry,
@@ -1282,6 +1283,16 @@ export class Conversations {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
     }
     return null;
+  }
+
+  /** Only live rooms can have actionable prompts. Never hydrate history for a menu poll. */
+  waitingRooms() {
+    const waiting = new Map<string, ReturnType<typeof waitingPrompts>>();
+    for (const [cwd, room] of this.rooms) {
+      const prompts = waitingPrompts(room.snapshot);
+      if (prompts.length) waiting.set(cwd, prompts);
+    }
+    return waiting;
   }
 
   get(cwd: string): ConversationSnapshot | null {

@@ -465,7 +465,7 @@ test.describe('Board, areas', () => {
     await routeBoard(page);
     const viewports = [
       { width: 1440, height: 972 },
-      { width: 820, height: 972 },
+      { width: 820, height: 1009 }, // the workspace shortcuts bar takes 37 px on a narrow screen
     ];
 
     // 1 area (single checkpoint, no loose steps or decisions)
@@ -975,8 +975,8 @@ test.describe('Board, a quiet frame and a readable overview', () => {
   });
 
   test('folds the finished Areas into one last row when even the rows do not fit, and opens them on a press', async ({ page }) => {
-    // The height the Board had above the old 57 px bottom bar (756 px); the Assignment card takes 36 px.
-    await page.setViewportSize({ width: 390, height: 699 });
+    // The height the Board had above the old 57 px bottom bar (756 px); the Assignment card takes 36 px and the workspace shortcuts bar 37 px.
+    await page.setViewportSize({ width: 390, height: 736 });
     await routeAreas(page, { count: 25, done: 16 });
     await routeWork(page, [], workspace.description);
     await page.goto('/#/workspaces/demo/board');
