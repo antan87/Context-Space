@@ -648,6 +648,23 @@ describe('ConversationRoom lifecycle, relay, baton, and persistence', () => {
     expect(conversations.get(cwd)?.queuePaused).toBe(true);
   });
 
+  it('tells an agent that was not asked where the files in a message are, even one without words', () => {
+    const file = { id: 'a'.repeat(32), name: 'shot.png', size: 9, picture: 'image/png' as const };
+    const entries = [
+      { kind: 'user' as const, text: 'Look at this', files: [file] },
+      { kind: 'user' as const, text: '', files: [file] },
+    ];
+    const meta = [
+      { entryId: 'e1', authorLabel: 'You', createdAt: 1 },
+      { entryId: 'e2', authorLabel: 'You', createdAt: 2 },
+    ];
+    const { note, batchEntryIds } = buildRoomDeltaNote(entries, meta, new Set(), 'p2', 'current');
+    const files = `(files: .contextspace/chat-files/${file.id}/shot.png)`;
+    expect(note).toContain(`[You]: Look at this ${files}`);
+    expect(note).toContain(`[You]: ${files}`);
+    expect(batchEntryIds).toEqual(['e1', 'e2']);
+  });
+
   it('sanitizes reserved alias "all", persists queue/reconnect state, and falls back to legacy record when room JSON is malformed', async () => {
     const roomId = conversations.start(cwd, 'claude', null);
     await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));

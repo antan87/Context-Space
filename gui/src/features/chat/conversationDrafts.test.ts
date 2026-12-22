@@ -89,3 +89,17 @@ it('matches a saved ID even after a rename, and keeps drafts for other IDs with 
   });
   expect(restartConversationDraft(previous, 'fresh', { ...claude, agentId: 'fourth' }, 'old')).toBe(previous);
 });
+
+it('keeps files with a draft through edits, moves and an empty message box', async () => {
+  const { changeConversationDraft, moveConversationDraft, restartConversationDraft } = await import('./conversationDrafts.js');
+  const [shot, notes] = [{ id: 'a', name: 'shot.png', size: 1 }, { id: 'b', name: 'notes.txt', size: 1 }];
+  let drafts: ConversationDrafts = changeConversationDraft({}, 'unassigned', {}, { files: [shot] });
+  expect(drafts).toEqual({ unassigned: { text: '', files: [shot] } });
+  drafts = changeConversationDraft(changeConversationDraft(drafts, 'unassigned', {}, { text: 'Look' }), 'unassigned', {}, { text: '' });
+  expect(drafts.unassigned.files).toEqual([shot]);
+  drafts = restartConversationDraft(drafts, 'c1', claude);
+  expect(drafts).toEqual({ c1: { text: '', files: [shot], ...claude } });
+  drafts = moveConversationDraft({ ...drafts, old: { text: 'Earlier', files: [shot, notes] } }, 'old', 'c1', claude);
+  expect(drafts).toEqual({ c1: { text: 'Earlier', files: [shot, notes], ...claude } });
+  expect(changeConversationDraft(drafts, 'c1', claude, { text: '', files: [] })).toEqual({});
+});

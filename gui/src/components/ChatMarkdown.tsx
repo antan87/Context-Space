@@ -45,6 +45,8 @@ interface ChatMarkdownProps {
   document?: boolean;
   /** Pictures from the web stay text, so opening the text makes no request outside the app (an answer from explain/ on the Board). */
   localImagesOnly?: boolean;
+  /** On a card: show pictures from the workspace instead of naming them. Pictures from the web stay named. */
+  localPictures?: boolean;
   content: string;
   links?: MarkdownDocumentLinks;
   /**
@@ -140,6 +142,7 @@ interface MarkdownRenderConfig {
   scrollToAnchor: (id: string) => void;
   document?: boolean;
   localImagesOnly?: boolean;
+  localPictures?: boolean;
   renderAfterParagraph?: (hrefs: string[]) => React.ReactNode;
 }
 
@@ -196,11 +199,12 @@ function MarkdownAnchor({ node: _node, href, children, className, ...props }: Re
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 function MarkdownImage({ node: _node, src, alt, className, ...props }: React.ComponentProps<'img'> & { node?: unknown }) {
-  const { links, onCard, localImagesOnly } = useContext(MarkdownRenderContext);
+  const { links, onCard, localImagesOnly, localPictures } = useContext(MarkdownRenderContext);
+  const [failed, setFailed] = useState<string>();
   const insideLink = useContext(MarkdownInLinkContext);
-  if (onCard) return <>{`[image${alt ? `: ${alt}` : ''}]`}</>;
+  if (onCard && (!localPictures || failed === src)) return <>{`[image${alt ? `: ${alt}` : ''}]`}</>;
   const target = classifyMarkdownLink(typeof src === 'string' ? src : undefined, links && { ...links, resolveReferences: false });
-  if (target.kind === 'external' && localImagesOnly) return <>{`[image${alt ? `: ${alt}` : ''}]`}</>;
+  if (target.kind === 'external' && (localImagesOnly || onCard)) return <>{`[image${alt ? `: ${alt}` : ''}]`}</>;
   if (target.kind === 'external' && !target.href.startsWith('mailto:')) return <img {...props} className={className} src={target.href} alt={alt ?? ''} />;
   if (target.kind === 'workspace-file' && links) {
     const fileUrl = links.fileUrl(target.path);
@@ -218,7 +222,8 @@ function MarkdownImage({ node: _node, src, alt, className, ...props }: React.Com
           links.onOpenFile(target.path, undefined, event.currentTarget);
         }}
       >
-        <img {...props} className={cn(className, '!my-0 max-w-full rounded')} src={fileUrl} alt={alt ?? ''} />
+        <img {...props} className={cn(className, '!my-0 max-w-full rounded', onCard && 'max-h-60 min-h-6 min-w-6 border border-border object-contain')} src={fileUrl} alt={alt ?? ''}
+          onError={onCard ? () => setFailed(src) : undefined} />
       </button>
     );
   }
@@ -361,14 +366,14 @@ const MARKDOWN_COMPONENTS: Components = {
 
 const SOURCE_MARKDOWN_COMPONENTS: Components = { ...MARKDOWN_COMPONENTS, div: MarkdownSourceLayout };
 
-export const ChatMarkdown: React.FC<ChatMarkdownProps> = ({ content, links, onCard = false, cut = false, compact = false, renderSource, document = false, localImagesOnly = false, renderAfterParagraph }) => {
+export const ChatMarkdown: React.FC<ChatMarkdownProps> = ({ content, links, onCard = false, cut = false, compact = false, renderSource, document = false, localImagesOnly = false, localPictures = false, renderAfterParagraph }) => {
   const container = useRef<HTMLDivElement>(null);
   const scrollToAnchor = useCallback((id: string) => {
     container.current?.querySelector(`[id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'start' });
   }, []);
   const renderConfig = useMemo<MarkdownRenderConfig>(
-    () => ({ links, onCard, cut, compact, scrollToAnchor, renderSource, document, localImagesOnly, renderAfterParagraph }),
-    [links, onCard, cut, compact, scrollToAnchor, renderSource, document, localImagesOnly, renderAfterParagraph],
+    () => ({ links, onCard, cut, compact, scrollToAnchor, renderSource, document, localImagesOnly, localPictures, renderAfterParagraph }),
+    [links, onCard, cut, compact, scrollToAnchor, renderSource, document, localImagesOnly, localPictures, renderAfterParagraph],
   );
 
   const rehypePlugins = document ? (renderSource ? documentSourceLayoutPlugins : documentPlugins) : renderSource ? sourceLayoutPlugins : undefined;

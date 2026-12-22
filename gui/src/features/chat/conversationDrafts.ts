@@ -1,7 +1,10 @@
+import { joinFiles, type ConversationFile } from '../../../../src/agent/conversation-types.js';
 import { createDraftStore, MAX_DRAFT_LENGTH } from '../../lib/draftStorage.js';
 
 export interface ConversationDraft {
   text: string;
+  /** Already saved in the workspace; the draft only names them. */
+  files?: ConversationFile[];
   recipient?: string;
   agentId?: string;
 }
@@ -16,15 +19,28 @@ export const {
   drop: dropConversationDrafts,
 } = createDraftStore<ConversationDraft>('conversation');
 
+export const hasDraft = (draft: ConversationDraft | undefined): draft is ConversationDraft => Boolean(draft?.text || draft?.files?.length);
+
+/** Changes the words, the files or both, and keeps the rest. A draft left with neither is removed. */
+export function changeConversationDraft(
+  current: ConversationDrafts, key: string, agent: DraftAgent, change: { text?: string; files?: ConversationFile[] },
+): ConversationDrafts {
+  const text = change.text ?? current[key]?.text ?? '';
+  const files = change.files ?? current[key]?.files ?? [];
+  const next = { ...current };
+  if (text || files.length) next[key] = { text, ...(files.length ? { files } : {}), ...agent };
+  else delete next[key];
+  return next;
+}
+
 export function moveConversationDraft(
   current: ConversationDrafts, from: string, to: string, agent: DraftAgent,
 ): ConversationDrafts {
   const saved = current[from];
-  if (!saved?.text || from === to) return current;
-  const previous = current[to]?.text;
-  const text = previous ? `${previous}\n\n${saved.text}` : saved.text;
+  if (!hasDraft(saved) || from === to) return current;
+  const text = [current[to]?.text, saved.text].filter(Boolean).join('\n\n');
   if (text.length > MAX_DRAFT_LENGTH) return current;
-  const next = { ...current, [to]: { text, ...agent } };
+  const next = changeConversationDraft(current, to, agent, { text, files: joinFiles(current[to]?.files, saved.files) });
   delete next[from];
   return next;
 }
@@ -33,8 +49,8 @@ export function moveConversationDraft(
 export function restartConversationDraft(
   current: ConversationDrafts, to: string, agent: Required<DraftAgent>, previousId?: string,
 ): ConversationDrafts {
-  if (current.unassigned?.text) return moveConversationDraft(current, 'unassigned', to, agent);
-  if (current[to]?.text) return current;
+  if (hasDraft(current.unassigned)) return moveConversationDraft(current, 'unassigned', to, agent);
+  if (hasDraft(current[to])) return current;
   const previous = previousId && current[previousId];
   if (!previous || !previousId) return current;
   const sameAgent = previous.agentId === undefined

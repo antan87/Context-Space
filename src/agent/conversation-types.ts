@@ -199,8 +199,27 @@ export type ConversationEntry =
   | ConversationPermission
   | ConversationQuestion
   | ConversationSignIn
-  | { kind: 'user' | 'agent' | 'notice'; text: string }
+  | { kind: 'user' | 'agent' | 'notice'; text: string; files?: ConversationFile[] }
   | ConversationActivity;
+
+/** A file attached to a message, or a picture an agent sent. The bytes are in the workspace; see conversation-files.ts. */
+export interface ConversationFile {
+  /** The hash of the bytes. */
+  id: string;
+  name: string;
+  size: number;
+  /** The picture's type, for the kinds the chat shows; absent for every other file. */
+  picture?: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
+}
+
+export const MAX_CHAT_FILES = 10;
+export const MAX_CHAT_FILE_BYTES = 25 * 1024 * 1024;
+
+/** Both lists, each file once. A later one never replaces an earlier one. */
+export function joinFiles(first: readonly ConversationFile[] = [], second: readonly ConversationFile[] = []): ConversationFile[] {
+  const seen = new Set<string>();
+  return [...first, ...second].filter(({ id }) => !seen.has(id) && seen.add(id));
+}
 
 /** One tool call. `tool` is the ACP tool kind (read, edit, search, execute, fetch, think, …) when the agent sent one. */
 export interface ConversationActivity {
@@ -210,6 +229,8 @@ export interface ConversationActivity {
   status: 'pending' | 'in_progress' | 'completed' | 'failed' | 'stopped';
   paths: string[];
   tool?: string;
+  /** Pictures the tool made, such as a screenshot or a generated image. */
+  files?: ConversationFile[];
 }
 
 export interface ConversationModel {
@@ -426,6 +447,7 @@ export interface ConversationMcpProblem {
 export interface ConversationQueued {
   id: string;
   text: string;
+  files?: ConversationFile[];
   targetParticipantIds?: string[];
   turnMode?: RoomTurnMode;
 }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { CornerDownLeft, Pencil, Play, SendHorizontal, Trash2 } from 'lucide-react';
+import { CornerDownLeft, Paperclip, Pencil, Play, SendHorizontal, Trash2 } from 'lucide-react';
 import type { ConversationQueued } from '../../../../src/agent/conversation-types.js';
 import { Button, Composer, IconButton } from '../../design/index.js';
 
@@ -16,7 +16,7 @@ interface Props {
   disabled: boolean;
   act: (body: Record<string, unknown>, after?: () => void) => void;
   /** Puts a message that can no longer be sent back into the message box; again only checks it is saved. */
-  keep: (text: string, again: boolean) => 'saved' | 'unsaved' | 'refused';
+  keep: (item: ConversationQueued, again: boolean) => 'saved' | 'unsaved' | 'refused';
 }
 
 /**
@@ -79,13 +79,20 @@ export function QueuedMessages({ queue, paused, hold, working, workingNames, end
                   onChange={setRevision} className="min-h-12 resize-none text-sm" />
                 <div className="flex justify-end gap-1">
                   <Button type="button" size="sm" variant="ghost" onClick={release}>Cancel</Button>
-                  <Button type="button" size="sm" disabled={disabled || !revision.trim()}
+                  <Button type="button" size="sm" disabled={disabled || !(revision.trim() || item.files?.length)}
                     onClick={() => act({ action: 'queue-edit', queuedId: item.id, text: revision.trim() }, () => setEditing(null))}>Save</Button>
                 </div>
               </div>
             ) : (
               <div className="flex flex-wrap items-start gap-1">
-                <span className="min-w-0 flex-[1_1_11em] whitespace-pre-wrap break-words">{item.text}</span>
+                <span className="min-w-0 flex-[1_1_11em] whitespace-pre-wrap break-words">{item.text}
+                  {item.files && (
+                    <span className={`flex items-start gap-1 text-xs text-muted-foreground ${item.text ? 'mt-0.5' : ''}`}>
+                      <Paperclip className="mt-0.5 size-3 shrink-0" aria-hidden />
+                      <span className="min-w-0 break-words"><span className="sr-only">Attached: </span>{item.files.map((file) => file.name).join(', ')}</span>
+                    </span>
+                  )}
+                </span>
                 {confirming === item.id ? (
                   <span className="flex basis-full flex-wrap items-center justify-end gap-1">
                     <strong className="mr-auto text-xs font-medium">
@@ -106,7 +113,7 @@ export function QueuedMessages({ queue, paused, hold, working, workingNames, end
                     <IconButton type="button" label="Back to the message box" icon={<CornerDownLeft aria-hidden />} disabled={disabled}
                       onClick={() => {
                         const again = kept.current.has(item.id);
-                        const result = keep(item.text, again);
+                        const result = keep(item, again);
                         if (result === 'refused') return;
                         kept.current.add(item.id);
                         // The queued copy goes only once the message box is saved.

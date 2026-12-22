@@ -1,4 +1,9 @@
-import type { ConversationSnapshot } from '../../../../src/agent/conversation-types.js';
+import type { ConversationEntry, ConversationSnapshot } from '../../../../src/agent/conversation-types.js';
+
+/** What a first message is about: its words, or the name of its file when it has none. */
+export function messageTopic(entry: ConversationEntry | undefined): string | undefined {
+  return entry?.kind === 'user' ? entry.text.trim() || entry.files?.[0]?.name || '' : undefined;
+}
 
 export interface ConversationViewState {
   snapshot: ConversationSnapshot | null;

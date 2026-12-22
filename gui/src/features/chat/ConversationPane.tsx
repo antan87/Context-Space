@@ -1,19 +1,22 @@
-import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type FormEvent } from 'react';
 import { ArrowDown, ArrowRight, ArrowUp, BookOpen, Clock, Columns2, Ellipsis, ListOrdered, MessagesSquare, Square, Terminal } from 'lucide-react';
 
 import { parseMentionTargets } from '../../../../src/agent/conversation-mentions.js';
 import {
   FULL_ACCESS_MODES,
   isWaitingForPerson,
+  joinFiles,
   type ConversationCommand,
+  type ConversationFile,
   type ConversationModel,
+  type ConversationQueued,
   type RoomAgentRole,
   type RoomAgentTalkMode,
   type RoomContextScope,
   type RoomParticipantSnapshot,
   type RoomTurnMode,
 } from '../../../../src/agent/conversation-types.js';
-import { ChatMarkdown } from '../../components/ChatMarkdown.js';
+import { ChatMarkdown, type MarkdownDocumentLinks } from '../../components/ChatMarkdown.js';
 import { DraftRecovery } from '../../components/DraftRecovery.js';
 import { HarnessIcon } from '../../components/icons/HarnessIcon.js';
 import {
@@ -52,15 +55,22 @@ import { HARNESS_DRAG_TYPE, HarnessStackLauncher } from './HarnessStackLauncher.
 import { McpServers } from './McpServers.js';
 import { MemoryLimitsPopover } from './MemoryLimitsPopover.js';
 import { SubagentHelpersBar, SubagentTraceDialog } from './SubagentHelpersBar.js';
-import { conversationDraftState, moveConversationDraft, restartConversationDraft, subscribeToDrafts, updateConversationDrafts } from './conversationDrafts.js';
+import { documentFileUrl } from '../board/boardActions.js';
+import { AttachButton, AttachedFiles, MadeFiles, MessageFiles } from './MessageFiles.js';
+import { droppedFiles, madeFiles, pastedFiles, useFileUploads } from './chatFiles.js';
+import { changeConversationDraft, conversationDraftState, hasDraft, moveConversationDraft, restartConversationDraft, subscribeToDrafts, updateConversationDrafts } from './conversationDrafts.js';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { conversationPath, useConversationView } from './useConversationView.js';
-import { conversationAvailability, conversationTitle } from './conversationViewState.js';
+import { conversationAvailability, conversationTitle, messageTopic } from './conversationViewState.js';
 import { useConversationAgents } from './useConversationAgents.js';
 import { QueuedMessages } from './QueuedMessages.js';
 import { groupWork } from './chatWork.js';
 import { WorkRun } from './WorkRun.js';
 import { AgentWorking } from './AgentWorking.js';
+
+const NO_FILES: ConversationFile[] = [];
+const sameFiles = (a: readonly ConversationFile[], b: readonly ConversationFile[]) =>
+  a.length === b.length && a.every((file, index) => file.id === b[index]?.id);
 
 class ConversationActionError extends Error {
   field?: string;
@@ -150,6 +160,11 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
   const messages = useRef<HTMLDivElement>(null);
   const pane = useRef<HTMLElement>(null);
   const follow = useRef(true);
+  const lastTop = useRef(0);
+  const showNewest = useCallback((box: HTMLElement) => {
+    box.scrollTop = box.scrollHeight;
+    lastTop.current = box.scrollTop;
+  }, []);
   const composer = useRef<HTMLTextAreaElement>(null);
   const replyRef = useRef<((target: string) => void) | null>(null);
   const openFile = useOpenFileReference(workspace.branchName, workspace.workspacePath, workspace.repos);
@@ -190,6 +205,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
   const queuedRequest = useRef<{
     conversationId: string | null;
     text: string;
+    files: ConversationFile[];
     id: string;
     targetParticipantIds?: string[];
     turnMode?: RoomTurnMode;
@@ -399,7 +415,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
     && (!snapshot?.resume || snapshot.entries.some((entry) => entry.kind === 'user' || entry.kind === 'agent')));
   const focusedCommands = focusedParticipant ? (focusedParticipant.commands ?? null) : (snapshot?.commands ?? null);
   const focusedMcpProblems = focusedParticipant ? focusedParticipant.mcpProblems : snapshot?.mcpProblems;
-  const title = snapshot ? conversationTitle(firstMessage?.kind === 'user' ? firstMessage.text : undefined, name, roomEnded) : 'Conversation';
+  const title = snapshot ? conversationTitle(messageTopic(firstMessage), name, roomEnded) : 'Conversation';
   const draftInputId = useId();
   const draftHintId = useId();
   const agentDetailsId = useId();
@@ -411,6 +427,17 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
   const draftAgentId = draftKey === 'unassigned' ? undefined : snapshot?.agent;
   const draftRecipient = draftAgentId ? name : undefined;
   const draft = drafts[draftKey]?.text ?? '';
+  const draftFiles = drafts[draftKey]?.files ?? NO_FILES;
+  const draftAgent = { agentId: draftAgentId, recipient: draftRecipient };
+  const { uploads, add: uploadFiles } = useFileUploads(workspace.branchName, (key, file) => {
+    // The person may have moved on meanwhile: the file stays with the message it was added to.
+    updateConversationDrafts(workspaceKey, (current) => changeConversationDraft(current, key,
+      current[key] ? { agentId: current[key].agentId, recipient: current[key].recipient } : key === draftKey ? draftAgent : {},
+      { files: joinFiles(current[key]?.files, [file]) }));
+  }, setError);
+  const draftUploads = uploads.filter((upload) => upload.draftKey === draftKey);
+  const hasMessage = Boolean(draft.trim() || draftFiles.length) && draftUploads.length === 0;
+  const canAttach = known && !archived && connection === 'open' && (selecting || (snapshot !== null && !roomEnded));
   const parsedDraftMentions = participants.length > 0
     ? parseMentionTargets(draft, orderedParticipants)
     : { explicitAll: false, participantIds: [] as string[] };
@@ -437,12 +464,13 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
   );
   const pickerSession = selecting ? `${workspaceKey}:${snapshot?.id ?? 'none'}` : null;
   const [waitingQuestionSession, setWaitingQuestionSession] = useState<string | null>(null);
-  if (pickerSession && (draft || incomingDraft) && waitingQuestionSession !== pickerSession) {
+  const drafted = Boolean(draft || draftFiles.length || draftUploads.length);
+  if (pickerSession && (drafted || incomingDraft) && waitingQuestionSession !== pickerSession) {
     setWaitingQuestionSession(pickerSession);
-  } else if (waitingQuestionSession !== null && (!pickerSession || (!active && !draft && !incomingDraft))) {
+  } else if (waitingQuestionSession !== null && (!pickerSession || (!active && !drafted && !incomingDraft))) {
     setWaitingQuestionSession(null);
   }
-  const showWaitingQuestion = Boolean(draft || incomingDraft || (pickerSession && waitingQuestionSession === pickerSession));
+  const showWaitingQuestion = Boolean(drafted || incomingDraft || (pickerSession && waitingQuestionSession === pickerSession));
 
   const fillPrompt = (text: string) => {
     const data = toPromptText(text);
@@ -455,7 +483,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
         tooLong = true;
         return current;
       }
-      return { ...current, [draftKey]: { text: nextText, agentId: draftAgentId, recipient: draftRecipient } };
+      return changeConversationDraft(current, draftKey, { agentId: draftAgentId, recipient: draftRecipient }, { text: nextText });
     });
     if (tooLong) {
       setError(DRAFT_LENGTH_MESSAGE);
@@ -500,6 +528,15 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
     });
   }, [convKey]);
 
+  // Files and pictures in a reply: the agent names them by path, from the workspace folder.
+  const fileLinks = useMemo<MarkdownDocumentLinks>(() => ({
+    workspaceRoot: workspace.workspacePath,
+    resolveReferences: true,
+    fileUrl: (file) => documentFileUrl(workspace.branchName, file),
+    onOpenFile: (file, line) => { void openFile({ path: file, line }); },
+  }), [workspace.workspacePath, workspace.branchName, openFile]);
+  const filesMade = useMemo(() => madeFiles(snapshot?.entries ?? [], workspace.workspacePath), [snapshot?.entries, workspace.workspacePath]);
+
   const renderPrCards = useCallback((hrefs: string[]) => {
     if (hrefs.length === 0 || workspacePrs.length === 0) return null;
     const matched: WorkspacePullRequestLink[] = [];
@@ -532,29 +569,45 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
    * 'saved' only once the box is saved, so the queued copy is removed only then; asked again, it
    * only checks the save.
    */
-  function keepQueued(text: string, again: boolean): 'saved' | 'unsaved' | 'refused' {
+  function keepQueued(item: ConversationQueued, again: boolean): 'saved' | 'unsaved' | 'refused' {
     if (again) return editDraft(draft) ? 'saved' : 'unsaved';
-    const next = draft ? `${draft}\n\n${text}` : text;
+    const next = [draft, item.text].filter(Boolean).join('\n\n');
     if (next.length > MAX_DRAFT_LENGTH) {
       setError(DRAFT_LENGTH_MESSAGE);
       return 'refused';
     }
-    return editDraft(next) ? 'saved' : 'unsaved';
+    return editDraft(next, joinFiles(draftFiles, item.files)) ? 'saved' : 'unsaved';
   }
 
   /** False when the text is too long or could not be saved. */
-  function editDraft(text: string): boolean {
+  function editDraft(text: string, files?: ConversationFile[]): boolean {
     if (text.length > MAX_DRAFT_LENGTH) {
       setError(DRAFT_LENGTH_MESSAGE);
       return false;
     }
     if (error === DRAFT_LENGTH_MESSAGE) setError('');
-    return updateConversationDrafts(workspaceKey, (current) => {
-      const next = { ...current };
-      if (text) next[draftKey] = { text, agentId: draftAgentId, recipient: draftRecipient };
-      else delete next[draftKey];
-      return next;
-    });
+    return updateConversationDrafts(workspaceKey, (current) =>
+      changeConversationDraft(current, draftKey, draftAgent, { text, ...(files ? { files } : {}) }));
+  }
+
+  function attach(files: File[]) {
+    if (!files.length || !canAttach) return;
+    setError('');
+    uploadFiles(files, draftKey, draftFiles.length);
+    composer.current?.focus({ preventScroll: true });
+  }
+
+  function pasteFiles(event: ClipboardEvent<HTMLTextAreaElement>) {
+    const files = pastedFiles(event.clipboardData);
+    if (!files.length) return;
+    event.preventDefault();
+    attach(files);
+  }
+
+  function detach(file: ConversationFile) {
+    updateConversationDrafts(workspaceKey, (current) => changeConversationDraft(current, draftKey, draftAgent,
+      { files: (current[draftKey]?.files ?? []).filter(({ id }) => id !== file.id) }));
+    composer.current?.focus({ preventScroll: true });
   }
 
   useEffect(() => {
@@ -568,14 +621,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
         tooLong = true;
         return current;
       }
-      return {
-        ...current,
-        [draftKey]: {
-          text,
-          agentId: draftAgentId,
-          recipient: draftRecipient,
-        },
-      };
+      return changeConversationDraft(current, draftKey, { agentId: draftAgentId, recipient: draftRecipient }, { text });
     });
     if (tooLong) setError(DRAFT_LENGTH_MESSAGE);
     onDraftSeen(incomingDraft.id, persisted && !tooLong);
@@ -625,8 +671,8 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
   }
 
   useLayoutEffect(() => {
-    if (active && messages.current && follow.current) messages.current.scrollTop = messages.current.scrollHeight;
-  }, [active, snapshot]);
+    if (active && messages.current && follow.current) showNewest(messages.current);
+  }, [active, snapshot, showNewest]);
 
   // The list shrinks when the message box grows (a queued message, its editor, Send now's question): keep the
   // newest line in view if it was. Content that grows inside the list, like an opened run of work, does not move it.
@@ -634,11 +680,11 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
     const box = messages.current;
     if (!active || selecting || !box || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(() => {
-      if (follow.current) box.scrollTop = box.scrollHeight;
+      if (follow.current) showNewest(box);
     });
     observer.observe(box);
     return () => observer.disconnect();
-  }, [active, selecting]);
+  }, [active, selecting, showNewest]);
 
   useLayoutEffect(() => {
     if (!active || !selecting || document.activeElement !== pane.current) return;
@@ -825,6 +871,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
   function send(event: FormEvent) {
     event.preventDefault();
     const text = draft;
+    const files = draftFiles;
     const parsed = participants.length > 0
       ? parseMentionTargets(text, orderedParticipants)
       : { explicitAll: false, participantIds: [] as string[] };
@@ -849,15 +896,18 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
     const retryQueued = queuedRequest.current !== null
       && queuedRequest.current.conversationId === snapshotId
       && queuedRequest.current.text === text
+      && sameFiles(queuedRequest.current.files, files)
       && connection === 'open'
       && !roomEnded;
-    if (!pending && text.trim() && ((!roomCanSend && canQueue) || retryQueued)) {
+    if (!pending && hasMessage && ((!roomCanSend && canQueue) || retryQueued)) {
       const sent = drafts[draftKey];
       // A retry of the same words in the same room keeps its ID and targets, so the queue never duplicates or drops routing.
-      if (queuedRequest.current?.conversationId !== snapshotId || queuedRequest.current?.text !== text) {
+      if (queuedRequest.current?.conversationId !== snapshotId || queuedRequest.current?.text !== text
+        || !sameFiles(queuedRequest.current.files, files)) {
         queuedRequest.current = {
           conversationId: snapshotId,
           text,
+          files,
           id: crypto.randomUUID(),
           ...(computedTargets.targetParticipantIds ? { targetParticipantIds: computedTargets.targetParticipantIds } : {}),
           ...(computedTargets.turnMode ? { turnMode: computedTargets.turnMode } : {}),
@@ -868,6 +918,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
         action: 'queue',
         queuedId: pendingQueue.id,
         text,
+        ...(files.length ? { files } : {}),
         ...(pendingQueue.targetParticipantIds ? { targetParticipantIds: pendingQueue.targetParticipantIds } : {}),
         ...(pendingQueue.turnMode ? { turnMode: pendingQueue.turnMode } : {}),
       }, () => {
@@ -876,13 +927,14 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
       });
       return;
     }
-    if (!roomCanSend || pending || !text.trim() || isEmptyParticipants) return;
+    if (!roomCanSend || pending || !hasMessage || isEmptyParticipants) return;
     const sent = drafts[draftKey];
     const target = focusedParticipant?.agent ?? snapshot?.agent;
     follow.current = true;
     void act({
       action: 'send',
       text,
+      ...(files.length ? { files } : {}),
       ...computedTargets,
     }, () => {
       if (target) replyRef.current?.(target);
@@ -929,32 +981,30 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
       setError(DRAFT_LENGTH_MESSAGE);
       return;
     }
-    const agent = { agentId: draftAgentId, recipient: draftRecipient };
     if (source === workspaceKey) {
-      updateConversationDrafts(workspaceKey, (current) => moveConversationDraft(current, id, draftKey, agent));
+      updateConversationDrafts(workspaceKey, (current) => moveConversationDraft(current, id, draftKey, draftAgent));
       return;
     }
     const original = legacy.drafts[id];
-    const persisted = updateConversationDrafts(workspaceKey, (current) => ({
-      ...current,
-      [draftKey]: { text: current[draftKey]?.text ? `${current[draftKey].text}\n\n${text}` : text, ...agent },
-    }));
+    const persisted = updateConversationDrafts(workspaceKey, (current) => changeConversationDraft(current, draftKey, draftAgent,
+      { text: current[draftKey]?.text ? `${current[draftKey].text}\n\n${text}` : text }));
     if (persisted) updateConversationDrafts(source, (current) => withoutDraft(current, id, original));
   }
   const recoverableDrafts = [
     ...Object.entries(drafts).filter(([id]) => !isDraftRecovery(id) && (id !== draftKey || roomEnded))
       .map(([id, value]) => ({ source: workspaceKey, id, ...value })),
     ...Object.entries(legacy.drafts).map(([id, value]) => ({ source: legacyKey, id, ...value })),
-  ].map(({ source, id, text, recipient }) => (
+  ].map(({ source, id, text, files, recipient }) => (
     <details key={JSON.stringify([source, id])} className="rounded-card border border-border px-3 py-2 text-sm" open={roomEnded}>
       <summary>{recipient ? `Unsent draft for ${recipient}` : 'Unsent question'}{source === legacyKey ? ' (earlier workspace)' : ''}</summary>
       <p className="mt-2 whitespace-pre-wrap break-words">{text}</p>
+      {files && <p className="mt-1 break-words text-xs text-muted-foreground">Attached: {files.map((file) => file.name).join(', ')}</p>}
       {snapshot && !roomEnded && !selecting && <Button type="button" size="sm" variant="outline" onClick={() => recover(source, id, text)}>Use in this conversation</Button>}
     </details>
   ));
   const earlierMessages = Object.entries(drafts).filter(([id]) => isDraftRecovery(id)).map(([id, earlier]) => (
-    <DraftRecovery key={id} label="Your earlier unsent message" text={earlier.text}
-      restoreBlocked={draft ? 'Clear the message box to restore the earlier draft' : undefined}
+    <DraftRecovery key={id} label="Your earlier unsent message" text={[earlier.text, earlier.files && `Attached: ${earlier.files.map((file) => file.name).join(', ')}`].filter(Boolean).join('\n')}
+      restoreBlocked={hasDraft(drafts[draftKey]) ? 'Clear the message box to restore the earlier draft' : undefined}
       restore={() => updateConversationDrafts(workspaceKey, (current) =>
         current[draftKey] || current[id] !== earlier ? current
           : moveConversationDraft(current, id, draftKey, { agentId: draftAgentId, recipient: draftRecipient }))}
@@ -970,6 +1020,11 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
           event.preventDefault();
           event.dataTransfer.dropEffect = 'copy';
           if (!dropHover) setDropHover(true);
+        } else if (event.dataTransfer.types.includes('Files')) {
+          // Always taken, or the browser would leave the app and open the file.
+          event.preventDefault();
+          event.dataTransfer.dropEffect = canAttach ? 'copy' : 'none';
+          if (canAttach && !dropHover) setDropHover(true);
         }
       }}
       onDragLeave={(event) => {
@@ -977,6 +1032,13 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
       }}
       onDrop={(event) => {
         setDropHover(false);
+        if (event.dataTransfer.types.includes('Files')) {
+          event.preventDefault();
+          const { files, folder } = droppedFiles(event.dataTransfer);
+          attach(files);
+          if (folder && canAttach) setError('Folders cannot be attached. Drop the files in it instead.');
+          return;
+        }
         const dropped = event.dataTransfer.getData(HARNESS_DRAG_TYPE);
         if (!dropped || !agents.data?.some((agent) => agent.id === dropped && agent.installed)) return;
         event.preventDefault();
@@ -1061,7 +1123,8 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                 <label htmlFor={draftInputId} className="block text-xs font-medium text-muted-foreground">Your question</label>
                 <Composer id={draftInputId} ref={composer} value={draft} onChange={editDraft}
                   data-conversation-composer="" aria-label="Draft for a new conversation" aria-describedby={draftHintId}
-                  placeholder="Your unsent question" rows={3} className="min-h-24" />
+                  placeholder="Your unsent question" rows={3} className="min-h-24" onPaste={pasteFiles} />
+                <AttachedFiles workspaceId={workspace.branchName} files={draftFiles} uploads={draftUploads} onRemove={detach} />
                 <p id={draftHintId} className="text-xs text-muted-foreground">
                   Pick an agent to start. Your question goes into the message box; nothing is sent yet.
                 </p>
@@ -1084,7 +1147,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                   <Button type="button" variant="outline" data-conversation-agent="" aria-label={`Start ${name} conversation`}
                     aria-describedby={`${agentDetailsId}-${id}`}
                     className={`h-auto min-h-12 w-full justify-start gap-3 rounded-card px-3 py-2 text-left shadow-none ${installed ? '' : 'disabled:opacity-100'}`}
-                    disabled={!installed || pending || connection !== 'open'}
+                    disabled={!installed || pending || draftUploads.length > 0 || connection !== 'open'}
                     onClick={() => void act({ action: 'start', agent: id, id: picker?.previous ?? null }, (result) => {
                       if (typeof result?.id === 'string') {
                         const conversationId = result.id;
@@ -1127,7 +1190,13 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
         <>
           <div ref={messages} onScroll={(event) => {
             const box = event.currentTarget;
-            follow.current = box.scrollHeight - box.clientHeight - box.scrollTop < 48;
+            // Only scrolling up stops following: a picture that grew before this event ran also leaves the end further away.
+            if (box.scrollHeight - box.clientHeight - box.scrollTop < 48) follow.current = true;
+            else if (box.scrollTop < lastTop.current) follow.current = false;
+            lastTop.current = box.scrollTop;
+          }} onLoadCapture={(event) => {
+            // A picture gets its height only once it has loaded, after the newest line was scrolled to.
+            if (follow.current) showNewest(event.currentTarget);
           }} className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
             <p className="sr-only" aria-live="polite" data-conversation-announcer="">{announcement}</p>
             <div className="mx-auto max-w-[72ch] space-y-4">
@@ -1166,6 +1235,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                     onOpenTrace={(sessionId) => setOpenSubagentState({ id: snapshotId, sessionId })}
                   />
                 ) : null;
+                const made = item.type === 'work' ? item.steps.flatMap((_, offset) => filesMade.get(item.index + offset) ?? []) : [];
                 if (item.type === 'work') return (
                   <Fragment key={item.key}>
                     <WorkRun steps={item.steps} arrive={isNew(item.index)} open={openRuns.has(`${snapshot.id}/${item.key}`)} onToggle={() => setOpenRuns((current) => {
@@ -1173,7 +1243,10 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                       const key = `${snapshot.id}/${item.key}`;
                       if (!next.delete(key)) next.add(key);
                       return next;
-                    })} />
+                    })}>
+                      <MessageFiles workspaceId={workspace.branchName} files={item.steps.reduce<ConversationFile[]>((all, step) => joinFiles(all, step.files), [])} />
+                      {made.length > 0 && <MadeFiles workspaceId={workspace.branchName} files={made} onOpen={(file) => void openFile({ path: file })} />}
+                    </WorkRun>
                     {helperNode}
                   </Fragment>
                 );
@@ -1285,8 +1358,9 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                       </div>
                     )}
                     {entry.kind === 'agent'
-                      ? <ChatMarkdown content={entry.text} onCard renderAfterParagraph={renderPrCards} />
-                      : <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{entry.text}</p>}
+                      ? <ChatMarkdown content={entry.text} links={fileLinks} onCard localPictures renderAfterParagraph={renderPrCards} />
+                      : entry.text.trim() && <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{entry.text}</p>}
+                    {entry.files && <MessageFiles workspaceId={workspace.branchName} files={entry.files} />}
                   </>
                 );
                 return (
@@ -1610,7 +1684,8 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                   </div>
                 )}
                 <div className="rounded-card border border-border bg-background px-2 py-1">
-                  <Composer ref={composer} value={draft} onChange={editDraft}
+                  <AttachedFiles workspaceId={workspace.branchName} files={draftFiles} uploads={draftUploads} onRemove={detach} />
+                  <Composer ref={composer} value={draft} onChange={editDraft} onPaste={pasteFiles}
                     data-conversation-composer="" aria-label="Message"
                     placeholder={isEmptyParticipants ? 'Bring in an agent to send a message' : targetAll && participants.length > 1 ? 'Write to all agents' : `Write to ${focusedLabel}`}
                     aria-describedby={connection === 'open' && snapshot?.status === 'working' ? workingStatusId : undefined}
@@ -1618,11 +1693,12 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                     onKeyDown={(event) => {
                       if (event.key !== 'Enter' || event.shiftKey || event.altKey || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
                       event.preventDefault();
-                      if (!(roomCanSend || canQueue) || pending || !draft.trim() || isEmptyParticipants) return;
+                      if (!(roomCanSend || canQueue) || pending || !hasMessage || isEmptyParticipants) return;
                       event.currentTarget.form?.requestSubmit();
                     }} />
                   <div className="flex flex-wrap items-center justify-end gap-1.5 pb-1">
                     <div className="mr-auto flex min-w-0 max-w-full flex-wrap items-center gap-1">
+                      <AttachButton disabled={!canAttach || isEmptyParticipants} onFiles={attach} />
                       {!isEmptyParticipants && (
                         <HarnessStackLauncher
                           agents={agents.data ?? []}
@@ -1731,7 +1807,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                         variant="outline"
                         label="Queue"
                         icon={<Clock className="size-3.5" aria-hidden="true" />}
-                        disabled={!canQueue || pending || !draft.trim()}
+                        disabled={!canQueue || pending || !hasMessage}
                       />
                     ) : (
                       <IconButton
@@ -1740,7 +1816,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                         variant="outline"
                         label="Send"
                         icon={<ArrowUp className="size-4" aria-hidden="true" />}
-                        disabled={!roomCanSend || pending || !draft.trim() || isEmptyParticipants}
+                        disabled={!roomCanSend || pending || !hasMessage || isEmptyParticipants}
                         className="border-primary bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
                       />
                     )}

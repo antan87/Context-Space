@@ -24,7 +24,7 @@ await mkdir(configHome, { recursive: true });
 await writeFile(join(configHome, 'config.json'), JSON.stringify({
   version: '1.0.0', devDir: root, workspacesDir: dirname(workspace), storageProvider: 'local',
 }));
-const workspaces = new Map(['demo', 'beta', 'gamma', 'picker', 'picker-draft', 'resume'].map((id) => [id, join(dirname(workspace), id)]));
+const workspaces = new Map(['demo', 'beta', 'gamma', 'picker', 'picker-draft', 'resume', 'files'].map((id) => [id, join(dirname(workspace), id)]));
 for (const [id, cwd] of workspaces) {
   await mkdir(cwd, { recursive: true });
   await writeFile(join(cwd, 'contextspace.json'), JSON.stringify({

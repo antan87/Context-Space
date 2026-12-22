@@ -5,6 +5,9 @@ import { dirname, join } from 'node:path';
 import type { AvailableCommand, SessionConfigOption } from '@agentclientprotocol/sdk/unstable';
 import { prepareConversationAdapter, type AcpCliAdapter, type AcpActivity, type AcpApprovalRequest, type AcpHistoryEntry, type AcpMcpStatus, type AcpQuestionRequest, type AcpSignInRequest, type AcpSubagentSnapshot } from './AcpCliAdapter.js';
 import { describeQuestion, formatQuestionAnswer, validateQuestionAnswer } from './describe-question.js';
+import {
+  conversationFilesNote, filesFromNote, isConversationFileList, readPromptPictures, saveAgentPicture,
+} from './conversation-files.js';
 import { classifyConversationCommands, readWorkspaceSkillDescriptions } from './conversation-commands.js';
 import {
   NOTE_END,
@@ -25,6 +28,7 @@ import {
 import type {
   AgentMessageDispatchResult,
   ConversationEntry,
+  ConversationFile,
   ConversationLimits,
   ConversationMcpProblem,
   ConversationModel,
@@ -46,6 +50,7 @@ import type {
   RoomParticipantSnapshot,
   RoomTurnMode,
 } from './conversation-types.js';
+import { joinFiles } from './conversation-types.js';
 import { CHAT_HARNESSES, isConversationAgent, reportsLimits, type ConversationAgent } from './acp/catalogue.js';
 import { isContextSpaceSessionServer } from './acp-mcp-config.js';
 import { MCP_ROOM_TOKEN_FILE_ENV, MCP_ROOM_URL_ENV } from '../core/constants.js';
@@ -86,6 +91,8 @@ export interface JoinParticipantOptions {
 export interface SendMessageOptions {
   targetParticipantIds?: string[];
   turnMode?: RoomTurnMode;
+  /** Files already saved in the workspace. */
+  files?: ConversationFile[];
 }
 
 interface ParticipantSession {
@@ -148,6 +155,7 @@ interface PendingTurnSequence {
   activeParticipantId: string | null;
   activeTurnId: string | null;
   text: string;
+  files?: ConversationFile[];
   remainingParticipantIds: string[];
   followDefaultOrder: boolean;
 }
@@ -262,6 +270,10 @@ export function openQuestionsNote(questions: readonly OpenQuestion[]): string {
   ].join('\n');
 }
 
+function filesOf(entry: ConversationEntry | undefined): ConversationFile[] | undefined {
+  return entry?.kind === 'activity' ? entry.files : undefined;
+}
+
 /**
  * A replayed message shows as the person wrote it. Every note in the app's own envelope is cut, also one still
  * arriving at the end, and also when the agent replays two turns as one; a bare tag the person typed stays.
@@ -323,7 +335,7 @@ function isValidPersistedEntry(entry: unknown): entry is ConversationEntry {
   const candidate = entry as Record<string, unknown>;
   const kind = candidate.kind;
   if (kind === 'user' || kind === 'agent' || kind === 'notice') {
-    return typeof candidate.text === 'string';
+    return typeof candidate.text === 'string' && (candidate.files === undefined || isConversationFileList(candidate.files));
   }
   if (kind === 'activity') {
     return typeof candidate.id === 'string'
@@ -2359,35 +2371,54 @@ export class Conversations {
         participant.modeName = name;
         notify();
       });
-      adapter.on('message', (text: string) => {
-        if (!participant.canReceive || participant.status !== 'working') return;
+      const agentMeta = () => ({
+        participantId: participant.id,
+        authorLabel: formatAuthorLabel(participant.alias, participant.role),
+        authorHarness: participant.agent,
+        ...(this.participantModelLabel(participant) ? { authorModelLabel: this.participantModelLabel(participant) } : {}),
+        authorRole: participant.role,
+      });
+      /** The reply this agent is writing, if it is still the last thing in the chat. */
+      const openReply = () => {
         const last = room.entries.at(-1);
         const lastMeta = room.entryMeta.at(-1);
-        if (last?.kind === 'agent' && lastMeta?.participantId === participant.id && lastMeta?.turnModeLabel !== 'agent-to-agent') {
-          last.text += text;
-        } else {
-          this.appendEntry(
-            room,
-            { kind: 'agent', text },
-            {
-              participantId: participant.id,
-              authorLabel: formatAuthorLabel(participant.alias, participant.role),
-              authorHarness: participant.agent,
-              ...(this.participantModelLabel(participant) ? { authorModelLabel: this.participantModelLabel(participant) } : {}),
-              authorRole: participant.role,
-            },
-          );
+        return last?.kind === 'agent' && lastMeta?.participantId === participant.id && lastMeta.turnModeLabel !== 'agent-to-agent' ? last : undefined;
+      };
+      const savePictures = (pictures: readonly string[]): ConversationFile[] => pictures.flatMap((data) => {
+        try {
+          return [saveAgentPicture(cwd, data)];
+        } catch (error) {
+          notice(`Could not show a picture from ${participant.alias}: ${error instanceof Error ? error.message : String(error)}`);
+          return [];
         }
+      });
+      adapter.on('message', (text: string) => {
+        if (!participant.canReceive || participant.status !== 'working') return;
+        const reply = openReply();
+        // Pictures are drawn after an entry's words, so words that follow one start a new entry and the order stays.
+        if (reply && !reply.files) reply.text += text;
+        else if (!reply || text.trim()) this.appendEntry(room, { kind: 'agent', text }, agentMeta());
+        notify();
+      });
+      adapter.on('picture', (data: string) => {
+        if (!participant.canReceive || participant.status !== 'working') return;
+        const files = savePictures([data]);
+        if (!files.length) return;
+        const reply = openReply();
+        if (reply) reply.files = joinFiles(reply.files, files);
+        else this.appendEntry(room, { kind: 'agent', text: '', files }, agentMeta());
         notify();
       });
       const activities = new Map<string, string>();
-      adapter.on('activity', ({ title, id, status, paths, kind }: AcpActivity) => {
+      adapter.on('activity', ({ title, id, status, paths, kind, pictures = [] }: AcpActivity) => {
         if (!participant.canReceive || participant.status !== 'working') return;
+        const saved = savePictures(pictures);
         const trackedEntryId = activities.get(id);
         const existingIndex = trackedEntryId
           ? room.entryMeta.findIndex((meta) => meta.entryId === trackedEntryId)
           : -1;
-        const entry: ConversationEntry = { kind: 'activity', id, title, status, paths, tool: kind };
+        const files = joinFiles(filesOf(room.entries[existingIndex]), saved);
+        const entry: ConversationEntry = { kind: 'activity', id, title, status, paths, tool: kind, ...(files.length ? { files } : {}) };
         if (existingIndex >= 0) {
           room.entries[existingIndex] = entry;
         } else {
@@ -2430,12 +2461,14 @@ export class Conversations {
       adapter.on('history', (entry: AcpHistoryEntry) => {
         if (ignoreReplayedHistory || !participant.canReceive || participant.status !== 'starting' || entry.role === 'thought') return;
         if (entry.role === 'activity') {
-          const { title, id, status, paths, kind } = entry.activity;
-          const nextEntry: ConversationEntry = { kind: 'activity', id, title, status, paths, tool: kind };
+          const { title, id, status, paths, kind, pictures = [] } = entry.activity;
+          const saved = savePictures(pictures);
           const trackedEntryId = replayed.get(id);
           const existingIndex = trackedEntryId
             ? room.entryMeta.findIndex((meta) => meta.entryId === trackedEntryId)
             : -1;
+          const files = joinFiles(filesOf(room.entries[existingIndex]), saved);
+          const nextEntry: ConversationEntry = { kind: 'activity', id, title, status, paths, tool: kind, ...(files.length ? { files } : {}) };
           if (existingIndex >= 0) {
             room.entries[existingIndex] = nextEntry;
           } else {
@@ -2452,18 +2485,24 @@ export class Conversations {
             replayed.set(id, meta.entryId);
           }
         } else {
+          const text = 'text' in entry ? entry.text : '';
+          const pictures = 'picture' in entry ? savePictures([entry.picture]) : [];
+          if ('picture' in entry && !pictures.length) {
+            notify();
+            return;
+          }
           const last = room.entries.at(-1);
           const lastMeta = room.entryMeta.at(-1);
-          const canMerge = last?.kind === entry.role
-            && (entry.role === 'user' ? lastMeta?.participantId === participant.id : lastMeta?.participantId === participant.id);
+          const canMerge = last?.kind === entry.role && lastMeta?.participantId === participant.id
+            && !(entry.role === 'agent' && last.files && text);
           let targetMeta: RoomEntryMeta;
           if (canMerge && lastMeta) {
-            last.text += entry.text;
+            last.text += text;
             targetMeta = lastMeta;
           } else {
             targetMeta = this.appendEntry(
               room,
-              { kind: entry.role, text: entry.text },
+              { kind: entry.role, text },
               {
                 participantId: participant.id,
                 authorLabel: entry.role === 'user' ? 'You' : formatAuthorLabel(participant.alias, participant.role),
@@ -2479,9 +2518,14 @@ export class Conversations {
           }
           const current = room.entries.at(-1);
           if (entry.role === 'user' && current?.kind === 'user') {
-            const raw = (canMerge ? replayedUser.get(targetMeta.entryId) ?? '' : '') + entry.text;
+            const raw = (canMerge ? replayedUser.get(targetMeta.entryId) ?? '' : '') + text;
             replayedUser.set(targetMeta.entryId, raw);
             current.text = withoutNotes(raw);
+            // The note names every attached file; the pictures also come back as blocks and are found by the same id.
+            const files = joinFiles(joinFiles(current.files, pictures), filesFromNote(cwd, raw));
+            if (files.length) current.files = files;
+          } else if (pictures.length && current?.kind === 'agent') {
+            current.files = joinFiles(current.files, pictures);
           }
         }
         notify();
@@ -2677,9 +2721,10 @@ export class Conversations {
       hopLimit: DEFAULT_A2A_HOP_LIMIT,
       paused: false,
     };
+    const files = options?.files?.length ? options.files : undefined;
     const userMeta = this.appendEntry(
       room,
-      { kind: 'user', text },
+      { kind: 'user', text, ...(files ? { files } : {}) },
       {
         authorLabel: 'You',
         ...(this.isMultiAgentRoom(room) || targets.length > 1 ? { targetLabel, turnModeLabel } : {}),
@@ -2687,10 +2732,10 @@ export class Conversations {
     );
 
     if (targets.length === 1) {
-      this.startParticipantTurn(cwd, room, targets[0]!, text, userMeta.entryId, undefined);
+      this.startParticipantTurn(cwd, room, targets[0]!, text, userMeta.entryId, undefined, undefined, files);
     } else if (turnMode === 'parallel') {
       for (const target of targets) {
-        this.startParticipantTurn(cwd, room, target, text, userMeta.entryId, undefined);
+        this.startParticipantTurn(cwd, room, target, text, userMeta.entryId, undefined, undefined, files);
       }
     } else {
       const [first, ...rest] = targets;
@@ -2703,11 +2748,12 @@ export class Conversations {
           activeParticipantId: first!.id,
           activeTurnId: null,
           text,
+          ...(files ? { files } : {}),
           remainingParticipantIds: rest.map((target) => target.id),
           followDefaultOrder,
         }
         : null;
-      this.startParticipantTurn(cwd, room, first!, text, userMeta.entryId, sequenceId);
+      this.startParticipantTurn(cwd, room, first!, text, userMeta.entryId, sequenceId, undefined, files);
     }
     this.publish(cwd);
   }
@@ -2761,6 +2807,7 @@ export class Conversations {
     userEntryId: string,
     sequenceId?: string,
     exchangeIdOverride?: string,
+    files: readonly ConversationFile[] = [],
   ): void {
     const adapter = participant.adapter!;
     participant.status = 'working';
@@ -2839,14 +2886,25 @@ export class Conversations {
       replyStart,
     };
 
+    // A command must stay one block of text, so its files are named inside it. A message without words is the note alone.
+    let words = text;
+    if (files.length) {
+      const filesNote = conversationFilesNote(cwd, files);
+      if (isSlash) words = `${text}\n\n${filesNote}`;
+      else if (text.trim()) notes.unshift(filesNote);
+      else words = filesNote;
+    }
+    const readPictures = !isSlash && files.some((file) => file.picture) ? () => readPromptPictures(cwd, files) : undefined;
+    const deliver = (extra: readonly string[]) => readPictures
+      ? adapter.send(words, extra, readPictures)
+      : adapter.send(words, extra.length ? extra : undefined);
     const sent = isSlash || !this.openQuestions
-      ? adapter.send(text, notes.length ? notes : undefined)
+      ? deliver(notes)
       : this.questionNote(cwd, participant).then(({ notes: questionNotes, ids }) => {
         if (participant.status !== 'working' || participant.turnId !== turnId) return;
         const reminded = participant.remindedQuestions ??= new Set();
         for (const id of ids) reminded.add(id);
-        const combined = [...notes, ...questionNotes];
-        return adapter.send(text, combined.length ? combined : undefined);
+        return deliver([...notes, ...questionNotes]);
       });
 
     participant.turn = sent.catch(() => {
@@ -2958,6 +3016,7 @@ export class Conversations {
         sequence.userEntryId,
         keepSequence ? sequence.sequenceId : undefined,
         sequence.exchangeId,
+        sequence.files,
       );
       this.publish(cwd);
       return;
@@ -3024,6 +3083,7 @@ export class Conversations {
     const dispatchOptions: SendMessageOptions = {
       ...(effectiveTargetIds?.length ? { targetParticipantIds: effectiveTargetIds } : {}),
       ...(next.turnMode ? { turnMode: next.turnMode } : {}),
+      ...(next.files ? { files: next.files } : {}),
     };
     room.queueAfterStopTurnIds.clear();
     try {
@@ -3089,6 +3149,7 @@ export class Conversations {
     room.queue.push({
       id: queuedId,
       text,
+      ...(options?.files?.length ? { files: options.files } : {}),
       ...(options?.targetParticipantIds?.length ? { targetParticipantIds: options.targetParticipantIds } : {}),
       ...(options?.turnMode ? { turnMode: options.turnMode } : {}),
     });
@@ -3107,6 +3168,7 @@ export class Conversations {
   editQueued(cwd: string, id: string, queuedId: string, text: string): void {
     const room = this.queueOf(cwd, id);
     const item = this.queuedItem(room, queuedId);
+    if (!text.trim() && !item.files) throw new ConversationError('Write a message first.', 400);
     const prevText = item.text;
     const prevHold = room.queueHold;
     const prevItemTargets = item.targetParticipantIds ? [...item.targetParticipantIds] : undefined;

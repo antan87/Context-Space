@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { CHAT_HARNESSES, type ConversationAgent } from './acp/catalogue.js';
+import { FILES_END, FILES_START, conversationFilePath } from './conversation-files.js';
 export { parseMentionTargets } from './conversation-mentions.js';
 import { isEditingMode } from './conversation-types.js';
 import { limitAttention, newestLimits, shortLimitName } from './usage-limits.js';
@@ -24,11 +25,12 @@ const ENVELOPES: readonly { start: string; end: string }[] = [
   { start: NOTE_START, end: NOTE_END },
   { start: ROOM_DELTA_START, end: ROOM_DELTA_END },
   { start: ROOM_ROSTER_START, end: ROOM_ROSTER_END },
+  { start: FILES_START, end: FILES_END },
 ];
 
 /** Escape envelope tag openings inside injected content so replay stripping never cuts at the wrong boundary. */
 export function escapeEnvelopeTags(text: string): string {
-  return text.replace(/<(\/?)contextspace-(note|room-delta|room-roster)/gi, '‹$1contextspace-$2');
+  return text.replace(/<(\/?)contextspace-(note|room-delta|room-roster|files)/gi, '‹$1contextspace-$2');
 }
 
 /**
@@ -104,7 +106,8 @@ export function buildRoomDeltaNote(
       || (typeof includeSelfHistory === 'number' && i < includeSelfHistory);
     if (isSelf && !selfEligible) continue;
     if (entry.kind === 'agent' && meta.participantId && streamingParticipantIds?.has(meta.participantId)) continue;
-    const text = escapeEnvelopeTags(entry.text).trim();
+    const files = entry.files?.length ? `(files: ${entry.files.map(conversationFilePath).join(', ')})` : '';
+    const text = [escapeEnvelopeTags(entry.text).trim(), files].filter(Boolean).join(' ');
     if (!text) continue;
     const speaker = entry.kind === 'user' ? 'You' : escapeEnvelopeTags(meta.authorLabel);
     collected.push({ entryId: meta.entryId, line: `[${isSelf ? `${speaker} (earlier)` : speaker}]: ${text}` });
