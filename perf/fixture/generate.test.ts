@@ -57,6 +57,10 @@ describe('perf fixture generator', () => {
 
     expect(config.workspacesDir.startsWith(manifest.home)).toBe(true);
     expect(config.devDir.startsWith(manifest.home)).toBe(true);
+    for (const id of ['perf-ws-000', 'perf-ws-001']) {
+      const plan = await fs.readFile(path.join(config.workspacesDir, id, 'PLAN.md'), 'utf8');
+      expect(plan).toContain(`- [ ] Review ${id}\n`);
+    }
     const workspaceManifest = JSON.parse(
       await fs.readFile(path.join(config.workspacesDir, 'perf-ws-000', 'contextspace.json'), 'utf8'),
     );

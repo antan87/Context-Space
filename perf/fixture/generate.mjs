@@ -19,7 +19,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const GENERATOR_VERSION = 1;
+export const GENERATOR_VERSION = 2;
 
 /**
  * Dataset tiers (design review v2 §5). Sizes are targets: rollout sizes are
@@ -315,6 +315,7 @@ export async function generateFixture({ tier = 'S', seed = 1, out, faults = tier
     };
     await fs.writeFile(path.join(workspacePath, 'contextspace.json'), JSON.stringify(manifest, null, 2));
     await fs.writeFile(path.join(workspacePath, 'AGENTS.md'), `# ${manifest.name}\n\n${manifest.description}\n`);
+    await fs.writeFile(path.join(workspacePath, 'PLAN.md'), `# ${id}\n\n## Checkpoints\n\n- [ ] Review ${id}\n  - [ ] Finish setup\n`);
     // Assistants run from the workspace root, as they do on real machines.
     workspaces.push({ id, path: workspacePath, cwd: workspacePath });
   }

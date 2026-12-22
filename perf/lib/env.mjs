@@ -9,6 +9,8 @@
 import * as path from 'node:path';
 
 const REDIRECTING_VARS = [
+  'ELECTRON_RUN_AS_NODE', // The desktop must start as Electron even from an embedded terminal.
+  'PM2_HOME', // Never list or stop the developer's process manager.
   'CLAUDE_CONFIG_DIR',
   'CODEX_HOME',
   'ANTIGRAVITY_CLI_HOME',

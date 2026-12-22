@@ -5,7 +5,7 @@
  * Launches the packaged desktop app on a seeded fixture once per run and times
  * what the user waits for, using the GUI's `cs:` marks:
  *   S1 cold start      launch → backend ready → shell → cards usable → git status done
- *   S2 first open      workspace not yet visited in this process → header and data shown
+ *   S2 first open      workspace not yet visited in this process → header and clickable Board card
  *   S3 cached switch   between two visited workspaces (5 per run)
  *   S4 diff open       click a changed file → diff loaded
  *   S5 sessions        open CLI chat → first source / all sources of saved sessions
@@ -17,7 +17,7 @@
  * deleted before each launch.
  *
  *   node perf/timing.mjs --tier M [--runs 20] [--warmup 2] [--idle-minutes 5]
- *                        [--unpacked] [--budgets perf/budgets.json --check]
+ *                        [--unpacked] [--headless] [--budgets perf/budgets.json --check]
  */
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
@@ -25,15 +25,16 @@ import { fileURLToPath } from 'node:url';
 import { REPO_ROOT } from './lib/backend.mjs';
 import { launchDesktop } from './lib/desktop.mjs';
 import { ensureFixture, fixtureDir, stopFixtureDaemons } from './lib/fixtures.mjs';
+import { changedFiles, openBoard } from './lib/workspace.mjs';
 import { pageNow, readMarks, waitForMark } from './lib/marks.mjs';
 import { compareBudgets, summarize } from './lib/stats.mjs';
 import { describeMachine, sampleProcess } from './lib/system.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const SWITCHES = 5;
 const ws = (n) => `perf-ws-${String(n).padStart(3, '0')}`;
 // S2 opens `a` first in each fresh app process; S3 then switches between a and b.
 const TARGETS = { dirty: ws(0), a: ws(1), b: ws(2), sessions: ws(0) };
-const DATA_KINDS = ['changes', 'sessions', 'plan'];
 
 /** Milliseconds from app launch to a page mark. */
 const sinceLaunch = (d, origin, mark) => Math.round(origin + mark.at - d.launchedAt);
@@ -45,19 +46,31 @@ async function resetAppProfile(home) {
   }
 }
 
-/** Navigates to a workspace and resolves when its header and every data kind are shown. */
-async function openWorkspaceTimed(page, id, tab = '') {
-  const since = await pageNow(page);
-  await page.evaluate((h) => { location.hash = h; }, `#/workspaces/${id}${tab ? `/${tab}` : ''}`);
-  const header = await waitForMark(page, 'cs:ws-header', { match: { id }, since });
-  const kinds = tab ? [] : DATA_KINDS;
-  const data = [];
-  for (const kind of kinds) data.push(await waitForMark(page, 'cs:ws-data', { match: { id, kind, applied: true }, since }));
-  const readyAt = Math.max(header.at, ...data.map((m) => m.at));
-  return { headerMs: Math.round(header.at - since), readyMs: Math.round(readyAt - since) };
+/** Exclude Playwright's scrolling, actionability checks and protocol latency. */
+async function timedClick(locator) {
+  await locator.evaluate((el) => {
+    performance.clearMarks('perf:click');
+    el.addEventListener('click', () => performance.mark('perf:click'), { capture: true, once: true });
+  }, undefined, { timeout: 15_000 });
+  await locator.click({ timeout: 15_000 });
+  return locator.page().evaluate(() => performance.getEntriesByName('perf:click', 'mark')[0].startTime);
 }
 
-async function measureRun(d, fixture) {
+/** Every launch must exercise the entire journey, even without budgets.
+ * Memory and long task diagnostics are optional on some platforms. */
+export function missingTimings(sample) {
+  const required = [
+    'S1.backendReady', 'S1.shell', 'S1.usable', 'S1.statusFirst', 'S1.statusComplete',
+    'S2.header', 'S2.ready', 'S3.header', 'S3.ready', 'S4.diff', 'S5.first', 'S5.settled',
+  ];
+  return required.filter((key) => {
+    const values = key.startsWith('S3.') ? sample[key] : [sample[key]];
+    const count = key.startsWith('S3.') ? SWITCHES : 1;
+    return !Array.isArray(values) || values.length !== count || !values.every(Number.isFinite);
+  });
+}
+
+async function measureRun(d) {
   const page = d.window;
   const sample = {};
   const errors = {};
@@ -86,51 +99,60 @@ async function measureRun(d, fixture) {
   });
 
   await attempt('S2', async () => {
-    const r = await openWorkspaceTimed(page, TARGETS.a);
+    const r = await openBoard(page, TARGETS.a);
     sample['S2.header'] = r.headerMs;
     sample['S2.ready'] = r.readyMs;
   });
 
   await attempt('S3', async () => {
-    await openWorkspaceTimed(page, TARGETS.b);
+    await openBoard(page, TARGETS.b);
     const switches = [];
-    for (let i = 0; i < 5; i += 1) switches.push(await openWorkspaceTimed(page, i % 2 === 0 ? TARGETS.a : TARGETS.b));
+    for (let i = 0; i < SWITCHES; i += 1) switches.push(await openBoard(page, i % 2 === 0 ? TARGETS.a : TARGETS.b));
     sample['S3.header'] = switches.map((s) => s.headerMs);
     sample['S3.ready'] = switches.map((s) => s.readyMs);
   });
 
   await attempt('S4', async () => {
     const { changes } = await d.json(`/api/workspace/${TARGETS.dirty}/changes`);
-    const file = changes.flatMap((r) => r.files.filter((f) => f.type === 'modified').map((f) => ({ repo: r.repoName, file: f.file })))[0];
-    if (!file) throw new Error('fixture workspace has no modified file');
-    await openWorkspaceTimed(page, TARGETS.dirty, 'changes');
-    await waitForMark(page, 'cs:ws-data', { match: { id: TARGETS.dirty, kind: 'changes', applied: true } });
-    // Repositories start collapsed; expanding is not part of the timed click.
-    await page.getByRole('button', { name: 'Expand Files' }).first().click({ timeout: 15_000 });
-    const row = page.getByRole('button', { name: new RegExp(path.basename(file.file).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) }).first();
-    const since = await pageNow(page);
-    await row.click({ timeout: 15_000 });
-    const ready = await waitForMark(page, 'cs:diff-ready', { match: { panel: 'changes', file: file.file }, since });
+    const files = changes.flatMap((r) => r.files.filter((f) => f.type === 'modified').map((f) => ({ repo: r.repoName, file: f.file })));
+    await page.evaluate((id) => { location.hash = `#/workspaces/${id}/changes`; }, TARGETS.dirty);
+    const trees = await changedFiles(page);
+    // Code opens the first change automatically. Time a distinct file and
+    // require its full path and repository, even when basenames repeat.
+    const selected = await trees.locator('[aria-selected="true"][data-file-path]').first().getAttribute('data-file-path');
+    const file = files.find((f) => f.file !== selected);
+    if (!file) throw new Error('fixture needs a modified file other than the automatic selection');
+    const tree = page.getByRole('tree', { name: `${file.repo} changed files`, exact: true });
+    const row = tree.locator(`[data-file-path=${JSON.stringify(file.file)}][aria-selected="false"]`);
+    const since = await timedClick(row);
+    const ready = await waitForMark(page, 'cs:diff-ready', { match: { panel: 'code', ...file }, since });
     sample['S4.diff'] = Math.round(ready.at - since);
   });
 
   await attempt('S5', async () => {
-    await openWorkspaceTimed(page, TARGETS.sessions, 'sessions');
-    const since = await pageNow(page);
-    await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click({ timeout: 15_000 });
+    const start = await pageNow(page);
+    await page.evaluate((id) => { location.hash = `#/workspaces/${id}/sessions`; }, TARGETS.sessions);
+    await waitForMark(page, 'cs:ws-header', { match: { id: TARGETS.sessions, tab: 'sessions' }, since: start });
+    const since = await timedClick(page.getByRole('button', { name: 'Open CLI Chat', exact: true }));
     const first = await waitForMark(page, 'cs:sessions-first', { match: { workspace: TARGETS.sessions }, since });
     const settled = await waitForMark(page, 'cs:sessions-settled', { match: { workspace: TARGETS.sessions }, since, timeout: 120_000 });
+    if (!(settled.detail.sources > 0) || settled.detail.failed !== 0) {
+      throw new Error(`Session sources did not load cleanly: ${JSON.stringify(settled.detail)}`);
+    }
+    await page.getByRole('region', { name: 'Continue a conversation' })
+      .getByTestId('resume-session-row').first().waitFor({ timeout: 15_000 });
     sample['S5.first'] = Math.round(first.at - since);
     sample['S5.settled'] = Math.round(settled.at - since);
   });
 
+  for (const key of missingTimings(sample)) errors[key.split('.')[0]] ??= `Missing timing for ${key}`;
   return { sample, errors };
 }
 
 /**
- * Waits until the app has made no API request for `quietMs`, so first loads
- * that trail the visible UI (lazy cards, session sources) are not counted as
- * idle work. Returns how long settling took, or null if it never went quiet.
+ * Wait until no new API route appears for `quietMs`. Initial lazy loads
+ * should finish, but recurring polls (e.g. terminals every four seconds)
+ * are themselves idle work. The measurement below counts every request.
  */
 async function settle(d, quietMs = 10_000, maxMs = 90_000) {
   const started = Date.now();
@@ -140,7 +162,7 @@ async function settle(d, quietMs = 10_000, maxMs = 90_000) {
   while (Date.now() - started < maxMs) {
     await sleep(1_000);
     const c = await d.counters();
-    const count = Object.values(c.requests).reduce((n, r) => n + r.count, 0);
+    const count = Object.keys(c.requests).length;
     if (count !== lastCount) { lastCount = count; quietSince = Date.now(); }
     if (Date.now() - quietSince >= quietMs) return Date.now() - started - quietMs;
   }
@@ -153,10 +175,11 @@ async function measureIdle(d, minutes) {
   const phases = {};
   for (const [label, open] of [
     ['overview', async () => {}],
-    ['workspace', async () => { await openWorkspaceTimed(page, TARGETS.dirty); }],
+    ['workspace', async () => { await openBoard(page, TARGETS.dirty); }],
   ]) {
     await open();
     const settledMs = await settle(d);
+    if (settledMs === null) throw new Error(`${label} never settled before idle measurement`);
     await d.counters(true);
     const cpu0 = d.backendPid ? sampleProcess(d.backendPid) : null;
     const heap0 = await page.evaluate(() => performance.memory?.usedJSHeapSize ?? null);
@@ -188,6 +211,7 @@ function parseArgs(argv) {
     else if (a === '--runs') args.runs = Number(argv[++i]);
     else if (a === '--warmup') args.warmup = Number(argv[++i]);
     else if (a === '--idle-minutes') args.idleMinutes = Number(argv[++i]);
+    else if (a === '--headless') args.headless = true;
     else if (a === '--unpacked') args.packaged = false;
     else if (a === '--budgets') args.budgets = argv[++i];
     else if (a === '--check') args.check = true;
@@ -213,12 +237,13 @@ function markdown(report) {
   const lines = [
     `# ${report.tier} timing — ${report.finishedAt ?? report.startedAt}${report.complete ? '' : ' (incomplete)'}`, '',
     `Commit \`${report.machine.commit?.slice(0, 7)}\`${report.machine.uncommittedChanges ? ` (+${report.machine.uncommittedChanges} uncommitted)` : ''} · ${report.machine.cpu} · ${report.machine.logicalCpus} CPUs · ${report.machine.memoryGiB} GiB · ${report.machine.os} · governor ${report.machine.governor ?? 'n/a'} · AC ${report.machine.onAcPower ?? 'n/a'} · fixture on ${report.machine.fixtureFilesystem ?? 'n/a'}`,
-    `App: ${report.options.packaged ? 'packaged' : 'unpacked'} Electron ${report.versions?.electron ?? '?'} · ${report.options.runs} runs, ${report.options.warmup} warm-up discarded · cold = new app process, warm OS cache`, '',
+    `App: ${report.options.packaged ? 'packaged' : 'unpacked'} Electron ${report.versions?.electron ?? '?'} · ${report.options.display} · ${report.options.runs} runs, ${report.options.warmup} warm-up discarded · cold = new app process, warm OS cache`, '',
+    'S2/S3 ready measures a clickable checkpoint on the destination Board. Earlier reports measured workspace data responses.', '',
     '| Metric | n | p50 | p95 | max |', '|---|---|---|---|---|',
     ...Object.entries(report.summaries).map(([m, s]) => `| ${m} | ${s.n} | ${s.p50 ?? '—'} | ${s.p95 ?? '—'} | ${s.max ?? '—'} |`),
   ];
-  if (report.byApp) {
-    const [a, b] = Object.keys(report.byApp);
+  if (report.apps?.length === 2) {
+    const [a, b] = report.apps.map(({ name }) => name);
     lines.push('', `### Interleaved comparison: ${a} vs ${b}`, '', `| Metric | ${a} p50 | ${a} p95 | ${b} p50 | ${b} p95 | p50 change |`, '|---|---|---|---|---|---|');
     for (const metric of Object.keys(report.byApp[a] ?? {})) {
       const x = report.byApp[a][metric];
@@ -257,12 +282,13 @@ function buildReport(args, state) {
   if (state.budgetFile) budgets = compareBudgets(budgeted, state.budgetFile.tiers?.[args.tier] ?? {}, state.budgetFile.tolerance ?? 0.1);
   const f = state.fixture;
   return {
-    tier: args.tier, seed: args.seed, startedAt: state.startedAt, finishedAt: state.finishedAt ?? null, complete: Boolean(state.finishedAt),
+    tier: args.tier, seed: args.seed, startedAt: state.startedAt, finishedAt: state.finishedAt ?? null,
+    complete: Boolean(state.finishedAt) && !state.idle?.error && state.runs.every((r) => !Object.keys(r.errors).length),
     options: { runs: args.runs, warmup: args.warmup, idleMinutes: args.idleMinutes, packaged: args.packaged, display: args.headless ? 'headless' : 'real display' },
     machine: state.machine, versions: state.versions,
     fixture: { treeDigest: f.treeDigest, workspaces: f.workspaces, repos: f.repos, codex: f.codex, claude: f.claude, faults: f.faults },
     apps: args.apps.length ? args.apps : null,
-    targets: TARGETS, summaries, byApp, idle: state.idle, budgets, runs: state.runs,
+    workspaceReady: 'clickable-board-checkpoint', targets: TARGETS, summaries, byApp, idle: state.idle, budgets, runs: state.runs,
   };
 }
 
@@ -272,15 +298,24 @@ function buildReport(args, state) {
  */
 export async function runTiming(options, save = async () => {}) {
   const args = { ...parseArgs([]), ...options };
+  if (!Number.isInteger(args.runs) || args.runs < 1 || !Number.isInteger(args.warmup) || args.warmup < 0 ||
+      !Number.isFinite(args.idleMinutes) || args.idleMinutes < 0) throw new Error('Invalid runs, warmup or idle duration');
+  if (args.apps.some((app) => !app.name || !app.executable) || new Set(args.apps.map((app) => app.name)).size !== args.apps.length) {
+    throw new Error('Each --app needs a unique name and an executable path (name=path)');
+  }
+  const budgetFile = args.budgets ? JSON.parse(await fs.readFile(path.resolve(REPO_ROOT, args.budgets), 'utf8')) : null;
+  if (args.check && !compareBudgets({}, budgetFile?.tiers?.[args.tier] ?? {}).length) {
+    throw new Error(`--check requires --budgets with limits for tier ${args.tier}`);
+  }
   const fixture = await ensureFixture({ tier: args.tier, seed: args.seed, log: console.error });
   const logDir = path.join(REPO_ROOT, 'perf', 'results', 'logs');
   const state = {
     startedAt: new Date().toISOString(), fixture, runs: [], versions: null, idle: null,
     machine: describeMachine(fixtureDir(args.tier, args.seed)),
-    budgetFile: args.budgets ? JSON.parse(await fs.readFile(path.resolve(REPO_ROOT, args.budgets), 'utf8')) : null,
+    budgetFile,
   };
   const apps = args.apps.length ? args.apps : [{ name: null, executable: null }];
-  for (let r = 0; r < args.warmup + args.runs; r += 1) {
+  launches: for (let r = 0; r < args.warmup + args.runs; r += 1) {
     // Alternate the order each round so neither app always runs first.
     const order = r % 2 === 0 ? apps : [...apps].reverse();
     for (const app of order) {
@@ -290,7 +325,7 @@ export async function runTiming(options, save = async () => {}) {
       try {
         d = await launchDesktop({ home: fixture.home, packaged: args.packaged, headless: args.headless, logDir, executable: app.executable });
         state.versions ??= await d.versions();
-        const { sample, errors } = await measureRun(d, fixture);
+        const { sample, errors } = await measureRun(d);
         state.runs.push({ run: r, app: app.name, warmup: r < args.warmup, sample, errors });
         console.error(`${label}: usable ${sample['S1.usable']} ms, status ${sample['S1.statusComplete']} ms${Object.keys(errors).length ? `, errors ${Object.keys(errors).join(',')}` : ''}`);
       } catch (error) {
@@ -300,13 +335,14 @@ export async function runTiming(options, save = async () => {}) {
         await d?.close();
       }
       await save(buildReport(args, state));
+      if (Object.keys(state.runs.at(-1).errors).length) break launches;
     }
   }
-  if (args.idleMinutes > 0) {
+  if (args.idleMinutes > 0 && !Object.keys(state.runs.at(-1).errors).length) {
     await resetAppProfile(fixture.home);
     let d;
     try {
-      d = await launchDesktop({ home: fixture.home, packaged: args.packaged, headless: args.headless, logDir });
+      d = await launchDesktop({ home: fixture.home, packaged: args.packaged, headless: args.headless, logDir, executable: apps.at(-1).executable });
       state.idle = await measureIdle(d, args.idleMinutes);
     } catch (error) {
       state.idle = { error: failure(error, d) };
@@ -344,5 +380,5 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   process.stdout.write(md);
   console.error(`Report: ${path.relative(REPO_ROOT, stem)}.{json,md}`);
   // Playwright's Electron connection can keep the event loop alive; exit explicitly.
-  process.exit(args.check && report.budgets?.some((b) => b.verdict !== 'pass') ? 1 : 0);
+  process.exit(!report.complete || (args.check && report.budgets.some((b) => b.verdict !== 'pass')) ? 1 : 0);
 }

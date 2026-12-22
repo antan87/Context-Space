@@ -63,6 +63,8 @@ export async function launchDesktop({ home, packaged = true, headless = true, lo
     ? await electron.launch({ executablePath: executable, args: flags, env })
     : await electron.launch({ args: [...flags, '.'], cwd: DESKTOP_DIR, env });
   const window = await app.firstWindow();
+  // Ozone headless can start with a 1 × 1 display, hiding the whole Board.
+  if (headless) await window.setViewportSize({ width: 1450, height: 950 });
   await window.waitForURL(/localhost:\d+/, { timeout: 90_000 });
   const base = new URL(window.url()).origin;
   const electronPid = app.process().pid;
