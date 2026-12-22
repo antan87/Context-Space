@@ -208,6 +208,7 @@ export const test = base.extend<MockDataOptions & { setupMocks: void }>({
     // Nothing is moved on the board either: a place that is sent anyway is refused. A spec about moving things routes its own.
     await page.route('**/api/workspace/*/board/changes', (route) => route.fulfill({ status: 409, json: { error: 'No board change was expected here.' } }));
     // Nothing needs the user in any workspace; a spec about the Overview routes its own.
+    await page.route('**/api/conversations/waiting?*', json([]));
     await page.route('**/api/needs-you?*', json({ workspaces: [] }));
     // The Where Are We strip above the chat: an empty plan and a live feed with nothing in it. A spec that
     // exercises the strip registers its own routes, which win over these.

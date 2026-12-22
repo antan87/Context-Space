@@ -31,7 +31,7 @@ import { repoName } from '../../lib/status.js';
 import type { Feature } from '../../types.js';
 import { WhereAreWeNotices, WhereAreWeSummary } from '../progress/WhereAreWeStrip.js';
 import { useWhereAreWe } from '../progress/useWhereAreWe.js';
-import { dashboardSessionFetch } from '../terminal/client.js';
+import { ConversationActionError, postConversationAction } from './conversationAction.js';
 import { toPromptText } from '../terminal/promptFill.js';
 import { useOpenFileReference } from '../workspace-shell/useOpenFileReference.js';
 import { ActiveAgentRings } from './ActiveAgentRings.js';
@@ -64,6 +64,8 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { conversationPath, useConversationView } from './useConversationView.js';
 import { conversationAvailability, conversationTitle, messageTopic } from './conversationViewState.js';
 import { useConversationAgents } from './useConversationAgents.js';
+import { resumeCandidate } from './chatLimits.js';
+import { LimitResume } from './LimitResume.js';
 import { QueuedMessages } from './QueuedMessages.js';
 import { groupWork } from './chatWork.js';
 import { WorkRun } from './WorkRun.js';
@@ -73,15 +75,6 @@ const NO_FILES: ConversationFile[] = [];
 const sameFiles = (a: readonly ConversationFile[], b: readonly ConversationFile[]) =>
   a.length === b.length && a.every((file, index) => file.id === b[index]?.id);
 
-class ConversationActionError extends Error {
-  field?: string;
-  readonly reported: boolean;
-  constructor(message: string, field?: string, reported = false) {
-    super(message);
-    this.field = field;
-    this.reported = reported;
-  }
-}
 function CommandList({ commands }: { commands: ConversationCommand[] | null }) {
   const groups = [
     { kind: 'workspace', label: 'Workspace skills' },
@@ -710,20 +703,8 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
     }
   }, [active, canSend, selecting]);
 
-  async function postAction(body: Record<string, unknown>) {
-    const response = await dashboardSessionFetch(path, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: snapshot?.id ?? null, ...body }),
-    });
-    const result = await response.json().catch(() => null) as Record<string, unknown> | null;
-    if (!response.ok) {
-      throw new ConversationActionError(
-        typeof result?.error === 'string' ? result.error : 'The app could not reach the conversation.',
-        typeof result?.field === 'string' ? result.field : undefined,
-        result?.reported === true,
-      );
-    }
-    return result;
+  function postAction(body: Record<string, unknown>) {
+    return postConversationAction(path, snapshot?.id ?? null, body);
   }
 
   async function answerPermission(requestId: string, decision: 'allow' | 'deny'): Promise<boolean> {
@@ -1493,8 +1474,16 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                       follow.current = true;
                       void act({ action: 'send', text: invocation, targetParticipantIds: [participantId] });
                     }}
+                    planned={snapshot.limitResume !== undefined}
+                    onAlwaysContinue={() => {
+                      const stopped = snapshot.limitResume || roomTurnRunning ? null : resumeCandidate(participants, focusedParticipantId);
+                      if (stopped) void act({ action: 'limit-resume', participantId: stopped.id, then: 'continue' });
+                    }}
                     onRemove={(participantId) => void act({ action: 'remove', participantId })}
                   />
+                  <LimitResume participants={participants} focusedId={focusedParticipantId} plan={snapshot.limitResume}
+                    queued={queue.length} busy={roomTurnRunning} disabled={connection !== 'open' || pending}
+                    act={(body) => void act(body)} />
                   <div className="flex shrink-0 items-center gap-1">
                     {snapshot.modeName && !snapshot.mode && (
                       <span className="text-xs text-muted-foreground" title="The agent decides which steps need your OK.">{snapshot.modeName}</span>

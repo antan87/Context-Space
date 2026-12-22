@@ -3,6 +3,7 @@ import type { ConversationLimitWindow, RoomParticipantSnapshot } from '../../../
 import { hasReset, limitAttention } from '../../../../src/agent/usage-limits.js';
 import { HarnessIcon } from '../../components/icons/HarnessIcon.js';
 import { IconButton, Popover, PopoverPopup, PopoverTrigger } from '../../design/index.js';
+import { AlwaysContinue } from './LimitResume.js';
 import { useClockTick } from '../../lib/useClockTick.js';
 import { agoText } from '../plan/whatsNew.js';
 import {
@@ -97,6 +98,8 @@ export function MemoryLimitsPopover({
   focusedParticipantId,
   reservedParticipantIds,
   disabled,
+  planned = false,
+  onAlwaysContinue,
   onCompact,
   onRemove,
 }: {
@@ -104,6 +107,10 @@ export function MemoryLimitsPopover({
   focusedParticipantId: string | null;
   reservedParticipantIds?: ReadonlySet<string>;
   disabled: boolean;
+  /** What happens at the reset is decided, so the line does not warn about the limit any more. */
+  planned?: boolean;
+  /** "Always continue" was just turned on: a limit reached now counts too. */
+  onAlwaysContinue: () => void;
   onCompact: (participantId: string, invocation: string) => void;
   onRemove: (participantId: string) => void;
 }) {
@@ -144,7 +151,7 @@ export function MemoryLimitsPopover({
           }
         >
           {memoryLabel(participants, focusedParticipantId)}{' · '}
-          {attention ? (
+          {attention && !(planned && attention.reached) ? (
             <span
               data-limit-notice={attention.reached ? 'reached' : 'near'}
               className={`font-medium ${attention.reached ? 'text-destructive' : 'text-state-needs'}`}
@@ -164,6 +171,7 @@ export function MemoryLimitsPopover({
             </div>
           )}
           {accounts.map((account) => <AccountUsage key={account.agent} account={account} now={now} />)}
+          {accounts.some((account) => account.reported) && <AlwaysContinue onTurnedOn={onAlwaysContinue} />}
           <p className={`text-xs font-semibold ${accounts.length ? 'border-t border-border pt-3' : ''}`}>Memory in this chat</p>
           {participants.length === 0 ? (
             <p className="text-xs text-muted-foreground">No active agents in this room.</p>

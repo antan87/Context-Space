@@ -24,7 +24,8 @@ export function checkFolders(folders: Partial<Record<FolderKey, string>>, signal
   return apiFetch<ConfigPathsReport>('/api/config/validate', { method: 'POST', body: JSON.stringify(folders), signal });
 }
 
-export function saveConfig(config: ContextSpaceConfig, options: { createWorkspacesDir?: boolean } = {}) {
+/** Saves the settings it is given; the server keeps the others as they are. */
+export function saveConfig(config: Partial<ContextSpaceConfig>, options: { createWorkspacesDir?: boolean } = {}) {
   return apiFetch<{ success: boolean; config: ContextSpaceConfig }>('/api/config', {
     method: 'POST',
     body: JSON.stringify({ ...config, ...(options.createWorkspacesDir ? { createWorkspacesDir: true } : {}) }),

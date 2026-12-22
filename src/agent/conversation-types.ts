@@ -191,8 +191,23 @@ export interface ConversationSignIn {
 }
 
 /** A card that holds the agent until the person answers it. */
-export function isWaitingForPerson(entry: ConversationEntry): boolean {
+export function isWaitingForPerson(entry: ConversationEntry): entry is (ConversationQuestion | ConversationPermission | ConversationSignIn) & { status: 'waiting' } {
   return (entry.kind === 'permission' || entry.kind === 'question' || entry.kind === 'sign-in') && entry.status === 'waiting';
+}
+
+/** The menu needs no transcript, form fields, commands or sign-in links. */
+export function waitingPrompts(snapshot: ConversationSnapshot) {
+  return snapshot.entries.flatMap((entry, index) => {
+    if (!isWaitingForPerson(entry)) return [];
+    const meta = snapshot.room?.entryMeta[index];
+    return [{
+      conversationId: snapshot.id, requestId: entry.requestId, kind: entry.kind,
+      answerable: entry.kind === 'question' && entry.answerable,
+      text: entry.kind === 'question' ? entry.message : entry.kind === 'permission' ? 'Permission request' : 'Sign-in required',
+      by: meta?.authorLabel ?? snapshot.agentName ?? snapshot.agent,
+      at: meta?.createdAt ?? 0,
+    }];
+  });
 }
 
 export type ConversationEntry =
@@ -278,7 +293,7 @@ export interface ConversationSnapshot {
   memorySize?: number | null;
   /** The account's usage limits as the agent last reported them; null until it reports any. Not the context memory. */
   limits?: ConversationLimits | null;
-  /** Whether this agent reports its usage limits at all (Claude does; Codex and Antigravity do not). */
+  /** Whether this agent reports its usage limits at all (Claude and Codex do; Antigravity does not). */
   limitsReported?: boolean;
   /** Whether this agent reports subagent child sessions over ACP. */
   subagentsReported?: boolean;
@@ -290,6 +305,8 @@ export interface ConversationSnapshot {
   queuePaused?: boolean;
   /** The queued message someone is editing or about to send first: nothing goes until they finish. */
   queueHold?: string | null;
+  /** What the person chose to happen when a reached limit resets. Absent: nothing. */
+  limitResume?: ConversationLimitResume;
   /** MCP servers the agent reported as not working, latest report per server. Absent: none reported. */
   mcpProblems?: ConversationMcpProblem[];
   /** Multi-agent room metadata and per-entry attribution; entries itself stays backwards-compatible. */
@@ -453,6 +470,17 @@ export interface ConversationQueued {
 }
 
 export type ConversationLimitStatus = 'ok' | 'warning' | 'reached';
+
+/** Set by the person after a limit stopped an agent. It lives only while the app runs. */
+export interface ConversationLimitResume {
+  participantId: string;
+  /** The limit's own name, such as "Five-hour limit"; null when the agent did not name one. */
+  limit: string | null;
+  resetsAt: number;
+  action: 'continue' | 'notify';
+  /** `missed`: the reset went by without a chance to continue. `reset`: the limit is free, as they asked to be told. */
+  state: 'waiting' | 'missed' | 'reset';
+}
 
 /** One usage window of the account, such as the five-hour or the weekly limit. */
 export interface ConversationLimitWindow {

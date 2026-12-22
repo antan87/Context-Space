@@ -90,6 +90,16 @@ export function recipientLimitText(
   return { reached, text: `${recipient.alias} ${state}.${reset}`, spoken: `${recipient.alias} ${state}.${spoken}` };
 }
 
+/** The agent to continue at the reset: ready, at a reached limit with a known reset; the one in focus first. */
+export function resumeCandidate(participants: readonly RoomParticipantSnapshot[], focusedId: string | null, now = Date.now()): RoomParticipantSnapshot | null {
+  const stopped = participants.filter((participant) => {
+    if (participant.status !== 'ready') return false;
+    const attention = limitAttention(newestLimits(participants, participant.agent), now);
+    return Boolean(attention?.reached && attention.resetsAt !== null);
+  });
+  return stopped.find((participant) => participant.id === focusedId) ?? stopped[0] ?? null;
+}
+
 /** The top of the popup: when a reached limit lets work go on, else the next reset. Null when no reset is known. */
 export function usageHeadline(accounts: readonly UsageAccount[], now = Date.now())
   : { reached: boolean; title: string; when: string; detail: string } | null {

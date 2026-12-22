@@ -116,6 +116,8 @@ export interface NexusFlowConfig {
   latestDownloadUrl?: string | null;
   latestReleaseNotes?: string;
 
+  /** Chats continue by themselves when a usage limit that stopped them resets. Default: ask each time. */
+  continueAtReset?: boolean;
 }
 
 /** Result of probing for an AI assistant on the system. */

@@ -579,7 +579,7 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
         return { stopReason: 'end_turn' };
       }
       // Claude's shape (design/evidence/sbd4s3-limits-2026-12-18): fractions, resets in seconds.
-      const limitLevel = new Map([['Report limit', [0.19, 'allowed']], ['Report limit warning', [0.84, 'allowed_warning']], ['Report limit reached', [1, 'rejected']]]).get(prompt);
+      const limitLevel = new Map([['Report limit', [0.19, 'allowed']], ['Report limit warning', [0.84, 'allowed_warning']], ['Report limit reached', [1, 'rejected']], ['Stop at the limit', [1, 'rejected']]]).get(prompt);
       if (limitLevel) {
         const [used, status] = limitLevel;
         quotaUsed = Math.round(used * 100);
@@ -590,6 +590,8 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
         } };
         await update(client, { sessionUpdate: 'usage_update', used: 1432, size: profile?.contextWindow ?? 10000,
           ...(profile?.reportsLimits ? { _meta: { '_claude/rateLimit': rateLimit } } : {}) });
+        // How both real bridges end a turn the account refuses.
+        if (prompt === 'Stop at the limit') throw new acp.RequestError(-32003, 'You have hit your limit.');
         await reply(client, status === 'rejected' ? 'You have hit your limit.' : 'Reported the limit.');
         return { stopReason: 'end_turn' };
       }

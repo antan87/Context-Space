@@ -10,6 +10,7 @@ import { serveStatic } from '@hono/node-server/serve-static';
 import { prepareConversationAdapter } from '../../dist/agent/AcpCliAdapter.js';
 import { cacheChatAgents, inspectChatAgents } from '../../dist/agent/acp/installation.js';
 import { Conversations } from '../../dist/agent/conversations.js';
+import { loadConfig } from '../../dist/core/config.js';
 import { registerTerminalRoutes } from '../../dist/terminal/routes.js';
 import { registerConversationRoutes } from '../../dist/http/conversation-routes.js';
 
@@ -55,7 +56,8 @@ const lookup = {
 };
 const conversations = new Conversations((agent) => prepareConversationAdapter(agent, {
   ...lookup, bridgeArgs: fakeArgs(agent),
-}, 1_000), undefined, () => join(configHome, 'conversations'));
+}, 1_000), undefined, () => join(configHome, 'conversations'), undefined,
+  () => loadConfig({ quiet: true }).then(({ continueAtReset }) => continueAtReset === true));
 const server = new Hono();
 console.log(`Conversation test PID ${process.pid}`);
 const { app } = await import('../../dist/server.js');

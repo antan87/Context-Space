@@ -51,6 +51,18 @@ export function registerConversationRoutes(
   };
   app.use(route, requireDashboard);
 
+  app.get('/api/conversations/waiting', requireDashboard, async (c) => {
+    const rooms = conversations.waitingRooms();
+    const names = new Set([...rooms.keys()].map(cwd => path.basename(cwd)));
+    const ids = [...new Set(c.req.queries('workspace') ?? [])].slice(0, 100);
+    // Only resolve possible matches. Always check the full workspace path before returning a prompt.
+    const found = await Promise.all(ids.filter(id => names.has(path.basename(id))).map(async workspaceId => {
+      const cwd = await resolveWorkspace(workspaceId).catch(() => null);
+      return cwd ? (rooms.get(cwd) ?? []).map(prompt => ({ workspaceId, ...prompt })) : [];
+    }));
+    return c.json(found.flat());
+  });
+
   app.get(`${route}/agents`, requireDashboard, async (c) => {
     if (!await resolveWorkspace(c.req.param('id'))) {
       return c.json({ error: 'Workspace unavailable.' }, 404);
@@ -337,6 +349,18 @@ export function registerConversationRoutes(
         conversations.send(cwd, body.id, body.text, (targetParticipantIds || turnMode || files.length)
           ? { ...(targetParticipantIds ? { targetParticipantIds } : {}), ...(turnMode ? { turnMode } : {}), ...(files.length ? { files } : {}) }
           : undefined);
+        return c.json({}, 202);
+      }
+      if (body.action === 'limit-resume' && typeof body.participantId === 'string' && (body.then === 'continue' || body.then === 'notify')) {
+        conversations.planLimitResume(cwd, body.id, body.participantId, body.then);
+        return c.json({});
+      }
+      if (body.action === 'limit-resume-cancel') {
+        conversations.cancelLimitResume(cwd, body.id);
+        return c.json({});
+      }
+      if (body.action === 'limit-resume-now') {
+        await conversations.continueAfterLimit(cwd, body.id);
         return c.json({}, 202);
       }
       if (typeof body.action === 'string' && body.action.startsWith('queue')) {
