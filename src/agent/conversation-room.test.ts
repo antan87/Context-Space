@@ -583,6 +583,20 @@ describe('ConversationRoom lifecycle, relay, permissions, and persistence', () =
     expect(participant().nextMode).toBeUndefined();
   });
 
+  it('keeps a permission chosen during an answer when the agent disconnects while it is being set', async () => {
+    const roomId = conversations.start(cwd, 'claude', null);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    const claude = () => conversations.get(cwd)!.room!.participants[0]!;
+    handles[0]!.setModeImpl = async () => { handles[0]!.adapter.emit('connection_error', new Error('gone')); throw new Error('gone'); };
+    conversations.send(cwd, roomId, 'Work');
+    await conversations.changeMode(cwd, roomId, 'plan');
+    finishTurn(handles[0]!, 'Done');
+    await vi.waitFor(() => expect(claude()).toMatchObject({ status: 'ended', nextMode: 'plan' }));
+    conversations.joinParticipant(cwd, roomId, { agent: 'claude', reconnectParticipantId: claude().id });
+    await vi.waitFor(() => expect(claude().status).toBe('ready'));
+    expect(claude().mode?.current).toBe('plan');
+  });
+
   it('remembers a permission chosen during an answer when the app closes before that answer ends', async () => {
     const roomId = conversations.start(cwd, 'claude', null);
     await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));

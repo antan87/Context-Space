@@ -2887,8 +2887,8 @@ export class Conversations {
   private takeNextMode(cwd: string, room: ConversationRoom, participant: ParticipantSession): void {
     const mode = participant.nextMode;
     if (!mode || participant.status !== 'ready') return;
-    participant.nextMode = undefined;
     if (!participant.mode?.options.some((option) => option.value === mode)) {
+      participant.nextMode = undefined;
       this.pauseQueueUnderLooserMode(room, participant, mode);
       this.appendEntry(
         room,
@@ -3591,7 +3591,11 @@ export class Conversations {
       throw new ModelChangeError(text, { cause });
     } finally {
       if (!isSameSession()) return;
-      if (participant.status === 'changing-model') participant.status = 'ready';
+      if (participant.status === 'changing-model') {
+        participant.status = 'ready';
+        // Only now: an agent that disconnected meanwhile gets the mode when it is back.
+        if (chosenEarlier) participant.nextMode = undefined;
+      }
       this.tryWriteRoomRecord(cwd, room);
       this.publish(cwd);
       this.advanceSequence(cwd, room);
