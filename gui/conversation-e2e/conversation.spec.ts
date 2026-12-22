@@ -2002,6 +2002,32 @@ test('Always continue is one setting in the usage popup, and plans the reset whe
   }
 });
 
+test('an agent that shows nothing for a minute gets a way out, and one that has replied does not', async ({ page }) => {
+  await page.clock.install();
+  await startConversation(page);
+  const conversation = conversationFor(page);
+  const silent = conversation.locator('[data-agent-silent]');
+  const working = conversation.locator('[data-agent-working]');
+  const stop = conversation.getByRole('button', { name: 'Stop', exact: true });
+  await messageFor(page).fill('Wait here');
+  await conversation.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(conversation.getByText('I found where the draft is saved.')).toBeVisible();
+  await page.clock.fastForward('01:05');
+  await expect(working.locator('[data-agent-working-elapsed]')).toHaveText(/^1m/);
+  await expect(silent).toHaveCount(0);
+  await stop.click();
+  await expect(working).toHaveCount(0);
+
+  await messageFor(page).fill('Say nothing');
+  await conversation.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(working).toBeVisible();
+  await expect(silent).toHaveCount(0);
+  await page.clock.fastForward('01:05');
+  await expect(silent).toHaveText('Nothing from Claude yet. If it stays quiet, press Stop and send your message again.');
+  await stop.click();
+  await expect(silent).toHaveCount(0);
+});
+
 test('a reset time that passes drops out of the limit line on an idle screen', async ({ page }) => {
   await page.clock.install();
   await startConversation(page);
