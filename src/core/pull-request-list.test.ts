@@ -35,13 +35,17 @@ vi.mock('./workspace.js', () => {
     loadWorkspaceManifest: async () => (feature.vaultOnly && feature.changeAfterReads <= 0 ? null : read()),
   };
 });
+const earlier = vi.hoisted(() => ({ branches: [] as string[], prs: {} as Record<string, { prs: unknown[]; pending: boolean; seenAt?: number }> }));
+vi.mock('./earlier-branches.js', () => ({ earlierBranches: async () => earlier.branches }));
 vi.mock('./merge-detection.js', async (original) => ({
   ...(await original<typeof import('./merge-detection.js')>()),
+  listBranchPullRequestsState: async (_path: string, name: string) => earlier.prs[name],
   forgetBranchPullRequests: (paths: string[]) => { feature.cleared.push(paths); },
 }));
 vi.mock('./whats-new.js', () => ({
   resolveRepoBranchContext: async () => ({
     branch: 'feat/x', remoteName: 'origin', remoteRepo: branch.kind ? 'o/r' : null, remoteKind: branch.kind,
+    remoteUrl: 'https://github.com/o/r.git', parsedRemote: { kind: branch.kind },
     ...(branch.kind === 'azure' ? { parsedRemote: { kind: 'azure', host: 'dev.azure.com', owner: 'org', project: 'project', repo: 'repo' } } : {}),
     sortedPrs: branch.prs, prsPending: branch.pending, prsStale: false, hasCached: false, base: 'main',
     ...(branch.seenAt !== undefined ? { prsSeenAt: branch.seenAt } : {}),
@@ -59,6 +63,7 @@ describe('listPullRequests', () => {
     Object.assign(gh, { installed: true, authenticated: true });
     Object.assign(manifest, { broken: false, moveAfterReads: Infinity });
     ghCalls.answers = [];
+    Object.assign(earlier, { branches: [], prs: {} });
     Object.assign(feature, { mode: 'worktree', cleared: [], changeAfterReads: Infinity, change: 'archived', vaultOnly: false });
   });
 
@@ -196,6 +201,39 @@ describe('listPullRequests', () => {
       pullRequests: [{ host: 'github', repo: 'NexusFlow', number: 562, title: 'Answer page', state: 'OPEN', url: 'u' }], notes: [], pending: false,
       seen: [{ repo: 'NexusFlow', at: '2026-12-20T13:00:00.000Z', whole: true }],
     });
+  });
+
+  it('keeps the pull requests of earlier branches, after the current branch’s', async () => {
+    const at = Date.parse('2026-12-21T13:00:00Z');
+    branch.prs = [{ number: 594, title: 'Now', state: 'OPEN', url: 'u3' }];
+    branch.seenAt = at;
+    earlier.branches = ['feat/two', 'feat/one'];
+    earlier.prs = {
+      'feat/two': { prs: [{ number: 592, title: 'Two', state: 'MERGED', url: 'u2' }], pending: false, seenAt: at - 1000 },
+      'feat/one': { prs: [{ number: 590, title: 'One', state: 'OPEN', url: 'u1' }], pending: false, seenAt: at },
+    };
+    const list = await listPullRequests('/ws');
+    expect(list.pullRequests.map(({ number, state, earlierBranch }) => [number, state, earlierBranch])).toEqual([
+      [594, 'OPEN', undefined], [592, 'MERGED', 'feat/two'], [590, 'OPEN', 'feat/one'],
+    ]);
+    expect(list.seen).toEqual([{ repo: 'NexusFlow', at: '2026-12-21T12:59:59.000Z', whole: true }]);
+    // One earlier branch is not answered yet: a missing pull request may only be unread.
+    earlier.prs['feat/one'] = { prs: [], pending: true };
+    expect(await listPullRequests('/ws')).toMatchObject({ pending: true, seen: [{ whole: false }] });
+    // A new branch without one still says so.
+    branch.prs = [];
+    expect((await listPullRequests('/ws')).notes).toEqual([{ repo: 'NexusFlow', note: 'No pull request for feat/x yet.' }]);
+  });
+
+  it('merges one that is still open on an earlier branch, and none of any other branch', async () => {
+    const headSha = 'a'.repeat(40);
+    const facts = (state: string) => ({ exitCode: 0, stdout: JSON.stringify({ data: { repository: { mergeQueue: null, pullRequest: { state, headRefName: 'feat/one', headRefOid: headSha, baseRefName: 'main', isCrossRepository: false, headRepository: { nameWithOwner: 'o/r' } } } } }), stderr: '' });
+    const shown = { hostRepo: 'o/r', base: 'main', headSha };
+    ghCalls.answers = [facts('OPEN')];
+    await expect(mergePullRequest('/ws', 'NexusFlow', 590, shown, 'merge')).rejects.toThrow('is not a pull request of this work’s branch');
+    earlier.branches = ['feat/one'];
+    ghCalls.answers = [facts('OPEN'), { exitCode: 0, stdout: '', stderr: '' }, facts('MERGED')];
+    await expect(mergePullRequest('/ws', 'NexusFlow', 590, shown, 'merge')).resolves.toEqual({ merged: true });
   });
 
   it('does not count a repository whose pull requests GitHub has not answered yet as read', async () => {

@@ -301,6 +301,20 @@ export function parseBranchPullRequests(stdout: string): BranchPullRequest[] {
   return prs;
 }
 
+const PR_STATE_RANK: Record<PullRequestState, number> = {
+  OPEN: 0,
+  MERGED: 1,
+  CLOSED: 2,
+};
+
+/** Open ones first, the newest first in each group. */
+export function sortPullRequestsForDisplay(prs: BranchPullRequest[]): BranchPullRequest[] {
+  return [...prs].sort((a, b) => {
+    const rankDiff = PR_STATE_RANK[a.state] - PR_STATE_RANK[b.state];
+    return rankDiff !== 0 ? rankDiff : b.number - a.number;
+  });
+}
+
 async function runGhPrList(repoPath: string, args: string[], onAsk?: () => void): Promise<string | null> {
   return withGhPrListSlot(async () => {
     onAsk?.();
