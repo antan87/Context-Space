@@ -8,7 +8,8 @@ import { execa } from 'execa';
 
 import { LocalStorageAdapter } from '../core/adapters/local-storage.js';
 import { setActiveStorageProvider } from '../core/adapters/registry.js';
-import { noteAddCommand, noteListCommand, registerNoteCommand } from './note.js';
+import { noteAddCommand, noteListCommand } from './note.js';
+import { registerNoteCommand } from './note-cli.js';
 
 let tempDir: string;
 let workspaceDir: string;

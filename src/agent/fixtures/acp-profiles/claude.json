@@ -100,7 +100,16 @@
           "mcp__contextspace",
           "mcp__nexusflow"
         ],
-        "mcpServersDelivery": "argv"
+        "mcpServersDelivery": "argv",
+        "settings": {
+          "deniedMcpServers": [
+            { "serverName": "contextspace-mcp" },
+            { "serverName": "nexusflow-mcp" },
+            { "serverName": "contextspace" },
+            { "serverName": "nexusflow" }
+          ]
+        },
+        "settingsDelivery": "argv"
       }
     }
   },

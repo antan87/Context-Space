@@ -25,11 +25,15 @@ describe('Local MCP Server Config Helper', () => {
     expect(() => getLocalCliEntry('/non/existent/dist/index.js')).toThrow(/Run "npm run build:backend"/);
   });
 
-  it('disallows only the registered ContextSpace names in Claude session options', () => {
+  it('blocks the registered ContextSpace servers, and nothing else, in Claude session options', () => {
     expect(CHAT_HARNESSES.claude.mcp?.sessionMeta?.()).toEqual({
       claudeCode: { options: {
         disallowedTools: ['mcp__contextspace-mcp', 'mcp__nexusflow-mcp', 'mcp__contextspace', 'mcp__nexusflow'],
         mcpServersDelivery: 'argv',
+        settings: { deniedMcpServers: [
+          { serverName: 'contextspace-mcp' }, { serverName: 'nexusflow-mcp' }, { serverName: 'contextspace' }, { serverName: 'nexusflow' },
+        ] },
+        settingsDelivery: 'argv',
       } },
     });
   });

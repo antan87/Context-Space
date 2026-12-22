@@ -20,11 +20,11 @@ import {
   searchKnowledge,
   describeKnowledgeEntry,
   knowledgeEntryId,
-  MAX_ENTRY_CHARS,
   type KnowledgeEntryType,
   type KnowledgeSearchResult,
   type ParsedKnowledgeEntry,
 } from '../core/knowledge.js';
+import { MAX_ENTRY_CHARS } from '../core/knowledge-limits.js';
 import { BRAND_NAME } from '../core/constants.js';
 
 const VALID_TYPES: KnowledgeEntryType[] = ['decision', 'gotcha', 'assumption', 'question'];

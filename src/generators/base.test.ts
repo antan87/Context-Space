@@ -262,6 +262,14 @@ describe('buildContextContent', () => {
       expect(content.indexOf('## Where to look')).toBeLessThan(content.indexOf('`ctxspace news`'));
     });
 
+    it('prefers the workspace launchers over a CLI found on PATH', async () => {
+      const content = await buildContextContent(ctxFor({}));
+      const guidance = content.split('\n').find((line) => line.includes('./.contextspace/bin/ctxspace'));
+
+      expect(guidance).toContain('.\\.contextspace\\bin\\ctxspace.cmd');
+      expect(guidance).toContain('If missing, use `ctxspace` from PATH.');
+    });
+
     it('steers knowledge capture toward facts not recoverable from code', async () => {
       const content = await buildContextContent(ctxFor({}));
 

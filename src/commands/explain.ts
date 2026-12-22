@@ -2,10 +2,10 @@
  * @module commands/explain
  * Lists the answers in the workspace's explain/ folder and whether each copied code block still matches the real file.
  * Read only: nothing is written. `--areas` lists the Area ids an answer can name in its `area:` front matter.
+ * The words and options are declared in `explain-cli.ts`.
  */
 
 import chalk from 'chalk';
-import type { Command } from 'commander';
 
 import { readQuestions, summarizeAnswers, type AnswerSummary } from '../core/questions.js';
 import { planDbParts } from '../core/plan-db-app.js';
@@ -67,14 +67,4 @@ export async function explainCommand(options: ExplainOptions = {}): Promise<bool
   } catch (error) {
     return fail(error instanceof Error ? error.message : String(error));
   }
-}
-
-export function registerExplainCommand(program: Command): void {
-  program
-    .command('explain')
-    .description('List the answers in explain/ and the copied code that no longer matches (read only); --areas lists the Area ids an answer can use')
-    .option('--areas', 'List the Area ids and titles an answer can name in `area:`')
-    .option('-w, --workspace <name>', 'Workspace name, id, or path')
-    .option('--json', 'Output JSON')
-    .action(async (options: ExplainOptions) => { await explainCommand(options); });
 }

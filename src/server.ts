@@ -175,7 +175,8 @@ import {
   readPm2List,
   type Pm2Process,
 } from './orchestration/index.js';
-import { checkForUpdates, getCurrentVersion, getToolsStatus } from './utils/update-check.js';
+import { checkForUpdates, getToolsStatus } from './utils/update-check.js';
+import { getCurrentVersion } from './utils/version.js';
 import { installDesktop } from './commands/desktop.js';
 import { getWorkflowTemplates, saveWorkflowTemplate, deleteWorkflowTemplate } from './utils/workflows.js';
 import {
@@ -222,8 +223,8 @@ import {
   type WorkroomSnapshotV1,
 } from './workrooms/contracts.js';
 import { listWorkroomNetworkInterfaces } from './workrooms/host.js';
-import * as workroomManagerModule from './workrooms/manager.js';
-const { workroomManager } = workroomManagerModule;
+import { loadPinnedWorkroomClientForWorkspace } from './workrooms/active-credential.js';
+import { workroomManager } from './workrooms/manager.js';
 import { buildPortableWorkroomPreview, digestPortableWorkroomContext } from './workrooms/portable.js';
 import { randomToken, tokenDigest } from './workrooms/crypto.js';
 
@@ -3247,7 +3248,7 @@ app.get('/api/workspace/:id/stream', async (c) => {
     let workflowProgress: WorkroomSnapshotV1['workflowProgress'] | null = null;
 
     try {
-      const client = await workroomManagerModule.loadPinnedWorkroomClientForWorkspace(id);
+      const client = await loadPinnedWorkroomClientForWorkspace(id);
       const snapshot = await client.snapshot();
       isRemoteActive = true;
       workflowProgress = snapshot.workflowProgress ?? null;
@@ -3258,8 +3259,8 @@ app.get('/api/workspace/:id/stream', async (c) => {
     } catch {
       // Fallback to in-process workroomManager
       try {
-        if (workroomManagerModule.workroomManager.hasActiveRoom()) {
-          const status = await workroomManagerModule.workroomManager.status();
+        if (workroomManager.hasActiveRoom()) {
+          const status = await workroomManager.status();
           if ((status.mode === 'host' || status.mode === 'guest') && status.localWorkspaceId === id) {
             isRemoteActive = true;
             workflowProgress = status.snapshot?.workflowProgress ?? null;

@@ -13,9 +13,8 @@ import { scanForRepos } from '../core/scanner.js';
 import { listWorkspaces, loadFeatureConfig, addRepoToWorkspace } from '../core/workspace.js';
 import { BRAND_NAME, CLI_NAME, PRIMARY_MANIFEST_FILE } from '../core/constants.js';
 import { isInPlace } from '../utils/feature.js';
-import { canonicalizePath, pathIdentityKey } from '../utils/git.js';
 import { assertInteractiveTty, type TtyStreams } from '../utils/interactive-tty.js';
-import { resolveRepoSpec } from '../utils/repo-resolver.js';
+import { filterEligibleRepos, resolveRepoSpec } from '../utils/repo-resolver.js';
 import type { Feature, RepoInfo } from '../types.js';
 
 const ADD_REPO_NON_INTERACTIVE_HINT = `${CLI_NAME} add-repo <repo-name-or-path> [workspace]`;
@@ -35,34 +34,6 @@ export function filterAvailableRepos<T extends Pick<RepoInfo, 'path'>>(
     (feature.originalRepos ?? []).map((p) => path.resolve(p)),
   );
   return scanned.filter((r) => !existingSourcePaths.has(path.resolve(r.path)));
-}
-
-/**
- * Returns scanned repos that `addRepoToWorkspace` can actually attach to `feature`:
- * excludes repos matching any attached repo by canonical path (including symlinks,
- * case aliases, and legacy manifests without `originalRepos`) OR colliding by basename.
- */
-export async function filterEligibleRepos<T extends Pick<RepoInfo, 'path'>>(
-  scanned: T[],
-  feature: Pick<Feature, 'repos' | 'originalRepos'>,
-): Promise<T[]> {
-  const existingPaths = [...(feature.originalRepos ?? []), ...(feature.repos ?? [])];
-  const existingKeys = new Set<string>();
-  const existingNames = new Set<string>();
-
-  for (const p of existingPaths) {
-    existingNames.add(path.basename(p).toLowerCase());
-    existingKeys.add(pathIdentityKey(await canonicalizePath(p)));
-  }
-
-  const eligible: T[] = [];
-  for (const repo of scanned) {
-    if (existingNames.has(path.basename(repo.path).toLowerCase())) continue;
-    const key = pathIdentityKey(await canonicalizePath(repo.path));
-    if (existingKeys.has(key)) continue;
-    eligible.push(repo);
-  }
-  return eligible;
 }
 
 /**

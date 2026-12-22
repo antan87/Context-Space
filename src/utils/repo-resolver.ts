@@ -10,7 +10,7 @@ import * as path from 'node:path';
 
 import { scanForRepos } from '../core/scanner.js';
 import { assertPathWithin } from '../resources/fs-safety.js';
-import type { RepoInfo } from '../types.js';
+import type { Feature, RepoInfo } from '../types.js';
 import { assertGitRepoRoot, canonicalizePath, pathIdentityKey } from './git.js';
 
 async function isDirectory(target: string): Promise<boolean> {
@@ -210,4 +210,32 @@ export async function resolveAndDedupeRepoSpecs(
   }
 
   return { paths: uniquePaths, scannedRepos: scannedCache };
+}
+
+/**
+ * Returns scanned repos that `addRepoToWorkspace` can actually attach to `feature`:
+ * excludes repos matching any attached repo by canonical path (including symlinks,
+ * case aliases, and legacy manifests without `originalRepos`) OR colliding by basename.
+ */
+export async function filterEligibleRepos<T extends Pick<RepoInfo, 'path'>>(
+  scanned: T[],
+  feature: Pick<Feature, 'repos' | 'originalRepos'>,
+): Promise<T[]> {
+  const existingPaths = [...(feature.originalRepos ?? []), ...(feature.repos ?? [])];
+  const existingKeys = new Set<string>();
+  const existingNames = new Set<string>();
+
+  for (const p of existingPaths) {
+    existingNames.add(path.basename(p).toLowerCase());
+    existingKeys.add(pathIdentityKey(await canonicalizePath(p)));
+  }
+
+  const eligible: T[] = [];
+  for (const repo of scanned) {
+    if (existingNames.has(path.basename(repo.path).toLowerCase())) continue;
+    const key = pathIdentityKey(await canonicalizePath(repo.path));
+    if (existingKeys.has(key)) continue;
+    eligible.push(repo);
+  }
+  return eligible;
 }
