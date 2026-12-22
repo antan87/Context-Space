@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { codeRequests, documentRequests, codeWindowRequests, invalidateReferenceIntent, referenceIntentIsCurrent } from './openRequests.js';
+import { acceptCodeWindowRequest, codeRequests, documentRequests, codeWindowRequests, dropCodeWindowRequestsLeftBehind, openCodeWindow, invalidateReferenceIntent, referenceIntentIsCurrent } from './openRequests.js';
 import { openReferenceTarget } from './useOpenFileReference.js';
 
 describe('open requests', () => {
@@ -14,6 +14,26 @@ describe('open requests', () => {
     expect(codeRequests.get('ws-a')).toEqual({ id: second, request: { kind: 'locating', path: 'src/app.ts' } });
     expect(seen.slice(0, 2)).toEqual([first, second]);
     expect(codeRequests.get('missing')).toBeNull();
+  });
+
+  it('drops a Review that waits for its history entry once the person is on another one', () => {
+    const waiting = openCodeWindow('wait-a', { opener: null, locationKey: 'entry-1' });
+    dropCodeWindowRequestsLeftBehind('entry-1');
+    expect(codeWindowRequests.get('wait-a')?.id).toBe(waiting);
+    dropCodeWindowRequestsLeftBehind('entry-2');
+    expect(codeWindowRequests.get('wait-a')).toBeNull();
+  });
+
+  it('keeps a Review that opened, a newer request, and one that waits for no entry', () => {
+    const opened = openCodeWindow('wait-b', { opener: null, locationKey: 'entry-1' });
+    acceptCodeWindowRequest('wait-b', opened);
+    openCodeWindow('wait-c', { opener: null, locationKey: 'entry-1' });
+    const newer = openCodeWindow('wait-c', { opener: null });
+    const plain = openCodeWindow('wait-d', { opener: null });
+    dropCodeWindowRequestsLeftBehind('entry-2');
+    expect(codeWindowRequests.get('wait-b')?.id).toBe(opened);
+    expect(codeWindowRequests.get('wait-c')?.id).toBe(newer);
+    expect(codeWindowRequests.get('wait-d')?.id).toBe(plain);
   });
 
   it('acknowledges only the matching workspace and request, including repeated paths', () => {

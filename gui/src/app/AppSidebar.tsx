@@ -27,7 +27,7 @@ import { workspacePlaceStatus, workspaceSwitchPath, type WorkspacePlaces } from 
 import { ARTIFACTS_LABEL, shownSection, workspaceMenuPath } from '../features/workspace-shell/destinations.js';
 import { focusReturnTarget } from '../features/workspace-shell/navigationContract.js';
 import { isCodeWindowOpen } from '../features/workspace-shell/codeWindowOpen.js';
-import { closeCodeWindow, dropUnacceptedCodeWindowRequest, openCodeWindow, useCodeWindowOpen } from '../features/workspace-shell/openRequests.js';
+import { closeCodeWindow, dropCodeWindowRequestsLeftBehind, openCodeWindow, useCodeWindowOpen } from '../features/workspace-shell/openRequests.js';
 import { usePlanFile } from '../features/plan/planFile.js';
 import { workspacePlanProgress } from '../features/plan/planLabels.js';
 import { focusOf } from '../features/plan/focus.js';
@@ -180,13 +180,7 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
   }, [pathname, search, hash]);
 
   // Review pressed before the workspace page loaded waits for this entry. Leaving it first cancels the request.
-  const pendingReview = useRef<{ workspace: string; key: string; id: number } | null>(null);
-  useEffect(() => {
-    const pending = pendingReview.current;
-    if (!pending || pending.key === key) return;
-    pendingReview.current = null;
-    dropUnacceptedCodeWindowRequest(pending.workspace, pending.id);
-  }, [key]);
+  useEffect(() => dropCodeWindowRequestsLeftBehind(key), [key]);
 
   const restoreAllWorkFocus = useEffectEvent(() => {
     const opener = allOpener.current;
@@ -332,7 +326,7 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
     if (!branch || archived) return;
     const opener = docked ? event.currentTarget : menuButton.current;
     setSheet(false);
-    pendingReview.current = { workspace: branch, key, id: openCodeWindow(branch, { opener, locationKey: key }) };
+    openCodeWindow(branch, { opener, locationKey: key });
   }
 
   const menuActions = <>
