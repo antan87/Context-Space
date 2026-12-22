@@ -36,9 +36,10 @@ import { perfMark } from '../lib/perfMarks.js';
 import { BRAND_NAME, LEGACY_BRAND_NAME } from '../brand.js';
 import { WorkspaceHeader } from '../features/workspace-shell/WorkspaceHeader.js';
 import type { RememberBoardPlace } from '../features/workspace-shell/useWorkspacePlaces.js';
-import { ARCHIVED_RECORD_LABEL, SECTION_LABELS, visibleSection, type WorkspaceSection } from '../features/workspace-shell/destinations.js';
+import { ARCHIVED_RECORD_LABEL, parseSection, SECTION_LABELS, visibleSection, type WorkspaceSection } from '../features/workspace-shell/destinations.js';
 import { useLocation } from 'react-router-dom';
-import { parseWorkspacePath } from '../features/chat/chatRoute.js';
+import { parseWorkspacePath, stepsReturnSection } from '../features/chat/chatRoute.js';
+import { StepsView } from '../features/chat/StepsView.js';
 import { ArchivedNotice, ArchivedWorkspaceView } from '../features/workspace-shell/ArchivedWorkspaceView.js';
 import { cockpitStore, upcastWorkspaceToCockpit } from '../features/cockpit/cockpitStore.js';
 
@@ -195,7 +196,7 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
   // An archived workspace shows only its record; deep links elsewhere land on its overview. With no section in the
   // address, it opens on that record rather than on the plan, where an active workspace opens.
   const archived = Boolean(selected?.archivedAt);
-  const { pathname, state: routeState, key: routeKey } = useLocation();
+  const { pathname, search, state: routeState, key: routeKey } = useLocation();
   const bareAddress = parseWorkspacePath(pathname) !== null && !/^\/workspaces\/[^/]+\/[^/]+/.test(pathname);
   const subTab = archived && bareAddress ? 'overview' : visibleSection(requestedSubTab, archived);
   const [restoring, setRestoring] = useState(false);
@@ -788,6 +789,7 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
     const showChat = !archived && ((subTab === 'chat' && !chatCovered) || reviewBeside || (roomBeside && !layout.hidden && (subTab !== 'plan' || sessionRunning)));
     const sessionsOnPlan = !archived && subTab === 'plan' && !showChat;
 
+    const stepsReturn = parseSection(stepsReturnSection(routeState));
     const panelActions = <>
       {roomBeside && !archived && (
         <IconButton
@@ -798,7 +800,8 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
         />
       )}
       {/* The keyboard goes to the chat's composer: the menu item that opened this may be folded away */}
-      {!archived && <IconButton size="sm" label="Close this panel and give the chat the whole screen" icon={<X />} onClick={() => { onSelectTab(selected.branchName, 'chat'); focusWorkspaceChat(selected.branchName); }} />}
+      {subTab === 'steps' ? <IconButton size="sm" label="Close the steps" icon={<X />} onClick={() => { onSelectTab(selected.branchName, stepsReturn); focusWorkspaceChat(selected.branchName); }} />
+        : !archived && <IconButton size="sm" label="Close this panel and give the chat the whole screen" icon={<X />} onClick={() => { onSelectTab(selected.branchName, 'chat'); focusWorkspaceChat(selected.branchName); }} />}
     </>;
 
     const PanelTitle = subTab === 'overview' ? 'h2' : 'p';
@@ -1432,6 +1435,7 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
                 </section>
               )}
               {subTab === 'skills' && <WorkspaceSkillsTab ws={selected} showToast={showToast} />}
+              {subTab === 'steps' && <StepsView key={selected.branchName} workspaceId={selected.branchName} turnKey={new URLSearchParams(search).get('turn')} />}
               {subTab === 'pulls' && (
                 <PullRequestsView
                   key={selected.branchName}

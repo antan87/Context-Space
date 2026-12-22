@@ -338,6 +338,14 @@ function isNonWriterBlockedPermission(card: Pick<ConversationPermission, 'operat
   return card.operation === 'edit' || card.operation === 'access';
 }
 
+/** A step's clock: it starts when the step does (time spent waiting for its turn or an answer is not counted) and stops with it. */
+function stepTimes(before: ConversationEntry | undefined, status: AcpActivity['status'], now = Date.now()): { startedAt: number; endedAt?: number } {
+  const known = before?.kind === 'activity' ? before : undefined;
+  const begins = known?.status === 'pending' && status === 'in_progress';
+  const startedAt = begins ? now : known?.startedAt ?? now;
+  return status === 'completed' || status === 'failed' ? { startedAt, endedAt: known?.endedAt ?? now } : { startedAt };
+}
+
 function isValidPersistedEntry(entry: unknown): entry is ConversationEntry {
   if (!entry || typeof entry !== 'object') return false;
   const candidate = entry as Record<string, unknown>;
@@ -2431,7 +2439,7 @@ export class Conversations {
         notify();
       });
       const activities = new Map<string, string>();
-      adapter.on('activity', ({ title, id, status, paths, kind, pictures = [] }: AcpActivity) => {
+      adapter.on('activity', ({ title, id, status, paths, kind, description, pictures = [] }: AcpActivity) => {
         if (!participant.canReceive || participant.status !== 'working') return;
         const saved = savePictures(pictures);
         const trackedEntryId = activities.get(id);
@@ -2439,7 +2447,12 @@ export class Conversations {
           ? room.entryMeta.findIndex((meta) => meta.entryId === trackedEntryId)
           : -1;
         const files = joinFiles(filesOf(room.entries[existingIndex]), saved);
-        const entry: ConversationEntry = { kind: 'activity', id, title, status, paths, tool: kind, ...(files.length ? { files } : {}) };
+        const entry: ConversationEntry = {
+          kind: 'activity', id, title, status, paths, tool: kind,
+          ...(description ? { description } : {}),
+          ...stepTimes(room.entries[existingIndex], status),
+          ...(files.length ? { files } : {}),
+        };
         if (existingIndex >= 0) {
           room.entries[existingIndex] = entry;
         } else {
@@ -2482,14 +2495,18 @@ export class Conversations {
       adapter.on('history', (entry: AcpHistoryEntry) => {
         if (ignoreReplayedHistory || !participant.canReceive || participant.status !== 'starting' || entry.role === 'thought') return;
         if (entry.role === 'activity') {
-          const { title, id, status, paths, kind, pictures = [] } = entry.activity;
+          const { title, id, status, paths, kind, description, pictures = [] } = entry.activity;
           const saved = savePictures(pictures);
           const trackedEntryId = replayed.get(id);
           const existingIndex = trackedEntryId
             ? room.entryMeta.findIndex((meta) => meta.entryId === trackedEntryId)
             : -1;
           const files = joinFiles(filesOf(room.entries[existingIndex]), saved);
-          const nextEntry: ConversationEntry = { kind: 'activity', id, title, status, paths, tool: kind, ...(files.length ? { files } : {}) };
+          const nextEntry: ConversationEntry = {
+            kind: 'activity', id, title, status, paths, tool: kind,
+            ...(description ? { description } : {}),
+            ...(files.length ? { files } : {}),
+          };
           if (existingIndex >= 0) {
             room.entries[existingIndex] = nextEntry;
           } else {
@@ -3788,6 +3805,8 @@ export class Conversations {
       const entry = room.entries[i]!;
       if (entry.kind === 'activity' && (entry.status === 'pending' || entry.status === 'in_progress')) {
         entry.status = 'stopped';
+        // Replayed steps have no clock to stop.
+        if (entry.startedAt !== undefined) entry.endedAt = Date.now();
       }
     }
   }

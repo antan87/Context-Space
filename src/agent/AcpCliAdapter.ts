@@ -188,6 +188,8 @@ export interface AcpActivity {
   kind: acp.ToolKind;
   status: AcpActivityStatus;
   paths: string[];
+  /** The agent's own few words for a command (Claude's `description`). */
+  description?: string;
   /** Pictures in this update, base64. They are handed on once and not kept here. */
   pictures?: string[];
 }
@@ -263,6 +265,17 @@ function normalizeToolKind(raw: unknown): acp.ToolKind | undefined {
   return typeof raw === 'string' && ACP_TOOL_KINDS.has(raw as acp.ToolKind)
     ? (raw as acp.ToolKind)
     : undefined;
+}
+
+const MAX_DESCRIPTION_LENGTH = 200;
+
+/** The few words an agent sends with a command, on one line. Claude's CLI accepts either name for it. */
+function commandDescription(kind: acp.ToolKind, rawInput: unknown): string | undefined {
+  if (kind !== 'execute' || !rawInput || typeof rawInput !== 'object') return undefined;
+  const { description, command_description: alternative } = rawInput as Record<string, unknown>;
+  const text = typeof description === 'string' ? description : alternative;
+  if (typeof text !== 'string') return undefined;
+  return text.replace(/\s+/g, ' ').trim().slice(0, MAX_DESCRIPTION_LENGTH) || undefined;
 }
 
 function normalizeToolStatus(raw: unknown): AcpActivityStatus | undefined {
@@ -1094,14 +1107,18 @@ export class AcpCliAdapter extends EventEmitter {
     const rawKind = (update as { kind?: unknown }).kind;
     const rawStatus = (update as { status?: unknown }).status;
     const rawLocations = (update as { locations?: unknown }).locations;
+    const rawInput = (update as { rawInput?: unknown }).rawInput;
 
     if (update.sessionUpdate === 'tool_call') {
+      const kind = normalizeToolKind(rawKind) ?? 'other';
+      const description = commandDescription(kind, rawInput);
       const activity: AcpActivity = {
         id: rawId,
         title: typeof rawTitle === 'string' ? rawTitle : '',
-        kind: normalizeToolKind(rawKind) ?? 'other',
+        kind,
         status: normalizeToolStatus(rawStatus) ?? 'pending',
         paths: extractActivityPaths(rawLocations),
+        ...(description ? { description } : {}),
       };
       this.activities.set(rawId, activity);
       return activity;
@@ -1111,12 +1128,16 @@ export class AcpCliAdapter extends EventEmitter {
     const hasTitle = typeof rawTitle === 'string' && rawTitle.length > 0;
     if (!existing && !hasTitle) return null;
 
+    const kind = normalizeToolKind(rawKind) ?? existing?.kind ?? 'other';
+    // The input arrives in pieces, so a later update can bring the description, or leave it out.
+    const description = commandDescription(kind, rawInput) ?? existing?.description;
     const activity: AcpActivity = {
       id: rawId,
       title: hasTitle ? (rawTitle as string) : existing!.title,
-      kind: normalizeToolKind(rawKind) ?? existing?.kind ?? 'other',
+      kind,
       status: normalizeToolStatus(rawStatus) ?? existing?.status ?? 'pending',
       paths: Array.isArray(rawLocations) ? extractActivityPaths(rawLocations) : [...(existing?.paths ?? [])],
+      ...(description ? { description } : {}),
     };
     this.activities.set(rawId, activity);
     return activity;

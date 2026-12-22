@@ -103,7 +103,10 @@ test('Claude and Codex stream, change model, stop, and restore the app conversat
   const conversation = page.getByRole('region', { name: 'Conversation', exact: true });
   await expect(review).toBeVisible();
   await expect(conversation).toBeVisible();
-  await expect(conversation.getByTestId('conversation-location')).toHaveText(/desktop-app · keep-draft · worktree.*read-only-lib · main · read-only checkout/);
+  // The branches are behind the chat's menu, so the header leaves the room to the messages.
+  await conversation.getByRole('button', { name: 'Conversation options' }).click();
+  await expect(page.getByTestId('conversation-location')).toHaveText(/desktop-app · keep-draft · worktree.*read-only-lib · main · read-only checkout/);
+  await page.keyboard.press('Escape');
   await expect(page.locator('.xterm')).toHaveCount(0);
 
   await conversation.getByRole('button', { name: 'Start Claude conversation' }).click();
@@ -138,16 +141,18 @@ test('Claude and Codex stream, change model, stop, and restore the app conversat
   const claudeReply = conversation.getByRole('article', { name: 'Claude' }).first();
   expect(await claudeReply.locator('p').first().locator('svg').innerHTML()).toBe(claudeIcon);
   await expect(conversation.getByRole('article', { name: 'You' }).first().locator('svg')).toHaveCount(0);
-  // Tool calls fold into one quiet line that names the running step, and open on request.
-  const work = conversation.getByRole('button', { name: 'Read the draft store…' });
+  // The work is one quiet line that names the running step. Its steps open beside the chat, in place of the Board.
+  const work = conversation.getByRole('button', { name: '1 step', exact: true });
+  const steps = page.getByRole('region', { name: 'Steps', exact: true });
   await expect(work).toHaveAttribute('aria-expanded', 'false');
   await expect(conversation.getByRole('img', { name: 'Running', exact: true })).toHaveCount(0);
   await work.click();
   await expect(work).toHaveAttribute('aria-expanded', 'true');
-  // Each step's status is a small sign with its name, not a word.
-  await expect(conversation.getByRole('img', { name: 'Running', exact: true })).toBeVisible();
-  await expect(conversation.getByText('Running', { exact: true })).toHaveCount(0);
-  await expect(conversation.getByText('src/chat/draft.ts', { exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/#\/workspaces\/demo\/steps\?turn=draft$/);
+  await expect(steps.getByRole('img', { name: 'Running', exact: true })).toBeVisible();
+  await steps.getByRole('button', { name: /Read the draft store/ }).click();
+  await expect(steps.getByText('src/chat/draft.ts', { exact: true })).toBeVisible();
+  await expect(conversation.getByText('src/chat/draft.ts', { exact: true })).toHaveCount(0);
   await expect(message).toBeVisible();
   const share = conversation.locator('[data-memory-share]');
   await expect(share).toHaveText(/^Memory 14% · Usage \(1[,.]?432 of 10[,.]?000 tokens used\)$/);
@@ -160,9 +165,12 @@ test('Claude and Codex stream, change model, stop, and restore the app conversat
   await expect(page.getByRole('dialog', { name: 'Usage and memory' }).getByText(/1[,.]?432 of 10[,.]?000 tokens used/)).toBeVisible();
   await page.keyboard.press('Escape');
   await conversation.getByRole('button', { name: 'Stop', exact: true }).click();
-  await expect(conversation.getByRole('img', { name: 'Stopped', exact: true })).toBeVisible();
-  // A read cut short is not a read: the run says the step stopped.
-  await expect(conversation.getByRole('button', { name: '1 step stopped' })).toHaveAttribute('aria-expanded', 'true');
+  await expect(steps.getByRole('img', { name: 'Stopped', exact: true })).toBeVisible();
+  await expect(conversation.getByText(/^Worked for \d+s$/)).toBeVisible();
+  // Closing the steps brings back what was beside the chat.
+  await page.getByRole('button', { name: 'Close the steps' }).click();
+  await expect(page).toHaveURL(/#\/workspaces\/demo\/board$/);
+  await expect(work).toHaveAttribute('aria-expanded', 'false');
   await expect(conversation.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0);
 
   await message.fill('Keep the draft');
@@ -520,8 +528,9 @@ for (const agent of ['Claude', 'Antigravity']) test(`${agent} leaves one ended n
   } finally {
     allowSend();
   }
-  await expect(conversation.getByRole('button', { name: '1 step stopped' })).toBeVisible();
   await expect(conversation.getByText('This conversation ended.', { exact: true })).toHaveCount(1);
+  await conversation.getByRole('button', { name: '1 step', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Steps', exact: true }).getByRole('img', { name: 'Stopped', exact: true })).toBeVisible();
   await page.reload();
   await expect(conversation.getByText('Still typing when the agent stopped', { exact: true })).toBeVisible();
   await conversation.getByRole('button', { name: 'New conversation', exact: true }).click();
@@ -786,7 +795,7 @@ test('while the agent works, the status line explains queuing and Enter queues t
   const workingStatus = conversation.getByRole('status').filter({ hasText: 'Claude is working' });
   await expect(workingStatus).toHaveCount(1);
   // The agent's sign moves and a clock counts the turn; the sentence stays for screen readers.
-  await expect(workingStatus).toHaveText(/^Claude is working\d+s\. Write your next message now: Queue sends it after this turn\. Press Stop to interrupt\.$/);
+  await expect(workingStatus).toHaveText(/^Read the draft storeClaude is working\d+s\. Write your next message now: Queue sends it after this turn\. Press Stop to interrupt\.$/);
   const sign = workingStatus.locator('.agent-working-sign[data-agent="claude"]');
   await expect(sign).toHaveCSS('animation-name', 'agent-turn');
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -1490,25 +1499,31 @@ test('a message still waiting when the conversation ends goes back to the messag
   await expect(messageFor(page)).toHaveValue('Never sent');
 });
 
-test('a run of work folds into one line, a failed step stays in view, and opening it keeps the draft', async ({ page }) => {
+test('a turn is one quiet line, and its steps, with the failed one and its command, open beside the chat', async ({ page }) => {
   await startConversation(page);
   const conversation = conversationFor(page);
+  const steps = page.getByRole('region', { name: 'Steps', exact: true });
   await send(page, 'Look around');
   await expect(conversation.getByText('The draft is saved in the store. One test fails.')).toBeVisible();
-  const work = conversation.getByRole('button', { name: 'Read 3 files, ran 1 search, ran 2 commands · 1 failed' });
-  await expect(work).toHaveAttribute('aria-expanded', 'false');
-  const failedLine = conversation.locator('[data-work-run] li').filter({ has: page.getByRole('img', { name: 'Failed' }) });
-  await expect(failedLine).toHaveText('npm test');
-  await expect(conversation.getByText('Search for saveDraft')).toHaveCount(0);
+  const line = conversation.getByRole('button', { name: '5 steps', exact: true });
+  await expect(line).toHaveAttribute('aria-expanded', 'false');
+  // Nothing of the commands is in the chat, also not the one that failed.
+  await expect(conversation.getByText(/npm test|Run the tests|failed/)).toHaveCount(0);
   await messageFor(page).fill('Half a thought');
-  await work.click();
-  await expect(conversation.getByText('Search for saveDraft', { exact: true })).toBeVisible();
-  await expect(conversation.getByText('src/chat/draft.ts · src/chat/store.ts', { exact: true })).toBeVisible();
-  await expect(conversation.locator('[data-work-run] li')).toHaveCount(5);
-  await expect(conversation.getByRole('img', { name: 'Done', exact: true })).toHaveCount(4);
-  await expect(conversation.getByRole('img', { name: 'Failed', exact: true })).toHaveCount(1);
-  await work.click();
-  await expect(conversation.getByText('Search for saveDraft')).toHaveCount(0);
+  await line.click();
+  await expect(steps.getByText(/5 steps · 1 failed/)).toBeVisible();
+  await expect(steps.getByRole('listitem')).toHaveCount(4);
+  await expect(steps.getByRole('img', { name: 'Failed', exact: true })).toHaveCount(1);
+  await steps.getByRole('button', { name: /Read 3 files/ }).click();
+  await expect(steps.getByText('src/chat/store.ts', { exact: true })).toBeVisible();
+  // The row has the agent's own words; the command is behind it.
+  await expect(steps.getByText('cd app && npm test 2>&1 | tail -40', { exact: true })).toHaveCount(0);
+  await steps.getByRole('button', { name: /Run the tests/ }).click();
+  await expect(steps.getByText('cd app && npm test 2>&1 | tail -40', { exact: true })).toBeVisible();
+  // Pressing the line again closes the steps. The chat was alone before, so it is again.
+  await line.click();
+  await expect(page).toHaveURL(/#\/workspaces\/demo\/chat$/);
+  await expect(steps).toHaveCount(0);
   await expect(messageFor(page)).toHaveValue('Half a thought');
 });
 
@@ -1812,7 +1827,9 @@ test.describe('Resume in chat from a past session', () => {
     await expect(pane.getByRole('article', { name: 'You' }).getByText('Where is the CSV export?')).toBeVisible();
     await expect(pane.getByText('It is in src/export.ts.')).toBeVisible();
     // The saved session's tool calls fold like a live run's.
-    await expect(pane.getByRole('button', { name: 'Read 1 file', exact: true })).toHaveAttribute('aria-expanded', 'false');
+    // It has no times, so the line says what was done.
+    await expect(pane.getByText('Read 1 file', { exact: true })).toBeVisible();
+    await expect(pane.getByRole('button', { name: '1 step', exact: true })).toHaveAttribute('aria-expanded', 'false');
     const box = pane.getByRole('textbox', { name: /message/i });
     await expect(box).toBeEnabled();
     await box.fill('And where are the tests?');
@@ -1892,26 +1909,30 @@ test('a queued message whose answer was lost is sent once, and a hold left by a 
   await expect(queued).toHaveCount(0);
 });
 
-test('a run opened in one conversation starts folded in the next', async ({ page }) => {
+test('open steps follow the chat: a stopped turn, then the next conversation', async ({ page }) => {
   await startConversation(page);
   const conversation = conversationFor(page);
-  const message = conversation.getByRole('textbox', { name: 'Message' });
-  await message.fill('Wait here');
-  await conversation.getByRole('button', { name: 'Send', exact: true }).click();
-  const work = conversation.getByRole('button', { name: 'Read the draft store…' });
-  await work.click();
-  await expect(work).toHaveAttribute('aria-expanded', 'true');
+  const steps = page.getByRole('region', { name: 'Steps', exact: true });
+  const line = conversation.getByRole('button', { name: '1 step', exact: true });
+  await send(page, 'Wait here');
+  await line.click();
+  await expect(line).toHaveAttribute('aria-expanded', 'true');
+  await expect(steps.getByRole('img', { name: 'Running', exact: true })).toBeVisible();
   await conversation.getByRole('button', { name: 'Stop', exact: true }).click();
-  await expect(conversation.getByRole('button', { name: '1 step stopped' })).toHaveAttribute('aria-expanded', 'true');
+  await expect(steps.getByRole('img', { name: 'Stopped', exact: true })).toBeVisible();
+  await expect(line).toHaveAttribute('aria-expanded', 'true');
 
-  // The fake agent gives the next run the same step id at the same place.
+  // Nothing of the earlier conversation stays beside the new one.
   await showAgentPicker(page);
   await conversation.getByRole('button', { name: 'Start Claude conversation' }).click();
-  await message.fill('Wait here');
-  await conversation.getByRole('button', { name: 'Send', exact: true }).click();
-  await expect(work).toHaveAttribute('aria-expanded', 'false');
+  await expect(steps.getByRole('status')).toHaveText(/^No steps yet\./);
+  await send(page, 'Wait here');
+  await expect(steps.getByRole('img', { name: 'Running', exact: true })).toBeVisible();
+  await expect(steps.getByRole('listitem')).toHaveCount(1);
   await conversation.getByRole('button', { name: 'Stop', exact: true }).click();
-  await expect(conversation.getByRole('button', { name: '1 step stopped' })).toHaveAttribute('aria-expanded', 'false');
+  await expect(steps.getByRole('img', { name: 'Stopped', exact: true })).toBeVisible();
+  await line.click();
+  await expect(steps).toHaveCount(0);
 });
 
 test('the account limit shows beside the message box only when close or reached, apart from memory', async ({ page }) => {

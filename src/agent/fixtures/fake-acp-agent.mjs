@@ -941,7 +941,7 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
           { toolCallId: 'look-read', kind: 'read', title: 'Read the draft code', locations: [{ path: 'src/chat/draft.ts' }, { path: 'src/chat/store.ts' }] },
           { toolCallId: 'look-read-2', kind: 'read', title: 'Read the tests', locations: [{ path: 'src/chat/draft.test.ts' }] },
           { toolCallId: 'look-search', kind: 'search', title: 'Search for saveDraft' },
-          { toolCallId: 'look-test', kind: 'execute', title: 'npm test', status: 'failed' },
+          { toolCallId: 'look-test', kind: 'execute', title: 'cd app && npm test 2>&1 | tail -40', status: 'failed', rawInput: { command: 'cd app && npm test 2>&1 | tail -40', description: 'Run the tests' } },
           { toolCallId: 'look-lint', kind: 'execute', title: 'npm run lint' },
         ];
         for (const { status = 'completed', ...step } of steps) {

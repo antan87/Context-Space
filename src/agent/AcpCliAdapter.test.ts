@@ -1664,6 +1664,33 @@ describe('AcpCliAdapter activity events', () => {
     ]);
   });
 
+  it('keeps a command\'s description, which can come after the call began, and ignores one on other tools', async () => {
+    let client: AcpAdapterClient;
+    const connection = makeConnection({
+      prompt: vi.fn(async (): Promise<acp.PromptResponse> => {
+        const send = (update: Record<string, unknown>) => client.sessionUpdate({ sessionId: SESSION_ID, update: update as acp.SessionUpdate });
+        await send({ sessionUpdate: 'tool_call', toolCallId: 'cmd', title: 'Terminal', kind: 'execute', status: 'pending', rawInput: {} });
+        await send({ sessionUpdate: 'tool_call_update', toolCallId: 'cmd', title: 'npm test', rawInput: { command: 'npm test', description: ' Run all\n tests ' } });
+        await send({ sessionUpdate: 'tool_call_update', toolCallId: 'cmd', status: 'completed' });
+        await send({ sessionUpdate: 'tool_call', toolCallId: 'other', title: 'Fetch', kind: 'fetch', status: 'completed', rawInput: { description: 'Not a command' } });
+        await send({ sessionUpdate: 'tool_call', toolCallId: 'odd', title: 'ls', kind: 'execute', status: 'completed', rawInput: { description: 7 } });
+        return { stopReason: 'end_turn' };
+      }),
+    });
+    const fixture = makeHarness(connection);
+    const activities: AcpActivity[] = [];
+    fixture.harness.on('activity', (act: AcpActivity) => activities.push(act));
+    const start = fixture.harness.start('C:\\workspace');
+    client = fixture.getClient();
+    await start;
+    await fixture.harness.send('Test it');
+
+    expect(activities.map(({ id, status, description }) => [id, status, description])).toEqual([
+      ['cmd', 'pending', undefined], ['cmd', 'pending', 'Run all tests'], ['cmd', 'completed', 'Run all tests'],
+      ['other', 'completed', undefined], ['odd', 'completed', undefined],
+    ]);
+  });
+
   it('ignores tool_call_update for an unknown id when it has no title, and accepts one with a title', async () => {
     let client: AcpAdapterClient;
     const connection = makeConnection({

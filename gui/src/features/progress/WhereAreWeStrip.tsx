@@ -119,7 +119,7 @@ export function AnswerBar({ question, context, earlier, acknowledging, onFill, o
       <div className="min-w-0 flex-1">
         {context && <p className="mb-1 inline-block max-w-full rounded-md bg-info/10 px-2 py-0.5 text-[12px] font-medium leading-snug text-info-foreground break-words [overflow-wrap:anywhere]">{context}</p>}
         {/* The agent wrote this: plain text only. */}
-        <div role="region" aria-label="Question text" tabIndex={0} className="max-h-[min(35vh,14rem)] overflow-y-auto">
+        <div role="region" aria-label="Question text" tabIndex={0} className="max-h-[min(20vh,6rem)] overflow-y-auto">
           <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-[13px] leading-snug text-foreground">{question.message}</p>
         </div>
         <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1.5">

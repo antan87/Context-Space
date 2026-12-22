@@ -222,6 +222,18 @@ describe('conversation permissions', () => {
     expect(respond).toHaveBeenCalledExactlyOnceWith('first', 'deny');
   });
 
+  it('stops the clock of a step that is stopped while it runs', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000);
+    try {
+      adapter.emit('activity', { id: 'tests', title: 'npm test', status: 'in_progress', paths: [], kind: 'execute' });
+      clock.mockReturnValue(301_000);
+      await conversations.stopTurn(cwd, id, conversations.get(cwd)!.turnId!);
+      expect(conversations.get(cwd)?.entries.at(-1)).toMatchObject({ kind: 'activity', id: 'tests', status: 'stopped', startedAt: 1_000, endedAt: 301_000 });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it.each(['stop', 'end', 'dispose', 'finish', 'disconnect'] as const)('stops every waiting request on %s', async (action) => {
     const respond = vi.spyOn(adapter, 'respondToApproval');
     adapter.emit('approval_request', prompt);

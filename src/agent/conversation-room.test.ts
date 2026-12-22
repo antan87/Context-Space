@@ -1228,13 +1228,21 @@ describe('ConversationRoom lifecycle, relay, baton, and persistence', () => {
       expect(codex.sent.length).toBe(2);
     });
     claude.adapter.emit('message', 'Quota ');
+    // The step's clock starts when it runs, not while it waits, and stops when it ends.
+    const clock = vi.spyOn(Date, 'now');
+    clock.mockReturnValue(1_000);
+    codex.adapter.emit('activity', { id: 'tool-1', title: 'Read src/a.ts', status: 'pending', paths: ['src/a.ts'], kind: 'read' });
+    clock.mockReturnValue(5_000);
     codex.adapter.emit('activity', { id: 'tool-1', title: 'Read src/a.ts', status: 'in_progress', paths: ['src/a.ts'], kind: 'read' });
+    clock.mockRestore();
     codex.adapter.emit('message', 'Codex between');
     claude.adapter.emit('message', 'exceeded.');
     claude.adapter.emit('error', new Error('Claude failed: Quota exceeded.'));
     claude.adapter.emit('turn_failed');
     claude.sent.at(-1)?.resolve();
+    const ended = vi.spyOn(Date, 'now').mockReturnValue(9_000);
     codex.adapter.emit('activity', { id: 'tool-1', title: 'Read src/a.ts', status: 'completed', paths: ['src/a.ts'], kind: 'read' });
+    ended.mockRestore();
     finishTurn(codex, undefined);
     await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
     const entriesAfterSplit = conversations.get(cwd)!.entries;
@@ -1243,7 +1251,7 @@ describe('ConversationRoom lifecycle, relay, baton, and persistence', () => {
     expect(claudeSplit.filter((e) => e.kind === 'notice' && e.text.includes('Quota exceeded.'))).toHaveLength(1);
     const codexToolEntries = entriesAfterSplit.filter((e) => e.kind === 'activity' && e.id === 'tool-1');
     expect(codexToolEntries).toHaveLength(1);
-    expect(codexToolEntries[0]).toMatchObject({ kind: 'activity', id: 'tool-1', status: 'completed' });
+    expect(codexToolEntries[0]).toMatchObject({ kind: 'activity', id: 'tool-1', status: 'completed', startedAt: 5_000, endedAt: 9_000 });
 
     // 4. Next participant changing-model publishes cleared activeParticipantId/activeTurnId so switchSequenceTurn succeeds.
     conversations.send(cwd, roomId, 'Busy next', { targetParticipantIds: [claudeId, codexId, agyId], turnMode: 'turns' });

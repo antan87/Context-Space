@@ -21,7 +21,7 @@ import { ChatMarkdown, type MarkdownDocumentLinks } from '../../components/ChatM
 import { DraftRecovery } from '../../components/DraftRecovery.js';
 import { HarnessIcon } from '../../components/icons/HarnessIcon.js';
 import {
-  Button, Card, Composer, IconButton, Menu, MenuItem, MenuPopup, MenuTrigger,
+  Button, Card, Composer, IconButton, Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuPopup, MenuSeparator, MenuTrigger,
   Popover, PopoverPopup, PopoverTrigger, Select, SelectItem, SelectPopup, SelectTrigger, SelectValue,
   needsSurface,
 } from '../../design/index.js';
@@ -38,7 +38,7 @@ import { ActiveAgentRings } from './ActiveAgentRings.js';
 import { MessageHandoffIcons, PendingHopsBar } from './AgentMessageHandoffs.js';
 import { closeCodeWindow, invalidateReferenceIntent, isCodeWindowOpen, pullRequestRequests, type PullRequestOpenRequest } from '../workspace-shell/openRequests.js';
 import { isArchivedWorkspace } from '../../app/workspaceList.js';
-import { browserPath, goToWorkspace, parseWorkspacePath } from './chatRoute.js';
+import { browserPath, goToSteps, goToWorkspace, parseWorkspacePath, stepsReturnSection } from './chatRoute.js';
 import { usePullRequests } from '../pulls/pullRequests.js';
 import {
   matchWorkspacePullRequestLink,
@@ -67,8 +67,8 @@ import { useConversationAgents } from './useConversationAgents.js';
 import { resumeCandidate } from './chatLimits.js';
 import { LimitResume } from './LimitResume.js';
 import { QueuedMessages } from './QueuedMessages.js';
-import { groupWork } from './chatWork.js';
-import { WorkRun } from './WorkRun.js';
+import { currentStep, groupWork, stepLabel, turnWork, type TurnWork } from './chatWork.js';
+import { StepsButton, StepsLine } from './StepsLine.js';
 import { AgentWorking } from './AgentWorking.js';
 
 const NO_FILES: ConversationFile[] = [];
@@ -216,8 +216,6 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
   const arrived = useRef<{ id: string; from: number } | null>(null);
   if (snapshot && arrived.current?.id !== snapshot.id) arrived.current = { id: snapshot.id, from: snapshot.entries.length };
   const isNew = (index: number) => arrived.current !== null && index >= arrived.current.from;
-  // Runs of tool calls fold into one line; these are the ones the person opened.
-  const [openRuns, setOpenRuns] = useState<ReadonlySet<string>>(() => new Set());
   const [openHelpers, setOpenHelpers] = useState<ReadonlySet<string>>(() => new Set());
   const snapshotId = snapshot?.id ?? null;
   const [openSubagentState, setOpenSubagentState] = useState<{ id: string | null; sessionId: string | null }>({ id: null, sessionId: null });
@@ -417,6 +415,33 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
   // Seen working (even while it waits for an answer), the turn's clock starts now.
   const workingSince = snapshot?.status === 'working' ? turnStarted(snapshot.turnId) : undefined;
   const waitingForAnswer = snapshot?.entries.some(isWaitingForPerson);
+  // An agent's steps in a turn are one line: while it works, the working line; after that, a line under its last words.
+  const turns = useMemo(() => snapshot ? turnWork(snapshot.entries, snapshot.room?.entryMeta) : [], [snapshot]);
+  const workingLinesFor = connection !== 'open' ? null
+    : isMultiAgentChat && activelyWorkingParticipants.length > 0 ? new Set(activelyWorkingParticipants.map((p) => p.id))
+      : snapshot?.status === 'working' ? 'everyone' : null;
+  const isLive = (turn: TurnWork) => turn.latest && workingLinesFor !== null && (workingLinesFor === 'everyone' || workingLinesFor.has(turn.participantId ?? ''));
+  const liveTurn = (participantId?: string) => turns.findLast((turn) => isLive(turn) && (participantId === undefined || turn.participantId === participantId));
+  const runningStep = (turn: TurnWork | undefined) => turn && currentStep(turn.steps)?.step;
+  const stepWords = (turn: TurnWork | undefined) => {
+    const step = runningStep(turn);
+    return step && stepLabel(step);
+  };
+  const here = parseWorkspacePath(location.pathname);
+  const stepsOpen = here?.workspace === workspace.branchName && here.section === 'steps' && !isCodeWindowOpen(workspace.branchName);
+  const openTurnKey = stepsOpen ? (turns.find((turn) => turn.key === new URLSearchParams(location.search).get('turn')) ?? turns.at(-1))?.key : undefined;
+  function toggleSteps(turn: TurnWork): void {
+    // A file still being located would open over the steps when it answers: this newer request wins.
+    invalidateReferenceIntent();
+    if (isCodeWindowOpen(workspace.branchName)) closeCodeWindow(workspace.branchName, null);
+    if (turn.key === openTurnKey) goToWorkspace(navigate, workspace.branchName, stepsReturnSection(location.state));
+    else goToSteps(navigate, workspace.branchName, turn.key, stepsOpen ? stepsReturnSection(location.state) : here?.workspace === workspace.branchName ? here.section : 'chat');
+  }
+  const stepsButton = (turn: TurnWork | undefined) => turn
+    && <StepsButton count={turn.steps.length} open={turn.key === openTurnKey} onToggle={() => toggleSteps(turn)} />;
+  const turnLines = (from: number, to = from) => turns
+    .filter((turn) => turn.lastIndex >= from && turn.lastIndex <= to && !isLive(turn))
+    .map((turn) => <StepsLine key={turn.key} turn={turn} name={isMultiAgentChat ? turn.agentLabel : undefined} open={turn.key === openTurnKey} onToggle={() => toggleSteps(turn)} />);
   const draftKey = !selecting && snapshot && !roomEnded ? snapshot.id : 'unassigned';
   const draftAgentId = draftKey === 'unassigned' ? undefined : snapshot?.agent;
   const draftRecipient = draftAgentId ? name : undefined;
@@ -1045,11 +1070,19 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
         setOpenLauncherAgentId(dropped);
       }}
       className={`flex h-full min-h-0 min-w-0 flex-col bg-card ${dropHover ? 'ring-2 ring-inset ring-primary' : ''}`}>
-      <header className="shrink-0 border-b border-border px-4 py-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="min-w-0 truncate text-base font-semibold">
+      {/* Two slim lines, so the messages keep the room: whose chat this is, and where the work stands. */}
+      <header className="@container shrink-0 border-b border-border px-4 py-1">
+        <div className="flex items-center gap-2">
+          <h2 className="min-w-0 truncate text-sm font-semibold" title={selecting ? undefined : title}>
             {selecting ? 'New conversation' : title}
           </h2>
+          {snapshot && !selecting && (
+            <p data-testid="conversation-agent" className="flex shrink-0 items-center gap-1.5 text-xs font-medium text-state-ai">
+              <HarnessIcon harness={snapshot.agent} className="size-3.5 shrink-0" />
+              <span className="sr-only @[26rem]:not-sr-only">{participants.length > 1 ? `${participants.length} agents · ${name}` : name}</span>
+            </p>
+          )}
+          <span className="flex-1" />
           <div className="flex shrink-0 items-center gap-1.5">
             {snapshot && !selecting && participants.length > 0 && (
               <ActiveAgentRings
@@ -1088,28 +1121,26 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                   </MenuItem>
                 )}
                 <MenuItem onClick={onTerminal}><Terminal className="size-4" /> Open terminal</MenuItem>
+                <MenuSeparator />
+                <MenuGroup>
+                  <MenuGroupLabel>Works in</MenuGroupLabel>
+                  <div data-testid="conversation-location" className="max-w-72 space-y-0.5 px-2 pb-1.5 text-xs break-words text-muted-foreground">
+                    {repos?.length ? repos.map((repo) => (
+                      <p key={repo.path} title={repo.path}>
+                        {repo.name} · {repo.branch?.replace(/^refs\/heads\//, '') ?? 'Detached'} · {repo.editable ? 'worktree' : 'read-only checkout'}
+                      </p>
+                    )) : workspace.repos.map((repo) => <p key={repo}>{repoName(repo)}</p>)}
+                    {!repos?.length && !workspace.repos.length && 'No repository'}
+                  </div>
+                </MenuGroup>
               </MenuPopup>
             </Menu>
           </div>
         </div>
-        {snapshot && !selecting && (
-          <p data-testid="conversation-agent" className="flex items-center gap-1.5 text-xs font-medium text-state-ai">
-            <HarnessIcon harness={snapshot.agent} className="size-3.5 shrink-0" />
-            {participants.length > 1 ? `${participants.length} agents · ${name}` : name}
-          </p>
-        )}
-        <div data-testid="conversation-location" className="mt-1 break-words text-xs text-muted-foreground">
-          {repos?.length ? repos.map((repo) => (
-            <p key={repo.path} title={repo.path}>
-              {repo.name} · {repo.branch?.replace(/^refs\/heads\//, '') ?? 'Detached'} · {repo.editable ? 'worktree' : 'read-only checkout'}
-            </p>
-          )) : workspace.repos.map((repo) => <p key={repo}>{repoName(repo)}</p>)}
-          {!repos?.length && !workspace.repos.length && 'No repository'}
+        <div className="-mx-1.5">
+          <WhereAreWeSummary strip={strip} />
         </div>
       </header>
-      <div className="shrink-0 border-b border-border px-2.5 py-1.5">
-        <WhereAreWeSummary strip={strip} />
-      </div>
       <div className="shrink-0">
         <WhereAreWeNotices strip={strip} />
       </div>
@@ -1236,18 +1267,14 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                   />
                 ) : null;
                 const made = item.type === 'work' ? item.steps.flatMap((_, offset) => filesMade.get(item.index + offset) ?? []) : [];
+                const pictures = item.type === 'work' ? item.steps.reduce<ConversationFile[]>((all, step) => joinFiles(all, step.files), []) : [];
                 if (item.type === 'work') return (
                   <Fragment key={item.key}>
-                    <WorkRun steps={item.steps} arrive={isNew(item.index)} open={openRuns.has(`${snapshot.id}/${item.key}`)} onToggle={() => setOpenRuns((current) => {
-                      const next = new Set(current);
-                      const key = `${snapshot.id}/${item.key}`;
-                      if (!next.delete(key)) next.add(key);
-                      return next;
-                    })}>
-                      <MessageFiles workspaceId={workspace.branchName} files={item.steps.reduce<ConversationFile[]>((all, step) => joinFiles(all, step.files), [])} />
-                      {made.length > 0 && <MadeFiles workspaceId={workspace.branchName} files={made} onOpen={(file) => void openFile({ path: file })} />}
-                    </WorkRun>
+                    {/* The steps themselves are in the turn's one line; what they made stays where it was made. */}
+                    {pictures.length > 0 && <MessageFiles workspaceId={workspace.branchName} files={pictures} />}
+                    {made.length > 0 && <MadeFiles workspaceId={workspace.branchName} files={made} onOpen={(file) => void openFile({ path: file })} />}
                     {helperNode}
+                    {turnLines(startIndex, endIndex)}
                   </Fragment>
                 );
                 const { entry, index } = item;
@@ -1381,6 +1408,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                       </article>
                     )}
                     {helperNode}
+                    {turnLines(index)}
                   </Fragment>
                 );
               })}
@@ -1427,25 +1455,36 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                     && (room?.entryMeta[entryIdx]?.participantId === worker.id || (!room && participants.length === 1)));
                   const workerStatusId = idx === 0 ? workingStatusId : `${workingStatusId}-${worker.id}`;
                   return workerWaiting ? (
-                    <p key={worker.id} id={workerStatusId} role="status" className="text-xs text-muted-foreground">
-                      {worker.alias} is waiting for your answer above.
-                    </p>
+                    <div key={worker.id} className="relative flex items-center gap-3 text-xs text-muted-foreground">
+                      <p id={workerStatusId} role="status" className="min-w-0 flex-1">{worker.alias} is waiting for your answer above.</p>
+                      {stepsButton(liveTurn(worker.id))}
+                    </div>
                   ) : (
                     <AgentWorking
                       key={worker.id}
                       id={workerStatusId}
                       agent={worker.agent}
                       name={worker.alias}
-                      since={turnStarted(worker.turnId) ?? Date.now()}
+                      since={runningStep(liveTurn(worker.id))?.startedAt ?? turnStarted(worker.turnId)}
+                      step={stepWords(liveTurn(worker.id))}
+                      showName
                       detail=". Write your next message now: Queue sends it after this turn. Press Stop to interrupt."
-                    />
+                    >
+                      {stepsButton(liveTurn(worker.id))}
+                    </AgentWorking>
                   );
                 })
               )}
               {connection === 'open' && (!isMultiAgentChat || activelyWorkingParticipants.length === 0) && snapshot?.status === 'working' && (waitingForAnswer
-                ? <p id={workingStatusId} role="status" className="text-xs text-muted-foreground">{name} is waiting for your answer above.</p>
-                : <AgentWorking id={workingStatusId} agent={snapshot.agent} name={name} since={workingSince ?? Date.now()}
-                    detail=". Write your next message now: Queue sends it after this turn. Press Stop to interrupt." />)}
+                ? <div className="relative flex items-center gap-3 text-xs text-muted-foreground">
+                    <p id={workingStatusId} role="status" className="min-w-0 flex-1">{name} is waiting for your answer above.</p>
+                    {stepsButton(liveTurn())}
+                  </div>
+                : <AgentWorking id={workingStatusId} agent={snapshot.agent} name={name}
+                    since={runningStep(liveTurn())?.startedAt ?? workingSince ?? Date.now()} step={stepWords(liveTurn())}
+                    detail=". Write your next message now: Queue sends it after this turn. Press Stop to interrupt.">
+                    {stepsButton(liveTurn())}
+                  </AgentWorking>)}
               {recoverableDrafts}
               {(!snapshot || roomEnded) && earlierMessages}
               {snapshot && roomEnded && !isEmptyParticipants && (
