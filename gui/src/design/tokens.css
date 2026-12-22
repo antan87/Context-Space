@@ -46,6 +46,11 @@
   --shadow-hover: 0 1px 2px rgb(0 0 0 / .06);
   --shadow-raised: 0 8px 24px rgb(0 0 0 / .12);
   --border-hover: #afb8c1;
+  /* The agents' own colours, for their sign and the edge of their replies. No palette changes them. */
+  --agent-claude: #bd5329;
+  --agent-claude-mark: #ffffff;
+  --agent-codex: #1f2328;
+  --agent-codex-mark: #ffffff;
   --divider: color-mix(in srgb, var(--border) 60%, transparent);
   /* Type scale: size / weight / line height. */
   --type-area-title-size: 18px;  --type-area-title-weight: 600;  --type-area-title-leading: 24px;
@@ -96,6 +101,9 @@
     --shadow-hover: 0 1px 2px rgb(0 0 0 / .4);
     --shadow-raised: 0 8px 24px rgb(0 0 0 / .5);
     --border-hover: #484f58;
+    --agent-claude: #cf6236;
+    --agent-codex: #f0f6fc;
+    --agent-codex-mark: #090d13;
   }
 }
 
@@ -141,6 +149,11 @@
   --color-state-done: var(--state-done);
   --color-state-reopened: var(--state-reopened);
   --color-state-now: var(--state-now);
+
+  --color-agent-claude: var(--agent-claude);
+  --color-agent-claude-mark: var(--agent-claude-mark);
+  --color-agent-codex: var(--agent-codex);
+  --color-agent-codex-mark: var(--agent-codex-mark);
 
   --radius-sm: 0.25rem;
   --radius-md: 0.3125rem;

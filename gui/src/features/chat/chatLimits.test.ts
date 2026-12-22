@@ -31,10 +31,10 @@ describe('chat limits', () => {
     id: 'p1', alias: 'Claude', agent: 'claude', agentName: 'Claude', status: 'ready',
     role: 'ordinary', contextScope: 'all', model: null, effort: null, mode: null, modeName: null,
     memoryTokens: 42_000, memorySize: 100_000, limits: limits(24), limitsReported: true,
-    commands: null, hasBaton: true, batonEnforcement: 'enforced',
+    commands: null,
   };
   const codex: RoomParticipantSnapshot = {
-    ...claude, id: 'p2', alias: 'Codex', agent: 'codex', agentName: 'Codex', memoryTokens: 81_000, limits: null, limitsReported: false, hasBaton: false,
+    ...claude, id: 'p2', alias: 'Codex', agent: 'codex', agentName: 'Codex', memoryTokens: 81_000, limits: null, limitsReported: false,
   };
   const weeklyReached: ConversationLimits = {
     status: 'reached', resetsAt: at(3, 9), windows: [

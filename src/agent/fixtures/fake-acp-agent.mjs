@@ -1003,6 +1003,10 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
         await reply(client, outcome.optionId === allow.optionId ? 'It ran.' : 'It did not run.');
         return { stopReason: 'end_turn' };
       }
+      if (prompt === 'Say nothing') {
+        while (!cancelled) await wait(25);
+        return { stopReason: 'cancelled' };
+      }
       await reply(client, 'I found where the draft is saved.');
       await update(client, {
         sessionUpdate: 'tool_call', toolCallId: 'draft', title: 'Read the draft store',

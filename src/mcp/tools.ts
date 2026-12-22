@@ -1543,6 +1543,17 @@ export const ROLE_TOOL_PERMISSIONS: Record<AgentRole, string[]> = {
   full: ['*'],
 };
 
+/**
+ * Tools that reach the person and change no files or plan steps: show something, suggest, or say that an answer is needed.
+ * In the chat a read-only agent may use them too.
+ */
+export const TELLS_THE_PERSON: ReadonlySet<string> = new Set([
+  'get_screen_context',
+  'request_user_input',
+  'show_in_reader',
+  'suggest_next',
+]);
+
 function roleAllowsTool(role: AgentRole | undefined, name: string): boolean {
   if (name === 'read_workroom' && role !== 'readonly' && role !== 'review') return false;
   if (!role) return true;

@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import type { ChatAgentInfo, ConversationModel, RoomAgentRole, RoomContextScope } from '../../../../src/agent/conversation-types.js';
-import { HarnessIcon } from '../../components/icons/HarnessIcon.js';
 import {
   Button,
   Input,
@@ -10,6 +9,18 @@ import {
   SelectTrigger,
   SelectValue,
 } from '../../design/index.js';
+import { AgentSign } from './AgentSign.js';
+
+export interface JoinOptions {
+  agent: string;
+  contextScope: RoomContextScope;
+  role: RoomAgentRole;
+  /** Whether the agent may edit without asking. The person can change it at any time in the header. */
+  canEdit: boolean;
+  model?: string;
+  effort?: string;
+  firstMessage?: string;
+}
 
 const CONTEXT_OPTIONS: { value: RoomContextScope; label: string }[] = [
   { value: 'short', label: 'Short' },
@@ -24,7 +35,43 @@ const ROLE_OPTIONS: { value: RoomAgentRole; label: string }[] = [
   { value: 'architect', label: 'Architect' },
 ];
 
+const EDIT_OPTIONS: { value: 'edit' | 'ask'; label: string }[] = [
+  { value: 'edit', label: 'Can edit' },
+  { value: 'ask', label: 'Asks first' },
+];
+
 const AGENT_DEFAULT_VALUE = '__agent_default__';
+
+/** A few short choices side by side, one of them on. */
+function ChoiceGroup<T extends string>({ label, options, value, onChange }: {
+  label: string;
+  options: readonly { value: T; label: string }[];
+  value: T;
+  onChange: (value: T) => void;
+}) {
+  return (
+    <div className="space-y-1.5">
+      <span className="block text-xs font-medium text-muted-foreground">{label}</span>
+      <div className="flex gap-1" role="group" aria-label={label}>
+        {options.map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            aria-pressed={value === option.value}
+            onClick={() => onChange(option.value)}
+            className={`flex-1 rounded-md border px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+              value === option.value
+                ? 'border-primary bg-primary/10 text-foreground'
+                : 'border-border bg-card text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 export function HarnessPopout({
   agent,
@@ -42,18 +89,12 @@ export function HarnessPopout({
   knownModel?: ConversationModel | null;
   knownEffort?: ConversationModel | null;
   disabled: boolean;
-  onJoin: (options: {
-    agent: string;
-    contextScope: RoomContextScope;
-    role: RoomAgentRole;
-    model?: string;
-    effort?: string;
-    firstMessage?: string;
-  }) => Promise<boolean> | void;
+  onJoin: (options: JoinOptions) => Promise<boolean> | void;
   onCancel: () => void;
 }) {
   const [contextScope, setContextScope] = useState<RoomContextScope>('short');
   const [role, setRole] = useState<RoomAgentRole>('ordinary');
+  const [editing, setEditing] = useState<'edit' | 'ask'>('edit');
   const [selectedModel, setSelectedModel] = useState<string>(AGENT_DEFAULT_VALUE);
   const [selectedEffort, setSelectedEffort] = useState<string>(AGENT_DEFAULT_VALUE);
   const [firstMessage, setFirstMessage] = useState('');
@@ -72,10 +113,11 @@ export function HarnessPopout({
   const trimmed = firstMessage.trim();
   const longThreadWarning = hasHistory && contextScope === 'all' && entryCount >= 12;
 
-  const buildJoinPayload = () => ({
+  const buildJoinPayload = (): JoinOptions => ({
     agent: agent.id,
     contextScope,
     role,
+    canEdit: editing === 'edit',
     ...(hasModelOptions && activeModel !== AGENT_DEFAULT_VALUE ? { model: activeModel } : {}),
     ...(hasEffortOptions && activeEffort !== AGENT_DEFAULT_VALUE ? { effort: activeEffort } : {}),
     ...(trimmed ? { firstMessage: trimmed } : {}),
@@ -85,7 +127,7 @@ export function HarnessPopout({
     <div className="w-72 max-w-[calc(100vw-32px)] space-y-3 p-1">
       <div className="space-y-0.5">
         <p className="flex items-center gap-1.5 text-sm font-semibold">
-          <HarnessIcon harness={agent.id} className="size-4 shrink-0" />
+          <AgentSign agent={agent.id} size="md" />
           <span>{agent.name}</span>
         </p>
         {agent.installed ? (
@@ -102,32 +144,21 @@ export function HarnessPopout({
 
       {hasHistory && (
         <div className="space-y-1.5">
-          <span className="block text-xs font-medium text-muted-foreground">Share context</span>
-          <div className="flex gap-1" role="group" aria-label="Share context">
-            {CONTEXT_OPTIONS.map((option) => {
-              const selected = contextScope === option.value;
-              return (
-                <button
-                  key={option.value}
-                  type="button"
-                  aria-pressed={selected}
-                  onClick={() => setContextScope(option.value)}
-                  className={`flex-1 rounded-md border px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-                    selected
-                      ? 'border-primary bg-primary/10 text-foreground'
-                      : 'border-border bg-card text-muted-foreground hover:text-foreground'
-                  }`}
-                >
-                  {option.label}
-                </button>
-              );
-            })}
-          </div>
+          <ChoiceGroup label="Share context" options={CONTEXT_OPTIONS} value={contextScope} onChange={setContextScope} />
           {longThreadWarning && (
             <p className="text-xs text-state-needs">
               This thread has {entryCount} messages. Sharing All uses more of {agent.name}&apos;s context window.
             </p>
           )}
+        </div>
+      )}
+
+      {agent.installed && (
+        <div className="space-y-1.5">
+          <ChoiceGroup label="Files" options={EDIT_OPTIONS} value={editing} onChange={setEditing} />
+          <p className="text-xs text-muted-foreground">
+            {editing === 'edit' ? 'Changes files without asking you.' : 'Asks you each time before it changes a file.'}
+          </p>
         </div>
       )}
 

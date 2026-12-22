@@ -25,9 +25,9 @@ const workspace = {
 };
 
 const AGENTS: ChatAgentInfo[] = [
-  { id: 'claude', name: 'Claude', installed: true, permissionNote: 'Follows your Edit Baton setting.' },
+  { id: 'claude', name: 'Claude', installed: true },
   { id: 'codex', name: 'Codex', installed: true, permissionNote: 'Runs in workspace sandbox.' },
-  { id: 'antigravity', name: 'Antigravity', installed: true, permissionNote: 'Asks before editing files.' },
+  { id: 'antigravity', name: 'Antigravity', installed: true, permissionNote: 'Uses your own Antigravity settings.' },
 ];
 
 test.use({
@@ -70,13 +70,15 @@ function createInitialSnapshot(): ConversationSnapshot {
       ],
     },
     mode: {
-      current: 'default',
+      current: 'acceptEdits',
       options: [
         { value: 'default', label: 'Ask before edits' },
-        { value: 'bypassPermissions', label: 'Full access' },
+        { value: 'acceptEdits', label: 'Accept workspace edits' },
+        { value: 'bypassPermissions', label: 'Bypass permissions' },
       ],
     },
-    modeName: 'Ask before edits',
+    modeName: 'Accept workspace edits',
+    accessModes: { asks: 'default', edits: 'acceptEdits' },
     memoryTokens: 156_000,
     memorySize: 200_000,
     limitsReported: true,
@@ -91,8 +93,6 @@ function createInitialSnapshot(): ConversationSnapshot {
     commands: [
       { kind: 'command', invocation: '/compact', description: 'Summarize context to free memory', clash: false },
     ],
-    hasBaton: true,
-    batonEnforcement: 'enforced',
   };
 
   const codex: RoomParticipantSnapshot = {
@@ -120,11 +120,13 @@ function createInitialSnapshot(): ConversationSnapshot {
     mode: {
       current: 'read-only',
       options: [
-        { value: 'read-only', label: 'Read-only' },
+        { value: 'read-only', label: 'Ask before edits' },
+        { value: 'workspace-write', label: 'Accept workspace edits' },
         { value: 'agent-full-access', label: 'Full access' },
       ],
     },
-    modeName: 'Read-only',
+    modeName: 'Ask before edits',
+    accessModes: { asks: 'read-only', edits: 'workspace-write' },
     memoryTokens: 64_000,
     memorySize: 200_000,
     limitsReported: false,
@@ -132,8 +134,6 @@ function createInitialSnapshot(): ConversationSnapshot {
     commands: [
       { kind: 'command', invocation: '/compact', description: 'Compact thread context', clash: false },
     ],
-    hasBaton: false,
-    batonEnforcement: 'enforced',
     subagentsReported: true,
   };
 
@@ -204,8 +204,8 @@ function createInitialSnapshot(): ConversationSnapshot {
     agentName: claude.agentName,
     status: 'ready',
     entries: [
-      { kind: 'user', text: 'Audit the relay locking and verify no non-writer can edit files.' },
-      { kind: 'agent', text: 'I updated `transferBaton` to close any unexpected writable adapter and kept non-writers denied at the permission broker.' },
+      { kind: 'user', text: 'Audit the relay together: Claude takes the server, Codex the tests.' },
+      { kind: 'agent', text: 'I updated `changeMode` so a permission chosen while an agent works counts from its next answer.' },
       { kind: 'agent', text: 'Earlier pass looked solid on the unit tests.' },
       { kind: 'agent', text: 'I verified the relay fence scanner handles mid-line unclosed code blocks as well.' },
     ],
@@ -233,7 +233,6 @@ function createInitialSnapshot(): ConversationSnapshot {
         },
       ],
       focusedParticipantId: 'p-claude',
-      writerParticipantId: 'p-claude',
       agentTalkMode: 'auto',
       turnMode: 'turns',
       activeExchange: {
@@ -250,8 +249,7 @@ function createInitialSnapshot(): ConversationSnapshot {
           fromLabel: 'Claude',
           toParticipantId: 'p-codex',
           toLabel: 'Codex',
-          message: 'Could you double-check the edge case when a writer disconnects mid-turn? This is a deliberately long approval message so we verify that the full instruction text stays inspectable before allowing the hop.\nCheck rollback, token revocation, and baton release semantics.',
-          offerBaton: true,
+          message: 'Could you double-check the edge case when an agent disconnects mid-turn? This is a deliberately long approval message so we verify that the full instruction text stays inspectable before allowing the hop.\nCheck rollback, token revocation, and the permission it comes back with.',
           reason: 'ask',
           status: 'waiting',
         },
@@ -304,8 +302,9 @@ function syncLegacySnapshotFields(snapshot: ConversationSnapshot): ConversationS
   };
 }
 
-async function setupMultiAgentMock(page: Page, colorScheme: 'light' | 'dark' = 'light') {
+async function setupMultiAgentMock(page: Page, colorScheme: 'light' | 'dark' = 'light', prepare?: (snapshot: ConversationSnapshot) => void) {
   let state = createInitialSnapshot();
+  prepare?.(state);
   const actions: Array<Record<string, unknown>> = [];
   const consoleErrors: string[] = [];
   const pageErrors: string[] = [];
@@ -386,14 +385,16 @@ async function setupMultiAgentMock(page: Page, colorScheme: 'light' | 'dark' = '
 
     if (body.action === 'focus' && typeof body.participantId === 'string') {
       room.focusedParticipantId = body.participantId;
-    } else if (body.action === 'baton') {
-      room.writerParticipantId = typeof body.participantId === 'string' ? body.participantId : null;
-      for (const p of room.participants) p.hasBaton = p.id === room.writerParticipantId;
     } else if (body.action === 'mode' && typeof body.participantId === 'string') {
       const target = room.participants.find((p) => p.id === body.participantId);
-      if (target?.mode) target.mode.current = String(body.value);
-      room.writerParticipantId = String(body.participantId);
-      for (const p of room.participants) p.hasBaton = p.id === room.writerParticipantId;
+      // Like the server: a mode chosen while the agent works waits for its next answer.
+      if (target?.mode && target.status === 'working') target.nextMode = String(body.value);
+      else if (target?.mode) target.mode.current = String(body.value);
+    } else if (body.action === 'permission') {
+      const entry = state.entries.find((item) => item.kind === 'permission' && item.requestId === body.requestId);
+      if (entry?.kind === 'permission') entry.status = body.decision === 'allow' ? 'allowed' : 'denied';
+      const owner = room.participants.find((p) => p.id === room.entryMeta[state.entries.indexOf(entry!)]?.participantId);
+      if (body.letEdit && owner) owner.nextMode = owner.accessModes?.edits;
     } else if (body.action === 'role' && typeof body.participantId === 'string') {
       const target = room.participants.find((p) => p.id === body.participantId);
       if (target) target.role = body.role as RoomAgentRole;
@@ -412,9 +413,6 @@ async function setupMultiAgentMock(page: Page, colorScheme: 'light' | 'dark' = '
         if (room.focusedParticipantId === removed!.id) {
           room.focusedParticipantId = room.participants[0]?.id ?? null;
         }
-        if (room.writerParticipantId === removed!.id) {
-          room.writerParticipantId = null;
-        }
       }
     } else if (body.action === 'join' && typeof body.agent === 'string') {
       const agentInfo = AGENTS.find((a) => a.id === body.agent) ?? AGENTS[0]!;
@@ -429,16 +427,18 @@ async function setupMultiAgentMock(page: Page, colorScheme: 'light' | 'dark' = '
         contextScope: (body.contextScope as RoomContextScope | undefined) ?? 'short',
         model: { current: 'default', options: [{ value: 'default', label: 'Default' }] },
         effort: null,
-        mode: null,
-        modeName: 'Default',
+        mode: {
+          current: body.canEdit ? 'acceptEdits' : 'default',
+          options: [{ value: 'default', label: 'Ask before edits' }, { value: 'acceptEdits', label: 'Accept edits' }],
+        },
+        accessModes: { asks: 'default', edits: 'acceptEdits' },
+        modeName: null,
         memoryTokens: 12_000,
         memorySize: 200_000,
         limitsReported: false,
         limits: null,
         subagentsReported: agentInfo.id !== 'antigravity',
         commands: null,
-        hasBaton: false,
-        batonEnforcement: agentInfo.id === 'antigravity' ? 'asks-first' : 'enforced',
       };
       room.participants.push(newParticipant);
       room.focusedParticipantId = newId;
@@ -529,31 +529,41 @@ async function assertInsideViewport(page: Page, locator: ReturnType<Page['locato
   expect(box!.y + box!.height).toBeLessThanOrEqual(vp.height + 1);
 }
 
-test('multi-agent chat UI renders rings, popout, memory popover, handoffs, removal, and empty room cleanly', async ({ page }, testInfo) => {
+test('multi-agent chat UI renders agent pills, popout, memory popover, handoffs, removal, and empty room cleanly', async ({ page }, testInfo) => {
   const { actions, consoleErrors, pageErrors, failedRequests } = await setupMultiAgentMock(page, 'light');
   await page.goto('/#/workspaces/multi/chat');
 
   const conversation = page.getByRole('region', { name: 'Conversation', exact: true });
   await expect(conversation).toBeVisible();
 
-  // Header rings with SVG context-fill and Edit Baton pip.
+  // The agents by name in the header, each with its own sign and what it may do.
   const activeAgents = conversation.getByRole('group', { name: 'Active agents' });
   await expect(activeAgents).toBeVisible();
-  const claudeRing = activeAgents.locator('[data-agent-ring="Claude"]');
-  const codexRing = activeAgents.locator('[data-agent-ring="Codex"]');
-  await expect(claudeRing).toBeVisible();
-  await expect(codexRing).toBeVisible();
-  await expect(claudeRing.locator('svg circle')).toHaveCount(2);
-  await expect(claudeRing.locator('[title="Holds the Edit Baton"]')).toBeVisible();
+  const claudePill = activeAgents.locator('[data-agent-pill="Claude"]');
+  const codexPill = activeAgents.locator('[data-agent-pill="Codex"]');
+  await expect(claudePill).toHaveText('ClaudeCan edit');
+  await expect(codexPill).toHaveText('CodexAsks first');
+  // Claude and Codex never look alike: everywhere in the chat their logo stands on a tile in their own colour.
+  const tiles = (agent: string) => conversation.locator(`[data-agent-sign="${agent}"]`).evaluateAll((signs) => signs.map((sign) => {
+    const { width, height } = sign.getBoundingClientRect();
+    return { colour: getComputedStyle(sign).backgroundColor, size: Math.min(width, height) };
+  }));
+  const [claudeTiles, codexTiles] = [await tiles('claude'), await tiles('codex')];
+  expect(claudeTiles.length).toBeGreaterThan(3);
+  expect(codexTiles.length).toBeGreaterThan(3);
+  expect(new Set(claudeTiles.map((tile) => tile.colour)).size).toBe(1);
+  expect(new Set(codexTiles.map((tile) => tile.colour)).size).toBe(1);
+  expect(claudeTiles[0]!.colour).not.toBe(codexTiles[0]!.colour);
+  expect(Math.min(...[...claudeTiles, ...codexTiles].map((tile) => tile.size))).toBeGreaterThanOrEqual(16);
 
   // Past message from removed agent carries muted "Left chat" attribution.
   await expect(conversation.getByText('· Left chat')).toBeVisible();
 
   // Pending hops bar shows Ask approval with expandable full text and paused waiting-hop details.
-  await expect(conversation.getByText('Claude → Codex · offers Edit Baton')).toBeVisible();
+  await expect(conversation.getByRole('region', { name: 'Pending agent handoffs' }).getByText('ClaudetoCodex')).toBeVisible();
   await expect(conversation.getByRole('button', { name: 'Show full message' })).toBeVisible();
   await conversation.getByRole('button', { name: 'Show full message' }).click();
-  await expect(conversation.getByText('Check rollback, token revocation, and baton release semantics.')).toBeVisible();
+  await expect(conversation.getByText('Check rollback, token revocation, and the permission it comes back with.')).toBeVisible();
   await conversation.getByRole('button', { name: 'Hide full message' }).click();
   await expect(conversation.getByRole('button', { name: 'Allow once' })).toBeVisible();
   await expect(conversation.getByRole('button', { name: 'Deny' })).toBeVisible();
@@ -575,29 +585,24 @@ test('multi-agent chat UI renders rings, popout, memory popover, handoffs, remov
   await assertLayoutHygiene(page);
   await page.screenshot({ path: shotPath(testInfo, 'slice3-light.png') });
 
-  // Open non-writer ring popover: its mode can be chosen, and an editing mode says who stops editing.
-  await codexRing.click();
+  // Codex gets its own permission; Claude keeps the one it had.
+  await codexPill.click();
   await expect.poll(() => actions.some((a) => a.action === 'focus' && a.participantId === 'p-codex')).toBe(true);
-  const codexPopover = page.getByText('An editing mode passes the Edit Baton to Codex.');
-  await expect(codexPopover).toBeVisible();
+  const codexCard = page.locator('[data-slot="popover-popup"]').filter({ hasText: 'Asks you each time before it changes a file.' });
+  await expect(codexCard.getByText('The other agents keep their own permission.')).toBeVisible();
+  await assertInsideViewport(page, codexCard);
   await page.getByRole('combobox', { name: 'Mode for Codex' }).click();
-  await expect(page.getByRole('option', { name: /^Read-only/ })).not.toContainText('becomes read-only');
-  await expect(page.getByRole('option', { name: /^Full access/ })).toContainText('Claude becomes read-only');
-  await page.screenshot({ path: shotPath(testInfo, 'mode-takeover-light.png') });
+  await expect(page.getByRole('option', { name: /^Full access/ })).toContainText('Runs commands and changes files without asking');
+  await page.screenshot({ path: shotPath(testInfo, 'agent-card-light.png') });
   await page.keyboard.press('Escape');
   await expect(page.getByRole('option')).toHaveCount(0);
-  await assertInsideViewport(page, codexPopover.locator('xpath=ancestor::*[@data-slot="popover-popup" or contains(@class,"w-72")][1]'));
-  await page.keyboard.press('Escape');
-
-  // Releasing the Edit Baton leaves writerParticipantId=null: no false baton badge, and a mode can still be chosen.
-  await claudeRing.click();
-  await expect.poll(() => actions.some((a) => a.action === 'focus' && a.participantId === 'p-claude')).toBe(true);
-  await page.getByRole('button', { name: 'Release Edit Baton' }).click();
-  await expect.poll(() => actions.some((a) => a.action === 'baton' && a.participantId === null)).toBe(true);
-  await expect(claudeRing.locator('[title="Holds the Edit Baton"]')).toHaveCount(0);
-  await expect(page.getByRole('combobox', { name: 'What Claude may do without asking' })).toBeEnabled();
-  await claudeRing.click();
-  await expect(page.getByRole('combobox', { name: 'Mode for Claude' }).locator('xpath=ancestor::*[contains(@class,"w-72")][1]').getByRole('button', { name: 'Pass Edit Baton to Claude' })).toBeVisible();
+  await page.getByRole('button', { name: 'Let Codex edit' }).click();
+  await expect.poll(() => actions.find((a) => a.action === 'mode')).toMatchObject({ participantId: 'p-codex', value: 'workspace-write' });
+  await expect(codexPill).toHaveText('CodexCan edit');
+  await expect(claudePill).toHaveText('ClaudeCan edit');
+  await page.getByRole('button', { name: 'Let Codex ask first' }).click();
+  await expect(codexPill).toHaveText('CodexAsks first');
+  await expect(claudePill).toHaveText('ClaudeCan edit');
   await page.keyboard.press('Escape');
 
   // Open the usage popup: the next reset, each limit, the agent that reports none, memory with compact & remove icons.
@@ -622,9 +627,16 @@ test('multi-agent chat UI renders rings, popout, memory popover, handoffs, remov
   await expect.poll(() => actions.some((a) => a.action === 'hop-decision' && a.hopId === 'hop-ask-1' && a.decision === 'allow')).toBe(true);
   await expect(conversation.getByRole('button', { name: 'Allow once' })).toHaveCount(0);
 
-  // Beside-composer harness launcher opens one-step popout (Short / All / Fresh (0), role, first message).
-  const launcher = conversation.getByRole('group', { name: 'Add agent harness' });
-  await launcher.locator('[data-harness-launcher="antigravity"]').click();
+  // One button beside the message box: the agents by name, then the form (files, context, role, first message).
+  await conversation.getByRole('button', { name: 'Add an agent' }).click();
+  const toAdd = page.getByRole('list', { name: 'Agents to add' });
+  await expect(toAdd.locator('[data-harness-launcher="codex"]')).toContainText('Already here. This adds another one.');
+  await expect.poll(() => toAdd.evaluate((el) => Number(getComputedStyle(el.closest('[data-slot="popover-popup"]')!).opacity))).toBe(1);
+  await page.screenshot({ path: shotPath(testInfo, 'add-agent-light.png') });
+  await toAdd.locator('[data-harness-launcher="antigravity"]').click();
+  await expect(page.getByRole('button', { name: 'Can edit', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await page.screenshot({ path: shotPath(testInfo, 'add-agent-form-light.png') });
+  await page.getByRole('button', { name: 'Asks first', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Short', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'All', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Fresh (0)', exact: true })).toBeVisible();
@@ -635,8 +647,10 @@ test('multi-agent chat UI renders rings, popout, memory popover, handoffs, remov
     a.action === 'join'
     && a.agent === 'antigravity'
     && a.contextScope === 'fresh'
+    && a.canEdit === false
     && a.firstMessage === 'Verify the lock ordering only.')).toBe(true);
-  await expect(activeAgents.locator('[data-agent-ring="Antigravity"]')).toBeVisible();
+  await expect(activeAgents.locator('[data-agent-pill="Antigravity"]')).toHaveText('AntigravityAsks first');
+  await expect(toAdd).toHaveCount(0);
 
   // Subagent helpers bar renders collapsed inline, expands to helper rows, and opens read-only trace dialog.
   const helpersToggle = conversation.getByRole('button', { name: '2 helpers · 1 running' });
@@ -658,23 +672,23 @@ test('multi-agent chat UI renders rings, popout, memory popover, handoffs, remov
   await expect(traceDialog).toHaveCount(0);
 
   // Remove secondary agents then the last agent -> empty-room launcher appears.
-  await activeAgents.locator('[data-agent-ring="Antigravity"]').click();
+  await activeAgents.locator('[data-agent-pill="Antigravity"]').click();
   await expect(page.getByText('Subagents: not reported')).toBeVisible();
   await page.getByRole('button', { name: 'Remove Antigravity from chat' }).last().click();
   await expect.poll(() => actions.some((a) => a.action === 'remove')).toBe(true);
-  await expect(activeAgents.locator('[data-agent-ring="Antigravity"]')).toHaveCount(0);
+  await expect(activeAgents.locator('[data-agent-pill="Antigravity"]')).toHaveCount(0);
 
-  await activeAgents.locator('[data-agent-ring="Codex"]').click();
+  await activeAgents.locator('[data-agent-pill="Codex"]').click();
   await page.getByRole('button', { name: 'Remove Codex from chat' }).last().click();
-  await expect(activeAgents.locator('[data-agent-ring="Codex"]')).toHaveCount(0);
+  await expect(activeAgents.locator('[data-agent-pill="Codex"]')).toHaveCount(0);
 
-  await activeAgents.locator('[data-agent-ring="Claude"]').click();
+  await activeAgents.locator('[data-agent-pill="Claude"]').click();
   await page.getByRole('button', { name: 'Remove Claude from chat' }).last().click();
   await expect(conversation.getByText('No agents in this room. Bring one in to keep going.')).toBeVisible();
   await assertLayoutHygiene(page);
 
   // Empty room should render exactly one harness launcher and preserve context options when history exists.
-  const emptyLaunchers = conversation.getByRole('group', { name: 'Add agent harness' });
+  const emptyLaunchers = conversation.getByRole('group', { name: 'Add an agent' });
   await expect(emptyLaunchers).toHaveCount(1);
   await emptyLaunchers.locator('[data-harness-launcher="claude"]').click();
   await expect(page.getByRole('button', { name: 'Short', exact: true })).toBeVisible();
@@ -706,21 +720,171 @@ test('multi-agent chat UI renders cleanly in dark mode', async ({ page }, testIn
   expect(pageErrors, `page errors: ${pageErrors.join('\n')}`).toEqual([]);
 });
 
-test('choosing an editing mode for the agent without the Edit Baton takes editing over', async ({ page }) => {
-  const { actions } = await setupMultiAgentMock(page, 'light');
+/** Claude builds while Codex, which asks first, wants to change a file. */
+function bothWorking(snapshot: ConversationSnapshot) {
+  const room = snapshot.room!;
+  room.pendingHops = [];
+  room.activeExchange = null;
+  for (const participant of room.participants) {
+    participant.status = 'working';
+    participant.turnId = `turn-${participant.id}`;
+  }
+  snapshot.status = 'working';
+  snapshot.entries.push({
+    kind: 'permission', requestId: 'edit-1', status: 'waiting', operation: 'edit', detailKind: 'text',
+    detail: 'src/agent/conversations.test.ts', unknown: false, allowOnce: true, scope: 'once',
+  });
+  room.entryMeta.push({ entryId: 'e5', participantId: 'p-codex', authorLabel: 'Codex', authorHarness: 'codex', createdAt: Date.now() });
+}
+
+test('an edit request can be allowed once or turn into a permission, while the other agent keeps editing', async ({ page }, testInfo) => {
+  const { actions } = await setupMultiAgentMock(page, 'light', bothWorking);
   await page.goto('/#/workspaces/multi/chat');
   const conversation = page.getByRole('region', { name: 'Conversation', exact: true });
-  const codexRing = conversation.locator('[data-agent-ring="Codex"]');
-  await codexRing.click();
-  await expect.poll(() => actions.some((a) => a.action === 'focus' && a.participantId === 'p-codex')).toBe(true);
-  await page.keyboard.press('Escape');
+  const codexPill = conversation.locator('[data-agent-pill="Codex"]');
+  const request = conversation.getByRole('article', { name: 'Codex asks to change a file' });
+  await expect(request.getByRole('button')).toHaveText(['Allow once', 'Let Codex edit', 'Deny']);
+  await page.screenshot({ path: shotPath(testInfo, 'edit-request-light.png'), animations: 'disabled' });
+  await request.getByRole('button', { name: 'Let Codex edit' }).click();
+  await expect(conversation.getByRole('article', { name: 'Codex asked to change a file' }).getByRole('status')).toHaveText('Allowed once.');
+  // One request carries both, so the permission never changes without the answer.
+  expect(actions.filter((a) => a.action === 'mode' || a.action === 'permission')).toMatchObject([
+    { action: 'permission', requestId: 'edit-1', decision: 'allow', letEdit: true },
+  ]);
+  await expect(codexPill).toHaveText('CodexCan edit next');
+  await expect(conversation.locator('[data-agent-pill="Claude"]')).toHaveText('ClaudeCan edit');
 
-  await conversation.getByRole('combobox', { name: 'What Codex may do without asking' }).click();
-  const fullAccess = page.getByRole('option', { name: /^Full access/ });
-  await expect(fullAccess).toContainText('Claude becomes read-only');
-  await fullAccess.click();
-  await expect.poll(() => actions.find((a) => a.action === 'mode')).toMatchObject({
-    participantId: 'p-codex', value: 'agent-full-access', passBaton: true,
-  });
-  await expect(codexRing.locator('[title="Holds the Edit Baton"]')).toBeVisible();
+  // It can be taken back before that answer comes, and also changed from the message box while the agent works.
+  await codexPill.click();
+  await expect(page.getByText('Can edit from its next answer.')).toBeVisible();
+  await page.screenshot({ path: shotPath(testInfo, 'next-answer-light.png'), animations: 'disabled' });
+  await expect(page.getByRole('button', { name: 'Let Codex ask first' })).toBeEnabled();
+  await page.keyboard.press('Escape');
+  const mode = conversation.getByRole('combobox', { name: 'What Codex may do without asking' });
+  await expect(mode).toHaveText('Accept workspace edits (next answer)');
+  await expect(mode).toBeEnabled();
+  await expect(conversation.getByRole('combobox', { name: 'Model', exact: true })).toBeDisabled();
 });
+
+test('a permission that cannot be changed leaves the edit request open', async ({ page }) => {
+  const { actions } = await setupMultiAgentMock(page, 'light', bothWorking);
+  await page.route('**/api/workspace/*/conversation', (route) => {
+    const body = route.request().method() === 'POST' ? route.request().postDataJSON() as { action?: string } : {};
+    return body.action === 'permission' ? route.fulfill({ status: 409, json: { error: "Codex can't be set to edit without asking here." } }) : route.fallback();
+  });
+  await page.goto('/#/workspaces/multi/chat');
+  const conversation = page.getByRole('region', { name: 'Conversation', exact: true });
+  const request = conversation.getByRole('article', { name: 'Codex asks to change a file' });
+  await request.getByRole('button', { name: 'Let Codex edit' }).click();
+  await expect(conversation.getByRole('alert')).toHaveText("Codex can't be set to edit without asking here.");
+  await expect(request.getByRole('button', { name: 'Allow once' })).toBeEnabled();
+  expect(actions.some((a) => a.action === 'mode')).toBe(false);
+});
+
+test('a permission is set once at a time per agent, and the other agents can be changed meanwhile', async ({ page }) => {
+  await setupMultiAgentMock(page, 'light', bothWorking);
+  let settle = () => {};
+  const settled = new Promise<void>((resolve) => { settle = resolve; });
+  await page.route('**/api/workspace/*/conversation', async (route) => {
+    const body = route.request().method() === 'POST' ? route.request().postDataJSON() as { action?: string } : {};
+    if (body.action === 'mode') await settled;
+    return route.fallback();
+  });
+  await page.goto('/#/workspaces/multi/chat');
+  const conversation = page.getByRole('region', { name: 'Conversation', exact: true });
+  await conversation.locator('[data-agent-pill="Codex"]').click();
+  await page.getByRole('button', { name: 'Let Codex edit' }).last().click();
+  await expect(page.getByRole('button', { name: 'Let Codex edit' }).last()).toBeDisabled();
+  await expect(page.getByRole('combobox', { name: 'Mode for Codex' })).toBeDisabled();
+  await page.keyboard.press('Escape');
+  // The card waits as well, but the edit itself can still be allowed.
+  const request = conversation.getByRole('article', { name: 'Codex asks to change a file' });
+  await expect(request.getByRole('button', { name: 'Let Codex edit' })).toBeDisabled();
+  await expect(request.getByRole('button', { name: 'Allow once' })).toBeEnabled();
+  await conversation.locator('[data-agent-pill="Claude"]').click();
+  await expect(page.getByRole('button', { name: 'Let Claude ask first' })).toBeEnabled();
+  await expect(page.getByRole('combobox', { name: 'Mode for Claude' })).toBeEnabled();
+  settle();
+  await page.keyboard.press('Escape');
+  await conversation.locator('[data-agent-pill="Codex"]').click();
+  await expect(page.getByRole('button', { name: 'Let Codex ask first' })).toBeEnabled();
+});
+
+test('letting an agent edit counts as a change of its permission, so a later choice cannot be overtaken', async ({ page }) => {
+  await setupMultiAgentMock(page, 'light', bothWorking);
+  let settle = () => {};
+  const settled = new Promise<void>((resolve) => { settle = resolve; });
+  await page.route('**/api/workspace/*/conversation', async (route) => {
+    const body = route.request().method() === 'POST' ? route.request().postDataJSON() as { action?: string } : {};
+    if (body.action === 'permission' || body.action === 'mode') await settled;
+    return route.fallback();
+  });
+  await page.goto('/#/workspaces/multi/chat');
+  const conversation = page.getByRole('region', { name: 'Conversation', exact: true });
+  const request = conversation.getByRole('article', { name: 'Codex asks to change a file' });
+  await request.getByRole('button', { name: 'Let Codex edit' }).click();
+  await conversation.locator('[data-agent-pill="Codex"]').click();
+  await expect(page.getByRole('combobox', { name: 'Mode for Codex' })).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await conversation.locator('[data-agent-pill="Claude"]').click();
+  await expect(page.getByRole('combobox', { name: 'Mode for Claude' })).toBeEnabled();
+  await page.keyboard.press('Escape');
+  settle();
+  await expect(conversation.locator('[data-agent-pill="Codex"]')).toHaveText('CodexCan edit next');
+});
+
+test('an agent that finishes joining does not close the form of another one', async ({ page }) => {
+  const { actions } = await setupMultiAgentMock(page, 'light');
+  let settle = () => {};
+  const settled = new Promise<void>((resolve) => { settle = resolve; });
+  await page.route('**/api/workspace/*/conversation', async (route) => {
+    const body = route.request().method() === 'POST' ? route.request().postDataJSON() as { action?: string } : {};
+    if (body.action === 'join') await settled;
+    return route.fallback();
+  });
+  await page.goto('/#/workspaces/multi/chat');
+  const conversation = page.getByRole('region', { name: 'Conversation', exact: true });
+  await conversation.getByRole('button', { name: 'Add an agent' }).click();
+  await page.locator('[data-harness-launcher="claude"]').click();
+  await page.getByRole('button', { name: 'Bring into chat' }).click();
+  await page.getByRole('button', { name: 'All agents' }).click();
+  await page.locator('[data-harness-launcher="codex"]').click();
+  const message = page.getByRole('textbox', { name: 'First message for Codex' });
+  await message.fill('Keep this');
+  settle();
+  await expect.poll(() => actions.some((a) => a.action === 'join' && a.agent === 'claude')).toBe(true);
+  await expect(conversation.locator('[data-agent-pill]')).toHaveCount(3);
+  await expect(message).toHaveValue('Keep this');
+});
+
+test('two agents keep their words in the narrow panel', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 420, height: 800 });
+  await setupMultiAgentMock(page, 'light', bothWorking);
+  await page.goto('/#/workspaces/multi/chat');
+  const pills = page.getByRole('group', { name: 'Active agents' }).locator('[data-agent-pill]');
+  await expect(pills).toHaveText(['ClaudeCan edit', 'CodexAsks first']);
+  await expect(pills.getByText('Asks first')).toBeVisible();
+  const [first, second] = [await pills.nth(0).boundingBox(), await pills.nth(1).boundingBox()];
+  expect(second!.y).toBe(first!.y);
+  await assertLayoutHygiene(page);
+  await page.screenshot({ path: shotPath(testInfo, 'two-agents-420.png'), animations: 'disabled' });
+});
+
+for (const size of [{ width: 1280, height: 800 }, { width: 1100, height: 700 }, { width: 420, height: 800 }]) {
+  test(`three agents fit the header at ${size.width}x${size.height}`, async ({ page }, testInfo) => {
+    await page.setViewportSize(size);
+    await setupMultiAgentMock(page, 'dark', (snapshot) => {
+      bothWorking(snapshot);
+      const [claude] = snapshot.room!.participants;
+      snapshot.room!.participants.push({ ...claude!, id: 'p-agy', alias: 'Antigravity', agent: 'antigravity', agentName: 'Antigravity', status: 'ready', turnId: undefined });
+    });
+    await page.goto('/#/workspaces/multi/chat');
+    const conversation = page.getByRole('region', { name: 'Conversation', exact: true });
+    const pills = conversation.locator('[data-agent-pill]');
+    await expect(pills).toHaveCount(3);
+    for (const name of ['Claude', 'Codex', 'Antigravity']) await expect(pills.getByText(name, { exact: true })).toBeVisible();
+    for (const pill of await pills.all()) await assertInsideViewport(page, pill);
+    await assertLayoutHygiene(page);
+    await page.screenshot({ path: shotPath(testInfo, `three-agents-${size.width}.png`), animations: 'disabled' });
+  });
+}
