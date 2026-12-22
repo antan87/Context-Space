@@ -206,6 +206,17 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
     if (start === undefined) turnStarts.current.set(turnId, start = Date.now());
     return start;
   }
+  // What each agent had shown when its turn was first seen here: unchanged means it has shown nothing since.
+  const shownAtStart = useRef(new Map<string, string>());
+  function silentSinceStart(turnId: string | undefined, participantId?: string): boolean {
+    if (!turnId || !snapshot) return false;
+    const meta = snapshot.room?.entryMeta;
+    const own = snapshot.entries.filter((entry, index) => entry.kind !== 'user' && (!participantId || !meta || meta[index]?.participantId === participantId));
+    const shown = `${own.length}:${JSON.stringify(own.at(-1) ?? null).length}`;
+    const start = shownAtStart.current.get(turnId);
+    if (start === undefined) shownAtStart.current.set(turnId, shown);
+    return start === undefined || start === shown;
+  }
   // Entries that arrive while the conversation is open rise into place; the ones it opened with do not.
   const arrived = useRef<{ id: string; from: number } | null>(null);
   if (snapshot && arrived.current?.id !== snapshot.id) arrived.current = { id: snapshot.id, from: snapshot.entries.length };
@@ -1419,6 +1430,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                       agent={worker.agent}
                       name={worker.alias}
                       since={turnStarted(worker.turnId) ?? Date.now()}
+                      silent={silentSinceStart(worker.turnId, worker.id)}
                       detail=". Write your next message now: Queue sends it after this turn. Press Stop to interrupt."
                     />
                   );
@@ -1427,6 +1439,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
               {connection === 'open' && (!isMultiAgentChat || activelyWorkingParticipants.length === 0) && snapshot?.status === 'working' && (waitingForAnswer
                 ? <p id={workingStatusId} role="status" className="text-xs text-muted-foreground">{name} is waiting for your answer above.</p>
                 : <AgentWorking id={workingStatusId} agent={snapshot.agent} name={name} since={workingSince ?? Date.now()}
+                    silent={silentSinceStart(snapshot.turnId)}
                     detail=". Write your next message now: Queue sends it after this turn. Press Stop to interrupt." />)}
               {recoverableDrafts}
               {(!snapshot || roomEnded) && earlierMessages}
