@@ -229,3 +229,16 @@ describe('ChatMarkdown - text on a card of the board', () => {
     expect(html).toMatch(/<img[^>]*src="\/file\?name=board-pictures\/ours\.png"/);
   });
 });
+
+it('shows workspace pictures and links files in a chat reply, and only names pictures from the web', () => {
+  const links = { workspaceRoot: '/ws', resolveReferences: true, fileUrl: (path: string) => `/file?name=${path}`, onOpenFile: () => {} };
+  const content = '![Shot](/ws/out/shot.png) ![Web](https://example.com/t.png) [report](report.html)';
+  const chat = renderToStaticMarkup(createElement(ChatMarkdown, { content, links, onCard: true, localPictures: true }));
+  expect(chat).toContain('src="/file?name=out/shot.png"');
+  expect(chat).toContain('href="/file?name=report.html"');
+  expect(chat).toContain('[image: Web]');
+  expect(chat).not.toContain('src="https://example.com');
+  const card = renderToStaticMarkup(createElement(ChatMarkdown, { content, links, onCard: true }));
+  expect(card).toContain('[image: Shot]');
+  expect(card).not.toContain('<img');
+});

@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { useId, type ReactNode } from 'react';
 import { Check, ChevronRight, CircleDashed, CircleStop, CircleX, LoaderCircle } from 'lucide-react';
 import type { ConversationActivity } from '../../../../src/agent/conversation-types.js';
 import { currentStep, summarizeWork } from './chatWork.js';
@@ -22,7 +22,14 @@ function StatusSign({ status }: { status: ConversationActivity['status'] }) {
  * A run of tool calls as one quiet line: what it did ("Read 6 files, ran 2 commands"), or the step
  * running now. It opens on request. A failed step stays in view even while the run is folded.
  */
-export function WorkRun({ steps, open, onToggle, arrive = false }: { steps: ConversationActivity[]; open: boolean; onToggle: () => void; arrive?: boolean }) {
+export function WorkRun({ steps, open, onToggle, arrive = false, children }: {
+  steps: ConversationActivity[];
+  open: boolean;
+  onToggle: () => void;
+  arrive?: boolean;
+  /** What the work made, such as pictures: in view even while the run is folded. */
+  children?: ReactNode;
+}) {
   const listId = useId();
   const current = currentStep(steps);
   const failed = steps.filter((step) => step.status === 'failed');
@@ -61,6 +68,7 @@ export function WorkRun({ steps, open, onToggle, arrive = false }: { steps: Conv
           ))}
         </ul>
       )}
+      {children}
     </div>
   );
 }

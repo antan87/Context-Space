@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AcpCliAdapter } from './AcpCliAdapter.js';
+import { conversationFilePath, conversationFilesNote, saveConversationFile } from './conversation-files.js';
 import { ConversationError, Conversations, openQuestionsNote, withoutNotes } from './conversations.js';
 
 let cwd: string;
@@ -518,5 +519,79 @@ describe('the app\'s note on a replayed message', () => {
   it('tells the agent to read the plan first and leave a question closed meanwhile', () => {
     expect(note).toContain('if that question is still open');
     expect(note).toContain('Leave a question that was closed meanwhile');
+  });
+});
+
+describe('files in the conversation', () => {
+  const bytes = Buffer.concat([Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'), Buffer.alloc(8, 1)]);
+  const settle = async () => {
+    finishTurn();
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+  };
+
+  it('keeps a command one block of text, with its files named inside it', async () => {
+    await settle();
+    const file = saveConversationFile(cwd, 'shot.png', bytes);
+    conversations.send(cwd, id, '/review the login page', { files: [file] });
+    expect(adapter.send).toHaveBeenLastCalledWith(`/review the login page\n\n${conversationFilesNote(cwd, [file])}`, undefined);
+    expect(conversations.get(cwd)?.entries.at(-1)).toEqual({ kind: 'user', text: '/review the login page', files: [file] });
+  });
+
+  it('keeps a queued message whose file is gone, and says why it waits', async () => {
+    const file = saveConversationFile(cwd, 'shot.png', bytes);
+    conversations.enqueue(cwd, id, 'q1', 'Look at this', { files: [file] });
+    await rm(join(cwd, conversationFilePath(file)));
+    finishTurn();
+    await vi.waitFor(() => expect(conversations.get(cwd)?.queuePaused).toBe(true));
+    expect(conversations.get(cwd)?.queue).toEqual([expect.objectContaining({ id: 'q1', files: [file] })]);
+    expect(conversations.get(cwd)?.entries.at(-1)).toEqual({ kind: 'notice', text: 'Paused the queue: shot.png is no longer saved. Remove it and attach it again.' });
+    expect(adapter.send).toHaveBeenCalledTimes(1);
+    saveConversationFile(cwd, 'shot.png', bytes);
+    conversations.resumeQueue(cwd, id);
+    expect(conversations.get(cwd)?.entries.at(-1)).toEqual({ kind: 'user', text: 'Look at this', files: [file] });
+  });
+
+  it('does not stop the running work to send a queued message whose file is gone', async () => {
+    const file = saveConversationFile(cwd, 'notes.txt', Buffer.from('notes'));
+    conversations.enqueue(cwd, id, 'q1', 'Read this', { files: [file] });
+    await rm(join(cwd, conversationFilePath(file)));
+    await expect(conversations.sendQueuedNow(cwd, id, 'q1')).rejects.toThrow('notes.txt is no longer saved');
+    expect(adapter.cancelTurn).not.toHaveBeenCalled();
+    expect(conversations.get(cwd)).toMatchObject({ status: 'working', queue: [{ id: 'q1' }] });
+    expect(() => conversations.enqueue(cwd, id, 'q2', 'And this', { files: [file] })).toThrow('no longer saved');
+  });
+
+  it('puts words that follow a picture after it, and says when a picture cannot be shown', () => {
+    adapter.emit('message', 'Before');
+    adapter.emit('picture', bytes.toString('base64'));
+    adapter.emit('message', '\n');
+    adapter.emit('message', 'After');
+    adapter.emit('picture', Buffer.from('<svg/>').toString('base64'));
+    expect(conversations.get(cwd)?.entries.slice(1)).toEqual([
+      { kind: 'agent', text: 'Before', files: [expect.objectContaining({ picture: 'image/png' })] },
+      { kind: 'agent', text: 'After' },
+      { kind: 'notice', text: 'Could not show a picture from Claude: The picture is of a kind the chat cannot show.' },
+    ]);
+  });
+
+  it('shows the files again, with their own names, when a past session is reopened', async () => {
+    await settle();
+    saveConversationFile(cwd, 'an older name.png', bytes);
+    const shot = saveConversationFile(cwd, 'login page.png', bytes);
+    const notes = saveConversationFile(cwd, 'notes.txt', Buffer.from('notes'));
+    vi.mocked(adapter.start).mockImplementation(async () => {
+      adapter.emit('history', { role: 'user', text: 'What is wrong here?' });
+      adapter.emit('history', { role: 'user', picture: bytes.toString('base64') });
+      adapter.emit('history', { role: 'user', text: conversationFilesNote(cwd, [shot, notes]) });
+      adapter.emit('history', { role: 'agent', text: 'The button.' });
+      adapter.emit('history', { role: 'agent', picture: bytes.toString('base64') });
+      adapter.emit('history_end');
+    });
+    conversations.start(cwd, 'claude', id, { sessionId: 'past', cwd });
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    expect(conversations.get(cwd)?.entries).toEqual([
+      { kind: 'user', text: 'What is wrong here?', files: [shot, notes] },
+      { kind: 'agent', text: 'The button.', files: [expect.objectContaining({ id: shot.id })] },
+    ]);
   });
 });

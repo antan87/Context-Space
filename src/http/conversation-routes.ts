@@ -6,6 +6,8 @@ import { ArchivedWorkspaceError, assertWorkspaceActive } from '../core/archive-g
 import { loadWorkspaceManifest } from '../core/workspace.js';
 import { containedTerminalCwd, dashboardSessionAccess, hasDashboardSession, trustedDashboardRequest } from '../terminal/routes.js';
 import { ConversationError, Conversations, ModelChangeError, type ConversationResume } from '../agent/conversations.js';
+import { ConversationFileError, readConversationFile, saveConversationFile } from '../agent/conversation-files.js';
+import { MAX_CHAT_FILES, MAX_CHAT_FILE_BYTES, type ConversationFile } from '../agent/conversation-types.js';
 import { isConversationAgent, type ConversationAgent } from '../agent/acp/catalogue.js';
 import { cacheChatAgents } from '../agent/acp/installation.js';
 import { isValidSessionId } from '../agent/session.js';
@@ -125,6 +127,38 @@ export function registerConversationRoutes(
     });
   });
 
+  app.post(`${route}/files`, requireDashboard, bodyLimit({
+    maxSize: MAX_CHAT_FILE_BYTES,
+    onError: (c) => c.json({ error: `Files can be up to ${MAX_CHAT_FILE_BYTES / 1024 / 1024} MB.` }, 413),
+  }), async (c) => {
+    const cwd = await resolveWorkspace(c.req.param('id'));
+    if (!cwd) return c.json({ error: 'Workspace unavailable.' }, 404);
+    try {
+      assertWorkspaceActive(await loadWorkspaceManifest(cwd), 'attach files');
+      return c.json(saveConversationFile(cwd, c.req.query('name') ?? '', new Uint8Array(await c.req.arrayBuffer())), 201);
+    } catch (error) {
+      if (error instanceof ArchivedWorkspaceError) return c.json({ error: error.message }, 409);
+      if (error instanceof ConversationFileError) return c.json({ error: error.message }, 400);
+      return c.json({ error: 'The file could not be saved.' }, 500);
+    }
+  });
+
+  // An <img> or a download link cannot send the session header, so this read is open to the app's own pages like the
+  // documents are: the server refuses other sites, and the address holds the hash of the file's own bytes.
+  app.get(`${route}/files/:fileId/:name`, async (c) => {
+    const cwd = await resolveWorkspace(c.req.param('id'));
+    const read = cwd ? await readConversationFile(cwd, c.req.param('fileId'), c.req.param('name')).catch(() => null) : null;
+    if (!read) return c.json({ error: 'File not found.' }, 404);
+    const { bytes, file } = read;
+    c.header('Content-Type', file.picture ?? 'application/octet-stream');
+    c.header('Content-Length', String(file.size));
+    c.header('Content-Disposition', `${file.picture ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(file.name).replace(/'/g, '%27')}`);
+    c.header('X-Content-Type-Options', 'nosniff');
+    c.header('Content-Security-Policy', "sandbox; default-src 'none'");
+    c.header('Cache-Control', 'private, max-age=3600');
+    return c.body(new Uint8Array(bytes));
+  });
+
   app.post(route, bodyLimit({ maxSize: 650_000 }), async (c) => {
     const body = await c.req.json().catch(() => null);
     const cwd = await resolveWorkspace(c.req.param('id'));
@@ -171,6 +205,13 @@ export function registerConversationRoutes(
         if (!Array.isArray(value) || value.length === 0 || value.some((item) => typeof item !== 'string' || !item.trim())) return undefined;
         return value;
       };
+      const wantedFiles: unknown = body.files ?? [];
+      const validFiles = Array.isArray(wantedFiles) && wantedFiles.length <= MAX_CHAT_FILES
+        && wantedFiles.every((file) => typeof file?.id === 'string' && typeof file.name === 'string');
+      if (!validFiles) return c.json({ error: `Attach up to ${MAX_CHAT_FILES} files to a message.` }, 400);
+      const files = (wantedFiles as Pick<ConversationFile, 'id' | 'name'>[]).map(({ id, name }) => ({ id, name }));
+      const validMessage = typeof body.text === 'string' && body.text.length <= maxMessageLength
+        && (body.text.trim() !== '' || wantedFiles.length > 0);
       const validOptionalParticipantId = (value: unknown): boolean =>
         value === undefined || (typeof value === 'string' && value.trim() !== '');
       if (body.action === 'join') {
@@ -295,7 +336,7 @@ export function registerConversationRoutes(
         });
         return c.json({});
       }
-      if (body.action === 'send' && typeof body.text === 'string' && body.text.trim() && body.text.length <= maxMessageLength) {
+      if (body.action === 'send' && validMessage) {
         if (body.targetParticipantIds !== undefined && !validTargetIds(body.targetParticipantIds)) {
           return c.json({ error: 'Invalid target participants.' }, 400);
         }
@@ -304,8 +345,8 @@ export function registerConversationRoutes(
         }
         const targetParticipantIds = body.targetParticipantIds !== undefined ? validTargetIds(body.targetParticipantIds) : undefined;
         const turnMode = validTurnMode(body.turnMode) ? body.turnMode : undefined;
-        conversations.send(cwd, body.id, body.text, (targetParticipantIds || turnMode)
-          ? { ...(targetParticipantIds ? { targetParticipantIds } : {}), ...(turnMode ? { turnMode } : {}) }
+        conversations.send(cwd, body.id, body.text, (targetParticipantIds || turnMode || files.length)
+          ? { ...(targetParticipantIds ? { targetParticipantIds } : {}), ...(turnMode ? { turnMode } : {}), ...(files.length ? { files } : {}) }
           : undefined);
         return c.json({}, 202);
       }
@@ -324,8 +365,7 @@ export function registerConversationRoutes(
       if (typeof body.action === 'string' && body.action.startsWith('queue')) {
         const queuedId = body.queuedId;
         const validId = typeof queuedId === 'string' && /^[\w-]{1,64}$/.test(queuedId);
-        const validText = typeof body.text === 'string' && body.text.trim() !== '' && body.text.length <= maxMessageLength;
-        if (body.action === 'queue' && validId && validText) {
+        if (body.action === 'queue' && validId && validMessage) {
           if (body.targetParticipantIds !== undefined && !validTargetIds(body.targetParticipantIds)) {
             return c.json({ error: 'Invalid target participants.' }, 400);
           }
@@ -334,12 +374,13 @@ export function registerConversationRoutes(
           }
           const targetParticipantIds = body.targetParticipantIds !== undefined ? validTargetIds(body.targetParticipantIds) : undefined;
           const turnMode = validTurnMode(body.turnMode) ? body.turnMode : undefined;
-          conversations.enqueue(cwd, body.id, queuedId, body.text, (targetParticipantIds || turnMode)
-            ? { ...(targetParticipantIds ? { targetParticipantIds } : {}), ...(turnMode ? { turnMode } : {}) }
+            conversations.enqueue(cwd, body.id, queuedId, body.text, (targetParticipantIds || turnMode || files.length)
+            ? { ...(targetParticipantIds ? { targetParticipantIds } : {}), ...(turnMode ? { turnMode } : {}), ...(files.length ? { files } : {}) }
             : undefined);
           return c.json({}, 202);
         }
-        if (body.action === 'queue-edit' && validId && validText) {
+        // A queued message with files may lose its words; the conversation refuses one left with neither.
+        if (body.action === 'queue-edit' && validId && typeof body.text === 'string' && body.text.length <= maxMessageLength) {
           conversations.editQueued(cwd, body.id, queuedId, body.text);
           return c.json({});
         }
@@ -411,6 +452,7 @@ export function registerConversationRoutes(
       return c.json({ error: 'Invalid conversation action.' }, 400);
     } catch (error) {
       if (error instanceof ArchivedWorkspaceError) return c.json({ error: error.message }, 409);
+      if (error instanceof ConversationFileError) return c.json({ error: error.message }, 409);
       if (error instanceof ModelChangeError) return c.json({ error: error.message, reported: true }, error.status);
       if (error instanceof ConversationError) {
         return c.json({ error: error.message, ...(error.field ? { field: error.field } : {}) }, error.status);

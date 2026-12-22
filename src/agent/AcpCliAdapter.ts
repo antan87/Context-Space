@@ -188,10 +188,13 @@ export interface AcpActivity {
   kind: acp.ToolKind;
   status: AcpActivityStatus;
   paths: string[];
+  /** Pictures in this update, base64. They are handed on once and not kept here. */
+  pictures?: string[];
 }
 
 export type AcpHistoryEntry =
   | { role: 'user' | 'agent' | 'thought'; text: string }
+  | { role: 'user' | 'agent'; picture: string }
   | { role: 'activity'; activity: AcpActivity };
 
 /** A failure already worded for the person: shown as it is. */
@@ -236,6 +239,19 @@ function textFromContentArray(content: unknown): string {
   if (!Array.isArray(content)) return '';
   return content.map(textFromContentBlock).filter(Boolean).join('\n');
 }
+
+function pictureFromContentBlock(block: unknown): string | null {
+  const candidate = block as { type?: unknown; data?: unknown } | null | undefined;
+  return candidate?.type === 'image' && typeof candidate.data === 'string' && candidate.data ? candidate.data : null;
+}
+
+/** A picture the agent only read is a file that is already there; one a tool made exists nowhere else. */
+function picturesFromTool(kind: acp.ToolKind, content: unknown): string[] {
+  if (kind === 'read' || !Array.isArray(content)) return [];
+  return content.map((item: { type?: unknown; content?: unknown } | null) =>
+    item?.type === 'content' ? pictureFromContentBlock(item.content) : null).filter((data) => data !== null);
+}
+
 const ACP_TOOL_KINDS = new Set<acp.ToolKind>([
   'read', 'edit', 'delete', 'move', 'search', 'execute', 'think', 'fetch', 'switch_mode', 'other',
 ]);
@@ -468,13 +484,14 @@ export class AcpCliAdapter extends EventEmitter {
   private configRequest = 0;
   private acknowledgedConfigRequest = 0;
   /** The turn now in progress; a turn that ended after a restart is no longer this one. */
-  private currentTurn: object | null = null;
+  private currentTurn: { cancelled: boolean } | null = null;
   private stopped = false;
   private stopPromise: Promise<void> | null = null;
   private reportedProcessFailure = false;
   private acceptAgentMessages = false;
   private replayingHistory = false;
   private turnProducedMessage = false;
+  private takesPictures = false;
   private readonly stderrTails = new WeakMap<ChildProcess, string>();
   private readonly activities = new Map<string, AcpActivity>();
   private readonly subagents = new Map<string, InternalSubagentState>();
@@ -771,6 +788,8 @@ export class AcpCliAdapter extends EventEmitter {
       );
     }
 
+    this.takesPictures = initialized.agentCapabilities?.promptCapabilities?.image === true;
+
     let loadedSession = false;
     if (requestedSession?.resume) {
       if (initialized.agentCapabilities?.loadSession) {
@@ -970,7 +989,8 @@ export class AcpCliAdapter extends EventEmitter {
     ) {
       const activity = this.upsertActivity(update);
       if (!activity) return;
-      const snapshot: AcpActivity = { ...activity, paths: [...activity.paths] };
+      const pictures = picturesFromTool(activity.kind, (update as { content?: unknown }).content);
+      const snapshot: AcpActivity = { ...activity, paths: [...activity.paths], ...(pictures.length ? { pictures } : {}) };
       if (this.replayingHistory) {
         this.emit('history', { role: 'activity', activity: snapshot } satisfies AcpHistoryEntry);
       } else {
@@ -981,6 +1001,17 @@ export class AcpCliAdapter extends EventEmitter {
     }
 
     const content = (update as { content?: unknown }).content as { type?: unknown; text?: unknown } | undefined;
+    const picture = pictureFromContentBlock(content);
+    if (picture) {
+      if (this.replayingHistory) {
+        if (update.sessionUpdate === 'user_message_chunk') this.emit('history', { role: 'user', picture } satisfies AcpHistoryEntry);
+        else if (update.sessionUpdate === 'agent_message_chunk') this.emit('history', { role: 'agent', picture } satisfies AcpHistoryEntry);
+      } else if (this.acceptAgentMessages && update.sessionUpdate === 'agent_message_chunk') {
+        this.turnProducedMessage = true;
+        this.emit('picture', picture);
+      }
+      return;
+    }
     const text = content?.type === 'text' && typeof content.text === 'string' && content.text.length > 0
       ? content.text
       : null;
@@ -1046,6 +1077,7 @@ export class AcpCliAdapter extends EventEmitter {
   /** Cancel a prompt without closing the session. The caller waits for send() to settle. */
   public async cancelTurn(): Promise<void> {
     if (this.currentTurn && this.transport && this.sessionId) {
+      this.currentTurn.cancelled = true;
       this.cancelPendingPermissions(this.transport, false);
       this.cancelPendingQuestions(this.transport, false);
       await this.transport.connection.cancel({ sessionId: this.sessionId });
@@ -1091,9 +1123,14 @@ export class AcpCliAdapter extends EventEmitter {
   }
 
   /** `notes` go to the agent as extra text after the message, such as the plan's open questions; the person never wrote them. */
-  public async send(data: string, notes: readonly string[] = []): Promise<void> {
+  public async send(
+    data: string,
+    notes: readonly string[] = [],
+    /** Read only once the agent is ready, and only for one that takes pictures. */
+    readPictures?: () => Promise<{ data: string; mimeType: string }[]>,
+  ): Promise<void> {
     if (this.currentTurn || this.stopped || !data) return;
-    const turn = {};
+    const turn = { cancelled: false };
     this.currentTurn = turn;
     const generation = this.generation;
     const replaced = () => this.generation !== generation;
@@ -1106,11 +1143,19 @@ export class AcpCliAdapter extends EventEmitter {
       const connection = this.transport?.connection;
       if (!connection || !this.sessionId || this.stopped) return;
 
+      const pictures = this.takesPictures && readPictures ? await readPictures() : [];
+      // Stopped while the pictures were read: the agent has no prompt to cancel yet, so it must not get one.
+      if (replaced() || this.stopped || turn.cancelled) return;
+
       this.turnProducedMessage = false;
       this.activities.clear();
       const result = await connection.prompt({
         sessionId: this.sessionId,
-        prompt: [{ type: 'text', text: data }, ...notes.map((text) => ({ type: 'text' as const, text }))],
+        prompt: [
+          { type: 'text', text: data },
+          ...pictures.map((picture) => ({ type: 'image' as const, ...picture })),
+          ...notes.map((text) => ({ type: 'text' as const, text })),
+        ],
       });
       if (replaced()) return;
 

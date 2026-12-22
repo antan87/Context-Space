@@ -1,5 +1,5 @@
 import * as acp from '@agentclientprotocol/sdk/unstable';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -10,6 +10,8 @@ export const PAST_SESSION = '5e55a0e0-0000-4000-8000-000000000001';
 const BROKEN_SESSION = '5e55a0e0-0000-4000-8000-000000000002';
 const LOCKED_SESSION = '5e55a0e0-0000-4000-8000-000000000003';
 const PAST_SUBAGENT_SESSION = '5e55a0e0-0000-4000-8000-000000000004';
+/** A small blue PNG. */
+const PICTURE = 'iVBORw0KGgoAAAANSUhEUgAAAPAAAACMCAIAAADN17N/AAABK0lEQVR42u3SQQ0AIAwAsX0ximHeszALQwEGRpMquFxkNYwREmBoMDQYGgyNocHQYGgwNBgaQ4OhwdBgaDA0hgZDg6HB0GBoDA2GBkODocHQGBoMDYYGQ4OhMTQYGgwNhgZDY2gwNBgaDI2hYc7Qax8Yw9AYGgwNhgZDY2gwNBgaDA2GxtBgaDA0GBoMjaHB0GBoMDQYGkODocHQYGgwNIYGQ4OhwdBgaAwNhgZDg6HB0BgaDA2GBkNjaBUwNBgaDA2GxtBgaDA0GBoMjaHB0GBoMDQYGkODocHQYGh4DJ3VMIahMTQYGgwNhsbQYGgwNBgaDI2hwdBgaDA0GBpDg6HB0GBoMDSGBkODocHQYGgMDYYGQ4OhwdAYGgwNhgZDg6ExNBgaDA2G5nMXG/dueGN4uh8AAAAASUVORK5CYII=';
 let activeSession = SESSION_ID;
 let negotiatedClientCapabilities = null;
 const profileIndex = process.argv.indexOf('--profile');
@@ -58,7 +60,7 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
     negotiatedClientCapabilities = params.clientCapabilities ?? null;
     return {
       protocolVersion: params.protocolVersion,
-      agentCapabilities: { loadSession: !process.argv.includes('--no-load'), ...(profile?.reportsQuota ? { quota: {} } : {}) },
+      agentCapabilities: { loadSession: !process.argv.includes('--no-load'), promptCapabilities: { image: !process.argv.includes('--no-pictures') }, ...(profile?.reportsQuota ? { quota: {} } : {}) },
     };
   })
   .onRequest(acp.methods.agent.quota.status, () => codexQuota())
@@ -182,6 +184,32 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
       if (prompt?.startsWith('Show the notes') || prompt === '/notes') {
         const notes = params.prompt.slice(1).map((block) => block.text ?? '');
         await reply(client, notes.length ? `Notes: ${notes.join(' | ')}` : 'No notes.');
+        return { stopReason: 'end_turn' };
+      }
+      // What arrived, block by block, so a test sees the pictures and the file note the person never typed.
+      if (prompt?.includes('Describe the files') || prompt?.startsWith('<contextspace-files')) {
+        await reply(client, params.prompt.map((block) => block.type === 'image'
+          ? `[${block.mimeType} ${Buffer.from(block.data, 'base64').length} bytes]` : block.text).join('\n'));
+        return { stopReason: 'end_turn' };
+      }
+      if (prompt === 'Write a report') {
+        writeFileSync('report.html', '<h1>Quarterly report</h1>');
+        writeFileSync('chart.png', Buffer.from(PICTURE, 'base64'));
+        writeFileSync('notes.png', Buffer.from(PICTURE, 'base64'));
+        await update(client, {
+          sessionUpdate: 'tool_call', toolCallId: 'write', title: 'Write the report', kind: 'edit', status: 'completed',
+          locations: [{ path: resolve('report.html') }, { path: resolve('chart.png') }, { path: resolve('build.ts') }],
+        });
+        await reply(client, 'See [the report](report.html).\n\n![Notes](notes.png)\n\n![Gone](gone.png)\n\n![Tracker](https://example.com/t.png)');
+        return { stopReason: 'end_turn' };
+      }
+      if (prompt === 'Send a picture') {
+        const picture = { type: 'image', mimeType: 'image/png', data: PICTURE };
+        await reply(client, 'Here it is:');
+        await update(client, { sessionUpdate: 'agent_message_chunk', content: picture });
+        await reply(client, 'That was the picture.');
+        await update(client, { sessionUpdate: 'tool_call', toolCallId: 'draw', title: 'Generate image', kind: 'other', status: 'in_progress' });
+        await update(client, { sessionUpdate: 'tool_call_update', toolCallId: 'draw', status: 'completed', content: [{ type: 'content', content: picture }] });
         return { stopReason: 'end_turn' };
       }
       if (profile.quotaReply && (prompt === 'Report quota' || prompt === 'Discuss quota')) {
