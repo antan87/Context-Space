@@ -38,7 +38,10 @@ import { acquireLock } from './locks.js';
 import { runHoldingStoreLock } from './base-knowledge-store.js';
 import { PRIMARY_KNOWLEDGE_FILE, LEGACY_KNOWLEDGE_FILE, BRAND_NAME, CLI_NAME, resolveWorkspaceConfigDir } from './constants.js';
 import { refreshAgentsLessons } from './agents-lessons.js';
+import { MAX_ENTRY_CHARS, MAX_TITLE_CHARS } from './knowledge-limits.js';
 import { debugLog } from '../utils/debug.js';
+
+export { MAX_ENTRY_CHARS, MAX_TITLE_CHARS } from './knowledge-limits.js';
 
 async function getWorkspaceKnowledgeFilename(workspacePath: string, featureId: string): Promise<string> {
   if (await workspaceFileExists(workspacePath, featureId, PRIMARY_KNOWLEDGE_FILE)) {
@@ -209,7 +212,6 @@ function todayIso(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
-export const MAX_TITLE_CHARS = 60;
 export const MAX_EVIDENCE_CHARS = 200;
 
 // eslint-disable-next-line no-control-regex
@@ -502,17 +504,6 @@ async function resolveFeatureId(workspacePath: string): Promise<string> {
   const feature = await loadFeatureConfig(workspacePath);
   return feature?.id ?? path.basename(workspacePath);
 }
-
-/**
- * Longest a single entry may be.
- *
- * The knowledge file is read by an assistant and only grows. One workspace
- * reached 44 KB — about 11,000 tokens, twenty times its own auto-loaded context
- * — across 21 entries averaging 1,200 characters, because each was written as a
- * write-up rather than a rule. 300 characters fits a rule plus the reason it
- * exists; anything longer belongs in a document the entry links to.
- */
-export const MAX_ENTRY_CHARS = 300;
 
 /**
  * Validates an entry message and returns the exact string to store.

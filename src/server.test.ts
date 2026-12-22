@@ -1557,8 +1557,8 @@ describe('Server API Endpoints Unit Tests', () => {
         snapshot: vi.fn().mockResolvedValue(mockSnapshot),
       };
 
-      const managerModule = await import('./workrooms/manager.js');
-      const loadClientSpy = vi.spyOn(managerModule, 'loadPinnedWorkroomClientForWorkspace').mockResolvedValue(mockClient as any);
+      const credentialModule = await import('./workrooms/active-credential.js');
+      const loadClientSpy = vi.spyOn(credentialModule, 'loadPinnedWorkroomClientForWorkspace').mockResolvedValue(mockClient as any);
 
       try {
         const response = await app.request('/api/workspace/test-ws/stream');
@@ -1591,8 +1591,8 @@ describe('Server API Endpoints Unit Tests', () => {
       });
       const readSpy = vi.spyOn(fs, 'readFile').mockResolvedValue(fakeChat);
 
-      const managerModule = await import('./workrooms/manager.js');
-      const loadClientSpy = vi.spyOn(managerModule, 'loadPinnedWorkroomClientForWorkspace').mockRejectedValue(new Error('No pinned workroom'));
+      const credentialModule = await import('./workrooms/active-credential.js');
+      const loadClientSpy = vi.spyOn(credentialModule, 'loadPinnedWorkroomClientForWorkspace').mockRejectedValue(new Error('No pinned workroom'));
       const hasActiveSpy = vi.spyOn(workroomManager, 'hasActiveRoom').mockReturnValue(false);
 
       try {

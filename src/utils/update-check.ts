@@ -5,9 +5,6 @@
  * the explicit `nexusflow desktop install` command.
  */
 
-import { fileURLToPath } from 'node:url';
-import * as fs from 'node:fs';
-import * as path from 'node:path';
 import chalk from 'chalk';
 
 import { loadConfig, saveConfig } from '../core/config.js';
@@ -19,6 +16,7 @@ import {
   ENGINE_NAME,
   ENGINE_COMMAND,
 } from '../core/constants.js';
+import { getCurrentVersion } from './version.js';
 
 export interface UpdateStatus {
   currentVersion: string;
@@ -43,32 +41,6 @@ interface GitHubRelease {
 }
 
 const RELEASE_PAGE_URL = GITHUB_RELEASE_PAGE_URL;
-
-/**
- * Resolves the current package version by searching for package.json upward
- * from the directory of the executing code.
- */
-export function getCurrentVersion(): string {
-  try {
-    const __filename = fileURLToPath(import.meta.url);
-    const __dirname = path.dirname(__filename);
-
-    let currentDir = __dirname;
-    for (let i = 0; i < 5; i++) {
-      const packageJsonPath = path.join(currentDir, 'package.json');
-      if (fs.existsSync(packageJsonPath)) {
-        const pkg = JSON.parse(fs.readFileSync(packageJsonPath, 'utf-8'));
-        if (pkg.version) return pkg.version;
-      }
-      const parentDir = path.dirname(currentDir);
-      if (parentDir === currentDir) break;
-      currentDir = parentDir;
-    }
-  } catch {
-    // Fallback if filesystem access fails
-  }
-  return '0.0.0';
-}
 
 /**
  * Checks for updates from the GitHub Releases API (antan87/Context-Space).
