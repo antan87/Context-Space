@@ -787,7 +787,8 @@ test('while the agent works, the status line explains queuing and Enter queues t
   await expect(workingStatus).toHaveCount(1);
   // The agent's sign moves and a clock counts the turn; the sentence stays for screen readers.
   await expect(workingStatus).toHaveText(/^Claude is working\d+s\. Write your next message now: Queue sends it after this turn\. Press Stop to interrupt\.$/);
-  const sign = workingStatus.locator('.agent-working-sign[data-agent="claude"]');
+  // The logo turns inside its tile; the tile itself stays still.
+  const sign = workingStatus.locator('.agent-working-sign[data-agent="claude"] svg');
   await expect(sign).toHaveCSS('animation-name', 'agent-turn');
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect(sign).toHaveCSS('animation-name', 'none');
@@ -1401,6 +1402,46 @@ test('shows the reported mode beside effort, updates it, and hides an unlisted m
   await send(page, 'Report an unlisted mode');
   await expect(mode).toHaveCount(0);
   await expect(conversation.locator('[data-memory-share]')).toHaveText('Memory unknown · Usage');
+});
+
+test('two agents build at the same time, each with a permission of its own', async ({ page }) => {
+  await startConversation(page);
+  const conversation = conversationFor(page);
+  const pill = (name: string) => conversation.locator(`[data-agent-pill="${name}"]`);
+  const target = (name: string) => conversation.getByRole('group', { name: 'Message target' }).getByRole('button', { name, exact: true });
+  const sendButton = conversation.getByRole('button', { name: 'Send', exact: true });
+  await expect(pill('Claude')).toHaveText('ClaudeCan edit');
+
+  await conversation.getByRole('button', { name: 'Add an agent' }).click();
+  await page.getByRole('list', { name: 'Agents to add' }).getByText('Codex', { exact: true }).click();
+  await page.getByRole('button', { name: 'Asks first', exact: true }).click();
+  await page.getByRole('button', { name: 'Bring into chat' }).click();
+  await expect(pill('Codex')).toHaveText('CodexAsks first');
+  await expect(page.getByRole('list', { name: 'Agents to add' })).toHaveCount(0);
+  await expect(pill('Claude')).toHaveText('ClaudeCan edit');
+
+  // Codex gets its part while Claude is still busy with its own.
+  await target('@Claude').click();
+  await messageFor(page).fill('Wait here');
+  await sendButton.click();
+  await expect(conversation.getByRole('status').filter({ hasText: 'Claude is working' })).toBeVisible();
+  await target('@Codex').click();
+  await messageFor(page).fill('Please change the file');
+  await sendButton.click();
+  const request = conversation.getByRole('article', { name: /^Codex asks to change/ });
+  await request.getByRole('button', { name: 'Let Codex edit' }).click();
+  await expect(conversation.getByRole('article', { name: /^Codex asked to change/ }).getByText('Allowed once.')).toBeVisible();
+
+  // Its answer ends, the new permission counts, and it changes a file without asking. Claude kept working and kept its own.
+  await expect(pill('Codex')).toHaveText('CodexCan edit');
+  await messageFor(page).fill('Please change the file');
+  await sendButton.click();
+  await expect(conversation.getByText(/^Workspace edit accepted in /)).toBeVisible();
+  await expect(conversation.getByRole('article', { name: /^Codex (?:asks|asked) to change/ })).toHaveCount(1);
+  await expect(conversation.getByRole('status').filter({ hasText: 'Claude is working' })).toBeVisible();
+  await expect(pill('Claude')).toHaveText('ClaudeCan edit');
+  await conversation.getByRole('button', { name: 'Stop Claude' }).click();
+  await expect(conversation.getByRole('button', { name: 'Stop Claude' })).toHaveCount(0);
 });
 
 test('the mode menu lists what the agent offers, warns at full access, and changes only the mode', async ({ page }) => {

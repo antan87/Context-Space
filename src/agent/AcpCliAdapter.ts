@@ -583,8 +583,8 @@ export class AcpCliAdapter extends EventEmitter {
       if (replaced()) return;
     }
     const sessionMeta = mcpRole ? hooks?.mcp?.sessionMeta?.() : undefined;
-    // Multi-agent room participants use a dynamic Edit Baton gate in src/mcp/server.ts; launch the session
-    // server with 'developer' so clients that cache tools/list can call write tools once they receive the baton.
+    // What a room participant may change follows its live mode, checked in src/mcp/server.ts; launch the session
+    // server with 'developer' so clients that cache tools/list can call write tools once the person lets them edit.
     const sessionMcpRole: ChatRole | undefined = mcpRole && mcpExtraEnv?.[MCP_ROOM_URL_ENV] ? 'developer' : mcpRole;
     const sessionConfig = {
       cwd,

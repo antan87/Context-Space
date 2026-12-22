@@ -15,7 +15,7 @@ import type {
   ConversationSubagentStatus,
 } from '../../../../src/agent/conversation-types.js';
 import { ChatMarkdown } from '../../components/ChatMarkdown.js';
-import { HarnessIcon } from '../../components/icons/HarnessIcon.js';
+import { AgentSign } from './AgentSign.js';
 import {
   Dialog,
   DialogHeader,
@@ -202,7 +202,7 @@ export function SubagentTraceDialog({
                 <span className="truncate">{helperLabel(helper)}</span>
               </DialogTitle>
               <p className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-                <HarnessIcon harness={helper.participantHarness} className="size-3.5 shrink-0" />
+                <AgentSign agent={helper.participantHarness} />
                 <span>{helper.participantLabel}</span>
                 <span>· {helperStatusText(helper.status)}</span>
                 <span className="tabular-nums">· {formatElapsed(elapsedSeconds(helper, now))}</span>

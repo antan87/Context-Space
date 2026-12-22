@@ -227,6 +227,9 @@ describe('workspace conversation API', () => {
     if (entry?.kind !== 'permission') throw new Error('Missing permission');
     const request = { ...answer, requestId: entry.requestId };
     expect((await post({ ...request, id: 'other-conversation' })).status).toBe(409);
+    // Letting it edit goes with an edit request only, and refusing that leaves the request open.
+    expect((await post({ ...request, letEdit: 'yes' })).status).toBe(400);
+    expect((await post({ ...request, letEdit: true })).status).toBe(409);
     expect((await post(request)).status).toBe(200);
     expect((await post(request)).status).toBe(409);
   });
@@ -532,11 +535,13 @@ describe('resuming a past session from the start route', () => {
 });
 
 describe('multi-agent room routes', () => {
-  it('validates and executes join, focus, role, room-settings, baton, and remove actions', async () => {
+  it('validates and executes join, focus, role, room-settings, mode, and remove actions', async () => {
     const id = await start('claude');
     expect((await post({ action: 'join', id, agent: 'invented' })).status).toBe(400);
     expect((await post({ action: 'join', id, agent: 'codex', role: 'invalid' })).status).toBe(400);
     expect((await post({ action: 'join', id, agent: 'codex', contextScope: 'huge' })).status).toBe(400);
+
+    expect((await post({ action: 'join', id, agent: 'codex', canEdit: 'yes' })).status).toBe(400);
 
     const joinResponse = await post({
       action: 'join',
@@ -544,6 +549,7 @@ describe('multi-agent room routes', () => {
       agent: 'codex',
       role: 'reviewer',
       contextScope: 'short',
+      canEdit: false,
     });
     expect(joinResponse.status).toBe(202);
     const { participantId: codexId } = await joinResponse.json() as { participantId: string };
@@ -558,20 +564,17 @@ describe('multi-agent room routes', () => {
     expect((await post({ action: 'room-settings', id, agentTalkMode: 'ask', turnMode: 'parallel' })).status).toBe(200);
     expect(conversations.get(cwd)?.room).toMatchObject({ agentTalkMode: 'ask', turnMode: 'parallel' });
 
-    // Non-writer cannot switch to a writable mode over HTTP.
-    expect((await post({ action: 'mode', id, participantId: codexId, value: 'workspace-write' })).status).toBe(409);
-    // Unless the user's choice passes the Edit Baton along with it.
-    const claudeId = conversations.get(cwd)!.room!.writerParticipantId;
-    expect((await post({ action: 'mode', id, participantId: codexId, value: 'agent-full-access', passBaton: true })).status).toBe(200);
-    expect(conversations.get(cwd)?.room?.writerParticipantId).toBe(codexId);
-    expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === codexId)?.mode?.current).toBe('agent-full-access');
-    expect((await post({ action: 'baton', id, participantId: claudeId })).status).toBe(200);
-
-    expect((await post({ action: 'baton', id, participantId: codexId })).status).toBe(200);
-    expect(conversations.get(cwd)?.room?.writerParticipantId).toBe(codexId);
+    // Every agent has its own permission; the action that passed one editor's permission on is gone.
+    const claudeId = conversations.get(cwd)!.room!.participants[0]!.id;
+    const modeOf = (participantId: string) => conversations.get(cwd)?.room?.participants.find((p) => p.id === participantId)?.mode?.current;
+    const claudeMode = modeOf(claudeId);
+    expect(modeOf(codexId)).toBe('read-only');
+    expect((await post({ action: 'mode', id, participantId: codexId, value: 'agent-full-access' })).status).toBe(200);
+    expect(modeOf(codexId)).toBe('agent-full-access');
+    expect(modeOf(claudeId)).toBe(claudeMode);
+    expect((await post({ action: 'baton', id, participantId: codexId })).status).toBe(400);
 
     expect((await post({ action: 'remove', id, participantId: codexId })).status).toBe(200);
-    expect(conversations.get(cwd)?.room?.writerParticipantId).toBeNull();
     expect(conversations.get(cwd)?.room?.participants.some((p) => p.id === codexId)).toBe(false);
     expect(conversations.get(cwd)?.room?.leftParticipants.some((p) => p.id === codexId)).toBe(true);
   });
@@ -588,7 +591,6 @@ describe('multi-agent room routes', () => {
     expect((await post({ action: 'remove', id, participantId: '   ' })).status).toBe(400);
     expect((await post({ action: 'focus', id, participantId: '   ' })).status).toBe(400);
     expect((await post({ action: 'role', id, participantId: '   ', role: 'reviewer' })).status).toBe(400);
-    expect((await post({ action: 'baton', id, participantId: '' })).status).toBe(400);
 
     const claudeId = conversations.get(cwd)!.room!.participants[0]!.id;
     expect((await post({ action: 'switch-turn', id, participantId: claudeId })).status).toBe(400);

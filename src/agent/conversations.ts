@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { AvailableCommand, SessionConfigOption } from '@agentclientprotocol/sdk/unstable';
 import { prepareConversationAdapter, type AcpCliAdapter, type AcpActivity, type AcpApprovalRequest, type AcpHistoryEntry, type AcpMcpStatus, type AcpQuestionRequest, type AcpSignInRequest, type AcpSubagentSnapshot } from './AcpCliAdapter.js';
 import { describeQuestion, formatQuestionAnswer, validateQuestionAnswer } from './describe-question.js';
@@ -13,20 +13,18 @@ import { classifyConversationCommands, readWorkspaceSkillDescriptions } from './
 import {
   NOTE_END,
   NOTE_START,
-  batonEnforcementFor,
+  askingModeId,
   bucketPercent,
   buildRoomDeltaNote,
   buildRoomRosterNote,
   coarsenLimits,
+  editingModeId,
   formatAuthorLabel,
-  isWritableMode,
-  nonWriterModeId,
   parseMentionTargets,
   recipientLimitNote,
   stripContextSpaceEnvelopes,
-  writerModeId,
 } from './conversation-room-relay.js';
-import { joinFiles, waitingPrompts } from './conversation-types.js';
+import { accessRank, agentAccess, joinFiles, waitingPrompts } from './conversation-types.js';
 import type {
   AgentMessageDispatchResult,
   ConversationEntry,
@@ -70,6 +68,8 @@ const MAX_A2A_DEDUPE_ENTRIES = 500;
 const MAX_A2A_MESSAGE_LENGTH = 100_000;
 const MAX_WAITING_HOPS = 20;
 const MAX_SETTLED_HOPS = 20;
+const MAX_CHANGED_FILES = 20;
+const FILE_CHANGE_TOOLS: ReadonlySet<string> = new Set(['edit', 'delete', 'move']);
 const MESSAGE_ID_PATTERN = /^[\w-]{1,128}$/;
 
 /** A past session to open in the chat: the agent's own id, and the folder it was recorded in (inside the workspace). */
@@ -89,6 +89,8 @@ export interface JoinParticipantOptions {
   firstMessage?: string;
   alias?: string;
   reconnectParticipantId?: string;
+  /** Whether the agent may edit without asking. Left out: the first agent may, one that reconnects keeps what it had. */
+  canEdit?: boolean;
 }
 
 /** Options for sending a user message in a room. */
@@ -138,6 +140,10 @@ interface ParticipantSession {
   requestedEffort?: string;
   pendingFirstMessage?: string;
   removing?: boolean;
+  /** A mode chosen while the agent works: it only takes a new one between answers. */
+  nextMode?: string;
+  /** Files this agent changed and the turn it last did so, newest last. */
+  changedFiles: Map<string, string>;
   sessionGeneration: number;
   activeToken?: string;
   activeTokenFile?: string;
@@ -173,7 +179,6 @@ interface PendingA2aDelivery {
   toParticipantId: string;
   toLabel: string;
   message: string;
-  offerBaton: boolean;
   approvedByUser?: boolean;
   hopId?: string;
 }
@@ -187,7 +192,6 @@ interface ConversationRoom {
   participants: Map<string, ParticipantSession>;
   leftParticipants: RoomLeftParticipant[];
   focusedParticipantId: string | null;
-  writerParticipantId: string | null;
   agentTalkMode: RoomAgentTalkMode;
   turnMode: RoomTurnMode;
   turnOrder: string[];
@@ -207,8 +211,8 @@ interface ConversationRoom {
   settledQueueIds: Set<string>;
   queueAfterStopTurnIds: Set<string>;
   pendingSequence: PendingTurnSequence | null;
-  batonTransferInFlight: boolean;
-  batonTransfer: Promise<void> | null;
+  /** One warning per file and pair of turns, not one per edit. */
+  sharedFileNotices: Set<string>;
   /** Preserved primary session id for legacy `<hash>.json` compatibility. */
   primaryParticipantId: string | null;
 }
@@ -224,6 +228,7 @@ interface PersistedParticipantRecord {
   effort: ConversationModel | null;
   modeName: string | null;
   mode: ConversationModel | null;
+  nextMode?: string;
   memoryTokens: number | null;
   memorySize: number | null;
   limits: ConversationLimits | null;
@@ -239,7 +244,6 @@ interface PersistedRoomRecord {
   lastAgent: ConversationAgent;
   primaryParticipantId: string | null;
   focusedParticipantId: string | null;
-  writerParticipantId: string | null;
   agentTalkMode: RoomAgentTalkMode;
   turnMode: RoomTurnMode;
   turnOrder?: string[];
@@ -334,8 +338,11 @@ function isRoomTurnMode(value: unknown): value is RoomTurnMode {
   return value === 'turns' || value === 'parallel';
 }
 
-function isNonWriterBlockedPermission(card: Pick<ConversationPermission, 'operation'>): boolean {
-  return card.operation === 'edit' || card.operation === 'access';
+/** A path as the chat shows it: relative to the workspace, or in full when it lies outside. */
+function workspaceFile(cwd: string, path: string): string {
+  const absolute = resolve(cwd, path);
+  const inside = relative(cwd, absolute);
+  return (!inside || inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside) ? absolute : inside).replaceAll('\\', '/');
 }
 
 function isValidPersistedEntry(entry: unknown): entry is ConversationEntry {
@@ -454,9 +461,8 @@ export class Conversations {
       roomId: room.id,
       agentTalkMode: room.agentTalkMode,
       turnMode: room.turnMode,
-      writerParticipantId: room.writerParticipantId,
       callerParticipantId: caller.id,
-      callerHasBaton: room.writerParticipantId === caller.id,
+      callerMayChange: agentAccess(caller.mode) !== 'read-only',
       activeExchange: room.activeExchange ? { ...room.activeExchange } : null,
       agents: [...room.participants.values()].map((participant) => {
         const memoryTokens = (participant.memoryTokens !== null && participant.memorySize && participant.memorySize > 0)
@@ -472,8 +478,7 @@ export class Conversations {
           contextScope: participant.contextScope,
           model: participant.model?.current ?? null,
           effort: participant.effort?.current ?? null,
-          hasBaton: room.writerParticipantId === participant.id,
-          batonEnforcement: batonEnforcementFor(participant.agent),
+          access: agentAccess(participant.mode),
           memoryTokens,
           memorySize: participant.memorySize,
           limitsReported: participant.limitsReported,
@@ -486,13 +491,12 @@ export class Conversations {
 
   dispatchAgentMessageForToken(
     token: string,
-    input: { to: string; message: string; messageId: string; offerBaton?: boolean },
+    input: { to: string; message: string; messageId: string },
   ): AgentMessageDispatchResult {
     const { cwd, room, participant: caller } = this.authenticateRoomToken(token);
     const to = typeof input.to === 'string' ? input.to.trim() : '';
     const message = typeof input.message === 'string' ? input.message.trim() : '';
     const messageId = typeof input.messageId === 'string' ? input.messageId : '';
-    const offerBaton = Boolean(input.offerBaton);
 
     if (!to) throw new ConversationError('Specify a recipient agent alias, ID, or "all".', 400);
     if (!message || message.length > MAX_A2A_MESSAGE_LENGTH) {
@@ -506,7 +510,7 @@ export class Conversations {
     if (!normalizedTo) throw new ConversationError('Specify a recipient agent alias, ID, or "all".', 400);
 
     const fingerprint = createHash('sha256')
-      .update(JSON.stringify({ to: normalizedTo.toLowerCase(), message, offerBaton }))
+      .update(JSON.stringify({ to: normalizedTo.toLowerCase(), message }))
       .digest('hex');
     const dedupeKey = `${caller.id}:${messageId}`;
     const cached = room.processedA2aMessages.get(dedupeKey);
@@ -519,9 +523,6 @@ export class Conversations {
 
     if (caller.turnExchangeId && room.activeExchange && caller.turnExchangeId !== room.activeExchange.exchangeId) {
       return { status: 'blocked', reason: 'A new user message started a fresh exchange; previous turn can no longer dispatch agent messages.' };
-    }
-    if (offerBaton && room.writerParticipantId !== caller.id) {
-      throw new ConversationError('Only the current Edit Baton holder can offer the Edit Baton.', 403);
     }
     if (room.agentTalkMode === 'off') {
       return { status: 'blocked', reason: 'Agent-to-agent messaging is turned off in this room.' };
@@ -590,7 +591,6 @@ export class Conversations {
           toParticipantId: recipient.id,
           toLabel: recipient.alias,
           message,
-          ...(offerBaton ? { offerBaton: true } : {}),
           reason: 'ask',
           status: 'waiting',
         });
@@ -636,7 +636,6 @@ export class Conversations {
           toParticipantId: recipient.id,
           toLabel: recipient.alias,
           message,
-          ...(offerBaton ? { offerBaton: true } : {}),
           reason: 'hop-limit',
           status: 'waiting',
         });
@@ -680,7 +679,6 @@ export class Conversations {
         toParticipantId: recipient.id,
         toLabel: recipient.alias,
         message,
-        offerBaton,
         approvedByUser: false,
       });
     }
@@ -726,10 +724,9 @@ export class Conversations {
       const recipient = room.participants.get(delivery.toParticipantId);
       if (!sender || sender.removing || sender.status === 'ended') continue;
       if (!recipient || recipient.removing || recipient.status === 'ended') continue;
-      if (recipient.status === 'ready' && recipient.adapter && !room.batonTransferInFlight && !reserved.has(recipient.id)) {
-        // Check baton ownership dynamically at delivery time, and append the transcript entry only on delivery
-        // so cancelled/dropped queued messages never leak through Context Relay deltas.
-        const effectiveOfferBaton = delivery.offerBaton && room.writerParticipantId === delivery.fromParticipantId;
+      if (recipient.status === 'ready' && recipient.adapter && !reserved.has(recipient.id)) {
+        // Append the transcript entry only on delivery, so cancelled/dropped queued messages never leak through
+        // Context Relay deltas.
         const sourceMeta = this.appendEntry(
           room,
           { kind: 'agent', text: delivery.message },
@@ -749,7 +746,7 @@ export class Conversations {
             deliveredHopUpdated = true;
           }
         }
-        const prompt = `[Message from @${delivery.fromLabel}${effectiveOfferBaton ? ' (offering Edit Baton)' : ''}]: ${delivery.message}`;
+        const prompt = `[Message from @${delivery.fromLabel}]: ${delivery.message}`;
         this.startParticipantTurn(cwd, room, recipient, prompt, sourceMeta.entryId, undefined);
         dispatched = true;
       } else {
@@ -818,7 +815,6 @@ export class Conversations {
       toParticipantId: hop.toParticipantId,
       toLabel: hop.toLabel,
       message: hop.message,
-      offerBaton: Boolean(hop.offerBaton),
       approvedByUser: true,
       hopId: hop.hopId,
     });
@@ -886,7 +882,6 @@ export class Conversations {
           toParticipantId: hop.toParticipantId,
           toLabel: hop.toLabel,
           message: hop.message,
-          offerBaton: Boolean(hop.offerBaton),
         });
         promoted = true;
       }
@@ -1022,7 +1017,10 @@ export class Conversations {
     });
   }
 
-  private participantSnapshot(room: ConversationRoom, participant: ParticipantSession): RoomParticipantSnapshot {
+  private participantSnapshot(participant: ParticipantSession): RoomParticipantSnapshot {
+    const asks = participant.mode ? askingModeId(participant.agent, participant.mode.options) : undefined;
+    const edits = participant.mode ? editingModeId(participant.agent, participant.mode.options) : undefined;
+    const accessModes = { ...(asks ? { asks } : {}), ...(edits ? { edits } : {}) };
     const participantSubagents = [...participant.subagents.values()]
       .sort((a, b) => a.anchorEntryIndex - b.anchorEntryIndex || a.startedAt - b.startedAt)
       .map((sub) => ({
@@ -1051,8 +1049,9 @@ export class Conversations {
       commands: participant.commands,
       ...(participant.mcpProblems ? { mcpProblems: participant.mcpProblems } : {}),
       ...(participant.resume ? { resume: participant.resume } : {}),
-      hasBaton: room.writerParticipantId === participant.id,
-      batonEnforcement: batonEnforcementFor(participant.agent),
+      ...(accessModes.asks || accessModes.edits ? { accessModes } : {}),
+      ...(participant.nextMode && participant.nextMode !== participant.mode?.current ? { nextMode: participant.nextMode } : {}),
+      ...(participant.changedFiles.size ? { changedFiles: [...participant.changedFiles.keys()] } : {}),
       ...(participant.pendingFirstMessage ? { pendingFirstMessage: participant.pendingFirstMessage } : {}),
     };
   }
@@ -1077,10 +1076,9 @@ export class Conversations {
 
   private buildRoomSnapshot(room: ConversationRoom): ConversationRoomSnapshot {
     return {
-      participants: [...room.participants.values()].map((participant) => this.participantSnapshot(room, participant)),
+      participants: [...room.participants.values()].map((participant) => this.participantSnapshot(participant)),
       leftParticipants: [...room.leftParticipants],
       focusedParticipantId: room.focusedParticipantId,
-      writerParticipantId: room.writerParticipantId,
       agentTalkMode: room.agentTalkMode,
       turnMode: room.turnMode,
       turnOrder: this.normalizedTurnOrder(room),
@@ -1204,8 +1202,7 @@ export class Conversations {
               limitsReported: reportsLimits(item.agent),
               subagentsReported: Boolean(CHAT_HARNESSES[item.agent].subagentsReported),
               commands: null,
-              hasBaton: parsed.writerParticipantId === item.id,
-              batonEnforcement: batonEnforcementFor(item.agent),
+              ...(typeof item.nextMode === 'string' && item.nextMode !== item.mode?.current ? { nextMode: item.nextMode } : {}),
               ...(typeof item.pendingFirstMessage === 'string' && item.pendingFirstMessage ? { pendingFirstMessage: item.pendingFirstMessage } : {}),
             }));
           const rawEntries = parsed.entries;
@@ -1250,7 +1247,6 @@ export class Conversations {
                 participants,
                 leftParticipants: Array.isArray(parsed.leftParticipants) ? parsed.leftParticipants : [],
                 focusedParticipantId: focusedId,
-                writerParticipantId: typeof parsed.writerParticipantId === 'string' ? parsed.writerParticipantId : null,
                 agentTalkMode: isRoomAgentTalkMode(parsed.agentTalkMode) ? parsed.agentTalkMode : 'auto',
                 turnMode: isRoomTurnMode(parsed.turnMode) ? parsed.turnMode : 'turns',
                 activeExchange: recovered.activeExchange,
@@ -1349,7 +1345,7 @@ export class Conversations {
   }
 
   private isRoomBusy(room: ConversationRoom): boolean {
-    if (room.pendingSequence || room.batonTransferInFlight) return true;
+    if (room.pendingSequence) return true;
     for (const participant of room.participants.values()) {
       if (participant.removing || participant.status === 'working' || participant.status === 'stopping' || participant.status === 'changing-model') {
         return true;
@@ -1395,7 +1391,9 @@ export class Conversations {
           failedModelChanges: new Map(),
           deliveredIds: new Set(Array.isArray(item.deliveredIds) ? item.deliveredIds.filter((id): id is string => typeof id === 'string') : []),
           lastRosterDigest: typeof item.lastRosterDigest === 'string' ? item.lastRosterDigest : null,
+          changedFiles: new Map(),
           sessionGeneration: 0,
+          ...(typeof item.nextMode === 'string' ? { nextMode: item.nextMode } : {}),
           ...(typeof item.pendingFirstMessage === 'string' && item.pendingFirstMessage ? { pendingFirstMessage: item.pendingFirstMessage } : {}),
         };
         participants.set(participant.id, participant);
@@ -1427,7 +1425,6 @@ export class Conversations {
         participants,
         leftParticipants: Array.isArray(parsed.leftParticipants) ? parsed.leftParticipants : [],
         focusedParticipantId,
-        writerParticipantId: null,
         agentTalkMode: isRoomAgentTalkMode(parsed.agentTalkMode) ? parsed.agentTalkMode : 'auto',
         turnMode: isRoomTurnMode(parsed.turnMode) ? parsed.turnMode : 'turns',
         turnOrder: Array.isArray(parsed.turnOrder)
@@ -1448,8 +1445,7 @@ export class Conversations {
         settledQueueIds: new Set(),
         queueAfterStopTurnIds: new Set(),
         pendingSequence: null,
-        batonTransferInFlight: false,
-        batonTransfer: null,
+        sharedFileNotices: new Set(),
         primaryParticipantId: typeof parsed.primaryParticipantId === 'string' ? parsed.primaryParticipantId : null,
       };
       this.syncSnapshot(room);
@@ -1498,6 +1494,7 @@ export class Conversations {
       failedModelChanges: new Map(),
       deliveredIds: this.seedDeliveredIds(room, contextScope),
       lastRosterDigest: null,
+      changedFiles: new Map(),
       sessionGeneration: 0,
       ...(options.model ? { requestedModel: options.model } : {}),
       ...(options.effort ? { requestedEffort: options.effort } : {}),
@@ -1532,7 +1529,6 @@ export class Conversations {
       participants: new Map(),
       leftParticipants: [],
       focusedParticipantId: null,
-      writerParticipantId: null,
       agentTalkMode: 'auto',
       turnMode: 'turns',
       turnOrder: [],
@@ -1547,8 +1543,7 @@ export class Conversations {
       settledQueueIds: new Set(),
       queueAfterStopTurnIds: new Set(),
       pendingSequence: null,
-      batonTransferInFlight: false,
-      batonTransfer: null,
+      sharedFileNotices: new Set(),
       primaryParticipantId: null,
     };
     const participant = this.createParticipant(room, agent, { role: 'ordinary', contextScope: 'all', resume });
@@ -1556,7 +1551,6 @@ export class Conversations {
     room.turnOrder.push(participant.id);
     room.primaryParticipantId = participant.id;
     room.focusedParticipantId = participant.id;
-    room.writerParticipantId = participant.id;
     this.syncSnapshot(room);
     const legacyPath = this.recordPath(cwd);
     let prevLegacy: Buffer | null = null;
@@ -1609,7 +1603,6 @@ export class Conversations {
 
     const activeCount = [...room.participants.values()]
       .filter((participant) => !participant.removing && participant.status !== 'ended').length;
-    const grantBaton = !options.reconnectParticipantId && !room.batonTransferInFlight && activeCount === 0 && room.writerParticipantId === null;
 
     if (options.reconnectParticipantId) {
       const existing = room.participants.get(options.reconnectParticipantId);
@@ -1639,13 +1632,17 @@ export class Conversations {
         requestedModel: existing.requestedModel,
         requestedEffort: existing.requestedEffort,
         pendingFirstMessage: existing.pendingFirstMessage,
+        nextMode: existing.nextMode,
         focusedParticipantId: room.focusedParticipantId,
-        writerParticipantId: room.writerParticipantId,
         queuePaused: room.queuePaused,
       };
-      // Ending an agent releases the Edit Baton. Alone in the chat there is nobody to pass it back, and without it
-      // the mode menu stays locked. With other agents present the user decides who edits.
-      const restoreBaton = room.participants.size === 1 && !room.batonTransferInFlight && room.writerParticipantId === null;
+      // It comes back with the mode the person chose last, also one that still waited for its next answer. It stays in
+      // nextMode until the agent is in it, so a start that fails does not lose it.
+      // Without a recorded one, an agent alone in the chat may edit like a new one.
+      const savedMode = existing.nextMode ?? existing.mode?.current;
+      const canEdit = options.canEdit
+        ?? (savedMode ? agentAccess({ current: savedMode }) === 'edits' : room.participants.size === 1);
+      existing.nextMode = options.canEdit === undefined ? savedMode : this.resumedMode(options);
       existing.status = 'starting';
       existing.sessionGeneration += 1;
       existing.canReceive = false;
@@ -1671,7 +1668,6 @@ export class Conversations {
       if (options.effort) existing.requestedEffort = options.effort;
       if (options.firstMessage?.trim()) existing.pendingFirstMessage = options.firstMessage.trim();
       room.focusedParticipantId = existing.id;
-      if (restoreBaton) room.writerParticipantId = existing.id;
       try {
         this.writeRoomRecord(cwd, room);
       } catch (error) {
@@ -1690,8 +1686,8 @@ export class Conversations {
         existing.requestedModel = prevSnapshot.requestedModel;
         existing.requestedEffort = prevSnapshot.requestedEffort;
         existing.pendingFirstMessage = prevSnapshot.pendingFirstMessage;
+        existing.nextMode = prevSnapshot.nextMode;
         room.focusedParticipantId = prevSnapshot.focusedParticipantId;
-        room.writerParticipantId = prevSnapshot.writerParticipantId;
         room.queuePaused = prevSnapshot.queuePaused;
         throw error;
       }
@@ -1700,7 +1696,7 @@ export class Conversations {
         cwd,
         room,
         existing,
-        restoreBaton ? 'workspace-write' : 'review',
+        canEdit ? 'workspace-write' : 'review',
         undefined,
         options.resume,
         room.entries.length > 0,
@@ -1710,19 +1706,17 @@ export class Conversations {
 
     this.assertCodexSessionNotOpen(options.agent, options.resume?.sessionId);
     const participant = this.createParticipant(room, options.agent, options);
+    participant.nextMode = this.resumedMode(options);
     const prevTurnOrder = [...room.turnOrder];
-    const prevWriter = room.writerParticipantId;
     const prevFocused = room.focusedParticipantId;
     room.participants.set(participant.id, participant);
     if (!room.turnOrder.includes(participant.id)) room.turnOrder.push(participant.id);
-    if (grantBaton) room.writerParticipantId = participant.id;
     room.focusedParticipantId = participant.id;
     try {
       this.writeRoomRecord(cwd, room);
     } catch (error) {
       room.participants.delete(participant.id);
       room.turnOrder = prevTurnOrder;
-      room.writerParticipantId = prevWriter;
       room.focusedParticipantId = prevFocused;
       throw error;
     }
@@ -1731,7 +1725,7 @@ export class Conversations {
       cwd,
       room,
       participant,
-      grantBaton ? 'workspace-write' : 'review',
+      (options.canEdit ?? activeCount === 0) ? 'workspace-write' : 'review',
       undefined,
       options.resume,
       room.entries.length > 0,
@@ -1739,15 +1733,17 @@ export class Conversations {
     return participant.id;
   }
 
+  /** A past session opens in the mode it was left in, so a choice made with it has to be set. A new one starts in it. */
+  private resumedMode({ agent, resume, canEdit }: JoinParticipantOptions): string | undefined {
+    if (!resume || canEdit === undefined) return undefined;
+    return canEdit ? editingModeId(agent) : askingModeId(agent);
+  }
+
   async removeParticipant(cwd: string, roomId: string, participantId: string): Promise<void> {
     const room = this.requireRoom(cwd, roomId);
     const participant = room.participants.get(participantId);
     if (!participant || participant.removing) throw new ConversationError('This agent is no longer in the chat.', 409);
     participant.removing = true;
-
-    if (room.batonTransfer) {
-      await room.batonTransfer.catch(() => undefined);
-    }
 
     if (participant.status === 'working' && participant.turnId) {
       await this.stopTurn(cwd, roomId, participant.turnId, participant.id);
@@ -1780,7 +1776,6 @@ export class Conversations {
     this.cancelPendingA2aForParticipant(room, participantId);
     this.revokeParticipantToken(participant);
 
-    if (room.writerParticipantId === participantId) room.writerParticipantId = null;
     if (room.focusedParticipantId === participantId) {
       room.focusedParticipantId = room.participants.keys().next().value ?? null;
     }
@@ -1845,7 +1840,6 @@ export class Conversations {
               toParticipantId: delivery.toParticipantId,
               toLabel: delivery.toLabel,
               message: delivery.message,
-              ...(delivery.offerBaton ? { offerBaton: true } : {}),
               reason: 'ask',
               status: 'waiting',
             });
@@ -1953,125 +1947,6 @@ export class Conversations {
     }
   }
 
-  /** `mode` is the editing mode the new holder switches to; its usual one when left out. */
-  async transferBaton(cwd: string, roomId: string, targetParticipantId: string | null, mode?: string): Promise<void> {
-    const room = this.requireRoom(cwd, roomId);
-    if (room.batonTransferInFlight) {
-      throw new ConversationError('An Edit Baton transfer is already in progress. Wait for it to finish.', 409);
-    }
-    const oldWriter = room.writerParticipantId ? room.participants.get(room.writerParticipantId) : undefined;
-    const target = targetParticipantId !== null ? room.participants.get(targetParticipantId) : undefined;
-
-    if (targetParticipantId !== null && (!target || target.removing)) {
-      throw new ConversationError('This agent is not in the chat.', 409);
-    }
-    if (oldWriter && target && oldWriter.id === target.id) return;
-    if (oldWriter && oldWriter.status !== 'ready') {
-      throw new ConversationError(`${oldWriter.alias} is busy. Wait for its turn to finish before passing the Edit Baton.`, 409);
-    }
-    if (target && target.status !== 'ready') {
-      throw new ConversationError(`${target.alias} is busy. Wait for it to be ready before passing the Edit Baton.`, 409);
-    }
-
-    const revokeMode = oldWriter ? nonWriterModeId(oldWriter.agent, oldWriter.mode?.options) : undefined;
-    const grantMode = target ? mode ?? writerModeId(target.agent, target.mode?.options) : undefined;
-
-    if (oldWriter && oldWriter.adapter && oldWriter.mode && !revokeMode) {
-      throw new ConversationError(`${oldWriter.alias} does not report a read-only mode to release the Edit Baton.`, 409);
-    }
-    if (target && !grantMode) {
-      throw new ConversationError(`${target.alias} does not report an editing mode to receive the Edit Baton.`, 409);
-    }
-
-    const oldWriterAdapter = oldWriter?.adapter;
-    const oldWriterGen = oldWriter?.sessionGeneration;
-    const targetAdapter = target?.adapter;
-    const targetGen = target?.sessionGeneration;
-    const isSameOldWriter = () => Boolean(
-      oldWriter
-      && this.rooms.get(cwd) === room
-      && oldWriter.adapter === oldWriterAdapter
-      && oldWriter.sessionGeneration === oldWriterGen,
-    );
-    const isSameTarget = () => Boolean(
-      target
-      && this.rooms.get(cwd) === room
-      && target.adapter === targetAdapter
-      && target.sessionGeneration === targetGen,
-    );
-
-    room.batonTransferInFlight = true;
-    if (oldWriter) oldWriter.status = 'changing-model';
-    if (target) target.status = 'changing-model';
-    this.publish(cwd);
-
-    const run = (async () => {
-      try {
-        if (oldWriter && oldWriterAdapter && revokeMode) {
-          try {
-            await oldWriterAdapter.setMode(revokeMode);
-          } catch (cause) {
-            const text = `Couldn't release the Edit Baton from ${oldWriter.alias}; it remains the writer.`;
-            if (isSameOldWriter()) {
-              this.appendEntry(room, { kind: 'notice', text }, { authorLabel: 'ContextSpace', participantId: oldWriter.id });
-            }
-            throw new ModelChangeError(text, { cause });
-          }
-          if (this.rooms.get(cwd) !== room) return;
-          room.writerParticipantId = null;
-          this.tryWriteRoomRecord(cwd, room);
-          this.publish(cwd);
-        } else if (oldWriter) {
-          room.writerParticipantId = null;
-        }
-
-        if (target && targetAdapter && grantMode) {
-          try {
-            await targetAdapter.setMode(grantMode);
-          } catch (cause) {
-            const timedOut = cause instanceof Error && /timed out/i.test(cause.message);
-            const becameWritable = isSameTarget() && Boolean(target.mode && isWritableMode(target.agent, target.mode.current));
-            if (timedOut || becameWritable) {
-              // Late acknowledgements on the wire could still flip target writable after a compensating revoke.
-              // Close the captured adapter only so no killed process becomes a second writer and no replacement session is ended.
-              await this.closeParticipant(cwd, target, targetAdapter);
-              if (isSameTarget()) {
-                this.markParticipantEnded(room, target);
-                this.appendEntry(
-                  room,
-                  { kind: 'notice', text: `Stopped ${target.alias} because the Edit Baton grant timed out or changed mode unexpectedly.` },
-                  { authorLabel: 'ContextSpace', participantId: target.id },
-                );
-              }
-            }
-            const text = `Couldn't grant the Edit Baton to ${target.alias}; the Edit Baton is unassigned.`;
-            if (isSameTarget()) {
-              this.appendEntry(room, { kind: 'notice', text }, { authorLabel: 'ContextSpace', participantId: target.id });
-            }
-            throw new ModelChangeError(text, { cause });
-          }
-          if (isSameTarget() && target.status === 'changing-model' && !target.removing && room.participants.has(target.id)) {
-            room.writerParticipantId = target.id;
-          }
-        }
-      } finally {
-        if (this.rooms.get(cwd) !== room) return;
-        room.batonTransferInFlight = false;
-        room.batonTransfer = null;
-        if (isSameOldWriter() && oldWriter!.status === 'changing-model') oldWriter!.status = 'ready';
-        if (isSameTarget() && target!.status === 'changing-model') target!.status = 'ready';
-        this.tryWriteRoomRecord(cwd, room);
-        this.publish(cwd);
-        this.advanceSequence(cwd, room);
-        this.pumpA2aQueue(cwd, room);
-        this.advanceQueue(cwd, room);
-      }
-    })();
-
-    room.batonTransfer = run;
-    await run;
-  }
-
   /** The record keeps the agent's own session id once known, so the conversation can be opened again later. */
   private writeRecord(cwd: string, id: string, agent: ConversationAgent, sessionId?: string): void {
     const record = this.recordPath(cwd);
@@ -2098,7 +1973,6 @@ export class Conversations {
       lastAgent: room.lastAgent,
       primaryParticipantId: room.primaryParticipantId,
       focusedParticipantId: room.focusedParticipantId,
-      writerParticipantId: room.writerParticipantId,
       agentTalkMode: room.agentTalkMode,
       turnMode: room.turnMode,
       turnOrder: this.normalizedTurnOrder(room),
@@ -2119,6 +1993,7 @@ export class Conversations {
         effort: participant.effort,
         modeName: participant.modeName,
         mode: participant.mode,
+        ...(participant.nextMode ? { nextMode: participant.nextMode } : {}),
         memoryTokens: participant.memoryTokens,
         memorySize: participant.memorySize,
         limits: participant.limits,
@@ -2249,11 +2124,6 @@ export class Conversations {
         const allowChildReady = Boolean(childSessionId) && participant.status === 'ready';
         if (!participant.canReceive || (participant.status !== 'working' && !allowChildReady)) {
           adapter.respondToApproval(requestId, 'deny');
-          return;
-        }
-        if (isNonWriterBlockedPermission(card) && room.writerParticipantId !== participant.id) {
-          adapter.respondToApproval(requestId, 'deny');
-          notice(`${participant.alias} cannot edit files or gain write access without the Edit Baton.`);
           return;
         }
         this.appendEntry(
@@ -2455,6 +2325,7 @@ export class Conversations {
           );
           activities.set(id, meta.entryId);
         }
+        if (status === 'completed' && FILE_CHANGE_TOOLS.has(kind)) this.noteChangedFiles(cwd, room, participant, paths);
         notify();
       });
       adapter.on('subagent_update', (update: AcpSubagentSnapshot) => {
@@ -2590,26 +2461,32 @@ export class Conversations {
       }
       if (!isStarting()) return;
 
-      if (executionProfile === 'review' && participant.mode && isWritableMode(participant.agent, participant.mode.current)) {
-        const safeMode = nonWriterModeId(participant.agent, participant.mode.options);
-        let enforced = false;
-        if (safeMode) {
-          try {
-            await adapter.setMode(safeMode);
-            enforced = !participant.mode || !isWritableMode(participant.agent, participant.mode.current);
-          } catch {
-            enforced = false;
-          }
-        }
-        if (!enforced) {
-          await this.closeParticipant(cwd, participant);
-          this.markParticipantEnded(room, participant);
-          notice(`${participant.alias} stayed in writable mode (${participant.mode?.current ?? 'unknown'}) without the Edit Baton and was stopped.`);
-          this.writeRoomRecord(cwd, room);
-          return;
-        }
+      const chosen = participant.nextMode;
+      const offered = participant.mode?.options ?? [];
+      let wanted = offered.some((option) => option.value === chosen) ? chosen : undefined;
+      if (!wanted && executionProfile === 'review' && agentAccess(participant.mode) === 'edits') wanted = askingModeId(participant.agent, offered);
+      if (wanted && participant.mode?.current !== wanted) {
+        await adapter.setMode(wanted).catch(() => undefined);
+        if (!isStarting()) return;
       }
-      if (!isStarting()) return;
+      const highest = chosen ? accessRank({ current: chosen }) : executionProfile === 'review' ? accessRank(null) : Infinity;
+      const modeNow = participant.modeName ?? participant.mode?.current ?? 'unknown';
+      const chosenLabel = participant.mode?.options.find((option) => option.value === chosen)?.label ?? chosen;
+      // It never goes on with more than the person chose. A stricter mode is only reported.
+      if (accessRank(participant.mode) > highest) {
+        const generation = participant.sessionGeneration;
+        await this.closeParticipant(cwd, participant);
+        // Reconnected while this one was closing: the new start decides from here.
+        if (participant.sessionGeneration !== generation) return;
+        this.markParticipantEnded(room, participant);
+        notice(`${participant.alias} could not be set to ${chosen ? `the mode ${chosenLabel}` : 'ask before it edits'}, so it was stopped. It was in the mode ${modeNow}.`);
+        this.writeRoomRecord(cwd, room);
+        return;
+      }
+      if (chosen && participant.mode?.current !== chosen) {
+        notice(`${participant.alias} could not be set to the mode ${chosenLabel}. It is in the mode ${modeNow}.`);
+      }
+      participant.nextMode = undefined;
 
       await this.applyInitialConfig(room, participant, notice);
       if (!isStarting()) return;
@@ -2741,12 +2618,22 @@ export class Conversations {
     }
     this.prunePendingHops(room);
     room.pendingA2aQueue = [];
+    const previousExchangeId = room.activeExchange?.exchangeId;
     room.activeExchange = {
       exchangeId: randomUUID(),
       hopsUsed: 0,
       hopLimit: DEFAULT_A2A_HOP_LIMIT,
       paused: false,
     };
+    // Agents still busy with an earlier message build alongside this one, so they can keep talking to the others.
+    for (const participant of room.participants.values()) {
+      if (participant.status === 'working' && participant.turnExchangeId === previousExchangeId) {
+        participant.turnExchangeId = room.activeExchange.exchangeId;
+      }
+    }
+    if (room.pendingSequence && room.pendingSequence.exchangeId === previousExchangeId) {
+      room.pendingSequence.exchangeId = room.activeExchange.exchangeId;
+    }
     const userMeta = this.appendEntry(
       room,
       { kind: 'user', text, ...(files ? { files } : {}) },
@@ -2986,6 +2873,7 @@ export class Conversations {
           );
         }
         this.publish(cwd);
+        this.takeNextMode(cwd, room, participant);
 
         if (sequenceId) {
           this.completeSequenceStep(cwd, room, sequenceId, participant.id, turnId);
@@ -2997,6 +2885,56 @@ export class Conversations {
         this.completeSequenceStep(cwd, room, sequenceId, participant.id, turnId);
       }
     });
+  }
+
+  /** Applies a mode chosen while the agent worked. Whatever waits for this agent goes on once the change is done. */
+  private takeNextMode(cwd: string, room: ConversationRoom, participant: ParticipantSession): void {
+    const mode = participant.nextMode;
+    if (!mode || participant.status !== 'ready') return;
+    if (!participant.mode?.options.some((option) => option.value === mode)) {
+      participant.nextMode = undefined;
+      this.pauseQueueUnderLooserMode(room, participant, mode);
+      this.appendEntry(
+        room,
+        { kind: 'notice', text: `${participant.agentName} no longer offers the mode chosen for its next answer. It is still in the mode ${participant.modeName ?? participant.mode?.current ?? 'unknown'}.` },
+        { authorLabel: participant.alias, participantId: participant.id, authorHarness: participant.agent },
+      );
+      this.tryWriteRoomRecord(cwd, room);
+      this.publish(cwd);
+      return;
+    }
+    // A failed change already left its notice in the chat.
+    void this.changeMode(cwd, room.id, mode, participant.id, true).catch(() => undefined);
+  }
+
+  /** A stricter mode chosen earlier could not be set: messages that wait do not go out under the looser one before the person decides. */
+  private pauseQueueUnderLooserMode(room: ConversationRoom, participant: ParticipantSession, wanted: string): void {
+    if (room.queue.length > 0 && accessRank(participant.mode) > accessRank({ current: wanted })) room.queuePaused = true;
+  }
+
+  /** Remembers which files an agent changed, and says so when two agents change the same one at the same time. */
+  private noteChangedFiles(cwd: string, room: ConversationRoom, participant: ParticipantSession, paths: readonly string[]): void {
+    const turnId = participant.turnId;
+    if (!turnId) return;
+    for (const path of paths) {
+      const file = workspaceFile(cwd, path);
+      participant.changedFiles.delete(file);
+      participant.changedFiles.set(file, turnId);
+      if (participant.changedFiles.size > MAX_CHANGED_FILES) {
+        participant.changedFiles.delete(participant.changedFiles.keys().next().value!);
+      }
+      for (const other of room.participants.values()) {
+        if (other.id === participant.id || other.status !== 'working' || !other.turnId || other.changedFiles.get(file) !== other.turnId) continue;
+        const key = [...[turnId, other.turnId].sort(), file].join('\n');
+        if (room.sharedFileNotices.has(key)) continue;
+        room.sharedFileNotices.add(key);
+        this.appendEntry(
+          room,
+          { kind: 'notice', text: `${other.alias} and ${participant.alias} are both changing ${file} right now. Check that file when they finish.` },
+          { authorLabel: 'ContextSpace' },
+        );
+      }
+    }
   }
 
   private completeSequenceStep(
@@ -3447,7 +3385,8 @@ export class Conversations {
     return undefined;
   }
 
-  answerPermission(cwd: string, id: string, requestId: string, decision: 'allow' | 'deny'): void {
+  /** With `letEdit`, allowing this edit also lets the agent edit without asking from its next answer on: both happen, or neither. */
+  answerPermission(cwd: string, id: string, requestId: string, decision: 'allow' | 'deny', letEdit = false): void {
     const room = this.rooms.get(cwd);
     const match = room?.id === id
       ? this.findOwnedEntry(room, (entry): entry is ConversationPermission =>
@@ -3461,12 +3400,19 @@ export class Conversations {
     if (decision === 'allow' && match.entry.unknown) {
       throw new ConversationError('This permission request does not describe what would be allowed.', 409);
     }
-    if (decision === 'allow' && isNonWriterBlockedPermission(match.entry) && room.writerParticipantId !== participant.id) {
-      throw new ConversationError('Only the Edit Baton holder can approve edit or write-access requests.', 409);
+    // Only for an edit that can be allowed, by an agent that asks first and has no other mode waiting.
+    const edits = letEdit && decision === 'allow' && match.entry.operation === 'edit' && match.entry.allowOnce
+      && agentAccess(participant.mode) === 'asks' && !participant.nextMode
+      ? editingModeId(participant.agent, participant.mode?.options)
+      : undefined;
+    if (letEdit && !edits) {
+      throw new ConversationError(`This request can't also let ${participant.alias} edit from now on. Nothing was changed.`, 409);
     }
     const result = participant.adapter.respondToApproval(requestId, decision);
     if (!result) throw new ConversationError('This permission request is no longer waiting for an answer.', 409);
     Object.assign(match.entry, result);
+    // A failed change leaves its notice in the chat.
+    if (edits && result.status === 'allowed') void this.changeMode(cwd, id, edits, participant.id).catch(() => undefined);
     this.publish(cwd);
   }
 
@@ -3611,19 +3557,23 @@ export class Conversations {
     }
   }
 
-  /** With `passBaton`, an agent without the Edit Baton takes it over when it is switched to an editing mode. */
-  async changeMode(cwd: string, id: string, value: string, participantId?: string, passBaton = false): Promise<void> {
+  /** Every agent has its own mode. One chosen while the agent works waits until its answer ends, and is then set with `chosenEarlier`. */
+  async changeMode(cwd: string, id: string, value: string, participantId?: string, chosenEarlier = false): Promise<void> {
+    const liveRoom = this.requireRoom(cwd, id);
+    const working = participantId ? liveRoom.participants.get(participantId) : this.focusedParticipant(liveRoom);
+    if (working && !working.removing && (working.status === 'working' || working.status === 'stopping')) {
+      if (!working.mode?.options.some((option) => option.value === value)) {
+        throw new ConversationError('Choose a mode the agent offers.', 400);
+      }
+      working.nextMode = value === working.mode.current ? undefined : value;
+      this.tryWriteRoomRecord(cwd, liveRoom);
+      this.publish(cwd);
+      return;
+    }
     const { room, participant } = this.requireReadyParticipant(cwd, id, participantId);
     const previous = participant.mode;
     const choice = previous?.options.find((option) => option.value === value);
     if (!previous || !choice) throw new ConversationError('Choose a mode the agent offers.', 400);
-    if (room.batonTransferInFlight && isWritableMode(participant.agent, value)) {
-      throw new ConversationError('An Edit Baton transfer is in progress. Wait for it to finish.', 409);
-    }
-    if (room.writerParticipantId !== participant.id && isWritableMode(participant.agent, value)) {
-      if (passBaton) return this.transferBaton(cwd, id, participant.id, value);
-      throw new ConversationError('Only the Edit Baton holder can switch to an editing mode. Pass the Edit Baton first.', 409);
-    }
     const adapter = participant.adapter!;
     const changeGeneration = participant.sessionGeneration;
     const isSameSession = () => this.rooms.get(cwd) === room
@@ -3635,30 +3585,23 @@ export class Conversations {
       await adapter.setMode(value);
     } catch (cause) {
       const timedOut = cause instanceof Error && /timed out/i.test(cause.message);
-      const becameWritable = isSameSession() && Boolean(participant.mode && isWritableMode(participant.agent, participant.mode.current));
-      if (this.isMultiAgentRoom(room) && isWritableMode(participant.agent, value) && (timedOut || becameWritable)) {
-        await this.closeParticipant(cwd, participant, adapter);
-        if (isSameSession()) {
-          this.markParticipantEnded(room, participant);
-          this.appendEntry(
-            room,
-            { kind: 'notice', text: `Stopped ${participant.alias} because the writable mode switch timed out or changed unexpectedly.` },
-            { authorLabel: 'ContextSpace', participantId: participant.id },
-          );
-        }
-      }
       const current = participant.mode ?? previous;
       const label = current.options.find((option) => option.value === current.current)?.label ?? current.current;
       const text = timedOut
         ? `Couldn't confirm the switch to ${choice.label} yet; the menu shows the mode ${participant.agentName} reports.`
         : `Couldn't switch to ${choice.label}; still ${label}.`;
       if (isSameSession()) {
+        if (chosenEarlier) this.pauseQueueUnderLooserMode(room, participant, value);
         this.appendEntry(room, { kind: 'notice', text }, { authorLabel: participant.alias, participantId: participant.id, authorHarness: participant.agent });
       }
       throw new ModelChangeError(text, { cause });
     } finally {
       if (!isSameSession()) return;
-      if (participant.status === 'changing-model') participant.status = 'ready';
+      if (participant.status === 'changing-model') {
+        participant.status = 'ready';
+        // Only now: an agent that disconnected meanwhile gets the mode when it is back.
+        if (chosenEarlier) participant.nextMode = undefined;
+      }
       this.tryWriteRoomRecord(cwd, room);
       this.publish(cwd);
       this.advanceSequence(cwd, room);
@@ -3744,7 +3687,10 @@ export class Conversations {
       clearTimeout(timer);
       if (this.rooms.get(cwd) !== room) return;
       room.queueAfterStopTurnIds.delete(turnId);
-      if (isSameSession()) this.finishEntries(room, participant.id);
+      if (isSameSession()) {
+        this.finishEntries(room, participant.id);
+        this.takeNextMode(cwd, room, participant);
+      }
       if (preservedSeqId) {
         this.completeSequenceStep(cwd, room, preservedSeqId, participant.id, turnId);
       }
@@ -3826,7 +3772,6 @@ export class Conversations {
     this.finishSubagents(participant);
     this.revokeParticipantToken(participant);
     this.cancelPendingA2aForParticipant(room, participant.id);
-    if (room.writerParticipantId === participant.id) room.writerParticipantId = null;
     this.finishEntries(room, participant.id, true);
     if (room.limitResume?.participantId === participant.id) this.dropLimitResume(room, `${participant.alias} disconnected`);
     for (let i = 0; i < room.entries.length; i += 1) {
