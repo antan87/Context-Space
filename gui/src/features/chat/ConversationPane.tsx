@@ -695,15 +695,19 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
     return postConversationAction(path, snapshot?.id ?? null, body);
   }
 
-  async function answerPermission(requestId: string, decision: 'allow' | 'deny', letEdit = false): Promise<boolean> {
+  /** With `letEditId`, that agent also stops asking: a change of its permission like any other, so it takes its turn. */
+  async function answerPermission(requestId: string, decision: 'allow' | 'deny', letEditId?: string): Promise<boolean> {
+    if (letEditId && !startConfigChange(letEditId)) return false;
     setError('');
     try {
-      await postAction({ action: 'permission', requestId, decision, ...(letEdit ? { letEdit } : {}) });
+      await postAction({ action: 'permission', requestId, decision, ...(letEditId ? { letEdit: true } : {}) });
       composer.current?.focus({ preventScroll: true });
       return true;
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'The app could not reach the conversation.');
       return false;
+    } finally {
+      if (letEditId) endConfigChange(letEditId);
     }
   }
 
@@ -777,10 +781,21 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
     }
   }
 
-  async function changeParticipantConfig(action: 'model' | 'effort' | 'mode', participantId: string, value: string): Promise<boolean> {
-    if (connection !== 'open' || configPendingRef.current.has(participantId)) return false;
+  /** One change of settings at a time per agent, so a later choice never arrives before an earlier one. */
+  function startConfigChange(participantId: string): boolean {
+    if (configPendingRef.current.has(participantId)) return false;
     configPendingRef.current.add(participantId);
     setConfigPendingIds(new Set(configPendingRef.current));
+    return true;
+  }
+
+  function endConfigChange(participantId: string) {
+    configPendingRef.current.delete(participantId);
+    setConfigPendingIds(new Set(configPendingRef.current));
+  }
+
+  async function changeParticipantConfig(action: 'model' | 'effort' | 'mode', participantId: string, value: string): Promise<boolean> {
+    if (connection !== 'open' || !startConfigChange(participantId)) return false;
     setError('');
     try {
       await postAction({ action, participantId, value });
@@ -791,8 +806,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
       }
       return false;
     } finally {
-      configPendingRef.current.delete(participantId);
-      setConfigPendingIds(new Set(configPendingRef.current));
+      endConfigChange(participantId);
     }
   }
 
@@ -1240,7 +1254,8 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                     <ConversationPermissionCard entry={entry} agent={ownerAgent} name={ownerLabel}
                       disabled={connection !== 'open' || !canAnswerEntry}
                       canLetEdit={Boolean(entryOwner?.accessModes?.edits && !entryOwner.nextMode && agentAccess(entryOwner.mode) === 'asks')}
-                      onAnswer={(decision, letEdit) => answerPermission(entry.requestId, decision, letEdit)} />
+                      changing={Boolean(entryOwner && configPendingIds.has(entryOwner.id))}
+                      onAnswer={(decision, letEdit) => answerPermission(entry.requestId, decision, letEdit ? entryOwner?.id : undefined)} />
                     {helperNode}
                   </Fragment>
                 );

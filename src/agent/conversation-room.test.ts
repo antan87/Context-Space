@@ -674,21 +674,35 @@ describe('ConversationRoom lifecycle, relay, permissions, and persistence', () =
     const participant = () => conversations.get(cwd)!.room!.participants.find((p) => p.id === codexId)!;
     await vi.waitFor(() => expect(participant().status).toBe('ready'));
     const codex = handles[1]!;
-    const ask = (requestId: string, operation: 'edit' | 'access' = 'edit') => codex.adapter.emit('approval_request', {
-      requestId, card: { operation, detailKind: 'text', detail: 'src/a.ts', unknown: false, allowOnce: true, scope: 'once' },
+    const ask = (requestId: string, operation: 'edit' | 'access' = 'edit', allowOnce = true) => codex.adapter.emit('approval_request', {
+      requestId, card: { operation, detailKind: 'text', detail: 'src/a.ts', unknown: false, allowOnce, scope: 'once' },
     });
     conversations.send(cwd, roomId, 'Edit this', { targetParticipantIds: [codexId] });
 
     // Only an edit request can turn into a permission to edit, and only by allowing it.
     ask('access-1', 'access');
     ask('edit-1');
-    expect(() => conversations.answerPermission(cwd, roomId, 'access-1', 'allow', true)).toThrow(/without asking/);
-    expect(() => conversations.answerPermission(cwd, roomId, 'edit-1', 'deny', true)).toThrow(/without asking/);
+    // One that cannot be allowed just once would not run, so it cannot grant anything either.
+    ask('edit-always', 'edit', false);
+    expect(() => conversations.answerPermission(cwd, roomId, 'access-1', 'allow', true)).toThrow(/can't also let Codex edit/);
+    expect(() => conversations.answerPermission(cwd, roomId, 'edit-1', 'deny', true)).toThrow(/can't also let Codex edit/);
+    expect(() => conversations.answerPermission(cwd, roomId, 'edit-always', 'allow', true)).toThrow(/can't also let Codex edit/);
     expect(codex.approvalResponses).toEqual([]);
+
+    // A permission the person chose meanwhile, maybe in another window, is not overwritten.
+    await conversations.changeMode(cwd, roomId, 'agent-full-access', codexId);
+    expect(() => conversations.answerPermission(cwd, roomId, 'edit-1', 'allow', true)).toThrow(/can't also let Codex edit/);
+    expect(participant().nextMode).toBe('agent-full-access');
+    await conversations.changeMode(cwd, roomId, 'read-only', codexId);
 
     // The agent took its request back, but the app has not heard yet: no permission is left behind.
     vi.mocked(codex.adapter.respondToApproval).mockReturnValueOnce(null as never);
     expect(() => conversations.answerPermission(cwd, roomId, 'edit-1', 'allow', true)).toThrow(/no longer waiting/);
+    expect(participant().nextMode).toBeUndefined();
+    // Or it answers that the edit did not run.
+    ask('edit-2');
+    vi.mocked(codex.adapter.respondToApproval).mockReturnValueOnce({ status: 'not-run', text: 'Not run.' });
+    conversations.answerPermission(cwd, roomId, 'edit-2', 'allow', true);
     expect(participant().nextMode).toBeUndefined();
 
     conversations.answerPermission(cwd, roomId, 'edit-1', 'allow', true);
@@ -1071,6 +1085,46 @@ describe('ConversationRoom lifecycle, relay, permissions, and persistence', () =
       const asLeft = conversations.joinParticipant(cwd, roomId, { agent: 'antigravity', resume: session('c2') });
       await vi.waitFor(() => expect(find(asLeft)?.status).toBe('ready'));
       expect(find(asLeft)?.mode?.current).toBe('plan');
+      // "Asks first" is a choice too, also when the session was left in a stricter mode.
+      const asking = conversations.joinParticipant(cwd, roomId, { agent: 'antigravity', resume: session('c3'), canEdit: false });
+      await vi.waitFor(() => expect(find(asking)?.status).toBe('ready'));
+      expect(find(asking)?.mode?.current).toBe('default');
+    } finally {
+      room.makeAdapter = origFactory;
+    }
+  });
+
+  it('leaves an agent alone that reconnected while its refused start was still closing', async () => {
+    const roomId = conversations.start(cwd, 'claude', null);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    const claudeId = conversations.get(cwd)!.room!.participants[0]!.id;
+    await conversations.changeMode(cwd, roomId, 'plan');
+    const room = conversations as unknown as { makeAdapter: (agent: ConversationAgent) => AcpCliAdapter };
+    const origFactory = room.makeAdapter;
+    let stopped = () => {};
+    let refuses = true;
+    room.makeAdapter = (agent) => {
+      const handle = makeMockHandle(agent);
+      if (refuses) {
+        handle.setModeImpl = async () => { throw new Error('refused'); };
+        vi.spyOn(handle.adapter, 'stop').mockImplementation(() => new Promise<void>((resolve) => { stopped = resolve; }));
+      }
+      handles.push(handle);
+      return handle.adapter;
+    };
+    const reconnect = () => conversations.joinParticipant(cwd, roomId, { agent: 'claude', reconnectParticipantId: claudeId });
+    try {
+      handles[0]!.adapter.emit('connection_error', new Error('gone'));
+      reconnect();
+      await vi.waitFor(() => expect(handles[1]?.adapter.stop).toHaveBeenCalled());
+      refuses = false;
+      reconnect();
+      stopped();
+      await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(conversations.get(cwd)).toMatchObject({ status: 'ready', mode: { current: 'plan' } });
+      conversations.send(cwd, roomId, 'Still here?');
+      expect(handles[2]!.sent).toHaveLength(1);
     } finally {
       room.makeAdapter = origFactory;
     }

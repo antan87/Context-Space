@@ -8,13 +8,15 @@ const answerText = {
   stopped: 'Stopped before you answered. It did not run.',
 };
 
-export function ConversationPermissionCard({ entry, agent, name, disabled, canLetEdit = false, onAnswer }: {
+export function ConversationPermissionCard({ entry, agent, name, disabled, canLetEdit = false, changing = false, onAnswer }: {
   entry: ConversationPermission;
   agent: string;
   name: string;
   disabled: boolean;
   /** The agent asks first and can be set to edit without asking. */
   canLetEdit?: boolean;
+  /** Another change of this agent's settings is on its way. */
+  changing?: boolean;
   /** With `letEdit`, the agent also stops asking from its next answer on. */
   onAnswer: (decision: 'allow' | 'deny', letEdit?: boolean) => Promise<boolean>;
 }) {
@@ -69,7 +71,7 @@ export function ConversationPermissionCard({ entry, agent, name, disabled, canLe
               </Button>
             )}
             {letEdit && (
-              <Button type="button" size="sm" variant="outline" disabled={disabled || pending} onClick={() => void answer('allow', true)}>
+              <Button type="button" size="sm" variant="outline" disabled={disabled || pending || changing} onClick={() => void answer('allow', true)}>
                 Let {name} edit
               </Button>
             )}

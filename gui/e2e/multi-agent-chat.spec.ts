@@ -797,6 +797,10 @@ test('a permission is set once at a time per agent, and the other agents can be 
   await expect(page.getByRole('button', { name: 'Let Codex edit' }).last()).toBeDisabled();
   await expect(page.getByRole('combobox', { name: 'Mode for Codex' })).toBeDisabled();
   await page.keyboard.press('Escape');
+  // The card waits as well, but the edit itself can still be allowed.
+  const request = conversation.getByRole('article', { name: 'Codex asks to change a file' });
+  await expect(request.getByRole('button', { name: 'Let Codex edit' })).toBeDisabled();
+  await expect(request.getByRole('button', { name: 'Allow once' })).toBeEnabled();
   await conversation.locator('[data-agent-pill="Claude"]').click();
   await expect(page.getByRole('button', { name: 'Let Claude ask first' })).toBeEnabled();
   await expect(page.getByRole('combobox', { name: 'Mode for Claude' })).toBeEnabled();
@@ -804,6 +808,29 @@ test('a permission is set once at a time per agent, and the other agents can be 
   await page.keyboard.press('Escape');
   await conversation.locator('[data-agent-pill="Codex"]').click();
   await expect(page.getByRole('button', { name: 'Let Codex ask first' })).toBeEnabled();
+});
+
+test('letting an agent edit counts as a change of its permission, so a later choice cannot be overtaken', async ({ page }) => {
+  await setupMultiAgentMock(page, 'light', bothWorking);
+  let settle = () => {};
+  const settled = new Promise<void>((resolve) => { settle = resolve; });
+  await page.route('**/api/workspace/*/conversation', async (route) => {
+    const body = route.request().method() === 'POST' ? route.request().postDataJSON() as { action?: string } : {};
+    if (body.action === 'permission' || body.action === 'mode') await settled;
+    return route.fallback();
+  });
+  await page.goto('/#/workspaces/multi/chat');
+  const conversation = page.getByRole('region', { name: 'Conversation', exact: true });
+  const request = conversation.getByRole('article', { name: 'Codex asks to change a file' });
+  await request.getByRole('button', { name: 'Let Codex edit' }).click();
+  await conversation.locator('[data-agent-pill="Codex"]').click();
+  await expect(page.getByRole('combobox', { name: 'Mode for Codex' })).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await conversation.locator('[data-agent-pill="Claude"]').click();
+  await expect(page.getByRole('combobox', { name: 'Mode for Claude' })).toBeEnabled();
+  await page.keyboard.press('Escape');
+  settle();
+  await expect(conversation.locator('[data-agent-pill="Codex"]')).toHaveText('CodexCan edit next');
 });
 
 test('an agent that finishes joining does not close the form of another one', async ({ page }) => {
