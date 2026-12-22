@@ -297,7 +297,7 @@ export function buildRoomRosterNote(
   const editors = present.filter((participant) => agentAccess(participant.mode) === 'edits');
   const editorsLine = editors.length
     ? `Can edit files: ${editors.map((participant) => `@${escapeEnvelopeTags(participant.alias)}`).join(', ')}`
-    : 'Every agent here asks the person before it edits a file.';
+    : 'No agent here may edit a file without asking the person first.';
   const buildsTogether = present.filter((participant) => agentAccess(participant.mode) !== 'read-only').length > 1;
 
   const memberLines = room.participants.map((participant) => {

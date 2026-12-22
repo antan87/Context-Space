@@ -24,7 +24,7 @@ import {
   recipientLimitNote,
   stripContextSpaceEnvelopes,
 } from './conversation-room-relay.js';
-import { agentAccess, isEditingMode, joinFiles, waitingPrompts } from './conversation-types.js';
+import { accessRank, agentAccess, joinFiles, waitingPrompts } from './conversation-types.js';
 import type {
   AgentMessageDispatchResult,
   ConversationEntry,
@@ -228,6 +228,7 @@ interface PersistedParticipantRecord {
   effort: ConversationModel | null;
   modeName: string | null;
   mode: ConversationModel | null;
+  nextMode?: string;
   memoryTokens: number | null;
   memorySize: number | null;
   limits: ConversationLimits | null;
@@ -461,7 +462,7 @@ export class Conversations {
       agentTalkMode: room.agentTalkMode,
       turnMode: room.turnMode,
       callerParticipantId: caller.id,
-      callerMayChange: !this.isMultiAgentRoom(room) || agentAccess(caller.mode) !== 'read-only',
+      callerMayChange: agentAccess(caller.mode) !== 'read-only',
       activeExchange: room.activeExchange ? { ...room.activeExchange } : null,
       agents: [...room.participants.values()].map((participant) => {
         const memoryTokens = (participant.memoryTokens !== null && participant.memorySize && participant.memorySize > 0)
@@ -1049,7 +1050,7 @@ export class Conversations {
       ...(participant.mcpProblems ? { mcpProblems: participant.mcpProblems } : {}),
       ...(participant.resume ? { resume: participant.resume } : {}),
       ...(accessModes.asks || accessModes.edits ? { accessModes } : {}),
-      ...(participant.nextMode ? { nextMode: participant.nextMode } : {}),
+      ...(participant.nextMode && participant.nextMode !== participant.mode?.current ? { nextMode: participant.nextMode } : {}),
       ...(participant.changedFiles.size ? { changedFiles: [...participant.changedFiles.keys()] } : {}),
       ...(participant.pendingFirstMessage ? { pendingFirstMessage: participant.pendingFirstMessage } : {}),
     };
@@ -1201,6 +1202,7 @@ export class Conversations {
               limitsReported: reportsLimits(item.agent),
               subagentsReported: Boolean(CHAT_HARNESSES[item.agent].subagentsReported),
               commands: null,
+              ...(typeof item.nextMode === 'string' && item.nextMode !== item.mode?.current ? { nextMode: item.nextMode } : {}),
               ...(typeof item.pendingFirstMessage === 'string' && item.pendingFirstMessage ? { pendingFirstMessage: item.pendingFirstMessage } : {}),
             }));
           const rawEntries = parsed.entries;
@@ -1391,6 +1393,7 @@ export class Conversations {
           lastRosterDigest: typeof item.lastRosterDigest === 'string' ? item.lastRosterDigest : null,
           changedFiles: new Map(),
           sessionGeneration: 0,
+          ...(typeof item.nextMode === 'string' ? { nextMode: item.nextMode } : {}),
           ...(typeof item.pendingFirstMessage === 'string' && item.pendingFirstMessage ? { pendingFirstMessage: item.pendingFirstMessage } : {}),
         };
         participants.set(participant.id, participant);
@@ -1629,12 +1632,17 @@ export class Conversations {
         requestedModel: existing.requestedModel,
         requestedEffort: existing.requestedEffort,
         pendingFirstMessage: existing.pendingFirstMessage,
+        nextMode: existing.nextMode,
         focusedParticipantId: room.focusedParticipantId,
         queuePaused: room.queuePaused,
       };
-      // It comes back with the permission it had. Without a recorded one, an agent alone in the chat may edit like a new one.
+      // It comes back with the mode the person chose last, also one that still waited for its next answer. It stays in
+      // nextMode until the agent is in it, so a start that fails does not lose it.
+      // Without a recorded one, an agent alone in the chat may edit like a new one.
+      const savedMode = existing.nextMode ?? existing.mode?.current;
       const canEdit = options.canEdit
-        ?? (existing.mode ? agentAccess(existing.mode) === 'edits' : room.participants.size === 1);
+        ?? (savedMode ? agentAccess({ current: savedMode }) === 'edits' : room.participants.size === 1);
+      existing.nextMode = options.canEdit === undefined ? savedMode : this.resumedEditMode(options);
       existing.status = 'starting';
       existing.sessionGeneration += 1;
       existing.canReceive = false;
@@ -1678,6 +1686,7 @@ export class Conversations {
         existing.requestedModel = prevSnapshot.requestedModel;
         existing.requestedEffort = prevSnapshot.requestedEffort;
         existing.pendingFirstMessage = prevSnapshot.pendingFirstMessage;
+        existing.nextMode = prevSnapshot.nextMode;
         room.focusedParticipantId = prevSnapshot.focusedParticipantId;
         room.queuePaused = prevSnapshot.queuePaused;
         throw error;
@@ -1697,6 +1706,7 @@ export class Conversations {
 
     this.assertCodexSessionNotOpen(options.agent, options.resume?.sessionId);
     const participant = this.createParticipant(room, options.agent, options);
+    participant.nextMode = this.resumedEditMode(options);
     const prevTurnOrder = [...room.turnOrder];
     const prevFocused = room.focusedParticipantId;
     room.participants.set(participant.id, participant);
@@ -1721,6 +1731,11 @@ export class Conversations {
       room.entries.length > 0,
     );
     return participant.id;
+  }
+
+  /** A past session opens in the mode it was left in, so "Can edit" has to be set. A new one starts in it. */
+  private resumedEditMode(options: JoinParticipantOptions): string | undefined {
+    return options.resume && options.canEdit ? editingModeId(options.agent) : undefined;
   }
 
   async removeParticipant(cwd: string, roomId: string, participantId: string): Promise<void> {
@@ -1977,6 +1992,7 @@ export class Conversations {
         effort: participant.effort,
         modeName: participant.modeName,
         mode: participant.mode,
+        ...(participant.nextMode ? { nextMode: participant.nextMode } : {}),
         memoryTokens: participant.memoryTokens,
         memorySize: participant.memorySize,
         limits: participant.limits,
@@ -2444,26 +2460,29 @@ export class Conversations {
       }
       if (!isStarting()) return;
 
-      if (executionProfile === 'review' && agentAccess(participant.mode) === 'edits') {
-        const safeMode = askingModeId(participant.agent, participant.mode?.options);
-        let enforced = false;
-        if (safeMode) {
-          try {
-            await adapter.setMode(safeMode);
-            enforced = agentAccess(participant.mode) !== 'edits';
-          } catch {
-            enforced = false;
-          }
-        }
-        if (!enforced) {
-          await this.closeParticipant(cwd, participant);
-          this.markParticipantEnded(room, participant);
-          notice(`${participant.alias} could not be set to ask before it edits, so it was stopped. It was in the mode ${participant.modeName ?? participant.mode?.current ?? 'unknown'}.`);
-          this.writeRoomRecord(cwd, room);
-          return;
-        }
+      const chosen = participant.nextMode;
+      const wanted = chosen ?? (executionProfile === 'review' && agentAccess(participant.mode) === 'edits'
+        ? askingModeId(participant.agent, participant.mode?.options)
+        : undefined);
+      if (wanted && participant.mode?.current !== wanted && participant.mode?.options.some((option) => option.value === wanted)) {
+        await adapter.setMode(wanted).catch(() => undefined);
+        if (!isStarting()) return;
       }
-      if (!isStarting()) return;
+      const highest = chosen ? accessRank({ current: chosen }) : executionProfile === 'review' ? accessRank(null) : Infinity;
+      const modeNow = participant.modeName ?? participant.mode?.current ?? 'unknown';
+      const chosenLabel = participant.mode?.options.find((option) => option.value === chosen)?.label ?? chosen;
+      // It never goes on with more than the person chose. A stricter mode is only reported.
+      if (accessRank(participant.mode) > highest) {
+        await this.closeParticipant(cwd, participant);
+        this.markParticipantEnded(room, participant);
+        notice(`${participant.alias} could not be set to ${chosen ? `the mode ${chosenLabel}` : 'ask before it edits'}, so it was stopped. It was in the mode ${modeNow}.`);
+        this.writeRoomRecord(cwd, room);
+        return;
+      }
+      if (chosen && participant.mode?.current !== chosen) {
+        notice(`${participant.alias} could not be set to the mode ${chosenLabel}. It is in the mode ${modeNow}.`);
+      }
+      participant.nextMode = undefined;
 
       await this.applyInitialConfig(room, participant, notice);
       if (!isStarting()) return;
@@ -2869,8 +2888,24 @@ export class Conversations {
     const mode = participant.nextMode;
     if (!mode || participant.status !== 'ready') return;
     participant.nextMode = undefined;
+    if (!participant.mode?.options.some((option) => option.value === mode)) {
+      this.pauseQueueUnderLooserMode(room, participant, mode);
+      this.appendEntry(
+        room,
+        { kind: 'notice', text: `${participant.agentName} no longer offers the mode chosen for its next answer. It is still in the mode ${participant.modeName ?? participant.mode?.current ?? 'unknown'}.` },
+        { authorLabel: participant.alias, participantId: participant.id, authorHarness: participant.agent },
+      );
+      this.tryWriteRoomRecord(cwd, room);
+      this.publish(cwd);
+      return;
+    }
     // A failed change already left its notice in the chat.
-    void this.changeMode(cwd, room.id, mode, participant.id).catch(() => undefined);
+    void this.changeMode(cwd, room.id, mode, participant.id, true).catch(() => undefined);
+  }
+
+  /** A stricter mode chosen earlier could not be set: messages that wait do not go out under the looser one before the person decides. */
+  private pauseQueueUnderLooserMode(room: ConversationRoom, participant: ParticipantSession, wanted: string): void {
+    if (room.queue.length > 0 && accessRank(participant.mode) > accessRank({ current: wanted })) room.queuePaused = true;
   }
 
   /** Remembers which files an agent changed, and says so when two agents change the same one at the same time. */
@@ -3346,7 +3381,8 @@ export class Conversations {
     return undefined;
   }
 
-  answerPermission(cwd: string, id: string, requestId: string, decision: 'allow' | 'deny'): void {
+  /** With `letEdit`, allowing this edit also lets the agent edit without asking from its next answer on: both happen, or neither. */
+  answerPermission(cwd: string, id: string, requestId: string, decision: 'allow' | 'deny', letEdit = false): void {
     const room = this.rooms.get(cwd);
     const match = room?.id === id
       ? this.findOwnedEntry(room, (entry): entry is ConversationPermission =>
@@ -3360,9 +3396,17 @@ export class Conversations {
     if (decision === 'allow' && match.entry.unknown) {
       throw new ConversationError('This permission request does not describe what would be allowed.', 409);
     }
+    const edits = letEdit && decision === 'allow' && match.entry.operation === 'edit' && agentAccess(participant.mode) === 'asks'
+      ? editingModeId(participant.agent, participant.mode?.options)
+      : undefined;
+    if (letEdit && !edits) {
+      throw new ConversationError(`${participant.alias} can't be set to edit without asking here. You can still allow this once.`, 409);
+    }
     const result = participant.adapter.respondToApproval(requestId, decision);
     if (!result) throw new ConversationError('This permission request is no longer waiting for an answer.', 409);
     Object.assign(match.entry, result);
+    // A failed change leaves its notice in the chat.
+    if (edits) void this.changeMode(cwd, id, edits, participant.id).catch(() => undefined);
     this.publish(cwd);
   }
 
@@ -3507,8 +3551,8 @@ export class Conversations {
     }
   }
 
-  /** Every agent has its own mode. One chosen while the agent works waits until its answer ends. */
-  async changeMode(cwd: string, id: string, value: string, participantId?: string): Promise<void> {
+  /** Every agent has its own mode. One chosen while the agent works waits until its answer ends, and is then set with `chosenEarlier`. */
+  async changeMode(cwd: string, id: string, value: string, participantId?: string, chosenEarlier = false): Promise<void> {
     const liveRoom = this.requireRoom(cwd, id);
     const working = participantId ? liveRoom.participants.get(participantId) : this.focusedParticipant(liveRoom);
     if (working && !working.removing && (working.status === 'working' || working.status === 'stopping')) {
@@ -3516,6 +3560,7 @@ export class Conversations {
         throw new ConversationError('Choose a mode the agent offers.', 400);
       }
       working.nextMode = value === working.mode.current ? undefined : value;
+      this.tryWriteRoomRecord(cwd, liveRoom);
       this.publish(cwd);
       return;
     }
@@ -3540,6 +3585,7 @@ export class Conversations {
         ? `Couldn't confirm the switch to ${choice.label} yet; the menu shows the mode ${participant.agentName} reports.`
         : `Couldn't switch to ${choice.label}; still ${label}.`;
       if (isSameSession()) {
+        if (chosenEarlier) this.pauseQueueUnderLooserMode(room, participant, value);
         this.appendEntry(room, { kind: 'notice', text }, { authorLabel: participant.alias, participantId: participant.id, authorHarness: participant.agent });
       }
       throw new ModelChangeError(text, { cause });
@@ -3716,7 +3762,6 @@ export class Conversations {
     this.finishSubagents(participant);
     this.revokeParticipantToken(participant);
     this.cancelPendingA2aForParticipant(room, participant.id);
-    participant.nextMode = undefined;
     this.finishEntries(room, participant.id, true);
     if (room.limitResume?.participantId === participant.id) this.dropLimitResume(room, `${participant.alias} disconnected`);
     for (let i = 0; i < room.entries.length; i += 1) {

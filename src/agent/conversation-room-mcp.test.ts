@@ -195,6 +195,18 @@ describe('participant-scoped room MCP tools and broker', () => {
     expect((await getAgents(nextCodexToken)).status).toBe(401);
   });
 
+  it('holds an agent alone in the chat to its permission too', async () => {
+    const roomId = conversations.start(cwd, 'claude', null);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    const token = tokenOf(handles[0]!);
+    const mayChange = async () => (await (await getAgents(token)).json() as { callerMayChange: boolean }).callerMayChange;
+    expect(await mayChange()).toBe(true);
+    await conversations.changeMode(cwd, roomId, 'plan');
+    expect(await mayChange()).toBe(false);
+    await conversations.changeMode(cwd, roomId, 'default');
+    expect(await mayChange()).toBe(true);
+  });
+
   it('deduplicates messageId, rejects mismatched payload collisions, enforces Auto (3) hop cap + Continue (+3), counts broadcast recipients, and isolates human exchanges', async () => {
     const roomId = conversations.start(cwd, 'claude', null);
     await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
@@ -495,6 +507,13 @@ describe('participant-scoped room MCP tools and broker', () => {
           isError: true,
           content: [{ text: expect.stringContaining('does not let this agent') }],
         });
+        // It can still reach the person, and still read.
+        for (const name of ['request_user_input', 'show_in_reader', 'suggest_next', 'get_screen_context', 'read_plan']) {
+          expect(JSON.stringify(await roomClient.callTool({ name, arguments: {} })), name).not.toContain('does not let this agent');
+        }
+        for (const name of ['change_plan', 'add_knowledge', 'commit_workspace', 'annotate_document', 'set_current_step']) {
+          expect(JSON.stringify(await roomClient.callTool({ name, arguments: {} })), name).toContain('does not let this agent');
+        }
         adapters[0]!.emit('modes', { current: 'default', options: [{ value: 'default', label: 'Ask' }, { value: 'plan', label: 'Plan' }] });
         expect(await queryCallerMayChange()).toBe(true);
 

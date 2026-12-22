@@ -401,7 +401,10 @@ export function registerConversationRoutes(
       }
       if (body.action === 'permission' && typeof body.requestId === 'string'
         && (body.decision === 'allow' || body.decision === 'deny')) {
-        conversations.answerPermission(cwd, body.id, body.requestId, body.decision);
+        if (body.letEdit !== undefined && typeof body.letEdit !== 'boolean') {
+          return c.json({ error: 'letEdit must be a boolean.' }, 400);
+        }
+        conversations.answerPermission(cwd, body.id, body.requestId, body.decision, body.letEdit === true);
         return c.json({});
       }
       if (body.action === 'answer' && typeof body.requestId === 'string'

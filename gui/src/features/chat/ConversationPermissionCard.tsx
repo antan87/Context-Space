@@ -8,32 +8,33 @@ const answerText = {
   stopped: 'Stopped before you answered. It did not run.',
 };
 
-export function ConversationPermissionCard({ entry, agent, name, disabled, onAnswer, onLetEdit }: {
+export function ConversationPermissionCard({ entry, agent, name, disabled, canLetEdit = false, onAnswer }: {
   entry: ConversationPermission;
   agent: string;
   name: string;
   disabled: boolean;
-  onAnswer: (decision: 'allow' | 'deny') => Promise<boolean>;
-  /** Lets the agent edit without asking from its next answer on. Only given when it asks first and can be set to edit. */
-  onLetEdit?: () => Promise<boolean>;
+  /** The agent asks first and can be set to edit without asking. */
+  canLetEdit?: boolean;
+  /** With `letEdit`, the agent also stops asking from its next answer on. */
+  onAnswer: (decision: 'allow' | 'deny', letEdit?: boolean) => Promise<boolean>;
 }) {
   const titleId = useId();
   const answering = useRef(false);
   const [pending, setPending] = useState(false);
 
-  async function answer(decision: 'allow' | 'deny', first?: () => Promise<boolean>) {
+  async function answer(decision: 'allow' | 'deny', andLetEdit?: boolean) {
     if (disabled || answering.current || entry.status !== 'waiting') return;
     answering.current = true;
     setPending(true);
     // Keep both buttons disabled until the stream shows the answer.
-    if ((first && !await first()) || !await onAnswer(decision)) {
+    if (!await onAnswer(decision, andLetEdit)) {
       answering.current = false;
       setPending(false);
     }
   }
 
   const forTurn = entry.scope === 'turn';
-  const letEdit = entry.operation === 'edit' && entry.allowOnce && !entry.unknown ? onLetEdit : undefined;
+  const letEdit = canLetEdit && entry.operation === 'edit' && entry.allowOnce && !entry.unknown;
   const waitingText = entry.unknown
     ? `${name} didn't say exactly what it wants to do, so it can't be allowed here. You can tell ${name} what to do instead.`
     : entry.allowOnce ? (forTurn ? 'Only for the rest of this answer.' : 'Only this once.')
@@ -68,7 +69,7 @@ export function ConversationPermissionCard({ entry, agent, name, disabled, onAns
               </Button>
             )}
             {letEdit && (
-              <Button type="button" size="sm" variant="outline" disabled={disabled || pending} onClick={() => void answer('allow', letEdit)}>
+              <Button type="button" size="sm" variant="outline" disabled={disabled || pending} onClick={() => void answer('allow', true)}>
                 Let {name} edit
               </Button>
             )}

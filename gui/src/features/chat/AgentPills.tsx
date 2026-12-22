@@ -110,6 +110,7 @@ export function AgentPills({
   participants,
   focusedParticipantId,
   reservedParticipantIds,
+  changingIds,
   disabled,
   className,
   onFocus,
@@ -121,6 +122,8 @@ export function AgentPills({
   participants: readonly RoomParticipantSnapshot[];
   focusedParticipantId: string | null;
   reservedParticipantIds?: ReadonlySet<string>;
+  /** Agents whose last change of settings the app has not confirmed yet. Another one has to wait for it. */
+  changingIds?: ReadonlySet<string>;
   disabled: boolean;
   className?: string;
   onFocus: (participantId: string) => void;
@@ -141,11 +144,12 @@ export function AgentPills({
         const ended = status === 'ended';
         const access = mode && !ended ? accessLook({ current: nextMode ?? mode.current }) : null;
         const words = ended ? 'Ended' : access && nextMode ? `${access.words} next` : access?.words;
-        const Icon = nextMode ? Clock : access?.Icon;
+        const Icon = access && nextMode ? Clock : access?.Icon;
         const share = memoryShare(participant.memoryTokens, participant.memorySize ?? null);
         const compactCommand = participant.commands?.find((command) =>
           command.kind === 'command' && command.invocation.replace(/^[/$]/, '').toLowerCase() === 'compact');
-        const configDisabled = disabled || status !== 'ready';
+        const changeDisabled = disabled || Boolean(changingIds?.has(participant.id));
+        const configDisabled = changeDisabled || status !== 'ready';
         const close = () => setOpenId(null);
         return (
           <Popover
@@ -190,7 +194,7 @@ export function AgentPills({
                   </p>
                 </div>
               </div>
-              <AccessSection participant={participant} disabled={disabled} others={participants.length > 1}
+              <AccessSection participant={participant} disabled={changeDisabled} others={participants.length > 1}
                 onMode={(value) => onAct({ action: 'mode', participantId: participant.id, value })} />
               <div className="space-y-2 border-t border-border pt-3">
                 {participant.model && (
@@ -202,7 +206,7 @@ export function AgentPills({
                     onChange={(value) => onAct({ action: 'effort', participantId: participant.id, value })} />
                 )}
                 {mode && (
-                  <ChoiceRow name="Mode" alias={alias} choice={mode} value={chosenMode(participant)} disabled={disabled || !canChooseMode(status)}
+                  <ChoiceRow name="Mode" alias={alias} choice={mode} value={chosenMode(participant)} disabled={changeDisabled || !canChooseMode(status)}
                     warn danger={FULL_ACCESS_MODES.has(nextMode ?? mode.current)}
                     onChange={(value) => onAct({ action: 'mode', participantId: participant.id, value })} />
                 )}

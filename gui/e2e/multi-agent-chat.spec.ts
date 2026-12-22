@@ -393,6 +393,8 @@ async function setupMultiAgentMock(page: Page, colorScheme: 'light' | 'dark' = '
     } else if (body.action === 'permission') {
       const entry = state.entries.find((item) => item.kind === 'permission' && item.requestId === body.requestId);
       if (entry?.kind === 'permission') entry.status = body.decision === 'allow' ? 'allowed' : 'denied';
+      const owner = room.participants.find((p) => p.id === room.entryMeta[state.entries.indexOf(entry!)]?.participantId);
+      if (body.letEdit && owner) owner.nextMode = owner.accessModes?.edits;
     } else if (body.action === 'role' && typeof body.participantId === 'string') {
       const target = room.participants.find((p) => p.id === body.participantId);
       if (target) target.role = body.role as RoomAgentRole;
@@ -745,9 +747,9 @@ test('an edit request can be allowed once or turn into a permission, while the o
   await page.screenshot({ path: shotPath(testInfo, 'edit-request-light.png'), animations: 'disabled' });
   await request.getByRole('button', { name: 'Let Codex edit' }).click();
   await expect(conversation.getByRole('article', { name: 'Codex asked to change a file' }).getByRole('status')).toHaveText('Allowed once.');
+  // One request carries both, so the permission never changes without the answer.
   expect(actions.filter((a) => a.action === 'mode' || a.action === 'permission')).toMatchObject([
-    { action: 'mode', participantId: 'p-codex', value: 'workspace-write' },
-    { action: 'permission', requestId: 'edit-1', decision: 'allow' },
+    { action: 'permission', requestId: 'edit-1', decision: 'allow', letEdit: true },
   ]);
   await expect(codexPill).toHaveText('CodexCan edit next');
   await expect(conversation.locator('[data-agent-pill="Claude"]')).toHaveText('ClaudeCan edit');
@@ -768,15 +770,64 @@ test('a permission that cannot be changed leaves the edit request open', async (
   const { actions } = await setupMultiAgentMock(page, 'light', bothWorking);
   await page.route('**/api/workspace/*/conversation', (route) => {
     const body = route.request().method() === 'POST' ? route.request().postDataJSON() as { action?: string } : {};
-    return body.action === 'mode' ? route.fulfill({ status: 409, json: { error: 'Codex is not ready.' } }) : route.fallback();
+    return body.action === 'permission' ? route.fulfill({ status: 409, json: { error: "Codex can't be set to edit without asking here." } }) : route.fallback();
   });
   await page.goto('/#/workspaces/multi/chat');
   const conversation = page.getByRole('region', { name: 'Conversation', exact: true });
   const request = conversation.getByRole('article', { name: 'Codex asks to change a file' });
   await request.getByRole('button', { name: 'Let Codex edit' }).click();
-  await expect(conversation.getByRole('alert')).toHaveText('Codex is not ready.');
+  await expect(conversation.getByRole('alert')).toHaveText("Codex can't be set to edit without asking here.");
   await expect(request.getByRole('button', { name: 'Allow once' })).toBeEnabled();
-  expect(actions.some((a) => a.action === 'permission')).toBe(false);
+  expect(actions.some((a) => a.action === 'mode')).toBe(false);
+});
+
+test('a permission is set once at a time per agent, and the other agents can be changed meanwhile', async ({ page }) => {
+  await setupMultiAgentMock(page, 'light', bothWorking);
+  let settle = () => {};
+  const settled = new Promise<void>((resolve) => { settle = resolve; });
+  await page.route('**/api/workspace/*/conversation', async (route) => {
+    const body = route.request().method() === 'POST' ? route.request().postDataJSON() as { action?: string } : {};
+    if (body.action === 'mode') await settled;
+    return route.fallback();
+  });
+  await page.goto('/#/workspaces/multi/chat');
+  const conversation = page.getByRole('region', { name: 'Conversation', exact: true });
+  await conversation.locator('[data-agent-pill="Codex"]').click();
+  await page.getByRole('button', { name: 'Let Codex edit' }).last().click();
+  await expect(page.getByRole('button', { name: 'Let Codex edit' }).last()).toBeDisabled();
+  await expect(page.getByRole('combobox', { name: 'Mode for Codex' })).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await conversation.locator('[data-agent-pill="Claude"]').click();
+  await expect(page.getByRole('button', { name: 'Let Claude ask first' })).toBeEnabled();
+  await expect(page.getByRole('combobox', { name: 'Mode for Claude' })).toBeEnabled();
+  settle();
+  await page.keyboard.press('Escape');
+  await conversation.locator('[data-agent-pill="Codex"]').click();
+  await expect(page.getByRole('button', { name: 'Let Codex ask first' })).toBeEnabled();
+});
+
+test('an agent that finishes joining does not close the form of another one', async ({ page }) => {
+  const { actions } = await setupMultiAgentMock(page, 'light');
+  let settle = () => {};
+  const settled = new Promise<void>((resolve) => { settle = resolve; });
+  await page.route('**/api/workspace/*/conversation', async (route) => {
+    const body = route.request().method() === 'POST' ? route.request().postDataJSON() as { action?: string } : {};
+    if (body.action === 'join') await settled;
+    return route.fallback();
+  });
+  await page.goto('/#/workspaces/multi/chat');
+  const conversation = page.getByRole('region', { name: 'Conversation', exact: true });
+  await conversation.getByRole('button', { name: 'Add an agent' }).click();
+  await page.locator('[data-harness-launcher="claude"]').click();
+  await page.getByRole('button', { name: 'Bring into chat' }).click();
+  await page.getByRole('button', { name: 'All agents' }).click();
+  await page.locator('[data-harness-launcher="codex"]').click();
+  const message = page.getByRole('textbox', { name: 'First message for Codex' });
+  await message.fill('Keep this');
+  settle();
+  await expect.poll(() => actions.some((a) => a.action === 'join' && a.agent === 'claude')).toBe(true);
+  await expect(conversation.locator('[data-agent-pill]')).toHaveCount(3);
+  await expect(message).toHaveValue('Keep this');
 });
 
 test('two agents keep their words in the narrow panel', async ({ page }, testInfo) => {

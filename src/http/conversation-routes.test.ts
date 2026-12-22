@@ -227,6 +227,9 @@ describe('workspace conversation API', () => {
     if (entry?.kind !== 'permission') throw new Error('Missing permission');
     const request = { ...answer, requestId: entry.requestId };
     expect((await post({ ...request, id: 'other-conversation' })).status).toBe(409);
+    // Letting it edit goes with an edit request only, and refusing that leaves the request open.
+    expect((await post({ ...request, letEdit: 'yes' })).status).toBe(400);
+    expect((await post({ ...request, letEdit: true })).status).toBe(409);
     expect((await post(request)).status).toBe(200);
     expect((await post(request)).status).toBe(409);
   });

@@ -695,10 +695,10 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
     return postConversationAction(path, snapshot?.id ?? null, body);
   }
 
-  async function answerPermission(requestId: string, decision: 'allow' | 'deny'): Promise<boolean> {
+  async function answerPermission(requestId: string, decision: 'allow' | 'deny', letEdit = false): Promise<boolean> {
     setError('');
     try {
-      await postAction({ action: 'permission', requestId, decision });
+      await postAction({ action: 'permission', requestId, decision, ...(letEdit ? { letEdit } : {}) });
       composer.current?.focus({ preventScroll: true });
       return true;
     } catch (reason) {
@@ -794,13 +794,6 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
       configPendingRef.current.delete(participantId);
       setConfigPendingIds(new Set(configPendingRef.current));
     }
-  }
-
-  /** On an edit request: the agent stops asking from its next answer on. Left out when it already does, or cannot be set to. */
-  function letEditFor(owner: RoomParticipantSnapshot | undefined): (() => Promise<boolean>) | undefined {
-    const value = owner?.accessModes?.edits;
-    if (!owner || !value || owner.nextMode || agentAccess(owner.mode) !== 'asks') return undefined;
-    return () => changeParticipantConfig('mode', owner.id, value);
   }
 
   async function switchTurn(body: {
@@ -1045,6 +1038,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
               participants={participants}
               focusedParticipantId={focusedParticipantId}
               reservedParticipantIds={reservedSeqIds}
+              changingIds={configPendingIds}
               disabled={connection !== 'open' || pending}
               onFocus={(participantId) => focusParticipant(participantId)}
               onAct={(body) => {
@@ -1245,8 +1239,8 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                   <Fragment key={entry.requestId}>
                     <ConversationPermissionCard entry={entry} agent={ownerAgent} name={ownerLabel}
                       disabled={connection !== 'open' || !canAnswerEntry}
-                      onAnswer={(decision) => answerPermission(entry.requestId, decision)}
-                      onLetEdit={letEditFor(entryOwner)} />
+                      canLetEdit={Boolean(entryOwner?.accessModes?.edits && !entryOwner.nextMode && agentAccess(entryOwner.mode) === 'asks')}
+                      onAnswer={(decision, letEdit) => answerPermission(entry.requestId, decision, letEdit)} />
                     {helperNode}
                   </Fragment>
                 );

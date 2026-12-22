@@ -271,6 +271,12 @@ export function agentAccess(mode: Pick<ConversationModel, 'current'> | null | un
   return isEditingMode(mode.current) ? 'edits' : 'asks';
 }
 
+/** How much a mode lets an agent do, to tell a stricter one from a looser one: from Plan (0) to Full access (3). */
+export function accessRank(mode: Pick<ConversationModel, 'current'> | null | undefined): number {
+  if (mode && FULL_ACCESS_MODES.has(mode.current)) return 3;
+  return ['read-only', 'asks', 'edits'].indexOf(agentAccess(mode));
+}
+
 export interface ChatAgentInfo {
   id: string;
   name: string;
@@ -352,7 +358,7 @@ export interface RoomParticipantSnapshot {
   resume?: { sessionId: string };
   /** The modes the short choices "ask before edits" and "can edit" switch to, when the agent offers them. */
   accessModes?: { asks?: string; edits?: string };
-  /** A mode chosen while the agent works. It counts from its next answer. */
+  /** A mode the person chose that the agent is not in yet: it counts from its next answer, or when it is back. */
   nextMode?: string;
   /** Files this agent changed lately, newest last. */
   changedFiles?: string[];

@@ -11,7 +11,7 @@ import { format } from 'node:util';
 
 import { loadConfig } from '../core/config.js';
 import type { NexusFlowConfig } from '../types.js';
-import { enabledTools, isAgentRole, type AgentRole, type ToolContext } from './tools.js';
+import { enabledTools, isAgentRole, TELLS_THE_PERSON, type AgentRole, type ToolContext } from './tools.js';
 import { isRoomBoundSession, queryCallerMayChange } from './room-tools.js';
 import { MCP_ROLE_CEILING_CAPABILITY, MCP_ROLE_CEILING_ENV, MCP_SERVER_NAME } from '../core/constants.js';
 import { toErrorMessage, getErrorCode } from '../utils/errors.js';
@@ -158,7 +158,7 @@ export function createMcpServer(options: McpServerOptions = {}): Server {
         };
       }
       const reviewAllowed = enabledTools(config, 'review', allowList, denyList, ceiling).some((t) => t.name === name);
-      if (!reviewAllowed) {
+      if (!reviewAllowed && !TELLS_THE_PERSON.has(name)) {
         if (!await queryCallerMayChange()) {
           return {
             content: [{ type: 'text', text: `Tool "${name}" changes the workspace, and the chat does not let this agent do that now. If the agent is read-only, the person can change that in the chat header.` }],

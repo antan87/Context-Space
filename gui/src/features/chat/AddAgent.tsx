@@ -1,5 +1,5 @@
 import { ArrowLeft, UserPlus } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import type { ChatAgentInfo, ConversationModel, RoomParticipantSnapshot } from '../../../../src/agent/conversation-types.js';
 import { Button, IconButton, Popover, PopoverPopup, PopoverTrigger, Tooltip, TooltipPopup, TooltipTrigger } from '../../design/index.js';
 import { AgentSign } from './AgentSign.js';
@@ -18,11 +18,19 @@ interface AddAgentProps {
   onJoin: (options: JoinOptions) => Promise<boolean>;
 }
 
-function JoinForm({ agent, entryCount, openAgentId, knownConfigByAgent, disabled, onOpenChange, onJoin }: AddAgentProps & { agent: ChatAgentInfo }) {
+/** Which agent's form is open right now. It outlives the forms, so one that finishes late does not close another. */
+function useOpenAgent(openAgentId: string | null): RefObject<string | null> {
   const openAgentRef = useRef<string | null>(openAgentId);
   useEffect(() => {
     openAgentRef.current = openAgentId;
   }, [openAgentId]);
+  return openAgentRef;
+}
+
+function JoinForm({ agent, entryCount, openAgentRef, knownConfigByAgent, disabled, onOpenChange, onJoin }: AddAgentProps & {
+  agent: ChatAgentInfo;
+  openAgentRef: RefObject<string | null>;
+}) {
   const known = knownConfigByAgent && Object.hasOwn(knownConfigByAgent, agent.id) ? knownConfigByAgent[agent.id] : undefined;
   return (
     <HarnessPopout
@@ -46,6 +54,7 @@ function JoinForm({ agent, entryCount, openAgentId, knownConfigByAgent, disabled
 export function AddAgentButton(props: AddAgentProps & { participants: readonly RoomParticipantSnapshot[] }) {
   const { agents, participants, openAgentId, disabled, onOpenChange } = props;
   const [listOpen, setListOpen] = useState(false);
+  const openAgentRef = useOpenAgent(openAgentId);
   if (!agents.length) return null;
   const chosen = agents.find((agent) => agent.id === openAgentId);
   const setOpen = (open: boolean) => {
@@ -70,7 +79,7 @@ export function AddAgentButton(props: AddAgentProps & { participants: readonly R
               <ArrowLeft className="size-3.5" aria-hidden="true" />
               All agents
             </Button>
-            <JoinForm key={chosen.id} {...props} agent={chosen} onOpenChange={() => setOpen(false)} />
+            <JoinForm key={chosen.id} {...props} agent={chosen} openAgentRef={openAgentRef} onOpenChange={() => setOpen(false)} />
           </div>
         ) : (
           <ul aria-label="Agents to add" className="w-72 max-w-[calc(100vw-32px)]">
@@ -103,6 +112,7 @@ export function AddAgentButton(props: AddAgentProps & { participants: readonly R
 /** In a chat without agents: every agent side by side, to click or to drag into the chat. */
 export function EmptyRoomLauncher(props: AddAgentProps) {
   const { agents, openAgentId, onOpenChange } = props;
+  const openAgentRef = useOpenAgent(openAgentId);
   if (!agents.length) return null;
   return (
     <div className="flex shrink-0 flex-wrap items-start justify-center gap-3 py-4" role="group" aria-label="Add an agent">
@@ -134,7 +144,7 @@ export function EmptyRoomLauncher(props: AddAgentProps) {
             <TooltipPopup>Add {agent.name}</TooltipPopup>
           </Tooltip>
           <PopoverPopup side="bottom" align="start" className="p-3">
-            <JoinForm {...props} agent={agent} />
+            <JoinForm {...props} agent={agent} openAgentRef={openAgentRef} />
           </PopoverPopup>
         </Popover>
       ))}
