@@ -28,6 +28,14 @@ it('leaves out a picture the reply shows itself, in that turn only', () => {
   expect([...madeFiles(entries, '/ws')].map(([index, files]) => [index, files.map((file) => file.path)])).toEqual([[0, ['other.png']], [3, ['my chart.png']]]);
 });
 
+it('keeps the card of a picture the reply only writes as code', () => {
+  for (const text of ['Use `![Chart](chart.png)` here', '```md\n![Chart](chart.png)\n```', '~~~\n![Chart](chart.png)', 'Use ``![Chart](chart.png)`` here']) {
+    expect(madeFiles([step('a', ['/ws/chart.png']), { kind: 'agent', text }], '/ws').size).toBe(1);
+  }
+  const shown = '```\ncode\n```\n\nUse `code`: ![Chart](chart.png) and `more`';
+  expect(madeFiles([step('a', ['/ws/chart.png']), { kind: 'agent', text: shown }], '/ws').size).toBe(0);
+});
+
 it('leaves out files that were read, failed, deleted again or are outside the workspace', () => {
   const entries = [step('a', ['/ws/a.html'], 'read'), step('b', ['/ws/b.html'], 'edit', 'failed'), step('c', ['/other/c.html', '/ws/../d.html']),
     step('d', ['/ws/e.html']), step('e', ['/ws/e.html'], 'delete')];

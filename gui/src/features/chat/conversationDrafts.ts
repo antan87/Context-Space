@@ -1,4 +1,4 @@
-import { joinFiles, type ConversationFile } from '../../../../src/agent/conversation-types.js';
+import { joinFiles, MAX_CHAT_FILES, type ConversationFile } from '../../../../src/agent/conversation-types.js';
 import { createDraftStore, MAX_DRAFT_LENGTH } from '../../lib/draftStorage.js';
 
 export interface ConversationDraft {
@@ -39,8 +39,9 @@ export function moveConversationDraft(
   const saved = current[from];
   if (!hasDraft(saved) || from === to) return current;
   const text = [current[to]?.text, saved.text].filter(Boolean).join('\n\n');
-  if (text.length > MAX_DRAFT_LENGTH) return current;
-  const next = changeConversationDraft(current, to, agent, { text, files: joinFiles(current[to]?.files, saved.files) });
+  const files = joinFiles(current[to]?.files, saved.files);
+  if (text.length > MAX_DRAFT_LENGTH || files.length > MAX_CHAT_FILES) return current;
+  const next = changeConversationDraft(current, to, agent, { text, files });
   delete next[from];
   return next;
 }

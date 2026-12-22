@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
-  conversationFilePath, conversationFilesNote, filesFromNote, isConversationFileList, openConversationFile, pictureType,
+  conversationFilePath, conversationFilesNote, filesFromNote, isConversationFileList, pictureType, readConversationFile,
   readPromptPictures, resolveConversationFiles, safeFileName, saveAgentPicture, saveConversationFile,
 } from './conversation-files.js';
 import { stripContextSpaceEnvelopes } from './conversation-room-relay.js';
@@ -55,12 +55,12 @@ describe('chat files', () => {
     const file = saveConversationFile(root, 'a.txt', Buffer.from('hello'));
     await writeFile(join(root, 'secret.txt'), 'secret');
     for (const [id, name] of [[file.id, '../a.txt'], ['..', 'secret.txt'], [file.id, 'b.txt'], ['0'.repeat(32), 'a.txt']]) {
-      expect(await openConversationFile(root, id!, name!)).toBeNull();
+      expect(await readConversationFile(root, id!, name!)).toBeNull();
       expect(() => resolveConversationFiles(root, [{ id: id!, name: name! }])).toThrow('no longer saved');
     }
     if (process.platform === 'win32') return;
     await symlink(join(root, 'secret.txt'), join(root, '.contextspace/chat-files', file.id, 'link.txt'));
-    expect(await openConversationFile(root, file.id, 'link.txt')).toBeNull();
+    expect(await readConversationFile(root, file.id, 'link.txt')).toBeNull();
     const other = await mkdtemp(join(tmpdir(), 'chat-files-other-'));
     try {
       await mkdir(join(other, 'ws', '.contextspace'), { recursive: true });
@@ -69,6 +69,18 @@ describe('chat files', () => {
     } finally {
       await rm(other, { recursive: true, force: true });
     }
+  });
+
+  it('never gives out other bytes than the ones it saved, and saves them again when asked', async () => {
+    const file = saveConversationFile(root, 'shot.png', png());
+    expect((await readConversationFile(root, file.id, file.name))?.bytes).toEqual(png());
+    const other = png();
+    other[39] = 8;
+    await writeFile(join(root, conversationFilePath(file)), other);
+    expect(await readConversationFile(root, file.id, file.name)).toBeNull();
+    await expect(readPromptPictures(root, [file])).rejects.toThrow('was changed');
+    expect(saveConversationFile(root, 'shot.png', png())).toEqual(file);
+    expect((await readConversationFile(root, file.id, file.name))?.bytes).toEqual(png());
   });
 
   it('gives the agent small pictures itself and leaves a large one to its path', async () => {
@@ -88,6 +100,9 @@ describe('chat files', () => {
     expect(filesFromNote(root, sent)).toEqual(files);
     expect(filesFromNote(root, sent.replaceAll(files[1]!.id, '0'.repeat(32)))).toEqual([files[0]]);
     expect(filesFromNote(root, 'No files here')).toEqual([]);
+    const two = `One\n${conversationFilesNote(root, [files[0]!])}Two\n${conversationFilesNote(root, [files[1]!])}`;
+    expect(filesFromNote(root, two)).toEqual(files);
+    expect(filesFromNote(root, two.slice(0, -5))).toEqual([files[0]]);
   });
 
   it.skipIf(process.platform === 'win32')('reads a note back without its files when their folder became a link', async () => {

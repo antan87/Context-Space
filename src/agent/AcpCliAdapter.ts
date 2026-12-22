@@ -484,7 +484,7 @@ export class AcpCliAdapter extends EventEmitter {
   private configRequest = 0;
   private acknowledgedConfigRequest = 0;
   /** The turn now in progress; a turn that ended after a restart is no longer this one. */
-  private currentTurn: object | null = null;
+  private currentTurn: { cancelled: boolean } | null = null;
   private stopped = false;
   private stopPromise: Promise<void> | null = null;
   private reportedProcessFailure = false;
@@ -1077,6 +1077,7 @@ export class AcpCliAdapter extends EventEmitter {
   /** Cancel a prompt without closing the session. The caller waits for send() to settle. */
   public async cancelTurn(): Promise<void> {
     if (this.currentTurn && this.transport && this.sessionId) {
+      this.currentTurn.cancelled = true;
       this.cancelPendingPermissions(this.transport, false);
       this.cancelPendingQuestions(this.transport, false);
       await this.transport.connection.cancel({ sessionId: this.sessionId });
@@ -1129,7 +1130,7 @@ export class AcpCliAdapter extends EventEmitter {
     readPictures?: () => Promise<{ data: string; mimeType: string }[]>,
   ): Promise<void> {
     if (this.currentTurn || this.stopped || !data) return;
-    const turn = {};
+    const turn = { cancelled: false };
     this.currentTurn = turn;
     const generation = this.generation;
     const replaced = () => this.generation !== generation;
@@ -1143,7 +1144,8 @@ export class AcpCliAdapter extends EventEmitter {
       if (!connection || !this.sessionId || this.stopped) return;
 
       const pictures = this.takesPictures && readPictures ? await readPictures() : [];
-      if (replaced() || this.stopped) return;
+      // Stopped while the pictures were read: the agent has no prompt to cancel yet, so it must not get one.
+      if (replaced() || this.stopped || turn.cancelled) return;
 
       this.turnProducedMessage = false;
       this.activities.clear();

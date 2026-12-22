@@ -6,6 +6,7 @@ import {
   FULL_ACCESS_MODES,
   isWaitingForPerson,
   joinFiles,
+  MAX_CHAT_FILES,
   type ConversationCommand,
   type ConversationFile,
   type ConversationModel,
@@ -57,7 +58,7 @@ import { MemoryLimitsPopover } from './MemoryLimitsPopover.js';
 import { SubagentHelpersBar, SubagentTraceDialog } from './SubagentHelpersBar.js';
 import { documentFileUrl } from '../board/boardActions.js';
 import { AttachButton, AttachedFiles, MadeFiles, MessageFiles } from './MessageFiles.js';
-import { droppedFiles, madeFiles, pastedFiles, useFileUploads } from './chatFiles.js';
+import { droppedFiles, FILE_COUNT_MESSAGE, madeFiles, pastedFiles, useFileUploads } from './chatFiles.js';
 import { changeConversationDraft, conversationDraftState, hasDraft, moveConversationDraft, restartConversationDraft, subscribeToDrafts, updateConversationDrafts } from './conversationDrafts.js';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { conversationPath, useConversationView } from './useConversationView.js';
@@ -576,7 +577,12 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
       setError(DRAFT_LENGTH_MESSAGE);
       return 'refused';
     }
-    return editDraft(next, joinFiles(draftFiles, item.files)) ? 'saved' : 'unsaved';
+    const files = joinFiles(draftFiles, item.files);
+    if (files.length > MAX_CHAT_FILES) {
+      setError(FILE_COUNT_MESSAGE);
+      return 'refused';
+    }
+    return editDraft(next, files) ? 'saved' : 'unsaved';
   }
 
   /** False when the text is too long or could not be saved. */
@@ -592,6 +598,11 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
 
   function attach(files: File[]) {
     if (!files.length || !canAttach) return;
+    if (selecting && pending) {
+      // The question is moving to the new conversation; a file added now would stay behind.
+      setError('Attach the file again when the agent has started.');
+      return;
+    }
     setError('');
     uploadFiles(files, draftKey, draftFiles.length);
     composer.current?.focus({ preventScroll: true });
@@ -976,9 +987,13 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
     });
   }
 
-  function recover(source: string, id: string, text: string) {
+  function recover(source: string, id: string, text: string, files?: ConversationFile[]) {
     if ((draft ? draft.length + 2 : 0) + text.length > MAX_DRAFT_LENGTH) {
       setError(DRAFT_LENGTH_MESSAGE);
+      return;
+    }
+    if (joinFiles(draftFiles, files).length > MAX_CHAT_FILES) {
+      setError(FILE_COUNT_MESSAGE);
       return;
     }
     if (source === workspaceKey) {
@@ -999,7 +1014,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
       <summary>{recipient ? `Unsent draft for ${recipient}` : 'Unsent question'}{source === legacyKey ? ' (earlier workspace)' : ''}</summary>
       <p className="mt-2 whitespace-pre-wrap break-words">{text}</p>
       {files && <p className="mt-1 break-words text-xs text-muted-foreground">Attached: {files.map((file) => file.name).join(', ')}</p>}
-      {snapshot && !roomEnded && !selecting && <Button type="button" size="sm" variant="outline" onClick={() => recover(source, id, text)}>Use in this conversation</Button>}
+      {snapshot && !roomEnded && !selecting && <Button type="button" size="sm" variant="outline" onClick={() => recover(source, id, text, files)}>Use in this conversation</Button>}
     </details>
   ));
   const earlierMessages = Object.entries(drafts).filter(([id]) => isDraftRecovery(id)).map(([id, earlier]) => (

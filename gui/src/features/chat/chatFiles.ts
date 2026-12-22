@@ -47,6 +47,8 @@ async function uploadChatFile(workspaceId: string, file: File): Promise<Conversa
   return result;
 }
 
+export const FILE_COUNT_MESSAGE = `Attach up to ${MAX_CHAT_FILES} files to a message.`;
+
 export interface FileUpload { key: string; name: string; draftKey: string }
 
 /** Uploads files as soon as they are added, so the message only has to name them. Each goes into the draft it was added to. */
@@ -55,7 +57,7 @@ export function useFileUploads(workspaceId: string, onSaved: (draftKey: string, 
   function add(files: File[], draftKey: string, attached: number) {
     const waiting = uploads.filter((upload) => upload.draftKey === draftKey).length;
     if (attached + waiting + files.length > MAX_CHAT_FILES) {
-      onError(`Attach up to ${MAX_CHAT_FILES} files to a message.`);
+      onError(FILE_COUNT_MESSAGE);
       return;
     }
     for (const file of files) {
@@ -75,6 +77,8 @@ export function useFileUploads(workspaceId: string, onSaved: (draftKey: string, 
 }
 
 const PICTURE = /\.(?:png|jpe?g|gif|webp|svg)$/i;
+/** Fenced and inline code: a picture written there is shown as code. */
+const CODE = /^ {0,3}(`{3,}|~{3,})[\s\S]*?(?:^ {0,3}\1|$(?![\s\S]))|(`+)(?!`)[^\n]*?[^`\n]\2(?!`)/gm;
 const EMBEDDED = /!\[[^\]]*\]\(<?([^)>\s]+)/g;
 const SHOWN = /\.(?:png|jpe?g|gif|webp|svg|html?|pdf|csv|docx|xlsx|pptx)$/i;
 
@@ -99,8 +103,8 @@ export function madeFiles(entries: readonly ConversationEntry[], workspaceRoot: 
   };
   entries.forEach((entry, index) => {
     if (entry.kind === 'user') finish();
-    if (entry.kind === 'agent') {
-      for (const [, source] of entry.text.matchAll(EMBEDDED)) {
+    if (entry.kind === 'agent' && entry.text.includes('![')) {
+      for (const [, source] of entry.text.replace(CODE, '').matchAll(EMBEDDED)) {
         const target = classifyMarkdownLink(source, { workspaceRoot });
         if (target.kind === 'workspace-file') embedded.add(target.path);
       }

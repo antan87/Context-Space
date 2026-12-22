@@ -102,4 +102,7 @@ it('keeps files with a draft through edits, moves and an empty message box', asy
   drafts = moveConversationDraft({ ...drafts, old: { text: 'Earlier', files: [shot, notes] } }, 'old', 'c1', claude);
   expect(drafts).toEqual({ c1: { text: 'Earlier', files: [shot, notes], ...claude } });
   expect(changeConversationDraft(drafts, 'c1', claude, { text: '', files: [] })).toEqual({});
+  const many = (from: number, count: number) => Array.from({ length: count }, (_, index) => ({ id: `${from + index}`, name: 'a.txt', size: 1 }));
+  const full: ConversationDrafts = { c1: { text: 'Six', files: many(0, 6) }, old: { text: 'Five more', files: many(6, 5) } };
+  expect(moveConversationDraft(full, 'old', 'c1', claude)).toBe(full);
 });

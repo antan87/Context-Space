@@ -7,10 +7,10 @@
  * the file that is already there.
  */
 import { createHash, randomUUID } from 'node:crypto';
-import { closeSync, constants, lstatSync, mkdirSync, openSync, readSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import { assertFileHandleMatchesPath, readFileHandleAtMost } from '../resources/fs-safety.js';
+import { readFileHandleAtMost } from '../resources/fs-safety.js';
 import { MAX_CHAT_FILE_BYTES, type ConversationFile } from './conversation-types.js';
 
 /** The agents' APIs refuse pictures over about 5 MB once encoded. A larger one goes as a path only, and the agent opens it itself. */
@@ -95,16 +95,26 @@ function findFile(root: string, id: string, name: string): { path: string; file:
   return { path: target, file: { id, name, size: stat.size, ...(picture ? { picture } : {}) } };
 }
 
+const fileId = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex').slice(0, 32);
+
 /** Saves a file, or finds the same one saved before. Synchronous, so an agent's picture keeps its place among its words. */
 export function saveConversationFile(root: string, name: string, bytes: Uint8Array): ConversationFile {
   if (!bytes.byteLength) throw new ConversationFileError('This file is empty.');
   if (bytes.byteLength > MAX_CHAT_FILE_BYTES) {
     throw new ConversationFileError(`Files can be up to ${MAX_CHAT_FILE_BYTES / 1024 / 1024} MB.`);
   }
-  const id = createHash('sha256').update(bytes).digest('hex').slice(0, 32);
+  const id = fileId(bytes);
   const picture = pictureType(bytes);
   const file: ConversationFile = { id, name: safeFileName(name), size: bytes.byteLength, ...(picture ? { picture } : {}) };
-  if (findFile(root, id, file.name)?.file.size === file.size) return file;
+  const saved = findFile(root, id, file.name);
+  if (saved?.file.size === file.size) {
+    const opened = openSync(saved.path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    try {
+      if (fileId(readFileSync(opened)) === id) return file;
+    } finally {
+      closeSync(opened);
+    }
+  }
 
   const folder = fileFolder(root, id, true)!;
   // The folder ignores itself, so an older workspace's .gitignore (or a repository that is the workspace) never commits it.
@@ -126,23 +136,25 @@ export function saveAgentPicture(root: string, data: string): ConversationFile {
   const bytes = Buffer.from(data, 'base64');
   const type = pictureType(bytes);
   if (!type) throw new ConversationFileError('The picture is of a kind the chat cannot show.');
-  const id = createHash('sha256').update(bytes).digest('hex').slice(0, 32);
+  const id = fileId(bytes);
   const folder = fileFolder(root, id, false);
   const known = folder && readdirSync(folder).find((name) => findFile(root, id, name)?.file.size === bytes.byteLength);
   return saveConversationFile(root, known || `picture-${id.slice(0, 6)}${PICTURE_EXTENSIONS[type]}`, bytes);
 }
 
-/** Opens a saved file for reading, or null when it is not there. The caller closes the handle. */
-export async function openConversationFile(root: string, id: string, name: string): Promise<{ handle: fs.FileHandle; file: ConversationFile } | null> {
+/**
+ * Reads a saved file, or null when it is not there any more. The bytes must still give the file's id: that refuses a file
+ * something in the workspace replaced later, and one reached through a folder swapped for a link after it was looked up.
+ */
+export async function readConversationFile(root: string, id: string, name: string): Promise<{ bytes: Buffer; file: ConversationFile } | null> {
   const found = findFile(root, id, name);
-  if (!found) return null;
-  const handle = await fs.open(found.path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  if (!found?.file.size || found.file.size > MAX_CHAT_FILE_BYTES) return null;
+  const handle = await fs.open(found.path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
-    await assertFileHandleMatchesPath(handle, found.path);
-    return { handle, file: found.file };
-  } catch (error) {
+    const bytes = await readFileHandleAtMost(handle, found.file.size);
+    return fileId(bytes) === id ? { bytes, file: found.file } : null;
+  } finally {
     await handle.close().catch(() => {});
-    throw error;
   }
 }
 
@@ -161,15 +173,10 @@ export async function readPromptPictures(root: string, files: readonly Conversat
   let total = 0;
   for (const { id, name, size, picture } of files) {
     if (!picture || size > MAX_PROMPT_PICTURE_BYTES || total + size > MAX_PROMPT_PICTURES_TOTAL_BYTES) continue;
-    const opened = await openConversationFile(root, id, name);
-    if (!opened) throw new ConversationFileError(`${name} is no longer saved. Attach it again.`);
-    try {
-      const bytes = await readFileHandleAtMost(opened.handle, MAX_PROMPT_PICTURE_BYTES);
-      total += bytes.length;
-      pictures.push({ data: bytes.toString('base64'), mimeType: picture });
-    } finally {
-      await opened.handle.close().catch(() => {});
-    }
+    const read = await readConversationFile(root, id, name);
+    if (!read) throw new ConversationFileError(`${name} is no longer saved, or was changed. Attach it again.`);
+    total += read.bytes.length;
+    pictures.push({ data: read.bytes.toString('base64'), mimeType: picture });
   }
   return pictures;
 }
@@ -189,11 +196,10 @@ export function conversationFilesNote(root: string, files: readonly Conversation
 
 /** The files a replayed message named in its note, as far as they are still saved. */
 export function filesFromNote(root: string, text: string): ConversationFile[] {
-  const start = text.indexOf(FILES_START);
-  const end = start < 0 ? -1 : text.indexOf(FILES_END, start);
-  if (end < 0) return [];
   const files: ConversationFile[] = [];
-  for (const line of text.slice(start, end).split('\n')) {
+  // Two turns can come back as one message with a note each. One still arriving has no end yet, and is read when it has.
+  const notes = text.split(FILES_START).slice(1).filter((part) => part.includes(FILES_END)).map((part) => part.slice(0, part.indexOf(FILES_END)));
+  for (const line of notes.join('\n').split('\n')) {
     const match = /^- .*[\\/]chat-files[\\/]([a-f0-9]{32})[\\/]([^\\/]+)$/.exec(line.trimEnd());
     try {
       const found = match && findFile(root, match[1]!, match[2]!);

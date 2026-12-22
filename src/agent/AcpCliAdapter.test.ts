@@ -2596,6 +2596,33 @@ describe('AcpCliAdapter stop() lifecycle', () => {
     expect(harness.respondToQuestion(received[1], { action: 'accept', content: { pick: 'b' } })).toBe(false);
   });
 
+  it('sends no prompt for a turn stopped while its pictures were read, and still takes the next one', async () => {
+    const prompt = vi.fn().mockResolvedValue({ stopReason: 'end_turn' });
+    const harness = new AcpCliAdapter({
+      executable: 'fake',
+      args: [],
+      label: 'Fake',
+      validateSessionId: (id) => id === SESSION_ID,
+      transportFactory: () => ({
+        process: new FakeChild() as unknown as ChildProcess,
+        connection: makeConnection({
+          prompt,
+          initialize: vi.fn().mockResolvedValue({ protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: true } } }),
+        }),
+      }),
+    });
+    harness.on('error', () => {});
+    await harness.start('C:\\workspace');
+    const picture = { data: 'AAAA', mimeType: 'image/png' };
+    await harness.send('Look', [], async () => {
+      await harness.cancelTurn();
+      return [picture];
+    });
+    expect(prompt).not.toHaveBeenCalled();
+    await harness.send('Look again', [], async () => [picture]);
+    expect(prompt).toHaveBeenCalledWith(expect.objectContaining({ prompt: [{ type: 'text', text: 'Look again' }, { type: 'image', ...picture }] }));
+  });
+
   it('cancels pending questions on cancelTurn, transport close, and start replace', async () => {
     const clients: AcpAdapterClient[] = [];
     const closeResolvers: Array<() => void> = [];

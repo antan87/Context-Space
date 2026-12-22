@@ -6,7 +6,8 @@ import type { AvailableCommand, SessionConfigOption } from '@agentclientprotocol
 import { prepareConversationAdapter, type AcpCliAdapter, type AcpActivity, type AcpApprovalRequest, type AcpHistoryEntry, type AcpMcpStatus, type AcpQuestionRequest, type AcpSignInRequest, type AcpSubagentSnapshot } from './AcpCliAdapter.js';
 import { describeQuestion, formatQuestionAnswer, validateQuestionAnswer } from './describe-question.js';
 import {
-  conversationFilesNote, filesFromNote, isConversationFileList, readPromptPictures, saveAgentPicture,
+  ConversationFileError, conversationFilesNote, filesFromNote, isConversationFileList, readPromptPictures,
+  resolveConversationFiles, saveAgentPicture,
 } from './conversation-files.js';
 import { classifyConversationCommands, readWorkspaceSkillDescriptions } from './conversation-commands.js';
 import {
@@ -2522,7 +2523,8 @@ export class Conversations {
             replayedUser.set(targetMeta.entryId, raw);
             current.text = withoutNotes(raw);
             // The note names every attached file; the pictures also come back as blocks and are found by the same id.
-            const files = joinFiles(joinFiles(current.files, pictures), filesFromNote(cwd, raw));
+            // The note comes first: only it knows which name the person gave a picture that was saved under two.
+            const files = joinFiles(filesFromNote(cwd, raw), joinFiles(current.files, pictures));
             if (files.length) current.files = files;
           } else if (pictures.length && current?.kind === 'agent') {
             current.files = joinFiles(current.files, pictures);
@@ -2697,6 +2699,8 @@ export class Conversations {
         throw new ConversationError('The conversation is not ready. Try again when it is ready.', 409);
       }
     }
+    // Before anything changes: a message whose file is gone stays in the box or the queue.
+    const files = options?.files?.length ? resolveConversationFiles(cwd, options.files) : undefined;
     const turnMode = options?.turnMode ?? room.turnMode;
     if (targets.length > 1 && turnMode === 'turns' && room.pendingSequence) {
       throw new ConversationError('A sequential turn is already running. Wait for it to finish or queue this message.', 409);
@@ -2721,7 +2725,6 @@ export class Conversations {
       hopLimit: DEFAULT_A2A_HOP_LIMIT,
       paused: false,
     };
-    const files = options?.files?.length ? options.files : undefined;
     const userMeta = this.appendEntry(
       room,
       { kind: 'user', text, ...(files ? { files } : {}) },
@@ -2868,6 +2871,7 @@ export class Conversations {
         12_000,
         streamingParticipantIds,
         participant.selfHistoryRelayBeforeIndex ?? false,
+        cwd,
       );
       if (delta.note) notes.push(delta.note);
       batchEntryIds = delta.batchEntryIds;
@@ -3091,8 +3095,11 @@ export class Conversations {
       room.queue.shift();
       room.queueTargets.delete(next.id);
       room.settledQueueIds.add(next.id);
-    } catch {
+    } catch (error) {
       room.queuePaused = true;
+      if (error instanceof ConversationFileError) {
+        this.appendEntry(room, { kind: 'notice', text: `Paused the queue: ${error.message}` }, { authorLabel: 'ContextSpace' });
+      }
     }
     this.tryWriteRoomRecord(cwd, room);
     this.publish(cwd);

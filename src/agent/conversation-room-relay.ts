@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { join } from 'node:path';
 import { CHAT_HARNESSES, type ConversationAgent } from './acp/catalogue.js';
 import { FILES_END, FILES_START, conversationFilePath } from './conversation-files.js';
 export { parseMentionTargets } from './conversation-mentions.js';
@@ -91,6 +92,8 @@ export function buildRoomDeltaNote(
   maxChars = 12_000,
   streamingParticipantIds?: ReadonlySet<string>,
   includeSelfHistory: boolean | number = false,
+  /** The workspace folder: an agent may run in a repository below it, so files are named by their full path. */
+  workspaceRoot = '',
 ): { note: string | null; batchEntryIds: string[] } {
   const collected: { entryId: string; line: string }[] = [];
   for (let i = 0; i < entries.length; i += 1) {
@@ -106,7 +109,7 @@ export function buildRoomDeltaNote(
       || (typeof includeSelfHistory === 'number' && i < includeSelfHistory);
     if (isSelf && !selfEligible) continue;
     if (entry.kind === 'agent' && meta.participantId && streamingParticipantIds?.has(meta.participantId)) continue;
-    const files = entry.files?.length ? `(files: ${entry.files.map(conversationFilePath).join(', ')})` : '';
+    const files = entry.files?.length ? `(files: ${entry.files.map((file) => join(workspaceRoot, conversationFilePath(file))).join(', ')})` : '';
     const text = [escapeEnvelopeTags(entry.text).trim(), files].filter(Boolean).join(' ');
     if (!text) continue;
     const speaker = entry.kind === 'user' ? 'You' : escapeEnvelopeTags(meta.authorLabel);

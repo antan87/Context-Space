@@ -658,8 +658,8 @@ describe('ConversationRoom lifecycle, relay, baton, and persistence', () => {
       { entryId: 'e1', authorLabel: 'You', createdAt: 1 },
       { entryId: 'e2', authorLabel: 'You', createdAt: 2 },
     ];
-    const { note, batchEntryIds } = buildRoomDeltaNote(entries, meta, new Set(), 'p2', 'current');
-    const files = `(files: .contextspace/chat-files/${file.id}/shot.png)`;
+    const { note, batchEntryIds } = buildRoomDeltaNote(entries, meta, new Set(), 'p2', 'current', 12_000, undefined, false, cwd);
+    const files = `(files: ${join(cwd, '.contextspace', 'chat-files', file.id, 'shot.png')})`;
     expect(note).toContain(`[You]: Look at this ${files}`);
     expect(note).toContain(`[You]: ${files}`);
     expect(batchEntryIds).toEqual(['e1', 'e2']);

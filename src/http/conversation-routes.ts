@@ -6,9 +6,8 @@ import { ArchivedWorkspaceError, assertWorkspaceActive } from '../core/archive-g
 import { loadWorkspaceManifest } from '../core/workspace.js';
 import { containedTerminalCwd, dashboardSessionAccess, hasDashboardSession, trustedDashboardRequest } from '../terminal/routes.js';
 import { ConversationError, Conversations, ModelChangeError, type ConversationResume } from '../agent/conversations.js';
-import { ConversationFileError, openConversationFile, resolveConversationFiles, saveConversationFile } from '../agent/conversation-files.js';
+import { ConversationFileError, readConversationFile, resolveConversationFiles, saveConversationFile } from '../agent/conversation-files.js';
 import { MAX_CHAT_FILES, MAX_CHAT_FILE_BYTES, type ConversationFile } from '../agent/conversation-types.js';
-import { createFileByteStream } from '../services/workspace-file-stream.js';
 import { isConversationAgent, type ConversationAgent } from '../agent/acp/catalogue.js';
 import { cacheChatAgents } from '../agent/acp/installation.js';
 import { isValidSessionId } from '../agent/session.js';
@@ -136,16 +135,16 @@ export function registerConversationRoutes(
   // documents are: the server refuses other sites, and the address holds the hash of the file's own bytes.
   app.get(`${route}/files/:fileId/:name`, async (c) => {
     const cwd = await resolveWorkspace(c.req.param('id'));
-    const opened = cwd ? await openConversationFile(cwd, c.req.param('fileId'), c.req.param('name')).catch(() => null) : null;
-    if (!opened) return c.json({ error: 'File not found.' }, 404);
-    const { handle, file } = opened;
+    const read = cwd ? await readConversationFile(cwd, c.req.param('fileId'), c.req.param('name')).catch(() => null) : null;
+    if (!read) return c.json({ error: 'File not found.' }, 404);
+    const { bytes, file } = read;
     c.header('Content-Type', file.picture ?? 'application/octet-stream');
     c.header('Content-Length', String(file.size));
     c.header('Content-Disposition', `${file.picture ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(file.name).replace(/'/g, '%27')}`);
     c.header('X-Content-Type-Options', 'nosniff');
     c.header('Content-Security-Policy', "sandbox; default-src 'none'");
     c.header('Cache-Control', 'private, max-age=3600');
-    return c.body(createFileByteStream(handle, 0, file.size - 1, c.req.raw.signal));
+    return c.body(new Uint8Array(bytes));
   });
 
   app.post(route, bodyLimit({ maxSize: 650_000 }), async (c) => {
