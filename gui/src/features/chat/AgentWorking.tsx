@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { HarnessIcon } from '../../components/icons/HarnessIcon.js';
+import { AgentSign } from './AgentSign.js';
 import { formatElapsed } from './chatWork.js';
 
 /**
@@ -17,7 +17,7 @@ export function AgentWorking({ id, agent, name, since, detail }: {
   const seconds = Math.max(0, Math.floor((now - since) / 1000));
   return (
     <p id={id} role="status" data-agent-working="" className="flex items-center gap-2 text-xs text-muted-foreground">
-      <span className="agent-working-sign" data-agent={agent}><HarnessIcon harness={agent} className="size-3.5" /></span>
+      <span className="agent-working-sign" data-agent={agent}><AgentSign agent={agent} /></span>
       <span className="agent-working-words font-medium">{name} is working</span>
       <span className="agent-working-dots -ml-2" aria-hidden="true" />
       <span className="tabular-nums" aria-hidden="true" data-agent-working-elapsed="">{formatElapsed(seconds)}</span>

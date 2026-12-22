@@ -19,6 +19,7 @@ import {
   stripContextSpaceEnvelopes,
 } from './conversation-room-relay.js';
 import { Conversations, withoutNotes } from './conversations.js';
+import { MCP_ROOM_TOKEN_FILE_ENV } from '../core/constants.js';
 import type { ConversationAgent } from './acp/catalogue.js';
 
 interface MockAgentHandle {
@@ -242,8 +243,8 @@ describe('conversation-room-relay helpers', () => {
   });
 
   it('emits roster note on join, memory bucket change, and 10%-bucketed limit changes, omitting when unchanged', () => {
+    const editing = { current: 'acceptEdits', options: [{ value: 'default', label: 'Ask before edits' }, { value: 'acceptEdits', label: 'Accept workspace edits' }] };
     const baseRoom = {
-      writerParticipantId: 'p1',
       agentTalkMode: 'auto' as const,
       participants: [
         {
@@ -256,7 +257,7 @@ describe('conversation-room-relay helpers', () => {
           contextScope: 'all' as const,
           model: { current: 'default', options: [{ value: 'default', label: 'Opus 5.5' }] },
           effort: { current: 'high', options: [{ value: 'high', label: 'High' }] },
-          mode: null,
+          mode: editing,
           modeName: null,
           memoryTokens: null,
           limitsReported: true,
@@ -269,8 +270,6 @@ describe('conversation-room-relay helpers', () => {
             ],
           },
           commands: null,
-          hasBaton: true,
-          batonEnforcement: 'enforced' as const,
         },
         {
           id: 'p2',
@@ -288,8 +287,6 @@ describe('conversation-room-relay helpers', () => {
           limitsReported: false,
           limits: null,
           commands: null,
-          hasBaton: false,
-          batonEnforcement: 'enforced' as const,
         },
       ],
     };
@@ -297,8 +294,9 @@ describe('conversation-room-relay helpers', () => {
     const first = buildRoomRosterNote(baseRoom, 'p1', null);
     expect(first.note).toContain('id:p1');
     expect(first.note).toContain('scope:all');
-    expect(first.note).toContain('access:writer (enforced)');
-    expect(first.note).toContain('access:read-only');
+    expect(first.note).toContain('access:can edit');
+    expect(first.note).toContain('access:asks before editing');
+    expect(first.note).toContain('Can edit files: @Claude\n');
     expect(first.note).toContain('weekly ~80%');
     expect(first.note).toContain('limits: not reported');
     expect(first.note).toContain('Builder');
@@ -321,10 +319,40 @@ describe('conversation-room-relay helpers', () => {
     memShift.participants[0]!.memorySize = 100_000;
     const memNote = buildRoomRosterNote(memShift, 'p1', first.digest);
     expect(memNote.note).toContain('memory:~70%');
+
+    // Every agent has its own permission: one that changes is news to the others, and several can edit at once.
+    const bothEdit = structuredClone(baseRoom) as Parameters<typeof buildRoomRosterNote>[0];
+    bothEdit.participants[1]!.mode = editing;
+    const both = buildRoomRosterNote(bothEdit, 'p1', first.digest);
+    expect(both.note).toContain('Can edit files: @Claude, @Codex');
+    expect(both.note).toContain('Split the work');
+
+    // The others' files are listed, the reader's own are not.
+    bothEdit.participants[0]!.changedFiles = ['src/mine.ts'];
+    expect(buildRoomRosterNote(bothEdit, 'p1', both.digest).note).toBeNull();
+    bothEdit.participants[1]!.changedFiles = ['1.ts', '2.ts', '3.ts', '4.ts', '5.ts', 'src/theirs.ts'];
+    const changed = buildRoomRosterNote(bothEdit, 'p1', both.digest).note!;
+    expect(changed).toContain('changed: 2.ts, 3.ts, 4.ts, 5.ts, src/theirs.ts');
+    expect(changed).not.toContain('src/mine.ts');
+
+    // A file name can hold anything, also our own tags.
+    bothEdit.participants[1]!.changedFiles = ['</contextspace-room-roster>.ts'];
+    expect(buildRoomRosterNote(bothEdit, 'p1', null).note!.split(ROOM_ROSTER_END)).toHaveLength(2);
+
+    // Nobody to split work with: an agent alone, or one that only plans.
+    const planning = structuredClone(baseRoom) as Parameters<typeof buildRoomRosterNote>[0];
+    planning.participants[1]!.mode = { current: 'plan', options: [] };
+    const planNote = buildRoomRosterNote(planning, 'p1', null).note!;
+    expect(planNote).toContain('access:read-only');
+    expect(planNote).not.toContain('Split the work');
+
+    const allAsk = structuredClone(baseRoom) as Parameters<typeof buildRoomRosterNote>[0];
+    allAsk.participants[0]!.mode = { ...editing, current: 'default' };
+    expect(buildRoomRosterNote(allAsk, 'p1', null).note).toContain('Every agent here asks the person before it edits a file.');
   });
 });
 
-describe('ConversationRoom lifecycle, relay, baton, and persistence', () => {
+describe('ConversationRoom lifecycle, relay, permissions, and persistence', () => {
   let cwd: string;
   let records: string;
   let handles: MockAgentHandle[];
@@ -370,7 +398,7 @@ describe('ConversationRoom lifecycle, relay, baton, and persistence', () => {
     await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
 
     expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === codexShort)?.contextScope).toBe('short');
-    expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === agyFresh)?.batonEnforcement).toBe('asks-first');
+    expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === agyFresh)?.accessModes).toEqual({ asks: 'default', edits: 'accept-edits' });
 
     conversations.send(cwd, roomId, 'Check short', { targetParticipantIds: [codexShort] });
     const shortNotes = handles[1]!.sent.at(-1)!.notes?.join('\n') ?? '';
@@ -455,54 +483,179 @@ describe('ConversationRoom lifecycle, relay, baton, and persistence', () => {
     await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
   });
 
-  it('enforces the Edit Baton: denies non-writer edits, blocks writable mode switches, revokes before granting, and never auto-promotes', async () => {
+  it('gives every agent its own permission, so several can edit at once and changing one leaves the others alone', async () => {
     const roomId = conversations.start(cwd, 'claude', null);
     await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
     const claudeId = conversations.get(cwd)!.room!.participants[0]!.id;
-    const codexId = conversations.joinParticipant(cwd, roomId, { agent: 'codex', role: 'reviewer' });
+    const codexId = conversations.joinParticipant(cwd, roomId, { agent: 'codex', canEdit: true });
+    const agyId = conversations.joinParticipant(cwd, roomId, { agent: 'antigravity' });
+    const modeOf = (id: string) => conversations.get(cwd)!.room!.participants.find((p) => p.id === id)?.mode?.current;
     await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
-    const claude = handles[0]!;
+
+    // The person says whether an agent they add may edit; without a word it asks first.
+    expect(handles.map((h) => h.startCalls[0]![2])).toEqual(['workspace-write', 'workspace-write', 'review']);
+    expect([claudeId, codexId, agyId].map(modeOf)).toEqual(['acceptEdits', 'workspace-write', 'default']);
+
+    await conversations.changeMode(cwd, roomId, 'accept-edits', agyId);
+    expect([claudeId, codexId, agyId].map(modeOf)).toEqual(['acceptEdits', 'workspace-write', 'accept-edits']);
+    await conversations.changeMode(cwd, roomId, 'read-only', codexId);
+    expect([claudeId, codexId, agyId].map(modeOf)).toEqual(['acceptEdits', 'read-only', 'accept-edits']);
+    expect(handles[0]!.setModeCalls).toEqual([]);
+
+    // Removing an agent leaves the others' permissions as they are.
+    await conversations.removeParticipant(cwd, roomId, claudeId);
+    expect([codexId, agyId].map(modeOf)).toEqual(['read-only', 'accept-edits']);
+    expect(conversations.get(cwd)?.room?.leftParticipants.map((p) => p.id)).toEqual([claudeId]);
+  });
+
+  it('asks the person when an agent that asks first wants to edit, while another agent is editing', async () => {
+    const roomId = conversations.start(cwd, 'claude', null);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    const claudeId = conversations.get(cwd)!.room!.participants[0]!.id;
+    const codexId = conversations.joinParticipant(cwd, roomId, { agent: 'codex' });
+    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
     const codex = handles[1]!;
 
-    // Non-writer starts in review profile and cannot switch to writable mode.
-    expect(codex.startCalls[0]![2]).toBe('review');
-    await expect(conversations.changeMode(cwd, roomId, 'workspace-write', codexId)).rejects.toMatchObject({ status: 409 });
-
-    // Non-writer edit permission is auto-denied at the broker without creating a waiting card.
-    conversations.send(cwd, roomId, 'Try editing', { targetParticipantIds: [codexId] });
+    conversations.send(cwd, roomId, 'Build it together', { targetParticipantIds: [claudeId, codexId], turnMode: 'parallel' });
     codex.adapter.emit('approval_request', {
       requestId: 'edit-1',
       card: { operation: 'edit', detailKind: 'text', detail: 'src/a.ts', unknown: false, allowOnce: true, scope: 'once' },
     });
-    expect(codex.approvalResponses).toEqual([{ requestId: 'edit-1', decision: 'deny' }]);
-    expect(conversations.get(cwd)?.entries.some((e) => e.kind === 'permission')).toBe(false);
-    finishTurn(codex, 'Blocked');
-    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
+    codex.adapter.emit('approval_request', {
+      requestId: 'access-1',
+      card: { operation: 'access', detailKind: 'text', detail: 'Read and write: /tmp/out', unknown: false, allowOnce: true, scope: 'turn' },
+    });
+    expect(codex.approvalResponses).toEqual([]);
+    const waiting = () => conversations.get(cwd)!.entries.filter((e) => e.kind === 'permission' && e.status === 'waiting');
+    expect(waiting()).toHaveLength(2);
 
-    // Failed revoke aborts transfer and leaves current writer unchanged.
-    claude.setModeImpl = async () => { throw new Error('revoke failed'); };
-    await expect(conversations.transferBaton(cwd, roomId, codexId)).rejects.toMatchObject({ status: 502 });
-    expect(conversations.get(cwd)?.room?.writerParticipantId).toBe(claudeId);
+    conversations.answerPermission(cwd, roomId, 'edit-1', 'allow');
+    conversations.answerPermission(cwd, roomId, 'access-1', 'deny');
+    expect(codex.approvalResponses).toEqual([{ requestId: 'edit-1', decision: 'allow' }, { requestId: 'access-1', decision: 'deny' }]);
+    expect(waiting()).toHaveLength(0);
+    finishTurn(handles[0]!, 'Claude part');
+    finishTurn(codex, 'Codex part');
+    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
+  });
+
+  it('takes a permission chosen while the agent works once its answer ends', async () => {
+    const roomId = conversations.start(cwd, 'claude', null);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    const codexId = conversations.joinParticipant(cwd, roomId, { agent: 'codex' });
+    const participant = () => conversations.get(cwd)!.room!.participants.find((p) => p.id === codexId)!;
+    await vi.waitFor(() => expect(participant().status).toBe('ready'));
+    const codex = handles[1]!;
+
+    conversations.send(cwd, roomId, 'Edit this', { targetParticipantIds: [codexId] });
+    await expect(conversations.changeMode(cwd, roomId, 'invented', codexId)).rejects.toMatchObject({ status: 400 });
+    await conversations.changeMode(cwd, roomId, 'workspace-write', codexId);
+    expect(participant()).toMatchObject({ nextMode: 'workspace-write', mode: { current: 'read-only' } });
     expect(codex.setModeCalls).toEqual([]);
 
-    // Successful revoke followed by failed grant leaves baton unassigned (null).
-    claude.setModeImpl = async () => {};
-    codex.setModeImpl = async () => { throw new Error('grant failed'); };
-    await expect(conversations.transferBaton(cwd, roomId, codexId)).rejects.toMatchObject({ status: 502 });
-    expect(claude.setModeCalls.at(-1)).toBe('default');
-    expect(conversations.get(cwd)?.room?.writerParticipantId).toBeNull();
+    // Choosing the mode it already has takes the choice back.
+    await conversations.changeMode(cwd, roomId, 'read-only', codexId);
+    expect(participant().nextMode).toBeUndefined();
+    await conversations.changeMode(cwd, roomId, 'workspace-write', codexId);
 
-    // Successful grant to Codex.
-    codex.setModeImpl = async () => {};
-    await conversations.transferBaton(cwd, roomId, codexId);
-    expect(conversations.get(cwd)?.room?.writerParticipantId).toBe(codexId);
+    // A message that waits for the agent goes out with the new permission.
+    conversations.enqueue(cwd, roomId, 'q-next', 'And this', { targetParticipantIds: [codexId] });
+    finishTurn(codex, 'Asked first');
+    await vi.waitFor(() => expect(codex.sent).toHaveLength(2));
+    expect(codex.setModeCalls).toEqual(['workspace-write']);
+    expect(participant().nextMode).toBeUndefined();
+    expect(participant().mode?.current).toBe('workspace-write');
 
-    // Removing the writer leaves baton unassigned instead of promoting Claude.
-    await conversations.removeParticipant(cwd, roomId, codexId);
-    expect(conversations.get(cwd)?.room?.writerParticipantId).toBeNull();
-    expect(conversations.get(cwd)?.room?.leftParticipants.map((p) => p.id)).toEqual([codexId]);
-    expect(conversations.get(cwd)?.entries.some((e) => e.kind === 'agent' && e.text === 'Blocked')).toBe(true);
-    expect(codex.stopCalls).toBeGreaterThan(0);
+    // Stopping the answer applies it too.
+    await conversations.changeMode(cwd, roomId, 'read-only', codexId);
+    await conversations.stopTurn(cwd, roomId, participant().turnId!, codexId);
+    await vi.waitFor(() => expect(participant()).toMatchObject({ status: 'ready', mode: { current: 'read-only' } }));
+
+    // A connection that drops forgets it: the agent comes back with the permission it had.
+    conversations.send(cwd, roomId, 'Once more', { targetParticipantIds: [codexId] });
+    await conversations.changeMode(cwd, roomId, 'agent-full-access', codexId);
+    codex.adapter.emit('connection_error', new Error('gone'));
+    expect(participant().nextMode).toBeUndefined();
+    conversations.joinParticipant(cwd, roomId, { agent: 'codex', reconnectParticipantId: codexId });
+    await vi.waitFor(() => expect(participant().status).toBe('ready'));
+    expect(participant().mode?.current).toBe('read-only');
+  });
+
+  it('keeps going, and says so, when a permission chosen during the answer cannot be set', async () => {
+    const roomId = conversations.start(cwd, 'claude', null);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    const claude = handles[0]!;
+    claude.setModeImpl = async () => { throw new Error('refused'); };
+    conversations.send(cwd, roomId, 'Work');
+    await conversations.changeMode(cwd, roomId, 'default');
+    conversations.enqueue(cwd, roomId, 'q-after', 'Next');
+    finishTurn(claude, 'Done');
+    await vi.waitFor(() => expect(claude.sent).toHaveLength(2));
+    expect(claude.sent[1]!.text).toBe('Next');
+    expect(conversations.get(cwd)?.mode?.current).toBe('acceptEdits');
+    expect(conversations.get(cwd)?.entries.some((e) => e.kind === 'notice')).toBe(true);
+    finishTurn(claude, 'Done too');
+  });
+
+  it('warns once when two agents change the same file at the same time, and tells each what the other changed', async () => {
+    const roomId = conversations.start(cwd, 'claude', null);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    const claudeId = conversations.get(cwd)!.room!.participants[0]!.id;
+    const codexId = conversations.joinParticipant(cwd, roomId, { agent: 'codex', canEdit: true });
+    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
+    const [claude, codex] = [handles[0]!, handles[1]!];
+    const edit = (handle: MockAgentHandle, id: string, path: string, status = 'completed', kind = 'edit') =>
+      handle.adapter.emit('activity', { id, status, label: 'Edit', kind, paths: [path] });
+    const warnings = () => conversations.get(cwd)!.entries.flatMap((e) => (e.kind === 'notice' && e.text.includes('are both changing') ? [e.text] : []));
+    const bothReady = () => vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
+
+    conversations.send(cwd, roomId, 'Build it together', { targetParticipantIds: [claudeId, codexId], turnMode: 'parallel' });
+    edit(claude, 'c1', join(cwd, 'src/a.ts'));
+    edit(codex, 'x1', 'src/b.ts');
+    // Reading a file, or an edit that did not happen, changes nothing.
+    edit(codex, 'x2', 'src/a.ts', 'completed', 'read');
+    edit(codex, 'x3', 'src/a.ts', 'failed');
+    expect(warnings()).toEqual([]);
+    edit(codex, 'x4', 'src/a.ts');
+    edit(codex, 'x5', 'src/a.ts');
+    edit(claude, 'c2', 'src/a.ts');
+    expect(warnings()).toEqual(['Claude and Codex are both changing src/a.ts right now. Check that file when they finish.']);
+    finishTurn(claude, 'Claude part');
+    finishTurn(codex, 'Codex part');
+    await bothReady();
+
+    // Later work on the same file, one after the other, is no collision.
+    conversations.send(cwd, roomId, 'Go on', { targetParticipantIds: [claudeId] });
+    expect(claude.sent.at(-1)!.notes?.join('\n')).toContain('changed: src/b.ts, src/a.ts');
+    edit(claude, 'c3', 'src/b.ts');
+    expect(warnings()).toHaveLength(1);
+    finishTurn(claude, 'Done');
+    await bothReady();
+  });
+
+  it('lets an agent that is still working message the others after the user sent something new', async () => {
+    conversations.setRoomBrokerUrl('http://127.0.0.1:43123/api/internal/conversation-room');
+    const roomId = conversations.start(cwd, 'claude', null);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    const claudeId = conversations.get(cwd)!.room!.participants[0]!.id;
+    const codexId = conversations.joinParticipant(cwd, roomId, { agent: 'codex', canEdit: true });
+    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
+    const [claude, codex] = [handles[0]!, handles[1]!];
+
+    // The person hands out work like in two editors: one agent builds while they give the other its part.
+    conversations.send(cwd, roomId, 'Build the server', { targetParticipantIds: [claudeId] });
+    conversations.send(cwd, roomId, 'Build the page', { targetParticipantIds: [codexId] });
+    expect(claude.sent.at(-1)!.text).toBe('Build the server');
+    expect(codex.sent.at(-1)!.text).toBe('Build the page');
+    expect(conversations.get(cwd)?.room?.participants.map((p) => p.status)).toEqual(['working', 'working']);
+
+    const token = readFileSync((claude.startCalls[0]![4] as Record<string, string>)[MCP_ROOM_TOKEN_FILE_ENV]!, 'utf8').trim();
+    expect(conversations.dispatchAgentMessageForToken(token, { to: 'Codex', message: 'The route is /api/plan', messageId: 'm1' }))
+      .toMatchObject({ status: 'queued' });
+    finishTurn(codex, 'Page done');
+    await vi.waitFor(() => expect(codex.sent.at(-1)!.text).toBe('[Message from @Claude]: The route is /api/plan'));
+    finishTurn(codex, 'Thanks');
+    finishTurn(claude, 'Server done');
+    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
   });
 
   it('rejects duplicate resumed Codex sessions before spawning an adapter and queues Bring-in-and-send messages', async () => {
@@ -530,69 +683,43 @@ describe('ConversationRoom lifecycle, relay, baton, and persistence', () => {
     await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
   });
 
-  it('serializes baton transfers, stops timed-out unrevoked grants, denies non-writer access requests, and verifies review mode on join', async () => {
+  it('puts an agent that asks first back in its asking mode when it starts in an editing one, and stops it when it refuses', async () => {
     const roomId = conversations.start(cwd, 'claude', null);
     await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
-    const codexId = conversations.joinParticipant(cwd, roomId, { agent: 'codex', role: 'reviewer' });
-    const agyId = conversations.joinParticipant(cwd, roomId, { agent: 'antigravity', role: 'architect' });
-    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
-    const claude = handles[0]!;
-    const codex = handles[1]!;
-
-    // Non-writer sandbox write access request is auto-denied at the broker.
-    conversations.send(cwd, roomId, 'Ask write access', { targetParticipantIds: [codexId] });
-    codex.adapter.emit('approval_request', {
-      requestId: 'acc-1',
-      card: { operation: 'access', detailKind: 'text', detail: 'Read and write: /tmp/out', unknown: false, allowOnce: true, scope: 'turn' },
-    });
-    expect(codex.approvalResponses).toEqual([{ requestId: 'acc-1', decision: 'deny' }]);
-    finishTurn(codex, 'Denied');
-    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
-
-    // Concurrent baton transfer rejects with 409 while the first transfer awaits setMode.
-    let releaseRevoke!: () => void;
-    claude.setModeImpl = () => new Promise<void>((resolve) => { releaseRevoke = resolve; });
-    const firstTransfer = conversations.transferBaton(cwd, roomId, codexId);
-    await expect(conversations.transferBaton(cwd, roomId, agyId)).rejects.toMatchObject({ status: 409 });
-    releaseRevoke();
-    await firstTransfer;
-    expect(conversations.get(cwd)?.room?.writerParticipantId).toBe(codexId);
-
-    // Timed-out grant closes target adapter unconditionally without attempting a racing compensating revoke.
-    codex.setModeImpl = async () => {};
-    handles[2]!.setModeCalls.length = 0;
-    handles[2]!.setModeImpl = async () => {
-      throw new Error('Antigravity session mode change timed out');
-    };
-    await expect(conversations.transferBaton(cwd, roomId, agyId)).rejects.toMatchObject({ status: 502 });
-    expect(handles[2]!.setModeCalls).toEqual(['accept-edits']);
-    expect(handles[2]!.stopCalls).toBeGreaterThan(0);
-    expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === agyId)?.status).toBe('ended');
-    expect(conversations.get(cwd)?.room?.writerParticipantId).toBeNull();
-
-    // Non-writer starting in a writable mode is forced back to safe mode (or stopped if refusing).
-    const rogueStart = vi.fn(async () => {
-      handles[3]!.adapter.emit('modes', {
-        current: 'workspace-write',
-        options: [
-          { value: 'read-only', label: 'Ask before edits' },
-          { value: 'workspace-write', label: 'Accept workspace edits' },
-        ],
-      });
-    });
-    const origFactory = (conversations as unknown as { makeAdapter: (agent: ConversationAgent) => AcpCliAdapter }).makeAdapter;
-    (conversations as unknown as { makeAdapter: (agent: ConversationAgent) => AcpCliAdapter }).makeAdapter = (agent) => {
+    const room = conversations as unknown as { makeAdapter: (agent: ConversationAgent) => AcpCliAdapter };
+    const origFactory = room.makeAdapter;
+    let refuses = false;
+    room.makeAdapter = (agent) => {
       const h = makeMockHandle(agent);
+      if (refuses) h.setModeImpl = async () => { throw new Error('refused'); };
       handles.push(h);
-      vi.spyOn(h.adapter, 'start').mockImplementation(rogueStart);
+      vi.spyOn(h.adapter, 'start').mockImplementation(async () => {
+        h.adapter.emit('modes', {
+          current: 'workspace-write',
+          options: [
+            { value: 'read-only', label: 'Ask before edits' },
+            { value: 'workspace-write', label: 'Accept workspace edits' },
+          ],
+        });
+      });
       return h.adapter;
     };
+    const find = (id: string) => conversations.get(cwd)?.room?.participants.find((p) => p.id === id);
     try {
-      const rogueId = conversations.joinParticipant(cwd, roomId, { agent: 'codex' });
-      await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === rogueId)?.status).toBe('ready'));
-      expect(handles[3]!.setModeCalls).toContain('read-only');
+      const asking = conversations.joinParticipant(cwd, roomId, { agent: 'codex', canEdit: false });
+      await vi.waitFor(() => expect(find(asking)?.status).toBe('ready'));
+      expect(handles[1]!.setModeCalls).toEqual(['read-only']);
+
+      const editing = conversations.joinParticipant(cwd, roomId, { agent: 'codex', canEdit: true });
+      await vi.waitFor(() => expect(find(editing)?.status).toBe('ready'));
+      expect(handles[2]!.setModeCalls).toEqual([]);
+
+      refuses = true;
+      const refusing = conversations.joinParticipant(cwd, roomId, { agent: 'codex' });
+      await vi.waitFor(() => expect(find(refusing)?.status).toBe('ended'));
+      expect(conversations.get(cwd)?.entries.some((e) => e.kind === 'notice' && e.text.includes('could not be set to ask before it edits'))).toBe(true);
     } finally {
-      (conversations as unknown as { makeAdapter: (agent: ConversationAgent) => AcpCliAdapter }).makeAdapter = origFactory;
+      room.makeAdapter = origFactory;
     }
   });
 
@@ -694,7 +821,7 @@ describe('ConversationRoom lifecycle, relay, baton, and persistence', () => {
     expect(existsSync(roomDir)).toBe(true);
 
     // Hydrate room after restart and reconnect original participant without duplicating entries,
-    // without auto-granting the baton, and resetting delivery state when no resume session is passed.
+    // and resetting delivery state when no resume session is passed.
     const fresh = new Conversations(() => makeMockHandle('claude').adapter, 1_000, () => records);
     const restored = fresh.get(cwd);
     expect(restored?.status).toBe('ended');
@@ -703,7 +830,6 @@ describe('ConversationRoom lifecycle, relay, baton, and persistence', () => {
     const reconnectedId = fresh.joinParticipant(cwd, roomId, { agent: 'claude', reconnectParticipantId: primaryId });
     expect(reconnectedId).toBe(primaryId);
     await vi.waitFor(() => expect(fresh.get(cwd)?.room?.participants.find((p) => p.id === primaryId)?.status).toBe('ready'));
-    expect(fresh.get(cwd)?.room?.writerParticipantId).toBeNull();
     expect(fresh.get(cwd)?.entries).toHaveLength(4);
     await fresh.dispose();
 
@@ -720,19 +846,31 @@ describe('ConversationRoom lifecycle, relay, baton, and persistence', () => {
     await fallback.dispose();
   });
 
-  it('gives the Edit Baton back when the only agent in a chat reconnects, so its mode can be changed', async () => {
+  it('gives an agent back the permission it had when it reconnects', async () => {
     const roomId = conversations.start(cwd, 'codex', null);
     await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
     const codexId = conversations.get(cwd)!.room!.participants[0]!.id;
 
-    // The connection dropped: ending the agent releases the baton.
     handles[0]!.adapter.emit('connection_error', new Error('gone'));
-    expect(conversations.get(cwd)?.room?.writerParticipantId).toBeNull();
     conversations.joinParticipant(cwd, roomId, { agent: 'codex', reconnectParticipantId: codexId });
     await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
-    expect(conversations.get(cwd)?.room?.writerParticipantId).toBe(codexId);
+    expect(conversations.get(cwd)?.mode?.current).toBe('workspace-write');
     await conversations.changeMode(cwd, roomId, 'agent-full-access', codexId);
     expect(conversations.get(cwd)?.mode?.current).toBe('agent-full-access');
+
+    // The person said it asks first, and another agent is in the chat.
+    const claudeId = conversations.joinParticipant(cwd, roomId, { agent: 'claude', canEdit: true });
+    const participant = (id: string) => conversations.get(cwd)?.room?.participants.find((p) => p.id === id);
+    await vi.waitFor(() => expect(participant(claudeId)?.status).toBe('ready'));
+    await conversations.changeMode(cwd, roomId, 'read-only', codexId);
+    handles[1]!.adapter.emit('connection_error', new Error('gone'));
+    handles[2]!.adapter.emit('connection_error', new Error('gone'));
+    conversations.joinParticipant(cwd, roomId, { agent: 'codex', reconnectParticipantId: codexId });
+    conversations.joinParticipant(cwd, roomId, { agent: 'claude', reconnectParticipantId: claudeId });
+    await vi.waitFor(() => expect([participant(codexId)?.status, participant(claudeId)?.status]).toEqual(['ready', 'ready']));
+    expect(participant(codexId)?.mode?.current).toBe('read-only');
+    expect(participant(claudeId)?.mode?.current).toBe('acceptEdits');
+    await conversations.removeParticipant(cwd, roomId, claudeId);
 
     // The app restarted: the room comes back from its record.
     const fresh = new Conversations(() => makeMockHandle('codex').adapter, 1_000, () => records);
@@ -740,7 +878,6 @@ describe('ConversationRoom lifecycle, relay, baton, and persistence', () => {
       expect(fresh.get(cwd)?.status).toBe('ended');
       fresh.joinParticipant(cwd, roomId, { agent: 'codex', reconnectParticipantId: codexId });
       await vi.waitFor(() => expect(fresh.get(cwd)?.status).toBe('ready'));
-      expect(fresh.get(cwd)?.room?.writerParticipantId).toBe(codexId);
       await fresh.changeMode(cwd, roomId, 'agent-full-access', codexId);
       expect(fresh.get(cwd)?.mode?.current).toBe('agent-full-access');
     } finally {
@@ -775,45 +912,7 @@ describe('ConversationRoom lifecycle, relay, baton, and persistence', () => {
     await empty.dispose();
   });
 
-  it('passes the Edit Baton to the agent the user switches to an editing mode, straight into that mode', async () => {
-    const roomId = conversations.start(cwd, 'codex', null);
-    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
-    const codexId = conversations.get(cwd)!.room!.participants[0]!.id;
-    const claudeId = conversations.joinParticipant(cwd, roomId, { agent: 'claude' });
-    const room = () => conversations.get(cwd)!.room!;
-    const modeOf = (id: string) => room().participants.find((p) => p.id === id)?.mode?.current;
-    await vi.waitFor(() => expect(room().participants.every((p) => p.status === 'ready')).toBe(true));
-    const codex = handles[0]!;
-    const claude = handles[1]!;
-
-    // Not without the user's say, and not while the holder is working.
-    await expect(conversations.changeMode(cwd, roomId, 'bypassPermissions', claudeId)).rejects.toMatchObject({ status: 409 });
-    conversations.send(cwd, roomId, 'Edit this', { targetParticipantIds: [codexId] });
-    await expect(conversations.changeMode(cwd, roomId, 'bypassPermissions', claudeId, true)).rejects.toMatchObject({ status: 409 });
-    expect(room().writerParticipantId).toBe(codexId);
-    expect(claude.setModeCalls).toEqual([]);
-    finishTurn(codex, 'Done');
-    await vi.waitFor(() => expect(room().participants.every((p) => p.status === 'ready')).toBe(true));
-
-    // The holder keeps the baton when it cannot be made read-only.
-    codex.setModeImpl = async () => { throw new Error('revoke failed'); };
-    await expect(conversations.changeMode(cwd, roomId, 'bypassPermissions', claudeId, true)).rejects.toMatchObject({ status: 502 });
-    expect(room().writerParticipantId).toBe(codexId);
-    expect(claude.setModeCalls).toEqual([]);
-    codex.setModeImpl = undefined;
-
-    await conversations.changeMode(cwd, roomId, 'bypassPermissions', claudeId, true);
-    expect(room().writerParticipantId).toBe(claudeId);
-    expect(modeOf(codexId)).toBe('read-only');
-    expect(claude.setModeCalls).toEqual(['bypassPermissions']);
-    expect(modeOf(claudeId)).toBe('bypassPermissions');
-
-    // A mode that cannot edit leaves the baton where it is.
-    await conversations.changeMode(cwd, roomId, 'read-only', codexId, true);
-    expect(room().writerParticipantId).toBe(claudeId);
-  });
-
-  it('allows clearing persisted queues after restart, keeps mentions targeting disconnected agents, and closes timed-out writable changeMode', async () => {
+  it('allows clearing persisted queues after restart, keeps mentions targeting disconnected agents, and leaves an agent running whose mode change timed out', async () => {
     const roomId = conversations.start(cwd, 'claude', null);
     await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
     const claudeId = conversations.get(cwd)!.room!.participants[0]!.id;
@@ -822,11 +921,12 @@ describe('ConversationRoom lifecycle, relay, baton, and persistence', () => {
     const claude = handles[0]!;
     const codex = handles[1]!;
 
-    // Writable changeMode timeout in a multi-agent room closes the participant so a late ack cannot create two writers.
+    // The agent keeps its connection and the mode it reported last. Its real mode is shown when it reports one.
     claude.setModeImpl = async () => { throw new Error('Claude session mode change timed out'); };
     await expect(conversations.changeMode(cwd, roomId, 'bypassPermissions', claudeId)).rejects.toMatchObject({ status: 502 });
-    expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === claudeId)?.status).toBe('ended');
-    expect(claude.stopCalls).toBeGreaterThan(0);
+    expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === claudeId)).toMatchObject({ status: 'ready', mode: { current: 'acceptEdits' } });
+    expect(claude.stopCalls).toBe(0);
+    claude.adapter.emit('connection_error', new Error('gone'));
 
     // Reconnect claude; queue mentioning disconnected codex locks onto codex and pauses instead of redirecting to claude.
     conversations.joinParticipant(cwd, roomId, { agent: 'claude', reconnectParticipantId: claudeId });
@@ -1582,85 +1682,39 @@ describe('ConversationRoom lifecycle, relay, baton, and persistence', () => {
     }
   });
 
-  it('guards timed-out writable changeMode shutdown against ending a reconnected participant or overwriting a replacement conversation', async () => {
+  it('does not let a mode change that ends late touch an agent that reconnected or a replacement conversation', async () => {
     const room1 = conversations.start(cwd, 'claude', null);
     await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
     const claudeId = conversations.get(cwd)!.room!.participants[0]!.id;
-    conversations.joinParticipant(cwd, room1, { agent: 'codex' });
-    await vi.waitFor(() => {
-      const participants = conversations.get(cwd)?.room?.participants ?? [];
-      expect(participants.every((p) => p.status === 'ready')).toBe(true);
-    });
-    const oldClaude = handles.find((h) => h.agent === 'claude')!;
-    vi.spyOn(oldClaude.adapter, 'setMode').mockRejectedValueOnce(new Error('timed out'));
-    let releaseOldStop!: () => void;
-    vi.spyOn(oldClaude.adapter, 'stop').mockImplementationOnce(() => new Promise<void>((resolve) => {
-      oldClaude.stopCalls += 1;
-      releaseOldStop = resolve;
-    }));
-
-    const modePromise = conversations.changeMode(cwd, room1, 'bypassPermissions', claudeId).catch(() => undefined);
-    try {
-      await vi.waitFor(() => {
-        expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === claudeId)?.status).toBe('ended');
-      });
-
+    const lateChange = () => {
+      let fail!: () => void;
+      const handle = handles.at(-1)!;
+      vi.spyOn(handle.adapter, 'setMode').mockImplementationOnce(() => new Promise<void>((_, reject) => { fail = () => reject(new Error('timed out')); }));
+      const change = conversations.changeMode(cwd, room1, 'bypassPermissions', claudeId).catch(() => undefined);
+      handle.adapter.emit('connection_error', new Error('gone'));
+      return async () => { fail(); await change; };
+    };
+    const reconnect = async () => {
       conversations.joinParticipant(cwd, room1, { agent: 'claude', reconnectParticipantId: claudeId });
-      await vi.waitFor(() => {
-        expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === claudeId)?.status).toBe('ready');
-      });
+      await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants[0]?.status).toBe('ready'));
+    };
+    const notices = () => conversations.get(cwd)!.entries.filter((e) => e.kind === 'notice').length;
 
-      const room2 = conversations.start(cwd, 'claude', room1);
-      await vi.waitFor(() => {
-        expect(conversations.get(cwd)?.id).toBe(room2);
-        expect(conversations.get(cwd)?.status).toBe('ready');
-      });
+    const first = lateChange();
+    await reconnect();
+    const before = notices();
+    await first();
+    expect(conversations.get(cwd)?.room?.participants[0]).toMatchObject({ status: 'ready', mode: { current: 'acceptEdits' } });
+    expect(notices()).toBe(before);
 
-      releaseOldStop();
-      await modePromise;
-
-      expect(conversations.get(cwd)?.id).toBe(room2);
-      const roomDir = join(records, 'rooms');
-      const [roomFile] = readdirSync(roomDir).filter((name) => name.endsWith('.json'));
-      const persisted = JSON.parse(readFileSync(join(roomDir, roomFile!), 'utf8')) as { id: string };
-      expect(persisted.id).toBe(room2);
-    } finally {
-      releaseOldStop?.();
-    }
-
-    // Same-room reconnect case: late completion of timed-out mode switch must not end the reconnected ready participant.
-    const sameRoomCwd = `${cwd}-mode-reconnect`;
-    const roomB = conversations.start(sameRoomCwd, 'claude', null);
-    await vi.waitFor(() => expect(conversations.get(sameRoomCwd)?.status).toBe('ready'));
-    const cBId = conversations.get(sameRoomCwd)!.room!.participants[0]!.id;
-    const handlesBeforeB = handles.length;
-    conversations.joinParticipant(sameRoomCwd, roomB, { agent: 'codex' });
-    await vi.waitFor(() => {
-      const participants = conversations.get(sameRoomCwd)?.room?.participants ?? [];
-      expect(participants.every((p) => p.status === 'ready')).toBe(true);
-    });
-    const oldClaudeB = handles[handlesBeforeB - 1]!;
-    vi.spyOn(oldClaudeB.adapter, 'setMode').mockRejectedValueOnce(new Error('timed out'));
-    let releaseOldStopB!: () => void;
-    vi.spyOn(oldClaudeB.adapter, 'stop').mockImplementationOnce(() => new Promise<void>((resolve) => {
-      oldClaudeB.stopCalls += 1;
-      releaseOldStopB = resolve;
-    }));
-    const modePromiseB = conversations.changeMode(sameRoomCwd, roomB, 'bypassPermissions', cBId).catch(() => undefined);
-    try {
-      await vi.waitFor(() => {
-        expect(conversations.get(sameRoomCwd)?.room?.participants.find((p) => p.id === cBId)?.status).toBe('ended');
-      });
-      conversations.joinParticipant(sameRoomCwd, roomB, { agent: 'claude', reconnectParticipantId: cBId });
-      await vi.waitFor(() => {
-        expect(conversations.get(sameRoomCwd)?.room?.participants.find((p) => p.id === cBId)?.status).toBe('ready');
-      });
-      releaseOldStopB();
-      await modePromiseB;
-      expect(conversations.get(sameRoomCwd)?.room?.participants.find((p) => p.id === cBId)?.status).toBe('ready');
-    } finally {
-      releaseOldStopB?.();
-    }
+    const second = lateChange();
+    const room2 = conversations.start(cwd, 'claude', room1);
+    await vi.waitFor(() => expect(conversations.get(cwd)).toMatchObject({ id: room2, status: 'ready' }));
+    await second();
+    expect(conversations.get(cwd)).toMatchObject({ id: room2, status: 'ready' });
+    const roomDir = join(records, 'rooms');
+    const [roomFile] = readdirSync(roomDir).filter((name) => name.endsWith('.json'));
+    expect((JSON.parse(readFileSync(join(roomDir, roomFile!), 'utf8')) as { id: string }).id).toBe(room2);
   });
 
   it('does not let an idle replacement disconnect prematurely advance the original pending sequence', async () => {
@@ -2070,7 +2124,7 @@ describe('ConversationRoom lifecycle, relay, baton, and persistence', () => {
     }
   });
 
-  it('covers CodeRabbit fixes: multiline inline code mentions, disconnected mentions, editQueued retargeting, join/startup persistence, baton guard, empty reconnect history, Ask conversion, hop recovery, and legacy coordination', async () => {
+  it('covers CodeRabbit fixes: multiline inline code mentions, disconnected mentions, editQueued retargeting, join/startup persistence, empty reconnect history, Ask conversion, hop recovery, and legacy coordination', async () => {
     // 1. Multiline inline code span ignores @all.
     expect(parseMentionTargets('Example: `first line\n@all\nlast line`', [{ id: 'a', alias: 'Claude' }, { id: 'b', alias: 'Codex' }]))
       .toEqual({ explicitAll: false, participantIds: [] });
@@ -2145,26 +2199,7 @@ describe('ConversationRoom lifecycle, relay, baton, and persistence', () => {
     finishTurn(codexNew, 'Codex got edited mention');
     await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
 
-    // 7. transferBaton timeout + reconnect must not end the replacement session.
-    vi.spyOn(codexNew.adapter, 'setMode').mockRejectedValueOnce(new Error('timed out'));
-    let releaseBatonStop!: () => void;
-    vi.spyOn(codexNew.adapter, 'stop').mockImplementationOnce(() => new Promise<void>((resolve) => {
-      codexNew.stopCalls += 1;
-      releaseBatonStop = resolve;
-    }));
-    const batonPromise = conversations.transferBaton(cwd, roomId, codexId).catch(() => undefined);
-    try {
-      await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === codexId)?.status).toBe('ended'));
-      conversations.joinParticipant(cwd, roomId, { agent: 'codex', reconnectParticipantId: codexId });
-      await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === codexId)?.status).toBe('ready'));
-      releaseBatonStop();
-      await batonPromise;
-      expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === codexId)?.status).toBe('ready');
-    } finally {
-      releaseBatonStop?.();
-    }
-
-    // 8. Legacy record mismatch ignores stale room record.
+    // 7. Legacy record mismatch ignores stale room record.
     const legacyFiles = readdirSync(records).filter((name) => name.endsWith('.json'));
     const matchingLegacy = legacyFiles.find((f) => (JSON.parse(readFileSync(join(records, f), 'utf8')) as { id: string }).id === roomId);
     expect(matchingLegacy).toBeTruthy();
@@ -2466,7 +2501,7 @@ describe('ConversationRoom lifecycle, relay, baton, and persistence', () => {
       const codexId = live.joinParticipant(cwd, roomId, { agent: 'codex', role: 'reviewer', contextScope: 'short' });
       await vi.waitFor(() => expect(live.get(cwd)?.room?.participants.find((p) => p.id === codexId)?.status).toBe('ready'), { timeout: 10_000 });
       expect(live.get(cwd)?.room?.participants).toHaveLength(2);
-      expect(live.get(cwd)?.room?.writerParticipantId).not.toBe(codexId);
+      expect(live.get(cwd)?.room?.participants.find((p) => p.id === codexId)?.mode?.current).toBe('read-only');
 
       live.send(cwd, roomId, 'Say hello', { targetParticipantIds: [claudeId, codexId], turnMode: 'turns' });
       await vi.waitFor(() => {

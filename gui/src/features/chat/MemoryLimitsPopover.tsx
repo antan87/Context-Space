@@ -1,7 +1,7 @@
 import { Gauge, Shrink, X } from 'lucide-react';
 import type { ConversationLimitWindow, RoomParticipantSnapshot } from '../../../../src/agent/conversation-types.js';
 import { hasReset, limitAttention } from '../../../../src/agent/usage-limits.js';
-import { HarnessIcon } from '../../components/icons/HarnessIcon.js';
+import { AgentSign } from './AgentSign.js';
 import { IconButton, Popover, PopoverPopup, PopoverTrigger } from '../../design/index.js';
 import { AlwaysContinue } from './LimitResume.js';
 import { useClockTick } from '../../lib/useClockTick.js';
@@ -187,7 +187,7 @@ export function MemoryLimitsPopover({
                   <section key={participant.id} className="space-y-1">
                     <div className="flex items-center justify-between gap-2">
                       <span className="flex min-w-0 items-center gap-1.5 text-xs font-medium">
-                        <HarnessIcon harness={participant.agent} className="size-3.5 shrink-0" />
+                        <AgentSign agent={participant.agent} />
                         <span className="truncate">{participant.alias}</span>
                       </span>
                       <div className="flex shrink-0 items-center gap-0.5">

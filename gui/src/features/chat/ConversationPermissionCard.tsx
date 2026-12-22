@@ -1,36 +1,39 @@
 import { useId, useRef, useState } from 'react';
 import { permissionHeading, type ConversationPermission } from '../../../../src/agent/conversation-types.js';
-import { HarnessIcon } from '../../components/icons/HarnessIcon.js';
 import { Button } from '../../design/index.js';
+import { AgentSign } from './AgentSign.js';
 
 const answerText = {
   denied: 'You said no. It did not run.',
   stopped: 'Stopped before you answered. It did not run.',
 };
 
-export function ConversationPermissionCard({ entry, agent, name, disabled, onAnswer }: {
+export function ConversationPermissionCard({ entry, agent, name, disabled, onAnswer, onLetEdit }: {
   entry: ConversationPermission;
   agent: string;
   name: string;
   disabled: boolean;
   onAnswer: (decision: 'allow' | 'deny') => Promise<boolean>;
+  /** Lets the agent edit without asking from its next answer on. Only given when it asks first and can be set to edit. */
+  onLetEdit?: () => Promise<boolean>;
 }) {
   const titleId = useId();
   const answering = useRef(false);
   const [pending, setPending] = useState(false);
 
-  async function answer(decision: 'allow' | 'deny') {
+  async function answer(decision: 'allow' | 'deny', first?: () => Promise<boolean>) {
     if (disabled || answering.current || entry.status !== 'waiting') return;
     answering.current = true;
     setPending(true);
     // Keep both buttons disabled until the stream shows the answer.
-    if (!await onAnswer(decision)) {
+    if ((first && !await first()) || !await onAnswer(decision)) {
       answering.current = false;
       setPending(false);
     }
   }
 
   const forTurn = entry.scope === 'turn';
+  const letEdit = entry.operation === 'edit' && entry.allowOnce && !entry.unknown ? onLetEdit : undefined;
   const waitingText = entry.unknown
     ? `${name} didn't say exactly what it wants to do, so it can't be allowed here. You can tell ${name} what to do instead.`
     : entry.allowOnce ? (forTurn ? 'Only for the rest of this answer.' : 'Only this once.')
@@ -43,7 +46,7 @@ export function ConversationPermissionCard({ entry, agent, name, disabled, onAns
   return (
     <article aria-labelledby={titleId} className="flex w-full flex-col rounded-card border border-border bg-card px-3.5 py-2 text-card-foreground">
       <h3 id={titleId} className="flex items-center gap-1.5 text-xs font-semibold">
-        <HarnessIcon harness={agent} className="size-3.5 shrink-0" />
+        <AgentSign agent={agent} size="md" />
         <span>{permissionHeading(entry, name)}</span>
       </h3>
       {/* One block per line with a hanging indent: a wrapped value never starts at the left edge like a line of its own. */}
@@ -56,12 +59,17 @@ export function ConversationPermissionCard({ entry, agent, name, disabled, onAns
       {entry.status === 'waiting' ? (
         <>
           <p className="mt-2 text-xs text-muted-foreground">
-            {waitingText}
+            {letEdit ? `Allow it ${forTurn ? 'for this answer' : 'this once'}, or let ${name} edit: from its next answer it no longer asks.` : waitingText}
           </p>
           <div className="mt-2 flex flex-wrap gap-2">
             {entry.allowOnce && (
               <Button type="button" size="sm" variant="outline" disabled={disabled || pending} onClick={() => void answer('allow')}>
                 {forTurn ? 'Allow for this answer' : 'Allow once'}
+              </Button>
+            )}
+            {letEdit && (
+              <Button type="button" size="sm" variant="outline" disabled={disabled || pending} onClick={() => void answer('allow', letEdit)}>
+                Let {name} edit
               </Button>
             )}
             <Button type="button" size="sm" variant="outline" disabled={disabled || pending} onClick={() => void answer('deny')}>Deny</Button>

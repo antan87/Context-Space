@@ -18,7 +18,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createMcpServer } from '../mcp/server.js';
 import { MCP_ROLE_CEILING_ENV, MCP_ROOM_TOKEN_ENV, MCP_ROOM_TOKEN_FILE_ENV, MCP_ROOM_URL_ENV } from '../core/constants.js';
 import { enabledTools, type ToolContext } from '../mcp/tools.js';
-import { roomTools, queryCallerHasEditBaton } from '../mcp/room-tools.js';
+import { roomTools, queryCallerMayChange } from '../mcp/room-tools.js';
 import type { NexusFlowConfig } from '../types.js';
 
 interface MockHandle {
@@ -44,6 +44,7 @@ function makeMockHandle(agent: ConversationAgent): MockHandle {
     : [
       { value: 'default', label: 'Ask before edits' },
       { value: 'acceptEdits', label: 'Accept workspace edits' },
+      { value: 'plan', label: 'Plan' },
     ];
 
   vi.spyOn(adapter, 'start').mockImplementation(async (...args) => {
@@ -143,7 +144,7 @@ describe('participant-scoped room MCP tools and broker', () => {
     body: JSON.stringify(body),
   });
 
-  it('authenticates participants strictly by ephemeral token, updates baton ownership dynamically, and rejects revoked/stale tokens', async () => {
+  it('authenticates participants strictly by ephemeral token, reports what each agent may do right now, and rejects revoked/stale tokens', async () => {
     const roomId = conversations.start(cwd, 'claude', null);
     await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
     const claudeId = conversations.get(cwd)!.room!.participants[0]!.id;
@@ -162,24 +163,21 @@ describe('participant-scoped room MCP tools and broker', () => {
 
     const claudeListing = await (await getAgents(claudeToken)).json() as {
       callerParticipantId: string;
-      callerHasBaton: boolean;
-      agents: { id: string }[];
+      callerMayChange: boolean;
+      agents: { id: string; access: string }[];
     };
     expect(claudeListing.callerParticipantId).toBe(claudeId);
-    expect(claudeListing.callerHasBaton).toBe(true);
-    expect(claudeListing.agents).toHaveLength(2);
+    expect(claudeListing.callerMayChange).toBe(true);
+    expect(claudeListing.agents.map((agent) => [agent.id, agent.access])).toEqual([[claudeId, 'edits'], [codexId, 'asks']]);
 
-    // Non-baton holder cannot offer the baton.
-    expect((await postMessage(codexToken, { to: 'Claude', message: 'Take baton', messageId: 'offer-1', offerBaton: true })).status).toBe(403);
-
-    // Transfer baton dynamically without restarting subprocesses; offerBaton flips immediately.
-    await conversations.transferBaton(cwd, roomId, codexId);
-    const updatedClaude = await (await getAgents(claudeToken)).json() as { callerHasBaton: boolean };
-    const updatedCodex = await (await getAgents(codexToken)).json() as { callerHasBaton: boolean };
-    expect(updatedClaude.callerHasBaton).toBe(false);
-    expect(updatedCodex.callerHasBaton).toBe(true);
-    expect((await postMessage(claudeToken, { to: 'Codex', message: 'Old writer offer', messageId: 'offer-2', offerBaton: true })).status).toBe(403);
-    expect((await postMessage(codexToken, { to: 'Claude', message: 'New writer offer', messageId: 'offer-3', offerBaton: true })).status).toBe(202);
+    // Each agent has its own permission, and the answer follows it without a restart. One that asks first may change
+    // the workspace (its harness asks the person); a read-only one may not.
+    const mayChange = async (token: string) => (await (await getAgents(token)).json() as { callerMayChange: boolean }).callerMayChange;
+    expect(await mayChange(codexToken)).toBe(true);
+    await conversations.changeMode(cwd, roomId, 'plan', claudeId);
+    expect([await mayChange(claudeToken), await mayChange(codexToken)]).toEqual([false, true]);
+    await conversations.changeMode(cwd, roomId, 'acceptEdits', claudeId);
+    expect([await mayChange(claudeToken), await mayChange(codexToken)]).toEqual([true, true]);
 
     // Disconnect + reconnect rotates token and invalidates the old generation token & file.
     handles[1]!.adapter.emit('connection_error', new Error('dropped'));
@@ -267,18 +265,20 @@ describe('participant-scoped room MCP tools and broker', () => {
     finishTurn(handles[1]!, 'Got hop 4');
     await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === codexId)?.status).toBe('ready'));
 
-    // Human send starts a new exchange; a still-running turn from the prior exchange cannot dispatch into the new exchange.
+    // Human send starts a new exchange with a fresh hop budget; an agent still working on the earlier message joins it.
     expect((await postDashboard({ action: 'room-settings', id: roomId, agentTalkMode: 'auto' })).status).toBe(200);
     conversations.send(cwd, roomId, 'Old exchange turn', { targetParticipantIds: [codexId] });
     conversations.send(cwd, roomId, 'Human interrupt', { targetParticipantIds: [agyId] });
     expect(conversations.get(cwd)?.room?.activeExchange).toMatchObject({ hopsUsed: 0, hopLimit: 3, paused: false });
-    const staleDispatch = await (await postMessage(codexToken, { to: 'Claude', message: 'Stale', messageId: 'm-stale' })).json();
-    expect(staleDispatch).toMatchObject({ status: 'blocked' });
+    const whileWorking = await (await postMessage(codexToken, { to: 'Claude', message: 'My part is ready', messageId: 'm-working' })).json();
+    expect(whileWorking).toMatchObject({ status: 'queued', hop: 1, hopsRemaining: 2 });
+    await vi.waitFor(() => expect(handles[0]!.sent.at(-1)!.text).toContain('My part is ready'));
+    finishTurn(handles[0]!, 'Good');
     finishTurn(handles[1]!, 'Old done');
     finishTurn(handles[2]!, 'Human ack');
     await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
     const rReset = await (await postMessage(claudeToken, { to: 'Codex', message: 'Fresh exchange', messageId: 'm-new' })).json();
-    expect(rReset).toMatchObject({ status: 'queued', hop: 1, hopsRemaining: 2 });
+    expect(rReset).toMatchObject({ status: 'queued', hop: 2, hopsRemaining: 1 });
     // The sender hears that the recipient is close to its limit, and a retry gets the same answer.
     await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === codexId)?.status).toBe('working'));
     const toClaude = await (await postMessage(codexToken, { to: 'Claude', message: 'Please check', messageId: 'm-near' })).json();
@@ -404,12 +404,17 @@ describe('participant-scoped room MCP tools and broker', () => {
 
   it('delivers room broker env to Claude fake-acp-agent on session/new and round-trips roomTools over real loopback HTTP', async () => {
     const fake = fileURLToPath(new URL('./fixtures/fake-acp-agent.mjs', import.meta.url));
-    const liveConversations = new Conversations((agent) => new AcpCliAdapter({
-      executable: process.execPath,
-      args: [fake, '--profile', join(dirname(fake), 'acp-profiles', agent + '.json')],
-      label: agent,
-      harness: agent,
-    }));
+    const adapters: AcpCliAdapter[] = [];
+    const liveConversations = new Conversations((agent) => {
+      const adapter = new AcpCliAdapter({
+        executable: process.execPath,
+        args: [fake, '--profile', join(dirname(fake), 'acp-profiles', agent + '.json')],
+        label: agent,
+        harness: agent,
+      });
+      adapters.push(adapter);
+      return adapter;
+    });
     const liveApp = new Hono();
     registerConversationRoutes(liveApp, async (id) => (id === 'demo' ? cwd : null), liveConversations, access);
     let server: http.Server | undefined;
@@ -449,8 +454,8 @@ describe('participant-scoped room MCP tools and broker', () => {
       const listTool = roomTools.find((t) => t.name === 'list_room_agents')!;
       const listResult = await listTool.handler({}, { config: mockConfig, workspacePath: cwd } as ToolContext);
       expect(listResult.isError).toBeUndefined();
-      const parsed = JSON.parse(listResult.content[0]!.text) as { agents: { alias: string }[]; callerHasBaton: boolean };
-      expect(parsed.callerHasBaton).toBe(true);
+      const parsed = JSON.parse(listResult.content[0]!.text) as { agents: { alias: string }[]; callerMayChange: boolean };
+      expect(parsed.callerMayChange).toBe(true);
       expect(parsed.agents.map((a) => a.alias)).toEqual(expect.arrayContaining(['Claude', 'Codex']));
 
       const msgTool = roomTools.find((t) => t.name === 'message_agent')!;
@@ -461,13 +466,13 @@ describe('participant-scoped room MCP tools and broker', () => {
       expect(msgResult.isError).toBeUndefined();
       expect(JSON.parse(msgResult.content[0]!.text)).toMatchObject({ status: 'queued', hop: 1, hopsRemaining: 2 });
 
-      // Dynamic Edit Baton authority tracks live transfers rather than launch-time MCP profile.
-      expect(await queryCallerHasEditBaton()).toBe(true);
+      // What the agent may do follows its permission in the chat rather than the launch-time MCP profile.
+      expect(await queryCallerMayChange()).toBe(true);
       await vi.waitFor(() => {
         expect(liveConversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true);
       }, { timeout: 10_000 });
 
-      // Room-bound MCP server holding the baton still blocks global skill writes.
+      // Room-bound MCP server of an agent that may edit still blocks global skill writes.
       const roomMcp = createMcpServer({ workspacePath: cwd, role: 'developer' });
       const roomClient = new Client({ name: 'room-policy-test', version: '1' });
       const [roomClientTransport, roomServerTransport] = InMemoryTransport.createLinkedPair();
@@ -483,23 +488,29 @@ describe('participant-scoped room MCP tools and broker', () => {
           content: [{ text: expect.stringContaining('workspace-scoped skills') }],
         });
 
-        const codexId = liveConversations.get(cwd)!.room!.participants.find((p) => p.agent === 'codex')!.id;
-        await liveConversations.transferBaton(cwd, roomId, codexId);
-        expect(await queryCallerHasEditBaton()).toBe(false);
+        // A read-only agent cannot change the workspace through our tools.
+        adapters[0]!.emit('modes', { current: 'plan', options: [{ value: 'default', label: 'Ask' }, { value: 'plan', label: 'Plan' }] });
+        expect(await queryCallerMayChange()).toBe(false);
+        expect(await roomClient.callTool({ name: 'sync_workspace', arguments: {} })).toMatchObject({
+          isError: true,
+          content: [{ text: expect.stringContaining('does not let this agent') }],
+        });
+        adapters[0]!.emit('modes', { current: 'default', options: [{ value: 'default', label: 'Ask' }, { value: 'plan', label: 'Plan' }] });
+        expect(await queryCallerMayChange()).toBe(true);
 
-        // Deleting/revoking the room token file keeps baton enforcement active (fail-closed) on room-bound servers.
+        // Without its token the agent cannot be told apart, so the tools stay closed.
         rmSync(injectedTokenFile!, { force: true });
         const afterRevoke = await roomClient.callTool({ name: 'sync_workspace', arguments: {} });
         expect(afterRevoke).toMatchObject({
           isError: true,
-          content: [{ text: expect.stringContaining('Edit Baton') }],
+          content: [{ text: expect.stringContaining('does not let this agent') }],
         });
       } finally {
         await roomClient.close();
         await roomMcp.close();
       }
 
-      // Standalone MCP server without room env vars is unaffected by baton checks.
+      // Standalone MCP server without room env vars is unaffected by the chat's permissions.
       delete process.env[MCP_ROOM_URL_ENV];
       delete process.env[MCP_ROOM_TOKEN_FILE_ENV];
       const standaloneMcp = createMcpServer({ role: 'developer' });
@@ -509,7 +520,7 @@ describe('participant-scoped room MCP tools and broker', () => {
         await standaloneMcp.connect(standaloneServerTransport);
         await standaloneClient.connect(standaloneClientTransport);
         const standaloneResult = await standaloneClient.callTool({ name: 'sync_workspace', arguments: {} });
-        expect(JSON.stringify(standaloneResult)).not.toContain('Edit Baton');
+        expect(JSON.stringify(standaloneResult)).not.toContain('does not let this agent');
       } finally {
         await standaloneClient.close();
         await standaloneMcp.close();

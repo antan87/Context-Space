@@ -3,14 +3,14 @@ import { join } from 'node:path';
 import { CHAT_HARNESSES, type ConversationAgent } from './acp/catalogue.js';
 import { FILES_END, FILES_START, conversationFilePath } from './conversation-files.js';
 export { parseMentionTargets } from './conversation-mentions.js';
-import { isEditingMode } from './conversation-types.js';
+import { agentAccess } from './conversation-types.js';
 import { limitAttention, newestLimits, shortLimitName } from './usage-limits.js';
 import type {
+  AgentAccess,
   ConversationEntry,
   ConversationLimits,
   ConversationRoomSnapshot,
   RoomAgentRole,
-  RoomBatonEnforcement,
   RoomEntryMeta,
   RoomParticipantSnapshot,
 } from './conversation-types.js';
@@ -241,6 +241,18 @@ function roleInstruction(role: RoomAgentRole): string | null {
   }
 }
 
+const MAX_ROSTER_FILES = 5;
+
+const ACCESS_WORDS: Record<AgentAccess, string> = {
+  edits: 'can edit',
+  asks: 'asks before editing',
+  'read-only': 'read-only',
+};
+
+/** Several agents may edit one folder at once. Nothing locks a file, so they are told how to stay out of each other's way. */
+const BUILD_TOGETHER_NOTE = 'You share one folder and can work at the same time. Split the work: say which part you take and which part is for another agent, then keep to your part. '
+  + 'Read a file again right before you change it, and never undo another agent\'s changes. A message reaches a working agent when its answer ends, so do not wait for a reply.';
+
 function memoryBucket(tokens: number | null | undefined, size: number | null | undefined): number | null {
   if (typeof tokens !== 'number' || !Number.isFinite(tokens) || typeof size !== 'number' || !Number.isFinite(size) || size <= 0) {
     return null;
@@ -249,18 +261,19 @@ function memoryBucket(tokens: number | null | undefined, size: number | null | u
 }
 
 /**
- * Build a concise `<contextspace-room-roster>` note when room composition, baton ownership,
+ * Build a concise `<contextspace-room-roster>` note when room composition, who may edit, changed files,
  * model/effort/role, contextScope, memory bucket, agentTalkMode, or 10%-bucketed limits have changed since `previousDigest`.
  */
 export function buildRoomRosterNote(
-  room: Pick<ConversationRoomSnapshot, 'participants' | 'writerParticipantId' | 'agentTalkMode'>,
+  room: Pick<ConversationRoomSnapshot, 'participants' | 'agentTalkMode'>,
   recipientId: string,
   previousDigest: string | null | undefined,
 ): { note: string | null; digest: string } {
   const recipient = room.participants.find((participant) => participant.id === recipientId);
+  const changedByOther = (participant: RoomParticipantSnapshot) =>
+    participant.id === recipientId ? [] : (participant.changedFiles ?? []).slice(-MAX_ROSTER_FILES);
   const digestPayload = {
     recipientRole: recipient?.role ?? 'ordinary',
-    writerParticipantId: room.writerParticipantId,
     agentTalkMode: room.agentTalkMode,
     participants: room.participants.map((participant) => ({
       id: participant.id,
@@ -271,8 +284,8 @@ export function buildRoomRosterNote(
       role: participant.role,
       contextScope: participant.contextScope,
       status: participant.status,
-      hasBaton: participant.hasBaton,
-      batonEnforcement: participant.batonEnforcement,
+      access: agentAccess(participant.mode),
+      changed: changedByOther(participant),
       memoryBucket: memoryBucket(participant.memoryTokens, participant.memorySize),
       limits: coarseLimitsForDigest(participant.limits, participant.limitsReported),
     })),
@@ -280,10 +293,12 @@ export function buildRoomRosterNote(
   const digest = createHash('sha256').update(JSON.stringify(digestPayload)).digest('hex').slice(0, 16);
   if (digest === previousDigest) return { note: null, digest };
 
-  const writer = room.participants.find((participant) => participant.id === room.writerParticipantId);
-  const writerLine = writer
-    ? `Edit Baton: ${escapeEnvelopeTags(writer.alias)} (${writer.batonEnforcement === 'asks-first' ? 'asks first' : 'enforced'})`
-    : 'Edit Baton: unassigned (read-only until assigned)';
+  const present = room.participants.filter((participant) => participant.status !== 'ended');
+  const editors = present.filter((participant) => agentAccess(participant.mode) === 'edits');
+  const editorsLine = editors.length
+    ? `Can edit files: ${editors.map((participant) => `@${escapeEnvelopeTags(participant.alias)}`).join(', ')}`
+    : 'Every agent here asks the person before it edits a file.';
+  const buildsTogether = present.filter((participant) => agentAccess(participant.mode) !== 'read-only').length > 1;
 
   const memberLines = room.participants.map((participant) => {
     const bits: string[] = [`id:${participant.id}`, participant.agentName];
@@ -296,20 +311,23 @@ export function buildRoomRosterNote(
     const roleLabel = formatRoleLabel(participant.role);
     if (roleLabel) bits.push(roleLabel);
     bits.push(`scope:${participant.contextScope}`);
-    bits.push(participant.hasBaton ? `access:writer (${participant.batonEnforcement === 'asks-first' ? 'asks first' : 'enforced'})` : 'access:read-only');
+    bits.push(`access:${ACCESS_WORDS[agentAccess(participant.mode)]}`);
     const mem = memoryBucket(participant.memoryTokens, participant.memorySize);
     if (mem !== null) bits.push(`memory:~${mem}%`);
     bits.push(participant.status);
     bits.push(formatCoarseLimits(participant.limits, participant.limitsReported));
+    const changed = changedByOther(participant);
+    if (changed.length) bits.push(`changed: ${changed.join(', ')}`);
     const selfMarker = participant.id === recipientId ? ' (you)' : '';
     return `- @${escapeEnvelopeTags(participant.alias)}${selfMarker}: ${escapeEnvelopeTags(bits.join(' · '))}`;
   });
 
   const lines = [
     ROOM_ROSTER_START,
-    'Added by ContextSpace: current room roster and Edit Baton state.',
+    'Added by ContextSpace: the agents in this room and who may edit files.',
     ...memberLines,
-    writerLine,
+    editorsLine,
+    ...(buildsTogether ? [BUILD_TOGETHER_NOTE] : []),
     `Agent-to-agent mode: ${room.agentTalkMode}`,
     ...(room.agentTalkMode !== 'off'
       ? ['To talk to another agent in this room, call the `message_agent` MCP tool (use `list_room_agents` to check live status).']
@@ -321,11 +339,8 @@ export function buildRoomRosterNote(
   return { note: lines.join('\n'), digest };
 }
 
-export function batonEnforcementFor(agent: ConversationAgent): RoomBatonEnforcement {
-  return agent === 'antigravity' ? 'asks-first' : 'enforced';
-}
-
-export function nonWriterModeId(agent: ConversationAgent, availableModes?: readonly { value: string }[]): string | undefined {
+/** The mode in which this agent asks before it edits, if it offers one. */
+export function askingModeId(agent: ConversationAgent, availableModes?: readonly { value: string }[]): string | undefined {
   const preferred = CHAT_HARNESSES[agent].editMode?.from;
   if (!availableModes) return preferred;
   if (preferred && availableModes.some((mode) => mode.value === preferred)) return preferred;
@@ -335,13 +350,9 @@ export function nonWriterModeId(agent: ConversationAgent, availableModes?: reado
   return undefined;
 }
 
-export function writerModeId(agent: ConversationAgent, availableModes?: readonly { value: string }[]): string | undefined {
+/** The mode in which this agent edits workspace files without asking, if it offers one. Never full access. */
+export function editingModeId(agent: ConversationAgent, availableModes?: readonly { value: string }[]): string | undefined {
   const preferred = CHAT_HARNESSES[agent].editMode?.to;
   if (!availableModes) return preferred;
   return preferred && availableModes.some((mode) => mode.value === preferred) ? preferred : undefined;
-}
-
-export function isWritableMode(agent: ConversationAgent, modeId: string): boolean {
-  if (CHAT_HARNESSES[agent].editMode?.from === modeId) return false;
-  return isEditingMode(modeId);
 }

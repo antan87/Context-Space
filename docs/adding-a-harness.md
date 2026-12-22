@@ -67,6 +67,8 @@ writes is the `outputFile` you declared. Tools that read `AGENTS.md` need nothin
 ## 5. Icon (optional)
 
 Add the logo to `gui/src/components/icons/HarnessIcon.tsx`; without one the tool gets the generic terminal icon.
+In the chat the logo stands on a tile (`gui/src/features/chat/AgentSign.tsx`). A tool with a one-colour logo gets a tile colour of
+its own in `agentLook.ts` and `tokens.css`, so that two tools never look alike; without one the tile is plain.
 A short display name goes in `gui/src/components/icons/harnessNames.ts`; without one the GUI uses the registry
 name (minus a trailing "(binary)") wherever the component has the `/api/harnesses` data.
 

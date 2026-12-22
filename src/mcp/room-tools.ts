@@ -19,7 +19,6 @@ const messageAgentSchema = z.object({
   to: z.string().trim().min(1).max(120).describe('Recipient agent alias (e.g. "Codex"), participant ID, or "all".'),
   message: z.string().trim().min(1).max(100_000).describe('Message to deliver to the target agent(s).'),
   messageId: z.string().regex(/^[\w-]{1,128}$/).describe('Unique idempotency key for this message (retrying with the same ID returns the cached result).'),
-  offerBaton: z.boolean().optional().describe('Set true only if you currently hold the Edit Baton and want to offer it.'),
 }).strict();
 
 function parseLoopbackBrokerUrl(raw: string | undefined): string | null {
@@ -118,11 +117,11 @@ export function hasRoomBrokerConfig(): boolean {
   return roomConfig() !== null;
 }
 
-/** Fail-closed dynamic Edit Baton check for non-review MCP tools in multi-agent rooms. */
-export async function queryCallerHasEditBaton(): Promise<boolean> {
+/** Whether the person lets this agent change the workspace right now. No answer counts as no. */
+export async function queryCallerMayChange(): Promise<boolean> {
   const result = await roomBrokerFetch('/agents', { method: 'GET' });
   if (!result.ok || !result.parsed || typeof result.parsed !== 'object') return false;
-  return (result.parsed as { callerHasBaton?: unknown }).callerHasBaton === true;
+  return (result.parsed as { callerMayChange?: unknown }).callerMayChange === true;
 }
 
 async function callRoomBroker(
@@ -139,7 +138,7 @@ async function callRoomBroker(
 export const roomTools: NexusFlowTool[] = [
   {
     name: 'list_room_agents',
-    description: 'List active and departed agents in this multi-agent conversation room, including caller identity, dynamic Edit Baton ownership, model/effort, memory, coarse account limits, and active hop budget.',
+    description: 'List active and departed agents in this multi-agent conversation room, including caller identity, who may edit files (access), model/effort, memory, coarse account limits, and active hop budget.',
     enabled: () => roomConfig() !== null,
     annotations: {
       title: 'List room agents',
@@ -163,7 +162,7 @@ export const roomTools: NexusFlowTool[] = [
   },
   {
     name: 'message_agent',
-    description: 'Send a direct message to another agent in this conversation room (or "all"). Sender identity is derived from your session token. Returns immediately once queued, awaiting approval, paused at the hop cap, or blocked. A limitNote in the result means a recipient is close to its account limit or has reached it: consider waiting for the reset or asking another agent.',
+    description: 'Send a direct message to another agent in this conversation room (or "all"). Sender identity is derived from your session token. Returns immediately once queued, awaiting approval, paused at the hop cap, or blocked. A limitNote in the result means a recipient is close to its account limit or has reached it: consider waiting for the reset or asking another agent. To split work, name the part the other agent takes and the part you keep. An agent that is working gets the message when its answer ends.',
     enabled: () => roomConfig() !== null,
     annotations: {
       title: 'Message another agent in the room',

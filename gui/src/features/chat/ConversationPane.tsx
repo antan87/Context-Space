@@ -3,6 +3,7 @@ import { ArrowDown, ArrowRight, ArrowUp, BookOpen, Clock, Columns2, Ellipsis, Li
 
 import { parseMentionTargets } from '../../../../src/agent/conversation-mentions.js';
 import {
+  agentAccess,
   FULL_ACCESS_MODES,
   isWaitingForPerson,
   joinFiles,
@@ -11,15 +12,12 @@ import {
   type ConversationFile,
   type ConversationModel,
   type ConversationQueued,
-  type RoomAgentRole,
   type RoomAgentTalkMode,
-  type RoomContextScope,
   type RoomParticipantSnapshot,
   type RoomTurnMode,
 } from '../../../../src/agent/conversation-types.js';
 import { ChatMarkdown, type MarkdownDocumentLinks } from '../../components/ChatMarkdown.js';
 import { DraftRecovery } from '../../components/DraftRecovery.js';
-import { HarnessIcon } from '../../components/icons/HarnessIcon.js';
 import {
   Button, Card, Composer, IconButton, Menu, MenuItem, MenuPopup, MenuTrigger,
   Popover, PopoverPopup, PopoverTrigger, Select, SelectItem, SelectPopup, SelectTrigger, SelectValue,
@@ -34,7 +32,9 @@ import { useWhereAreWe } from '../progress/useWhereAreWe.js';
 import { ConversationActionError, postConversationAction } from './conversationAction.js';
 import { toPromptText } from '../terminal/promptFill.js';
 import { useOpenFileReference } from '../workspace-shell/useOpenFileReference.js';
-import { ActiveAgentRings } from './ActiveAgentRings.js';
+import { AgentPills } from './AgentPills.js';
+import { AgentSign } from './AgentSign.js';
+import { agentLook, canChooseMode, chosenMode, modeLabel } from './agentLook.js';
 import { MessageHandoffIcons, PendingHopsBar } from './AgentMessageHandoffs.js';
 import { closeCodeWindow, invalidateReferenceIntent, isCodeWindowOpen, pullRequestRequests, type PullRequestOpenRequest } from '../workspace-shell/openRequests.js';
 import { isArchivedWorkspace } from '../../app/workspaceList.js';
@@ -52,7 +52,8 @@ import { ConversationPermissionCard } from './ConversationPermissionCard.js';
 import { ModeOption } from './ModeOption.js';
 import { ConversationQuestionCard, type QuestionAnswerContent, type QuestionAnswerResult } from './ConversationQuestionCard.js';
 import { ConversationSignInCard } from './ConversationSignInCard.js';
-import { HARNESS_DRAG_TYPE, HarnessStackLauncher } from './HarnessStackLauncher.js';
+import { AddAgentButton, EmptyRoomLauncher, HARNESS_DRAG_TYPE } from './AddAgent.js';
+import type { JoinOptions } from './HarnessPopout.js';
 import { McpServers } from './McpServers.js';
 import { MemoryLimitsPopover } from './MemoryLimitsPopover.js';
 import { SubagentHelpersBar, SubagentTraceDialog } from './SubagentHelpersBar.js';
@@ -108,13 +109,6 @@ function CommandList({ commands }: { commands: ConversationCommand[] | null }) {
       </PopoverPopup>
     </Popover>
   );
-}
-
-function harnessAccent(harness: string): { border: string; badge: string } {
-  if (harness === 'claude') return { border: 'border-l-sunset-coral', badge: 'bg-sunset-coral/15 text-sunset-coral' };
-  if (harness === 'codex') return { border: 'border-l-foreground/70', badge: 'bg-foreground text-background' };
-  if (harness === 'antigravity') return { border: 'border-l-primary', badge: 'bg-primary/15 text-primary' };
-  return { border: 'border-l-state-ai', badge: 'bg-state-ai/15 text-state-ai' };
 }
 
 const EMPTY_ASKED: ReadonlySet<string> = new Set();
@@ -246,8 +240,6 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
     commands: snapshot.commands,
     mcpProblems: snapshot.mcpProblems,
     resume: snapshot.resume,
-    hasBaton: true,
-    batonEnforcement: snapshot.agent === 'antigravity' ? 'asks-first' : 'enforced',
   }] : []);
   const openLauncherAgentId = launcherState.id === snapshotId ? launcherState.agentId : null;
   const setOpenLauncherAgentId = (agentId: string | null) => setLauncherState({ id: snapshotId, agentId });
@@ -269,10 +261,6 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
     : null;
   const focusedParticipantId = pendingFocusId ?? room?.focusedParticipantId ?? participants[0]?.id ?? null;
   const focusedParticipant = participants.find((p) => p.id === focusedParticipantId) ?? participants[0];
-  const writerParticipantId = room ? room.writerParticipantId : (participants[0]?.id ?? null);
-  const focusedIsWriter = focusedParticipant
-    ? (room ? (writerParticipantId === focusedParticipant.id || focusedParticipant.hasBaton) : true)
-    : false;
   const activeLiveParticipants = participants.filter((p) => p.status !== 'ended');
   const turnOrderIds = room?.turnOrder ?? [];
   const turnOrderRank = new Map(turnOrderIds.map((id, idx) => [id, idx]));
@@ -789,22 +777,30 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
     }
   }
 
-  async function changeParticipantConfig(action: 'model' | 'effort' | 'mode', participantId: string, value: string) {
-    if (connection !== 'open' || configPendingRef.current.has(participantId)) return;
+  async function changeParticipantConfig(action: 'model' | 'effort' | 'mode', participantId: string, value: string): Promise<boolean> {
+    if (connection !== 'open' || configPendingRef.current.has(participantId)) return false;
     configPendingRef.current.add(participantId);
     setConfigPendingIds(new Set(configPendingRef.current));
     setError('');
     try {
-      // Choosing an editing mode is the user's say on who edits: the agent takes the Edit Baton over if it has to.
-      await postAction({ action, participantId, value, ...(action === 'mode' ? { passBaton: true } : {}) });
+      await postAction({ action, participantId, value });
+      return true;
     } catch (reason) {
       if (!(reason instanceof ConversationActionError && reason.reported)) {
         setError(reason instanceof Error ? reason.message : 'The app could not reach the conversation.');
       }
+      return false;
     } finally {
       configPendingRef.current.delete(participantId);
       setConfigPendingIds(new Set(configPendingRef.current));
     }
+  }
+
+  /** On an edit request: the agent stops asking from its next answer on. Left out when it already does, or cannot be set to. */
+  function letEditFor(owner: RoomParticipantSnapshot | undefined): (() => Promise<boolean>) | undefined {
+    const value = owner?.accessModes?.edits;
+    if (!owner || !value || owner.nextMode || agentAccess(owner.mode) !== 'asks') return undefined;
+    return () => changeParticipantConfig('mode', owner.id, value);
   }
 
   async function switchTurn(body: {
@@ -843,14 +839,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
     });
   }
 
-  function handleJoin(options: {
-    agent: string;
-    contextScope: RoomContextScope;
-    role: RoomAgentRole;
-    model?: string;
-    effort?: string;
-    firstMessage?: string;
-  }) {
+  function handleJoin(options: JoinOptions) {
     return act({ action: 'join', ...options }, (result) => {
       const joinedId = typeof result?.participantId === 'string' ? result.participantId : null;
       if (joinedId) {
@@ -1045,59 +1034,51 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
         setOpenLauncherAgentId(dropped);
       }}
       className={`flex h-full min-h-0 min-w-0 flex-col bg-card ${dropHover ? 'ring-2 ring-inset ring-primary' : ''}`}>
-      <header className="shrink-0 border-b border-border px-4 py-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="min-w-0 truncate text-base font-semibold">
+      <header className="@container shrink-0 border-b border-border px-4 py-2.5">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+          <h2 className="min-w-0 flex-1 truncate text-base font-semibold">
             {selecting ? 'New conversation' : title}
           </h2>
-          <div className="flex shrink-0 items-center gap-1.5">
-            {snapshot && !selecting && participants.length > 0 && (
-              <ActiveAgentRings
-                participants={participants}
-                focusedParticipantId={focusedParticipantId}
-                writerParticipantId={writerParticipantId}
-                reservedParticipantIds={reservedSeqIds}
-                disabled={connection !== 'open' || pending}
-                onFocus={(participantId) => focusParticipant(participantId)}
-                onAct={(body) => {
-                  if (
-                    (body.action === 'model' || body.action === 'effort' || body.action === 'mode')
-                    && typeof body.participantId === 'string'
-                    && typeof body.value === 'string'
-                  ) {
-                    void changeParticipantConfig(body.action, body.participantId, body.value);
-                    return;
-                  }
-                  void act(body);
-                }}
-                onCompact={(participantId, invocation) => {
-                  if (reservedSeqIds.has(participantId)) return;
-                  follow.current = true;
-                  void act({ action: 'send', text: invocation, targetParticipantIds: [participantId] });
-                }}
-                onReconnect={(participant) => void act({ action: 'join', agent: participant.agent, reconnectParticipantId: participant.id })}
-                onRemove={(participantId) => void act({ action: 'remove', participantId })}
-              />
-            )}
-            <Menu>
-              <MenuTrigger render={<IconButton label="Conversation options" icon={<Ellipsis />} />} />
-              <MenuPopup align="end">
-                {snapshot && !selecting && !roomEnded && (
-                  <MenuItem disabled={pending || (room ? !hasLiveParticipant || roomTurnRunning : !canSend)} onClick={chooseAgain}>
-                    New conversation
-                  </MenuItem>
-                )}
-                <MenuItem onClick={onTerminal}><Terminal className="size-4" /> Open terminal</MenuItem>
-              </MenuPopup>
-            </Menu>
-          </div>
+          {snapshot && !selecting && participants.length > 0 && (
+            <AgentPills
+              className="order-last w-full @min-[600px]:order-none @min-[600px]:w-auto @min-[600px]:max-w-2/3 @min-[600px]:justify-end"
+              participants={participants}
+              focusedParticipantId={focusedParticipantId}
+              reservedParticipantIds={reservedSeqIds}
+              disabled={connection !== 'open' || pending}
+              onFocus={(participantId) => focusParticipant(participantId)}
+              onAct={(body) => {
+                if (
+                  (body.action === 'model' || body.action === 'effort' || body.action === 'mode')
+                  && typeof body.participantId === 'string'
+                  && typeof body.value === 'string'
+                ) {
+                  void changeParticipantConfig(body.action, body.participantId, body.value);
+                  return;
+                }
+                void act(body);
+              }}
+              onCompact={(participantId, invocation) => {
+                if (reservedSeqIds.has(participantId)) return;
+                follow.current = true;
+                void act({ action: 'send', text: invocation, targetParticipantIds: [participantId] });
+              }}
+              onReconnect={(participant) => void act({ action: 'join', agent: participant.agent, reconnectParticipantId: participant.id })}
+              onRemove={(participantId) => void act({ action: 'remove', participantId })}
+            />
+          )}
+          <Menu>
+            <MenuTrigger render={<IconButton label="Conversation options" icon={<Ellipsis />} />} />
+            <MenuPopup align="end">
+              {snapshot && !selecting && !roomEnded && (
+                <MenuItem disabled={pending || (room ? !hasLiveParticipant || roomTurnRunning : !canSend)} onClick={chooseAgain}>
+                  New conversation
+                </MenuItem>
+              )}
+              <MenuItem onClick={onTerminal}><Terminal className="size-4" /> Open terminal</MenuItem>
+            </MenuPopup>
+          </Menu>
         </div>
-        {snapshot && !selecting && (
-          <p data-testid="conversation-agent" className="flex items-center gap-1.5 text-xs font-medium text-state-ai">
-            <HarnessIcon harness={snapshot.agent} className="size-3.5 shrink-0" />
-            {participants.length > 1 ? `${participants.length} agents · ${name}` : name}
-          </p>
-        )}
         <div data-testid="conversation-location" className="mt-1 break-words text-xs text-muted-foreground">
           {repos?.length ? repos.map((repo) => (
             <p key={repo.path} title={repo.path}>
@@ -1159,7 +1140,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                       setPicker(undefined);
                       follow.current = true;
                     })}>
-                    <HarnessIcon harness={id} className="size-4 shrink-0" />
+                    <AgentSign agent={id} size="lg" />
                     <span className="min-w-0 flex-1">
                       <span className="block font-semibold">{name}</span>
                       <span id={`${agentDetailsId}-${id}`} className="block whitespace-normal text-xs font-normal text-muted-foreground">
@@ -1264,7 +1245,8 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                   <Fragment key={entry.requestId}>
                     <ConversationPermissionCard entry={entry} agent={ownerAgent} name={ownerLabel}
                       disabled={connection !== 'open' || !canAnswerEntry}
-                      onAnswer={(decision) => answerPermission(entry.requestId, decision)} />
+                      onAnswer={(decision) => answerPermission(entry.requestId, decision)}
+                      onLetEdit={letEditFor(entryOwner)} />
                     {helperNode}
                   </Fragment>
                 );
@@ -1290,7 +1272,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                       <Fragment key={index}>
                         <div className={`${needsSurface()} px-3 py-2 text-xs text-muted-foreground ${isNew(index) ? 'motion-safe:animate-rise' : ''}`}>
                           <div className="flex items-start gap-2">
-                            <HarnessIcon harness={ownerAgent} className="mt-0.5 size-3.5 shrink-0 text-foreground" />
+                            <AgentSign agent={ownerAgent} />
                             <p className="min-w-0 break-words">{entry.text}</p>
                           </div>
                         </div>
@@ -1306,7 +1288,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                   );
                 }
                 const isMultiAgentReply = entry.kind === 'agent' && isMultiAgentChat;
-                const accent = isMultiAgentReply ? harnessAccent(ownerAgent) : null;
+                const stripe = isMultiAgentReply ? agentLook(ownerAgent).stripe : null;
                 const ownerModelLabel = meta?.authorModelLabel ?? null;
                 const articleContent = (
                   <>
@@ -1322,13 +1304,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                     ) : (
                       <div className={isMultiAgentReply ? 'mb-2 flex items-center gap-2 border-b border-border/60 pb-1.5 text-xs' : 'mb-1 flex items-center gap-1.5 text-xs'}>
                         <p className={isMultiAgentReply ? 'flex min-w-0 items-center gap-2 font-semibold text-foreground' : 'flex min-w-0 items-center gap-1.5 font-semibold'}>
-                          {isMultiAgentReply && accent ? (
-                            <span className={`inline-flex size-5 shrink-0 items-center justify-center rounded-md ${accent.badge}`}>
-                              <HarnessIcon harness={ownerAgent} className="size-3.5 shrink-0" />
-                            </span>
-                          ) : (
-                            <HarnessIcon harness={ownerAgent} className="size-3.5 shrink-0" />
-                          )}
+                          <AgentSign agent={ownerAgent} size={isMultiAgentReply ? 'md' : 'sm'} />
                           <span className="truncate">{ownerLabel}</span>
                         </p>
                         {isMultiAgentReply && ownerModelLabel && !ownerLeft && (
@@ -1343,7 +1319,6 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                             authorParticipantId={meta?.participantId}
                             authorLabel={ownerLabel}
                             participants={participants}
-                            writerParticipantId={writerParticipantId}
                             primaryParticipantId={participants[0]?.id ?? null}
                             disabled={connection !== 'open' || pending}
                             onPrefillReview={(peerId, peerAlias, author) => {
@@ -1351,7 +1326,6 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                               if (peerId !== focusedParticipantId) focusParticipant(peerId);
                               fillPrompt(`@${peerAlias} Review ${author}'s response above.`);
                             }}
-                            onPassBaton={(participantId) => void act({ action: 'baton', participantId })}
                             onDismiss={(participantId) => void act({ action: 'remove', participantId })}
                           />
                         )}
@@ -1365,10 +1339,10 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                 );
                 return (
                   <Fragment key={index}>
-                    {isMultiAgentReply && accent ? (
+                    {stripe ? (
                       <Card
                         render={<article aria-label={ownerLabel} />}
-                        className={`group rounded-card border-l-3 ${accent.border} px-3.5 py-2.5 shadow-none ${isNew(index) ? 'motion-safe:animate-rise' : ''}`}
+                        className={`group rounded-card border-l-3 ${stripe} px-3.5 py-2.5 shadow-none ${isNew(index) ? 'motion-safe:animate-rise' : ''}`}
                       >
                         {articleContent}
                       </Card>
@@ -1387,10 +1361,9 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
               {isEmptyParticipants && (
                 <div className="space-y-2 py-6 text-center">
                   <p role="status" className="text-sm text-muted-foreground">No agents in this room. Bring one in to keep going.</p>
-                  <HarnessStackLauncher
+                  <EmptyRoomLauncher
                     agents={agents.data ?? []}
                     entryCount={snapshot?.entries.length ?? 0}
-                    isEmptyRoom
                     openAgentId={openLauncherAgentId}
                     knownConfigByAgent={knownConfigByAgent}
                     disabled={connection !== 'open' || pending}
@@ -1529,7 +1502,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                     {activeSeqParticipant && (
                       <span className="inline-flex items-center gap-1 text-muted-foreground">
                         <span>Turn:</span>
-                        <HarnessIcon harness={activeSeqParticipant.agent} className="size-3 shrink-0" />
+                        <AgentSign agent={activeSeqParticipant.agent} />
                         <span className="font-semibold text-foreground">{activeSeqParticipant.alias}</span>
                       </span>
                     )}
@@ -1550,7 +1523,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                           expectedActiveTurnId: turnSequence.activeTurnId,
                         })}
                       >
-                        <HarnessIcon harness={peer.agent} className="size-3 shrink-0" />
+                        <AgentSign agent={peer.agent} />
                         <span>{peer.alias}</span>
                       </Button>
                     ))}
@@ -1587,7 +1560,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                               : 'border-border bg-card text-muted-foreground hover:text-foreground'
                           }`}
                         >
-                          <HarnessIcon harness={participant.agent} className="size-3 shrink-0" />
+                          <AgentSign agent={participant.agent} />
                           <span>@{participant.alias}</span>
                         </button>
                       );
@@ -1630,7 +1603,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                                   className="h-6 px-2 text-xs font-medium text-muted-foreground shadow-none hover:text-foreground"
                                 >
                                   <span>1st:</span>
-                                  <HarnessIcon harness={orderedLiveParticipants[0]!.agent} className="size-3 shrink-0" />
+                                  <AgentSign agent={orderedLiveParticipants[0]!.agent} />
                                   <span>{orderedLiveParticipants[0]!.alias}</span>
                                 </Button>
                               }
@@ -1650,7 +1623,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                                   return (
                                     <li key={participant.id} className="flex items-center gap-1.5 text-xs">
                                       <span className="w-4 shrink-0 text-right tabular-nums text-muted-foreground">{idx + 1}</span>
-                                      <HarnessIcon harness={participant.agent} className="size-3.5 shrink-0" />
+                                      <AgentSign agent={participant.agent} />
                                       <span className="min-w-0 flex-1 truncate font-medium text-foreground">{participant.alias}</span>
                                       {idx > 0 && (
                                         <Button
@@ -1708,16 +1681,21 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                     <div className="mr-auto flex min-w-0 max-w-full flex-wrap items-center gap-1">
                       <AttachButton disabled={!canAttach || isEmptyParticipants} onFiles={attach} />
                       {!isEmptyParticipants && (
-                        <HarnessStackLauncher
+                        <AddAgentButton
                           agents={agents.data ?? []}
+                          participants={participants}
                           entryCount={snapshot.entries.length}
-                          isEmptyRoom={false}
                           openAgentId={openLauncherAgentId}
                           knownConfigByAgent={knownConfigByAgent}
                           disabled={connection !== 'open' || pending}
                           onOpenChange={setOpenLauncherAgentId}
                           onJoin={handleJoin}
                         />
+                      )}
+                      {focusedParticipant && participants.length > 1 && (
+                        <span title={`Settings of ${focusedLabel}`} className="ml-0.5 inline-flex border-l border-border pl-2">
+                          <AgentSign agent={focusedParticipant.agent} />
+                        </span>
                       )}
                       {focusedParticipant?.status === 'starting' && !focusedParticipant.model && (
                         <span className="px-2 text-xs text-muted-foreground">Starting {focusedLabel}…</span>
@@ -1749,22 +1727,21 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                       )}
                       {focusedParticipant?.mode && (
                         <Select
-                          value={focusedParticipant.mode.current}
-                          disabled={!focusedReady || focusedConfigPending || connection !== 'open' || pending}
+                          value={chosenMode(focusedParticipant)}
+                          disabled={!canChooseMode(focusedParticipant.status) || focusedConfigPending || connection !== 'open' || pending}
                           onValueChange={(value) => {
                             if (value !== null) void changeParticipantConfig('mode', focusedParticipant.id, value);
                           }}
                         >
                           <SelectTrigger aria-label={`What ${focusedLabel} may do without asking`} title="Mode: what the agent may do without asking you"
                             variant="ghost" size="sm"
-                            className={`min-w-0 text-xs sm:text-xs ${FULL_ACCESS_MODES.has(focusedParticipant.mode.current) ? 'text-destructive' : 'text-muted-foreground'}`}>
-                            <SelectValue>{focusedParticipant.mode.options.find((item) => item.value === focusedParticipant.mode?.current)?.label ?? focusedParticipant.mode.current}</SelectValue>
+                            className={`min-w-0 text-xs sm:text-xs ${FULL_ACCESS_MODES.has(chosenMode(focusedParticipant) ?? '') ? 'text-destructive' : 'text-muted-foreground'}`}>
+                            <SelectValue>{modeLabel(focusedParticipant.mode, chosenMode(focusedParticipant))}{focusedParticipant.nextMode ? ' (next answer)' : ''}</SelectValue>
                           </SelectTrigger>
                           <SelectPopup side="top" alignItemWithTrigger={false}>
                             {focusedParticipant.mode.options.map(({ value, label }) => (
                               <SelectItem key={value} value={value}>
-                                <ModeOption value={value} label={label} isWriter={focusedIsWriter}
-                                  writerAlias={participants.find((item) => item.id === writerParticipantId)?.alias} />
+                                <ModeOption value={value} label={label} />
                               </SelectItem>
                             ))}
                           </SelectPopup>

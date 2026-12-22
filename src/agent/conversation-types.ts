@@ -258,8 +258,18 @@ export const FULL_ACCESS_MODES: ReadonlySet<string> = new Set(['agent-full-acces
 
 const NON_EDITING_MODES: ReadonlySet<string> = new Set(['default', 'read-only', 'plan']);
 
-/** Modes only the Edit Baton holder may be in. A mode this app does not know counts as one. */
+/** Modes in which an agent changes files without asking. A mode this app does not know counts as one. */
 export const isEditingMode = (modeId: string): boolean => !NON_EDITING_MODES.has(modeId);
+
+/** What an agent may do with files: change them, ask the person each time, or only read. */
+export type AgentAccess = 'edits' | 'asks' | 'read-only';
+
+/** Every agent has its own access, read from the mode it reports. Codex's "read-only" mode asks, so only Plan is read-only. */
+export function agentAccess(mode: Pick<ConversationModel, 'current'> | null | undefined): AgentAccess {
+  if (!mode) return 'asks';
+  if (mode.current === 'plan') return 'read-only';
+  return isEditingMode(mode.current) ? 'edits' : 'asks';
+}
 
 export interface ChatAgentInfo {
   id: string;
@@ -317,7 +327,6 @@ export type RoomAgentRole = 'ordinary' | 'builder' | 'reviewer' | 'architect';
 export type RoomContextScope = 'short' | 'all' | 'fresh';
 export type RoomAgentTalkMode = 'auto' | 'ask' | 'off';
 export type RoomTurnMode = 'turns' | 'parallel';
-export type RoomBatonEnforcement = 'enforced' | 'asks-first';
 
 export interface RoomParticipantSnapshot {
   id: string;
@@ -341,8 +350,12 @@ export interface RoomParticipantSnapshot {
   commands: ConversationCommand[] | null;
   mcpProblems?: ConversationMcpProblem[];
   resume?: { sessionId: string };
-  hasBaton: boolean;
-  batonEnforcement: RoomBatonEnforcement;
+  /** The modes the short choices "ask before edits" and "can edit" switch to, when the agent offers them. */
+  accessModes?: { asks?: string; edits?: string };
+  /** A mode chosen while the agent works. It counts from its next answer. */
+  nextMode?: string;
+  /** Files this agent changed lately, newest last. */
+  changedFiles?: string[];
   pendingFirstMessage?: string;
 }
 
@@ -382,7 +395,6 @@ export interface PendingAgentHop {
   toParticipantId: string;
   toLabel: string;
   message: string;
-  offerBaton?: boolean;
   reason?: 'ask' | 'hop-limit';
   status: 'waiting' | 'allowed' | 'denied' | 'cancelled';
   /** True once the authorized delivery actually started a turn (so un-delivered allowed hops recover on restart). */
@@ -399,8 +411,7 @@ export interface RoomAgentSummary {
   contextScope: RoomContextScope;
   model: string | null;
   effort: string | null;
-  hasBaton: boolean;
-  batonEnforcement: RoomBatonEnforcement;
+  access: AgentAccess;
   memoryTokens: number | null;
   memorySize: number | null;
   limitsReported: boolean;
@@ -411,9 +422,9 @@ export interface RoomAgentsListing {
   roomId: string;
   agentTalkMode: RoomAgentTalkMode;
   turnMode: RoomTurnMode;
-  writerParticipantId: string | null;
   callerParticipantId: string;
-  callerHasBaton: boolean;
+  /** Whether the caller may use tools that change the workspace. */
+  callerMayChange: boolean;
   activeExchange: RoomExchangeState | null;
   agents: RoomAgentSummary[];
   leftAgents: RoomLeftParticipant[];
@@ -435,7 +446,6 @@ export interface ConversationRoomSnapshot {
   participants: RoomParticipantSnapshot[];
   leftParticipants: RoomLeftParticipant[];
   focusedParticipantId: string | null;
-  writerParticipantId: string | null;
   agentTalkMode: RoomAgentTalkMode;
   turnMode: RoomTurnMode;
   turnOrder?: string[];

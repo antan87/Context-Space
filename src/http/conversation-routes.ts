@@ -239,6 +239,9 @@ export function registerConversationRoutes(
         if (body.reconnectParticipantId !== undefined && (typeof body.reconnectParticipantId !== 'string' || !body.reconnectParticipantId.trim())) {
           return c.json({ error: 'Invalid reconnect participant ID.' }, 400);
         }
+        if (body.canEdit !== undefined && typeof body.canEdit !== 'boolean') {
+          return c.json({ error: 'canEdit must be a boolean.' }, 400);
+        }
         let resume: ConversationResume | undefined;
         if (body.resume !== undefined) {
           const sessionId: unknown = body.resume?.sessionId;
@@ -256,6 +259,7 @@ export function registerConversationRoutes(
           ...(body.contextScope !== undefined ? { contextScope: body.contextScope } : {}),
           ...(body.alias !== undefined ? { alias: body.alias } : {}),
           ...(body.firstMessage !== undefined ? { firstMessage: body.firstMessage } : {}),
+          ...(body.canEdit !== undefined ? { canEdit: body.canEdit } : {}),
           ...(body.reconnectParticipantId !== undefined ? { reconnectParticipantId: body.reconnectParticipantId } : {}),
           ...(resume ? { resume } : {}),
         });
@@ -273,13 +277,6 @@ export function registerConversationRoutes(
           return c.json({ error: 'Invalid participant ID.' }, 400);
         }
         conversations.focusParticipant(cwd, body.id, body.participantId);
-        return c.json({});
-      }
-      if (body.action === 'baton') {
-        if (body.participantId !== null && (typeof body.participantId !== 'string' || !body.participantId.trim())) {
-          return c.json({ error: 'Invalid participant ID.' }, 400);
-        }
-        await conversations.transferBaton(cwd, body.id, body.participantId);
         return c.json({});
       }
       if (body.action === 'role') {
@@ -432,7 +429,7 @@ export function registerConversationRoutes(
       if (body.action === 'mode' && typeof body.value === 'string') {
         if (!validOptionalParticipantId(body.participantId)) return c.json({ error: 'Invalid participant ID.' }, 400);
         const participantId = typeof body.participantId === 'string' ? body.participantId : undefined;
-        await conversations.changeMode(cwd, body.id, body.value, participantId, body.passBaton === true);
+        await conversations.changeMode(cwd, body.id, body.value, participantId);
         return c.json({});
       }
       if (body.action === 'hop-decision') {
@@ -489,19 +486,15 @@ export function registerConversationRoutes(
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       return c.json({ error: 'Invalid JSON request body.' }, 400);
     }
-    const { to, message, messageId, offerBaton } = body as Record<string, unknown>;
+    const { to, message, messageId } = body as Record<string, unknown>;
     if (typeof to !== 'string' || typeof message !== 'string' || typeof messageId !== 'string') {
       return c.json({ error: 'to, message, and messageId are required strings.' }, 400);
-    }
-    if (offerBaton !== undefined && typeof offerBaton !== 'boolean') {
-      return c.json({ error: 'offerBaton must be a boolean.' }, 400);
     }
     try {
       const result = conversations.dispatchAgentMessageForToken(token, {
         to,
         message,
         messageId,
-        ...(offerBaton !== undefined ? { offerBaton } : {}),
       });
       return c.json(result, result.status === 'queued' ? 202 : 200);
     } catch (error) {

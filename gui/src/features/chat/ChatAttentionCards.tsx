@@ -1,7 +1,8 @@
 import { useEffect, useRef } from 'react';
 import { BellRing, X } from 'lucide-react';
-import { HarnessIcon, harnessName } from '../../components/icons/HarnessIcon.js';
+import { harnessName } from '../../components/icons/HarnessIcon.js';
 import { Button } from '../../components/ui/button.js';
+import { AgentSign } from './AgentSign.js';
 import { attentionStore } from './chatAttention.js';
 import { useFloatingChat } from './floatingChatStore.js';
 import { useChatVisible } from './dockPlacement.js';
@@ -79,7 +80,7 @@ export function ChatAttentionCards({ workspaces = [], customTitles, title }: {
                   {name} is waiting for you
                 </p>
                 <p className="mt-0.5 flex items-center gap-1 text-[10px] text-muted-foreground">
-                  <HarnessIcon harness={request.harness} className="size-3" />
+                  <AgentSign agent={request.harness} />
                   {harnessName(request.harness)}
                 </p>
               </div>

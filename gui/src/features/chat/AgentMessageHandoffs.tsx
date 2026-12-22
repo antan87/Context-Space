@@ -1,4 +1,4 @@
-import { Eye, Gauge, Pencil, UserMinus } from 'lucide-react';
+import { Eye, Gauge, UserMinus } from 'lucide-react';
 import { useState } from 'react';
 import type {
   PendingAgentHop,
@@ -7,6 +7,7 @@ import type {
 } from '../../../../src/agent/conversation-types.js';
 import { Button, IconButton, questionSurface } from '../../design/index.js';
 import { useClockTick } from '../../lib/useClockTick.js';
+import { AgentSign } from './AgentSign.js';
 import { recipientLimitText, usageNow } from './chatLimits.js';
 
 const LONG_MESSAGE_CHARS = 180;
@@ -48,6 +49,23 @@ function HopMessageText({
         {expanded ? 'Hide full message' : 'Show full message'}
       </Button>
     </div>
+  );
+}
+
+/** Who the message is from and who gets it, each with its own sign. */
+function HopTitle({ hop, participants }: { hop: PendingAgentHop; participants: readonly RoomParticipantSnapshot[] }) {
+  const sign = (participantId: string) => {
+    const agent = participants.find((participant) => participant.id === participantId)?.agent;
+    return agent ? <AgentSign agent={agent} /> : null;
+  };
+  return (
+    <p className="flex flex-wrap items-center gap-1.5 font-medium">
+      {sign(hop.fromParticipantId)}
+      <span>{hop.fromLabel}</span>
+      <span className="font-normal text-muted-foreground">to</span>
+      {sign(hop.toParticipantId)}
+      <span>{hop.toLabel}</span>
+    </p>
   );
 }
 
@@ -111,10 +129,7 @@ export function PendingHopsBar({
       </p>
       {waitingAsk.map((hop) => (
         <div key={hop.hopId} className={`rounded-card border border-border p-2.5 text-xs ${questionSurface()}`}>
-          <p className="font-medium">
-            {hop.fromLabel} → {hop.toLabel}
-            {hop.offerBaton ? ' · offers Edit Baton' : ''}
-          </p>
+          <HopTitle hop={hop} participants={participants} />
           <HopMessageText hop={hop} expanded={expandedHops.has(hop.hopId)} onToggle={() => toggleHop(hop.hopId)} />
           <RecipientLimit participants={participants} recipientId={hop.toParticipantId} now={now} />
           <div className="mt-2 flex items-center gap-2">
@@ -146,10 +161,7 @@ export function PendingHopsBar({
             <ul aria-label="Waiting agent messages" className="space-y-1.5 border-t border-border pt-2">
               {waitingPaused.map((hop) => (
                 <li key={hop.hopId} className="rounded-md bg-muted/40 p-2">
-                  <p className="font-medium">
-                    {hop.fromLabel} → {hop.toLabel}
-                    {hop.offerBaton ? ' · offers Edit Baton' : ''}
-                  </p>
+                  <HopTitle hop={hop} participants={participants} />
                   <HopMessageText hop={hop} expanded={expandedHops.has(hop.hopId)} onToggle={() => toggleHop(hop.hopId)} />
                   <RecipientLimit participants={participants} recipientId={hop.toParticipantId} now={now} />
                 </li>
@@ -166,28 +178,23 @@ export function MessageHandoffIcons({
   authorParticipantId,
   authorLabel,
   participants,
-  writerParticipantId,
   primaryParticipantId,
   disabled,
   onPrefillReview,
-  onPassBaton,
   onDismiss,
 }: {
   authorParticipantId: string | undefined;
   authorLabel: string;
   participants: readonly RoomParticipantSnapshot[];
-  writerParticipantId: string | null;
   primaryParticipantId: string | null;
   disabled: boolean;
   onPrefillReview: (peerId: string, peerAlias: string, authorLabel: string) => void;
-  onPassBaton: (participantId: string) => void;
   onDismiss: (participantId: string) => void;
 }) {
   if (!authorParticipantId || participants.length < 2) return null;
   const author = participants.find((participant) => participant.id === authorParticipantId);
   if (!author) return null;
   const peer = participants.find((participant) => participant.id !== authorParticipantId && participant.status !== 'ended');
-  const canPassBaton = author.status === 'ready' && writerParticipantId !== author.id;
   const canDismiss = author.id !== primaryParticipantId;
 
   return (
@@ -200,16 +207,6 @@ export function MessageHandoffIcons({
           icon={<Eye className="size-3" aria-hidden="true" />}
           disabled={disabled}
           onClick={() => onPrefillReview(peer.id, peer.alias, authorLabel)}
-        />
-      )}
-      {canPassBaton && (
-        <IconButton
-          type="button"
-          size="xs"
-          label={`Pass Edit Baton to ${author.alias}`}
-          icon={<Pencil className="size-3" aria-hidden="true" />}
-          disabled={disabled}
-          onClick={() => onPassBaton(author.id)}
         />
       )}
       {canDismiss && (

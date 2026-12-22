@@ -7,7 +7,7 @@ import {
   type ConversationQuestion,
   type ConversationQuestionField,
 } from '../../../../src/agent/conversation-types.js';
-import { HarnessIcon } from '../../components/icons/HarnessIcon.js';
+import { AgentSign } from './AgentSign.js';
 import { Button, Checkbox, Input, Label, Radio, RadioGroup } from '../../design/index.js';
 
 const MAX_STRING_LENGTH = 4_000;
@@ -351,7 +351,7 @@ export function ConversationQuestionCard({ entry, agent, name, disabled, onAnswe
   return (
     <article aria-labelledby={titleId} className="flex w-full flex-col rounded-card border border-border bg-card px-3.5 py-2 text-card-foreground">
       <h3 id={titleId} className="flex items-center gap-1.5 text-xs font-semibold">
-        <HarnessIcon harness={agent} className="size-3.5 shrink-0" />
+        <AgentSign agent={agent} size="md" />
         <span>{questionHeading(entry, name)}</span>
       </h3>
       <p className="mt-2 whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{entry.message}</p>
