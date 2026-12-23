@@ -13,7 +13,7 @@ import { detectGh } from '../../utils/pr.js';
 import { resolveRepoBranchContext } from '../board/whats-new.js';
 import { loadFeatureConfig, loadWorkspaceManifest } from '../workspace/workspace.js';
 import { referenceRepoMessage, referenceRepoNames } from '../workspace/edit-policy.js';
-import { earlierBranches } from './earlier-branches.js';
+import { earlierBranches, pushedBranches, type PushedBranches } from './earlier-branches.js';
 import { forgetBranchPullRequests, listBranchPullRequestsState, sortPullRequestsForDisplay, BRANCH_PR_LIST_LIMIT, type PullRequestState } from './merge-detection.js';
 import {
   chooseMergeMethod,
@@ -154,7 +154,26 @@ async function gh(args: string[], cwd: string, failure = 'GitHub did not answer'
 
 interface EarlierPullRequests { items: PullRequestListItem[]; pending: boolean; at?: number; whole: boolean }
 
-/** The pull requests of the branches this work's copy was on before: starting the next piece of work must not hide them. */
+/** This work's branches besides the one its copy is on: those it pushed to under another name, then those it was on before. */
+async function otherBranches(
+  workspacePath: string,
+  repo: { name: string; path: string },
+  feature: Awaited<ReturnType<typeof loadFeatureConfig>> | null,
+  ctx: Pick<Awaited<ReturnType<typeof resolveRepoBranchContext>>, 'branch' | 'remoteName'>,
+): Promise<PushedBranches> {
+  const [{ branches: pushed, whole }, earlier] = await Promise.all([
+    pushedBranches(workspacePath, repo, feature, ctx.branch, ctx.remoteName).catch(() => ({ branches: [], whole: false })),
+    earlierBranches(workspacePath, repo, feature, ctx.branch).catch(() => []),
+  ]);
+  const now = pushed.filter(({ current }) => current);
+  const before = [...new Set([...earlier, ...pushed.map(({ name }) => name)])].filter((name) => !now.some((each) => each.name === name));
+  return { branches: [...now, ...before.map((name) => ({ name, current: false }))], whole };
+}
+
+/**
+ * The pull requests of this work's other branches. Those it pushed to from the branch it is on now are the work of
+ * now; the rest keep their branch as `earlierBranch`: starting the next piece of work must not hide them.
+ */
 async function readEarlier(
   workspacePath: string,
   repo: { name: string; path: string },
@@ -165,15 +184,16 @@ async function readEarlier(
   const { remoteUrl, parsedRemote } = ctx;
   if (!remoteUrl || !parsedRemote || (ctx.remoteKind !== 'github' && ctx.remoteKind !== 'azure')) return { items: [], pending: false, whole: true };
   const waitMs = options.waitMs ?? LIST_WAIT_MS;
-  const branches = await earlierBranches(workspacePath, repo, feature, ctx.branch).catch(() => []);
-  const reads = await Promise.all(branches.map(async (branch): Promise<EarlierPullRequests> => {
+  const { branches, whole: allBranches } = await otherBranches(workspacePath, repo, feature, ctx);
+  const reads = await Promise.all(branches.map(async ({ name: branch, current }): Promise<EarlierPullRequests> => {
+    const from = current ? {} : { earlierBranch: branch };
     if (ctx.remoteKind === 'azure') {
       const { items, pending, at } = await readAzureList(repo, parsedRemote, branch, { ...options, waitMs });
-      return { items: items.map((item) => ({ ...item, earlierBranch: branch })), pending, at, whole: at !== undefined && items.length < 50 };
+      return { items: items.map((item) => ({ ...item, ...from })), pending, at, whole: at !== undefined && items.length < 50 };
     }
     const { prs, pending, seenAt } = await listBranchPullRequestsState(repo.path, branch, remoteUrl, { refresh: options.refresh, waitMs });
     return {
-      items: sortPullRequestsForDisplay(prs).map(({ number, title, state, url }) => ({ host: 'github', repo: repo.name, number, title, state, url, earlierBranch: branch })),
+      items: sortPullRequestsForDisplay(prs).map(({ number, title, state, url }) => ({ host: 'github', repo: repo.name, number, title, state, url, ...from })),
       pending, at: seenAt, whole: seenAt !== undefined && prs.length < BRANCH_PR_LIST_LIMIT,
     };
   }));
@@ -181,12 +201,15 @@ async function readEarlier(
   return {
     items: reads.flatMap(({ items }) => items),
     pending: reads.some(({ pending }) => pending),
-    whole: reads.every(({ whole }) => whole),
+    whole: allBranches && reads.every(({ whole }) => whole),
     ...(times.length ? { at: Math.min(...times) } : {}),
   };
 }
 
-/** The pull requests of each repository: its current branch's, newest open first, then those of its earlier branches. */
+/** The view opens on the first one, so a merged one must not come before one that is still open. */
+const openFirst = (items: readonly PullRequestListItem[]) => [...items].sort((a, b) => Number(b.state === 'OPEN') - Number(a.state === 'OPEN'));
+
+/** The pull requests of each repository: its current branch's with those this branch was pushed to, then those of its earlier branches; in each, the open ones first. */
 export async function listPullRequests(workspacePath: string, options: { refresh?: boolean; waitMs?: number } = {}): Promise<PullRequestList> {
   // A workspace whose repositories cannot be read is an error, not a workspace without pull requests.
   const [repos, feature] = await Promise.all([
@@ -209,33 +232,38 @@ export async function listPullRequests(workspacePath: string, options: { refresh
   const saw = (repo: string, at: number, whole: boolean, earlier: EarlierPullRequests) => {
     seen.push({ repo, at: new Date(Math.min(at, earlier.at ?? at)).toISOString(), whole: whole && earlier.whole });
   };
+  const add = (repo: string, items: readonly PullRequestListItem[]) => {
+    for (const item of items) {
+      if (!pullRequests.some((each) => each.repo === repo && each.number === item.number)) pullRequests.push(item);
+    }
+  };
   for (const { repo, ctx, azure, earlier } of read) {
+    // The work of now under another branch name: with one of these, its own branch does not lack a pull request.
+    const pushed = earlier?.items.filter((item) => !item.earlierBranch) ?? [];
     if (!ctx || !earlier) { notes.push({ repo: repo.name, note: 'Its branch could not be read.' }); continue; }
     if (ctx.prsPending || earlier.pending) pending = true;
     if (!ctx.remoteRepo) { notes.push({ repo: repo.name, note: 'It has no remote to open a pull request on.' }); continue; }
     if (ctx.remoteKind === 'azure' && ctx.parsedRemote) {
       if (!ctx.branch) { notes.push({ repo: repo.name, note: 'It is not on a branch.' }); continue; }
       const result = azure!;
-      pullRequests.push(...result.items);
+      add(repo.name, openFirst([...result.items, ...pushed]));
       pending ||= result.pending;
       if (result.at) saw(repo.name, result.at, result.items.length < 50, earlier);
       if (result.note) notes.push({ repo: repo.name, note: result.note });
-      else if (!result.pending && !result.items.length) notes.push({ repo: repo.name, note: `No pull request for ${ctx.branch} yet.` });
+      else if (!result.pending && !result.items.length && !pushed.length) notes.push({ repo: repo.name, note: `No pull request for ${ctx.branch} yet.` });
       continue;
     }
     if (ctx.remoteKind !== 'github') { notes.push({ repo: repo.name, note: 'Only GitHub pull requests show here for now.' }); continue; }
-    for (const pr of ctx.sortedPrs) pullRequests.push({ host: 'github', repo: repo.name, number: pr.number, title: pr.title, state: pr.state, url: pr.url });
+    const own = ctx.sortedPrs.map(({ number, title, state, url }): PullRequestListItem => ({ host: 'github', repo: repo.name, number, title, state, url }));
+    add(repo.name, openFirst([...own, ...pushed]));
     // A full page may leave some out, so it is not the whole answer.
     if (ctx.prsSeenAt !== undefined) saw(repo.name, ctx.prsSeenAt, ctx.sortedPrs.length < BRANCH_PR_LIST_LIMIT, earlier);
     if (ctx.prsFailed) { notes.push({ repo: repo.name, note: 'GitHub did not answer for its pull requests. Try again in a moment.' }); continue; }
-    if (ctx.sortedPrs.length === 0 && !ctx.prsPending) notes.push({ repo: repo.name, note: ctx.branch ? `No pull request for ${ctx.branch} yet.` : 'It is not on a branch.' });
+    if (ctx.sortedPrs.length === 0 && !ctx.prsPending && !pushed.length) notes.push({ repo: repo.name, note: ctx.branch ? `No pull request for ${ctx.branch} yet.` : 'It is not on a branch.' });
   }
-  // After every repository's current ones, so the first of the list is still the work of now.
-  for (const { repo, earlier } of read) {
-    for (const item of earlier?.items ?? []) {
-      if (!pullRequests.some((each) => each.repo === repo.name && each.number === item.number)) pullRequests.push(item);
-    }
-  }
+  // After every repository's current ones, so the first of the list is still the work of now; then those still open,
+  // so a merged one does not hide them.
+  for (const item of openFirst(read.flatMap(({ earlier }) => earlier?.items ?? []))) add(item.repo, [item]);
   // gh answers nothing at all when it is missing or signed out: say that, rather than "no pull request yet".
   if (pullRequests.length === 0 && !pending && read.some(({ ctx }) => ctx?.remoteKind === 'github')) {
     const status = await detectGh().catch(() => null);
@@ -382,7 +410,7 @@ export async function mergePullRequest(workspacePath: string, repoName: string, 
   const { ctx, path: repoPath, hostRepo, branch, feature, archived, editable } = await githubRepo(workspacePath, repoName, true);
   if (archived) throw new PullRequestViewError('This work is archived, so nothing is merged from it.');
   if (!editable) throw new PullRequestViewError(`Nothing is merged from here: ${referenceRepoMessage(repoName)}`);
-  const branches = [...(branch ? [branch] : []), ...await earlierBranches(workspacePath, { name: repoName, path: repoPath }, feature, branch)];
+  const branches = [...(branch ? [branch] : []), ...(await otherBranches(workspacePath, { name: repoName, path: repoPath }, feature, ctx)).branches.map(({ name }) => name)];
   const recheck = () => recheckWorkspaceBeforeMerge(workspacePath, repoName, repoPath);
   if (ctx.parsedRemote?.kind === 'azure') {
     return azureClient.merge(ctx.parsedRemote, repoPath, number, branches, hostRepo, shown, recheck, method, azureStrategy);
