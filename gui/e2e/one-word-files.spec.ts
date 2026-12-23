@@ -81,6 +81,8 @@ test('keeps arrow keys working into and out of the folded group, and keeps it op
   await page.goto('/#/workspaces/demo/documents');
   const list = artifactsList(page);
   const fold = list.getByRole('button', { name: /^For the AI/ });
+  // The repositories' files arrive on their own, and take a row between the others
+  await expect(list.getByRole('button', { name: /Migration guide/ })).toBeVisible();
   await fold.focus();
   await page.keyboard.press('ArrowUp');
   await expect(fold).not.toBeFocused();

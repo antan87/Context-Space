@@ -139,7 +139,7 @@ export function PullRequestsView({
       {list.data.notes.filter(n => n.note.includes('Azure DevOps')).map(n => <p key={n.repo} className="text-xs text-muted-foreground"><b className="font-medium text-foreground">{n.repo}</b> · {n.note}</p>)}
       {view.isPending ? <Loading text={`Reading #${current.number} from ${hostLabel(current.host)}`} />
         : view.isError ? <Problem text={view.error.message} onRetry={() => void view.refetch()} />
-          : <PullRequest workspaceId={workspaceId} pr={view.data} refreshing={view.isFetching} onRefresh={() => { refresh(); void view.refetch(); }} readAgain={view.refetch} onAsk={onAsk} canMerge={canMerge} onOpenGoToFile={onOpenGoToFile} onShownPrChange={onShownPrChange} jump={jump} prRequest={prRequest} />}
+          : <PullRequest workspaceId={workspaceId} pr={view.data} refreshing={view.isFetching} onRefresh={() => { refresh(); void view.refetch(); }} readAt={view.dataUpdatedAt} readAgain={view.refetch} onAsk={onAsk} canMerge={canMerge} onOpenGoToFile={onOpenGoToFile} onShownPrChange={onShownPrChange} jump={jump} prRequest={prRequest} />}
     </div>
   );
 }
@@ -161,13 +161,15 @@ function Problem({ text, onRetry }: { text: string; onRetry: () => void }) {
   );
 }
 
-function PullRequest({ workspaceId, pr, refreshing, onRefresh, readAgain, onAsk, canMerge, onOpenGoToFile, onShownPrChange, jump, prRequest }: {
+function PullRequest({ workspaceId, pr, readAt, refreshing, onRefresh, readAgain, onAsk, canMerge, onOpenGoToFile, onShownPrChange, jump, prRequest }: {
   workspaceId: string;
   pr: PullRequestView;
+  /** When the shown `pr` was read. */
+  readAt: number;
   refreshing: boolean;
   onRefresh: () => void;
-  /** Reads this pull request from GitHub again, past the few seconds it is kept. */
-  readAgain?: () => Promise<unknown>;
+  /** Reads this pull request from GitHub again, past the few seconds it is kept. Answers when its newest read was. */
+  readAgain?: () => Promise<{ dataUpdatedAt: number }>;
   onAsk?: Ask;
   canMerge: boolean;
   onOpenGoToFile?: () => void;
@@ -183,8 +185,10 @@ function PullRequest({ workspaceId, pr, refreshing, onRefresh, readAgain, onAsk,
   const [scrollSeq, setScrollSeq] = useState(0);
   const handledJumpRef = useRef(0);
   const handledRequestRef = useRef(0);
-  // A request whose comment is newer than this read: read once more before giving up on finding it.
-  const [readAgainFor, setReadAgainFor] = useState<{ id: number; done: boolean } | null>(null);
+  // A request whose comment is newer than this read: read once more before giving up on finding it. The read can be back
+  // a moment before `pr` holds it, so the request waits until what shows is that read (`until`), not until the read ends.
+  const [readAgainFor, setReadAgainFor] = useState<{ id: number; until: number | null } | null>(null);
+  const waitingForRead = readAgainFor !== null && (readAgainFor.until === null || readAt < readAgainFor.until);
   const readAgainStartedRef = useRef(0);
   const counts = countChecks(pr.checks);
   const open = openThreads(pr);
@@ -205,7 +209,7 @@ function PullRequest({ workspaceId, pr, refreshing, onRefresh, readAgain, onAsk,
     if (!jump || jump.seq === handledJumpRef.current || jump.repo !== pr.repo || jump.number !== pr.number) return;
     handledJumpRef.current = jump.seq;
     // A Go to file the person chose wins over a chat request still waiting on a fresh read.
-    if (readAgainFor && !readAgainFor.done) {
+    if (waitingForRead) {
       pullRequestRequests.discard(workspaceId);
       setReadAgainFor(null);
     }
@@ -214,7 +218,7 @@ function PullRequest({ workspaceId, pr, refreshing, onRefresh, readAgain, onAsk,
     setSpot(jump.line ? { line: jump.line, side: 'RIGHT' } : null);
     setHighlightedCommentUrl(null);
     setJumpSeq(jump.seq);
-  }, [jump, pr.repo, pr.number, readAgainFor, workspaceId]);
+  }, [jump, pr.repo, pr.number, waitingForRead, workspaceId]);
 
   // Apply external request from chat cards or show_in_reader without stealing focus from the chat message box.
   useEffect(() => {
@@ -229,12 +233,13 @@ function PullRequest({ workspaceId, pr, refreshing, onRefresh, readAgain, onAsk,
       const id = prRequest.id;
       if (readAgainStartedRef.current === id) return;
       readAgainStartedRef.current = id;
-      setReadAgainFor({ id, done: false });
+      setReadAgainFor({ id, until: null });
       setTab(resolved.tab);
-      void readAgain!().finally(() => setReadAgainFor((state) => (state?.id === id ? { id, done: true } : state)));
+      const readUntil = (until: number) => setReadAgainFor((state) => (state?.id === id ? { id, until } : state));
+      void readAgain!().then((read) => readUntil(read.dataUpdatedAt), () => readUntil(0));
       return;
     }
-    if (missing && !readAgainFor?.done) return;
+    if (missing && waitingForRead) return;
     handledRequestRef.current = prRequest.id;
     setTab(resolved.tab);
     setFile(resolved.file);
@@ -243,7 +248,7 @@ function PullRequest({ workspaceId, pr, refreshing, onRefresh, readAgain, onAsk,
     setJumpSeq(0);
     setScrollSeq((seq) => seq + 1);
     pullRequestRequests.acknowledge(workspaceId, prRequest.id);
-  }, [prRequest, pr, workspaceId, readAgain, readAgainFor]);
+  }, [prRequest, pr, workspaceId, readAgain, readAgainFor, waitingForRead]);
 
   // The file shown: the chosen one, even one GitHub did not list, else the first.
   const currentFilePath = file ?? pr.files[0]?.path ?? null;
@@ -254,7 +259,7 @@ function PullRequest({ workspaceId, pr, refreshing, onRefresh, readAgain, onAsk,
 
   // The person's own choice of tab or file wins over a chat request still waiting on a fresh read.
   const dropWaitingReveal = () => {
-    if (readAgainFor && !readAgainFor.done) {
+    if (waitingForRead) {
       pullRequestRequests.discard(workspaceId);
       setReadAgainFor(null);
     }

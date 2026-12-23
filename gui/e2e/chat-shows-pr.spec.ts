@@ -499,7 +499,7 @@ test.describe('The chat shows the pull request', () => {
     await expect(convo(page).getByTestId('pr-suggestion-chips').getByRole('button', { name: 'What changed?' })).toBeEnabled();
   });
 
-  test('a comment newer than the PR view\'s read is found after one fresh read', async ({ page }) => {
+  for (const late of [false, true]) test(`a comment newer than the PR view's read is found after one fresh read${late ? ', also when the screen shows that read a moment after it is back' : ''}`, async ({ page }) => {
     const NEW_URL = `${PR_URL}#discussion_r909`;
     const withNew = { ...basePrView, threads: [...basePrView.threads, { path: 'src/a.ts', line: 12, side: 'RIGHT' as const, resolved: false, outdated: false, comments: [{ author: 'coderabbitai', body: 'A brand new finding.', at: '2026-12-20T09:00:00Z', url: NEW_URL }] }] };
     const state = makeState();
@@ -513,6 +513,11 @@ test.describe('The chat shows the pull request', () => {
     });
     await page.goto('/#/workspaces/alpha/pulls');
     await expect(prPanel(page)).toBeVisible();
+    // The query library tells the screen about new data with a timer of 0 ms, so a busy browser can run that later.
+    if (late) await page.evaluate(() => {
+      const timer = window.setTimeout.bind(window);
+      window.setTimeout = ((run: TimerHandler, ms = 0, ...rest: unknown[]) => timer(run, ms || 25, ...rest)) as typeof window.setTimeout;
+    });
     // GitHub has the new comment now; the view still shows its earlier read.
     state.prDetail = withNew;
     sendFresh = true;

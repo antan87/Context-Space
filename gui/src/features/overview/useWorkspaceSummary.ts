@@ -1,5 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from '../../lib/api/client.js';
+import { markWorkspaceData } from '../../lib/api/workspaceDataMark.js';
+import { repoChangesKey } from '../changes/useRepoChanges.js';
 import type { AISession, OpenQuestion, WorkspaceVerificationReport } from '../../types.js';
 import { progressFactsKey, useSkills, useWorkspaceSkills } from '../../lib/api/queries.js';
 import { summarySource, type SummarySource } from './workspaceSummaryModel.js';
@@ -25,6 +27,7 @@ export function useSummarySessions(workspace: string) {
     queryFn: async ({ signal }) => {
       const result = await apiFetch<{ sessions: AISession[] }>(`/api/workspace/${encodeURIComponent(workspace)}/sessions?newest=1`, { signal });
       if (!Array.isArray(result.sessions)) throw new Error('Could not read the recent chats');
+      markWorkspaceData(workspace, 'sessions', signal);
       return result.sessions;
     },
     staleTime: 30_000,
@@ -42,7 +45,7 @@ export function useRerunWorkspaceTests(workspace: string) {
     onSettled: async () => {
       await Promise.all([
         client.invalidateQueries({ queryKey: ['workspace-lifecycle', workspace] }),
-        client.invalidateQueries({ queryKey: ['repo-changes', workspace] }),
+        client.invalidateQueries({ queryKey: repoChangesKey(workspace) }),
         client.invalidateQueries({ queryKey: ['workspace-progression', workspace] }),
         client.invalidateQueries({ queryKey: progressFactsKey(workspace) }),
       ]);
