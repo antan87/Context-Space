@@ -18,6 +18,7 @@ import {
 } from './incoming-commits.js';
 import { readCommit } from './commit-detail.js';
 import { recentCommits, whatsNew } from './whats-new.js';
+import { copyGitFolders } from '../test-support/git-copies.js';
 
 const git = async (cwd: string, ...args: string[]) => {
   const { stdout } = await execa('git', args, { cwd });
@@ -53,58 +54,44 @@ async function createWorkspaceWithBareRemote(
   root: string,
   options: { repoName?: string; branch?: string; useWorktree?: boolean; trackUpstream?: boolean } = {},
 ) {
-  const repoName = options.repoName ?? 'api';
-  const branch = options.branch ?? 'feat/incoming';
-  const trackUpstream = options.trackUpstream ?? true;
+  const { repoName = 'api', branch = 'feat/incoming', useWorktree = false, trackUpstream = true } = options;
   const bare = path.join(root, `${repoName}-remote.git`);
-  const seed = path.join(root, `${repoName}-seed`);
   const ws = path.join(root, 'workspace');
+  const workspaceRepoPath = path.join(ws, repoName);
   const maria = path.join(root, `${repoName}-maria`);
+  const baseClonePath = useWorktree ? path.join(root, `${repoName}-base`) : null;
 
   await fs.mkdir(ws, { recursive: true });
-  await execa('git', ['init', '--bare', '-b', 'main', bare]);
-  await execa('git', ['clone', bare, seed]);
-  await git(seed, 'config', 'user.name', 'Seed');
-  await git(seed, 'config', 'user.email', 'seed@example.com');
-  await fs.writeFile(path.join(seed, 'README.md'), '# Repo\n');
-  await git(seed, 'add', 'README.md');
-  await git(seed, 'commit', '-m', 'Initial commit');
-  await git(seed, 'push', '-u', 'origin', 'main');
-  await git(seed, 'checkout', '-b', branch);
-  await fs.writeFile(path.join(seed, 'base.ts'), 'export const base = 1;\n');
-  await git(seed, 'add', 'base.ts');
-  await git(seed, 'commit', '-m', 'Start feature branch');
-  await git(seed, 'push', '-u', 'origin', branch);
+  await copyGitFolders(JSON.stringify({ branch, useWorktree, trackUpstream }), async (folder) => {
+    const [remote, seed, repo] = ['remote.git', 'seed', 'repo'].map((name) => path.join(folder, name));
+    await git(folder, 'init', '--bare', '-b', 'main', remote);
+    await git(folder, 'clone', remote, seed);
+    await git(seed, 'config', 'user.name', 'Seed');
+    await git(seed, 'config', 'user.email', 'seed@example.com');
+    await fs.writeFile(path.join(seed, 'README.md'), '# Repo\n');
+    await git(seed, 'add', 'README.md');
+    await git(seed, 'commit', '-m', 'Initial commit');
+    await git(seed, 'push', '-u', 'origin', 'main');
+    await git(seed, 'checkout', '-b', branch);
+    await fs.writeFile(path.join(seed, 'base.ts'), 'export const base = 1;\n');
+    await git(seed, 'add', 'base.ts');
+    await git(seed, 'commit', '-m', 'Start feature branch');
+    await git(seed, 'push', '-u', 'origin', branch);
 
-  let workspaceRepoPath: string;
-  let baseClonePath: string | null = null;
-  if (options.useWorktree) {
-    baseClonePath = path.join(root, `${repoName}-base`);
-    await execa('git', ['clone', bare, baseClonePath]);
-    workspaceRepoPath = path.join(ws, repoName);
-    await git(
-      baseClonePath,
-      'worktree',
-      'add',
-      ...(trackUpstream ? ['--track'] : ['--no-track']),
-      '-b',
-      branch,
-      workspaceRepoPath,
-      `origin/${branch}`,
-    );
-  } else {
-    workspaceRepoPath = path.join(ws, repoName);
-    await execa('git', ['clone', '-b', branch, bare, workspaceRepoPath]);
-    if (!trackUpstream) {
-      await git(workspaceRepoPath, 'branch', '--unset-upstream');
+    if (useWorktree) {
+      await git(folder, 'clone', remote, 'base');
+      await git(path.join(folder, 'base'), 'worktree', 'add', trackUpstream ? '--track' : '--no-track', '-b', branch, repo, `origin/${branch}`);
+    } else {
+      await git(folder, 'clone', '-b', branch, remote, repo);
+      if (!trackUpstream) await git(repo, 'branch', '--unset-upstream');
     }
-  }
-  await git(workspaceRepoPath, 'config', 'user.name', 'Developer');
-  await git(workspaceRepoPath, 'config', 'user.email', 'dev@example.com');
+    await git(repo, 'config', 'user.name', 'Developer');
+    await git(repo, 'config', 'user.email', 'dev@example.com');
 
-  await execa('git', ['clone', '-b', branch, bare, maria]);
-  await git(maria, 'config', 'user.name', 'Maria');
-  await git(maria, 'config', 'user.email', 'maria@example.com');
+    await git(folder, 'clone', '-b', branch, remote, 'maria');
+    await git(path.join(folder, 'maria'), 'config', 'user.name', 'Maria');
+    await git(path.join(folder, 'maria'), 'config', 'user.email', 'maria@example.com');
+  }, { 'remote.git': bare, repo: workspaceRepoPath, maria, ...(baseClonePath ? { base: baseClonePath } : {}) });
 
   await fs.writeFile(
     path.join(ws, 'contextspace.json'),
@@ -354,8 +341,9 @@ describe('incomingCommits (real git)', { timeout: 60_000 }, () => {
     const beforeHead = await git(repo, 'rev-parse', 'HEAD');
     const beforeHeadSym = await git(repo, 'symbolic-ref', 'HEAD');
     const beforeIndexStage = await git(repo, 'ls-files', '--stage');
-    const beforeIndexHash = await sha256(path.join(repo, '.git', 'index'));
+    // Status first: it may write what it learned about the files into the index.
     const beforeStatus = await git(repo, 'status', '--porcelain=v1', '-uall');
+    const beforeIndexHash = await sha256(path.join(repo, '.git', 'index'));
     const beforeFetchHeadHash = await sha256(fetchHeadPath);
     const beforeConfig = await git(repo, 'config', '--list', '--local');
     const beforeAliasRefs = await git(aliasRepo, 'for-each-ref');
