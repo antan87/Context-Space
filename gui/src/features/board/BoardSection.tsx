@@ -1,5 +1,5 @@
 import { lineNoteViewer } from '../changes/codeLineNotes.js';
-import { ApiError, apiFetch } from '../../lib/api/client.js';
+import { apiFetch } from '../../lib/api/client.js';
 import type { ReferenceTarget } from '../workspace-shell/openRequests.js';
 import { describeOpener, type OpenerTarget } from '../workspace-shell/openRequests.js';
 import type { LineRange } from './lineNotes.js';
@@ -21,13 +21,12 @@ import { useWorkGuidance } from '../../lib/api/queries.js';
 import { cn } from '../../lib/utils.js';
 import { usePageVisible } from '../../lib/usePageVisible.js';
 import { useClockTick } from '../../lib/useClockTick.js';
-import { useAnswerDecision, useChangePlanFile, usePlanFile, usePlanReadFailed, useRunCheckpointCheck, useSetPlanNow, useTickPlanStep, type AnswerOptions } from '../plan/planFile.js';
-import { checkpointErrorText } from '../plan/planLabels.js';
-import { focusOf, focusSignature, stableNow, workableKeys } from '../plan/focus.js';
+import { useChangePlanFile, usePlanFile, usePlanReadFailed } from '../plan/planFile.js';
+import { focusOf, focusSignature, stableNow } from '../plan/focus.js';
 import { boardNews, useIncomingCommits, useMarkNewsSeen, useRecentCommits, useWhatsNew } from '../plan/whatsNew.js';
 import { isTypingTarget } from '../../app/typingTarget.js';
 import { useFeedConnected } from '../progress/useScreenFeed.js';
-import { BOARD_OVERVIEW_REQUEST_MS, boardOverviewRequests, boardStepRequests, codeRequests, documentRequests, invalidateReferenceIntent, openCodeWindow, referenceIntentIsCurrent, useBoardOverviewRequest, useBoardStepRequest, useCodeWindowOpen, useDocumentRequest } from '../workspace-shell/openRequests.js';
+import { BOARD_OVERVIEW_REQUEST_MS, boardOverviewRequests, boardStepRequests, codeRequests, documentRequests, invalidateReferenceIntent, isLiveOverviewRequest, openCodeWindow, referenceIntentIsCurrent, useBoardOverviewRequest, useBoardStepRequest, useCodeWindowOpen, useDocumentRequest } from '../workspace-shell/openRequests.js';
 import { filesChangedText } from '../changes/changeSummary.js';
 import { useRepoChanges } from '../changes/useRepoChanges.js';
 import { BoardActionsContext, BoardReadingContext, firstControl, knowledgeTarget, type BoardActions, type ReaderTarget } from './boardActions.js';
@@ -48,15 +47,16 @@ import {
   type OverviewNode,
 } from './boardAreas.js';
 import { areaLayout, areaPlace, areaRows, areaRowIds, areaView, READABLE_ZOOM, type LooseTab } from './boardRows.js';
-import { addNoteChange, boardKey, deleteNoteChange, isBoardAreaId, updateNoteChange, useBoard, useChangeBoard, useWorkspaceFiles, workspaceFilesKey } from './boardData.js';
-import { isNoteConflict } from './noteConflict.js';
+import { useBoard, useWorkspaceFiles, workspaceFilesKey } from './boardData.js';
+import { usePlanChanges } from './usePlanChanges.js';
+import { useBoardNotes } from './useBoardNotes.js';
+import { useAreaActions } from './useAreaActions.js';
 import { questionsKey, useQuestions } from './questionsData.js';
 import { diagramFixRequest, isAnswerCardId, isQuestionAreaId, refreshRequest } from './questionsArea.js';
 import { artifactTitle } from '../documents/artifactFiles.js';
 import { cleanDocumentCatalog, documentCatalogKey } from '../documents/documentsCatalog.js';
 import { recentRepositoryDocuments } from '../documents/repositoryDocuments.js';
 import { FILES_AREA_ID, formatWorkspaceFileCounts } from './workspaceFilesArea.js';
-import { NoteDialog, type NoteDialogProps } from './NoteDialog.js';
 import { fileTitle, readerDock } from './boardDock.js';
 import { boardEdges, isPicturePath, oneLinePerPair, pictureName, type BoardNode } from './boardLayout.js';
 import {
@@ -455,6 +455,17 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
 
   const totalArchived = board?.cards.filter((card) => card.archived).length ?? 0;
 
+  // Follow the thread state: selected card and its connected chain (links, steps, commits)
+  const [threadSelectedId, setThreadSelectedId] = useState<string | null>(null);
+
+  // The Area that is open now, for what runs later (a press, an answer that arrives)
+  const activeArea = areas.find((a) => a.id === stepped?.areaId);
+  const activeAreaTitle = stepped ? activeArea?.data.title : undefined;
+  const steppedRef = useRef<SteppedState>(null);
+  const activeAreaTitleRef = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => { steppedRef.current = stepped; }, [stepped]);
+  useLayoutEffect(() => { activeAreaTitleRef.current = activeAreaTitle; }, [activeAreaTitle]);
+
   // Reader state
   const requests = useRef(0);
   const opener = useRef<HTMLElement | null>(null);
@@ -513,12 +524,11 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
     invalidateReferenceIntent();
     setReader(null);
     setThreadSelectedId(null);
-  }, [setReader]);
+  }, [setReader, setThreadSelectedId]);
   const changeLayout = useCallback((next: ReaderLayout) => setLayout(next), [setLayout]);
 
   // Following something from inside the reader is a step deeper: the place left stays on the trail, and Back, Alt+Left and Escape return to it.
   // (The card the trail started from keeps the keyboard and the light; the opener is not touched.)
-  const activeAreaTitleRef = useRef<string | undefined>(undefined);
   const openFileReference = useOpenFileReference(workspaceId, workspacePath ?? '', [], () => activeAreaTitleRef.current);
   const areasRef = useRef(areas);
   useLayoutEffect(() => {
@@ -626,11 +636,11 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
   const openNarrowNav = useCallback(() => {
     navFocusDue.current = true;
     setNarrowNavOpen(true);
-  }, []);
+  }, [setNarrowNavOpen]);
   const closeNarrowNav = useCallback(() => {
     navFocusDue.current = true;
     setNarrowNavOpen(false);
-  }, []);
+  }, [setNarrowNavOpen]);
   const [navMode, setNavModeState] = useState<NavMode>(readNavMode);
   const onNavModeChange = useCallback((next: NavMode) => {
     setNavModeState(next);
@@ -655,7 +665,7 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
     fileReturnPending.current = { kind: 'reader', seen: false };
     if (navDock.overlays) setNarrowNavOpen(false);
     show(knowledgeTarget(entry), button);
-  }, [navDock.overlays, show]);
+  }, [navDock.overlays, show, setNarrowNavOpen]);
   const navSections = useMemo(
     () => buildBoardNav(areas, { mode: navMode, query: navQuery }),
     [areas, navMode, navQuery],
@@ -678,15 +688,12 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
   }, [navExpanded, navDock.overlays, narrowNavOpen]);
 
   // Stepping In and Out state
-  const steppedRef = useRef<SteppedState>(null);
-  useLayoutEffect(() => { steppedRef.current = stepped; }, [stepped]);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (closeTimer.current) clearTimeout(closeTimer.current); }, []);
   const backButtonRef = useRef<HTMLButtonElement>(null);
   const focusTarget = useRef<string | null>(null);
   const focusing = useRef(false);
 
-  const activeArea = areas.find((a) => a.id === stepped?.areaId);
   const refreshButtonRef = useRef<HTMLButtonElement>(null);
   const answerTitleRef = useRef<HTMLHeadingElement>(null);
   const restoreAnswerTitle = useRef(false);
@@ -698,7 +705,6 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
     if (!refreshText && restoreAnswerTitle.current && active) answerTitleRef.current?.focus({ preventScroll: true });
     if (!refreshText) restoreAnswerTitle.current = false;
   }, [refreshText, active, activeArea?.id]);
-  activeAreaTitleRef.current = stepped ? activeArea?.data.title : undefined;
   const [areaAddStepOpen, setAreaAddStepOpen] = useState(false);
   const [areaAddStepText, setAreaAddStepText] = useState('');
   const [areaAddStepError, setAreaAddStepError] = useState<string | null>(null);
@@ -794,9 +800,6 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
   const jumpFrames = useRef(0);
   const [jumpTick, setJumpTick] = useState(0);
 
-  // Follow the thread state: selected card and its connected chain (links, steps, commits)
-  const [threadSelectedId, setThreadSelectedId] = useState<string | null>(null);
-
   const clearJump = useCallback(() => {
     pendingJumpRef.current = null;
     jumpFrames.current = 0;
@@ -871,7 +874,7 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
           : { areaId: target.level, origin: '50% 50%', phase: 'open' },
       );
     }
-  }, [clearJump, setReader, setThreadSelectedId, chooseTab, setFoldOpen, rememberArea]);
+  }, [clearJump, setReader, setThreadSelectedId, chooseTab, setFoldOpen, rememberArea, setNarrowNavOpen, setAreaAddStepOpen, setAreaAddStepText, setAreaAddStepError, setOpenState]);
 
   const boardBackTarget = backBoardTarget(boardTrail);
   const boardBackLabel = boardBackTarget ? backBoardLabel(boardBackTarget) : null;
@@ -1153,7 +1156,7 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
       closeTimer.current = null;
       setStepped(null);
     }, 210);
-  }, [setReader, clearJump, setThreadSelectedId, rememberArea]);
+  }, [setReader, clearJump, setThreadSelectedId, rememberArea, setAreaAddStepOpen, setAreaAddStepText, setAreaAddStepError]);
 
   const overviewRequest = useBoardOverviewRequest(workspaceId);
   // Apply a named place once per arrival, after its Area can be looked up. An explicit Board request takes precedence.
@@ -1188,12 +1191,12 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
   const emptyAssignment = Boolean(overviewRequest && guidance.data && !hasAssignmentContent(assignmentCardView(guidance.data)));
   const overviewReady = !stepped && !reader && !areasLoading && (!navSettling || areas.length === 0);
   const openEmptyAssignment = Boolean(active && overviewRequest && !overviewRequest.request.acted && emptyAssignment
-    && overviewReady && Date.now() - overviewRequest.request.at <= BOARD_OVERVIEW_REQUEST_MS);
+    && overviewReady && isLiveOverviewRequest(overviewRequest.request.at));
   // A deadline keeps a late chat attachment from taking the keyboard as the plan opens.
   const [overviewFocusUntil, setOverviewFocusUntil] = useState<number | null>(null);
   useEffect(() => {
     if (!overviewRequest || !active) return;
-    if (Date.now() - overviewRequest.request.at > BOARD_OVERVIEW_REQUEST_MS) {
+    if (!isLiveOverviewRequest(overviewRequest.request.at)) {
       boardOverviewRequests.acknowledge(workspaceId, overviewRequest.id);
       return;
     }
@@ -1295,7 +1298,7 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
 
   // The newest nodes and stage size for the focus return below, which must not run again when they change
   const overviewNow = useRef({ nodes: overviewNodes, size: stageSize, viewport: overview.viewport });
-  overviewNow.current = { nodes: overviewNodes, size: stageSize, viewport: overview.viewport };
+  useLayoutEffect(() => { overviewNow.current = { nodes: overviewNodes, size: stageSize, viewport: overview.viewport }; }, [overviewNodes, stageSize, overview.viewport]);
 
   // Restore keyboard focus to Area button when stepping out
   const tryFocusArea = useCallback((id: string): boolean => {
@@ -1736,13 +1739,13 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
       if (!steppedAreaId) return null;
       return curr && curr.areaId === steppedAreaId && curr.rowId === rowId ? null : { areaId: steppedAreaId, rowId, page: 0 };
     });
-  }, [steppedAreaId, keepFocusOn, keepsThread, openState, looseTab]);
+  }, [steppedAreaId, keepFocusOn, keepsThread, openState, looseTab, setThreadSelectedId, setOpenState]);
   const setRowTab = useCallback((rowId: string, tab: LooseTab) => {
     if (!steppedAreaId) return;
     if (!keepsThread({ openRow: openRow, page: openRow === rowId ? 0 : openPage, tab })) setThreadSelectedId(null);
     chooseTab(steppedAreaId, tab);
     setOpenState((curr) => (curr && curr.areaId === steppedAreaId && curr.rowId === rowId ? { ...curr, page: 0 } : curr));
-  }, [steppedAreaId, chooseTab, keepsThread, openRow, openPage]);
+  }, [steppedAreaId, chooseTab, keepsThread, openRow, openPage, setThreadSelectedId, setOpenState]);
   const setRowPage = useCallback((rowId: string, page: number) => {
     if (!keepsThread({ openRow: rowId, page: Math.max(0, page), tab: looseTab })) setThreadSelectedId(null);
     setOpenState((curr) => (steppedAreaId && curr && curr.rowId === rowId ? { ...curr, page: Math.max(0, page) } : curr));
@@ -2119,7 +2122,7 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
   // capture phase, because the menu is already closing by the time this listener runs.
   const menuHadEscape = useRef(false);
   const canStepBack = useRef(false);
-  canStepBack.current = Boolean(reader && backTarget(reader.trail));
+  useLayoutEffect(() => { canStepBack.current = Boolean(reader && backTarget(reader.trail)); }, [reader]);
   useEffect(() => {
     if (!reader || !active) return;
     const onCapture = (event: globalThis.KeyboardEvent) => { menuHadEscape.current = event.key === 'Escape' && document.querySelector('[data-slot="menu-popup"]') !== null; };
@@ -2235,12 +2238,13 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
     )) ?? null;
   }, [activeArea, reader, areas]);
 
+  const readerSequenceKey = reader?.stepSequenceKey;
   const areaReaderTargets = useMemo(() => {
     if (!readerArea) return [];
-    return reader?.stepSequenceKey
-      ? collectAreaReaderTargets(readerArea, reader.stepSequenceKey)
+    return readerSequenceKey
+      ? collectAreaReaderTargets(readerArea, readerSequenceKey)
       : collectAreaReaderTargets(readerArea);
-  }, [readerArea, reader?.stepSequenceKey]);
+  }, [readerArea, readerSequenceKey]);
 
   const currentReaderIndex = useMemo(() => {
     if (!reader) return -1;
@@ -2277,198 +2281,9 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
     [readerArea, activeArea],
   );
 
-  const [decisionErrors, setDecisionErrors] = useState<Record<string, string>>({});
-  const [busyStepKeys, setBusyStepKeys] = useState<Set<string>>(new Set());
-  const [stepErrors, setStepErrors] = useState<Record<string, string>>({});
+  const planChanges = usePlanChanges(workspaceId, planView, focus);
 
-  const answerMutation = useAnswerDecision(workspaceId);
-  const tickStepMutation = useTickPlanStep(workspaceId);
-  const runCheckMutation = useRunCheckpointCheck(workspaceId);
-  const setNowMutation = useSetPlanNow(workspaceId);
-  const setNow = useCallback(async (key: string | null) => {
-    try {
-      await setNowMutation.mutateAsync(key);
-      return true;
-    } catch {
-      return false;
-    }
-  }, [setNowMutation]);
-  const nowKeys = useMemo(() => workableKeys(planView), [planView]);
-  const nowKey = focus?.source === 'set' ? focus.step?.key ?? null : null;
-
-  const answerDecision = useCallback(async (key: string, answer: string, expected?: string, options?: AnswerOptions) => {
-    setDecisionErrors((prev) => {
-      if (!prev[key]) return prev;
-      const next = { ...prev };
-      delete next[key];
-      return next;
-    });
-    try {
-      await answerMutation.mutateAsync({ key, answer, expected, ...options });
-      return true;
-    } catch (err) {
-      setDecisionErrors((prev) => ({
-        ...prev,
-        [key]: err instanceof Error ? err.message : 'Could not save answer.',
-      }));
-      throw err;
-    }
-  }, [answerMutation]);
-
-  const toggleStep = useCallback(async (key: string, done: boolean, expected?: string, rev?: number) => {
-    setBusyStepKeys((prev) => new Set(prev).add(key));
-    setStepErrors((prev) => {
-      if (!prev[key]) return prev;
-      const next = { ...prev };
-      delete next[key];
-      return next;
-    });
-    try {
-      await tickStepMutation.mutateAsync({ key, done, expected, rev, dbId: planView?.dbId });
-      return true;
-    } catch (err) {
-      setStepErrors((prev) => ({
-        ...prev,
-        [key]: err instanceof Error ? checkpointErrorText(err.message) : 'Could not update step.',
-      }));
-      return false;
-    } finally {
-      setBusyStepKeys((prev) => {
-        const next = new Set(prev);
-        next.delete(key);
-        return next;
-      });
-    }
-  }, [tickStepMutation, planView?.dbId]);
-
-  const runCheck = useCallback(async (checkpointKey: string) => {
-    setBusyStepKeys((prev) => new Set(prev).add(checkpointKey));
-    setStepErrors((prev) => {
-      if (!prev[checkpointKey]) return prev;
-      const next = { ...prev };
-      delete next[checkpointKey];
-      return next;
-    });
-    try {
-      await runCheckMutation.mutateAsync({ key: checkpointKey });
-      return true;
-    } catch (err) {
-      setStepErrors((prev) => ({
-        ...prev,
-        [checkpointKey]: err instanceof Error ? err.message : 'Check failed.',
-      }));
-      return false;
-    } finally {
-      setBusyStepKeys((prev) => {
-        const next = new Set(prev);
-        next.delete(checkpointKey);
-        return next;
-      });
-    }
-  }, [runCheckMutation]);
-
-  const changeBoardMutation = useChangeBoard(workspaceId);
-
-  // A note that was just added: the board goes to it as soon as the board data has it (no fixed delay; the data may arrive after the mutation returns)
-  const boardIdsRef = useRef<Set<string>>(new Set());
-  const addRequest = useRef<{ body: string; requestId: string; dbId: string } | null>(null);
-  boardIdsRef.current = new Set(board?.cards.map((card) => card.id) ?? []);
-  const [addedNoteId, setAddedNoteId] = useState<string | null>(null);
-  useEffect(() => {
-    if (!addedNoteId) return;
-    const area = areas.find((entry) => entry.cards.some((card) => card.id === addedNoteId));
-    if (!area) return;
-    setAddedNoteId(null);
-    jumpToItem({ areaId: area.id, nodeId: addedNoteId }, false, true);
-  }, [addedNoteId, areas, jumpToItem]);
-
-  const addNote = useCallback(async (note: { title: string; body?: string; area?: string; step?: string; pinned?: boolean }) => {
-    try {
-      const before = boardIdsRef.current;
-      const changes = [addNoteChange(note)];
-      const body = JSON.stringify(changes);
-      if (addRequest.current?.body !== body) {
-        addRequest.current = board?.dbId ? { body, requestId: crypto.randomUUID(), dbId: board.dbId } : null;
-      }
-      const request = addRequest.current;
-      const result = await changeBoardMutation.mutateAsync({ changes, ...(request ? { requestId: request.requestId, dbId: request.dbId } : {}) });
-      addRequest.current = null;
-      const id = result.addedCardId ?? result.cards.findLast((card) => !before.has(card.id))?.id;
-      if (id) setAddedNoteId(id);
-      return true;
-    } catch (err) {
-      if (err instanceof ApiError) throw err;
-      console.error('Failed to add note:', err);
-      return false;
-    }
-  }, [changeBoardMutation, board?.dbId]);
-
-  const noteConflictSeen = useRef(false);
-
-  const updateNote = useCallback(async (id: string, updates: { title?: string; body?: string; pinned?: boolean; archived?: boolean; area?: string | null; step?: string | null; rev?: number }, dbId?: string) => {
-    try {
-      await changeBoardMutation.mutateAsync({ changes: [updateNoteChange(id, updates)], dbId: dbId ?? board?.dbId });
-      noteConflictSeen.current = false;
-      return true;
-    } catch (err) {
-      // Surface server errors (rev conflict, 503 Busy, 409 moved/replaced, 400 validation) so the dialog shows them plainly.
-      if (isNoteConflict(err)) noteConflictSeen.current = true;
-      if (err instanceof ApiError) throw err;
-      console.error('Failed to update note:', err);
-      return false;
-    }
-  }, [changeBoardMutation, board?.dbId]);
-
-  const deleteNote = useCallback(async (id: string) => {
-    try {
-      const card = board?.cards.find((entry) => entry.id === id);
-      await changeBoardMutation.mutateAsync({ changes: [deleteNoteChange(id, card?.rev)], dbId: board?.dbId, ...(board?.dbId ? { revision: board.revision } : {}) });
-      return true;
-    } catch (err) {
-      console.error('Failed to delete note:', err);
-      return false;
-    }
-  }, [changeBoardMutation, board]);
-
-  const availableAreas = useMemo(() => areas
-    .filter((a) => isBoardAreaId(a.id))
-    .map((a) => ({
-      id: a.id,
-      title: a.data.title,
-      steps: a.planItems?.steps?.map((s) => ({ key: s.key, text: s.text, done: s.done })),
-    })), [areas]);
-
-  const [createNoteOpen, setCreateNoteOpen] = useState(false);
-  const [createNoteDefaults, setCreateNoteDefaults] = useState<{ areaId?: string; stepKey?: string }>({});
-  const [editingNote, setEditingNote] = useState<(NonNullable<NoteDialogProps['note']> & { dbId?: string }) | null>(null);
-  const editNote = useCallback((note: NonNullable<NoteDialogProps['note']>) => {
-    setEditingNote({ ...note, dbId: board?.dbId });
-  }, [board?.dbId]);
-  useEffect(() => {
-    setEditingNote(null);
-    noteConflictSeen.current = false;
-  }, [workspaceId]);
-
-  const openCreateNoteDialog = useCallback((defaultAreaId?: string, defaultStepKey?: string) => {
-    let targetAreaId = defaultAreaId && isBoardAreaId(defaultAreaId) ? defaultAreaId : undefined;
-    if (!targetAreaId) {
-      if (stepped && activeArea && isBoardAreaId(activeArea.id)) {
-        targetAreaId = activeArea.id;
-      } else {
-        const currentCheckpoint = areas.find((a) => a.data.kind === 'checkpoint' && a.data.current && isBoardAreaId(a.id));
-        if (currentCheckpoint) {
-          targetAreaId = currentCheckpoint.id;
-        } else if (areas.some((a) => a.id === 'plan:own')) {
-          targetAreaId = 'plan:own';
-        } else {
-          const firstValid = areas.find((a) => isBoardAreaId(a.id));
-          targetAreaId = firstValid ? firstValid.id : undefined;
-        }
-      }
-    }
-    setCreateNoteDefaults({ areaId: targetAreaId, stepKey: defaultStepKey });
-    setCreateNoteOpen(true);
-  }, [stepped, activeArea, areas]);
+  const { noteActions, openCreateNoteDialog, noteDialogs } = useBoardNotes({ workspaceId, board, areas, openArea: stepped ? activeArea : undefined, jumpToItem });
 
   const openArtifacts = useCallback(() => navigateTo(
     `/workspaces/${encodeURIComponent(workspaceId)}/documents`, { state: { artifactsList: true } },
@@ -2543,23 +2358,10 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
     toggleGroup: () => {},
     keepFocus: () => {},
     selectThread: (id) => setThreadSelectedId((curr) => (curr === id ? null : id)),
-    answerDecision,
-    planDbId: planView?.dbId,
-    decisionErrors,
-    toggleStep,
-    setNow,
-    nowKeys,
-    nowKey,
-    runCheck,
-    busyStepKeys,
-    stepErrors,
-    addNote,
-    editNote,
-    updateNote,
-    deleteNote,
-    availableAreas,
+    ...planChanges,
+    ...noteActions,
     askInCLI,
-  }), [workspaceId, workspacePath, readOnly, stepInto, openArtifacts, jumpToItem, clearJump, openInReader, chooseTab, setOpenState, stageContainer, answerDecision, planView?.dbId, setThreadSelectedId, decisionErrors, toggleStep, setNow, nowKeys, nowKey, runCheck, busyStepKeys, stepErrors, addNote, editNote, updateNote, deleteNote, availableAreas, askInCLI, areas, stageSize, recordBoardJump, placeOf]);
+  }), [workspaceId, workspacePath, readOnly, stepInto, openArtifacts, jumpToItem, clearJump, openInReader, chooseTab, setOpenState, stageContainer, planChanges, setThreadSelectedId, noteActions, askInCLI, areas, stageSize, recordBoardJump, placeOf]);
 
   // A copied code block opens the real file in the Code window, at the lines it is now; the keyboard goes back to the card.
   const openCode = useCallback<NonNullable<BoardActions['openCode']>>((target, from) => {
@@ -2568,41 +2370,24 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
     else openCodeWindow(workspaceId, { opener: from, area, workspaceFile: { workspaceId, file: target.file, ...(target.line ? { line: target.line } : {}) } });
   }, [workspaceId]);
 
-  const isStory = story !== null;
-  const areaActions = useMemo<BoardActions>(() => ({
+  const selectThread = useCallback((id: string | null) => setThreadSelectedId((curr) => (curr === id ? null : id)), [setThreadSelectedId]);
+  const areaActions = useAreaActions({
     workspaceId,
     workspacePath,
     readOnly,
     activeAreaTitle: activeArea?.data.title,
+    isStory: story !== null,
     openInReader,
     openCode,
-    toggleGroup: () => {},
-    keepFocus: () => {},
     toggleRow,
     openArtifacts,
     setRowPage,
     setRowTab,
-    selectThread: (id) => setThreadSelectedId((curr) => (curr === id ? null : id)),
-    // Keep the question in view until its answer saves, so a failed save leaves its controls and error in place.
-    answerDecision: isStory
-      ? (key, answer, expected, options) => answerDecision(key, answer, expected, { ...options, optimistic: false })
-      : answerDecision,
-    planDbId: planView?.dbId,
-    decisionErrors,
-    toggleStep,
-    setNow,
-    nowKeys,
-    nowKey,
-    runCheck,
-    busyStepKeys,
-    stepErrors,
-    addNote,
-    editNote,
-    updateNote,
-    deleteNote,
-    availableAreas,
+    selectThread,
     askInCLI,
-  }), [workspaceId, workspacePath, readOnly, activeArea?.data.title, openInReader, openCode, toggleRow, openArtifacts, setRowPage, setRowTab, answerDecision, planView?.dbId, setThreadSelectedId, decisionErrors, toggleStep, setNow, nowKeys, nowKey, runCheck, busyStepKeys, stepErrors, addNote, editNote, updateNote, deleteNote, availableAreas, askInCLI, isStory]);
+    planChanges,
+    noteActions,
+  });
 
   const backdropPress = useRef({ down: false, up: false });
 
@@ -3303,40 +3088,7 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
         />
       )}
       {body}
-      <NoteDialog
-        open={createNoteOpen}
-        onOpenChange={(open) => {
-          if (!open) addRequest.current = null;
-          setCreateNoteOpen(open);
-        }}
-        defaultAreaId={createNoteDefaults.areaId}
-        defaultStepKey={createNoteDefaults.stepKey}
-        areas={availableAreas}
-        onSave={async (newNote) => {
-          return addNote({
-            title: newNote.title ?? '',
-            body: newNote.body,
-            pinned: newNote.pinned,
-            area: newNote.area ?? undefined,
-            step: newNote.step ?? undefined,
-          });
-        }}
-      />
-      <NoteDialog
-        open={editingNote !== null}
-        onOpenChange={(open) => {
-          if (!open) {
-            setEditingNote(null);
-            if (noteConflictSeen.current) {
-              noteConflictSeen.current = false;
-              void queryClient.invalidateQueries({ queryKey: boardKey(workspaceId) });
-            }
-          }
-        }}
-        note={editingNote}
-        areas={availableAreas}
-        onSave={async (updates) => (editingNote ? updateNote(editingNote.id, updates, editingNote.dbId) : false)}
-      />
+      {noteDialogs}
     </div>
   );
 }
