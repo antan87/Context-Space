@@ -1,18 +1,22 @@
 {
-  "description": "Checks that must succeed on the exact release SHA before any channel publishes. Keep identical to the required status checks on main; npm test fails when this list drifts from the listed workflows.",
+  "description": "Checks that must succeed on the exact release SHA before any channel publishes. npm test fails when this list drifts from the listed workflows.",
   "app": "github-actions",
   "workflows": [
     ".github/workflows/ci.yml",
+    ".github/workflows/browser-windows.yml",
+    ".github/workflows/desktop.yml",
     ".github/workflows/security.yml"
   ],
   "checks": [
     "build-and-test (ubuntu-latest)",
     "build-and-test (windows-latest)",
     "build-and-test (macos-latest)",
-    "gui-e2e (ubuntu-latest, 1/4)",
-    "gui-e2e (ubuntu-latest, 2/4)",
-    "gui-e2e (ubuntu-latest, 3/4)",
-    "gui-e2e (ubuntu-latest, 4/4)",
+    "gui-e2e (ubuntu-latest, 1/5)",
+    "gui-e2e (ubuntu-latest, 2/5)",
+    "gui-e2e (ubuntu-latest, 3/5)",
+    "gui-e2e (ubuntu-latest, 4/5)",
+    "gui-e2e (ubuntu-latest, 5/5)",
+    "gui-e2e-windows-short",
     "gui-e2e (windows-latest, 1/6)",
     "gui-e2e (windows-latest, 2/6)",
     "gui-e2e (windows-latest, 3/6)",
