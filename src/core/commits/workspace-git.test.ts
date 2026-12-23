@@ -20,6 +20,8 @@ import { dbPollToken } from '../board/screen-events.js';
 import { closeAppDb, readAppDb, restoreBackupForApp } from '../database/workspace-db-app.js';
 import { runDbWrite } from '../database/workspace-db-write.js';
 import { getRevision } from '../workspace-db/index.js';
+import { gitCallsDuring } from '../../test-support/git-calls.js';
+import { BRAND_NAME, CLI_NAME } from '../../utils/constants.js';
 
 describe('workspace artifact git', () => {
   let workspacePath: string;
@@ -35,6 +37,19 @@ describe('workspace artifact git', () => {
   afterEach(async () => {
     await fse.remove(workspacePath);
     await fse.remove(remotePath);
+  });
+
+  it('keeps a name and email the workspace already has, and fills in only what is missing', async () => {
+    const value = async (key: string) => (await execa('git', ['config', '--local', key], { cwd: workspacePath })).stdout;
+    expect(await value('user.name')).toBe(BRAND_NAME);
+    await execa('git', ['config', '--local', 'user.name', 'Somebody Else'], { cwd: workspacePath });
+    await execa('git', ['config', '--local', '--unset', 'user.email'], { cwd: workspacePath });
+
+    await ensureWorkspaceGitRepository(workspacePath);
+
+    expect(await value('user.name')).toBe('Somebody Else');
+    expect(await value('user.email')).toBe(`${CLI_NAME}@local`);
+    expect(await gitCallsDuring(() => ensureWorkspaceGitRepository(workspacePath))).toEqual(['rev-parse', 'config']);
   });
 
   it('commits only the explicitly owned path', async () => {

@@ -142,13 +142,13 @@ async function refreshWorkspaceUnlocked(
     await saveFeatureConfig(workspacePath, feature);
   }
 
-  const { analysis, analyzed, reused } = await analyzeAllReposCached(
+  const { analysis, analyzed, reused, states } = await analyzeAllReposCached(
     allRepos,
     workspacePath,
     { force: options.force, ...(options.planCutover ? { saveCache: false } : {}) },
   );
 
-  const ctx: WorkspaceContext = { feature, repos: allRepos, analysis };
+  const ctx: WorkspaceContext = { feature, repos: allRepos, analysis, repoStates: states };
 
   if (saved) {
     try {

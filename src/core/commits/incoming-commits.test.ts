@@ -481,13 +481,18 @@ describe('incomingCommits (real git)', { timeout: 60_000 }, () => {
   });
 
   it('caps incoming commits at 50 and reports behind + more when more than 50 commits are pushed', async () => {
-    const { ws, maria } = await createWorkspaceWithBareRemote(root);
-    for (let i = 1; i <= 53; i += 1) {
-      await fs.writeFile(path.join(maria, 'seq.txt'), `${i}\n`);
-      await git(maria, 'add', 'seq.txt');
-      await git(maria, 'commit', '-m', `Commit ${i}`);
-    }
-    await git(maria, 'push', 'origin', 'HEAD');
+    const { ws, maria, branch } = await createWorkspaceWithBareRemote(root);
+    // One Git process instead of two for each commit. They are a second apart, as the list is newest first.
+    const start = Math.floor(Date.now() / 1000) - 60;
+    const stream = Array.from({ length: 53 }, (_, index) => {
+      const [subject, content] = [`Commit ${index + 1}`, `${index + 1}\n`];
+      return [
+        `commit refs/heads/${branch}`, `committer Maria <maria@example.com> ${start + index} +0000`, `data ${subject.length}`, subject,
+        ...(index === 0 ? [`from refs/heads/${branch}^0`] : []), 'M 100644 inline seq.txt', `data ${content.length}`, content,
+      ].join('\n');
+    }).join('\n');
+    await execa('git', ['fast-import', '--quiet'], { cwd: maria, input: `${stream}\n` });
+    await git(maria, 'push', 'origin', branch);
 
     const res = await incomingCommits(ws, { refresh: true });
     expect(res.repos[0]?.behind).toBe(53);

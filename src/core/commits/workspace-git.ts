@@ -60,14 +60,11 @@ export async function ensureWorkspaceGitRepository(workspacePath: string): Promi
   if (probe.exitCode !== 0 || path.resolve(probe.stdout.trim()) !== path.resolve(workspacePath)) {
     await execa('git', ['init'], { cwd: workspacePath });
   }
-  const name = await execa('git', ['config', '--local', 'user.name'], { cwd: workspacePath, reject: false });
-  if (name.exitCode !== 0 || !name.stdout.trim()) {
-    await execa('git', ['config', '--local', 'user.name', BRAND_NAME], { cwd: workspacePath });
-  }
-  const email = await execa('git', ['config', '--local', 'user.email'], { cwd: workspacePath, reject: false });
-  if (email.exitCode !== 0 || !email.stdout.trim()) {
-    await execa('git', ['config', '--local', 'user.email', `${CLI_NAME}@local`], { cwd: workspacePath });
-  }
+  // One process for both. Git answers `user.name <value>` on a line of its own, and nothing for a key that is not set.
+  const identity = await execa('git', ['config', '--local', '--get-regexp', '^user\\.(name|email)$'], { cwd: workspacePath, reject: false });
+  const has = (key: string) => new RegExp(`^user\\.${key} +\\S`, 'm').test(identity.stdout);
+  if (!has('name')) await execa('git', ['config', '--local', 'user.name', BRAND_NAME], { cwd: workspacePath });
+  if (!has('email')) await execa('git', ['config', '--local', 'user.email', `${CLI_NAME}@local`], { cwd: workspacePath });
 }
 
 /** Older planning files, and the plan store PLAN.md replaced, are kept here (core/plan/plan-import, core/plan/plan-file-store), and committed. */

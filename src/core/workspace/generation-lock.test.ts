@@ -14,10 +14,12 @@ import {
   renderFreshnessBanner,
   updateGeneratedViews,
   writeGenerationLock,
+  type GenerationSnapshot,
 } from './generation-lock.js';
 import { getStorageProvider, setActiveStorageProvider } from '../adapters/registry.js';
 import type { StoragePort } from '../ports/storage.js';
 import { saveSkill, saveWorkspaceSkillsConfig } from '../../resources/skills-catalog.js';
+import { gitCallsDuring } from '../../test-support/git-calls.js';
 
 import { PRIMARY_MANIFEST_FILE, PRIMARY_LOCK_FILE, PRIMARY_CONFIG_DIR_NAME, BRAND_NAME } from '../../utils/constants.js';
 
@@ -60,6 +62,26 @@ describe('generation lock', () => {
     await expect(checkGenerationLock(workspacePath)).resolves.toMatchObject({ fresh: true, drift: [] });
   });
 
+  it('asks Git one question per repo, to take the snapshot and to check it, also when files have changed', async () => {
+    expect(await gitCallsDuring(createLock)).toEqual(['status']);
+    await checkGenerationLock(workspacePath); // The first check also finds the default branch, which is then remembered.
+    expect(await gitCallsDuring(() => checkGenerationLock(workspacePath))).toEqual(['status']);
+    await fs.writeFile(path.join(repoPath, 'README.md'), '# changed\n');
+    expect(await gitCallsDuring(() => checkGenerationLock(workspacePath))).toEqual(['status']);
+  });
+
+  it('records the state the repos were analyzed in, so a file changed while they were analyzed counts as a change', async () => {
+    const repos = [{ name: 'repo', path: repoPath, defaultBranch: 'main' }];
+    const analyzed = new Map([[repoPath, await analysisCache.readRepoState(repoPath)]]);
+    await fs.writeFile(path.join(repoPath, 'README.md'), '# changed meanwhile\n');
+
+    let snapshot!: GenerationSnapshot;
+    expect(await gitCallsDuring(async () => { snapshot = await captureGenerationSnapshot(repos, analyzed); })).toEqual([]);
+    await writeGenerationLock(workspacePath, snapshot, []);
+
+    expect((await checkGenerationLock(workspacePath)).drift).toEqual([expect.objectContaining({ kind: 'repo', name: 'repo' })]);
+  });
+
   it('retains generatedAt when refresh reproduces the identical snapshot and outputs', async () => {
     await createLock();
     const before = JSON.parse(await fs.readFile(path.join(workspacePath, PRIMARY_LOCK_FILE), 'utf-8')) as { generatedAt: string };
@@ -83,7 +105,8 @@ describe('generation lock', () => {
   it('still proves clean-to-dirty drift when dirty bytes cannot be fingerprinted', async () => {
     await createLock();
     await fs.writeFile(path.join(repoPath, 'README.md'), '# changed without a safe file-open flag\n');
-    vi.spyOn(analysisCache, 'getRepoFingerprint').mockResolvedValue(null);
+    const real = analysisCache.readRepoState;
+    vi.spyOn(analysisCache, 'readRepoState').mockImplementation(async (...args) => ({ ...await real(...args), fingerprint: null }));
     const result = await checkGenerationLock(workspacePath, { markDocuments: true });
     expect(result.drift).toContainEqual(expect.objectContaining({ kind: 'repo', name: 'repo' }));
     expect(await fs.readFile(path.join(workspacePath, 'AGENTS.md'), 'utf8')).toContain('with uncommitted changes');
@@ -142,8 +165,8 @@ describe('generation lock', () => {
   describe('on a platform that cannot open files without following links (Windows)', () => {
     // The real fingerprint, told it is on such a platform. Bytes are never read there.
     beforeEach(() => {
-      const real = analysisCache.getRepoFingerprint;
-      vi.spyOn(analysisCache, 'getRepoFingerprint').mockImplementation((repo, options) => real(repo, { ...options, hasNoFollow: false }));
+      const real = analysisCache.readRepoState;
+      vi.spyOn(analysisCache, 'readRepoState').mockImplementation((repo) => real(repo, { hasNoFollow: false }));
     });
     const unverified = expect.objectContaining({ kind: 'unverified', name: 'repo' });
     const stale = expect.objectContaining({ kind: 'repo', name: 'repo' });
@@ -198,16 +221,16 @@ describe('generation lock', () => {
       expect(await checkGenerationLock(workspacePath)).toMatchObject({ fresh: true, drift: [] });
     });
 
-    it('does not weaken the analysis cache: asking without the metadata form still gives up', async () => {
+    it('does not weaken the analysis cache: an analysis of uncommitted files is never reused', async () => {
       await fs.writeFile(path.join(repoPath, 'README.md'), '# uncommitted\n');
 
-      expect(await analysisCache.getRepoFingerprint(repoPath)).toBeNull();
+      expect(analysisCache.analysisCacheKey(await analysisCache.readRepoState(repoPath))).toBeNull();
     });
   });
 
   it('stays unverified, with a way out that names git, when git cannot report on the repository', async () => {
     await fs.writeFile(path.join(repoPath, 'README.md'), '# uncommitted\n');
-    vi.spyOn(analysisCache, 'getRepoFingerprint').mockResolvedValue(null);
+    await fs.writeFile(path.join(repoPath, '.git', 'index'), 'not an index');
 
     await createLock();
     const result = await checkGenerationLock(workspacePath, { markDocuments: true });

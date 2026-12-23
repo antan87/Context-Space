@@ -188,6 +188,21 @@ export interface RepoInfo {
   defaultBranch: string;
 }
 
+/** What a repo looks like at one moment. */
+export interface RepoState {
+  /** The checked-out commit. */
+  sha: string;
+  /** Whether any file is changed, staged or untracked. False when Git could not tell. */
+  dirty: boolean;
+  /** Changes whenever the repo's content does; null when Git could not list the changed files. */
+  fingerprint: string | null;
+  /**
+   * Whether the fingerprint covers the bytes of every changed file. Where the platform cannot open a file without
+   * following links (Windows), it covers their sizes and timestamps: enough to notice a change, too weak to reuse an analysis.
+   */
+  coversContent: boolean;
+}
+
 /** A repo chosen for a new workspace, with an optional branch override. */
 export interface RepoSelection extends RepoInfo {
   /**
@@ -475,6 +490,9 @@ export interface WorkspaceContext {
 
   /** Analysis results for each repo (keyed by repo path). */
   analysis?: Map<string, ProjectAnalysis>;
+
+  /** The state each repo was analyzed in (keyed by repo path). Read again when generating if absent. */
+  repoStates?: Map<string, RepoState>;
 
   /** The knowledge entries listed in AGENTS.md: the workspace's own, then its repos' base knowledge. Read when generating if absent. */
   lessons?: KnowledgeLesson[];
