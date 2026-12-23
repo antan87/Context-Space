@@ -89,6 +89,11 @@ jobs:
         working-directory: gui
         run: npx playwright test --config playwright.terminal.config.ts
 
+      # The tool takes its browser from the root's Playwright. This finds the one above while both have the same version.
+      - name: Run screen tests
+        if: matrix.os == 'ubuntu-latest'
+        run: npx playwright install chromium && npm run test:screens
+
       # These load the app's source in the page, so they need the development server; gui-e2e serves a finished build.
       - name: Run development server E2E
         if: matrix.os == 'ubuntu-latest'
