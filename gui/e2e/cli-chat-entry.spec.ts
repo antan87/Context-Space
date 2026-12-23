@@ -89,3 +89,48 @@ test('creation from chat opens the new workspace conversation', async ({ page })
   await expect(chat.getByRole('button', { name: 'Start Claude conversation' })).toBeVisible();
   await expect(chat.getByTestId('terminal-state')).toHaveCount(0);
 });
+
+test('a short loss of the connection leaves the keyboard on the agent about to be started', async ({ page }) => {
+  // A chat stream that stays open until the test closes it; after that the app cannot connect until it may again.
+  await page.addInitScript(() => {
+    const real = window.fetch.bind(window);
+    const chat = { away: false, close: () => {} };
+    Object.assign(window, { testChat: chat });
+    window.fetch = async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), location.href);
+      if ((init?.method ?? 'GET') !== 'GET' || url.pathname !== '/api/workspace/alpha/conversation') return real(input, init);
+      if (chat.away) throw new TypeError('Failed to fetch');
+      return new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('data: null\n\n'));
+          chat.close = () => { chat.away = true; controller.close(); };
+        },
+      }), { headers: { 'content-type': 'text/event-stream' } });
+    };
+  });
+  const starts: string[] = [];
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && request.url().endsWith('/conversation')) starts.push(request.url());
+  });
+  const testChat = (step: 'close' | 'back') => page.evaluate((next) => {
+    const { testChat: chat } = window as unknown as { testChat: { away: boolean; close: () => void } };
+    if (next === 'close') chat.close(); else chat.away = false;
+  }, step);
+
+  await page.goto('/#/workspaces/alpha/chat');
+  const start = page.getByRole('button', { name: 'Start Claude conversation' });
+  await expect(start).toBeEnabled();
+  await start.focus();
+  await testChat('close');
+  await expect(start).toBeDisabled();
+  await expect(start).toBeFocused();
+  // Nothing starts while the app is away
+  await page.keyboard.press('Enter');
+  expect(starts).toEqual([]);
+
+  await testChat('back');
+  await expect(start).toBeEnabled({ timeout: 15_000 });
+  await expect(start).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect.poll(() => starts.length).toBe(1);
+});

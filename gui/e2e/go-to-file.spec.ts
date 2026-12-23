@@ -311,6 +311,8 @@ test.describe('Go to file (Ctrl+P)', () => {
     // Also stands down when Ctrl+K (Find) dialog is open
     await page.goto('/#/workspaces/alpha/board');
     await expect(page.getByTestId('workspace-menu-toggle')).toBeVisible();
+    // Until the terminal has left the screen it takes every key
+    await expect(xtermInput).not.toBeFocused();
     await page.keyboard.press('Control+k');
     const findDialog = page.getByRole('dialog', { name: 'Jump to a workspace or page' });
     await expect(findDialog).toBeVisible();

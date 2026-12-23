@@ -430,6 +430,8 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
   }, setError);
   const draftUploads = uploads.filter((upload) => upload.draftKey === draftKey);
   const hasMessage = Boolean(draft.trim() || draftFiles.length) && draftUploads.length === 0;
+  /** An agent can be started, but not at this moment. */
+  const startsLater = pending || draftUploads.length > 0 || connection !== 'open';
   const canAttach = known && !archived && connection === 'open' && (selecting || (snapshot !== null && !roomEnded));
   const parsedDraftMentions = participants.length > 0
     ? parseMentionTargets(draft, orderedParticipants)
@@ -1146,9 +1148,11 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                 <div key={id}>
                   <Button type="button" variant="outline" data-conversation-agent="" aria-label={`Start ${name} conversation`}
                     aria-describedby={`${agentDetailsId}-${id}`}
-                    className={`h-auto min-h-12 w-full justify-start gap-3 rounded-card px-3 py-2 text-left shadow-none ${installed ? '' : 'disabled:opacity-100'}`}
-                    disabled={!installed || pending || draftUploads.length > 0 || connection !== 'open'}
-                    onClick={() => void act({ action: 'start', agent: id, id: picker?.previous ?? null }, (result) => {
+                    className={`h-auto min-h-12 w-full justify-start gap-3 rounded-card px-3 py-2 text-left shadow-none ${installed ? 'aria-disabled:cursor-default aria-disabled:opacity-40' : 'disabled:opacity-100'}`}
+                    disabled={!installed}
+                    // Only for a moment, as when the connection drops: `disabled` would take the keyboard off the button for good.
+                    aria-disabled={startsLater || undefined}
+                    onClick={() => !startsLater && void act({ action: 'start', agent: id, id: picker?.previous ?? null }, (result) => {
                       if (typeof result?.id === 'string') {
                         const conversationId = result.id;
                         const agent = { agentId: id, recipient: name };
