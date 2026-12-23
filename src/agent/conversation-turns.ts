@@ -110,7 +110,7 @@ export class ConversationTurns {
       { kind: 'user', text, ...(files ? { files } : {}) },
       {
         authorLabel: 'You',
-        ...(isMultiAgentRoom(room) || targets.length > 1 ? { targetLabel, turnModeLabel } : {}),
+        ...(isMultiAgentRoom(room) || targets.length > 1 ? { targetLabel, targetParticipantIds: targets.map((target) => target.id), turnModeLabel } : {}),
       },
     );
 

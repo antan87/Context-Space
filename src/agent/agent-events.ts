@@ -299,6 +299,14 @@ function savePictures(agent: AgentInRoom, pictures: readonly string[]): Conversa
   });
 }
 
+/** A step's clock: it starts when the step does (time spent waiting for its turn or an answer is not counted) and stops with it. */
+function stepTimes(before: ConversationEntry | undefined, status: AcpActivity['status'], now = Date.now()): { startedAt: number; endedAt?: number } {
+  const known = before?.kind === 'activity' ? before : undefined;
+  const begins = known?.status === 'pending' && status === 'in_progress';
+  const startedAt = begins ? now : known?.startedAt ?? now;
+  return status === 'completed' || status === 'failed' ? { startedAt, endedAt: known?.endedAt ?? now } : { startedAt };
+}
+
 /** The answer while it is written: words, pictures, steps and helpers. */
 function listenForReplies(agent: AgentInRoom): void {
   const { cwd, room, participant, adapter, ignoreReplayedHistory, changed } = agent;
@@ -322,7 +330,10 @@ function listenForReplies(agent: AgentInRoom): void {
     if (!participant.canReceive || participant.status !== 'working') return;
     const reply = openReply();
     // Pictures are drawn after an entry's words, so words that follow one start a new entry and the order stays.
-    if (reply && !reply.files) reply.text += text;
+    if (reply && !reply.files) {
+      reply.text += text;
+      room.entryMeta[room.entries.lastIndexOf(reply)]!.updatedAt = Date.now();
+    }
     else if (!reply || text.trim()) appendEntry(room, { kind: 'agent', text }, agentMeta());
     changed();
   });
@@ -336,7 +347,7 @@ function listenForReplies(agent: AgentInRoom): void {
     changed();
   });
   const activities = new Map<string, string>();
-  adapter.on('activity', ({ title, id, status, paths, kind, pictures = [] }: AcpActivity) => {
+  adapter.on('activity', ({ title, id, status, paths, kind, description, pictures = [] }: AcpActivity) => {
     if (!participant.canReceive || participant.status !== 'working') return;
     const saved = savePictures(agent, pictures);
     const trackedEntryId = activities.get(id);
@@ -344,7 +355,12 @@ function listenForReplies(agent: AgentInRoom): void {
       ? room.entryMeta.findIndex((meta) => meta.entryId === trackedEntryId)
       : -1;
     const files = joinFiles(filesOf(room.entries[existingIndex]), saved);
-    const entry: ConversationEntry = { kind: 'activity', id, title, status, paths, tool: kind, ...(files.length ? { files } : {}) };
+    const entry: ConversationEntry = {
+      kind: 'activity', id, title, status, paths, tool: kind,
+      ...(description ? { description } : {}),
+      ...stepTimes(room.entries[existingIndex], status),
+      ...(files.length ? { files } : {}),
+    };
     if (existingIndex >= 0) {
       room.entries[existingIndex] = entry;
     } else {
@@ -393,14 +409,18 @@ function listenForHistory(agent: AgentInRoom): void {
   adapter.on('history', (entry: AcpHistoryEntry) => {
     if (ignoreReplayedHistory || !participant.canReceive || participant.status !== 'starting' || entry.role === 'thought') return;
     if (entry.role === 'activity') {
-      const { title, id, status, paths, kind, pictures = [] } = entry.activity;
+      const { title, id, status, paths, kind, description, pictures = [] } = entry.activity;
       const saved = savePictures(agent, pictures);
       const trackedEntryId = replayed.get(id);
       const existingIndex = trackedEntryId
         ? room.entryMeta.findIndex((meta) => meta.entryId === trackedEntryId)
         : -1;
       const files = joinFiles(filesOf(room.entries[existingIndex]), saved);
-      const nextEntry: ConversationEntry = { kind: 'activity', id, title, status, paths, tool: kind, ...(files.length ? { files } : {}) };
+      const nextEntry: ConversationEntry = {
+        kind: 'activity', id, title, status, paths, tool: kind,
+        ...(description ? { description } : {}),
+        ...(files.length ? { files } : {}),
+      };
       if (existingIndex >= 0) {
         room.entries[existingIndex] = nextEntry;
       } else {

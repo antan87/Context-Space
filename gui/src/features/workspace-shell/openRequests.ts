@@ -277,6 +277,11 @@ export function reopenParkedCodeWindow(workspace: string): void {
   reopenCounts.set(workspace, (reopenCounts.get(workspace) ?? 0) + 1);
   for (const listener of reopenListeners) listener();
 }
+/** Opens Review again as it was, or anew when its window is gone, as after a visit to another workspace. */
+export function reopenCodeWindow(workspace: string): void {
+  if (mountedWindows.has(workspace)) reopenParkedCodeWindow(workspace);
+  else openCodeWindow(workspace, { opener: null });
+}
 export function useCodeWindowReopens(workspace: string): number {
   return useSyncExternalStore((listener) => { reopenListeners.add(listener); return () => { reopenListeners.delete(listener); }; }, () => reopenCounts.get(workspace) ?? 0, () => 0);
 }

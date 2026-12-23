@@ -244,6 +244,11 @@ export interface ConversationActivity {
   status: 'pending' | 'in_progress' | 'completed' | 'failed' | 'stopped';
   paths: string[];
   tool?: string;
+  /** What the agent says the step is for, in a few words. A command's `title` is the command itself. */
+  description?: string;
+  /** When it began and ended, in milliseconds since 1970. Absent for steps replayed from a saved session or kept by an older version. */
+  startedAt?: number;
+  endedAt?: number;
   /** Pictures the tool made, such as a screenshot or a generated image. */
   files?: ConversationFile[];
 }
@@ -384,6 +389,10 @@ export interface RoomEntryMeta {
   targetLabel?: string;
   turnModeLabel?: 'single' | 'turns' | 'parallel' | 'agent-to-agent';
   createdAt: number;
+  /** The agents this message starts a turn of. */
+  targetParticipantIds?: string[];
+  /** When a reply last got more words, if it was written in parts. */
+  updatedAt?: number;
 }
 
 export interface RoomExchangeState {

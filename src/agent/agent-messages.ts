@@ -339,6 +339,7 @@ export class AgentMessages {
             authorHarness: delivery.fromHarness,
             authorRole: delivery.fromRole,
             targetLabel: delivery.toLabel,
+            targetParticipantIds: [recipient.id],
             turnModeLabel: 'agent-to-agent',
           },
         );

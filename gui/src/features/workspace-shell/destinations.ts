@@ -36,6 +36,7 @@ export const DESTINATIONS = {
   newConversation: { job: 'Start a conversation in the current workspace', home: 'Menu → Conversation → New conversation', live: true },
   review: { job: 'Choose a repo, review Summary, Code and Answers, wait for the agent or get a second opinion', home: 'Menu → Review, full-width while the agent produces the initial change or responds to notes', live: false },
   connections: { job: 'See the connection count and configure agents, sign-in and models', home: 'Menu → Connections → Inline card', live: false },
+  steps: { sectionLabel: 'Steps', job: 'See what an agent did in one turn, step by step, with the command behind each', home: 'Conversation → the line under a reply', live: true },
   pulls: { sectionLabel: 'Pull requests', job: 'See the work’s pull request beside the chat: where it is, its code with the comments at their lines, the comments and the checks', home: 'Menu → Pull requests', live: true },
 } as const satisfies Record<string, Destination>;
 

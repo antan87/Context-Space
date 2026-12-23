@@ -237,6 +237,7 @@ export function appendEntry(
     ...(meta.authorModelLabel ? { authorModelLabel: meta.authorModelLabel } : {}),
     ...(meta.authorRole ? { authorRole: meta.authorRole } : {}),
     ...(meta.targetLabel ? { targetLabel: meta.targetLabel } : {}),
+    ...(meta.targetParticipantIds ? { targetParticipantIds: meta.targetParticipantIds } : {}),
     ...(meta.turnModeLabel ? { turnModeLabel: meta.turnModeLabel } : {}),
   };
   room.entries.push(entry);
@@ -630,6 +631,9 @@ export function finishEntries(room: ConversationRoom, participantId?: string, in
     if (participantId && room.entryMeta[i]?.participantId !== participantId) continue;
     const entry = room.entries[i]!;
     if (entry.kind === 'activity' && (entry.status === 'pending' || entry.status === 'in_progress')) {
+      // A step that never got its turn ran for no time; replayed steps have no clock to stop.
+      if (entry.status === 'pending') delete entry.startedAt;
+      else if (entry.startedAt !== undefined) entry.endedAt = Date.now();
       entry.status = 'stopped';
     }
   }

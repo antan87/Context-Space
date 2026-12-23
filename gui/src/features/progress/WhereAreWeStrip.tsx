@@ -1,4 +1,4 @@
-import { useRef, type Ref } from 'react';
+import { useLayoutEffect, useRef, type Ref } from 'react';
 import { ArrowRight, Check, ChevronDown, MessageCircleQuestion, RefreshCw } from 'lucide-react';
 
 import { ApiError } from '../../lib/api/client.js';
@@ -113,13 +113,16 @@ export interface AnswerBarProps {
  */
 export function AnswerBar({ question, context, earlier, acknowledging, onFill, onAcknowledge, onShowAll }: AnswerBarProps) {
   const options = question.options ?? [];
+  // A new question starts at its first line, in the same box, so the keyboard stays where it is.
+  const words = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => { if (words.current) words.current.scrollTop = 0; }, [question.id]);
   return (
     <div role="group" aria-label="The AI is waiting for your answer" className={cn(questionSurface(), 'mx-2 my-2 flex items-start gap-2.5 py-2 pl-2.25 pr-3')}>
       <MessageCircleQuestion aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-info-foreground" />
       <div className="min-w-0 flex-1">
         {context && <p className="mb-1 inline-block max-w-full rounded-md bg-info/10 px-2 py-0.5 text-[12px] font-medium leading-snug text-info-foreground break-words [overflow-wrap:anywhere]">{context}</p>}
         {/* The agent wrote this: plain text only. */}
-        <div role="region" aria-label="Question text" tabIndex={0} className="max-h-[min(35vh,14rem)] overflow-y-auto">
+        <div ref={words} role="region" aria-label="Question text" tabIndex={0} className="max-h-[min(20vh,6rem)] overflow-y-auto">
           <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-[13px] leading-snug text-foreground">{question.message}</p>
         </div>
         <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1.5">

@@ -115,7 +115,12 @@ function endedEntry(entry: ConversationEntry): ConversationEntry {
       return entry.status === 'waiting' || entry.status === 'opened' ? { ...rest, status: 'stopped' } : rest;
     }
     case 'activity':
-      return entry.status === 'pending' || entry.status === 'in_progress' ? { ...entry, status: 'stopped' } : entry;
+      // As when it is stopped live: a step that never got its turn has no time.
+      if (entry.status === 'pending') {
+        const { startedAt: _startedAt, ...rest } = entry;
+        return { ...rest, status: 'stopped' };
+      }
+      return entry.status === 'in_progress' ? { ...entry, status: 'stopped' } : entry;
     case 'permission':
     case 'question':
       return entry.status === 'waiting' ? { ...entry, status: 'stopped' } : entry;
