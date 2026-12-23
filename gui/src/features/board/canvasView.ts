@@ -76,3 +76,13 @@ export function revealOverviewNode(flow: ReactFlowInstance<OverviewNode> | null,
   onMoved();
   void flow.setViewport(next, { duration: moveMs(300) });
 }
+
+/** Where an Area grows from when it opens: the middle of the control or card it was opened with, as a transform-origin on the stage. */
+export function growsFrom(stage: HTMLElement | null, from: Element | null | undefined, otherwise: string): string {
+  const box = stage?.getBoundingClientRect();
+  if (!from || !box || box.width === 0 || box.height === 0) return otherwise;
+  const at = from.getBoundingClientRect();
+  const x = Math.round(((at.left + at.width / 2 - box.left) / box.width) * 100);
+  const y = Math.round(((at.top + at.height / 2 - box.top) / box.height) * 100);
+  return `${x}% ${y}%`;
+}

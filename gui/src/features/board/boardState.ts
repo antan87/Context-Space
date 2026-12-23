@@ -15,3 +15,13 @@ export interface OpenReader {
   trailOpeners?: Array<OpenerTarget | null>;
   restoreOpener?: OpenerTarget | null;
 }
+
+/** A card to go to, once its Area is open and it is drawn. */
+export interface PendingJump {
+  areaId: string;
+  nodeId: string;
+  readerTarget?: ReaderTarget;
+  /** A jump that only lights the card (the add of a note): no thread is selected, so nothing else dims */
+  lightOnly?: boolean;
+  request: number;
+}
