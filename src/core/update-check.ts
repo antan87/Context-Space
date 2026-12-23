@@ -233,17 +233,8 @@ export function printUpdateBanner(status: UpdateStatus): void {
 import { execa } from 'execa';
 import { PROBE_TIMEOUT_MS } from '../utils/probe.js';
 import { resolveInstalledAgent, withCleanPathEnv } from '../harnesses/cliAvailability.js';
-
-export interface ToolUpdateStatus {
-  id: string;
-  name: string;
-  command: string;
-  installed: boolean;
-  currentVersion: string;
-  latestVersion: string;
-  updateAvailable: boolean;
-  updateCmd: string;
-}
+import type { ToolUpdateStatus } from '../shared/setup.js';
+export type { ToolUpdateStatus } from '../shared/setup.js';
 
 let cachedToolsStatus: { timestamp: number; data: ToolUpdateStatus[] } | null = null;
 const TOOLS_CACHE_TTL = 60_000; // 1 minute

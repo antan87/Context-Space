@@ -1,9 +1,9 @@
+import type { RunningTerminal, TerminalInfo } from '../../../../src/shared/setup.js';
+export type { RunningTerminal, TerminalInfo } from '../../../../src/shared/setup.js';
+
 // Always same-origin, including Vite's terminal-only development proxy.
 const API_BASE = '';
 
-export interface TerminalInfo { id: string; workspace: string; target: string; label: string; cwd: string; sessionId?: string; startedAt?: string; state: 'running' | 'exited'; exitCode?: number; exitedAt?: string }
-/** A running terminal in any workspace (POST /api/terminals/running). */
-export interface RunningTerminal extends TerminalInfo { attached: boolean; lastOutputAt?: string; stopsAt?: string }
 /**
  * A request to the session tabs: start `target` (resuming `sessionId`, or with `prompt` as the first message of a new
  * session), or, with `terminalId`, show that running terminal.

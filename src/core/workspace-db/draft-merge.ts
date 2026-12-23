@@ -11,6 +11,8 @@ import { isItemKind, parseDetail, parsePlanText, renderBody, structureProblems, 
 import { exportPortableSnapshot } from './snapshot.js';
 import { getRevision } from './reads.js';
 import { deletedRowRevision, type DocBlock } from './store.js';
+import type { DraftChange, DraftPreview } from '../../shared/plan.js';
+export type { DraftChange, DraftPreview } from '../../shared/plan.js';
 
 const nullable = z.string().nullable();
 const id = z.string().regex(ID_PATTERN);
@@ -44,23 +46,6 @@ type Card = Snapshot['cards'][number];
 type Link = Snapshot['links'][number];
 type Answer = Pick<Snapshot['decisions'][number], 'answer' | 'answered_by' | 'answered_at'> & { id: string };
 
-export interface DraftChange {
-  kind: 'add' | 'remove' | 'reword' | 'edit' | 'move';
-  label: string;
-  before?: string;
-  after?: string;
-  conflict: boolean;
-  confirm: boolean;
-}
-export interface DraftPreview {
-  digest: string;
-  revision: number;
-  dbId: string;
-  token: string;
-  baseKnown: boolean;
-  changes: DraftChange[];
-  matched: string[];
-}
 interface MergePlan {
   preview: DraftPreview;
   blocks: BlockFields[];

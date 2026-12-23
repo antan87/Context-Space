@@ -14,15 +14,8 @@ import * as path from 'node:path';
 
 import type { Feature } from '../types.js';
 import { isInPlace, isRepoIsolated, resolveFeatureRepoPath } from '../utils/feature.js';
-
-/** How a repository is attached to a workspace. */
-export type RepoAccess =
-  /** An attached checkout the workspace may read but never change. */
-  | 'reference'
-  /** A reference repository prepared for editing in its own worktree. */
-  | 'isolated'
-  /** A worktree created with the workspace (worktree mode). */
-  | 'worktree';
+import type { RepoAccess } from '../shared/delivery.js';
+export type { RepoAccess } from '../shared/delivery.js';
 
 /** Where one repository may be edited. */
 export interface RepoEditBoundary {

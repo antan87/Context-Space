@@ -1,5 +1,5 @@
 import type { RequestPermissionRequest } from '@agentclientprotocol/sdk/unstable';
-import type { AcpActivity } from './AcpCliAdapter.js';
+import type { AcpActivity } from './acp/content.js';
 import type { ConversationPermission } from './conversation-types.js';
 
 export { permissionHeading } from './conversation-types.js';

@@ -9,66 +9,8 @@
 
 import { execa } from 'execa';
 import { buildNonInteractiveGitFetch, detectDefaultBranch } from './git.js';
-
-export type FreshnessStatus =
-  | 'up-to-date'
-  | 'behind'
-  | 'ahead'
-  | 'diverged'
-  | 'untracked'
-  | 'offline'
-  | 'error';
-
-export interface RepoFreshness {
-  /** Absolute path to the repository. */
-  repoPath: string;
-  /** Repository name (directory basename). */
-  repoName: string;
-  /** The branch inspected. */
-  branch: string;
-  /** The repository's detected default branch. */
-  defaultBranch: string;
-  /** Remote tracking branch ref, e.g. 'origin/main' or 'upstream/main', or null if untracked. */
-  trackingBranch: string | null;
-  /** The name of the remote, e.g. 'origin' or 'upstream', or null. */
-  remoteName: string | null;
-  /** Whether the repository has at least one remote configured. */
-  hasRemote: boolean;
-  /** Whether the working tree is clean (no uncommitted or untracked changes). */
-  isClean: boolean;
-  /** Number of commits local is ahead of tracking branch. */
-  ahead: number;
-  /** Number of commits local is behind tracking branch. */
-  behind: number;
-  /** Classified freshness status. */
-  status: FreshnessStatus;
-  /** Human-readable status message. */
-  message: string;
-  /** Error detail if an error occurred during fetch or inspection. */
-  error?: string;
-}
-
-export type FastForwardStatus =
-  | 'up-to-date'
-  | 'fast-forwarded'
-  | 'ahead'
-  | 'dirty'
-  | 'diverged'
-  | 'untracked'
-  | 'offline'
-  | 'error';
-
-export interface FastForwardResult {
-  success: boolean;
-  repoPath: string;
-  repoName: string;
-  branch: string;
-  status: FastForwardStatus;
-  message: string;
-  ahead: number;
-  behind: number;
-  error?: string;
-}
+import type { FastForwardResult, FreshnessStatus, RepoFreshness } from '../shared/delivery.js';
+export type { FastForwardResult, FastForwardStatus, FreshnessStatus, RepoFreshness } from '../shared/delivery.js';
 
 export interface CheckFreshnessOptions {
   /** Whether to run `git fetch` before checking status (default: true). */

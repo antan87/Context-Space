@@ -1,22 +1,7 @@
 import { apiFetch, ApiError } from '../../lib/api/client.js';
 import type { ContextSpaceConfig } from '../../types.js';
-
-/** Mirrors src/core/config-paths.ts. */
-export type FolderStatus = 'ok' | 'missing' | 'not-directory' | 'not-readable' | 'not-writable' | 'invalid';
-
-export interface FolderCheck {
-  path: string;
-  status: FolderStatus;
-  message: string;
-  canCreate?: boolean;
-  repoCount?: number;
-}
-
-export interface ConfigPathsReport {
-  ok: boolean;
-  devDir?: FolderCheck;
-  workspacesDir?: FolderCheck;
-}
+import type { ConfigPathsReport } from '../../../../src/shared/setup.js';
+export type { ConfigPathsReport, FolderCheck, FolderStatus } from '../../../../src/shared/setup.js';
 
 export type FolderKey = 'devDir' | 'workspacesDir';
 

@@ -666,7 +666,8 @@ Run `ctxspace init` to interactively set these values.
 ContextSpace/
 ├── src/
 │   ├── index.ts              # CLI entry point (Commander.js)
-│   ├── server.ts             # Hono API server (REST endpoints)
+│   ├── server.ts             # Starts the local web server
+│   ├── http/                 # What the server does with a request, one file per area
 │   ├── types.ts              # Shared TypeScript interfaces
 │   ├── commands/             # CLI command handlers
 │   │   ├── create.ts         #   ctxspace create

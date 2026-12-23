@@ -13,23 +13,12 @@ import fse from 'fs-extra';
 import { resolveBrandHomeDir } from '../utils/constants.js';
 import { assertPathWithin } from '../utils/fs-safety.js';
 import { findHarnessSkillDirs, type HarnessSkillDir } from '../harnesses/harness-skill-sources.js';
+import type { QuarantineEntry } from '../shared/setup.js';
+export type { QuarantineEntry } from '../shared/setup.js';
 
 export const QUARANTINE_DIR_NAME = 'harness-skill-quarantine';
 const MANIFEST_FILE = 'entry.json';
 const MOVED_DIR = 'skill';
-
-export interface QuarantineEntry {
-  id: string;
-  harness: string;
-  label: string;
-  /** Skills folder the skill came from, which the restore must stay inside. */
-  root: string;
-  /** Where the skill folder was before it was quarantined. */
-  originalPath: string;
-  quarantinedAt: string;
-  /** Folder that holds the moved skill and its manifest. */
-  entryDir: string;
-}
 
 export interface QuarantineOptions {
   /** Home directory to search. Defaults to the OS home, and to nothing in an isolated home. */

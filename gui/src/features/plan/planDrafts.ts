@@ -1,3 +1,5 @@
+export type { DraftPreview as PlanDraftPreview } from '../../../../src/shared/plan.js';
+
 export const planDraftsKey = (workspace: string) => ['plan-drafts', workspace] as const;
 
 export interface PlanDraft {
@@ -7,18 +9,3 @@ export interface PlanDraft {
 }
 export interface PlanDraftList { drafts: PlanDraft[] }
 
-export interface PlanDraftPreview {
-  digest: string;
-  token: string;
-  revision: number;
-  baseKnown: boolean;
-  matched: string[];
-  changes: Array<{
-    kind: 'add' | 'remove' | 'reword' | 'edit' | 'move';
-    label: string;
-    before?: string;
-    after?: string;
-    conflict: boolean;
-    confirm: boolean;
-  }>;
-}

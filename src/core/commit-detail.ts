@@ -12,6 +12,8 @@ import { looksBinary, MAX_VIEWABLE_FILE_BYTES, type OmittedReason } from '../ser
 import { extractAstSymbols, type ExtractedSymbol } from '../services/symbolService.js';
 import { getWorkspaceRepoPaths } from '../utils/multi-git.js';
 import { buildCommitUrl, parseRemoteUrl, resolvePreferredRemoteUrl, type ForgeKind } from '../utils/pr.js';
+import type { CommitDetail, CommitDetailFile, CommitFileDiff, CommitFileStatus } from '../shared/commits.js';
+export type { CommitDetail, CommitDetailFile, CommitFileDiff, CommitFileStatus } from '../shared/commits.js';
 
 /**
  * 32 MB bound for diff calls (numstat and name-status). Even massive commits
@@ -55,48 +57,6 @@ export class CommitTooLargeError extends Error {
 
 function isMaxBufferError(error: unknown): boolean {
   return typeof error === 'object' && error !== null && 'isMaxBuffer' in error && Boolean(error.isMaxBuffer);
-}
-
-export type CommitFileStatus = 'added' | 'modified' | 'deleted' | 'renamed' | 'copied' | 'other';
-
-export interface CommitDetailFile {
-  path: string;
-  oldPath?: string;
-  status: CommitFileStatus;
-  additions: number | null;
-  deletions: number | null;
-}
-
-export interface CommitDetail {
-  repo: string;
-  sha: string;
-  shortSha: string;
-  author: string;
-  at: string;
-  subject: string;
-  body: string;
-  parents: string[];
-  files: CommitDetailFile[];
-  moreFiles: number;
-  additions: number;
-  deletions: number;
-  pushed: boolean;
-  forge: ForgeKind | null;
-  webUrl: string | null;
-}
-
-export interface CommitFileDiff {
-  repo: string;
-  repoPath: string;
-  sha: string;
-  file: string;
-  oldFile?: string;
-  diff: string;
-  fileContent: string;
-  originalContent: string;
-  symbols: ExtractedSymbol[];
-  contentOmitted?: OmittedReason;
-  diffOmitted?: true;
 }
 
 export interface ReadCommitFileDiffOptions {

@@ -78,7 +78,7 @@ function SourceIssue({ issue }: { issue: ReturnType<typeof deriveWorkspaceSummar
 
 const actionClass = 'h-auto min-h-7 max-w-full whitespace-normal text-left shadow-none';
 const flowLabel: Record<NonNullable<Feature['flowType']>, string> = {
-  feature: 'Feature (plan, build, verify)', quick: 'Quick', 'quick-fix': 'Quick fix', epic: 'Epic',
+  feature: 'Feature (plan, build, verify)', quick: 'Quick', epic: 'Epic',
 };
 
 interface WorkspaceSummaryProps {

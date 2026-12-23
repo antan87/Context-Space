@@ -18,6 +18,8 @@
 import { execa } from 'execa';
 
 import { detectGh, formatRemoteRepo, parseRemoteUrl, type GhStatus } from '../utils/pr.js';
+import type { PullRequestState } from '../shared/plan.js';
+export type { PullRequestState } from '../shared/plan.js';
 
 /** Which evidence proved a merge, or `none`. */
 export type MergeEvidence = 'ancestor' | 'pull-request' | 'none';
@@ -233,8 +235,6 @@ export interface GhPullRequest {
   headRefOid?: string;
   baseRefName?: string;
 }
-
-export type PullRequestState = 'OPEN' | 'MERGED' | 'CLOSED';
 
 export interface BranchPullRequest {
   number: number;

@@ -17,6 +17,7 @@ import {
   classifyPullRequest,
   decideNextStep,
   isVersionOnlyDiff,
+  neverGotAMachine,
   releaseTitle,
 } from './release-ship-core.mjs';
 
@@ -123,13 +124,36 @@ async function readReleasePr(ctx) {
   };
 }
 
+/** Which of the cancelled checks are jobs that GitHub never gave a machine, and the runs they belong to. */
+async function readMachineless(ctx, results) {
+  const read = async (path) => JSON.parse(await ctx.gh(['api', `repos/${ctx.repo}/${path}`]));
+  const machineless = {};
+  for (const { name, id, reason } of results) {
+    if (reason !== 'cancelled') continue;
+    // A job of GitHub Actions and its check run have the same id
+    const [job, annotations] = await Promise.all([read(`actions/jobs/${id}`), read(`check-runs/${id}/annotations`)]);
+    if (!neverGotAMachine(job, annotations.map((annotation) => String(annotation.message ?? '')))) continue;
+    const run = await read(`actions/runs/${job.run_id}`);
+    machineless[name] = { runId: job.run_id, attempt: run.run_attempt, runDone: run.status === 'completed' };
+  }
+  return machineless;
+}
+
+/** Ask GitHub again for the jobs that never got a machine. */
+export async function askAgain(ctx, step) {
+  // Runs of main cancel each other, so asking for an old commit would cancel the newest one's
+  const tip = (await ctx.git(['ls-remote', 'origin', 'refs/heads/main'])).split(/\s+/)[0];
+  if (tip !== step.tipSha) return;
+  for (const run of step.runs) await ctx.gh(['run', 'rerun', String(run.runId), '--failed', '--repo', ctx.repo]);
+}
+
 async function readTipChecks(ctx, tipSha) {
   const config = JSON.parse(await ctx.git(['show', 'origin/main:.github/release-required-checks.json']));
   const raw = await ctx.gh(['api', '--paginate', `repos/${ctx.repo}/commits/${tipSha}/check-runs?filter=all&per_page=100`, '--jq', '.check_runs[]']);
   const checkRuns = lines(raw).map((line) => JSON.parse(line));
   const { results } = evaluateRequiredChecks({ sha: tipSha, required: config.checks, app: config.app, checkRuns });
   const committedAt = Number(await ctx.git(['show', '-s', '--format=%ct', tipSha])) * 1000;
-  return classifyChecks(results, { commitAgeMinutes: (ctx.now() - committedAt) / 60000 });
+  return classifyChecks(results, { commitAgeMinutes: (ctx.now() - committedAt) / 60000, machineless: await readMachineless(ctx, results) });
 }
 
 /** Read everything the decision needs. Anything unreadable throws; it is never guessed. */
@@ -344,6 +368,7 @@ export function describeStep(step) {
     case 'wait': return `Waiting: ${step.message}`;
     case 'create-release-pr': return `Next: open a release PR for v${step.version} (${step.bump} bump).`;
     case 'merge-release-pr': return `Next: merge release PR #${step.number} (v${step.version}).`;
+    case 'ask-again': return `Next: ask for it again. ${step.reason}`;
     case 'close-release-pr': return `Next: close release PR #${step.number}. ${step.reason}`;
     case 'dispatch': return `Next: dispatch v${step.version} pinned to ${step.tipSha.slice(0, 7)}${step.rerun ? ' (finishing a release that was tagged but not published)' : ''}.`;
     default: return JSON.stringify(step);
@@ -376,8 +401,8 @@ export async function ship(ctx, { requestedBump, dryRun = false, timeoutMs = 120
     if (step.action === 'stop') return { code: step.code === 'paused' ? 2 : 1, message: step.message };
     if (dryRun) return { code: 0, message: describeStep(step), step };
 
+    if (['wait', 'ask-again'].includes(step.action) && ctx.now() > deadline) return { code: 3, message: `Timed out. ${describeStep(step)} Run the command again to resume.` };
     if (step.action === 'wait') {
-      if (ctx.now() > deadline) return { code: 3, message: `Timed out. ${describeStep(step)} Run the command again to resume.` };
       const text = describeStep(step);
       if (text !== lastWait) ctx.log(text);
       lastWait = text;
@@ -386,7 +411,8 @@ export async function ship(ctx, { requestedBump, dryRun = false, timeoutMs = 120
     }
 
     lastWait = '';
-    if ((actions += 1) > 12) {
+    // How often a machine is asked for has its own limit
+    if (step.action !== 'ask-again' && (actions += 1) > 12) {
       return { code: 1, message: `Stopped after too many steps without finishing; something is changing the release state under this command. Look at the open release PR and recent runs.${lastFailure ? ` Last error: ${lastFailure.error}` : ''}` };
     }
     ctx.log(describeStep(step));
@@ -401,6 +427,11 @@ export async function ship(ctx, { requestedBump, dryRun = false, timeoutMs = 120
         } else raced = 0;
       } else if (step.action === 'merge-release-pr') await mergeReleasePr(ctx, step, facts);
       else if (step.action === 'close-release-pr') await closeReleasePr(ctx, step);
+      else if (step.action === 'ask-again') {
+        await askAgain(ctx, step);
+        // GitHub shows the new try a moment later
+        await ctx.sleep(pollMs);
+      }
       else if (step.action === 'dispatch') {
         const { runId } = await dispatchAndWatch(ctx, step, { timeoutMs: Math.max(deadline - ctx.now(), pollMs), pollMs });
         const verified = await verifyRelease(ctx, { version: step.version, tipSha: step.tipSha, packageName: facts.packageName, checkNpm });

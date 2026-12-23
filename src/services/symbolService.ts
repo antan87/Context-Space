@@ -4,17 +4,8 @@ import { Parser, Language, type Node as SyntaxNode, type Tree } from 'web-tree-s
 
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-
-export type SymbolKindLabel =
-  | 'class'
-  | 'interface'
-  | 'constructor'
-  | 'method'
-  | 'function'
-  | 'property'
-  | 'type'
-  | 'enum'
-  | 'variable';
+import type { ExtractedSymbol } from '../shared/commits.js';
+export type { ExtractedSymbol, SymbolKindLabel } from '../shared/commits.js';
 
 export const MonacoSymbolKind = {
   File: 0,
@@ -44,16 +35,6 @@ export const MonacoSymbolKind = {
   Operator: 24,
   TypeParameter: 25,
 } as const;
-
-export interface ExtractedSymbol {
-  name: string;
-  kind: number;
-  kindLabel: SymbolKindLabel;
-  lineNumber: number;
-  endLineNumber?: number;
-  column: number;
-  containerName?: string;
-}
 
 interface LanguageInfo {
   langName: string;

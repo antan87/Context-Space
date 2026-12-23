@@ -9,7 +9,7 @@ something from a later part, move the piece you need to an earlier one, or let t
 
 | Part | Where | What it does | May use |
 |---|---|---|---|
-| shared | `src/types.ts` `src/agent/conversation-types.ts` `src/agent/conversation-summary.ts` `src/agent/conversation-changes.ts` `src/agent/conversation-mentions.ts` `src/agent/usage-limits.ts` | Describes the data that the server and the screens exchange. Runs in both | nothing |
+| shared | `src/types.ts` `src/shared` `src/agent/conversation-types.ts` `src/agent/conversation-summary.ts` `src/agent/conversation-changes.ts` `src/agent/conversation-mentions.ts` `src/agent/usage-limits.ts` | Describes the data that the server and the screens exchange. Runs in both | nothing |
 | utils | `src/utils` | Small helpers that know nothing about a workspace: processes, paths, Git, files | shared |
 | harnesses | `src/harnesses` | What the app knows about each AI assistant, such as Claude Code and Codex | shared utils |
 | backup | `src/backup` | The file format of a workspace backup | shared utils |
@@ -26,11 +26,41 @@ something from a later part, move the piece you need to an earlier one, or let t
 | agent | `src/agent` | The chat: starts assistants, and carries messages, questions and permissions | shared utils harnesses resources core |
 | terminal | `src/terminal` | Terminals in the app | shared utils harnesses core workspaces agent |
 | mcp | `src/mcp` | The tools an assistant can use while it works in a workspace | shared utils harnesses resources core generators workspaces agent workrooms |
-| http | `src/http` | Turns a request from the screens into a call to one of the parts | shared utils harnesses resources services core generators orchestration workspaces diagnostics workrooms agent terminal |
-| server | `src/server.ts` | Starts and stops the server, and connects the routes | shared utils harnesses analyzers resources services core generators orchestration workspaces diagnostics workrooms agent terminal mcp http |
+| http | `src/http` | Turns a request from the screens into a call to one of the parts | shared utils harnesses analyzers resources services core generators orchestration workspaces diagnostics workrooms agent terminal |
+| server | `src/server.ts` | Starts and stops the server, and connects the routes | shared utils core workspaces diagnostics workrooms agent terminal http |
 | commands | `src/commands` | The `ctxspace` commands | shared utils harnesses analyzers resources services core generators orchestration workspaces diagnostics workrooms agent mcp server |
 | start | `src/index.ts` `src/desktop-server.ts` | Where the command line and the desktop app start | shared utils core server commands |
 | screens | `gui/src` | Everything you see. It asks the server for the rest | shared |
+
+## Inside the chat
+
+The rest of the app uses only `src/agent/conversations.ts`. It opens, joins, connects, stops and closes chats, and hands
+the rest to these files. They reach back only through `chat-host.ts`, so none of them needs to know the class.
+
+| File in `src/agent` | What it does |
+|---|---|
+| `conversation-room.ts` | One chat in memory: its messages, its agents, and what can be answered from them alone |
+| `conversation-record.ts` | Reads and writes the saved chat |
+| `conversation-turns.ts` | Sends a message to one agent, to several at once, or to several in turn |
+| `conversation-queue.ts` | Messages that wait until an agent is free |
+| `conversation-limits.ts` | Going on after a usage limit |
+| `conversation-answers.ts` | What the person answers to a permission, a question or a sign-in |
+| `agent-events.ts` | Turns what an agent reports into messages and state |
+| `agent-messages.ts` | Messages agents send each other |
+| `agent-settings.ts` | An agent's model, effort and mode |
+| `room-tokens.ts` | The secret by which the chat's tools know which agent is calling |
+
+`AcpCliAdapter.ts` is one running agent: it opens the session and sends each prompt. These files do the rest of that work:
+
+| File in `src/agent/acp` | What it does |
+|---|---|
+| `connection.ts` | Starts the agent's process and exchanges messages with it |
+| `session-updates.ts` | Turns what the agent reports into the adapter's events |
+| `subagents.ts` | The helpers an agent starts |
+| `pending-requests.ts` | Permissions, questions and sign-ins that wait for the person |
+| `processes.ts` | What the process printed, and ending it |
+| `content.ts` | Reads words, pictures, steps and token counts |
+| `harnesses/` | What is different for each assistant |
 
 ## When the check fails
 

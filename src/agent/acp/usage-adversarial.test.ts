@@ -134,7 +134,7 @@ describe('ACP usage and session updates', () => {
     adapter.on('quota', (q) => quotas.push(q));
 
     // used: NaN with a valid size is not a real amount, so nothing is reported (no NaN and no false 0%).
-    (adapter as any).handleSessionUpdate({
+    (adapter as any).updates.handle({
       sessionId: 'test',
       update: {
         sessionUpdate: 'usage_update',
@@ -145,7 +145,7 @@ describe('ACP usage and session updates', () => {
     expect(quotas).toHaveLength(0);
 
     // Infinity / Infinity is not a real amount either.
-    (adapter as any).handleSessionUpdate({
+    (adapter as any).updates.handle({
       sessionId: 'test',
       update: {
         sessionUpdate: 'usage_update',
@@ -156,7 +156,7 @@ describe('ACP usage and session updates', () => {
     expect(quotas).toHaveLength(0);
 
     // Real numbers are still reported.
-    (adapter as any).handleSessionUpdate({
+    (adapter as any).updates.handle({
       sessionId: 'test',
       update: { sessionUpdate: 'usage_update', used: 250, size: 1000 },
     });

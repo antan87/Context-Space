@@ -8,6 +8,8 @@ import { resolveFeatureRepoPath } from '../utils/feature.js';
 import { isClosedSegment, IGNORED_DIRECTORIES } from './root-documents.js';
 import { assertPathWithin, assertNoLinkedPathComponents, assertRegularFile, assertFileHandleMatchesPath, readFileHandleAtMost } from '../utils/fs-safety.js';
 import { looksBinary, MAX_VIEWABLE_FILE_BYTES } from '../services/repository-file.js';
+import type { WorkspaceFileEntry } from '../shared/board.js';
+export type { WorkspaceFileEntry } from '../shared/board.js';
 
 const MAX_ENTRIES = 10_000;
 const MAX_DEPTH = 5;
@@ -37,12 +39,6 @@ export function checkedWorkspaceFilePath(root: string, name: string) {
     throw new Error('Choose a visible file inside this workspace.');
   }
   return assertPathWithin(root, path.resolve(root, ...parts));
-}
-
-export interface WorkspaceFileEntry {
-  path: string;
-  modifiedAt: string;
-  size: number;
 }
 
 export async function listWorkspaceFiles(root: string) {

@@ -43,6 +43,10 @@ import {
   cleanRepoName as repoName,
   cleanScreenText as text,
 } from './screen-clean.js';
+import type { LiveEvent, MilestoneEventState, PullRequestTab, ScreenEvent } from '../shared/screen.js';
+export type {
+  AnnotationTag, LiveEvent, MilestoneEventState, MilestoneProposalKind, PullRequestTab, ScreenEvent, ScreenReaderView,
+} from '../shared/screen.js';
 
 export const SCREEN_EVENT_KIND = 'screen_event';
 export const SCREEN_EVENTS_FILE = 'screen-events.jsonl';
@@ -71,39 +75,11 @@ export const SCREEN_TEXT_LIMIT = 500;
 export const SCREEN_NOTE_LIMIT = 300;
 export const SCREEN_COMMENT_LIMIT = 500;
 
-export type ScreenReaderView = 'document' | 'file' | 'diff' | 'pull-request';
-export type PullRequestTab = 'code' | 'comments' | 'checks';
 const PULL_REQUEST_TABS: readonly string[] = ['code', 'comments', 'checks'];
-export type AnnotationTag = 'question' | 'risk' | 'todo';
-export type MilestoneProposalKind = 'reopen' | 'complete';
-/** What the AI did to a milestone: started, blocked, finished or reopened it. */
-export type MilestoneEventState = 'in_progress' | 'blocked' | 'done' | 'reopened';
 const MILESTONE_EVENT_STATES: readonly string[] = ['in_progress', 'blocked', 'done', 'reopened'];
 
-interface Base { id: string; timestamp: string; harness: string }
-export type ScreenEvent = Base & (
-  | { event: 'show'; payload: { view: ScreenReaderView; path?: string; repo?: string; line?: number; endLine?: number; note?: string; number?: number; tab?: PullRequestTab; comment?: string } }
-  | { event: 'annotate'; payload: { path: string; repo?: string; line: number; endLine?: number; text: string; tag: AnnotationTag } }
-  | { event: 'next'; payload: { title: string; reason: string; path?: string; repo?: string; line?: number } }
-  | { event: 'milestone'; payload: { stepId: string; state: MilestoneEventState; note?: string } }
-  | { event: 'milestone_proposal'; payload: { stepId: string; proposal: MilestoneProposalKind; reason: string } }
-  /** The board was changed (by a person or an AI); `revision` is the one it has now. A screen reads the board again. */
-  | { event: 'board'; payload: { revision: number; changes: number } }
-);
 export type ScreenEventName = ScreenEvent['event'];
 export type ScreenEventInput = { [E in ScreenEvent as E['event']]: { event: E['event']; payload: E['payload'] } }[ScreenEventName];
-
-/** Everything the live feed carries to the screen. */
-export type LiveEvent =
-  | { type: 'screen'; event: ScreenEvent }
-  | { type: 'question'; request: InputRequest }
-  | { type: 'answered'; timestamp: string }
-  /** PLAN.md changed on disk, whoever changed it (an AI's own edit, the CLI, another window): read it again. */
-  | { type: 'plan'; timestamp: string }
-  /** A commit landed or a branch moved in a repository of this workspace, or a background PR lookup settled: read recent commits again. */
-  | { type: 'commits'; timestamp: string }
-  /** A document was added, removed or changed in the workspace folder (what the Workspace files list shows): list it again. */
-  | { type: 'files'; timestamp: string };
 
 // ─── Cleaning ───────────────────────────────────────────────────────────────
 

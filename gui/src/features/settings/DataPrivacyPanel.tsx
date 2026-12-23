@@ -3,8 +3,8 @@ import { apiFetch } from '../../lib/api/client.js';
 import { API_BASE } from '../../lib/apiBase.js';
 import { Button } from '../../components/ui/button.js';
 import { Card } from '../../components/ui/card.js';
+import type { DataClass } from '../../../../src/shared/setup.js';
 
-interface DataClass { id: string; title: string; owner: string; storage: string; network: string; retention: string; controls: string; recovery: string }
 interface Guide { classes: DataClass[]; locations: Record<string, string>; locationNotice: string }
 type Section = 'runtime' | 'workspace' | 'checks';
 interface Report { schemaVersion: 1; purpose: string; sections: Partial<Record<Section, unknown>>; omittedSections: Section[]; excludedData: string[] }
