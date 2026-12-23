@@ -10,7 +10,7 @@ const bundledModules = new Set([
   'commands/plan-cli.js',
   'utils/brand-config.js',
   'utils/constants.js',
-  'core/knowledge-limits.js',
+  'core/knowledge/knowledge-limits.js',
   'utils/ai-tool.js',
   'utils/cli-options.js',
   'utils/debug.js',

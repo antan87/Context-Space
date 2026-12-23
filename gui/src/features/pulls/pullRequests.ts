@@ -1,69 +1,18 @@
 /**
- * The workspace's pull requests, read from GitHub by the server, for the Pull requests view beside the chat. The shapes
- * follow `src/core/pull-request-view.ts`.
+ * The workspace's pull requests, read from GitHub by the server, for the Pull requests view beside the chat.
  */
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { apiFetch } from '../../lib/api/client.js';
 import { readWhileShown } from '../../lib/api/hiddenQuery.js';
+import type { PullRequestCheck, PullRequestList, PullRequestListItem, PullRequestThread, PullRequestView } from '../../../../src/shared/pull-requests.js';
+
+export type { PullRequestState } from '../../../../src/shared/plan.js';
+export type {
+  CheckState, DiffFile, DiffHunk, DiffLine, PullRequestCheck, PullRequestComment, PullRequestFile, PullRequestList, PullRequestListItem,
+  PullRequestReview, PullRequestThread, PullRequestView,
+} from '../../../../src/shared/pull-requests.js';
 
 export const hostLabel = (host?: 'github' | 'azure') => host === 'azure' ? 'Azure DevOps' : 'GitHub';
-
-export type PullRequestState = 'OPEN' | 'MERGED' | 'CLOSED';
-
-export interface PullRequestListItem { host?: 'github' | 'azure'; repo: string; number: number; title: string; state: PullRequestState; url: string; /** Its branch, when the repository has moved on to another since. */ earlierBranch?: string }
-export interface PullRequestList {
-  pullRequests: PullRequestListItem[];
-  notes: Array<{ repo: string; note: string }>;
-  pending: boolean;
-  hosts?: Array<'github' | 'azure'>;
-  /** The repositories whose list GitHub gave, with when (ISO); `whole` when it left none out. */
-  seen?: Array<{ repo: string; at: string; whole: boolean }>;
-}
-
-export interface DiffLine { kind: ' ' | '+' | '-'; text: string; old?: number; new?: number }
-export interface DiffHunk { header: string; lines: DiffLine[] }
-export interface DiffFile { path: string; from?: string; binary: boolean; hunks: DiffHunk[]; more: number }
-export interface PullRequestFile { path: string; additions: number; deletions: number; change: string; diff?: DiffFile }
-export interface PullRequestComment { author: string; body: string; at: string; url: string }
-export interface PullRequestThread { path: string; line: number | null; side: 'LEFT' | 'RIGHT'; resolved: boolean; resolution?: string; outdated: boolean; comments: PullRequestComment[] }
-export type CheckState = 'success' | 'failure' | 'pending' | 'skipped' | 'neutral' | 'cancelled';
-export interface PullRequestCheck { group: string; name: string; state: CheckState; url?: string }
-export interface PullRequestReview { author: string; state: string; body: string; at: string; url: string }
-
-export interface PullRequestView {
-  host?: 'github' | 'azure';
-  repo: string;
-  /** False when the repository is a read-only reference in this workspace: nothing is merged from it. */
-  editable?: boolean;
-  hostRepo: string;
-  number: number;
-  title: string;
-  url: string;
-  state: PullRequestState;
-  draft: boolean;
-  head: string;
-  base: string;
-  headSha: string;
-  commits: number;
-  additions: number;
-  deletions: number;
-  mergedAt: string | null;
-  mergeable: string;
-  mergeState: string;
-  reviewDecision: string | null;
-  mergeMethod: 'merge' | 'squash' | 'rebase';
-  /** Azure DevOps only: exactly how Azure will merge. */
-  azureStrategy?: 'noFastForward' | 'squash' | 'rebase' | 'rebaseMerge';
-  files: PullRequestFile[];
-  filesMore: number;
-  threads: PullRequestThread[];
-  threadsMore: number;
-  reviews: PullRequestReview[];
-  issueComments?: PullRequestComment[];
-  checks: PullRequestCheck[];
-  checksMore: number;
-  at: string;
-}
 
 const base = (workspace: string) => `/api/workspace/${encodeURIComponent(workspace)}/pull-requests`;
 

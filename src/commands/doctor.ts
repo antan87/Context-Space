@@ -1,13 +1,13 @@
 /**
  * @module commands/doctor
- * Renders the structured workspace diagnostics produced by `core/doctor.ts`.
+ * Renders the structured workspace diagnostics produced by `core/health/doctor.ts`.
  */
 
 import chalk from 'chalk';
 
-import { loadFeatureConfig } from '../core/workspace.js';
-import { runDoctor, type DoctorCheck, type DoctorCheckStatus } from '../core/doctor.js';
-import { resolveWorkspaceInteractive } from '../core/resolve-workspace.js';
+import { loadFeatureConfig } from '../core/workspace/workspace.js';
+import { runDoctor, type DoctorCheck, type DoctorCheckStatus } from '../core/health/doctor.js';
+import { resolveWorkspaceInteractive } from '../core/workspace/resolve-workspace.js';
 import { BRAND_NAME, PRIMARY_MANIFEST_FILE } from '../utils/constants.js';
 
 /** Category display order + emoji, matching the previous doctor layout. */

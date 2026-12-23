@@ -6,7 +6,7 @@ import { Pill, foldSurface, rowSurface } from '../../design/index.js';
 import { apiFetch } from '../../lib/api/client.js';
 import { safeCopyToClipboard } from '../../lib/clipboard.js';
 import { cn } from '../../lib/utils.js';
-import { useConfig } from '../../lib/api/queries.js';
+import { useConfig } from '../../lib/api/config.js';
 import { useClockTick } from '../../lib/useClockTick.js';
 import { usePlanFile } from '../plan/planFile.js';
 import { agoText, type IncomingCommitsReport, type NewsPullRequest } from '../plan/whatsNew.js';

@@ -103,3 +103,10 @@ export interface QuestionAnswer {
   modifiedAt: string;
   parts: QuestionPart[];
 }
+
+/** A note an AI left on lines of a file. `anchor` is the text of those lines then, cut short when `anchorCut`. */
+export interface LineNote {
+  id: string; path: string; repo?: string; line: number; endLine: number; text: string;
+  tag: 'question' | 'risk' | 'todo'; harness: string; createdAt: string; doneAt?: string;
+  anchor: string; anchorCut: boolean;
+}

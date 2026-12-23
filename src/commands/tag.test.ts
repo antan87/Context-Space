@@ -1,15 +1,15 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import * as workspace from '../core/workspace.js';
+import * as workspace from '../core/workspace/workspace.js';
 import * as refreshCore from '../workspaces/refresh.js';
-import * as resolveUtil from '../core/resolve-workspace.js';
+import * as resolveUtil from '../core/workspace/resolve-workspace.js';
 import { tagListCommand, tagAddCommand, tagRemoveCommand, tagShowCommand } from './tag.js';
 import { verifyCommand } from './verify.js';
-import * as verifyCore from '../core/verify.js';
+import * as verifyCore from '../core/workspace/verify.js';
 
-vi.mock('../core/workspace.js');
+vi.mock('../core/workspace/workspace.js');
 vi.mock('../workspaces/refresh.js');
-vi.mock('../core/resolve-workspace.js');
-vi.mock('../core/verify.js');
+vi.mock('../core/workspace/resolve-workspace.js');
+vi.mock('../core/workspace/verify.js');
 
 describe('tag CLI commands', () => {
   const mockWsPath = '/workspaces/test-ws';

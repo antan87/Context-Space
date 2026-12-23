@@ -2,6 +2,11 @@ import { createHash } from 'node:crypto';
 
 import { z } from 'zod';
 
+import type {
+  WorkflowStepProgress, WorkroomDocument, WorkroomDocumentName, WorkroomParticipant, WorkroomResourceManifest, WorkroomResourceRef,
+  WorkroomRole, WorkroomSnapshot,
+} from '../shared/workrooms.js';
+
 export const WORKROOM_SCHEMA_VERSION = 1 as const;
 export const WORKROOM_INVITE_TTL_MS = 30 * 60 * 1000;
 export const WORKROOM_MAX_DOCUMENT_BYTES = 256 * 1024;
@@ -26,8 +31,8 @@ const identifierSchema = z.string().min(1).max(128).regex(/^[a-z0-9][a-z0-9._-]*
 const digestSchema = z.string().regex(/^[a-f0-9]{64}$/);
 const semanticVersionSchema = z.string().max(80).regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/);
 
-export const participantRoleSchema = z.enum(['host', 'publisher', 'member']);
-export type WorkroomParticipantRole = z.infer<typeof participantRoleSchema>;
+export const participantRoleSchema = z.enum(['host', 'publisher', 'member']) satisfies z.ZodType<WorkroomRole>;
+export type WorkroomParticipantRole = WorkroomRole;
 
 export const workroomParticipantSchema = z.object({
   id: identifierSchema,
@@ -36,11 +41,11 @@ export const workroomParticipantSchema = z.object({
   joinedAt: isoDateSchema,
   lastSeenAt: isoDateSchema,
   revokedAt: isoDateSchema.optional(),
-});
-export type WorkroomParticipantV1 = z.infer<typeof workroomParticipantSchema>;
+}) satisfies z.ZodType<WorkroomParticipant>;
+export type WorkroomParticipantV1 = WorkroomParticipant;
 
-export const documentNameSchema = z.enum(['plan', 'decisions', 'handoff']);
-export type WorkroomDocumentName = z.infer<typeof documentNameSchema>;
+export const documentNameSchema = z.enum(['plan', 'decisions', 'handoff']) satisfies z.ZodType<WorkroomDocumentName>;
+export type { WorkroomDocumentName };
 
 export const workroomDocumentRevisionSchema = z.object({
   revision: z.number().int().nonnegative(),
@@ -53,8 +58,8 @@ export type WorkroomDocumentRevisionV1 = z.infer<typeof workroomDocumentRevision
 export const workroomDocumentSchema = workroomDocumentRevisionSchema.extend({
   name: documentNameSchema,
   history: z.array(workroomDocumentRevisionSchema).max(WORKROOM_DOCUMENT_HISTORY_LIMIT),
-});
-export type WorkroomDocumentV1 = z.infer<typeof workroomDocumentSchema>;
+}) satisfies z.ZodType<WorkroomDocument>;
+export type WorkroomDocumentV1 = WorkroomDocument;
 
 export const portableRepoSchema = z.object({
   id: identifierSchema,
@@ -78,8 +83,8 @@ export const immutableResourceRefSchema = z.object({
   id: identifierSchema,
   version: semanticVersionSchema,
   digest: digestSchema,
-});
-export type ImmutableResourceRefV1 = z.infer<typeof immutableResourceRefSchema>;
+}) satisfies z.ZodType<WorkroomResourceRef>;
+export type ImmutableResourceRefV1 = WorkroomResourceRef;
 
 export const portableFeatureBundleSchema = z.object({
   schemaVersion: z.literal(WORKROOM_SCHEMA_VERSION),
@@ -121,8 +126,8 @@ export const workroomResourceManifestSchema = z.object({
     nexusflow: z.string().max(80).optional(),
   }).optional(),
   quarantinedAt: isoDateSchema.optional(),
-});
-export type WorkroomResourceManifestV1 = z.infer<typeof workroomResourceManifestSchema>;
+}) satisfies z.ZodType<WorkroomResourceManifest>;
+export type WorkroomResourceManifestV1 = WorkroomResourceManifest;
 
 export const workroomResourcePackageSchema = z.object({
   manifest: workroomResourceManifestSchema,
@@ -171,8 +176,8 @@ export const workflowStepProgressSchema = z.object({
   proposedBy: identifierSchema.optional(),
   updatedBy: identifierSchema,
   updatedAt: isoDateSchema,
-});
-export type WorkflowStepProgressV1 = z.infer<typeof workflowStepProgressSchema>;
+}) satisfies z.ZodType<WorkflowStepProgress>;
+export type WorkflowStepProgressV1 = WorkflowStepProgress;
 
 export const workflowProgressSchema = z.object({
   workflow: immutableResourceRefSchema,
@@ -238,7 +243,7 @@ export const workroomSnapshotSchema = z.object({
   resources: z.array(workroomResourceManifestSchema).max(WORKROOM_MAX_RESOURCES),
   workflowProgress: workflowProgressSchema.optional(),
   activity: z.array(workroomEventSchema),
-});
+}) satisfies z.ZodType<WorkroomSnapshot>;
 export type WorkroomSnapshotV1 = z.infer<typeof workroomSnapshotSchema>;
 
 export const workroomInviteSchema = z.object({

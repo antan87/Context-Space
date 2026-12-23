@@ -12,9 +12,9 @@ import { execa } from 'execa';
 
 import { confirm, input, select } from '@inquirer/prompts';
 
-import { loadConfig } from '../core/config.js';
-import { scanForRepos } from '../core/scanner.js';
-import { resolveRepoInfos } from '../core/workspace.js';
+import { loadConfig } from '../core/workspace/config.js';
+import { scanForRepos } from '../core/workspace/scanner.js';
+import { resolveRepoInfos } from '../core/workspace/workspace.js';
 import { assertSafeWorkspaceTarget, createWorkspace, WorkspaceTargetConflictError } from '../workspaces/create.js';
 import { generateContextFiles } from '../generators/index.js';
 import { analyzeAllRepos } from '../analyzers/index.js';
@@ -37,8 +37,8 @@ import {
   promptRepoBranches,
   promptSelectSkills,
 } from './prompts.js';
-import { createNewRepo } from '../core/new-repo.js';
-import { loadProjects } from '../core/projects.js';
+import { createNewRepo } from '../core/workspace/new-repo.js';
+import { loadProjects } from '../core/workspace/projects.js';
 import { getAllSkills, saveWorkspaceSkillsConfig } from '../resources/skills-catalog.js';
 import type { AIAssistant, Feature, Project, RepoInfo, RepoSelection, WorkspaceContext, WorkspaceMode } from '../types.js';
 import { suggestWorkflow } from '../utils/workflow-advisor.js';
@@ -47,7 +47,7 @@ import { BRAND_NAME, CLI_NAME } from '../utils/constants.js';
 import { offerBackupRemote } from './backup-offer.js';
 import { groupFolderNote } from '../utils/workspace-folders.js';
 import { assertInteractiveTty, type TtyStreams } from '../utils/interactive-tty.js';
-import { resolveAndDedupeRepoSpecs, validateAndDedupeRepoPaths } from '../core/repo-resolver.js';
+import { resolveAndDedupeRepoSpecs, validateAndDedupeRepoPaths } from '../core/workspace/repo-resolver.js';
 import { validateWorkspaceId } from '../utils/git.js';
 import { defaultWorkspaceHarnesses, HARNESS_IDS } from '../harnesses/registry.js';
 

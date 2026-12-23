@@ -1,6 +1,6 @@
 import * as path from 'node:path';
-import { loadConfig } from '../src/core/config.js';
-import { createWorkspace } from '../src/core/workspace.js';
+import { loadConfig } from '../src/core/workspace/config.js';
+import { createWorkspace } from '../src/core/workspace/workspace.js';
 import { analyzeAllRepos } from '../src/analyzers/index.js';
 import { generateContextFiles } from '../src/generators/index.js';
 

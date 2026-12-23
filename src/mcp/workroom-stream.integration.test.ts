@@ -10,9 +10,9 @@ import { PinnedWorkroomClient } from '../workrooms/client.js';
 import { WorkroomAuthorizationError, WORKROOM_SCHEMA_VERSION } from '../workrooms/contracts.js';
 import { evaluateMilestoneStatus } from '../workrooms/milestones.js';
 import { app } from '../server.js';
-import * as configModule from '../core/config.js';
+import * as configModule from '../core/workspace/config.js';
 import * as workroomCredential from '../workrooms/active-credential.js';
-import * as workspace from '../core/workspace.js';
+import * as workspace from '../core/workspace/workspace.js';
 import { resolveWorkspaceChatLedger } from '../utils/constants.js';
 import type { NexusFlowConfig } from '../types.js';
 

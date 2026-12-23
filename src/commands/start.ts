@@ -7,8 +7,8 @@ import * as path from 'node:path';
 import chalk from 'chalk';
 import { select, confirm } from '@inquirer/prompts';
 
-import { loadConfig } from '../core/config.js';
-import { listWorkspaces, loadFeatureConfig } from '../core/workspace.js';
+import { loadConfig } from '../core/workspace/config.js';
+import { listWorkspaces, loadFeatureConfig } from '../core/workspace/workspace.js';
 import {
   detectAllServices,
   detectOrchestrationTools,
@@ -18,7 +18,7 @@ import {
 } from '../orchestration/index.js';
 
 import { BRAND_NAME, CLI_NAME, PRIMARY_LOGS_DIR } from '../utils/constants.js';
-import { assertWorkspaceActive } from '../core/archive-guard.js';
+import { assertWorkspaceActive } from '../core/workspace/archive-guard.js';
 
 /**
  * Start services for a workspace.

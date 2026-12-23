@@ -14,8 +14,8 @@ import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execa } from 'execa';
 
-import type { ProjectAnalysis } from '../types.js';
-import { parsePorcelainZ } from '../utils/multi-git.js';
+import type { ProjectAnalysis, RepoState } from '../types.js';
+import { HEAD_AND_STATUS_ARGS, parseHeadAndStatus } from '../utils/multi-git.js';
 import { resolveWorkspaceFilePath, resolveWorkspaceFilePathSync, BRAND_CONFIG, BRAND_NAME, CLI_NAME } from '../utils/constants.js';
 
 /** Memoised own version; resolved once per process. */
@@ -24,7 +24,7 @@ let generatorVersion: string | undefined;
 /**
  * This package's version, used as part of every repo fingerprint.
  *
- * Read locally rather than via `core/update-check`, which drags config loading
+ * Read locally rather than via `core/app/update-check`, which drags config loading
  * and the network update check into `core/`.
  */
 export function getGeneratorVersion(): string {
@@ -150,106 +150,99 @@ export async function saveAnalysisCache(
   }
 }
 
-export interface RepoFingerprintOptions {
-  /**
-   * What to do with an uncommitted regular file when the platform has no no-follow open flag.
-   * `'fail'` (default) returns null. `'metadata'` fingerprints it by `lstat` size and timestamps.
-   */
-  unsafeRead?: 'fail' | 'metadata';
+export interface RepoStateOptions {
   /** Test seam: pretend the platform does (true) or does not (false) have a no-follow open flag. */
   hasNoFollow?: boolean;
 }
 
 /**
- * Computes a content fingerprint for a repo: this package's version, the HEAD
- * commit SHA, and a hash of each dirty path plus its actual bytes (or symlink
- * target) when the tree is not clean. Editing, adding, or deleting an
- * uncommitted file therefore changes the fingerprint even when its size and
- * directory metadata stay unchanged. Platforms without a no-follow file-open
- * flag fail closed for dirty regular files and return `null`, forcing analysis
- * instead of reusing a cache based on an unsafe read.
+ * The fingerprint a cached analysis is stored under, or null when the repo has to be analyzed again: Git failed, or the
+ * bytes of an uncommitted file cannot be read safely.
  *
- * The version is part of the key so that upgrading NexusFlow re-runs the
+ * It starts with this package's version, so that upgrading re-runs the
  * analysis the generators read from. Keyed on repo content alone, an upgrade that
  * improved them reached no existing workspace until someone happened to run
  * `refresh --force`. Including the version costs one local re-analysis per
  * upgrade — file IO, no tokens — and makes stale context impossible to serve by
  * default.
- *
- * Freshness checks (`generation-lock`) may ask for `unsafeRead: 'metadata'`. Where the platform
- * cannot open a file without following links, they then get a fingerprint built from each
- * uncommitted file's size and timestamps instead of nothing. Reading metadata with `lstat` opens no
- * file and follows no link, so the race above does not apply. It is weaker than hashing the bytes
- * (an edit that keeps both the size and the timestamps goes unseen), which is acceptable for
- * "has this changed since the context was generated?" but not for reusing a cached analysis, so
- * the default stays fail-closed.
- *
- * @param repoPath - Absolute path to the repo root.
- * @returns The fingerprint, or null when git fails (caller should re-analyze).
  */
-export async function getRepoFingerprint(
-  repoPath: string,
-  options: RepoFingerprintOptions = {},
-): Promise<string | null> {
-  try {
-    const prefix = `nf${getGeneratorVersion()}:`;
+export function analysisCacheKey(state: RepoState | null | undefined): string | null {
+  return state?.coversContent ? state.fingerprint : null;
+}
 
-    const { stdout: shaOut } = await execa('git', ['rev-parse', 'HEAD'], {
-      cwd: repoPath,
-    });
-    const sha = shaOut.trim();
+/**
+ * Reads which commit a repo is on, and a fingerprint of its content: this package's version, the HEAD
+ * commit SHA, and a hash of each dirty path plus its actual bytes (or symlink
+ * target) when the tree is not clean. Editing, adding, or deleting an
+ * uncommitted file therefore changes the fingerprint even when its size and
+ * directory metadata stay unchanged.
+ *
+ * Where the platform cannot open a file without following links, the fingerprint is built from each
+ * uncommitted file's size and timestamps instead. Reading metadata with `lstat` opens no
+ * file and follows no link, so a link swapped in meanwhile leads nowhere. It is weaker than hashing the bytes
+ * (an edit that keeps both the size and the timestamps goes unseen), which is acceptable for
+ * "has this changed since the context was generated?" but not for reusing a cached analysis; `coversContent` tells
+ * the two apart, and `analysisCacheKey` refuses the weaker one.
+ *
+ * It all comes from one `git status`. Starting a process is most of the cost of a small Git command, above all on
+ * Windows, and a refresh reads this for every repo.
+ *
+ * @throws When Git cannot name the commit: not a repository, or no commit yet.
+ */
+export async function readRepoState(repoPath: string, options: RepoStateOptions = {}): Promise<RepoState> {
+  const prefix = `nf${getGeneratorVersion()}:`;
 
-    // `-uall` is essential: plain porcelain collapses an untracked directory to
-    // `?? newdir/`, so editing a file inside it leaves the directory metadata
-    // unchanged and used to produce a false cache hit / false "fresh" result.
-    const { stdout: statusOut } = await execa('git', ['status', '--porcelain=v1', '-z', '-uall'], {
-      cwd: repoPath,
-    });
-    const entries = parsePorcelainZ(statusOut);
-    if (entries.length === 0) {
-      return `${prefix}${sha}`;
-    }
+  // `-uall` is essential: plain porcelain collapses an untracked directory to
+  // `?? newdir/`, so editing a file inside it leaves the directory metadata
+  // unchanged and used to produce a false cache hit / false "fresh" result.
+  const status = await execa('git', [...HEAD_AND_STATUS_ARGS], { cwd: repoPath, reject: false });
+  const { sha, files: entries } = parseHeadAndStatus(status.exitCode === 0 ? status.stdout : '');
+  if (!sha) {
+    // A broken index stops `status`, not reading the commit. With no commit at all, Git's own message is the error.
+    const { stdout } = await execa('git', ['rev-parse', 'HEAD'], { cwd: repoPath });
+    return { sha: stdout.trim(), dirty: false, fingerprint: null, coversContent: false };
+  }
+  if (entries.length === 0) {
+    return { sha, dirty: false, fingerprint: `${prefix}${sha}`, coversContent: true };
+  }
 
-    const dirty = createHash('sha256');
-    for (const entry of entries.sort((a, b) => a.path.localeCompare(b.path))) {
-      dirty.update(entry.code).update('\0').update(entry.path).update('\0');
-      const filePath = path.join(repoPath, entry.path);
-      try {
-        // Reading the link itself never follows it. For ordinary files, the
-        // no-follow flag closes the lstat/read race where an untrusted worktree
-        // could swap a checked file for a symlink before its bytes were read.
-        const target = await fs.readlink(filePath);
-        dirty.update('symlink\0').update(target);
-      } catch {
-        if (!(options.hasNoFollow ?? typeof constants.O_NOFOLLOW === 'number')) {
-          // Windows does not expose O_NOFOLLOW. An ordinary read after the
-          // failed readlink probe would reintroduce a symlink-swap race, so
-          // disable cache reuse for this dirty snapshot and reanalyze it, unless
-          // the caller only needs to notice a change and accepts metadata.
-          if (options.unsafeRead !== 'metadata') return null;
-          try {
-            const stat = await fs.lstat(filePath);
-            dirty.update('meta\0').update(`${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}:${stat.ino}`);
-          } catch {
-            dirty.update('missing\0');
-          }
-        } else {
-          try {
-            const flags = constants.O_RDONLY | constants.O_NOFOLLOW;
-            dirty.update('file\0').update(await fs.readFile(filePath, { flag: flags }));
-          } catch {
-            // Deletions have no bytes to read; their status and path above are the
-            // complete retained state that must invalidate the snapshot.
-            dirty.update('missing\0');
-          }
+  const canReadSafely = options.hasNoFollow ?? typeof constants.O_NOFOLLOW === 'number';
+  let coversContent = true;
+  const dirty = createHash('sha256');
+  for (const entry of entries.sort((a, b) => a.path.localeCompare(b.path))) {
+    dirty.update(entry.code).update('\0').update(entry.path).update('\0');
+    const filePath = path.join(repoPath, entry.path);
+    try {
+      // Reading the link itself never follows it. For ordinary files, the
+      // no-follow flag closes the lstat/read race where an untrusted worktree
+      // could swap a checked file for a symlink before its bytes were read.
+      const target = await fs.readlink(filePath);
+      dirty.update('symlink\0').update(target);
+    } catch {
+      if (!canReadSafely) {
+        // Windows does not expose O_NOFOLLOW. An ordinary read after the
+        // failed readlink probe would reintroduce a symlink-swap race.
+        coversContent = false;
+        try {
+          const stat = await fs.lstat(filePath);
+          dirty.update('meta\0').update(`${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}:${stat.ino}`);
+        } catch {
+          dirty.update('missing\0');
+        }
+      } else {
+        try {
+          const flags = constants.O_RDONLY | constants.O_NOFOLLOW;
+          dirty.update('file\0').update(await fs.readFile(filePath, { flag: flags }));
+        } catch {
+          // Deletions have no bytes to read; their status and path above are the
+          // complete retained state that must invalidate the snapshot.
+          dirty.update('missing\0');
         }
       }
-      dirty.update('\0');
     }
-
-    const dirtyHash = dirty.digest('hex').slice(0, 12);
-    return `${prefix}${sha}+${dirtyHash}`;
-  } catch {
-    return null;
+    dirty.update('\0');
   }
+
+  const dirtyHash = dirty.digest('hex').slice(0, 12);
+  return { sha, dirty: true, fingerprint: `${prefix}${sha}+${dirtyHash}`, coversContent };
 }

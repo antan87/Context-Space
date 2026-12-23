@@ -34,6 +34,29 @@ export async function readFileHandleAtMost(handle: FileHandle, maximumBytes: num
   return output.subarray(0, offset);
 }
 
+/**
+ * What a plain file holds, and its mode. Null when nothing is there, or a link, a folder or anything else. The file that is
+ * checked is the file that is read: it stays open from one to the other, so nobody can put something else in its place.
+ */
+export async function readRegularFile(filePath: string): Promise<{ bytes: Buffer; mode: number } | null> {
+  let handle: FileHandle;
+  try {
+    handle = await fs.open(filePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  } catch (error) {
+    if (['ENOENT', 'ENOTDIR', 'ELOOP', 'EMLINK', 'EISDIR', 'ENXIO'].includes(errorCode(error) ?? '')) return null;
+    throw error;
+  }
+  try {
+    const stats = await handle.stat();
+    if (!stats.isFile()) return null;
+    // Windows opens what a link points at, so the name is looked at too.
+    if (!constants.O_NOFOLLOW && (await fs.lstat(filePath).catch(() => null))?.isSymbolicLink() !== false) return null;
+    return { bytes: await handle.readFile(), mode: stats.mode };
+  } finally {
+    await handle.close().catch(() => {});
+  }
+}
+
 /** Confirms an open descriptor still names the same regular, non-linked path. */
 export async function assertFileHandleMatchesPath(handle: FileHandle, filePath: string): Promise<BigIntStats> {
   // The parent can itself be replaced after the file was opened. Never wait

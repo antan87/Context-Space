@@ -9,10 +9,10 @@ import * as path from 'node:path';
 import * as os from 'node:os';
 import { createHash } from 'node:crypto';
 
-import { loadConfig } from '../core/config.js';
+import { loadConfig } from '../core/workspace/config.js';
 import { toErrorMessage } from '../utils/errors.js';
-import { isValidProjectName } from '../core/new-repo.js';
-import { slugifyProjectName } from '../core/projects.js';
+import { isValidProjectName } from '../core/workspace/new-repo.js';
+import { slugifyProjectName } from '../core/workspace/projects.js';
 import {
   assertGitRepoRoot,
   canonicalizePath,
@@ -25,8 +25,9 @@ import { defaultWorkspaceHarnesses, HARNESS_IDS } from '../harnesses/registry.js
 import { assertSafeWorkspaceTarget, createWorkspace } from '../workspaces/create.js';
 import { analyzeAllRepos } from '../analyzers/index.js';
 import { generateContextFiles } from '../generators/index.js';
-import { matchDomainPacks } from '../core/domain-packs.js';
+import { matchDomainPacks } from '../core/workspace/domain-packs.js';
 import { saveWorkspaceSkillsConfig } from '../resources/skills-catalog.js';
+import type { CreationStep } from '../shared/setup.js';
 import type { Feature, RepoSelection, WorkspaceContext, NexusFlowConfig, SessionAssistant, ResumptionConfig } from '../types.js';
 import { assertWithin, errorResponse, resolveWorkspacePath } from './request.js';
 
@@ -54,19 +55,12 @@ export interface WorkspaceCreationPayload {
   resumption?: ResumptionConfig;
 }
 
-interface JobStep {
-  id: string;
-  name: string;
-  status: 'pending' | 'running' | 'completed' | 'failed';
-  message: string;
-}
-
 export interface CreationJobProgressData {
   id: string;
   status: 'running' | 'completed' | 'failed';
   progress: number;
   error?: string;
-  steps: JobStep[];
+  steps: CreationStep[];
   workspacePath?: string;
   feature?: Feature;
   [key: string]: unknown;
@@ -82,7 +76,7 @@ interface CreationJob {
   status: 'running' | 'completed' | 'failed';
   progress: number;
   error?: string;
-  steps: JobStep[];
+  steps: CreationStep[];
   workspacePath?: string;
   feature?: Feature;
   requestFingerprint?: string;
@@ -485,7 +479,7 @@ export function registerWorkspaceCreationRoutes(app: Hono): void {
         return c.json({ success: true, jobId, message: 'Job already running' });
       }
 
-      const steps: JobStep[] = [
+      const steps: CreationStep[] = [
         // Stable id 'workspace' in both modes so progress consumers never need
         // to know the mode; only the display name differs.
         {

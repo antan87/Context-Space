@@ -9,11 +9,11 @@
 import type { Hono, Context, Handler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
-import { isArchived } from '../core/archive-guard.js';
-import { NewsChangedError, markSeen, recentCommits, whatsNew } from '../core/whats-new.js';
+import { isArchived } from '../core/workspace/archive-guard.js';
+import { NewsChangedError, markSeen, recentCommits, whatsNew } from '../core/board/whats-new.js';
 import { WorkspaceMovedError } from '../core/workspace-db-switch.js';
 import { WorkspaceDbError } from '../core/workspace-db/index.js';
-import { loadFeatureConfig } from '../core/workspace.js';
+import { loadFeatureConfig } from '../core/workspace/workspace.js';
 import { planErrorAnswer } from './plan-file-routes.js';
 
 const reader = z.string().trim().min(1).max(40);

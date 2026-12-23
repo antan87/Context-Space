@@ -1,9 +1,9 @@
 import { z } from 'zod';
 
-import { BOARD_LIMITS, BoardWorkspaceError, boardFields } from '../core/board.js';
-import { boardRequestId } from '../core/board-db-app.js';
-import { addCommitNote, listCommitNotes } from '../core/commit-notes.js';
-import { findWorkspaceRoot, loadFeatureConfig } from '../core/workspace.js';
+import { BOARD_LIMITS, BoardWorkspaceError, boardFields } from '../core/board/board.js';
+import { boardRequestId } from '../core/board/board-db-app.js';
+import { addCommitNote, listCommitNotes } from '../core/board/commit-notes.js';
+import { findWorkspaceRoot, loadFeatureConfig } from '../core/workspace/workspace.js';
 import type { NexusFlowTool } from './tools.js';
 
 const HARNESS_PROP = {

@@ -37,7 +37,7 @@ import { hasBranchDrift } from '../features/worktrees/branchDrift.js';
 import { FooterRepositories } from '../features/worktrees/FooterRepositories.js';
 import { clampSidebarWidth, useSidebarWidth } from '../features/worktrees/sidebarWidth.js';
 import type { WorktreeTitleOverride } from '../features/worktrees/worktreeStore.js';
-import { useWorkspaceRepositories } from '../lib/api/queries.js';
+import { useWorkspaceRepositories } from '../features/changes/deliveryRequests.js';
 import { apiFetch } from '../lib/api/client.js';
 import { useClockTick } from '../lib/useClockTick.js';
 import { cn } from '../lib/utils.js';

@@ -8,8 +8,7 @@ import type {
   PullRequestThread,
   PullRequestView,
 } from './pullRequests.js';
-
-export type PullRequestTab = 'code' | 'comments' | 'checks';
+import type { PullRequestTab } from '../../../../src/shared/screen.js';
 
 export type ParsedPullRequestLink =
   | { kind: 'pr'; hostRepo: string; number: number; url: string }

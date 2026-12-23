@@ -10,24 +10,24 @@
 import { readFile } from 'node:fs/promises';
 import { existsSync, realpathSync } from 'node:fs';
 import * as path from 'node:path';
-import { assertWorkspaceWriteLocation, resolveWorkspaceQuiet } from '../core/resolve-workspace.js';
+import { assertWorkspaceWriteLocation, resolveWorkspaceQuiet } from '../core/workspace/resolve-workspace.js';
 import { runsInsideAiTool } from '../utils/ai-tool.js';
-import { PlanError, type PlanActor } from '../core/plan.js';
-import { PLAN_FILE, PlanFileError, addToPlan, answerDecision, findPlanItem, openDecisionWarnings, openDecisions, planItems, setDone, type PlanFile } from '../core/plan-file.js';
-import { changePlanFile, clearPlanNow, readPlanChanges, readPlanChecks, readPlanFile, readPlanNow, runPlanCheck, setPlanNow } from '../core/plan-file-store.js';
-import { rehearseMigration, renderRehearsal } from '../core/plan-migrate-rehearsal.js';
+import { PlanError, type PlanActor } from '../core/plan/plan.js';
+import { PLAN_FILE, PlanFileError, addToPlan, answerDecision, findPlanItem, openDecisionWarnings, openDecisions, planItems, setDone, type PlanFile } from '../core/plan/plan-file.js';
+import { changePlanFile, clearPlanNow, readPlanChanges, readPlanChecks, readPlanFile, readPlanNow, runPlanCheck, setPlanNow } from '../core/plan/plan-file-store.js';
+import { rehearseMigration, renderRehearsal } from '../core/database/plan-migrate-rehearsal.js';
 import {
   MoveRefusedError, migrateStatus, migrateWorkspace, recoverDatabase, renderMigrateResult, renderMigrateStatus, renderRecover, renderRestoreResult, restoreWorkspace,
   type MigrateOptions,
-} from '../core/plan-migrate.js';
-import { changePlanDbForApp, PlanDbChangeError, planDbParts, replayPlanAdd } from '../core/plan-db-app.js';
-import { applyPlanBatch, planDbJson, planDbText, requirePlanDatabase } from '../core/plan-db-command.js';
-import { requireDraftDatabase, type DraftPreview } from '../core/workspace-db-drafts.js';
-import { runDbWrite } from '../core/workspace-db-write.js';
-import { readAppDb, storeOf } from '../core/workspace-db-app.js';
+} from '../core/database/plan-migrate.js';
+import { changePlanDbForApp, PlanDbChangeError, planDbParts, replayPlanAdd } from '../core/plan/plan-db-app.js';
+import { applyPlanBatch, planDbJson, planDbText, requirePlanDatabase } from '../core/plan/plan-db-command.js';
+import { requireDraftDatabase, type DraftPreview } from '../core/database/workspace-db-drafts.js';
+import { runDbWrite } from '../core/database/workspace-db-write.js';
+import { readAppDb, storeOf } from '../core/database/workspace-db-app.js';
 import { readSwitch } from '../core/workspace-db-switch.js';
 import { dbFilePath, runQuery, schemaText } from '../core/workspace-db/index.js';
-import { planFileToJson, proofWords, renderPlanChanges, renderPlanStanding, standingLine } from '../core/plan-file-text.js';
+import { planFileToJson, proofWords, renderPlanChanges, renderPlanStanding, standingLine } from '../core/plan/plan-file-text.js';
 
 /** Options every `ctxspace plan` command takes. */
 export interface PlanCommonOptions {

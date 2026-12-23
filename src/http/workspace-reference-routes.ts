@@ -1,8 +1,8 @@
 import type { Hono } from 'hono';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { listReferenceRepositoryFiles } from '../core/repository-reference-files.js';
-import { resolveWorkspaceReference, type WorkspaceReferenceOptions } from '../core/workspace-reference-resolve.js';
+import { listReferenceRepositoryFiles } from '../core/documents/repository-reference-files.js';
+import { resolveWorkspaceReference, type WorkspaceReferenceOptions } from '../core/documents/workspace-reference-resolve.js';
 
 /** Mounted behind the local-origin boundary; the resolver must identify an exact trusted workspace. */
 export function registerWorkspaceReferenceRoutes(

@@ -1,5 +1,5 @@
-import { movePlanToFile } from '../core/plan-file-store.js';
-import { generateWorkspaceTools } from '../core/workspace-tools.js';
+import { movePlanToFile } from '../core/plan/plan-file-store.js';
+import { generateWorkspaceTools } from '../core/app/workspace-tools.js';
 import chalk from 'chalk';
 import path from 'node:path';
 import type { WorkspaceContext } from '../types.js';
@@ -8,20 +8,20 @@ import { generateClaudeConfig } from './claude.js';
 import { generateCopilotConfig } from './copilot.js';
 import { generateCursorConfig } from './cursor.js';
 import { buildContextContent } from './base.js';
-import { ensureWorkGuidance, WORK_ASSIGNMENT_FILE } from '../core/work-guidance.js';
+import { ensureWorkGuidance, WORK_ASSIGNMENT_FILE } from '../core/plan/work-guidance.js';
 import { generateSkills } from './skills-generator.js';
-import { syncWorkspaceWorktreeSkills } from '../core/worktree-skills.js';
+import { syncWorkspaceWorktreeSkills } from '../core/workspace/worktree-skills.js';
 import { resolveResourceLockPath } from '../resources/materializer.js';
-import { deleteWorkspaceFile, readWorkspaceFile, writeWorkspaceFile, workspaceFileExists } from '../core/storage.js';
+import { deleteWorkspaceFile, readWorkspaceFile, writeWorkspaceFile, workspaceFileExists } from '../core/workspace/storage.js';
 import {
   captureGenerationSnapshot,
   GENERATED_SNAPSHOT_HEADER,
   RETIRED_OUTPUTS,
   writeGenerationLock,
-} from '../core/generation-lock.js';
-import { commitWorkspaceArtifacts } from '../core/workspace-git.js';
+} from '../core/workspace/generation-lock.js';
+import { commitWorkspaceArtifacts } from '../core/commits/workspace-git.js';
 import { getActiveStorageProvider } from '../core/adapters/registry.js';
-import { readKnowledgeLessons, type KnowledgeLesson } from '../core/knowledge.js';
+import { readKnowledgeLessons, type KnowledgeLesson } from '../core/knowledge/knowledge.js';
 
 import { PRIMARY_KNOWLEDGE_FILE, CLI_NAME } from '../utils/constants.js';
 
@@ -45,7 +45,7 @@ function buildKnowledgeContent(ctx: WorkspaceContext): string {
   // independent evaluating agents both reported as "100% unfilled template
   // placeholders, zero actual content" while this file is linked from the
   // generated context. `insertUnderHeading` appends a missing section at
-  // end-of-file (see core/knowledge.ts), so `ctxspace knowledge add` creates
+  // end-of-file (see core/knowledge/knowledge.ts), so `ctxspace knowledge add` creates
   // each one the moment it has something to put there.
   return `# Workspace Knowledge — ${feature.id}
 
@@ -116,7 +116,7 @@ export async function generateContextFiles(
   options: { commitArtifacts?: boolean; quiet?: boolean; instructionsOnly?: boolean } = {},
 ): Promise<void> {
   const log = options.quiet ? () => undefined : console.log;
-  const generation = await captureGenerationSnapshot(ctx.repos);
+  const generation = await captureGenerationSnapshot(ctx.repos, ctx.repoStates);
   const lessons = ctx.lessons ?? await readLessonsQuietly(workspacePath);
   const renderCtx: WorkspaceContext = { ...ctx, generation, lessons };
   const generatedOutputs: Array<{

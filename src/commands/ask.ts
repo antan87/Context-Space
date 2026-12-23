@@ -4,8 +4,8 @@
  * `request_user_input` does (the app shows an alert that the AI is waiting), for the AI tools that cannot use MCP.
  */
 
-import { askUser } from '../core/ask-user.js';
-import { assertWorkspaceWriteLocation, resolveWorkspaceQuiet } from '../core/resolve-workspace.js';
+import { askUser } from '../core/questions/ask-user.js';
+import { assertWorkspaceWriteLocation, resolveWorkspaceQuiet } from '../core/workspace/resolve-workspace.js';
 
 export interface AskOptions {
   /** Short answers the user can pick; repeat the flag for more. */

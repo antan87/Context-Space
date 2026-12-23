@@ -9,7 +9,7 @@ import { confirm } from '@inquirer/prompts';
 
 import { archiveWorkspace, planArchive, unarchiveWorkspace, type ArchiveReport } from '../workspaces/archive.js';
 import { CLI_NAME } from '../utils/constants.js';
-import { resolveWorkspaceInteractive, resolveWorkspaceQuiet } from '../core/resolve-workspace.js';
+import { resolveWorkspaceInteractive, resolveWorkspaceQuiet } from '../core/workspace/resolve-workspace.js';
 
 /** Options for {@link archiveCommand}. */
 export interface ArchiveCommandOptions {

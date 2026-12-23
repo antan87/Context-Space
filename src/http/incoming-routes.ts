@@ -12,7 +12,7 @@ import {
   type IncomingCommitsReport,
   type IncomingRepo,
   type IncomingState,
-} from '../core/incoming-commits.js';
+} from '../core/commits/incoming-commits.js';
 
 export type { IncomingCommitsReport, IncomingRepo, IncomingState };
 

@@ -5,15 +5,15 @@
 
 import type { Hono } from 'hono';
 
-import { loadConfig } from '../core/config.js';
-import { loadFeatureConfig } from '../core/workspace.js';
-import { loadWorkspaceState } from '../core/workspace-state.js';
+import { loadConfig } from '../core/workspace/config.js';
+import { loadFeatureConfig } from '../core/workspace/workspace.js';
+import { loadWorkspaceState } from '../core/workspace/workspace-state.js';
 import { syncWorkspace } from '../workspaces/sync.js';
-import { commitWorkspace, pushWorkspace } from '../core/commit.js';
-import { finishWorkspace } from '../core/finish.js';
-import { describeEditBoundaries } from '../core/edit-policy.js';
-import { evaluateProgression } from '../core/progression-policy.js';
-import { getWorkspaceStatusReport } from '../core/status.js';
+import { commitWorkspace, pushWorkspace } from '../core/commits/commit.js';
+import { finishWorkspace } from '../core/commits/finish.js';
+import { describeEditBoundaries } from '../core/workspace/edit-policy.js';
+import { evaluateProgression } from '../core/plan/progression-policy.js';
+import { getWorkspaceStatusReport } from '../core/commits/status.js';
 import { errorResponse, resolveWorkspacePath } from './request.js';
 
 /** Mounted behind the server's guards. */

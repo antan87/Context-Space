@@ -27,7 +27,7 @@ import { plainText } from '../../lib/plainText.js';
 
 /**
  * What a big workspace is cut to, so the board stays readable. The rest is counted, not drawn. The commits are the ones
- * "Since you last looked" lists, which the backend already cuts to 10 per repository (NEWS_LIMIT in core/whats-new),
+ * "Since you last looked" lists, which the backend already cuts to 10 per repository (NEWS_LIMIT in core/board/whats-new),
  * so the cap of 12 only bites if that limit is raised. A real history of commits is a later slice.
  */
 export const BOARD_LIMITS = { steps: 6, waiting: 3, commits: 12 } as const;

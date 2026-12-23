@@ -1,5 +1,5 @@
 import type { CommitOpen, CommitSequence } from '../changes/commitsMode.js';
-import type { BoardArea } from './boardAreas.js';
+import type { BoardArea } from './areas/types.js';
 import type { ReaderTarget } from './boardActions.js';
 
 const prefixMatch = (a: string, b: string) => a.toLowerCase().startsWith(b.toLowerCase()) || b.toLowerCase().startsWith(a.toLowerCase());

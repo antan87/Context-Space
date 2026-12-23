@@ -13,7 +13,7 @@ import {
   storeDirFor,
   workspaceRepoIdentity,
   type RepoIdentity,
-} from '../base-knowledge-store.js';
+} from '../knowledge/base-knowledge-store.js';
 
 const MIGRATION_PASS_TTL_MS = 10_000;
 const recentMigrationPasses = new Map<string, number>();
@@ -136,7 +136,7 @@ export class LocalStorageAdapter implements StoragePort {
       const record = await readRecord();
       const todo = pending(record);
       if (todo.length === 0 && (record.sweptAt || !sweepComplete)) return;
-      const { insertUnderHeading } = await import('../knowledge.js');
+      const { insertUnderHeading } = await import('../knowledge/knowledge.js');
       let content = await fs.readFile(storeFile, 'utf8').catch(() => null);
       for (const source of todo) {
         const origin = path.basename(source.workspace);
@@ -285,7 +285,7 @@ export class LocalStorageAdapter implements StoragePort {
  */
 async function workspacesWithRepo(identity: RepoIdentity): Promise<Array<{ workspacePath: string; repoName: string }> | null> {
   try {
-    const [{ loadConfig }, { listWorkspaces }] = await Promise.all([import('../config.js'), import('../workspace.js')]);
+    const [{ loadConfig }, { listWorkspaces }] = await Promise.all([import('../workspace/config.js'), import('../workspace/workspace.js')]);
     const config = await loadConfig({ quiet: true });
     const owners: Array<{ workspacePath: string; repoName: string }> = [];
     for (const feature of await listWorkspaces(config.workspacesDir)) {

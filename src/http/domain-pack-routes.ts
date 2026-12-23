@@ -5,8 +5,8 @@
 
 import type { Hono } from 'hono';
 
-import { loadConfig } from '../core/config.js';
-import { loadFeatureConfig, saveFeatureConfig } from '../core/workspace.js';
+import { loadConfig } from '../core/workspace/config.js';
+import { loadFeatureConfig, saveFeatureConfig } from '../core/workspace/workspace.js';
 import {
   getAvailableOrganizations,
   getAvailableDomainPacks,
@@ -18,7 +18,7 @@ import {
   deleteDomainPack,
   saveOrganization,
   deleteOrganization,
-} from '../core/domain-packs.js';
+} from '../core/workspace/domain-packs.js';
 import { refreshWorkspace } from '../workspaces/refresh.js';
 import type { DomainPack, OrganizationConventions, WorkspaceCategoryRules } from '../types.js';
 import { errorResponse, resolveExactWorkspaceById } from './request.js';

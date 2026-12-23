@@ -125,6 +125,6 @@ something the user left keeps working. Page elements before and after the switch
 
 - **GUI:** `gui/src/lib/perfMarks.ts` records `cs:` User Timing marks and the
   first long tasks. They are inert.
-- **Backend:** `src/core/perf-counters.ts` counts child processes, file reads and
+- **Backend:** `src/core/app/perf-counters.ts` counts child processes, file reads and
   requests only when `CONTEXTSPACE_PERF_COUNTERS=1`, and exposes them at
   `GET /api/perf/counters`. Nothing is patched or registered without the flag.

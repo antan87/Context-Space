@@ -471,7 +471,7 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
       return route.fallback();
     }, { times: 1 });
     const mainDb = pathToFileURL(path.join(REPO, 'dist', 'core', 'workspace-db', 'index.js')).href;
-    const appDb = pathToFileURL(path.join(REPO, 'dist', 'core', 'workspace-db-app.js')).href;
+    const appDb = pathToFileURL(path.join(REPO, 'dist', 'core', 'database', 'workspace-db-app.js')).href;
     // Let active requests finish and hold new polls until the backend is listening again.
     const forwarding = pageForwards.get(page)!;
     const inFlight = [...forwarding.inFlight];

@@ -323,7 +323,7 @@ const sleep = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolv
  * {@link restoreBackup} for a running server: the live file's write lock, which another process may hold for a while, is
  * won between timers (for up to `waitMs`, 5 s by default), so the event loop keeps answering while the restore waits.
  * Only the short work after that (copying the backup in, the id scan, the rename) runs on the loop. The caller fences
- * its own connections first (core/workspace-db-app `restoreBackupForApp`).
+ * its own connections first (core/database/workspace-db-app `restoreBackupForApp`).
  */
 export async function restoreBackupAsync(workspacePath: string, backup: string, options: { waitMs?: number } = {}): Promise<RestoreResult> {
   const live = dbFilePath(workspacePath);
@@ -363,7 +363,7 @@ export async function restoreBackupAsync(workspacePath: string, backup: string, 
 function restoreCore(workspacePath: string, backup: string, pre: DatabaseSync | null, busyMs: number): RestoreResult {
   // Not fenced on its own: it holds the live file's write lock only for its own scan and promotion, waits for it inside
   // SQLite (up to 5 s), and the Windows rename of an open file is refused with `file_in_use` (nothing changed). A running
-  // app calls core/workspace-db-app `restoreBackupForApp`, which fences it (the workspace locks, its own connections
+  // app calls core/database/workspace-db-app `restoreBackupForApp`, which fences it (the workspace locks, its own connections
   // closed and held back, every other connection told `replaced`) and waits between timers (`restoreBackupAsync`).
   const live = dbFilePath(workspacePath);
   const held: { db: DatabaseSync | null } = { db: pre };

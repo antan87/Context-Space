@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildBoardAreas } from './boardAreas.js';
+import { buildBoardAreas } from './areas/build.js';
 import type { PlanFileView } from '../plan/planFile.js';
 import type { WhatsNewView } from '../plan/whatsNew.js';
 import type { QuestionAnswerDto } from './questionsArea.js';
-import { partitionOverviewTiers } from './boardAreas.js';
+import { partitionOverviewTiers } from './overview/tiers.js';
 import { readerDock } from './boardDock.js';
-import { areaRowSecondaryRoom, compactFocusCard, COMPACT_STAGE, MINI_BAR_MIN, MINI_SUBTITLE_MIN, isCompactStage, miniCountLine, miniSecondLine, overviewPlan, type AreaData, type BoardArea } from './boardAreas.js';
+import { areaRowSecondaryRoom, MINI_BAR_MIN, MINI_SUBTITLE_MIN, miniCountLine, miniSecondLine } from './overview/sizes.js';
+import { compactFocusCard, COMPACT_STAGE, isCompactStage, overviewPlan } from './overview/plan.js';
+import type { AreaData, BoardArea } from './areas/types.js';
 
 /** FT1: what the overview shows of a realistic workspace on the stages the board is used on (the same sizes as the e2e). */
 const stages = { split1100: { width: 482, height: 656 }, split1280: { width: 572, height: 756 }, board1440: { width: 1320, height: 800 }, board1280: { width: 1160, height: 720 } };

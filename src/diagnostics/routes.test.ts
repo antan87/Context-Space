@@ -2,8 +2,8 @@ import * as path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
 import { dataRoutes } from './routes.js';
-import { collectDiagnostics, diagnosticReportSchema } from '../core/diagnostics.js';
-import { DATA_INVENTORY, DIAGNOSTIC_EXCLUSIONS } from '../core/data-inventory.js';
+import { collectDiagnostics, diagnosticReportSchema } from '../core/health/diagnostics.js';
+import { DATA_INVENTORY, DIAGNOSTIC_EXCLUSIONS } from '../core/health/data-inventory.js';
 
 describe('diagnostic HTTP contract', () => {
   const resolveWorkspace = vi.fn(async () => { throw new Error('SECRET_PATH'); });

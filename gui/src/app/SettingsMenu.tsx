@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ChevronRight, Folder, FolderOpen, GitBranch, Monitor, NotebookPen, Settings, X, Zap } from 'lucide-react';
 import { Button, IconButton, Popover, PopoverClose, PopoverPopup, PopoverTitle, PopoverTrigger } from '../design/index.js';
-import { useEditorDetect } from '../lib/api/queries.js';
+import { useEditorDetect } from '../lib/api/tools.js';
 import { DefaultFields } from '../features/settings/DefaultFields.js';
 import { workspaceMenuPath } from '../features/workspace-shell/destinations.js';
 import type { ContextSpaceConfig } from '../types.js';

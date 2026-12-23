@@ -7,13 +7,12 @@
 
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import * as os from 'node:os';
 import { execa } from 'execa';
 
 import type { Feature, RepoSelection, WorkspaceContext } from '../types.js';
 import { isInPlace } from '../utils/feature.js';
-import { createWorktree, removeWorktree } from '../core/worktree.js';
-import { syncWorkspaceWorktreeSkills } from '../core/worktree-skills.js';
+import { createWorktree, removeWorktree } from '../core/workspace/worktree.js';
+import { syncWorkspaceWorktreeSkills } from '../core/workspace/worktree-skills.js';
 import { assertGitRepoRoot, canonicalizePath, MAX_WORKSPACE_ID_SEGMENTS, pathIdentityKey } from '../utils/git.js';
 import { fastForwardRepos } from '../utils/repo-freshness.js';
 import { analyzeAllRepos } from '../analyzers/index.js';
@@ -24,15 +23,15 @@ import {
   deleteWorkspaceFiles,
   readWorkspaceFile,
   writeWorkspaceFile,
-} from '../core/storage.js';
-import { GENERATION_LOCK_FILE } from '../core/generation-lock.js';
+} from '../core/workspace/storage.js';
+import { GENERATION_LOCK_FILE } from '../core/workspace/generation-lock.js';
 import { PRIMARY_MANIFEST_FILE, LEGACY_MANIFEST_FILE, PRIMARY_KNOWLEDGE_FILE, BRAND_CONFIG, CLI_NAME } from '../utils/constants.js';
 import { assertNoLinkedPathComponents, assertPathWithin } from '../utils/fs-safety.js';
-import { assertWorkspaceActive } from '../core/archive-guard.js';
+import { assertWorkspaceActive } from '../core/workspace/archive-guard.js';
 import { acquireLock } from '../utils/locks.js';
 import { HARNESSES } from '../harnesses/registry.js';
-import { migrateWorkspace, type MigrateOptions } from '../core/plan-migrate.js';
-import { findWorkspaceRoot, loadFeatureConfig, loadWorkspaceManifest, resolveRepoInfo, saveFeatureConfig } from '../core/workspace.js';
+import { migrateWorkspace, type MigrateOptions } from '../core/database/plan-migrate.js';
+import { findWorkspaceRoot, loadFeatureConfig, loadWorkspaceManifest, resolveRepoInfo, saveFeatureConfig } from '../core/workspace/workspace.js';
 import { readSwitch } from '../core/workspace-db-switch.js';
 
 /** Exclusive claim file held inside a workspace directory while it is being created or rolled back. */
@@ -629,7 +628,7 @@ export async function deleteWorkspace(
 
   const feature = await loadFeatureConfig(workspacePath);
   if (feature?.projectId) {
-    const { loadWorkGuidance } = await import('../core/work-guidance.js');
+    const { loadWorkGuidance } = await import('../core/plan/work-guidance.js');
     const guidance = await loadWorkGuidance(workspacePath);
     if (guidance.documents.some((doc) => doc.scope.project && doc.status !== 'superseded')) {
       throw new Error('This workspace owns active project documents shared with other workspaces. Keep it as the project source workspace, or copy the sources to another workspace and supersede the originals before deleting it.');

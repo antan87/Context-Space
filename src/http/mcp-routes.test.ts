@@ -5,7 +5,7 @@ import { Hono } from 'hono';
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { MCP_REGISTRATION_NAME, type CommandRunner } from '../core/agent-mcp.js';
+import { MCP_REGISTRATION_NAME, type CommandRunner } from '../core/app/agent-mcp.js';
 import { registerMcpRoutes } from './mcp-routes.js';
 
 let home: string;

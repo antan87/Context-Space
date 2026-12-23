@@ -8,11 +8,11 @@ import * as fs from 'node:fs/promises';
 import { z } from 'zod';
 import * as path from 'node:path';
 
-import { loadConfig, saveConfig, getConfigDir, getDefaultConfig } from '../core/config.js';
-import { checkConfigPaths, expandHome } from '../core/config-paths.js';
-import { configPatchSchema } from '../core/config-schema.js';
+import { loadConfig, saveConfig, getConfigDir, getDefaultConfig } from '../core/workspace/config.js';
+import { checkConfigPaths, expandHome } from '../core/workspace/config-paths.js';
+import { configPatchSchema } from '../core/workspace/config-schema.js';
 import { listStorageProviders } from '../core/adapters/registry.js';
-import { scanForRepos } from '../core/scanner.js';
+import { scanForRepos } from '../core/workspace/scanner.js';
 import { detectAIAssistants } from '../harnesses/detect-ai.js';
 import { harnessSummaries } from '../harnesses/registry.js';
 import { detectEditors } from '../utils/detect-editors.js';

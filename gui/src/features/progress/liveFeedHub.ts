@@ -13,7 +13,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 
 import { API_BASE } from '../../lib/apiBase.js';
-import { progressFactsKey } from '../../lib/api/queries.js';
+import { progressFactsKey } from './progressRequests.js';
 import type { LiveEvent, ScreenEvent } from '../../types.js';
 import { boardKey, workspaceFilesKey, type BoardView } from '../board/boardData.js';
 import { boardHistoryKey, type BoardHistory } from '../board/boardHistory.js';

@@ -8,14 +8,14 @@ const feature = vi.hoisted(() => ({ mode: null as 'worktree' | 'in-place' | null
 vi.mock('../utils/multi-git.js', () => ({
   getWorkspaceRepoPaths: async () => [{ name: 'Azure', path: '/mock/azure' }],
 }));
-vi.mock('../core/workspace.js', () => {
+vi.mock('../core/workspace/workspace.js', () => {
   const read = () => (feature.mode ? { name: 'work', branchName: 'feature', repos: ['/src/Azure'], mode: feature.mode } : null);
   return {
     loadFeatureConfig: async () => read(),
     loadWorkspaceManifest: async () => read(),
   };
 });
-vi.mock('../core/whats-new.js', () => ({
+vi.mock('../core/board/whats-new.js', () => ({
   resolveRepoBranchContext: async () => ({
     branch: 'feature', remoteName: 'origin', remoteKind: 'azure', remoteRepo: 'org/project/repo',
     parsedRemote: { kind: 'azure', host: 'dev.azure.com', owner: 'org', project: 'project', repo: 'repo' },

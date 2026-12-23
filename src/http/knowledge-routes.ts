@@ -6,10 +6,10 @@
 import type { Hono } from 'hono';
 import * as path from 'node:path';
 
-import { loadConfig } from '../core/config.js';
-import { loadFeatureConfig } from '../core/workspace.js';
-import { writeWorkspaceFile } from '../core/storage.js';
-import { readWorkspaceKnowledge, addWorkspaceKnowledge, addBaseKnowledge, type KnowledgeEntryType } from '../core/knowledge.js';
+import { loadConfig } from '../core/workspace/config.js';
+import { loadFeatureConfig } from '../core/workspace/workspace.js';
+import { writeWorkspaceFile } from '../core/workspace/storage.js';
+import { readWorkspaceKnowledge, addWorkspaceKnowledge, addBaseKnowledge, type KnowledgeEntryType } from '../core/knowledge/knowledge.js';
 import { errorResponse, resolveWorkspacePath } from './request.js';
 
 /** Mounted behind the server's guards. */
@@ -41,7 +41,7 @@ export function registerKnowledgeRoutes(app: Hono): void {
       const feature = await loadFeatureConfig(workspacePath);
       const featureId = feature?.id ?? path.basename(workspacePath);
       const { PRIMARY_KNOWLEDGE_FILE, LEGACY_KNOWLEDGE_FILE } = await import('../utils/constants.js');
-      const { workspaceFileExists } = await import('../core/storage.js');
+      const { workspaceFileExists } = await import('../core/workspace/storage.js');
       const filename = (await workspaceFileExists(workspacePath, featureId, PRIMARY_KNOWLEDGE_FILE))
         ? PRIMARY_KNOWLEDGE_FILE
         : (await workspaceFileExists(workspacePath, featureId, LEGACY_KNOWLEDGE_FILE))

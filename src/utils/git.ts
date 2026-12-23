@@ -175,7 +175,7 @@ export async function gitFetch(repoPath: string): Promise<void> {
  * Tries several strategies in order of authority so that repos without an
  * `origin/main`/`origin/master` remote branch — including remote-less local
  * repos — resolve to a real, checkout-able branch instead of a blind `'main'`
- * (which would make {@link import('../core/worktree.js')} fail with
+ * (which would make {@link import('../core/workspace/worktree.js')} fail with
  * `fatal: invalid reference: main`):
  *
  * 1. `origin/HEAD` symbolic-ref — authoritative, set at clone time.

@@ -1,26 +1,26 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import * as path from 'node:path';
 import { findTool, enabledTools } from './tools.js';
-import * as workspace from '../core/workspace.js';
+import * as workspace from '../core/workspace/workspace.js';
 import * as workspaceMaker from '../workspaces/create.js';
 import * as isolation from '../workspaces/isolate.js';
-import * as scanner from '../core/scanner.js';
+import * as scanner from '../core/workspace/scanner.js';
 import * as refresh from '../workspaces/refresh.js';
-import * as repoResolver from '../core/repo-resolver.js';
+import * as repoResolver from '../core/workspace/repo-resolver.js';
 import * as fs from 'node:fs/promises';
 import type { NexusFlowConfig } from '../types.js';
 import * as workroomCredential from '../workrooms/active-credential.js';
-import * as statusCore from '../core/status.js';
-import * as verifyCore from '../core/verify.js';
+import * as statusCore from '../core/commits/status.js';
+import * as verifyCore from '../core/workspace/verify.js';
 import * as skillsCatalog from '../resources/skills-catalog.js';
 
-vi.mock('../core/workspace.js');
+vi.mock('../core/workspace/workspace.js');
 vi.mock('../workspaces/create.js');
 vi.mock('../workspaces/isolate.js');
-vi.mock('../core/scanner.js');
+vi.mock('../core/workspace/scanner.js');
 vi.mock('../workspaces/refresh.js');
-vi.mock('../core/repo-resolver.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../core/repo-resolver.js')>();
+vi.mock('../core/workspace/repo-resolver.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../core/workspace/repo-resolver.js')>();
   return {
     ...actual,
     resolveAndDedupeRepoSpecs: vi.fn(),
@@ -28,8 +28,8 @@ vi.mock('../core/repo-resolver.js', async (importOriginal) => {
 });
 vi.mock('node:fs/promises');
 vi.mock('../workrooms/active-credential.js');
-vi.mock('../core/status.js');
-vi.mock('../core/verify.js');
+vi.mock('../core/commits/status.js');
+vi.mock('../core/workspace/verify.js');
 vi.mock('../resources/skills-catalog.js');
 
 const mockConfig: NexusFlowConfig = {

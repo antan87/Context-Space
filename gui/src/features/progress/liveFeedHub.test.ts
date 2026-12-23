@@ -1,7 +1,7 @@
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { progressFactsKey } from '../../lib/api/queries.js';
+import { progressFactsKey } from './progressRequests.js';
 import type { LiveEvent, ScreenEvent } from '../../types.js';
 import { boardKey, workspaceFilesKey } from '../board/boardData.js';
 import { boardHistoryKey } from '../board/boardHistory.js';

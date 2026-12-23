@@ -2,7 +2,7 @@ import { isChatToggleKey } from '../app/chatToggleKey.js';
 import { workspaceDraftKeys } from '../lib/draftStorage.js';
 import { isAskLine, type AskLine } from '../features/board/askText.js';
 import { pointAndAskText, type LineRange } from '../features/board/lineNotes.js';
-import { lazy, Suspense, useState, useEffect, useCallback, useRef, type ComponentProps } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Archive,
   ArchiveRestore,
@@ -20,8 +20,9 @@ import {
 } from 'lucide-react';
 import { VscVscode, VscVscodeInsiders } from 'react-icons/vsc';
 import { AntigravityIcon } from '../components/icons/AntigravityIcon.js';
-import type { Feature, WorkspaceStatus, RepoInfo } from '../types.js';
+import type { Feature, WorkspaceStatus } from '../types.js';
 import { API_BASE } from '../lib/apiBase.js';
+import { loadWhenShown } from '../lib/loadWhenShown.js';
 import { perfMark } from '../lib/perfMarks.js';
 import { BRAND_NAME, LEGACY_BRAND_NAME } from '../brand.js';
 import { WorkspaceHeader } from '../features/workspace-shell/WorkspaceHeader.js';
@@ -72,14 +73,10 @@ import {
   Spinner,
 } from '../design/index.js';
 import { AddRepoPicker } from '../components/AddRepoPicker.js';
-import {
-  useConfig,
-  useWorkspaceLaunchTargets,
-  useWorkspaceLifecycle,
-  useWorkspaceRepositories,
-  useIsLegacyWorkspace,
-  legacyWorkspaceKey,
-} from '../lib/api/queries.js';
+import { useConfig } from '../lib/api/config.js';
+import { useWorkspaceLaunchTargets } from '../features/workspace-launch/launchRequests.js';
+import { legacyWorkspaceKey, useIsLegacyWorkspace, useWorkspaceLifecycle } from '../lib/api/workspaces.js';
+import { useWorkspaceRepositories } from '../features/changes/deliveryRequests.js';
 import { repoName } from '../lib/status.js';
 import { apiFetch } from '../lib/api/client.js';
 import { cn } from '../lib/utils.js';
@@ -93,6 +90,9 @@ import { focusWorkspaceChat } from '../features/chat/focusChat.js';
 import { useElementWidth } from '../lib/useElementWidth.js';
 import { WorkspaceTabs } from '../features/workspace-home/WorkspaceTabs.js';
 import { useRunningTerminals } from '../features/chat/useRunningTerminals.js';
+import { useRepos } from '../lib/api/repos.js';
+import { copyContextPrompt } from '../features/workspace-shell/copyContextPrompt.js';
+import { useAddRepo } from '../features/workspace-shell/useAddRepo.js';
 import { WorkspaceSkillsTab } from '../features/skills/WorkspaceSkillsTab.js';
 import { PullRequestsView, type PullRequestJump, type ShownPullRequest } from '../features/pulls/PullRequestsView.js';
 import { GoToFileDialog, type GoToFileChoice, type GoToFileEntry } from '../features/go-to-file/index.js';
@@ -112,8 +112,13 @@ type SubTab = WorkspaceSection;
 interface PrTrack { ws: string; shown: ShownPullRequest | null; lastFile: GoToFileEntry | null; jump: PullRequestJump | null }
 
 // React Flow is only needed once the Board is opened, so it loads then, in a chunk of its own.
-const BoardSection = lazy(() => import('../features/board/BoardSection.js').then((module) => ({ default: module.BoardSection })));
-const DocumentsPage = lazy(() => import('../features/documents/DocumentsPage.js').then((module) => ({ default: module.DocumentsPage })));
+const loadingNotice = (text: string) => (
+  <div role="status" className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground">
+    <Spinner role="presentation" aria-hidden="true" className="size-4" />{text}
+  </div>
+);
+const BoardSection = loadWhenShown(() => import('../features/board/BoardSection.js').then((module) => module.BoardSection), { loading: loadingNotice('Loading the board') });
+const DocumentsPage = loadWhenShown(() => import('../features/documents/DocumentsPage.js').then((module) => module.DocumentsPage), { loading: loadingNotice('Loading artifacts') });
 
 // Per workspace, the sections already opened. Module scope keeps them across route changes in a session.
 const visitedByWorkspace = new Map<string, Set<WorkspaceSection>>();
@@ -134,20 +139,13 @@ interface WorkspacesPageProps {
   subTab: SubTab;
   onSelect?: (id: string) => void;
   onSelectTab: (id: string, tab: SubTab) => void;
-  handleCopyPrompt: (ws: Feature) => void;
-  handleDeleteWorkspace: (wsName: string) => Promise<void>;
+  handleDeleteWorkspace: (wsName: string) => void;
   /** Opens the archive dialog for a workspace. */
   handleArchiveWorkspace?: (wsName: string) => void;
   /** Restores an archived workspace as active. */
   handleUnarchiveWorkspace?: (wsName: string) => Promise<void>;
   deleteWsLoading: string | null;
-  repos: RepoInfo[];
-  addRepoLoading: boolean;
-  handleAddRepo: (wsName: string, repoPath: string) => Promise<void>;
   showToast?: (message: string, type?: 'success' | 'error' | 'info', duration?: number) => void;
-  sessionProps: Omit<ComponentProps<typeof SavedSessions>, 'ws' | 'onOpenChat'>;
-  /** What Code needs to commit, finish and sync. */
-  changesProps?: Record<string, unknown>;
 }
 
 export function WorkspacesPage(props: WorkspacesPageProps) {
@@ -157,18 +155,19 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
     selectedId,
     subTab: requestedSubTab,
     onSelectTab,
-    handleCopyPrompt,
     handleDeleteWorkspace,
     handleArchiveWorkspace,
     handleUnarchiveWorkspace,
     deleteWsLoading,
-    repos,
-    addRepoLoading,
-    handleAddRepo,
     showToast,
-    sessionProps,
-    changesProps,
   } = props;
+  const { data: repos = [] } = useRepos();
+  const addRepo = useAddRepo(showToast);
+
+  const copyPrompt = async (workspace: Feature) => {
+    if (await copyContextPrompt(workspace)) showToast?.('AI context prompt copied to clipboard!', 'success');
+    else showToast?.('Could not copy prompt to clipboard. Please check browser permissions.', 'error');
+  };
 
   const titleOf = (workspace: Feature) => workspaceTitle(workspace, props.customTitles[workspace.branchName]?.title);
   const selected = workspaces.find((w) => w.branchName === selectedId) ?? null;
@@ -623,7 +622,7 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
 
           </>}
           menuItems={<>
-                  <MenuItem onClick={() => handleCopyPrompt(selected)} className="flex items-center gap-2 text-xs py-1.5">
+                  <MenuItem onClick={() => void copyPrompt(selected)} className="flex items-center gap-2 text-xs py-1.5">
                     <Copy size={12} /> <span>Copy AI Context</span>
                   </MenuItem>
                   {archived ? (
@@ -658,7 +657,6 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
               cover={reviewBeside && panelEl ? panelEl : body}
               chatPlacement={reviewPlacement}
               onShowChat={showChatFromReview}
-              sectionProps={changesProps as never}
               showToast={showToast}
               askInCLI={askInCLI}
               askAI={askInChat}
@@ -717,9 +715,7 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
               stays mounted once opened, so coming back keeps where the canvas was looking. */}
           {visitedSections.has('board') && (
             <div role="region" aria-label={SECTION_LABELS.board} hidden={subTab !== 'board'} className="min-h-0 flex-1">
-              <Suspense fallback={<div role="status" className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground"><Spinner role="presentation" aria-hidden="true" className="size-4" />Loading the board</div>}>
-                <BoardSection rememberPlace={props.rememberBoardPlace} key={selected.branchName} workspaceId={selected.branchName} workspacePath={selected.workspacePath} workspaceName={selected.name} active={subTab === 'board'} panelActions={panelActions} readOnly={archived} askInCLI={archived ? undefined : askInCLI} />
-              </Suspense>
+              <BoardSection rememberPlace={props.rememberBoardPlace} key={selected.branchName} workspaceId={selected.branchName} workspacePath={selected.workspacePath} workspaceName={selected.name} active={subTab === 'board'} panelActions={panelActions} readOnly={archived} askInCLI={archived ? undefined : askInCLI} />
             </div>
           )}
           {visitedSections.has('documents') && (
@@ -729,18 +725,16 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
               hidden={subTab !== 'documents'}
               className={cn('min-h-0 flex-1', subTab === 'documents' && 'flex flex-col')}
             >
-              <Suspense fallback={<div role="status" className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground"><Spinner role="presentation" aria-hidden="true" className="size-4" />Loading artifacts</div>}>
-                <DocumentsPage
-                  key={selected.branchName}
-                  workspaceId={selected.branchName}
-                  workspacePath={selected.workspacePath}
-                  workspaceName={selected.name}
-                  active={subTab === 'documents'}
-                  panelActions={panelActions}
-                  readOnly={archived}
-                  askInCLI={archived ? undefined : askInCLI}
-                />
-              </Suspense>
+              <DocumentsPage
+                key={selected.branchName}
+                workspaceId={selected.branchName}
+                workspacePath={selected.workspacePath}
+                workspaceName={selected.name}
+                active={subTab === 'documents'}
+                panelActions={panelActions}
+                readOnly={archived}
+                askInCLI={archived ? undefined : askInCLI}
+              />
             </div>
           )}
           <div hidden={subTab === 'board' || subTab === 'documents'} className="min-h-0 flex-1 overflow-y-auto">
@@ -762,12 +756,12 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
                   addRepo={<AddRepoPicker
                     label="Add repo"
                     repos={availableRepos}
-                    disabled={addRepoLoading}
+                    disabled={addRepo.isPending}
                     onAdd={(repoPath) => {
                       const promptMsg = selectedMode === 'in-place'
                         ? `Add repository "${repoName(repoPath)}" to this workspace?\nThis maps the repository and updates analysis.`
                         : `Add repository "${repoName(repoPath)}" to this workspace?\nThis creates a new git worktree and re-runs analysis.`;
-                      if (window.confirm(promptMsg)) void handleAddRepo(selected.branchName, repoPath);
+                      if (window.confirm(promptMsg)) addRepo.mutate({ workspace: selected.branchName, repoPath });
                     }}
                   />}
                   settings={<>
@@ -783,7 +777,7 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
                 />
               )}
               {subTab === 'sessions' && (
-                <SavedSessions ws={selected} showToast={showToast} {...sessionProps} onOpenChat={() => openChat(selected.branchName)} />
+                <SavedSessions ws={selected} showToast={showToast} onOpenChat={() => openChat(selected.branchName)} />
               )}
               {subTab === 'skills' && <WorkspaceSkillsTab ws={selected} showToast={showToast} />}
               {subTab === 'steps' && <StepsView key={selected.branchName} workspaceId={selected.branchName} turnKey={new URLSearchParams(search).get('turn')} />}

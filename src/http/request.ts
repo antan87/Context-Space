@@ -8,11 +8,11 @@ import type { Context } from 'hono';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
-import { loadWorkspaceManifest } from '../core/workspace.js';
+import { loadWorkspaceManifest } from '../core/workspace/workspace.js';
 import { IsolationConflictError } from '../workspaces/isolate.js';
-import { ReferenceRepoError } from '../core/edit-policy.js';
-import { ArchivedWorkspaceError } from '../core/archive-guard.js';
-import { KnowledgeRepositoryError } from '../core/knowledge.js';
+import { ReferenceRepoError } from '../core/workspace/edit-policy.js';
+import { ArchivedWorkspaceError } from '../core/workspace/archive-guard.js';
+import { KnowledgeRepositoryError } from '../core/knowledge/knowledge.js';
 import { WorkspaceResourceRevisionError } from '../resources/skills-catalog.js';
 import { ResourceConflictError } from '../resources/materializer.js';
 import { ResourceSelectionError } from '../resources/service.js';

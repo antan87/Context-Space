@@ -24,14 +24,15 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { execa } from 'execa';
 
-import { ArchivedWorkspaceError, assertWorkspaceActive, isArchived } from '../core/archive-guard.js';
-import { describeEditBoundaries, type RepoAccess, type RepoEditBoundary } from '../core/edit-policy.js';
-import { checkMerged, fetchDefaultBranch, type MergeEvidence } from '../core/merge-detection.js';
-import { loadFeatureConfig, saveFeatureConfig } from '../core/workspace.js';
-import { loadWorkspaceState, mutateWorkspaceState } from '../core/workspace-state.js';
-import { removeWorktree } from '../core/worktree.js';
+import { ArchivedWorkspaceError, assertWorkspaceActive, isArchived } from '../core/workspace/archive-guard.js';
+import { describeEditBoundaries, type RepoAccess, type RepoEditBoundary } from '../core/workspace/edit-policy.js';
+import { checkMerged, fetchDefaultBranch, type MergeEvidence } from '../core/commits/merge-detection.js';
+import { loadFeatureConfig, saveFeatureConfig } from '../core/workspace/workspace.js';
+import { loadWorkspaceState, mutateWorkspaceState } from '../core/workspace/workspace-state.js';
+import { removeWorktree } from '../core/workspace/worktree.js';
 import { detectDefaultBranch } from '../utils/git.js';
 import { getAheadBehind, getRemoteUrl } from '../utils/multi-git.js';
+import type { ArchivePreview } from '../shared/delivery.js';
 import type { ArchiveRecord, ArchiveRun, ArchiveRunRepo, ArchivedRepoRecord, Feature } from '../types.js';
 
 export { ArchivedWorkspaceError, assertWorkspaceActive, isArchived };
@@ -98,7 +99,7 @@ export interface BranchCleanupPlan {
 }
 
 /** Result of {@link planArchive} / {@link archiveWorkspace}. */
-export interface ArchiveReport {
+export interface ArchiveReport extends ArchivePreview {
   workspacePath: string;
   workspaceId: string;
   dryRun: boolean;

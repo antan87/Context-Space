@@ -1,5 +1,5 @@
 import type { Hono, Handler } from 'hono';
-import { listWorkspaceFiles, readWorkspaceFile } from '../core/workspace-files.js';
+import { listWorkspaceFiles, readWorkspaceFile } from '../core/documents/workspace-files.js';
 
 /** Mounted behind the server's local-origin boundary; roots come only from the exact trusted resolver. */
 export function registerWorkspaceFileRoutes(app: Hono, resolveWorkspace: (id: string) => Promise<string | null>) {

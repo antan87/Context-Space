@@ -128,8 +128,6 @@ function importsCardFile(source: string, names: readonly string[]): boolean {
     new RegExp(`(${names.join('|')})(\\.js)?$`).test(from) || /\/cards(?:\/index)?(?:\.js)?$/.test(from));
 }
 
-/** Whether a source file imports the BoardNodes barrel in any form. */
-const importsBoardNodes = (source: string): boolean => specifiers(source).some((from) => /(^|\/)BoardNodes(\.js)?$/.test(from));
 
 /** Whether a source file imports or re-exports a row file (RowHead, RowControls): by its path, or through a `rows` index. */
 function importsRowFile(source: string, names: readonly string[]): boolean {
@@ -139,7 +137,6 @@ function importsRowFile(source: string, names: readonly string[]): boolean {
 
 const findRowFileImporters = (dir: string, names: readonly string[]) => sourceFiles(dir, true).filter((file) => importsRowFile(readFileSync(file, 'utf8'), names));
 const findCardFileImporters = (dir: string, names: readonly string[]) => sourceFiles(dir).filter((file) => importsCardFile(readFileSync(file, 'utf8'), names));
-const findBoardNodesImporters = (dir: string) => sourceFiles(dir, true).filter((file) => importsBoardNodes(readFileSync(file, 'utf8')));
 
 describe('affected e2e specs', () => {
   it('selects Overview coverage for the dashboard, cards and question list', () => {
@@ -216,7 +213,7 @@ describe('affected e2e specs', () => {
     expect(getAffectedSpecs(['src/design/x.tsx'])).toEqual(['e2e']);
     expect(getAffectedSpecs(['gui/src/design/FuturePiece.tsx'])).toEqual(['e2e']);
     expect(getAffectedSpecs(['src/features/chat/ChatPanel.tsx'])).toEqual(['e2e']);
-    expect(getAffectedSpecs(['src/core/workspace.ts'])).toEqual(['e2e']);
+    expect(getAffectedSpecs(['src/core/workspace/workspace.ts'])).toEqual(['e2e']);
   });
 
   it('runs no browser spec for the design guide, guard test and baseline (DS2a)', () => {
@@ -287,7 +284,7 @@ describe('affected e2e specs', () => {
   });
 
   it('keeps central Board file names exact and lets central files win over mapped rows', () => {
-    for (const name of ['nodeTypes', 'areas/types', 'overview/plan', 'BoardCheckpoint', 'BoardNodes']) {
+    for (const name of ['nodeTypes', 'areas/types', 'overview/plan', 'BoardCheckpoint']) {
       expect(CENTRAL_BOARD_FILES.has(name), name).toBe(true);
     }
     // DS5a: the row header moved to rows/RowHead.tsx and no file named BoardRowHead is left, so it is no longer central
@@ -345,7 +342,7 @@ describe('affected e2e specs', () => {
       'gui/src/types.ts',
       'src/types.ts',
       'gui/src/features/changes/types.ts',
-      'src/core/plan.ts',
+      'src/core/plan/plan.ts',
       'gui/src/features/plan/planView.ts',
       'gui/src/features/other/BoardSection.tsx',
       'gui/src/features/board/cards/types.ts',
@@ -357,7 +354,7 @@ describe('affected e2e specs', () => {
     }
     expect(getAffectedSpecs(['gui/src/types.ts'])).toEqual(['e2e']);
     expect(getAffectedSpecs(['gui/src/features/changes/types.ts'])).toEqual(['e2e']);
-    expect(getAffectedSpecs(['src/core/plan.ts'])).toEqual(['e2e']);
+    expect(getAffectedSpecs(['src/core/plan/plan.ts'])).toEqual(['e2e']);
     expect(getAffectedSpecs(['gui/src/features/other/BoardSection.tsx'])).toEqual(['e2e']);
   });
 
@@ -377,15 +374,21 @@ describe('affected e2e specs', () => {
     expect(getAffectedSpecs(['gui/src/design/index.ts'])).toEqual(['e2e']);
 
     // The row is safe only while nothing outside the Board draws them: a new importer must extend the row first.
-    // (NoteCard.tsx and FileCard.tsx are the cards themselves: they draw the frame and parts, as DS3 moved them out of BoardNodes.tsx; DS5a's rows/RowHead.tsx and rows/RowControls.tsx draw Anchors, brickPress and the card constants the same way.)
+    // (NoteCard.tsx and FileCard.tsx are the cards themselves: they draw the frame and parts; DS5a's rows/RowHead.tsx and rows/RowControls.tsx draw Anchors, brickPress and the card constants the same way.)
     expect(findCardPartsImporters('gui/src').sort()).toEqual([
       'gui/src/design/index.ts',
       // sfcwxz: an opened answer's page turns the cards' ReactFlow handles off (AnchorsContext); a central Board file (all of e2e/board)
       'gui/src/features/board/AnswerDocument.tsx',
       // AS1: an Area's story turns the cards' ReactFlow handles off (AnchorsContext); it is a central Board file (all of e2e/board)
       'gui/src/features/board/AreaStoryPanel.tsx',
-      'gui/src/features/board/BoardNodes.tsx',
+      'gui/src/features/board/BoardCanvases.tsx',
       'gui/src/features/board/StoryArtifacts.tsx',
+      'gui/src/features/board/cards/AnswerCard.tsx',
+      'gui/src/features/board/cards/AreaCards.tsx',
+      'gui/src/features/board/cards/CheckpointCards.tsx',
+      'gui/src/features/board/cards/CommitCards.tsx',
+      'gui/src/features/board/cards/DecisionCards.tsx',
+      'gui/src/features/board/cards/DocumentCard.tsx',
       'gui/src/features/board/cards/FileCard.tsx',
       'gui/src/features/board/cards/NoteCard.tsx',
       'gui/src/features/board/rows/RowControls.tsx',
@@ -405,7 +408,7 @@ describe('affected e2e specs', () => {
     expect(consumes("import { Card } from '../../components/ui/card.js';")).toBe(false);
   });
 
-  it('maps the Note and File cards (DS3) to the specs that show them, and only BoardNodes imports them', () => {
+  it('maps the Note and File cards (DS3) to the specs that show them, and only the canvases and the story of an Area import them', () => {
     const rowOf = (path: string) => FOLDER_SPECS.find((entry) => entry.path === path);
     const note = rowOf('gui/src/features/board/cards/NoteCard.tsx');
     const file = rowOf('gui/src/features/board/cards/FileCard.tsx');
@@ -425,8 +428,14 @@ describe('affected e2e specs', () => {
     }
     expect(getAffectedSpecs(['gui/src/features/board/cards/NoteCard.tsx'])).not.toContain('e2e/board-files.spec.ts');
     expect(getAffectedSpecs(['gui/src/features/board/cards/FileCard.tsx'])).not.toContain('e2e/board-notes.spec.ts');
-    // Only BoardNodes.tsx (the barrel BoardSection uses) imports the two cards, directly or through a `cards` index
-    expect(findCardFileImporters('gui/src', ['NoteCard', 'FileCard'])).toEqual(['gui/src/features/board/BoardNodes.tsx']);
+    // Who draws the two cards: a new one must extend their rows first
+    expect(findCardFileImporters('gui/src', ['NoteCard', 'FileCard'])).toEqual([
+      // AS1: an Area's story draws the same cards; the Note, File and StepCheck rows list the story's spec
+      'gui/src/features/board/AreaStoryPanel.tsx',
+      'gui/src/features/board/BoardCanvases.tsx',
+      // The golden test and the design page draw their cards from the shared fixtures
+      'gui/src/features/board/cards/cardFixtures.ts',
+    ]);
     const both = ['NoteCard', 'FileCard'];
     expect(importsCardFile("import { BoardNote } from './cards/NoteCard.js';", both)).toBe(true);
     expect(importsCardFile("import { BoardFile } from './cards/FileCard';", both)).toBe(true);
@@ -439,33 +448,7 @@ describe('affected e2e specs', () => {
     expect(importsCardFile("export * from './cards';", both)).toBe(true);
     expect(importsCardFile('import "./cards/NoteCard.js";', both)).toBe(true);
     expect(importsCardFile("const card = import('./cards/FileCard.js');", both)).toBe(true);
-    expect(importsCardFile("import { BoardNote } from './BoardNodes.js';", both)).toBe(false);
-    // Check every BoardNodes importer (tests included) when reviewing coverage for what the barrel exports.
-    expect(findBoardNodesImporters('gui/src')).toEqual([
-      // sfcwxz: an opened answer's page borrows CompareCode and codeTarget for its code blocks; a central Board file (all of e2e/board)
-      'gui/src/features/board/AnswerDocument.tsx',
-      // AS1: an Area's story draws the same cards; the Note, File and StepCheck rows list the story's spec
-      'gui/src/features/board/AreaStoryPanel.tsx',
-      'gui/src/features/board/BoardCheckpoint.test.tsx',
-      'gui/src/features/board/BoardSection.tsx',
-      'gui/src/features/board/StoryArtifacts.tsx', // CommitNoteMarker for the Made in this step rows
-      // The golden test and the design page draw their cards from the shared fixtures, which are the importer now.
-      'gui/src/features/board/cards/cardFixtures.ts',
-      'gui/src/features/board/cards/freshDotPin.test.tsx',
-    ]);
-    // What the scanner sees, in any spelling
-    for (const source of [
-      "import { BoardNote } from './BoardNodes.js';",
-      'import { BoardFile, BoardLane } from "../board/BoardNodes";',
-      "import {\n  BoardLane,\n  BoardNote,\n} from './BoardNodes.js';",
-      'export { BoardFile } from "./BoardNodes.js";',
-      'import * as Nodes from "./BoardNodes.js";',
-      'export * from "./BoardNodes.js";',
-      'async function load() { return await import("./BoardNodes.js"); }',
-      'import type { BoardNote } from "./BoardNodes.js";',
-      'import "./BoardNodes.js";',
-    ]) expect(importsBoardNodes(source), source).toBe(true);
-    expect(importsBoardNodes("import { BoardNote } from './cards/NoteCard.js';")).toBe(false);
+    expect(importsCardFile("import { BoardArea } from './cards/AreaCards.js';", both)).toBe(false);
     // The comment after `from`, a comment inside the braces, and a dynamic import with a space
     expect(importsCardFile('import { BoardFile } from /* the file card */ "./cards/FileCard.js";', both)).toBe(true);
     expect(importsCardFile('import { /* the card */ BoardFile } from "./cards/FileCard.js";', both)).toBe(true);
@@ -479,7 +462,7 @@ describe('affected e2e specs', () => {
     expect(consumesCardParts('import { Button } from "../../design/index.js";')).toBe(false);
   });
 
-  it('maps the Area rows (DS5a) to the specs that show them, and only BoardNodes and their own tests import them', () => {
+  it('maps the Area rows (DS5a) to the specs that show them, and only the canvases and their own tests import them', () => {
     const rowOf = (path: string) => FOLDER_SPECS.find((entry) => entry.path === path);
     const head = rowOf('gui/src/features/board/rows/RowHead.tsx');
     const controls = rowOf('gui/src/features/board/rows/RowControls.tsx');
@@ -498,16 +481,17 @@ describe('affected e2e specs', () => {
       expect(isCentralBoardFile(row.path), row.path).toBe(false);
       expect(getAffectedSpecs([row.path])).toEqual(row.specs);
     }
-    // The moved test and the barrel keep their meaning: the test is for the header row, the barrel stays central
+    // The moved test keeps its meaning, and a card file without a row of its own runs all of e2e/board
     expect(getAffectedSpecs(['gui/src/features/board/rows/RowHead.test.tsx'])).toEqual(head!.specs);
-    expect(getAffectedSpecs(['gui/src/features/board/BoardNodes.tsx'])).toEqual(['e2e/board']);
+    expect(getAffectedSpecs(['gui/src/features/board/cards/AreaCards.tsx'])).toEqual(['e2e/board']);
     // A header change does not run the controls' specs (nothing but the shared ones overlap), and the reverse
     expect(getAffectedSpecs(['gui/src/features/board/rows/RowControls.tsx'])).not.toContain('e2e/board-press.spec.ts');
     expect(getAffectedSpecs(['gui/src/features/board/rows/RowHead.tsx'])).not.toContain('e2e/board-live.spec.ts');
     // The rows are safe only while nothing else imports them: a new importer must extend them first.
     const both = ['RowHead', 'RowControls'];
     expect(findRowFileImporters('gui/src', both)).toEqual([
-      'gui/src/features/board/BoardNodes.tsx',
+      'gui/src/features/board/BoardCanvases.tsx',
+      'gui/src/features/board/cards/cardFixtures.ts',
     ]);
     // What the scanner sees, in any spelling
     for (const source of [
@@ -580,8 +564,10 @@ describe('affected e2e specs', () => {
     expect(findDesignPieceUsers('gui/src', ['FreshDot']).sort()).toEqual([
       'gui/src/design/index.ts',
       'gui/src/features/board/AreaStoryPanel.tsx',
-      'gui/src/features/board/BoardNodes.tsx',
       'gui/src/features/board/StoryArtifacts.tsx',
+      'gui/src/features/board/cards/AreaCards.tsx',
+      'gui/src/features/board/cards/CommitCards.tsx',
+      'gui/src/features/board/cards/DocumentCard.tsx',
       'gui/src/features/board/cards/cardParts.tsx',
       'gui/src/pages/DesignPieces.tsx',
     ]);
@@ -624,7 +610,7 @@ describe('affected e2e specs', () => {
     expect(users(['StepCheck'], ['StepCheck'])).toEqual([
       'gui/src/design/index.ts',
       'gui/src/features/board/AreaStoryPanel.tsx',
-      'gui/src/features/board/BoardNodes.tsx',
+      'gui/src/features/board/cards/CheckpointCards.tsx',
       'gui/src/pages/DesignPieces.tsx',
     ]);
     expect(users(['rowSurface', 'foldSurface'], ['RowSurface'])).toEqual([

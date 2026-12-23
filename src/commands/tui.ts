@@ -10,8 +10,8 @@ import { fileURLToPath } from 'node:url';
 import chalk from 'chalk';
 import { execa } from 'execa';
 
-import { loadConfig } from '../core/config.js';
-import { loadFeatureConfig, listWorkspaces } from '../core/workspace.js';
+import { loadConfig } from '../core/workspace/config.js';
+import { loadFeatureConfig, listWorkspaces } from '../core/workspace/workspace.js';
 import { getWorkspaceRepos, getRepoStatus, type WorkspaceRepo, type RepoStatus } from '../utils/multi-git.js';
 import { BRAND_NAME, CLI_NAME, PRIMARY_MANIFEST_FILE, MCP_SERVER_NAME } from '../utils/constants.js';
 import { toErrorMessage } from '../utils/errors.js';

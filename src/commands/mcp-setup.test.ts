@@ -4,12 +4,12 @@ import * as path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { AgentMcpResult } from '../core/agent-mcp.js';
-import { registerAgentMcp } from '../core/agent-mcp.js';
+import type { AgentMcpResult } from '../core/app/agent-mcp.js';
+import { registerAgentMcp } from '../core/app/agent-mcp.js';
 import { mcpSetupCommand, windowsVerificationHint } from './mcp.js';
 
-vi.mock('../core/agent-mcp.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../core/agent-mcp.js')>()),
+vi.mock('../core/app/agent-mcp.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../core/app/agent-mcp.js')>()),
   registerAgentMcp: vi.fn(),
 }));
 

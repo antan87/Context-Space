@@ -4,7 +4,8 @@ const alpha = {
   id: 'alpha', branchName: 'alpha', name: 'Alpha', description: 'Alpha', repos: [], assistants: [],
   workspacePath: '/ws/alpha', createdAt: '2026-09-24T00:00:00Z',
 };
-test.use({ workspacesData: [[alpha], { option: true }] });
+const beta = { ...alpha, id: 'beta', branchName: 'beta', name: 'Beta', workspacePath: '/ws/beta' };
+test.use({ workspacesData: [[alpha, beta], { option: true }] });
 
 type Chat = { entries: { kind: string; text: string }[] };
 declare global {
@@ -74,8 +75,8 @@ test('a long chat opens at its newest messages, and the earlier ones follow with
       }), { headers: { 'Content-Type': 'text/event-stream' } }));
     };
     // Each step waits a little longer, so the test can look between two of them.
-    const timer = window.setTimeout.bind(window);
-    window.setTimeout = ((run: TimerHandler, ms = 0, ...rest: unknown[]) => timer(run, ms || 150, ...rest)) as typeof window.setTimeout;
+    window.requestIdleCallback = (run) => window.setTimeout(() => run({ didTimeout: true, timeRemaining: () => 0 }), 150);
+    window.cancelIdleCallback = (request) => window.clearTimeout(request);
   });
   /** Opens the chat, perhaps goes to the top of what is drawn, and says what is in view then and when all is drawn. */
   const open = (toTop: boolean) => page.evaluate(async (toTop) => {
@@ -110,4 +111,45 @@ test('a long chat opens at its newest messages, and the earlier ones follow with
   const atTop = await open(true);
   expect(atTop.atFirst.count).toBeLessThan(300);
   expect(Math.abs((atTop.later.top - atTop.later.listTop) - (atTop.atFirst.top - atTop.atFirst.listTop))).toBeLessThan(10);
+});
+
+test('a chat you come back to is as you left it: no message is drawn again', async ({ page }) => {
+  await page.addInitScript(() => {
+    const entries = Array.from({ length: 200 }, (_, n) => (n % 2 ? { kind: 'agent', text: `Reply ${n} with **bold** words and [a file](notes.md).` } : { kind: 'user', text: `Question ${n}` }));
+    const originalFetch = window.fetch.bind(window);
+    window.fetch = (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      const workspace = /^\/api\/workspace\/(alpha|beta)\/conversation$/.exec(new URL(url, location.href).pathname)?.[1];
+      if (!workspace || (init?.method ?? 'GET') !== 'GET') return originalFetch(input, init);
+      const chat = { id: `room-${workspace}`, agent: 'claude', agentName: 'Claude', status: 'ready', commands: null, model: null, memoryTokens: null, entries };
+      return Promise.resolve(new Response(new ReadableStream({
+        start: (controller) => controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(chat)}\n\n`)),
+      }), { headers: { 'Content-Type': 'text/event-stream' } }));
+    };
+  });
+  const replies = (workspace: string) => page.locator(`[data-workspace-pane="${workspace}"]`).getByRole('article', { name: 'Claude', includeHidden: true });
+  const show = async (workspace: string) => {
+    await page.evaluate((id) => { location.hash = `#/workspaces/${id}/chat`; }, workspace);
+    await expect(replies(workspace)).toHaveCount(100);
+    await expect(replies(workspace).last()).toBeVisible();
+  };
+  // React hands an element a new props object each time the component around it runs, also when nothing looks different.
+  const drawnAgain = (remember: boolean) => replies('alpha').locator('.prose').evaluateAll((elements, remember) => {
+    const propsOf = (element: Element) => (element as unknown as Record<string, unknown>)[Object.keys(element).find((key) => key.startsWith('__reactProps$'))!];
+    if (remember) window.drawnBefore = new Map(elements.map((element) => [element, propsOf(element)]));
+    return elements.filter((element) => window.drawnBefore.get(element) !== propsOf(element)).length;
+  }, remember);
+
+  await page.goto('/#/workspaces/alpha/chat');
+  await expect(replies('alpha')).toHaveCount(100);
+  await page.waitForLoadState('networkidle');
+  expect(await drawnAgain(true)).toBe(0);
+  await show('beta');
+  expect(await drawnAgain(false)).toBe(0);
+  await show('alpha');
+  await page.waitForLoadState('networkidle');
+  expect(await drawnAgain(false)).toBe(0);
+  // The links still know which workspace they belong to and where the person is
+  await replies('alpha').last().getByText('a file').click();
+  await expect(page.getByRole('region', { name: 'Workspace code', exact: true })).toBeVisible();
 });

@@ -75,13 +75,21 @@ jobs:
         working-directory: extension
         run: npx vsce package --no-dependencies --out "${{ runner.temp }}/contextspace-ci.vsix"
 
+      # The temporary folder of a Mac is reached through a link, so its path is not the one Git gives. GitHub rarely has a
+      # Mac for us, so Linux tests that too.
+      - name: Reach the temporary folder through a link
+        if: runner.os == 'Linux'
+        run: mkdir /tmp/linked && ln -s /tmp/linked /tmp/link
+
       - name: Run Tests
         env:
           # The tests make thousands of small Git repositories. On Windows the workspace disk is much faster at that than
           # the user's temporary folder; an empty value leaves the other systems at their default.
           TEMP: ${{ runner.os == 'Windows' && runner.temp || '' }}
           TMP: ${{ runner.os == 'Windows' && runner.temp || '' }}
-        run: npm test
+          TMPDIR: ${{ runner.os == 'Linux' && '/tmp/link' || '' }}
+        # Windows takes three times as long, so unit-tests-windows runs the other half there.
+        run: npm test -- ${{ runner.os == 'Windows' && '--shard=1/2' || '' }}
 
       # On Windows Server, --with-deps only adds Media Foundation, which takes two minutes and which Chromium does not need.
       - name: Install Playwright Browsers
@@ -103,17 +111,40 @@ jobs:
         working-directory: gui
         run: npx playwright test --grep @dev-server
 
-      - name: Run conversation E2E tests
-        if: matrix.os == 'ubuntu-latest'
-        working-directory: gui
+  # The half of the unit tests that build-and-test leaves out on Windows, beside it. The steps before it are the same.
+  unit-tests-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: 'npm'
+          cache-dependency-path: |
+            package-lock.json
+            gui/package-lock.json
+            extension/package-lock.json
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Install GUI Dependencies
+        run: npm ci --prefix gui
+
+      - name: Install Extension Dependencies
+        run: npm ci --prefix extension
+
+      - name: Build Project
+        run: npm run build
+
+      - name: Run Tests
         env:
-          GUI_DIST: ${{ runner.temp }}/conversation-gui
-          CONVERSATION_TEST_SCRATCH: ${{ runner.temp }}
-          RUN_CONVERSATION_SERVER: '1'
-          PLAYWRIGHT_HTML_OPEN: never
-        run: |
-          npm run build -- --outDir "$GUI_DIST"
-          npx playwright test --config playwright.conversation.config.ts --workers=1 --output "${RUNNER_TEMP}/conversation-results"
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: npm test -- --shard=2/2
 
   # Every browser test, on Linux. browser-windows.yml runs them all on Windows after each merge to main, and mac.yml the
   # unit tests, the real terminal and the packaged app on a Mac. A release needs all of them.
@@ -172,8 +203,21 @@ jobs:
           E2E_DIST: ${{ runner.temp }}/e2e-gui
           PLAYWRIGHT_WORKERS: '2'
           # How much of the tests each part gets, so that the parts take about equally long: one number per part above.
-          PWTEST_SHARD_WEIGHTS: '14:18:19:20:29'
+          # The first gets few, because it also runs the conversation tests.
+          PWTEST_SHARD_WEIGHTS: '11:20:21:24:24'
         run: npx playwright test --grep-invert @dev-server --shard=${{ matrix.shard }}
+
+      - name: Run conversation E2E tests
+        if: matrix.shard == '1/5'
+        working-directory: gui
+        env:
+          GUI_DIST: ${{ runner.temp }}/conversation-gui
+          CONVERSATION_TEST_SCRATCH: ${{ runner.temp }}
+          RUN_CONVERSATION_SERVER: '1'
+          PLAYWRIGHT_HTML_OPEN: never
+        run: |
+          npm run build -- --outDir "$GUI_DIST"
+          npx playwright test --config playwright.conversation.config.ts --workers=1 --output "${RUNNER_TEMP}/conversation-results"
 
   # A short run for what Windows does differently: files and paths, the database, the terminal and the keyboard. The list
   # is in gui/package.json. To run every browser test on Windows for a branch, start "Browser tests on Windows" by hand.

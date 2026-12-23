@@ -3,8 +3,8 @@
  * The workspace database: the Board's plan, cards, links and history in one SQLite file, in a shape AIs can read.
  * This index is the only import other code uses; the files beside it are private to the module.
  *
- * New workspaces start on the database, and `ctxspace plan migrate` (core/plan-migrate) moves file-backed workspaces
- * into it. The app (`core/workspace-db-app`, `core/plan-db-app`, `core/board-db-app`), CLI (`ctxspace plan`,
+ * New workspaces start on the database, and `ctxspace plan migrate` (core/database/plan-migrate) moves file-backed workspaces
+ * into it. The app (`core/database/workspace-db-app`, `core/plan/plan-db-app`, `core/board/board-db-app`), CLI (`ctxspace plan`,
  * `ctxspace news`, `ctxspace note`), and MCP (`read_plan`, `change_plan`, `board_*`) all read and write it.
  */
 

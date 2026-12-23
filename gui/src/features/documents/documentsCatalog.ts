@@ -8,6 +8,7 @@ export type {
 } from '../../../../src/shared/documents.js';
 /** Shares the `['workspace-files', workspaceId]` prefix so `liveFeedHub` SSE `files` invalidations refresh it automatically. */
 export const documentCatalogKey = (workspaceId: string | null) => ['workspace-files', workspaceId, 'catalog'] as const;
+export const documentPreviewKey = (workspaceId: string, path: string) => ['documents-page-preview', workspaceId, path] as const;
 
 const VALID_KINDS = new Set<DocumentCatalogKind>(['markdown', 'text', 'html', 'pdf', 'image', 'download']);
 

@@ -6,9 +6,9 @@
 import type { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 
-import { loadConfig } from '../core/config.js';
-import { ScreenSharingOffError, getScreenSharing, readScreenContext, saveScreenContext, setScreenSharing } from '../core/screen-context.js';
-import { watchLiveEvents, type LiveEvent } from '../core/screen-events.js';
+import { loadConfig } from '../core/workspace/config.js';
+import { ScreenSharingOffError, getScreenSharing, readScreenContext, saveScreenContext, setScreenSharing } from '../core/board/screen-context.js';
+import { watchLiveEvents, type LiveEvent } from '../core/board/screen-events.js';
 import { errorResponse, resolveWorkspacePath } from './request.js';
 
 // The live feed for a workspace's screen: what the AI told it to show, the questions the AI

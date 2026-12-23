@@ -4,11 +4,11 @@ import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { app } from './server.js';
-import * as configModule from './core/config.js';
-import { BOARD_EVENTS_FILE, appendScreenEvent } from './core/screen-events.js';
+import * as configModule from './core/workspace/config.js';
+import { BOARD_EVENTS_FILE, appendScreenEvent } from './core/board/screen-events.js';
 import { execa } from 'execa';
-import { resetMergeDetectionCache } from './core/merge-detection.js';
-import { recentCommits } from './core/whats-new.js';
+import { resetMergeDetectionCache } from './core/commits/merge-detection.js';
+import { recentCommits } from './core/board/whats-new.js';
 import { pathWith, writeGhNode } from './test-support/fake-gh.js';
 
 let root: string;

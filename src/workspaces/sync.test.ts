@@ -1,21 +1,21 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { syncWorkspace } from './sync.js';
-import * as workspace from '../core/workspace.js';
-import * as workspaceState from '../core/workspace-state.js';
+import * as workspace from '../core/workspace/workspace.js';
+import * as workspaceState from '../core/workspace/workspace-state.js';
 import * as multiGit from '../utils/multi-git.js';
 import * as analyzers from '../analyzers/index.js';
 import * as generators from '../generators/index.js';
-import * as generationLock from '../core/generation-lock.js';
+import * as generationLock from '../core/workspace/generation-lock.js';
 import * as refresh from './refresh.js';
 import type { RebaseResult, WorkspaceRepo } from '../utils/multi-git.js';
 import type { SyncStatus } from '../types.js';
 
-vi.mock('../core/workspace.js');
-vi.mock('../core/workspace-state.js');
+vi.mock('../core/workspace/workspace.js');
+vi.mock('../core/workspace/workspace-state.js');
 vi.mock('../utils/multi-git.js');
 vi.mock('../analyzers/index.js');
 vi.mock('../generators/index.js');
-vi.mock('../core/generation-lock.js');
+vi.mock('../core/workspace/generation-lock.js');
 vi.mock('./refresh.js');
 
 const feature = {

@@ -2,10 +2,10 @@ import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
-import { getConfigDir } from '../core/config.js';
+import { getConfigDir } from '../core/workspace/config.js';
 import { acquireLock } from '../utils/locks.js';
 import { getErrorCode } from '../utils/errors.js';
-import { loadFeatureConfig } from '../core/workspace.js';
+import { loadFeatureConfig } from '../core/workspace/workspace.js';
 import {
   WORKROOM_MAX_DOCUMENT_BYTES,
   WORKROOM_MAX_RESOURCE_CATALOG_JSON_BYTES,

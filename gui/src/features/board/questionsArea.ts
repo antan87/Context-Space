@@ -6,7 +6,7 @@
  * so nothing here can be dragged, archived, pinned or saved.
  */
 import { plainText } from '../../lib/plainText.js';
-import type { AreaData, BoardArea } from './boardAreas.js';
+import type { AreaData, BoardArea } from './areas/types.js';
 import type { AreaCountItem } from './boardCountNav.js';
 import type { CodeCheck, CodeCheckStatus, QuestionAnswer as QuestionAnswerDto } from '../../../../src/shared/board.js';
 export type { CodeCheck, CodeCheckStatus, QuestionAnswer as QuestionAnswerDto } from '../../../../src/shared/board.js';

@@ -9,8 +9,8 @@ import * as path from 'node:path';
 import { execa } from 'execa';
 import { createHash } from 'node:crypto';
 
-import { listRepositoryChangesWithFingerprint, parseGitStatus } from '../core/repository-changes.js';
-import { resolveFileReference } from '../core/file-reference-resolve.js';
+import { listRepositoryChangesWithFingerprint, parseGitStatus } from '../core/commits/repository-changes.js';
+import { resolveFileReference } from '../core/documents/file-reference-resolve.js';
 import { extractAstSymbols, type ExtractedSymbol } from '../services/symbolService.js';
 import {
   looksBinary,
@@ -19,11 +19,11 @@ import {
   RepositoryFileAccessError,
   type OmittedReason,
 } from '../services/repository-file.js';
-import { loadConfig } from '../core/config.js';
+import { loadConfig } from '../core/workspace/config.js';
 import { toErrorMessage, getErrorCode } from '../utils/errors.js';
 import { isInPlace, resolveFeatureRepoPath } from '../utils/feature.js';
-import { loadFeatureConfig } from '../core/workspace.js';
-import { describeEditBoundaries, referenceRepoMessage } from '../core/edit-policy.js';
+import { loadFeatureConfig } from '../core/workspace/workspace.js';
+import { describeEditBoundaries, referenceRepoMessage } from '../core/workspace/edit-policy.js';
 import { PathAccessError, assertWithin, errorResponse, hasTrustedLocalOrigin, resolveRepoPath, resolveWorkspacePath } from './request.js';
 
 // A patch is allowed to be a few times the largest file shown in full: it holds both sides.

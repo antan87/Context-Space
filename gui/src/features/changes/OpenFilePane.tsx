@@ -1,6 +1,7 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { apiFetch } from '../../lib/api/client.js';
+import { loadWhenShown } from '../../lib/loadWhenShown.js';
 import { perfMark } from '../../lib/perfMarks.js';
 import { safeCopyToClipboard } from '../../lib/clipboard.js';
 import { cn } from '../../lib/utils.js';
@@ -15,7 +16,9 @@ import { disposeChangesetModelsAfterEditors } from './utils/changesetModelStore.
 import { omittedNotice } from './utils/omittedContent.js';
 import type { RawAstSymbol } from './utils/changesetSymbolIndex.js';
 
-const MonacoFileViewer = lazy(() => import('./adapters/MonacoFileViewer.js').then((module) => ({ default: module.MonacoFileViewer })));
+const MonacoFileViewer = loadWhenShown(() => import('./adapters/MonacoFileViewer.js').then((module) => module.MonacoFileViewer), {
+  loading: <p role="status" className="p-3 text-xs text-muted-foreground">Opening the viewer…</p>,
+});
 
 export interface FileDiff {
   diff: string;
@@ -157,10 +160,8 @@ export function OpenFilePane({ base, workspace, draftWorkspace, legacyDraftWorks
             </DiffErrorBoundary>
           ) : shown.fileContent !== undefined ? (
             <div className="min-h-0 flex-1">
-              <Suspense fallback={<p role="status" className="p-3 text-xs text-muted-foreground">Opening the viewer…</p>}>
-                <MonacoFileViewer filePath={file.file} repoName={file.repoName} repoPath={file.repoPath}
-                  notesWorkspaceId={workspace} active={active && visible} openNoteId={file.lineNoteId} onAskInCLI={onAskInCLI} content={shown.fileContent} targetLine={file.line} jumpKey={file.jump} onOpenFile={onOpenDefinition} />
-              </Suspense>
+              <MonacoFileViewer filePath={file.file} repoName={file.repoName} repoPath={file.repoPath}
+                notesWorkspaceId={workspace} active={active && visible} openNoteId={file.lineNoteId} onAskInCLI={onAskInCLI} content={shown.fileContent} targetLine={file.line} jumpKey={file.jump} onOpenFile={onOpenDefinition} />
             </div>
           ) : !notice ? (
             <p className="p-3 text-xs text-muted-foreground">This file is empty.</p>

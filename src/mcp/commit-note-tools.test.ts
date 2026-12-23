@@ -4,9 +4,9 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { execa } from 'execa';
 
-import { migrateWorkspace } from '../core/plan-migrate.js';
-import { closeAppDb } from '../core/workspace-db-app.js';
-import { boardDbForApp } from '../core/board-db-app.js';
+import { migrateWorkspace } from '../core/database/plan-migrate.js';
+import { closeAppDb } from '../core/database/workspace-db-app.js';
+import { boardDbForApp } from '../core/board/board-db-app.js';
 import { LocalStorageAdapter } from '../core/adapters/local-storage.js';
 import { getStorageProvider, setActiveStorageProvider } from '../core/adapters/registry.js';
 import { enabledTools, findTool, type ToolContext } from './tools.js';

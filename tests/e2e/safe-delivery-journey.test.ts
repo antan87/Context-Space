@@ -16,8 +16,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { execa } from 'execa';
 
 let workspacesDir = '';
-vi.mock('../../src/core/config.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../src/core/config.js')>();
+vi.mock('../../src/core/workspace/config.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/core/workspace/config.js')>();
   return {
     ...actual,
     loadConfig: vi.fn(async () => ({ ...actual.getDefaultConfig(), workspacesDir, devDir: path.dirname(workspacesDir) })),
@@ -25,7 +25,7 @@ vi.mock('../../src/core/config.js', async (importOriginal) => {
 });
 
 const { app } = await import('../../src/server.js');
-const { saveFeatureConfig } = await import('../../src/core/workspace.js');
+const { saveFeatureConfig } = await import('../../src/core/workspace/workspace.js');
 
 const git = async (cwd: string, ...args: string[]) => (await execa('git', args, { cwd })).stdout.trim();
 

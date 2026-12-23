@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildBoardAreas, isStepless, partitionOverviewTiers } from './boardAreas.js';
+import { buildBoardAreas } from './areas/build.js';
+import { isStepless } from './areas/words.js';
+import { partitionOverviewTiers } from './overview/tiers.js';
 import { areaCountItems, resolveCountTarget } from './boardCountNav.js';
 import { isBoardAreaId, isCardId } from './boardData.js';
 import { buildBoardNav } from './boardNav.js';

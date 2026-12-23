@@ -71,6 +71,8 @@ jobs:
         working-directory: gui
         env:
           E2E_DIST: ${{ runner.temp }}/e2e-gui
+          # The app with its animations, as most people see it. Pull requests test it without them, which is faster.
+          E2E_MOTION: full
           # One worker, to avoid contention for the machine's CPU
           PLAYWRIGHT_WORKERS: '1'
           TEMP: ${{ runner.temp }}
@@ -82,5 +84,6 @@ jobs:
         if: matrix.shard == '1/6'
         working-directory: gui
         env:
+          E2E_MOTION: full
           PLAYWRIGHT_WORKERS: '1'
         run: npx playwright test --grep @dev-server

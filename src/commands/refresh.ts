@@ -2,8 +2,8 @@ import chalk from 'chalk';
 import { search } from '@inquirer/prompts';
 import * as path from 'node:path';
 
-import { loadConfig } from '../core/config.js';
-import { listWorkspaces, loadFeatureConfig, saveFeatureConfig } from '../core/workspace.js';
+import { loadConfig } from '../core/workspace/config.js';
+import { listWorkspaces, loadFeatureConfig, saveFeatureConfig } from '../core/workspace/workspace.js';
 import { refreshWorkspace } from '../workspaces/refresh.js';
 import { getWorkflowTemplates } from '../utils/workflows.js';
 import { suggestWorkflow } from '../utils/workflow-advisor.js';
@@ -37,7 +37,7 @@ export async function refreshCommand(
     const strategyId = options.strategy;
 
     if (strategyId === 'auto') {
-      const { resolveRepoInfos } = await import('../core/workspace.js');
+      const { resolveRepoInfos } = await import('../core/workspace/workspace.js');
       const repos = await resolveRepoInfos(feature.repos);
       try {
         const suggestion = await suggestWorkflow(feature.description, repos);

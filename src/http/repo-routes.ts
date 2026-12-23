@@ -5,10 +5,10 @@
 
 import type { Hono } from 'hono';
 
-import { loadConfig } from '../core/config.js';
-import { scanForRepos } from '../core/scanner.js';
-import { createNewRepo } from '../core/new-repo.js';
-import { loadProjects, createProject, updateProject, removeProject } from '../core/projects.js';
+import { loadConfig } from '../core/workspace/config.js';
+import { scanForRepos } from '../core/workspace/scanner.js';
+import { createNewRepo } from '../core/workspace/new-repo.js';
+import { loadProjects, createProject, updateProject, removeProject } from '../core/workspace/projects.js';
 import { listBranches } from '../utils/git.js';
 import { checkRepoFreshness, checkReposFreshness, fastForwardRepos } from '../utils/repo-freshness.js';
 import { assertWithin, errorResponse } from './request.js';

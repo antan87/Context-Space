@@ -60,10 +60,7 @@ function renderHistory(props: Partial<Parameters<typeof SessionHistory>[0]> = {}
           ws: mockWorkspace,
           sessions: mockSessions,
           sessionsLoading: false,
-          setActiveSession: () => {},
-          setTranscript: () => {},
-          fetchSessionTranscript: async () => {},
-          handleOpenDesktopSession: async () => true,
+          onOpenTranscript: () => {},
           ...props,
         })
       )

@@ -5,7 +5,9 @@ import { execa } from 'execa';
 import {
   loadAnalysisCache,
   saveAnalysisCache,
-  getRepoFingerprint,
+  analysisCacheKey,
+  readRepoState,
+  type RepoStateOptions,
   type AnalysisCache,
 } from './analysis-cache.js';
 import type { ProjectAnalysis } from '../types.js';
@@ -22,6 +24,18 @@ const mockAnalysis: ProjectAnalysis = {
   readmeSummary: null,
   existingAIConfigs: [],
 };
+
+/** What a cached analysis of the repo is stored under. */
+const cacheKey = async (repo: string, options?: RepoStateOptions) => analysisCacheKey(await readRepoState(repo, options).catch(() => null));
+
+/** Git answers with this commit and these uncommitted files, each a status code and a path. */
+function gitHas(...files: Array<[code: string, path: string]>): void {
+  const records = files.map(([code, file]) => code === '??'
+    ? `? ${file}`
+    : `1 ${code.replaceAll(' ', '.')} N... 100644 100644 100644 ${'1'.repeat(40)} ${'1'.repeat(40)} ${file}`);
+  const stdout = ['# branch.oid abc123', '# branch.head main', ...records].map((record) => `${record}\0`).join('');
+  vi.mocked(execa).mockResolvedValue({ exitCode: 0, stdout } as never);
+}
 
 /** Parses the JSON written by the most recent writeFile call. */
 function lastWritten(): AnalysisCache {
@@ -86,14 +100,11 @@ describe('analysis-cache', () => {
     });
   });
 
-  describe('getRepoFingerprint', () => {
+  describe('the key of a cached analysis', () => {
     it('returns the version-prefixed HEAD SHA for a clean tree', async () => {
-      vi.mocked(execa).mockImplementation((async (_cmd: any, args: any) => {
-        if (args[0] === 'rev-parse') return { stdout: 'abc123\n' };
-        return { stdout: '' }; // clean status
-      }) as any);
+      gitHas();
 
-      const fp = await getRepoFingerprint('/ws/repo-1');
+      const fp = await cacheKey('/ws/repo-1');
 
       // The version prefix gates map regeneration on upgrade, not just on repo
       // content — otherwise a generator improvement reaches no existing
@@ -102,13 +113,10 @@ describe('analysis-cache', () => {
     });
 
     it('extends the SHA with a dirty-files hash when the tree is dirty', async () => {
-      vi.mocked(execa).mockImplementation((async (_cmd: any, args: any) => {
-        if (args[0] === 'rev-parse') return { stdout: 'abc123\n' };
-        return { stdout: ' M src/file1.ts\0' };
-      }) as any);
+      gitHas([' M', 'src/file1.ts']);
       vi.mocked(fs.readFile).mockResolvedValue(Buffer.from('first') as any);
 
-      const fp = await getRepoFingerprint('/ws/repo-1');
+      const fp = await cacheKey('/ws/repo-1');
 
       if (typeof constants.O_NOFOLLOW === 'number') {
         expect(fp).toMatch(/^nf\S+:abc123\+[0-9a-f]{12}$/);
@@ -119,28 +127,22 @@ describe('analysis-cache', () => {
 
     it('invalidates every cached fingerprint when the version changes', async () => {
       // The whole point: an upgraded install must not accept the old key.
-      vi.mocked(execa).mockImplementation((async (_cmd: any, args: any) => {
-        if (args[0] === 'rev-parse') return { stdout: 'abc123\n' };
-        return { stdout: '' };
-      }) as any);
+      gitHas();
 
-      const fp = await getRepoFingerprint('/ws/repo-1');
+      const fp = await cacheKey('/ws/repo-1');
 
       expect(fp).not.toBe('abc123');
       expect(fp!.split(':')[0]).not.toBe('nf');
     });
 
     it('changes the fingerprint when a dirty file is edited', async () => {
-      vi.mocked(execa).mockImplementation((async (_cmd: any, args: any) => {
-        if (args[0] === 'rev-parse') return { stdout: 'abc123\n' };
-        return { stdout: ' M src/file1.ts\0' };
-      }) as any);
+      gitHas([' M', 'src/file1.ts']);
 
       vi.mocked(fs.readFile).mockResolvedValue(Buffer.from('first') as any);
-      const before = await getRepoFingerprint('/ws/repo-1');
+      const before = await cacheKey('/ws/repo-1');
 
       vi.mocked(fs.readFile).mockResolvedValue(Buffer.from('second') as any);
-      const after = await getRepoFingerprint('/ws/repo-1');
+      const after = await cacheKey('/ws/repo-1');
 
       if (typeof constants.O_NOFOLLOW === 'number') {
         expect(before).not.toBe(after);
@@ -152,15 +154,12 @@ describe('analysis-cache', () => {
     });
 
     it('changes when content inside an untracked directory changes without directory metadata changing', async () => {
-      vi.mocked(execa).mockImplementation((async (_cmd: any, args: any) => {
-        if (args[0] === 'rev-parse') return { stdout: 'abc123\n' };
-        return { stdout: '?? newdir/source.ts\0' };
-      }) as any);
+      gitHas(['??', 'newdir/source.ts']);
       vi.mocked(fs.readFile).mockResolvedValue(Buffer.from('aaaa') as any);
-      const before = await getRepoFingerprint('/ws/repo-1');
+      const before = await cacheKey('/ws/repo-1');
 
       vi.mocked(fs.readFile).mockResolvedValue(Buffer.from('bbbb') as any);
-      const after = await getRepoFingerprint('/ws/repo-1');
+      const after = await cacheKey('/ws/repo-1');
 
       if (typeof constants.O_NOFOLLOW === 'number') {
         expect(after).not.toBe(before);
@@ -171,57 +170,59 @@ describe('analysis-cache', () => {
     });
 
     it('hashes a symlink target without reading through the link', async () => {
-      vi.mocked(execa).mockImplementation((async (_cmd: any, args: any) => {
-        if (args[0] === 'rev-parse') return { stdout: 'abc123\n' };
-        return { stdout: ' M src/link.ts\0' };
-      }) as any);
+      gitHas([' M', 'src/link.ts']);
       vi.mocked(fs.readlink).mockResolvedValue('../outside/secret' as any);
 
-      const fp = await getRepoFingerprint('/ws/repo-1');
+      const fp = await cacheKey('/ws/repo-1');
 
       expect(fp).toMatch(/^nf\S+:abc123\+[0-9a-f]{12}$/);
       expect(fs.readFile).not.toHaveBeenCalled();
     });
 
+    it('still names the commit when Git cannot list the changed files, as with a broken index', async () => {
+      vi.mocked(execa).mockImplementation((async (_cmd: string, args: string[]) => args[0] === 'rev-parse'
+        ? { exitCode: 0, stdout: 'abc123' }
+        : { exitCode: 128, stdout: '' }) as never);
+
+      expect(await readRepoState('/ws/repo-1')).toEqual({ sha: 'abc123', dirty: false, fingerprint: null, coversContent: false });
+    });
+
     it('returns null when git fails', async () => {
       vi.mocked(execa).mockRejectedValue(new Error('not a git repository'));
 
-      const fp = await getRepoFingerprint('/not-a-repo');
+      const fp = await cacheKey('/not-a-repo');
 
       expect(fp).toBeNull();
     });
   });
 });
 
-describe('getRepoFingerprint where a file cannot be opened without following links', () => {
-  const dirtyStatus = (stdout: string) => vi.mocked(execa).mockImplementation((async (_cmd: any, args: any) =>
-    args[0] === 'rev-parse' ? { stdout: 'abc123\n' } : { stdout }) as any);
+describe('readRepoState where a file cannot be opened without following links', () => {
   const stat = (over: Record<string, number> = {}) => ({ size: 10, mtimeMs: 1000, ctimeMs: 1000, ino: 7, ...over }) as any;
   const windows = { hasNoFollow: false } as const;
-  const metadata = { hasNoFollow: false, unsafeRead: 'metadata' } as const;
+  const fingerprint = async (options: RepoStateOptions = windows) => (await readRepoState('/ws/repo-1', options)).fingerprint;
 
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(fs.readlink).mockRejectedValue(Object.assign(new Error('not a link'), { code: 'EINVAL' }));
     vi.mocked(fs.lstat).mockResolvedValue(stat());
-    dirtyStatus(' M src/file1.ts\0');
+    gitHas([' M', 'src/file1.ts']);
   });
 
-  it('gives up by default, which is what reusing a cached analysis needs', async () => {
-    expect(await getRepoFingerprint('/ws/repo-1', windows)).toBeNull();
-    expect(fs.lstat).not.toHaveBeenCalled();
+  it('has no key to reuse a cached analysis under, because the bytes were not read', async () => {
+    expect(await cacheKey('/ws/repo-1', windows)).toBeNull();
     expect(fs.readFile).not.toHaveBeenCalled();
   });
 
-  it('with the metadata form, fingerprints an uncommitted file without opening it', async () => {
-    const fp = await getRepoFingerprint('/ws/repo-1', metadata);
+  it('fingerprints an uncommitted file without opening it', async () => {
+    const fp = await fingerprint();
 
     expect(fp).toMatch(/^nf\S+:abc123\+[0-9a-f]{12}$/);
     expect(fs.readFile).not.toHaveBeenCalled();
   });
 
   it('is the same fingerprint every time while nothing changes, so a refresh can settle on it', async () => {
-    expect(await getRepoFingerprint('/ws/repo-1', metadata)).toBe(await getRepoFingerprint('/ws/repo-1', metadata));
+    expect(await fingerprint()).toBe(await fingerprint());
   });
 
   it.each([
@@ -230,24 +231,24 @@ describe('getRepoFingerprint where a file cannot be opened without following lin
     ['its change time', { ctimeMs: 2000 }],
     ['its identity on disk', { ino: 8 }],
   ])('changes when %s changes', async (_what, change) => {
-    const before = await getRepoFingerprint('/ws/repo-1', metadata);
+    const before = await fingerprint();
     vi.mocked(fs.lstat).mockResolvedValue(stat(change));
 
-    expect(await getRepoFingerprint('/ws/repo-1', metadata)).not.toBe(before);
+    expect(await fingerprint()).not.toBe(before);
   });
 
   it('changes when a different file is the uncommitted one', async () => {
-    const before = await getRepoFingerprint('/ws/repo-1', metadata);
-    dirtyStatus(' M src/file2.ts\0');
+    const before = await fingerprint();
+    gitHas([' M', 'src/file2.ts']);
 
-    expect(await getRepoFingerprint('/ws/repo-1', metadata)).not.toBe(before);
+    expect(await fingerprint()).not.toBe(before);
   });
 
   it('records a deleted file as missing, and that differs from the file being there', async () => {
-    const present = await getRepoFingerprint('/ws/repo-1', metadata);
+    const present = await fingerprint();
     vi.mocked(fs.lstat).mockRejectedValue(Object.assign(new Error('gone'), { code: 'ENOENT' }));
 
-    const deleted = await getRepoFingerprint('/ws/repo-1', metadata);
+    const deleted = await fingerprint();
 
     expect(deleted).toMatch(/^nf\S+:abc123\+[0-9a-f]{12}$/);
     expect(deleted).not.toBe(present);
@@ -256,7 +257,7 @@ describe('getRepoFingerprint where a file cannot be opened without following lin
   it('still reads a symlink by its target, never through the link', async () => {
     vi.mocked(fs.readlink).mockResolvedValue('../outside/secret' as any);
 
-    const fp = await getRepoFingerprint('/ws/repo-1', metadata);
+    const fp = await fingerprint();
 
     expect(fp).toMatch(/^nf\S+:abc123\+[0-9a-f]{12}$/);
     expect(fs.lstat).not.toHaveBeenCalled();
@@ -264,17 +265,18 @@ describe('getRepoFingerprint where a file cannot be opened without following lin
   });
 
   it('needs no file information for a clean tree', async () => {
-    dirtyStatus('');
+    gitHas();
 
-    expect(await getRepoFingerprint('/ws/repo-1', metadata)).toMatch(/^nf\S+:abc123$/);
+    expect(await fingerprint()).toMatch(/^nf\S+:abc123$/);
+    expect(await cacheKey('/ws/repo-1', windows)).toBe(await fingerprint());
     expect(fs.lstat).not.toHaveBeenCalled();
   });
 
-  it('keeps hashing the real bytes where files can be opened safely, whatever form is asked for', async () => {
+  it('hashes the real bytes where files can be opened safely', async () => {
     vi.mocked(fs.readFile).mockResolvedValue(Buffer.from('first') as any);
-    const before = await getRepoFingerprint('/ws/repo-1', { hasNoFollow: true, unsafeRead: 'metadata' });
+    const before = await fingerprint({ hasNoFollow: true });
     vi.mocked(fs.readFile).mockResolvedValue(Buffer.from('second') as any);
-    const after = await getRepoFingerprint('/ws/repo-1', { hasNoFollow: true, unsafeRead: 'metadata' });
+    const after = await fingerprint({ hasNoFollow: true });
 
     expect(fs.lstat).not.toHaveBeenCalled();
     expect(after).not.toBe(before);

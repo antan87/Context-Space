@@ -8,16 +8,16 @@
 
 import * as path from 'node:path';
 
-import { loadFeatureConfig, resolveRepoInfos } from '../core/workspace.js';
+import { loadFeatureConfig, resolveRepoInfos } from '../core/workspace/workspace.js';
 import { isInPlace, resolveFeatureRepoPath } from '../utils/feature.js';
-import { recordRepoSync } from '../core/workspace-state.js';
+import { recordRepoSync } from '../core/workspace/workspace-state.js';
 import { getWorkspaceRepos, rebaseRepo } from '../utils/multi-git.js';
 import { analyzeAllReposCached } from '../analyzers/index.js';
 import { generateContextFiles } from '../generators/index.js';
 import type { SyncStatus, WorkspaceContext } from '../types.js';
-import { checkGenerationLock } from '../core/generation-lock.js';
+import { checkGenerationLock } from '../core/workspace/generation-lock.js';
 import { refreshWorkspace } from './refresh.js';
-import { assertWorkspaceActive } from '../core/archive-guard.js';
+import { assertWorkspaceActive } from '../core/workspace/archive-guard.js';
 
 /** Sync outcome for a single repo. */
 export interface RepoSyncReport {
@@ -163,8 +163,8 @@ export async function syncWorkspace(workspacePath: string): Promise<SyncReport> 
       const resolved = feature.repos.map((r) => resolveFeatureRepoPath(feature, workspacePath, r));
       const allRepos = await resolveRepoInfos(resolved);
 
-      const { analysis } = await analyzeAllReposCached(allRepos, workspacePath);
-      const ctx: WorkspaceContext = { feature, repos: allRepos, analysis };
+      const { analysis, states } = await analyzeAllReposCached(allRepos, workspacePath);
+      const ctx: WorkspaceContext = { feature, repos: allRepos, analysis, repoStates: states };
       await generateContextFiles(ctx, feature.assistants, workspacePath);
       contextRefreshed = true;
     } catch {

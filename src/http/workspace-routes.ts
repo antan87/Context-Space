@@ -9,10 +9,10 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as os from 'node:os';
 
-import { loadConfig } from '../core/config.js';
+import { loadConfig } from '../core/workspace/config.js';
 import { toErrorMessage } from '../utils/errors.js';
 import { assertGitRepoRoot, canonicalizePath } from '../utils/git.js';
-import { loadFeatureConfig, loadWorkspaceManifest } from '../core/workspace.js';
+import { loadFeatureConfig, loadWorkspaceManifest } from '../core/workspace/workspace.js';
 import { deleteWorkspace, addRepoToWorkspace } from '../workspaces/create.js';
 import { isolateWorkspaceRepo } from '../workspaces/isolate.js';
 import { planRepoIsolation } from '../workspaces/isolate.js';

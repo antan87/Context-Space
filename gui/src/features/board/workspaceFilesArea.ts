@@ -5,7 +5,7 @@ import { groupArtifacts } from '../documents/artifactGroups.js';
 import type { DocumentCatalogItem } from '../documents/documentsCatalog.js';
 import type { RepositoryDocumentRow } from '../documents/repositoryDocuments.js';
 import { agoText } from '../plan/whatsNew.js';
-import type { AreaData, AreaPicture, BoardArea } from './boardAreas.js';
+import type { AreaData, AreaPicture, BoardArea } from './areas/types.js';
 import type { BoardCard, WorkspaceFileEntry } from './boardData.js';
 import { pictureName, type FileType, type LaneCard } from './boardLayout.js';
 import { isQuestionFile } from './questionsArea.js';
@@ -66,7 +66,7 @@ export function artifactNodeId(file: GroupedWorkspaceFile): string {
 }
 
 /**
- * Excludes generated and ContextSpace control files using the same rule as `src/core/whats-new.ts`
+ * Excludes generated and ContextSpace control files using the same rule as `src/core/board/whats-new.ts`
  * (`AGENTS.md`, `CLAUDE.md`, `WORKSPACE.md`, `contextspace-*`, `nexusflow-*`, `.agents/`, `.claude/`,
  * `.contextspace/`, and `.github/` instructions), while explicitly keeping `PLAN.md` in.
  */

@@ -13,6 +13,7 @@ import {
   MessageSquareDot,
   PanelRightOpen,
 } from 'lucide-react';
+import { useContext } from 'react';
 import { IconButton } from '../../design/index.js';
 import { whenText } from '../plan/planView.js';
 import {
@@ -30,13 +31,13 @@ import {
   type WorkspacePullRequestLink,
 } from './pullRequestLinks.js';
 import { MergeNow } from './PullRequestsView.js';
+import { PullRequestCardsActive } from './pullRequestCardsActive.js';
 
 const fileName = (path: string) => path.split('/').pop() ?? path;
 
 export interface ChatPullRequestCardProps {
   workspaceId: string;
   link: WorkspacePullRequestLink;
-  active: boolean;
   canMerge: boolean;
   onShow: (target: PullRequestOpenTarget) => void;
 }
@@ -44,11 +45,10 @@ export interface ChatPullRequestCardProps {
 export function ChatPullRequestCard({
   workspaceId,
   link,
-  active,
   canMerge,
   onShow,
 }: ChatPullRequestCardProps) {
-  const view = usePullRequest(workspaceId, link.pr, active);
+  const view = usePullRequest(workspaceId, link.pr, useContext(PullRequestCardsActive));
   const merge = useMergePullRequest(workspaceId);
 
   // While loading or when GitHub did not answer, keep the plain link without showing an empty card or error box.

@@ -1,6 +1,5 @@
-import type { LineNote } from '../board/lineNotes.js';
 /**
- * What changed since the user last looked, as GET /api/workspace/:id/news sends it (core/whats-new): the plan's
+ * What changed since the user last looked, as GET /api/workspace/:id/news sends it (core/board/whats-new): the plan's
  * changes, the documents and images left in the workspace, the knowledge and the commits, and who made each. The
  * words are pure so they are tested alone; the queries read the list and say the user has seen it.
  */
@@ -10,87 +9,20 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tansta
 import { ApiError, apiFetch } from '../../lib/api/client.js';
 import { changeLine, type PlanFileChange } from './planFile.js';
 import { whenText } from './planView.js';
+import type { LineNote } from '../../../../src/shared/board.js';
 import type {
-  IncomingHost, IncomingState, NewsDocument, NewsIncomingGroup as NewsIncomingGroupView, NewsKnowledge, NewsRepo,
-  NewsSection,
+  IncomingCommitsReport, NewsCommitNote as NewsCommitNoteView, NewsRepo, WhatsNew,
 } from '../../../../src/shared/plan.js';
 export type {
-  IncomingHost, IncomingState, NewsCommit, NewsDocument, NewsIncomingGroup as NewsIncomingGroupView, NewsKnowledge,
+  IncomingCommit as IncomingCommitView, IncomingCommitsReport, IncomingHost, IncomingRepo as IncomingRepoView, IncomingState,
+  NewsCommitNote as NewsCommitNoteView, NewsIncomingRepo as NewsIncomingRepoView, NewsCommit, NewsDocument, NewsIncomingGroup as NewsIncomingGroupView, NewsKnowledge,
   NewsPullRequest, NewsRepo, NewsSection, PullRequestState,
 } from '../../../../src/shared/plan.js';
 
-export interface IncomingCommitView {
-  sha: string;
-  author: string;
-  subject: string;
-  at: string;
-  firstBodyLine?: string;
-  fileCount?: number;
-  incoming: true;
-  webUrl?: string | null;
-  ref?: string | null;
-}
-
-export interface IncomingRepoView {
-  repo: string;
-  remote: string | null;
-  ref?: string | null;
-  remoteRepo?: string | null;
-  branch: string | null;
-  host: IncomingHost | null;
-  lastFetchAt: string | null;
-  fetching: boolean;
-  state: IncomingState;
-  message: string | null;
-  behind: number;
-  commits: IncomingCommitView[];
-  more: number;
-}
-
-export interface IncomingCommitsReport {
-  at: string;
-  repos: IncomingRepoView[];
-}
-
-export interface NewsIncomingRepoView {
-  repo: string;
-  host: IncomingHost | null;
-  groups: NewsIncomingGroupView[];
-}
-
-export interface NewsCommitNoteView {
-  id: string;
-  repo: string;
-  sha: string;
-  shortSha: string;
-  title: string;
-  body: string;
-  by: string;
-  at: string;
-}
-
-export interface WhatsNewView {
-  reader: string;
-  /** When the list was made; Got it sends it back, so what is marked is exactly what was shown. */
-  at: string;
-  /** How far back it reaches. */
-  from: string;
-  /** `last-look`: since the user's last look. `first-look`: they have not looked yet, so the last few days. */
-  basis: 'last-look' | 'first-look' | 'time';
-  /** Oldest first; the ones listed are the newest. */
-  plan: NewsSection<PlanFileChange>;
-  documents: NewsSection<NewsDocument>;
-  knowledge: NewsSection<NewsKnowledge>;
-  notes?: NewsSection<NewsCommitNoteView>;
-  lineNotes?: NewsSection<LineNote>;
-  answers?: NewsSection<{ path: string; question: string; change: 'added' | 'changed' | 'out-of-date'; copies: number; at: string }>;
-  commits: NewsRepo[];
-  /** Unseen commits on local remote-tracking refs (never triggers a fetch). */
-  incoming?: NewsIncomingRepoView[];
-  /** Only on what the Board draws (`boardNews`): the commits that are new to the reader, a part of `commits`, which is the recent ones. */
+/** The news as the Board draws it (`boardNews`). */
+export interface WhatsNewView extends WhatsNew {
+  /** The commits that are new to the reader, a part of `commits`, which is then the recent ones. */
   unseenCommits?: NewsRepo[];
-  problems: string[];
-  empty: boolean;
 }
 
 export const newsKey = (workspace: string | null) => ['news', workspace] as const;

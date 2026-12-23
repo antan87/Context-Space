@@ -7,9 +7,9 @@ import type { Hono } from 'hono';
 import { execa } from 'execa';
 
 import { ENGINE_ID, LEGACY_ENGINE_ID } from '../utils/constants.js';
-import { checkForUpdates, getToolsStatus } from '../core/update-check.js';
+import { checkForUpdates, getToolsStatus } from '../core/app/update-check.js';
 import { getCurrentVersion } from '../utils/version.js';
-import { installDesktop } from '../core/desktop-install.js';
+import { installDesktop } from '../core/app/desktop-install.js';
 import { errorResponse } from './request.js';
 
 /** Mounted behind the server's guards. */

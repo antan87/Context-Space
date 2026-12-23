@@ -19,8 +19,7 @@ import {
 } from './pullRequests.js';
 import { pullRequestRequests, usePullRequestRequest, type OpenRequest, type PullRequestOpenRequest } from '../workspace-shell/openRequests.js';
 import { resolvePullRequestTarget } from './pullRequestLinks.js';
-
-type Tab = 'code' | 'comments' | 'checks';
+import type { PullRequestTab } from '../../../../src/shared/screen.js';
 /** A line of the diff: in the new file (RIGHT) or the old one (LEFT), as GitHub places a comment. */
 type Spot = { line: number; side: 'LEFT' | 'RIGHT' } | null;
 type GoTo = (path: string, spot: Spot) => void;
@@ -181,7 +180,7 @@ function PullRequest({ workspaceId, merge, pr, readAt, refreshing, onRefresh, re
   jump?: PullRequestJump | null;
   prRequest?: OpenRequest<PullRequestOpenRequest> | null;
 }) {
-  const [tab, setTab] = useState<Tab>('code');
+  const [tab, setTab] = useState<PullRequestTab>('code');
   const [file, setFile] = useState<string | null>(null);
   const [spot, setSpot] = useState<Spot>(null);
   const [highlightedCommentUrl, setHighlightedCommentUrl] = useState<string | null>(null);
@@ -276,7 +275,7 @@ function PullRequest({ workspaceId, merge, pr, readAt, refreshing, onRefresh, re
     setHighlightedCommentUrl(null);
   };
 
-  const tabs: Array<[Tab, string]> = [
+  const tabs: Array<[PullRequestTab, string]> = [
     ['code', `Code · ${pr.files.length + pr.filesMore} files`],
     ['comments', `Comments · ${commentCount}`],
     ['checks', `Checks · ${pr.checks.length + pr.checksMore}`],

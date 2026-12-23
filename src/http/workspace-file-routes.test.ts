@@ -5,7 +5,7 @@ import * as os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { Hono } from 'hono';
 import { registerWorkspaceFileRoutes } from './workspace-file-routes.js';
-import { listWorkspaceFiles } from '../core/workspace-files.js';
+import { listWorkspaceFiles } from '../core/documents/workspace-files.js';
 
 describe('workspace-owned file routes', () => {
   let root: string;

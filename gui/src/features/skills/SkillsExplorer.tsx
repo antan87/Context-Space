@@ -8,10 +8,10 @@ import { Input } from '../../components/ui/input.js';
 import {
   useQuarantineHarnessSkill,
   useQuarantinedHarnessSkills,
-  useRevealSkillFolder,
   useRestoreHarnessSkill,
-  type QuarantineEntryItem,
-} from '../../lib/api/queries.js';
+  useRevealSkillFolder,
+} from './skillRequests.js';
+import type { QuarantineEntry as QuarantineEntryItem } from '../../../../src/shared/setup.js';
 import type { SkillCategory, SkillItem } from '../../types.js';
 import { AddToLibraryButton } from './BuiltInSkills.js';
 import { isLibrarySkill } from './skillSelection.js';

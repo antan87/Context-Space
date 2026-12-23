@@ -31,6 +31,8 @@ export default async function setup(): Promise<() => Promise<void>> {
   const realHome = os.homedir();
   const before = await repositoriesOf(realHome);
   const home = await fs.mkdtemp(path.join(os.tmpdir(), 'contextspace-test-home-'));
+  // Git tidies up after every commit and fetch, in a process of its own; these repositories do not live long enough to need it.
+  await fs.writeFile(path.join(home, '.gitconfig'), '[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n');
   process.env.HOME = home;
   process.env.USERPROFILE = home;
   // These would lead past the home folder: to other settings, and to the agent a run is started from.

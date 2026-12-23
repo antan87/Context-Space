@@ -333,15 +333,29 @@ describe('CI workflow wiring', () => {
     expect(step('browser-windows.yml', 'gui-e2e').if).toBe("matrix.shard == '1/6'");
   });
 
+  it('tests the app with its animations on Windows, because pull requests leave them out', () => {
+    const steps: { run?: string; env?: Record<string, string> }[] = readYaml('.github/workflows/browser-windows.yml').jobs['gui-e2e'].steps;
+    const tests = steps.filter((step) => step.run?.startsWith('npx playwright test'));
+    expect(tests.map((step) => step.env?.E2E_MOTION)).toEqual(['full', 'full']);
+    expect(readFileSync('gui/playwright.config.ts', 'utf8')).toContain("process.env.E2E_MOTION === 'full'");
+  });
+
   it('keeps the Mac steps the same as on the other systems', () => {
     type Step = { name?: string; run?: string; uses?: string };
     const others = new Map((jobs['build-and-test'].steps as Step[]).map((step) => [step.name, step]));
     for (const step of readYaml('.github/workflows/mac.yml').jobs['build-and-test'].steps as Step[]) {
       const other = others.get(step.name);
       expect(other, step.name).toBeDefined();
-      // The other systems need different options for the browser.
-      if (step.name !== 'Install Playwright Browsers') expect({ run: step.run, uses: step.uses }).toEqual({ run: other!.run, uses: other!.uses });
+      // The other systems need different options for the browser, and Windows has the unit tests in two jobs.
+      if (step.name === 'Run Tests') expect(step.run).toBe('npm test');
+      else if (step.name !== 'Install Playwright Browsers') expect({ run: step.run, uses: step.uses }).toEqual({ run: other!.run, uses: other!.uses });
     }
+  });
+
+  it('runs every unit test on Windows, half of them in each of two jobs', () => {
+    const run = (job: string) => jobs[job].steps.find((step: { name?: string }) => step.name === 'Run Tests').run;
+    expect(run('build-and-test')).toBe("npm test -- ${{ runner.os == 'Windows' && '--shard=1/2' || '' }}");
+    expect(run('unit-tests-windows')).toBe('npm test -- --shard=2/2');
   });
 
   it('names only browser test files that exist in the short Windows list', () => {

@@ -95,7 +95,7 @@ function uuid(rand) {
 
 const pad = (n, w = 3) => String(n).padStart(w, '0');
 
-/** Mirrors getClaudeProjectFolderName in src/core/session-finder.ts. */
+/** Mirrors getClaudeProjectFolderName in src/core/sessions/session-finder.ts. */
 const claudeFolderName = (p) => p.replace(/[/\\]+$/, '').replace(/[^a-zA-Z0-9]/g, '-');
 
 const GIT_ENV = {

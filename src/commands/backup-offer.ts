@@ -8,7 +8,7 @@
 import chalk from 'chalk';
 import { input } from '@inquirer/prompts';
 
-import { addWorkspaceRemote } from '../core/workspace-git.js';
+import { addWorkspaceRemote } from '../core/commits/workspace-git.js';
 import { CLI_NAME } from '../utils/constants.js';
 import { checkInteractiveTty, type TtyStreams } from '../utils/interactive-tty.js';
 

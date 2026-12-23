@@ -3,12 +3,12 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import * as skillsCatalog from '../resources/skills-catalog.js';
-import * as resolveUtil from '../core/resolve-workspace.js';
+import * as resolveUtil from '../core/workspace/resolve-workspace.js';
 import * as refreshCore from '../workspaces/refresh.js';
 import { skillListCommand, skillLintCommand, skillCreateCommand, skillDeleteCommand, skillShowCommand } from './skill.js';
 
 vi.mock('../resources/skills-catalog.js');
-vi.mock('../core/resolve-workspace.js');
+vi.mock('../core/workspace/resolve-workspace.js');
 vi.mock('../workspaces/refresh.js');
 
 describe('skill CLI commands', () => {

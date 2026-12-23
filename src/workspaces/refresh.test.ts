@@ -2,22 +2,22 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import * as fs from 'node:fs/promises';
 import { refreshWorkspace, upgradeWorkspaceToRunningVersion } from './refresh.js';
 import { getGeneratorVersion } from '../analyzers/analysis-cache.js';
-import * as workspace from '../core/workspace.js';
+import * as workspace from '../core/workspace/workspace.js';
 import * as analyzers from '../analyzers/index.js';
 import * as generators from '../generators/index.js';
 import * as handoff from './handoff.js';
-import * as generationLock from '../core/generation-lock.js';
+import * as generationLock from '../core/workspace/generation-lock.js';
 import * as locks from '../utils/locks.js';
-import * as workspaceTools from '../core/workspace-tools.js';
+import * as workspaceTools from '../core/app/workspace-tools.js';
 
 vi.mock('node:fs/promises');
-vi.mock('../core/workspace.js');
+vi.mock('../core/workspace/workspace.js');
 vi.mock('../analyzers/index.js');
 vi.mock('../generators/index.js');
 vi.mock('./handoff.js');
-vi.mock('../core/generation-lock.js');
+vi.mock('../core/workspace/generation-lock.js');
 vi.mock('../utils/locks.js');
-vi.mock('../core/workspace-tools.js');
+vi.mock('../core/app/workspace-tools.js');
 
 const feature = {
   id: 'feat',
