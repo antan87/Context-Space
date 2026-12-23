@@ -63,7 +63,8 @@ import { droppedFiles, FILE_COUNT_MESSAGE, madeFiles, pastedFiles, useFileUpload
 import { changeConversationDraft, conversationDraftState, hasDraft, moveConversationDraft, restartConversationDraft, subscribeToDrafts, updateConversationDrafts } from './conversationDrafts.js';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { conversationPath, useConversationView } from './useConversationView.js';
-import { conversationAvailability, conversationTitle, messageTopic } from './conversationViewState.js';
+import { conversationAvailability } from './conversationViewState.js';
+import { conversationTitle, messageTopic } from '../../../../src/agent/conversation-summary.js';
 import { useConversationAgents } from './useConversationAgents.js';
 import { resumeCandidate } from './chatLimits.js';
 import { LimitResume } from './LimitResume.js';
