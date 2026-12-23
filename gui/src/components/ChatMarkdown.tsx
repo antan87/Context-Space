@@ -366,6 +366,10 @@ const MARKDOWN_COMPONENTS: Components = {
 
 const SOURCE_MARKDOWN_COMPONENTS: Components = { ...MARKDOWN_COMPONENTS, div: MarkdownSourceLayout };
 
+// The links and the pull request cards can change while the text does not. They reach the drawn parts through the context,
+// so the text is not taken apart again.
+const FormattedText = React.memo(ReactMarkdown);
+
 /** Formatting text is the slowest part of drawing it, so text that did not change is not formatted again: in a long chat that is every message but the last. */
 export const ChatMarkdown = React.memo(function ChatMarkdown({ content, links, onCard = false, cut = false, compact = false, renderSource, document = false, localImagesOnly = false, localPictures = false, renderAfterParagraph }: ChatMarkdownProps) {
   const container = useRef<HTMLDivElement>(null);
@@ -381,9 +385,9 @@ export const ChatMarkdown = React.memo(function ChatMarkdown({ content, links, o
   return (
     <div ref={container} className={`prose prose-sm max-w-none ${document ? 'min-w-0 break-words ' : ''}text-foreground prose-a:text-primary prose-code:text-foreground prose-headings:text-foreground prose-pre:border prose-pre:border-border prose-pre:bg-muted/50 prose-strong:text-foreground prose-li:marker:text-muted-foreground`}>
       <MarkdownRenderContext.Provider value={renderConfig}>
-        <ReactMarkdown rehypePlugins={rehypePlugins} remarkPlugins={remarkPlugins} urlTransform={keepUrl} components={renderSource ? SOURCE_MARKDOWN_COMPONENTS : MARKDOWN_COMPONENTS}>
+        <FormattedText rehypePlugins={rehypePlugins} remarkPlugins={remarkPlugins} urlTransform={keepUrl} components={renderSource ? SOURCE_MARKDOWN_COMPONENTS : MARKDOWN_COMPONENTS}>
           {content}
-        </ReactMarkdown>
+        </FormattedText>
       </MarkdownRenderContext.Provider>
     </div>
   );
