@@ -115,7 +115,7 @@ export class Conversations {
       trySave: (cwd, room) => this.tryWriteRoomRecord(cwd, room),
       changed: (cwd) => this.publish(cwd),
       goOn: (cwd, room) => this.goOn(cwd, room),
-      send: (cwd, room, text, options) => this.turns.send(cwd, room, text, options),
+      send: (cwd, room, text, options) => this.send(cwd, room.id, text, options),
       startTurn: (...turn) => this.turns.start(...turn),
       stopTurn: (...turn) => this.stopTurn(...turn),
     };

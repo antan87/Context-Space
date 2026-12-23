@@ -490,6 +490,20 @@ describe('ConversationRoom lifecycle, relay, permissions, and persistence', () =
     await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
   });
 
+  it('does not switch to the mode chosen for the next answer in a workspace that is closing', async () => {
+    const roomId = conversations.start(cwd, 'claude', null);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    const claude = handleFor('claude');
+    conversations.send(cwd, roomId, 'Work');
+    await vi.waitFor(() => expect(claude.sent).toHaveLength(1));
+    await conversations.changeMode(cwd, roomId, 'plan');
+    await conversations.whileClosingWorkspace(cwd, async () => {
+      finishTurn(claude, 'Done');
+      await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+      expect(claude.setModeCalls).toEqual([]);
+    });
+  });
+
   it('gives every agent its own permission, so several can edit at once and changing one leaves the others alone', async () => {
     const roomId = conversations.start(cwd, 'claude', null);
     await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));

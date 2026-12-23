@@ -43,7 +43,7 @@ export class LimitResumes {
     if (!this.alwaysContinue || !await this.alwaysContinue().catch(() => false)) return;
     await participant.adapter?.refreshQuota?.();
     // Since then the person wrote, chose something themselves, or left the chat.
-    if (this.chat.isDisposed() || !this.chat.isOpen(cwd, room) || room.limitResume || participant.turnId !== turnId || participant.status !== 'ready') return;
+    if (this.chat.isDisposed() || this.chat.isEnding(cwd) || !this.chat.isOpen(cwd, room) || room.limitResume || participant.turnId !== turnId || participant.status !== 'ready') return;
     const attention = limitAttention(newestLimits(room.participants.values(), participant.agent));
     if (!attention?.reached || attention.resetsAt === null) return;
     if (room.limitResumedAt !== undefined && attention.resetsAt < room.limitResumedAt + RESUME_MISSED_MS) return;

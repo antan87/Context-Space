@@ -200,6 +200,7 @@ export class AgentSettings {
       this.chat.changed(cwd);
       return;
     }
+    if (this.chat.isEnding(cwd)) return;
     // A failed change already left its notice in the chat.
     void this.changeMode(cwd, room, mode, participant.id, true).catch(() => undefined);
   }
