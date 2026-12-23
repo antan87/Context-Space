@@ -50,6 +50,18 @@ the rest to these files. They reach back only through `chat-host.ts`, so none of
 | `agent-settings.ts` | An agent's model, effort and mode |
 | `room-tokens.ts` | The secret by which the chat's tools know which agent is calling |
 
+`AcpCliAdapter.ts` is one running agent: it opens the session and sends each prompt. These files do the rest of that work:
+
+| File in `src/agent/acp` | What it does |
+|---|---|
+| `connection.ts` | Starts the agent's process and exchanges messages with it |
+| `session-updates.ts` | Turns what the agent reports into the adapter's events |
+| `subagents.ts` | The helpers an agent starts |
+| `pending-requests.ts` | Permissions, questions and sign-ins that wait for the person |
+| `processes.ts` | What the process printed, and ending it |
+| `content.ts` | Reads words, pictures, steps and token counts |
+| `harnesses/` | What is different for each assistant |
+
 ## When the check fails
 
 Move the piece you need to an earlier part, or let the later part pass it in. Two files that import each other usually need

@@ -5,10 +5,11 @@
  * changes the chat and calls `changed`, and `conversations.ts` decides what follows.
  */
 import type { AvailableCommand, SessionConfigOption } from '@agentclientprotocol/sdk/unstable';
-import type {
-  AcpActivity, AcpApprovalRequest, AcpCliAdapter, AcpHistoryEntry, AcpMcpStatus, AcpQuestionRequest, AcpSignInRequest,
-  AcpSubagentSnapshot,
-} from './AcpCliAdapter.js';
+import type { AcpCliAdapter } from './AcpCliAdapter.js';
+import type { AcpActivity } from './acp/content.js';
+import type { AcpApprovalRequest, AcpQuestionRequest, AcpSignInRequest } from './acp/pending-requests.js';
+import type { AcpHistoryEntry, AcpMcpStatus } from './acp/session-updates.js';
+import type { AcpSubagentSnapshot } from './acp/subagents.js';
 import { describeQuestion } from './describe-question.js';
 import { filesFromNote, saveAgentPicture } from './conversation-files.js';
 import { classifyConversationCommands } from './conversation-commands.js';
