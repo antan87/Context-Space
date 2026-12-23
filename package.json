@@ -42,6 +42,7 @@
     "perf:rules": "node perf/rules.mjs",
     "perf:sweep": "node perf/sweep.mjs",
     "check:startup": "node perf/startup.mjs",
+    "check:boundaries": "node scripts/check-boundaries.mjs",
     "clean": "rimraf dist",
     "prepublishOnly": "npm run build",
     "extension:install": "npm install --prefix extension",

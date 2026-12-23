@@ -52,6 +52,9 @@ jobs:
       - name: Check for dynamic any types
         run: node scripts/check-no-any.mjs
 
+      - name: Check which part uses which
+        run: npm run check:boundaries
+
       - name: Verify native terminal with the backend runtime
         run: node dist/terminal/smoke.js
 
