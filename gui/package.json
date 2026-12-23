@@ -6,10 +6,12 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:e2e": "vite build --mode development --minify false --emptyOutDir",
     "lint": "eslint .",
     "preview": "vite preview",
     "test:e2e": "playwright test",
     "test:e2e:full": "node scripts/e2e-full.mjs",
+    "test:e2e:windows-short": "playwright test board-database terminal-code-tree setup go-to-file unsent-drafts workspace-switching keyboard-journey cli-chat-entry --grep-invert @dev-server",
     "test:e2e:affected": "node scripts/affected-e2e.mjs --run",
     "test:e2e:ui": "playwright test --ui"
   },

@@ -186,10 +186,16 @@ check-run API cannot be read completely. When a check was re-run, its latest run
 
 The required checks are listed in
 [`.github/release-required-checks.json`](./.github/release-required-checks.json):
-every job in `ci.yml` and `security.yml`. `npm test` derives the expected names from
-those workflows and fails when the list drifts, so a new CI job must be added
-there (and to branch protection) in the same PR. Required jobs must not be
-conditional, because a skipped required check would block every release.
+every job in `ci.yml`, `browser-windows.yml`, `desktop.yml` and `security.yml`. `npm test`
+derives the expected names from those workflows and fails when the list drifts, so a new
+CI job must be added there in the same PR. Required jobs must not be conditional, because
+a skipped required check would block every release.
+
+Some of them run only on `main`, so a pull request can be green and `main` not:
+`browser-windows.yml` runs every browser test on Windows after each merge (a pull request
+runs the short list `gui-e2e-windows-short`), and `desktop.yml` skips a pull request that
+changes nothing the installers contain. For a branch that changes something Windows does
+differently, start "Browser tests on Windows" by hand on the Actions page.
 
 If a required check fails, fix it on `main` and release the fixing commit; do not
 re-dispatch against a commit you believe is flaky until its check is re-run green.
