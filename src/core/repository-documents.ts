@@ -22,7 +22,8 @@ const SEARCH_LIMIT = 30;
 const RECENT_LIMIT = 10;
 const METADATA_SCAN_LIMIT = 300;
 const CONCURRENCY = 8;
-const GIT_TIMEOUT_MS = 10_000;
+/** How long one repository's Git may take before the others are shown without it. Tests make it shorter. */
+export const gitLimit = { ms: 10_000 };
 
 type Kind = NonNullable<ReturnType<typeof repositoryDocumentKind>>;
 interface Candidate {
@@ -133,7 +134,7 @@ export async function searchRepositoryDocuments(root: string, rawQuery: string, 
   const repos = await repositories(root);
   const { candidates, incomplete } = await listCandidates(
     repos,
-    (repo, cancelSignal) => listReferenceRepositoryFiles(repo, { timeout: GIT_TIMEOUT_MS, cancelSignal }),
+    (repo, cancelSignal) => listReferenceRepositoryFiles(repo, { timeout: gitLimit.ms, cancelSignal }),
     signal,
   );
   // A resolver hit still has to appear in Git's listing before it can enter the results.
@@ -226,7 +227,7 @@ export async function searchRepositoryDocuments(root: string, rawQuery: string, 
 async function changedFiles(repo: ReferenceRepository, signal?: AbortSignal) {
   const { stdout } = await execa('git', ['--no-optional-locks', 'status', '--porcelain=v1', '-z', '-uall'], {
     cwd: repo.repoPath, stripFinalNewline: false, maxBuffer: 4 * 1024 * 1024,
-    timeout: GIT_TIMEOUT_MS, cancelSignal: signal,
+    timeout: gitLimit.ms, cancelSignal: signal,
   });
   return parsePorcelainZ(stdout).filter(({ code }) => code === '??' || /[AM]/.test(code)).map(entry => entry.path);
 }

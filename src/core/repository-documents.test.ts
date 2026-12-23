@@ -5,7 +5,7 @@ import * as path from 'node:path';
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { registerWorkGuidanceRoutes } from '../http/work-guidance-routes.js';
-import { recentRepositoryDocuments, searchRepositoryDocuments } from './repository-documents.js';
+import { gitLimit, recentRepositoryDocuments, searchRepositoryDocuments } from './repository-documents.js';
 
 describe('repository documents', () => {
   let temp: string;
@@ -30,6 +30,7 @@ describe('repository documents', () => {
     await manifest(repo);
   });
   afterEach(async () => {
+    gitLimit.ms = 10_000;
     vi.unstubAllEnvs();
     await fs.rm(temp, { recursive: true, force: true });
   });
@@ -71,6 +72,7 @@ describe('repository documents', () => {
   it.skipIf(process.platform === 'win32').each(listingRoutes)('times out a hung Git call for %s and keeps healthy results', async endpoint => {
     await put('docs/MIGRATION.md');
     const gitPid = await hangGit();
+    gitLimit.ms = 2_000;
     const app = new Hono();
     registerWorkGuidanceRoutes(app, async () => workspace);
     const response = await app.request(`/api/workspace/demo/documents/${endpoint}`);
