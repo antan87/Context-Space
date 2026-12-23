@@ -147,6 +147,11 @@ export function registerConversationRoutes(
     });
   });
 
+  app.get(`${route}/summary`, requireDashboard, async (c) => {
+    const cwd = await resolveWorkspace(c.req.param('id'));
+    return cwd ? c.json(conversations.summary(cwd)) : c.json({ error: 'Workspace unavailable.' }, 404);
+  });
+
   app.post(`${route}/files`, requireDashboard, bodyLimit({
     maxSize: MAX_CHAT_FILE_BYTES,
     onError: (c) => c.json({ error: `Files can be up to ${MAX_CHAT_FILE_BYTES / 1024 / 1024} MB.` }, 413),

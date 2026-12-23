@@ -4,6 +4,7 @@
  */
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { apiFetch } from '../../lib/api/client.js';
+import { readWhileShown } from '../../lib/api/hiddenQuery.js';
 
 export const hostLabel = (host?: 'github' | 'azure') => host === 'azure' ? 'Azure DevOps' : 'GitHub';
 
@@ -73,6 +74,7 @@ export function usePullRequests(workspace: string, enabled = true) {
     queryKey: pullRequestsKey(workspace),
     queryFn: ({ signal }) => apiFetch<PullRequestList>(base(workspace), { signal }),
     enabled,
+    ...readWhileShown(enabled),
     staleTime: 60_000,
     // A missing or signed-out gh does not mend itself: say so at once, with Try again.
     retry: false,

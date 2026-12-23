@@ -1727,4 +1727,27 @@ exec git-upload-pack "$@"
     const snapshotHeadResult = await readLocalIncomingForRepo(repo, { headOid: prePullHead });
     expect(snapshotHeadResult.commits.map((c) => c.subject)).toEqual(['Snapshot incoming 2', 'Snapshot incoming 1']);
   });
+
+  it('looks up the branch and the remotes once for news, recent commits and incoming commits, until they change', async () => {
+    const { ws, repo } = await createWorkspaceWithBareRemote(root);
+    const readAll = () => Promise.all([recentCommits(ws), incomingCommits(ws), whatsNew(ws, 'you')]);
+    await readAll();
+    await waitForIncomingFetches();
+
+    const trace = path.join(root, 'trace.log');
+    process.env.GIT_TRACE = trace;
+    try {
+      await readAll();
+    } finally {
+      delete process.env.GIT_TRACE;
+    }
+    const ran = (await fs.readFile(trace, 'utf8')).split('\n').flatMap((line) => /built-in: git (.+)$/.exec(line)?.[1] ?? []);
+    expect(ran.length).toBeGreaterThan(0);
+    expect(ran.filter((command) => /^(symbolic-ref --short|remote|config --get|rev-parse --verify -q HEAD|rev-parse --git-dir)/.test(command))).toEqual([]);
+
+    await git(repo, 'checkout', '-q', '-b', 'feat/other');
+    const [{ commits: recent }, { repos: incoming }] = await readAll();
+    expect(recent.map((repoNews) => repoNews.branch)).toEqual(['feat/other']);
+    expect(incoming.map((repoNews) => repoNews.branch)).toEqual(['feat/other']);
+  });
 });
