@@ -18,6 +18,7 @@ import * as path from 'node:path';
 
 import type { AIAssistant, Feature, NexusFlowConfig } from '../types.js';
 import { defaultWorkspaceHarnesses, HARNESS_IDS } from '../harnesses/registry.js';
+import { isAgentRole, type AgentRole } from '../agent/mcp-roles.js';
 import { loadFeatureConfig, listWorkspaces, resolveRepoInfos } from '../core/workspace.js';
 import { assertSafeWorkspaceTarget, createWorkspace } from '../workspaces/create.js';
 import { isolateWorkspaceRepo } from '../workspaces/isolate.js';

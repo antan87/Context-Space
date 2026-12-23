@@ -1,17 +1,7 @@
 {
   "about": "Imports that broke docs/parts.md when the check was added, and files that import each other in a loop. This list may only get shorter: see docs/parts.md.",
   "uses": [
-    "src/server.ts -> src/commands/desktop.ts",
     "src/storage/db.ts -> src/core/config.ts"
   ],
-  "loops": [
-    [
-      "gui/src/features/board/boardAreas.ts",
-      "gui/src/features/board/boardRows.ts"
-    ],
-    [
-      "src/core/forges/azure-devops.ts",
-      "src/core/pull-request-view.ts"
-    ]
-  ]
+  "loops": []
 }

@@ -179,7 +179,7 @@ import {
 } from './orchestration/index.js';
 import { checkForUpdates, getToolsStatus } from './core/update-check.js';
 import { getCurrentVersion } from './utils/version.js';
-import { installDesktop } from './commands/desktop.js';
+import { installDesktop } from './core/desktop-install.js';
 import { getWorkflowTemplates, saveWorkflowTemplate, deleteWorkflowTemplate } from './utils/workflows.js';
 import {
 

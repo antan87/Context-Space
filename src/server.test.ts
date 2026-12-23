@@ -13,7 +13,7 @@ import * as workspace from './core/workspace.js';
 import * as workspaceMaker from './workspaces/create.js';
 import * as isolation from './workspaces/isolate.js';
 import * as config from './core/config.js';
-import * as desktop from './commands/desktop.js';
+import * as desktop from './core/desktop-install.js';
 import * as configPaths from './core/config-paths.js';
 import * as analyzers from './analyzers/index.js';
 import * as generators from './generators/index.js';

@@ -4,12 +4,12 @@ import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { GITHUB_RELEASE_API_URL } from '../utils/constants.js';
 import {
-  GITHUB_RELEASE_API_URL,
   installDesktop,
   isAllowedDesktopReleaseUrl,
   quoteDesktopExecArg,
-} from './desktop.js';
+} from './desktop-install.js';
 
 const assetUrl = 'https://github.com/antan87/NexusFlow/releases/download/v9.9.9/NexusFlow-9.9.9.AppImage';
 const sidecarUrl = `${assetUrl}.sha256`;
