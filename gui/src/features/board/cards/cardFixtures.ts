@@ -1,27 +1,18 @@
 import { createElement, type ComponentType, type ReactNode } from 'react';
 import { ReactFlowProvider, type Node, type NodeProps } from '@xyflow/react';
-import {
-  BoardAnswerCard,
-  BoardArea,
-  BoardAreaFold,
-  BoardAreaMini,
-  BoardAreaRow,
-  BoardCheckpoint,
-  BoardCommit,
-  BoardDocument,
-  BoardFile,
-  BoardFoldRow,
-  BoardLane,
-  BoardMoreTile,
-  BoardNote,
-  BoardPager,
-  BoardPlaceholder,
-  BoardRowHead,
-  BoardUncommitted,
-} from '../BoardNodes.js';
+import { BoardAnswerCard } from './AnswerCard.js';
+import { BoardArea, BoardAreaFold, BoardAreaMini, BoardAreaRow } from './AreaCards.js';
+import { BoardCheckpoint, BoardLane } from './CheckpointCards.js';
+import { BoardCommit, BoardPlaceholder, BoardUncommitted } from './CommitCards.js';
+import { BoardDocument } from './DocumentCard.js';
+import { BoardFile } from './FileCard.js';
+import { BoardFoldRow, BoardMoreTile, BoardPager } from '../rows/RowControls.js';
+import { BoardNote } from './NoteCard.js';
+import { BoardRowHead } from '../rows/RowHead.js';
 import { BoardActionsContext, BoardReadingContext, type BoardActions } from '../boardActions.js';
 import { CommitNotesContext, type CommitNoteEntry } from '../commitNotes.js';
-import type { AreaCountItem, AreaFoldNode, AreaMiniNode, AreaNode, AreaRowNode } from '../boardAreas.js';
+import type { AreaCountItem } from '../boardCountNav.js';
+import type { AreaFoldNode, AreaMiniNode, AreaNode, AreaRowNode } from '../areas/types.js';
 import type {
   AnswerNode,
   CheckpointNode,

@@ -10,7 +10,7 @@ import { boardCardId } from './askText.js';
 import { BoardActionsContext, BoardReadingContext, bylineText, pictureSrc, type ReaderTarget } from './boardActions.js';
 import type { WorkspaceFileEntry } from './boardData.js';
 import type { FileCardData } from './boardLayout.js';
-import { CommitNoteMarker } from './BoardNodes.js';
+import { CommitNoteMarker } from './cards/CommitCards.js';
 import { AskCompact, hasDragSelection } from './cards/cardParts.js';
 import type { StoryEntry } from './areaStory.js';
 import { FINE_TUNING, madeInStep, pictureCounts, type MadeRow, type PictureTile } from './areaStoryArtifacts.js';

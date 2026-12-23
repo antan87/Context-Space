@@ -14,7 +14,8 @@ import {
   workspaceFileToLaneCard,
   WORKSPACE_FILE_ROW_IDS,
 } from './workspaceFilesArea.js';
-import { buildBoardAreas, partitionOverviewTiers } from './boardAreas.js';
+import { buildBoardAreas } from './areas/build.js';
+import { partitionOverviewTiers } from './overview/tiers.js';
 import { areaCountItems, resolveCountTarget } from './boardCountNav.js';
 import { areaBoardLayout, areaLayout, areaRows, areaStage } from './boardRows.js';
 import { areaStory, storyPlace } from './areaStory.js';

@@ -80,3 +80,7 @@ export function findThreadChain(input: ThreadInput): Set<string> {
 
   return chain;
 }
+
+/** What a node stands for that is not drawn (the other tab, behind "+N more", on another page, in a folded row). */
+export const nodeHolds = (node: BoardNode): string[] | undefined =>
+  node.type === 'fold' || node.type === 'more' || node.type === 'pager' || node.type === 'step' ? node.data.holds : node.type === 'lane' ? node.data.group?.holds : undefined;

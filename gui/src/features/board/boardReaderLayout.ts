@@ -6,7 +6,7 @@
 
 import { useCallback, useState } from 'react';
 import { bylineText, type ReaderTarget } from './boardActions.js';
-import type { BoardArea } from './boardAreas.js';
+import type { BoardArea } from './areas/types.js';
 import type { BoardCard } from './boardData.js';
 import { cardOrder, isFolderFallback, isPicturePath, pictureName, shortStepTitle, shownOrder, uniqueId } from './boardLayout.js';
 import { artifactNodeId, stepWorkspaceFileNodeId } from './workspaceFilesArea.js';

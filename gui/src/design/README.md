@@ -115,11 +115,11 @@ If the piece exists here, use it. Do not write these again in a screen:
 
 ## Add a card kind
 
-A card kind is a Board node type. Today they live in `features/board/BoardNodes.tsx`; they move to `features/board/cards/` in slices 3 to 8.
+A card kind is a Board node type. They live in `features/board/cards/` (cards) and `features/board/rows/` (the rows of an Area).
 
 1. Add its node type (data shape) to `features/board/boardLayout.ts` and place it in the layout code that builds the overview or Area.
 2. Write the component with `CardFrame` (once it exists) and design pieces only. No hand-built surface, tag or mark. Board passes React Flow's `Anchors` in as a child; `design/` never imports React Flow.
-3. Register it in `OVERVIEW_NODE_TYPES` or `AREA_NODE_TYPES` (`BoardSection.tsx`, later `nodeTypes.ts`).
+3. Register it in `OVERVIEW_NODE_TYPES` or `AREA_NODE_TYPES` (`BoardCanvases.tsx`).
 4. Add its fixture data to `features/board/cards/cardFixtures.ts` and a case for it to `features/board/cards/cardMarkup.test.tsx`. That test reads the registered node types and fails until the new kind has a golden snapshot. Add the kind to `CARD_KINDS` (`pages/designPageLists.ts`) and its keys to `e2e/design-page.spec.ts`, so the design page draws it.
 5. Add a row to `gui/scripts/affected-e2e.mjs` for the specs that draw it, with a mutation test in `scripts/affected-e2e.test.ts`.
 6. Check the guard (below) did not go up, and look at it in the real app at 1100, 1280, 1440 and 420 px, light and dark.

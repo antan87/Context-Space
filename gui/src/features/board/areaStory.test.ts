@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import type { PlanFileChange, PlanFileView } from '../plan/planFile.js';
 import type { WhatsNewView } from '../plan/whatsNew.js';
-import { buildBoardAreas, type BoardArea } from './boardAreas.js';
+import { buildBoardAreas } from './areas/build.js';
+import type { BoardArea } from './areas/types.js';
 import { groupPictures, madeInStep, leftoverHeading } from './areaStoryArtifacts.js';
 import { buildBoardNav } from './boardNav.js';
 import { cardPlan, type CommitData, type LaneCard } from './boardLayout.js';

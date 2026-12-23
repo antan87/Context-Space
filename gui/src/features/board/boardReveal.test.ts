@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { REVEAL_MARGIN, revealViewport } from './boardReveal.js';
-import { OVERVIEW_INSET } from './boardAreas.js';
+import { OVERVIEW_INSET } from './overview/sizes.js';
 
 const stage = { width: 600, height: 400 };
 const view = { x: 20, y: 44, zoom: 1 };

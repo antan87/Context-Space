@@ -1,5 +1,5 @@
 import type { LooseTab } from './boardRows.js';
-import type { AreaData, BoardArea, BoardAreaRepo } from './boardAreas.js';
+import type { AreaData, BoardArea, BoardAreaRepo } from './areas/types.js';
 import { fileTypeOf, type BoardCard } from './boardLayout.js';
 import { stepWorkspaceFileNodeId, type GroupedWorkspaceFile } from './workspaceFilesArea.js';
 import { answerCountWords } from './questionsArea.js';

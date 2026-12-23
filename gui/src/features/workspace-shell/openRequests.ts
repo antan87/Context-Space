@@ -345,6 +345,8 @@ export interface BoardOverviewRequest { at: number; /** Set when the person pres
 export const boardOverviewRequests = createRequestStore<BoardOverviewRequest>();
 /** A request that waited longer than this (the Board never became the open part) is dropped, so a later visit is not pulled. */
 export const BOARD_OVERVIEW_REQUEST_MS = 5000;
+/** Whether a request made `at` this time may still be answered. */
+export const isLiveOverviewRequest = (at: number) => Date.now() - at <= BOARD_OVERVIEW_REQUEST_MS;
 export function showBoardOverview(workspace: string): number {
   const request: BoardOverviewRequest = { at: Date.now(), acted: false };
   // The Board may load after the person has already clicked into the chat and started typing; it must know.

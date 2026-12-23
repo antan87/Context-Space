@@ -3,7 +3,7 @@ import { ApiError, apiFetch } from '../../lib/api/client.js';
 import { progressFactsKey } from '../progress/progressRequests.js';
 import { planFileKey } from '../plan/planFile.js';
 import { newsKey } from '../plan/whatsNew.js';
-import type { BoardArea } from './boardAreas.js';
+import type { BoardArea } from './areas/types.js';
 import { boardKey } from './boardData.js';
 
 export interface FinishedBoardItem {

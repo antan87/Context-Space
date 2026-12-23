@@ -2,26 +2,12 @@ import { describe, expect, it } from 'vitest';
 import type { WorkDocument } from '../../types.js';
 import type { PlanFileView } from '../plan/planFile.js';
 import type { WhatsNewView } from '../plan/whatsNew.js';
-import {
-  AREA_MINI,
-  AREA_ROW,
-  AREA_SIZE,
-  OVERVIEW_FOLD,
-  OVERVIEW_INSET,
-  areaCardHeight,
-  areaCounts,
-  buildBoardAreas,
-  extractFreshSets,
-  fitHeroCard,
-  foldLabel,
-  overviewEdges,
-  overviewLayout,
-  overviewPlan,
-  partitionOverviewTiers,
-  type AreaData,
-  type BoardArea,
-  type OverviewNode,
-} from './boardAreas.js';
+import { AREA_MINI, AREA_ROW, AREA_SIZE, OVERVIEW_INSET, areaCardHeight, fitHeroCard } from './overview/sizes.js';
+import { OVERVIEW_FOLD, partitionOverviewTiers } from './overview/tiers.js';
+import { areaCounts, foldLabel } from './areas/words.js';
+import { buildBoardAreas, extractFreshSets } from './areas/build.js';
+import { overviewEdges, overviewLayout, overviewPlan } from './overview/plan.js';
+import type { AreaData, BoardArea, OverviewNode } from './areas/types.js';
 import { areaBoardLayout } from './boardRows.js';
 import { READABLE_ZOOM } from './boardRows.js';
 import { areaStory } from './areaStory.js';

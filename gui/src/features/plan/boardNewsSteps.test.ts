@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { boardNews, type WhatsNewView, type RecentCommits, type NewsCommit } from './whatsNew.js';
-import { buildBoardAreas } from '../board/boardAreas.js';
+import { buildBoardAreas } from '../board/areas/build.js';
 import type { PlanFileView } from './planFile.js';
 
 const plan = {

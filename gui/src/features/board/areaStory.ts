@@ -11,8 +11,8 @@
 import { plainText, stripHeadingColon } from '../../lib/plainText.js';
 import type { PlanFileChange, PlanFileStep } from '../plan/planFile.js';
 import type { WhatsNewView } from '../plan/whatsNew.js';
-import type { BoardArea } from './boardAreas.js';
-import { extractFreshSets } from './boardAreas.js';
+import type { BoardArea } from './areas/types.js';
+import { extractFreshSets } from './areas/build.js';
 import type { BoardCard } from './boardData.js';
 import { BOARD_SIZE, cardPlan, commitsSince, shortStepTitle, shownOrder, uniqueId, type BoardDecision, type LaneCard } from './boardLayout.js';
 import { compact, ITEM_HEIGHT, uncommittedItem, workspaceFileHeight } from './boardRows.js';

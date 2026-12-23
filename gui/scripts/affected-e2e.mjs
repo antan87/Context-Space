@@ -83,10 +83,6 @@ export function isAppWideFile(file) {
 export const CENTRAL_BOARD_FILES = new Set([
   'BoardSection',
   'BoardSection.tsx',
-  'BoardNodes',
-  'BoardNodes.tsx',
-  'boardAreas',
-  'boardAreas.ts',
   'boardRows',
   'boardRows.ts',
   'boardLayout',
@@ -276,7 +272,7 @@ const COMMIT_CARD_BOARD_SPECS = [
  * (`pages/DesignPage.tsx`, `pages/DesignPieces.tsx`, the cards' fixtures in `features/board/cards/cardFixtures.ts`). Its spec,
  * `e2e/design-page.spec.ts`, checks that each piece and each card kind draws, that the page makes no request that writes, and that it has
  * no text under 12 px but the known list. So it is added to the row of every piece and card the page draws, and is the whole row of the
- * page's own files. It is not added to the central Board files (BoardNodes and the rest run all of e2e/board): a card that breaks
+ * page's own files. It is not added to the central Board files (the other card files and the rest run all of e2e/board): a card that breaks
  * there breaks the Board's own specs first.
  */
 const DESIGN_PAGE_SPEC = 'e2e/design-page.spec.ts';
@@ -298,7 +294,7 @@ const CARD_PARTS_SPECS = ['e2e/board', 'e2e/accessibility.spec.ts', DESIGN_PAGE_
  * `design/Mark.tsx` (the you/AI mark `CardMark` draws on every compact card) and `design/FreshDot.tsx` (the "New since you
  * looked" dot of cards, step rows and Area cards). One shared row for the three, and the same specs as the card parts: the
  * mark is on every card kind and the dot in every Area and row, so only a Board-wide run is exact, and nothing outside
- * the Board draws them (a unit test lists their importers: BoardNodes, the two card files and cardParts). Audited by
+ * the Board draws them (a unit test lists their importers: the card files and cardParts). Audited by
  * grepping every spec for "New since you looked" (board-area, board-now-line), the kind words, the mark and the note
  * marker's name; the page scan (accessibility.spec.ts) draws a Board too. design/index.ts, which exports them, is APP_WIDE.
  */
@@ -375,7 +371,7 @@ const FILE_CARD_SPECS = [
  * questions, back, reader, workspace-files, w2-tiers, commit-notes, press). Grep for what the header renders or presses (the step checkbox,
  * "Next up", "Now", the row tabs, the step dialog, `[data-row-control]`, `.react-flow__node-step`) adds board-reader-nav: it presses the
  * row control only `if (count > 0)`, so it passes with a header that draws nothing. Not added: index (it presses note and file cards and
- * the thread on their wrappers), terminal-coworking (its fold is the Area's own `board-area-fold`, drawn by BoardNodes), commits,
+ * the thread on their wrappers), terminal-coworking (its fold is the Area's own `board-area-fold`, drawn by cards/AreaCards.tsx), commits,
  * browsing, assignment, code-window, review-page, overview-split, live and a11y (they passed with the header gone; a11y is added to
  * every Board row anyway), and the specs with no hit at all (decisions, files, incoming, knowledge, notes, plan-parity,
  * point-and-ask, document-links, reader-back). Nothing outside e2e/board draws a step row: the "Next up" chips of workspace-shell are
@@ -783,7 +779,7 @@ const FOLDER_ROWS = [
     path: 'gui/src/features/board/commitContext.ts',
     bareNames: ['commitContext', 'commitContext.ts'],
     specs: Array.from(new Set([...COMMIT_CARD_BOARD_SPECS, ...CODE_WINDOW_SPECS])),
-    safety: 'Commit context helper used by boardAreas (for every commit card) and CommitsView (inside CodeSection); verified by commitContext.test.ts, all Board specs with commit cards, and all CodeWindow specs.',
+    safety: 'Commit context helper used by areas/build.ts (for every commit card) and CommitsView (inside CodeSection); verified by commitContext.test.ts, all Board specs with commit cards, and all CodeWindow specs.',
   },
 
   // Notes
@@ -892,7 +888,7 @@ const FOLDER_ROWS = [
     path: 'gui/src/design/CardFrame.tsx',
     bareNames: ['CardFrame', 'CardFrame.tsx'],
     specs: CARD_PARTS_SPECS,
-    safety: 'The card article and its archived, pinned, fresh, reading and pressable states, drawn by every Board card that has one; only BoardNodes.tsx imports it, so it is not APP_WIDE (design/index.ts, which exports it, is); verified by cardParts.test.tsx, the golden markup, and all of e2e/board plus accessibility.spec.ts.',
+    safety: 'The card article and its archived, pinned, fresh, reading and pressable states, drawn by every Board card that has one; only the card files import it, so it is not APP_WIDE (design/index.ts, which exports it, is); verified by cardParts.test.tsx, the golden markup, and all of e2e/board plus accessibility.spec.ts.',
   },
   {
     folder: 'src/features/board/board',
@@ -943,7 +939,7 @@ const FOLDER_ROWS = [
     path: 'gui/src/design/StepCheck.tsx',
     bareNames: ['StepCheck', 'StepCheck.tsx'],
     specs: STEP_CHECK_SPECS,
-    safety: 'The step checkbox of the Checkpoint card and of the step shown in the story of an Area; only BoardNodes.tsx and AreaStoryPanel.tsx import it (design/index.ts, which exports it, is APP_WIDE); the specs listed each failed when the box drew nothing or never ticked; verified by pieces.test.tsx, the golden markup and those specs.',
+    safety: 'The step checkbox of the Checkpoint card and of the step shown in the story of an Area; only cards/CheckpointCards.tsx and AreaStoryPanel.tsx import it (design/index.ts, which exports it, is APP_WIDE); the specs listed each failed when the box drew nothing or never ticked; verified by pieces.test.tsx, the golden markup and those specs.',
   },
   {
     folder: 'src/design/RowSurface',
@@ -1001,14 +997,14 @@ const FOLDER_ROWS = [
     path: 'gui/src/features/board/cards/NoteCard.tsx',
     bareNames: ['NoteCard', 'NoteCard.tsx'],
     specs: NOTE_CARD_SPECS,
-    safety: 'Only BoardNodes.tsx imports it (BoardSection reaches it through BoardNodes); a note is drawn only by this card, and the specs that show a note card are those listed (each failed when the card drew nothing); verified by the golden markup and those specs.',
+    safety: 'Only BoardCanvases.tsx and AreaStoryPanel.tsx import it; a note is drawn only by this card, and the specs that show a note card are those listed (each failed when the card drew nothing); verified by the golden markup and those specs.',
   },
   {
     folder: 'src/features/board/cards/FileCard',
     path: 'gui/src/features/board/cards/FileCard.tsx',
     bareNames: ['FileCard', 'FileCard.tsx'],
     specs: FILE_CARD_SPECS,
-    safety: 'Only BoardNodes.tsx imports it; the file card shows workspace files, picture and file cards of Areas and opens the reader; the specs listed each failed when the card drew nothing; verified by the golden markup and those specs.',
+    safety: 'Only BoardCanvases.tsx and AreaStoryPanel.tsx import it; the file card shows workspace files, picture and file cards of Areas and opens the reader; the specs listed each failed when the card drew nothing; verified by the golden markup and those specs.',
   },
   // The Area's rows (DS5a)
   {
@@ -1016,14 +1012,14 @@ const FOLDER_ROWS = [
     path: 'gui/src/features/board/rows/RowHead.tsx',
     bareNames: ['RowHead', 'RowHead.tsx'],
     specs: ROW_HEAD_SPECS,
-    safety: 'Only BoardNodes.tsx imports it (BoardSection reaches it through BoardNodes, as the "step" node); the specs listed each failed when the header drew nothing, and grep for the step checkbox, "Next up", the tabs, the dialog and [data-row-control] added reader-nav; verified by the golden markup and those specs.',
+    safety: 'Only BoardCanvases.tsx imports it (as the "step" node); the specs listed each failed when the header drew nothing, and grep for the step checkbox, "Next up", the tabs, the dialog and [data-row-control] added reader-nav; verified by the golden markup and those specs.',
   },
   {
     folder: 'src/features/board/rows/RowControls',
     path: 'gui/src/features/board/rows/RowControls.tsx',
     bareNames: ['RowControls', 'RowControls.tsx'],
     specs: ROW_CONTROL_SPECS,
-    safety: 'Only BoardNodes.tsx imports it; the fold row, "+N more" tile and pager; the specs listed failed when the three drew nothing, and grep for the fold, "Show N more", the pager and [data-row-control] (and the reveal helper) added the rest; verified by the golden markup and those specs.',
+    safety: 'Only BoardCanvases.tsx imports it; the fold row, "+N more" tile and pager; the specs listed failed when the three drew nothing, and grep for the fold, "Show N more", the pager and [data-row-control] (and the reveal helper) added the rest; verified by the golden markup and those specs.',
   },
   {
     folder: 'src/features/documents',

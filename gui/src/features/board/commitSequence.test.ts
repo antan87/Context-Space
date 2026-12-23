@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { BoardArea } from './boardAreas.js';
+import type { BoardArea } from './areas/types.js';
 import { commitOpenFor } from './commitSequence.js';
 
 const commit = (sha: string, subject: string) => ({ sha, subject, author: 'a', at: '2026-11-13T09:00:00Z' });

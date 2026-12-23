@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 
 import { AreaStoryPanel } from './AreaStoryPanel.js';
 import type { AreaStoryView, StoryEntry } from './areaStory.js';
-import type { BoardArea } from './boardAreas.js';
+import type { BoardArea } from './areas/types.js';
 import { BoardActionsContext, type BoardActions } from './boardActions.js';
 
 const ACTIONS: BoardActions = {
