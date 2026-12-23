@@ -19,7 +19,7 @@ import {
   stripContextSpaceEnvelopes,
 } from './conversation-room-relay.js';
 import { Conversations, withoutNotes } from './conversations.js';
-import { MCP_ROOM_TOKEN_FILE_ENV } from '../core/constants.js';
+import { MCP_ROOM_TOKEN_FILE_ENV } from '../utils/constants.js';
 import type { ConversationAgent } from './acp/catalogue.js';
 
 interface MockAgentHandle {
@@ -2754,6 +2754,75 @@ describe('ConversationRoom lifecycle, relay, permissions, and persistence', () =
     await vi.waitFor(() => expect(conversations.get(askCwd)?.room?.participants.find((p) => p.id === aCodexId)?.status).toBe('ended'));
     expect(conversations.get(askCwd)?.room?.pendingHops.find((h) => h.hopId === hopId)?.status).toBe('cancelled');
     expect(conversations.get(askCwd)?.room?.activeExchange?.hopsUsed).toBe(0);
+  });
+
+  it('keeps the words of each agent together when two write at the same time', async () => {
+    const roomId = conversations.start(cwd, 'claude', null);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    const claudeId = conversations.get(cwd)!.room!.participants[0]!.id;
+    const codexId = conversations.joinParticipant(cwd, roomId, { agent: 'codex' });
+    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.every((p) => p.status === 'ready')).toBe(true));
+    const [claude, codex] = handles as [MockAgentHandle, MockAgentHandle];
+    const written = () => conversations.get(cwd)!.entries.flatMap((entry) => (entry.kind === 'agent' || entry.kind === 'user' ? [entry.text] : [`(${entry.kind})`]));
+
+    conversations.send(cwd, roomId, 'Go', { targetParticipantIds: [claudeId, codexId], turnMode: 'parallel' });
+    for (const word of ['one', ' two', ' three']) {
+      claude.adapter.emit('message', word);
+      codex.adapter.emit('message', word.toUpperCase());
+    }
+    expect(written()).toEqual(['Go', 'one two three', 'ONE TWO THREE']);
+
+    // Its own step ends a message; what the other agent does in between does not.
+    claude.adapter.emit('activity', { id: 'read', title: 'Read', status: 'in_progress', paths: [], kind: 'read' });
+    codex.adapter.emit('message', ' FOUR');
+    claude.adapter.emit('message', 'after');
+    expect(written()).toEqual(['Go', 'one two three', 'ONE TWO THREE FOUR', '(activity)', 'after']);
+
+    // The next answer is a message of its own, also when the agent had the last word.
+    finishTurn(claude);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.room?.participants.find((p) => p.id === claudeId)?.status).toBe('ready'));
+    conversations.send(cwd, roomId, 'Again', { targetParticipantIds: [claudeId] });
+    codex.adapter.emit('message', ' FIVE');
+    claude.adapter.emit('message', 'new');
+    expect(written()).toEqual(['Go', 'one two three', 'ONE TWO THREE FOUR FIVE', '(activity)', 'after', 'Again', 'new']);
+    finishTurn(claude);
+    finishTurn(codex);
+  });
+
+  it('keeps the question and the answer so far when the app ends in the middle of an answer', async () => {
+    const saved = () => new Conversations(() => makeMockHandle('claude').adapter, 1_000, () => records).get(cwd)!;
+    const roomId = conversations.start(cwd, 'claude', null);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    const { adapter } = handles[0]!;
+    const write = vi.spyOn(conversations as unknown as { writeRoomRecord: () => void }, 'writeRoomRecord');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      conversations.send(cwd, roomId, 'Build it');
+      expect(saved()).toMatchObject({ status: 'ended', entries: [{ kind: 'user', text: 'Build it' }] });
+
+      write.mockClear();
+      for (let n = 0; n < 100; n++) adapter.emit('message', 'x');
+      adapter.emit('activity', { id: 'run', title: 'Run', status: 'in_progress', paths: [], kind: 'execute' });
+      adapter.emit('approval_request', {
+        requestId: 'ask', card: { operation: 'edit', detailKind: 'text', detail: 'src/a.ts', unknown: false, allowOnce: true, scope: 'once' },
+      });
+      expect(write).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(5_000);
+      // Once for all of that. Nothing runs in a saved chat, so it neither works on a step nor waits for an answer.
+      expect(write).toHaveBeenCalledTimes(1);
+      expect(saved().entries).toMatchObject([
+        { kind: 'user' }, { kind: 'agent', text: 'x'.repeat(100) }, { kind: 'activity', status: 'stopped' }, { kind: 'permission', status: 'stopped' },
+      ]);
+      expect(conversations.get(cwd)!.entries[3]).toMatchObject({ status: 'waiting' });
+
+      // The app is closed in the usual way: the last words count too.
+      adapter.emit('message', 'the last words');
+      const closed = conversations.dispose();
+      expect(saved().entries.at(-1)).toMatchObject({ kind: 'agent', text: 'the last words' });
+      await closed;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('works with fake-acp-agent.mjs for multi-agent join and send', async () => {

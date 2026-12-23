@@ -2,7 +2,7 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import { deleteWorkspace } from './workspace.js';
+import { deleteWorkspace } from '../workspaces/create.js';
 import { collectDiagnostics } from './diagnostics.js';
 import { getDataGuide } from './data-guide.js';
 import { DATA_INVENTORY } from './data-inventory.js';
@@ -13,7 +13,7 @@ import { BOARD_CHANGES_KEPT } from './board.js';
 import { BOARD_EVENTS_MAX_BYTES, SCREEN_EVENTS_MAX_BYTES } from './screen-events.js';
 import { dataGuideCommand } from '../commands/diagnostics.js';
 import { clearChatThread, closeDatabase, getPendingApprovals, initDatabase, loadChatThread, recordApproval, saveChatThread } from '../storage/db.js';
-import { findSessions, getClaudeProjectFolderName } from '../utils/session-finder.js';
+import { findSessions, getClaudeProjectFolderName } from './session-finder.js';
 
 let root: string | undefined;
 afterEach(async () => {

@@ -3,7 +3,7 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { execa } from 'execa';
-import { PRIMARY_MANIFEST_FILE } from '../core/constants.js';
+import { PRIMARY_MANIFEST_FILE } from './constants.js';
 import {
   rebaseRepo,
   getRepoBranch,

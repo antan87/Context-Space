@@ -1,7 +1,7 @@
 import * as fs from 'node:fs/promises';
 import { constants } from 'node:fs';
 import * as path from 'node:path';
-import { assertPathWithin, assertNoLinkedPathComponents, assertFileHandleMatchesPath, assertRegularFile } from '../resources/fs-safety.js';
+import { assertPathWithin, assertNoLinkedPathComponents, assertFileHandleMatchesPath, assertRegularFile } from '../utils/fs-safety.js';
 
 export class RepositoryFileAccessError extends Error {}
 

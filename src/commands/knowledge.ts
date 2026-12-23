@@ -8,7 +8,7 @@ import chalk from 'chalk';
 import { checkbox, select } from '@inquirer/prompts';
 
 import { getWorkspaceRepos } from '../utils/multi-git.js';
-import { resolveWorkspaceInteractive, resolveWorkspaceQuiet } from '../utils/resolve-workspace.js';
+import { resolveWorkspaceInteractive, resolveWorkspaceQuiet } from '../core/resolve-workspace.js';
 import { loadFeatureConfig } from '../core/workspace.js';
 import {
   addWorkspaceKnowledge,
@@ -25,7 +25,7 @@ import {
   type ParsedKnowledgeEntry,
 } from '../core/knowledge.js';
 import { MAX_ENTRY_CHARS } from '../core/knowledge-limits.js';
-import { BRAND_NAME } from '../core/constants.js';
+import { BRAND_NAME } from '../utils/constants.js';
 
 const VALID_TYPES: KnowledgeEntryType[] = ['decision', 'gotcha', 'assumption', 'question'];
 /** Types that exist in the per-repo base knowledge file. */

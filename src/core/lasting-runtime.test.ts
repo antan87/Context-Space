@@ -5,7 +5,7 @@ import * as path from 'node:path';
 import { execa } from 'execa';
 import { ensureLastingRuntime, installedLastingRuntime, isTemporaryRuntimePath, lastingLauncherPath, lastingRuntimeRoot } from './lasting-runtime.js';
 import { runtimeVersion } from './workspace-tools.js';
-import { BRAND_CONFIG } from './constants.js';
+import { BRAND_CONFIG } from '../utils/constants.js';
 
 let base: string;
 let home: string;

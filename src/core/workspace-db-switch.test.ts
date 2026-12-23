@@ -25,7 +25,7 @@ import { markSeen, NewsChangedError, whatsNew } from './whats-new.js';
 import { SWITCH_FILE, WorkspaceMovedError, readSwitch } from './workspace-db-switch.js';
 import { closeAppDb, readAppDb, restoreBackupForApp } from './workspace-db-app.js';
 import * as appDb from './workspace-db-app.js';
-import * as locks from './locks.js';
+import * as locks from '../utils/locks.js';
 import * as attention from './attention.js';
 import { askUser } from './ask-user.js';
 import { registerBoardRoutes } from '../http/board-routes.js';
@@ -50,7 +50,7 @@ import { askCommand } from '../commands/ask.js';
 import { noteAddCommand } from '../commands/note.js';
 import * as commitNotes from './commit-notes.js';
 import { reconcileWorkspaceResources } from '../resources/materializer.js';
-import { saveWorkspaceSkillsConfig } from '../utils/skills-catalog.js';
+import { saveWorkspaceSkillsConfig } from '../resources/skills-catalog.js';
 import type { NexusFlowConfig } from '../types.js';
 
 const PLAN = `# CSV export

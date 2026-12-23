@@ -1,9 +1,9 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { z } from 'zod';
-import { resolveGlobalDurablePath, resolveBrandHomeDir, RESOURCE_LOCKS_DIR, RESOURCE_CATALOG_LOCK_FILE } from './constants.js';
-import { acquireLock, createMutationQueue } from './locks.js';
-import { assertPathWithin, assertNoLinkedPathComponents, atomicWriteJson } from '../resources/fs-safety.js';
+import { resolveGlobalDurablePath, resolveBrandHomeDir, RESOURCE_LOCKS_DIR, RESOURCE_CATALOG_LOCK_FILE } from '../utils/constants.js';
+import { acquireLock, createMutationQueue } from '../utils/locks.js';
+import { assertPathWithin, assertNoLinkedPathComponents, atomicWriteJson } from '../utils/fs-safety.js';
 import type { DomainPack, OrganizationConventions } from '../types.js';
 
 const namedEntry = z.object({ id: z.string().trim().min(1), name: z.string().trim().min(1) });

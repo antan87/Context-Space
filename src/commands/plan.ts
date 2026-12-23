@@ -10,7 +10,7 @@
 import { readFile } from 'node:fs/promises';
 import { existsSync, realpathSync } from 'node:fs';
 import * as path from 'node:path';
-import { assertWorkspaceWriteLocation, resolveWorkspaceQuiet } from '../utils/resolve-workspace.js';
+import { assertWorkspaceWriteLocation, resolveWorkspaceQuiet } from '../core/resolve-workspace.js';
 import { runsInsideAiTool } from '../utils/ai-tool.js';
 import { PlanError, type PlanActor } from '../core/plan.js';
 import { PLAN_FILE, PlanFileError, addToPlan, answerDecision, findPlanItem, openDecisionWarnings, openDecisions, planItems, setDone, type PlanFile } from '../core/plan-file.js';
@@ -436,7 +436,7 @@ export async function planRestore(context: PlanCommandContext, archive: string):
 
 async function regeneratePlanInstructions(root: string): Promise<string | undefined> {
   try {
-    const { refreshWorkspace } = await import('../core/refresh.js');
+    const { refreshWorkspace } = await import('../workspaces/refresh.js');
     await refreshWorkspace(root, { planCutover: true });
   } catch (error) {
     return `Could not refresh the assistant instructions and skills (${error instanceof Error ? error.message : String(error)}). Run \`ctxspace refresh\`.`;

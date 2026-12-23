@@ -4,16 +4,16 @@ import { randomUUID } from 'node:crypto';
 import fse from 'fs-extra';
 
 import type { CodexAgentItem } from '../types.js';
-import { acquireLock, createMutationQueue } from '../core/locks.js';
+import { acquireLock, createMutationQueue } from '../utils/locks.js';
 import {
   resolveBrandHomeDir,
   RESOURCE_AGENTS_DIR,
   RESOURCE_LOCKS_DIR,
   RESOURCE_CATALOG_LOCK_FILE,
-} from '../core/constants.js';
+} from '../utils/constants.js';
 import { parseCodexAgentToml, serializeCodexAgentToml, validateCodexAgentInput } from './codex-agent.js';
 import { codexAgentNameSchema, resourceIdSchema, formatValidationError } from './contracts.js';
-import { assertNoLinkedPathComponents, assertPathIsNotLink, assertPathWithin, atomicWriteJson } from './fs-safety.js';
+import { assertNoLinkedPathComponents, assertPathIsNotLink, assertPathWithin, atomicWriteJson } from '../utils/fs-safety.js';
 
 const runCatalogMutation = createMutationQueue();
 

@@ -12,7 +12,7 @@ import { applyChanges, CHAT_CHANGES } from '../agent/conversation-changes.js';
 import type { ConversationSnapshot } from '../agent/conversation-types.js';
 import { Conversations } from '../agent/conversations.js';
 import { TerminalAccess } from '../terminal/routes.js';
-import * as sessionFinder from '../utils/session-finder.js';
+import * as sessionFinder from '../core/session-finder.js';
 import { registerConversationRoutes } from './conversation-routes.js';
 
 const route = '/api/workspace/demo/conversation';

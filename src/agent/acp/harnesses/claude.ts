@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { REGISTERED_SERVER_NAMES } from '../../acp-mcp-config.js';
-import { classifyInstalledAgentError, detectClaudeCliStatus, hasClaudeAuthEnv } from '../../cliAvailability.js';
+import { classifyInstalledAgentError, detectClaudeCliStatus, hasClaudeAuthEnv } from '../../../harnesses/cliAvailability.js';
 import { HARNESSES } from '../../../harnesses/registry.js';
 import { findBridged } from '../launch.js';
 import type { ConversationLimitStatus, ConversationLimitWindow, ConversationLimits } from '../../conversation-types.js';

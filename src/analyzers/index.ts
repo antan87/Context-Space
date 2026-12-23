@@ -12,7 +12,7 @@ import {
   loadAnalysisCache,
   saveAnalysisCache,
   getRepoFingerprint,
-} from '../core/analysis-cache.js';
+} from './analysis-cache.js';
 import { detectTechStack } from './tech-stack.js';
 import { detectDependencies, detectProducedPackages, detectNuGetFeeds } from './detect-deps.js';
 import { detectPorts } from './detect-ports.js';

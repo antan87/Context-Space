@@ -20,7 +20,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import * as path from 'node:path';
 
-import { BRAND_CONFIG, resolveBrandHomeDir } from './brand-config.js';
+import { BRAND_CONFIG, resolveBrandHomeDir } from '../utils/brand-config.js';
 
 /** How a repository is identified in the store. */
 export interface RepoIdentity {

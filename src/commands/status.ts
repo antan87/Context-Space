@@ -12,8 +12,8 @@ import { getServiceStatus, loadRunningState } from '../orchestration/index.js';
 import { getWorkspaceStatusReport } from '../core/status.js';
 import { checkGenerationLock } from '../core/generation-lock.js';
 import { getLastVerificationReport } from '../core/workspace-state.js';
-import { BRAND_NAME } from '../core/constants.js';
-import { findSessions } from '../utils/session-finder.js';
+import { BRAND_NAME } from '../utils/constants.js';
+import { findSessions } from '../core/session-finder.js';
 
 /**
  * Shows status of running services for a workspace.

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import * as analysisCache from './analysis-cache.js';
+import * as analysisCache from '../analyzers/analysis-cache.js';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -17,9 +17,9 @@ import {
 } from './generation-lock.js';
 import { getStorageProvider, setActiveStorageProvider } from './adapters/registry.js';
 import type { StoragePort } from './ports/storage.js';
-import { saveSkill, saveWorkspaceSkillsConfig } from '../utils/skills-catalog.js';
+import { saveSkill, saveWorkspaceSkillsConfig } from '../resources/skills-catalog.js';
 
-import { PRIMARY_MANIFEST_FILE, PRIMARY_LOCK_FILE, PRIMARY_CONFIG_DIR_NAME, BRAND_NAME } from './constants.js';
+import { PRIMARY_MANIFEST_FILE, PRIMARY_LOCK_FILE, PRIMARY_CONFIG_DIR_NAME, BRAND_NAME } from '../utils/constants.js';
 
 describe('generation lock', () => {
   let workspacePath: string;

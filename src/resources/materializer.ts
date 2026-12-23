@@ -6,8 +6,8 @@ import { fileURLToPath } from 'node:url';
 import fse from 'fs-extra';
 
 import type { AIAssistant, CodexAgentItem, SkillItem } from '../types.js';
-import { acquireLock, createMutationQueue } from '../core/locks.js';
-import { parseSkillMarkdown, serializeSkillMarkdown } from '../utils/skills-catalog.js';
+import { acquireLock, createMutationQueue } from '../utils/locks.js';
+import { parseSkillMarkdown, serializeSkillMarkdown } from './skills-catalog.js';
 import { resolveResourcePath } from '../utils/resources.js';
 import { serializeCodexAgentToml } from './codex-agent.js';
 import { LIFECYCLE_SKILL_ID } from './selection.js';
@@ -26,7 +26,7 @@ import {
   assertPathIsNotLink,
   assertPathWithin,
   atomicWriteJson,
-} from './fs-safety.js';
+} from '../utils/fs-safety.js';
 import {
   HARNESSES,
   LOCAL_SKILLS_FOLDER,
@@ -35,7 +35,7 @@ import {
   workspaceSkillFolders,
   type WorkspaceSkillFolder,
 } from '../harnesses/registry.js';
-import { BRAND_NAME, RESOURCE_OWNERSHIP_NAME, PRIMARY_CONFIG_DIR_NAME, LEGACY_CONFIG_DIR_NAME, resolveWorkspaceConfigDir } from '../core/constants.js';
+import { BRAND_NAME, RESOURCE_OWNERSHIP_NAME, PRIMARY_CONFIG_DIR_NAME, LEGACY_CONFIG_DIR_NAME, resolveWorkspaceConfigDir } from '../utils/constants.js';
 
 const PRIMARY_LOCK_FILE = path.join(PRIMARY_CONFIG_DIR_NAME, 'resources.lock.json');
 const LEGACY_LOCK_FILE = path.join(LEGACY_CONFIG_DIR_NAME, 'resources.lock.json');

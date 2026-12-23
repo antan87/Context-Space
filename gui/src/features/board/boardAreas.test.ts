@@ -8,7 +8,6 @@ import {
   AREA_SIZE,
   OVERVIEW_FOLD,
   OVERVIEW_INSET,
-  areaBoardLayout,
   areaCardHeight,
   areaCounts,
   buildBoardAreas,
@@ -23,6 +22,7 @@ import {
   type BoardArea,
   type OverviewNode,
 } from './boardAreas.js';
+import { areaBoardLayout } from './boardRows.js';
 import { READABLE_ZOOM } from './boardRows.js';
 import { areaStory } from './areaStory.js';
 import type { BoardCard, BoardLink, BoardView } from './boardData.js';

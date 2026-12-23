@@ -34,13 +34,7 @@ import { BoardActionsContext, BoardReadingContext, firstControl, knowledgeTarget
 import { parseKnowledge } from '../knowledge/knowledgeEntries.js';
 import { knowledgeFileKey, useKnowledge } from '../knowledge/useKnowledge.js';
 import {
-  areaLayout,
-  areaPlace,
   isStepless,
-  areaRows,
-  areaRowIds,
-  areaView,
-  READABLE_ZOOM,
   buildBoardAreas,
   overviewEdges,
   OVERVIEW_INSET,
@@ -51,9 +45,9 @@ import {
   waitingText,
   type AreaCountKind,
   type BoardArea as AreaModel,
-  type LooseTab,
   type OverviewNode,
 } from './boardAreas.js';
+import { areaLayout, areaPlace, areaRows, areaRowIds, areaView, READABLE_ZOOM, type LooseTab } from './boardRows.js';
 import { addNoteChange, boardKey, deleteNoteChange, isBoardAreaId, updateNoteChange, useBoard, useChangeBoard, useWorkspaceFiles, workspaceFilesKey } from './boardData.js';
 import { isNoteConflict } from './noteConflict.js';
 import { questionsKey, useQuestions } from './questionsData.js';

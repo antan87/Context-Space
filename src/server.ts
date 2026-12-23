@@ -57,7 +57,7 @@ import {
   resolveWorkspaceChatLedger,
   readWorkspaceChatMessages,
   BRAND_NAME,
-} from './core/constants.js';
+} from './utils/constants.js';
 import { configPatchSchema } from './core/config-schema.js';
 import { toErrorMessage, getErrorCode } from './utils/errors.js';
 import { countRequest, installPerfCounters, resetPerfCounters, snapshotPerfCounters } from './core/perf-counters.js';
@@ -81,7 +81,9 @@ import {
   checkReposFreshness,
   fastForwardRepos,
 } from './utils/repo-freshness.js';
-import { assertSafeWorkspaceTarget, createWorkspace, listWorkspaces, loadFeatureConfig, saveFeatureConfig, loadWorkspaceManifest, deleteWorkspace, addRepoToWorkspace, isolateWorkspaceRepo } from './core/workspace.js';
+import { listWorkspaces, loadFeatureConfig, saveFeatureConfig, loadWorkspaceManifest } from './core/workspace.js';
+import { assertSafeWorkspaceTarget, createWorkspace, deleteWorkspace, addRepoToWorkspace } from './workspaces/create.js';
+import { isolateWorkspaceRepo } from './workspaces/isolate.js';
 import { loadWorkspaceState } from './core/workspace-state.js';
 import { acknowledgeInputRequests, latestInputRequest, type InputRequest } from './core/attention.js';
 import { answerChatQuestionsInPlan } from './core/plan-questions.js';
@@ -104,7 +106,7 @@ import {
   deleteOrganization,
 } from './core/domain-packs.js';
 
-import { detectAIAssistants } from './utils/detect-ai.js';
+import { detectAIAssistants } from './harnesses/detect-ai.js';
 import { harnessSummaries, isHarnessId } from './harnesses/registry.js';
 import { detectEditors } from './utils/detect-editors.js';
 import {
@@ -112,10 +114,10 @@ import {
   detectWorkspaceLaunchTargets,
   launchTargetIdForEditorCommand,
   launchWorkspaceTarget,
-} from './utils/workspace-launch.js';
-import { buildHarnessCliCommand, buildHarnessContinueCommand, launchWorkspaceTerminal, SUPPORTED_ASSISTANTS } from './utils/terminal-launch.js';
-import { resolveInstalledAgent, withCleanPathEnv } from './agent/cliAvailability.js';
-import { openInEditor } from './utils/open-editor.js';
+} from './harnesses/workspace-launch.js';
+import { buildHarnessCliCommand, buildHarnessContinueCommand, launchWorkspaceTerminal, SUPPORTED_ASSISTANTS } from './harnesses/terminal-launch.js';
+import { resolveInstalledAgent, withCleanPathEnv } from './harnesses/cliAvailability.js';
+import { openInEditor } from './harnesses/open-editor.js';
 import {
   canOpenCodexSessionInWorkspace,
   canTransferClaudeSessionInWorkspace,
@@ -124,20 +126,20 @@ import {
   isResumableSession,
   getSessionTranscript,
   SESSION_SOURCES,
-} from './utils/session-finder.js';
+} from './core/session-finder.js';
 import { isClaudeCliUsableForDesktopTransfer } from './agent/claude-desktop-availability.js';
-import { isValidSessionId, isValidSessionUuid } from './agent/session.js';
+import { isValidSessionId, isValidSessionUuid } from './harnesses/session.js';
 import { getRepoStatus, getWorkspaceRepoPaths } from './utils/multi-git.js';
-import { syncWorkspace } from './core/sync.js';
+import { syncWorkspace } from './workspaces/sync.js';
 import { commitWorkspace, pushWorkspace } from './core/commit.js';
 import { finishWorkspace } from './core/finish.js';
-import { IsolationConflictError, planRepoIsolation } from './core/isolate.js';
+import { IsolationConflictError, planRepoIsolation } from './workspaces/isolate.js';
 import { ReferenceRepoError, describeEditBoundaries, referenceRepoMessage } from './core/edit-policy.js';
 import { ArchivedWorkspaceError, assertWorkspaceActive } from './core/archive-guard.js';
-import { archiveWorkspace, unarchiveWorkspace } from './core/archive.js';
+import { archiveWorkspace, unarchiveWorkspace } from './workspaces/archive.js';
 import { evaluateProgression } from './core/progression-policy.js';
 import { getWorkspaceStatusReport } from './core/status.js';
-import { refreshWorkspace, upgradeWorkspaceToRunningVersion } from './core/refresh.js';
+import { refreshWorkspace, upgradeWorkspaceToRunningVersion } from './workspaces/refresh.js';
 import { checkGenerationLock } from './core/generation-lock.js';
 import { writeWorkspaceFile } from './core/storage.js';
 import { drainDbWrites } from './core/workspace-db-write.js';
@@ -157,7 +159,7 @@ import {
   runJob,
   setScheduleEnabled,
   startScheduler,
-} from './core/scheduler.js';
+} from './workspaces/scheduler.js';
 import {
   detectAllServices,
   suggestProcfiles,
@@ -175,9 +177,9 @@ import {
   readPm2List,
   type Pm2Process,
 } from './orchestration/index.js';
-import { checkForUpdates, getToolsStatus } from './utils/update-check.js';
+import { checkForUpdates, getToolsStatus } from './core/update-check.js';
 import { getCurrentVersion } from './utils/version.js';
-import { installDesktop } from './commands/desktop.js';
+import { installDesktop } from './core/desktop-install.js';
 import { getWorkflowTemplates, saveWorkflowTemplate, deleteWorkflowTemplate } from './utils/workflows.js';
 import {
 
@@ -194,8 +196,8 @@ import {
   listInstalledSkillIds,
   SkillImportError,
   WorkspaceResourceRevisionError,
-} from './utils/skills-catalog.js';
-import { listQuarantinedHarnessSkills, quarantineHarnessSkill, restoreHarnessSkill } from './utils/harness-skill-quarantine.js';
+} from './resources/skills-catalog.js';
+import { listQuarantinedHarnessSkills, quarantineHarnessSkill, restoreHarnessSkill } from './resources/harness-skill-quarantine.js';
 import { revealFolder } from './utils/reveal-folder.js';
 import {
   deleteAgent,
@@ -2840,7 +2842,7 @@ app.put('/api/workspace/:id/knowledge', async (c) => {
 
     const feature = await loadFeatureConfig(workspacePath);
     const featureId = feature?.id ?? path.basename(workspacePath);
-    const { PRIMARY_KNOWLEDGE_FILE, LEGACY_KNOWLEDGE_FILE } = await import('./core/constants.js');
+    const { PRIMARY_KNOWLEDGE_FILE, LEGACY_KNOWLEDGE_FILE } = await import('./utils/constants.js');
     const { workspaceFileExists } = await import('./core/storage.js');
     const filename = (await workspaceFileExists(workspacePath, featureId, PRIMARY_KNOWLEDGE_FILE))
       ? PRIMARY_KNOWLEDGE_FILE
@@ -3212,7 +3214,7 @@ app.get('/api/workspace/:id/migration-status', async (c) => {
     const id = c.req.param('id');
     const config = await loadConfig();
     const workspacePath = resolveWorkspacePath(config.workspacesDir, id);
-    const { isLegacyWorkspace } = await import('./core/migrate.js');
+    const { isLegacyWorkspace } = await import('./workspaces/migrate.js');
     const isLegacy = await isLegacyWorkspace(workspacePath);
     return c.json({ isLegacy });
   } catch (error) {
@@ -3226,7 +3228,7 @@ app.post('/api/workspace/:id/migrate', async (c) => {
     const id = c.req.param('id');
     const config = await loadConfig();
     const workspacePath = resolveWorkspacePath(config.workspacesDir, id);
-    const { migrateWorkspace } = await import('./core/migrate.js');
+    const { migrateWorkspace } = await import('./workspaces/migrate.js');
     const report = await migrateWorkspace(workspacePath, { dryRun: false, refresh: true });
     return c.json(report);
   } catch (error) {
@@ -3998,7 +4000,7 @@ app.get('/api/skills', async (c) => {
       wsPath = (await resolveExactWorkspaceById(config.workspacesDir, wsParam)) || undefined;
       if (!wsPath) return c.json({ error: 'Workspace not found.' }, 404);
     }
-    const diagnostics: import('./utils/skills-catalog.js').SkillDiagnostic[] = [];
+    const diagnostics: import('./resources/skills-catalog.js').SkillDiagnostic[] = [];
     const skills = await getAllSkills(wsPath, diagnostics);
     return c.json({ skills, diagnostics });
   } catch (error) {

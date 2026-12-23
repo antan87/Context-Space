@@ -17,7 +17,7 @@ import {
   writeRootDocument,
 } from './root-documents.js';
 import { SWITCH_FILE, WorkspaceMovedError } from './workspace-db-switch.js';
-import * as fsSafety from '../resources/fs-safety.js';
+import * as fsSafety from '../utils/fs-safety.js';
 
 let root: string;
 beforeEach(async () => { root = await fs.mkdtemp(path.join(os.tmpdir(), 'root-docs-')); });

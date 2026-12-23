@@ -3,11 +3,11 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { refreshCommand } from './refresh.js';
-import { refreshWorkspace } from '../core/refresh.js';
+import { refreshWorkspace } from '../workspaces/refresh.js';
 import { loadFeatureConfig } from '../core/workspace.js';
 import { reconcileWorkspaceResources } from '../resources/materializer.js';
 
-vi.mock('../core/refresh.js', () => ({ refreshWorkspace: vi.fn() }));
+vi.mock('../workspaces/refresh.js', () => ({ refreshWorkspace: vi.fn() }));
 vi.mock('../core/workspace.js', () => ({ loadFeatureConfig: vi.fn() }));
 
 describe('refresh command exit status', () => {

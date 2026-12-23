@@ -19,7 +19,7 @@
 
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import { acquireLock } from './locks.js';
+import { acquireLock } from '../utils/locks.js';
 import { WorkspaceMovedError, movedMessage, readSwitch } from './workspace-db-switch.js';
 import { readAppDb, storeOf } from './workspace-db-app.js';
 import { runDbWrite } from './workspace-db-write.js';
@@ -28,7 +28,7 @@ import { PLAN_FILE } from './plan-file.js';
 import { CHANGES_KEPT, readPlanChanges, readPlanFile, type PlanFileChange } from './plan-file-store.js';
 import { describeKnowledgeEntry, knowledgeEntryId, parseKnowledgeEntries, readWorkspaceKnowledge, type KnowledgeEntryType } from './knowledge.js';
 import { listRootDocuments } from './root-documents.js';
-import { assertNoLinkedPathComponents, atomicWriteFile } from '../resources/fs-safety.js';
+import { assertNoLinkedPathComponents, atomicWriteFile } from '../utils/fs-safety.js';
 import { getIsolatedRepo } from '../utils/feature.js';
 import { detectDefaultBranch, isGitRepo } from '../utils/git.js';
 import { askGit as git, askGitState, gitStateFingerprint } from '../utils/git-state.js';

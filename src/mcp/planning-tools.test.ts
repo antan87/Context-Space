@@ -5,7 +5,7 @@ import * as path from 'node:path';
 import { enabledTools, findTool, type ToolContext } from './tools.js';
 import { planningTools } from './planning-tools.js';
 
-vi.mock('../core/refresh.js', () => ({
+vi.mock('../workspaces/refresh.js', () => ({
   refreshWorkspace: vi.fn().mockResolvedValue({ workspacePath: '/tmp/test', analyzedRepos: [], reusedRepos: [], refreshedHandoff: false }),
 }));
 import { getWorkContext } from '../core/work-guidance.js';

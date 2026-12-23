@@ -3,7 +3,7 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { Hono } from 'hono';
-import * as fsSafety from '../resources/fs-safety.js';
+import * as fsSafety from '../utils/fs-safety.js';
 import { registerWorkGuidanceRoutes } from '../http/work-guidance-routes.js';
 import { SWITCH_FILE } from './workspace-db-switch.js';
 import { createRootFolder } from './root-documents.js';

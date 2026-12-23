@@ -10,7 +10,7 @@ import { storeOf } from '../core/workspace-db-app.js';
 import { readPlanTextReadOnly } from '../core/plan-file-store.js';
 import { boardActorName } from '../core/board.js';
 import { normalizeMcpArtifactActor } from '../core/artifact-authors.js';
-import { refreshPlanningContext } from '../core/planning-refresh.js';
+import { refreshPlanningContext } from '../workspaces/planning-refresh.js';
 
 /** Publish and validate the same input contract used by the core mutations. */
 function planningTool<T extends z.ZodObject>(

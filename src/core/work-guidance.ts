@@ -3,11 +3,11 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { acquireLock, createMutationQueue } from './locks.js';
+import { acquireLock, createMutationQueue } from '../utils/locks.js';
 import { loadConfig } from './config.js';
 import { loadFeatureConfig, listWorkspaces } from './workspace.js';
 import { deleteWorkspaceFile, readWorkspaceFile, writeWorkspaceFile, resolveWorkspaceFileUrl, workspaceFileExists } from './storage.js';
-import { assertNoLinkedPathComponents } from '../resources/fs-safety.js';
+import { assertNoLinkedPathComponents } from '../utils/fs-safety.js';
 import { loadWorkspaceState } from './workspace-state.js';
 import { planStoreExists } from './plan.js';
 import {

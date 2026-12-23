@@ -3,6 +3,7 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import * as workspace from './workspace.js';
+import * as workspaceMaker from '../workspaces/create.js';
 import * as config from './config.js';
 import { LocalStorageAdapter } from './adapters/local-storage.js';
 import { setActiveStorageProvider } from './adapters/registry.js';
@@ -44,10 +45,10 @@ describe('source documents and assignments', () => {
     vi.spyOn(config, 'loadConfig').mockResolvedValue({ workspacesDir: root } as any);
     vi.spyOn(workspace, 'listWorkspaces').mockResolvedValue([]);
     const guidance = await addWorkDocument(root, 0, { ...source(), scope: { project: true } });
-    await expect(workspace.deleteWorkspace(root)).rejects.toThrow('owns active project documents');
+    await expect(workspaceMaker.deleteWorkspace(root)).rejects.toThrow('owns active project documents');
     expect((await readWorkDocument(root, guidance.documents[0].id)).content).toBe(source().content);
     await updateWorkDocument(root, guidance.documents[0].id, guidance.revision, { ...guidance.documents[0], status: 'superseded' });
-    await workspace.deleteWorkspace(root);
+    await workspaceMaker.deleteWorkspace(root);
     await expect(fs.stat(root)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 

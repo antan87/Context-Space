@@ -13,12 +13,12 @@ import * as path from 'node:path';
 import { execa } from 'execa';
 import { CORE_SCHEMA, load as yamlLoad } from 'js-yaml';
 import { z } from 'zod';
-import { assertFileHandleMatchesPath, assertNoLinkedPathComponents, atomicWriteFile, readFileHandleAtMost } from '../resources/fs-safety.js';
-import { getClaudeProjectFolderName } from '../utils/session-finder.js';
+import { assertFileHandleMatchesPath, assertNoLinkedPathComponents, atomicWriteFile, readFileHandleAtMost } from '../utils/fs-safety.js';
+import { getClaudeProjectFolderName } from './session-finder.js';
 import { parsePorcelainZ } from '../utils/multi-git.js';
 import { assertWorkspaceActive } from './archive-guard.js';
 import { ensureContextSpaceGitignoreEntries } from './contextspace-gitignore.js';
-import { acquireLock } from './locks.js';
+import { acquireLock } from '../utils/locks.js';
 import { loadFeatureConfig } from './workspace.js';
 
 export const ARTIFACT_AUTHORS_CAP = 2000;

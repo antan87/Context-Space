@@ -13,7 +13,7 @@ import { parseKnowledgeEntries, readWorkspaceKnowledge } from './knowledge.js';
 import { planningNotesAreAuthored } from './planning-notes.js';
 import { readPlanIfExists } from './plan.js';
 import { getWorkspaceRemote, type WorkspaceRemote } from './workspace-git.js';
-import { CLI_NAME } from './constants.js';
+import { CLI_NAME } from '../utils/constants.js';
 
 export interface WorkspaceBackupStatus {
   remote: WorkspaceRemote;

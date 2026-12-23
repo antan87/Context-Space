@@ -52,7 +52,7 @@ vi.mock('../core/projects.js', () => ({
   slugifyProjectName: (s: string) => s.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''),
 }));
 vi.mock('../core/scanner.js', () => ({ scanForRepos: async () => created.scannedRepos }));
-vi.mock('../utils/repo-resolver.js', () => ({
+vi.mock('../core/repo-resolver.js', () => ({
   resolveRepoSpec: async (spec: string) => {
     if (created.resolveSpecImpl) return created.resolveSpecImpl(spec);
     return { path: path.join(path.resolve('/dev'), spec) };
@@ -74,7 +74,13 @@ vi.mock('../utils/repo-resolver.js', () => ({
   },
   validateAndDedupeRepoPaths: async (paths: string[]) => paths.map((p) => path.resolve(p)),
 }));
-vi.mock('../core/workspace.js', () => {
+vi.mock('../core/workspace.js', () => ({
+  resolveRepoInfos: async (paths: string[]) =>
+    created.resolvedRepos.length > 0
+      ? created.resolvedRepos
+      : paths.map((p) => ({ name: path.basename(p) || 'repo', path: p, defaultBranch: 'main' })),
+}));
+vi.mock('../workspaces/create.js', () => {
   class WorkspaceTargetConflictError extends Error {
     constructor(message: string) {
       super(message);
@@ -84,10 +90,6 @@ vi.mock('../core/workspace.js', () => {
   return {
     WorkspaceTargetConflictError,
     assertSafeWorkspaceTarget: async (_root: string, target: string) => path.resolve(target),
-    resolveRepoInfos: async (paths: string[]) =>
-      created.resolvedRepos.length > 0
-        ? created.resolvedRepos
-        : paths.map((p) => ({ name: path.basename(p) || 'repo', path: p, defaultBranch: 'main' })),
     createWorkspace: async (f: Feature, r: RepoSelection[], _p: unknown, options?: { onNote?: (n: string) => void }) => {
       if (created.createWorkspaceError) throw created.createWorkspaceError;
       created.createdFeatures.push(f);
@@ -97,7 +99,7 @@ vi.mock('../core/workspace.js', () => {
     },
   };
 });
-vi.mock('../utils/prompts.js', () => ({
+vi.mock('./prompts.js', () => ({
   promptSelectRepos: async () => { created.promptsCalled.push('promptSelectRepos'); return created.selectedReposPrompt; },
   promptSelectEditor: async () => { created.promptsCalled.push('promptSelectEditor'); return null; },
   promptBranchName: async () => { created.promptsCalled.push('promptBranchName'); return 'b'; },
@@ -111,7 +113,7 @@ vi.mock('../utils/prompts.js', () => ({
 }));
 vi.mock('../generators/index.js', () => ({ generateContextFiles: async () => undefined }));
 vi.mock('../analyzers/index.js', () => ({ analyzeAllRepos: async () => new Map() }));
-vi.mock('../utils/detect-ai.js', () => ({
+vi.mock('../harnesses/detect-ai.js', () => ({
   detectAIAssistants: async () => {
     created.detectAiCalls += 1;
     return created.detectedAI;
@@ -121,7 +123,7 @@ vi.mock('../utils/detect-editors.js', () => ({ detectEditors: async () => [] }))
 vi.mock('../utils/repo-freshness.js', () => ({ checkReposFreshness: async () => created.freshness, fastForwardRepos: async () => [] }));
 vi.mock('../utils/workflows.js', () => ({ getWorkflowTemplates: async () => created.templates, saveWorkflowTemplate: async () => ({}) }));
 vi.mock('./backup-offer.js', () => ({ offerBackupRemote: async () => undefined }));
-vi.mock('../utils/skills-catalog.js', () => ({
+vi.mock('../resources/skills-catalog.js', () => ({
   getAllSkills: async () => created.skills,
   saveWorkspaceSkillsConfig: async (_ws: string, config: unknown) => {
     if (created.saveSkillsError) throw created.saveSkillsError;
@@ -339,7 +341,7 @@ describe('ctxspace create', () => {
     });
 
     it('omits the rollback message when creation fails on a pre-claim target conflict', async () => {
-      const { WorkspaceTargetConflictError } = await import('../core/workspace.js');
+      const { WorkspaceTargetConflictError } = await import('../workspaces/create.js');
       created.createWorkspaceError = new WorkspaceTargetConflictError('Workspace directory already exists and is not empty');
       const lines: string[] = [];
       vi.spyOn(console, 'log').mockImplementation((...a: unknown[]) => { lines.push(a.join(' ')); });

@@ -2,9 +2,9 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import type { StoragePort, StorageAdapterMeta } from '../ports/storage.js';
-import { atomicWriteFile, atomicWriteJson } from '../../resources/fs-safety.js';
-import { resolveWorkspaceConfigDir } from '../constants.js';
-import { acquireLock } from '../locks.js';
+import { atomicWriteFile, atomicWriteJson } from '../../utils/fs-safety.js';
+import { resolveWorkspaceConfigDir } from '../../utils/constants.js';
+import { acquireLock } from '../../utils/locks.js';
 import {
   holdsStoreLock,
   mergeKnowledge,

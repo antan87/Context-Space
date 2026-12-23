@@ -2,7 +2,7 @@
 import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import { assertNoLinkedPathComponents, syncDirectory, writeFileSynced } from '../resources/fs-safety.js';
+import { assertNoLinkedPathComponents, syncDirectory, writeFileSynced } from '../utils/fs-safety.js';
 import { getMeta, getRevision, readImportRecord, readWithRetry, setMeta, withSnapshot, type WorkspaceDb } from './workspace-db/index.js';
 import { applyDraftMerge, buildDraftMerge, liveExportText, matchesPulledPlan } from './workspace-db/draft-merge.js';
 import {

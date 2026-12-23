@@ -3,9 +3,9 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
 import { saveAgent, getAllAgents } from '../resources/agents-catalog.js';
-import { assertFileHandleMatchesPath, assertNoLinkedPathComponents, assertPathWithin, atomicWriteJson, readFileHandleAtMost } from '../resources/fs-safety.js';
+import { assertFileHandleMatchesPath, assertNoLinkedPathComponents, assertPathWithin, atomicWriteJson, readFileHandleAtMost } from '../utils/fs-safety.js';
 import { isSkillLicenseOrNoticeName } from '../resources/skill-package.js';
-import { getAllSkills, getNexusFlowHome, getUserSkillsDir, saveSkill } from '../utils/skills-catalog.js';
+import { getAllSkills, getNexusFlowHome, getUserSkillsDir, saveSkill } from '../resources/skills-catalog.js';
 import { getCurrentVersion } from '../utils/version.js';
 import { getWorkflowTemplates, saveWorkflowTemplate } from '../utils/workflows.js';
 import {

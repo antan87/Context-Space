@@ -12,8 +12,8 @@ import {
 import type { WorkspaceState, WorkspaceVerificationReport } from '../types.js';
 
 vi.mock('node:fs/promises');
-vi.mock('./locks.js', async (importOriginal) => ({
-  ...await importOriginal<typeof import('./locks.js')>(),
+vi.mock('../utils/locks.js', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../utils/locks.js')>(),
   acquireLock: vi.fn(async () => async () => {}),
 }));
 

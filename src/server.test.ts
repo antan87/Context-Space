@@ -8,25 +8,27 @@ import * as path from 'node:path';
 
 import { execa } from 'execa';
 import { app, archiveRefusedAction, canOfferClaudeDesktopTransfer } from './server.js';
-import * as archive from './core/archive.js';
+import * as archive from './workspaces/archive.js';
 import * as workspace from './core/workspace.js';
+import * as workspaceMaker from './workspaces/create.js';
+import * as isolation from './workspaces/isolate.js';
 import * as config from './core/config.js';
-import * as desktop from './commands/desktop.js';
+import * as desktop from './core/desktop-install.js';
 import * as configPaths from './core/config-paths.js';
 import * as analyzers from './analyzers/index.js';
 import * as generators from './generators/index.js';
 import * as workflows from './utils/workflows.js';
-import * as skillsCatalog from './utils/skills-catalog.js';
+import * as skillsCatalog from './resources/skills-catalog.js';
 import * as agentsCatalog from './resources/agents-catalog.js';
 import * as resourceService from './resources/service.js';
-import * as detectAi from './utils/detect-ai.js';
+import * as detectAi from './harnesses/detect-ai.js';
 import { clearCustomDomainRegistrations, registerSampleDomainPacks } from './core/domain-packs.js';
 import { HARNESSES } from './harnesses/registry.js';
 
 import * as newRepo from './core/new-repo.js';
 import * as gitUtils from './utils/git.js';
 import * as orchestration from './orchestration/index.js';
-import * as sessionFinder from './utils/session-finder.js';
+import * as sessionFinder from './core/session-finder.js';
 import * as claudeDesktopAvailability from './agent/claude-desktop-availability.js';
 import { workroomManager } from './workrooms/manager.js';
 import { clearEditorDetectionCache } from './utils/detect-editors.js';
@@ -35,7 +37,9 @@ import { clearEditorDetectionCache } from './utils/detect-editors.js';
 vi.mock('node:fs/promises');
 vi.mock('execa');
 vi.mock('./core/workspace.js');
-vi.mock('./core/archive.js');
+vi.mock('./workspaces/create.js');
+vi.mock('./workspaces/isolate.js');
+vi.mock('./workspaces/archive.js');
 vi.mock('./core/config.js');
 vi.mock('./core/config-paths.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./core/config-paths.js')>()),
@@ -52,11 +56,11 @@ vi.mock('./core/domain-packs.js', async (importOriginal) => {
   };
 });
 vi.mock('./utils/system-scanner.js');
-vi.mock('./utils/update-check.js');
+vi.mock('./core/update-check.js');
 vi.mock('./analyzers/index.js');
 vi.mock('./generators/index.js');
 vi.mock('./utils/workflows.js');
-vi.mock('./utils/skills-catalog.js');
+vi.mock('./resources/skills-catalog.js');
 vi.mock('./resources/agents-catalog.js');
 vi.mock('./resources/service.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./resources/service.js')>();
@@ -67,11 +71,11 @@ vi.mock('./resources/service.js', async (importOriginal) => {
     previewResourceSelections: vi.fn(actual.previewResourceSelections),
   };
 });
-vi.mock('./utils/detect-ai.js', () => ({
+vi.mock('./harnesses/detect-ai.js', () => ({
   detectAIAssistants: vi.fn().mockResolvedValue([])
 }));
-vi.mock('./utils/terminal-launch.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./utils/terminal-launch.js')>();
+vi.mock('./harnesses/terminal-launch.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./harnesses/terminal-launch.js')>();
   return {
     ...actual,
     launchWorkspaceTerminal: vi.fn().mockResolvedValue({
@@ -1677,7 +1681,7 @@ describe('Server API Endpoints Unit Tests', () => {
     beforeEach(() => {
       vi.spyOn(gitUtils, 'assertGitRepoRoot').mockImplementation(async (p) => path.resolve(p));
       vi.spyOn(gitUtils, 'detectDefaultBranch').mockResolvedValue('main');
-      vi.spyOn(workspace, 'assertSafeWorkspaceTarget').mockImplementation(async (_root, target) => path.resolve(target));
+      vi.spyOn(workspaceMaker, 'assertSafeWorkspaceTarget').mockImplementation(async (_root, target) => path.resolve(target));
     });
 
     it('should complete workspace creation successfully', async () => {
@@ -1687,7 +1691,7 @@ describe('Server API Endpoints Unit Tests', () => {
         storageProvider: 'local'
       } as any);
 
-      vi.spyOn(workspace, 'createWorkspace').mockResolvedValue('/mock/workspaces/test-ws-creation-no-pack');
+      vi.spyOn(workspaceMaker, 'createWorkspace').mockResolvedValue('/mock/workspaces/test-ws-creation-no-pack');
       vi.spyOn(analyzers, 'analyzeAllRepos').mockResolvedValue(new Map());
       vi.spyOn(generators, 'generateContextFiles').mockResolvedValue(undefined);
 
@@ -1712,8 +1716,8 @@ describe('Server API Endpoints Unit Tests', () => {
       // Wait a brief tick for the background job to execute
       await new Promise((resolve) => setTimeout(resolve, 50));
 
-      expect(vi.mocked(workspace.createWorkspace).mock.calls[0][0].flowType).toBe('epic');
-      expect(vi.mocked(workspace.createWorkspace).mock.calls[0][0].name).toBe('Readable workspace title');
+      expect(vi.mocked(workspaceMaker.createWorkspace).mock.calls[0][0].flowType).toBe('epic');
+      expect(vi.mocked(workspaceMaker.createWorkspace).mock.calls[0][0].name).toBe('Readable workspace title');
       expect(analyzers.analyzeAllRepos).toHaveBeenCalled();
       expect(generators.generateContextFiles).toHaveBeenCalled();
 
@@ -1727,7 +1731,7 @@ describe('Server API Endpoints Unit Tests', () => {
 
     it('carries the note about a workspace that stays on files into the job message', async () => {
       vi.spyOn(config, 'loadConfig').mockResolvedValue({ devDir: '/mock', workspacesDir: '/mock/workspaces', storageProvider: 'local' } as any);
-      vi.spyOn(workspace, 'createWorkspace').mockImplementation(async (f, _r, _p, options) => {
+      vi.spyOn(workspaceMaker, 'createWorkspace').mockImplementation(async (f, _r, _p, options) => {
         options?.onNote?.('This new workspace stays on files: NOTE-FROM-MOVE. Run `ctxspace plan migrate` to move it later.');
         return f.workspacePath;
       });
@@ -1751,7 +1755,7 @@ describe('Server API Endpoints Unit Tests', () => {
         storageProvider: 'local'
       } as any);
 
-      vi.spyOn(workspace, 'createWorkspace').mockResolvedValue('/mock/workspaces/skills-ws');
+      vi.spyOn(workspaceMaker, 'createWorkspace').mockResolvedValue('/mock/workspaces/skills-ws');
       vi.spyOn(analyzers, 'analyzeAllRepos').mockResolvedValue(new Map());
       vi.spyOn(generators, 'generateContextFiles').mockResolvedValue(undefined);
       vi.spyOn(skillsCatalog, 'saveWorkspaceSkillsConfig').mockResolvedValue(undefined as any);
@@ -1793,7 +1797,7 @@ describe('Server API Endpoints Unit Tests', () => {
         storageProvider: 'local'
       } as any);
 
-      vi.spyOn(workspace, 'createWorkspace').mockResolvedValue('/mock/workspaces/categories-ws');
+      vi.spyOn(workspaceMaker, 'createWorkspace').mockResolvedValue('/mock/workspaces/categories-ws');
       vi.spyOn(analyzers, 'analyzeAllRepos').mockResolvedValue(new Map());
       vi.spyOn(generators, 'generateContextFiles').mockResolvedValue(undefined);
       vi.spyOn(skillsCatalog, 'saveWorkspaceSkillsConfig').mockResolvedValue(undefined as any);
@@ -1828,7 +1832,7 @@ describe('Server API Endpoints Unit Tests', () => {
         storageProvider: 'local'
       } as any);
 
-      vi.spyOn(workspace, 'createWorkspace').mockResolvedValue('/mock/workspaces/no-desc-ws');
+      vi.spyOn(workspaceMaker, 'createWorkspace').mockResolvedValue('/mock/workspaces/no-desc-ws');
       vi.spyOn(analyzers, 'analyzeAllRepos').mockResolvedValue(new Map());
       vi.spyOn(generators, 'generateContextFiles').mockResolvedValue(undefined);
 
@@ -1849,8 +1853,8 @@ describe('Server API Endpoints Unit Tests', () => {
 
       await new Promise((resolve) => setTimeout(resolve, 50));
 
-      expect(vi.mocked(workspace.createWorkspace).mock.calls[0][0].name).toBe('Fast workspace');
-      expect(vi.mocked(workspace.createWorkspace).mock.calls[0][0].description).toBe('');
+      expect(vi.mocked(workspaceMaker.createWorkspace).mock.calls[0][0].name).toBe('Fast workspace');
+      expect(vi.mocked(workspaceMaker.createWorkspace).mock.calls[0][0].description).toBe('');
     });
 
     it('rejects workspace creation when repo path escapes devDir', async () => {
@@ -1915,7 +1919,7 @@ describe('Server API Endpoints Unit Tests', () => {
         workspacesDir: '/mock/workspaces',
         storageProvider: 'local'
       } as any);
-      vi.spyOn(workspace, 'createWorkspace').mockResolvedValue('/mock/workspaces/my-quick-fix');
+      vi.spyOn(workspaceMaker, 'createWorkspace').mockResolvedValue('/mock/workspaces/my-quick-fix');
       vi.spyOn(analyzers, 'analyzeAllRepos').mockResolvedValue(new Map());
       vi.spyOn(generators, 'generateContextFiles').mockResolvedValue(undefined);
 
@@ -1939,7 +1943,7 @@ describe('Server API Endpoints Unit Tests', () => {
 
       await new Promise((resolve) => setTimeout(resolve, 50));
 
-      const feature = vi.mocked(workspace.createWorkspace).mock.calls[0][0];
+      const feature = vi.mocked(workspaceMaker.createWorkspace).mock.calls[0][0];
       expect(feature.mode).toBe('in-place');
       expect(feature.id).toBe('my-quick-fix');
       expect(feature.projectId).toBe('billing');
@@ -1964,7 +1968,7 @@ describe('Server API Endpoints Unit Tests', () => {
         workspacesDir: '/mock/workspaces',
         storageProvider: 'local',
       } as any);
-      vi.spyOn(workspace, 'createWorkspace').mockResolvedValue('/mock/workspaces/repoless-notes');
+      vi.spyOn(workspaceMaker, 'createWorkspace').mockResolvedValue('/mock/workspaces/repoless-notes');
       vi.spyOn(analyzers, 'analyzeAllRepos').mockResolvedValue(new Map());
       vi.spyOn(generators, 'generateContextFiles').mockResolvedValue(undefined);
 
@@ -1985,7 +1989,7 @@ describe('Server API Endpoints Unit Tests', () => {
 
       await new Promise((resolve) => setTimeout(resolve, 50));
 
-      const feature = vi.mocked(workspace.createWorkspace).mock.calls[0][0];
+      const feature = vi.mocked(workspaceMaker.createWorkspace).mock.calls[0][0];
       expect(feature.repos).toEqual([]);
       expect(feature.originalRepos).toEqual([]);
       expect(feature.assistants.length).toBeGreaterThan(0);
@@ -2079,7 +2083,7 @@ describe('Server API Endpoints Unit Tests', () => {
         workspacesDir: '/mock/workspaces',
         storageProvider: 'local',
       } as any);
-      vi.spyOn(workspace, 'createWorkspace').mockResolvedValue('/mock/workspaces/skills-fail-ws');
+      vi.spyOn(workspaceMaker, 'createWorkspace').mockResolvedValue('/mock/workspaces/skills-fail-ws');
       vi.spyOn(skillsCatalog, 'saveWorkspaceSkillsConfig').mockRejectedValueOnce(new Error('disk full'));
 
       const response = await app.request('/api/workspace', {
@@ -2107,7 +2111,7 @@ describe('Server API Endpoints Unit Tests', () => {
         workspacesDir: '/mock/workspaces',
         storageProvider: 'local',
       } as any);
-      vi.spyOn(workspace, 'createWorkspace').mockImplementation(async (f) => f.workspacePath);
+      vi.spyOn(workspaceMaker, 'createWorkspace').mockImplementation(async (f) => f.workspacePath);
       vi.spyOn(analyzers, 'analyzeAllRepos').mockResolvedValue(new Map());
       vi.spyOn(generators, 'generateContextFiles').mockResolvedValue(undefined);
 
@@ -2133,7 +2137,7 @@ describe('Server API Endpoints Unit Tests', () => {
         workspacesDir: '/mock/workspaces',
         storageProvider: 'local',
       } as any);
-      const deleteSpy = vi.spyOn(workspace, 'deleteWorkspace').mockResolvedValue(undefined);
+      const deleteSpy = vi.spyOn(workspaceMaker, 'deleteWorkspace').mockResolvedValue(undefined);
 
       const res = await app.request(`/api/workspace/${encodeURIComponent('feat%2Ffoo')}`, { method: 'DELETE' });
       expect(res.status).toBe(200);
@@ -2148,7 +2152,7 @@ describe('Server API Endpoints Unit Tests', () => {
       const workspacePath = path.resolve('/mock/workspaces', 'reports');
       const manifest = { branchName: 'reports', workspacePath, createdAt: '2026-10-01T00:00:00Z' };
       vi.spyOn(workspace, 'loadWorkspaceManifest').mockResolvedValue(manifest as any);
-      const remove = vi.spyOn(workspace, 'deleteWorkspace')
+      const remove = vi.spyOn(workspaceMaker, 'deleteWorkspace')
         .mockRejectedValueOnce(new Error('Cannot delete this workspace'))
         .mockResolvedValueOnce(undefined);
 
@@ -2166,7 +2170,7 @@ describe('Server API Endpoints Unit Tests', () => {
         workspacesDir: '/mock/workspaces',
         storageProvider: 'local',
       } as any);
-      const addSpy = vi.spyOn(workspace, 'addRepoToWorkspace').mockResolvedValue(undefined);
+      const addSpy = vi.spyOn(workspaceMaker, 'addRepoToWorkspace').mockResolvedValue(undefined);
 
       // Symlink under devDir resolving outside devDir must be rejected with 400 before addRepoToWorkspace
       vi.spyOn(gitUtils, 'assertGitRepoRoot').mockResolvedValueOnce(path.resolve('/outside/secret'));
@@ -2205,7 +2209,7 @@ describe('Server API Endpoints Unit Tests', () => {
         workspacesDir: '/mock/workspaces',
         storageProvider: 'local',
       } as any);
-      vi.spyOn(workspace, 'createWorkspace').mockResolvedValue(path.resolve('/mock/workspaces', 'exclude-only'));
+      vi.spyOn(workspaceMaker, 'createWorkspace').mockResolvedValue(path.resolve('/mock/workspaces', 'exclude-only'));
       const saveSkillsSpy = vi.spyOn(skillsCatalog, 'saveWorkspaceSkillsConfig').mockResolvedValue({
         enabledSkills: [],
         enabledAgents: [],
@@ -2271,7 +2275,7 @@ describe('Server API Endpoints Unit Tests', () => {
         workspacesDir: '/mock/workspaces',
         storageProvider: 'local',
       } as any);
-      vi.spyOn(workspace, 'createWorkspace').mockResolvedValue(path.resolve('/mock/workspaces', 'workspace-fallback'));
+      vi.spyOn(workspaceMaker, 'createWorkspace').mockResolvedValue(path.resolve('/mock/workspaces', 'workspace-fallback'));
       vi.spyOn(analyzers, 'analyzeAllRepos').mockResolvedValue(new Map());
       vi.spyOn(generators, 'generateContextFiles').mockResolvedValue(undefined);
 
@@ -2291,7 +2295,7 @@ describe('Server API Endpoints Unit Tests', () => {
       const data = await response.json();
       expect(data.jobId).toMatch(/^workspace-[a-f0-9]{8}$/);
       await new Promise((resolve) => setTimeout(resolve, 50));
-      const feature = vi.mocked(workspace.createWorkspace).mock.calls[0][0];
+      const feature = vi.mocked(workspaceMaker.createWorkspace).mock.calls[0][0];
       expect(feature.name).toBe('請整理付款流程');
       expect(feature.id).toBe(data.jobId);
     });
@@ -2333,7 +2337,7 @@ describe('Server API Endpoints Unit Tests', () => {
       const held = new Promise<string>((resolve) => {
         releaseFirst = () => resolve(path.resolve('/mock/workspaces', 'collision-check'));
       });
-      vi.spyOn(workspace, 'createWorkspace').mockReturnValueOnce(held);
+      vi.spyOn(workspaceMaker, 'createWorkspace').mockReturnValueOnce(held);
       vi.spyOn(analyzers, 'analyzeAllRepos').mockResolvedValue(new Map());
       vi.spyOn(generators, 'generateContextFiles').mockResolvedValue(undefined);
 
@@ -2565,7 +2569,7 @@ describe('Server API Endpoints Unit Tests', () => {
           scanDepth: 2,
         });
 
-        vi.mocked(workspace.isolateWorkspaceRepo).mockResolvedValue({
+        vi.mocked(isolation.isolateWorkspaceRepo).mockResolvedValue({
           repoName: 'my-repo',
           sourcePath: '/dev/my-repo',
           worktreePath: '/dev/workspaces/my-ws/my-repo',
@@ -2585,7 +2589,7 @@ describe('Server API Endpoints Unit Tests', () => {
         expect(data.success).toBe(true);
         expect(data.repoName).toBe('my-repo');
         expect(data.branchName).toBe('feat/my-repo-ws');
-        expect(workspace.isolateWorkspaceRepo).toHaveBeenCalledWith(
+        expect(isolation.isolateWorkspaceRepo).toHaveBeenCalledWith(
           path.resolve('/dev/workspaces', 'my-ws'),
           'my-repo',
           { branchName: 'feat/my-repo-ws', baseBranch: undefined },
@@ -2767,7 +2771,7 @@ describe('Server API Endpoints Unit Tests', () => {
           workspacesDir: '/mock/workspaces',
         } as any);
         const deleteSpy = vi
-          .spyOn(workspace, 'deleteWorkspace')
+          .spyOn(workspaceMaker, 'deleteWorkspace')
           .mockResolvedValue(undefined as any);
 
         const response = await app.request(
