@@ -7,7 +7,16 @@ import { useRef } from 'react';
 import { Background, BackgroundVariant, ConnectionMode, MarkerType, ReactFlow, type DefaultEdgeOptions, type Edge, type NodeTypes, type ReactFlowInstance } from '@xyflow/react';
 import type { OverviewNode } from './boardAreas.js';
 import type { BoardNode } from './boardLayout.js';
-import { BoardAnswerCard, BoardArea, BoardAreaFold, BoardAreaMini, BoardAreaRow, BoardCheckpoint, BoardCommit, BoardDocument, BoardFile, BoardFoldRow, BoardLane, BoardMoreTile, BoardNote, BoardPager, BoardPlaceholder, BoardRowHead, BoardUncommitted, hasDragSelection } from './BoardNodes.js';
+import { BoardAnswerCard } from './cards/AnswerCard.js';
+import { BoardArea, BoardAreaFold, BoardAreaMini, BoardAreaRow } from './cards/AreaCards.js';
+import { BoardCheckpoint, BoardLane } from './cards/CheckpointCards.js';
+import { BoardCommit, BoardPlaceholder, BoardUncommitted } from './cards/CommitCards.js';
+import { BoardDocument } from './cards/DocumentCard.js';
+import { BoardFile } from './cards/FileCard.js';
+import { BoardFoldRow, BoardMoreTile, BoardPager } from './rows/RowControls.js';
+import { BoardNote } from './cards/NoteCard.js';
+import { BoardRowHead } from './rows/RowHead.js';
+import { hasDragSelection } from './cards/cardParts.js';
 import { areaView, READABLE_ZOOM } from './boardRows.js';
 import { navigate } from './canvasView.js';
 

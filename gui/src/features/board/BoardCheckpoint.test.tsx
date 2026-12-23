@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ReactFlowProvider } from '@xyflow/react';
-import { BoardCheckpoint, AddStepInline } from './BoardNodes.js';
+import { BoardCheckpoint, AddStepInline } from './cards/CheckpointCards.js';
 import { BoardActionsContext } from './boardActions.js';
 import type { CheckpointData } from './boardLayout.js';
 

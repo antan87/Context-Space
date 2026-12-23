@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -6,7 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { baseFixtures, CardProviders, FIXED_NOW } from './cardFixtures.js';
 
 /**
- * Golden markup snapshots for every node kind registered in BoardSection.tsx:
+ * Golden markup snapshots for every node kind registered in BoardCanvases.tsx:
  *
  * OVERVIEW_NODE_TYPES: area, areaRow, areaMini, areaFold, checkpoint
  * AREA_NODE_TYPES: lane, checkpoint, document, commit, placeholder, uncommitted,
@@ -103,9 +103,7 @@ describe('board node golden markup', () => {
     expect(distinct.size).toBe(17);
 
     // Cross-check against the live OVERVIEW_NODE_TYPES / AREA_NODE_TYPES definitions so new node kinds cannot go unpinned.
-    const nodeTypesPath = new URL('../nodeTypes.ts', import.meta.url);
-    const sectionPath = new URL('../BoardSection.tsx', import.meta.url);
-    const source = readFileSync(existsSync(nodeTypesPath) ? nodeTypesPath : sectionPath, 'utf8');
+    const source = readFileSync(new URL('../BoardCanvases.tsx', import.meta.url), 'utf8');
     const parseKeys = (name: string) => {
       const match = source.match(new RegExp(`const ${name}\\b[^=]*=\\s*\\{([^}]+)\\}`));
       expect(match, name).toBeTruthy();

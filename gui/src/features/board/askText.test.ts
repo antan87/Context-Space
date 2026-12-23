@@ -94,7 +94,8 @@ describe('the callers', () => {
   it.each([
     ['cards/NoteCard.tsx', 2, "kind: 'note'"],
     ['cards/FileCard.tsx', 1, 'fileAskCard(data, id)'],
-    ['BoardNodes.tsx', 3, "kind: 'commit'"],
+    ['cards/CommitCards.tsx', 1, "kind: 'commit'"],
+    ['cards/DecisionCards.tsx', 2, "kind: 'question'"],
     ['cards/cardParts.tsx', 1, 'askCard(card)'],
     ['BoardReader.tsx', 1, 'fileAskCard(target, target.card)'],
   ])('%s builds its line with askCard (%i)', (file, count, kind) => {
@@ -102,10 +103,9 @@ describe('the callers', () => {
     expect(source.match(/askInCLI\??\.?\??\(askCard\(|onAskInCLI\(askCard\(/g)?.length).toBe(count);
     expect(source).toContain(kind);
   });
-  it('BoardNodes asks about a decision and a commit with their own kinds', () => {
-    const source = read('BoardNodes.tsx');
-    expect(source.match(/kind: 'question'/g)?.length).toBe(2);
-    expect(source).not.toMatch(/commitSummary|noteSummary/);
+  it('both decision cards ask about a question, and no card writes a summary of its own', () => {
+    expect(read('cards/DecisionCards.tsx').match(/kind: 'question'/g)?.length).toBe(2);
+    for (const file of ['cards/DecisionCards.tsx', 'cards/CommitCards.tsx']) expect(read(file)).not.toMatch(/commitSummary|noteSummary/);
   });
   it('the page types an AskLine as it is, and still wraps a plain string', () => {
     const page = readFileSync(new URL('../../pages/WorkspacesPage.tsx', import.meta.url), 'utf8');

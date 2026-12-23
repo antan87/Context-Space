@@ -24,7 +24,12 @@ import { isMadeFile } from './areaStoryArtifacts.js';
 import { StoryPictures, StoryStepArtifacts } from './StoryArtifacts.js';
 import type { CheckpointData, LaneCard } from './boardLayout.js';
 import { waitingHeight } from './boardRows.js';
-import { BoardCheckpoint, BoardCommit, BoardDocument, BoardFile, BoardNote, BoardPlaceholder, BoardUncommitted, DecisionNoticeScope } from './BoardNodes.js';
+import { BoardCheckpoint } from './cards/CheckpointCards.js';
+import { BoardCommit, BoardPlaceholder, BoardUncommitted } from './cards/CommitCards.js';
+import { BoardDocument } from './cards/DocumentCard.js';
+import { BoardFile } from './cards/FileCard.js';
+import { BoardNote } from './cards/NoteCard.js';
+import { DecisionNoticeScope } from './cards/DecisionCards.js';
 import { AnchorsContext } from './cards/cardParts.js';
 import { dayText, isDocumentRow, isPictureItem, STORY_LIST_WIDTH, storyColumns, type AreaStoryView, type StoryEntry, type StoryGroup, type StorySection } from './areaStory.js';
 
