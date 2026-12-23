@@ -32,6 +32,36 @@ something from a later part, move the piece you need to an earlier one, or let t
 | start | `src/index.ts` `src/desktop-server.ts` | Where the command line and the desktop app start | shared utils core server commands |
 | screens | `gui/src` | Everything you see. It asks the server for the rest | shared |
 
+## Inside the chat
+
+The rest of the app uses only `src/agent/conversations.ts`. It opens, joins, connects, stops and closes chats, and hands
+the rest to these files. They reach back only through `chat-host.ts`, so none of them needs to know the class.
+
+| File in `src/agent` | What it does |
+|---|---|
+| `conversation-room.ts` | One chat in memory: its messages, its agents, and what can be answered from them alone |
+| `conversation-record.ts` | Reads and writes the saved chat |
+| `conversation-turns.ts` | Sends a message to one agent, to several at once, or to several in turn |
+| `conversation-queue.ts` | Messages that wait until an agent is free |
+| `conversation-limits.ts` | Going on after a usage limit |
+| `conversation-answers.ts` | What the person answers to a permission, a question or a sign-in |
+| `agent-events.ts` | Turns what an agent reports into messages and state |
+| `agent-messages.ts` | Messages agents send each other |
+| `agent-settings.ts` | An agent's model, effort and mode |
+| `room-tokens.ts` | The secret by which the chat's tools know which agent is calling |
+
+`AcpCliAdapter.ts` is one running agent: it opens the session and sends each prompt. These files do the rest of that work:
+
+| File in `src/agent/acp` | What it does |
+|---|---|
+| `connection.ts` | Starts the agent's process and exchanges messages with it |
+| `session-updates.ts` | Turns what the agent reports into the adapter's events |
+| `subagents.ts` | The helpers an agent starts |
+| `pending-requests.ts` | Permissions, questions and sign-ins that wait for the person |
+| `processes.ts` | What the process printed, and ending it |
+| `content.ts` | Reads words, pictures, steps and token counts |
+| `harnesses/` | What is different for each assistant |
+
 ## When the check fails
 
 Move the piece you need to an earlier part, or let the later part pass it in. Two files that import each other usually need
