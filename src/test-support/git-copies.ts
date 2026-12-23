@@ -52,7 +52,10 @@ async function pointToCopies(folder: string, places: [string, string][]): Promis
       // On Windows a path is written with slashes, or with each backslash doubled.
       const styles = [(value: string) => value.replaceAll('\\', '/'), (value: string) => value.replaceAll('\\', '\\\\'), (value: string) => value];
       const next = places.reduce((all, [source, target]) => styles.reduce((now, style) => now.replaceAll(style(source), style(target)), all), text);
-      if (next !== text) await fs.writeFile(file, next);
+      if (next === text) continue;
+      // Git hides a worktree's `.git` on Windows, and Windows refuses to write over a hidden file.
+      await fs.rm(file);
+      await fs.writeFile(file, next);
     }
   }
 }
