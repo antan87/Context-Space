@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ArtifactRow } from './artifactGroups.js';
-import { filterFolders, filterGroups, recoveredDrafts } from './artifactList.js';
+import { filterFolders, filterGroups, recoveredDrafts } from './artifactRows.js';
 import { cleanDocumentCatalog, type DocumentCatalogItem } from './documentsCatalog.js';
 
 const row = (path: string, repo?: string): ArtifactRow => ({

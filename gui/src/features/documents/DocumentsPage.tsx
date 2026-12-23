@@ -10,7 +10,7 @@ import type { DocumentViewerNavigation } from '../work-guidance/DocumentViewer.j
 import { artifactTitle, isAiArtifact, isSkillCopy } from './artifactFiles.js';
 import { groupArtifacts, searchArtifactGroups } from './artifactGroups.js';
 import { ArtifactList } from './ArtifactList.js';
-import { filterFolders, filterGroups, recoveredDrafts } from './artifactList.js';
+import { filterFolders, filterGroups, recoveredDrafts } from './artifactRows.js';
 import {
   getWorkspaceDocumentDrafts,
   moveDocument,
