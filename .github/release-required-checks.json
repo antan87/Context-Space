@@ -12,6 +12,7 @@
     "build-and-test (ubuntu-latest)",
     "build-and-test (windows-latest)",
     "build-and-test (macos-latest)",
+    "unit-tests-windows",
     "gui-e2e (ubuntu-latest, 1/5)",
     "gui-e2e (ubuntu-latest, 2/5)",
     "gui-e2e (ubuntu-latest, 3/5)",
