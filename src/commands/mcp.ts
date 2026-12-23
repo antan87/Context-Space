@@ -4,7 +4,7 @@ import * as fs from 'node:fs/promises';
 import chalk from 'chalk';
 import { startMcpServer, type McpServerOptions } from '../mcp/server.js';
 import { BRAND_NAME, BRAND_CONFIG, CLI_NAME } from '../utils/constants.js';
-import { registerAgentMcp, unboundMcpServer, type AgentMcpResult } from '../core/agent-mcp.js';
+import { registerAgentMcp, unboundMcpServer, type AgentMcpResult } from '../core/app/agent-mcp.js';
 import { toErrorMessage, getErrorCode } from '../utils/errors.js';
 
 export interface McpRunOptions {

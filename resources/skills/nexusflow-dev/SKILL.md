@@ -12,7 +12,7 @@ metadata:
 
 Read the current repository instructions and assignment before editing. Keep changes
 in the supplied worktree. The CLI in `src/index.ts` wires thin handlers; workspace
-behavior belongs in `src/core/`, document persistence uses `src/core/storage.ts`,
+behavior belongs in `src/core/`, document persistence uses `src/core/workspace/storage.ts`,
 and generated assistant views belong in `src/generators/`.
 
 ## Preserve implementation contracts

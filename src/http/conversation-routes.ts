@@ -2,8 +2,8 @@ import * as path from 'node:path';
 import type { Hono, MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { streamSSE } from 'hono/streaming';
-import { ArchivedWorkspaceError, assertWorkspaceActive } from '../core/archive-guard.js';
-import { loadWorkspaceManifest } from '../core/workspace.js';
+import { ArchivedWorkspaceError, assertWorkspaceActive } from '../core/workspace/archive-guard.js';
+import { loadWorkspaceManifest } from '../core/workspace/workspace.js';
 import { containedTerminalCwd, dashboardSessionAccess, hasDashboardSession, trustedDashboardRequest } from '../terminal/routes.js';
 import { ConversationError, Conversations, ModelChangeError, type ConversationResume } from '../agent/conversations.js';
 import { ConversationFileError, readConversationFile, saveConversationFile } from '../agent/conversation-files.js';
@@ -12,7 +12,7 @@ import { MAX_CHAT_FILES, MAX_CHAT_FILE_BYTES, type ConversationFile, type Conver
 import { isConversationAgent, type ConversationAgent } from '../agent/acp/catalogue.js';
 import { cacheChatAgents } from '../agent/acp/installation.js';
 import { isValidSessionId } from '../harnesses/session.js';
-import { canOpenCodexSessionInWorkspace, canTransferClaudeSessionInWorkspace, findSessions } from '../core/session-finder.js';
+import { canOpenCodexSessionInWorkspace, canTransferClaudeSessionInWorkspace, findSessions } from '../core/sessions/session-finder.js';
 import type { SessionSource } from '../harnesses/registry.js';
 
 /** Finds a past main session of this workspace for the agent, with the folder it was recorded in. */

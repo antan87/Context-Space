@@ -8,7 +8,7 @@ import { planningTools } from './planning-tools.js';
 vi.mock('../workspaces/refresh.js', () => ({
   refreshWorkspace: vi.fn().mockResolvedValue({ workspacePath: '/tmp/test', analyzedRepos: [], reusedRepos: [], refreshedHandoff: false }),
 }));
-import { getWorkContext } from '../core/work-guidance.js';
+import { getWorkContext } from '../core/plan/work-guidance.js';
 
 let root: string;
 let ctx: ToolContext;

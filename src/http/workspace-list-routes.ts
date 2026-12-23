@@ -7,11 +7,11 @@ import type { Hono } from 'hono';
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
 
-import { loadConfig } from '../core/config.js';
+import { loadConfig } from '../core/workspace/config.js';
 import { resolveFeatureRepoPath } from '../utils/feature.js';
-import { listWorkspaces } from '../core/workspace.js';
-import { loadWorkspaceState } from '../core/workspace-state.js';
-import { findActiveAssistants } from '../core/session-finder.js';
+import { listWorkspaces } from '../core/workspace/workspace.js';
+import { loadWorkspaceState } from '../core/workspace/workspace-state.js';
+import { findActiveAssistants } from '../core/sessions/session-finder.js';
 import { getRepoStatus } from '../utils/multi-git.js';
 import { loadRunningState, readPm2List, type Pm2Process } from '../orchestration/index.js';
 import type { Feature, SyncStatus, RepoSyncState, WorkspaceStatus } from '../types.js';

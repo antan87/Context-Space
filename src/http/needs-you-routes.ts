@@ -6,7 +6,7 @@
  */
 
 import type { Hono } from 'hono';
-import { workspaceNeeds } from '../core/needs-you.js';
+import { workspaceNeeds } from '../core/questions/needs-you.js';
 
 /** Most workspaces read in one call. */
 export const NEEDS_YOU_MAX_WORKSPACES = 100;

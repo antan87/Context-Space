@@ -1,7 +1,7 @@
 import type { Hono } from 'hono';
 
-import { listOpenInputRequests } from '../core/attention.js';
-import { readQuestions } from '../core/questions.js';
+import { listOpenInputRequests } from '../core/questions/attention.js';
+import { readQuestions } from '../core/questions/questions.js';
 
 type WorkspaceResolver = (id: string) => Promise<string | null>;
 

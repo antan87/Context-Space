@@ -8,7 +8,7 @@
 import type { Hono, Context, Handler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
-import { listPullRequests, mergePullRequest, readPullRequest, PullRequestViewError } from '../core/pull-request-view.js';
+import { listPullRequests, mergePullRequest, readPullRequest, PullRequestViewError } from '../core/commits/pull-request-view.js';
 
 function isValidHostRepo(value: string): boolean {
   if (/^[\w.-]+\/[\w.-]+$/.test(value)) return true;

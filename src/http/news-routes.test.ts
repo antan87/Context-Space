@@ -7,7 +7,7 @@ import { execa } from 'execa';
 import { registerNewsRoutes } from './news-routes.js';
 import { LocalStorageAdapter } from '../core/adapters/local-storage.js';
 import { setActiveStorageProvider } from '../core/adapters/registry.js';
-import { resetMergeDetectionCache } from '../core/merge-detection.js';
+import { resetMergeDetectionCache } from '../core/commits/merge-detection.js';
 import { gitOnlyDir, pathWith, writeGhJson, writeGhNode } from '../test-support/fake-gh.js';
 
 describe('news routes', () => {

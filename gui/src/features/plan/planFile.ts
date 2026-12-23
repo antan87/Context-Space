@@ -1,5 +1,5 @@
 /**
- * The plan as GET /api/workspace/:id/plan sends it (core/plan-file-app): PLAN.md's free text as written, and its
+ * The plan as GET /api/workspace/:id/plan sends it (core/plan/plan-file-app): PLAN.md's free text as written, and its
  * checkpoints, steps and decisions to tick and answer. Pure apart from the queries, so the words are tested alone.
  */
 

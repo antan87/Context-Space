@@ -23,8 +23,8 @@
  */
 
 import type { WorkspaceContext } from '../types.js';
-import { writeWorkspaceFile } from '../core/storage.js';
-import { GENERATED_VIEW_HEADER } from '../core/generation-lock.js';
+import { writeWorkspaceFile } from '../core/workspace/storage.js';
+import { GENERATED_VIEW_HEADER } from '../core/workspace/generation-lock.js';
 import { CLI_NAME } from '../utils/constants.js';
 
 /**

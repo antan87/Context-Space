@@ -6,10 +6,10 @@
  */
 
 import { BRAND_NAME } from '../utils/constants.js';
-import { ago } from '../core/plan-file-text.js';
-import { FIRST_LOOK_DAYS, formatAnswerNewsLine, formatCommitNoteNewsLine, formatIncomingNewsLine, newsReaderName, whatsNew, type NewsPlanChange, type WhatsNew } from '../core/whats-new.js';
+import { ago } from '../core/plan/plan-file-text.js';
+import { FIRST_LOOK_DAYS, formatAnswerNewsLine, formatCommitNoteNewsLine, formatIncomingNewsLine, newsReaderName, whatsNew, type NewsPlanChange, type WhatsNew } from '../core/board/whats-new.js';
 import { planChangeBy } from './plan.js';
-import { resolveWorkspaceQuiet } from '../core/resolve-workspace.js';
+import { resolveWorkspaceQuiet } from '../core/workspace/resolve-workspace.js';
 
 export interface NewsOptions {
   /** Read as this name (`user` only from a person's own terminal). */

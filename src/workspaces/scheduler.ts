@@ -13,7 +13,7 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
-import { ensureConfigDir } from '../core/config.js';
+import { ensureConfigDir } from '../core/workspace/config.js';
 import { acquireLock, createMutationQueue } from '../utils/locks.js';
 import { syncWorkspace } from './sync.js';
 import { refreshWorkspace } from './refresh.js';

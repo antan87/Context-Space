@@ -7,7 +7,7 @@ import { execa } from 'execa';
 
 import { LocalStorageAdapter } from '../core/adapters/local-storage.js';
 import { setActiveStorageProvider } from '../core/adapters/registry.js';
-import { addCommitNote } from '../core/commit-notes.js';
+import { addCommitNote } from '../core/board/commit-notes.js';
 import { registerCommitNotesRoutes } from './commit-notes-routes.js';
 
 let tempDir: string;

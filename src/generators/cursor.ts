@@ -7,7 +7,7 @@
 import path from 'node:path';
 import fse from 'fs-extra';
 import type { WorkspaceContext } from '../types.js';
-import { GENERATED_SNAPSHOT_HEADER, GENERATED_VIEW_HEADER } from '../core/generation-lock.js';
+import { GENERATED_SNAPSHOT_HEADER, GENERATED_VIEW_HEADER } from '../core/workspace/generation-lock.js';
 import { BRAND_NAME } from '../utils/constants.js';
 
 /**

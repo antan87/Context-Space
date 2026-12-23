@@ -1,9 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import * as projects from '../core/projects.js';
+import * as projects from '../core/workspace/projects.js';
 import { projectAddCommand, projectListCommand, projectShowCommand } from './project.js';
 import type { Project } from '../types.js';
 
-vi.mock('../core/projects.js');
+vi.mock('../core/workspace/projects.js');
 
 const project: Project = {
   id: 'p',

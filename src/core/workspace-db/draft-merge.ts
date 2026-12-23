@@ -1,6 +1,6 @@
 import type { SQLInputValue } from 'node:sqlite';
 import { z } from 'zod';
-import { PlanFileError } from '../plan-file.js';
+import { PlanFileError } from '../plan/plan-file.js';
 import { setMeta, type WorkspaceDb } from './connection.js';
 import { applyBatch } from './batch.js';
 import { byteDigest, DATA_EXPORT, findExport, PLAN_EXPORT, planHeader, readDataExport, type ExportFile, type ExportRecord } from './export-records.js';

@@ -6,7 +6,7 @@ import fse from 'fs-extra';
 import { execa } from 'execa';
 
 import { offerBackupRemote } from './backup-offer.js';
-import { ensureWorkspaceGitRepository } from '../core/workspace-git.js';
+import { ensureWorkspaceGitRepository } from '../core/commits/workspace-git.js';
 
 describe('offerBackupRemote', () => {
   let workspacePath: string;

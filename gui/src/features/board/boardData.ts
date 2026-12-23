@@ -1,5 +1,5 @@
 /**
- * What people and AIs put on the board, as GET /api/workspace/:id/board sends it (core/board): note and file cards,
+ * What people and AIs put on the board, as GET /api/workspace/:id/board sends it (core/board/board): note and file cards,
  * the lines between things, and where things were put. The board is drawn from this, and an AI can write to it, so
  * nothing is trusted just for arriving: the reply is rebuilt field by field and anything unusable is dropped.
  */

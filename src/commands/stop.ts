@@ -6,8 +6,8 @@
 import chalk from 'chalk';
 import { select } from '@inquirer/prompts';
 
-import { loadConfig } from '../core/config.js';
-import { listWorkspaces, loadFeatureConfig } from '../core/workspace.js';
+import { loadConfig } from '../core/workspace/config.js';
+import { listWorkspaces, loadFeatureConfig } from '../core/workspace/workspace.js';
 import {
   detectOrchestrationTools,
   readRawRunningState,

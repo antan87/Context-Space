@@ -26,7 +26,7 @@ The object must satisfy `HarnessDefinition`, so a missing field is a compile err
 | `skills.globalRoots` | Folders the tool loads skills from in every workspace (`~/` is the home directory). Skills there are shown as "Built into <name>" and never copied. `[]` if none is known. |
 | `skills.maxDepth` | Optional. Levels below a root searched for `SKILL.md` (default 3). |
 | `instructions` | `{ outputFile }` if the tool needs its own instruction file (step 4), `null` if it reads `AGENTS.md`. |
-| `mcp` | `true` if `core/agent-mcp.ts` registers the ContextSpace MCP server with the tool (step 3). |
+| `mcp` | `true` if `core/app/agent-mcp.ts` registers the ContextSpace MCP server with the tool (step 3). |
 | `defaultForNewWorkspaces` | `true` to include the tool in workspaces the MCP create tool makes without an explicit choice. |
 
 The registry order is the order tools are listed, and the order that decides which "Built into" copy is shown
@@ -46,7 +46,7 @@ written to workspaces, so it must never change) and a matching adapter in `src/r
 ## 2. Saved sessions (only if `history: true`)
 
 Implement `SessionReader` (list sessions, check for any, read a transcript) in its own module and register it in
-`MODULAR_SESSION_READERS` in `src/core/session-readers.ts`. The type of that map comes from the registry, so a
+`MODULAR_SESSION_READERS` in `src/core/sessions/session-readers.ts`. The type of that map comes from the registry, so a
 history harness without a reader fails the build. Return `AISession` records with the tool's real session id and
 `recordedCwd`; the terminal API checks that cwd against the workspace before it resumes. The GUI asks
 `/api/session-sources` and loads each source on its own.
@@ -55,7 +55,7 @@ The Antigravity, Claude, Codex, Copilot and workspace readers still live in `ses
 
 ## 3. MCP registration (only if `mcp: true`)
 
-Add one target to `TARGETS` in `src/core/agent-mcp.ts`: the config file, how to read the servers in it, and how to
+Add one target to `TARGETS` in `src/core/app/agent-mcp.ts`: the config file, how to read the servers in it, and how to
 add ours. `name` and `binary` come from the registry. `agent-mcp.test.ts` fails if the targets and the registry's
 `mcp` flags disagree.
 
@@ -78,7 +78,7 @@ name (minus a trailing "(binary)") wherever the component has the `/api/harnesse
 
 ```
 npx vitest run src/harnesses \
-  src/core/agent-mcp.test.ts src/generators src/resources
+  src/core/app/agent-mcp.test.ts src/generators src/resources
 npm run build:backend
 cd gui && npx tsc -b
 ```
@@ -91,9 +91,9 @@ if it has history.
 
 These still name harnesses directly. Check them when the new tool should appear there:
 
-- `src/core/workspace-tools.ts`: the workspace-level MCP config files (`.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, `.codex/config.toml`).
+- `src/core/app/workspace-tools.ts`: the workspace-level MCP config files (`.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, `.codex/config.toml`).
 - `src/resources/materializer.ts`: Codex custom agents (`.codex/agents`) are Codex-only.
-- `src/core/session-finder.ts`: the legacy session readers and how a session's tool is told apart.
+- `src/core/sessions/session-finder.ts`: the legacy session readers and how a session's tool is told apart.
 - `src/analyzers/detect-existing.ts`: existing instruction files found in a repo.
-- `src/harnesses/workspace-launch.ts`, `src/http/update-routes.ts` (update commands), `src/http/session-routes.ts` (desktop transfer checks), `src/core/update-check.ts`, `src/core/perf-counters.ts`, `src/agent/`: desktop apps, updates, usage accounting and the in-app agent providers.
+- `src/harnesses/workspace-launch.ts`, `src/http/update-routes.ts` (update commands), `src/http/session-routes.ts` (desktop transfer checks), `src/core/app/update-check.ts`, `src/core/app/perf-counters.ts`, `src/agent/`: desktop apps, updates, usage accounting and the in-app agent providers.
 - GUI: per-tool pickers and labels in `SessionHistory.tsx`, `TranscriptDialog.tsx`, `SettingsPage.tsx`, `WorkspaceLauncher.tsx`, `WorkspaceWorkroomTab.tsx`, `toolPrefs.ts`, `progressView.ts`, `ExternalDiffLauncher.ts`, and the `AIAssistant` union in `gui/src/types.ts`.

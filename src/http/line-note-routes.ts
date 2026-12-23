@@ -1,6 +1,6 @@
 import type { Hono } from 'hono';
-import { readLineNotes, finishLineNote } from '../core/line-notes.js';
-import { ArchivedWorkspaceError } from '../core/archive-guard.js';
+import { readLineNotes, finishLineNote } from '../core/commits/line-notes.js';
+import { ArchivedWorkspaceError } from '../core/workspace/archive-guard.js';
 
 /** Uses the same workspace resolver and local-origin boundary as the other workspace routes. */
 export function registerLineNoteRoutes(app: Hono, resolveWorkspace: (id: string) => Promise<string | null>) {

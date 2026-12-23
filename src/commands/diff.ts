@@ -6,9 +6,9 @@
 
 import chalk from 'chalk';
 
-import { loadFeatureConfig } from '../core/workspace.js';
-import { getWorkspaceDiffReport } from '../core/diff.js';
-import { resolveWorkspaceInteractive } from '../core/resolve-workspace.js';
+import { loadFeatureConfig } from '../core/workspace/workspace.js';
+import { getWorkspaceDiffReport } from '../core/commits/diff.js';
+import { resolveWorkspaceInteractive } from '../core/workspace/resolve-workspace.js';
 import { BRAND_NAME, CLI_NAME } from '../utils/constants.js';
 
 interface DiffOptions {

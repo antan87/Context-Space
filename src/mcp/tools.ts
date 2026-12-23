@@ -19,25 +19,25 @@ import * as path from 'node:path';
 import type { AIAssistant, Feature, NexusFlowConfig } from '../types.js';
 import { defaultWorkspaceHarnesses, HARNESS_IDS } from '../harnesses/registry.js';
 import { isAgentRole, type AgentRole } from '../agent/mcp-roles.js';
-import { loadFeatureConfig, listWorkspaces, resolveRepoInfos } from '../core/workspace.js';
+import { loadFeatureConfig, listWorkspaces, resolveRepoInfos } from '../core/workspace/workspace.js';
 import { assertSafeWorkspaceTarget, createWorkspace } from '../workspaces/create.js';
 import { isolateWorkspaceRepo } from '../workspaces/isolate.js';
 import { resolveFeatureRepoPath } from '../utils/feature.js';
-import { scanForRepos } from '../core/scanner.js';
+import { scanForRepos } from '../core/workspace/scanner.js';
 import { validateWorkspaceId } from '../utils/git.js';
-import { filterEligibleRepos, resolveAndDedupeRepoSpecs } from '../core/repo-resolver.js';
+import { filterEligibleRepos, resolveAndDedupeRepoSpecs } from '../core/workspace/repo-resolver.js';
 import { syncWorkspace } from '../workspaces/sync.js';
-import { getWorkspaceStatusReport } from '../core/status.js';
-import { getWorkspaceDiffReport } from '../core/diff.js';
-import { commitWorkspace } from '../core/commit.js';
+import { getWorkspaceStatusReport } from '../core/commits/status.js';
+import { getWorkspaceDiffReport } from '../core/commits/diff.js';
+import { commitWorkspace } from '../core/commits/commit.js';
 import { refreshWorkspace } from '../workspaces/refresh.js';
-import { runDoctor } from '../core/doctor.js';
-import { finishWorkspace } from '../core/finish.js';
+import { runDoctor } from '../core/health/doctor.js';
+import { finishWorkspace } from '../core/commits/finish.js';
 import { planRepoIsolation } from '../workspaces/isolate.js';
 import { archiveWorkspace, planArchive, unarchiveWorkspace } from '../workspaces/archive.js';
-import { getWorkContext, readWorkDocument } from '../core/work-guidance.js';
-import { AskUserError, askUser } from '../core/ask-user.js';
-import { verifyWorkspace } from '../core/verify.js';
+import { getWorkContext, readWorkDocument } from '../core/plan/work-guidance.js';
+import { AskUserError, askUser } from '../core/questions/ask-user.js';
+import { verifyWorkspace } from '../core/workspace/verify.js';
 import { getAllSkills, saveSkill } from '../resources/skills-catalog.js';
 import {
   addWorkspaceKnowledge,
@@ -45,15 +45,15 @@ import {
   searchKnowledge,
   type KnowledgeEntryType,
   type ParsedKnowledgeEntry,
-} from '../core/knowledge.js';
-import { MAX_ENTRY_CHARS, MAX_TITLE_CHARS } from '../core/knowledge-limits.js';
+} from '../core/knowledge/knowledge.js';
+import { MAX_ENTRY_CHARS, MAX_TITLE_CHARS } from '../core/knowledge/knowledge-limits.js';
 import { loadPinnedWorkroomClientForWorkspace } from '../workrooms/active-credential.js';
 import type { WorkroomSnapshotV1 } from '../workrooms/contracts.js';
 import {
   INPUT_REQUEST_DISPLAY_LIMIT,
   INPUT_REQUEST_OPTIONS_MAX,
   INPUT_REQUEST_OPTION_LIMIT,
-} from '../core/attention.js';
+} from '../core/questions/attention.js';
 import {
   BRAND_NAME,
   CLI_NAME,

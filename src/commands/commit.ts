@@ -7,13 +7,13 @@ import chalk from 'chalk';
 import { select } from '@inquirer/prompts';
 import * as path from 'node:path';
 
-import { loadConfig } from '../core/config.js';
-import { listWorkspaces, loadFeatureConfig } from '../core/workspace.js';
+import { loadConfig } from '../core/workspace/config.js';
+import { listWorkspaces, loadFeatureConfig } from '../core/workspace/workspace.js';
 import { getWorkspaceRepos, getRepoBranch, getRepoStatus, getDiffSummary, commitAndPush, type RepoStatusFile } from '../utils/multi-git.js';
-import { referenceRepoMessage, referenceRepoNames } from '../core/edit-policy.js';
+import { referenceRepoMessage, referenceRepoNames } from '../core/workspace/edit-policy.js';
 import { BRAND_NAME, PRIMARY_MANIFEST_FILE } from '../utils/constants.js';
-import { getOrganization } from '../core/domain-packs.js';
-import { assertWorkspaceActive } from '../core/archive-guard.js';
+import { getOrganization } from '../core/workspace/domain-packs.js';
+import { assertWorkspaceActive } from '../core/workspace/archive-guard.js';
 
 interface CommitOptions {
   /**

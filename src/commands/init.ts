@@ -8,8 +8,8 @@ import { input } from '@inquirer/prompts';
 import path from 'node:path';
 import os from 'node:os';
 
-import { loadConfig, saveConfig, ensureConfigDir, getConfigDir } from '../core/config.js';
-import { commitWorkspaceArtifacts, ensureWorkspaceGitRepository } from '../core/workspace-git.js';
+import { loadConfig, saveConfig, ensureConfigDir, getConfigDir } from '../core/workspace/config.js';
+import { commitWorkspaceArtifacts, ensureWorkspaceGitRepository } from '../core/commits/workspace-git.js';
 import { BRAND_NAME, CLI_NAME } from '../utils/constants.js';
 
 /**

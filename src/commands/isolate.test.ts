@@ -1,12 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { isolateCommand } from './isolate.js';
-import * as workspace from '../core/workspace.js';
+import * as workspace from '../core/workspace/workspace.js';
 import * as isolation from '../workspaces/isolate.js';
-import * as resolveWs from '../core/resolve-workspace.js';
+import * as resolveWs from '../core/workspace/resolve-workspace.js';
 
-vi.mock('../core/workspace.js');
+vi.mock('../core/workspace/workspace.js');
 vi.mock('../workspaces/isolate.js');
-vi.mock('../core/resolve-workspace.js');
+vi.mock('../core/workspace/resolve-workspace.js');
 vi.mock('@inquirer/prompts');
 
 describe('isolateCommand', () => {

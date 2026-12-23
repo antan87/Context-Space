@@ -13,7 +13,7 @@ import {
   findInsertOffset,
   formatContentDisposition,
 } from './view-routes.js';
-import { ViewTokenStore } from '../core/workspace-file-stream.js';
+import { ViewTokenStore } from '../core/documents/workspace-file-stream.js';
 import * as fsSafety from '../utils/fs-safety.js';
 
 describe('view-routes', () => {

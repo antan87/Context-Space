@@ -14,9 +14,9 @@ import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { Conversations } from './agent/conversations.js';
-import { loadConfig, getConfigDir } from './core/config.js';
-import { workspaceNeeds } from './core/needs-you.js';
-import { drainDbWrites } from './core/workspace-db-write.js';
+import { loadConfig, getConfigDir } from './core/workspace/config.js';
+import { workspaceNeeds } from './core/questions/needs-you.js';
+import { drainDbWrites } from './core/database/workspace-db-write.js';
 import { dataRoutes } from './diagnostics/routes.js';
 import { registerTerminalRoutes, terminalManager } from './terminal/routes.js';
 import { BRAND_NAME } from './utils/constants.js';

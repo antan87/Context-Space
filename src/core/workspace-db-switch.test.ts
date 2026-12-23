@@ -8,7 +8,7 @@ import { Command } from 'commander';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const verify = vi.hoisted(() => ({ during: undefined as undefined | (() => Promise<void>) }));
-vi.mock('./verify.js', () => ({
+vi.mock('./workspace/verify.js', () => ({
   verifyWorkspace: async () => {
     await verify.during?.();
     return { overallStatus: 'pass', canProgress: true, repos: [{ headSha: 'abc1234def5678' }] };
@@ -16,39 +16,39 @@ vi.mock('./verify.js', () => ({
 }));
 
 import { getStorageProvider, setActiveStorageProvider } from './adapters/registry.js';
-import { BoardConflictError, changeBoard, readBoard } from './board.js';
-import { defaultDeps, findOlderWriters } from './older-writers.js';
-import { PlanFileError, parsePlanFile, planItems, setDone } from './plan-file.js';
-import { changePlanFile, clearPlanNow, movePlanToFile, readPlanFile, runPlanCheck, setPlanNow } from './plan-file-store.js';
-import { migrateWorkspace, restoreWorkspace } from './plan-migrate.js';
-import { markSeen, NewsChangedError, whatsNew } from './whats-new.js';
+import { BoardConflictError, changeBoard, readBoard } from './board/board.js';
+import { defaultDeps, findOlderWriters } from './database/older-writers.js';
+import { PlanFileError, parsePlanFile, planItems, setDone } from './plan/plan-file.js';
+import { changePlanFile, clearPlanNow, movePlanToFile, readPlanFile, runPlanCheck, setPlanNow } from './plan/plan-file-store.js';
+import { migrateWorkspace, restoreWorkspace } from './database/plan-migrate.js';
+import { markSeen, NewsChangedError, whatsNew } from './board/whats-new.js';
 import { SWITCH_FILE, WorkspaceMovedError, readSwitch } from './workspace-db-switch.js';
-import { closeAppDb, readAppDb, restoreBackupForApp } from './workspace-db-app.js';
-import * as appDb from './workspace-db-app.js';
+import { closeAppDb, readAppDb, restoreBackupForApp } from './database/workspace-db-app.js';
+import * as appDb from './database/workspace-db-app.js';
 import * as locks from '../utils/locks.js';
-import * as attention from './attention.js';
-import { askUser } from './ask-user.js';
+import * as attention from './questions/attention.js';
+import { askUser } from './questions/ask-user.js';
 import { registerBoardRoutes } from '../http/board-routes.js';
 import { registerPlanFileRoutes } from '../http/plan-file-routes.js';
 import { registerNewsRoutes } from '../http/news-routes.js';
 import { findTool, type ToolContext } from '../mcp/tools.js';
 import { planAdd, planAnswer, planCheck, planDone, planLog, planMigrate, planNow, planRestore, planShow } from '../commands/plan.js';
 import { registerPlanCommand } from '../commands/plan-cli.js';
-import { boardDbForApp, changeBoardDb, readBoardDb } from './board-db-app.js';
+import { boardDbForApp, changeBoardDb, readBoardDb } from './board/board-db-app.js';
 import { newsCommand } from '../commands/news.js';
 import { buildContextContent } from '../generators/base.js';
-import { loadFeatureConfig } from './workspace.js';
-import { advanceLifecycleStep, readWorkspaceLifecycle } from './lifecycle.js';
-import { answerChatQuestionsInPlan } from './plan-questions.js';
-import { applyForApp, planDbParts, readPlanDb } from './plan-db-app.js';
-import { changePlan } from './plan.js';
+import { loadFeatureConfig } from './workspace/workspace.js';
+import { advanceLifecycleStep, readWorkspaceLifecycle } from './plan/lifecycle.js';
+import { answerChatQuestionsInPlan } from './plan/plan-questions.js';
+import { applyForApp, planDbParts, readPlanDb } from './plan/plan-db-app.js';
+import { changePlan } from './plan/plan.js';
 import { generateContextFiles } from '../generators/index.js';
 import { dbFilePath, getItem, ID_PATTERN, listBackups, listBlocks, maybeBackup, WorkspaceDbError } from './workspace-db/index.js';
-import { dbPollToken } from './screen-events.js';
-import { renderPlanFileInstructions } from './plan-file-text.js';
+import { dbPollToken } from './board/screen-events.js';
+import { renderPlanFileInstructions } from './plan/plan-file-text.js';
 import { askCommand } from '../commands/ask.js';
 import { noteAddCommand } from '../commands/note.js';
-import * as commitNotes from './commit-notes.js';
+import * as commitNotes from './board/commit-notes.js';
 import { reconcileWorkspaceResources } from '../resources/materializer.js';
 import { saveWorkspaceSkillsConfig } from '../resources/skills-catalog.js';
 import type { NexusFlowConfig } from '../types.js';

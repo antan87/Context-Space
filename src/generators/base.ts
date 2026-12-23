@@ -8,14 +8,14 @@
 import type { WorkspaceContext } from '../types.js';
 import { findInterRepoDependencies } from '../analyzers/detect-deps.js';
 import { isInPlace } from '../utils/feature.js';
-import { resolveTestCommand, workspaceTestCommand } from '../core/test-command.js';
-import { renderFreshnessBanner } from '../core/generation-lock.js';
+import { resolveTestCommand, workspaceTestCommand } from '../core/workspace/test-command.js';
+import { renderFreshnessBanner } from '../core/workspace/generation-lock.js';
 import { PRIMARY_KNOWLEDGE_FILE, PRIMARY_PLAN_FILE, CLI_NAME } from '../utils/constants.js';
-import { resolveActiveDomainRules } from '../core/domain-packs.js';
+import { resolveActiveDomainRules } from '../core/workspace/domain-packs.js';
 import { readSwitch } from '../core/workspace-db-switch.js';
-import { renderPlanFileInstructions } from '../core/plan-file-text.js';
-import { renderLessonsSection } from '../core/lessons.js';
-import { MAX_ENTRY_CHARS, MAX_TITLE_CHARS } from '../core/knowledge-limits.js';
+import { renderPlanFileInstructions } from '../core/plan/plan-file-text.js';
+import { renderLessonsSection } from '../core/knowledge/lessons.js';
+import { MAX_ENTRY_CHARS, MAX_TITLE_CHARS } from '../core/knowledge/knowledge-limits.js';
 import { getWorkspaceSkillsConfig } from '../resources/skills-catalog.js';
 import { EXPLAIN_SKILL_ID } from '../resources/selection.js';
 
@@ -141,7 +141,7 @@ function orderReposByDependency<T extends { name: string }>(
  *  - how to verify each repo
  *  - the one structural rule that is not inferable (worktree isolation)
  *  - the titles of the recorded knowledge entries, so a session starts knowing what
- *    was learned (`core/lessons`; `core/agents-lessons` keeps them current)
+ *    was learned (`core/knowledge/lessons`; `core/knowledge/agents-lessons` keeps them current)
  *
  * Everything else is a pointer. Per-repo language, framework, build tool, port
  * and purpose used to be listed here; two independent agents evaluating a

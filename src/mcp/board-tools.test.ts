@@ -6,10 +6,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { enabledTools, findTool, type ToolContext } from './tools.js';
 import { boardTools } from './board-tools.js';
-import { BOARD_FILE, readBoard, readBoardChanges, type Board } from '../core/board.js';
+import { BOARD_FILE, readBoard, readBoardChanges, type Board } from '../core/board/board.js';
 import { LocalStorageAdapter } from '../core/adapters/local-storage.js';
 import { setActiveStorageProvider } from '../core/adapters/registry.js';
-import { BOARD_EVENTS_FILE, SCREEN_EVENTS_FILE } from '../core/screen-events.js';
+import { BOARD_EVENTS_FILE, SCREEN_EVENTS_FILE } from '../core/board/screen-events.js';
 import type { NexusFlowConfig } from '../types.js';
 
 const config: NexusFlowConfig = { version: '1.0', devDir: '/dev', workspacesDir: '/dev/workspaces', defaultAssistant: null, scanDepth: 2 };

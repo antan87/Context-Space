@@ -6,12 +6,12 @@ import { randomUUID } from 'node:crypto';
 import { Hono } from 'hono';
 
 import { registerBoardRoutes } from './board-routes.js';
-import { BOARD_FILE } from '../core/board.js';
+import { BOARD_FILE } from '../core/board/board.js';
 import { LocalStorageAdapter } from '../core/adapters/local-storage.js';
 import { setActiveStorageProvider } from '../core/adapters/registry.js';
-import { BOARD_EVENTS_FILE, SCREEN_EVENTS_FILE, listBoardEvents } from '../core/screen-events.js';
-import { changePlanFile } from '../core/plan-file-store.js';
-import { setDone } from '../core/plan-file.js';
+import { BOARD_EVENTS_FILE, SCREEN_EVENTS_FILE, listBoardEvents } from '../core/board/screen-events.js';
+import { changePlanFile } from '../core/plan/plan-file-store.js';
+import { setDone } from '../core/plan/plan-file.js';
 
 vi.mock('node:fs/promises', { spy: true });
 

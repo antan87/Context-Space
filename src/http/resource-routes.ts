@@ -7,8 +7,8 @@ import type { Hono } from 'hono';
 import { z } from 'zod';
 import * as path from 'node:path';
 
-import { loadConfig } from '../core/config.js';
-import { listWorkspaces } from '../core/workspace.js';
+import { loadConfig } from '../core/workspace/config.js';
+import { listWorkspaces } from '../core/workspace/workspace.js';
 import { isHarnessId } from '../harnesses/registry.js';
 import {
   getSkillCategories,

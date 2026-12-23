@@ -4,9 +4,9 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import { generateClaudeConfig } from './claude.js';
-import { readWorkspaceFile } from '../core/storage.js';
-import * as storage from '../core/storage.js';
-import { GENERATED_VIEW_HEADER } from '../core/generation-lock.js';
+import { readWorkspaceFile } from '../core/workspace/storage.js';
+import * as storage from '../core/workspace/storage.js';
+import { GENERATED_VIEW_HEADER } from '../core/workspace/generation-lock.js';
 import { CLI_NAME } from '../utils/constants.js';
 import type { WorkspaceContext } from '../types.js';
 

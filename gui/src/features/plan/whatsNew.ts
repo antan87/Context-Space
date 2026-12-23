@@ -1,5 +1,5 @@
 /**
- * What changed since the user last looked, as GET /api/workspace/:id/news sends it (core/whats-new): the plan's
+ * What changed since the user last looked, as GET /api/workspace/:id/news sends it (core/board/whats-new): the plan's
  * changes, the documents and images left in the workspace, the knowledge and the commits, and who made each. The
  * words are pure so they are tested alone; the queries read the list and say the user has seen it.
  */

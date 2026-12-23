@@ -5,8 +5,8 @@
 
 import chalk from 'chalk';
 
-import { assertWorkspaceWriteLocation, resolveWorkspaceQuiet } from '../core/resolve-workspace.js';
-import { addCommitNote, listCommitNotes, type CommitNote } from '../core/commit-notes.js';
+import { assertWorkspaceWriteLocation, resolveWorkspaceQuiet } from '../core/workspace/resolve-workspace.js';
+import { addCommitNote, listCommitNotes, type CommitNote } from '../core/board/commit-notes.js';
 
 export interface NoteAddOptions {
   repo?: string;

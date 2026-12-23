@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import chalk from 'chalk';
 
-import { desktopProjectDir, installDesktop } from '../core/desktop-install.js';
+import { desktopProjectDir, installDesktop } from '../core/app/desktop-install.js';
 import { BRAND_NAME, CLI_NAME } from '../utils/constants.js';
 
 /**

@@ -4,7 +4,7 @@
  * a heading, a run of prose (verbatim lines, fenced code and all), or an item (a checkpoint, step or decision) whose
  * own line is verbatim and whose `detail` holds the verbatim lines under it.
  *
- * It follows `core/plan-file.ts` (checkbox lines, `Decide:` questions, the `Checkpoints` heading, fenced blocks and the
+ * It follows `core/plan/plan-file.ts` (checkbox lines, `Decide:` questions, the `Checkpoints` heading, fenced blocks and the
  * `Check:` / `Suggested:` / `If no answer:` / `Answer:` / `Outcome:` fields). That file is not changed here; the
  * export round-trip tests are what keep the two readings together until the old code is retired.
  *

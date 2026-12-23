@@ -9,7 +9,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { format } from 'node:util';
 
-import { loadConfig } from '../core/config.js';
+import { loadConfig } from '../core/workspace/config.js';
 import type { NexusFlowConfig } from '../types.js';
 import { isAgentRole, type AgentRole } from '../agent/mcp-roles.js';
 import { enabledTools, TELLS_THE_PERSON, type ToolContext } from './tools.js';

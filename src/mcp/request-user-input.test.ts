@@ -4,12 +4,12 @@ import * as path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { enabledTools, findTool, INPUT_REQUEST_MAX_LENGTH, type ToolContext } from './tools.js';
-import * as workspace from '../core/workspace.js';
+import * as workspace from '../core/workspace/workspace.js';
 import { PRIMARY_MANIFEST_FILE, readWorkspaceChatMessages } from '../utils/constants.js';
-import { INPUT_REQUEST_HARNESS_LIMIT } from '../core/attention.js';
-import { parsePlanFile } from '../core/plan-file.js';
-import { readPlanChanges } from '../core/plan-file-store.js';
-import { ANSWERED_IN_CHAT, answerChatQuestionsInPlan, questionTitle } from '../core/plan-questions.js';
+import { INPUT_REQUEST_HARNESS_LIMIT } from '../core/questions/attention.js';
+import { parsePlanFile } from '../core/plan/plan-file.js';
+import { readPlanChanges } from '../core/plan/plan-file-store.js';
+import { ANSWERED_IN_CHAT, answerChatQuestionsInPlan, questionTitle } from '../core/plan/plan-questions.js';
 import type { NexusFlowConfig } from '../types.js';
 
 const config: NexusFlowConfig = {

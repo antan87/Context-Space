@@ -2,12 +2,12 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
 import { commitCommand } from './commit.js';
-import * as workspace from '../core/workspace.js';
+import * as workspace from '../core/workspace/workspace.js';
 import * as multiGit from '../utils/multi-git.js';
 
 vi.mock('node:fs/promises');
-vi.mock('../core/config.js');
-vi.mock('../core/workspace.js');
+vi.mock('../core/workspace/config.js');
+vi.mock('../core/workspace/workspace.js');
 vi.mock('../utils/multi-git.js');
 
 describe('commitCommand --no-push handling (A1.1)', () => {
@@ -93,7 +93,7 @@ describe('commitCommand --no-push handling (A1.1)', () => {
   });
 
   it('populates conventionWarning in commitWorkspace report when organization convention is violated', async () => {
-    const { commitWorkspace } = await import('../core/commit.js');
+    const { commitWorkspace } = await import('../core/commits/commit.js');
     vi.spyOn(workspace, 'loadFeatureConfig').mockResolvedValue({
       id: 'feature',
       branchName: 'feature-branch',

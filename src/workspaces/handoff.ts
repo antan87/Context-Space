@@ -7,13 +7,13 @@ import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
 import { execa } from 'execa';
 
-import { resolveRepoInfos } from '../core/workspace.js';
+import { resolveRepoInfos } from '../core/workspace/workspace.js';
 import { getRepoStatus } from '../utils/multi-git.js';
-import { readWorkspaceKnowledge } from '../core/knowledge.js';
+import { readWorkspaceKnowledge } from '../core/knowledge/knowledge.js';
 import { analyzeAllReposCached } from '../analyzers/index.js';
 import { buildDependencyGraph } from '../generators/plan-generator.js';
 import { BRAND_NAME, PRIMARY_KNOWLEDGE_FILE, resolveWorkspaceFilePath } from '../utils/constants.js';
-import { resolveTestCommand, workspaceTestCommand } from '../core/test-command.js';
+import { resolveTestCommand, workspaceTestCommand } from '../core/workspace/test-command.js';
 import { resolveFeatureRepoPath } from '../utils/feature.js';
 import type { Feature, WorkspaceAnalysis } from '../types.js';
 

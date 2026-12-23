@@ -34,11 +34,11 @@ import {
 import {
   getDomainPack,
   resolveActiveDomainRules,
-} from '../../src/core/domain-packs.js';
+} from '../../src/core/workspace/domain-packs.js';
 
 import { buildHarnessCliCommand } from '../../src/harnesses/terminal-launch.js';
 
-import { loadWorkspaceLifecycle } from '../../src/core/lifecycle.js';
+import { loadWorkspaceLifecycle } from '../../src/core/plan/lifecycle.js';
 import { reconcileWorkspaceResources } from '../../src/resources/materializer.js';
 import { enabledTools } from '../../src/mcp/tools.js';
 import { resourceIdSchema } from '../../src/resources/contracts.js';

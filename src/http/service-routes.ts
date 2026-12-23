@@ -9,7 +9,7 @@ import * as fs from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import * as path from 'node:path';
 
-import { loadConfig } from '../core/config.js';
+import { loadConfig } from '../core/workspace/config.js';
 import { PRIMARY_LOGS_DIR, LEGACY_LOGS_DIR } from '../utils/constants.js';
 import {
   detectAllServices,

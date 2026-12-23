@@ -11,12 +11,12 @@ import { archiveRefusedAction } from './http/guards.js';
 import { canOfferClaudeDesktopTransfer } from './http/session-routes.js';
 import { app } from './server.js';
 import * as archive from './workspaces/archive.js';
-import * as workspace from './core/workspace.js';
+import * as workspace from './core/workspace/workspace.js';
 import * as workspaceMaker from './workspaces/create.js';
 import * as isolation from './workspaces/isolate.js';
-import * as config from './core/config.js';
-import * as desktop from './core/desktop-install.js';
-import * as configPaths from './core/config-paths.js';
+import * as config from './core/workspace/config.js';
+import * as desktop from './core/app/desktop-install.js';
+import * as configPaths from './core/workspace/config-paths.js';
 import * as analyzers from './analyzers/index.js';
 import * as generators from './generators/index.js';
 import * as workflows from './utils/workflows.js';
@@ -24,13 +24,13 @@ import * as skillsCatalog from './resources/skills-catalog.js';
 import * as agentsCatalog from './resources/agents-catalog.js';
 import * as resourceService from './resources/service.js';
 import * as detectAi from './harnesses/detect-ai.js';
-import { clearCustomDomainRegistrations, registerSampleDomainPacks } from './core/domain-packs.js';
+import { clearCustomDomainRegistrations, registerSampleDomainPacks } from './core/workspace/domain-packs.js';
 import { HARNESSES } from './harnesses/registry.js';
 
-import * as newRepo from './core/new-repo.js';
+import * as newRepo from './core/workspace/new-repo.js';
 import * as gitUtils from './utils/git.js';
 import * as orchestration from './orchestration/index.js';
-import * as sessionFinder from './core/session-finder.js';
+import * as sessionFinder from './core/sessions/session-finder.js';
 import * as claudeDesktopAvailability from './agent/claude-desktop-availability.js';
 import { workroomManager } from './workrooms/manager.js';
 import { clearEditorDetectionCache } from './utils/detect-editors.js';
@@ -38,17 +38,17 @@ import { clearEditorDetectionCache } from './utils/detect-editors.js';
 // Mock dependencies
 vi.mock('node:fs/promises');
 vi.mock('execa');
-vi.mock('./core/workspace.js');
+vi.mock('./core/workspace/workspace.js');
 vi.mock('./workspaces/create.js');
 vi.mock('./workspaces/isolate.js');
 vi.mock('./workspaces/archive.js');
-vi.mock('./core/config.js');
-vi.mock('./core/config-paths.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./core/config-paths.js')>()),
+vi.mock('./core/workspace/config.js');
+vi.mock('./core/workspace/config-paths.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./core/workspace/config-paths.js')>()),
   checkConfigPaths: vi.fn(),
 }));
-vi.mock('./core/domain-packs.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./core/domain-packs.js')>();
+vi.mock('./core/workspace/domain-packs.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./core/workspace/domain-packs.js')>();
   return {
     ...actual,
     saveDomainPack: async (pack: Parameters<typeof actual.registerCustomDomainPack>[0]) => actual.registerCustomDomainPack(pack),
@@ -58,7 +58,7 @@ vi.mock('./core/domain-packs.js', async (importOriginal) => {
   };
 });
 vi.mock('./utils/system-scanner.js');
-vi.mock('./core/update-check.js');
+vi.mock('./core/app/update-check.js');
 vi.mock('./analyzers/index.js');
 vi.mock('./generators/index.js');
 vi.mock('./utils/workflows.js');
@@ -86,8 +86,8 @@ vi.mock('./harnesses/terminal-launch.js', async (importOriginal) => {
     }),
   };
 });
-vi.mock('./core/new-repo.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./core/new-repo.js')>();
+vi.mock('./core/workspace/new-repo.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./core/workspace/new-repo.js')>();
   return {
     ...actual,
     createNewRepo: vi.fn(),
@@ -3949,8 +3949,8 @@ describe('Server API Endpoints Unit Tests', () => {
   });
 
   it('returns the persisted verification details with the lifecycle', async () => {
-    const lifecycleCore = await import('./core/lifecycle.js');
-    const stateCore = await import('./core/workspace-state.js');
+    const lifecycleCore = await import('./core/plan/lifecycle.js');
+    const stateCore = await import('./core/workspace/workspace-state.js');
     const lifecycle = { workspaceId: 'demo', flowType: 'feature', steps: [], updatedAt: '' };
     const report = { overallStatus: 'fail', repos: [{ repoName: 'api', error: 'Repository changed', stdout: 'test output' }] };
     vi.mocked(config.loadConfig).mockResolvedValue({ workspacesDir: '/workspaces' } as any);

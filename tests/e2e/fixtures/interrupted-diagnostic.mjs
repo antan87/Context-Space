@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
-import { collectDiagnostics, saveDiagnosticFile } from '../../../dist/core/diagnostics.js';
+import { collectDiagnostics, saveDiagnosticFile } from '../../../dist/core/health/diagnostics.js';
 
 // Pause at the publication boundary after the real writer has flushed its file.
 fs.link = async () => {

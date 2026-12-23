@@ -17,7 +17,7 @@ import { registerExplainCommand } from './commands/explain-cli.js';
 import { registerNoteCommand } from './commands/note-cli.js';
 import { registerPlanCommand } from './commands/plan-cli.js';
 import { BRAND_NAME, BRAND_TAGLINE, CLI_NAME, CLI_ALIASES } from './utils/constants.js';
-import { MAX_ENTRY_CHARS, MAX_TITLE_CHARS } from './core/knowledge-limits.js';
+import { MAX_ENTRY_CHARS, MAX_TITLE_CHARS } from './core/knowledge/knowledge-limits.js';
 import { runsInsideAiTool } from './utils/ai-tool.js';
 import { resolveCliOptions } from './utils/cli-options.js';
 import { debugLog } from './utils/debug.js';
@@ -1022,7 +1022,7 @@ program.hook('postAction', async (thisCommand, actionCommand) => {
   }
 
   try {
-    const { checkForUpdates, printUpdateBanner } = await import('./core/update-check.js');
+    const { checkForUpdates, printUpdateBanner } = await import('./core/app/update-check.js');
     const status = await checkForUpdates();
     if (status) {
       printUpdateBanner(status);
@@ -1043,7 +1043,7 @@ async function bootstrap() {
   try {
     // Quiet: plugins (which may register storage adapters) are not loaded yet,
     // so a storage-adapter warning here would be a false alarm.
-    const { loadConfig } = await import('./core/config.js');
+    const { loadConfig } = await import('./core/workspace/config.js');
     const config = await loadConfig({ quiet: true });
     if (config.plugins && config.plugins.length > 0) {
       const { loadPlugins } = await import('./core/plugins/loader.js');

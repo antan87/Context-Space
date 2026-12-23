@@ -6,7 +6,7 @@ const require = createRequire(import.meta.url);
 
 /**
  * Whether node-pty is installed with this runtime at all. The desktop app always ships it; the CLI copy the app
- * installs (core/lasting-runtime.ts) leaves it out, and an npm install skips it when it cannot be built.
+ * installs (core/app/lasting-runtime.ts) leaves it out, and an npm install skips it when it cannot be built.
  */
 export function nodePtyInstalled(): boolean {
   try { require.resolve('node-pty/package.json'); return true; }

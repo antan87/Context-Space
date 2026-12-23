@@ -8,9 +8,9 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
 import { RepositoryFileAccessError, resolveRepositoryFileForLaunch } from '../services/repository-file.js';
-import { loadConfig } from '../core/config.js';
+import { loadConfig } from '../core/workspace/config.js';
 import { getSessionCwd } from '../utils/feature.js';
-import { loadFeatureConfig, loadWorkspaceManifest } from '../core/workspace.js';
+import { loadFeatureConfig, loadWorkspaceManifest } from '../core/workspace/workspace.js';
 import {
   buildWorkspaceLaunchPrompt,
   detectWorkspaceLaunchTargets,
@@ -24,10 +24,10 @@ import {
   SUPPORTED_ASSISTANTS,
 } from '../harnesses/terminal-launch.js';
 import { openInEditor } from '../harnesses/open-editor.js';
-import { canOpenCodexSessionInWorkspace, findSessions } from '../core/session-finder.js';
+import { canOpenCodexSessionInWorkspace, findSessions } from '../core/sessions/session-finder.js';
 import { isValidSessionId, isValidSessionUuid } from '../harnesses/session.js';
 import { upgradeWorkspaceToRunningVersion } from '../workspaces/refresh.js';
-import { checkGenerationLock } from '../core/generation-lock.js';
+import { checkGenerationLock } from '../core/workspace/generation-lock.js';
 import { PathAccessError, assertWithin, errorResponse, hasTrustedLocalOrigin, resolveExactLaunchWorkspace, resolveSourceRepository, resolveWorkspacePath } from './request.js';
 
 // Allowed editor binaries/scripts to prevent command injection
