@@ -346,9 +346,16 @@ describe('CI workflow wiring', () => {
     for (const step of readYaml('.github/workflows/mac.yml').jobs['build-and-test'].steps as Step[]) {
       const other = others.get(step.name);
       expect(other, step.name).toBeDefined();
-      // The other systems need different options for the browser.
-      if (step.name !== 'Install Playwright Browsers') expect({ run: step.run, uses: step.uses }).toEqual({ run: other!.run, uses: other!.uses });
+      // The other systems need different options for the browser, and Windows has the unit tests in two jobs.
+      if (step.name === 'Run Tests') expect(step.run).toBe('npm test');
+      else if (step.name !== 'Install Playwright Browsers') expect({ run: step.run, uses: step.uses }).toEqual({ run: other!.run, uses: other!.uses });
     }
+  });
+
+  it('runs every unit test on Windows, half of them in each of two jobs', () => {
+    const run = (job: string) => jobs[job].steps.find((step: { name?: string }) => step.name === 'Run Tests').run;
+    expect(run('build-and-test')).toBe("npm test -- ${{ runner.os == 'Windows' && '--shard=1/2' || '' }}");
+    expect(run('unit-tests-windows')).toBe('npm test -- --shard=2/2');
   });
 
   it('names only browser test files that exist in the short Windows list', () => {

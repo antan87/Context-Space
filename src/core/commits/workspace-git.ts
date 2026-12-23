@@ -57,7 +57,7 @@ async function exists(workspacePath: string, relativePath: string): Promise<bool
 
 export async function ensureWorkspaceGitRepository(workspacePath: string): Promise<void> {
   const probe = await execa('git', ['rev-parse', '--show-toplevel'], { cwd: workspacePath, reject: false });
-  if (probe.exitCode !== 0 || path.resolve(probe.stdout.trim()) !== path.resolve(workspacePath)) {
+  if (probe.exitCode !== 0 || !(await sameDirectory(probe.stdout.trim(), workspacePath))) {
     await execa('git', ['init'], { cwd: workspacePath });
   }
   // One process for both. Git answers `user.name <value>` on a line of its own, and nothing for a key that is not set.

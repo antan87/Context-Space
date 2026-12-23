@@ -52,6 +52,16 @@ describe('workspace artifact git', () => {
     expect(await gitCallsDuring(() => ensureWorkspaceGitRepository(workspacePath))).toEqual(['rev-parse', 'config']);
   });
 
+  it('knows its own repository through a link, such as the temporary folder of a Mac', async () => {
+    const link = `${remotePath}-link`;
+    await fs.symlink(workspacePath, link, 'junction');
+    try {
+      expect(await gitCallsDuring(() => ensureWorkspaceGitRepository(link))).toEqual(['rev-parse', 'config']);
+    } finally {
+      await fs.unlink(link);
+    }
+  });
+
   it('commits only the explicitly owned path', async () => {
     await fs.writeFile(path.join(workspacePath, 'nexusflow-knowledge.md'), '# Knowledge\n');
     await fs.writeFile(path.join(workspacePath, 'unrelated.txt'), 'mine\n');
