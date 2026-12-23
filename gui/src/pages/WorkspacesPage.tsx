@@ -2,7 +2,7 @@ import { isChatToggleKey } from '../app/chatToggleKey.js';
 import { workspaceDraftKeys } from '../lib/draftStorage.js';
 import { isAskLine, type AskLine } from '../features/board/askText.js';
 import { pointAndAskText, type LineRange } from '../features/board/lineNotes.js';
-import { lazy, Suspense, useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Archive,
   ArchiveRestore,
@@ -22,6 +22,7 @@ import { VscVscode, VscVscodeInsiders } from 'react-icons/vsc';
 import { AntigravityIcon } from '../components/icons/AntigravityIcon.js';
 import type { Feature, WorkspaceStatus } from '../types.js';
 import { API_BASE } from '../lib/apiBase.js';
+import { loadWhenShown } from '../lib/loadWhenShown.js';
 import { perfMark } from '../lib/perfMarks.js';
 import { BRAND_NAME, LEGACY_BRAND_NAME } from '../brand.js';
 import { WorkspaceHeader } from '../features/workspace-shell/WorkspaceHeader.js';
@@ -110,8 +111,13 @@ type SubTab = WorkspaceSection;
 interface PrTrack { ws: string; shown: ShownPullRequest | null; lastFile: GoToFileEntry | null; jump: PullRequestJump | null }
 
 // React Flow is only needed once the Board is opened, so it loads then, in a chunk of its own.
-const BoardSection = lazy(() => import('../features/board/BoardSection.js').then((module) => ({ default: module.BoardSection })));
-const DocumentsPage = lazy(() => import('../features/documents/DocumentsPage.js').then((module) => ({ default: module.DocumentsPage })));
+const loadingNotice = (text: string) => (
+  <div role="status" className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground">
+    <Spinner role="presentation" aria-hidden="true" className="size-4" />{text}
+  </div>
+);
+const BoardSection = loadWhenShown(() => import('../features/board/BoardSection.js').then((module) => module.BoardSection), { loading: loadingNotice('Loading the board') });
+const DocumentsPage = loadWhenShown(() => import('../features/documents/DocumentsPage.js').then((module) => module.DocumentsPage), { loading: loadingNotice('Loading artifacts') });
 
 // Per workspace, the sections already opened. Module scope keeps them across route changes in a session.
 const visitedByWorkspace = new Map<string, Set<WorkspaceSection>>();
@@ -706,9 +712,7 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
               stays mounted once opened, so coming back keeps where the canvas was looking. */}
           {visitedSections.has('board') && (
             <div role="region" aria-label={SECTION_LABELS.board} hidden={subTab !== 'board'} className="min-h-0 flex-1">
-              <Suspense fallback={<div role="status" className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground"><Spinner role="presentation" aria-hidden="true" className="size-4" />Loading the board</div>}>
-                <BoardSection rememberPlace={props.rememberBoardPlace} key={selected.branchName} workspaceId={selected.branchName} workspacePath={selected.workspacePath} workspaceName={selected.name} active={subTab === 'board'} panelActions={panelActions} readOnly={archived} askInCLI={archived ? undefined : askInCLI} />
-              </Suspense>
+              <BoardSection rememberPlace={props.rememberBoardPlace} key={selected.branchName} workspaceId={selected.branchName} workspacePath={selected.workspacePath} workspaceName={selected.name} active={subTab === 'board'} panelActions={panelActions} readOnly={archived} askInCLI={archived ? undefined : askInCLI} />
             </div>
           )}
           {visitedSections.has('documents') && (
@@ -718,18 +722,16 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
               hidden={subTab !== 'documents'}
               className={cn('min-h-0 flex-1', subTab === 'documents' && 'flex flex-col')}
             >
-              <Suspense fallback={<div role="status" className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground"><Spinner role="presentation" aria-hidden="true" className="size-4" />Loading artifacts</div>}>
-                <DocumentsPage
-                  key={selected.branchName}
-                  workspaceId={selected.branchName}
-                  workspacePath={selected.workspacePath}
-                  workspaceName={selected.name}
-                  active={subTab === 'documents'}
-                  panelActions={panelActions}
-                  readOnly={archived}
-                  askInCLI={archived ? undefined : askInCLI}
-                />
-              </Suspense>
+              <DocumentsPage
+                key={selected.branchName}
+                workspaceId={selected.branchName}
+                workspacePath={selected.workspacePath}
+                workspaceName={selected.name}
+                active={subTab === 'documents'}
+                panelActions={panelActions}
+                readOnly={archived}
+                askInCLI={archived ? undefined : askInCLI}
+              />
             </div>
           )}
           <div hidden={subTab === 'board' || subTab === 'documents'} className="min-h-0 flex-1 overflow-y-auto">

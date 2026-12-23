@@ -4,7 +4,7 @@
  * and changeset symbol navigation.
  * File: gui/src/features/changes/PluggableDiffViewer.tsx
  */
-import React, { useState, useMemo, useCallback, useEffect, useRef, lazy, Suspense } from 'react';
+import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import {
   Columns2,
   ExternalLink,
@@ -16,6 +16,7 @@ import {
   ListTree,
   MoreHorizontal,
 } from 'lucide-react';
+import { loadWhenShown } from '../../lib/loadWhenShown.js';
 import { cn } from '../../lib/utils.js';
 import { Button, Composer, Dialog, DialogDescription, DialogPopup, DialogTitle, IconButton, Menu, MenuCheckboxItem, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from '../../design/index.js';
 import { DRAFT_LENGTH_MESSAGE, MAX_DRAFT_LENGTH } from '../../lib/draftStorage.js';
@@ -44,7 +45,9 @@ import {
 
 import { LineNoteRecovery } from './LineNoteRecovery.js';
 
-const MonacoDiffAdapter = lazy(() => import('./adapters/MonacoDiffAdapter.js').then((module) => ({ default: module.MonacoDiffAdapter })));
+const MonacoDiffAdapter = loadWhenShown(() => import('./adapters/MonacoDiffAdapter.js').then((module) => module.MonacoDiffAdapter), {
+  loading: <div role="status" className="p-4 text-xs text-muted-foreground">Loading diff editor…</div>,
+});
 
 export interface PluggableDiffViewerProps {
   filePath: string;
@@ -531,23 +534,21 @@ export const PluggableDiffViewer: React.FC<PluggableDiffViewerProps> = ({
       {/* ─── CENTER DIFF CANVAS ──────────────────────────────────────────────── */}
       <div className={cn(fillContainer ? 'flex min-h-0 flex-1 flex-col' : 'p-2')}>
         {engine === 'monaco' ? (
-          <Suspense fallback={<div role="status" className="p-4 text-xs text-muted-foreground">Loading diff editor…</div>}>
-          <MonacoDiffAdapter
-            filePath={filePath}
-            repoName={repoName}
-            repoPath={repoPath}
-            originalContent={fullOriginalContent || parsed.originalContent}
-            modifiedContent={fullFileContent || parsed.modifiedContent}
-            patchText={patchText}
-            viewMode={viewMode}
-            ignoreWhitespace={ignoreWhitespace}
-            height={fillContainer ? '100%' : 460}
-            targetLine={monacoTargetLine}
-            jumpNonce={jumpNonce}
-            onOpenFile={onOpenFile}
-            onLineSelect={handleLineSelect}
-          />
-          </Suspense>
+        <MonacoDiffAdapter
+          filePath={filePath}
+          repoName={repoName}
+          repoPath={repoPath}
+          originalContent={fullOriginalContent || parsed.originalContent}
+          modifiedContent={fullFileContent || parsed.modifiedContent}
+          patchText={patchText}
+          viewMode={viewMode}
+          ignoreWhitespace={ignoreWhitespace}
+          height={fillContainer ? '100%' : 460}
+          targetLine={monacoTargetLine}
+          jumpNonce={jumpNonce}
+          onOpenFile={onOpenFile}
+          onLineSelect={handleLineSelect}
+        />
         ) : (
           <FallbackDiffAdapter
             filePath={filePath}

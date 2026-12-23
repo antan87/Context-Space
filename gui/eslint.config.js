@@ -124,6 +124,16 @@ export default defineConfig([
     },
   },
   {
+    // React holds back what a Suspense placeholder stood in for until 300 ms have passed, however soon the code arrived.
+    files: ['src/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-syntax': ['error', {
+        selector: "ImportDeclaration[source.value='react'] > ImportSpecifier[imported.name='lazy']",
+        message: 'Use loadWhenShown from src/lib/loadWhenShown.tsx: it shows a part as soon as its code has arrived.',
+      }],
+    },
+  },
+  {
     // (b) Outside the module only `design/index` is public. (c) New code does not import
     // `components/ui/*` directly: it uses `design/index`. Files that already did are in
     // LEGACY_UI_IMPORTERS below, and that list may only get shorter.
