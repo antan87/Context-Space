@@ -35,8 +35,8 @@ vi.mock('../workspace/workspace.js', () => {
     loadWorkspaceManifest: async () => (feature.vaultOnly && feature.changeAfterReads <= 0 ? null : read()),
   };
 });
-const earlier = vi.hoisted(() => ({ branches: [] as string[], prs: {} as Record<string, { prs: unknown[]; pending: boolean; seenAt?: number }> }));
-vi.mock('./earlier-branches.js', () => ({ earlierBranches: async () => earlier.branches }));
+const earlier = vi.hoisted(() => ({ branches: [] as string[], pushed: [] as Array<{ name: string; current: boolean }>, prs: {} as Record<string, { prs: unknown[]; pending: boolean; seenAt?: number }> }));
+vi.mock('./earlier-branches.js', () => ({ earlierBranches: async () => earlier.branches, pushedBranches: async () => earlier.pushed }));
 vi.mock('./merge-detection.js', async (original) => ({
   ...(await original<typeof import('./merge-detection.js')>()),
   listBranchPullRequestsState: async (_path: string, name: string) => earlier.prs[name],
@@ -63,7 +63,7 @@ describe('listPullRequests', () => {
     Object.assign(gh, { installed: true, authenticated: true });
     Object.assign(manifest, { broken: false, moveAfterReads: Infinity });
     ghCalls.answers = [];
-    Object.assign(earlier, { branches: [], prs: {} });
+    Object.assign(earlier, { branches: [], pushed: [], prs: {} });
     Object.assign(feature, { mode: 'worktree', cleared: [], changeAfterReads: Infinity, change: 'archived', vaultOnly: false });
   });
 
@@ -203,7 +203,7 @@ describe('listPullRequests', () => {
     });
   });
 
-  it('keeps the pull requests of earlier branches, after the current branch’s', async () => {
+  it('keeps the pull requests of earlier branches, after the current branch’s, the open ones first', async () => {
     const at = Date.parse('2026-12-21T13:00:00Z');
     branch.prs = [{ number: 594, title: 'Now', state: 'OPEN', url: 'u3' }];
     branch.seenAt = at;
@@ -214,7 +214,7 @@ describe('listPullRequests', () => {
     };
     const list = await listPullRequests('/ws');
     expect(list.pullRequests.map(({ number, state, earlierBranch }) => [number, state, earlierBranch])).toEqual([
-      [594, 'OPEN', undefined], [592, 'MERGED', 'feat/two'], [590, 'OPEN', 'feat/one'],
+      [594, 'OPEN', undefined], [590, 'OPEN', 'feat/one'], [592, 'MERGED', 'feat/two'],
     ]);
     expect(list.seen).toEqual([{ repo: 'NexusFlow', at: '2026-12-21T12:59:59.000Z', whole: true }]);
     // One earlier branch is not answered yet: a missing pull request may only be unread.
@@ -223,6 +223,29 @@ describe('listPullRequests', () => {
     // A new branch without one still says so.
     branch.prs = [];
     expect((await listPullRequests('/ws')).notes).toEqual([{ repo: 'NexusFlow', note: 'No pull request for feat/x yet.' }]);
+  });
+
+  it('shows the pull request this branch was pushed to under another name as the work of now', async () => {
+    const seenAt = Date.parse('2026-12-23T13:00:00Z');
+    branch.seenAt = seenAt;
+    earlier.branches = ['feat/old', 'feat/both'];
+    earlier.pushed = [{ name: 'feat/theirs', current: true }, { name: 'feat/both', current: false }];
+    earlier.prs = {
+      'feat/theirs': { prs: [{ number: 599, title: 'Theirs', state: 'OPEN', url: 'u1' }], pending: false, seenAt },
+      'feat/old': { prs: [{ number: 578, title: 'Old', state: 'MERGED', url: 'u2' }], pending: false, seenAt },
+      'feat/both': { prs: [{ number: 582, title: 'Both', state: 'MERGED', url: 'u3' }], pending: false, seenAt },
+    };
+    const list = await listPullRequests('/ws');
+    expect(list.pullRequests.map(({ number, earlierBranch }) => [number, earlierBranch])).toEqual([[599, undefined], [578, 'feat/old'], [582, 'feat/both']]);
+    expect(list.notes).toEqual([]);
+  });
+
+  it('merges one this branch was pushed to under another name', async () => {
+    const headSha = 'a'.repeat(40);
+    const facts = (state: string) => ({ exitCode: 0, stdout: JSON.stringify({ data: { repository: { mergeQueue: null, pullRequest: { state, headRefName: 'feat/theirs', headRefOid: headSha, baseRefName: 'main', isCrossRepository: false, headRepository: { nameWithOwner: 'o/r' } } } } }), stderr: '' });
+    earlier.pushed = [{ name: 'feat/theirs', current: true }];
+    ghCalls.answers = [facts('OPEN'), { exitCode: 0, stdout: '', stderr: '' }, facts('MERGED')];
+    await expect(mergePullRequest('/ws', 'NexusFlow', 599, { hostRepo: 'o/r', base: 'main', headSha }, 'merge')).resolves.toEqual({ merged: true });
   });
 
   it('merges one that is still open on an earlier branch, and none of any other branch', async () => {
