@@ -1,6 +1,3 @@
-import { lineNoteViewer } from '../changes/codeLineNotes.js';
-import { apiFetch } from '../../lib/api/client.js';
-import type { ReferenceTarget } from '../workspace-shell/openRequests.js';
 import { describeOpener, type OpenerTarget } from '../workspace-shell/openRequests.js';
 import type { LineRange } from './lineNotes.js';
 import type { AskLine } from './askText.js';
@@ -10,53 +7,33 @@ import { boardPlaceOf, boardPlacePath } from '../workspace-shell/workspacePlaces
 import type { RememberBoardPlace } from '../workspace-shell/useWorkspacePlaces.js';
 import '@xyflow/react/dist/style.css';
 
-import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Background, BackgroundVariant, ConnectionMode, MarkerType, ReactFlow, type DefaultEdgeOptions, type NodeTypes, type ReactFlowInstance } from '@xyflow/react';
-import { Archive, ChevronLeft, Code2, Kanban, ListPlus, Plus, RefreshCw, StickyNote } from 'lucide-react';
+import { type ReactFlowInstance } from '@xyflow/react';
+import { Archive } from 'lucide-react';
 
-import { Badge, Button, Empty, EmptyDescription, EmptyHeader, EmptyMedia, IconButton, Input, Spinner } from '../../design/index.js';
-import { useWorkGuidance } from '../../lib/api/queries.js';
+import { Button } from '../../design/index.js';
 import { cn } from '../../lib/utils.js';
-import { usePageVisible } from '../../lib/usePageVisible.js';
-import { useClockTick } from '../../lib/useClockTick.js';
-import { useChangePlanFile, usePlanFile, usePlanReadFailed } from '../plan/planFile.js';
-import { focusOf, focusSignature, stableNow } from '../plan/focus.js';
-import { boardNews, useIncomingCommits, useMarkNewsSeen, useRecentCommits, useWhatsNew } from '../plan/whatsNew.js';
 import { isTypingTarget } from '../../app/typingTarget.js';
-import { useFeedConnected } from '../progress/useScreenFeed.js';
-import { BOARD_OVERVIEW_REQUEST_MS, boardOverviewRequests, boardStepRequests, codeRequests, documentRequests, invalidateReferenceIntent, isLiveOverviewRequest, openCodeWindow, referenceIntentIsCurrent, useBoardOverviewRequest, useBoardStepRequest, useCodeWindowOpen, useDocumentRequest } from '../workspace-shell/openRequests.js';
-import { filesChangedText } from '../changes/changeSummary.js';
-import { useRepoChanges } from '../changes/useRepoChanges.js';
+import { BOARD_OVERVIEW_REQUEST_MS, boardOverviewRequests, boardStepRequests, documentRequests, invalidateReferenceIntent, isLiveOverviewRequest, openCodeWindow, referenceIntentIsCurrent, useBoardOverviewRequest, useBoardStepRequest, useDocumentRequest } from '../workspace-shell/openRequests.js';
 import { BoardActionsContext, BoardReadingContext, firstControl, knowledgeTarget, type BoardActions, type ReaderTarget } from './boardActions.js';
-import { parseKnowledge } from '../knowledge/knowledgeEntries.js';
-import { knowledgeFileKey, useKnowledge } from '../knowledge/useKnowledge.js';
-import {
-  isStepless,
-  buildBoardAreas,
-  overviewEdges,
-  OVERVIEW_INSET,
-  compactFocusCard,
-  overviewPlan,
-  resolveCountTarget,
-  stepsText,
-  waitingText,
-  type AreaCountKind,
-  type BoardArea as AreaModel,
-  type OverviewNode,
-} from './boardAreas.js';
-import { areaLayout, areaPlace, areaRows, areaRowIds, areaView, READABLE_ZOOM, type LooseTab } from './boardRows.js';
-import { useBoard, useWorkspaceFiles, workspaceFilesKey } from './boardData.js';
+import { isStepless, overviewEdges, compactFocusCard, overviewPlan, resolveCountTarget, type AreaCountKind, type BoardArea as AreaModel, type OverviewNode } from './boardAreas.js';
+import { areaLayout, areaPlace, areaRows, areaRowIds, areaView, type LooseTab } from './boardRows.js';
 import { usePlanChanges } from './usePlanChanges.js';
 import { useBoardNotes } from './useBoardNotes.js';
 import { useAreaActions } from './useAreaActions.js';
-import { questionsKey, useQuestions } from './questionsData.js';
+import { AreaHeader } from './AreaHeader.js';
+import { useAddStep } from './useAddStep.js';
+import { AddStepPanel } from './AddStepPanel.js';
+import { AddStepButton, NoteButton, ReviewButton } from './BoardButtons.js';
+import { AreaCanvas, OverviewCanvas } from './BoardCanvases.js';
+import { BoardNotices, EmptyBoard } from './BoardNotices.js';
+import { BOARD_NODE, isViewGesture, moveMs, nodeById, revealOverviewNode, showFocused } from './canvasView.js';
+import { useLayoutElementSize } from './useLayoutElementSize.js';
+import { useBoardSources } from './useBoardSources.js';
+import { useBoardNews } from './useBoardNews.js';
 import { diagramFixRequest, isAnswerCardId, isQuestionAreaId, refreshRequest } from './questionsArea.js';
-import { artifactTitle } from '../documents/artifactFiles.js';
-import { cleanDocumentCatalog, documentCatalogKey } from '../documents/documentsCatalog.js';
-import { recentRepositoryDocuments } from '../documents/repositoryDocuments.js';
-import { FILES_AREA_ID, formatWorkspaceFileCounts } from './workspaceFilesArea.js';
+import { FILES_AREA_ID } from './workspaceFilesArea.js';
 import { fileTitle, readerDock } from './boardDock.js';
 import { boardEdges, isPicturePath, oneLinePerPair, pictureName, type BoardNode } from './boardLayout.js';
 import {
@@ -72,11 +49,9 @@ import {
   type NavItem,
   type NavMode,
 } from './boardNav.js';
-import { BoardArea, BoardAreaFold, BoardAreaMini, BoardAreaRow, BoardCheckpoint, BoardCommit, BoardDocument, BoardAnswerCard, BoardFile, BoardFoldRow, BoardLane, BoardMoreTile, BoardNote, BoardPager, BoardPlaceholder, BoardRowHead, BoardUncommitted, hasDragSelection } from './BoardNodes.js';
-import { REVEAL_MARGIN, revealViewport } from './boardReveal.js';
 import { BoardReader } from './BoardReader.js';
 import { commitOpenFor } from './commitSequence.js';
-import { CommitNotesContext, commitNotesOf, requestNotesView } from './commitNotes.js';
+import { CommitNotesContext } from './commitNotes.js';
 import { collectAreaReaderTargets, findReaderTargetIndex, isSameReaderTarget, pictureFallback, useReaderLayout, type ReaderLayout } from './boardReaderLayout.js';
 import { BoardSidebar } from './BoardSidebar.js';
 import { AreaStoryPanel } from './AreaStoryPanel.js';
@@ -87,7 +62,6 @@ import { BoardNowLine } from './BoardNowLine.js';
 import { finishedAreaOf } from './boardHistory.js';
 import { AssignmentCard } from './AssignmentCard.js';
 import { assignmentCardView, hasAssignmentContent, specTarget } from './assignmentCardView.js';
-import { firstWaiting, newsLines as buildNewsLines, nowLineParts, nowLineTarget, type NewsLine } from './nowLine.js';
 import { findThreadChain } from './boardThread.js';
 import { isCodeWindowOpen } from '../workspace-shell/codeWindowOpen.js';
 import { escapeReachesNavigation, navigationAction } from '../workspace-shell/navigationContract.js';
@@ -103,134 +77,11 @@ import {
   type BoardTrailFocus,
 } from './boardTrail.js';
 
-const OVERVIEW_NODE_TYPES: NodeTypes = { area: BoardArea, areaRow: BoardAreaRow, areaMini: BoardAreaMini, areaFold: BoardAreaFold, checkpoint: BoardCheckpoint };
-const AREA_NODE_TYPES: NodeTypes = {
-  lane: BoardLane,
-  checkpoint: BoardCheckpoint,
-  document: BoardDocument,
-  commit: BoardCommit,
-  placeholder: BoardPlaceholder,
-  uncommitted: BoardUncommitted,
-  note: BoardNote,
-  file: BoardFile,
-  answer: BoardAnswerCard,
-  step: BoardRowHead,
-  fold: BoardFoldRow,
-  more: BoardMoreTile,
-  pager: BoardPager,
-};
-
-const PAN_STEP = 96;
-/** A node of the Board: one on a canvas, or a card on the page of an Area's story (`AreaStory`), which carries the same id. */
-const BOARD_NODE = '.react-flow__node, [data-board-node]';
-const nodeById = (id: string) => {
-  const quoted = id.replace(/["\\]/g, '\\$&');
-  return `.react-flow__node[data-id="${quoted}"], [data-board-node][data-id="${quoted}"], [data-board-node][data-story-aliases~="${encodeURIComponent(id)}"]`;
-};
 /** How many frames a jump from the Board index waits for the card to be drawn in its Area, before it gives up. */
 const JUMP_FRAMES = 30;
-/** How long a move of the view takes, in ms: none for those who ask for less motion. */
-const moveMs = (ms: number) => (window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : ms);
-/** Lines point from the thing that was linked to the thing it was linked to. */
-const EDGE_OPTIONS: DefaultEdgeOptions = { markerEnd: { type: MarkerType.ArrowClosed, color: 'var(--muted-foreground)', width: 14, height: 14 } };
-
-type BoardFlowInstance = ReactFlowInstance<OverviewNode> | ReactFlowInstance<BoardNode>;
-
-/**
- * Arrow keys pan and zero puts the board back where it fits: the canvas is a keyboard stop of its own. Nothing zooms.
- */
-function navigate(flow: BoardFlowInstance | null, event: KeyboardEvent<HTMLDivElement>, onMoved: () => void, onFit: () => void) {
-  const onNode = event.target instanceof HTMLElement && event.target.classList.contains('react-flow__node');
-  if (!flow || (event.target !== event.currentTarget && !onNode) || event.altKey || event.ctrlKey || event.metaKey) return;
-  const { x, y, zoom } = flow.getViewport();
-  const pan = (dx: number, dy: number) => void flow.setViewport({ x: x + dx, y: y + dy, zoom }, { duration: moveMs(120) });
-  switch (event.key) {
-    case 'ArrowLeft': pan(PAN_STEP, 0); break;
-    case 'ArrowRight': pan(-PAN_STEP, 0); break;
-    case 'ArrowUp': pan(0, PAN_STEP); break;
-    case 'ArrowDown': pan(0, -PAN_STEP); break;
-    case '0': onFit(); event.preventDefault(); return;
-    default: return;
-  }
-  onMoved();
-  event.preventDefault();
-}
-
-/**
- * Whether a press went to the canvas itself.
- */
-function isViewGesture(container: HTMLElement | null, target: EventTarget): boolean {
-  if (!(target instanceof Element) || !container?.contains(target)) return false;
-  if (target.closest('.react-flow__node button, .react-flow__node a, .react-flow__node [role="button"]')) return false;
-  return Boolean(target.closest('.react-flow__pane'));
-}
-
-/**
- * A node that gets the keyboard's focus while out of view is brought into view.
- */
-function showFocused(flow: BoardFlowInstance | null, event: FocusEvent<HTMLDivElement>, size: { width: number; height: number }, onMoved: () => void) {
-  const target = event.target as HTMLElement;
-  const id = target.closest<HTMLElement>('.react-flow__node')?.dataset.id;
-  const node = id ? flow?.getInternalNode(id) : undefined;
-  if (!flow || !node) return;
-  const { x, y, zoom } = flow.getViewport();
-  const { x: left, y: top } = node.internals.positionAbsolute;
-  const width = node.measured.width ?? node.width ?? 0;
-  const height = node.measured.height ?? node.height ?? 0;
-  const next = revealViewport({ x, y, zoom }, { x: left, y: top, width, height }, size, REVEAL_MARGIN, OVERVIEW_INSET.top);
-  if (!next) return;
-  onMoved();
-  void flow.setViewport(next, { duration: moveMs(200) });
-}
-
-/** Brings an overview node whole into view, moving the least needed, and not at all when it already is. */
-function revealOverviewNode(flow: ReactFlowInstance<OverviewNode> | null, node: { position: { x: number; y: number }; width?: number | null; height?: number | null }, size: { width: number; height: number }, onMoved: () => void, from?: { x: number; y: number; zoom: number }) {
-  if (!flow) return;
-  const next = revealViewport(from ?? flow.getViewport(), { x: node.position.x, y: node.position.y, width: node.width ?? 260, height: node.height ?? 160 }, size, REVEAL_MARGIN, OVERVIEW_INSET.top);
-  if (!next) return;
-  // The view is the person's now (as after a pan): a layout that changes later does not take it back
-  onMoved();
-  void flow.setViewport(next, { duration: moveMs(300) });
-}
-
-/** One part of the data that could not be read; the rest of the board still shows. */
-function SourceProblem({ what, error, onRetry }: { what: string; error: unknown; onRetry: () => void }) {
-  return <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-1.5 text-xs text-destructive-foreground">
-    <span className="min-w-0 flex-1 break-words">{what} could not be read: {error instanceof Error ? error.message : 'unknown error'}</span>
-    <Button size="xs" variant="outline" onClick={onRetry}><RefreshCw />Retry</Button>
-  </div>;
-}
 
 type SteppedState = { areaId: string; origin: string; phase: 'open' | 'closing' } | null;
 
-/**
- * Unscaled width and height of an element, unaffected by CSS scale transforms on ancestor planes.
- */
-function useLayoutElementSize(element: HTMLElement | null): { width: number; height: number } {
-  const [size, setSize] = useState({ width: 0, height: 0 });
-  useLayoutEffect(() => {
-    if (!element) {
-      setSize((current) => (current.width === 0 && current.height === 0 ? current : { width: 0, height: 0 }));
-      return;
-    }
-    const update = () => {
-      const width = element.offsetWidth;
-      const height = element.offsetHeight;
-      setSize((current) => (current.width === width && current.height === height ? current : { width, height }));
-    };
-    update();
-    const observer = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const width = Math.round(entry.borderBoxSize?.[0]?.inlineSize ?? (entry.target as HTMLElement).offsetWidth);
-        const height = Math.round(entry.borderBoxSize?.[0]?.blockSize ?? (entry.target as HTMLElement).offsetHeight);
-        setSize((current) => (current.width === width && current.height === height ? current : { width, height }));
-      }
-    });
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [element]);
-  return size;
-}
 
 /**
  * The Board: a spatial 2-level surface where people and AIs collaborate.
@@ -260,107 +111,12 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
   const navigateTo = useNavigate();
   const address = pathname + search;
   const handledPlace = useRef<string | null>(null);
-  const plan = usePlanFile(workspaceId);
-  const guidance = useWorkGuidance(workspaceId);
-  const news = useWhatsNew(workspaceId);
-  // The board draws the recent commits; the news only says which are new, so Got it never takes work off it
-  const recent = useRecentCommits(workspaceId);
-
-  const visible = usePageVisible();
-  const listening = active && visible;
-  useIncomingCommits(workspaceId, { enabled: listening });
-  const connected = useFeedConnected(workspaceId, listening);
-  const boardQuery = useBoard(workspaceId, { poll: listening && !connected });
-  const queryClient = useQueryClient();
-  const workspaceFilesQuery = useWorkspaceFiles(workspaceId, { active: listening });
-  const repositoryArtifacts = useQuery({
-    ...recentRepositoryDocuments(workspaceId, listening),
-    refetchOnWindowFocus: false, // useWorkspaceFiles refreshes this listing on native window focus.
-  });
-  const artifacts = useQuery({
-    queryKey: documentCatalogKey(workspaceId),
-    queryFn: async ({ signal }) => cleanDocumentCatalog(await apiFetch<unknown>(
-      `/api/workspace/${encodeURIComponent(workspaceId)}/documents/catalog`, { signal },
-    )),
-    enabled: listening,
-    staleTime: 60_000,
-    refetchOnWindowFocus: false,
-    retry: false,
-  });
-  const artifactCatalog = useMemo(() => artifacts.data?.items.map(item => ({
-    ...item, title: artifactTitle(item.path, item.title, [workspaceId, workspaceName]),
-  })), [artifacts.data, workspaceId, workspaceName]);
-  const questionsQuery = useQuestions(workspaceId, { active: listening });
+  const {
+    plan, planView, clock, guidance, newsView, boardNewsView, knowledgeEntries, knowledgeNews, board, commitNotes, workspaceFiles,
+    changes, codeOpen, areas, showArchived, setShowArchived,
+    parts, loading, problems, areasLoading, filesPending, questionsPending, draftsConnected,
+  } = useBoardSources({ workspaceId, workspaceName, active, readOnly });
   const root = useRef<HTMLDivElement>(null);
-
-  const planView = plan.data;
-  // The focus and the "5 min ago" are worked out from this, so an idle board lets a claim run out
-  const clock = useClockTick();
-  // The Areas are built for a time that moves only when the focus does, so a tick leaves them (and the dialogs drawn from them) as they are
-  const focusNow = useMemo(() => focusSignature(focusOf(planView, undefined, clock)), [planView, clock]);
-  const [built, setBuilt] = useState(() => stableNow(undefined, focusNow, clock));
-  if (built.signature !== focusNow) setBuilt(stableNow(built, focusNow, clock));
-  const documents = guidance.data?.documents;
-  const newsView = news.data;
-  const docsNewsSig = newsView
-    ? `${newsView.documents.more}:${newsView.documents.items.map((item) => `${item.name}:${item.change}`).join(',')}:${newsView.answers?.more ?? 0}:${newsView.answers?.items.map((item) => `${item.path}:${item.change}:${item.at}`).join(',') ?? ''}`
-    : '';
-  const prevDocsNewsRef = useRef<{ workspaceId: string; sig: string | null }>({ workspaceId, sig: null });
-  useEffect(() => {
-    if (!newsView) return;
-    const prev = prevDocsNewsRef.current;
-    if (prev.workspaceId !== workspaceId || prev.sig === null) {
-      prevDocsNewsRef.current = { workspaceId, sig: docsNewsSig };
-      return;
-    }
-    if (docsNewsSig !== prev.sig) {
-      prevDocsNewsRef.current = { workspaceId, sig: docsNewsSig };
-      if (newsView.documents.items.length > 0 || newsView.documents.more > 0 || (newsView.answers?.items.length ?? 0) > 0 || (newsView.answers?.more ?? 0) > 0) {
-        void queryClient.invalidateQueries({ queryKey: workspaceFilesKey(workspaceId) });
-        void queryClient.invalidateQueries({ queryKey: questionsKey(workspaceId) });
-      }
-    }
-  }, [workspaceId, newsView, docsNewsSig, queryClient]);
-  const boardNewsView = useMemo(() => boardNews(newsView, recent.data), [newsView, recent.data]);
-  // Knowledge: the index says how many entries there are and which are new, and a search or a news line reaches one. The text is
-  // read again when the news says something was added, and the reader that shows it keeps its place.
-  const knowledgeQuery = useKnowledge(workspaceId, { enabled: active });
-  const knowledgeText = knowledgeQuery.data;
-  const knowledgeEntries = useMemo(() => (knowledgeText === undefined ? null : parseKnowledge(knowledgeText).entries), [knowledgeText]);
-  const knowledgeNews = newsView && !newsView.empty ? newsView.knowledge.items.length + newsView.knowledge.more : 0;
-  const knowledgeNewsSig = newsView ? newsView.knowledge.items.map((item) => item.id).join(',') + `:${newsView.knowledge.more}` : '';
-  const prevKnowledgeSig = useRef<{ workspaceId: string; sig: string | null }>({ workspaceId, sig: null });
-  useEffect(() => {
-    if (!newsView) return;
-    const prev = prevKnowledgeSig.current;
-    prevKnowledgeSig.current = { workspaceId, sig: knowledgeNewsSig };
-    if (prev.workspaceId === workspaceId && prev.sig !== null && prev.sig !== knowledgeNewsSig) void queryClient.invalidateQueries({ queryKey: knowledgeFileKey(workspaceId) });
-  }, [workspaceId, newsView, knowledgeNewsSig, queryClient]);
-  const board = boardQuery.data;
-  const commitNotes = useMemo(() => commitNotesOf(board?.cards), [board?.cards]);
-  const workspaceFiles = workspaceFilesQuery.data?.files;
-  const questions = questionsQuery.data;
-  const [showArchived, setShowArchived] = useState(false);
-
-  // Source loading & error indicators
-  const parts = [
-    { what: 'The plan', query: plan },
-    { what: 'The documents', query: guidance },
-    { what: 'The commits', query: news },
-    { what: 'The notes and files', query: boardQuery },
-  ].map(({ what, query }) => ({ what, query, loading: !query.data && !query.isError, failed: !query.data && query.isError }));
-  const loading = parts.some((part) => part.loading);
-  const problems = parts.filter((part) => part.failed);
-
-  // Logical Areas
-  // The work not committed yet: the Code button counts it and the current Area draws one card for each repository that has some.
-  // While the Code window is open that section polls the same listing, so this one rests.
-  const codeOpen = useCodeWindowOpen(workspaceId);
-  const { summary: changes } = useRepoChanges(workspaceId, { enabled: listening && !readOnly, paused: codeOpen });
-  const areas = useMemo(
-    () => buildBoardAreas({ plan: planView, documents, news: boardNewsView, board, workspaceFiles, artifactCatalog, workspaceNames: [workspaceId, workspaceName], recentRepositoryArtifacts: repositoryArtifacts.data?.items, questions, showArchived, focusNow: built.at }).map((area) => (area.data.current && changes.repos.length > 0 ? { ...area, uncommitted: changes.repos } : area)),
-    [planView, documents, boardNewsView, board, workspaceFiles, artifactCatalog, workspaceId, workspaceName, repositoryArtifacts.data?.items, questions, showArchived, changes.repos, built.at],
-  );
 
   // Local Board moves have no browser-history entry. Save the place on navigation instead of on data refresh.
   const rememberArea = useCallback((areaId?: string, rowId?: string | null) => {
@@ -400,8 +156,6 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
   const [navShown, setNavShown] = useState(false);
   const navOpen = navChoice ?? navAuto ?? false;
   const navUndecided = navChoice === null && navAuto === null && !navDock.overlays;
-  // The plan, the documents and the notes make the Areas; the commits only add a line of counts to one, so the decision does not wait for them
-  const areasLoading = [plan, guidance, boardQuery].some((query) => !query.data && !query.isError);
   useLayoutEffect(() => {
     if (!navUndecided || areasLoading || areas.length === 0 || boardRowSize.width === 0) return;
     setNavAuto(navStartsOpen(areas, boardRowSize));
@@ -705,9 +459,8 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
     if (!refreshText && restoreAnswerTitle.current && active) answerTitleRef.current?.focus({ preventScroll: true });
     if (!refreshText) restoreAnswerTitle.current = false;
   }, [refreshText, active, activeArea?.id]);
-  const [areaAddStepOpen, setAreaAddStepOpen] = useState(false);
-  const [areaAddStepText, setAreaAddStepText] = useState('');
-  const [areaAddStepError, setAreaAddStepError] = useState<string | null>(null);
+  const addStep = useAddStep(workspaceId);
+  const closeAddStep = addStep.close;
 
   // Which row of the Area is open, and its page, if any (not saved). One at a time; it belongs to the Area it was opened in.
   const [openState, setOpenState] = useState<{ areaId: string; rowId: string; page: number } | null>(null);
@@ -820,9 +573,7 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
 
     if (target.level === 'overview') {
       if (steppedRef.current) {
-        setAreaAddStepOpen(false);
-        setAreaAddStepText('');
-        setAreaAddStepError(null);
+        closeAddStep();
         clearJump();
         invalidateReferenceIntent();
         setThreadSelectedId(null);
@@ -874,7 +625,7 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
           : { areaId: target.level, origin: '50% 50%', phase: 'open' },
       );
     }
-  }, [clearJump, setReader, setThreadSelectedId, chooseTab, setFoldOpen, rememberArea, setNarrowNavOpen, setAreaAddStepOpen, setAreaAddStepText, setAreaAddStepError, setOpenState]);
+  }, [clearJump, setReader, setThreadSelectedId, chooseTab, setFoldOpen, rememberArea, setNarrowNavOpen, closeAddStep, setOpenState]);
 
   const boardBackTarget = backBoardTarget(boardTrail);
   const boardBackLabel = boardBackTarget ? backBoardLabel(boardBackTarget) : null;
@@ -967,85 +718,9 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
   }, [jumpToArea, stepped, setReader, setNarrowNavOpen, overviewNodes, stageContainer, stageSize, takeOverview, rememberArea]);
 
   // The Now line: what is happening, what waits, what is new, and the way to search
-  const focus = useMemo(() => focusOf(planView, undefined, clock), [planView, clock]);
-  const planError = usePlanReadFailed(workspaceId, plan);
-  const nowParts = useMemo(() => nowLineParts({ plan: planView, planError, focus, areas, news: newsView, now: new Date(clock) }), [planView, planError, focus, areas, newsView, clock]);
-  const newsLines = useMemo(() => (newsView && !newsView.empty ? buildNewsLines(newsView, areas, new Date(clock), knowledgeEntries ?? []) : []), [newsView, areas, clock, knowledgeEntries]);
-  const markSeen = useMarkNewsSeen(workspaceId);
-  const newsAnswerOrigin = useRef<{ areaId: string; key: string } | null>(null);
-  useEffect(() => {
-    if (!active || stepped?.phase !== 'open' || stepped.areaId !== newsAnswerOrigin.current?.areaId) newsAnswerOrigin.current = null;
-  }, [active, stepped]);
-  const [returnNewsLine, setReturnNewsLine] = useState<{ key: string; sequence: number }>();
-  const pendingNewsReturn = useRef<string | null>(null);
-  useEffect(() => {
-    if (stepped || !active || !pendingNewsReturn.current) return;
-    const key = pendingNewsReturn.current;
-    pendingNewsReturn.current = null;
-    setReturnNewsLine((previous) => ({ key, sequence: (previous?.sequence ?? 0) + 1 }));
-  }, [stepped, active]);
-  const goToNow = useCallback(() => {
-    const target = nowLineTarget(areas, focus);
-    if (!target) return;
-    const originBtn = root.current?.querySelector<HTMLElement>('[data-testid="board-now-main"]');
-    recordBoardJump(originBtn);
-    if (target.nodeId) jumpToItem({ areaId: target.areaId, nodeId: target.nodeId }, false, true);
-    else jumpToArea(target.areaId);
-  }, [areas, focus, jumpToItem, jumpToArea, recordBoardJump]);
-  const goToQuestion = useCallback(() => {
-    const waiting = firstWaiting(areas);
-    if (waiting) {
-      const originBtn = root.current?.querySelector<HTMLElement>('[data-testid="board-now-question"]');
-      recordBoardJump(originBtn);
-      jumpToItem(waiting, false);
-    }
-  }, [areas, jumpToItem, recordBoardJump]);
-  const goToNews = useCallback(async (line: NewsLine) => {
-    const originBtn = root.current?.querySelector<HTMLElement>('[data-testid="board-now-news"]');
-    // A knowledge line opens Knowledge in the reader, on its entry or at the top
-    if (line.lineNote) {
-      const note = line.lineNote;
-      if (lineNoteViewer(note.path) === 'reader') {
-        invalidateReferenceIntent();
-        show({ path: note.path, title: fileTitle(note.path), line: note.line, endLine: note.endLine, lineNoteId: note.id, ...(note.repo ? { repo: { name: note.repo, path: '' } } : {}) }, originBtn ?? null);
-      } else if (!note.repo) {
-        openCodeWindow(workspaceId, { opener: originBtn, workspaceFile: { workspaceId, file: note.path, line: note.line, lineNoteId: note.id } });
-      } else {
-        // Resolve the actual checkout (including in-place repositories), never guess its path.
-        const intent = invalidateReferenceIntent();
-        const named = `${note.repo}/${note.path}`;
-        codeRequests.open(workspaceId, { kind: 'locating', path: named, line: note.line, intent });
-        openCodeWindow(workspaceId, { opener: originBtn, preserveIntent: true });
-        try {
-          const result = await apiFetch<{ status: string; target?: ReferenceTarget }>(`/api/workspace/${encodeURIComponent(workspaceId)}/files/reference?${new URLSearchParams({ path: named })}`);
-          if (!referenceIntentIsCurrent(intent) || !root.current?.isConnected) return;
-          if (result.status === 'found' && result.target?.origin.kind === 'repository') {
-            const target = result.target;
-            const origin = target.origin as Extract<ReferenceTarget['origin'], { kind: 'repository' }>;
-            openCodeWindow(workspaceId, { opener: originBtn, preserveIntent: true, file: { repoName: origin.repoName, repoPath: origin.repoPath, file: target.file, line: note.line, lineNoteId: note.id } });
-          } else codeRequests.open(workspaceId, { kind: 'not-found', path: named, line: note.line, reason: 'missing', intent });
-        } catch (error) {
-          if (referenceIntentIsCurrent(intent) && root.current?.isConnected) codeRequests.open(workspaceId, { kind: 'not-found', path: named, line: note.line, reason: 'error', message: error instanceof Error ? error.message : 'Could not locate this file.', intent });
-        }
-      }
-      return;
-    }
-    if (line.knowledge) {
-      invalidateReferenceIntent();
-      show(knowledgeTarget(line.knowledge.entry), originBtn ?? null);
-      return;
-    }
-    if (line.reviewCommit) {
-      if (line.notesInView) requestNotesView(line.reviewCommit.repo, line.reviewCommit.sha);
-      openCodeWindow(workspaceId, { opener: originBtn ?? null, commit: line.reviewCommit });
-      return;
-    }
-    if (!line.jump) return;
-    newsAnswerOrigin.current = line.jump.areaId.startsWith('question:') ? { areaId: line.jump.areaId, key: line.key! } : null;
-    recordBoardJump(originBtn);
-    if (line.jump.nodeId) jumpToItem({ areaId: line.jump.areaId, nodeId: line.jump.nodeId, readerTarget: line.jump.readerTarget }, false);
-    else jumpToArea(line.jump.areaId);
-  }, [jumpToItem, jumpToArea, recordBoardJump, show, workspaceId]);
+  const { focus, nowParts, newsLines, markSeen, goToNow, goToQuestion, goToNews, returnNewsLine, backToNews } = useBoardNews({
+    workspaceId, active, plan, clock, newsView, areas, knowledgeEntries, stepped, root, recordBoardJump, jumpToItem, jumpToArea, show,
+  });
 
   // The Board stays mounted under Docs. Save the visible Area after App records the address,
   // and before explicit Board requests apply and save their destinations.
@@ -1135,9 +810,7 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
     const curr = steppedRef.current;
     if (!curr || curr.phase === 'closing') return;
     rememberArea();
-    setAreaAddStepOpen(false);
-    setAreaAddStepText('');
-    setAreaAddStepError(null);
+    closeAddStep();
     focusTarget.current = curr.areaId;
     clearJump();
     invalidateReferenceIntent();
@@ -1156,7 +829,7 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
       closeTimer.current = null;
       setStepped(null);
     }, 210);
-  }, [setReader, clearJump, setThreadSelectedId, rememberArea, setAreaAddStepOpen, setAreaAddStepText, setAreaAddStepError]);
+  }, [setReader, clearJump, setThreadSelectedId, rememberArea, closeAddStep]);
 
   const overviewRequest = useBoardOverviewRequest(workspaceId);
   // Apply a named place once per arrival, after its Area can be looked up. An explicit Board request takes precedence.
@@ -1171,8 +844,8 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
       if (boardStepRequest || overviewRequest) {
         rememberArea();
       } else {
-        if (areasLoading || (place.area === FILES_AREA_ID && (workspaceFilesQuery.isPending || artifacts.isPending || repositoryArtifacts.isPending)) ||
-            (isQuestionAreaId(place.area) && questionsQuery.isPending)) return;
+        if (areasLoading || (place.area === FILES_AREA_ID && filesPending) ||
+            (isQuestionAreaId(place.area) && questionsPending)) return;
 
         const area = areas.find((entry) => entry.id === place.area);
         const step = area?.planItems?.steps.find((entry) => entry.key === place.step);
@@ -1183,8 +856,7 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
     }
     // The address is a one-time request. Later Board moves use local state and update the remembered place.
     navigateTo(boardPlacePath(workspaceId), { replace: true, state });
-  }, [active, pathname, address, workspaceId, areasLoading, areas, workspaceFilesQuery.isPending, artifacts.isPending, repositoryArtifacts.isPending,
-    questionsQuery.isPending, boardStepRequest, overviewRequest, jumpToArea, jumpToItem, rememberArea, navigateTo, state]);
+  }, [active, pathname, address, workspaceId, areasLoading, areas, filesPending, questionsPending, boardStepRequest, overviewRequest, jumpToArea, jumpToItem, rememberArea, navigateTo, state]);
 
   // "Open plan & sources" leaves any Area or reader behind. With no saved Assignment row,
   // the same shortcut reveals the existing editor after the overview becomes interactive.
@@ -1393,8 +1065,6 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
 
   // Plane 1 (Inside Area) elements
   const areaHeadingId = useId();
-  const areaSubmittingRef = useRef(false);
-  const changePlanMutation = useChangePlanFile(workspaceId);
 
   const [areaRow, setAreaRow] = useState<HTMLDivElement | null>(null);
   const areaSection = useLayoutElementSize(areaRow);
@@ -2183,18 +1853,12 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
         goBackOnBoard();
         return;
       }
-      if (newsAnswerOrigin.current?.areaId === stepped.areaId) {
-        const key = newsAnswerOrigin.current.key;
-        newsAnswerOrigin.current = null;
-        pendingNewsReturn.current = key;
-        stepOut();
-        return;
-      }
+      backToNews(stepped.areaId);
       stepOut();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [stepped, reader, active, stepOut, goBackOnBoard, navDock.overlays, narrowNavOpen, keepFocusOn, threadSelectedId, areaCanvasContainer, rememberArea]);
+  }, [stepped, reader, active, stepOut, goBackOnBoard, navDock.overlays, narrowNavOpen, keepFocusOn, threadSelectedId, areaCanvasContainer, rememberArea, backToNews]);
 
   // The way back by Escape belongs to the Area it was opened for
   useEffect(() => {
@@ -2391,69 +2055,7 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
 
   const backdropPress = useRef({ down: false, up: false });
 
-  // `inArea`: in the header of an Area, narrower than LABELS_FROM the label gives way to the icon (the name and the tooltip stay), so that the
-  // pane icon and Close are never pushed out of the header
-  const noteButton = (defaultAreaId?: string, inArea = false) => (
-    readOnly ? null : inArea ? (
-      <>
-        <IconButton
-          label="Add a note"
-          variant="outline"
-          size="sm"
-          icon={<StickyNote aria-hidden="true" />}
-          className="nodrag nopan cursor-pointer @[44rem]:hidden"
-          data-testid="area-add-note-icon"
-          onClick={() => openCreateNoteDialog(defaultAreaId)}
-        />
-        <Button
-          size="sm"
-          variant="outline"
-          title="Add a note"
-          aria-label="Add a note"
-          className="nodrag nopan hidden gap-1.5 px-2.5 text-[12.5px] font-medium @[44rem]:inline-flex"
-          onClick={() => openCreateNoteDialog(defaultAreaId)}
-        >
-          <Plus className="size-4" aria-hidden="true" />
-          <span className="sr-only">+ </span>
-          <span>Note</span>
-        </Button>
-      </>
-    ) : (
-      <Button
-        size="sm"
-        variant="outline"
-        title="Add a note"
-        className="nodrag nopan gap-1.5 text-[12.5px] font-medium"
-        onClick={() => openCreateNoteDialog(defaultAreaId)}
-      >
-        <Plus className="size-4" aria-hidden="true" />
-        <span className="sr-only">+ </span>
-        <span>Note</span>
-      </Button>
-    )
-  );
-
-  // The way into the Code window: the files changed and not committed yet. Shown with the Add buttons, at Level 0 and in an Area.
-  // `inArea`: narrower than 44rem the word gives way to the icon, and the count stays
-  const codeButton = (inArea = false) => {
-    if (readOnly) return null;
-    const name = changes.files > 0 ? `Review, ${filesChangedText(changes.files)}` : 'Review';
-    return (
-      <Button
-        size="sm"
-        variant="outline"
-        title={name}
-        aria-label={name}
-        data-testid="board-code-button"
-        className={cn('nodrag nopan min-h-[24px] cursor-pointer gap-1.5 px-2.5 text-[12.5px] font-medium', inArea && 'gap-0.5 px-1 @[34rem]:gap-1 @[34rem]:px-1.5 @[44rem]:gap-1.5 @[44rem]:px-2.5')}
-        onClick={(event) => openCodeWindow(workspaceId, { opener: event.currentTarget, area: inArea ? activeArea?.data.title : undefined })}
-      >
-        <Code2 className="size-4" aria-hidden="true" />
-        <span className={inArea ? 'hidden @[44rem]:inline' : undefined}>Review</span>
-        {changes.files > 0 && <span className={cn('tabular-nums text-muted-foreground', inArea && 'hidden @[30rem]:inline')}>{changes.files}</span>}
-      </Button>
-    );
-  };
+  const noteButton = readOnly ? null : <NoteButton onPress={() => openCreateNoteDialog()} />;
 
   // The pane's own icons (hide the chat, close) are the board's to show, since it has no title row of its own: quiet until pointed at or
   // focused. At the overview they stand in its top-right corner, which the layout leaves free; inside an Area, at the end of its heading.
@@ -2462,45 +2064,38 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
   );
   const paneCorner = (
     <div className="absolute right-2 top-1.5 z-10 flex items-center gap-1.5">
-      {codeButton()}
-      {noteButton()}
+      {!readOnly && <ReviewButton files={changes.files} onPress={(opener) => openCodeWindow(workspaceId, { opener })} />}
+      {noteButton}
       {paneIcons}
     </div>
   );
 
-  const notices = (problems.length > 0 || (loading && areas.length > 0)) && (
-    <div className={cn('shrink-0 space-y-1.5 border-b border-border/60 px-4 py-2', areas.length === 0 && panelActions && 'pr-24')}>
-      {problems.map((part) => (
-        <SourceProblem key={part.what} what={part.what} error={part.query.error} onRetry={() => void part.query.refetch()} />
-      ))}
-      {loading && (
-        <p role="status" className="text-xs text-muted-foreground">
-          Still loading: {parts.filter((part) => part.loading).map((part) => part.what.replace(/^The /, '')).join(', ')}
-        </p>
-      )}
-    </div>
+  // The reader beside the overview or the open Area
+  const readerPane = reader && (
+    <BoardReader
+      workspaceId={workspaceId}
+      workspacePath={workspacePath}
+      target={reader.target}
+      request={reader.request}
+      layout={layout}
+      onLayout={changeLayout}
+      covers={stepped ? areaDock.covers : areas.length === 0 || stageDock.covers}
+      width={stepped ? areaDock.width : stageDock.width}
+      onClose={closeReader}
+      onOpenFile={openLinked}
+      active={active}
+      back={readerBack ? { label: readerBack, onBack: goBack } : undefined}
+      trailId={reader.trail.id}
+      restoreFocus={reader.restoreOpener ? { request: reader.request, target: reader.restoreOpener } : null}
+      onNext={nextTarget ? () => navigateToReaderTarget(nextTarget) : undefined}
+      onPrevious={previousTarget ? () => navigateToReaderTarget(previousTarget) : undefined}
+      nextTitle={nextTarget?.title}
+      previousTitle={previousTarget?.title}
+      indexInfo={readerIndexInfo}
+      onAskInCLI={askInCLI}
+      readOnly={readOnly}
+    />
   );
-
-  let emptyBody;
-  if (loading) {
-    emptyBody = (
-      <div role="status" className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground">
-        <Spinner role="presentation" aria-hidden="true" className="size-4" />Loading the board
-      </div>
-    );
-  } else if (problems.length === 0) {
-    emptyBody = (
-      <Empty>
-        <EmptyHeader>
-          <EmptyMedia variant="icon"><Kanban aria-hidden="true" /></EmptyMedia>
-          <EmptyDescription>Nothing on the board yet. The plan, documents and commits of this workspace appear here, and so do the notes and files you and the AI add.</EmptyDescription>
-        </EmptyHeader>
-        <div className="mt-2">
-          {noteButton()}
-        </div>
-      </Empty>
-    );
-  }
 
   // Keep the overview reader mounted as loading/empty content gains its first Area.
   const body = (
@@ -2612,83 +2207,31 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
                   </div>
                 )}
                 {areas.length > 0 ? <BoardActionsContext value={overviewActions}>
-                    <ReactFlow
-                      id="board-overview-flow"
-                      className="board-flow"
-                      proOptions={{ hideAttribution: true }}
-                      aria-label="Board overview canvas. Arrow keys pan, zero puts the board back in view. Press a card to open it."
-                      tabIndex={0}
+                    <OverviewCanvas
                       nodes={overviewNodes}
                       edges={overviewLines}
-                      nodeTypes={OVERVIEW_NODE_TYPES}
-                      defaultEdgeOptions={EDGE_OPTIONS}
-                      defaultViewport={overviewViewport ?? undefined}
-                      connectionMode={ConnectionMode.Loose}
+                      viewport={overviewViewport ?? undefined}
+                      scrolls={foldOpen}
                       onInit={(instance) => {
                         overviewFlow.current = instance;
                         setOverviewInstance(instance);
                       }}
-                      onPaneClick={() => setThreadSelectedId(null)}
-                      onKeyDown={(event) => {
-                        navigate(overviewFlow.current, event, () => {
-                          returnedArea.current = null;
-                          overviewTaken.current = true;
-                        }, () => {
-                          returnedArea.current = null;
-                          overviewTaken.current = false;
-                          if (overviewViewport) void overviewFlow.current?.setViewport(overviewViewport, { duration: moveMs(200) });
-                        });
+                      onClear={() => setThreadSelectedId(null)}
+                      onMoved={() => {
+                        returnedArea.current = null;
+                        overviewTaken.current = true;
                       }}
-                      nodesDraggable={false}
-                      nodesConnectable={false}
-                      nodesFocusable={false}
-                      edgesFocusable={false}
-                      elementsSelectable={false}
-                      deleteKeyCode={null}
-                      panActivationKeyCode={null}
-                      selectionKeyCode={null}
-                      multiSelectionKeyCode={null}
-                      zoomActivationKeyCode={null}
-                      disableKeyboardA11y
-                      zoomOnScroll={false}
-                      zoomOnPinch={false}
-                      zoomOnDoubleClick={false}
-                      panOnScroll={foldOpen}
-                      minZoom={READABLE_ZOOM}
-                      maxZoom={1}
-                      attributionPosition="bottom-center"
-                    >
-                      <Background variant={BackgroundVariant.Dots} gap={20} size={1.5} />
-                    </ReactFlow>
-                </BoardActionsContext> : <div className="flex h-full flex-col">{emptyBody}</div>}
+                      onFit={() => {
+                        returnedArea.current = null;
+                        overviewTaken.current = false;
+                        if (overviewViewport) void overviewFlow.current?.setViewport(overviewViewport, { duration: moveMs(200) });
+                      }}
+                    />
+                </BoardActionsContext> : <div className="flex h-full flex-col"><EmptyBoard loading={loading} failed={problems.length > 0}>{noteButton}</EmptyBoard></div>}
               </div>
               </div>
             </div>
-            {!stepped && reader && (
-              <BoardReader
-                workspaceId={workspaceId}
-                workspacePath={workspacePath}
-                target={reader.target}
-                request={reader.request}
-                layout={layout}
-                onLayout={changeLayout}
-                covers={areas.length === 0 || stageDock.covers}
-                width={stageDock.width}
-                onClose={closeReader}
-                onOpenFile={openLinked}
-                active={active}
-                back={readerBack ? { label: readerBack, onBack: goBack } : undefined}
-                trailId={reader.trail.id}
-                restoreFocus={reader.restoreOpener ? { request: reader.request, target: reader.restoreOpener } : null}
-                onNext={nextTarget ? () => navigateToReaderTarget(nextTarget) : undefined}
-                onPrevious={previousTarget ? () => navigateToReaderTarget(previousTarget) : undefined}
-                nextTitle={nextTarget?.title}
-                previousTitle={previousTarget?.title}
-                indexInfo={readerIndexInfo}
-                onAskInCLI={askInCLI}
-                readOnly={readOnly}
-              />
-            )}
+            {!stepped && readerPane}
           </div>
 
         {/* Plane 1 Stepped Area Surface */}
@@ -2724,115 +2267,20 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
                 stepped.phase === 'closing' ? 'board-area-exit' : 'board-area-enter',
               )}
             >
-              <header className="@container shrink-0 border-b border-border/60">
-              {/* One 48 px line from 22rem up; narrower than that (a phone) the title keeps 7rem and the buttons wrap under it, so that nothing is pushed out */}
-              <div className={cn("flex min-h-12 flex-wrap items-center gap-x-1 gap-y-1 px-3 py-1.5 @[22rem]:flex-nowrap @[22rem]:gap-x-1.5 @[22rem]:py-0", activeArea.data.kind === 'questions' && "@[22rem]:flex-wrap @[22rem]:py-1.5")}>
-                {boardBackTarget && boardBackTarget.level !== 'overview' && (
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="outline"
-                    className="max-w-40 shrink min-w-0 gap-1 font-medium"
-                    data-testid="board-back-button"
-                    aria-label={`Back to ${boardBackLabel}`}
-                    title={`Back to ${boardBackLabel} (Alt+←)`}
-                    onClick={goBackOnBoard}
-                  >
-                    <ChevronLeft aria-hidden="true" className="size-3.5 shrink-0" />
-                    <span className="truncate">{boardBackLabel}</span>
-                  </Button>
-                )}
-                <Button
-                  ref={backButtonRef}
-                  type="button"
-                  size="xs"
-                  variant="outline"
-                  className="shrink-0"
-                  onClick={boardBackTarget?.level === 'overview' ? goBackOnBoard : stepOut}
-                >
-                  Board ›
-                </Button>
-                <h2
-                  ref={activeArea.data.kind === 'questions' ? answerTitleRef : undefined}
-                  tabIndex={activeArea.data.kind === 'questions' ? -1 : undefined}
-                  id={areaHeadingId}
-                  className={cn(
-                    'max-w-full text-sm font-semibold text-foreground',
-                    // An answer's question may take two lines rather than be cut short
-                    activeArea.data.kind === 'questions' ? 'line-clamp-2 break-words' : 'truncate',
-                    boardBackTarget && boardBackTarget.level !== 'overview'
-                      ? 'min-w-[7.5rem] @[22rem]:min-w-[7.5rem]'
-                      : 'min-w-[7rem] @[22rem]:min-w-[2rem]',
-                    activeArea.data.kind === 'questions' && 'min-w-[12rem] flex-1 @[22rem]:min-w-[12rem]',
-                  )}
-                  title={activeArea.data.title}
-                >
-                  {activeArea.data.title}
-                </h2>
-                {activeArea.data.kind === 'checkpoint' && activeArea.data.done && (
-                  <span className="sr-only shrink-0 @[26rem]:not-sr-only"><Badge variant="success">Done</Badge></span>
-                )}
-                {activeArea.data.waitingCount > 0 && !story && !areaNodes.some((areaNode) => areaNode.id === activeArea.id) && (
-                  <span className="sr-only shrink-0 @[26rem]:not-sr-only"><Badge variant="warning">{waitingText(activeArea.data.waitingCount)}</Badge></span>
-                )}
-                {activeArea.data.kind !== 'work' && activeArea.data.kind !== 'questions' && !storyHasSteps && (
-                  <span className="sr-only shrink-0 whitespace-nowrap text-[12.5px] text-muted-foreground @[34rem]:not-sr-only @[34rem]:inline">
-                    {activeArea.data.kind === 'files'
-                      ? formatWorkspaceFileCounts(activeArea.data).join(' · ')
-                      : stepsText(activeArea.data)}
-                  </span>
-                )}
-                {activeArea.data.about && (
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="outline"
-                    className="nodrag nopan min-h-[24px] max-w-[14rem] min-w-0 shrink gap-1 text-[12.5px] font-medium"
-                    data-testid="board-about-button"
-                    aria-label={`About: ${activeArea.data.about.title}`}
-                    title={`About: ${activeArea.data.about.title}`}
-                    onClick={(event) => goAbout(event.currentTarget)}
-                  >
-                    <span className="truncate">About: {activeArea.data.about.title}</span>
-                  </Button>
-                )}
-                <div className="ml-auto flex shrink-0 items-center gap-0.5 @[34rem]:gap-1">
-                  {!isStepless(activeArea.data.kind) && !readOnly && (
-                    <>
-                      <IconButton
-                        label="Add a step"
-                        variant="outline"
-                        size="sm"
-                        icon={<ListPlus aria-hidden="true" />}
-                        className="nodrag nopan cursor-pointer @[44rem]:hidden"
-                        data-testid="area-add-step-icon"
-                        onClick={() => {
-                          changePlanMutation.beginAdd();
-                          setAreaAddStepOpen(true);
-                          setAreaAddStepError(null);
-                        }}
-                      />
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        data-testid="area-add-step-button"
-                        title="Add a step"
-                        aria-label="Add a step"
-                        className="nodrag nopan hidden min-h-[24px] cursor-pointer gap-1.5 px-2.5 text-[12.5px] font-medium @[44rem]:inline-flex"
-                        onClick={() => {
-                          changePlanMutation.beginAdd();
-                          setAreaAddStepOpen(true);
-                          setAreaAddStepError(null);
-                        }}
-                      >
-                        <Plus className="size-4" aria-hidden="true" />
-                        <span className="sr-only">+ </span>
-                        <span>Step</span>
-                      </Button>
-                    </>
-                  )}
-                  {codeButton(true)}
-                  {activeArea.data.kind !== 'files' && activeArea.data.kind !== 'questions' && noteButton(activeArea.id, true)}
+              <AreaHeader
+                area={activeArea}
+                headingId={areaHeadingId}
+                titleRef={answerTitleRef}
+                backRef={backButtonRef}
+                back={boardBackTarget && boardBackTarget.level !== 'overview' ? { label: boardBackLabel!, onBack: goBackOnBoard } : undefined}
+                onBoard={boardBackTarget?.level === 'overview' ? goBackOnBoard : stepOut}
+                showsWaiting={!story && !areaNodes.some((areaNode) => areaNode.id === activeArea.id)}
+                showsCounts={!storyHasSteps}
+                onAbout={goAbout}
+              >
+                  {!isStepless(activeArea.data.kind) && !readOnly && <AddStepButton onPress={addStep.begin} />}
+                  {!readOnly && <ReviewButton inArea files={changes.files} onPress={(opener) => openCodeWindow(workspaceId, { opener, area: activeArea.data.title })} />}
+                  {!readOnly && activeArea.data.kind !== 'files' && activeArea.data.kind !== 'questions' && <NoteButton inArea onPress={() => openCreateNoteDialog(activeArea.id)} />}
                   {activeArea.archivedCount > 0 && (
                     <Button
                       size="xs"
@@ -2848,80 +2296,8 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
                     </Button>
                   )}
                   {paneIcons}
-                </div>
-              </div>
-              </header>
-              {areaAddStepOpen && (
-                <div data-testid="area-add-step-panel" className="border-b border-border bg-card px-3 py-2">
-                  <form
-                    data-testid="area-add-step-form"
-                    className="flex flex-wrap items-center gap-2"
-                    onSubmit={async (e) => {
-                      e.preventDefault();
-                      const step = areaAddStepText.trim();
-                      if (!step || changePlanMutation.isPending || areaSubmittingRef.current) return;
-                      areaSubmittingRef.current = true;
-                      setAreaAddStepError(null);
-                      try {
-                        const cpKey = activeArea.checkpointKey ?? (activeArea.data.kind === 'checkpoint' ? activeArea.id.replace(/^area:checkpoint:|^checkpoint:/, '') : undefined);
-                        await changePlanMutation.mutateAsync({
-                          type: 'add',
-                          step,
-                          ...(cpKey ? { checkpoint: cpKey } : {}),
-                        });
-                        setAreaAddStepText('');
-                        setAreaAddStepOpen(false);
-                      } catch (err) {
-                        setAreaAddStepError(err instanceof Error ? err.message : 'Could not add step.');
-                      } finally {
-                        areaSubmittingRef.current = false;
-                      }
-                    }}
-                  >
-                    <Input
-                      autoFocus
-                      data-testid="area-add-step-input"
-                      aria-label="New step description"
-                      placeholder={`Add step to ${activeArea.data.title}…`}
-                      value={areaAddStepText}
-                      onChange={(e) => setAreaAddStepText(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Escape') {
-                          e.preventDefault();
-                          setAreaAddStepOpen(false);
-                          setAreaAddStepText('');
-                          setAreaAddStepError(null);
-                        }
-                      }}
-                      className="min-h-[28px] h-7 flex-1 text-[12.5px] px-2.5 py-1 min-w-[200px]"
-                    />
-                    <Button
-                      size="xs"
-                      type="submit"
-                      data-testid="area-add-step-submit"
-                      disabled={changePlanMutation.isPending || !areaAddStepText.trim()}
-                      className="min-h-[24px] text-[12.5px] px-3 cursor-pointer"
-                    >
-                      {changePlanMutation.isPending ? 'Adding…' : 'Add'}
-                    </Button>
-                    <Button
-                      size="xs"
-                      type="button"
-                      variant="ghost"
-                      data-testid="area-add-step-cancel"
-                      onClick={() => {
-                        setAreaAddStepOpen(false);
-                        setAreaAddStepText('');
-                        setAreaAddStepError(null);
-                      }}
-                      className="min-h-[24px] text-[12.5px] px-2.5 cursor-pointer"
-                    >
-                      Cancel
-                    </Button>
-                    {areaAddStepError && <p role="alert" className="w-full text-[12.5px] text-destructive">{areaAddStepError}</p>}
-                  </form>
-                </div>
-              )}
+              </AreaHeader>
+              {addStep.open && <AddStepPanel area={activeArea} addStep={addStep} />}
               <div ref={setAreaRow} className="relative flex min-h-0 flex-1">
                 <div
                   className="relative min-w-0 flex-1"
@@ -2965,87 +2341,22 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
                             openRef.current = { rowId: entryId, page: 0 };
                             setOpenState({ areaId: activeArea.id, rowId: entryId, page: 0 });
                           }}
-                        /> : <ReactFlow
-                          id="board-area-flow"
-                          className="board-flow board-flow-rows"
-                          proOptions={{ hideAttribution: true }}
-                          aria-label="Board card. Press a step, a folded row or a plus button to open that row."
-                          tabIndex={0}
+                        /> : <AreaCanvas
                           nodes={areaNodes}
                           edges={areaEdges}
-                          onNodeMouseEnter={(_event, node) => lightAreaEdges({ pointed: node.id })}
-                          onNodeMouseLeave={() => lightAreaEdges({ pointed: null })}
-                          nodeTypes={AREA_NODE_TYPES}
-                          defaultEdgeOptions={EDGE_OPTIONS}
-                          defaultViewport={areaView()}
-                          panOnDrag={false}
-                          panOnScroll={false}
-                          zoomOnScroll={false}
-                          zoomOnPinch={false}
-                          preventScrolling={false}
-                          connectionMode={ConnectionMode.Loose}
+                          onPoint={(id) => lightAreaEdges({ pointed: id })}
                           onInit={(instance) => {
                             areaFlow.current = instance;
                             setAreaInstance(instance);
                           }}
-                          onPaneClick={() => setThreadSelectedId(null)}
-                          onNodeClick={(event, node) => {
-                            const target = event.target as HTMLElement | null;
-                            if (target?.closest('button, a, input, textarea, select')) return;
-                            const nodeEl = target?.closest('.react-flow__node') ?? event.currentTarget;
-                            if (hasDragSelection(nodeEl, event)) return;
-                            if (!['fold', 'more', 'pager'].includes(node.type ?? '')) {
-                              setThreadSelectedId((curr) => (curr === node.id ? null : node.id));
-                            }
-                          }}
-                          nodesDraggable={false}
-                          nodesConnectable={false}
-                          nodesFocusable={false}
-                          edgesFocusable={false}
-                          elementsSelectable={false}
-                          deleteKeyCode={null}
-                          panActivationKeyCode={null}
-                          selectionKeyCode={null}
-                          multiSelectionKeyCode={null}
-                          zoomActivationKeyCode={null}
-                          disableKeyboardA11y
-                          zoomOnDoubleClick={false}
-                          minZoom={READABLE_ZOOM}
-                          maxZoom={READABLE_ZOOM}
-                          attributionPosition="bottom-center"
-                        >
-                          <Background variant={BackgroundVariant.Dots} gap={20} size={1.5} />
-                        </ReactFlow>}
+                          onSelect={(id) => setThreadSelectedId((curr) => (id === null || curr === id ? null : id))}
+                        />}
                        </CommitNotesContext>
                       </BoardReadingContext>
                     </BoardActionsContext>
                   </div>
                 </div>
-                {reader && (
-                  <BoardReader
-                    workspaceId={workspaceId}
-                    workspacePath={workspacePath}
-                    target={reader.target}
-                    request={reader.request}
-                    layout={layout}
-                    onLayout={changeLayout}
-                    covers={areaDock.covers}
-                    width={areaDock.width}
-                    onClose={closeReader}
-                    onOpenFile={openLinked}
-                    active={active}
-                    back={readerBack ? { label: readerBack, onBack: goBack } : undefined}
-                    trailId={reader.trail.id}
-                    restoreFocus={reader.restoreOpener ? { request: reader.request, target: reader.restoreOpener } : null}
-                    onNext={nextTarget ? () => navigateToReaderTarget(nextTarget) : undefined}
-                    onPrevious={previousTarget ? () => navigateToReaderTarget(previousTarget) : undefined}
-                    nextTitle={nextTarget?.title}
-                    previousTitle={previousTarget?.title}
-                    indexInfo={readerIndexInfo}
-                    onAskInCLI={askInCLI}
-                    readOnly={readOnly}
-                  />
-                )}
+                {readerPane}
               </div>
             </section>
           </div>
@@ -3063,8 +2374,8 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
         pressedLink.current = event.target instanceof Element ? event.target.closest<HTMLElement>('a, button[data-markdown-image]') : null;
       }}
     >
-      {notices}
-      {active && planView?.store === 'database' && <PlanDraftNotice key={workspaceId} workspace={workspaceId} connected={connected || !visible} readOnly={readOnly} />}
+      <BoardNotices parts={parts} hasAreas={areas.length > 0} besideIcons={Boolean(panelActions)} />
+      {active && planView?.store === 'database' && <PlanDraftNotice key={workspaceId} workspace={workspaceId} connected={draftsConnected} readOnly={readOnly} />}
       {(areas.length > 0 || !areasLoading) && (
         <BoardNowLine
           workspaceId={workspaceId}
