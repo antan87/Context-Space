@@ -64,6 +64,8 @@ real backend and production GUI in headless Chromium on tier S:
 | R4 | The overview is usable while optional calls are delayed 5 s |
 | R5 | New sessions in nested folders and new files appear on the next request |
 | R6 | Switching workspaces leaves one visible Board and stops polling the previous workspace’s plan and Board |
+| R7 | One more character in a reply sends under 2 KB, however long the chat is |
+| R8 | The menu shows the state of other workspaces’ chats without loading their messages |
 
 `--enforce` fails when a rule listed in `perf/rules-enforced.json` does not
 pass. Add a rule there in the change that makes it pass.
