@@ -1,69 +1,55 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { join } from 'node:path';
 import type { AvailableCommand, SessionConfigOption } from '@agentclientprotocol/sdk/unstable';
-import { prepareConversationAdapter, type AcpCliAdapter, type AcpActivity, type AcpApprovalRequest, type AcpHistoryEntry, type AcpMcpStatus, type AcpQuestionRequest, type AcpSignInRequest, type AcpSubagentSnapshot } from './AcpCliAdapter.js';
+import { prepareConversationAdapter } from './AcpCliAdapter.js';
+import type {
+  AcpCliAdapter, AcpActivity, AcpApprovalRequest, AcpHistoryEntry, AcpMcpStatus, AcpQuestionRequest, AcpSignInRequest,
+  AcpSubagentSnapshot,
+} from './AcpCliAdapter.js';
 import { summarizeConversation, type ConversationSummary } from './conversation-summary.js';
 import { describeQuestion, formatQuestionAnswer, validateQuestionAnswer } from './describe-question.js';
 import {
-  ConversationFileError, conversationFilesNote, filesFromNote, isConversationFileList, readPromptPictures,
-  resolveConversationFiles, saveAgentPicture,
+  ConversationFileError, conversationFilesNote, filesFromNote, readPromptPictures, resolveConversationFiles,
+  saveAgentPicture,
 } from './conversation-files.js';
 import { classifyConversationCommands, readWorkspaceSkillDescriptions } from './conversation-commands.js';
 import {
-  NOTE_END,
-  NOTE_START,
-  askingModeId,
-  bucketPercent,
-  buildRoomDeltaNote,
-  buildRoomRosterNote,
-  coarsenLimits,
-  editingModeId,
-  formatAuthorLabel,
-  parseMentionTargets,
-  recipientLimitNote,
-  stripContextSpaceEnvelopes,
+  NOTE_END, NOTE_START, askingModeId, bucketPercent, buildRoomDeltaNote, buildRoomRosterNote, coarsenLimits,
+  editingModeId, formatAuthorLabel, parseMentionTargets, recipientLimitNote, stripContextSpaceEnvelopes,
 } from './conversation-room-relay.js';
 import { accessRank, agentAccess, joinFiles, waitingPrompts } from './conversation-types.js';
 import type {
-  AgentMessageDispatchResult,
-  ConversationEntry,
-  ConversationFile,
-  ConversationLimitResume,
-  ConversationLimits,
-  ConversationMcpProblem,
-  ConversationModel,
-  ConversationPermission,
-  ConversationQuestion,
-  ConversationQueued,
-  ConversationRoomSnapshot,
-  ConversationSignIn,
-  ConversationSnapshot,
-  ConversationSubagent,
-  PendingAgentHop,
-  RoomAgentRole,
-  RoomAgentsListing,
-  RoomAgentTalkMode,
-  RoomContextScope,
-  RoomEntryMeta,
-  RoomExchangeState,
-  RoomLeftParticipant,
-  RoomParticipantSnapshot,
-  RoomTurnMode,
+  AgentMessageDispatchResult, ConversationEntry, ConversationFile, ConversationLimitResume, ConversationLimits,
+  ConversationMcpProblem, ConversationModel, ConversationPermission, ConversationQuestion, ConversationSignIn,
+  ConversationSnapshot, RoomAgentRole, RoomAgentsListing, RoomAgentTalkMode, RoomEntryMeta, RoomTurnMode,
 } from './conversation-types.js';
 import { CONTINUE_MESSAGE, resumeStep, RESUME_MISSED_MS } from './limit-resume.js';
 import { limitAttention, newestLimits } from './usage-limits.js';
-import { CHAT_HARNESSES, isConversationAgent, reportsLimits, type ConversationAgent } from './acp/catalogue.js';
+import { CHAT_HARNESSES, reportsLimits, type ConversationAgent } from './acp/catalogue.js';
 import { isContextSpaceSessionServer } from './acp-mcp-config.js';
 import { MCP_ROOM_TOKEN_FILE_ENV, MCP_ROOM_URL_ENV } from '../utils/constants.js';
+import {
+  ConversationError, prunePendingHops, isMultiAgentRoom, seedDeliveredIds, appendEntry, spliceEntry,
+  participantModelLabel, normalizedTurnOrder, buildRoomSnapshot, focusedParticipant, syncSnapshot, isRoomBusy,
+  isAnswering, createParticipant, resumedMode, pauseQueueUnderLooserMode, noteChangedFiles, queuedItem,
+  clearLimitResume, dropLimitResume, findOwnedEntry, resolveSendTargets, stopPermissions, finishSubagents,
+  finishEntries, applyInitialConfig,
+} from './conversation-room.js';
+import type {
+  ConversationResume, JoinParticipantOptions, SendMessageOptions, ParticipantSession, PendingA2aDelivery,
+  ConversationRoom,
+} from './conversation-room.js';
+import { ConversationRecords } from './conversation-record.js';
+
+export { ConversationError } from './conversation-room.js';
+export type { ConversationResume, JoinParticipantOptions, SendMessageOptions } from './conversation-room.js';
 
 const CANCEL_TIMEOUT = 5_000;
 const NOTE_WAIT_MS = 500;
 const MAX_REMINDED = 10;
 const MAX_QUEUED = 10;
-const SHORT_CONTEXT_ENTRY_COUNT = 5;
-const ROOM_RECORD_VERSION = 1;
 /**
  * How long new words of an answer may wait to be saved. Closing the desktop app ends its server at once, so an answer
  * that is only saved at its end would be lost with the question.
@@ -73,198 +59,8 @@ const DEFAULT_A2A_HOP_LIMIT = 3;
 const MAX_A2A_DEDUPE_ENTRIES = 500;
 const MAX_A2A_MESSAGE_LENGTH = 100_000;
 const MAX_WAITING_HOPS = 20;
-const MAX_SETTLED_HOPS = 20;
-const MAX_CHANGED_FILES = 20;
 const FILE_CHANGE_TOOLS: ReadonlySet<string> = new Set(['edit', 'delete', 'move']);
 const MESSAGE_ID_PATTERN = /^[\w-]{1,128}$/;
-
-/** A past session to open in the chat: the agent's own id, and the folder it was recorded in (inside the workspace). */
-export interface ConversationResume {
-  sessionId: string;
-  cwd: string;
-}
-
-/** Options for adding a participant into a live multi-agent room. */
-export interface JoinParticipantOptions {
-  agent: ConversationAgent;
-  model?: string;
-  effort?: string;
-  role?: RoomAgentRole;
-  contextScope?: RoomContextScope;
-  resume?: ConversationResume;
-  firstMessage?: string;
-  alias?: string;
-  reconnectParticipantId?: string;
-  /** Whether the agent may edit without asking. Left out: the first agent may, one that reconnects keeps what it had. */
-  canEdit?: boolean;
-}
-
-/** Options for sending a user message in a room. */
-export interface SendMessageOptions {
-  targetParticipantIds?: string[];
-  turnMode?: RoomTurnMode;
-  /** Files already saved in the workspace. They are looked up and checked before anything is sent or queued. */
-  files?: readonly Pick<ConversationFile, 'id' | 'name'>[];
-}
-
-interface ParticipantSession {
-  id: string;
-  alias: string;
-  agent: ConversationAgent;
-  agentName: string;
-  status: ConversationSnapshot['status'];
-  role: RoomAgentRole;
-  contextScope: RoomContextScope;
-  commands: ConversationSnapshot['commands'];
-  model: ConversationModel | null;
-  effort: ConversationModel | null;
-  modeName: string | null;
-  mode: ConversationModel | null;
-  turnId?: string;
-  memoryTokens: number | null;
-  memorySize: number | null;
-  limits: ConversationLimits | null;
-  limitsReported: boolean;
-  subagents: Map<string, ConversationSubagent>;
-  subagentsReported: boolean;
-  mcpProblems?: ConversationMcpProblem[];
-  resume?: { sessionId: string };
-  sessionId?: string;
-  adapter?: AcpCliAdapter;
-  turn?: Promise<void>;
-  close?: Promise<void>;
-  canReceive?: boolean;
-  modelConfigId?: string;
-  effortConfigId?: string;
-  pendingModel?: { configId: string; model: NonNullable<ConversationSnapshot['model']>; effortConfigId?: string; effort: ConversationSnapshot['effort'] };
-  failedModelChanges: Map<string, { previous: string; notice: { kind: 'notice'; text: string } }>;
-  remindedQuestions?: Set<string>;
-  deliveredIds: Set<string>;
-  lastRosterDigest: string | null;
-  selfHistoryRelayBeforeIndex?: number;
-  requestedModel?: string;
-  requestedEffort?: string;
-  pendingFirstMessage?: string;
-  removing?: boolean;
-  /** A mode chosen while the agent works: it only takes a new one between answers. */
-  nextMode?: string;
-  /** Files this agent changed and the turn it last did so, newest last. */
-  changedFiles: Map<string, string>;
-  sessionGeneration: number;
-  activeToken?: string;
-  activeTokenFile?: string;
-  turnExchangeId?: string;
-  /** The prompt entry ID and own entries currently in flight for rollback on failure/cancel. */
-  inFlightTurn?: {
-    turnId: string;
-    userEntryId: string;
-    batchEntryIds: string[];
-    rosterDigest: string | null;
-    replyStart: number;
-  };
-}
-
-interface PendingTurnSequence {
-  sequenceId: string;
-  userEntryId: string;
-  exchangeId: string | undefined;
-  activeParticipantId: string | null;
-  activeTurnId: string | null;
-  text: string;
-  files?: ConversationFile[];
-  remainingParticipantIds: string[];
-  followDefaultOrder: boolean;
-}
-
-interface PendingA2aDelivery {
-  exchangeId: string;
-  fromParticipantId: string;
-  fromLabel: string;
-  fromHarness: ConversationAgent;
-  fromRole: RoomAgentRole;
-  toParticipantId: string;
-  toLabel: string;
-  message: string;
-  approvedByUser?: boolean;
-  hopId?: string;
-}
-
-interface ConversationRoom {
-  id: string;
-  lastAgent: ConversationAgent;
-  snapshot: ConversationSnapshot & { agent: ConversationAgent };
-  entries: ConversationEntry[];
-  entryMeta: RoomEntryMeta[];
-  participants: Map<string, ParticipantSession>;
-  leftParticipants: RoomLeftParticipant[];
-  focusedParticipantId: string | null;
-  agentTalkMode: RoomAgentTalkMode;
-  turnMode: RoomTurnMode;
-  turnOrder: string[];
-  activeExchange: RoomExchangeState | null;
-  pendingHops: PendingAgentHop[];
-  processedA2aMessages: Map<string, { fingerprint: string; result: AgentMessageDispatchResult }>;
-  pendingA2aQueue: PendingA2aDelivery[];
-  queue: ConversationQueued[];
-  queuePaused: boolean;
-  queueHold: string | null;
-  limitResume?: ConversationLimitResume;
-  limitResumeTimer?: ReturnType<typeof setTimeout>;
-  saveTimer?: ReturnType<typeof setTimeout>;
-  /** When this chat last continued by itself, so a wrong reset time cannot make it try again and again. */
-  limitResumedAt?: number;
-  /** Snapshotted targets for queued messages whose caller omitted explicit targetParticipantIds. */
-  queueTargets: Map<string, string[]>;
-  settledQueueIds: Set<string>;
-  queueAfterStopTurnIds: Set<string>;
-  pendingSequence: PendingTurnSequence | null;
-  /** One warning per file and pair of turns, not one per edit. */
-  sharedFileNotices: Set<string>;
-  /** Preserved primary session id for legacy `<hash>.json` compatibility. */
-  primaryParticipantId: string | null;
-}
-
-interface PersistedParticipantRecord {
-  id: string;
-  alias: string;
-  agent: ConversationAgent;
-  role: RoomAgentRole;
-  contextScope: RoomContextScope;
-  sessionId?: string;
-  model: ConversationModel | null;
-  effort: ConversationModel | null;
-  modeName: string | null;
-  mode: ConversationModel | null;
-  nextMode?: string;
-  memoryTokens: number | null;
-  memorySize: number | null;
-  limits: ConversationLimits | null;
-  limitsReported: boolean;
-  deliveredIds: string[];
-  lastRosterDigest: string | null;
-  pendingFirstMessage?: string;
-}
-
-interface PersistedRoomRecord {
-  version: number;
-  id: string;
-  lastAgent: ConversationAgent;
-  primaryParticipantId: string | null;
-  focusedParticipantId: string | null;
-  agentTalkMode: RoomAgentTalkMode;
-  turnMode: RoomTurnMode;
-  turnOrder?: string[];
-  activeExchange: RoomExchangeState | null;
-  pendingHops: PendingAgentHop[];
-  queue?: ConversationQueued[];
-  queuePaused?: boolean;
-  queueHold?: string | null;
-  queueTargets?: Record<string, string[]>;
-  participants: PersistedParticipantRecord[];
-  leftParticipants: RoomLeftParticipant[];
-  entries: ConversationEntry[];
-  entryMeta: RoomEntryMeta[];
-}
 
 /** An open plan question the agent is reminded of, so an answer given in the chat is recorded in the plan. */
 export interface OpenQuestion {
@@ -301,24 +97,6 @@ export function withoutNotes(text: string): string {
   return stripContextSpaceEnvelopes(text);
 }
 
-/** Flushes the bytes before the rename: otherwise a power cut can leave the new name on an empty or zero-filled file. */
-function replaceFileSynced(temporary: string, target: string, data: string): void {
-  const file = openSync(temporary, 'w', 0o600);
-  try {
-    writeFileSync(file, data);
-    fsyncSync(file);
-  } finally {
-    closeSync(file);
-  }
-  renameSync(temporary, target);
-}
-
-export class ConversationError extends Error {
-  constructor(message: string, readonly status: 400 | 401 | 403 | 409, readonly field?: string) {
-    super(message);
-  }
-}
-
 export class ModelChangeError extends Error {
   readonly status = 502;
 }
@@ -329,75 +107,10 @@ export function mcpDetail(text: string): string {
     .replace(/\*\*/g, '').replace(/\s+/g, ' ').trim().slice(0, 300);
 }
 
-function isRoomRole(value: unknown): value is RoomAgentRole {
-  return value === 'ordinary' || value === 'builder' || value === 'reviewer' || value === 'architect';
-}
-
-function isRoomContextScope(value: unknown): value is RoomContextScope {
-  return value === 'short' || value === 'all' || value === 'fresh';
-}
-
-function isRoomAgentTalkMode(value: unknown): value is RoomAgentTalkMode {
-  return value === 'auto' || value === 'ask' || value === 'off';
-}
-
-function isRoomTurnMode(value: unknown): value is RoomTurnMode {
-  return value === 'turns' || value === 'parallel';
-}
-
-/** A path as the chat shows it: relative to the workspace, or in full when it lies outside. */
-function workspaceFile(cwd: string, path: string): string {
-  const absolute = resolve(cwd, path);
-  const inside = relative(cwd, absolute);
-  return (!inside || inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside) ? absolute : inside).replaceAll('\\', '/');
-}
-
-function isValidPersistedEntry(entry: unknown): entry is ConversationEntry {
-  if (!entry || typeof entry !== 'object') return false;
-  const candidate = entry as Record<string, unknown>;
-  const kind = candidate.kind;
-  if (kind === 'user' || kind === 'agent' || kind === 'notice') {
-    return typeof candidate.text === 'string' && (candidate.files === undefined || isConversationFileList(candidate.files));
-  }
-  if (kind === 'activity') {
-    return typeof candidate.id === 'string'
-      && typeof candidate.title === 'string'
-      && typeof candidate.status === 'string'
-      && Array.isArray(candidate.paths)
-      && candidate.paths.every((p) => typeof p === 'string');
-  }
-  if (kind === 'permission' || kind === 'question' || kind === 'sign-in') {
-    return typeof candidate.requestId === 'string' && typeof candidate.status === 'string';
-  }
-  return false;
-}
-
-/** Whatever was still open when the chat was saved ended with the app: nothing runs in a saved chat. */
-function endedEntry(entry: ConversationEntry): ConversationEntry {
-  switch (entry.kind) {
-    case 'sign-in': {
-      const { url: _url, ...rest } = entry;
-      return entry.status === 'waiting' || entry.status === 'opened' ? { ...rest, status: 'stopped' } : rest;
-    }
-    case 'activity':
-      return entry.status === 'pending' || entry.status === 'in_progress' ? { ...entry, status: 'stopped' } : entry;
-    case 'permission':
-    case 'question':
-      return entry.status === 'waiting' ? { ...entry, status: 'stopped' } : entry;
-    default:
-      return entry;
-  }
-}
-
-function isValidPersistedMeta(meta: unknown): meta is RoomEntryMeta {
-  if (!meta || typeof meta !== 'object') return false;
-  const item = meta as { entryId?: unknown; authorLabel?: unknown };
-  return typeof item.entryId === 'string' && typeof item.authorLabel === 'string';
-}
-
 export class Conversations {
   private readonly rooms = new Map<string, ConversationRoom>();
   private readonly roomTokens = new Map<string, { cwd: string; roomId: string; participantId: string; sessionGeneration: number }>();
+  private readonly records: ConversationRecords;
   private readonly listeners = new Map<string, Set<() => void>>();
   /** The last summary read from a saved chat, with the size and time of the files it came from. */
   private readonly savedSummaries = new Map<string, { files: string; summary: ConversationSummary | null }>();
@@ -450,13 +163,6 @@ export class Conversations {
       rmSync(participant.activeTokenFile, { force: true });
       participant.activeTokenFile = undefined;
     }
-  }
-
-  private prunePendingHops(room: ConversationRoom): void {
-    const waiting = room.pendingHops.filter((hop) => hop.status === 'waiting');
-    const settled = room.pendingHops.filter((hop) => hop.status !== 'waiting');
-    const keptSettled = settled.length > MAX_SETTLED_HOPS ? settled.slice(-MAX_SETTLED_HOPS) : settled;
-    room.pendingHops = [...keptSettled, ...waiting];
   }
 
   private authenticateRoomToken(token: string): { cwd: string; room: ConversationRoom; participant: ParticipantSession } {
@@ -621,7 +327,7 @@ export class Conversations {
           status: 'waiting',
         });
       }
-      this.prunePendingHops(room);
+      prunePendingHops(room);
       const result: AgentMessageDispatchResult = {
         status: 'awaiting_approval',
         exchangeId: exchange.exchangeId,
@@ -666,9 +372,9 @@ export class Conversations {
           status: 'waiting',
         });
       }
-      this.prunePendingHops(room);
+      prunePendingHops(room);
       if (!wasPaused) {
-        this.appendEntry(
+        appendEntry(
           room,
           { kind: 'notice', text: `Agent-to-agent limit reached (${exchange.hopsUsed}/${exchange.hopLimit} hops). Continue (+3) to allow more.` },
           { authorLabel: 'ContextSpace' },
@@ -753,7 +459,7 @@ export class Conversations {
       if (recipient.status === 'ready' && recipient.adapter && !reserved.has(recipient.id)) {
         // Append the transcript entry only on delivery, so cancelled/dropped queued messages never leak through
         // Context Relay deltas.
-        const sourceMeta = this.appendEntry(
+        const sourceMeta = appendEntry(
           room,
           { kind: 'agent', text: delivery.message },
           {
@@ -796,21 +502,21 @@ export class Conversations {
     const recipient = room.participants.get(hop.toParticipantId);
     if (!sender || sender.removing || sender.status === 'ended') {
       hop.status = 'cancelled';
-      this.prunePendingHops(room);
+      prunePendingHops(room);
       this.writeRoomRecord(cwd, room);
       this.publish(cwd);
       throw new ConversationError('The sending agent is no longer active in this room.', 409);
     }
     if (!recipient || recipient.removing || recipient.status === 'ended') {
       hop.status = 'cancelled';
-      this.prunePendingHops(room);
+      prunePendingHops(room);
       this.writeRoomRecord(cwd, room);
       this.publish(cwd);
       throw new ConversationError('The target agent is no longer active in this room.', 409);
     }
     if (decision === 'deny') {
       hop.status = 'denied';
-      this.prunePendingHops(room);
+      prunePendingHops(room);
       this.writeRoomRecord(cwd, room);
       this.publish(cwd);
       return;
@@ -845,7 +551,7 @@ export class Conversations {
       hopId: hop.hopId,
     });
     const prevPendingHops = [...room.pendingHops];
-    this.prunePendingHops(room);
+    prunePendingHops(room);
     try {
       this.writeRoomRecord(cwd, room);
     } catch (error) {
@@ -914,7 +620,7 @@ export class Conversations {
       if (remainingPaused) exchange.paused = true;
     }
 
-    this.prunePendingHops(room);
+    prunePendingHops(room);
     try {
       this.writeRoomRecord(cwd, room);
     } catch (error) {
@@ -934,7 +640,9 @@ export class Conversations {
     private readonly openQuestions?: (cwd: string) => Promise<readonly OpenQuestion[]>,
     /** The person's "Always continue" setting, read when a limit stops an agent. */
     private readonly alwaysContinue?: () => Promise<boolean>,
-  ) {}
+  ) {
+    this.records = new ConversationRecords(recordsDir);
+  }
 
   private async questionNote(cwd: string, participant: ParticipantSession): Promise<{ notes: string[]; ids: string[] }> {
     if (!this.openQuestions) return { notes: [], ids: [] };
@@ -947,85 +655,6 @@ export class Conversations {
     const fresh = questions.filter(({ id }) => !reminded.has(id)).slice(0, MAX_REMINDED);
     if (!fresh.length) return { notes: [], ids: [] };
     return { notes: [openQuestionsNote(fresh)], ids: fresh.map(({ id }) => id) };
-  }
-
-  private isMultiAgentRoom(room: ConversationRoom): boolean {
-    return room.participants.size > 1 || room.leftParticipants.length > 0;
-  }
-
-  private makeAlias(room: ConversationRoom, agent: ConversationAgent, requested?: string): string {
-    const taken = new Set<string>();
-    for (const participant of room.participants.values()) taken.add(participant.alias.toLowerCase());
-    for (const left of room.leftParticipants) taken.add(left.alias.toLowerCase());
-    const cleaned = (requested ?? '').replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
-    const sanitized = cleaned && cleaned.toLowerCase() !== 'all' ? cleaned : CHAT_HARNESSES[agent].name;
-    const base = sanitized.slice(0, 48);
-    if (!taken.has(base.toLowerCase())) return base;
-    for (let suffix = 2; ; suffix += 1) {
-      const candidate = `${base} ${suffix}`;
-      if (!taken.has(candidate.toLowerCase())) return candidate;
-    }
-  }
-
-  private seedDeliveredIds(room: ConversationRoom, contextScope: RoomContextScope): Set<string> {
-    if (contextScope === 'all') return new Set();
-    if (contextScope === 'fresh') return new Set(room.entryMeta.map((meta) => meta.entryId));
-    const messageIndices: number[] = [];
-    for (let i = 0; i < room.entries.length; i += 1) {
-      const entry = room.entries[i];
-      if (entry && (entry.kind === 'user' || entry.kind === 'agent')) messageIndices.push(i);
-    }
-    const keepStart = messageIndices.length > SHORT_CONTEXT_ENTRY_COUNT
-      ? messageIndices[messageIndices.length - SHORT_CONTEXT_ENTRY_COUNT]!
-      : 0;
-    const delivered = new Set<string>();
-    for (let i = 0; i < keepStart; i += 1) {
-      const meta = room.entryMeta[i];
-      if (meta) delivered.add(meta.entryId);
-    }
-    return delivered;
-  }
-
-  private appendEntry(
-    room: ConversationRoom,
-    entry: ConversationEntry,
-    meta: Omit<RoomEntryMeta, 'entryId' | 'createdAt'> & { entryId?: string; createdAt?: number },
-  ): RoomEntryMeta {
-    const fullMeta: RoomEntryMeta = {
-      entryId: meta.entryId ?? randomUUID(),
-      createdAt: meta.createdAt ?? Date.now(),
-      authorLabel: meta.authorLabel,
-      ...(meta.participantId ? { participantId: meta.participantId } : {}),
-      ...(meta.authorHarness ? { authorHarness: meta.authorHarness } : {}),
-      ...(meta.authorModelLabel ? { authorModelLabel: meta.authorModelLabel } : {}),
-      ...(meta.authorRole ? { authorRole: meta.authorRole } : {}),
-      ...(meta.targetLabel ? { targetLabel: meta.targetLabel } : {}),
-      ...(meta.turnModeLabel ? { turnModeLabel: meta.turnModeLabel } : {}),
-    };
-    room.entries.push(entry);
-    room.entryMeta.push(fullMeta);
-    return fullMeta;
-  }
-
-  private spliceEntry(room: ConversationRoom, index: number): void {
-    room.entries.splice(index, 1);
-    room.entryMeta.splice(index, 1);
-    for (const participant of room.participants.values()) {
-      if (participant.inFlightTurn && index < participant.inFlightTurn.replyStart) {
-        participant.inFlightTurn.replyStart = Math.max(0, participant.inFlightTurn.replyStart - 1);
-      }
-      for (const sub of participant.subagents.values()) {
-        if (sub.anchorEntryIndex > index) {
-          sub.anchorEntryIndex = Math.max(0, sub.anchorEntryIndex - 1);
-        }
-      }
-    }
-  }
-
-  private participantModelLabel(participant: ParticipantSession): string | undefined {
-    if (!participant.model) return undefined;
-    return participant.model.options.find((option) => option.value === participant.model!.current)?.label
-      ?? participant.model.current;
   }
 
   private cacheAgentConfig(
@@ -1043,276 +672,6 @@ export class Conversations {
     });
   }
 
-  private participantSnapshot(participant: ParticipantSession): RoomParticipantSnapshot {
-    const asks = participant.mode ? askingModeId(participant.agent, participant.mode.options) : undefined;
-    const edits = participant.mode ? editingModeId(participant.agent, participant.mode.options) : undefined;
-    const accessModes = { ...(asks ? { asks } : {}), ...(edits ? { edits } : {}) };
-    const participantSubagents = [...participant.subagents.values()]
-      .sort((a, b) => a.anchorEntryIndex - b.anchorEntryIndex || a.startedAt - b.startedAt)
-      .map((sub) => ({
-        ...sub,
-        trace: sub.trace.map((entry) => entry.kind === 'activity' ? { ...entry, paths: [...entry.paths] } : { ...entry }),
-      }));
-    return {
-      id: participant.id,
-      alias: participant.alias,
-      agent: participant.agent,
-      agentName: participant.agentName,
-      status: participant.status,
-      role: participant.role,
-      contextScope: participant.contextScope,
-      model: participant.model,
-      effort: participant.effort,
-      mode: participant.mode,
-      modeName: participant.modeName,
-      ...(participant.turnId ? { turnId: participant.turnId } : {}),
-      memoryTokens: participant.memoryTokens,
-      memorySize: participant.memorySize,
-      limits: participant.limits,
-      limitsReported: participant.limitsReported,
-      subagentsReported: participant.subagentsReported,
-      ...(participantSubagents.length ? { subagents: participantSubagents } : {}),
-      commands: participant.commands,
-      ...(participant.mcpProblems ? { mcpProblems: participant.mcpProblems } : {}),
-      ...(participant.resume ? { resume: participant.resume } : {}),
-      ...(accessModes.asks || accessModes.edits ? { accessModes } : {}),
-      ...(participant.nextMode && participant.nextMode !== participant.mode?.current ? { nextMode: participant.nextMode } : {}),
-      ...(participant.changedFiles.size ? { changedFiles: [...participant.changedFiles.keys()] } : {}),
-      ...(participant.pendingFirstMessage ? { pendingFirstMessage: participant.pendingFirstMessage } : {}),
-    };
-  }
-
-  private normalizedTurnOrder(room: ConversationRoom): string[] {
-    const ordered: string[] = [];
-    const seen = new Set<string>();
-    for (const id of room.turnOrder) {
-      if (room.participants.has(id) && !seen.has(id)) {
-        seen.add(id);
-        ordered.push(id);
-      }
-    }
-    for (const id of room.participants.keys()) {
-      if (!seen.has(id)) {
-        seen.add(id);
-        ordered.push(id);
-      }
-    }
-    return ordered;
-  }
-
-  private buildRoomSnapshot(room: ConversationRoom): ConversationRoomSnapshot {
-    return {
-      participants: [...room.participants.values()].map((participant) => this.participantSnapshot(participant)),
-      leftParticipants: [...room.leftParticipants],
-      focusedParticipantId: room.focusedParticipantId,
-      agentTalkMode: room.agentTalkMode,
-      turnMode: room.turnMode,
-      turnOrder: this.normalizedTurnOrder(room),
-      turnSequence: room.pendingSequence
-        ? {
-          sequenceId: room.pendingSequence.sequenceId,
-          activeParticipantId: room.pendingSequence.activeParticipantId,
-          activeTurnId: room.pendingSequence.activeTurnId,
-          remainingParticipantIds: [...room.pendingSequence.remainingParticipantIds],
-        }
-        : null,
-      activeExchange: room.activeExchange ? { ...room.activeExchange } : null,
-      pendingHops: room.pendingHops.map((hop) => ({ ...hop })),
-      entryMeta: [...room.entryMeta],
-    };
-  }
-
-  private focusedParticipant(room: ConversationRoom): ParticipantSession | undefined {
-    if (room.focusedParticipantId) {
-      const focused = room.participants.get(room.focusedParticipantId);
-      if (focused) return focused;
-    }
-    return room.participants.values().next().value;
-  }
-
-  private syncSnapshot(room: ConversationRoom): ConversationSnapshot & { agent: ConversationAgent } {
-    const focused = this.focusedParticipant(room);
-    if (focused) room.lastAgent = focused.agent;
-    const roomSnapshot = this.buildRoomSnapshot(room);
-    const allSubagents = roomSnapshot.participants
-      .flatMap((item) => item.subagents ?? [])
-      .sort((a, b) => a.anchorEntryIndex - b.anchorEntryIndex || a.startedAt - b.startedAt);
-    const snapshot: ConversationSnapshot & { agent: ConversationAgent } = {
-      id: room.id,
-      agent: focused?.agent ?? room.lastAgent,
-      agentName: focused?.agentName ?? CHAT_HARNESSES[room.lastAgent].name,
-      status: focused?.status ?? 'ended',
-      entries: room.entries,
-      commands: focused?.commands ?? null,
-      model: focused?.model ?? null,
-      effort: focused?.effort ?? null,
-      modeName: focused?.modeName ?? null,
-      mode: focused?.mode ?? null,
-      ...(focused?.turnId ? { turnId: focused.turnId } : {}),
-      memoryTokens: focused?.memoryTokens ?? null,
-      memorySize: focused?.memorySize ?? null,
-      limits: focused?.limits ?? null,
-      limitsReported: focused?.limitsReported ?? false,
-      subagentsReported: focused?.subagentsReported ?? false,
-      ...(allSubagents.length ? { subagents: allSubagents } : {}),
-      queue: room.queue,
-      queuePaused: room.queuePaused,
-      queueHold: room.queueHold,
-      ...(room.limitResume ? { limitResume: { ...room.limitResume } } : {}),
-      ...(focused?.resume ? { resume: focused.resume } : {}),
-      ...(focused?.mcpProblems ? { mcpProblems: focused.mcpProblems } : {}),
-      room: roomSnapshot,
-    };
-    room.snapshot = snapshot;
-    return snapshot;
-  }
-
-  private readLegacyRecordId(cwd: string): string | null | undefined {
-    const record = this.recordPath(cwd);
-    if (!record) return undefined;
-    try {
-      const parsed = JSON.parse(readFileSync(record, 'utf8')) as { id?: unknown };
-      return typeof parsed?.id === 'string' ? parsed.id : null;
-    } catch (error) {
-      // A damaged pointer says nothing about which conversation is current, so an intact room record still counts.
-      return error instanceof SyntaxError ? undefined : null;
-    }
-  }
-
-  private recoverPersistedHops(
-    rawHops: unknown,
-    rawExchange: RoomExchangeState | null | undefined,
-    cancelWaiting: boolean,
-  ): { activeExchange: RoomExchangeState | null; pendingHops: PendingAgentHop[] } {
-    const activeExchange = rawExchange ? { ...rawExchange, paused: false } : null;
-    if (!Array.isArray(rawHops)) return { activeExchange, pendingHops: [] };
-    const pendingHops = (rawHops as PendingAgentHop[]).map((hop) => {
-      if (hop.status === 'allowed' && !hop.delivered && activeExchange && hop.exchangeId === activeExchange.exchangeId) {
-        activeExchange.hopsUsed = Math.max(0, activeExchange.hopsUsed - 1);
-        return { ...hop, status: 'waiting' as const, reason: hop.reason ?? 'ask' as const };
-      }
-      if (cancelWaiting && hop.status === 'waiting') {
-        return { ...hop, status: 'cancelled' as const };
-      }
-      return hop;
-    });
-    return { activeExchange, pendingHops };
-  }
-
-  private getRoomSnapshotFromRecord(cwd: string): ConversationSnapshot | null {
-    const roomRecord = this.roomRecordPath(cwd);
-    if (roomRecord) {
-      try {
-        const parsed = JSON.parse(readFileSync(roomRecord, 'utf8')) as Partial<PersistedRoomRecord>;
-        const legacyId = this.readLegacyRecordId(cwd);
-        const matchesLegacy = legacyId === undefined || legacyId === parsed?.id;
-        if (matchesLegacy && parsed?.version === ROOM_RECORD_VERSION && typeof parsed.id === 'string' && Array.isArray(parsed.participants)) {
-          const lastAgent: ConversationAgent = isConversationAgent(parsed.lastAgent) ? parsed.lastAgent : 'claude';
-          const participants: RoomParticipantSnapshot[] = parsed.participants
-            .filter((item): item is PersistedParticipantRecord => Boolean(item && typeof item.id === 'string' && isConversationAgent(item.agent)))
-            .map((item) => ({
-              id: item.id,
-              alias: typeof item.alias === 'string' && item.alias ? item.alias : CHAT_HARNESSES[item.agent].name,
-              agent: item.agent,
-              agentName: CHAT_HARNESSES[item.agent].name,
-              status: 'ended',
-              role: isRoomRole(item.role) ? item.role : 'ordinary',
-              contextScope: isRoomContextScope(item.contextScope) ? item.contextScope : 'all',
-              model: item.model ?? null,
-              effort: item.effort ?? null,
-              mode: item.mode ?? null,
-              modeName: item.modeName ?? null,
-              memoryTokens: item.memoryTokens ?? null,
-              memorySize: item.memorySize ?? null,
-              limits: item.limits ?? null,
-              limitsReported: reportsLimits(item.agent),
-              subagentsReported: Boolean(CHAT_HARNESSES[item.agent].subagentsReported),
-              commands: null,
-              ...(typeof item.nextMode === 'string' && item.nextMode !== item.mode?.current ? { nextMode: item.nextMode } : {}),
-              ...(typeof item.pendingFirstMessage === 'string' && item.pendingFirstMessage ? { pendingFirstMessage: item.pendingFirstMessage } : {}),
-            }));
-          const rawEntries = parsed.entries;
-          const rawMeta = parsed.entryMeta;
-          const validEntries = Array.isArray(rawEntries) && rawEntries.every(isValidPersistedEntry)
-            && Array.isArray(rawMeta) && rawMeta.every(isValidPersistedMeta)
-            && rawEntries.length === rawMeta.length;
-          if (validEntries) {
-            const entries = rawEntries.map(endedEntry);
-            const entryMeta = rawMeta;
-            const focusedId = typeof parsed.focusedParticipantId === 'string' && participants.some((p) => p.id === parsed.focusedParticipantId)
-              ? parsed.focusedParticipantId
-              : (participants[0]?.id ?? null);
-            const focused = participants.find((p) => p.id === focusedId);
-            const recovered = this.recoverPersistedHops(parsed.pendingHops, parsed.activeExchange, false);
-            return {
-              id: parsed.id,
-              agent: focused?.agent ?? lastAgent,
-              agentName: focused?.agentName ?? CHAT_HARNESSES[lastAgent].name,
-              status: 'ended',
-              entries,
-              commands: null,
-              model: focused?.model ?? null,
-              effort: focused?.effort ?? null,
-              modeName: focused?.modeName ?? null,
-              mode: focused?.mode ?? null,
-              memoryTokens: focused?.memoryTokens ?? null,
-              memorySize: focused?.memorySize ?? null,
-              limits: focused?.limits ?? null,
-              limitsReported: focused?.limitsReported ?? reportsLimits(lastAgent),
-              subagentsReported: focused?.subagentsReported ?? Boolean(CHAT_HARNESSES[lastAgent].subagentsReported),
-              queue: Array.isArray(parsed.queue) ? parsed.queue : [],
-              queuePaused: Boolean(parsed.queuePaused),
-              queueHold: typeof parsed.queueHold === 'string' ? parsed.queueHold : null,
-              room: {
-                participants,
-                leftParticipants: Array.isArray(parsed.leftParticipants) ? parsed.leftParticipants : [],
-                focusedParticipantId: focusedId,
-                agentTalkMode: isRoomAgentTalkMode(parsed.agentTalkMode) ? parsed.agentTalkMode : 'auto',
-                turnMode: isRoomTurnMode(parsed.turnMode) ? parsed.turnMode : 'turns',
-                activeExchange: recovered.activeExchange,
-                pendingHops: recovered.pendingHops,
-                entryMeta,
-              },
-            };
-          }
-        }
-      } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        if (code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
-      }
-    }
-
-    const record = this.recordPath(cwd);
-    if (!record) return null;
-    try {
-      const { id, agent } = JSON.parse(readFileSync(record, 'utf8'));
-      if (typeof id === 'string' && isConversationAgent(agent)) {
-        return {
-          id,
-          agent,
-          agentName: CHAT_HARNESSES[agent].name,
-          status: 'ended',
-          entries: [],
-          commands: null,
-          model: null,
-          effort: null,
-          modeName: null,
-          mode: null,
-          memoryTokens: null,
-          memorySize: null,
-          queue: [],
-          queuePaused: false,
-          queueHold: null,
-          limits: null,
-          limitsReported: reportsLimits(agent),
-        };
-      }
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
-    }
-    return null;
-  }
-
   /** Only live rooms can have actionable prompts. Never hydrate history for a menu poll. */
   waitingRooms() {
     const waiting = new Map<string, ReturnType<typeof waitingPrompts>>();
@@ -1326,7 +685,7 @@ export class Conversations {
   get(cwd: string): ConversationSnapshot | null {
     const live = this.rooms.get(cwd);
     if (live) return live.snapshot;
-    return this.getRoomSnapshotFromRecord(cwd);
+    return this.records.getRoomSnapshotFromRecord(cwd);
   }
 
   /**
@@ -1336,24 +695,16 @@ export class Conversations {
   summary(cwd: string): ConversationSummary | null {
     const live = this.rooms.get(cwd);
     if (live) return summarizeConversation(live.snapshot);
-    const files = [this.roomRecordPath(cwd), this.recordPath(cwd)].map((file) => {
+    const files = [this.records.roomRecordPath(cwd), this.records.recordPath(cwd)].map((file) => {
       const stat = file && statSync(file, { throwIfNoEntry: false });
       return stat ? `${stat.size}:${stat.mtimeMs}` : '-';
     }).join('|');
     const known = this.savedSummaries.get(cwd);
     if (known?.files === files) return known.summary;
-    const saved = this.getRoomSnapshotFromRecord(cwd);
+    const saved = this.records.getRoomSnapshotFromRecord(cwd);
     const summary = saved && summarizeConversation(saved);
     this.savedSummaries.set(cwd, { files, summary });
     return summary;
-  }
-
-  private recordPath(cwd: string): string | undefined {
-    return this.recordsDir && join(this.recordsDir(), createHash('sha256').update(cwd).digest('hex') + '.json');
-  }
-
-  private roomRecordPath(cwd: string): string | undefined {
-    return this.recordsDir && join(this.recordsDir(), 'rooms', createHash('sha256').update(cwd).digest('hex') + '.json');
   }
 
   subscribe(cwd: string, listener: () => void): () => void {
@@ -1369,8 +720,8 @@ export class Conversations {
   private publish(cwd: string): void {
     const room = this.rooms.get(cwd);
     if (room) {
-      this.syncSnapshot(room);
-      if (this.isAnswering(room)) this.saveSoon(cwd, room);
+      syncSnapshot(room);
+      if (isAnswering(room)) this.saveSoon(cwd, room);
     }
     for (const listener of this.listeners.get(cwd) ?? []) listener();
   }
@@ -1386,173 +737,16 @@ export class Conversations {
     }
   }
 
-  private isRoomBusy(room: ConversationRoom): boolean {
-    if (room.pendingSequence) return true;
-    for (const participant of room.participants.values()) {
-      if (participant.removing || participant.status === 'working' || participant.status === 'stopping' || participant.status === 'changing-model') {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  private isAnswering(room: ConversationRoom): boolean {
-    return [...room.participants.values()].some(({ status }) => status === 'working' || status === 'stopping');
-  }
-
   private saveSoon(cwd: string, room: ConversationRoom): void {
     room.saveTimer ??= setTimeout(() => {
       room.saveTimer = undefined;
-      if (this.rooms.get(cwd) !== room || !this.isAnswering(room)) return;
+      if (this.rooms.get(cwd) !== room || !isAnswering(room)) return;
       try {
         this.writeRoomRecord(cwd, room);
       } catch {
         // The end of the answer saves again, and tells the person when that fails too.
       }
     }, SAVE_ANSWER_EVERY_MS).unref();
-  }
-
-  private hydrateRoomFromRecord(cwd: string, roomId: string): ConversationRoom | null {
-    const roomRecord = this.roomRecordPath(cwd);
-    if (!roomRecord) return null;
-    try {
-      const parsed = JSON.parse(readFileSync(roomRecord, 'utf8')) as Partial<PersistedRoomRecord>;
-      const legacyId = this.readLegacyRecordId(cwd);
-      if (legacyId !== undefined && legacyId !== parsed?.id) return null;
-      if (parsed?.version !== ROOM_RECORD_VERSION || parsed.id !== roomId || !Array.isArray(parsed.participants)) {
-        return null;
-      }
-      const lastAgent: ConversationAgent = isConversationAgent(parsed.lastAgent) ? parsed.lastAgent : 'claude';
-      const participants = new Map<string, ParticipantSession>();
-      for (const item of parsed.participants) {
-        if (!item || typeof item.id !== 'string' || !isConversationAgent(item.agent)) continue;
-        const participant: ParticipantSession = {
-          id: item.id,
-          alias: typeof item.alias === 'string' && item.alias ? item.alias : CHAT_HARNESSES[item.agent].name,
-          agent: item.agent,
-          agentName: CHAT_HARNESSES[item.agent].name,
-          status: 'ended',
-          role: isRoomRole(item.role) ? item.role : 'ordinary',
-          contextScope: isRoomContextScope(item.contextScope) ? item.contextScope : 'short',
-          commands: null,
-          model: item.model ?? null,
-          effort: item.effort ?? null,
-          modeName: item.modeName ?? null,
-          mode: item.mode ?? null,
-          memoryTokens: item.memoryTokens ?? null,
-          memorySize: item.memorySize ?? null,
-          limits: item.limits ?? null,
-          limitsReported: reportsLimits(item.agent),
-          subagents: new Map(),
-          subagentsReported: Boolean(CHAT_HARNESSES[item.agent].subagentsReported),
-          ...(typeof item.sessionId === 'string' && item.sessionId ? { sessionId: item.sessionId } : {}),
-          failedModelChanges: new Map(),
-          deliveredIds: new Set(Array.isArray(item.deliveredIds) ? item.deliveredIds.filter((id): id is string => typeof id === 'string') : []),
-          lastRosterDigest: typeof item.lastRosterDigest === 'string' ? item.lastRosterDigest : null,
-          changedFiles: new Map(),
-          sessionGeneration: 0,
-          ...(typeof item.nextMode === 'string' ? { nextMode: item.nextMode } : {}),
-          ...(typeof item.pendingFirstMessage === 'string' && item.pendingFirstMessage ? { pendingFirstMessage: item.pendingFirstMessage } : {}),
-        };
-        participants.set(participant.id, participant);
-      }
-      const rawEntries = parsed.entries;
-      const rawMeta = parsed.entryMeta;
-      if (!Array.isArray(rawEntries) || !rawEntries.every(isValidPersistedEntry)
-        || !Array.isArray(rawMeta) || !rawMeta.every(isValidPersistedMeta)
-        || rawEntries.length !== rawMeta.length) {
-        return null;
-      }
-      const entries = rawEntries.map(endedEntry);
-      const entryMeta = rawMeta;
-      const focusedParticipantId = typeof parsed.focusedParticipantId === 'string' && participants.has(parsed.focusedParticipantId)
-        ? parsed.focusedParticipantId
-        : (participants.keys().next().value ?? null);
-      const room: ConversationRoom = {
-        id: parsed.id,
-        lastAgent,
-        snapshot: null as unknown as ConversationSnapshot & { agent: ConversationAgent },
-        entries,
-        entryMeta,
-        participants,
-        leftParticipants: Array.isArray(parsed.leftParticipants) ? parsed.leftParticipants : [],
-        focusedParticipantId,
-        agentTalkMode: isRoomAgentTalkMode(parsed.agentTalkMode) ? parsed.agentTalkMode : 'auto',
-        turnMode: isRoomTurnMode(parsed.turnMode) ? parsed.turnMode : 'turns',
-        turnOrder: Array.isArray(parsed.turnOrder)
-          ? parsed.turnOrder.filter((id): id is string => typeof id === 'string' && participants.has(id))
-          : [...participants.keys()],
-        ...this.recoverPersistedHops(parsed.pendingHops, parsed.activeExchange, true),
-        processedA2aMessages: new Map(),
-        pendingA2aQueue: [],
-        queue: Array.isArray(parsed.queue) ? parsed.queue : [],
-        queuePaused: Boolean(parsed.queuePaused),
-        queueHold: typeof parsed.queueHold === 'string' ? parsed.queueHold : null,
-        queueTargets: new Map(
-          parsed.queueTargets && typeof parsed.queueTargets === 'object'
-            ? Object.entries(parsed.queueTargets).filter((entry): entry is [string, string[]] =>
-              Array.isArray(entry[1]) && entry[1].every((item) => typeof item === 'string'))
-            : [],
-        ),
-        settledQueueIds: new Set(),
-        queueAfterStopTurnIds: new Set(),
-        pendingSequence: null,
-        sharedFileNotices: new Set(),
-        primaryParticipantId: typeof parsed.primaryParticipantId === 'string' ? parsed.primaryParticipantId : null,
-      };
-      this.syncSnapshot(room);
-      return room;
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code === 'ENOENT' || error instanceof SyntaxError) return null;
-      throw error;
-    }
-  }
-
-  private createParticipant(
-    room: ConversationRoom,
-    agent: ConversationAgent,
-    options: {
-      role?: RoomAgentRole;
-      contextScope?: RoomContextScope;
-      resume?: ConversationResume;
-      firstMessage?: string;
-      alias?: string;
-      model?: string;
-      effort?: string;
-    } = {},
-  ): ParticipantSession {
-    const contextScope = options.contextScope ?? 'short';
-    const participant: ParticipantSession = {
-      id: randomUUID(),
-      alias: this.makeAlias(room, agent, options.alias),
-      agent,
-      agentName: CHAT_HARNESSES[agent].name,
-      status: 'starting',
-      role: options.role ?? 'ordinary',
-      contextScope,
-      commands: null,
-      model: null,
-      effort: null,
-      modeName: null,
-      mode: null,
-      memoryTokens: null,
-      memorySize: null,
-      limits: null,
-      limitsReported: reportsLimits(agent),
-      subagents: new Map(),
-      subagentsReported: Boolean(CHAT_HARNESSES[agent].subagentsReported),
-      ...(options.resume ? { resume: { sessionId: options.resume.sessionId }, sessionId: options.resume.sessionId } : {}),
-      failedModelChanges: new Map(),
-      deliveredIds: this.seedDeliveredIds(room, contextScope),
-      lastRosterDigest: null,
-      changedFiles: new Map(),
-      sessionGeneration: 0,
-      ...(options.model ? { requestedModel: options.model } : {}),
-      ...(options.effort ? { requestedEffort: options.effort } : {}),
-      ...(options.firstMessage?.trim() ? { pendingFirstMessage: options.firstMessage.trim() } : {}),
-    };
-    return participant;
   }
 
   start(cwd: string, agent: ConversationAgent, previous: string | null, resume?: ConversationResume): string {
@@ -1598,13 +792,13 @@ export class Conversations {
       sharedFileNotices: new Set(),
       primaryParticipantId: null,
     };
-    const participant = this.createParticipant(room, agent, { role: 'ordinary', contextScope: 'all', resume });
+    const participant = createParticipant(room, agent, { role: 'ordinary', contextScope: 'all', resume });
     room.participants.set(participant.id, participant);
     room.turnOrder.push(participant.id);
     room.primaryParticipantId = participant.id;
     room.focusedParticipantId = participant.id;
-    this.syncSnapshot(room);
-    const legacyPath = this.recordPath(cwd);
+    syncSnapshot(room);
+    const legacyPath = this.records.recordPath(cwd);
     let prevLegacy: Buffer | null = null;
     if (legacyPath) {
       try {
@@ -1613,7 +807,7 @@ export class Conversations {
         prevLegacy = null;
       }
     }
-    this.writeRecord(cwd, room.id, agent, resume?.sessionId);
+    this.records.writeRecord(cwd, room.id, agent, resume?.sessionId);
     try {
       this.writeRoomRecord(cwd, room);
     } catch (error) {
@@ -1643,7 +837,7 @@ export class Conversations {
     if (this.ending.has(cwd)) throw new ConversationError('The workspace is closing.', 409);
     let room = this.rooms.get(cwd);
     if (!room) {
-      const hydrated = this.hydrateRoomFromRecord(cwd, roomId);
+      const hydrated = this.records.hydrateRoomFromRecord(cwd, roomId);
       if (hydrated) {
         this.rooms.set(cwd, hydrated);
         room = hydrated;
@@ -1694,7 +888,7 @@ export class Conversations {
       const savedMode = existing.nextMode ?? existing.mode?.current;
       const canEdit = options.canEdit
         ?? (savedMode ? agentAccess({ current: savedMode }) === 'edits' : room.participants.size === 1);
-      existing.nextMode = options.canEdit === undefined ? savedMode : this.resumedMode(options);
+      existing.nextMode = options.canEdit === undefined ? savedMode : resumedMode(options);
       existing.status = 'starting';
       existing.sessionGeneration += 1;
       existing.canReceive = false;
@@ -1709,7 +903,7 @@ export class Conversations {
       } else {
         // Without a resumed harness session the adapter starts empty, so reset delivery state to its contextScope
         // and include its own earlier replies (up to the reconnect boundary) when relaying history.
-        existing.deliveredIds = this.seedDeliveredIds(room, existing.contextScope);
+        existing.deliveredIds = seedDeliveredIds(room, existing.contextScope);
         existing.lastRosterDigest = null;
         existing.selfHistoryRelayBeforeIndex = room.entries.length > 0 ? room.entries.length : undefined;
       }
@@ -1757,8 +951,8 @@ export class Conversations {
     }
 
     this.assertCodexSessionNotOpen(options.agent, options.resume?.sessionId);
-    const participant = this.createParticipant(room, options.agent, options);
-    participant.nextMode = this.resumedMode(options);
+    const participant = createParticipant(room, options.agent, options);
+    participant.nextMode = resumedMode(options);
     const prevTurnOrder = [...room.turnOrder];
     const prevFocused = room.focusedParticipantId;
     room.participants.set(participant.id, participant);
@@ -1783,12 +977,6 @@ export class Conversations {
       room.entries.length > 0,
     );
     return participant.id;
-  }
-
-  /** A past session opens in the mode it was left in, so a choice made with it has to be set. A new one starts in it. */
-  private resumedMode({ agent, resume, canEdit }: JoinParticipantOptions): string | undefined {
-    if (!resume || canEdit === undefined) return undefined;
-    return canEdit ? editingModeId(agent) : askingModeId(agent);
   }
 
   async removeParticipant(cwd: string, roomId: string, participantId: string): Promise<void> {
@@ -1874,7 +1062,7 @@ export class Conversations {
           if (hop.status === 'waiting') hop.status = 'cancelled';
         }
         room.pendingA2aQueue = [];
-        this.prunePendingHops(room);
+        prunePendingHops(room);
       } else if (settings.agentTalkMode === 'ask') {
         const keptQueue: PendingA2aDelivery[] = [];
         for (const delivery of room.pendingA2aQueue) {
@@ -1898,7 +1086,7 @@ export class Conversations {
           }
         }
         room.pendingA2aQueue = keptQueue;
-        this.prunePendingHops(room);
+        prunePendingHops(room);
       }
     }
     if (settings.turnMode !== undefined) room.turnMode = settings.turnMode;
@@ -1925,7 +1113,7 @@ export class Conversations {
         nextOrder.push(participantId);
       }
     }
-    for (const participantId of this.normalizedTurnOrder(room)) {
+    for (const participantId of normalizedTurnOrder(room)) {
       if (!seen.has(participantId)) {
         seen.add(participantId);
         nextOrder.push(participantId);
@@ -1999,74 +1187,15 @@ export class Conversations {
     }
   }
 
-  /** The record keeps the agent's own session id once known, so the conversation can be opened again later. */
-  private writeRecord(cwd: string, id: string, agent: ConversationAgent, sessionId?: string): void {
-    const record = this.recordPath(cwd);
-    if (!record) return;
-    mkdirSync(dirname(record), { recursive: true, mode: 0o700 });
-    const temporary = record + '.' + id;
-    replaceFileSynced(temporary, record, JSON.stringify({ id, agent, ...(sessionId ? { sessionId } : {}) }));
-  }
-
   private writeRoomRecord(cwd: string, room: ConversationRoom): void {
-    const record = this.roomRecordPath(cwd);
-    if (!record) return;
-    mkdirSync(dirname(record), { recursive: true, mode: 0o700 });
-    const safeEntries = room.entries.map((entry) => {
-      if (entry.kind === 'sign-in' && 'url' in entry) {
-        const { url: _url, ...rest } = entry;
-        return rest;
-      }
-      return entry;
-    });
-    const payload: PersistedRoomRecord = {
-      version: ROOM_RECORD_VERSION,
-      id: room.id,
-      lastAgent: room.lastAgent,
-      primaryParticipantId: room.primaryParticipantId,
-      focusedParticipantId: room.focusedParticipantId,
-      agentTalkMode: room.agentTalkMode,
-      turnMode: room.turnMode,
-      turnOrder: this.normalizedTurnOrder(room),
-      activeExchange: room.activeExchange,
-      pendingHops: room.pendingHops,
-      queue: room.queue,
-      queuePaused: room.queuePaused,
-      queueHold: room.queueHold,
-      queueTargets: Object.fromEntries(room.queueTargets),
-      participants: [...room.participants.values()].map((participant) => ({
-        id: participant.id,
-        alias: participant.alias,
-        agent: participant.agent,
-        role: participant.role,
-        contextScope: participant.contextScope,
-        ...(participant.sessionId ? { sessionId: participant.sessionId } : {}),
-        model: participant.model,
-        effort: participant.effort,
-        modeName: participant.modeName,
-        mode: participant.mode,
-        ...(participant.nextMode ? { nextMode: participant.nextMode } : {}),
-        memoryTokens: participant.memoryTokens,
-        memorySize: participant.memorySize,
-        limits: participant.limits,
-        limitsReported: participant.limitsReported,
-        deliveredIds: [...participant.deliveredIds],
-        lastRosterDigest: participant.lastRosterDigest,
-        ...(participant.pendingFirstMessage ? { pendingFirstMessage: participant.pendingFirstMessage } : {}),
-      })),
-      leftParticipants: room.leftParticipants,
-      entries: safeEntries,
-      entryMeta: room.entryMeta,
-    };
-    const temporary = `${record}.${randomUUID()}`;
-    replaceFileSynced(temporary, record, JSON.stringify(payload));
+    this.records.writeRoomRecord(cwd, room);
   }
 
   private tryWriteRoomRecord(cwd: string, room: ConversationRoom): void {
     try {
       this.writeRoomRecord(cwd, room);
     } catch (error) {
-      this.appendEntry(
+      appendEntry(
         room,
         { kind: 'notice', text: `Couldn't save conversation state: ${error instanceof Error ? error.message : String(error)}` },
         { authorLabel: 'ContextSpace' },
@@ -2089,7 +1218,7 @@ export class Conversations {
       && room.participants.get(participant.id) === participant;
     const notify = () => this.publish(cwd);
     const notice = (text: string) => {
-      this.appendEntry(room, { kind: 'notice', text }, { authorLabel: participant.alias, participantId: participant.id, authorHarness: participant.agent });
+      appendEntry(room, { kind: 'notice', text }, { authorLabel: participant.alias, participantId: participant.id, authorHarness: participant.agent });
       notify();
     };
     const ownedEntry = <T extends ConversationEntry>(
@@ -2122,7 +1251,7 @@ export class Conversations {
         try {
           this.writeRoomRecord(cwd, room);
         } catch (error) {
-          this.appendEntry(
+          appendEntry(
             room,
             { kind: 'notice', text: `Couldn't save conversation state: ${error instanceof Error ? error.message : String(error)}` },
             { authorLabel: 'ContextSpace' },
@@ -2154,7 +1283,7 @@ export class Conversations {
             if (matchesError(combined)) {
               const targetIdx = ownedIndices.pop()!;
               room.entries[targetIdx] = { kind: 'notice', text: error.message };
-              for (const extraIdx of ownedIndices.reverse()) this.spliceEntry(room, extraIdx);
+              for (const extraIdx of ownedIndices.reverse()) spliceEntry(room, extraIdx);
               notify();
               return;
             }
@@ -2178,7 +1307,7 @@ export class Conversations {
           adapter.respondToApproval(requestId, 'deny');
           return;
         }
-        this.appendEntry(
+        appendEntry(
           room,
           { kind: 'permission', requestId, status: 'waiting', ...card, ...(childSessionId ? { childSessionId } : {}) },
           { participantId: participant.id, authorLabel: formatAuthorLabel(participant.alias, participant.role), authorHarness: participant.agent, authorRole: participant.role },
@@ -2199,7 +1328,7 @@ export class Conversations {
           adapter.respondToQuestion(requestId, { action: 'decline' });
           return;
         }
-        this.appendEntry(
+        appendEntry(
           room,
           { kind: 'question', requestId, status: 'waiting', ...describeQuestion(request), ...(childSessionId ? { childSessionId } : {}) },
           { participantId: participant.id, authorLabel: formatAuthorLabel(participant.alias, participant.role), authorHarness: participant.agent, authorRole: participant.role },
@@ -2220,7 +1349,7 @@ export class Conversations {
           adapter.respondToSignIn(requestId, 'decline');
           return;
         }
-        this.appendEntry(
+        appendEntry(
           room,
           { kind: 'sign-in', requestId, message, host, url, status: 'waiting' },
           { participantId: participant.id, authorLabel: formatAuthorLabel(participant.alias, participant.role), authorHarness: participant.agent, authorRole: participant.role },
@@ -2318,7 +1447,7 @@ export class Conversations {
         participantId: participant.id,
         authorLabel: formatAuthorLabel(participant.alias, participant.role),
         authorHarness: participant.agent,
-        ...(this.participantModelLabel(participant) ? { authorModelLabel: this.participantModelLabel(participant) } : {}),
+        ...(participantModelLabel(participant) ? { authorModelLabel: participantModelLabel(participant) } : {}),
         authorRole: participant.role,
       });
       /** The reply this agent is writing: its newest entry of this turn. Others may write at the same time, so it need not be the last one in the chat. */
@@ -2342,7 +1471,7 @@ export class Conversations {
         const reply = openReply();
         // Pictures are drawn after an entry's words, so words that follow one start a new entry and the order stays.
         if (reply && !reply.files) reply.text += text;
-        else if (!reply || text.trim()) this.appendEntry(room, { kind: 'agent', text }, agentMeta());
+        else if (!reply || text.trim()) appendEntry(room, { kind: 'agent', text }, agentMeta());
         notify();
       });
       adapter.on('picture', (data: string) => {
@@ -2351,7 +1480,7 @@ export class Conversations {
         if (!files.length) return;
         const reply = openReply();
         if (reply) reply.files = joinFiles(reply.files, files);
-        else this.appendEntry(room, { kind: 'agent', text: '', files }, agentMeta());
+        else appendEntry(room, { kind: 'agent', text: '', files }, agentMeta());
         notify();
       });
       const activities = new Map<string, string>();
@@ -2367,7 +1496,7 @@ export class Conversations {
         if (existingIndex >= 0) {
           room.entries[existingIndex] = entry;
         } else {
-          const meta = this.appendEntry(
+          const meta = appendEntry(
             room,
             entry,
             {
@@ -2379,7 +1508,7 @@ export class Conversations {
           );
           activities.set(id, meta.entryId);
         }
-        if (status === 'completed' && FILE_CHANGE_TOOLS.has(kind)) this.noteChangedFiles(cwd, room, participant, paths);
+        if (status === 'completed' && FILE_CHANGE_TOOLS.has(kind)) noteChangedFiles(cwd, room, participant, paths);
         notify();
       });
       adapter.on('subagent_update', (update: AcpSubagentSnapshot) => {
@@ -2418,7 +1547,7 @@ export class Conversations {
           if (existingIndex >= 0) {
             room.entries[existingIndex] = nextEntry;
           } else {
-            const meta = this.appendEntry(
+            const meta = appendEntry(
               room,
               nextEntry,
               {
@@ -2446,7 +1575,7 @@ export class Conversations {
             last.text += text;
             targetMeta = lastMeta;
           } else {
-            targetMeta = this.appendEntry(
+            targetMeta = appendEntry(
               room,
               { kind: entry.role, text },
               {
@@ -2455,7 +1584,7 @@ export class Conversations {
                 ...(entry.role === 'agent'
                   ? {
                     authorHarness: participant.agent,
-                    ...(this.participantModelLabel(participant) ? { authorModelLabel: this.participantModelLabel(participant) } : {}),
+                    ...(participantModelLabel(participant) ? { authorModelLabel: participantModelLabel(participant) } : {}),
                     authorRole: participant.role,
                   }
                   : {}),
@@ -2479,14 +1608,14 @@ export class Conversations {
       });
       adapter.on('history_end', () => {
         if (ignoreReplayedHistory || !participant.canReceive) return;
-        this.finishEntries(room, participant.id);
+        finishEntries(room, participant.id);
         notify();
       });
       adapter.on('session', (sessionId: string) => {
         if (!participant.canReceive || this.rooms.get(cwd) !== room || room.participants.get(participant.id) !== participant) return;
         participant.sessionId = sessionId;
         if (room.primaryParticipantId === participant.id && room.participants.size === 1) {
-          this.writeRecord(cwd, room.id, participant.agent, sessionId);
+          this.records.writeRecord(cwd, room.id, participant.agent, sessionId);
         }
         this.writeRoomRecord(cwd, room);
       });
@@ -2542,7 +1671,7 @@ export class Conversations {
       }
       participant.nextMode = undefined;
 
-      await this.applyInitialConfig(room, participant, notice);
+      await applyInitialConfig(room, participant, notice);
       if (!isStarting()) return;
 
       participant.status = 'ready';
@@ -2560,56 +1689,18 @@ export class Conversations {
     }
   }
 
-  private async applyInitialConfig(
-    room: ConversationRoom,
-    participant: ParticipantSession,
-    notice: (text: string) => void,
-  ): Promise<void> {
-    const { requestedModel, requestedEffort } = participant;
-    participant.requestedModel = undefined;
-    participant.requestedEffort = undefined;
-    if (requestedModel && participant.adapter) {
-      const modelOptions = participant.model;
-      if (participant.modelConfigId && modelOptions?.options.some((option) => option.value === requestedModel)) {
-        if (modelOptions.current !== requestedModel) {
-          try {
-            await participant.adapter.setConfigOption(participant.modelConfigId, requestedModel);
-          } catch {
-            notice(`Couldn't switch ${participant.alias} to ${requestedModel}; using its default model.`);
-          }
-        }
-      } else {
-        notice(`Requested model ${requestedModel} is not offered by ${participant.alias}.`);
-      }
-    }
-    if (requestedEffort && participant.adapter) {
-      const effortOptions = participant.effort;
-      if (participant.effortConfigId && effortOptions?.options.some((option) => option.value === requestedEffort)) {
-        if (effortOptions.current !== requestedEffort) {
-          try {
-            await participant.adapter.setConfigOption(participant.effortConfigId, requestedEffort);
-          } catch {
-            notice(`Couldn't set effort ${requestedEffort} for ${participant.alias}; using its default effort.`);
-          }
-        }
-      } else if (room.participants.has(participant.id)) {
-        notice(`Requested effort ${requestedEffort} is not offered by ${participant.alias}.`);
-      }
-    }
-  }
-
   private dispatchPendingFirstMessage(cwd: string, room: ConversationRoom, participant: ParticipantSession): void {
     const text = participant.pendingFirstMessage;
     if (!text) return;
     participant.pendingFirstMessage = undefined;
     if (this.ending.has(cwd) || this.rooms.get(cwd) !== room || participant.status !== 'ready') return;
-    if (this.isRoomBusy(room)) {
+    if (isRoomBusy(room)) {
       if (room.queue.length < MAX_QUEUED) {
         room.queue.push({ id: randomUUID(), text, targetParticipantIds: [participant.id], turnMode: 'turns' });
         try {
           this.writeRoomRecord(cwd, room);
         } catch (error) {
-          this.appendEntry(
+          appendEntry(
             room,
             { kind: 'notice', text: `Couldn't save conversation state: ${error instanceof Error ? error.message : String(error)}` },
             { authorLabel: 'ContextSpace' },
@@ -2617,7 +1708,7 @@ export class Conversations {
         }
         this.publish(cwd);
       } else {
-        this.appendEntry(room, { kind: 'notice', text: `Queue is full; ${participant.alias}'s opening message could not be queued.` }, { authorLabel: participant.alias, participantId: participant.id });
+        appendEntry(room, { kind: 'notice', text: `Queue is full; ${participant.alias}'s opening message could not be queued.` }, { authorLabel: participant.alias, participantId: participant.id });
         this.publish(cwd);
       }
       return;
@@ -2635,7 +1726,7 @@ export class Conversations {
 
   private requireReadyParticipant(cwd: string, id: string, participantId?: string): { room: ConversationRoom; participant: ParticipantSession } {
     const room = this.requireRoom(cwd, id);
-    const participant = participantId ? room.participants.get(participantId) : this.focusedParticipant(room);
+    const participant = participantId ? room.participants.get(participantId) : focusedParticipant(room);
     if (!participant || participant.removing || participant.status !== 'ready') {
       throw new ConversationError('The conversation is not ready. Try again when it is ready.', 409);
     }
@@ -2644,7 +1735,7 @@ export class Conversations {
 
   send(cwd: string, id: string, text: string, options?: SendMessageOptions): void {
     const room = this.requireRoom(cwd, id);
-    const { targets, followDefaultOrder } = this.resolveSendTargets(room, text, options?.targetParticipantIds);
+    const { targets, followDefaultOrder } = resolveSendTargets(room, text, options?.targetParticipantIds);
     for (const target of targets) {
       if (target.removing || target.status !== 'ready' || !target.adapter) {
         throw new ConversationError('The conversation is not ready. Try again when it is ready.', 409);
@@ -2664,13 +1755,13 @@ export class Conversations {
       }
     }
     // Writing first takes over from what was planned for the reset.
-    this.clearLimitResume(room);
+    clearLimitResume(room);
     const turnModeLabel: RoomEntryMeta['turnModeLabel'] = targets.length === 1 ? 'single' : turnMode;
     const targetLabel = targets.map((target) => target.alias).join(', ');
     for (const hop of room.pendingHops) {
       if (hop.status === 'waiting') hop.status = 'cancelled';
     }
-    this.prunePendingHops(room);
+    prunePendingHops(room);
     room.pendingA2aQueue = [];
     const previousExchangeId = room.activeExchange?.exchangeId;
     room.activeExchange = {
@@ -2688,12 +1779,12 @@ export class Conversations {
     if (room.pendingSequence && room.pendingSequence.exchangeId === previousExchangeId) {
       room.pendingSequence.exchangeId = room.activeExchange.exchangeId;
     }
-    const userMeta = this.appendEntry(
+    const userMeta = appendEntry(
       room,
       { kind: 'user', text, ...(files ? { files } : {}) },
       {
         authorLabel: 'You',
-        ...(this.isMultiAgentRoom(room) || targets.length > 1 ? { targetLabel, turnModeLabel } : {}),
+        ...(isMultiAgentRoom(room) || targets.length > 1 ? { targetLabel, turnModeLabel } : {}),
       },
     );
 
@@ -2723,47 +1814,6 @@ export class Conversations {
     }
     this.tryWriteRoomRecord(cwd, room);
     this.publish(cwd);
-  }
-
-  private resolveSendTargets(
-    room: ConversationRoom,
-    text: string,
-    explicitIds?: string[],
-  ): { targets: ParticipantSession[]; followDefaultOrder: boolean } {
-    const present = this.normalizedTurnOrder(room)
-      .map((participantId) => room.participants.get(participantId))
-      .filter((participant): participant is ParticipantSession => Boolean(participant && !participant.removing));
-    const active = present.filter((participant) => participant.status !== 'ended');
-    const mentioned = parseMentionTargets(text, present);
-    if (explicitIds?.length) {
-      const unique: ParticipantSession[] = [];
-      for (const id of explicitIds) {
-        const participant = room.participants.get(id);
-        if (!participant || participant.removing) {
-          throw new ConversationError('One of the selected agents is no longer in the chat.', 409);
-        }
-        if (!unique.some((existing) => existing.id === participant.id)) unique.push(participant);
-      }
-      const followDefaultOrder = mentioned.explicitAll
-        || (mentioned.participantIds.length === 0
-          && unique.length === active.length
-          && unique.every((target, index) => target.id === active[index]?.id));
-      return { targets: unique, followDefaultOrder };
-    }
-
-    if (mentioned.explicitAll) {
-      return { targets: active, followDefaultOrder: true };
-    }
-    if (mentioned.participantIds.length) {
-      const targets = mentioned.participantIds
-        .map((participantId) => room.participants.get(participantId))
-        .filter((participant): participant is ParticipantSession => Boolean(participant && !participant.removing));
-      return { targets, followDefaultOrder: false };
-    }
-
-    const focused = this.focusedParticipant(room);
-    if (!focused || focused.removing) throw new ConversationError('Add an agent before sending a message.', 409);
-    return { targets: [focused], followDefaultOrder: false };
   }
 
   private startParticipantTurn(
@@ -2805,7 +1855,7 @@ export class Conversations {
       room.entries[last.index] = { kind: 'notice', text: notice };
       failed = true;
       participant.limits = { status: 'reached', resetsAt: null, windows: [], reportedAt: Date.now() };
-      for (const { index } of messages.reverse()) this.spliceEntry(room, index);
+      for (const { index } of messages.reverse()) spliceEntry(room, index);
     };
     if (quotaReply) adapter.once('reply_complete', replaceQuotaReply);
     const markFailed = () => { failed = true; };
@@ -2819,7 +1869,7 @@ export class Conversations {
     let batchEntryIds: string[] = [];
     let nextRosterDigest: string | null = null;
 
-    if (!isSlash && (this.isMultiAgentRoom(room) || participant.selfHistoryRelayBeforeIndex !== undefined)) {
+    if (!isSlash && (isMultiAgentRoom(room) || participant.selfHistoryRelayBeforeIndex !== undefined)) {
       const streamingParticipantIds = new Set<string>();
       for (const candidate of room.participants.values()) {
         if (candidate.id !== participant.id && candidate.status === 'working') {
@@ -2839,8 +1889,8 @@ export class Conversations {
       );
       if (delta.note) notes.push(delta.note);
       batchEntryIds = delta.batchEntryIds;
-      if (this.isMultiAgentRoom(room)) {
-        const roster = buildRoomRosterNote(this.buildRoomSnapshot(room), participant.id, participant.lastRosterDigest);
+      if (isMultiAgentRoom(room)) {
+        const roster = buildRoomRosterNote(buildRoomSnapshot(room), participant.id, participant.lastRosterDigest);
         if (roster.note) notes.push(roster.note);
         nextRosterDigest = roster.digest;
       }
@@ -2912,7 +1962,7 @@ export class Conversations {
       }
 
       if (participant.status === 'working') {
-        this.finishEntries(room, participant.id);
+        finishEntries(room, participant.id);
         participant.status = 'ready';
         if (failed && room.queue.length) room.queuePaused = true;
         if (completed && !failed && !reportsLimits(participant.agent) && participant.limits) {
@@ -2921,7 +1971,7 @@ export class Conversations {
         try {
           this.writeRoomRecord(cwd, room);
         } catch (error) {
-          this.appendEntry(
+          appendEntry(
             room,
             { kind: 'notice', text: `Couldn't save conversation state: ${error instanceof Error ? error.message : String(error)}` },
             { authorLabel: 'ContextSpace' },
@@ -2948,8 +1998,8 @@ export class Conversations {
     if (!mode || participant.status !== 'ready') return;
     if (!participant.mode?.options.some((option) => option.value === mode)) {
       participant.nextMode = undefined;
-      this.pauseQueueUnderLooserMode(room, participant, mode);
-      this.appendEntry(
+      pauseQueueUnderLooserMode(room, participant, mode);
+      appendEntry(
         room,
         { kind: 'notice', text: `${participant.agentName} no longer offers the mode chosen for its next answer. It is still in the mode ${participant.modeName ?? participant.mode?.current ?? 'unknown'}.` },
         { authorLabel: participant.alias, participantId: participant.id, authorHarness: participant.agent },
@@ -2960,36 +2010,6 @@ export class Conversations {
     }
     // A failed change already left its notice in the chat.
     void this.changeMode(cwd, room.id, mode, participant.id, true).catch(() => undefined);
-  }
-
-  /** A stricter mode chosen earlier could not be set: messages that wait do not go out under the looser one before the person decides. */
-  private pauseQueueUnderLooserMode(room: ConversationRoom, participant: ParticipantSession, wanted: string): void {
-    if (room.queue.length > 0 && accessRank(participant.mode) > accessRank({ current: wanted })) room.queuePaused = true;
-  }
-
-  /** Remembers which files an agent changed, and says so when two agents change the same one at the same time. */
-  private noteChangedFiles(cwd: string, room: ConversationRoom, participant: ParticipantSession, paths: readonly string[]): void {
-    const turnId = participant.turnId;
-    if (!turnId) return;
-    for (const path of paths) {
-      const file = workspaceFile(cwd, path);
-      participant.changedFiles.delete(file);
-      participant.changedFiles.set(file, turnId);
-      if (participant.changedFiles.size > MAX_CHANGED_FILES) {
-        participant.changedFiles.delete(participant.changedFiles.keys().next().value!);
-      }
-      for (const other of room.participants.values()) {
-        if (other.id === participant.id || other.status !== 'working' || !other.turnId || other.changedFiles.get(file) !== other.turnId) continue;
-        const key = [...[turnId, other.turnId].sort(), file].join('\n');
-        if (room.sharedFileNotices.has(key)) continue;
-        room.sharedFileNotices.add(key);
-        this.appendEntry(
-          room,
-          { kind: 'notice', text: `${other.alias} and ${participant.alias} are both changing ${file} right now. Check that file when they finish.` },
-          { authorLabel: 'ContextSpace' },
-        );
-      }
-    }
   }
 
   private completeSequenceStep(
@@ -3047,7 +2067,7 @@ export class Conversations {
 
   private advanceQueue(cwd: string, room: ConversationRoom): void {
     if (this.rooms.get(cwd) !== room || this.ending.has(cwd) || room.queuePaused || room.queueHold || !room.queue.length) return;
-    if (this.isRoomBusy(room)) return;
+    if (isRoomBusy(room)) return;
     const next = room.queue[0]!;
     const effectiveTargetIds = next.targetParticipantIds?.length
       ? next.targetParticipantIds
@@ -3060,7 +2080,7 @@ export class Conversations {
       if (disconnected.length > 0) {
         room.queuePaused = true;
         room.queueAfterStopTurnIds.clear();
-        this.appendEntry(
+        appendEntry(
           room,
           { kind: 'notice', text: `Paused the queue because ${disconnected[0]!.participant!.alias} is disconnected.` },
           { authorLabel: 'ContextSpace' },
@@ -3074,7 +2094,7 @@ export class Conversations {
           room.queue.shift();
           room.queueTargets.delete(next.id);
           room.settledQueueIds.add(next.id);
-          this.appendEntry(room, { kind: 'notice', text: 'Dropped a queued message because its target agent left the chat.' }, { authorLabel: 'ContextSpace' });
+          appendEntry(room, { kind: 'notice', text: 'Dropped a queued message because its target agent left the chat.' }, { authorLabel: 'ContextSpace' });
           this.tryWriteRoomRecord(cwd, room);
           this.publish(cwd);
           this.advanceQueue(cwd, room);
@@ -3082,7 +2102,7 @@ export class Conversations {
         }
         room.queuePaused = true;
         room.queueAfterStopTurnIds.clear();
-        this.appendEntry(room, { kind: 'notice', text: 'Paused the queue because one of the target agents left the chat.' }, { authorLabel: 'ContextSpace' });
+        appendEntry(room, { kind: 'notice', text: 'Paused the queue because one of the target agents left the chat.' }, { authorLabel: 'ContextSpace' });
         this.tryWriteRoomRecord(cwd, room);
         this.publish(cwd);
         return;
@@ -3090,7 +2110,7 @@ export class Conversations {
       resolvedTargets = present.map(({ participant }) => participant!);
     } else {
       try {
-        resolvedTargets = this.resolveSendTargets(room, next.text).targets;
+        resolvedTargets = resolveSendTargets(room, next.text).targets;
       } catch {
         room.queuePaused = true;
         room.queueAfterStopTurnIds.clear();
@@ -3114,7 +2134,7 @@ export class Conversations {
     } catch (error) {
       room.queuePaused = true;
       if (error instanceof ConversationFileError) {
-        this.appendEntry(room, { kind: 'notice', text: `Paused the queue: ${error.message}` }, { authorLabel: 'ContextSpace' });
+        appendEntry(room, { kind: 'notice', text: `Paused the queue: ${error.message}` }, { authorLabel: 'ContextSpace' });
       }
     }
     this.tryWriteRoomRecord(cwd, room);
@@ -3124,7 +2144,7 @@ export class Conversations {
   private queueOf(cwd: string, id: string, live = true): ConversationRoom {
     let room = this.rooms.get(cwd);
     if (!room && !live) {
-      const hydrated = this.hydrateRoomFromRecord(cwd, id);
+      const hydrated = this.records.hydrateRoomFromRecord(cwd, id);
       if (hydrated) {
         this.rooms.set(cwd, hydrated);
         room = hydrated;
@@ -3139,12 +2159,6 @@ export class Conversations {
     return room;
   }
 
-  private queuedItem(room: ConversationRoom, queuedId: string): ConversationQueued {
-    const item = room.queue.find((entry) => entry.id === queuedId);
-    if (!item) throw new ConversationError('This message is no longer waiting.', 409);
-    return item;
-  }
-
   enqueue(cwd: string, id: string, queuedId: string, text: string, options?: SendMessageOptions): void {
     const room = this.queueOf(cwd, id);
     if (room.settledQueueIds.has(queuedId) || room.queue.some((entry) => entry.id === queuedId)) return;
@@ -3155,14 +2169,14 @@ export class Conversations {
     let snapshotTargets: string[] | undefined;
     let insertedTarget = false;
     if (!options?.targetParticipantIds?.length) {
-      const candidates = this.normalizedTurnOrder(room)
+      const candidates = normalizedTurnOrder(room)
         .map((participantId) => room.participants.get(participantId))
         .filter((participant): participant is ParticipantSession => Boolean(participant && !participant.removing));
       const mentioned = parseMentionTargets(text, candidates);
       if (mentioned.participantIds.length) {
         snapshotTargets = mentioned.participantIds;
       } else {
-        const focused = this.focusedParticipant(room);
+        const focused = focusedParticipant(room);
         if (focused && !focused.removing) snapshotTargets = [focused.id];
       }
       if (snapshotTargets?.length) {
@@ -3191,14 +2205,14 @@ export class Conversations {
 
   editQueued(cwd: string, id: string, queuedId: string, text: string): void {
     const room = this.queueOf(cwd, id);
-    const item = this.queuedItem(room, queuedId);
+    const item = queuedItem(room, queuedId);
     if (!text.trim() && !item.files) throw new ConversationError('Write a message first.', 400);
     const prevText = item.text;
     const prevHold = room.queueHold;
     const prevItemTargets = item.targetParticipantIds ? [...item.targetParticipantIds] : undefined;
     const prevTargets = room.queueTargets.get(queuedId);
     item.text = text;
-    const candidates = this.normalizedTurnOrder(room)
+    const candidates = normalizedTurnOrder(room)
       .map((participantId) => room.participants.get(participantId))
       .filter((participant): participant is ParticipantSession => Boolean(participant && !participant.removing));
     const mentioned = parseMentionTargets(text, candidates);
@@ -3211,7 +2225,7 @@ export class Conversations {
       delete item.targetParticipantIds;
       room.queueTargets.set(queuedId, mentioned.participantIds);
     } else if (!item.targetParticipantIds?.length) {
-      const focused = this.focusedParticipant(room);
+      const focused = focusedParticipant(room);
       if (focused && !focused.removing) room.queueTargets.set(queuedId, [focused.id]);
       else room.queueTargets.delete(queuedId);
     }
@@ -3233,7 +2247,7 @@ export class Conversations {
 
   removeQueued(cwd: string, id: string, queuedId: string): void {
     const room = this.queueOf(cwd, id, false);
-    room.queue.splice(room.queue.indexOf(this.queuedItem(room, queuedId)), 1);
+    room.queue.splice(room.queue.indexOf(queuedItem(room, queuedId)), 1);
     room.queueTargets.delete(queuedId);
     room.settledQueueIds.add(queuedId);
     if (room.queueHold === queuedId) room.queueHold = null;
@@ -3245,7 +2259,7 @@ export class Conversations {
 
   holdQueue(cwd: string, id: string, queuedId: string | null): void {
     const room = this.queueOf(cwd, id);
-    if (queuedId !== null) this.queuedItem(room, queuedId);
+    if (queuedId !== null) queuedItem(room, queuedId);
     room.queueHold = queuedId;
     this.writeRoomRecord(cwd, room);
     this.publish(cwd);
@@ -3254,7 +2268,7 @@ export class Conversations {
 
   resumeQueue(cwd: string, id: string): void {
     const room = this.queueOf(cwd, id);
-    this.clearLimitResume(room);
+    clearLimitResume(room);
     room.queuePaused = false;
     this.writeRoomRecord(cwd, room);
     this.publish(cwd);
@@ -3274,7 +2288,7 @@ export class Conversations {
     const attention = limitAttention(newestLimits(room.participants.values(), participant.agent));
     if (!attention?.reached) throw new ConversationError('The limit is not reached any more. You can write to the agent.', 409);
     if (attention.resetsAt === null) throw new ConversationError(`${participant.alias} did not say when this limit resets.`, 409);
-    this.clearLimitResume(room);
+    clearLimitResume(room);
     room.limitResume = {
       participantId, action, state: 'waiting', limit: attention.window?.label ?? null, resetsAt: attention.resetsAt,
     };
@@ -3302,7 +2316,7 @@ export class Conversations {
   }
 
   cancelLimitResume(cwd: string, id: string): void {
-    this.clearLimitResume(this.requireRoom(cwd, id));
+    clearLimitResume(this.requireRoom(cwd, id));
     this.publish(cwd);
   }
 
@@ -3311,22 +2325,10 @@ export class Conversations {
     const room = this.requireRoom(cwd, id);
     const plan = room.limitResume;
     if (!plan || plan.state === 'waiting') throw new ConversationError('There is nothing to continue now.', 409);
-    if (this.isRoomBusy(room) || room.participants.get(plan.participantId)?.status !== 'ready') {
+    if (isRoomBusy(room) || room.participants.get(plan.participantId)?.status !== 'ready') {
       throw new ConversationError('The conversation is not ready. Try again when it is ready.', 409);
     }
     await this.runLimitResume(cwd, room, plan);
-  }
-
-  private clearLimitResume(room: ConversationRoom): void {
-    clearTimeout(room.limitResumeTimer);
-    room.limitResumeTimer = undefined;
-    room.limitResume = undefined;
-  }
-
-  private dropLimitResume(room: ConversationRoom, why: string): void {
-    const waiting = room.limitResume?.state === 'waiting' && room.limitResume.action === 'continue';
-    this.clearLimitResume(room);
-    if (waiting) this.appendEntry(room, { kind: 'notice', text: `Will not continue at the reset: ${why}.` }, { authorLabel: 'ContextSpace' });
   }
 
   private stepLimitResume(cwd: string, room: ConversationRoom, plan: ConversationLimitResume): void {
@@ -3343,7 +2345,7 @@ export class Conversations {
       return;
     }
     // Another agent is at work, or the workspace is closing: look again shortly, until it counts as missed.
-    if (this.ending.has(cwd) || room.queueHold || this.isRoomBusy(room) || room.participants.get(plan.participantId)?.status !== 'ready') return again(5_000);
+    if (this.ending.has(cwd) || room.queueHold || isRoomBusy(room) || room.participants.get(plan.participantId)?.status !== 'ready') return again(5_000);
     void this.runLimitResume(cwd, room, plan);
   }
 
@@ -3354,19 +2356,19 @@ export class Conversations {
     if (this.disposed || this.rooms.get(cwd) !== room || room.limitResume !== plan) return;
     const attention = limitAttention(newestLimits(room.participants.values(), participant.agent));
     if (attention?.reached) {
-      this.clearLimitResume(room);
+      clearLimitResume(room);
       const name = attention.window ? attention.window.label.toLowerCase() : 'usage limit';
-      this.appendEntry(room, { kind: 'notice', text: `Did not continue: ${participant.alias}'s ${name} is still reached.` }, { authorLabel: 'ContextSpace' });
+      appendEntry(room, { kind: 'notice', text: `Did not continue: ${participant.alias}'s ${name} is still reached.` }, { authorLabel: 'ContextSpace' });
       this.tryWriteRoomRecord(cwd, room);
       this.publish(cwd);
       return;
     }
     // Something else began while the limit was read: wait for it like before.
-    if (this.isRoomBusy(room) || participant.status !== 'ready') return this.stepLimitResume(cwd, room, plan);
-    this.clearLimitResume(room);
+    if (isRoomBusy(room) || participant.status !== 'ready') return this.stepLimitResume(cwd, room, plan);
+    clearLimitResume(room);
     room.limitResumedAt = Date.now();
     const time = new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
-    this.appendEntry(room, { kind: 'notice', text: `Continued at ${time}, after the ${plan.limit?.toLowerCase() ?? 'usage limit'} reset.` }, { authorLabel: 'ContextSpace' });
+    appendEntry(room, { kind: 'notice', text: `Continued at ${time}, after the ${plan.limit?.toLowerCase() ?? 'usage limit'} reset.` }, { authorLabel: 'ContextSpace' });
     if (room.queue.length) {
       room.queuePaused = false;
       this.advanceQueue(cwd, room);
@@ -3374,7 +2376,7 @@ export class Conversations {
       try {
         this.send(cwd, room.id, CONTINUE_MESSAGE, { targetParticipantIds: [participant.id] });
       } catch (error) {
-        this.appendEntry(room, { kind: 'notice', text: `Could not continue: ${error instanceof Error ? error.message : String(error)}` }, { authorLabel: 'ContextSpace' });
+        appendEntry(room, { kind: 'notice', text: `Could not continue: ${error instanceof Error ? error.message : String(error)}` }, { authorLabel: 'ContextSpace' });
       }
     }
     this.tryWriteRoomRecord(cwd, room);
@@ -3383,7 +2385,7 @@ export class Conversations {
 
   async sendQueuedNow(cwd: string, id: string, queuedId: string): Promise<void> {
     const room = this.queueOf(cwd, id);
-    const item = this.queuedItem(room, queuedId);
+    const item = queuedItem(room, queuedId);
     // Before the running work is stopped for it.
     if (item.files) resolveConversationFiles(cwd, item.files);
     const prevQueue = [...room.queue];
@@ -3395,7 +2397,7 @@ export class Conversations {
     room.queuePaused = false;
     room.queueHold = null;
     room.pendingSequence = null;
-    this.clearLimitResume(room);
+    clearLimitResume(room);
     try {
       this.writeRoomRecord(cwd, room);
     } catch (error) {
@@ -3425,26 +2427,11 @@ export class Conversations {
     }
   }
 
-  private findOwnedEntry<T extends ConversationEntry>(
-    room: ConversationRoom,
-    predicate: (entry: ConversationEntry) => entry is T,
-  ): { entry: T; participant: ParticipantSession | undefined } | undefined {
-    for (let i = 0; i < room.entries.length; i += 1) {
-      const candidate = room.entries[i]!;
-      if (predicate(candidate)) {
-        const participantId = room.entryMeta[i]?.participantId;
-        const participant = participantId ? room.participants.get(participantId) : this.focusedParticipant(room);
-        return { entry: candidate, participant };
-      }
-    }
-    return undefined;
-  }
-
   /** With `letEdit`, allowing this edit also lets the agent edit without asking from its next answer on: both happen, or neither. */
   answerPermission(cwd: string, id: string, requestId: string, decision: 'allow' | 'deny', letEdit = false): void {
     const room = this.rooms.get(cwd);
     const match = room?.id === id
-      ? this.findOwnedEntry(room, (entry): entry is ConversationPermission =>
+      ? findOwnedEntry(room, (entry): entry is ConversationPermission =>
         entry.kind === 'permission' && entry.requestId === requestId && entry.status === 'waiting')
       : undefined;
     const participant = match?.participant;
@@ -3480,7 +2467,7 @@ export class Conversations {
   ): void {
     const room = this.rooms.get(cwd);
     const match = room?.id === id
-      ? this.findOwnedEntry(room, (candidate): candidate is ConversationQuestion =>
+      ? findOwnedEntry(room, (candidate): candidate is ConversationQuestion =>
         candidate.kind === 'question' && candidate.requestId === requestId && candidate.status === 'waiting')
       : undefined;
     const participant = match?.participant;
@@ -3509,7 +2496,7 @@ export class Conversations {
   answerSignIn(cwd: string, id: string, requestId: string, decision: 'accept' | 'decline'): void {
     const room = this.rooms.get(cwd);
     const match = room?.id === id
-      ? this.findOwnedEntry(room, (candidate): candidate is ConversationSignIn =>
+      ? findOwnedEntry(room, (candidate): candidate is ConversationSignIn =>
         candidate.kind === 'sign-in' && candidate.requestId === requestId && candidate.status === 'waiting')
       : undefined;
     const participant = match?.participant;
@@ -3556,7 +2543,7 @@ export class Conversations {
         } else {
           const notice = { kind: 'notice', text } as const;
           participant.failedModelChanges.set(value, { previous: current.current, notice });
-          this.appendEntry(room, notice, { authorLabel: participant.alias, participantId: participant.id, authorHarness: participant.agent });
+          appendEntry(room, notice, { authorLabel: participant.alias, participantId: participant.id, authorHarness: participant.agent });
         }
       }
       throw new ModelChangeError(text, { cause });
@@ -3597,7 +2584,7 @@ export class Conversations {
         ? `Couldn't confirm effort ${choice.label} yet; the menu shows the effort ${participant.agentName} reports.`
         : `Couldn't set effort to ${choice.label}; still ${label(current, current.current)}.`;
       if (isSameSession()) {
-        this.appendEntry(room, { kind: 'notice', text }, { authorLabel: participant.alias, participantId: participant.id, authorHarness: participant.agent });
+        appendEntry(room, { kind: 'notice', text }, { authorLabel: participant.alias, participantId: participant.id, authorHarness: participant.agent });
       }
       throw new ModelChangeError(text, { cause });
     } finally {
@@ -3615,7 +2602,7 @@ export class Conversations {
   /** Every agent has its own mode. One chosen while the agent works waits until its answer ends, and is then set with `chosenEarlier`. */
   async changeMode(cwd: string, id: string, value: string, participantId?: string, chosenEarlier = false): Promise<void> {
     const liveRoom = this.requireRoom(cwd, id);
-    const working = participantId ? liveRoom.participants.get(participantId) : this.focusedParticipant(liveRoom);
+    const working = participantId ? liveRoom.participants.get(participantId) : focusedParticipant(liveRoom);
     if (working && !working.removing && (working.status === 'working' || working.status === 'stopping')) {
       if (!working.mode?.options.some((option) => option.value === value)) {
         throw new ConversationError('Choose a mode the agent offers.', 400);
@@ -3646,8 +2633,8 @@ export class Conversations {
         ? `Couldn't confirm the switch to ${choice.label} yet; the menu shows the mode ${participant.agentName} reports.`
         : `Couldn't switch to ${choice.label}; still ${label}.`;
       if (isSameSession()) {
-        if (chosenEarlier) this.pauseQueueUnderLooserMode(room, participant, value);
-        this.appendEntry(room, { kind: 'notice', text }, { authorLabel: participant.alias, participantId: participant.id, authorHarness: participant.agent });
+        if (chosenEarlier) pauseQueueUnderLooserMode(room, participant, value);
+        appendEntry(room, { kind: 'notice', text }, { authorLabel: participant.alias, participantId: participant.id, authorHarness: participant.agent });
       }
       throw new ModelChangeError(text, { cause });
     } finally {
@@ -3708,7 +2695,7 @@ export class Conversations {
     const pauseBeforeCancel = !preserveSequence && !room.queueAfterStopTurnIds.has(turnId) && room.queue.length > 0 && !room.queuePaused;
     if (pauseBeforeCancel) room.queuePaused = true;
     room.pendingA2aQueue = room.pendingA2aQueue.filter((delivery) => delivery.toParticipantId !== participant.id);
-    this.stopPermissions(room, participant.id);
+    stopPermissions(room, participant.id);
     if (pauseBeforeCancel) this.tryWriteRoomRecord(cwd, room);
     this.publish(cwd);
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -3727,11 +2714,11 @@ export class Conversations {
         try {
           await this.closeParticipant(cwd, participant, adapter);
           if (this.rooms.get(cwd) === room) {
-            this.appendEntry(room, { kind: 'notice', text: 'The agent did not finish stopping.' }, { authorLabel: participant.alias, participantId: participant.id, authorHarness: participant.agent });
+            appendEntry(room, { kind: 'notice', text: 'The agent did not finish stopping.' }, { authorLabel: participant.alias, participantId: participant.id, authorHarness: participant.agent });
           }
         } catch {
           if (this.rooms.get(cwd) === room) {
-            this.appendEntry(room, { kind: 'notice', text: 'The app could not confirm that the agent stopped. Check the agent process before starting again.' }, { authorLabel: participant.alias, participantId: participant.id, authorHarness: participant.agent });
+            appendEntry(room, { kind: 'notice', text: 'The app could not confirm that the agent stopped. Check the agent process before starting again.' }, { authorLabel: participant.alias, participantId: participant.id, authorHarness: participant.agent });
           }
         }
         if (this.rooms.get(cwd) === room && isSameSession()) this.markParticipantEnded(room, participant);
@@ -3743,7 +2730,7 @@ export class Conversations {
       if (this.rooms.get(cwd) !== room) return;
       room.queueAfterStopTurnIds.delete(turnId);
       if (isSameSession()) {
-        this.finishEntries(room, participant.id);
+        finishEntries(room, participant.id);
         this.takeNextMode(cwd, room, participant);
       }
       if (preservedSeqId) {
@@ -3752,44 +2739,6 @@ export class Conversations {
       this.tryWriteRoomRecord(cwd, room);
       this.publish(cwd);
       this.advanceQueue(cwd, room);
-    }
-  }
-
-  private stopPermissions(room: ConversationRoom, participantId?: string, includeChildSessions = false): void {
-    for (let i = 0; i < room.entries.length; i += 1) {
-      if (participantId && room.entryMeta[i]?.participantId !== participantId) continue;
-      const entry = room.entries[i]!;
-      if ((entry.kind === 'permission' || entry.kind === 'question') && entry.status === 'waiting') {
-        if (!includeChildSessions && entry.childSessionId) continue;
-        entry.status = 'stopped';
-      }
-    }
-  }
-
-  private finishSubagents(participant: ParticipantSession): void {
-    const now = Date.now();
-    for (const sub of participant.subagents.values()) {
-      if (sub.status === 'running' || sub.status === 'needs-input') {
-        sub.status = 'unknown';
-        sub.endedAt = now;
-        sub.updatedAt = now;
-      }
-      for (const entry of sub.trace) {
-        if (entry.kind === 'activity' && (entry.status === 'pending' || entry.status === 'in_progress')) {
-          entry.status = 'stopped';
-        }
-      }
-    }
-  }
-
-  private finishEntries(room: ConversationRoom, participantId?: string, includeChildSessions = false): void {
-    this.stopPermissions(room, participantId, includeChildSessions);
-    for (let i = 0; i < room.entries.length; i += 1) {
-      if (participantId && room.entryMeta[i]?.participantId !== participantId) continue;
-      const entry = room.entries[i]!;
-      if (entry.kind === 'activity' && (entry.status === 'pending' || entry.status === 'in_progress')) {
-        entry.status = 'stopped';
-      }
     }
   }
 
@@ -3816,7 +2765,7 @@ export class Conversations {
       }
     }
     room.pendingA2aQueue = kept;
-    this.prunePendingHops(room);
+    prunePendingHops(room);
   }
 
   private markParticipantEnded(room: ConversationRoom, participant: ParticipantSession): void {
@@ -3824,11 +2773,11 @@ export class Conversations {
     participant.inFlightTurn = undefined;
     participant.turnId = undefined;
     participant.status = 'ended';
-    this.finishSubagents(participant);
+    finishSubagents(participant);
     this.revokeParticipantToken(participant);
     this.cancelPendingA2aForParticipant(room, participant.id);
-    this.finishEntries(room, participant.id, true);
-    if (room.limitResume?.participantId === participant.id) this.dropLimitResume(room, `${participant.alias} disconnected`);
+    finishEntries(room, participant.id, true);
+    if (room.limitResume?.participantId === participant.id) dropLimitResume(room, `${participant.alias} disconnected`);
     for (let i = 0; i < room.entries.length; i += 1) {
       if (room.entryMeta[i]?.participantId !== participant.id) continue;
       const entry = room.entries[i]!;
@@ -3849,8 +2798,8 @@ export class Conversations {
     }
     await Promise.all([...this.closing].filter(([, workspace]) => workspace === cwd).map(([close]) => close));
     if (forget) {
-      const record = this.recordPath(cwd);
-      const roomRecord = this.roomRecordPath(cwd);
+      const record = this.records.recordPath(cwd);
+      const roomRecord = this.records.roomRecordPath(cwd);
       if (record) rmSync(record, { force: true });
       if (roomRecord) rmSync(roomRecord, { force: true });
       this.rooms.delete(cwd);
@@ -3900,8 +2849,8 @@ export class Conversations {
   async dispose(): Promise<void> {
     this.disposed = true;
     for (const [cwd, room] of this.rooms) {
-      if (room.limitResume) this.dropLimitResume(room, 'the app was closed');
-      else if (!this.isAnswering(room)) continue;
+      if (room.limitResume) dropLimitResume(room, 'the app was closed');
+      else if (!isAnswering(room)) continue;
       this.tryWriteRoomRecord(cwd, room);
     }
     await Promise.allSettled([
