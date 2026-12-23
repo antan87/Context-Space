@@ -56,7 +56,8 @@ What it does, in order:
    (`--match-head-commit`). Anything else stops for a person.
 4. **Waits for every required check on the tip of `main`**, then dispatches the release pinned to
    that commit. If `main` moves while it waits, it releases the newer tip, so a busy `main` does not
-   make the pinned dispatch fail.
+   make the pinned dispatch fail. GitHub sometimes has no Mac machine free and cancels the job without
+   running any of it; when that is all that is wrong, the command asks for the job again (up to 12 tries).
 5. **Follows the run to the end**, then checks that the tag and the GitHub Release assets agree.
 
 It resumes from whatever state it finds, so running it again after a timeout, a crash or a
@@ -97,6 +98,7 @@ Only the owner should set or clear it; agents never do.
 | paused | `RELEASES_PAUSED` is set | The owner clears it |
 | a breaking change calls for a major release | `!` or `BREAKING CHANGE:` since the last tag | Run it again with `--bump major` if that is intended |
 | required checks are not green | A check failed on the tip of `main` | Fix `main`, then run it again |
+| GitHub had no machine for a check | No Mac was free in 12 tries | Run it again later |
 | release PR is not a plain version bump | Someone changed the PR | Look at it; close it and run again, or fix it |
 | the branch `release/next` has no open PR | An agent died after pushing | Open a PR from it or delete the branch |
 
