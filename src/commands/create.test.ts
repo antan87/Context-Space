@@ -74,7 +74,13 @@ vi.mock('../core/repo-resolver.js', () => ({
   },
   validateAndDedupeRepoPaths: async (paths: string[]) => paths.map((p) => path.resolve(p)),
 }));
-vi.mock('../core/workspace.js', () => {
+vi.mock('../core/workspace.js', () => ({
+  resolveRepoInfos: async (paths: string[]) =>
+    created.resolvedRepos.length > 0
+      ? created.resolvedRepos
+      : paths.map((p) => ({ name: path.basename(p) || 'repo', path: p, defaultBranch: 'main' })),
+}));
+vi.mock('../workspaces/create.js', () => {
   class WorkspaceTargetConflictError extends Error {
     constructor(message: string) {
       super(message);
@@ -84,10 +90,6 @@ vi.mock('../core/workspace.js', () => {
   return {
     WorkspaceTargetConflictError,
     assertSafeWorkspaceTarget: async (_root: string, target: string) => path.resolve(target),
-    resolveRepoInfos: async (paths: string[]) =>
-      created.resolvedRepos.length > 0
-        ? created.resolvedRepos
-        : paths.map((p) => ({ name: path.basename(p) || 'repo', path: p, defaultBranch: 'main' })),
     createWorkspace: async (f: Feature, r: RepoSelection[], _p: unknown, options?: { onNote?: (n: string) => void }) => {
       if (created.createWorkspaceError) throw created.createWorkspaceError;
       created.createdFeatures.push(f);
