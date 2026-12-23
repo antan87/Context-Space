@@ -1,5 +1,5 @@
 /**
- * @module utils/skills-catalog
+ * @module resources/skills-catalog
  * Manages built-in template categories, user-defined custom categories,
  * portable skills packages (SKILL.md), and workspace skills assignments.
  */
@@ -12,18 +12,18 @@ import { randomUUID } from 'node:crypto';
 import fse from 'fs-extra';
 import { load as yamlLoad, dump as yamlDump } from 'js-yaml';
 
-import { slugify } from './slug.js';
-import { resolveResourcePath } from './resources.js';
-import { ALWAYS_ON_SKILL_IDS, LIFECYCLE_SKILL_ID } from '../resources/selection.js';
+import { slugify } from '../utils/slug.js';
+import { resolveResourcePath } from '../utils/resources.js';
+import { ALWAYS_ON_SKILL_IDS, LIFECYCLE_SKILL_ID } from './selection.js';
 import {
   findUnexpectedSkillRootEntry,
   isSkillLicenseOrNoticeName,
   PORTABLE_SKILL_SUPPORT_DIRECTORIES,
   skippedSkillMessage,
-} from '../resources/skill-package.js';
-import { findHarnessSkillDirs } from './harness-skill-sources.js';
+} from './skill-package.js';
+import { findHarnessSkillDirs } from '../harnesses/harness-skill-sources.js';
 import { LOCAL_SKILLS_FOLDER, SKILL_FOLDER_ADAPTERS, workspaceSkillFolders } from '../harnesses/registry.js';
-import { acquireLock, createMutationQueue } from '../core/locks.js';
+import { acquireLock, createMutationQueue } from '../utils/locks.js';
 import {
   resolveBrandHomeDir,
   resolveGlobalDurablePath,
@@ -36,20 +36,20 @@ import {
   LEGACY_RESOURCE_METADATA_KEY,
   STORE_CATEGORIES_FILE,
   RESOURCE_SKILLS_DIR,
-} from '../core/constants.js';
+} from '../utils/constants.js';
 import {
   formatValidationError,
   resourceIdSchema,
   skillCategorySchema,
   skillFrontmatterSchema,
   workspaceResourcesConfigSchema,
-} from '../resources/contracts.js';
+} from './contracts.js';
 import {
   assertNoLinkedPathComponents,
   assertPathWithin,
   assertPathIsNotLink,
   atomicWriteJson,
-} from '../resources/fs-safety.js';
+} from '../utils/fs-safety.js';
 import type {
   SaveSkillOptions,
   SkillCategory,

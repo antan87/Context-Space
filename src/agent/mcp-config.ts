@@ -13,7 +13,7 @@ export interface LocalMcpServerConfig {
  * This avoids supply-chain risks from unpinned `npx` downloads and ensures
  * harness sessions run against the exact local package version.
  */
-import { BRAND_NAME } from '../core/constants.js';
+import { BRAND_NAME } from '../utils/constants.js';
 
 export function getLocalCliEntry(distIndexOverride?: string): string {
   const currentFile = fileURLToPath(import.meta.url);

@@ -1,7 +1,7 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { findPythonTestMarker } from '../analyzers/python.js';
-import { getDomainPack, resolveActiveDomainRules } from '../core/domain-packs.js';
+import { getDomainPack, resolveActiveDomainRules } from './domain-packs.js';
 import type { Feature, ProjectAnalysis } from '../types.js';
 
 export interface VerifyCommandSpec {

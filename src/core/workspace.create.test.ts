@@ -6,7 +6,7 @@ import { execa } from 'execa';
 import { createWorkspace, deleteWorkspace, addRepoToWorkspace, listWorkspaces } from './workspace.js';
 import * as worktree from './worktree.js';
 import type { Feature, RepoInfo, RepoSelection } from '../types.js';
-import { PRIMARY_MANIFEST_FILE } from './constants.js';
+import { PRIMARY_MANIFEST_FILE } from '../utils/constants.js';
 
 vi.mock('execa');
 vi.mock('./worktree.js');

@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { enabledTools, findTool, INPUT_REQUEST_MAX_LENGTH, type ToolContext } from './tools.js';
 import * as workspace from '../core/workspace.js';
-import { PRIMARY_MANIFEST_FILE, readWorkspaceChatMessages } from '../core/constants.js';
+import { PRIMARY_MANIFEST_FILE, readWorkspaceChatMessages } from '../utils/constants.js';
 import { INPUT_REQUEST_HARNESS_LIMIT } from '../core/attention.js';
 import { parsePlanFile } from '../core/plan-file.js';
 import { readPlanChanges } from '../core/plan-file-store.js';

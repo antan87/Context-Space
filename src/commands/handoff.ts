@@ -10,8 +10,8 @@ import { getRepoStatus } from '../utils/multi-git.js';
 import { readWorkspaceKnowledge } from '../core/knowledge.js';
 import { analyzeAllReposCached } from '../analyzers/index.js';
 import { buildDependencyGraph } from '../generators/plan-generator.js';
-import { BRAND_NAME, PRIMARY_KNOWLEDGE_FILE, PRIMARY_MANIFEST_FILE, resolveWorkspaceFilePath } from '../core/constants.js';
-import { resolveTestCommand, workspaceTestCommand } from '../utils/test-command.js';
+import { BRAND_NAME, PRIMARY_KNOWLEDGE_FILE, PRIMARY_MANIFEST_FILE, resolveWorkspaceFilePath } from '../utils/constants.js';
+import { resolveTestCommand, workspaceTestCommand } from '../core/test-command.js';
 import { resolveFeatureRepoPath } from '../utils/feature.js';
 import type { WorkspaceAnalysis } from '../types.js';
 

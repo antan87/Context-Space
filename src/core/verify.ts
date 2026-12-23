@@ -22,7 +22,7 @@ import { loadFeatureConfig, resolveRepoInfos } from './workspace.js';
 import { resolveFeatureRepoPath } from '../utils/feature.js';
 import { getRepoStatus, parsePorcelainZ } from '../utils/multi-git.js';
 import { recordVerificationReport } from './workspace-state.js';
-import { resolveTestCommand, workspaceTestCommand, type ConfiguredTestCommand, type VerifyCommandSpec } from '../utils/test-command.js';
+import { resolveTestCommand, workspaceTestCommand, type ConfiguredTestCommand, type VerifyCommandSpec } from './test-command.js';
 import { isPythonBytecode } from '../utils/build-artifacts.js';
 import { toErrorMessage } from '../utils/errors.js';
 import { assertWorkspaceActive } from './archive-guard.js';

@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join, win32 } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { resolveDirectExecutable } from '../cliAvailability.js';
+import { resolveDirectExecutable } from '../../harnesses/cliAvailability.js';
 import { CHAT_HARNESSES, isConversationAgent } from './catalogue.js';
 import { findBridged } from './launch.js';
 

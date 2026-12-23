@@ -2,7 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 
 import { execa } from 'execa';
 import { getToolsStatus, isNewerVersion, engineUpdateAdvice, printUpdateBanner } from './update-check.js';
-import { GITHUB_RELEASE_PAGE_URL } from '../core/constants.js';
+import { GITHUB_RELEASE_PAGE_URL } from '../utils/constants.js';
 
 vi.mock('execa');
 

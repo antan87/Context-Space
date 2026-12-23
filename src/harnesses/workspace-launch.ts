@@ -14,10 +14,10 @@ import type {
   WorkspaceLaunchTarget,
   WorkspaceLaunchTargetKind,
 } from '../types.js';
-import { isValidSessionUuid } from '../agent/session.js';
-import { detectEditors } from './detect-editors.js';
+import { isValidSessionUuid } from './session.js';
+import { detectEditors } from '../utils/detect-editors.js';
 import { openInEditor } from './open-editor.js';
-import { PROBE_TIMEOUT_MS, probeCommand } from './probe.js';
+import { PROBE_TIMEOUT_MS, probeCommand } from '../utils/probe.js';
 
 interface EditorDefinition {
   id: string;

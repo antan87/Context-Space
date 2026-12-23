@@ -1,11 +1,11 @@
 /**
- * @module utils/detect-ai
+ * @module harnesses/detect-ai
  * Detects which AI coding assistants are available on the system.
  */
 
-import { probeCommand } from './probe.js';
-import { HARNESSES, HARNESS_IDS, type HarnessDefinition } from '../harnesses/registry.js';
-import { resolveInstalledAgent, withCleanPathEnv } from '../agent/cliAvailability.js';
+import { probeCommand } from '../utils/probe.js';
+import { HARNESSES, HARNESS_IDS, type HarnessDefinition } from './registry.js';
+import { resolveInstalledAgent, withCleanPathEnv } from './cliAvailability.js';
 
 import type { DetectedAI } from '../types.js';
 

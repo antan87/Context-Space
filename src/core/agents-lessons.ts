@@ -8,9 +8,9 @@
 
 import * as path from 'node:path';
 
-import { acquireLock } from './locks.js';
+import { acquireLock } from '../utils/locks.js';
 import { readGenerationLock, updateGeneratedViews } from './generation-lock.js';
-import { BRAND_NAME, resolveWorkspaceConfigDir } from './constants.js';
+import { BRAND_NAME, resolveWorkspaceConfigDir } from '../utils/constants.js';
 import type { KnowledgeLesson } from './knowledge.js';
 import { withLessonsSection } from '../generators/lessons.js';
 

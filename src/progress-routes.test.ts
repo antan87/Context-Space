@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { app } from './server.js';
 import * as configModule from './core/config.js';
-import { PRIMARY_MANIFEST_FILE } from './core/constants.js';
+import { PRIMARY_MANIFEST_FILE } from './utils/constants.js';
 import { loadWorkspaceState, recordVerificationReport, saveWorkspaceState } from './core/workspace-state.js';
 import { verifyRepo } from './core/verify.js';
 import { loadWorkspaceLifecycle } from './core/lifecycle.js';

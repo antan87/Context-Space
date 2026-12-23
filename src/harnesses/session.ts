@@ -1,5 +1,5 @@
 /**
- * @module agent/session
+ * @module harnesses/session
  * Session identity for chat agents that support resumable conversations.
  */
 

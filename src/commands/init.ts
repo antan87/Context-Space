@@ -10,7 +10,7 @@ import os from 'node:os';
 
 import { loadConfig, saveConfig, ensureConfigDir, getConfigDir } from '../core/config.js';
 import { commitWorkspaceArtifacts, ensureWorkspaceGitRepository } from '../core/workspace-git.js';
-import { BRAND_NAME, CLI_NAME } from '../core/constants.js';
+import { BRAND_NAME, CLI_NAME } from '../utils/constants.js';
 
 /**
  * Initializes ContextSpace configuration interactively.

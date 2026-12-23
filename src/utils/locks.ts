@@ -1,5 +1,5 @@
 /**
- * @module core/locks
+ * @module utils/locks
  * Cross-process file locks and in-process mutation serialization.
  *
  * Both guards are needed together: the lock file keeps two NexusFlow processes
@@ -32,7 +32,7 @@ export interface LockOptions {
 /** Releases a held lock. Safe to call more than once. */
 export type ReleaseLock = () => Promise<void>;
 
-import { getErrorCode } from '../utils/errors.js';
+import { getErrorCode } from './errors.js';
 export { getErrorCode };
 
 export function delay(ms: number): Promise<void> {

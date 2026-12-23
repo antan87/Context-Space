@@ -11,8 +11,8 @@ import * as path from 'node:path';
 import { loadFeatureConfig, isolateWorkspaceRepo } from '../core/workspace.js';
 import { planRepoIsolation } from '../core/isolate.js';
 import { isInPlace, isRepoIsolated } from '../utils/feature.js';
-import { resolveWorkspaceInteractive } from '../utils/resolve-workspace.js';
-import { BRAND_NAME } from '../core/constants.js';
+import { resolveWorkspaceInteractive } from '../core/resolve-workspace.js';
+import { BRAND_NAME } from '../utils/constants.js';
 
 interface IsolateCommandOptions {
   branch?: string;

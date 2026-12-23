@@ -13,7 +13,7 @@ import { BOARD_CHANGES_KEPT } from './board.js';
 import { BOARD_EVENTS_MAX_BYTES, SCREEN_EVENTS_MAX_BYTES } from './screen-events.js';
 import { dataGuideCommand } from '../commands/diagnostics.js';
 import { clearChatThread, closeDatabase, getPendingApprovals, initDatabase, loadChatThread, recordApproval, saveChatThread } from '../storage/db.js';
-import { findSessions, getClaudeProjectFolderName } from '../utils/session-finder.js';
+import { findSessions, getClaudeProjectFolderName } from './session-finder.js';
 
 let root: string | undefined;
 afterEach(async () => {

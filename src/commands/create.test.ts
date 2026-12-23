@@ -52,7 +52,7 @@ vi.mock('../core/projects.js', () => ({
   slugifyProjectName: (s: string) => s.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''),
 }));
 vi.mock('../core/scanner.js', () => ({ scanForRepos: async () => created.scannedRepos }));
-vi.mock('../utils/repo-resolver.js', () => ({
+vi.mock('../core/repo-resolver.js', () => ({
   resolveRepoSpec: async (spec: string) => {
     if (created.resolveSpecImpl) return created.resolveSpecImpl(spec);
     return { path: path.join(path.resolve('/dev'), spec) };
@@ -97,7 +97,7 @@ vi.mock('../core/workspace.js', () => {
     },
   };
 });
-vi.mock('../utils/prompts.js', () => ({
+vi.mock('./prompts.js', () => ({
   promptSelectRepos: async () => { created.promptsCalled.push('promptSelectRepos'); return created.selectedReposPrompt; },
   promptSelectEditor: async () => { created.promptsCalled.push('promptSelectEditor'); return null; },
   promptBranchName: async () => { created.promptsCalled.push('promptBranchName'); return 'b'; },
@@ -111,7 +111,7 @@ vi.mock('../utils/prompts.js', () => ({
 }));
 vi.mock('../generators/index.js', () => ({ generateContextFiles: async () => undefined }));
 vi.mock('../analyzers/index.js', () => ({ analyzeAllRepos: async () => new Map() }));
-vi.mock('../utils/detect-ai.js', () => ({
+vi.mock('../harnesses/detect-ai.js', () => ({
   detectAIAssistants: async () => {
     created.detectAiCalls += 1;
     return created.detectedAI;
@@ -121,7 +121,7 @@ vi.mock('../utils/detect-editors.js', () => ({ detectEditors: async () => [] }))
 vi.mock('../utils/repo-freshness.js', () => ({ checkReposFreshness: async () => created.freshness, fastForwardRepos: async () => [] }));
 vi.mock('../utils/workflows.js', () => ({ getWorkflowTemplates: async () => created.templates, saveWorkflowTemplate: async () => ({}) }));
 vi.mock('./backup-offer.js', () => ({ offerBackupRemote: async () => undefined }));
-vi.mock('../utils/skills-catalog.js', () => ({
+vi.mock('../resources/skills-catalog.js', () => ({
   getAllSkills: async () => created.skills,
   saveWorkspaceSkillsConfig: async (_ws: string, config: unknown) => {
     if (created.saveSkillsError) throw created.saveSkillsError;

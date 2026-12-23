@@ -1,5 +1,5 @@
 /**
- * @module utils/harness-skill-quarantine
+ * @module resources/harness-skill-quarantine
  * Takes a harness's global skill out of its folder (e.g. `~/.claude/skills/<id>`) and parks it in
  * ContextSpace's quarantine, so it stops loading everywhere. Nothing is deleted: the folder moves
  * with a manifest and can be restored. A harness sync can put a quarantined skill back.
@@ -10,9 +10,9 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import fse from 'fs-extra';
 
-import { resolveBrandHomeDir } from '../core/constants.js';
-import { assertPathWithin } from '../resources/fs-safety.js';
-import { findHarnessSkillDirs, type HarnessSkillDir } from './harness-skill-sources.js';
+import { resolveBrandHomeDir } from '../utils/constants.js';
+import { assertPathWithin } from '../utils/fs-safety.js';
+import { findHarnessSkillDirs, type HarnessSkillDir } from '../harnesses/harness-skill-sources.js';
 
 export const QUARANTINE_DIR_NAME = 'harness-skill-quarantine';
 const MANIFEST_FILE = 'entry.json';

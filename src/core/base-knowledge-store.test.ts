@@ -19,9 +19,9 @@ import {
 import { addBaseKnowledge, insertUnderHeading, readBaseKnowledge, searchKnowledge } from './knowledge.js';
 import { runHoldingStoreLock } from './base-knowledge-store.js';
 import { resetMigrationPasses } from './adapters/local-storage.js';
-import { acquireLock } from './locks.js';
+import { acquireLock } from '../utils/locks.js';
 import { deleteWorkspace, saveFeatureConfig } from './workspace.js';
-import { PRIMARY_KNOWLEDGE_FILE } from './constants.js';
+import { PRIMARY_KNOWLEDGE_FILE } from '../utils/constants.js';
 import type { Feature } from '../types.js';
 
 const git = async (cwd: string, ...args: string[]) => (await execa('git', args, { cwd })).stdout.trim();

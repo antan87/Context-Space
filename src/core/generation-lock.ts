@@ -12,11 +12,11 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { execa } from 'execa';
 
-import { getGeneratorVersion, getRepoFingerprint } from './analysis-cache.js';
+import { getGeneratorVersion, getRepoFingerprint } from '../analyzers/analysis-cache.js';
 import { loadFeatureConfig, resolveRepoInfos } from './workspace.js';
 import { readWorkspaceFile, writeWorkspaceFile } from './storage.js';
 import { resolveFeatureRepoPath } from '../utils/feature.js';
-import { getAllSkills, getWorkspaceSkillsConfig } from '../utils/skills-catalog.js';
+import { getAllSkills, getWorkspaceSkillsConfig } from '../resources/skills-catalog.js';
 import { resolveWorkspaceSkills } from '../resources/selection.js';
 import { workspaceSkillFolders } from '../harnesses/registry.js';
 import type { RepoInfo } from '../types.js';
@@ -26,7 +26,7 @@ import {
   LEGACY_LOCK_FILE,
   BRAND_NAME,
   CLI_NAME,
-} from './constants.js';
+} from '../utils/constants.js';
 
 export const GENERATION_LOCK_FILE = PRIMARY_LOCK_FILE;
 /** The folders the assistants are told to read skills from. A skill needs a copy in any one of them. */

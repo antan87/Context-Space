@@ -20,7 +20,7 @@ import { normalizeFingerprint } from './crypto.js';
 import {
   WORKROOM_DEFAULT_INVITE_PROTOCOL,
   WORKROOM_INVITE_PROTOCOLS,
-} from '../core/constants.js';
+} from '../utils/constants.js';
 
 const MAX_RESPONSE_BYTES = 40 * 1024 * 1024;
 

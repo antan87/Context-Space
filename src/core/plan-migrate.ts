@@ -40,13 +40,13 @@ import { DatabaseSync } from 'node:sqlite';
 import { isDeepStrictEqual } from 'node:util';
 
 import { getActiveStorageProvider, isBuiltInLocalStorageProvider } from './adapters/registry.js';
-import { getGeneratorVersion } from './analysis-cache.js';
-import { BRAND_CONFIG, resolveWorkspaceFilePath, resolveWorkspaceFilePathSync } from './constants.js';
-import { acquireLock, type ReleaseLock } from './locks.js';
+import { getGeneratorVersion } from '../analyzers/analysis-cache.js';
+import { BRAND_CONFIG, resolveWorkspaceFilePath, resolveWorkspaceFilePathSync } from '../utils/constants.js';
+import { acquireLock, type ReleaseLock } from '../utils/locks.js';
 import { PlanFileError } from './plan-file.js';
 import { buildMigrationDatabase, relativePosix, renderRehearsal, type RehearsalReport } from './plan-migrate-rehearsal.js';
 import { findOlderWriters, type OlderWriter } from './older-writers.js';
-import { durableWriteFile as atomicWriteFile, syncDirectory, writeFileSynced } from '../resources/fs-safety.js';
+import { durableWriteFile as atomicWriteFile, syncDirectory, writeFileSynced } from '../utils/fs-safety.js';
 import {
   dbFilePath, exportPlanMarkdown, exportPortableSnapshot, listBackups, maybeBackup, openWorkspaceDb, readDbId, readImportRecord, readRevision,
   restoreBackup, stripExport, writeImportRecord, type DbImportRecord, type Unmapped, type WorkspaceDb,

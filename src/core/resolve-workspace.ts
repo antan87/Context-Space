@@ -1,5 +1,5 @@
 /**
- * @module utils/resolve-workspace
+ * @module core/resolve-workspace
  * Shared workspace-path resolution used by commands. Replaces the near-identical
  * private `resolveWorkspace` helpers previously copied across commit/diff/finish
  * and other commands.
@@ -10,10 +10,10 @@ import { select } from '@inquirer/prompts';
 import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
 
-import { loadConfig } from '../core/config.js';
-import { findWorkspaceRoot, listWorkspaces, loadFeatureConfig } from '../core/workspace.js';
+import { loadConfig } from './config.js';
+import { findWorkspaceRoot, listWorkspaces, loadFeatureConfig } from './workspace.js';
 
-import { PRIMARY_MANIFEST_FILE, LEGACY_MANIFEST_FILE } from '../core/constants.js';
+import { PRIMARY_MANIFEST_FILE, LEGACY_MANIFEST_FILE } from '../utils/constants.js';
 
 /** An implicit write must agree with the nearest manifest on disk, even in a copy nested inside the original. */
 export async function assertWorkspaceWriteLocation(workspacePath: string, cwd = process.cwd()): Promise<void> {

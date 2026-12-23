@@ -10,10 +10,10 @@ import { assertWorkspaceActive } from '../core/archive-guard.js';
 import { checkGenerationLock } from '../core/generation-lock.js';
 import { upgradeWorkspaceToRunningVersion } from '../core/refresh.js';
 import { loadWorkspaceManifest } from '../core/workspace.js';
-import { canOpenCodexSessionInWorkspace, canTransferClaudeSessionInWorkspace, findSessions } from '../utils/session-finder.js';
+import { canOpenCodexSessionInWorkspace, canTransferClaudeSessionInWorkspace, findSessions } from '../core/session-finder.js';
 import { TerminalManager, TerminalNotFoundError, nativePtyAvailable, type TerminalClient } from './manager.js';
 import { listTerminalTargets, resolveLaunch, withWorkspaceCli } from './targets.js';
-import { isCliHarnessId } from '../utils/cli-harnesses.js';
+import { isCliHarnessId } from '../harnesses/cli-harnesses.js';
 
 const COOKIE = 'contextspace_terminal_owner';
 const HEADER = 'x-contextspace-terminal';

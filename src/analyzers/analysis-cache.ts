@@ -1,5 +1,5 @@
 /**
- * @module core/analysis-cache
+ * @module analyzers/analysis-cache
  * Persists per-repo analysis results in `.nexusflow-analysis-cache.json` at the
  * workspace root, keyed by this package's version plus a git content fingerprint
  * (HEAD SHA plus a signature of dirty files). Lets refresh/sync re-analyze only
@@ -16,7 +16,7 @@ import { execa } from 'execa';
 
 import type { ProjectAnalysis } from '../types.js';
 import { parsePorcelainZ } from '../utils/multi-git.js';
-import { resolveWorkspaceFilePath, resolveWorkspaceFilePathSync, BRAND_CONFIG, BRAND_NAME, CLI_NAME } from './constants.js';
+import { resolveWorkspaceFilePath, resolveWorkspaceFilePathSync, BRAND_CONFIG, BRAND_NAME, CLI_NAME } from '../utils/constants.js';
 
 /** Memoised own version; resolved once per process. */
 let generatorVersion: string | undefined;
@@ -24,7 +24,7 @@ let generatorVersion: string | undefined;
 /**
  * This package's version, used as part of every repo fingerprint.
  *
- * Read locally rather than via `utils/update-check`, which drags config loading
+ * Read locally rather than via `core/update-check`, which drags config loading
  * and the network update check into `core/`.
  */
 export function getGeneratorVersion(): string {

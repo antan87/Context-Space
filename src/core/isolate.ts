@@ -10,7 +10,7 @@ import { execa } from 'execa';
 import { createWorktree, removeWorktree } from './worktree.js';
 import { loadFeatureConfig, saveFeatureConfig } from './workspace.js';
 import { refreshWorkspace } from './refresh.js';
-import { acquireLock, type ReleaseLock } from './locks.js';
+import { acquireLock, type ReleaseLock } from '../utils/locks.js';
 import { detectDefaultBranch, isValidBranchName } from '../utils/git.js';
 import { isInPlace } from '../utils/feature.js';
 import type { Feature, IsolatedRepoInfo } from '../types.js';

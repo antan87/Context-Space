@@ -11,10 +11,10 @@ import * as path from 'node:path';
 import { loadConfig } from '../core/config.js';
 import { scanForRepos } from '../core/scanner.js';
 import { listWorkspaces, loadFeatureConfig, addRepoToWorkspace } from '../core/workspace.js';
-import { BRAND_NAME, CLI_NAME, PRIMARY_MANIFEST_FILE } from '../core/constants.js';
+import { BRAND_NAME, CLI_NAME, PRIMARY_MANIFEST_FILE } from '../utils/constants.js';
 import { isInPlace } from '../utils/feature.js';
 import { assertInteractiveTty, type TtyStreams } from '../utils/interactive-tty.js';
-import { filterEligibleRepos, resolveRepoSpec } from '../utils/repo-resolver.js';
+import { filterEligibleRepos, resolveRepoSpec } from '../core/repo-resolver.js';
 import type { Feature, RepoInfo } from '../types.js';
 
 const ADD_REPO_NON_INTERACTIVE_HINT = `${CLI_NAME} add-repo <repo-name-or-path> [workspace]`;

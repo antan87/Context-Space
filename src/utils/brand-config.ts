@@ -1,5 +1,5 @@
 /**
- * @module core/brand-config
+ * @module utils/brand-config
  * Centralized, strongly-typed Brand and Naming Configuration System.
  *
  * Governs all product identities, CLI binary names, aliases, manifest files,

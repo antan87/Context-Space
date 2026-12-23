@@ -1,5 +1,5 @@
 /**
- * @module core/constants
+ * @module utils/constants
  * Centralized constants and resolution helpers for ContextSpace brand naming,
  * file names, legacy compatibility fallbacks, and environment variables.
  *

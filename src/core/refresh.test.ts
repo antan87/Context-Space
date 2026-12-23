@@ -1,13 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import * as fs from 'node:fs/promises';
 import { refreshWorkspace, upgradeWorkspaceToRunningVersion } from './refresh.js';
-import { getGeneratorVersion } from './analysis-cache.js';
+import { getGeneratorVersion } from '../analyzers/analysis-cache.js';
 import * as workspace from './workspace.js';
 import * as analyzers from '../analyzers/index.js';
 import * as generators from '../generators/index.js';
 import * as handoff from '../commands/handoff.js';
 import * as generationLock from './generation-lock.js';
-import * as locks from './locks.js';
+import * as locks from '../utils/locks.js';
 import * as workspaceTools from './workspace-tools.js';
 
 vi.mock('node:fs/promises');
@@ -16,7 +16,7 @@ vi.mock('../analyzers/index.js');
 vi.mock('../generators/index.js');
 vi.mock('../commands/handoff.js');
 vi.mock('./generation-lock.js');
-vi.mock('./locks.js');
+vi.mock('../utils/locks.js');
 vi.mock('./workspace-tools.js');
 
 const feature = {

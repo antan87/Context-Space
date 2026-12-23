@@ -23,7 +23,7 @@ import { commitWorkspaceArtifacts } from '../core/workspace-git.js';
 import { getActiveStorageProvider } from '../core/adapters/registry.js';
 import { readKnowledgeLessons, type KnowledgeLesson } from '../core/knowledge.js';
 
-import { PRIMARY_KNOWLEDGE_FILE, CLI_NAME } from '../core/constants.js';
+import { PRIMARY_KNOWLEDGE_FILE, CLI_NAME } from '../utils/constants.js';
 
 /**
  * The generator of each harness that needs its own instruction file (`instructions` in the registry);

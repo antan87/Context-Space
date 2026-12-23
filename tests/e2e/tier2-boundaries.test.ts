@@ -20,7 +20,7 @@ import {
 import {
   saveSkill,
   parseSkillMarkdown,
-} from '../../src/utils/skills-catalog.js';
+} from '../../src/resources/skills-catalog.js';
 
 import {
   getDomainPack,
@@ -30,8 +30,8 @@ import {
 import {
   buildHarnessCliCommand,
   formatTerminalTitle,
-} from '../../src/utils/terminal-launch.js';
-import { isValidSessionId } from '../../src/agent/session.js';
+} from '../../src/harnesses/terminal-launch.js';
+import { isValidSessionId } from '../../src/harnesses/session.js';
 
 import { loadWorkspaceLifecycle } from '../../src/core/lifecycle.js';
 import {

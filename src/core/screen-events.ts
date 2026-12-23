@@ -29,7 +29,7 @@ import {
   parseInputRequestEntry,
   type InputRequest,
 } from './attention.js';
-import { LEGACY_MANIFEST_FILE, PRIMARY_MANIFEST_FILE, resolveWorkspaceChatLedger } from './constants.js';
+import { LEGACY_MANIFEST_FILE, PRIMARY_MANIFEST_FILE, resolveWorkspaceChatLedger } from '../utils/constants.js';
 import { subscribePullRequestsSettled } from './merge-detection.js';
 import { PLAN_FILE, PLAN_NOW_FILE } from './plan-file.js';
 import { readLedgerTail } from './ledger-tail.js';

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { enabledTools, findTool, type ToolContext } from './tools.js';
 import * as workspace from '../core/workspace.js';
-import { PRIMARY_MANIFEST_FILE } from '../core/constants.js';
+import { PRIMARY_MANIFEST_FILE } from '../utils/constants.js';
 import { SCREEN_EVENTS_FILE } from '../core/screen-events.js';
 import { setScreenSharing, saveScreenContext } from '../core/screen-context.js';
 import type { NexusFlowConfig } from '../types.js';

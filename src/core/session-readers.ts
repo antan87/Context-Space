@@ -1,6 +1,6 @@
 import type { AISession, ChatMessage } from '../types.js';
-import type { SessionSource } from './cli-harnesses.js';
-import { findPiSessions, getPiTranscript, hasPiSessions } from './pi-sessions.js';
+import type { SessionSource } from '../harnesses/cli-harnesses.js';
+import { findPiSessions, getPiTranscript, hasPiSessions } from '../utils/pi-sessions.js';
 
 /** One provider owns all three operations needed for saved-session support. */
 export interface SessionLocationContext {

@@ -1,5 +1,5 @@
 /**
- * @module utils/session-finder
+ * @module core/session-finder
  * Scans local storage directories of various AI coding assistants to find conversation histories.
  */
 
@@ -7,11 +7,11 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as os from 'node:os';
 import type { AISession, ChatMessage, NormalizedUsage, NormalizedRemainingQuota, SessionAssistant } from '../types.js';
-import type { SessionSource } from './cli-harnesses.js';
+import type { SessionSource } from '../harnesses/cli-harnesses.js';
 import type { IDatabaseSync } from '../storage/db.js';
 import { MODULAR_SESSION_READERS, modularSessionReader } from './session-readers.js';
-export { SESSION_SOURCES } from './cli-harnesses.js';
-export type { SessionSource } from './cli-harnesses.js';
+export { SESSION_SOURCES } from '../harnesses/cli-harnesses.js';
+export type { SessionSource } from '../harnesses/cli-harnesses.js';
 
 function isRecord(val: unknown): val is Record<string, unknown> {
   return typeof val === 'object' && val !== null;

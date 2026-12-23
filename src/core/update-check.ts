@@ -1,5 +1,5 @@
 /**
- * @module utils/update-check
+ * @module core/update-check
  * Checks for the latest NexusFlow desktop release on GitHub. The server only
  * reports read-only metadata; native downloads/installs belong to Electron or
  * the explicit `nexusflow desktop install` command.
@@ -7,7 +7,7 @@
 
 import chalk from 'chalk';
 
-import { loadConfig, saveConfig } from '../core/config.js';
+import { loadConfig, saveConfig } from './config.js';
 import {
   GITHUB_RELEASE_API_URL,
   GITHUB_RELEASE_PAGE_URL,
@@ -15,8 +15,8 @@ import {
   ENGINE_ID,
   ENGINE_NAME,
   ENGINE_COMMAND,
-} from '../core/constants.js';
-import { getCurrentVersion } from './version.js';
+} from '../utils/constants.js';
+import { getCurrentVersion } from '../utils/version.js';
 
 export interface UpdateStatus {
   currentVersion: string;
@@ -231,8 +231,8 @@ export function printUpdateBanner(status: UpdateStatus): void {
 }
 
 import { execa } from 'execa';
-import { PROBE_TIMEOUT_MS } from './probe.js';
-import { resolveInstalledAgent, withCleanPathEnv } from '../agent/cliAvailability.js';
+import { PROBE_TIMEOUT_MS } from '../utils/probe.js';
+import { resolveInstalledAgent, withCleanPathEnv } from '../harnesses/cliAvailability.js';
 
 export interface ToolUpdateStatus {
   id: string;

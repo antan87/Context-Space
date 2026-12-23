@@ -4,7 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { execa } from 'execa';
 import { detectAIAssistants } from './detect-ai.js';
-import { HARNESSES, HARNESS_IDS } from '../harnesses/registry.js';
+import { HARNESSES, HARNESS_IDS } from './registry.js';
 
 vi.mock('execa');
 

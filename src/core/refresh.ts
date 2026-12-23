@@ -17,14 +17,14 @@ import { analyzeAllReposCached } from '../analyzers/index.js';
 import { generateContextFiles } from '../generators/index.js';
 import type { WorkspaceContext } from '../types.js';
 import { checkGenerationLock, readGenerationLock, type GenerationCheck } from './generation-lock.js';
-import { getGeneratorVersion } from './analysis-cache.js';
+import { getGeneratorVersion } from '../analyzers/analysis-cache.js';
 import { assertWorkspaceActive, isArchived } from './archive-guard.js';
-import { parseVerificationCommands } from '../utils/test-command.js';
+import { parseVerificationCommands } from './test-command.js';
 import { toErrorMessage } from '../utils/errors.js';
 import { isVersionAfter } from './versions.js';
 import { workspaceToolsNeedRepair } from './workspace-tools.js';
-import { acquireLock } from './locks.js';
-import { BRAND_NAME, BRAND_CONFIG, resolveWorkspaceConfigDir, resolveWorkspaceFilePath } from './constants.js';
+import { acquireLock } from '../utils/locks.js';
+import { BRAND_NAME, BRAND_CONFIG, resolveWorkspaceConfigDir, resolveWorkspaceFilePath } from '../utils/constants.js';
 
 /** Options for a headless refresh run. */
 export interface RefreshOptions {

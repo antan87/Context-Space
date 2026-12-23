@@ -10,7 +10,7 @@ import { cacheChatAgents, inspectChatAgents } from '../agent/acp/installation.js
 import type { ChatHarness } from '../agent/acp/types.js';
 import { Conversations } from '../agent/conversations.js';
 import { TerminalAccess } from '../terminal/routes.js';
-import * as sessionFinder from '../utils/session-finder.js';
+import * as sessionFinder from '../core/session-finder.js';
 import { registerConversationRoutes } from './conversation-routes.js';
 
 const route = '/api/workspace/demo/conversation';

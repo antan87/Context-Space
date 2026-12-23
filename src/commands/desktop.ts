@@ -21,7 +21,7 @@ import {
   GITHUB_RELEASE_API_URL,
   GITHUB_RELEASE_PAGE_URL,
   DESKTOP_INSTALLER_USER_AGENT,
-} from '../core/constants.js';
+} from '../utils/constants.js';
 
 export { GITHUB_RELEASE_API_URL };
 

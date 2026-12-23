@@ -45,7 +45,7 @@ written to workspaces, so it must never change) and a matching adapter in `src/r
 ## 2. Saved sessions (only if `history: true`)
 
 Implement `SessionReader` (list sessions, check for any, read a transcript) in its own module and register it in
-`MODULAR_SESSION_READERS` in `src/utils/session-readers.ts`. The type of that map comes from the registry, so a
+`MODULAR_SESSION_READERS` in `src/core/session-readers.ts`. The type of that map comes from the registry, so a
 history harness without a reader fails the build. Return `AISession` records with the tool's real session id and
 `recordedCwd`; the terminal API checks that cwd against the workspace before it resumes. The GUI asks
 `/api/session-sources` and loads each source on its own.
@@ -76,7 +76,7 @@ name (minus a trailing "(binary)") wherever the component has the `/api/harnesse
 ## 6. Tests
 
 ```
-npx vitest run src/harnesses src/utils/detect-ai.test.ts src/utils/harness-skill-sources.test.ts \
+npx vitest run src/harnesses \
   src/core/agent-mcp.test.ts src/generators src/resources
 npm run build:backend
 cd gui && npx tsc -b
@@ -92,7 +92,7 @@ These still name harnesses directly. Check them when the new tool should appear 
 
 - `src/core/workspace-tools.ts`: the workspace-level MCP config files (`.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, `.codex/config.toml`).
 - `src/resources/materializer.ts`: Codex custom agents (`.codex/agents`) are Codex-only.
-- `src/utils/session-finder.ts`: the legacy session readers and how a session's tool is told apart.
+- `src/core/session-finder.ts`: the legacy session readers and how a session's tool is told apart.
 - `src/analyzers/detect-existing.ts`: existing instruction files found in a repo.
-- `src/utils/workspace-launch.ts`, `src/server.ts` (update commands, desktop transfer checks), `src/utils/update-check.ts`, `src/core/perf-counters.ts`, `src/agent/`: desktop apps, updates, usage accounting and the in-app agent providers.
+- `src/harnesses/workspace-launch.ts`, `src/server.ts` (update commands, desktop transfer checks), `src/core/update-check.ts`, `src/core/perf-counters.ts`, `src/agent/`: desktop apps, updates, usage accounting and the in-app agent providers.
 - GUI: per-tool pickers and labels in `SessionHistory.tsx`, `TranscriptDialog.tsx`, `SettingsPage.tsx`, `WorkspaceLauncher.tsx`, `WorkspaceWorkroomTab.tsx`, `toolPrefs.ts`, `progressView.ts`, `ExternalDiffLauncher.ts`, and the `AIAssistant` union in `gui/src/types.ts`.

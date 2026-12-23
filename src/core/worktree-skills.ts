@@ -12,7 +12,7 @@ import { execa } from 'execa';
 
 import { workspaceSkillFolders } from '../harnesses/registry.js';
 import { getIsolatedRepo, isInPlace, resolveFeatureRepoPath } from '../utils/feature.js';
-import { acquireLock } from './locks.js';
+import { acquireLock } from '../utils/locks.js';
 import type { Feature } from '../types.js';
 
 export const WORKTREE_SKILL_COPY_MARKER = '.contextspace-copy';

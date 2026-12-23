@@ -32,14 +32,14 @@ import {
   writeWorkspaceFile,
 } from './storage.js';
 import { GENERATION_LOCK_FILE } from './generation-lock.js';
-import { PRIMARY_MANIFEST_FILE, LEGACY_MANIFEST_FILE, PRIMARY_KNOWLEDGE_FILE, BRAND_CONFIG, CLI_NAME } from './constants.js';
+import { PRIMARY_MANIFEST_FILE, LEGACY_MANIFEST_FILE, PRIMARY_KNOWLEDGE_FILE, BRAND_CONFIG, CLI_NAME } from '../utils/constants.js';
 import {
   assertNoLinkedPathComponents,
   assertPathWithin,
   atomicWriteFile,
-} from '../resources/fs-safety.js';
+} from '../utils/fs-safety.js';
 import { assertWorkspaceActive } from './archive-guard.js';
-import { acquireLock } from './locks.js';
+import { acquireLock } from '../utils/locks.js';
 import { HARNESSES } from '../harnesses/registry.js';
 import { migrateWorkspace, type MigrateOptions } from './plan-migrate.js';
 import { readSwitch } from './workspace-db-switch.js';

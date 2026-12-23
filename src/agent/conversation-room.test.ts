@@ -19,7 +19,7 @@ import {
   stripContextSpaceEnvelopes,
 } from './conversation-room-relay.js';
 import { Conversations, withoutNotes } from './conversations.js';
-import { MCP_ROOM_TOKEN_FILE_ENV } from '../core/constants.js';
+import { MCP_ROOM_TOKEN_FILE_ENV } from '../utils/constants.js';
 import type { ConversationAgent } from './acp/catalogue.js';
 
 interface MockAgentHandle {

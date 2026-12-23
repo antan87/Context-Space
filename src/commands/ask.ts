@@ -5,7 +5,7 @@
  */
 
 import { askUser } from '../core/ask-user.js';
-import { assertWorkspaceWriteLocation, resolveWorkspaceQuiet } from '../utils/resolve-workspace.js';
+import { assertWorkspaceWriteLocation, resolveWorkspaceQuiet } from '../core/resolve-workspace.js';
 
 export interface AskOptions {
   /** Short answers the user can pick; repeat the flag for more. */

@@ -1,14 +1,14 @@
 /**
- * @module utils/terminal-launch
+ * @module harnesses/terminal-launch
  * Spawns external interactive terminal windows for workspaces and AI assistant sessions.
  */
 
 import { execa, execaSync } from 'execa';
 import * as path from 'node:path';
 
-import { isValidSessionId } from '../agent/session.js';
-import { findExecutable, getInstalledCliPath, resolveInstalledAgent, withCleanPathEnv } from '../agent/cliAvailability.js';
-import { TERMINAL_TITLE_PREFIX, TERMINAL_DEFAULT_TITLE } from '../core/constants.js';
+import { isValidSessionId } from './session.js';
+import { findExecutable, getInstalledCliPath, resolveInstalledAgent, withCleanPathEnv } from './cliAvailability.js';
+import { TERMINAL_TITLE_PREFIX, TERMINAL_DEFAULT_TITLE } from '../utils/constants.js';
 import { CLI_HARNESSES, isCliHarnessId } from './cli-harnesses.js';
 
 export interface TerminalLaunchOptions {

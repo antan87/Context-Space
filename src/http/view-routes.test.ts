@@ -14,7 +14,7 @@ import {
   formatContentDisposition,
 } from './view-routes.js';
 import { ViewTokenStore } from '../services/workspace-file-stream.js';
-import * as fsSafety from '../resources/fs-safety.js';
+import * as fsSafety from '../utils/fs-safety.js';
 
 describe('view-routes', () => {
   let tmpDir: string;

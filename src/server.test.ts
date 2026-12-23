@@ -16,17 +16,17 @@ import * as configPaths from './core/config-paths.js';
 import * as analyzers from './analyzers/index.js';
 import * as generators from './generators/index.js';
 import * as workflows from './utils/workflows.js';
-import * as skillsCatalog from './utils/skills-catalog.js';
+import * as skillsCatalog from './resources/skills-catalog.js';
 import * as agentsCatalog from './resources/agents-catalog.js';
 import * as resourceService from './resources/service.js';
-import * as detectAi from './utils/detect-ai.js';
+import * as detectAi from './harnesses/detect-ai.js';
 import { clearCustomDomainRegistrations, registerSampleDomainPacks } from './core/domain-packs.js';
 import { HARNESSES } from './harnesses/registry.js';
 
 import * as newRepo from './core/new-repo.js';
 import * as gitUtils from './utils/git.js';
 import * as orchestration from './orchestration/index.js';
-import * as sessionFinder from './utils/session-finder.js';
+import * as sessionFinder from './core/session-finder.js';
 import * as claudeDesktopAvailability from './agent/claude-desktop-availability.js';
 import { workroomManager } from './workrooms/manager.js';
 import { clearEditorDetectionCache } from './utils/detect-editors.js';
@@ -52,11 +52,11 @@ vi.mock('./core/domain-packs.js', async (importOriginal) => {
   };
 });
 vi.mock('./utils/system-scanner.js');
-vi.mock('./utils/update-check.js');
+vi.mock('./core/update-check.js');
 vi.mock('./analyzers/index.js');
 vi.mock('./generators/index.js');
 vi.mock('./utils/workflows.js');
-vi.mock('./utils/skills-catalog.js');
+vi.mock('./resources/skills-catalog.js');
 vi.mock('./resources/agents-catalog.js');
 vi.mock('./resources/service.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./resources/service.js')>();
@@ -67,11 +67,11 @@ vi.mock('./resources/service.js', async (importOriginal) => {
     previewResourceSelections: vi.fn(actual.previewResourceSelections),
   };
 });
-vi.mock('./utils/detect-ai.js', () => ({
+vi.mock('./harnesses/detect-ai.js', () => ({
   detectAIAssistants: vi.fn().mockResolvedValue([])
 }));
-vi.mock('./utils/terminal-launch.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./utils/terminal-launch.js')>();
+vi.mock('./harnesses/terminal-launch.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./harnesses/terminal-launch.js')>();
   return {
     ...actual,
     launchWorkspaceTerminal: vi.fn().mockResolvedValue({

@@ -5,7 +5,7 @@ import { PLAN_FILE } from './plan-file.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { acknowledgeInputRequests } from './attention.js';
-import { resolveWorkspaceChatLedger } from './constants.js';
+import { resolveWorkspaceChatLedger } from '../utils/constants.js';
 import {
   BOARD_EVENTS_FILE,
   BOARD_EVENTS_MAX_BYTES,

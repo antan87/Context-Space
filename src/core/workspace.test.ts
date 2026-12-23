@@ -6,7 +6,7 @@ import type { Feature } from '../types.js';
 
 vi.mock('node:fs/promises');
 
-import { PRIMARY_MANIFEST_FILE, LEGACY_MANIFEST_FILE } from './constants.js';
+import { PRIMARY_MANIFEST_FILE, LEGACY_MANIFEST_FILE } from '../utils/constants.js';
 
 describe('feature manifest persistence (A1.6)', () => {
   const workspacePath = path.resolve('/mock/workspaces/feat');

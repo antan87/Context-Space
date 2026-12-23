@@ -19,7 +19,7 @@ import {
 
 import { resolveActiveDomainRules } from '../../src/core/domain-packs.js';
 
-import { buildHarnessCliCommand } from '../../src/utils/terminal-launch.js';
+import { buildHarnessCliCommand } from '../../src/harnesses/terminal-launch.js';
 import { loadWorkspaceLifecycle } from '../../src/core/lifecycle.js';
 import { reconcileWorkspaceResources } from '../../src/resources/materializer.js';
 import { refreshWorkspace } from '../../src/core/refresh.js';

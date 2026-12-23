@@ -9,7 +9,7 @@ import * as path from 'node:path';
 
 import type { Feature, ServiceConfig, OrchestrationDetection } from '../types.js';
 import { normalizeFeature, resolveFeatureRepoPath } from '../utils/feature.js';
-import { PRIMARY_MANIFEST_FILE, LEGACY_MANIFEST_FILE } from '../core/constants.js';
+import { PRIMARY_MANIFEST_FILE, LEGACY_MANIFEST_FILE } from '../utils/constants.js';
 
 /**
  * Detects existing orchestration tool configs in a directory.

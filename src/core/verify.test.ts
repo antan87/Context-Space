@@ -6,7 +6,7 @@ import * as workspaceCore from './workspace.js';
 import * as featureUtils from '../utils/feature.js';
 import * as multiGit from '../utils/multi-git.js';
 import { execa } from 'execa';
-import { resolveTestCommand } from '../utils/test-command.js';
+import { resolveTestCommand } from './test-command.js';
 
 vi.mock('node:fs/promises');
 vi.mock('execa');

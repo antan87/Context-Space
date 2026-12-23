@@ -7,7 +7,7 @@ import { listWorkspaces, loadFeatureConfig, saveFeatureConfig } from '../core/wo
 import { refreshWorkspace } from '../core/refresh.js';
 import { getWorkflowTemplates } from '../utils/workflows.js';
 import { suggestWorkflow } from '../utils/workflow-advisor.js';
-import { BRAND_NAME, CLI_NAME, PRIMARY_MANIFEST_FILE } from '../core/constants.js';
+import { BRAND_NAME, CLI_NAME, PRIMARY_MANIFEST_FILE } from '../utils/constants.js';
 
 /**
  * Runs the refresh command.

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import * as path from 'node:path';
 import { constants, type BigIntStats } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
-import { debugLog } from '../utils/debug.js';
+import { debugLog } from './debug.js';
 
 export function assertPathWithin(rootDir: string, targetPath: string): string {
   const root = path.resolve(rootDir);

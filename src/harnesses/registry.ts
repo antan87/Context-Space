@@ -9,7 +9,7 @@
  * Registry order is display order, and precedence when two harnesses ship a skill with the same id.
  */
 
-import { PRIMARY_CURSOR_RULE_FILE } from '../core/constants.js';
+import { PRIMARY_CURSOR_RULE_FILE } from '../utils/constants.js';
 
 /**
  * The folders inside a workspace that a harness can read skills from.
@@ -33,7 +33,7 @@ export interface HarnessDefinition {
   continueArgs: readonly string[];
   /** Arguments that start an interactive session with a first message. Absent when the tool cannot. */
   promptArgs?: (text: string) => string[];
-  /** Whether saved sessions can be listed. True needs a reader in utils/session-readers.ts or session-finder.ts. */
+  /** Whether saved sessions can be listed. True needs a reader in core/session-readers.ts or session-finder.ts. */
   history: boolean;
   skills: {
     /** The folder inside a workspace this tool reads skills from. */

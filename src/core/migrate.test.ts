@@ -5,16 +5,16 @@ import * as os from 'node:os';
 import { existsSync } from 'node:fs';
 import { isLegacyWorkspace, migrateWorkspace, migrateGlobalConfig } from './migrate.js';
 import { loadWorkspaceState, saveWorkspaceState } from './workspace-state.js';
-import { loadAnalysisCache, saveAnalysisCache } from './analysis-cache.js';
+import { loadAnalysisCache, saveAnalysisCache } from '../analyzers/analysis-cache.js';
 import { loadSchedules } from './scheduler.js';
-import { getSkillCategories, getAllSkills } from '../utils/skills-catalog.js';
+import { getSkillCategories, getAllSkills } from '../resources/skills-catalog.js';
 import { getDaemonState } from '../commands/ui.js';
 import { reconcileWorkspaceResources } from '../resources/materializer.js';
 import { addWorkspaceKnowledge } from './knowledge.js';
 import { commitWorkspaceArtifacts } from './workspace-git.js';
 import { execa } from 'execa';
 import type { SkillItem, CodexAgentItem, WorkspaceState } from '../types.js';
-import type { AnalysisCache } from './analysis-cache.js';
+import type { AnalysisCache } from '../analyzers/analysis-cache.js';
 
 const testSkill: SkillItem = {
   id: 'test-portable-skill',

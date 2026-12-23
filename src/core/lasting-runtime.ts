@@ -21,7 +21,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import type { CliRuntime } from './workspace-tools.js';
 import { isVersionAfter } from './versions.js';
-import { getGeneratorVersion } from './analysis-cache.js';
+import { getGeneratorVersion } from '../analyzers/analysis-cache.js';
 
 const COMPLETE_MARKER = '.complete';
 /** Newest versions kept: a running MCP server may still be reading the one before. */

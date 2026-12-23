@@ -19,13 +19,13 @@ import {
   MAX_ENTRY_CHARS,
   MAX_TITLE_CHARS,
 } from './knowledge.js';
-import { PRIMARY_KNOWLEDGE_FILE } from './constants.js';
+import { PRIMARY_KNOWLEDGE_FILE } from '../utils/constants.js';
 import * as storage from './storage.js';
 import * as workspace from './workspace.js';
 import * as generators from '../generators/index.js';
 import * as fs from 'node:fs/promises';
 import * as workspaceGit from './workspace-git.js';
-import * as locks from './locks.js';
+import * as locks from '../utils/locks.js';
 import { refreshAgentsLessons } from './agents-lessons.js';
 
 vi.mock('./storage.js');
@@ -33,7 +33,7 @@ vi.mock('./agents-lessons.js');
 vi.mock('./workspace.js');
 vi.mock('../generators/index.js');
 vi.mock('./workspace-git.js');
-vi.mock('./locks.js');
+vi.mock('../utils/locks.js');
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   return { ...actual, access: vi.fn() };

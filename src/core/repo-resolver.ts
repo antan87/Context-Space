@@ -1,5 +1,5 @@
 /**
- * @module utils/repo-resolver
+ * @module core/repo-resolver
  * Resolves repository arguments passed as absolute paths, relative paths, or bare names
  * (matched under `devDir` or via scanned repositories), validating each target is a real
  * Git repository root and deduplicating symlink / case aliases.
@@ -8,10 +8,10 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
-import { scanForRepos } from '../core/scanner.js';
-import { assertPathWithin } from '../resources/fs-safety.js';
+import { scanForRepos } from './scanner.js';
+import { assertPathWithin } from '../utils/fs-safety.js';
 import type { Feature, RepoInfo } from '../types.js';
-import { assertGitRepoRoot, canonicalizePath, pathIdentityKey } from './git.js';
+import { assertGitRepoRoot, canonicalizePath, pathIdentityKey } from '../utils/git.js';
 
 async function isDirectory(target: string): Promise<boolean> {
   try {

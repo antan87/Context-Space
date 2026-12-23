@@ -21,7 +21,7 @@ import {
   DEFAULT_CATEGORIES,
   DEFAULT_SKILLS,
 } from './skills-catalog.js';
-import { PRIMARY_CONFIG_DIR_NAME } from '../core/constants.js';
+import { PRIMARY_CONFIG_DIR_NAME } from '../utils/constants.js';
 
 describe('Skills Catalog & Frontmatter Utils', () => {
   let tempHome: string;

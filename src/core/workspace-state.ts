@@ -11,12 +11,12 @@
 
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import { acquireLock, createMutationQueue } from './locks.js';
-import { atomicWriteJson } from '../resources/fs-safety.js';
+import { acquireLock, createMutationQueue } from '../utils/locks.js';
+import { atomicWriteJson } from '../utils/fs-safety.js';
 import { WorkspaceMovedError, readSwitch } from './workspace-db-switch.js';
 
 import type { RepoSyncState, SyncStatus, WorkspaceState, WorkspaceVerificationReport } from '../types.js';
-import { BRAND_CONFIG, resolveWorkspaceFilePath, resolveWorkspaceFilePathSync } from './constants.js';
+import { BRAND_CONFIG, resolveWorkspaceFilePath, resolveWorkspaceFilePathSync } from '../utils/constants.js';
 
 /**
  * Returns the path to the workspace state file (primary or legacy fallback).

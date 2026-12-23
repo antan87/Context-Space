@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module';
 import { REGISTERED_SERVER_NAMES } from '../../acp-mcp-config.js';
-import { classifyInstalledAgentError, detectCodexCliStatus, hasCodexAuthEnv } from '../../cliAvailability.js';
+import { classifyInstalledAgentError, detectCodexCliStatus, hasCodexAuthEnv } from '../../../harnesses/cliAvailability.js';
 import { HARNESSES } from '../../../harnesses/registry.js';
 import { findBridged } from '../launch.js';
 import type { ChatHarness } from '../types.js';

@@ -5,7 +5,7 @@ import * as path from 'node:path';
 import { execa } from 'execa';
 
 import { addRepoToWorkspace } from './workspace.js';
-import { PRIMARY_MANIFEST_FILE } from './constants.js';
+import { PRIMARY_MANIFEST_FILE } from '../utils/constants.js';
 import * as generators from '../generators/index.js';
 import type { Feature } from '../types.js';
 

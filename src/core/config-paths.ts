@@ -2,7 +2,7 @@ import * as fs from 'node:fs/promises';
 import { constants } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { BRAND_NAME } from './constants.js';
+import { BRAND_NAME } from '../utils/constants.js';
 
 /**
  * Checks the two folders a first run asks for. The schema only proves a path

@@ -8,5 +8,5 @@ export {
   SESSION_SOURCES,
   harnessPromptArgs,
   isHarnessId as isCliHarnessId,
-} from '../harnesses/registry.js';
-export type { HarnessId as CliHarnessId, SessionSource } from '../harnesses/registry.js';
+} from './registry.js';
+export type { HarnessId as CliHarnessId, SessionSource } from './registry.js';

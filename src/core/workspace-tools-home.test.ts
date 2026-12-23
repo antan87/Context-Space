@@ -3,7 +3,7 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { parse, stringify } from 'smol-toml';
-import { BRAND_CONFIG } from './constants.js';
+import { BRAND_CONFIG } from '../utils/constants.js';
 import { generateWorkspaceTools } from './workspace-tools.js';
 
 // The generated MCP configs carry a home chosen by CONTEXTSPACE_HOME (or NEXUSFLOW_HOME), so the server an assistant

@@ -10,8 +10,8 @@ import { ConversationFileError, readConversationFile, saveConversationFile } fro
 import { MAX_CHAT_FILES, MAX_CHAT_FILE_BYTES, type ConversationFile } from '../agent/conversation-types.js';
 import { isConversationAgent, type ConversationAgent } from '../agent/acp/catalogue.js';
 import { cacheChatAgents } from '../agent/acp/installation.js';
-import { isValidSessionId } from '../agent/session.js';
-import { canOpenCodexSessionInWorkspace, canTransferClaudeSessionInWorkspace, findSessions } from '../utils/session-finder.js';
+import { isValidSessionId } from '../harnesses/session.js';
+import { canOpenCodexSessionInWorkspace, canTransferClaudeSessionInWorkspace, findSessions } from '../core/session-finder.js';
 import type { SessionSource } from '../harnesses/registry.js';
 
 /** Finds a past main session of this workspace for the agent, with the folder it was recorded in. */

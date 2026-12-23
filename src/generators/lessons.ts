@@ -7,7 +7,7 @@
  */
 
 import type { KnowledgeLesson } from '../core/knowledge.js';
-import { CLI_NAME } from '../core/constants.js';
+import { CLI_NAME } from '../utils/constants.js';
 
 /** The heading AGENTS.md carries the lessons under. */
 export const LESSONS_HEADING = '## Lessons from earlier sessions';

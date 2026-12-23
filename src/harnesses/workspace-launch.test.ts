@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { execa } from 'execa';
 import * as path from 'node:path';
 
-import { PROBE_TIMEOUT_MS } from './probe.js';
+import { PROBE_TIMEOUT_MS } from '../utils/probe.js';
 
 import {
   buildWorkspaceLaunchPrompt,
@@ -14,7 +14,7 @@ import {
 } from './workspace-launch.js';
 
 vi.mock('execa');
-vi.mock('./detect-editors.js', () => ({
+vi.mock('../utils/detect-editors.js', () => ({
   detectEditors: vi.fn().mockResolvedValue([
     { name: 'VS Code', command: 'code', detected: true },
     { name: 'VS Code Insiders', command: 'code-insiders', detected: false },

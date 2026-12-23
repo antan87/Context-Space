@@ -8,15 +8,15 @@
 import type { WorkspaceContext } from '../types.js';
 import { findInterRepoDependencies } from '../analyzers/detect-deps.js';
 import { isInPlace } from '../utils/feature.js';
-import { resolveTestCommand, workspaceTestCommand } from '../utils/test-command.js';
+import { resolveTestCommand, workspaceTestCommand } from '../core/test-command.js';
 import { renderFreshnessBanner } from '../core/generation-lock.js';
-import { PRIMARY_KNOWLEDGE_FILE, PRIMARY_PLAN_FILE, CLI_NAME } from '../core/constants.js';
+import { PRIMARY_KNOWLEDGE_FILE, PRIMARY_PLAN_FILE, CLI_NAME } from '../utils/constants.js';
 import { resolveActiveDomainRules } from '../core/domain-packs.js';
 import { readSwitch } from '../core/workspace-db-switch.js';
 import { renderPlanFileInstructions } from '../core/plan-file-text.js';
 import { renderLessonsSection } from './lessons.js';
 import { MAX_ENTRY_CHARS, MAX_TITLE_CHARS } from '../core/knowledge-limits.js';
-import { getWorkspaceSkillsConfig } from '../utils/skills-catalog.js';
+import { getWorkspaceSkillsConfig } from '../resources/skills-catalog.js';
 import { EXPLAIN_SKILL_ID } from '../resources/selection.js';
 
 /** The explain line follows the skill: a workspace that left the skill out is not told to use it. */

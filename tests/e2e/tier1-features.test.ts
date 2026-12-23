@@ -29,14 +29,14 @@ import {
   getWorkspaceSkillsConfig,
   saveWorkspaceSkillsConfig,
   DEFAULT_SKILLS,
-} from '../../src/utils/skills-catalog.js';
+} from '../../src/resources/skills-catalog.js';
 
 import {
   getDomainPack,
   resolveActiveDomainRules,
 } from '../../src/core/domain-packs.js';
 
-import { buildHarnessCliCommand } from '../../src/utils/terminal-launch.js';
+import { buildHarnessCliCommand } from '../../src/harnesses/terminal-launch.js';
 
 import { loadWorkspaceLifecycle } from '../../src/core/lifecycle.js';
 import { reconcileWorkspaceResources } from '../../src/resources/materializer.js';

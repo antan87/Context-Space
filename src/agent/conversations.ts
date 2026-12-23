@@ -55,7 +55,7 @@ import { CONTINUE_MESSAGE, resumeStep, RESUME_MISSED_MS } from './limit-resume.j
 import { limitAttention, newestLimits } from './usage-limits.js';
 import { CHAT_HARNESSES, isConversationAgent, reportsLimits, type ConversationAgent } from './acp/catalogue.js';
 import { isContextSpaceSessionServer } from './acp-mcp-config.js';
-import { MCP_ROOM_TOKEN_FILE_ENV, MCP_ROOM_URL_ENV } from '../core/constants.js';
+import { MCP_ROOM_TOKEN_FILE_ENV, MCP_ROOM_URL_ENV } from '../utils/constants.js';
 
 const CANCEL_TIMEOUT = 5_000;
 const NOTE_WAIT_MS = 500;

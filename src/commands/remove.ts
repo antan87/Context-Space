@@ -11,7 +11,7 @@ import * as fs from 'node:fs/promises';
 
 import { loadConfig } from '../core/config.js';
 import { listWorkspaces, deleteWorkspace } from '../core/workspace.js';
-import { BRAND_NAME, CLI_NAME } from '../core/constants.js';
+import { BRAND_NAME, CLI_NAME } from '../utils/constants.js';
 
 /**
  * Executes the remove command.

@@ -14,10 +14,10 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
 import { ensureConfigDir } from './config.js';
-import { acquireLock, createMutationQueue } from './locks.js';
+import { acquireLock, createMutationQueue } from '../utils/locks.js';
 import { syncWorkspace } from './sync.js';
 import { refreshWorkspace } from './refresh.js';
-import { resolveGlobalDurablePath, STORE_SCHEDULES_FILE } from './constants.js';
+import { resolveGlobalDurablePath, STORE_SCHEDULES_FILE } from '../utils/constants.js';
 
 /** Name of the schedules file inside global config dir. */
 const SCHEDULES_FILE = STORE_SCHEDULES_FILE;

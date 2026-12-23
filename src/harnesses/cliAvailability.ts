@@ -1,5 +1,5 @@
 /**
- * @module agent/cliAvailability
+ * @module harnesses/cliAvailability
  * Whether a local CLI agent can actually be driven headlessly.
  *
  * The CLI providers previously reported `isConfigured: () => true` with the note
@@ -21,7 +21,7 @@ import * as path from 'node:path';
 import { posix, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findExecutable, getAugmentedPath, type FindExecutableFs } from '../utils/user-paths.js';
-import { HARNESSES } from '../harnesses/registry.js';
+import { HARNESSES } from './registry.js';
 export { findExecutable, getAugmentedPath };
 
 export type InstalledAgent = 'claude' | 'codex';

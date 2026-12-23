@@ -16,7 +16,7 @@ import {
   ViewLinkInputError,
   ViewNotFoundError,
 } from './workspace-file-stream.js';
-import * as fsSafety from '../resources/fs-safety.js';
+import * as fsSafety from '../utils/fs-safety.js';
 
 describe('workspace-file-stream', () => {
   let tmpDir: string;

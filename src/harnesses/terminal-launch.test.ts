@@ -9,11 +9,11 @@ import {
   detachChild,
 } from './terminal-launch.js';
 import { execa, execaSync } from 'execa';
-import { TERMINAL_TITLE_PREFIX } from '../core/constants.js';
-import { findExecutable, resolveInstalledAgent } from '../agent/cliAvailability.js';
+import { TERMINAL_TITLE_PREFIX } from '../utils/constants.js';
+import { findExecutable, resolveInstalledAgent } from './cliAvailability.js';
 
 vi.mock('execa');
-vi.mock('../agent/cliAvailability.js', { spy: true });
+vi.mock('./cliAvailability.js', { spy: true });
 
 describe('terminal-launch utility', () => {
   beforeEach(() => {

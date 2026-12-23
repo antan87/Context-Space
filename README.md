@@ -532,7 +532,7 @@ The skills list also shows the skills each assistant loads from its own global f
 - A harness skill that does not follow the `SKILL.md` rules (for example an underscore in `name`) is not listed, and the Skills page says why. `ctxspace skill lint` ignores these, since the files are not yours.
 - A custom `CONTEXTSPACE_HOME` (or the legacy `NEXUSFLOW_HOME`), as used for isolated setups and tests, turns this discovery off.
 
-To teach ContextSpace where a new harness keeps its skills, add the harness to `CLI_HARNESSES` in `src/utils/cli-harnesses.ts`, then add one entry to `HARNESS_SKILL_SOURCES` in `src/utils/harness-skill-sources.ts`: its folders (`~/...` or absolute) and, if its layout nests deeper than three levels, a `maxDepth`. The compiler rejects a harness without an entry.
+To teach ContextSpace where a new harness keeps its skills, add the harness to `CLI_HARNESSES` in `src/harnesses/cli-harnesses.ts`, then add one entry to `HARNESS_SKILL_SOURCES` in `src/harnesses/harness-skill-sources.ts`: its folders (`~/...` or absolute) and, if its layout nests deeper than three levels, a `maxDepth`. The compiler rejects a harness without an entry.
 
 ## 🏷️ Enterprise Categories & Domain Packs
 
@@ -782,10 +782,10 @@ npm run test:watch
 ### Adding a New AI Assistant
 
 1. Add the assistant identifier to the `AIAssistant` type in [types.ts](src/types.ts)
-2. Add detection logic in [detect-ai.ts](src/utils/detect-ai.ts)
+2. Add detection logic in [detect-ai.ts](src/harnesses/detect-ai.ts)
 3. Create a new generator in `src/generators/` (follow the pattern in [claude.ts](src/generators/claude.ts))
 4. Register it in the [generator index](src/generators/index.ts)
-5. Add session discovery logic in [session-finder.ts](src/utils/session-finder.ts)
+5. Add session discovery logic in [session-finder.ts](src/core/session-finder.ts)
 
 ### Adding a New Analyzer
 

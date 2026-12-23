@@ -29,7 +29,7 @@ import {
 import { resolveFeatureRepoPath } from '../utils/feature.js';
 import { scanForRepos } from '../core/scanner.js';
 import { validateWorkspaceId } from '../utils/git.js';
-import { filterEligibleRepos, resolveAndDedupeRepoSpecs } from '../utils/repo-resolver.js';
+import { filterEligibleRepos, resolveAndDedupeRepoSpecs } from '../core/repo-resolver.js';
 import { syncWorkspace } from '../core/sync.js';
 import { getWorkspaceStatusReport } from '../core/status.js';
 import { getWorkspaceDiffReport } from '../core/diff.js';
@@ -42,7 +42,7 @@ import { archiveWorkspace, planArchive, unarchiveWorkspace } from '../core/archi
 import { getWorkContext, readWorkDocument } from '../core/work-guidance.js';
 import { AskUserError, askUser } from '../core/ask-user.js';
 import { verifyWorkspace } from '../core/verify.js';
-import { getAllSkills, saveSkill } from '../utils/skills-catalog.js';
+import { getAllSkills, saveSkill } from '../resources/skills-catalog.js';
 import {
   addWorkspaceKnowledge,
   addBaseKnowledge,
@@ -65,7 +65,7 @@ import {
   resolveWorkspaceFilePathSync,
   resolveWorkspaceChatLedger,
   readWorkspaceChatMessages,
-} from '../core/constants.js';
+} from '../utils/constants.js';
 import { toErrorMessage, getErrorCode } from '../utils/errors.js';
 
 /** Context passed to every tool handler. `workspacePath` is already resolved and validated. */

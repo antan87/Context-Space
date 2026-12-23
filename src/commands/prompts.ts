@@ -1,5 +1,5 @@
 /**
- * @module utils/prompts
+ * @module commands/prompts
  * Interactive CLI prompts for NexusFlow using @inquirer/prompts.
  */
 
@@ -7,9 +7,9 @@ import { input, checkbox, confirm, select, search, editor, Separator } from '@in
 import chalk from 'chalk';
 
 import type { AIAssistant, DetectedAI, DetectedEditor, RepoInfo, SkillItem } from '../types.js';
-import { isValidBranchName, listBranches } from './git.js';
+import { isValidBranchName, listBranches } from '../utils/git.js';
 import { isValidProjectName } from '../core/new-repo.js';
-import type { WorkflowTemplate } from './workflows.js';
+import type { WorkflowTemplate } from '../utils/workflows.js';
 
 /**
  * Prompts the user for a feature branch name.

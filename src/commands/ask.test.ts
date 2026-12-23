@@ -5,10 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { askCommand, askHarness } from './ask.js';
 import * as workspace from '../core/workspace.js';
-import * as resolve from '../utils/resolve-workspace.js';
-import { PRIMARY_MANIFEST_FILE } from '../core/constants.js';
+import * as resolve from '../core/resolve-workspace.js';
+import { PRIMARY_MANIFEST_FILE } from '../utils/constants.js';
 
-vi.mock('../utils/resolve-workspace.js');
+vi.mock('../core/resolve-workspace.js');
 
 describe('askHarness', () => {
   it('prefers --harness, then CTXSPACE_HARNESS, then Claude Code, then just "agent"', () => {

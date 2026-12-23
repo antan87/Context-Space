@@ -14,7 +14,7 @@ import { refreshWorkspace } from './refresh.js';
 import { isolateWorkspaceRepo } from './isolate.js';
 import { closeAppDb } from './workspace-db-app.js';
 import { generateContextFiles } from '../generators/index.js';
-import { saveSkill, saveWorkspaceSkillsConfig } from '../utils/skills-catalog.js';
+import { saveSkill, saveWorkspaceSkillsConfig } from '../resources/skills-catalog.js';
 import type { Feature, RepoSelection } from '../types.js';
 
 interface CopyMarker {

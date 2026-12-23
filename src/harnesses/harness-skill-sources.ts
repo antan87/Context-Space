@@ -1,5 +1,5 @@
 /**
- * @module utils/harness-skill-sources
+ * @module harnesses/harness-skill-sources
  * Where each CLI harness (Claude Code, Codex, ...) keeps the skills it loads globally, so the
  * skills list can show them next to the ContextSpace catalog.
  *
@@ -10,7 +10,7 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
-import { HARNESSES, harnessSkillSources } from '../harnesses/registry.js';
+import { HARNESSES, harnessSkillSources } from './registry.js';
 import { isCliHarnessId, type CliHarnessId } from './cli-harnesses.js';
 
 export interface HarnessSkillSource {

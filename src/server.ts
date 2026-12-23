@@ -57,7 +57,7 @@ import {
   resolveWorkspaceChatLedger,
   readWorkspaceChatMessages,
   BRAND_NAME,
-} from './core/constants.js';
+} from './utils/constants.js';
 import { configPatchSchema } from './core/config-schema.js';
 import { toErrorMessage, getErrorCode } from './utils/errors.js';
 import { countRequest, installPerfCounters, resetPerfCounters, snapshotPerfCounters } from './core/perf-counters.js';
@@ -104,7 +104,7 @@ import {
   deleteOrganization,
 } from './core/domain-packs.js';
 
-import { detectAIAssistants } from './utils/detect-ai.js';
+import { detectAIAssistants } from './harnesses/detect-ai.js';
 import { harnessSummaries, isHarnessId } from './harnesses/registry.js';
 import { detectEditors } from './utils/detect-editors.js';
 import {
@@ -112,10 +112,10 @@ import {
   detectWorkspaceLaunchTargets,
   launchTargetIdForEditorCommand,
   launchWorkspaceTarget,
-} from './utils/workspace-launch.js';
-import { buildHarnessCliCommand, buildHarnessContinueCommand, launchWorkspaceTerminal, SUPPORTED_ASSISTANTS } from './utils/terminal-launch.js';
-import { resolveInstalledAgent, withCleanPathEnv } from './agent/cliAvailability.js';
-import { openInEditor } from './utils/open-editor.js';
+} from './harnesses/workspace-launch.js';
+import { buildHarnessCliCommand, buildHarnessContinueCommand, launchWorkspaceTerminal, SUPPORTED_ASSISTANTS } from './harnesses/terminal-launch.js';
+import { resolveInstalledAgent, withCleanPathEnv } from './harnesses/cliAvailability.js';
+import { openInEditor } from './harnesses/open-editor.js';
 import {
   canOpenCodexSessionInWorkspace,
   canTransferClaudeSessionInWorkspace,
@@ -124,9 +124,9 @@ import {
   isResumableSession,
   getSessionTranscript,
   SESSION_SOURCES,
-} from './utils/session-finder.js';
+} from './core/session-finder.js';
 import { isClaudeCliUsableForDesktopTransfer } from './agent/claude-desktop-availability.js';
-import { isValidSessionId, isValidSessionUuid } from './agent/session.js';
+import { isValidSessionId, isValidSessionUuid } from './harnesses/session.js';
 import { getRepoStatus, getWorkspaceRepoPaths } from './utils/multi-git.js';
 import { syncWorkspace } from './core/sync.js';
 import { commitWorkspace, pushWorkspace } from './core/commit.js';
@@ -175,7 +175,7 @@ import {
   readPm2List,
   type Pm2Process,
 } from './orchestration/index.js';
-import { checkForUpdates, getToolsStatus } from './utils/update-check.js';
+import { checkForUpdates, getToolsStatus } from './core/update-check.js';
 import { getCurrentVersion } from './utils/version.js';
 import { installDesktop } from './commands/desktop.js';
 import { getWorkflowTemplates, saveWorkflowTemplate, deleteWorkflowTemplate } from './utils/workflows.js';
@@ -194,8 +194,8 @@ import {
   listInstalledSkillIds,
   SkillImportError,
   WorkspaceResourceRevisionError,
-} from './utils/skills-catalog.js';
-import { listQuarantinedHarnessSkills, quarantineHarnessSkill, restoreHarnessSkill } from './utils/harness-skill-quarantine.js';
+} from './resources/skills-catalog.js';
+import { listQuarantinedHarnessSkills, quarantineHarnessSkill, restoreHarnessSkill } from './resources/harness-skill-quarantine.js';
 import { revealFolder } from './utils/reveal-folder.js';
 import {
   deleteAgent,
@@ -2840,7 +2840,7 @@ app.put('/api/workspace/:id/knowledge', async (c) => {
 
     const feature = await loadFeatureConfig(workspacePath);
     const featureId = feature?.id ?? path.basename(workspacePath);
-    const { PRIMARY_KNOWLEDGE_FILE, LEGACY_KNOWLEDGE_FILE } = await import('./core/constants.js');
+    const { PRIMARY_KNOWLEDGE_FILE, LEGACY_KNOWLEDGE_FILE } = await import('./utils/constants.js');
     const { workspaceFileExists } = await import('./core/storage.js');
     const filename = (await workspaceFileExists(workspacePath, featureId, PRIMARY_KNOWLEDGE_FILE))
       ? PRIMARY_KNOWLEDGE_FILE
@@ -3998,7 +3998,7 @@ app.get('/api/skills', async (c) => {
       wsPath = (await resolveExactWorkspaceById(config.workspacesDir, wsParam)) || undefined;
       if (!wsPath) return c.json({ error: 'Workspace not found.' }, 404);
     }
-    const diagnostics: import('./utils/skills-catalog.js').SkillDiagnostic[] = [];
+    const diagnostics: import('./resources/skills-catalog.js').SkillDiagnostic[] = [];
     const skills = await getAllSkills(wsPath, diagnostics);
     return c.json({ skills, diagnostics });
   } catch (error) {

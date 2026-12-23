@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import { constants } from 'node:fs';
 import * as path from 'node:path';
-import { assertFileHandleMatchesPath, assertNoLinkedPathComponents, atomicWriteFile, readFileHandleAtMost } from '../resources/fs-safety.js';
+import { assertFileHandleMatchesPath, assertNoLinkedPathComponents, atomicWriteFile, readFileHandleAtMost } from '../utils/fs-safety.js';
 import {
   MARKDOWN_HEAD_MAX_BYTES,
   artifactPathKey,
@@ -16,7 +16,7 @@ import {
   type RepoScopePath,
   type ResolvedArtifactAuthorship,
 } from './artifact-authors.js';
-import { acquireLock, createMutationQueue } from './locks.js';
+import { acquireLock, createMutationQueue } from '../utils/locks.js';
 import { WorkspaceMovedError, readSwitch } from './workspace-db-switch.js';
 
 const textExtensions = new Set(['.md', '.markdown', '.mdx', '.txt', '.rst', '.adoc', '.csv', '.tsv', '.log', '.mmd']);

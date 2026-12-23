@@ -1,5 +1,5 @@
 /**
- * @module utils/open-editor
+ * @module harnesses/open-editor
  * Launches an editor at a workspace, handling two Windows-specific pitfalls:
  * - `shell: true` (required because `code`/`cursor` are `.cmd` shims) does not
  *   escape arguments, so a path containing spaces must be quoted.
