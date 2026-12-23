@@ -341,7 +341,93 @@ const RULES = {
       }
     },
   },
+  R7: {
+    title: 'A long chat sends as little as a short one',
+    expected: 'one more character in a reply sends under 2 KB with 10, 100 and 1,000 messages',
+    async run(ctx) {
+      // How the page itself asks for a chat decides what it gets, so take that from the real page.
+      const page = await ctx.context.newPage();
+      let accept;
+      try {
+        const asked = page.waitForRequest((r) => /\/api\/workspace\/[^/]+\/conversation$/.test(new URL(r.url()).pathname), { timeout: 20_000 });
+        await openOverview(ctx, page);
+        await openWorkspace(ctx, page, WS[0], 'chat');
+        accept = (await asked).headers().accept;
+      } finally {
+        await page.close();
+      }
+      const observed = { accept };
+      for (const messages of [10, 100, 1_000]) observed[`${messages} messages`] = await bytesForOneCharacter(messages, accept);
+      const sent = Object.entries(observed).filter(([name]) => name !== 'accept').map(([, bytes]) => bytes);
+      return { verdict: sent.every((bytes) => bytes < 2_048) ? 'pass' : 'fail', observed };
+    },
+  },
+
+  R8: {
+    title: 'The menu loads no chat history',
+    expected: 'only the open workspace\'s chat is read whole while the menu shows the state of the others',
+    async run(ctx) {
+      const page = await ctx.context.newPage();
+      try {
+        await openOverview(ctx, page);
+        await openWorkspace(ctx, page, WS[0], 'chat');
+        await sleep(2_000);
+        await ctx.backend.counters(true);
+        await sleep(25_000); // one round of the menu's 20 s checks
+        const c = await ctx.backend.counters();
+        const whole = Object.entries(c.requests)
+          .filter(([request]) => /\/conversation(\?|$)/.test(request) && !request.includes(`/${WS[0]}/`)).map(([request, r]) => `${request} ×${r.count}`);
+        const summaries = requestsMatching(c, /\/conversation\/summary(\?|$)/);
+        return {
+          verdict: whole.length ? 'fail' : summaries ? 'pass' : 'inconclusive',
+          observed: { summaries, wholeChats: whole },
+        };
+      } finally {
+        await page.close();
+      }
+    },
+  },
 };
+
+/** What the server sends a page that shows a chat of this length when its last reply gets one more character. */
+async function bytesForOneCharacter(messages, accept) {
+  const { Hono } = await import('hono');
+  const { registerConversationRoutes } = await import('../dist/http/conversation-routes.js');
+  const chat = {
+    id: 'room', agent: 'claude', agentName: 'Claude', status: 'working', commands: null, model: null, memoryTokens: null,
+    entries: Array.from({ length: messages }, (_, n) => ({ kind: n % 2 ? 'agent' : 'user', text: `Message ${n} ${'words '.repeat(150)}` })),
+  };
+  let publish;
+  const app = new Hono();
+  registerConversationRoutes(app, async () => '/chat', {
+    get: () => chat, subscribe: (_cwd, listener) => { publish = listener; return () => {}; },
+  }, { validate: () => true });
+  const response = await app.request('/api/workspace/any/conversation', { headers: { accept, 'sec-fetch-site': 'same-origin' } });
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = '';
+  const next = async () => {
+    for (;;) {
+      const end = buffer.indexOf('\n\n');
+      if (end >= 0) {
+        const event = buffer.slice(0, end);
+        buffer = buffer.slice(end + 2);
+        if (event.startsWith('data: ')) return Buffer.byteLength(event);
+        continue;
+      }
+      const { value, done } = await reader.read();
+      if (done) throw new Error('The chat stream ended.');
+      buffer += value;
+    }
+  };
+  try {
+    await next(); // the whole chat, once
+    chat.entries.at(-1).text += 'x';
+    publish();
+    return await next();
+  } finally {
+    await reader.cancel();
+  }
+}
 
 // ─── Runner ──────────────────────────────────────────────────────────────────
 
