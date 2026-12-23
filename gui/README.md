@@ -44,6 +44,22 @@ Production assets are output to `gui/dist/` and served by the ContextSpace backe
 # Lint the codebase
 npm run lint
 
+# Draw single screens in a browser and use them (run this in the repository's root)
+npm run test:screens
+
 # Run Playwright end-to-end tests
 npm run test:e2e
 ```
+
+Pick the cheapest test that can show the fault:
+
+| Test | Good for | Time for one |
+|---|---|---|
+| Unit test, `*.test.ts` | Working something out, without a screen | a few ms |
+| Screen test, `*.screen.test.tsx` beside the component | What one screen shows and does: words, clicks, keys, sizes, a request that fails | about 0.2 s |
+| Browser test, `e2e/*.spec.ts` | One journey through the whole app: going from page to page, loading again, two parts together | 1.5 s and more |
+
+A screen test draws the component in a real browser, without starting the app. `src/test-support/screen.tsx` answers its
+requests as for a workspace in which nothing has happened yet; a test gives the answers it cares about, and fails with a
+list when it forgot one. `src/features/board/stepTicking.screen.test.tsx` is a good one to copy. The app moves less in
+these tests (`prefers-reduced-motion`), so check a movement itself in a browser test.

@@ -4,6 +4,7 @@
   "workflows": [
     ".github/workflows/ci.yml",
     ".github/workflows/browser-windows.yml",
+    ".github/workflows/mac.yml",
     ".github/workflows/desktop.yml",
     ".github/workflows/security.yml"
   ],
