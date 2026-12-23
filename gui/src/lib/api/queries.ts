@@ -25,6 +25,7 @@ import type {
   Feature,
   ContextSpaceConfig,
   DomainPack,
+  ResolvedCategoryRules,
   OrchestrationDetection,
   Project,
   RepoInfo,
@@ -131,6 +132,15 @@ export function useDomainPacks() {
       const res = await apiFetch<{ domainPacks: DomainPack[] }>('/api/enterprise/domain-packs', { signal });
       return res?.domainPacks ?? [];
     },
+  });
+}
+
+/** The rules a workspace follows: its organization's, and those of the categories assigned to it. */
+export function useWorkspaceDomainRules(wsId: string) {
+  return useQuery({
+    queryKey: ['workspace-domain-packs', wsId],
+    queryFn: ({ signal }) => apiFetch<ResolvedCategoryRules>(`/api/workspace/${encodeURIComponent(wsId)}/domain-packs`, { signal }),
+    retry: false,
   });
 }
 
