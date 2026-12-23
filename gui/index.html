@@ -4,6 +4,9 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- Changes nothing about links. The router looks for this element each time it draws one, and searched the whole page
+         when there was none: 0.4 ms for every link with a long chat open. -->
+    <base target="_self" />
     <title>ContextSpace Dashboard</title>
     <!-- Fonts are self-hosted (fontsource) via the bundle; no CDN. -->
     <script>

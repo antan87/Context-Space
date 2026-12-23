@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type FormEvent } from 'react';
+import { Fragment, useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type FormEvent } from 'react';
 import { ArrowDown, ArrowRight, ArrowUp, BookOpen, Clock, Columns2, Ellipsis, ListOrdered, MessagesSquare, Square, Terminal } from 'lucide-react';
 
 import { parseMentionTargets } from '../../../../src/agent/conversation-mentions.js';
@@ -16,10 +16,10 @@ import {
   type RoomParticipantSnapshot,
   type RoomTurnMode,
 } from '../../../../src/agent/conversation-types.js';
-import { ChatMarkdown, type MarkdownDocumentLinks } from '../../components/ChatMarkdown.js';
+import type { MarkdownDocumentLinks } from '../../components/ChatMarkdown.js';
 import { DraftRecovery } from '../../components/DraftRecovery.js';
 import {
-  Button, Card, Composer, IconButton, Menu, MenuItem, MenuPopup, MenuTrigger,
+  Button, Composer, IconButton, Menu, MenuItem, MenuPopup, MenuTrigger,
   Popover, PopoverPopup, PopoverTrigger, Select, SelectItem, SelectPopup, SelectTrigger, SelectValue,
   needsSurface,
 } from '../../design/index.js';
@@ -35,8 +35,8 @@ import { toPromptText } from '../terminal/promptFill.js';
 import { useOpenFileReference } from '../workspace-shell/useOpenFileReference.js';
 import { AgentPills } from './AgentPills.js';
 import { AgentSign } from './AgentSign.js';
-import { agentLook, canChooseMode, chosenMode, modeLabel } from './agentLook.js';
-import { MessageHandoffIcons, PendingHopsBar } from './AgentMessageHandoffs.js';
+import { canChooseMode, chosenMode, modeLabel } from './agentLook.js';
+import { PendingHopsBar } from './AgentMessageHandoffs.js';
 import { closeCodeWindow, invalidateReferenceIntent, isCodeWindowOpen, pullRequestRequests, type PullRequestOpenRequest } from '../workspace-shell/openRequests.js';
 import { isArchivedWorkspace } from '../../app/workspaceList.js';
 import { browserPath, goToWorkspace, parseWorkspacePath } from './chatRoute.js';
@@ -48,6 +48,7 @@ import {
   type WorkspacePullRequestLink,
 } from '../pulls/pullRequestLinks.js';
 import { ChatPullRequestCard } from '../pulls/ChatPullRequestCard.js';
+import { PullRequestCardsActive } from '../pulls/pullRequestCardsActive.js';
 import { PullRequestSuggestions } from '../pulls/PullRequestSuggestions.js';
 import { ConversationPermissionCard } from './ConversationPermissionCard.js';
 import { ModeOption } from './ModeOption.js';
@@ -72,6 +73,9 @@ import { LimitResume } from './LimitResume.js';
 import { QueuedMessages } from './QueuedMessages.js';
 import { groupWork } from './chatWork.js';
 import { useNewestFirst } from './useNewestFirst.js';
+import { ChatMessage } from './ChatMessage.js';
+import { messageHandoff } from './messageHandoff.js';
+import { useSteadyCallback } from '../../lib/useSteadyCallback.js';
 import { WorkRun } from './WorkRun.js';
 import { AgentWorking } from './AgentWorking.js';
 
@@ -164,7 +168,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
   const prList = usePullRequests(workspace.branchName, active);
   const workspacePrs = useMemo(() => prList.data?.pullRequests ?? [], [prList.data?.pullRequests]);
   const openPr = useMemo(() => (archived ? null : (workspacePrs.find((p) => p.state === 'OPEN') ?? null)), [archived, workspacePrs]);
-  const openPullRequest = useCallback((target: PullRequestOpenRequest) => {
+  const openPullRequest = useSteadyCallback((target: PullRequestOpenRequest) => {
     // A file still being located would open over the PR view when it answers: this newer request wins.
     invalidateReferenceIntent();
     pullRequestRequests.open(workspace.branchName, target);
@@ -173,7 +177,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
     if (here?.workspace !== workspace.branchName || here.section !== 'pulls') {
       goToWorkspace(navigate, workspace.branchName, 'pulls');
     }
-  }, [navigate, workspace.branchName]);
+  });
   const [askedChipsByConv, setAskedChipsByConv] = useState<Record<string, ReadonlySet<string>>>({});
   const { snapshot, connection } = view;
   const { canSend, canStop, ended } = conversationAvailability(view);
@@ -527,12 +531,13 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
   }, [convKey]);
 
   // Files and pictures in a reply: the agent names them by path, from the workspace folder.
+  const openMessageFile = useSteadyCallback((path: string, line?: number) => { void openFile({ path, line }); });
   const fileLinks = useMemo<MarkdownDocumentLinks>(() => ({
     workspaceRoot: workspace.workspacePath,
     resolveReferences: true,
     fileUrl: (file) => documentFileUrl(workspace.branchName, file),
-    onOpenFile: (file, line) => { void openFile({ path: file, line }); },
-  }), [workspace.workspacePath, workspace.branchName, openFile]);
+    onOpenFile: openMessageFile,
+  }), [workspace.workspacePath, workspace.branchName, openMessageFile]);
   const chatItems = useMemo(() => groupWork(snapshot?.entries ?? []), [snapshot?.entries]);
   const drawFrom = useNewestFirst(messages, snapshot?.id ?? null, chatItems.length, active);
   const filesMade = useMemo(() => madeFiles(snapshot?.entries ?? [], workspace.workspacePath), [snapshot?.entries, workspace.workspacePath]);
@@ -555,14 +560,13 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
             key={link.url}
             workspaceId={workspace.branchName}
             link={link}
-            active={active}
             canMerge={!archived}
             onShow={openPullRequest}
           />
         ))}
       </>
     );
-  }, [workspacePrs, workspace.branchName, active, archived, openPullRequest]);
+  }, [workspacePrs, workspace.branchName, archived, openPullRequest]);
 
   /**
    * A message the ended conversation never sent goes back to the message box, after what is there.
@@ -863,6 +867,15 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
       }
     });
   }
+
+  const prefillReview = useSteadyCallback((peerId: string, peerAlias: string, author: string) => {
+    setTargetAll(false);
+    if (peerId !== focusedParticipantId) focusParticipant(peerId);
+    fillPrompt(`@${peerAlias} Review ${author}'s response above.`);
+  });
+  const dismissAgent = useSteadyCallback((participantId: string) => { void act({ action: 'remove', participantId }); });
+  // Every message has these buttons, so what is on the way to the person is drawn before they are.
+  const handoffDisabled = useDeferredValue(participants.length > 1 && (connection !== 'open' || pending));
 
   function handleJoin(options: JoinOptions) {
     return act({ action: 'join', ...options }, (result) => {
@@ -1223,6 +1236,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                   onOpenTrace={(sessionId) => setOpenSubagentState({ id: snapshotId, sessionId })}
                 />
               )}
+              <PullRequestCardsActive value={active}>
               {snapshot && chatItems.slice(drawFrom).map((item) => {
                 const startIndex = item.index;
                 const endIndex = item.type === 'work' ? item.index + item.steps.length - 1 : item.index;
@@ -1316,77 +1330,17 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                     </Fragment>
                   );
                 }
-                const isMultiAgentReply = entry.kind === 'agent' && isMultiAgentChat;
-                const stripe = isMultiAgentReply ? agentLook(ownerAgent).stripe : null;
-                const ownerModelLabel = meta?.authorModelLabel ?? null;
-                const articleContent = (
-                  <>
-                    {entry.kind === 'user' ? (
-                      <p className="mb-1 flex flex-wrap items-center gap-1.5 text-xs font-semibold">
-                        <span>You</span>
-                        {meta?.targetLabel && (
-                          <span className="font-normal text-muted-foreground">
-                            → {meta.targetLabel}{meta.turnModeLabel && meta.turnModeLabel !== 'single' ? ` · ${meta.turnModeLabel}` : ''}
-                          </span>
-                        )}
-                      </p>
-                    ) : (
-                      <div className={isMultiAgentReply ? 'mb-2 flex items-center gap-2 border-b border-border/60 pb-1.5 text-xs' : 'mb-1 flex items-center gap-1.5 text-xs'}>
-                        <p className={isMultiAgentReply ? 'flex min-w-0 items-center gap-2 font-semibold text-foreground' : 'flex min-w-0 items-center gap-1.5 font-semibold'}>
-                          <AgentSign agent={ownerAgent} size={isMultiAgentReply ? 'md' : 'sm'} />
-                          <span className="truncate">{ownerLabel}</span>
-                        </p>
-                        {isMultiAgentReply && ownerModelLabel && !ownerLeft && (
-                          <span className="truncate font-normal text-muted-foreground">{ownerModelLabel}</span>
-                        )}
-                        {meta?.turnModeLabel === 'agent-to-agent' && meta.targetLabel && (
-                          <span className="text-muted-foreground">→ {meta.targetLabel}</span>
-                        )}
-                        {ownerLeft && <span className="text-muted-foreground">· Left chat</span>}
-                        {!ownerLeft && (
-                          <MessageHandoffIcons
-                            authorParticipantId={meta?.participantId}
-                            authorLabel={ownerLabel}
-                            participants={participants}
-                            primaryParticipantId={participants[0]?.id ?? null}
-                            disabled={connection !== 'open' || pending}
-                            onPrefillReview={(peerId, peerAlias, author) => {
-                              setTargetAll(false);
-                              if (peerId !== focusedParticipantId) focusParticipant(peerId);
-                              fillPrompt(`@${peerAlias} Review ${author}'s response above.`);
-                            }}
-                            onDismiss={(participantId) => void act({ action: 'remove', participantId })}
-                          />
-                        )}
-                      </div>
-                    )}
-                    {entry.kind === 'agent'
-                      ? <ChatMarkdown content={entry.text} links={fileLinks} onCard localPictures renderAfterParagraph={renderPrCards} />
-                      : entry.text.trim() && <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{entry.text}</p>}
-                    {entry.files && <MessageFiles workspaceId={workspace.branchName} files={entry.files} />}
-                  </>
-                );
                 return (
                   <Fragment key={index}>
-                    {stripe ? (
-                      <Card
-                        render={<article aria-label={ownerLabel} />}
-                        className={`group rounded-card border-l-3 ${stripe} px-3.5 py-2.5 shadow-none ${isNew(index) ? 'motion-safe:animate-rise' : ''}`}
-                      >
-                        {articleContent}
-                      </Card>
-                    ) : (
-                      <article aria-label={entry.kind === 'user' ? 'You' : ownerLabel}
-                        className={`group ${entry.kind === 'user'
-                          ? 'rounded-card rounded-br-sm bg-primary/[0.07] px-3 py-2 ring-1 ring-primary/10 dark:bg-primary/[0.14] dark:ring-primary/20'
-                          : 'px-1'} ${isNew(index) ? 'motion-safe:animate-rise' : ''}`}>
-                        {articleContent}
-                      </article>
-                    )}
+                    <ChatMessage kind={entry.kind} text={entry.text} files={entry.files} workspaceId={workspace.branchName}
+                      agent={ownerAgent} label={ownerLabel} modelLabel={meta?.authorModelLabel} targetLabel={meta?.targetLabel} turnMode={meta?.turnModeLabel}
+                      left={ownerLeft} several={isMultiAgentChat} arrive={isNew(index)} links={fileLinks} renderAfterParagraph={renderPrCards}
+                      {...messageHandoff(meta?.participantId, participants)} disabled={handoffDisabled} onPrefillReview={prefillReview} onDismiss={dismissAgent} />
                     {helperNode}
                   </Fragment>
                 );
               })}
+              </PullRequestCardsActive>
               {isEmptyParticipants && (
                 <div className="space-y-2 py-6 text-center">
                   <p role="status" className="text-sm text-muted-foreground">No agents in this room. Bring one in to keep going.</p>

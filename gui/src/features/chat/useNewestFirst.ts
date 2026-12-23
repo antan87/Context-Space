@@ -2,8 +2,18 @@ import { startTransition, useEffect, useLayoutEffect, useRef, useState, type Ref
 
 /** What a chat opens with: more than a screen, also when every message is one line. */
 const FIRST_DRAWN = 30;
-/** How many earlier ones follow at a time: few enough that a key press or a scroll never waits for them. */
-const NEXT_DRAWN = 100;
+/** How many earlier ones follow at a time: few enough that a key press, a scroll or a switch to another workspace never waits for them. */
+const NEXT_DRAWN = 25;
+
+/** When the page has nothing else to do, and otherwise within half a second. Safari cannot tell. */
+function whenIdle(run: () => void): () => void {
+  if (!window.requestIdleCallback) {
+    const timer = setTimeout(run, 50);
+    return () => clearTimeout(timer);
+  }
+  const request = window.requestIdleCallback(run, { timeout: 500 });
+  return () => window.cancelIdleCallback(request);
+}
 
 /**
  * Lets a long chat open at its newest messages at once. Answers from which item to draw; the ones before it follow by
@@ -19,10 +29,9 @@ export function useNewestFirst(list: RefObject<HTMLElement | null>, chat: string
   useEffect(() => {
     if (!active || from === 0) return;
     // After the browser has shown what is there. As a transition, so that anything the person does goes first.
-    const timer = setTimeout(() => startTransition(() => {
+    return whenIdle(() => startTransition(() => {
       setDrawn((now) => (now.chat === chat ? { chat, from: Math.max(0, from - NEXT_DRAWN) } : now));
     }));
-    return () => clearTimeout(timer);
   }, [active, chat, from]);
 
   const before = useRef<{ chat: string | null; from: number; first: Element | null }>({ chat, from, first: null });
