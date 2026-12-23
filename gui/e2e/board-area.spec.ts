@@ -311,6 +311,7 @@ test.describe('Board cards', () => {
   });
 
   test('highlights what an AI made or changed in the last minute, and nothing else, and does not animate for those who ask for less motion', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
     await routeBoard(page);
     await routeCards(page, boardFile({ cards: [
       boardNote(1, { title: 'Just made by claude', at: minutesAgo(0), updatedAt: minutesAgo(0) }),
