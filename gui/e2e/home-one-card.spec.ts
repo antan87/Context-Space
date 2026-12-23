@@ -503,7 +503,8 @@ test.describe('Older unshown workspaces with changes (> 6 workspaces)', () => {
     const grid = page.getByRole('region', { name: 'Workspaces', exact: true });
     await expect(grid.getByRole('article')).toHaveCount(6);
     await expect(grid.getByRole('article').first().getByRole('link', { name: /4 files to review/ })).toBeVisible();
-    await expect(page.getByRole('status')).toContainText('Checking 24 of 33 workspaces');
+    // The cards have a status of their own while their plan loads
+    await expect(page.getByRole('status').filter({ hasText: 'Checking 24 of 33 workspaces' })).toBeVisible();
 
     releaseSecondPage();
     const older = page.getByRole('region', { name: /Older workspace.*with files to review/i });

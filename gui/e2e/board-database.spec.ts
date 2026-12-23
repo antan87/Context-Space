@@ -413,7 +413,10 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
     });
     expect(response.status).toBe(200);
     await openBoard(page, id, root);
-    await page.route(`**/api/workspace/${id}/board/history`, (route) => route.fulfill({ json: snapshot }), { times: 1 });
+    // The window keeps the older list until the first refusal, however often it reads it before that.
+    let refused = false;
+    await page.route(`**/api/workspace/${id}/board/history`, (route) => refused ? route.fallback() : route.fulfill({ json: snapshot }));
+    await page.route(`**/api/workspace/${id}/board/history/undo`, (route) => { refused = true; return route.fallback(); }, { times: 1 });
     const history = page.getByRole('dialog', { name: 'Board history' });
     const undoButton = (entry: { revision: number; summary: string }) =>
       history.getByRole('button', { name: `Undo r${entry.revision} · ${entry.summary}`, exact: true });

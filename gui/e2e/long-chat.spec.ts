@@ -58,3 +58,56 @@ test('only the message that got new words is formatted again', async ({ page }) 
   await expect(page.getByRole('article', { name: 'You' }).last()).toContainText('One more thing');
   expect(await formattedAgain(false)).toEqual([9]);
 });
+
+test('a long chat opens at its newest messages, and the earlier ones follow without moving what you read', async ({ page }) => {
+  await page.addInitScript(() => {
+    const chat = {
+      id: 'room', agent: 'claude', agentName: 'Claude', status: 'ready', commands: null, model: null, memoryTokens: null,
+      entries: Array.from({ length: 300 }, (_, n) => (n % 2 ? { kind: 'agent', text: `Reply ${n}` } : { kind: 'user', text: `Question ${n}` })),
+    };
+    const originalFetch = window.fetch.bind(window);
+    window.fetch = (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (new URL(url, location.href).pathname !== '/api/workspace/alpha/conversation' || (init?.method ?? 'GET') !== 'GET') return originalFetch(input, init);
+      return Promise.resolve(new Response(new ReadableStream({
+        start: (controller) => controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(chat)}\n\n`)),
+      }), { headers: { 'Content-Type': 'text/event-stream' } }));
+    };
+    // Each step waits a little longer, so the test can look between two of them.
+    const timer = window.setTimeout.bind(window);
+    window.setTimeout = ((run: TimerHandler, ms = 0, ...rest: unknown[]) => timer(run, ms || 150, ...rest)) as typeof window.setTimeout;
+  });
+  /** Opens the chat, perhaps goes to the top of what is drawn, and says what is in view then and when all is drawn. */
+  const open = (toTop: boolean) => page.evaluate(async (toTop) => {
+    const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+    const drawn = () => [...document.querySelectorAll<HTMLElement>('[aria-label="Conversation"] article')];
+    while (!drawn().length) await frame();
+    const list = drawn()[0].closest<HTMLElement>('.overflow-y-auto')!;
+    await frame();
+    if (toTop) list.scrollTop = 0;
+    await frame();
+    const first = drawn();
+    const inView = first.find((article) => article.getBoundingClientRect().top >= list.getBoundingClientRect().top)!;
+    const seen = () => ({ text: inView.textContent, top: inView.getBoundingClientRect().top, listTop: list.getBoundingClientRect().top, toEnd: Math.round(list.scrollHeight - list.clientHeight - list.scrollTop) });
+    const atFirst = { ...seen(), count: first.length, newest: first.at(-1)!.textContent };
+    while (drawn().length < 300) await frame();
+    await frame();
+    return { atFirst, later: seen(), oldest: drawn()[0].textContent };
+  }, toTop);
+
+  await page.goto('/#/workspaces/alpha/chat');
+  const atEnd = await open(false);
+  expect(atEnd.atFirst.count).toBeLessThan(300);
+  expect(atEnd.atFirst.newest).toContain('Reply 299');
+  expect(atEnd.oldest).toContain('Question 0');
+  // One step adds thousands of pixels. A few are not a move: the bar above the chat may still get its full height.
+  expect(atEnd.atFirst.toEnd).toBeLessThan(10);
+  expect(Math.abs(atEnd.later.top - atEnd.atFirst.top)).toBeLessThan(10);
+  expect(atEnd.later.toEnd).toBeLessThanOrEqual(1);
+
+  // Also at the top of what is drawn so far, where the browser itself would show what is added
+  await page.reload();
+  const atTop = await open(true);
+  expect(atTop.atFirst.count).toBeLessThan(300);
+  expect(Math.abs((atTop.later.top - atTop.later.listTop) - (atTop.atFirst.top - atTop.atFirst.listTop))).toBeLessThan(10);
+});

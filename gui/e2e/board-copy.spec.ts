@@ -130,6 +130,8 @@ async function routeCopyBoard(page: Page, layout: 'side' | 'default' = 'side') {
 }
 
 async function dragSelectLocatorText(page: Page, target: Locator): Promise<string> {
+  // The text is dragged from where it was measured, so it must have stopped moving: the Board slides to what was pressed.
+  await viewAtRest(page);
   const span = await target.evaluate((el) => {
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
     const rects: DOMRect[] = [];
@@ -166,7 +168,9 @@ async function readClipboardPngSize(page: Page): Promise<{ width: number; height
     const items = await navigator.clipboard.read();
     for (const item of items) {
       if (item.types.includes('image/png')) {
-        const blob = await item.getType('image/png');
+        // Another browser on this computer can change the clipboard between the two reads: the caller asks again then.
+        const blob = await item.getType('image/png').catch(() => null);
+        if (!blob) return null;
         const bitmap = await createImageBitmap(blob);
         const dims = { width: bitmap.width, height: bitmap.height };
         bitmap.close();
