@@ -3,7 +3,7 @@ import { execa } from 'execa';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { clearGitStateCache, gitStateFingerprint, reuseWhileGitStateIs } from './git-state.js';
+import { askGitState, clearGitStateCache, gitStateFingerprint, reuseWhileGitStateIs } from './git-state.js';
 
 let dir: string;
 let repo: string;
@@ -90,5 +90,58 @@ describe('reuseWhileGitStateIs', () => {
     await reuseWhileGitStateIs(dir, 'k', null, async () => ++computed);
     await reuseWhileGitStateIs(dir, 'k', null, async () => ++computed);
     expect(computed).toBe(2);
+  });
+
+  it('answers readers that ask at the same moment with one computation', async () => {
+    const fingerprint = await gitStateFingerprint(repo);
+    let computed = 0;
+    const slow = async () => { await tick(); return ++computed; };
+    const read = (key: string, state = fingerprint) => reuseWhileGitStateIs(repo, key, state, slow);
+    expect(await Promise.all([read('a'), read('a'), read('a')])).toEqual([1, 1, 1]);
+    // Another question, or the same one after the repository changed, does not wait for that answer.
+    await Promise.all([read('b'), read('b', `${fingerprint}|moved`)]);
+    expect(computed).toBe(3);
+  });
+
+  it('does not keep an answer that failed or was turned down', async () => {
+    const fingerprint = await gitStateFingerprint(repo);
+    const failing = () => reuseWhileGitStateIs(repo, 'k', fingerprint, async () => { throw new Error('git took too long'); });
+    expect((await Promise.allSettled([failing(), failing()])).map((result) => result.status)).toEqual(['rejected', 'rejected']);
+    expect(await reuseWhileGitStateIs(repo, 'k', fingerprint, async () => 'half', (value) => value !== 'half')).toBe('half');
+    expect(await reuseWhileGitStateIs(repo, 'k', fingerprint, async () => 'whole')).toBe('whole');
+  });
+});
+
+describe('askGitState', () => {
+  const ask = async (...args: string[]) => askGitState(repo, args, await gitStateFingerprint(repo));
+
+  it('sees a branch, a remote and a setting as soon as they change', async () => {
+    expect(await ask('symbolic-ref', '--short', '-q', 'HEAD')).toEqual({ ok: true, stdout: 'main' });
+    expect(await ask('remote')).toEqual({ ok: true, stdout: '' });
+    expect(await ask('config', '--get', 'remote.origin.url')).toMatchObject({ ok: false, code: 1, quiet: true });
+    await tick();
+    await git(repo, 'remote', 'add', 'origin', 'https://example.com/repo.git');
+    await git(repo, 'checkout', '-q', '-b', 'feature/x');
+    expect(await ask('symbolic-ref', '--short', '-q', 'HEAD')).toEqual({ ok: true, stdout: 'feature/x' });
+    expect(await ask('remote')).toEqual({ ok: true, stdout: 'origin' });
+    expect(await ask('config', '--get', 'remote.origin.url')).toEqual({ ok: true, stdout: 'https://example.com/repo.git' });
+  });
+
+  it('starts no git for an answer it has, also when the answer is that there is none', async () => {
+    await ask('remote');
+    await ask('config', '--get', 'remote.origin.url');
+    const trace = path.join(dir, 'trace.log');
+    const started = async () => (await fs.readFile(trace, 'utf8').catch(() => '')).match(/built-in: git \S+/g) ?? [];
+    process.env.GIT_TRACE = trace;
+    try {
+      await ask('remote');
+      await ask('config', '--get', 'remote.origin.url');
+      expect(await started()).toEqual([]);
+      // A command git refuses is not an answer: it is asked again.
+      for (let n = 0; n < 2; n++) expect(await ask('rev-parse', '--verify', 'no-such-ref')).toMatchObject({ ok: false, quiet: false });
+      expect(await started()).toEqual(['built-in: git rev-parse', 'built-in: git rev-parse']);
+    } finally {
+      delete process.env.GIT_TRACE;
+    }
   });
 });

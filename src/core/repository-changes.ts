@@ -4,6 +4,7 @@ import { inspectListedRepositoryFiles, UNTRACKED_COUNT_LIMIT } from './listed-fi
 import * as path from 'node:path';
 import { execa } from 'execa';
 import { isPythonBytecode } from '../utils/build-artifacts.js';
+import { readWorktreeStatus } from '../utils/worktree-status.js';
 
 export interface ChangedFile {
   file: string;
@@ -56,10 +57,9 @@ export async function listRepositoryChanges(repoPath: string, includeAll = false
 }
 
 export async function listRepositoryChangesWithFingerprint(repoPath: string, includeAll = false): Promise<RepositoryListing> {
-  // --no-optional-locks: a poller must not rewrite the index (that would change
-  // the signature below) or take index.lock while the user runs git.
-  const { stdout } = await execa('git', ['--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all'], { cwd: repoPath, stripFinalNewline: false });
-  const files = parseGitStatus(stdout).filter((file) => file.rawStatus !== '??' || !isPythonBytecode(file.file));
+  // readOnly: a poller must not rewrite the index (that would change the
+  // signature below) or take index.lock while the user runs git.
+  const files = parseGitStatus(await readWorktreeStatus(repoPath, { readOnly: true })).filter((file) => file.rawStatus !== '??' || !isPythonBytecode(file.file));
   const byPath = new Map(files.map(file => [file.file, file]));
   for (const inspected of await inspectListedRepositoryFiles(repoPath, files.map(file => file.file), 'metadata')) {
     const file = byPath.get(inspected.file);
