@@ -13,7 +13,7 @@
  *    holds none of the app's data, cookies or storage and cannot reach into the app's page; and
  *  - the server: it refuses a state-changing request from such a frame (its `Origin` is "null") and every
  *    /api request the browser marks cross-site that names no app origin, and gives it no CORS allowance
- *    to read an answer (src/server.ts, and the tests in src/server.test.ts).
+ *    to read an answer (src/http/guards.ts, and the tests in src/server.test.ts).
  * The CSP is kept for what it does well, in the locked mode above all (which no UI reaches now): it keeps a page with no script from
  * loading anything but presentational resources.
  *

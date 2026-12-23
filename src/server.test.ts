@@ -7,7 +7,9 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import { execa } from 'execa';
-import { app, archiveRefusedAction, canOfferClaudeDesktopTransfer } from './server.js';
+import { archiveRefusedAction } from './http/guards.js';
+import { canOfferClaudeDesktopTransfer } from './http/session-routes.js';
+import { app } from './server.js';
 import * as archive from './workspaces/archive.js';
 import * as workspace from './core/workspace.js';
 import * as workspaceMaker from './workspaces/create.js';

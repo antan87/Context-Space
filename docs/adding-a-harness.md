@@ -95,5 +95,5 @@ These still name harnesses directly. Check them when the new tool should appear 
 - `src/resources/materializer.ts`: Codex custom agents (`.codex/agents`) are Codex-only.
 - `src/core/session-finder.ts`: the legacy session readers and how a session's tool is told apart.
 - `src/analyzers/detect-existing.ts`: existing instruction files found in a repo.
-- `src/harnesses/workspace-launch.ts`, `src/server.ts` (update commands, desktop transfer checks), `src/core/update-check.ts`, `src/core/perf-counters.ts`, `src/agent/`: desktop apps, updates, usage accounting and the in-app agent providers.
+- `src/harnesses/workspace-launch.ts`, `src/http/update-routes.ts` (update commands), `src/http/session-routes.ts` (desktop transfer checks), `src/core/update-check.ts`, `src/core/perf-counters.ts`, `src/agent/`: desktop apps, updates, usage accounting and the in-app agent providers.
 - GUI: per-tool pickers and labels in `SessionHistory.tsx`, `TranscriptDialog.tsx`, `SettingsPage.tsx`, `WorkspaceLauncher.tsx`, `WorkspaceWorkroomTab.tsx`, `toolPrefs.ts`, `progressView.ts`, `ExternalDiffLauncher.ts`, and the `AIAssistant` union in `gui/src/types.ts`.
