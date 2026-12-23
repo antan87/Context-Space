@@ -1,5 +1,5 @@
 {
-  "status": "accepted 2026-09-29 (owner asked to proceed with the fixes); derived from docs/performance/baseline-2026-09-28.md",
+  "status": "M and L accepted 2026-09-29 from docs/performance/baseline-2026-09-28.md. XL measured 2026-12-23 in docs/performance/baseline-2026-12-23.md.",
   "description": "p95 limits in milliseconds for `node perf/timing.mjs --tier <T> --budgets perf/budgets.json --check`, on the reference laptop. A metric fails when it exceeds its limit by more than `tolerance`. M mirrors the reference laptop and must keep passing; L is the growth target for measured-improvement.",
   "tolerance": 0.1,
   "tiers": {
@@ -42,9 +42,30 @@
       "S5.settled": {
         "p95": 1000
       }
+    },
+    "XL": {
+      "S1.usable": {
+        "p95": 1500
+      },
+      "S1.statusComplete": {
+        "p95": 2400
+      },
+      "S2.ready": {
+        "p95": 450
+      },
+      "S3.ready": {
+        "p95": 2000
+      },
+      "S4.diff": {
+        "p95": 400
+      },
+      "S5.settled": {
+        "p95": 2100
+      }
     }
   },
   "notes": {
-    "L.S2.ready": "Owner 2026-09-29: first open at 50 workspaces taking 1.3 s instead of 1.0 s does not matter; budget set to 1500 ms."
+    "L.S2.ready": "Owner 2026-09-29: first open at 50 workspaces taking 1.3 s instead of 1.0 s does not matter; budget set to 1500 ms.",
+    "XL": "Regression limits use release 2.67.1 p95 rounded up to 50 ms before tolerance. The target for a return visit remains 500 ms."
   }
 }
