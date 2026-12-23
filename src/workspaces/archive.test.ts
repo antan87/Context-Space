@@ -17,6 +17,7 @@ import { syncWorkspace } from './sync.js';
 import { verifyWorkspace } from '../core/verify.js';
 import { listWorkspaces, loadFeatureConfig, saveFeatureConfig } from '../core/workspace.js';
 import { loadWorkspaceState } from '../core/workspace-state.js';
+import { copyGitFolders } from '../test-support/git-copies.js';
 import type { Feature } from '../types.js';
 
 const git = async (cwd: string, ...args: string[]) => (await execa('git', args, { cwd })).stdout.trim();
@@ -53,18 +54,18 @@ async function configure(repo: string): Promise<void> {
 
 /** A bare remote, the user's own clone of it, and a second clone that plays the forge. */
 async function hostWithRemote(root: string, name: string): Promise<{ host: string; remote: string; forge: string }> {
-  const remote = path.join(root, `${name}.git`);
-  const seed = path.join(root, `${name}-seed`);
-  await initRepo(seed);
-  await git(root, 'init', '--bare', '-b', 'main', remote);
-  await git(seed, 'remote', 'add', 'origin', remote);
-  await git(seed, 'push', '-u', 'origin', 'main');
-  const host = path.join(root, name);
-  await git(root, 'clone', remote, host);
-  await configure(host);
-  const forge = path.join(root, `${name}-forge`);
-  await git(root, 'clone', remote, forge);
-  await configure(forge);
+  const [remote, host, forge] = [path.join(root, `${name}.git`), path.join(root, name), path.join(root, `${name}-forge`)];
+  await copyGitFolders('host with remote', async (folder) => {
+    const seed = path.join(folder, 'seed');
+    await initRepo(seed);
+    await git(folder, 'init', '--bare', '-b', 'main', 'remote.git');
+    await git(seed, 'remote', 'add', 'origin', path.join(folder, 'remote.git'));
+    await git(seed, 'push', '-u', 'origin', 'main');
+    for (const clone of ['host', 'forge']) {
+      await git(folder, 'clone', path.join(folder, 'remote.git'), clone);
+      await configure(path.join(folder, clone));
+    }
+  }, { 'remote.git': remote, host, forge });
   return { host, remote, forge };
 }
 
