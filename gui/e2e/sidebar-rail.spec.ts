@@ -282,6 +282,8 @@ test('Alt J returns to the previous work and its last address', async ({ page })
   await expect(page.getByRole('main').getByRole('heading', { name: 'Workspace overview', exact: true })).toBeVisible();
   await page.keyboard.press('Alt+j');
   await expect(page).toHaveURL(/\/beta\/skills$/);
+  // The address changes before the page does, and only a page that was shown counts as the last one
+  await expect(workspaceMenu(page).getByRole('link', { name: 'Skills', exact: true })).toHaveAttribute('aria-current', 'page');
   await openAllWork(page);
   await page.keyboard.press('Alt+j');
   await expect(page).toHaveURL(/\/beta\/skills$/);
