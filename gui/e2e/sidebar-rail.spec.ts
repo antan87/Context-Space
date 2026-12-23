@@ -1,10 +1,13 @@
 import AxeBuilder from '@axe-core/playwright';
 import { mkdir } from 'node:fs/promises';
+import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures';
 import { allWork, closeAllWork, openAllWork, openGlobalMenu, openWorkspaceMenu, workspaceMenu, boardAlone, chatAlone, boardIn } from './workspaceMenu';
 import { checkpoint, planFile, step } from './planData';
 import { THEME_STORAGE_KEY } from '../src/brand';
 import { workspaceDraftKeys } from '../src/lib/draftStorage';
+import { summarizeConversation } from '../../src/agent/conversation-summary';
+import type { ConversationSnapshot } from '../../src/agent/conversation-types';
 
 const workspace = (branchName: string, name: string, archivedAt?: string) => ({
   id: branchName, branchName, name, description: name,
@@ -14,6 +17,16 @@ const workspace = (branchName: string, name: string, archivedAt?: string) => ({
 const alpha = workspace('alpha', 'Sessions stop by themselves');
 const beta = { ...workspace('beta', 'A calmer first start'), description: 'Choose the copy' };
 const old = workspace('old', 'Documents lose text', '2026-10-01T00:00:00Z');
+
+/** A chat as the server gives it: its messages to the workspace that is open, a summary to the lists. */
+async function chatIn(page: Page, branch: string, snapshot: object) {
+  await page.route(`**/api/workspace/${branch}/conversation`, route => route.fulfill({
+    contentType: 'text/event-stream', body: `data: ${JSON.stringify(snapshot)}\n\n`,
+  }));
+  await page.route(`**/api/workspace/${branch}/conversation/summary`, route => route.fulfill({
+    json: summarizeConversation(snapshot as ConversationSnapshot),
+  }));
+}
 
 test.use({ workspacesData: [[alpha, beta, old], { option: true }], viewport: { width: 1440, height: 900 } });
 
@@ -29,16 +42,13 @@ test.beforeEach(async ({ page }) => {
       name: path.split('/').at(-1), path, editable: true, branch: 'keep-draft', baseBranch: 'main', changedFiles: [],
     })),
   } }));
-  await page.route('**/api/workspace/alpha/conversation', route => route.fulfill({
-    contentType: 'text/event-stream',
-    body: `data: ${JSON.stringify({
-      id: 'alpha-chat', agent: 'claude', agentName: 'Claude', status: 'working', commands: null, model: null, memoryTokens: null,
-      entries: [
-        { kind: 'user', id: 'msg', text: 'Keep the half-written message' },
-        { kind: 'question', id: 'question', requestId: 'question', message: 'How long should a draft be kept?', status: 'waiting', fields: [], answerable: false },
-      ],
-    })}\n\n`,
-  }));
+  await chatIn(page, 'alpha', {
+    id: 'alpha-chat', agent: 'claude', agentName: 'Claude', status: 'working', commands: null, model: null, memoryTokens: null,
+    entries: [
+      { kind: 'user', id: 'msg', text: 'Keep the half-written message' },
+      { kind: 'question', id: 'question', requestId: 'question', message: 'How long should a draft be kept?', status: 'waiting', fields: [], answerable: false },
+    ],
+  });
 });
 
 test('opens the current destinations and renders plan, artifact and connection counts', async ({ page }) => {
@@ -179,10 +189,7 @@ test('All work is addressable and shows one row per workspace with conversation,
     ['beta', [{ kind: 'permission', id: 'perm', requestId: 'perm', status: 'waiting' }]],
     ['running', []],
   ] as const) {
-    await page.route(`**/api/workspace/${branch}/conversation`, route => route.fulfill({
-      contentType: 'text/event-stream',
-      body: `data: ${JSON.stringify({ id: branch, agent: 'claude', agentName: 'Claude', status: 'working', entries })}\n\n`,
-    }));
+    await chatIn(page, branch, { id: branch, agent: 'claude', agentName: 'Claude', status: 'working', entries });
   }
   await page.route('**/api/workspace/draft/plan', route => route.fulfill({ json: planFile({ steps: [step('Write the first draft')] }) }));
   await page.addInitScript(key => {
@@ -218,6 +225,22 @@ test('All work is addressable and shows one row per workspace with conversation,
   ]);
   await alphaRow.getByRole('link', { name: alpha.name }).click();
   await expect(page).toHaveURL(/#\/workspaces\/alpha\/board\?area=/);
+});
+
+test('the menu and All work say what other chats are about without loading their messages', async ({ page }) => {
+  await chatIn(page, 'beta', {
+    id: 'beta-chat', agent: 'codex', agentName: 'Codex', status: 'working', entries: [{ kind: 'user', text: 'Rename the first step' }],
+  });
+  const loaded: string[] = [];
+  page.on('request', request => {
+    const chat = /\/api\/workspace\/([^/]+)\/conversation$/.exec(new URL(request.url()).pathname);
+    if (chat) loaded.push(chat[1]!);
+  });
+  await page.goto('/#/workspaces/alpha/overview');
+  await expect((await openWorkspaceMenu(page)).getByRole('link', { name: beta.name })).toContainText('Running');
+  await page.goto('/#/all-work');
+  await expect(allWork(page).getByRole('listitem').filter({ hasText: beta.name }).getByText('Rename the first step', { exact: true })).toBeVisible();
+  expect(new Set(loaded)).toEqual(new Set(['alpha']));
 });
 
 test('the footer shows the repo identities when they fit and folds to a disclosure at narrow widths', async ({ page }) => {

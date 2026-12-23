@@ -1,4 +1,3 @@
-import type { ConversationSnapshot } from '../../../../src/agent/conversation-types.js';
 import { useCallback, useSyncExternalStore } from 'react';
 import { streamConversation } from './conversationStream.js';
 import type { ConversationViewState } from './conversationViewState.js';
@@ -60,15 +59,4 @@ export const conversationPath = (workspace: string) => `/api/workspace/${encodeU
 export function useConversationView(path: string | null): View {
   const watch = useCallback((listener: () => void) => path ? subscribe(path, listener) : () => {}, [path]);
   return useSyncExternalStore(watch, () => path ? streams.get(path)?.view ?? EMPTY : EMPTY, () => EMPTY);
-}
-
-/** Close the stream after the initial snapshot when only the menu summary is needed. */
-export function readConversationSnapshot(path: string, signal: AbortSignal): Promise<ConversationSnapshot | null> {
-  const close = new AbortController();
-  return new Promise((resolve, reject) => {
-    void streamConversation(path, AbortSignal.any([signal, close.signal]), snapshot => {
-      resolve(snapshot);
-      close.abort();
-    }).then(() => reject(new Error('Conversation unavailable.')), reject);
-  });
 }
