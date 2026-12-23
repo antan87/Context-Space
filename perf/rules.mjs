@@ -20,6 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { REPO_ROOT, startBackend } from './lib/backend.mjs';
 import { ensureFixture, stopFixtureDaemons } from './lib/fixtures.mjs';
 import { pageNow, readMarks, waitForMark } from './lib/marks.mjs';
+import { changedFiles, openBoard, seedChatTabs, verifyChatTabs } from './lib/workspace.mjs';
 import { loadPlaywright } from './lib/playwright.mjs';
 
 const WS = ['perf-ws-000', 'perf-ws-001', 'perf-ws-002'];
@@ -30,6 +31,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function openOverview(ctx, page) {
   await page.goto(`${ctx.backend.base}/#/overview`);
   await waitForMark(page, 'cs:overview-status-complete', { timeout: 60_000 });
+  await verifyChatTabs(page, ctx.fixture);
 }
 
 async function openWorkspace(ctx, page, id, tab = '') {
@@ -45,7 +47,7 @@ async function openCodePanel(ctx, page, id) {
   const listed = page.waitForResponse((r) => r.url().includes(`/api/workspace/${id}/changes`) && r.ok(), { timeout: 20_000 });
   await openWorkspace(ctx, page, id, 'changes');
   await listed;
-  await page.getByRole('region', { name: 'Code', exact: true }).waitFor({ timeout: 20_000 });
+  await changedFiles(page);
   await sleep(3_000); // first load settles
 }
 
@@ -76,7 +78,7 @@ const RULES = {
       const cases = [];
       for (const [label, open] of [
         ['overview', (p) => openOverview(ctx, p)],
-        ['workspace overview', async (p) => { await openOverview(ctx, p); await openWorkspace(ctx, p, WS[0]); await sleep(1_500); }],
+        ['workspace Board', async (p) => { await openOverview(ctx, p); await openBoard(p, WS[0]); await sleep(1_500); }],
         ['code panel', (p) => openCodePanel(ctx, p, WS[0])],
       ]) {
         const page = await ctx.context.newPage();
@@ -144,19 +146,55 @@ const RULES = {
       const page = await ctx.context.newPage();
       try {
         await openOverview(ctx, page);
-        // A's changes and sessions arrive 1.5 s late, after the user has moved on.
-        await page.route(new RegExp(`/api/workspace/${WS[0]}/(changes|sessions)`), async (route) => {
-          const response = await route.fetch();
-          await sleep(1_500);
-          await route.fulfill({ response }).catch(() => {});
+        // Hold decoded replies just before the app consumes them. At this
+        // point a network abort alone cannot prevent a stale state update.
+        await page.evaluate((ids) => {
+          const fetch = window.fetch;
+          const gate = new Promise((resolve) => { window.releaseReplies = resolve; });
+          window.heldReplies = new Set();
+          window.pendingReplies = 0;
+          window.fetch = async (...args) => {
+            const url = args[0] instanceof Request ? args[0].url : String(args[0]);
+            // The Overview may ask for /sessions?newest=1 instead of the full history.
+            const match = new URL(url, location.origin).pathname.match(/^\/api\/workspace\/([^/]+)\/(changes|sessions)$/);
+            if (!match || !ids.includes(match[1])) return fetch(...args);
+            // The page and shell can issue identical requests. Wait for every
+            // body, otherwise navigation can cancel the one recording the mark.
+            window.pendingReplies++;
+            const response = await fetch(...args);
+            const json = response.json.bind(response);
+            response.json = async () => {
+              const data = await json();
+              if (response.ok) window.heldReplies.add(`${match[1]}:${match[2]}`);
+              window.pendingReplies--;
+              await gate;
+              return data;
+            };
+            return response;
+          };
+        }, WS.slice(0, 2));
+        const kinds = ['changes', 'sessions'];
+        for (const id of WS.slice(0, 2)) {
+          await openWorkspace(ctx, page, id, 'overview');
+          await page.waitForFunction(({ id, kinds }) => !window.pendingReplies && kinds.every((kind) =>
+            window.heldReplies.has(`${id}:${kind}`)), { id, kinds }, { timeout: 15_000 });
+        }
+        const switchedAt = await openWorkspace(ctx, page, WS[2], 'overview');
+        for (const kind of kinds) {
+          await waitForMark(page, 'cs:ws-data', { match: { id: WS[2], kind, applied: true }, since: switchedAt, timeout: 15_000 });
+        }
+        const released = await page.evaluate(() => {
+          window.releaseReplies();
+          return [...window.heldReplies];
         });
-        await openWorkspace(ctx, page, WS[0]);
-        await openWorkspace(ctx, page, WS[1]);
-        const switchedAt = await openWorkspace(ctx, page, WS[2]);
-        await sleep(3_000);
+        for (const id of WS.slice(0, 2)) {
+          for (const kind of kinds) {
+            await waitForMark(page, 'cs:ws-data', { match: { id, kind }, since: switchedAt, timeout: 5_000 });
+          }
+        }
         const stale = (await readMarks(page)).filter((m) =>
           m.name === 'cs:ws-data' && m.at >= switchedAt && m.detail.applied && m.detail.id !== WS[2]);
-        return { verdict: stale.length === 0 ? 'pass' : 'fail', observed: { staleApplied: stale.map((m) => `${m.detail.id}:${m.detail.kind}`) } };
+        return { verdict: stale.length === 0 ? 'pass' : 'fail', observed: { released, staleApplied: stale.map((m) => `${m.detail.id}:${m.detail.kind}`) } };
       } finally {
         await page.close();
       }
@@ -172,18 +210,33 @@ const RULES = {
       try {
         await openOverview(ctx, page);
         const pattern = new RegExp(`/api/workspace/(${WS[0]}|${WS[1]})/`);
-        await page.route(pattern, (route) => { held.push(route); });
+        // The sidebar requests a new conversation snapshot for workspaces
+        // after leaving them. Only hold work started while each was open.
+        let current;
+        await page.route(pattern, (route) => {
+          if (route.request().url().match(pattern)?.[1] !== current) return route.continue();
+          held.push(route);
+        });
         const aborted = new Set();
-        page.on('requestfailed', (r) => { if (pattern.test(r.url())) aborted.add(r.url()); });
-        await openWorkspace(ctx, page, WS[0]);
-        await openWorkspace(ctx, page, WS[1]);
-        await openWorkspace(ctx, page, WS[2]);
+        page.on('requestfailed', (r) => {
+          if (pattern.test(r.url()) && r.failure()?.errorText === 'net::ERR_ABORTED') aborted.add(r);
+        });
+        for (const id of WS.slice(0, 2)) {
+          current = id;
+          await Promise.all([
+            page.waitForRequest((r) => r.url().includes(`/api/workspace/${id}/`), { timeout: 10_000 }),
+            openWorkspace(ctx, page, id),
+          ]);
+        }
+        current = WS[2];
+        await openBoard(page, WS[2]);
         await sleep(1_000);
-        const urls = held.map((r) => r.request().url().replace(ctx.backend.base, ''));
-        const notAborted = urls.filter((u) => !aborted.has(ctx.backend.base + u));
+        const exercised = WS.slice(0, 2).every((id) => held.some((r) => r.request().url().includes(`/api/workspace/${id}/`)));
+        const notAborted = held.filter((route) => !aborted.has(route.request()))
+          .map((route) => route.request().url().replace(ctx.backend.base, ''));
         return {
-          verdict: held.length === 0 ? 'inconclusive' : notAborted.length === 0 ? 'pass' : 'fail',
-          observed: { held: urls.length, notAborted },
+          verdict: !exercised ? 'inconclusive' : notAborted.length === 0 ? 'pass' : 'fail',
+          observed: { held: held.length, notAborted },
         };
       } finally {
         await page.unrouteAll({ behavior: 'ignoreErrors' });
@@ -266,22 +319,12 @@ const RULES = {
     expected: 'one visible plan after switching back and forth, and no plan polled for a workspace the user left',
     async run(ctx) {
       const page = await ctx.context.newPage();
-      const workspaceDir = (id) => path.join(ctx.fixture.home, 'dev', 'workspaces', id);
-      // What a run writes: the plan, and what ContextSpace keeps about it. Each is put back as it was.
-      const files = (id) => ['PLAN.md', '.contextspace/plan-seen.json', '.contextspace/plan-changes.jsonl'].map((file) => path.join(workspaceDir(id), file));
-      const saved = new Map();
       try {
-        for (const id of [WS[0], WS[1]]) {
-          for (const file of files(id)) saved.set(file, await fs.readFile(file, 'utf8').catch(() => null));
-          // As an AI writes it: straight into the file.
-          await fs.writeFile(files(id)[0], `# ${id}\n\n## Checkpoints\n\n- [ ] R6 plan of ${id}\n`);
-        }
         await openOverview(ctx, page);
-        const plans = page.getByRole('region', { name: 'The plan', exact: true });
+        const plans = page.locator('#board-overview:visible');
         const seen = [];
         for (const id of [WS[0], WS[1], WS[0], WS[1]]) {
-          await openWorkspace(ctx, page, id, 'plan');
-          await plans.filter({ hasText: `R6 plan of ${id}` }).first().waitFor({ timeout: 20_000 });
+          await openBoard(page, id);
           seen.push({ workspace: id, visiblePlans: await plans.count() });
         }
         await sleep(2_000);
@@ -289,17 +332,12 @@ const RULES = {
         await sleep(31_000); // one of the plan's 30 s polls
         const c = await ctx.backend.counters();
         const leftBehind = Object.entries(c.requests)
-          .filter(([request]) => /\/plan(\?|$)/.test(request) && !request.includes(`/${WS[1]}/`))
+          .filter(([request]) => /\/(plan|board)(\?|$)/.test(request) && !request.includes(`/${WS[1]}/`))
           .map(([request, r]) => `${request} ×${r.count}`);
         const pass = seen.every((s) => s.visiblePlans === 1) && leftBehind.length === 0;
         return { verdict: pass ? 'pass' : 'fail', observed: { seen, plansPolledForWorkspacesLeft: leftBehind } };
       } finally {
         await page.close();
-        // The fixture is shared between runs: put the files back as they were.
-        for (const [file, content] of saved) {
-          if (content === null) await fs.rm(file, { force: true });
-          else await fs.writeFile(file, content);
-        }
       }
     },
   },
@@ -323,7 +361,11 @@ function parseArgs(argv) {
 
 export async function runRules(options = {}) {
   const args = { tier: 'S', seed: 1, idleSeconds: 60, only: null, ...options };
-  const fixture = await ensureFixture({ tier: args.tier, seed: args.seed, faults: false, log: console.error });
+  if (args.only && (!args.only.length || args.only.some((id) => !Object.hasOwn(RULES, id)))) {
+    throw new Error(`--only requires rule IDs from ${Object.keys(RULES).join(', ')}`);
+  }
+  if (!Number.isFinite(args.idleSeconds) || args.idleSeconds <= 0) throw new Error('Invalid idle duration');
+  const fixture = await ensureFixture({ tier: args.tier, seed: args.seed, faults: args.tier === 'XL', log: console.error });
   const backend = await startBackend({ home: fixture.home });
   const { chromium } = loadPlaywright();
   const browser = await chromium.launch();
@@ -337,6 +379,7 @@ export async function runRules(options = {}) {
       // A fresh context per rule: the app keeps UI state (open chat, layout) in localStorage.
       ctx.context = await browser.newContext({ viewport: { width: 1450, height: 950 } });
       try {
+        await seedChatTabs(ctx.context, fixture);
         result = await rule.run(ctx);
       } catch (error) {
         result = { verdict: 'error', reason: String(error?.stack ?? error).split('\n').slice(0, 3).join(' | ') };
