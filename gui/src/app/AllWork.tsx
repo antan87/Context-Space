@@ -19,7 +19,6 @@ import { useRunningTerminals } from '../features/chat/useRunningTerminals.js';
 import { useLiveSessions } from '../features/chat/useLiveSessions.js';
 import type { LiveSessions } from '../features/chat/liveSessions.js';
 import { LiveDot } from '../features/chat/LiveMarker.js';
-import { conversationPath, readConversationSnapshot } from '../features/chat/useConversationView.js';
 import { cycleKeysLabel, isApplePlatform, sessionModifierName } from '../features/workspace-shell/sessionShortcuts.js';
 import { sessionToFocusAfterClose } from '../features/workspace-shell/sessionFocus.js';
 import { parseWorkspacePath } from '../features/chat/chatRoute.js';
@@ -27,7 +26,7 @@ import { workspaceSwitchPath, type WorkspacePlace } from '../features/workspace-
 import type { Feature } from '../types.js';
 import { COLOR_THEMES, useTheme } from './ThemeProvider.js';
 import { sortWorkspaces, workspacesForList, type WorkspaceSortOption } from './workspaceList.js';
-import { useConversationMenuState } from './useConversationMenuState.js';
+import { conversationSummaryQuery, useConversationMenuState } from './useConversationMenuState.js';
 import type { AppSidebarProps } from './AppSidebar.js';
 
 const SORT_OPTIONS: Record<WorkspaceSortOption, string> = {
@@ -78,15 +77,8 @@ function WorkspaceRow({ workspace, title, selected, to, tab, shortcut, place, te
   }, [shown, archivedAt]);
 
   const plan = usePlanFile(archivedAt ? null : branchName, selected || tab ? 'live' : shown ? 'first-show' : 'cache-only');
-  const snapshot = useQuery({
-    queryKey: ['workspace-menu-conversation', branchName],
-    queryFn: ({ signal }) => readConversationSnapshot(conversationPath(branchName), signal),
-    enabled: !archivedAt && (shown || selected || Boolean(tab)),
-    staleTime: 20_000,
-    refetchInterval: 20_000,
-    retry: false,
-  });
-  const conversation = useConversationMenuState(workspace, snapshot.data);
+  const chat = useQuery({ ...conversationSummaryQuery(branchName), enabled: !archivedAt && (shown || selected || Boolean(tab)) });
+  const conversation = useConversationMenuState(workspace, chat.data);
   const focus = focusOf(plan.data, undefined, now);
   const milestones = plan.data?.checkpoints.map(checkpoint => ({
     title: checkpoint.title,
