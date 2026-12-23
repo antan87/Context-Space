@@ -57,7 +57,6 @@ import type {
   FinishRecord,
   WorkGuidance,
   ProgressFacts,
-  RepoChangeListing,
   WorkspaceBackupStatus,
 } from '../../types.js';
 
@@ -965,17 +964,6 @@ export function useOpenChatFacts(workspaceIds: readonly string[], enabled: boole
   };
 }
 
-/** The files changed in each repository, for the strip's Touched list. Fetched only while the panel is open. */
-export function useWorkspaceChanges(wsId: string | null, enabled: boolean) {
-  return useQuery({
-    queryKey: ['workspace-changes-list', wsId],
-    queryFn: async ({ signal }) => (await apiFetch<{ changes: RepoChangeListing[] }>(`/api/workspace/${encodeURIComponent(wsId!)}/changes`, { signal })).changes,
-    enabled: Boolean(wsId) && enabled,
-    ...readWhileShown(enabled),
-    staleTime: 5000,
-  });
-}
-
 /** Sends a finished milestone back for rework. This is the developer's own action, so it is recorded as theirs. */
 export function useReopenMilestone(wsId: string) {
   const queryClient = useQueryClient();
@@ -1070,3 +1058,16 @@ export function invalidateDeliveryState(queryClient: QueryClient, wsId: string):
   ]);
 }
 
+export const legacyWorkspaceKey = (wsId: string | null) => ['workspace-is-legacy', wsId] as const;
+
+/** Whether a workspace still has the format from before the product was renamed. Only upgrading it changes the answer, so it is asked once. */
+export function useIsLegacyWorkspace(wsId: string | null) {
+  return useQuery({
+    queryKey: legacyWorkspaceKey(wsId),
+    queryFn: async ({ signal }) => (await apiFetch<{ isLegacy?: boolean }>(`/api/workspace/${encodeURIComponent(wsId!)}/migration-status`, { signal })).isLegacy === true,
+    enabled: Boolean(wsId),
+    staleTime: Infinity,
+    gcTime: Infinity,
+    retry: false,
+  });
+}

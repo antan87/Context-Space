@@ -13,7 +13,6 @@ import {
   Code2,
   ChevronDown,
   Sparkles,
-  MessagesSquare,
   X,
   PanelLeftClose,
   PanelLeftOpen,
@@ -28,6 +27,7 @@ import { BRAND_NAME, LEGACY_BRAND_NAME } from '../brand.js';
 import { WorkspaceHeader } from '../features/workspace-shell/WorkspaceHeader.js';
 import type { RememberBoardPlace } from '../features/workspace-shell/useWorkspacePlaces.js';
 import { ARCHIVED_RECORD_LABEL, SECTION_LABELS, visibleSection, type WorkspaceSection } from '../features/workspace-shell/destinations.js';
+import { useQueryClient } from '@tanstack/react-query';
 import { useLocation } from 'react-router-dom';
 import { parseWorkspacePath } from '../features/chat/chatRoute.js';
 import { ArchivedNotice, ArchivedWorkspaceView } from '../features/workspace-shell/ArchivedWorkspaceView.js';
@@ -76,12 +76,14 @@ import {
   useWorkspaceLaunchTargets,
   useWorkspaceLifecycle,
   useWorkspaceRepositories,
+  useIsLegacyWorkspace,
+  legacyWorkspaceKey,
 } from '../lib/api/queries.js';
 import { repoName } from '../lib/status.js';
 import { apiFetch } from '../lib/api/client.js';
 import { cn } from '../lib/utils.js';
 import { toErrorMessage } from '../lib/errors.js';
-import { SessionHistory } from '../features/sessions/SessionHistory.js';
+import { SavedSessions } from '../features/sessions/SavedSessions.js';
 import { useFloatingChat } from '../features/chat/floatingChatStore.js';
 import { ChatDockSlot } from '../features/chat/ChatDockSlot.js';
 import { CHAT_LAYOUT, chatLayout, fittingChatPercent, hasRoomBeside, reviewChatPlacement, useChatLayout } from '../features/chat/chatLayout.js';
@@ -142,9 +144,9 @@ interface WorkspacesPageProps {
   addRepoLoading: boolean;
   handleAddRepo: (wsName: string, repoPath: string) => Promise<void>;
   showToast?: (message: string, type?: 'success' | 'error' | 'info', duration?: number) => void;
-  sessionProps: Omit<ComponentProps<typeof SessionHistory>, 'ws'>;
+  sessionProps: Omit<ComponentProps<typeof SavedSessions>, 'ws' | 'onOpenChat'>;
   /** What Code needs to commit, finish and sync. */
-  changesProps?: { gitChanges?: { repoName: string; files?: unknown[] }[]; [key: string]: unknown };
+  changesProps?: Record<string, unknown>;
 }
 
 export function WorkspacesPage(props: WorkspacesPageProps) {
@@ -246,7 +248,8 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
     return askInChat(range ? pointAndAskText(context, range.line, range.endLine) : `Regarding ${context}: `);
   }, [askInChat]);
 
-  const [isLegacy, setIsLegacy] = useState(false);
+  const isLegacy = useIsLegacyWorkspace(selected?.branchName ?? null).data ?? false;
+  const queryClient = useQueryClient();
   const [migrating, setMigrating] = useState(false);
   const summaryRetry = subTab === 'overview' && !archived ? false : undefined;
   const lifecycleQuery = useWorkspaceLifecycle(selected?.branchName ?? null, { retry: summaryRetry });
@@ -388,23 +391,6 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
     });
   }, [selected, workspaceStatuses, lifecycleData, liveRepositories]);
 
-  useEffect(() => {
-    if (!selected?.branchName) {
-      setIsLegacy(false);
-      return;
-    }
-    const controller = new AbortController();
-    fetch(`${API_BASE}/api/workspace/${encodeURIComponent(selected.branchName)}/migration-status`, { signal: controller.signal })
-      .then((res) => (res.ok ? res.json() : { isLegacy: false }))
-      .then((data) => {
-        if (!controller.signal.aborted) setIsLegacy(Boolean(data?.isLegacy));
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setIsLegacy(false);
-      });
-    return () => controller.abort();
-  }, [selected?.branchName]);
-
   const handleMigrateWorkspace = async () => {
     if (!selected?.branchName || migrating) return;
     setMigrating(true);
@@ -414,7 +400,7 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
       });
       if (!res.ok) throw new Error('Migration failed');
       showToast?.(`Workspace successfully upgraded to native ${BRAND_NAME}!`, 'success');
-      setIsLegacy(false);
+      queryClient.setQueryData(legacyWorkspaceKey(selected.branchName), false);
       props.fetchWorkspaces?.();
     } catch (e) {
       showToast?.(toErrorMessage(e, 'Failed to migrate workspace'), 'error');
@@ -794,29 +780,7 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
                 />
               )}
               {subTab === 'sessions' && (
-                <section aria-labelledby="session-history-heading" className="space-y-4">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl border border-border bg-card shadow-xs">
-                    <div>
-                      <h2 id="session-history-heading" className="text-sm font-semibold text-foreground">
-                        AI Sessions & History
-                      </h2>
-                      <p className="text-xs text-muted-foreground mt-0.5">
-                        Inspect recorded session logs, turns, and token usage, or open active conversations in CLI chat.
-                      </p>
-                    </div>
-                    <Button
-                      variant="outline"
-                      size="xs"
-                      onClick={() => openChat(selected.branchName)}
-                      className="shrink-0 cursor-pointer self-start sm:self-auto"
-                      title="Open CLI chat for this workspace"
-                    >
-                      <MessagesSquare className="size-3.5" />
-                      <span>Open CLI Chat</span>
-                    </Button>
-                  </div>
-                  <SessionHistory ws={selected} showToast={showToast} {...sessionProps} />
-                </section>
+                <SavedSessions ws={selected} showToast={showToast} {...sessionProps} onOpenChat={() => openChat(selected.branchName)} />
               )}
               {subTab === 'skills' && <WorkspaceSkillsTab ws={selected} showToast={showToast} />}
               {subTab === 'pulls' && (
