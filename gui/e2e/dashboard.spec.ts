@@ -149,12 +149,11 @@ test.describe('Overview workspace cards', () => {
       const name = cards.getByRole('heading', { name: title, exact: true });
       await expect(name).toBeVisible();
       await expect(name).toHaveAttribute('title', title);
-      const bounds = await name.evaluate((el) => ({
+      // The sidebar and the cards take their new width a moment after the window has it
+      await expect.poll(() => name.evaluate((el) => ({
         truncated: el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === 'ellipsis',
         pageFits: document.documentElement.scrollWidth <= document.documentElement.clientWidth,
-      }));
-      expect(bounds.truncated).toBe(true);
-      expect(bounds.pageFits).toBe(true);
+      }))).toEqual({ truncated: true, pageFits: true });
       if (width === 1100) {
         const items = await cards.getByRole('article').all();
         const boxes = await Promise.all(items.map((item) => item.boundingBox()));

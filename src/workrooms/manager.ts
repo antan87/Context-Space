@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
@@ -19,6 +19,7 @@ import {
   type WorkroomInviteV1,
   type WorkroomSnapshotV1,
 } from './contracts.js';
+import { activeCredentialPath, type ActiveWorkroomCredentialV1 } from './active-credential.js';
 import { PinnedWorkroomClient, formatWorkroomInvite, parseWorkroomInvite } from './client.js';
 import { decryptExport, encryptExport, randomToken, tokenDigest, type EncryptedExportV1 } from './crypto.js';
 import {
@@ -44,18 +45,6 @@ import {
 import { buildPublishedHandoff, type PortableWorkroomPreview } from './portable.js';
 import { parseResourceDefinition, validateResourcePackage } from './resource-package.js';
 import { workroomExportPayloadSchema, type WorkroomExportPayloadV1 } from './store.js';
-
-interface ActiveWorkroomCredentialV1 {
-  readonly schemaVersion: 1;
-  readonly workspaceId: string;
-  readonly roomId: string;
-  readonly url: string;
-  readonly fingerprint: string;
-  readonly agentToken: string;
-  readonly memberId?: string;
-  readonly ownerPid?: number;
-  readonly ownershipId?: string;
-}
 
 export function validateWorkroomExportPayload(input: unknown): {
   readonly payload: WorkroomExportPayloadV1;
@@ -110,12 +99,6 @@ export function validateWorkroomExportPayload(input: unknown): {
     }
   }
   return { payload, packages };
-}
-
-function activeCredentialPath(workspaceId: string, homeDir = getConfigDir()): string {
-  const safePrefix = workspaceId.replace(/[^a-zA-Z0-9._-]/g, '-').slice(0, 64) || 'workspace';
-  const identity = createHash('sha256').update(workspaceId, 'utf8').digest('hex').slice(0, 16);
-  return path.join(homeDir, 'workrooms', 'active', `${safePrefix}-${identity}.json`);
 }
 
 function processIsAlive(pid: number): boolean {
@@ -179,19 +162,6 @@ async function removeOwnedActiveCredential(
   } finally {
     await release();
   }
-}
-
-export async function loadPinnedWorkroomClientForWorkspace(workspaceId: string): Promise<PinnedWorkroomClient> {
-  let credential: ActiveWorkroomCredentialV1;
-  try {
-    credential = JSON.parse(await fs.readFile(activeCredentialPath(workspaceId), 'utf8')) as ActiveWorkroomCredentialV1;
-  } catch {
-    throw new WorkroomValidationError('No active Workroom connection is registered for this workspace.');
-  }
-  if (credential.schemaVersion !== 1 || credential.workspaceId !== workspaceId || !credential.agentToken) {
-    throw new WorkroomValidationError('The active Workroom connection record is invalid.');
-  }
-  return new PinnedWorkroomClient(credential.url, credential.fingerprint, credential.agentToken);
 }
 
 interface GuestConnection {

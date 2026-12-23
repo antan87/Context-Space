@@ -13,15 +13,30 @@ packaged desktop app: `npm install --prefix desktop && npm run setup --prefix de
 
 ## Fixtures
 
-`npm run perf:fixture -- --tier S|M|L --out <dir> [--seed N]` writes a
+`npm run perf:fixture -- --tier S|M|L|XL --out <dir> [--seed N]` writes a
 self-contained home directory with a ContextSpace config, Git repositories,
-in-place workspaces with isolated worktrees, and Claude/Codex history.
+in-place workspaces with isolated worktrees, a distinct Board checkpoint per
+workspace, and Claude/Codex history.
 
 | Tier | Workspaces | Repositories | History |
 |---|---|---|---|
 | S | 3 | 1 × 1k files | 10 Codex rollouts, 5 Claude transcripts |
 | M | 31 | 20k / 5k / 1k files | 75 Codex (257 MB, max 29 MB), 5 Claude (15 MB) — the reference laptop on 2026-09-28 |
 | L | 50 × 3 repos | 100k / 20k / 20k / 5k / 1k files | 500 Codex (1.2 GB, five ≥ 50 MB), 200 Claude (200 MB) |
+| XL | 100 sharing two source repositories | 20k and 5k files, 12 isolated worktrees | 8 open chats × 1,000 entries, 500 Codex rollouts and 200 Claude transcripts |
+
+XL exercises workspace and chat scale. L remains the large-repository test.
+The XL fixture includes one missing path within its 100 workspaces. Each Board
+has 12 checkpoints and 111 steps. The built CLI migrates workspaces 002, 004
+and 006 to SQLite, so the timed switches cross both plan stores. The digest
+covers the logical inputs before migration, excluding random database IDs.
+
+The eight saved conversations alternate messages from two synthetic participants
+and the user. No agents run. Each fresh launch restores the tabs before the
+app loads. The startup scenario opens Home explicitly because the default route
+would otherwise return to the last conversation. The harness checks the workspace
+count and the app's requests for the eight tabs. Run `npm run perf -- --tier XL`
+to collect baseline data before adding XL limits to `perf/budgets.json`.
 
 M and L also include a workspace whose repository path does not exist and a
 worktree the app cannot read. The same tier and seed always produce the same
@@ -44,11 +59,13 @@ real backend and production GUI in headless Chromium on tier S:
 | R1 | A hidden window makes no API requests and starts no git processes, apart from the check that alerts you when an AI waits |
 | R2a | A repeated sessions request re-reads no transcript in full |
 | R2b | An idle, visible Code panel starts at most one git process per 10 s |
-| R3a | A slow response for a workspace the user left is never shown |
-| R3b | Leaving a workspace aborts its in-flight requests |
+| R3a | The workspace overview discards delayed changes and sessions for both A and B after showing C |
+| R3b | Leaving each Board aborts its in-flight requests, including duplicate requests for the same URL |
 | R4 | The overview is usable while optional calls are delayed 5 s |
 | R5 | New sessions in nested folders and new files appear on the next request |
-| R6 | Switching workspaces leaves one plan on screen, and no plan is polled for a workspace the user left |
+| R6 | Switching workspaces leaves one visible Board and stops polling the previous workspace’s plan and Board |
+| R7 | One more character in a reply sends under 2 KB, however long the chat is |
+| R8 | The menu shows the state of other workspaces’ chats without loading their messages |
 
 `--enforce` fails when a rule listed in `perf/rules-enforced.json` does not
 pass. Add a rule there in the change that makes it pass.
@@ -57,18 +74,35 @@ pass. Add a rule there in the change that makes it pass.
 
 `node perf/timing.mjs --tier M [--runs 20] [--warmup 2] [--idle-minutes 5] [--budgets perf/budgets.json --check]`
 
-Each run launches the packaged app with a fresh profile and times, from the
-GUI's `cs:` marks:
+Each run launches the packaged app with a fresh profile. The harness combines
+the GUI's `cs:` marks with checks of the visible screen.
 
 - **S1 cold start:** backend ready, shell, cards usable, git status complete, long tasks, memory
-- **S2** first workspace open · **S3** cached switch (5 per run) · **S4** diff open · **S5** saved sessions
-- **S6 idle:** requests, git runs, backend CPU and memory drift, on the overview and on a workspace
+- **S2 first open** and **S3 cached switches** (five per run) measure navigation
+  to the header and to a clickable checkpoint on the destination Board. Earlier
+  reports measured the arrival of workspace data. Re-run both builds with the
+  same harness before comparing them.
+- **S4 diff** measures a click on a different file from the one Code opened
+  automatically. The ready signal must match the repository and full path.
+- **S5 saved sessions** switches to Sessions in that same workspace, then times
+  the Open CLI Chat click to the first and last sources. All sources must
+  succeed and a saved conversation must appear.
+- **S6 idle:** requests, git runs, backend CPU and memory drift, on the overview and on a workspace.
+  The idle window starts after ten seconds without a new API route. Repeated
+  polls count toward the idle total.
 
 "Cold" means a new app process with a warm OS file cache. Percentiles are
 nearest-rank; p95 is shown only with at least 20 samples. With `--check`, a
 metric fails when it exceeds its budget by more than the file's tolerance (10%).
 
-Windows open on screen during a run; leave the machine idle and on AC power.
+The command fails on missing actions, launch errors or failed idle measurements,
+including during warm-up. It saves the incomplete report and stops further launches.
+`--check` also requires a budget for this tier and enough samples for every limit.
+
+For a functional smoke test after building and setting up Electron, run
+`npm run perf -- --tier S --unpacked --headless --runs 1 --warmup 0 --idle-minutes 0`.
+Headless mode uses a 1450 × 950 viewport. Use a real display for baseline timings.
+Leave the machine idle and on AC power.
 Reports go to `perf/results/` (ignored by Git). Baselines are copied to
 `docs/performance/`.
 

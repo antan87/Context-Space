@@ -6,7 +6,8 @@ import * as path from 'node:path';
 
 import { LocalStorageAdapter } from '../core/adapters/local-storage.js';
 import { setActiveStorageProvider } from '../core/adapters/registry.js';
-import { explainCommand, registerExplainCommand } from './explain.js';
+import { explainCommand } from './explain.js';
+import { registerExplainCommand } from './explain-cli.js';
 
 let tempDir: string;
 let ws: string;

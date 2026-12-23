@@ -28,9 +28,8 @@ import {
 } from '../core/workspace.js';
 import { resolveFeatureRepoPath } from '../utils/feature.js';
 import { scanForRepos } from '../core/scanner.js';
-import { filterEligibleRepos } from '../commands/add-repo.js';
 import { validateWorkspaceId } from '../utils/git.js';
-import { resolveAndDedupeRepoSpecs } from '../utils/repo-resolver.js';
+import { filterEligibleRepos, resolveAndDedupeRepoSpecs } from '../utils/repo-resolver.js';
 import { syncWorkspace } from '../core/sync.js';
 import { getWorkspaceStatusReport } from '../core/status.js';
 import { getWorkspaceDiffReport } from '../core/diff.js';
@@ -48,12 +47,11 @@ import {
   addWorkspaceKnowledge,
   addBaseKnowledge,
   searchKnowledge,
-  MAX_ENTRY_CHARS,
-  MAX_TITLE_CHARS,
   type KnowledgeEntryType,
   type ParsedKnowledgeEntry,
 } from '../core/knowledge.js';
-import { loadPinnedWorkroomClientForWorkspace } from '../workrooms/manager.js';
+import { MAX_ENTRY_CHARS, MAX_TITLE_CHARS } from '../core/knowledge-limits.js';
+import { loadPinnedWorkroomClientForWorkspace } from '../workrooms/active-credential.js';
 import type { WorkroomSnapshotV1 } from '../workrooms/contracts.js';
 import {
   INPUT_REQUEST_DISPLAY_LIMIT,

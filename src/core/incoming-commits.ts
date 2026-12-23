@@ -11,6 +11,7 @@ import { execFile } from 'node:child_process';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { execa } from 'execa';
+import { askGitState, gitStateFingerprint } from '../utils/git-state.js';
 import { buildNonInteractiveGitFetch, isGitRepo, withBatchModeSsh } from '../utils/git.js';
 export { withBatchModeSsh };
 import { getWorkspaceRepoPaths } from '../utils/multi-git.js';
@@ -308,8 +309,8 @@ async function refExists(repoPath: string, ref: string): Promise<boolean> {
   return (await readRefOid(repoPath, ref)) !== null;
 }
 
-async function readGitDirs(repoPath: string): Promise<{ gitDir: string; commonDir: string } | null> {
-  const res = await runReadGit(repoPath, ['rev-parse', '--git-dir', '--git-common-dir']);
+async function readGitDirs(repoPath: string, fingerprint: string | null): Promise<{ gitDir: string; commonDir: string } | null> {
+  const res = await askGitState(repoPath, ['rev-parse', '--git-dir', '--git-common-dir'], fingerprint);
   if (!res.ok) return null;
   const lines = res.stdout.trim().split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   if (lines.length < 2) return null;
@@ -330,12 +331,14 @@ function isValidBranchMergeRef(ref: string | null | undefined): ref is string {
 }
 
 async function resolveRepoTarget(repoPath: string): Promise<ResolvedTarget | null> {
-  const dirs = await readGitDirs(repoPath);
+  // The upstream and its commit are read every time: a fetch moves them without touching what the fingerprint covers.
+  const fingerprint = await gitStateFingerprint(repoPath);
+  const dirs = await readGitDirs(repoPath, fingerprint);
   if (!dirs) return null;
 
   const [branchRes, remotesRes] = await Promise.all([
-    runReadGit(repoPath, ['symbolic-ref', '--short', 'HEAD']),
-    runReadGit(repoPath, ['remote']),
+    askGitState(repoPath, ['symbolic-ref', '--short', '-q', 'HEAD'], fingerprint),
+    askGitState(repoPath, ['remote'], fingerprint),
   ]);
 
   if (!remotesRes.ok) return null;
@@ -382,8 +385,8 @@ async function resolveRepoTarget(repoPath: string): Promise<ResolvedTarget | nul
 
   // 1. Check configured upstream (`@{u}`) first.
   const [cfgRemote, cfgMerge, upstreamSym] = await Promise.all([
-    runReadGit(repoPath, ['config', '--get', `branch.${branch}.remote`]),
-    runReadGit(repoPath, ['config', '--get', `branch.${branch}.merge`]),
+    askGitState(repoPath, ['config', '--get', `branch.${branch}.remote`], fingerprint),
+    askGitState(repoPath, ['config', '--get', `branch.${branch}.merge`], fingerprint),
     runReadGit(repoPath, ['rev-parse', '--symbolic-full-name', '@{u}']),
   ]);
 
@@ -425,13 +428,13 @@ async function resolveRepoTarget(repoPath: string): Promise<ResolvedTarget | nul
   }
 
   const [cfgUrlRes, trackingRefOid] = await Promise.all([
-    runReadGit(repoPath, ['config', '--get', `remote.${remote}.url`]),
+    askGitState(repoPath, ['config', '--get', `remote.${remote}.url`], fingerprint),
     trackingRef ? readRefOid(repoPath, trackingRef) : Promise.resolve(null),
   ]);
   const remoteUrl = await resolvePreferredRemoteUrl(
     cfgUrlRes.ok ? cfgUrlRes.stdout : '',
     async () => {
-      const effective = await runReadGit(repoPath, ['remote', 'get-url', remote]);
+      const effective = await askGitState(repoPath, ['remote', 'get-url', remote], fingerprint);
       return effective.ok ? effective.stdout : null;
     },
   );

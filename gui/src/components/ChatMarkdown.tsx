@@ -366,7 +366,8 @@ const MARKDOWN_COMPONENTS: Components = {
 
 const SOURCE_MARKDOWN_COMPONENTS: Components = { ...MARKDOWN_COMPONENTS, div: MarkdownSourceLayout };
 
-export const ChatMarkdown: React.FC<ChatMarkdownProps> = ({ content, links, onCard = false, cut = false, compact = false, renderSource, document = false, localImagesOnly = false, localPictures = false, renderAfterParagraph }) => {
+/** Formatting text is the slowest part of drawing it, so text that did not change is not formatted again: in a long chat that is every message but the last. */
+export const ChatMarkdown = React.memo(function ChatMarkdown({ content, links, onCard = false, cut = false, compact = false, renderSource, document = false, localImagesOnly = false, localPictures = false, renderAfterParagraph }: ChatMarkdownProps) {
   const container = useRef<HTMLDivElement>(null);
   const scrollToAnchor = useCallback((id: string) => {
     container.current?.querySelector(`[id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'start' });
@@ -386,4 +387,4 @@ export const ChatMarkdown: React.FC<ChatMarkdownProps> = ({ content, links, onCa
       </MarkdownRenderContext.Provider>
     </div>
   );
-};
+});

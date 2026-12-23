@@ -26,6 +26,11 @@ export const claude: ChatHarness = {
     sessionMeta: () => ({ claudeCode: { options: {
       disallowedTools: REGISTERED_SERVER_NAMES.map((name) => `mcp__${name}`),
       mcpServersDelivery: 'argv',
+      // Blocking the tools still starts the person's own registration of ContextSpace beside this chat's server.
+      // Denying the servers keeps them from starting. Denials from every settings source add up, so theirs still count.
+      settings: { deniedMcpServers: REGISTERED_SERVER_NAMES.map((serverName) => ({ serverName })) },
+      // In the flag: the bridge's own choice needs Claude Code 2.1.327, and an older one would not start.
+      settingsDelivery: 'argv',
     } } }),
   },
   explainError: (error) => classifyInstalledAgentError('claude', error),

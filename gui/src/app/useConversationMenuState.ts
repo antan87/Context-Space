@@ -1,20 +1,32 @@
 import { useSyncExternalStore } from 'react';
-import { conversationTitle, messageTopic } from '../features/chat/conversationViewState.js';
+import { conversationPath } from '../features/chat/useConversationView.js';
 import { conversationDraftState, subscribeToDrafts } from '../features/chat/conversationDrafts.js';
+import { dashboardSessionFetch } from '../features/terminal/client.js';
 import { workspaceDraftKeys } from '../lib/draftStorage.js';
-import { isWaitingForPerson, type ConversationSnapshot } from '../../../src/agent/conversation-types.js';
+import type { ConversationSummary } from '../../../src/agent/conversation-summary.js';
 import type { Feature } from '../types.js';
 
 const EMPTY_DRAFTS = { drafts: {}, saved: true } as ReturnType<typeof conversationDraftState>;
+const WAITING = { permission: 'Command request', 'sign-in': 'Sign-in', question: 'Question' };
 
-export function useConversationMenuState(workspace: Feature | undefined, snapshot: ConversationSnapshot | null | undefined) {
+/** The chat of a workspace that is not open, as a list shows it: no stream is held and none of its messages are sent. */
+export const conversationSummaryQuery = (branchName: string) => ({
+  queryKey: ['workspace-menu-conversation', branchName],
+  queryFn: async ({ signal }: { signal: AbortSignal }): Promise<ConversationSummary | null> => {
+    const response = await dashboardSessionFetch(`${conversationPath(branchName)}/summary`, { signal });
+    if (!response.ok) throw new Error('Conversation unavailable.');
+    return response.json();
+  },
+  staleTime: 20_000,
+  refetchInterval: 20_000,
+  retry: false,
+});
+
+export function useConversationMenuState(workspace: Feature | undefined, chat: ConversationSummary | null | undefined) {
   const draftKey = workspace ? workspaceDraftKeys(workspace).current : '';
   const { drafts } = useSyncExternalStore(subscribeToDrafts, () => conversationDraftState(draftKey), () => EMPTY_DRAFTS);
-  const agent = snapshot?.agentName ?? snapshot?.agent;
-  const first = snapshot?.entries.find(entry => entry.kind === 'user');
-  const waiting = snapshot?.entries.find(isWaitingForPerson);
-  const status = waiting ? waiting.kind === 'permission' ? 'Command request' : waiting.kind === 'sign-in' ? 'Sign-in' : 'Question'
-    : snapshot?.status === 'working' || snapshot?.status === 'starting' || snapshot?.status === 'stopping' ? 'Running'
+  const status = chat?.waitingFor ? WAITING[chat.waitingFor]
+    : chat?.status === 'working' || chat?.status === 'starting' || chat?.status === 'stopping' ? 'Running'
       : Object.values(drafts).some(draft => draft.text.trim() || draft.files?.length) ? 'Unsent' : undefined;
-  return { agent, status, waiting: Boolean(waiting), title: first?.kind === 'user' ? conversationTitle(messageTopic(first), agent) : agent };
+  return { agent: chat?.agent, status, waiting: Boolean(chat?.waitingFor), title: chat?.title };
 }

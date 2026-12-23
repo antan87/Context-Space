@@ -63,12 +63,14 @@ import { droppedFiles, FILE_COUNT_MESSAGE, madeFiles, pastedFiles, useFileUpload
 import { changeConversationDraft, conversationDraftState, hasDraft, moveConversationDraft, restartConversationDraft, subscribeToDrafts, updateConversationDrafts } from './conversationDrafts.js';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { conversationPath, useConversationView } from './useConversationView.js';
-import { conversationAvailability, conversationTitle, messageTopic } from './conversationViewState.js';
+import { conversationAvailability } from './conversationViewState.js';
+import { conversationTitle, messageTopic } from '../../../../src/agent/conversation-summary.js';
 import { useConversationAgents } from './useConversationAgents.js';
 import { resumeCandidate } from './chatLimits.js';
 import { LimitResume } from './LimitResume.js';
 import { QueuedMessages } from './QueuedMessages.js';
 import { groupWork } from './chatWork.js';
+import { useNewestFirst } from './useNewestFirst.js';
 import { WorkRun } from './WorkRun.js';
 import { AgentWorking } from './AgentWorking.js';
 
@@ -430,6 +432,8 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
   }, setError);
   const draftUploads = uploads.filter((upload) => upload.draftKey === draftKey);
   const hasMessage = Boolean(draft.trim() || draftFiles.length) && draftUploads.length === 0;
+  /** An agent can be started, but not at this moment. */
+  const startsLater = pending || draftUploads.length > 0 || connection !== 'open';
   const canAttach = known && !archived && connection === 'open' && (selecting || (snapshot !== null && !roomEnded));
   const parsedDraftMentions = participants.length > 0
     ? parseMentionTargets(draft, orderedParticipants)
@@ -528,6 +532,8 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
     fileUrl: (file) => documentFileUrl(workspace.branchName, file),
     onOpenFile: (file, line) => { void openFile({ path: file, line }); },
   }), [workspace.workspacePath, workspace.branchName, openFile]);
+  const chatItems = useMemo(() => groupWork(snapshot?.entries ?? []), [snapshot?.entries]);
+  const drawFrom = useNewestFirst(messages, snapshot?.id ?? null, chatItems.length, active);
   const filesMade = useMemo(() => madeFiles(snapshot?.entries ?? [], workspace.workspacePath), [snapshot?.entries, workspace.workspacePath]);
 
   const renderPrCards = useCallback((hrefs: string[]) => {
@@ -1146,9 +1152,11 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                 <div key={id}>
                   <Button type="button" variant="outline" data-conversation-agent="" aria-label={`Start ${name} conversation`}
                     aria-describedby={`${agentDetailsId}-${id}`}
-                    className={`h-auto min-h-12 w-full justify-start gap-3 rounded-card px-3 py-2 text-left shadow-none ${installed ? '' : 'disabled:opacity-100'}`}
-                    disabled={!installed || pending || draftUploads.length > 0 || connection !== 'open'}
-                    onClick={() => void act({ action: 'start', agent: id, id: picker?.previous ?? null }, (result) => {
+                    className={`h-auto min-h-12 w-full justify-start gap-3 rounded-card px-3 py-2 text-left shadow-none ${installed ? 'aria-disabled:cursor-default aria-disabled:opacity-40' : 'disabled:opacity-100'}`}
+                    disabled={!installed}
+                    // Only for a moment, as when the connection drops: `disabled` would take the keyboard off the button for good.
+                    aria-disabled={startsLater || undefined}
+                    onClick={() => !startsLater && void act({ action: 'start', agent: id, id: picker?.previous ?? null }, (result) => {
                       if (typeof result?.id === 'string') {
                         const conversationId = result.id;
                         const agent = { agentId: id, recipient: name };
@@ -1214,7 +1222,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                   onOpenTrace={(sessionId) => setOpenSubagentState({ id: snapshotId, sessionId })}
                 />
               )}
-              {snapshot && groupWork(snapshot.entries).map((item) => {
+              {snapshot && chatItems.slice(drawFrom).map((item) => {
                 const startIndex = item.index;
                 const endIndex = item.type === 'work' ? item.index + item.steps.length - 1 : item.index;
                 const anchoredHelpers = [];
