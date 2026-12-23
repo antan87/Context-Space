@@ -1,7 +1,7 @@
 /** The line under an Area's header to add a step to it. */
 
 import { Button, Input } from '../../design/index.js';
-import type { BoardArea } from './boardAreas.js';
+import type { BoardArea } from './areas/types.js';
 import type { AddStep } from './useAddStep.js';
 
 export function AddStepPanel({ area, addStep }: { area: BoardArea; addStep: AddStep }) {

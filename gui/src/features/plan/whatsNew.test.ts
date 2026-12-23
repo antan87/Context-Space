@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildBoardAreas, extractFreshSets } from '../board/boardAreas.js';
+import { buildBoardAreas, extractFreshSets } from '../board/areas/build.js';
 import { boardNews, agoText, newsCounts, newsEntries, newsGroups, newsHeading, newsSummary, newsTotal, sameNewsItems, type WhatsNewView } from './whatsNew.js';
 
 const NOW = new Date('2026-06-17T12:00:00.000Z');

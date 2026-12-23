@@ -11,7 +11,8 @@ import { BoardNote } from './NoteCard.js';
 import { BoardRowHead } from '../rows/RowHead.js';
 import { BoardActionsContext, BoardReadingContext, type BoardActions } from '../boardActions.js';
 import { CommitNotesContext, type CommitNoteEntry } from '../commitNotes.js';
-import type { AreaCountItem, AreaFoldNode, AreaMiniNode, AreaNode, AreaRowNode } from '../boardAreas.js';
+import type { AreaCountItem } from '../boardCountNav.js';
+import type { AreaFoldNode, AreaMiniNode, AreaNode, AreaRowNode } from '../areas/types.js';
 import type {
   AnswerNode,
   CheckpointNode,

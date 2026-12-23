@@ -1,7 +1,8 @@
 import { useMemo, type MouseEvent } from 'react';
 import { ReactFlow, type Node, type NodeTypes } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { AREA_ROW, AREA_SIZE, areaCardHeight, type AreaData } from '../features/board/boardAreas.js';
+import { AREA_ROW, AREA_SIZE, areaCardHeight } from '../features/board/overview/sizes.js';
+import type { AreaData } from '../features/board/areas/types.js';
 import { BOARD_SIZE } from '../features/board/boardLayout.js';
 import { ITEM_HEIGHT, READABLE_ZOOM, ROW_SIZE, WORKSPACE_FILE_SIZE } from '../features/board/boardRows.js';
 import { CardContexts, cardFixtures, PAGE_ACTIONS, type CardFixture } from '../features/board/cards/cardFixtures.js';

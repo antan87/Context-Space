@@ -12,7 +12,7 @@ import { usePlanReadFailed, type PlanFileView } from '../plan/planFile.js';
 import { useMarkNewsSeen, type WhatsNewView } from '../plan/whatsNew.js';
 import { codeRequests, invalidateReferenceIntent, openCodeWindow, referenceIntentIsCurrent, type ReferenceTarget } from '../workspace-shell/openRequests.js';
 import { knowledgeTarget, type ReaderTarget } from './boardActions.js';
-import type { BoardArea } from './boardAreas.js';
+import type { BoardArea } from './areas/types.js';
 import { fileTitle } from './boardDock.js';
 import type { NavItem } from './boardNav.js';
 import { requestNotesView } from './commitNotes.js';

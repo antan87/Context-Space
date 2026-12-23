@@ -8,7 +8,7 @@ import type { Focus } from '../plan/focus.js';
 import type { PlanFileView } from '../plan/planFile.js';
 import { planFocusLine, type PlanFocusLine } from '../plan/planLabels.js';
 import { agoText, newsEntries, newsTotal, type NewsEntry, type WhatsNewView } from '../plan/whatsNew.js';
-import type { BoardArea } from './boardAreas.js';
+import type { BoardArea } from './areas/types.js';
 import { authorName } from './boardLayout.js';
 import { newsEntryKey } from '../knowledge/knowledgeIndex.js';
 import type { KnowledgeEntry } from '../knowledge/knowledgeEntries.js';

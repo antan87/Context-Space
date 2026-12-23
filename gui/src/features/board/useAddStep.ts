@@ -2,7 +2,7 @@
 
 import { useCallback, useRef, useState } from 'react';
 import { useChangePlanFile } from '../plan/planFile.js';
-import type { BoardArea } from './boardAreas.js';
+import type { BoardArea } from './areas/types.js';
 
 export type AddStep = ReturnType<typeof useAddStep>;
 

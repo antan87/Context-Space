@@ -6,7 +6,8 @@ import type { ReactNode, Ref } from 'react';
 import { ChevronLeft } from 'lucide-react';
 import { Badge, Button } from '../../design/index.js';
 import { cn } from '../../lib/utils.js';
-import { stepsText, waitingText, type BoardArea } from './boardAreas.js';
+import { stepsText, waitingText } from './areas/words.js';
+import type { BoardArea } from './areas/types.js';
 import { formatWorkspaceFileCounts } from './workspaceFilesArea.js';
 
 interface AreaHeaderProps {

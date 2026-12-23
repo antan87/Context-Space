@@ -20,7 +20,7 @@ import { usePlanFile } from '../plan/planFile.js';
 import { boardNews, useIncomingCommits, useRecentCommits, useWhatsNew } from '../plan/whatsNew.js';
 import { useFeedConnected } from '../progress/useScreenFeed.js';
 import { useCodeWindowOpen } from '../workspace-shell/openRequests.js';
-import { buildBoardAreas } from './boardAreas.js';
+import { buildBoardAreas } from './areas/build.js';
 import { useBoard, useWorkspaceFiles, workspaceFilesKey } from './boardData.js';
 import { commitNotesOf } from './commitNotes.js';
 import { questionsKey, useQuestions } from './questionsData.js';

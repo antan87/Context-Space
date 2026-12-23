@@ -5,7 +5,7 @@
 
 import { useRef } from 'react';
 import { Background, BackgroundVariant, ConnectionMode, MarkerType, ReactFlow, type DefaultEdgeOptions, type Edge, type NodeTypes, type ReactFlowInstance } from '@xyflow/react';
-import type { OverviewNode } from './boardAreas.js';
+import type { OverviewNode } from './areas/types.js';
 import type { BoardNode } from './boardLayout.js';
 import { BoardAnswerCard } from './cards/AnswerCard.js';
 import { BoardArea, BoardAreaFold, BoardAreaMini, BoardAreaRow } from './cards/AreaCards.js';

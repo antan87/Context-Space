@@ -4,7 +4,8 @@
 
 import type { FocusEvent, KeyboardEvent } from 'react';
 import type { ReactFlowInstance } from '@xyflow/react';
-import { OVERVIEW_INSET, type OverviewNode } from './boardAreas.js';
+import { OVERVIEW_INSET } from './overview/sizes.js';
+import type { OverviewNode } from './areas/types.js';
 import type { BoardNode } from './boardLayout.js';
 import { REVEAL_MARGIN, revealViewport } from './boardReveal.js';
 

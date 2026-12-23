@@ -83,8 +83,6 @@ export function isAppWideFile(file) {
 export const CENTRAL_BOARD_FILES = new Set([
   'BoardSection',
   'BoardSection.tsx',
-  'boardAreas',
-  'boardAreas.ts',
   'boardRows',
   'boardRows.ts',
   'boardLayout',
@@ -781,7 +779,7 @@ const FOLDER_ROWS = [
     path: 'gui/src/features/board/commitContext.ts',
     bareNames: ['commitContext', 'commitContext.ts'],
     specs: Array.from(new Set([...COMMIT_CARD_BOARD_SPECS, ...CODE_WINDOW_SPECS])),
-    safety: 'Commit context helper used by boardAreas (for every commit card) and CommitsView (inside CodeSection); verified by commitContext.test.ts, all Board specs with commit cards, and all CodeWindow specs.',
+    safety: 'Commit context helper used by areas/build.ts (for every commit card) and CommitsView (inside CodeSection); verified by commitContext.test.ts, all Board specs with commit cards, and all CodeWindow specs.',
   },
 
   // Notes

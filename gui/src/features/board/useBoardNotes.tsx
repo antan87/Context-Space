@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '../../lib/api/client.js';
-import type { BoardArea } from './boardAreas.js';
+import type { BoardArea } from './areas/types.js';
 import { addNoteChange, boardKey, deleteNoteChange, isBoardAreaId, updateNoteChange, useChangeBoard, type BoardView } from './boardData.js';
 import { isNoteConflict } from './noteConflict.js';
 import { NoteDialog, type NoteDialogProps } from './NoteDialog.js';

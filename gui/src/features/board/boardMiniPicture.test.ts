@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { miniShowsPicture } from './boardAreas.js';
+import { miniShowsPicture } from './overview/sizes.js';
 
 describe('miniShowsPicture', () => {
   it('needs 240 x 92', () => {

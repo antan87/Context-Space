@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ReactFlowProvider, type NodeProps } from '@xyflow/react';
 import { describe, expect, it } from 'vitest';
 import { BoardArea } from './AreaCards.js';
-import type { AreaNode } from '../boardAreas.js';
+import type { AreaNode } from '../areas/types.js';
 
 /**
  * The "New since you looked" dot in the title of the Area overview card (BoardArea). The golden markup does not draw a

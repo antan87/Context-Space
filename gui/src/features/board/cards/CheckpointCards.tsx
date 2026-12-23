@@ -10,7 +10,7 @@ import { cn } from '../../../lib/utils.js';
 import { useAnswerDecision, useChangePlanFile, type AnswerOptions } from '../../plan/planFile.js';
 import { plainText } from '../../../lib/plainText.js';
 import { BoardActionsContext } from '../boardActions.js';
-import { stepsText, waitingText } from '../boardAreas.js';
+import { stepsText, waitingText } from '../areas/words.js';
 import { BOARD_SIZE, moreText, type CheckpointData, type CheckpointNode, type LaneNode } from '../boardLayout.js';
 import { Badge, Button, Input, StepCheck } from '../../../design/index.js';
 import { Anchors } from './cardParts.js';
