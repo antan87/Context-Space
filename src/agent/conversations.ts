@@ -1,9 +1,10 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { AvailableCommand, SessionConfigOption } from '@agentclientprotocol/sdk/unstable';
 import { prepareConversationAdapter, type AcpCliAdapter, type AcpActivity, type AcpApprovalRequest, type AcpHistoryEntry, type AcpMcpStatus, type AcpQuestionRequest, type AcpSignInRequest, type AcpSubagentSnapshot } from './AcpCliAdapter.js';
+import { summarizeConversation, type ConversationSummary } from './conversation-summary.js';
 import { describeQuestion, formatQuestionAnswer, validateQuestionAnswer } from './describe-question.js';
 import {
   ConversationFileError, conversationFilesNote, filesFromNote, isConversationFileList, readPromptPictures,
@@ -383,6 +384,8 @@ export class Conversations {
   private readonly rooms = new Map<string, ConversationRoom>();
   private readonly roomTokens = new Map<string, { cwd: string; roomId: string; participantId: string; sessionGeneration: number }>();
   private readonly listeners = new Map<string, Set<() => void>>();
+  /** The last summary read from a saved chat, with the size and time of the files it came from. */
+  private readonly savedSummaries = new Map<string, { files: string; summary: ConversationSummary | null }>();
   private readonly closing = new Map<Promise<void>, string>();
   private readonly ending = new Set<string>();
   private readonly knownAgentConfig = new Map<ConversationAgent, { model?: ConversationModel; effort?: ConversationModel }>();
@@ -1315,6 +1318,25 @@ export class Conversations {
     const live = this.rooms.get(cwd);
     if (live) return live.snapshot;
     return this.getRoomSnapshotFromRecord(cwd);
+  }
+
+  /**
+   * What a list says about the workspace's chat. A chat that is not live is read from its record once, and again only
+   * when the record's files change: a list asks for every workspace in it, every few seconds.
+   */
+  summary(cwd: string): ConversationSummary | null {
+    const live = this.rooms.get(cwd);
+    if (live) return summarizeConversation(live.snapshot);
+    const files = [this.roomRecordPath(cwd), this.recordPath(cwd)].map((file) => {
+      const stat = file && statSync(file, { throwIfNoEntry: false });
+      return stat ? `${stat.size}:${stat.mtimeMs}` : '-';
+    }).join('|');
+    const known = this.savedSummaries.get(cwd);
+    if (known?.files === files) return known.summary;
+    const saved = this.getRoomSnapshotFromRecord(cwd);
+    const summary = saved && summarizeConversation(saved);
+    this.savedSummaries.set(cwd, { files, summary });
+    return summary;
   }
 
   private recordPath(cwd: string): string | undefined {

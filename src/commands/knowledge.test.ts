@@ -2,12 +2,10 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 import { checkEntryLength, contractMatchesScope, knowledgeAddCommand } from './knowledge.js';
 import * as knowledge from '../core/knowledge.js';
-import { MAX_ENTRY_CHARS } from '../core/knowledge.js';
+import { MAX_ENTRY_CHARS } from '../core/knowledge-limits.js';
 import * as resolve from '../utils/resolve-workspace.js';
 
 vi.mock('../core/knowledge.js', async (importOriginal) => {
-  // Keep MAX_ENTRY_CHARS real — the point is that the command and the core
-  // writers agree on one limit.
   const actual = await importOriginal<typeof import('../core/knowledge.js')>();
   return {
     ...actual,

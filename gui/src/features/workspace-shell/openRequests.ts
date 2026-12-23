@@ -225,19 +225,27 @@ export function openCodeWindow(workspace: string, options: { opener?: HTMLElemen
   const held = typeof document !== 'undefined' ? document.activeElement : null;
   const opener = options.opener !== undefined ? options.opener : (typeof HTMLElement !== 'undefined' && held instanceof HTMLElement && held !== document.body ? held : null);
   const openerTarget = options.openerTarget !== undefined ? options.openerTarget : describeOpener(opener);
-  return codeWindowRequests.open(workspace, { intent, workspaceFile: options.workspaceFile, commit: options.commit, area: options.area ?? options.commit?.sequence?.label, opener, openerTarget, at: Date.now(), navigated: options.navigated === true, locationKey: options.locationKey });
+  const id = codeWindowRequests.open(workspace, { intent, workspaceFile: options.workspaceFile, commit: options.commit, area: options.area ?? options.commit?.sequence?.label, opener, openerTarget, at: Date.now(), navigated: options.navigated === true, locationKey: options.locationKey });
+  if (options.locationKey) waitingForEntry.set(workspace, { id, locationKey: options.locationKey });
+  return id;
 }
 const acceptedCodeWindowRequest = new Map<string, number>();
+const waitingForEntry = new Map<string, { id: number; locationKey: string }>();
 /** The Code window took this request: it opened for it, so Back may bring it back. */
 export function acceptCodeWindowRequest(workspace: string, id: number): void {
   acceptedCodeWindowRequest.set(workspace, id);
 }
 /**
- * A Review asked for while its workspace was still loading waits for that history entry. When the person leaves
- * the entry before any window took it, the request is dropped, so a later Back does not open Review unasked.
+ * A Review asked for while its workspace was still loading waits for that history entry. When the person goes to another
+ * entry before any window took it, the request is dropped, so a later Back does not open Review unasked. A request that
+ * waits for no entry, or a newer one, stays.
  */
-export function dropUnacceptedCodeWindowRequest(workspace: string, id: number): void {
-  if (codeWindowRequests.get(workspace)?.id === id && acceptedCodeWindowRequest.get(workspace) !== id) codeWindowRequests.discard(workspace);
+export function dropCodeWindowRequestsLeftBehind(currentLocationKey: string): void {
+  for (const [workspace, { id, locationKey }] of waitingForEntry) {
+    if (locationKey === currentLocationKey) continue;
+    waitingForEntry.delete(workspace);
+    if (codeWindowRequests.get(workspace)?.id === id && acceptedCodeWindowRequest.get(workspace) !== id) codeWindowRequests.discard(workspace);
+  }
 }
 export function closeCodeWindow(workspace: string, opener: HTMLElement | null): void {
   codeWindowRequests.open(workspace, { ...codeWindowRequests.get(workspace)?.request, commit: undefined, close: true, opener, intent, at: Date.now(), navigated: false });

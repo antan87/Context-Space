@@ -28,8 +28,9 @@ import { loadStartupConfig } from './app/startupConfig.js';
 import { safeCopyToClipboard } from './lib/clipboard.js';
 import { cn } from './lib/utils.js';
 import { toErrorMessage } from './lib/errors.js';
-import { perfMark, perfMarkOnce } from './lib/perfMarks.js';
-import { changesFromResponse } from './features/changes/utils/changesResponse.js';
+import { perfMarkOnce } from './lib/perfMarks.js';
+import { repoChangesKey } from './features/changes/useRepoChanges.js';
+import { savedSessionsKey } from './features/sessions/savedSessionsKey.js';
 import { knowledgeRedirect, parseSection, type WorkspaceSection } from './features/workspace-shell/destinations.js';
 import { closeCodeWindow, documentRequests } from './features/workspace-shell/openRequests.js';
 import { isActiveReviewEntry, readReviewMarker, retireReviewIfWorkspaceChanged, retireReviewToken } from './features/changes/reviewHistory.js';
@@ -81,7 +82,6 @@ import type {
   StorageAdapterMeta,
   TranscriptMessage,
   WorkspaceStatus,
-  RepoChangeListing,
   WorkspaceSyncResult,
   ToolStatus,
 } from './types.js';
@@ -97,28 +97,6 @@ const NO_WORKSPACES: Feature[] = [];
 const isVsCode = new URLSearchParams(window.location.search).get('env') === 'vscode';
 const nativeUpdateBridge = typeof window !== 'undefined' ? (window.contextspaceBridge?.updates || window.nexusBridge?.updates) : undefined;
 let toastIdCounter = 0;
-
-/**
- * Starts a load of one kind of workspace data, aborting the previous load of
- * that kind so a slow response cannot land after a newer one.
- */
-function beginWorkspaceLoad(loads: Map<string, AbortController>, kind: string): AbortSignal {
-  loads.get(kind)?.abort();
-  const controller = new AbortController();
-  loads.set(kind, controller);
-  return controller.signal;
-}
-
-/** The last changes, sessions and plan shown for a workspace. */
-interface RecentWorkspaceData { changes?: RepoChangeListing[]; sessions?: AISession[] }
-const RECENT_WORKSPACE_DATA_LIMIT = 16;
-
-function rememberWorkspaceData(recent: Map<string, RecentWorkspaceData>, wsId: string, data: RecentWorkspaceData): void {
-  const merged = { ...recent.get(wsId), ...data };
-  recent.delete(wsId);
-  recent.set(wsId, merged);
-  if (recent.size > RECENT_WORKSPACE_DATA_LIMIT) recent.delete(recent.keys().next().value!);
-}
 
 type UiUpdateStatus = {
   currentVersion: string;
@@ -269,18 +247,9 @@ function AppInner() {
 
   const [activeWsId, setActiveWsId] = useState<string | null>(null);
   const [subTab, setSubTab] = useState<WorkspaceSection>('chat');
-  const [sessions, setSessions] = useState<AISession[]>([]);
-  const [sessionsLoading, setSessionsLoading] = useState(false);
   const [activeSession, setActiveSession] = useState<AISession | null>(null);
   const [transcript, setTranscript] = useState<TranscriptMessage[]>([]);
   const [transcriptLoading, setTranscriptLoading] = useState(false);
-  const [gitChanges, setGitChanges] = useState<RepoChangeListing[]>([]);
-  const activeWorkspaceRef = useRef<string | null>(null);
-  // One in-flight load per kind of workspace data; see beginWorkspaceLoad.
-  const workspaceLoadsRef = useRef(new Map<string, AbortController>());
-  // Switching back to a recent workspace shows its last data at once while a
-  // fresh load runs, instead of an empty view until every request returns.
-  const recentWorkspaceDataRef = useRef(new Map<string, RecentWorkspaceData>());
   const [syncLoading, setSyncLoading] = useState<boolean>(false);
   const [syncResults, setSyncResults] = useState<WorkspaceSyncResult[] | null>(null);
   const [deleteWsLoading, setDeleteWsLoading] = useState<string | null>(null);
@@ -593,43 +562,6 @@ function AppInner() {
     }
   };
 
-  const fetchGitChanges = async (wsId: string) => {
-    const signal = beginWorkspaceLoad(workspaceLoadsRef.current, 'changes');
-    const isCurrent = () => !signal.aborted && activeWorkspaceRef.current === wsId;
-    try {
-      const encodedId = encodeURIComponent(wsId);
-      const res = await fetch(`${API_BASE}/api/workspace/${encodedId}/changes`, { signal });
-      const data = await res.json();
-      perfMark('cs:ws-data', { id: wsId, kind: 'changes', applied: isCurrent() });
-      if (!isCurrent()) return;
-      // A failed reply keeps the list on screen; it must not read as "no changes".
-      const changes = changesFromResponse<RepoChangeListing>(res, data);
-      setGitChanges(changes);
-      rememberWorkspaceData(recentWorkspaceDataRef.current, wsId, { changes });
-    } catch (e) {
-      if (isCurrent()) console.error(e);
-    }
-  };
-
-  const fetchWorkspaceSessions = async (wsId: string) => {
-    const signal = beginWorkspaceLoad(workspaceLoadsRef.current, 'sessions');
-    const isCurrent = () => !signal.aborted && activeWorkspaceRef.current === wsId;
-    setSessionsLoading(true);
-    try {
-      const encodedId = encodeURIComponent(wsId);
-      const res = await fetch(`${API_BASE}/api/workspace/${encodedId}/sessions`, { signal });
-      const data = await res.json();
-      perfMark('cs:ws-data', { id: wsId, kind: 'sessions', applied: isCurrent() });
-      if (!isCurrent()) return;
-      setSessions(data.sessions || []);
-      rememberWorkspaceData(recentWorkspaceDataRef.current, wsId, { sessions: data.sessions || [] });
-    } catch (e) {
-      if (isCurrent()) console.error(e);
-    } finally {
-      if (isCurrent()) setSessionsLoading(false);
-    }
-  };
-
   const fetchSessionTranscript = async (assistant: string, sessionId: string) => {
     setTranscriptLoading(true);
     try {
@@ -651,7 +583,7 @@ function AppInner() {
       const res = await fetch(`${API_BASE}/api/workspace/${encodedId}/sync`, { method: 'POST' });
       const data = await res.json();
       setSyncResults(data.results || []);
-      fetchGitChanges(wsId);
+      void queryClient.invalidateQueries({ queryKey: repoChangesKey(wsId) });
     } catch (e) {
       console.error(e);
     } finally {
@@ -811,39 +743,6 @@ function AppInner() {
   // Tool registry requests are explicit (Settings → Check Now), so opening
   // the data guide does not initiate a toolchain update check.
 
-  // Reset workspace-scoped state whenever the active workspace changes to prevent stale data leaks
-  useEffect(() => {
-    activeWorkspaceRef.current = activeWsId;
-    // Invalidate every in-flight operation before clearing the old workspace's
-    // view. Late responses then fail their identity check and cannot repopulate
-    // this state with another workspace's document or draft.
-    for (const controller of workspaceLoadsRef.current.values()) controller.abort();
-    workspaceLoadsRef.current.clear();
-    const recent = activeWsId ? recentWorkspaceDataRef.current.get(activeWsId) : undefined;
-    setSessions(recent?.sessions ?? []);
-    setSessionsLoading(false);
-    setGitChanges(recent?.changes ?? []);
-    if (activeWsId && recent) {
-      for (const kind of ['changes', 'sessions'] as const) {
-        if (recent[kind] !== undefined) perfMark('cs:ws-data', { id: activeWsId, kind, applied: true, cached: true });
-      }
-    }
-  }, [activeWsId]);
-
-  // Load git changes for the Changes tab and the Overview (per-repo topology panel)
-  useEffect(() => {
-    if (activeWsId && (subTab === 'changes' || subTab === 'overview')) {
-      fetchGitChanges(activeWsId);
-    }
-  }, [activeWsId, subTab]);
-
-  // Load sessions when active workspace changes or subTab switches to 'sessions' or 'overview'
-  useEffect(() => {
-    if (activeWsId && (subTab === 'sessions' || subTab === 'overview')) {
-      fetchWorkspaceSessions(activeWsId);
-    }
-  }, [activeWsId, subTab]);
-
   const handleCopyPrompt = async (ws: Feature) => {
     const repoNames = ws.repos.map((r) => r.split(/[\\/]/).pop()).join(', ');
     const prompt = `You are an AI assistant helping with feature development.
@@ -950,10 +849,8 @@ Core Instructions:
         // The Services tab (react-query) refreshes itself; nudge the caches the
         // added repo affects.
         queryClient.invalidateQueries({ queryKey: ['workspace-services', wsName] });
-        if (activeWsId === wsName) {
-          fetchGitChanges(wsName);
-          fetchWorkspaceSessions(wsName);
-        }
+        queryClient.invalidateQueries({ queryKey: repoChangesKey(wsName) });
+        queryClient.invalidateQueries({ queryKey: savedSessionsKey(wsName) });
         showToast('Repository successfully added and configurations updated.', 'success');
       } else {
         showToast(`Failed to add repository: ${data.error || 'Unknown error'}`, 'error');
@@ -1045,8 +942,8 @@ Core Instructions:
       repos={repos}
       addRepoLoading={addRepoLoading}
       handleAddRepo={handleAddRepo}
-      sessionProps={{ sessions, sessionsLoading, setActiveSession, setTranscript, fetchSessionTranscript, handleOpenDesktopSession, showToast }}
-      changesProps={{ gitChanges, syncLoading, syncResults, setSyncResults, fetchGitChanges, handleSyncAll }}
+      sessionProps={{ setActiveSession, setTranscript, fetchSessionTranscript, handleOpenDesktopSession, showToast }}
+      changesProps={{ syncLoading, syncResults, setSyncResults, handleSyncAll }}
       showToast={showToast}
     />
   );

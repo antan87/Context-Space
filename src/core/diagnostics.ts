@@ -3,7 +3,7 @@ import { constants as fsConstants } from 'node:fs';
 import * as path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { getCurrentVersion } from '../utils/update-check.js';
+import { getCurrentVersion } from '../utils/version.js';
 import { loadFeatureConfig } from './workspace.js';
 import { getActiveStorageProvider, isBuiltInLocalStorageProvider } from './adapters/registry.js';
 import { workspaceFileExists } from './storage.js';

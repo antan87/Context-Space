@@ -19,7 +19,6 @@
 
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import { execa } from 'execa';
 import { acquireLock } from './locks.js';
 import { WorkspaceMovedError, movedMessage, readSwitch } from './workspace-db-switch.js';
 import { readAppDb, storeOf } from './workspace-db-app.js';
@@ -32,6 +31,7 @@ import { listRootDocuments } from './root-documents.js';
 import { assertNoLinkedPathComponents, atomicWriteFile } from '../resources/fs-safety.js';
 import { getIsolatedRepo } from '../utils/feature.js';
 import { detectDefaultBranch, isGitRepo } from '../utils/git.js';
+import { askGit as git, askGitState, gitStateFingerprint } from '../utils/git-state.js';
 import { getWorkspaceRepoPaths } from '../utils/multi-git.js';
 import { formatRemoteRepo, parseRemoteUrl, resolvePreferredRemoteUrl, type ForgeKind } from '../utils/pr.js';
 import type { Feature } from '../types.js';
@@ -61,7 +61,6 @@ const KEPT_NOTES = 500;
 const KEPT_READERS = 20;
 /** The most commits one repository counts, so a long history is never walked. */
 const COMMITS_COUNTED = 100;
-const GIT_TIMEOUT_MS = 15_000;
 const SHA = /^[0-9a-f]{7,64}$/;
 const READER = /^[a-z0-9][a-z0-9._-]{0,39}$/;
 
@@ -429,23 +428,10 @@ interface Snapshot {
 
 const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error)).split('\n')[0]!.slice(0, 160);
 
-/** Runs git in a repository. Never throws: a failure comes back with the one line that says why. */
-async function git(cwd: string, args: string[]): Promise<{ ok: true; stdout: string } | { ok: false; code?: number; quiet: boolean; reason: string }> {
-  try {
-    const result = await execa('git', ['--no-optional-locks', ...args], { cwd, reject: false, timeout: GIT_TIMEOUT_MS, env: { GIT_TERMINAL_PROMPT: '0' } });
-    if (result.exitCode === 0) return { ok: true, stdout: result.stdout };
-    if (result.timedOut) return { ok: false, quiet: false, reason: 'git took too long' };
-    const line = (result.stderr || result.shortMessage || 'git failed').split('\n')[0]!.replace(/^fatal:\s*/i, '').trim();
-    return { ok: false, code: result.exitCode, quiet: !result.stderr, reason: line.slice(0, 160) };
-  } catch (error) {
-    return { ok: false, quiet: false, reason: reasonOf(error) };
-  }
-}
-
 async function repoHead(repo: { name: string; path: string }): Promise<RepoHead> {
   // A folder that is not a repository would otherwise answer with the repository around it.
   if (!(await isGitRepo(repo.path))) return { ...repo, problem: (await fs.stat(repo.path).catch(() => null)) ? 'This is not a git repository.' : 'The folder is missing.' };
-  const found = await git(repo.path, ['rev-parse', '--verify', '-q', 'HEAD']);
+  const found = await askGitState(repo.path, ['rev-parse', '--verify', '-q', 'HEAD'], await gitStateFingerprint(repo.path));
   if (found.ok) return { ...repo, head: found.stdout.trim() };
   // `-q` makes a repository without commits exit 1 and say nothing: it has no news yet, which is not a problem.
   return found.code === 1 && found.quiet ? repo : { ...repo, problem: found.reason };
@@ -726,16 +712,17 @@ export async function resolveRepoBranchContext(
   hasCached: boolean;
   base: string | null;
 }> {
+  const fingerprint = await gitStateFingerprint(repoPath);
   const [symRes, remotesRes] = await Promise.all([
-    git(repoPath, ['symbolic-ref', '--short', '-q', 'HEAD']),
-    git(repoPath, ['remote']),
+    askGitState(repoPath, ['symbolic-ref', '--short', '-q', 'HEAD'], fingerprint),
+    askGitState(repoPath, ['remote'], fingerprint),
   ]);
   const branch = symRes.ok && symRes.stdout.trim() ? symRes.stdout.trim() : null;
   const remotes = remotesRes.ok ? remotesRes.stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean) : [];
 
   let branchRemoteName = '';
   if (branch) {
-    const cfgRemote = await git(repoPath, ['config', '--get', `branch.${branch}.remote`]);
+    const cfgRemote = await askGitState(repoPath, ['config', '--get', `branch.${branch}.remote`], fingerprint);
     if (cfgRemote.ok) branchRemoteName = cfgRemote.stdout.trim();
   }
   const remoteName = branchRemoteName && branchRemoteName !== '.' && remotes.includes(branchRemoteName)
@@ -748,9 +735,9 @@ export async function resolveRepoBranchContext(
   let remoteRepo: string | null = null;
   let remoteKind: ForgeKind | null = null;
   if (remoteName) {
-    const cfgUrl = await git(repoPath, ['config', '--get', `remote.${remoteName}.url`]);
+    const cfgUrl = await askGitState(repoPath, ['config', '--get', `remote.${remoteName}.url`], fingerprint);
     remoteUrl = await resolvePreferredRemoteUrl(cfgUrl.ok ? cfgUrl.stdout : '', async () => {
-      const effective = await git(repoPath, ['remote', 'get-url', remoteName]);
+      const effective = await askGitState(repoPath, ['remote', 'get-url', remoteName], fingerprint);
       return effective.ok ? effective.stdout : null;
     });
     const parsedRemote = remoteUrl ? parseRemoteUrl(remoteUrl) : null;

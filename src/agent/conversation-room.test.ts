@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -962,6 +962,32 @@ describe('ConversationRoom lifecycle, relay, permissions, and persistence', () =
     const fallback = new Conversations(() => makeMockHandle('claude').adapter, 1_000, () => records);
     expect(fallback.get(cwd)).toMatchObject({ id: roomId, agent: 'claude', status: 'ended' });
     await fallback.dispose();
+  });
+
+  it('sums up a saved chat from its record, and reads the record again only when it changed', async () => {
+    const roomId = conversations.start(cwd, 'claude', null);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'));
+    conversations.send(cwd, roomId, 'Keep the draft');
+    finishTurn(handles[0]!, 'Done');
+    await vi.waitFor(() => expect(conversations.summary(cwd)).toEqual({ title: 'Keep the draft', agent: 'Claude', status: 'ready' }));
+
+    // Another run of the app has no live room for this workspace, only the record.
+    await conversations.dispose();
+    const saved = new Conversations(() => makeMockHandle('claude').adapter, 1_000, () => records);
+    const ended = { title: 'Keep the draft', agent: 'Claude', status: 'ended' };
+    const [roomFile] = readdirSync(join(records, 'rooms')).filter((name) => name.endsWith('.json'));
+    const record = join(records, 'rooms', roomFile!);
+    const written = new Date(2026, 0, 1);
+    utimesSync(record, written, written);
+    expect(saved.summary(cwd)).toEqual(ended);
+    writeFileSync(record, readFileSync(record, 'utf8').replace('Keep the draft', 'Lose the draft'), 'utf8');
+    utimesSync(record, written, written);
+    expect(saved.summary(cwd)).toEqual(ended);
+    utimesSync(record, written, new Date(2026, 0, 2));
+    expect(saved.summary(cwd)).toEqual({ ...ended, title: 'Lose the draft' });
+    rmSync(record);
+    expect(saved.summary(cwd)).toEqual({ ...ended, title: 'Claude' });
+    await saved.dispose();
   });
 
   it('gives an agent back the permission it had when it reconnects', async () => {

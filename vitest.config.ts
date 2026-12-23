@@ -16,6 +16,7 @@ export default defineConfig({
     ],
     testTimeout: 30000,
     retry: process.env.CI ? 2 : 0,
+    globalSetup: ['./src/test-support/own-home.ts'],
     setupFiles: ['./src/test-setup.ts'],
   }
 });

@@ -8,6 +8,8 @@ import { AcpCliAdapter } from '../agent/AcpCliAdapter.js';
 import { CHAT_HARNESSES } from '../agent/acp/catalogue.js';
 import { cacheChatAgents, inspectChatAgents } from '../agent/acp/installation.js';
 import type { ChatHarness } from '../agent/acp/types.js';
+import { applyChanges, CHAT_CHANGES } from '../agent/conversation-changes.js';
+import type { ConversationSnapshot } from '../agent/conversation-types.js';
 import { Conversations } from '../agent/conversations.js';
 import { TerminalAccess } from '../terminal/routes.js';
 import * as sessionFinder from '../utils/session-finder.js';
@@ -68,7 +70,141 @@ async function readReconnectedSnapshot() {
   }
 }
 
+/** A chat of any length, edited in place like a live one, and the messages a reader of its stream gets. */
+async function followChat(messages: number, headers: Record<string, string>) {
+  const chat = {
+    id: 'room', agent: 'claude', agentName: 'Claude', status: 'working', commands: null, model: null, effort: null, modeName: null, mode: null, memoryTokens: null,
+    entries: Array.from({ length: messages }, (_, n) => ({ kind: n % 2 ? 'agent' : 'user', text: `Message ${n} ${'words '.repeat(150)}` })),
+  } as ConversationSnapshot & { entries: { kind: 'user' | 'agent'; text: string }[] };
+  let publish = () => {};
+  const picker = new Hono();
+  registerConversationRoutes(picker, async () => cwd, {
+    get: () => chat, subscribe: (_cwd: string, listener: () => void) => { publish = listener; return () => {}; },
+  } as unknown as Conversations, access);
+  const reader = (await picker.request(route, { headers: { ...sessionHeaders, ...headers } })).body!.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = '';
+  const next = async (): Promise<string> => {
+    for (;;) {
+      const end = buffer.indexOf('\n\n');
+      if (end >= 0) {
+        const event = buffer.slice(0, end);
+        buffer = buffer.slice(end + 2);
+        if (event.startsWith('data: ')) return event.slice(6);
+        continue;
+      }
+      const { value, done } = await reader.read();
+      if (done) throw new Error('The stream ended.');
+      buffer += value;
+    }
+  };
+  return { chat, next, publish: () => publish(), close: () => reader.cancel() };
+}
+
+describe('the chat stream', () => {
+  it.each([10, 100, 1_000])('sends one more character in under 2 KB with %i messages', async (messages) => {
+    const { chat, next, publish, close } = await followChat(messages, { Accept: `text/event-stream; ${CHAT_CHANGES}` });
+    try {
+      let page = JSON.parse(await next());
+      expect(page).toEqual(chat);
+      chat.entries.at(-1)!.text += 'x';
+      publish();
+      const message = await next();
+      expect(message.length).toBeLessThan(2_000);
+      page = applyChanges(page, JSON.parse(message));
+      expect(page).toEqual(chat);
+      // Another conversation in the same workspace is a new chat, not a change to this one.
+      Object.assign(chat, { id: 'next', entries: [] });
+      publish();
+      expect(JSON.parse(await next())).toEqual(chat);
+    } finally {
+      await close();
+    }
+  });
+
+  it('leaves a page with the chat the server has, through approvals, two agents, helpers, Stop and a new conversation', async () => {
+    const stream = await app.request(route, { headers: { ...sessionHeaders, Accept: `text/event-stream; ${CHAT_CHANGES}` } });
+    const reader = stream.body!.pipeThrough(new TextDecoderStream()).getReader();
+    let page: ConversationSnapshot | null = null;
+    let changes = 0;
+    let wholes = 0;
+    const reading = (async () => {
+      let buffer = '';
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) return;
+        const lines = (buffer + value).split('\n');
+        buffer = lines.pop()!;
+        for (const line of lines.filter((row) => row.startsWith('data: '))) {
+          const message = JSON.parse(line.slice(6));
+          if (Array.isArray(message)) { page = applyChanges(page, message); changes++; } else { page = message; wholes++; }
+        }
+      }
+    })();
+    const settled = (check: (chat: ConversationSnapshot) => boolean) => vi.waitFor(() => {
+      const chat = conversations.get(cwd);
+      expect(chat && check(chat)).toBe(true);
+      expect(page).toEqual(JSON.parse(JSON.stringify(chat)));
+    }, { timeout: 10_000 });
+    const idle = (chat: ConversationSnapshot) => chat.room!.participants.every((participant) => participant.status === 'ready');
+    try {
+      const id = await start('claude');
+      await settled(idle);
+      await post({ action: 'send', id, text: 'Run: run the tests' });
+      const waiting = (chat: ConversationSnapshot) => chat.entries.find((entry) => entry.kind === 'permission' && entry.status === 'waiting');
+      await settled((chat) => Boolean(waiting(chat)));
+      const permission = waiting(conversations.get(cwd)!) as { requestId: string };
+      await post({ action: 'permission', id, requestId: permission.requestId, decision: 'allow' });
+      await settled((chat) => !waiting(chat));
+      expect((await post({ action: 'join', id, agent: 'codex' })).ok).toBe(true);
+      await settled((chat) => chat.room!.participants.length === 2);
+      await post({ action: 'stop', id, turnId: conversations.get(cwd)?.turnId });
+      await settled(idle);
+      const everyone = conversations.get(cwd)!.room!.participants.map((participant) => participant.id);
+      for (const text of ['Write a report', 'Run subagents', 'Run 51 subagents', 'Send a picture']) {
+        expect((await post({ action: 'send', id, text, targetParticipantIds: everyone })).status).toBe(202);
+        await settled((chat) => idle(chat) && chat.entries.at(-1)!.kind !== 'user');
+      }
+      expect((await post({ action: 'start', agent: 'claude', id })).status).toBe(202);
+      await settled((chat) => chat.id !== id && idle(chat));
+      // Whole only for the empty workspace, the first conversation and the second one.
+      expect(wholes).toBe(3);
+      expect(changes).toBeGreaterThan(10);
+    } finally {
+      await reader.cancel();
+      await reading.catch(() => undefined);
+    }
+  });
+
+  it('keeps sending the whole chat to a page that does not ask for changes', async () => {
+    const { chat, next, publish, close } = await followChat(10, { Accept: '*/*' });
+    try {
+      await next();
+      chat.entries.at(-1)!.text += 'x';
+      publish();
+      expect(JSON.parse(await next())).toEqual(chat);
+    } finally {
+      await close();
+    }
+  });
+});
+
 describe('workspace conversation API', () => {
+  it('sums up a chat for a list without its messages, and only for the local dashboard', async () => {
+    const summary = `${route}/summary`;
+    expect((await app.request(summary, { headers: { 'sec-fetch-site': 'same-origin' } })).status).toBe(403);
+    expect((await app.request(summary.replace('demo', 'missing'), { headers: sessionHeaders })).status).toBe(404);
+    const read = async () => (await app.request(summary, { headers: sessionHeaders })).text();
+    expect(await read()).toBe('null');
+
+    const id = await start('claude');
+    expect(JSON.parse(await read())).toEqual({ title: 'Claude', agent: 'Claude', status: 'ready' });
+    const later = 'and this part belongs to the chat only '.repeat(500);
+    expect((await post({ action: 'send', id, text: `Rename the first step\n${later}` })).status).toBe(202);
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'), { timeout: 5_000 });
+    expect(JSON.stringify(conversations.get(cwd))).toContain(later);
+    expect(JSON.parse(await read())).toEqual({ title: 'Rename the first step', agent: 'Claude', status: 'ready' });
+  });
+
   it('guards catalogue reads with both the local dashboard origin and a session', async () => {
     const list = vi.fn(async () => []);
     const picker = new Hono();
