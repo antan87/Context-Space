@@ -2,21 +2,25 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import * as path from 'node:path';
 import { findTool, enabledTools } from './tools.js';
 import * as workspace from '../core/workspace.js';
+import * as workspaceMaker from '../workspaces/create.js';
+import * as isolation from '../workspaces/isolate.js';
 import * as scanner from '../core/scanner.js';
-import * as refresh from '../core/refresh.js';
-import * as repoResolver from '../utils/repo-resolver.js';
+import * as refresh from '../workspaces/refresh.js';
+import * as repoResolver from '../core/repo-resolver.js';
 import * as fs from 'node:fs/promises';
 import type { NexusFlowConfig } from '../types.js';
 import * as workroomCredential from '../workrooms/active-credential.js';
 import * as statusCore from '../core/status.js';
 import * as verifyCore from '../core/verify.js';
-import * as skillsCatalog from '../utils/skills-catalog.js';
+import * as skillsCatalog from '../resources/skills-catalog.js';
 
 vi.mock('../core/workspace.js');
+vi.mock('../workspaces/create.js');
+vi.mock('../workspaces/isolate.js');
 vi.mock('../core/scanner.js');
-vi.mock('../core/refresh.js');
-vi.mock('../utils/repo-resolver.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../utils/repo-resolver.js')>();
+vi.mock('../workspaces/refresh.js');
+vi.mock('../core/repo-resolver.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../core/repo-resolver.js')>();
   return {
     ...actual,
     resolveAndDedupeRepoSpecs: vi.fn(),
@@ -26,7 +30,7 @@ vi.mock('node:fs/promises');
 vi.mock('../workrooms/active-credential.js');
 vi.mock('../core/status.js');
 vi.mock('../core/verify.js');
-vi.mock('../utils/skills-catalog.js');
+vi.mock('../resources/skills-catalog.js');
 
 const mockConfig: NexusFlowConfig = {
   version: '1.0',
@@ -39,7 +43,7 @@ const mockConfig: NexusFlowConfig = {
 describe('MCP tools', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(workspace.assertSafeWorkspaceTarget).mockImplementation(async (_root, target) => path.resolve(target));
+    vi.mocked(workspaceMaker.assertSafeWorkspaceTarget).mockImplementation(async (_root, target) => path.resolve(target));
     vi.mocked(repoResolver.resolveAndDedupeRepoSpecs).mockImplementation(async (specs, options) => ({
       paths: specs.map((s) => (path.isAbsolute(s) ? s : path.join(options.devDir, s))),
     }));
@@ -210,7 +214,7 @@ describe('MCP tools', () => {
     vi.mocked(workspace.resolveRepoInfos).mockResolvedValue([
       { name: 'repo1', path: '/dev/repo1', defaultBranch: 'main' },
     ]);
-    vi.mocked(workspace.createWorkspace).mockResolvedValue('/dev/workspaces/feat-test');
+    vi.mocked(workspaceMaker.createWorkspace).mockResolvedValue('/dev/workspaces/feat-test');
     vi.mocked(refresh.refreshWorkspace).mockResolvedValue({} as any);
 
     const result = await tool!.handler(
@@ -227,7 +231,7 @@ describe('MCP tools', () => {
     expect(content.id).toBe('feat-test');
     expect(content.workspacePath).toContain('feat-test');
     expect(content.status).toBe('created');
-    expect(workspace.createWorkspace).toHaveBeenCalledTimes(1);
+    expect(workspaceMaker.createWorkspace).toHaveBeenCalledTimes(1);
     expect(refresh.refreshWorkspace).toHaveBeenCalledTimes(1);
   });
 
@@ -235,7 +239,7 @@ describe('MCP tools', () => {
     const tool = findTool('create_workspace');
     vi.mocked(fs.access).mockResolvedValue(undefined);
     vi.mocked(workspace.resolveRepoInfos).mockResolvedValue([{ name: 'repo1', path: '/dev/repo1', defaultBranch: 'main' }]);
-    vi.mocked(workspace.createWorkspace).mockImplementation(async (f, _r, _p, options) => {
+    vi.mocked(workspaceMaker.createWorkspace).mockImplementation(async (f, _r, _p, options) => {
       options?.onNote?.('This new workspace stays on files: NOTE-FROM-MOVE. Run `ctxspace plan migrate` to move it later.');
       return f.workspacePath;
     });
@@ -247,7 +251,7 @@ describe('MCP tools', () => {
   it('create_workspace allows omitting repos to start a repo-less workspace', async () => {
     const tool = findTool('create_workspace');
     expect(tool?.inputSchema.required).toEqual(['branchName']);
-    vi.mocked(workspace.createWorkspace).mockResolvedValue('/dev/workspaces/research-notes');
+    vi.mocked(workspaceMaker.createWorkspace).mockResolvedValue('/dev/workspaces/research-notes');
     vi.mocked(refresh.refreshWorkspace).mockResolvedValue({} as any);
 
     const result = await tool!.handler(
@@ -260,7 +264,7 @@ describe('MCP tools', () => {
     expect(parsed.repos).toEqual([]);
     expect(parsed.instruction).toContain('add-repo');
     expect(workspace.resolveRepoInfos).not.toHaveBeenCalled();
-    expect(workspace.createWorkspace).toHaveBeenCalledWith(
+    expect(workspaceMaker.createWorkspace).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'research-notes', repos: [], originalRepos: [] }),
       [],
       undefined,
@@ -366,7 +370,7 @@ describe('MCP tools', () => {
     const pipeBranch = await tool!.handler({ branchName: 'feat/a|b', mode: 'worktree' }, { config: mockConfig });
     expect(pipeBranch.isError).toBe(true);
 
-    vi.mocked(workspace.createWorkspace).mockResolvedValue('/dev/workspaces/ok-refresh-fail');
+    vi.mocked(workspaceMaker.createWorkspace).mockResolvedValue('/dev/workspaces/ok-refresh-fail');
     vi.mocked(refresh.refreshWorkspace).mockRejectedValueOnce(new Error('disk full'));
     const postCreateErr = await tool!.handler({ branchName: 'ok-refresh-fail' }, { config: mockConfig });
     expect(postCreateErr.isError).toBe(true);
@@ -389,7 +393,7 @@ describe('MCP tools', () => {
       createdAt: '2026-08-22T00:00:00Z',
     });
 
-    vi.mocked(workspace.isolateWorkspaceRepo).mockResolvedValue({
+    vi.mocked(isolation.isolateWorkspaceRepo).mockResolvedValue({
       repoName: 'repo1',
       sourcePath: '/dev/repo1',
       worktreePath: '/dev/workspaces/my-ws/repo1',

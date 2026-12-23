@@ -8,7 +8,7 @@ import { AcpCliAdapter, prepareConversationAdapter } from '../AcpCliAdapter.js';
 import { Conversations } from '../conversations.js';
 import { CHAT_HARNESSES, isConversationAgent } from './catalogue.js';
 import type { ConversationEntry } from '../conversation-types.js';
-import { MCP_ADAPTER_SERVER_NAME, MCP_ROLE_CEILING_ENV } from '../../core/constants.js';
+import { MCP_ADAPTER_SERVER_NAME, MCP_ROLE_CEILING_ENV } from '../../utils/constants.js';
 
 vi.mock('../antigravity-mcp.js', () => ({ checkAntigravityReviewRegistrations: vi.fn() }));
 

@@ -1,8 +1,8 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { findExecutable, getAugmentedPath } from '../utils/user-paths.js';
-import { resolveInstalledAgent } from '../agent/cliAvailability.js';
-import { CLI_HARNESSES, harnessPromptArgs, isCliHarnessId, type CliHarnessId } from '../utils/cli-harnesses.js';
+import { resolveInstalledAgent } from '../harnesses/cliAvailability.js';
+import { CLI_HARNESSES, harnessPromptArgs, isCliHarnessId, type CliHarnessId } from '../harnesses/cli-harnesses.js';
 
 export type TerminalTarget = 'shell' | CliHarnessId;
 export interface LaunchSpec { file: string; args: string[]; env: NodeJS.ProcessEnv; label: string }

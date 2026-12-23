@@ -6,7 +6,7 @@ import * as path from 'node:path';
 import { loadWorkspaceManifest } from './workspace.js';
 import { resolveFeatureRepoPath } from '../utils/feature.js';
 import { isClosedSegment, IGNORED_DIRECTORIES } from './root-documents.js';
-import { assertPathWithin, assertNoLinkedPathComponents, assertRegularFile, assertFileHandleMatchesPath, readFileHandleAtMost } from '../resources/fs-safety.js';
+import { assertPathWithin, assertNoLinkedPathComponents, assertRegularFile, assertFileHandleMatchesPath, readFileHandleAtMost } from '../utils/fs-safety.js';
 import { looksBinary, MAX_VIEWABLE_FILE_BYTES } from '../services/repository-file.js';
 
 const MAX_ENTRIES = 10_000;

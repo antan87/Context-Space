@@ -9,8 +9,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { createRequire } from 'node:module';
 import * as path from 'node:path';
 import * as fs from 'node:fs';
-import * as os from 'node:os';
-import { getConfigDir } from '../core/config.js';
+import { resolveBrandHomeDir } from '../utils/constants.js';
 import { getErrorCode } from '../utils/errors.js';
 
 export interface IPreparedStatement<Row = Record<string, unknown>> {
@@ -564,15 +563,7 @@ let activeDb: IDatabaseSync | null = null;
 let activeDbPath: string | null = null;
 
 export function getDefaultDbPath(): string {
-  try {
-    const configDir = getConfigDir();
-    if (typeof configDir === 'string' && configDir && !configDir.startsWith('/mock/')) {
-      return path.join(configDir, 'nexusflow.db');
-    }
-  } catch {
-    // ignore
-  }
-  return path.join(os.homedir(), '.nexusflow', 'nexusflow.db');
+  return path.join(resolveBrandHomeDir(), 'nexusflow.db');
 }
 
 export function initDatabase(dbPath?: string): IDatabaseSync {

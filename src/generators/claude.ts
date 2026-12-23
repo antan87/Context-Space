@@ -25,7 +25,7 @@
 import type { WorkspaceContext } from '../types.js';
 import { writeWorkspaceFile } from '../core/storage.js';
 import { GENERATED_VIEW_HEADER } from '../core/generation-lock.js';
-import { CLI_NAME } from '../core/constants.js';
+import { CLI_NAME } from '../utils/constants.js';
 
 /**
  * Writes a `CLAUDE.md` that imports `AGENTS.md`, plus anything Claude-specific.

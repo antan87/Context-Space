@@ -10,7 +10,7 @@
 
 import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
-import { resolveWorkspaceChatLedger } from './constants.js';
+import { resolveWorkspaceChatLedger } from '../utils/constants.js';
 import { readLedgerTail } from './ledger-tail.js';
 
 /** Longest request message handed to the app, whatever the ledger holds. */

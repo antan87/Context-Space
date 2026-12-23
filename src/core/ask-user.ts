@@ -19,7 +19,7 @@ import {
   cleanInputRequestText,
   latestInputRequest,
 } from './attention.js';
-import { resolveWorkspaceChatLedger } from './constants.js';
+import { resolveWorkspaceChatLedger } from '../utils/constants.js';
 
 /**
  * An identical request from the same harness inside this window is one alert, not

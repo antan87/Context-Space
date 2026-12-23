@@ -9,7 +9,7 @@ import chalk from 'chalk';
 
 import { loadConfig } from '../core/config.js';
 import { listWorkspaces } from '../core/workspace.js';
-import { BRAND_NAME, CLI_NAME } from '../core/constants.js';
+import { BRAND_NAME, CLI_NAME } from '../utils/constants.js';
 import { groupFolderNote } from '../utils/workspace-folders.js';
 
 /**

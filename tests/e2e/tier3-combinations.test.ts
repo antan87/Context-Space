@@ -19,10 +19,10 @@ import {
 
 import { resolveActiveDomainRules } from '../../src/core/domain-packs.js';
 
-import { buildHarnessCliCommand } from '../../src/utils/terminal-launch.js';
+import { buildHarnessCliCommand } from '../../src/harnesses/terminal-launch.js';
 import { loadWorkspaceLifecycle } from '../../src/core/lifecycle.js';
 import { reconcileWorkspaceResources } from '../../src/resources/materializer.js';
-import { refreshWorkspace } from '../../src/core/refresh.js';
+import { refreshWorkspace } from '../../src/workspaces/refresh.js';
 
 describe('Tier 3: Cross-Feature Combinations (Pairwise)', () => {
   let ws: TestWorkspace;

@@ -19,7 +19,7 @@
 
 import { lstatSync, readFileSync } from 'node:fs';
 import * as path from 'node:path';
-import { acquireLock } from './locks.js';
+import { acquireLock } from '../utils/locks.js';
 
 /** Where the switch lives, relative to the workspace root (always with `/`). */
 export const SWITCH_FILE = '.contextspace/workspace-db-switch.json';

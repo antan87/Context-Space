@@ -5,11 +5,11 @@
  * AI tool by name) has their own record of when they last looked, so reading never hides a change from anyone else.
  */
 
-import { BRAND_NAME } from '../core/constants.js';
+import { BRAND_NAME } from '../utils/constants.js';
 import { ago } from '../core/plan-file-text.js';
 import { FIRST_LOOK_DAYS, formatAnswerNewsLine, formatCommitNoteNewsLine, formatIncomingNewsLine, newsReaderName, whatsNew, type NewsPlanChange, type WhatsNew } from '../core/whats-new.js';
 import { planChangeBy } from './plan.js';
-import { resolveWorkspaceQuiet } from '../utils/resolve-workspace.js';
+import { resolveWorkspaceQuiet } from '../core/resolve-workspace.js';
 
 export interface NewsOptions {
   /** Read as this name (`user` only from a person's own terminal). */

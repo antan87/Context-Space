@@ -15,7 +15,7 @@ import {
   stopServices,
   stopRecordedOrchestrator,
 } from '../orchestration/index.js';
-import { BRAND_NAME } from '../core/constants.js';
+import { BRAND_NAME } from '../utils/constants.js';
 
 /**
  * Stop all services — and any started orchestration tools — for a workspace.

@@ -7,8 +7,8 @@
 import * as fs from 'node:fs/promises';
 import { constants } from 'node:fs';
 import * as path from 'node:path';
-import { assertFileHandleMatchesPath, assertNoLinkedPathComponents, atomicWriteFile, readFileHandleAtMost } from '../resources/fs-safety.js';
-import { acquireLock } from './locks.js';
+import { assertFileHandleMatchesPath, assertNoLinkedPathComponents, atomicWriteFile, readFileHandleAtMost } from '../utils/fs-safety.js';
+import { acquireLock } from '../utils/locks.js';
 
 export const CONTEXTSPACE_GITIGNORE_MAX_BYTES = 64 * 1024;
 

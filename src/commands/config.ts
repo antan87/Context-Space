@@ -10,7 +10,7 @@
 
 import { loadConfig, saveConfig } from '../core/config.js';
 import { checkConfigPaths } from '../core/config-paths.js';
-import { BRAND_NAME } from '../core/constants.js';
+import { BRAND_NAME } from '../utils/constants.js';
 
 /**
  * Displays the current NexusFlow configuration.

@@ -8,7 +8,7 @@ import { generateContextFiles } from './index.js';
 import { checkGenerationLock, GENERATED_VIEW_HEADER, hashGeneratedContent, readGenerationLock } from '../core/generation-lock.js';
 import { commitWorkspaceArtifacts } from '../core/workspace-git.js';
 import { HARNESSES, HARNESS_IDS } from '../harnesses/registry.js';
-import { saveSkill, saveWorkspaceSkillsConfig } from '../utils/skills-catalog.js';
+import { saveSkill, saveWorkspaceSkillsConfig } from '../resources/skills-catalog.js';
 import type { WorkspaceContext } from '../types.js';
 
 it('regenerates AGENTS.md and CLAUDE.md when a selected skill is skipped', async () => {

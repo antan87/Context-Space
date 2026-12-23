@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { checkEntryLength, contractMatchesScope, knowledgeAddCommand } from './knowledge.js';
 import * as knowledge from '../core/knowledge.js';
 import { MAX_ENTRY_CHARS } from '../core/knowledge-limits.js';
-import * as resolve from '../utils/resolve-workspace.js';
+import * as resolve from '../core/resolve-workspace.js';
 
 vi.mock('../core/knowledge.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../core/knowledge.js')>();
@@ -13,7 +13,7 @@ vi.mock('../core/knowledge.js', async (importOriginal) => {
     addBaseKnowledge: vi.fn(),
   };
 });
-vi.mock('../utils/resolve-workspace.js');
+vi.mock('../core/resolve-workspace.js');
 
 /** A message of exactly `length` characters. */
 function messageOf(length: number): string {

@@ -13,7 +13,7 @@ import { Checkbox } from './ui/checkbox.js';
 import { Spinner } from './ui/spinner.js';
 import { ApiError, apiFetch } from '../lib/api/client.js';
 
-/** Mirrors ArchiveReport in src/core/archive.ts (the fields this dialog shows). */
+/** Mirrors ArchiveReport in src/workspaces/archive.ts (the fields this dialog shows). */
 export interface ArchivePreview {
   workspaceId: string;
   alreadyArchived: boolean;

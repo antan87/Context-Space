@@ -11,17 +11,17 @@ import { globby } from 'globby';
 
 import { loadFeatureConfig, resolveRepoInfos } from './workspace.js';
 import { isInPlace, resolveFeatureRepoPath } from '../utils/feature.js';
-import { resolveTestCommand, workspaceTestCommand } from '../utils/test-command.js';
+import { resolveTestCommand, workspaceTestCommand } from './test-command.js';
 import { getRepoStatus } from '../utils/multi-git.js';
 import { workspaceFileExists } from './storage.js';
 import { analyzeAllReposCached } from '../analyzers/index.js';
-import { findExecutable } from '../agent/cliAvailability.js';
+import { findExecutable } from '../harnesses/cliAvailability.js';
 import { checkGenerationLock } from './generation-lock.js';
 import { hasKnowledgeEntry, readWorkspaceKnowledge } from './knowledge.js';
 import { inspectAgentMcp } from './agent-mcp.js';
 import { describeWorkspaceBackup } from './workspace-backup.js';
-import { CLI_NAME, LEGACY_LOCK_FILE, PRIMARY_LOCK_FILE } from './constants.js';
-import { describeBrandHome } from './brand-config.js';
+import { CLI_NAME, LEGACY_LOCK_FILE, PRIMARY_LOCK_FILE } from '../utils/constants.js';
+import { describeBrandHome } from '../utils/brand-config.js';
 import { HARNESSES, isHarnessId } from '../harnesses/registry.js';
 
 import type { ProjectAnalysis } from '../types.js';

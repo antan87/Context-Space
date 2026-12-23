@@ -4,8 +4,8 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-import { createMutationQueue, getErrorCode } from '../core/locks.js';
-import { atomicWriteJson } from '../resources/fs-safety.js';
+import { createMutationQueue, getErrorCode } from '../utils/locks.js';
+import { atomicWriteJson } from '../utils/fs-safety.js';
 import {
   WORKROOM_MAX_EXPORT_PLAINTEXT_BYTES,
   WorkroomRevisionError,

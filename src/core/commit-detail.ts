@@ -7,7 +7,7 @@
 
 import * as path from 'node:path';
 import { execa } from 'execa';
-import { assertPathWithin } from '../resources/fs-safety.js';
+import { assertPathWithin } from '../utils/fs-safety.js';
 import { looksBinary, MAX_VIEWABLE_FILE_BYTES, type OmittedReason } from '../services/repository-file.js';
 import { extractAstSymbols, type ExtractedSymbol } from '../services/symbolService.js';
 import { getWorkspaceRepoPaths } from '../utils/multi-git.js';

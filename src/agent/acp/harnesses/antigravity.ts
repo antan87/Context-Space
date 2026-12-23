@@ -1,5 +1,5 @@
 import { checkAntigravityReviewRegistrations } from '../../antigravity-mcp.js';
-import { detectAntigravityCliStatus, resolveDirectExecutable, withCleanPathEnv } from '../../cliAvailability.js';
+import { detectAntigravityCliStatus, resolveDirectExecutable, withCleanPathEnv } from '../../../harnesses/cliAvailability.js';
 import { HARNESSES } from '../../../harnesses/registry.js';
 import { failed, runProbe } from '../launch.js';
 import type { ChatHarness } from '../types.js';

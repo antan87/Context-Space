@@ -12,7 +12,7 @@ import { planDbParts } from '../core/plan-db-app.js';
 import { storeOf } from '../core/workspace-db-app.js';
 import { readPlanFile } from '../core/plan-file-store.js';
 import { areasOf } from '../mcp/board-tools.js';
-import { resolveWorkspaceQuiet } from '../utils/resolve-workspace.js';
+import { resolveWorkspaceQuiet } from '../core/resolve-workspace.js';
 
 export interface ExplainOptions {
   workspace?: string;

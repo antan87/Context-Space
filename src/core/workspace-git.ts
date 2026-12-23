@@ -6,8 +6,8 @@ import * as path from 'node:path';
 import { execa } from 'execa';
 
 import { readGenerationLock } from './generation-lock.js';
-import { acquireLock } from './locks.js';
-import { BRAND_NAME, CLI_NAME } from './constants.js';
+import { acquireLock } from '../utils/locks.js';
+import { BRAND_NAME, CLI_NAME } from '../utils/constants.js';
 import { WorkspaceMovedError, readSwitch } from './workspace-db-switch.js';
 import { assertWorkspaceActive } from './archive-guard.js';
 import { loadFeatureConfig } from './workspace.js';

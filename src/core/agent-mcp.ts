@@ -20,11 +20,11 @@ import * as path from 'node:path';
 import { execa } from 'execa';
 import { parse as parseToml } from 'smol-toml';
 
-import { hasExplicitPathEnv, resolveInstalledAgent } from '../agent/cliAvailability.js';
-import { BRAND_CONFIG, CLI_NAME, ENGINE_NPM_PACKAGE } from './constants.js';
+import { hasExplicitPathEnv, resolveInstalledAgent } from '../harnesses/cliAvailability.js';
+import { BRAND_CONFIG, CLI_NAME, ENGINE_NPM_PACKAGE } from '../utils/constants.js';
 import { lastingLauncherPath } from './lasting-runtime.js';
 import { HARNESSES, type McpHarnessId } from '../harnesses/registry.js';
-import { atomicWriteJson } from '../resources/fs-safety.js';
+import { atomicWriteJson } from '../utils/fs-safety.js';
 import { findExecutable, getAugmentedPath } from '../utils/user-paths.js';
 
 /** The harnesses with `mcp: true` in the registry. TARGETS below has exactly one target for each. */

@@ -15,7 +15,7 @@ import * as fs from 'node:fs/promises';
 import { constants } from 'node:fs';
 import * as path from 'node:path';
 import { getWorkspaceRepoPaths } from '../utils/multi-git.js';
-import { assertFileHandleMatchesPath, assertNoLinkedPathComponents, assertPathWithin, readFileHandleAtMost } from '../resources/fs-safety.js';
+import { assertFileHandleMatchesPath, assertNoLinkedPathComponents, assertPathWithin, readFileHandleAtMost } from '../utils/fs-safety.js';
 
 export const MAX_ANSWERS = 200;
 export const MAX_ANSWER_BYTES = 1024 * 1024;

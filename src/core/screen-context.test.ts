@@ -3,7 +3,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { resolveWorkspaceChatLedger } from './constants.js';
+import { resolveWorkspaceChatLedger } from '../utils/constants.js';
 import {
   SCREEN_CONTEXT_FILE,
   SCREEN_CONTEXT_STALE_MS,

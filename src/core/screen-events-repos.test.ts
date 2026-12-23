@@ -4,7 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { PRIMARY_MANIFEST_FILE } from './constants.js';
+import { PRIMARY_MANIFEST_FILE } from '../utils/constants.js';
 import { watchLiveEvents, type LiveEvent } from './screen-events.js';
 import { workspaceFilesSignature } from './workspace-files.js';
 

@@ -10,9 +10,9 @@ import {
   saveWorkspaceSkillsConfig,
   saveSkill,
   saveSkillCategory,
-} from '../utils/skills-catalog.js';
+} from '../resources/skills-catalog.js';
 import type { WorkspaceContext, ProjectAnalysis, AIAssistant } from '../types.js';
-import { PRIMARY_CONFIG_DIR_NAME } from '../core/constants.js';
+import { PRIMARY_CONFIG_DIR_NAME } from '../utils/constants.js';
 import { resolveResourceLockPath } from '../resources/materializer.js';
 
 describe('skills-generator', () => {

@@ -20,7 +20,7 @@ import { PLAN_FILE, PLAN_NOW_FILE, PlanFileError, parsePlanFile, planItems, plan
 import { readPlanTextReadOnly } from './plan-file-store.js';
 import { readWorkspaceFile, workspaceFileExists } from './storage.js';
 import { loadFeatureConfig } from './workspace.js';
-import { resolveBrandHomeDir, resolveWorkspaceFilePath } from './brand-config.js';
+import { resolveBrandHomeDir, resolveWorkspaceFilePath } from '../utils/brand-config.js';
 import { loadWorkspaceState } from './workspace-state.js';
 import {
   applyBatch, createWorkspaceDb, dbFilePath, exportPlanMarkdown, exportPortableSnapshot, getRevision, importLegacyData, importPlanText, listBlocks, openWorkspaceDb, stripExport,

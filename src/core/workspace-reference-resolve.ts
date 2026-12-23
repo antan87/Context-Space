@@ -3,7 +3,7 @@ import * as path from 'node:path';
 import { checkedWorkspaceFilePath, workspaceFileScope } from './workspace-files.js';
 import { openableDocumentName } from './root-documents.js';
 import { resolveFeatureRepoPath } from '../utils/feature.js';
-import { assertNoLinkedPathComponents } from '../resources/fs-safety.js';
+import { assertNoLinkedPathComponents } from '../utils/fs-safety.js';
 
 export type ReferenceOrigin =
   | { kind: 'workspace'; workspacePath: string }

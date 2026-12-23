@@ -27,7 +27,7 @@ import { applyDraftMerge, buildDraftMerge } from '../core/workspace-db/draft-mer
 import { PLAN_EXPORT, recordExport } from '../core/workspace-db/export-records.js';
 import { SWITCH_FILE, readSwitch } from '../core/workspace-db-switch.js';
 import { readBoard } from '../core/board.js';
-import { acquireLock } from '../core/locks.js';
+import { acquireLock } from '../utils/locks.js';
 
 const check = vi.hoisted(() => ({
   result: { overallStatus: 'pass', canProgress: true, repos: [{ headSha: 'abc1234def' }] } as unknown,

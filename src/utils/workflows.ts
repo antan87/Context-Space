@@ -5,14 +5,14 @@ import { fileURLToPath } from 'node:url';
 import { resolveResourcePath } from './resources.js';
 import { slugify } from './slug.js';
 import { getErrorCode } from './errors.js';
-import { acquireLock, createMutationQueue } from '../core/locks.js';
-import { atomicWriteFile } from '../resources/fs-safety.js';
+import { acquireLock, createMutationQueue } from './locks.js';
+import { atomicWriteFile } from './fs-safety.js';
 import {
   resolveBrandHomeDir,
   RESOURCE_LOCKS_DIR,
   RESOURCE_CATALOG_LOCK_FILE,
   RESOURCE_WORKFLOWS_DIR,
-} from '../core/constants.js';
+} from './constants.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);

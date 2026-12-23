@@ -1,10 +1,10 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
-import { acquireLock, createMutationQueue } from './locks.js';
+import { acquireLock, createMutationQueue } from '../utils/locks.js';
 import { readWorkspaceFile, writeWorkspaceFile } from './storage.js';
 import { loadFeatureConfig } from './workspace.js';
-import { assertNoLinkedPathComponents } from '../resources/fs-safety.js';
+import { assertNoLinkedPathComponents } from '../utils/fs-safety.js';
 import { WorkspaceMovedError, readSwitch } from './workspace-db-switch.js';
 
 /**

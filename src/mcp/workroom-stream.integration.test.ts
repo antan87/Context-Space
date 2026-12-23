@@ -13,7 +13,7 @@ import { app } from '../server.js';
 import * as configModule from '../core/config.js';
 import * as workroomCredential from '../workrooms/active-credential.js';
 import * as workspace from '../core/workspace.js';
-import { resolveWorkspaceChatLedger } from '../core/constants.js';
+import { resolveWorkspaceChatLedger } from '../utils/constants.js';
 import type { NexusFlowConfig } from '../types.js';
 
 const cleanupPaths: string[] = [];

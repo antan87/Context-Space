@@ -14,7 +14,7 @@ import { readSwitch, SWITCH_FILE } from './workspace-db-switch.js';
 import { listBlocks, listCards, openWorkspaceDb, readImportRecord, stripExport } from './workspace-db/index.js';
 import { changePlanFile } from './plan-file-store.js';
 import { changeBoard } from './board.js';
-import { acquireLock } from './locks.js';
+import { acquireLock } from '../utils/locks.js';
 
 const PLAN = `# CSV export
 

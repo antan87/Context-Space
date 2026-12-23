@@ -7,7 +7,7 @@ import fse from 'fs-extra';
 
 import type { AIAssistant, CodexAgentItem, SkillItem } from '../types.js';
 import { previewResourceFiles, reconcileWorkspaceResources, ResourceConflictError } from './materializer.js';
-import { PRIMARY_CONFIG_DIR_NAME } from '../core/constants.js';
+import { PRIMARY_CONFIG_DIR_NAME } from '../utils/constants.js';
 
 const skill: SkillItem = {
   id: 'portable-skill',

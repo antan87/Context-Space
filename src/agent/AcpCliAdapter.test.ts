@@ -25,7 +25,7 @@ import {
 } from './AcpCliAdapter.js';
 import type { NormalizedUsage, NormalizedRemainingQuota } from '../types.js';
 import { getLocalMcpServerConfig } from './mcp-config.js';
-import { MCP_ROLE_CEILING_CAPABILITY, MCP_ROLE_CEILING_ENV } from '../core/constants.js';
+import { MCP_ROLE_CEILING_CAPABILITY, MCP_ROLE_CEILING_ENV } from '../utils/constants.js';
 
 vi.mock('execa', { spy: true });
 vi.mock('node:child_process', { spy: true });

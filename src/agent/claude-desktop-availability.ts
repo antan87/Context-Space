@@ -1,4 +1,4 @@
-import { detectClaudeCliStatus } from './cliAvailability.js';
+import { detectClaudeCliStatus } from '../harnesses/cliAvailability.js';
 
 const cacheDurationMs = 5_000;
 let cached: { usable: boolean; checkedAt: number } | undefined;

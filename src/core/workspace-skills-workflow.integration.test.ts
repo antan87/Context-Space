@@ -10,7 +10,7 @@ import {
   saveSkill,
   saveWorkspaceSkillsConfig,
   getAllSkills,
-} from '../utils/skills-catalog.js';
+} from '../resources/skills-catalog.js';
 import type { WorkspaceContext, AIAssistant, ProjectAnalysis } from '../types.js';
 
 describe('End-to-End Skills & Tooling Workflow Integration', () => {

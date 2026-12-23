@@ -17,7 +17,7 @@ import {
   ViewNotFoundError,
   type OpenScopedFileResult,
   type ViewTokenStore,
-} from '../services/workspace-file-stream.js';
+} from '../core/workspace-file-stream.js';
 
 /**
  * What the trusted page's frame sends the app when Escape is pressed in it.

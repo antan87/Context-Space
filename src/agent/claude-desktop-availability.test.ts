@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { detectClaudeCliStatus } from './cliAvailability.js';
+import { detectClaudeCliStatus } from '../harnesses/cliAvailability.js';
 
-vi.mock('./cliAvailability.js', () => ({ detectClaudeCliStatus: vi.fn() }));
+vi.mock('../harnesses/cliAvailability.js', () => ({ detectClaudeCliStatus: vi.fn() }));
 
 afterEach(() => {
   vi.useRealTimers();

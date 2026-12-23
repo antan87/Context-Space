@@ -14,7 +14,7 @@ import {
   deleteWorkflowTemplate,
   type WorkflowTemplate,
 } from '../utils/workflows.js';
-import { BRAND_NAME, CLI_NAME } from '../core/constants.js';
+import { BRAND_NAME, CLI_NAME } from '../utils/constants.js';
 
 /**
  * Lists all available strategy templates (built-in and custom).

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import { assertNoLinkedPathComponents, syncDirectory, writeFileSynced } from '../resources/fs-safety.js';
+import { assertNoLinkedPathComponents, syncDirectory, writeFileSynced } from '../utils/fs-safety.js';
 import { PlanFileError } from './plan-file.js';
 import { byteDigest, DATA_EXPORT, planHeader, readDataExport, writeExportMetadata, type ExportFile } from './workspace-db/export-records.js';
 import type { WorkspaceDb } from './workspace-db/index.js';

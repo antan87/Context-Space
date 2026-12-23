@@ -7,9 +7,9 @@ import { execa } from 'execa';
 import { refreshAgentsLessons } from './agents-lessons.js';
 import { checkGenerationLock } from './generation-lock.js';
 import { addBaseKnowledge, addWorkspaceKnowledge, readKnowledgeLessons } from './knowledge.js';
-import { acquireLock } from './locks.js';
+import { acquireLock } from '../utils/locks.js';
 import { getStorageProvider, setActiveStorageProvider } from './adapters/registry.js';
-import { PRIMARY_MANIFEST_FILE } from './constants.js';
+import { PRIMARY_MANIFEST_FILE } from '../utils/constants.js';
 import { generateContextFiles } from '../generators/index.js';
 import type { WorkspaceContext } from '../types.js';
 

@@ -9,7 +9,7 @@ import { runDoctor } from './doctor.js';
 import { ensureWorkspaceGitRepository } from './workspace-git.js';
 import { LocalStorageAdapter } from './adapters/local-storage.js';
 import { setActiveStorageProvider } from './adapters/registry.js';
-import { PRIMARY_KNOWLEDGE_FILE } from './constants.js';
+import { PRIMARY_KNOWLEDGE_FILE } from '../utils/constants.js';
 
 const knowledge = [
   '# Workspace Knowledge — doctor-backup',

@@ -9,7 +9,7 @@ import {
   accumulateUsage,
   clearSessionFinderCache,
   getClaudeProjectFolderName,
-} from './session-finder.js';
+} from '../core/session-finder.js';
 import { statusCommand } from '../commands/status.js';
 import * as orchestration from '../orchestration/index.js';
 import * as repositoryStatus from '../core/status.js';

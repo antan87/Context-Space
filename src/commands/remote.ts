@@ -1,6 +1,6 @@
 import chalk from 'chalk';
 
-import { resolveWorkspaceInteractive } from '../utils/resolve-workspace.js';
+import { resolveWorkspaceInteractive } from '../core/resolve-workspace.js';
 import {
   addWorkspaceRemote,
   pullWorkspaceArtifacts,

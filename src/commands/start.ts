@@ -17,7 +17,7 @@ import {
   suggestProcfiles,
 } from '../orchestration/index.js';
 
-import { BRAND_NAME, CLI_NAME, PRIMARY_LOGS_DIR } from '../core/constants.js';
+import { BRAND_NAME, CLI_NAME, PRIMARY_LOGS_DIR } from '../utils/constants.js';
 import { assertWorkspaceActive } from '../core/archive-guard.js';
 
 /**

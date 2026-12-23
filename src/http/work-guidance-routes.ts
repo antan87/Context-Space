@@ -29,11 +29,11 @@ import {
   type RepoScopePath,
 } from '../core/artifact-authors.js';
 import { recentRepositoryDocuments, searchRepositoryDocuments } from '../core/repository-documents.js';
-import { refreshPlanningContext } from '../core/planning-refresh.js';
+import { refreshPlanningContext } from '../workspaces/planning-refresh.js';
 import { loadFeatureConfig } from '../core/workspace.js';
 import { resolveFeatureRepoPath } from '../utils/feature.js';
 import { resolveDocumentRoot } from '../core/document-scope.js';
-import { createFileByteStream } from '../services/workspace-file-stream.js';
+import { createFileByteStream } from '../core/workspace-file-stream.js';
 import { ArchivedWorkspaceError } from '../core/archive-guard.js';
 import { DOCUMENT_DRAFT_LIMIT, DraftPathError, StaleDocumentDraftError, deleteDocumentDraft, documentDraftInput, documentDraftWriteIds, listDocumentDrafts, saveDocumentDraft } from '../core/document-drafts.js';
 import { getErrorCode } from '../utils/errors.js';

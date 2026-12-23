@@ -7,7 +7,7 @@
 
 import { readFileSync } from 'node:fs';
 import { z } from 'zod';
-import { MCP_ROOM_TOKEN_ENV, MCP_ROOM_TOKEN_FILE_ENV, MCP_ROOM_URL_ENV } from '../core/constants.js';
+import { MCP_ROOM_TOKEN_ENV, MCP_ROOM_TOKEN_FILE_ENV, MCP_ROOM_URL_ENV } from '../utils/constants.js';
 import type { NexusFlowTool, ToolResult } from './tools.js';
 
 const REQUEST_TIMEOUT_MS = 10_000;

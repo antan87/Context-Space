@@ -1,12 +1,12 @@
 import * as path from 'node:path';
 
-import { acquireLock, createMutationQueue } from '../core/locks.js';
+import { acquireLock, createMutationQueue } from '../utils/locks.js';
 import {
   resolveBrandHomeDir,
   RESOURCE_LOCKS_DIR,
   RESOURCE_ADMIN_LOCK_FILE,
-} from '../core/constants.js';
-import { getAllSkills } from '../utils/skills-catalog.js';
+} from '../utils/constants.js';
+import { getAllSkills } from './skills-catalog.js';
 import { getAllAgents } from './agents-catalog.js';
 import { previewResourceFiles } from './materializer.js';
 import { resolveWorkspaceSkills } from './selection.js';

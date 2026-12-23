@@ -13,7 +13,7 @@ import {
   type AgentMcpOptions,
   type CommandRunner,
 } from './agent-mcp.js';
-import { BRAND_CONFIG, ENGINE_NPM_PACKAGE } from './constants.js';
+import { BRAND_CONFIG, ENGINE_NPM_PACKAGE } from '../utils/constants.js';
 import { lastingRuntimeRoot } from './lasting-runtime.js';
 import { HARNESSES, HARNESS_IDS } from '../harnesses/registry.js';
 

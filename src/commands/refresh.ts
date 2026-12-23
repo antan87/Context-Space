@@ -4,10 +4,10 @@ import * as path from 'node:path';
 
 import { loadConfig } from '../core/config.js';
 import { listWorkspaces, loadFeatureConfig, saveFeatureConfig } from '../core/workspace.js';
-import { refreshWorkspace } from '../core/refresh.js';
+import { refreshWorkspace } from '../workspaces/refresh.js';
 import { getWorkflowTemplates } from '../utils/workflows.js';
 import { suggestWorkflow } from '../utils/workflow-advisor.js';
-import { BRAND_NAME, CLI_NAME, PRIMARY_MANIFEST_FILE } from '../core/constants.js';
+import { BRAND_NAME, CLI_NAME, PRIMARY_MANIFEST_FILE } from '../utils/constants.js';
 
 /**
  * Runs the refresh command.

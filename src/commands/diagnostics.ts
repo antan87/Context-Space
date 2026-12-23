@@ -1,4 +1,4 @@
-import { resolveWorkspaceQuiet } from '../utils/resolve-workspace.js';
+import { resolveWorkspaceQuiet } from '../core/resolve-workspace.js';
 import { getDataGuide, renderDataGuide } from '../core/data-guide.js';
 import {
   collectDiagnostics, previewDiagnostics, readDiagnosticCandidate, reviewedDiagnostics,
