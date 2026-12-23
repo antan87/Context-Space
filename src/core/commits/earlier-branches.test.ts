@@ -51,7 +51,8 @@ describe('pushedBranches (real git)', () => {
   const git = (...args: string[]) => execa('git', args, { cwd: path });
   const commit = (message: string) => git('commit', '-q', '--allow-empty', '-m', message);
   const feature = (mode: string) => ({ name: 'w', branchName: 'local-name', repos: [path], mode }) as unknown as Feature;
-  const pushed = (current: string | null, mode = 'worktree') => pushedBranches(root, { name: 'app', path }, feature(mode), current, 'origin');
+  const all = (current: string | null, mode = 'worktree', remote = 'origin') => pushedBranches(root, { name: 'app', path }, feature(mode), current, remote);
+  const pushed = async (...args: Parameters<typeof all>) => (await all(...args)).branches;
 
   beforeEach(async () => {
     root = await mkdtemp(join(tmpdir(), 'pushed-branches-'));
@@ -83,7 +84,10 @@ describe('pushedBranches (real git)', () => {
     await git('push', '-q', 'origin', 'HEAD:feat/merged');
     await git('rebase', '-q', '--force-rebase', '--keep-empty', 'main');
     await git('push', '-q', 'origin', 'HEAD:feat/rebased');
-    expect((await pushed('local-name')).map(({ name, current }) => [name, current]).sort()).toEqual([['feat/merged', true], ['feat/rebased', true]]);
+    await git('merge', '-q', '--no-edit', 'side');
+    await git('rebase', '-q', '--force-rebase', '--rebase-merges', '--keep-empty', 'main');
+    await git('push', '-q', 'origin', 'HEAD:feat/rebased-merge');
+    expect((await pushed('local-name')).map(({ name, current }) => [name, current]).sort()).toEqual([['feat/merged', true], ['feat/rebased', true], ['feat/rebased-merge', true]]);
   });
 
   it('counts it as an earlier one once this copy is on another branch, also one that started from its commit', async () => {
@@ -103,6 +107,7 @@ describe('pushedBranches (real git)', () => {
     await execa('git', ['push', '-q', 'origin', 'HEAD:feat/other'], { cwd: other });
     await git('switch', '-q', '--detach', 'origin/feat/other');
     await git('switch', '-q', 'local-name');
+    await git('cherry-pick', '--ff', 'other');
     expect(await pushed('local-name')).toEqual([]);
   });
 
@@ -112,5 +117,26 @@ describe('pushedBranches (real git)', () => {
     expect(await pushed('local-name')).toEqual([]);
     await git('push', '-q', 'origin', 'HEAD:feat/theirs');
     expect(await pushed('local-name', 'in-place')).toEqual([]);
+  });
+
+  it('never gives the main branch of another remote', async () => {
+    await execa('git', ['init', '-q', '--bare', '-b', 'trunk', join(root, 'team.git')]);
+    await git('remote', 'add', 'team', join(root, 'team.git'));
+    await commit('fix');
+    await git('push', '-q', 'team', 'HEAD:trunk', 'HEAD:feat/theirs');
+    await git('remote', 'set-head', 'team', 'trunk');
+    expect(await pushed('local-name', 'worktree', 'team')).toEqual([{ name: 'feat/theirs', current: true }]);
+  });
+
+  it('says when it left some out, or could not read the record', async () => {
+    for (const n of [1, 2, 3, 4]) {
+      await commit(`fix ${n}`);
+      await git('push', '-q', 'origin', `HEAD:feat/${n}`);
+    }
+    expect((await all('local-name')).whole).toBe(true);
+    await commit('fix 5');
+    await git('push', '-q', 'origin', 'HEAD:feat/5');
+    expect(await all('local-name')).toEqual({ branches: ['feat/5', 'feat/4', 'feat/3', 'feat/2'].map((name) => ({ name, current: true })), whole: false });
+    expect(await all('no-such-branch')).toMatchObject({ whole: false });
   });
 });

@@ -35,8 +35,8 @@ vi.mock('../workspace/workspace.js', () => {
     loadWorkspaceManifest: async () => (feature.vaultOnly && feature.changeAfterReads <= 0 ? null : read()),
   };
 });
-const earlier = vi.hoisted(() => ({ branches: [] as string[], pushed: [] as Array<{ name: string; current: boolean }>, prs: {} as Record<string, { prs: unknown[]; pending: boolean; seenAt?: number }> }));
-vi.mock('./earlier-branches.js', () => ({ earlierBranches: async () => earlier.branches, pushedBranches: async () => earlier.pushed }));
+const earlier = vi.hoisted(() => ({ branches: [] as string[], pushed: [] as Array<{ name: string; current: boolean }>, whole: true, prs: {} as Record<string, { prs: unknown[]; pending: boolean; seenAt?: number }> }));
+vi.mock('./earlier-branches.js', () => ({ earlierBranches: async () => earlier.branches, pushedBranches: async () => ({ branches: earlier.pushed, whole: earlier.whole }) }));
 vi.mock('./merge-detection.js', async (original) => ({
   ...(await original<typeof import('./merge-detection.js')>()),
   listBranchPullRequestsState: async (_path: string, name: string) => earlier.prs[name],
@@ -63,7 +63,7 @@ describe('listPullRequests', () => {
     Object.assign(gh, { installed: true, authenticated: true });
     Object.assign(manifest, { broken: false, moveAfterReads: Infinity });
     ghCalls.answers = [];
-    Object.assign(earlier, { branches: [], pushed: [], prs: {} });
+    Object.assign(earlier, { branches: [], pushed: [], whole: true, prs: {} });
     Object.assign(feature, { mode: 'worktree', cleared: [], changeAfterReads: Infinity, change: 'archived', vaultOnly: false });
   });
 
@@ -237,7 +237,13 @@ describe('listPullRequests', () => {
     };
     const list = await listPullRequests('/ws');
     expect(list.pullRequests.map(({ number, earlierBranch }) => [number, earlierBranch])).toEqual([[599, undefined], [578, 'feat/old'], [582, 'feat/both']]);
-    expect(list.notes).toEqual([]);
+    expect(list).toMatchObject({ notes: [], seen: [{ whole: true }] });
+    // One of its own that is merged does not hide it, and branches that were not looked up make the list incomplete.
+    branch.prs = [{ number: 560, title: 'Merged', state: 'MERGED', url: 'u0' }];
+    earlier.whole = false;
+    const later = await listPullRequests('/ws');
+    expect(later.pullRequests.map(({ number }) => number)).toEqual([599, 560, 578, 582]);
+    expect(later.seen).toMatchObject([{ whole: false }]);
   });
 
   it('merges one this branch was pushed to under another name', async () => {

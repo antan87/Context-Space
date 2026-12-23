@@ -39,6 +39,12 @@ export async function earlierBranches(
   return branchesInReflog(log.stdout).filter((name) => !skip.has(name)).slice(0, EARLIER_BRANCH_LIMIT);
 }
 
+export interface PushedBranches {
+  branches: PushedBranch[];
+  /** False when some were left out: more than are looked up, or a record of Git that could not be read. */
+  whole: boolean;
+}
+
 export interface PushedBranch {
   name: string;
   /** The commit was made on the branch this copy is on now, so the pull request is the work of now. */
@@ -46,7 +52,7 @@ export interface PushedBranch {
 }
 
 /** How Git's record names an entry that made a commit here, rather than moved to one that was there already. */
-const MADE_HERE = /^(commit\b|cherry-pick\b|revert\b|(rebase|pull)\b.*\((pick|reword|edit|squash|fixup|continue)\)|(merge|pull)\b.*: Merge made by)/;
+const MADE_HERE = /^(commit\b|am\b|cherry-pick\b(?!: fast-forward)|revert\b|(rebase|pull)\b.*\((pick|merge|reword|edit|squash|fixup|continue)\)|(merge|pull)\b.*: Merge made by)/;
 
 /**
  * The remote's branches that a commit made in this copy was pushed to, the latest commit first: an agent can push to
@@ -60,26 +66,32 @@ export async function pushedBranches(
   feature: Feature | null,
   current: string | null,
   remoteName: string | null,
-): Promise<PushedBranch[]> {
-  if (!feature || !remoteName || referenceRepoNames(feature, workspacePath).includes(repo.name)) return [];
+): Promise<PushedBranches> {
+  if (!feature || !remoteName || referenceRepoNames(feature, workspacePath).includes(repo.name)) return { branches: [], whole: true };
+  let whole = true;
   const record = async (...args: string[]) => {
     const log = await execa('git', ['log', '-g', ...args, '--'], { cwd: repo.path, reject: false, timeout: 10_000, stdin: 'ignore' }).catch(() => null);
-    return log?.exitCode === 0 ? log.stdout.split(/\r?\n/).filter(Boolean) : [];
+    if (log?.exitCode === 0) return log.stdout.split(/\r?\n/).filter(Boolean);
+    whole = false;
+    return [];
   };
-  const [made, onCurrent, pushes, main] = await Promise.all([
+  const remote = `refs/remotes/${remoteName}/`;
+  const [made, onCurrent, pushes, main, remoteMain] = await Promise.all([
     record('-n', '1000', '--format=%H %gs', 'HEAD'),
     current ? record('-n', '1000', '--format=%H %gs', `refs/heads/${current}`) : [],
     record('--grep-reflog=^update by push', '--format=%H %gD', `--remotes=${remoteName}`),
     detectDefaultBranch(repo.path).catch(() => null),
+    // This remote's own main branch: the one above is origin's.
+    execa('git', ['symbolic-ref', '-q', `${remote}HEAD`], { cwd: repo.path, reject: false, timeout: 10_000, stdin: 'ignore' })
+      .then(({ stdout }) => stdout.trim().slice(remote.length), () => ''),
   ]);
   const isolated = getIsolatedRepo(feature, repo.name) ?? getIsolatedRepo(feature, repo.path);
-  const skip = new Set([current, main, isolated?.baseBranch?.trim(), 'HEAD']);
-  const prefix = `refs/remotes/${remoteName}/`;
+  const skip = new Set([current, main, remoteMain, isolated?.baseBranch?.trim(), 'HEAD']);
   const pushedTo = new Map<string, string[]>();
   for (const line of pushes) {
     const [sha, ref] = splitOnce(line);
-    if (!ref.startsWith(prefix)) continue;
-    const name = ref.slice(prefix.length).replace(/@\{[^}]*\}$/, '');
+    if (!ref.startsWith(remote)) continue;
+    const name = ref.slice(remote.length).replace(/@\{[^}]*\}$/, '');
     if (!skip.has(name)) pushedTo.set(sha, [...(pushedTo.get(sha) ?? []), name]);
   }
   // Where the branch started, or was moved to, was made on another one. A rebase is recorded here only by its end.
@@ -90,8 +102,9 @@ export async function pushedBranches(
     if (!MADE_HERE.test(how)) continue;
     for (const name of pushedTo.get(sha) ?? []) found.set(name, found.get(name) || here.has(sha));
   }
-  return [...found].map(([name, isCurrent]) => ({ name, current: isCurrent }))
-    .sort((a, b) => Number(b.current) - Number(a.current)).slice(0, PUSHED_BRANCH_LIMIT);
+  const branches = [...found].map(([name, isCurrent]) => ({ name, current: isCurrent }))
+    .sort((a, b) => Number(b.current) - Number(a.current));
+  return { branches: branches.slice(0, PUSHED_BRANCH_LIMIT), whole: whole && branches.length <= PUSHED_BRANCH_LIMIT };
 }
 
 function splitOnce(line: string): [string, string] {
