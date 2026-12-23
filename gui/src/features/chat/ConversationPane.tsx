@@ -75,6 +75,7 @@ import { groupWork } from './chatWork.js';
 import { useNewestFirst } from './useNewestFirst.js';
 import { ChatMessage } from './ChatMessage.js';
 import { messageHandoff } from './messageHandoff.js';
+import { useReplaceAddress } from '../../lib/useReplaceAddress.js';
 import { useSteadyCallback } from '../../lib/useSteadyCallback.js';
 import { WorkRun } from './WorkRun.js';
 import { AgentWorking } from './AgentWorking.js';
@@ -130,6 +131,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
   const path = conversationPath(workspace.branchName);
   const location = useLocation();
   const navigate = useNavigate();
+  const replaceAddress = useReplaceAddress();
   const pickerRequest = useRef<string>(undefined);
   const resumeRequest = useRef<string>(undefined);
   const launchTerminal = useLaunchTerminal();
@@ -656,9 +658,9 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
     }
     // The request is used once. Take it off the history entry, so Back to it after this pane was
     // unmounted shows the conversation rather than the picker again. Other state on the entry stays.
-    navigate({ pathname: location.pathname, search: location.search, hash: location.hash },
-      { replace: true, state: { ...location.state, newConversation: undefined } });
-  }, [active, connection, known, location.key, location.pathname, location.search, location.hash, location.state, snapshot, workspace.branchName, navigate]);
+    replaceAddress({ pathname: location.pathname, search: location.search, hash: location.hash },
+      { ...location.state, newConversation: undefined });
+  }, [active, connection, known, location.key, location.pathname, location.search, location.hash, location.state, snapshot, workspace.branchName, replaceAddress]);
 
   // Resume in chat from a past session's transcript: open it here once, unless a turn is still running.
   useEffect(() => {
@@ -667,8 +669,8 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
     if (!active || connection !== 'open' || !known || pending || asked?.workspace !== workspace.branchName
         || typeof asked.agent !== 'string' || typeof asked.sessionId !== 'string' || resumeRequest.current === location.key) return;
     resumeRequest.current = location.key;
-    navigate({ pathname: location.pathname, search: location.search, hash: location.hash },
-      { replace: true, state: { ...location.state, resumeSession: undefined } });
+    replaceAddress({ pathname: location.pathname, search: location.search, hash: location.hash },
+      { ...location.state, resumeSession: undefined });
     if (snapshot && snapshot.status !== 'ready' && snapshot.status !== 'ended') {
       setError('Finish or stop the current turn, then resume that session again.');
       return;
@@ -677,7 +679,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
     void act({ action: 'start', agent: asked.agent, id: snapshot?.id ?? null, resume: { sessionId: asked.sessionId } });
     // `act` is recreated each render; the request is guarded by its history entry.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, connection, known, pending, location.key, location.pathname, location.search, location.hash, location.state, snapshot, workspace.branchName, navigate]);
+  }, [active, connection, known, pending, location.key, location.pathname, location.search, location.hash, location.state, snapshot, workspace.branchName, replaceAddress]);
 
   function chooseAgain() {
     if (snapshot) setPicker({ previous: snapshot.id });

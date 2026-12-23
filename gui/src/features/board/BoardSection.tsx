@@ -11,6 +11,7 @@ import { type ReactFlowInstance } from '@xyflow/react';
 import { Archive } from 'lucide-react';
 
 import { Button } from '../../design/index.js';
+import { useReplaceAddress } from '../../lib/useReplaceAddress.js';
 import { cn } from '../../lib/utils.js';
 import { isTypingTarget } from '../../app/typingTarget.js';
 import { boardStepRequests, openCodeWindow, useBoardOverviewRequest, useBoardStepRequest } from '../workspace-shell/openRequests.js';
@@ -87,6 +88,7 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
 }) {
   const { pathname, search, state } = useLocation();
   const navigateTo = useNavigate();
+  const replaceAddress = useReplaceAddress();
   const address = pathname + search;
   const handledPlace = useRef<string | null>(null);
   const {
@@ -239,8 +241,8 @@ export function BoardSection({ workspaceId, workspacePath, workspaceName, active
       }
     }
     // The address is a one-time request. Later Board moves use local state and update the remembered place.
-    navigateTo(boardPlacePath(workspaceId), { replace: true, state });
-  }, [active, pathname, address, workspaceId, areasLoading, areas, filesPending, questionsPending, boardStepRequest, overviewRequest, jumpToArea, jumpToItem, rememberArea, navigateTo, state]);
+    replaceAddress(boardPlacePath(workspaceId), state);
+  }, [active, pathname, address, workspaceId, areasLoading, areas, filesPending, questionsPending, boardStepRequest, overviewRequest, jumpToArea, jumpToItem, rememberArea, replaceAddress, state]);
 
   const openEmptyAssignment = usePlanRequest({
     workspaceId, active, root, overviewRequest, guidance, areasLoading, shown: !navSettling || areas.length === 0,
