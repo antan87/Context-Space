@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 
 import { API_BASE } from '../apiBase.js';
+import type { CreationStep } from '../../../../src/shared/setup.js';
+export type { CreationStep } from '../../../../src/shared/setup.js';
 
 /**
  * Watches a workspace-creation SSE stream after the user leaves the New workspace
@@ -56,13 +58,6 @@ export function watchWorkspaceCreationCompletion(jobId: string, queryClient: Que
     closed = true;
     source.close();
   };
-}
-
-export interface CreationStep {
-  id: string;
-  name: string;
-  status: 'pending' | 'running' | 'completed' | 'failed';
-  message: string;
 }
 
 export interface CreationProgress {

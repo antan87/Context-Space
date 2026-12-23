@@ -7,72 +7,11 @@ import { useRef } from 'react';
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { apiFetch } from '../../lib/api/client.js';
 import { whenText, whoName } from './planView.js';
-import type { PlanEvidence as PlanProof } from '../../../../src/types.js';
-import type { PlanFileChange, PlanNow } from '../../../../src/shared/plan.js';
+import type { PlanFileChange, PlanFileCheckpoint, PlanFileDecision, PlanFileStep, PlanFileView } from '../../../../src/shared/plan.js';
 export type { PlanEvidence as PlanProof } from '../../../../src/types.js';
-export type { PlanFileChange, PlanNow } from '../../../../src/shared/plan.js';
-
-export interface PlanFileStep {
-  key: string;
-  /** The item's revision, from a workspace moved to its database. */
-  rev?: number;
-  text: string;
-  done: boolean;
-  /** The key of the step it is nested under: that step is a heading for it. */
-  parent?: string;
-  /** The other lines under it (often the person's own words), as Markdown. */
-  detail?: string;
-}
-
-export interface PlanFileDecision {
-  key: string;
-  /** The item's revision, from a workspace moved to its database. */
-  rev?: number;
-  question: string;
-  done: boolean;
-  answer?: string;
-  suggested: string[];
-  ifNoAnswer?: string;
-  detail?: string;
-  /** The checkpoint it holds up. */
-  checkpoint?: string;
-}
-
-export interface PlanFileCheckpoint {
-  key: string;
-  /** The item's revision, from a workspace moved to its database. */
-  rev?: number;
-  title: string;
-  done: boolean;
-  /** The command that proves it; `null` for the workspace's own checks; missing without a check. */
-  check?: string | null;
-  proof?: PlanProof;
-  outcome?: string;
-  detail?: string;
-  steps: PlanFileStep[];
-  decisions: PlanFileDecision[];
-}
-
-export interface PlanFileView {
-  file: string;
-  /** `store`: an older plan, shown as the PLAN.md it becomes on the first change. */
-  source: 'file' | 'store' | 'none';
-  title: string;
-  intro: string;
-  sections: Array<{ heading: string; body: string }>;
-  checkpoints: PlanFileCheckpoint[];
-  steps: PlanFileStep[];
-  decisions: PlanFileDecision[];
-  /** The keys of the decisions that wait for the user's answer. */
-  waiting: string[];
-  changes: PlanFileChange[];
-  /** The step someone said they are working on now (an AI or a person), when it is still an open step. */
-  now?: PlanNow | null;
-  /** A workspace moved to its database: every key is the item's id, each item carries its `rev`, and the poll token is `dbId:revision`. */
-  store?: 'database';
-  revision?: number;
-  dbId?: string;
-}
+export type {
+  PlanFileChange, PlanFileCheckpoint, PlanFileDecision, PlanFileStep, PlanFileView, PlanNow,
+} from '../../../../src/shared/plan.js';
 
 export interface PlanObservation { rev?: number; dbId?: string }
 export type AnswerOptions = PlanObservation & { optimistic?: boolean };

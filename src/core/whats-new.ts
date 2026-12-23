@@ -44,10 +44,12 @@ import { listCommitNotes, queryCommitNotes } from './commit-notes.js';
 import { readQuestions, type QuestionAnswer } from './questions.js';
 import { loadFeatureConfig } from './workspace.js';
 import type {
-  NewsCommit, NewsDocument, NewsIncomingGroup, NewsKnowledge, NewsPullRequest, NewsRepo, NewsSection,
+  NewsAnswer, NewsCommit, NewsCommitNote, NewsDocument, NewsIncomingGroup, NewsIncomingRepo, NewsKnowledge, NewsPullRequest, NewsRepo, NewsSection,
+  WhatsNew,
 } from '../shared/plan.js';
 export type {
-  NewsCommit, NewsDocument, NewsIncomingGroup, NewsKnowledge, NewsPullRequest, NewsRepo, NewsSection,
+  NewsAnswer, NewsCommit, NewsCommitNote, NewsDocument, NewsIncomingGroup, NewsIncomingRepo, NewsKnowledge, NewsPullRequest, NewsRepo, NewsSection,
+  WhatsNew,
 } from '../shared/plan.js';
 
 export { DETAILED_COMMIT_FORMAT, parseDetailedCommitLog, type ParsedDetailedCommit };
@@ -102,55 +104,9 @@ export type NewsPlanChange = PlanFileChange;
 
 export type { PullRequestState };
 
-export interface NewsIncomingRepo {
-  repo: string;
-  host: IncomingHost | null;
-  groups: NewsIncomingGroup[];
-}
-
-export interface NewsCommitNote {
-  id: string;
-  repo: string;
-  sha: string;
-  shortSha: string;
-  title: string;
-  body: string;
-  by: string;
-  at: string;
-}
-
-export interface NewsAnswer { path: string; question: string; change: 'added' | 'changed' | 'out-of-date'; copies: number; at: string }
-
 export function formatAnswerNewsLine(answer: NewsAnswer): string {
   if (answer.change === 'out-of-date') return `Answer out of date: ${answer.question} (${answer.copies} ${answer.copies === 1 ? 'copy' : 'copies'})`;
   return `${answer.change === 'added' ? 'New answer' : 'Answer updated'}: ${answer.question}`;
-}
-
-export interface WhatsNew {
-  reader: string;
-  /** When this report was made; hand it to {@link markSeen} to say the reader has looked. */
-  at: string;
-  /** How far back the report reaches. */
-  from: string;
-  /** `last-look`: since the reader's record. `first-look`: they have none, so the last few days. `time`: a time they asked for. */
-  basis: 'last-look' | 'first-look' | 'time';
-  /** The plan's changes, oldest first. The ones listed are the newest, so `more` counts older ones. */
-  plan: NewsSection<NewsPlanChange>;
-  /** Newest first. */
-  documents: NewsSection<NewsDocument>;
-  /** Newest first. */
-  knowledge: NewsSection<NewsKnowledge>;
-  /** Newest first. */
-  notes?: NewsSection<NewsCommitNote>;
-  lineNotes?: NewsSection<LineNote>;
-  answers?: NewsSection<NewsAnswer>;
-  commits: NewsRepo[];
-  /** Unseen commits sitting on local remote-tracking refs (never fetched during news). */
-  incoming?: NewsIncomingRepo[];
-  /** Things that could not be read, one line each. A repository that could not be read is in `commits` instead. */
-  problems: string[];
-  /** Nothing changed in any section. */
-  empty: boolean;
 }
 
 export interface WhatsNewOptions {

@@ -7,9 +7,10 @@
 
 import { PLAN_FILE, PlanFileError, addToPlan, answerDecision, openDecisions, planText, setDone, type NewDecision, type PlanDecision, type PlanStep } from './plan-file.js';
 import { changePlanFile, clearPlanNow, readPlanChanges, readPlanChecks, readPlanFile, readPlanNow, runPlanCheck, setPlanNow, type PlanFileRead, type PlanNow } from './plan-file-store.js';
+import type { PlanFileDecision, PlanFileStep, PlanFileView } from '../shared/plan.js';
 import type { PlanEvidence } from '../types.js';
 
-const decisionView = (decision: PlanDecision) => ({
+const decisionView = (decision: PlanDecision): PlanFileDecision => ({
   key: decision.key, question: decision.question, done: decision.done,
   ...(decision.answer ? { answer: decision.answer } : {}),
   suggested: decision.suggested,
@@ -19,13 +20,13 @@ const decisionView = (decision: PlanDecision) => ({
 });
 
 /** A step as the app shows it: its words, its tick, the step it is nested under, and the lines under it. */
-const stepView = (step: PlanStep) => ({
+const stepView = (step: PlanStep): PlanFileStep => ({
   key: step.key, text: step.text, done: step.done,
   ...(step.parent ? { parent: step.parent } : {}),
   ...(step.detail ? { detail: step.detail } : {}),
 });
 
-export function planViewOf(read: PlanFileRead, checks: Record<string, PlanEvidence>, changes: Awaited<ReturnType<typeof readPlanChanges>>, now: PlanNow | null) {
+export function planViewOf(read: PlanFileRead, checks: Record<string, PlanEvidence>, changes: Awaited<ReturnType<typeof readPlanChanges>>, now: PlanNow | null): PlanFileView {
   const { plan } = read;
   const free = planText(read.text);
   return {

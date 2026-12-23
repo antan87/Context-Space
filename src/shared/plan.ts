@@ -4,7 +4,8 @@
  */
 
 import type { ForgeKind } from './commits.js';
-import type { KnowledgeEntryType } from '../types.js';
+import type { KnowledgeEntryType, PlanEvidence } from '../types.js';
+import type { LineNote } from './board.js';
 
 export interface PlanHistoryEntry {
   at: string;
@@ -169,4 +170,145 @@ export interface NewsIncomingGroup {
   newestSha: string;
   newestAt: string;
   subject: string;
+}
+
+export interface PlanFileStep {
+  key: string;
+  /** The item's revision, from a workspace moved to its database. */
+  rev?: number;
+  text: string;
+  done: boolean;
+  /** The key of the step it is nested under: that step is a heading for it. */
+  parent?: string;
+  /** The other lines under it (often the person's own words), as Markdown. */
+  detail?: string;
+}
+
+export interface PlanFileDecision {
+  key: string;
+  /** The item's revision, from a workspace moved to its database. */
+  rev?: number;
+  question: string;
+  done: boolean;
+  answer?: string;
+  suggested: string[];
+  ifNoAnswer?: string;
+  detail?: string;
+  /** The checkpoint it holds up. */
+  checkpoint?: string;
+}
+
+export interface PlanFileCheckpoint {
+  key: string;
+  /** The item's revision, from a workspace moved to its database. */
+  rev?: number;
+  title: string;
+  done: boolean;
+  /** The command that proves it; `null` for the workspace's own checks; missing without a check. */
+  check?: string | null;
+  proof?: PlanEvidence;
+  outcome?: string;
+  detail?: string;
+  steps: PlanFileStep[];
+  decisions: PlanFileDecision[];
+}
+
+/** The plan as the app shows it (GET /api/workspace/:id/plan). */
+export interface PlanFileView {
+  file: string;
+  /** `store`: an older plan, shown as the PLAN.md it becomes on the first change. */
+  source: 'file' | 'store' | 'none';
+  title: string;
+  intro: string;
+  sections: Array<{ heading: string; body: string }>;
+  checkpoints: PlanFileCheckpoint[];
+  steps: PlanFileStep[];
+  decisions: PlanFileDecision[];
+  /** The keys of the decisions that wait for the user's answer. */
+  waiting: string[];
+  changes: PlanFileChange[];
+  /** The step someone said they are working on now (an AI or a person), when it is still an open step. */
+  now?: PlanNow | null;
+  /** A workspace moved to its database: every key is the item's id, each item carries its `rev`, and the poll token is `dbId:revision`. */
+  store?: 'database';
+  revision?: number;
+  dbId?: string;
+}
+
+export interface IncomingCommit {
+  sha: string;
+  author: string;
+  subject: string;
+  at: string;
+  firstBodyLine?: string;
+  fileCount?: number;
+  incoming: true;
+  webUrl?: string;
+}
+
+export interface IncomingRepo {
+  repo: string;
+  remote: string | null;
+  ref?: string | null;
+  remoteRepo?: string | null;
+  branch: string | null;
+  host: IncomingHost | null;
+  lastFetchAt: string | null;
+  fetching: boolean;
+  state: IncomingState;
+  message: string | null;
+  behind: number;
+  commits: IncomingCommit[];
+  more: number;
+}
+
+export interface IncomingCommitsReport {
+  at: string;
+  repos: IncomingRepo[];
+}
+
+export interface NewsIncomingRepo {
+  repo: string;
+  host: IncomingHost | null;
+  groups: NewsIncomingGroup[];
+}
+
+export interface NewsCommitNote {
+  id: string;
+  repo: string;
+  sha: string;
+  shortSha: string;
+  title: string;
+  body: string;
+  by: string;
+  at: string;
+}
+
+export interface NewsAnswer { path: string; question: string; change: 'added' | 'changed' | 'out-of-date'; copies: number; at: string }
+
+export interface WhatsNew {
+  reader: string;
+  /** When this report was made; hand it to `markSeen` to say the reader has looked. */
+  at: string;
+  /** How far back the report reaches. */
+  from: string;
+  /** `last-look`: since the reader's record. `first-look`: they have none, so the last few days. `time`: a time they asked for. */
+  basis: 'last-look' | 'first-look' | 'time';
+  /** The plan's changes, oldest first. The ones listed are the newest, so `more` counts older ones. */
+  plan: NewsSection<PlanFileChange>;
+  /** Newest first. */
+  documents: NewsSection<NewsDocument>;
+  /** Newest first. */
+  knowledge: NewsSection<NewsKnowledge>;
+  /** Newest first. */
+  notes?: NewsSection<NewsCommitNote>;
+  lineNotes?: NewsSection<LineNote>;
+  answers?: NewsSection<NewsAnswer>;
+  commits: NewsRepo[];
+  /** Unseen commits sitting on local remote-tracking refs (never fetched during news). */
+  incoming?: NewsIncomingRepo[];
+  /** Things that could not be read, one line each. A repository that could not be read is in `commits` instead. */
+  problems: string[];
+  /** Nothing changed in any section. */
+  empty: boolean;
 }

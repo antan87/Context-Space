@@ -321,7 +321,7 @@ export function buildCommitRepoGroups(
           incoming: true,
           host: incRepo.host,
           webUrl: incomingCommit.webUrl ?? null,
-          ref: incomingCommit.ref ?? incRepo.ref ?? null,
+          ref: incRepo.ref ?? null,
           ...(incomingPr ? { prNumber: incomingPr.number, pr: incomingPr } : {}),
         };
         const key = commitKey(candidate);

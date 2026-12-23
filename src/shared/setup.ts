@@ -199,3 +199,11 @@ export interface TerminalInfo { id: string; workspace: string; target: string; l
 
 /** A running terminal as the app-wide list shows it: where it is, whether a window shows it, when it last printed and, with no window, when it stops. */
 export interface RunningTerminal extends TerminalInfo { attached: boolean; lastOutputAt?: string; stopsAt?: string }
+
+/** One step of making a workspace, as the page follows it. */
+export interface CreationStep {
+  id: string;
+  name: string;
+  status: 'pending' | 'running' | 'completed' | 'failed';
+  message: string;
+}

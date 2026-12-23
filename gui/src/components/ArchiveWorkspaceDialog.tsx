@@ -12,32 +12,8 @@ import { Button } from './ui/button.js';
 import { Checkbox } from './ui/checkbox.js';
 import { Spinner } from './ui/spinner.js';
 import { ApiError, apiFetch } from '../lib/api/client.js';
-
-/** Mirrors ArchiveReport in src/workspaces/archive.ts (the fields this dialog shows). */
-export interface ArchivePreview {
-  workspaceId: string;
-  alreadyArchived: boolean;
-  ready: boolean;
-  blockers: string[];
-  repos: Array<{
-    name: string;
-    action: 'remove-worktree' | 'already-removed' | 'untouched' | 'blocked';
-    reason: string;
-    branchState: string;
-    headSha: string | null;
-  }>;
-  kept: string[];
-  notes: string[];
-  errors: string[];
-  archived: boolean;
-  branches: Array<{
-    repo: string;
-    branch: string;
-    local: 'delete' | 'keep' | 'absent';
-    remote: 'delete' | 'keep' | 'absent' | 'not-requested' | 'not-checked';
-    reason: string;
-  }>;
-}
+import type { ArchivePreview } from '../../../src/shared/delivery.js';
+export type { ArchivePreview } from '../../../src/shared/delivery.js';
 
 interface ArchiveChoices {
   park: boolean;

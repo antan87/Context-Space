@@ -5,17 +5,8 @@ import * as path from 'node:path';
 import { execa } from 'execa';
 import { isPythonBytecode } from '../utils/build-artifacts.js';
 import { readWorktreeStatus } from '../utils/worktree-status.js';
-
-export interface ChangedFile {
-  file: string;
-  type: string;
-  rawStatus: string;
-  additions: number;
-  deletions: number;
-  /** Size and mtime of a changed file on disk, so a viewer can tell when its diff changed. */
-  size?: number;
-  mtimeMs?: number;
-}
+import type { ChangedFile } from '../shared/commits.js';
+export type { ChangedFile } from '../shared/commits.js';
 
 export function parseGitStatus(output: string): ChangedFile[] {
   const records = output.split('\0');

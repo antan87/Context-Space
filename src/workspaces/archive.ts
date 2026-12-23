@@ -32,6 +32,7 @@ import { loadWorkspaceState, mutateWorkspaceState } from '../core/workspace-stat
 import { removeWorktree } from '../core/worktree.js';
 import { detectDefaultBranch } from '../utils/git.js';
 import { getAheadBehind, getRemoteUrl } from '../utils/multi-git.js';
+import type { ArchivePreview } from '../shared/delivery.js';
 import type { ArchiveRecord, ArchiveRun, ArchiveRunRepo, ArchivedRepoRecord, Feature } from '../types.js';
 
 export { ArchivedWorkspaceError, assertWorkspaceActive, isArchived };
@@ -98,7 +99,7 @@ export interface BranchCleanupPlan {
 }
 
 /** Result of {@link planArchive} / {@link archiveWorkspace}. */
-export interface ArchiveReport {
+export interface ArchiveReport extends ArchivePreview {
   workspacePath: string;
   workspaceId: string;
   dryRun: boolean;
