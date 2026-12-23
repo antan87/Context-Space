@@ -37,9 +37,9 @@ describe('the design page', () => {
     for (const root of Object.keys(NOT_DRAWN)) expect(exported.some((name) => name.startsWith(root)), `${root} still exists`).toBe(true);
   });
 
-  it('is reached only through its own lazy route', () => {
+  it('is reached only through its own route, whose code loads when it is opened', () => {
     const app = readFileSync(new URL('../App.tsx', import.meta.url), 'utf8');
-    expect(app).toContain("lazy(() => import('./pages/DesignPage.js')");
+    expect(app).toContain("const DesignPage = page(() => import('./pages/DesignPage.js')");
     expect(app).toContain('<Route path="/design" element={<DesignPage />} />');
     // Nothing links to it: no screen but the router names the address.
     const files = ['app/AppSidebar.tsx', 'pages/SettingsPage.tsx', 'pages/DashboardPage.tsx'];

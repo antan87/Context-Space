@@ -20,5 +20,6 @@ export function createStore<T extends object>(initial: T) {
 export type SmallStore<T extends object> = ReturnType<typeof createStore<T>>;
 
 export function useStore<T extends object>(store: SmallStore<T>): T {
-  return useSyncExternalStore(store.subscribe, store.get);
+  // The second `get` is for drawing to text without a browser, as some tests do.
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
 }
