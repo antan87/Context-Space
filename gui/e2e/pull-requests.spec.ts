@@ -405,7 +405,7 @@ test.describe('Azure DevOps pull requests', () => {
     checks: [{ group: 'Policies', name: 'Required review', state: 'failure' }, { group: 'Build', name: 'CI', state: 'pending' }],
   };
   test('shows Azure code, resolution and checks, and hides Merge now for a read-only reference', async ({ page }) => {
-    await mockPullRequests(page, { ...listed, pullRequests: [{ ...listed.pullRequests[0], host: 'azure', url }] }, { ...azure, editable: false });
+    await mockPullRequests(page, { ...listed, pullRequests: [{ ...listed.pullRequests[0], host: 'azure', url }] }, { ...azure, editable: false, azureStrategy: 'noFastForward' });
     await page.goto('/#/workspaces/alpha/chat');
     await openPlace(page, 'Pull requests');
     await expect(panel(page)).toContainText('Azure DevOps #562');
@@ -513,6 +513,55 @@ test.describe('Azure DevOps pull requests', () => {
     await expect(status).toContainText('Conflicting');
     await expect(status.getByRole('alert')).toContainText('it has conflicts.');
     await expect(status.getByRole('button', { name: /^Merge #562/ })).toHaveCount(0);
+  });
+
+  test('keeps a refused Azure merge’s reason when the pull request was closed by the next read', async ({ page }) => {
+    let refused = false;
+    const ruled = { ...azure, editable: true, azureStrategy: 'noFastForward' };
+    await page.route(LIST, (route) => route.fulfill({ json: { ...listed, pullRequests: [{ ...listed.pullRequests[0], host: 'azure', url }] } }));
+    await page.route('**/api/workspace/alpha/pull-requests/NexusFlow/562', (route) => route.fulfill({ json: refused ? { ...ruled, state: 'CLOSED' } : ruled }));
+    await page.route('**/api/workspace/alpha/pull-requests/NexusFlow/562/merge', (route) => {
+      refused = true;
+      return route.fulfill({ status: 502, json: { error: '#562 was abandoned on Azure DevOps instead of merging.' } });
+    });
+    await page.goto('/#/workspaces/alpha/pulls');
+    const status = page.getByTestId('pull-request-status');
+    await status.getByRole('button', { name: 'Merge #562 into main by merge commit' }).click();
+    await status.getByRole('button', { name: 'Yes, merge #562 into main by merge commit' }).click();
+    await expect(status).toContainText('Closed without merging.');
+    await expect(status.getByRole('alert')).toContainText('was abandoned');
+  });
+
+  test('a merge still running shows on its own pull request only', async ({ page }) => {
+    const ruled = { ...azure, editable: true, azureStrategy: 'noFastForward' };
+    const first = { ...listed.pullRequests[0], host: 'azure', url };
+    await page.route(LIST, (route) => route.fulfill({ json: { ...listed, pullRequests: [first, { ...first, number: 563, title: 'Another one' }] } }));
+    await page.route('**/api/workspace/alpha/pull-requests/NexusFlow/562', (route) => route.fulfill({ json: ruled }));
+    await page.route('**/api/workspace/alpha/pull-requests/NexusFlow/563', (route) => route.fulfill({ json: { ...ruled, number: 563, title: 'Another one' } }));
+    let finish = () => {};
+    const finished = new Promise<void>((resolve) => { finish = resolve; });
+    await page.route('**/api/workspace/alpha/pull-requests/NexusFlow/562/merge', async (route) => {
+      await finished;
+      await route.fulfill({ status: 502, json: { error: 'Azure DevOps did not merge #562.' } });
+    });
+    await page.goto('/#/workspaces/alpha/pulls');
+    const status = page.getByTestId('pull-request-status');
+    const choose = page.getByRole('combobox', { name: 'Pull request' });
+    // Both are read first, so changing between them keeps the same view.
+    await expect(status.getByRole('button', { name: /^Merge #562/ })).toBeVisible();
+    await choose.selectOption({ index: 1 });
+    await expect(status.getByRole('button', { name: /^Merge #563/ })).toBeVisible();
+    await choose.selectOption({ index: 0 });
+    await status.getByRole('button', { name: /^Merge #562/ }).click();
+    await status.getByRole('button', { name: /^Yes, merge #562/ }).click();
+    await expect(status).toContainText('Merging #562');
+    await choose.selectOption({ index: 1 });
+    await expect(page.getByRole('article', { name: 'Pull request #563' })).toBeVisible();
+    await expect(status).not.toContainText('Merging');
+    await expect(status.getByRole('button', { name: /^Merge #563/ })).toHaveCount(0);
+    finish();
+    await expect(status.getByRole('button', { name: /^Merge #563/ })).toBeVisible();
+    await expect(status.getByRole('alert')).toHaveCount(0);
   });
 
   test('offers no Azure Merge now when its merge rules were not read', async ({ page }) => {

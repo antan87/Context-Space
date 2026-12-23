@@ -175,6 +175,12 @@ export function useMergePullRequest(workspace: string) {
   });
 }
 
+/** What the last Merge now says about this pull request; one merge state serves every pull request shown in its place. */
+export function mergeStateFor(merge: ReturnType<typeof useMergePullRequest>, pr: Pick<PullRequestView, 'hostRepo' | 'repo' | 'number'>): { pending: boolean; problem: string | null } {
+  const same = merge.variables?.hostRepo === pr.hostRepo && merge.variables.repo === pr.repo && merge.variables.number === pr.number;
+  return { pending: same && merge.isPending, problem: same && merge.isError ? merge.error.message : null };
+}
+
 const QUOTE_LIMIT = 280;
 
 /**

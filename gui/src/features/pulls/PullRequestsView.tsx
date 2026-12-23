@@ -12,7 +12,7 @@ import { cn } from '../../lib/utils.js';
 import { useDiffTokens } from './useDiffTokens.js';
 import { whenText } from '../plan/planView.js';
 import {
-  hostLabel, askAboutText, countChecks, mergeTargetOf, openThreads, readPullRequestsAgain, sameMergeTarget, useMergePullRequest, usePullRequest, usePullRequests, waitsFor,
+  hostLabel, askAboutText, countChecks, mergeStateFor, mergeTargetOf, openThreads, readPullRequestsAgain, sameMergeTarget, useMergePullRequest, usePullRequest, usePullRequests, waitsFor,
   type CheckState, type DiffLine, type PullRequestCheck, type PullRequestFile, type PullRequestListItem,
   type PullRequestThread, type PullRequestView,
   type MergeTarget,
@@ -322,7 +322,7 @@ function Status({ workspaceId, pr, counts, open, canMerge }: { workspaceId: stri
   // Here, not in Merge now: a merge that GitHub made from other commits (or into another branch) says so in its
   // answer, and that must still show once the pull request reads as merged and Merge now is gone.
   const merge = useMergePullRequest(workspaceId);
-  const mergeProblem = merge.isError && merge.variables?.hostRepo === pr.hostRepo && merge.variables.repo === pr.repo && merge.variables.number === pr.number ? merge.error.message : null;
+  const mergeProblem = mergeStateFor(merge, pr).problem;
   if (pr.state === 'MERGED') {
     return (
       <div className={box} data-testid="pull-request-status">
@@ -331,7 +331,14 @@ function Status({ workspaceId, pr, counts, open, canMerge }: { workspaceId: stri
       </div>
     );
   }
-  if (pr.state === 'CLOSED') return <p className={box} data-testid="pull-request-status"><CircleX className="size-4 text-muted-foreground" aria-hidden="true" />Closed without merging.</p>;
+  if (pr.state === 'CLOSED') {
+    return (
+      <div className={box} data-testid="pull-request-status">
+        <CircleX className="size-4 text-muted-foreground" aria-hidden="true" />Closed without merging.
+        {mergeProblem && <span role="alert" className="min-w-0 flex-1 text-xs text-destructive">{mergeProblem}</span>}
+      </div>
+    );
+  }
   const threads = pr.threads.length;
   const waits = waitsFor(pr, counts);
   const total = pr.checks.length;
@@ -352,7 +359,7 @@ function Status({ workspaceId, pr, counts, open, canMerge }: { workspaceId: stri
         pr.reviewDecision === 'CHANGES_REQUESTED' ? 'Changes requested' : pr.reviewDecision === 'APPROVED' ? 'Approved' : 'Review required',
         pr.mergeState === 'BLOCKED' ? 'Blocked by policy' : 'Policies clear',
       ].filter(Boolean).join(' · ')}</span>}
-      <MergeNow pr={pr} merge={merge} problem={mergeProblem} canMerge={canMerge} />
+      <MergeNow pr={pr} merge={merge} canMerge={canMerge} />
     </div>
   );
 }
@@ -363,7 +370,7 @@ const AZURE_STRATEGY_WORDS = { noFastForward: 'merge commit', squash: 'squash', 
  * Merge now: an icon, then one more press to say yes. Not offered for a draft, a pull request with conflicts, archived
  * work or a read-only reference; a merge already running, or why it was refused, still shows then.
  */
-export function MergeNow({ pr, merge, problem, canMerge }: { pr: PullRequestView; merge: ReturnType<typeof useMergePullRequest>; problem: string | null; canMerge: boolean }) {
+export function MergeNow({ pr, merge, canMerge }: { pr: PullRequestView; merge: ReturnType<typeof useMergePullRequest>; canMerge: boolean }) {
   // The confirmation holds what it was asked for. When a refresh brings a new head, base or pull request, it no longer
   // matches and the person is asked again; Yes sends only what was confirmed.
   const [asked, setAsked] = useState<MergeTarget | null>(null);
@@ -371,10 +378,12 @@ export function MergeNow({ pr, merge, problem, canMerge }: { pr: PullRequestView
   const yes = useRef<HTMLButtonElement>(null);
   useEffect(() => { if (asking) yes.current?.focus(); }, [asking]);
   // Azure DevOps: offered only when its merge rules were read, and the confirmation names exactly how it merges.
-  const offered = canMerge && pr.editable !== false && !pr.draft && pr.mergeable !== 'CONFLICTING' && pr.mergeState !== 'DIRTY'
+  // One merge at a time: while another pull request's runs, this one offers none, so its outcome is not lost.
+  const { pending, problem } = mergeStateFor(merge, pr);
+  const offered = canMerge && !merge.isPending && pr.editable !== false && !pr.draft && pr.mergeable !== 'CONFLICTING' && pr.mergeState !== 'DIRTY'
     && (pr.host !== 'azure' || Boolean(pr.azureStrategy));
   const into = `#${pr.number} into ${pr.base}${pr.host === 'azure' && pr.azureStrategy ? ` by ${AZURE_STRATEGY_WORDS[pr.azureStrategy]}` : ''}`;
-  if (merge.isPending) return <span role="status" className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"><Spinner role="presentation" aria-hidden="true" className="size-3.5" />Merging {into}</span>;
+  if (pending) return <span role="status" className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"><Spinner role="presentation" aria-hidden="true" className="size-3.5" />Merging {into}</span>;
   const confirming = offered && asking;
   if (!offered && !problem) return null;
   return (

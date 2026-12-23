@@ -18,6 +18,7 @@ import { whenText } from '../plan/planView.js';
 import {
   hostLabel, countChecks,
   openThreads,
+  mergeStateFor,
   useMergePullRequest,
   usePullRequest,
   waitsFor,
@@ -60,13 +61,7 @@ export function ChatPullRequestCard({
     const open = openThreads(pr);
     const threads = pr.threads.length;
     const waits = waitsFor(pr, counts);
-    const mergeProblem =
-      merge.isError
-      && merge.variables?.hostRepo === pr.hostRepo
-      && merge.variables.repo === pr.repo
-      && merge.variables.number === pr.number
-        ? merge.error.message
-        : null;
+    const mergeProblem = mergeStateFor(merge, pr).problem;
 
     const hostIcon = pr.state === 'MERGED'
       ? <GitMerge className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
@@ -87,7 +82,7 @@ export function ChatPullRequestCard({
           </span>
           <span className="flex shrink-0 items-center gap-0.5">
             {pr.state === 'OPEN' && (
-              <MergeNow pr={pr} merge={merge} problem={mergeProblem} canMerge={canMerge} />
+              <MergeNow pr={pr} merge={merge} canMerge={canMerge} />
             )}
             <IconButton
               label={`Show pull request #${pr.number}`}
@@ -103,7 +98,10 @@ export function ChatPullRequestCard({
               {mergeProblem && <span role="alert" className="text-destructive">{mergeProblem}</span>}
             </>
           ) : pr.state === 'CLOSED' ? (
-            <span>Closed without merging</span>
+            <>
+              <span>Closed without merging</span>
+              {mergeProblem && <span role="alert" className="text-destructive">{mergeProblem}</span>}
+            </>
           ) : (
             <>
               {counts.failed > 0 && (

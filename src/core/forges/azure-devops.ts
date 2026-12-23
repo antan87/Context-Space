@@ -344,13 +344,16 @@ export class AzureClient {
     }
     const unconfirmed = () => new PullRequestViewError(`Azure DevOps has not confirmed the merge of #${number}; it may still be completing it. Look on Azure DevOps.`, 502);
 
+    // Refused, yet Azure is still working on the pull request (someone else's completion, say): both are said.
+    const refusedButRunning = () => new PullRequestViewError(`${(mergeError as Error).message} Azure DevOps is still working on #${number}, so it may merge yet. Look on Azure DevOps.`, 502);
+
     try {
       const deadline = this.now() + this.pollTimeoutMs;
       while (true) {
         // No read starts after the promised wait, and each read stays within it.
         const left = deadline - this.now();
         if (left <= 0) {
-          if (mergeError && refusedForSure) throw mergeError;
+          if (mergeError && refusedForSure) throw refusedButRunning();
           if (mergeError) throw unconfirmed();
           throw new PullRequestViewError(`Azure DevOps took the merge of #${number} but has not finished it yet. Look on Azure DevOps.`, 502);
         }
@@ -365,7 +368,7 @@ export class AzureClient {
           if (outcome.kind === 'merged') return { merged: true };
           if (outcome.kind === 'failed') throw new PullRequestViewError(outcome.reason, 502);
         }
-        if (mergeError && refusedForSure) throw mergeError;
+        if (mergeError && refusedForSure && after.mergeStatus !== 'queued') throw mergeError;
         if (outcome.kind === 'failed') {
           const reason = containsSecret(outcome.reason, header)
             ? `Azure DevOps did not merge #${number}: the merge failed.`
@@ -374,6 +377,7 @@ export class AzureClient {
         }
         const remaining = deadline - this.now();
         if (remaining <= 0) {
+          if (mergeError && refusedForSure) throw refusedButRunning();
           if (mergeError) throw unconfirmed();
           throw new PullRequestViewError(`Azure DevOps took the merge of #${number} but has not finished it yet. Look on Azure DevOps.`, 502);
         }

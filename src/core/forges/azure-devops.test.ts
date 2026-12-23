@@ -268,6 +268,26 @@ describe('Azure DevOps', () => {
       await expect(new AzureClient(refused.request, vi.fn(), { AZURE_DEVOPS_EXT_PAT: 'pat' }, { sleep: async () => {}, pollTimeoutMs: 20 }).merge(remote, cwd, 42, ['feature'], 'org/project/repo', shown, async () => {}, 'merge', 'noFastForward'))
         .rejects.toThrow(/TF401181/);
     });
+    it('keeps watching a refused merge while Azure still has the pull request queued', async () => {
+      const refuse = () => Response.json({ message: 'TF401181: already completing' }, { status: 409 });
+      const mergeWith = async (later: object) => {
+        let clock = 0;
+        let patched = false;
+        let reads = 0;
+        const request = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+          if (init?.method === 'PATCH') { patched = true; return refuse(); }
+          if (String(url).includes('/policy/configurations')) return Response.json({ value: [] });
+          if (!patched) return Response.json(live);
+          reads += 1;
+          return Response.json(reads === 1 ? { ...live, mergeStatus: 'queued' } : later);
+        });
+        return new AzureClient(request, vi.fn(), { AZURE_DEVOPS_EXT_PAT: 'pat' }, { sleep: async (ms) => { clock += ms; }, now: () => clock, pollTimeoutMs: 3_000, pollDelayMs: 1_000 })
+          .merge(remote, cwd, 42, ['feature'], 'org/project/repo', shown, async () => {}, 'merge', 'noFastForward');
+      };
+      await expect(mergeWith({ ...live, status: 'completed' })).resolves.toEqual({ merged: true });
+      await expect(mergeWith({ ...live, mergeStatus: 'queued' })).rejects.toThrow(/TF401181.*may merge yet/);
+      await expect(mergeWith(live)).rejects.toThrow(/TF401181: already completing$/);
+    });
     it('starts no read after the promised wait, and keeps each read within it', async () => {
       let clock = 0;
       const { request } = azureWith({ after: { ...live, mergeStatus: 'queued' } });
