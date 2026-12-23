@@ -222,6 +222,27 @@ describe('conversation permissions', () => {
     expect(respond).toHaveBeenCalledExactlyOnceWith('first', 'deny');
   });
 
+  it('gives no time to a step that is stopped before its turn, and says when a reply last got words', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000);
+    try {
+      adapter.emit('message', 'One');
+      clock.mockReturnValue(31_000);
+      adapter.emit('message', ' two');
+      const view = conversations.get(cwd)!;
+      expect(view.entries.at(-1)).toMatchObject({ kind: 'agent', text: 'One two' });
+      expect(view.room!.entryMeta.at(-1)).toMatchObject({ createdAt: 1_000, updatedAt: 31_000 });
+      adapter.emit('activity', { id: 'waits', title: 'npm test', status: 'pending', paths: [], kind: 'execute' });
+      clock.mockReturnValue(91_000);
+      await conversations.stopTurn(cwd, id, conversations.get(cwd)!.turnId!);
+      const stopped = conversations.get(cwd)!.entries.at(-1);
+      expect(stopped).toMatchObject({ kind: 'activity', id: 'waits', status: 'stopped' });
+      expect(stopped).not.toHaveProperty('startedAt');
+      expect(stopped).not.toHaveProperty('endedAt');
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it('stops the clock of a step that is stopped while it runs', async () => {
     const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000);
     try {

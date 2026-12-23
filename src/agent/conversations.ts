@@ -2349,7 +2349,10 @@ export class Conversations {
         if (!participant.canReceive || participant.status !== 'working') return;
         const reply = openReply();
         // Pictures are drawn after an entry's words, so words that follow one start a new entry and the order stays.
-        if (reply && !reply.files) reply.text += text;
+        if (reply && !reply.files) {
+          reply.text += text;
+          room.entryMeta[room.entries.lastIndexOf(reply)]!.updatedAt = Date.now();
+        }
         else if (!reply || text.trim()) this.appendEntry(room, { kind: 'agent', text }, agentMeta());
         notify();
       });
@@ -3805,9 +3808,10 @@ export class Conversations {
       if (participantId && room.entryMeta[i]?.participantId !== participantId) continue;
       const entry = room.entries[i]!;
       if (entry.kind === 'activity' && (entry.status === 'pending' || entry.status === 'in_progress')) {
+        // A step that never got its turn ran for no time; replayed steps have no clock to stop.
+        if (entry.status === 'pending') delete entry.startedAt;
+        else if (entry.startedAt !== undefined) entry.endedAt = Date.now();
         entry.status = 'stopped';
-        // Replayed steps have no clock to stop.
-        if (entry.startedAt !== undefined) entry.endedAt = Date.now();
       }
     }
   }

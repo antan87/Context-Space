@@ -389,6 +389,8 @@ export interface RoomEntryMeta {
   targetLabel?: string;
   turnModeLabel?: 'single' | 'turns' | 'parallel' | 'agent-to-agent';
   createdAt: number;
+  /** When a reply last got more words, if it was written in parts. */
+  updatedAt?: number;
 }
 
 export interface RoomExchangeState {

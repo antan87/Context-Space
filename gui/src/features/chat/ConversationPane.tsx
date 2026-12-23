@@ -36,9 +36,9 @@ import { AgentPills } from './AgentPills.js';
 import { AgentSign } from './AgentSign.js';
 import { agentLook, canChooseMode, chosenMode, modeLabel } from './agentLook.js';
 import { MessageHandoffIcons, PendingHopsBar } from './AgentMessageHandoffs.js';
-import { closeCodeWindow, invalidateReferenceIntent, isCodeWindowOpen, pullRequestRequests, type PullRequestOpenRequest } from '../workspace-shell/openRequests.js';
+import { closeCodeWindow, invalidateReferenceIntent, isCodeWindowOpen, pullRequestRequests, reopenParkedCodeWindow, type PullRequestOpenRequest } from '../workspace-shell/openRequests.js';
 import { isArchivedWorkspace } from '../../app/workspaceList.js';
-import { browserPath, goToSteps, goToWorkspace, parseWorkspacePath, stepsReturnSection } from './chatRoute.js';
+import { browserPath, goToSteps, goToWorkspace, parseWorkspacePath, stepsReturnSection, stepsReturnToReview } from './chatRoute.js';
 import { usePullRequests } from '../pulls/pullRequests.js';
 import {
   matchWorkspacePullRequestLink,
@@ -434,9 +434,18 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
   function toggleSteps(turn: TurnWork): void {
     // A file still being located would open over the steps when it answers: this newer request wins.
     invalidateReferenceIntent();
-    if (isCodeWindowOpen(workspace.branchName)) closeCodeWindow(workspace.branchName, null);
-    if (turn.key === openTurnKey) goToWorkspace(navigate, workspace.branchName, stepsReturnSection(location.state));
-    else goToSteps(navigate, workspace.branchName, turn.key, stepsOpen ? stepsReturnSection(location.state) : here?.workspace === workspace.branchName ? here.section : 'chat');
+    if (turn.key === openTurnKey) {
+      goToWorkspace(navigate, workspace.branchName, stepsReturnSection(location.state));
+      if (stepsReturnToReview(location.state)) reopenParkedCodeWindow(workspace.branchName);
+      return;
+    }
+    // Review can lie over the steps: then what was there before them is still what to go back to.
+    const onSteps = here?.workspace === workspace.branchName && here.section === 'steps';
+    const reviewOpen = isCodeWindowOpen(workspace.branchName);
+    if (reviewOpen) closeCodeWindow(workspace.branchName, null);
+    goToSteps(navigate, workspace.branchName, turn.key,
+      onSteps ? stepsReturnSection(location.state) : here?.workspace === workspace.branchName ? here.section : 'chat',
+      onSteps ? stepsReturnToReview(location.state) : reviewOpen);
   }
   const stepsButton = (turn: TurnWork | undefined) => turn
     && <StepsButton count={turn.steps.length} open={turn.key === openTurnKey} onToggle={() => toggleSteps(turn)} />;

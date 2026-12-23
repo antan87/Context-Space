@@ -21,7 +21,7 @@ export function groupWork(entries: ConversationEntry[]): ChatItem[] {
 
 /** Everything one agent did between two messages: the chat says it in one line, and the Steps pane lists it. */
 export interface TurnWork {
-  /** The first step's id, so an opened turn stays open while it grows. */
+  /** The first step's place in the chat, so an opened turn stays open while it grows. An agent can use a step's id again in a later turn. */
   key: string;
   participantId?: string;
   agentLabel?: string;
@@ -36,19 +36,23 @@ export interface TurnWork {
 
 export function turnWork(entries: ConversationEntry[], meta?: readonly RoomEntryMeta[]): TurnWork[] {
   const turns: TurnWork[] = [];
-  let open = new Map<string, TurnWork & { from?: number; to: number; timed: boolean }>();
-  let from: number | undefined;
-  const close = (latest: boolean) => {
-    for (const { from: began, to, timed, ...turn } of open.values()) {
-      turns.push({ ...turn, latest, ...(timed && began !== undefined ? { seconds: Math.max(1, Math.round((to - began) / 1000)) } : {}) });
+  const open = new Map<string, TurnWork & { from?: number; to: number; timed: boolean }>();
+  const messages: { at?: number; to?: string[] }[] = [];
+  // With several agents, a message goes to the ones it names; the others go on with the turn they are in.
+  const isFor = (to: string[] | undefined, label: string | undefined) => !to || !label || to.some((alias) => label === alias || label.startsWith(`${alias} (`));
+  const close = (latest: boolean, to?: string[]) => {
+    for (const [who, { from: began, to: ended, timed, ...turn }] of [...open]) {
+      if (!isFor(to, turn.agentLabel)) continue;
+      open.delete(who);
+      turns.push({ ...turn, latest, ...(timed && began !== undefined ? { seconds: Math.max(1, Math.round((ended - began) / 1000)) } : {}) });
     }
-    open = new Map();
   };
   entries.forEach((entry, index) => {
     const about = meta?.[index];
     if (entry.kind === 'user') {
-      close(false);
-      from = about?.createdAt;
+      const to = about?.targetLabel?.split(', ');
+      close(false, to);
+      messages.push({ at: about?.createdAt, to });
       return;
     }
     const who = about?.participantId ?? '';
@@ -56,10 +60,10 @@ export function turnWork(entries: ConversationEntry[], meta?: readonly RoomEntry
     if (entry.kind === 'activity') {
       if (!turn) {
         turn = {
-          key: entry.id, steps: [], lastIndex: index, latest: false, timed: false,
+          key: about?.entryId ?? entry.id, steps: [], lastIndex: index, latest: false, timed: false,
           ...(about?.participantId ? { participantId: about.participantId } : {}),
           ...(about?.authorLabel ? { agentLabel: about.authorLabel } : {}),
-          from: from ?? entry.startedAt, to: about?.createdAt ?? 0,
+          from: messages.findLast((message) => isFor(message.to, about?.authorLabel))?.at ?? entry.startedAt, to: about?.createdAt ?? 0,
         };
         open.set(who, turn);
       }
@@ -70,10 +74,12 @@ export function turnWork(entries: ConversationEntry[], meta?: readonly RoomEntry
       }
     } else if (!turn || entry.kind !== 'agent') return;
     turn.lastIndex = index;
-    turn.to = Math.max(turn.to, about?.createdAt ?? 0);
+    turn.to = Math.max(turn.to, about?.updatedAt ?? about?.createdAt ?? 0);
   });
   close(true);
-  return turns;
+  // In the order they began: the newest is the last.
+  const began = (turn: TurnWork) => entries.indexOf(turn.steps[0]!);
+  return turns.sort((a, b) => began(a) - began(b));
 }
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;

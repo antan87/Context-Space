@@ -29,7 +29,7 @@ import type { RememberBoardPlace } from '../features/workspace-shell/useWorkspac
 import { ARCHIVED_RECORD_LABEL, parseSection, SECTION_LABELS, visibleSection, type WorkspaceSection } from '../features/workspace-shell/destinations.js';
 import { useQueryClient } from '@tanstack/react-query';
 import { useLocation } from 'react-router-dom';
-import { parseWorkspacePath, stepsReturnSection } from '../features/chat/chatRoute.js';
+import { parseWorkspacePath, stepsReturnSection, stepsReturnToReview } from '../features/chat/chatRoute.js';
 import { StepsView } from '../features/chat/StepsView.js';
 import { ArchivedNotice, ArchivedWorkspaceView } from '../features/workspace-shell/ArchivedWorkspaceView.js';
 import { cockpitStore, upcastWorkspaceToCockpit } from '../features/cockpit/cockpitStore.js';
@@ -498,7 +498,7 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
         />
       )}
       {/* The keyboard goes to the chat's composer: the menu item that opened this may be folded away */}
-      {subTab === 'steps' ? <IconButton size="sm" label="Close the steps" icon={<X />} onClick={() => { onSelectTab(selected.branchName, stepsReturn); focusWorkspaceChat(selected.branchName); }} />
+      {subTab === 'steps' ? <IconButton size="sm" label="Close the steps" icon={<X />} onClick={() => { onSelectTab(selected.branchName, stepsReturn); if (stepsReturnToReview(routeState)) reopenParkedCodeWindow(selected.branchName); focusWorkspaceChat(selected.branchName); }} />
         : !archived && <IconButton size="sm" label="Close this panel and give the chat the whole screen" icon={<X />} onClick={() => { onSelectTab(selected.branchName, 'chat'); focusWorkspaceChat(selected.branchName); }} />}
     </>;
 

@@ -98,6 +98,27 @@ describe('turnWork', () => {
     expect(turns.map((turn) => [turn.participantId, turn.steps.map((s) => s.id).join('+'), turn.lastIndex])).toEqual([['claude', 'a+c', 3], ['codex', 'b', 2]]);
   });
 
+  it('leaves an agent in its turn when a message goes to another one', () => {
+    const turns = turnWork(
+      [{ kind: 'user', text: 'Both' }, step('a', 'read'), { kind: 'user', text: 'You too' }, step('b', 'read'), step('c', 'execute')],
+      [{ ...by(undefined, 0), targetLabel: 'claude' }, { ...by('claude', 1), authorLabel: 'claude (Builder)' }, { ...by(undefined, 2), targetLabel: 'codex' }, by('codex', 3), { ...by('claude', 4), authorLabel: 'claude (Builder)' }],
+    );
+    expect(turns.map((turn) => [turn.participantId, turn.steps.length, turn.latest])).toEqual([['claude', 2, true], ['codex', 1, true]]);
+  });
+
+  it('tells two turns apart whose first steps have the same id', () => {
+    const turns = turnWork(
+      [{ kind: 'user', text: 'Go' }, step('a', 'read'), { kind: 'user', text: 'Again' }, step('a', 'read')],
+      [by(undefined, 1), by('claude', 2), by(undefined, 3), by('claude', 4)],
+    );
+    expect(turns.map((turn) => turn.key)).toEqual(['e2', 'e4']);
+  });
+
+  it('counts the whole of a reply that was written in parts', () => {
+    const timed = { ...step('a', 'execute'), startedAt: 1_500, endedAt: 2_000 };
+    expect(turnWork([{ kind: 'user', text: 'Go' }, timed, { kind: 'agent', text: 'Done' }], [by(undefined, 1_000), by('claude', 1_500), { ...by('claude', 3_000), updatedAt: 63_000 }])[0]!.seconds).toBe(62);
+  });
+
   it('times a turn from its message to its last step or words, and leaves out a time it does not know', () => {
     const timed = { ...step('a', 'execute'), startedAt: 2_000, endedAt: 65_000 };
     expect(turnWork([{ kind: 'user', text: 'Go' }, timed], [by(undefined, 1_000), by('claude', 2_000)])[0]!.seconds).toBe(64);

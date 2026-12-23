@@ -135,14 +135,19 @@ export function goToWorkspace(navigate: NavigateFunction, branchName: string, se
 }
 
 /** Opens one turn's steps beside the chat, and remembers what was there, so closing them brings it back. */
-export function goToSteps(navigate: NavigateFunction, branchName: string, turnKey: string, returnTo: string): void {
-  navigate(`${workspacePath(branchName, 'steps')}?${new URLSearchParams({ turn: turnKey })}`, { state: { ...dockNavigationState(), stepsReturnTo: returnTo } });
+export function goToSteps(navigate: NavigateFunction, branchName: string, turnKey: string, returnTo: string, returnToReview = false): void {
+  navigate(`${workspacePath(branchName, 'steps')}?${new URLSearchParams({ turn: turnKey })}`, { state: { ...dockNavigationState(), stepsReturnTo: returnTo, stepsReturnToReview: returnToReview } });
 }
 
 /** What closing the steps goes back to: the chat alone when the address was opened directly. */
 export function stepsReturnSection(state: unknown): string {
   const section = (state as { stepsReturnTo?: unknown } | null | undefined)?.stepsReturnTo;
   return typeof section === 'string' && section !== 'steps' ? section : 'chat';
+}
+
+/** Whether Review was open when the steps took its place, so closing them opens it again. */
+export function stepsReturnToReview(state: unknown): boolean {
+  return (state as { stepsReturnToReview?: unknown } | null | undefined)?.stepsReturnToReview === true;
 }
 
 /** Goes to a workspace's chat as the dock. */

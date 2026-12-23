@@ -148,7 +148,7 @@ test('Claude and Codex stream, change model, stop, and restore the app conversat
   await expect(conversation.getByRole('img', { name: 'Running', exact: true })).toHaveCount(0);
   await work.click();
   await expect(work).toHaveAttribute('aria-expanded', 'true');
-  await expect(page).toHaveURL(/#\/workspaces\/demo\/steps\?turn=draft$/);
+  await expect(page).toHaveURL(/#\/workspaces\/demo\/steps\?turn=[\w-]+$/);
   await expect(steps.getByRole('img', { name: 'Running', exact: true })).toBeVisible();
   await steps.getByRole('button', { name: /Read the draft store/ }).click();
   await expect(steps.getByText('src/chat/draft.ts', { exact: true })).toBeVisible();
@@ -1566,6 +1566,27 @@ test('a turn is one quiet line, and its steps, with the failed one and its comma
   await expect(page).toHaveURL(/#\/workspaces\/demo\/chat$/);
   await expect(steps).toHaveCount(0);
   await expect(messageFor(page)).toHaveValue('Half a thought');
+});
+
+test('steps opened over Review give Review back when they close, from the line and from the panel', async ({ page }) => {
+  await startConversation(page);
+  const steps = page.getByRole('region', { name: 'Steps', exact: true });
+  const review = page.getByRole('region', { name: 'Review', exact: true });
+  await send(page, 'Look around');
+  const line = conversationFor(page).getByRole('button', { name: '5 steps', exact: true });
+  await expect(line).toBeVisible();
+  await page.setViewportSize({ width: 1100, height: 700 });
+  await page.goto('/#/workspaces/demo/board');
+  for (const close of [() => line.click(), () => page.getByRole('button', { name: 'Close the steps', exact: true }).click()]) {
+    if (!await review.isVisible()) await page.getByRole('button', { name: 'Review', exact: true }).click();
+    await expect(review).toBeVisible();
+    await line.click();
+    await expect(steps).toBeVisible();
+    await expect(review).toBeHidden();
+    await close();
+    await expect(review).toBeVisible();
+    await expect(steps).toHaveCount(0);
+  }
 });
 
 test('Free up memory runs the agent\'s own compact command and keeps the draft', async ({ page }) => {

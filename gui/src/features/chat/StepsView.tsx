@@ -27,7 +27,7 @@ function CommandText({ command }: { command: string }) {
   return (
     <div className="relative rounded-md border border-border bg-background">
       <pre className="max-h-64 overflow-auto whitespace-pre-wrap py-2 pr-9 pl-3 text-xs leading-[18px] text-foreground [overflow-wrap:anywhere]">{command}</pre>
-      <IconButton size="sm" label={copied ? 'Copied' : 'Copy the command'} icon={copied ? <Check /> : <Copy />} className="absolute top-1 right-1"
+      <IconButton size="sm" label={copied ? 'Copied' : 'Copy'} icon={copied ? <Check /> : <Copy />} className="absolute top-1 right-1"
         onClick={() => void safeCopyToClipboard(command).then((done) => { setCopied(done); if (done) setTimeout(() => setCopied(false), 1500); })} />
     </div>
   );
@@ -79,13 +79,17 @@ export function StepsView({ workspaceId, turnKey }: { workspaceId: string; turnK
   const turn = turns.find((item) => item.key === turnKey) ?? turns.at(-1);
   const running = connection === 'open' && Boolean(turn?.steps.some((step) => step.status === 'in_progress' || step.status === 'pending'));
   const now = useNow(running);
+  // Between two steps, or while the connection is away, the agent can still be at work on this turn.
+  const agent = snapshot?.room?.participants.find((participant) => participant.id === turn?.participantId);
+  const status = agent?.status ?? snapshot?.status;
+  const ended = !turn?.latest || (status !== 'working' && status !== 'stopping');
   if (!turn) return <p role="status" className="text-sm text-muted-foreground">{known ? 'No steps yet. They show here when an agent reads files or runs commands.' : 'Opening the steps…'}</p>;
   const failed = turn.steps.filter((step) => step.status === 'failed').length;
   const count = `${turn.steps.length} ${turn.steps.length === 1 ? 'step' : 'steps'}`;
   return (
     <div className="mx-auto max-w-[80ch]">
       <p className="mb-2 px-2 text-xs text-muted-foreground">
-        {[turn.agentLabel, count, failed > 0 && `${failed} failed`, !running && turn.seconds !== undefined && `worked for ${formatElapsed(turn.seconds)}`].filter(Boolean).join(' · ')}
+        {[turn.agentLabel, count, failed > 0 && `${failed} failed`, ended && turn.seconds !== undefined && `worked for ${formatElapsed(turn.seconds)}`].filter(Boolean).join(' · ')}
       </p>
       <ul key={turn.key} aria-label="Steps">
         {stepRows(turn.steps).map((row) => <Step key={row.key} row={row} now={now} />)}

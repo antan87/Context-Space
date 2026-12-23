@@ -210,7 +210,7 @@ export function WhereAreWeNotices({ strip }: { strip: WhereAreWe }) {
     <>
       {latest ? (
         <AnswerBar
-          question={latest} earlier={questions.length - 1} acknowledging={strip.acknowledge.isPending}
+          key={latest.id} question={latest} earlier={questions.length - 1} acknowledging={strip.acknowledge.isPending}
           context={twin?.holdsUp ? `Holds up ${twin.holdsUp}` : undefined}
           onFill={strip.fill} onAcknowledge={() => strip.acknowledge.mutate()} onShowAll={() => strip.openPanel('open')}
         />
