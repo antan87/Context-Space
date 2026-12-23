@@ -13,6 +13,7 @@
     "commitId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
   },
   "repository": {
+    "id": "repo-id",
     "project": {
       "id": "project-id"
     }

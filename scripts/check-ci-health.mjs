@@ -14,7 +14,7 @@ import { promisify } from 'node:util';
 export const TARGET_MINUTES = 15;
 export const TARGET_FAILING = 0.05;
 /** The checks a commit gets. `ci.yml` runs for every one; the others run for some pull requests or only on `main`. */
-const WORKFLOWS = ['ci.yml', 'desktop.yml', 'browser-windows.yml'];
+const WORKFLOWS = ['ci.yml', 'desktop.yml', 'browser-windows.yml', 'mac.yml'];
 const run = promisify(execFile);
 
 /** GitHub never found a machine for this job: it ended without a single step, which says nothing about the code. */

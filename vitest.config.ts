@@ -11,6 +11,8 @@ export default defineConfig({
       '**/gui/e2e/**',
       '**/gui/terminal-e2e/**',
       '**/gui/conversation-e2e/**',
+      // Drawn in a real browser: npm run test:screens
+      '**/*.screen.test.tsx',
       '**/desktop/*.js',
       '**/desktop/e2e/**'
     ],

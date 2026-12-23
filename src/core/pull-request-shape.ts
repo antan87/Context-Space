@@ -127,6 +127,8 @@ export interface PullRequestView {
   /** GitHub's merge state, such as CLEAN, BLOCKED or BEHIND. */
   mergeState: string;
   reviewDecision: string | null;
+  /** Azure DevOps only: exactly how Azure will merge (merge, squash, rebase or rebaseMerge), when its rules were read. */
+  azureStrategy?: 'noFastForward' | 'squash' | 'rebase' | 'rebaseMerge';
   /** How this repository merges by default (GitHub's viewerDefaultMergeMethod, if allowed). */
   mergeMethod: MergeMethod;
   files: PullRequestFile[];
@@ -314,3 +316,6 @@ export function plainCommentBody(body: string): string {
     .trim();
   return s.replace(/\u0000(\d+)\u0000/g, (_m, i: string) => code[Number(i)] ?? '');
 }
+
+/** What the person saw and confirmed: a merge goes ahead only while GitHub still says the same. */
+export interface MergeTarget { hostRepo: string; base: string; headSha: string }
