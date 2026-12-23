@@ -157,6 +157,17 @@ describe('classifyChecks', () => {
   it.each(['failure', 'cancelled', 'skipped', 'neutral', 'timed_out', 'not reported by github-actions'])('treats %s as failed', (reason) => {
     expect(classifyChecks([bad('a', reason)]).state).toBe('failed');
   });
+  describe('a job that never got a machine', () => {
+    const mac = { runId: 70, attempt: 2, runDone: true };
+    it('can be asked for again, once per run, when nothing else is wrong', () => {
+      const result = classifyChecks([ok('a'), bad('mac 1', 'cancelled'), bad('mac 2', 'cancelled')], { machineless: { 'mac 1': mac, 'mac 2': mac } });
+      expect(result).toEqual({ state: 'no-machine', problems: [], runs: [{ runId: 70, attempt: 2, names: ['mac 1', 'mac 2'] }] });
+    });
+    it('does not hide a check that failed, nor wait for the others to end', () => {
+      expect(classifyChecks([bad('mac', 'cancelled'), bad('b', 'failure')], { machineless: { mac } })).toEqual({ state: 'failed', problems: ['b: failure'] });
+      expect(classifyChecks([bad('mac', 'cancelled'), bad('b', 'still queued')], { machineless: { mac } }).state).toBe('no-machine');
+    });
+  });
   it('does not call an empty or unreadable result green', () => {
     expect(classifyChecks([]).state).toBe('failed');
     expect(classifyChecks(undefined as never).state).toBe('failed');

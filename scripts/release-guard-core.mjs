@@ -142,7 +142,7 @@ export function evaluateRequiredChecks({ sha, required, app, checkRuns }) {
 
     const latest = forSha.reduce((a, b) => (Number(b.id) > Number(a.id) ? b : a));
     if (latest.status !== 'completed') return { name, ok: false, reason: `still ${latest.status ?? 'unknown'}` };
-    if (latest.conclusion !== 'success') return { name, ok: false, reason: latest.conclusion ?? 'no conclusion' };
+    if (latest.conclusion !== 'success') return { name, ok: false, reason: latest.conclusion ?? 'no conclusion', id: latest.id };
     return { name, ok: true, reason: 'success', url: latest.html_url };
   });
 
