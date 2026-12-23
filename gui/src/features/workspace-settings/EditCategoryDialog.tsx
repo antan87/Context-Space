@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { Check, FolderGit2, Plus, RotateCcw, ShieldCheck, Sparkles, Tag, X } from 'lucide-react';
 import { Button, Dialog, DialogDescription, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle, Input, Spinner } from '../../design/index.js';
-import { useDeleteDomainPack, useSaveDomainPack, useSkills } from '../../lib/api/queries.js';
+import { useDeleteDomainPack, useSaveDomainPack } from './domainRequests.js';
+import { useSkills } from '../skills/skillRequests.js';
 import { toErrorMessage } from '../../lib/errors.js';
 import { cn } from '../../lib/utils.js';
 import type { DomainPack } from '../../types.js';

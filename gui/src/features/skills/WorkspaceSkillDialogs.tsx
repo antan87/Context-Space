@@ -14,7 +14,7 @@ import {
 import { Input } from '../../components/ui/input.js';
 import { Label } from '../../components/ui/label.js';
 import { Textarea } from '../../components/ui/textarea.js';
-import { useSaveSkill } from '../../lib/api/queries.js';
+import { useSaveSkill } from './skillRequests.js';
 import type { SkillItem } from '../../types.js';
 import { skillOrigin } from './skillSelection.js';
 import type { ShowToast } from './useAddToLibrary.js';

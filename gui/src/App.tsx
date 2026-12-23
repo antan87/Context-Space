@@ -61,15 +61,11 @@ const GettingStartedPage = lazy(() =>
 );
 import { API_BASE } from './lib/apiBase.js';
 import { apiFetch } from './lib/api/client.js';
-import {
-  useAiDetect,
-  useEditorDetect,
-  useRepos,
-  useWorkflowTemplates,
-  useWorkspaces,
-  useWorkspacesStatus,
-  type WorkflowTemplate,
-} from './lib/api/queries.js';
+import { useAiDetect, useEditorDetect } from './lib/api/tools.js';
+import { useRepos } from './lib/api/repos.js';
+import { useWorkflowTemplates } from './lib/api/strategies.js';
+import { useWorkspaces, useWorkspacesStatus } from './lib/api/workspaces.js';
+import type { WorkflowTemplate } from '../../src/shared/setup.js';
 import { useQueryClient } from '@tanstack/react-query';
 // Types canonicalized in ./types.ts — never redeclare them here.
 import type {

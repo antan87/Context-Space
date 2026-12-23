@@ -17,7 +17,7 @@ import { Background, BackgroundVariant, ConnectionMode, MarkerType, ReactFlow, t
 import { Archive, ChevronLeft, Code2, Kanban, ListPlus, Plus, RefreshCw, StickyNote } from 'lucide-react';
 
 import { Badge, Button, Empty, EmptyDescription, EmptyHeader, EmptyMedia, IconButton, Input, Spinner } from '../../design/index.js';
-import { useWorkGuidance } from '../../lib/api/queries.js';
+import { useWorkGuidance } from '../progress/progressRequests.js';
 import { cn } from '../../lib/utils.js';
 import { usePageVisible } from '../../lib/usePageVisible.js';
 import { useClockTick } from '../../lib/useClockTick.js';

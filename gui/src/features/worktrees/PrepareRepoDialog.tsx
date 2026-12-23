@@ -9,7 +9,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Button } from '../../components/ui/button.js';
 import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from '../../components/ui/dialog.js';
 import { Spinner } from '../../components/ui/spinner.js';
-import { invalidateDeliveryState } from '../../lib/api/queries.js';
+import { invalidateDeliveryState } from '../changes/deliveryRequests.js';
 import type { IsolationPlan } from '../../types.js';
 import { planIsolation, prepareForEditing } from '../changes/deliveryApi.js';
 

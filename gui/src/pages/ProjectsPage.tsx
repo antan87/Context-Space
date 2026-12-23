@@ -28,14 +28,9 @@ import { Spinner } from '../components/ui/spinner.js';
 import { RepoChecklist } from '../components/RepoChecklist.js';
 import { ScaffoldRepoInline } from '../components/ScaffoldRepoInline.js';
 import { repoName } from '../lib/status.js';
-import {
-  useCreateProject,
-  useDeleteProject,
-  useProjects,
-  useRepos,
-  useUpdateProject,
-  useWorkspaces,
-} from '../lib/api/queries.js';
+import { useCreateProject, useDeleteProject, useProjects, useUpdateProject } from '../lib/api/projects.js';
+import { useRepos } from '../lib/api/repos.js';
+import { useWorkspaces } from '../lib/api/workspaces.js';
 import { handleDelegatedRowClick } from '../lib/delegatedRowClick.js';
 import type { Project, RepoInfo } from '../types.js';
 

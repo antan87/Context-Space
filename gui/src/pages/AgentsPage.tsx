@@ -27,16 +27,10 @@ import { Input } from '../components/ui/input.js';
 import { Label } from '../components/ui/label.js';
 import { Spinner } from '../components/ui/spinner.js';
 import { Textarea } from '../components/ui/textarea.js';
-import {
-  type CodexAgentItem,
-  useAgents,
-  useAssignWorkspaceSkills,
-  useDeleteAgent,
-  useImportAgent,
-  useSaveAgent,
-  useWorkspaces,
-  useWorkspaceSkills,
-} from '../lib/api/queries.js';
+import type { CodexAgentItem } from '../types.js';
+import { useAgents, useDeleteAgent, useImportAgent, useSaveAgent } from '../features/skills/agentRequests.js';
+import { useAssignWorkspaceSkills, useWorkspaceSkills } from '../features/skills/skillRequests.js';
+import { useWorkspaces } from '../lib/api/workspaces.js';
 import { subscribedCategories } from '../features/skills/skillSelection.js';
 import { cn } from '../lib/utils.js';
 

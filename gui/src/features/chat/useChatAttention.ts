@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useInputRequests } from '../../lib/api/queries.js';
+import { useInputRequests } from './attentionRequests.js';
 import type { InputRequest } from '../../types.js';
 import { useFloatingChat } from './floatingChatStore.js';
 import { openRequests, pendingRequests, useSeenRequests } from './chatAttention.js';

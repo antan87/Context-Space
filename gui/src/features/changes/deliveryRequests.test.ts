@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
-import { invalidateDeliveryState } from './queries.js';
-import { newsKey, recentCommitsKey } from '../../features/plan/whatsNew.js';
+import { invalidateDeliveryState } from './deliveryRequests.js';
+import { newsKey, recentCommitsKey } from '../plan/whatsNew.js';
 
 describe('delivery state refresh', () => {
   it('refetches active board queries for the changed workspace only', async () => {

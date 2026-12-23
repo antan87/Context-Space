@@ -15,7 +15,7 @@ import { Checkbox } from '../../components/ui/checkbox.js';
 import { Spinner } from '../../components/ui/spinner.js';
 import { StatusBadge } from '../../components/ui/status-badge.js';
 import { Textarea } from '../../components/ui/textarea.js';
-import { invalidateDeliveryState, useProgression, useWorkspaceRepositories } from '../../lib/api/queries.js';
+import { invalidateDeliveryState, useProgression, useWorkspaceRepositories } from './deliveryRequests.js';
 import { remoteLabel, submitCommit, submitPush } from './deliveryApi.js';
 
 const EVIDENCE_TONE: Record<EvidenceState, 'success' | 'warning' | 'danger' | 'neutral'> = {

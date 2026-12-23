@@ -3,7 +3,8 @@ import { apiFetch } from '../../lib/api/client.js';
 import { markWorkspaceData } from '../../lib/api/workspaceDataMark.js';
 import { repoChangesKey } from '../changes/useRepoChanges.js';
 import type { AISession, OpenQuestion, WorkspaceVerificationReport } from '../../types.js';
-import { progressFactsKey, useSkills, useWorkspaceSkills } from '../../lib/api/queries.js';
+import { progressFactsKey } from '../progress/progressRequests.js';
+import { useSkills, useWorkspaceSkills } from '../skills/skillRequests.js';
 import { summarySource, type SummarySource } from './workspaceSummaryModel.js';
 
 export const waitingQuestionsKey = (workspace: string) => ['workspace-waiting-questions', workspace] as const;

@@ -29,15 +29,15 @@ import { Textarea } from '../components/ui/textarea.js';
 import { cn } from '../lib/utils.js';
 import { toErrorMessage } from '../lib/errors.js';
 import {
-  useSkillCategories,
-  useSaveSkillCategory,
-  useDeleteSkillCategory,
-  useSkills,
-  useSkillDiagnostics,
-  useSaveSkill,
   useDeleteSkill,
-  useDomainPacks,
-} from '../lib/api/queries.js';
+  useDeleteSkillCategory,
+  useSaveSkill,
+  useSaveSkillCategory,
+  useSkillCategories,
+  useSkillDiagnostics,
+  useSkills,
+} from '../features/skills/skillRequests.js';
+import { useDomainPacks } from '../features/workspace-settings/domainRequests.js';
 import { SkillDiagnosticsPanel } from '../features/skills/SkillDiagnosticsPanel.js';
 import { SkillsExplorer } from '../features/skills/SkillsExplorer.js';
 import type { SkillCategory, SkillItem } from '../types.js';
