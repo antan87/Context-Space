@@ -52,6 +52,8 @@ export interface PullRequestView {
   mergeState: string;
   reviewDecision: string | null;
   mergeMethod: 'merge' | 'squash' | 'rebase';
+  /** Azure DevOps only: exactly how Azure will merge. */
+  azureStrategy?: 'noFastForward' | 'squash' | 'rebase' | 'rebaseMerge';
   files: PullRequestFile[];
   filesMore: number;
   threads: PullRequestThread[];
@@ -152,13 +154,13 @@ export function openThreads(pr: PullRequestView): number {
  * the pull request is read again, merged or not.
  */
 /** What a merge confirmation stands for: if any of it changes, the person is asked again. */
-export type MergeTarget = Pick<PullRequestView, 'repo' | 'hostRepo' | 'number' | 'headSha' | 'base' | 'mergeMethod'>;
+export type MergeTarget = Pick<PullRequestView, 'repo' | 'hostRepo' | 'number' | 'headSha' | 'base' | 'mergeMethod' | 'azureStrategy'>;
 
-export const mergeTargetOf = ({ repo, hostRepo, number, headSha, base, mergeMethod }: MergeTarget): MergeTarget =>
-  ({ repo, hostRepo, number, headSha, base, mergeMethod });
+export const mergeTargetOf = ({ repo, hostRepo, number, headSha, base, mergeMethod, azureStrategy }: MergeTarget): MergeTarget =>
+  ({ repo, hostRepo, number, headSha, base, mergeMethod, ...(azureStrategy ? { azureStrategy } : {}) });
 
 export const sameMergeTarget = (a: MergeTarget | null, b: MergeTarget) =>
-  a !== null && a.repo === b.repo && a.hostRepo === b.hostRepo && a.number === b.number && a.headSha === b.headSha && a.base === b.base && a.mergeMethod === b.mergeMethod;
+  a !== null && a.repo === b.repo && a.hostRepo === b.hostRepo && a.number === b.number && a.headSha === b.headSha && a.base === b.base && a.mergeMethod === b.mergeMethod && a.azureStrategy === b.azureStrategy;
 
 export function useMergePullRequest(workspace: string) {
   const queryClient = useQueryClient();
@@ -167,10 +169,16 @@ export function useMergePullRequest(workspace: string) {
     mutationFn: (target: MergeTarget) =>
       apiFetch<{ merged: true }>(`${base(workspace)}/${encodeURIComponent(target.repo)}/${target.number}/merge`, {
         method: 'POST',
-        body: JSON.stringify({ headSha: target.headSha, method: target.mergeMethod, base: target.base, hostRepo: target.hostRepo }),
+        body: JSON.stringify({ headSha: target.headSha, method: target.mergeMethod, base: target.base, hostRepo: target.hostRepo, ...(target.azureStrategy ? { strategy: target.azureStrategy } : {}) }),
       }),
     onSettled: () => queryClient.invalidateQueries({ queryKey: pullRequestsKey(workspace) }),
   });
+}
+
+/** What the last Merge now says about this pull request; one merge state serves every pull request shown in its place. */
+export function mergeStateFor(merge: ReturnType<typeof useMergePullRequest>, pr: Pick<PullRequestView, 'hostRepo' | 'repo' | 'number'>): { pending: boolean; problem: string | null } {
+  const same = merge.variables?.hostRepo === pr.hostRepo && merge.variables.repo === pr.repo && merge.variables.number === pr.number;
+  return { pending: same && merge.isPending, problem: same && merge.isError ? merge.error.message : null };
 }
 
 const QUOTE_LIMIT = 280;

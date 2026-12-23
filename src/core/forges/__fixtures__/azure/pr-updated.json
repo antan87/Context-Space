@@ -1,0 +1,26 @@
+{
+  "pullRequestId": 42,
+  "title": "Update service",
+  "status": "completed",
+  "isDraft": false,
+  "sourceRefName": "refs/heads/feature",
+  "targetRefName": "refs/heads/main",
+  "mergeStatus": "succeeded",
+  "closedDate": "2026-12-21T10:00:00Z",
+  "lastMergeSourceCommit": {
+    "commitId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "lastMergeTargetCommit": {
+    "commitId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "completionOptions": {
+    "mergeStrategy": "noFastForward",
+    "deleteSourceBranch": false
+  },
+  "repository": {
+    "id": "repo-id",
+    "project": {
+      "id": "project-id"
+    }
+  }
+}

@@ -52,15 +52,82 @@ describe('parsePullRequestUrl', () => {
 
   it('rejects other hosts, non-PR paths and unknown fragments', () => {
     expect(parsePullRequestUrl('https://gitlab.com/antan87/Context-Space/pull/562')).toBeNull();
-    expect(parsePullRequestUrl('https://dev.azure.com/org/proj/_git/repo/pullrequest/562')).toBeNull();
+    expect(parsePullRequestUrl('https://dev.azure.com/org/proj/_git/repo/commit/abcdef')).toBeNull();
+    expect(parsePullRequestUrl('https://dev.azure.com/org/proj/_git/repo/pullrequest/562/files')).toBeNull();
+    expect(parsePullRequestUrl('https://dev.azure.com/org/proj/_git/repo/pullrequest/562#top')).toBeNull();
+    expect(parsePullRequestUrl('https://dev.azure.com/org/proj/_git/repo/pullrequest/562?discussionId=abc')).toBeNull();
+    expect(parsePullRequestUrl('https://visualstudio.com/proj/_git/repo/pullrequest/562')).toBeNull();
+    expect(parsePullRequestUrl('https://my-org.visualstudio.com/DefaultCollection/_git/repo/pullrequest/562')).toBeNull();
+    expect(parsePullRequestUrl('https://dev.azure.com/org/a%2Fb/_git/repo/pullrequest/562')).toBeNull();
     expect(parsePullRequestUrl('https://github.com/antan87/Context-Space/issues/562')).toBeNull();
     expect(parsePullRequestUrl('https://github.com/antan87/Context-Space/pull/562/commits/abc')).toBeNull();
     expect(parsePullRequestUrl('https://github.com/antan87/Context-Space/pull/562#top')).toBeNull();
     expect(parsePullRequestUrl('not a url')).toBeNull();
   });
+
+  it('parses Azure DevOps PR and comment URLs (dev.azure.com, visualstudio.com, DefaultCollection, encoded names)', () => {
+    expect(parsePullRequestUrl('https://dev.azure.com/my-org/My%20Project/_git/My%20Repo/pullrequest/42')).toEqual({
+      kind: 'pr',
+      hostRepo: 'my-org/My Project/My Repo',
+      number: 42,
+      url: 'https://dev.azure.com/my-org/My%20Project/_git/My%20Repo/pullrequest/42',
+    });
+    expect(parsePullRequestUrl('https://my-org.visualstudio.com/My%20Project/_git/My%20Repo/pullrequest/42')).toEqual({
+      kind: 'pr',
+      hostRepo: 'my-org/My Project/My Repo',
+      number: 42,
+      url: 'https://dev.azure.com/my-org/My%20Project/_git/My%20Repo/pullrequest/42',
+    });
+    expect(parsePullRequestUrl('https://my-org.visualstudio.com/DefaultCollection/My%20Project/_git/My%20Repo/pullrequest/42.')).toEqual({
+      kind: 'pr',
+      hostRepo: 'my-org/My Project/My Repo',
+      number: 42,
+      url: 'https://dev.azure.com/my-org/My%20Project/_git/My%20Repo/pullrequest/42',
+    });
+    expect(parsePullRequestUrl('https://dev.azure.com/my-org/My%20Project/_git/My%20Repo/pullrequest/42?discussionId=12')).toEqual({
+      kind: 'review-comment',
+      hostRepo: 'my-org/My Project/My Repo',
+      number: 42,
+      commentId: 'discussionId=12',
+      numericId: '12',
+      url: 'https://dev.azure.com/my-org/My%20Project/_git/My%20Repo/pullrequest/42?discussionId=12',
+    });
+    expect(parsePullRequestUrl('https://dev.azure.com/my-org/My%20Project/_git/My%20Repo/pullrequest/42?discussionId=12#comment-7')).toEqual({
+      kind: 'review-comment',
+      hostRepo: 'my-org/My Project/My Repo',
+      number: 42,
+      commentId: 'discussionId=12#comment-7',
+      numericId: '7',
+      url: 'https://dev.azure.com/my-org/My%20Project/_git/My%20Repo/pullrequest/42?discussionId=12#comment-7',
+    });
+  });
 });
 
 describe('matchWorkspacePullRequestLink', () => {
+  it('matches Azure DevOps links across host forms and case-insensitive hostRepo', () => {
+    const azurePrs: PullRequestListItem[] = [
+      { host: 'azure', repo: 'Service', number: 42, title: 'Update service', state: 'OPEN', url: 'https://dev.azure.com/My-Org/My%20Project/_git/My%20Repo/pullrequest/42' },
+    ];
+    expect(matchWorkspacePullRequestLink('https://MY-ORG.visualstudio.com/DefaultCollection/my%20project/_git/MY%20REPO/pullrequest/42', azurePrs)).toMatchObject({
+      kind: 'pr',
+      repo: 'Service',
+      hostRepo: 'my-org/my project/MY REPO',
+      number: 42,
+    });
+    expect(matchWorkspacePullRequestLink('https://dev.azure.com/MY-ORG/my%20project/_git/MY%20REPO/pullrequest/42', azurePrs)).toMatchObject({
+      kind: 'pr',
+      repo: 'Service',
+      hostRepo: 'MY-ORG/my project/MY REPO',
+      number: 42,
+    });
+    expect(matchWorkspacePullRequestLink('https://dev.azure.com/my-org/My%20Project/_git/My%20Repo/pullrequest/42?_a=files&discussionId=12', azurePrs)).toMatchObject({
+      kind: 'review-comment',
+      repo: 'Service',
+      commentId: 'discussionId=12',
+    });
+    expect(matchWorkspacePullRequestLink('https://dev.azure.com/other/My%20Project/_git/My%20Repo/pullrequest/42', azurePrs)).toBeNull();
+  });
+
   it('matches links belonging to this workspace (case-insensitive owner/repo) and ignores other repos or PR numbers', () => {
     expect(matchWorkspacePullRequestLink('https://github.com/ANTAN87/context-space/pull/562', workspacePrs)).toMatchObject({
       kind: 'pr',
@@ -155,6 +222,63 @@ describe('resolvePullRequestTarget and firstCommentLine', () => {
       spot: null,
       commentUrl: 'https://github.com/o/r/pull/562#issuecomment-303',
     });
+  });
+
+  it('resolves Azure DevOps discussionId and discussionId#comment-id links', () => {
+    const azureUrl = 'https://dev.azure.com/org/project/_git/repo/pullrequest/42';
+    const azurePr = {
+      ...pr,
+      host: 'azure' as const,
+      hostRepo: 'org/project/repo',
+      number: 42,
+      url: azureUrl,
+      threads: [
+        {
+          path: 'src/service.ts',
+          line: 14,
+          side: 'RIGHT' as const,
+          resolved: false,
+          outdated: false,
+          comments: [
+            { author: 'alice', body: 'Check null', at: '', url: `${azureUrl}?discussionId=12#comment-1` },
+            { author: 'bob', body: 'Fixed it', at: '', url: `${azureUrl}?discussionId=12#comment-2` },
+          ],
+        },
+        {
+          path: '',
+          line: null,
+          side: 'RIGHT' as const,
+          resolved: false,
+          outdated: false,
+          comments: [
+            { author: 'carol', body: 'Looks good overall', at: '', url: `${azureUrl}?discussionId=20#comment-1` },
+          ],
+        },
+      ],
+      issueComments: [],
+    };
+    expect(resolvePullRequestTarget(azurePr, { comment: 'discussionId=12' })).toEqual({
+      tab: 'code',
+      file: 'src/service.ts',
+      spot: { line: 14, side: 'RIGHT' },
+      commentUrl: `${azureUrl}?discussionId=12#comment-1`,
+    });
+    expect(resolvePullRequestTarget(azurePr, { comment: 'discussionId=12#comment-2' })).toEqual({
+      tab: 'code',
+      file: 'src/service.ts',
+      spot: { line: 14, side: 'RIGHT' },
+      commentUrl: `${azureUrl}?discussionId=12#comment-2`,
+    });
+    expect(resolvePullRequestTarget(azurePr, { comment: 'discussionId=20' })).toEqual({
+      tab: 'comments',
+      file: null,
+      spot: null,
+      commentUrl: `${azureUrl}?discussionId=20#comment-1`,
+    });
+    // Non-PR or foreign-host URLs carrying discussionId must not match a PR comment.
+    expect(resolvePullRequestTarget(azurePr, { comment: 'https://evil.example.com/page?discussionId=12' }).commentUrl).toBeNull();
+    expect(resolvePullRequestTarget(azurePr, { comment: 'https://dev.azure.com/org/project/_git/repo/commit/abc?discussionId=12' }).commentUrl).toBeNull();
+    expect(resolvePullRequestTarget(azurePr, { comment: 'https://dev.azure.com/other/project/_git/repo/pullrequest/42?discussionId=12' }).commentUrl).toBeNull();
   });
 
   it('cleans markdown bold/heading markers from the first line', () => {

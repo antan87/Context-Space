@@ -1,0 +1,93 @@
+# The tests on a Mac. They run after each merge to main, and a release needs them to have passed on the exact commit
+# (.github/release-required-checks.json). GitHub has few Mac machines: a job often waits longer for one than it runs, and
+# sometimes never gets one, so pull requests do not wait for them.
+name: Tests on a Mac
+
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
+
+on:
+  push:
+    branches: [main]
+  # For a branch that changes something a Mac does differently
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # What ci.yml does on Linux and Windows, without the rules that only read the text of the files.
+  build-and-test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [macos-latest]
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: 'npm'
+          cache-dependency-path: |
+            package-lock.json
+            gui/package-lock.json
+            extension/package-lock.json
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Install GUI Dependencies
+        run: npm ci --prefix gui
+
+      - name: Install Extension Dependencies
+        run: npm ci --prefix extension
+
+      - name: Build Project
+        run: npm run build
+
+      - name: Verify native terminal with the backend runtime
+        run: node dist/terminal/smoke.js
+
+      - name: Check what a start loads
+        run: npm run check:startup
+
+      - name: Validate development skills and documented commands
+        run: npm run check:skills
+
+      - name: Compile VS Code Extension
+        run: npm run extension:compile
+
+      - name: Run Tests
+        run: npm test
+
+      - name: Install Playwright Browsers
+        run: npx playwright install chromium --with-deps
+        working-directory: gui
+
+      - name: Run real terminal GUI E2E
+        working-directory: gui
+        run: npx playwright test --config playwright.terminal.config.ts
+
+  desktop-macos-terminal:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: 'npm'
+          cache-dependency-path: |
+            package-lock.json
+            gui/package-lock.json
+            desktop/package-lock.json
+      - run: npm ci
+      - run: npm ci --prefix gui
+      - run: npm ci --prefix desktop
+      # afterPack launches a real PTY with the packaged Electron runtime.
+      - run: npm run pack --prefix desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'

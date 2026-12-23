@@ -11,12 +11,13 @@ on:
     branches: [main]
 
 jobs:
+  # mac.yml does the same on a Mac: a step that can differ there belongs in both.
   build-and-test:
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -91,6 +92,11 @@ jobs:
         working-directory: gui
         run: npx playwright test --config playwright.terminal.config.ts
 
+      # The tool takes its browser from the root's Playwright. This finds the one above while both have the same version.
+      - name: Run screen tests
+        if: matrix.os == 'ubuntu-latest'
+        run: npx playwright install chromium && npm run test:screens
+
       # These load the app's source in the page, so they need the development server; gui-e2e serves a finished build.
       - name: Run development server E2E
         if: matrix.os == 'ubuntu-latest'
@@ -109,9 +115,8 @@ jobs:
           npm run build -- --outDir "$GUI_DIST"
           npx playwright test --config playwright.conversation.config.ts --workers=1 --output "${RUNNER_TEMP}/conversation-results"
 
-  # Every browser test, on Linux. browser-windows.yml runs them all on Windows after each merge to main, and a release
-  # needs both. macOS runs unit tests, real PTY smoke, and real terminal E2E in build-and-test, plus packaged Electron PTY
-  # in desktop.yml, to ease hosted macOS runner capacity pressure.
+  # Every browser test, on Linux. browser-windows.yml runs them all on Windows after each merge to main, and mac.yml the
+  # unit tests, the real terminal and the packaged app on a Mac. A release needs all of them.
   gui-e2e:
     runs-on: ${{ matrix.os }}
     strategy:
