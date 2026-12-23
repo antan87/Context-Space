@@ -31,14 +31,6 @@ export interface WorkspaceRepo {
   defaultBranch: string;
 }
 
-/** A single changed file with its porcelain status code. */
-export interface RepoStatusFile {
-  /** Two-character porcelain code, e.g. ' M', 'A ', '??'. */
-  code: string;
-  /** Path relative to the repo root. */
-  path: string;
-}
-
 /** Result of inspecting the working-tree status of a repo. */
 export interface RepoStatus {
   /** Whether any tracked or untracked files have been modified. */
@@ -151,6 +143,8 @@ function parseStatCounts(statOutput: string): [number, number] {
  * @throws If `nexusflow.json` cannot be read or parsed.
  */
 import { PRIMARY_MANIFEST_FILE, LEGACY_MANIFEST_FILE } from './constants.js';
+import type { RepoStatusFile } from '../shared/delivery.js';
+export type { RepoStatusFile } from '../shared/delivery.js';
 
 export async function getWorkspaceRepos(
   workspacePath: string,

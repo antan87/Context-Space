@@ -14,43 +14,8 @@ import {
 } from './artifact-authors.js';
 import { documentEditability, listRootDocuments } from './root-documents.js';
 import { readSwitch } from './workspace-db-switch.js';
-
-export type DocumentCatalogKind = 'markdown' | 'text' | 'html' | 'pdf' | 'image' | 'download';
-
-export interface DocumentCatalogItem {
-  path: string;
-  name: string;
-  folder: string;
-  kind: DocumentCatalogKind;
-  size: number;
-  modifiedAt: string;
-  title: string;
-  excerpt: string;
-  firstLine?: string;
-  author?: string;
-  updatedBy?: string;
-  evidence: boolean;
-  editable: boolean;
-  readOnlyReason?: string;
-}
-
-export interface DocumentCatalogFolder {
-  path: string;
-  name: string;
-  parent: string;
-  evidence: boolean;
-  summary: string;
-  folderCount: number;
-  docCount: number;
-  pictureCount: number;
-  evidenceCount: number;
-}
-
-export interface DocumentCatalog {
-  items: DocumentCatalogItem[];
-  folders: DocumentCatalogFolder[];
-  recent: string[];
-}
+import type { DocumentCatalog, DocumentCatalogFolder, DocumentCatalogItem, DocumentCatalogKind } from '../shared/documents.js';
+export type { DocumentCatalog, DocumentCatalogFolder, DocumentCatalogItem, DocumentCatalogKind } from '../shared/documents.js';
 
 export interface BuildDocumentCatalogOptions {
   repoFolders?: readonly string[];

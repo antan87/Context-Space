@@ -3,30 +3,8 @@ import { constants } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { BRAND_NAME } from '../utils/constants.js';
-
-/**
- * Checks the two folders a first run asks for. The schema only proves a path
- * is absolute; this proves it is usable, so setup can explain a bad path
- * before saving instead of failing later when a workspace is created.
- */
-export type FolderStatus = 'ok' | 'missing' | 'not-directory' | 'not-readable' | 'not-writable' | 'invalid';
-
-export interface FolderCheck {
-  /** Absolute, `~`-expanded path that would be saved. */
-  path: string;
-  status: FolderStatus;
-  message: string;
-  /** A missing folder whose nearest existing parent is writable. */
-  canCreate?: boolean;
-  /** Git repositories found in the code folder (code folder only). */
-  repoCount?: number;
-}
-
-export interface ConfigPathsReport {
-  ok: boolean;
-  devDir?: FolderCheck;
-  workspacesDir?: FolderCheck;
-}
+import type { ConfigPathsReport, FolderCheck } from '../shared/setup.js';
+export type { ConfigPathsReport, FolderCheck, FolderStatus } from '../shared/setup.js';
 
 export function expandHome(value: string): string {
   const trimmed = value.trim();

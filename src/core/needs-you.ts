@@ -11,30 +11,11 @@ import { openDecisions, type PlanFile } from './plan-file.js';
 import { readPlanChanges, readPlanChecks, readPlanFile, type PlanFileChange } from './plan-file-store.js';
 import { readSwitch } from './workspace-db-switch.js';
 import type { PlanEvidence } from '../types.js';
+import type { WorkspaceNeeds } from '../shared/plan.js';
+export type { WorkspaceNeeds } from '../shared/plan.js';
 
 /** How far back what an AI finished is listed. */
 export const AI_CLOSES_WINDOW_MS = 3 * 24 * 60 * 60 * 1000;
-
-export interface WorkspaceNeeds {
-  workspaceId: string;
-  /** The newest question the AI asked in the chat and still waits on, when the plan does not hold it already. */
-  chatQuestion?: { message: string; timestamp: string; harness: string; options?: string[] };
-  /**
-   * The plan's decisions for the user, oldest first, each by its key. What each holds up is its open checkpoint;
-   * `detail` carries why it is asked and its suggested answers; `waiting` says the AI asked it in the chat and waits
-   * there for the answer.
-   */
-  questions: Array<{ id: string; title: string; holdsUp: string[]; detail?: string; askedBy?: string; at: string; waiting?: true; rev?: number; dbId?: string }>;
-  /** Kept for the app: nothing is proposed for the user's OK any more. */
-  proposals: Array<{ id: string; title: string; action: string; by: string; at: string }>;
-  /** Open checkpoints whose last check failed. */
-  failedChecks: Array<{ id: string; title: string; at?: string }>;
-  /** Checkpoints an AI ticked lately, newest first. */
-  closedByAi: Array<{ id: string; title: string; action: string; by: string; at: string; note?: string }>;
-  /** The checkpoint being worked on, and the one after it. */
-  current?: { id: string; title: string };
-  next?: { id: string; title: string; waitsFor: string[] };
-}
 
 /** Why a decision is asked, with its suggested answers and what happens without one, in the words the app reads. */
 function detailOf(decision: ReturnType<typeof openDecisions>[number]): string | undefined {

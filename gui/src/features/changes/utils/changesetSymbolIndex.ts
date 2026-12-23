@@ -9,6 +9,8 @@ import type * as monaco from 'monaco-editor/esm/vs/editor/editor.api';
 import { useSyncExternalStore } from 'react';
 import type { DiffHunkAction } from '../types.js';
 import { getModifiedFileUri } from './changesetModelStore.js';
+import type { ExtractedSymbol as RawAstSymbol, SymbolKindLabel } from '../../../../../src/shared/commits.js';
+export type { ExtractedSymbol as RawAstSymbol, SymbolKindLabel } from '../../../../../src/shared/commits.js';
 
 export type SymbolIndexListener = () => void;
 
@@ -40,27 +42,6 @@ export const MonacoSymbolKind = {
   Operator: 24,
   TypeParameter: 25,
 } as const;
-
-export type SymbolKindLabel =
-  | 'class'
-  | 'interface'
-  | 'constructor'
-  | 'method'
-  | 'function'
-  | 'property'
-  | 'type'
-  | 'enum'
-  | 'variable';
-
-export interface RawAstSymbol {
-  name: string;
-  kind: number; // Monaco SymbolKind number
-  kindLabel: SymbolKindLabel;
-  lineNumber: number;
-  endLineNumber?: number;
-  column: number;
-  containerName?: string;
-}
 
 export interface ChangesetSymbol {
   id: string;
@@ -688,7 +669,6 @@ export function registerLightweightNavigationProviders(
           const fileSymbols = globalChangesetSymbolIndex
             .getAllSymbols()
             .filter((s) => s.uriString === uriStr);
-
 
           return fileSymbols.map((s) => ({
             name: s.name,

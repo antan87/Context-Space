@@ -992,9 +992,9 @@ function CommitOverview({
   const bodyText = detail.body.trim();
   const totalFiles = detail.files.length + detail.moreFiles;
   const countsText = plusMinusText(detail.additions, detail.deletions);
-  const rawBranch = commitMeta?.branch !== undefined ? commitMeta.branch : detail.branch;
+  const rawBranch = commitMeta?.branch;
   const branchText = rawBranch === null ? 'Detached HEAD' : rawBranch;
-  const prMeta = commitMeta?.pr ?? detail.pr ?? null;
+  const prMeta = commitMeta?.pr ?? null;
   const prStateLabel = prMeta ? formatPrStateLabel(prMeta.state) : null;
   const prStateTone = prMeta?.state === 'OPEN' ? 'ai' : prMeta?.state === 'MERGED' ? 'done' : 'neutral';
   const safePrUrl = safeForgeUrl(prMeta?.url);

@@ -13,6 +13,8 @@ import {
   RESOURCE_CATALOG_LOCK_FILE,
   RESOURCE_WORKFLOWS_DIR,
 } from './constants.js';
+import type { WorkflowTemplate } from '../shared/setup.js';
+export type { WorkflowTemplate } from '../shared/setup.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -35,14 +37,6 @@ async function withCatalogLock<T>(operation: () => Promise<T>): Promise<T> {
 
 function getUserWorkflowsDir(): string {
   return path.join(resolveBrandHomeDir(), RESOURCE_WORKFLOWS_DIR);
-}
-
-export interface WorkflowTemplate {
-  id: string;
-  name: string;
-  description: string;
-  content: string;
-  custom: boolean;
 }
 
 function parseMarkdownTemplate(id: string, content: string): Omit<WorkflowTemplate, 'id' | 'custom'> {

@@ -11,12 +11,8 @@
 
 import type { HarnessId } from '../types.js';
 import { PRIMARY_CURSOR_RULE_FILE } from '../utils/constants.js';
-
-/**
- * The folders inside a workspace that a harness can read skills from.
- * A new folder also needs an entry in `SKILL_FOLDER_ADAPTERS` and a lock adapter in resources/contracts.ts.
- */
-export type WorkspaceSkillFolder = '.agents/skills' | '.claude/skills';
+import type { HarnessSummary, WorkspaceSkillFolder } from '../shared/setup.js';
+export type { HarnessSummary, WorkspaceSkillFolder } from '../shared/setup.js';
 
 export interface HarnessDefinition {
   /** Name shown wherever the tool is named: "Built into Claude Code", terminal messages. */
@@ -230,15 +226,6 @@ export function defaultWorkspaceHarnesses(harnesses: Registry = HARNESSES): stri
 }
 
 // The GUI
-
-export interface HarnessSummary {
-  id: string;
-  name: string;
-  workspaceSkillFolder: WorkspaceSkillFolder;
-  globalSkillRoots: string[];
-  history: boolean;
-  instructionsFile: string | null;
-}
 
 /** What the GUI may know about each harness; the launch details stay on the server. */
 export function harnessSummaries(harnesses: Registry = HARNESSES): HarnessSummary[] {

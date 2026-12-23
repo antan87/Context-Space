@@ -7,13 +7,10 @@ import { useRef } from 'react';
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { apiFetch } from '../../lib/api/client.js';
 import { whenText, whoName } from './planView.js';
-
-export interface PlanProof {
-  lastVerificationSha?: string;
-  lastVerificationStatus?: string;
-  canProgress: boolean;
-  at?: string;
-}
+import type { PlanEvidence as PlanProof } from '../../../../src/types.js';
+import type { PlanFileChange, PlanNow } from '../../../../src/shared/plan.js';
+export type { PlanEvidence as PlanProof } from '../../../../src/types.js';
+export type { PlanFileChange, PlanNow } from '../../../../src/shared/plan.js';
 
 export interface PlanFileStep {
   key: string;
@@ -56,16 +53,6 @@ export interface PlanFileCheckpoint {
   decisions: PlanFileDecision[];
 }
 
-export interface PlanFileChange {
-  at: string;
-  by: string;
-  action: 'added' | 'removed' | 'ticked' | 'unticked' | 'answered';
-  kind: 'checkpoint' | 'step' | 'decision';
-  key: string;
-  text: string;
-  note?: string;
-}
-
 export interface PlanFileView {
   file: string;
   /** `store`: an older plan, shown as the PLAN.md it becomes on the first change. */
@@ -86,9 +73,6 @@ export interface PlanFileView {
   revision?: number;
   dbId?: string;
 }
-
-/** Who said which step is being worked on now, and when. */
-export interface PlanNow { key: string; by: string; at: string }
 
 export interface PlanObservation { rev?: number; dbId?: string }
 export type AnswerOptions = PlanObservation & { optimistic?: boolean };

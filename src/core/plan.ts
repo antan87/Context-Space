@@ -36,6 +36,8 @@ import {
   type PlanKind,
   type PlanStatus,
 } from './plan-words.js';
+import type { PlanChangeEntry, PlanHistoryEntry } from '../shared/plan.js';
+export type { PlanChangeEntry, PlanHistoryEntry } from '../shared/plan.js';
 
 export const PLAN_STORE_FILE = 'contextspace-plan.json';
 export const PLAN_FORMAT_VERSION = 1;
@@ -53,14 +55,6 @@ export type PlanActor = { by: 'user' } | { by: 'agent'; harness?: string };
 
 /** A close an AI proposed under the earlier rule, kept on the item until the user decides. */
 export type ProposalAction = 'done' | 'answer' | 'drop' | 'later' | 'reopen';
-
-export interface PlanHistoryEntry {
-  at: string;
-  /** `user`, `agent`, or the AI tool's name, for example `claude`. */
-  by: string;
-  action: string;
-  note?: string;
-}
 
 export interface PlanProposal {
   action: ProposalAction;
@@ -792,11 +786,6 @@ export function applyPlanChange(
       return applied(item, `${sentence(`Sent back to ${proposal.by}: ${itemLabel(item)}`)} ${reason}`);
     }
   }
-}
-
-export interface PlanChangeEntry extends PlanHistoryEntry {
-  itemId: string;
-  label: string;
 }
 
 /** The plan in the sections every surface shows, in the same order and words. */

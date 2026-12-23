@@ -1232,3 +1232,9 @@ export interface ResolvedCategoryRules {
   editRepos: string[];
   referenceRepos: string[];
 }
+
+/** What GET /api/workspace/:id/domain-packs answers: what the workspace chose, and the rules that follow from it. */
+export interface WorkspaceCategoryRules extends ResolvedCategoryRules {
+  organizationId?: string;
+  assignedDomainPackIds: string[];
+}

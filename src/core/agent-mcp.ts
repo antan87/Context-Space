@@ -26,9 +26,8 @@ import { lastingLauncherPath } from './lasting-runtime.js';
 import { HARNESSES, type McpHarnessId } from '../harnesses/registry.js';
 import { atomicWriteJson } from '../utils/fs-safety.js';
 import { findExecutable, getAugmentedPath } from '../utils/user-paths.js';
-
-/** The harnesses with `mcp: true` in the registry. TARGETS below has exactly one target for each. */
-export type McpAgentId = McpHarnessId;
+import type { AgentMcpOutcome, AgentMcpResult, AgentMcpStatus, McpAgentId } from '../shared/setup.js';
+export type { AgentMcpOutcome, AgentMcpResult, AgentMcpState, AgentMcpStatus, McpAgentId } from '../shared/setup.js';
 
 export interface McpServerDefinition {
   command: string;
@@ -73,38 +72,6 @@ const KNOWN_SERVER_NAMES: readonly string[] = [
   BRAND_CONFIG.mcp.adapterServerName,
   BRAND_CONFIG.mcp.legacyAdapterServerName,
 ];
-
-export type AgentMcpState =
-  | { state: 'not-installed' }
-  /** `stale`: it runs the npm package, which stopped at 2.39, while a lasting copy of the app's version exists. */
-  | { state: 'registered'; serverName: string; stale?: string }
-  | { state: 'missing' }
-  /** Installed, but it cannot use MCP servers until `reason` is resolved. */
-  | { state: 'unsupported'; reason: string }
-  /** A config file exists but could not be read; it is left alone. */
-  | { state: 'unreadable'; reason: string };
-
-export interface AgentMcpStatus {
-  id: McpAgentId;
-  name: string;
-  /** The config file inspected, for messages. */
-  configPath: string;
-  status: AgentMcpState;
-}
-
-export type AgentMcpOutcome =
-  | { result: 'not-installed' }
-  | { result: 'added'; how: string }
-  | { result: 'already'; serverName: string; stale?: string }
-  | { result: 'would-add'; how: string }
-  | { result: 'skipped'; reason: string }
-  | { result: 'failed'; reason: string };
-
-export interface AgentMcpResult {
-  id: McpAgentId;
-  name: string;
-  outcome: AgentMcpOutcome;
-}
 
 export interface CommandOutcome {
   exitCode: number | undefined;

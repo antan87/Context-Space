@@ -4,15 +4,7 @@ import { ChevronDown, FileText } from 'lucide-react';
 import { apiFetch } from '../../lib/api/client.js';
 import { cn } from '../../lib/utils.js';
 import { Spinner } from '../../design/index.js';
-
-interface ResourcePreviewItem {
-  kind: 'skill' | 'agent';
-  id: string;
-  title: string;
-  description: string;
-  files: string[];
-  skippedMessage?: string;
-}
+import type { ResourcePreviewItem } from '../../../../src/shared/setup.js';
 
 const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
 const pluralCategories = (count: number) => `${count} ${count === 1 ? 'category' : 'categories'}`;

@@ -11,6 +11,8 @@ import { getAllAgents } from './agents-catalog.js';
 import { previewResourceFiles } from './materializer.js';
 import { resolveWorkspaceSkills } from './selection.js';
 import type { AIAssistant } from '../types.js';
+import type { ResourcePreviewItem } from '../shared/setup.js';
+export type { ResourcePreviewItem } from '../shared/setup.js';
 
 const runResourceAdministration = createMutationQueue();
 
@@ -62,17 +64,6 @@ export async function validateResourceSelections(
   if (missingSkills.length || missingAgents.length) {
     throw new ResourceSelectionError(missingSkills, missingAgents);
   }
-}
-
-export interface ResourcePreviewItem {
-  kind: 'skill' | 'agent';
-  id: string;
-  title: string;
-  description: string;
-  /** Workspace-relative files this resource adds. */
-  files: string[];
-  /** Why a selected skill adds no files when its package is skipped. */
-  skippedMessage?: string;
 }
 
 /**

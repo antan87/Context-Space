@@ -27,6 +27,8 @@ import { appendScreenEvent } from './screen-events.js';
 import { readWorkspaceFile, writeWorkspaceFile } from './storage.js';
 import { movedMessage, readSwitch } from './workspace-db-switch.js';
 import { loadFeatureConfig } from './workspace.js';
+import type { BoardCard, BoardLink, BoardPoint } from '../shared/board.js';
+export type { BoardCard, BoardFile, BoardLink, BoardNote, BoardPoint } from '../shared/board.js';
 
 export const BOARD_FILE = 'contextspace-board.json';
 const CHANGES_FILE = '.contextspace/board-changes.jsonl';
@@ -53,48 +55,6 @@ export const BOARD_LIMITS = {
 } as const;
 
 // ─── Types ──────────────────────────────────────────────────────────────────
-
-interface CardBase {
-  /** A uuid. It is also the card's node id. */
-  id: string;
-  pinned: boolean;
-  archived: boolean;
-  /** `user`, or the name of the AI tool that made it. */
-  by: string;
-  at: string;
-  updatedBy: string;
-  updatedAt: string;
-  title: string;
-  /** The board area (`checkpoint:<plan key>` or `plan:own`) the card belongs to. Cards without one go to a linked area or the current checkpoint. */
-  area?: string;
-  /** The key of the plan step (a `PlanLine.key` in PLAN.md) the card is about. */
-  step?: string;
-  /** The commit node id (`commit:<repo>:<sha>`) this note is attached to, keeping it off Areas. */
-  about?: string;
-  /** One line on why a person should look at the card, and when it was set (set by the board, never by the caller). */
-  look?: string;
-  lookAt?: string;
-}
-export interface BoardNote extends CardBase { kind: 'note'; body: string }
-export interface BoardFile extends CardBase {
-  kind: 'file';
-  /** A file inside the workspace that the documents panel can open, relative to the workspace folder, with `/`. */
-  path: string;
-  description: string;
-}
-export type BoardCard = BoardNote | BoardFile;
-
-export interface BoardLink {
-  id: string;
-  /** Node ids: a card, or a generated node (see {@link isBoardNodeId}). */
-  from: string;
-  to: string;
-  label?: string;
-  by: string;
-  at: string;
-}
-
-export interface BoardPoint { x: number; y: number }
 
 export interface Board {
   version: 1;

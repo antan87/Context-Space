@@ -20,7 +20,7 @@ import { AntigravityIcon } from '../../components/icons/AntigravityIcon.js';
 import { HarnessIcon, harnessName } from '../../components/icons/HarnessIcon.js';
 import { ResumeChatIcon } from '../../components/icons/ResumeChatIcon.js';
 
-import type { AISession, Feature, TranscriptMessage } from '../../types.js';
+import type { AIAssistant, AISession, Feature, TranscriptMessage } from '../../types.js';
 import { Button } from '../../components/ui/button.js';
 import { Card } from '../../components/ui/card.js';
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from '../../components/ui/menu.js';
@@ -346,7 +346,7 @@ export const SessionHistory: React.FC<SessionHistoryProps> = ({
     [sessions, sortBy]
   );
 
-  const isAssistantConfigured = useCallback((id: string) => ws.assistants?.includes(id) ?? false, [ws.assistants]);
+  const isAssistantConfigured = useCallback((id: AIAssistant) => ws.assistants?.includes(id) ?? false, [ws.assistants]);
 
   const allHarnesses = useMemo(() => [
     {

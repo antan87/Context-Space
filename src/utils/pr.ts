@@ -8,9 +8,8 @@
  */
 
 import { execa } from 'execa';
-
-/** Recognized forge kinds. */
-export type ForgeKind = 'github' | 'gitlab' | 'azure' | 'bitbucket' | 'unknown';
+import type { ForgeKind } from '../shared/commits.js';
+export type { ForgeKind } from '../shared/commits.js';
 
 /** A parsed git remote. */
 export interface ParsedRemote {

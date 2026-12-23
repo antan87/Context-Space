@@ -1,14 +1,5 @@
-/** Shared factual inventory for the local guide and support-report exclusions. */
-export interface DataClass {
-  id: string;
-  title: string;
-  owner: string;
-  storage: string;
-  network: string;
-  retention: string;
-  controls: string;
-  recovery: string;
-}
+import type { DataClass } from '../shared/setup.js';
+export type { DataClass } from '../shared/setup.js';
 
 export const DATA_INVENTORY: readonly DataClass[] = [
   {

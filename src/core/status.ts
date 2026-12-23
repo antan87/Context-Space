@@ -17,62 +17,8 @@ import { execa } from 'execa';
 import { gitStateFingerprint, reuseWhileGitStateIs } from '../utils/git-state.js';
 import { loadFeatureConfig } from './workspace.js';
 import { describeEditBoundaries, type RepoAccess } from './edit-policy.js';
-
-/** A file collision or concurrent modification detected on disk. */
-export interface FileCollision {
-  filePath: string;
-  code: string;
-  lastCommittedBy?: string;
-  lastCommitSha?: string;
-  lastCommitMessage?: string;
-  lastCommitDate?: string;
-  collisionHint?: string;
-}
-
-/** Full status for a single repo in a workspace. */
-export interface RepoStatusReport {
-  name: string;
-  path: string;
-  /** Current branch, or `null` when the repo is in a detached-HEAD state. */
-  branch: string | null;
-  /** Live HEAD commit identity. */
-  headSha?: string | null;
-  /** The feature branch the workspace expects every repo to be on. */
-  expectedBranch: string;
-  onExpectedBranch: boolean;
-  dirty: boolean;
-  changedFiles: RepoStatusFile[];
-  /** Commits ahead of origin, or `null` when the branch was never pushed. */
-  ahead: number | null;
-  /** Commits behind origin, or `null` when the branch was never pushed. */
-  behind: number | null;
-  remoteUrl: string | null;
-  defaultBranch: string;
-  /** How the repo is attached: a read-only reference, or an editable worktree. */
-  access: RepoAccess;
-  /** Whether workspace operations may change this repo. */
-  editable: boolean;
-  /** The user's own checkout the repo came from. */
-  sourcePath: string;
-  /** Concurrent modifications or collisions detected for modified files. */
-  collisions?: FileCollision[];
-  collisionWarning?: string;
-}
-
-/** Aggregate workspace status. */
-export interface WorkspaceStatusReport {
-  workspacePath: string;
-  branchName: string;
-  repos: RepoStatusReport[];
-  /** True when no repo has working-tree changes. */
-  allClean: boolean;
-  /** True when every repo is pushed (ahead === 0). A never-pushed branch counts as NOT pushed. */
-  allPushed: boolean;
-  /** True when file collisions or concurrent modifications are detected. */
-  hasCollisions?: boolean;
-  /** Actionable warning advising coordination when concurrent changes occur. */
-  collisionWarning?: string;
-}
+import type { FileCollision, RepoStatusReport, WorkspaceStatusReport } from '../shared/delivery.js';
+export type { FileCollision, RepoStatusReport, WorkspaceStatusReport } from '../shared/delivery.js';
 
 /**
  * Gathers branch, dirtiness, ahead/behind, and remote info for every repo in

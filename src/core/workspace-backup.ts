@@ -14,18 +14,8 @@ import { planningNotesAreAuthored } from './planning-notes.js';
 import { readPlanIfExists } from './plan.js';
 import { getWorkspaceRemote, type WorkspaceRemote } from './workspace-git.js';
 import { CLI_NAME } from '../utils/constants.js';
-
-export interface WorkspaceBackupStatus {
-  remote: WorkspaceRemote;
-  /** What has been written by hand, and so cannot be regenerated. `planningNotes`: the plan has items, or the old notes file has rows. */
-  handWritten: { knowledgeEntries: number; planningNotes: boolean };
-  /** Hand-written content exists and there is no remote: it exists on this computer only. */
-  atRisk: boolean;
-  /** What is at risk, in one plain sentence, or null when nothing is. */
-  summary: string | null;
-  /** The summary plus the commands that fix it, for places that print text. Null when nothing is at risk. */
-  message: string | null;
-}
+import type { WorkspaceBackupStatus } from '../shared/setup.js';
+export type { WorkspaceBackupStatus } from '../shared/setup.js';
 
 function describeContent(knowledgeEntries: number, planningNotes: boolean): string {
   const parts = [

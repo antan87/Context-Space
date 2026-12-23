@@ -7,6 +7,8 @@ import type { OpenQuestion } from '../../types.js';
 import type { PlanFileChange, PlanFileView } from '../plan/planFile.js';
 import { changedBy } from '../plan/planFile.js';
 import { whenText } from '../plan/planView.js';
+import type { PlanChangeEntry as PlanClose } from '../../../../src/shared/plan.js';
+export type { PlanChangeEntry as PlanClose } from '../../../../src/shared/plan.js';
 
 /** A decision in the plan that waits for the developer, as the strip and its panel show it. */
 export interface PlanQuestion {
@@ -19,17 +21,6 @@ export interface PlanQuestion {
   context: string;
   /** The open checkpoint it holds up. */
   holdsUp?: string;
-}
-
-/** A checkpoint an AI ticked, as the strip says it. */
-export interface PlanClose {
-  at: string;
-  by: string;
-  action: string;
-  /** The checkpoint's key in PLAN.md. */
-  itemId: string;
-  label: string;
-  note?: string;
 }
 
 /**

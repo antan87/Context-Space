@@ -20,7 +20,7 @@ import {
   deleteOrganization,
 } from '../core/domain-packs.js';
 import { refreshWorkspace } from '../workspaces/refresh.js';
-import type { OrganizationConventions, DomainPack } from '../types.js';
+import type { DomainPack, OrganizationConventions, WorkspaceCategoryRules } from '../types.js';
 import { errorResponse, resolveExactWorkspaceById } from './request.js';
 
 /** Mounted behind the server's guards. */
@@ -163,7 +163,7 @@ export function registerDomainPackRoutes(app: Hono): void {
         organizationId: feature.organizationId,
         assignedDomainPackIds: feature.domainPacks ?? [],
         ...resolved,
-      });
+      } satisfies WorkspaceCategoryRules);
     } catch (error) {
       return errorResponse(c, error);
     }

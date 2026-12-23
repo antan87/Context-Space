@@ -10,6 +10,8 @@ import * as path from 'node:path';
 import type { Feature, ServiceConfig, OrchestrationDetection } from '../types.js';
 import { normalizeFeature, resolveFeatureRepoPath } from '../utils/feature.js';
 import { PRIMARY_MANIFEST_FILE, LEGACY_MANIFEST_FILE } from '../utils/constants.js';
+import type { ProcfileSuggestion } from '../shared/setup.js';
+export type { ProcfileSuggestion } from '../shared/setup.js';
 
 /**
  * Detects existing orchestration tool configs in a directory.
@@ -209,9 +211,6 @@ export async function detectDeclaredServices(projectPath: string, projectName: s
   }
   return [];
 }
-
-/** A suggested `Procfile.dev` for one repository, built from its guessed services. */
-export interface ProcfileSuggestion { file: string; content: string }
 
 /**
  * Turns guessed services into `Procfile.dev` suggestions, one file per

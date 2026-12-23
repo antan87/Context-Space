@@ -26,13 +26,8 @@ import {
 import { decryptExport, encryptExport, normalizeFingerprint, tokenDigest, verifyPassword, type EncryptedExportV1 } from './crypto.js';
 import { createInitialWorkroomState, WorkroomService } from './service.js';
 import { WorkroomSqliteStore } from './sqlite-store.js';
-
-export interface WorkroomNetworkInterface {
-  readonly name: string;
-  readonly address: string;
-  readonly family: 'IPv4' | 'IPv6';
-  readonly internal: boolean;
-}
+import type { PausedWorkroom, QuarantinedWorkroom, WorkroomNetworkInterface } from '../shared/workrooms.js';
+export type { PausedWorkroom, QuarantinedWorkroom, WorkroomNetworkInterface } from '../shared/workrooms.js';
 
 export function listWorkroomNetworkInterfaces(): WorkroomNetworkInterface[] {
   const result: WorkroomNetworkInterface[] = [];
@@ -640,23 +635,6 @@ export async function startHostedWorkroom(input: StartHostedWorkroomInput): Prom
   const service = new WorkroomService(store);
   const server = await listenWorkroom(service, input.address, input.port, pems.private, pems.cert);
   return hostedResult(state, roomDir, service, server, hostToken, hostAgentToken);
-}
-
-export interface PausedWorkroom {
-  readonly roomId: string;
-  readonly name: string;
-  readonly workspaceId: string;
-  readonly address: string;
-  readonly port: number;
-  readonly createdAt: string;
-}
-
-export interface QuarantinedWorkroom {
-  readonly roomId: string;
-  readonly status: 'failed' | 'in-progress';
-  readonly name?: string;
-  readonly workspaceId?: string;
-  readonly recordedAt?: string;
 }
 
 async function readSmallImportMarker(markerPath: string): Promise<Record<string, unknown>> {

@@ -1,4 +1,6 @@
 import { checkpointProgressText } from '../plan/planLabels.js';
+import type { MilestoneState as RingMilestoneState } from '../../../../src/shared/progress.js';
+export type { MilestoneState as RingMilestoneState } from '../../../../src/shared/progress.js';
 
 /**
  * Geometry for the Context Ring: the ContextSpace logo's open C cut into one arc
@@ -9,8 +11,6 @@ import { checkpointProgressText } from '../plan/planLabels.js';
  * from the top right over the top, down the left and round to the bottom right,
  * the way a C is drawn, so the first milestone sits where the logo's gold starts.
  */
-
-export type RingMilestoneState = 'done' | 'in_progress' | 'reopened' | 'blocked' | 'upcoming';
 
 export interface RingMilestone {
   state: RingMilestoneState;
