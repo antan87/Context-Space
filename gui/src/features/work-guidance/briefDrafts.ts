@@ -178,9 +178,12 @@ export function withSavedProgress(draft: LifecycleStep[], saved: LifecycleStep[]
     const current = savedById.get(step.id);
     if (!current) return step;
     const merged: LifecycleStep = { ...step, status: current.status };
-    for (const key of ['lastVerificationSha', 'lastVerificationStatus', 'completedAt'] as const) {
+    const take = <K extends 'lastVerificationSha' | 'lastVerificationStatus' | 'completedAt'>(key: K) => {
       if (current[key] === undefined) delete merged[key]; else merged[key] = current[key];
-    }
+    };
+    take('lastVerificationSha');
+    take('lastVerificationStatus');
+    take('completedAt');
     return merged;
   });
 }

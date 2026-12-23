@@ -1,4 +1,18 @@
-// Types matched with src/types.ts
+/**
+ * What the server and the screens exchange. Both read the same description, so a change to it that a screen cannot
+ * handle fails the build. The types further down are only used here.
+ */
+import type { NormalizedUsage, VerificationOverrideRecord, WorkspaceSkillsConfig, WorkspaceVerificationReport } from '../../src/types.js';
+
+export type {
+  AIAssistant, AISession, BranchFleetMember, CategoryRepoBinding, CategoryTagPack, CategoryType, CodexAgentItem,
+  CostConfidence, DetectedAI, DetectedEditor, DomainPack, Feature, FinishRecord, LifecycleStep, LifecycleStepStatus,
+  NexusFlowConfig, NormalizedRemainingQuota, NormalizedUsage, OrchestrationDetection, OrganizationConventions,
+  Project, ProjectRepo, QuotaWindow, RepoInfo, RunningOrchestrator, RunningService,
+  ServiceConfig, ServiceFailure, SessionAssistant, SkillCategory, SkillItem, SkillParameter, SkillSupportingFile,
+  SyncStatus, VerificationOverrideRecord, WorkspaceLaunchIcon, WorkspaceLaunchTarget, WorkspaceLaunchTargetKind,
+  WorkspaceCategoryRules, WorkspaceLifecycle, WorkspaceMode, WorkspaceSkillsConfig, WorkspaceStatus, WorkspaceVerificationReport,
+} from '../../src/types.js';
 
 export interface AdapterConfigField {
   name?: string;
@@ -29,16 +43,7 @@ export interface ContextSpaceConfig {
   plugins?: string[];
   continueAtReset?: boolean;
 }
-
-export type NexusFlowConfig = ContextSpaceConfig;
 export type AppConfig = ContextSpaceConfig;
-
-export interface DetectedAI {
-  name: string;
-  displayName: string;
-  detected: boolean;
-  command?: string;
-}
 
 /** One harness of the registry in src/harnesses/registry.ts, as GET /api/harnesses describes it. */
 export interface HarnessInfo {
@@ -53,117 +58,12 @@ export interface HarnessInfo {
   instructionsFile: string | null;
 }
 
-export interface DetectedEditor {
-  name: string;
-  command: string;
-  detected: boolean;
-}
-
-export type WorkspaceLaunchTargetKind = 'ai-app' | 'editor';
-
-export type WorkspaceLaunchIcon =
-  | 'codex'
-  | 'claude'
-  | 'vscode'
-  | 'vscode-insiders'
-  | 'cursor'
-  | 'antigravity'
-  | 'powershell'
-  | 'cmd'
-  | 'terminal'
-  | 'intellij'
-  | 'webstorm'
-  | 'pycharm'
-  | 'sublime'
-  | 'zed'
-  | 'windsurf';
-
-export interface WorkspaceLaunchTarget {
-  id: string;
-  name: string;
-  description: string;
-  kind: WorkspaceLaunchTargetKind;
-  icon: WorkspaceLaunchIcon;
-  available: boolean;
-  unavailableReason?: string;
-}
-
-export type AIAssistant = 'claude' | 'antigravity' | 'codex' | 'copilot' | 'cursor' | 'pi';
-/** Kept for callers that predate Pi becoming a full assistant. */
-export type SessionAssistant = AIAssistant;
-
-export interface QuotaWindow {
-  unit: 'tokens' | 'requests' | 'percent';
-  remaining?: number;
-  limit?: number;
-  used?: number;
-  resetsAt?: string;
-  resetInSeconds?: number;
-  status?: 'ok' | 'approaching_limit' | 'exceeded';
-}
-
-export interface NormalizedRemainingQuota {
-  requests?: QuotaWindow;
-  tokens?: QuotaWindow;
-  contextWindow?: {
-    usedTokens: number;
-    maxTokens: number;
-    utilizationPercent?: number;
-  };
-  creditsRemainingUsd?: number;
-  planType?: 'per-token' | 'plan-included' | 'free-tier';
-  label?: string;
-  isEstimated?: boolean;
-  warningMessage?: string;
-}
-
-export type CostConfidence = 'authoritative' | 'estimated' | 'absent';
-
-export type NormalizedUsage = {
-  inputTokens: number;
-  outputTokens: number;
-  cachedInputTokens?: number;
-  cacheReadInputTokens?: number;
-  cacheWriteInputTokens?: number;
-  reasoningOutputTokens?: number;
-  totalTokens?: number;
-  costUsdEstimate?: number;
-  costConfidence?: CostConfidence;
-  remainingQuota?: NormalizedRemainingQuota;
-};
-
-/** Metadata about a local AI session (mirrors src/types.ts). */
-export interface AISession {
-  id: string;
-  assistant: SessionAssistant;
-  title: string;
-  createdAt: string;
-  updatedAt: string;
-  messageCount: number;
-  workspacePath: string;
-  threadKind?: 'main' | 'subagent' | 'unknown';
-  parentSessionId?: string;
-  recordedCwd?: string;
-  desktopHandoff?: {
-    targetId: 'codex-desktop' | 'claude-desktop';
-    method: 'direct' | 'guided';
-  };
-  usage?: NormalizedUsage;
-  quota?: NormalizedRemainingQuota;
-}
-
 /** A single chat message in a session transcript (mirrors src/types.ts ChatMessage). */
 export interface TranscriptMessage {
   role: 'user' | 'assistant';
   content: string;
   timestamp?: string;
   usage?: NormalizedUsage;
-}
-
-export interface RepoInfo {
-  name: string;
-  path: string;
-  defaultBranch: string;
 }
 
 export type FreshnessStatus =
@@ -203,127 +103,6 @@ export interface FastForwardResult {
   error?: string;
 }
 
-/** A repository belonging to a {@link Project} (mirrors src/types.ts). */
-export interface ProjectRepo {
-  path: string;
-  defaultBranch: string;
-}
-
-/** A named, persistent group of source repositories (mirrors src/types.ts). */
-export interface Project {
-  id: string;
-  name: string;
-  description?: string;
-  repos: ProjectRepo[];
-  createdAt: string;
-  updatedAt: string;
-}
-
-export type FlowPreset = 'quick' | 'quick-fix' | 'feature' | 'epic';
-
-/** How a feature attaches to its repos (mirrors src/types.ts). */
-export type WorkspaceMode = 'worktree' | 'in-place';
-
-export interface Feature {
-  id: string;
-  /** Absent on manifests written before modes existed — treat as 'worktree'. */
-  mode?: WorkspaceMode;
-  /** Id of the project this feature was created from, if any. */
-  projectId?: string;
-  branchName: string;
-  name?: string;
-  description: string;
-  repos: string[];
-  assistants: string[];
-  workspacePath: string;
-  createdAt: string;
-  workflow?: string;
-  flowType?: FlowPreset;
-  organizationId?: string;
-  domainPacks?: string[];
-  isolatedRepos?: Record<string, { worktreePath: string; branchName: string; baseBranch?: string; isolatedAt: string }>;
-  originalRepos?: string[];
-  repoBranches?: Record<string, string>;
-  /** Set while archived: worktrees returned, record kept, read-only (mirrors src/types.ts). */
-  archivedAt?: string;
-  archiveHistory?: NonNullable<Feature['archive']>[];
-  archive?: {
-    archivedAt: string;
-    previousMode: WorkspaceMode;
-    parked: boolean;
-    unarchivedAt?: string;
-    repos: Array<{
-      name: string;
-      access: 'reference' | 'isolated' | 'worktree';
-      sourcePath: string;
-      worktreePath?: string;
-      branch?: string | null;
-      headSha?: string | null;
-      branchState: 'merged' | 'parked' | 'reference';
-      mergeEvidence?: 'ancestor' | 'pull-request';
-      prUrl?: string;
-      branchDeleted?: boolean;
-      remoteBranchDeleted?: boolean;
-    }>;
-  };
-}
-
-export interface OrganizationConventions {
-  id: string;
-  name: string;
-  commitMessagePattern?: string;
-  commitExample?: string;
-  prTemplate?: string;
-  rules: string[];
-  isTemplate?: boolean;
-}
-
-export type CategoryType = 'vertical' | 'trait';
-
-export interface CategoryRepoBinding {
-  name: string;
-  target?: 'edit' | 'reference';
-  description?: string;
-  suggestedTestCommand?: string;
-}
-
-export interface DomainPack {
-  id: string;
-  name: string;
-  description: string;
-  parent?: string;
-  categoryType?: CategoryType;
-  organization?: string;
-  tags: string[];
-  skills?: string[];
-  contextFiles?: string[];
-  verifyCommand?: string;
-  rules?: string[];
-  defaultRepos?: string[];
-  microservices?: CategoryRepoBinding[];
-  isTemplate?: boolean;
-  builtin?: boolean;
-}
-
-export type CategoryTagPack = DomainPack;
-
-export interface ResolvedCategoryRules {
-  organizationId?: string;
-  assignedDomainPackIds?: string[];
-  organization: OrganizationConventions | null;
-  domainPacks: DomainPack[];
-  verticals: DomainPack[];
-  traits: DomainPack[];
-  allRules: string[];
-  compositeVerifyCommand?: string;
-  editRepos: string[];
-  referenceRepos: string[];
-}
-
-
-/** Classified outcome of a sync/rebase attempt for a repo (mirrors src/types.ts). */
-export type SyncStatus = 'up-to-date' | 'rebased' | 'conflict' | 'stash-conflict' | 'error';
-
 /** Would the notes a person wrote in a workspace survive losing this computer? Mirrors the server's WorkspaceBackupStatus. */
 export interface WorkspaceBackupStatus {
   remote: { state: 'configured'; name: string; url: string } | { state: 'none' };
@@ -335,104 +114,10 @@ export interface WorkspaceBackupStatus {
   message: string | null;
 }
 
-/** At-a-glance status for one workspace, from GET /api/workspaces/status. */
-export interface WorkspaceStatus {
-  id: string;
-  branchName: string;
-  /** Total uncommitted files across all repo worktrees. */
-  changedFiles: number;
-  /** Number of repos with uncommitted changes. */
-  dirtyRepos: number;
-  /** Number of currently running orchestrated services. */
-  runningServices: number;
-  /** Worst-case sync classification across repos, or 'unknown' if never synced. */
-  syncStatus: SyncStatus | 'unknown';
-  /** True when any repo pulled in new commits and awaits re-validation. */
-  pendingValidation: boolean;
-  /** AI assistants that have active/recorded sessions in this workspace. */
-  activeAssistants?: SessionAssistant[];
-}
-
-export interface ServiceConfig {
-  name: string;
-  cwd: string;
-  command: string;
-  args: string[];
-  port?: number;
-  source: string;
-  /** Declared by a repository Procfile.dev/Procfile line; otherwise guessed. */
-  declared?: boolean;
-  declaredIn?: { file: string; line: number };
-  /** The command as written, when it runs through the shell. */
-  display?: string;
-}
-
-/** Why a service did not start or stopped unexpectedly. */
-export interface ServiceFailure {
-  name: string;
-  reason: string;
-  at: string;
-}
-
 /** A suggested Procfile.dev built from guessed services. */
 export interface ProcfileSuggestion {
   file: string;
   content: string;
-}
-
-export interface OrchestrationDetection {
-  /** Stable id: `${tool}:${relative config path}`. */
-  id: string;
-  tool: string;
-  configPath: string;
-  startCommand: string;
-  stopCommand: string;
-  mode: 'oneshot' | 'pm2';
-}
-
-export interface RunningService {
-  name: string;
-  pid: number;
-  config: ServiceConfig;
-  startedAt: string;
-}
-
-export interface RunningOrchestrator {
-  id: string;
-  tool: string;
-  configPath: string;
-  mode: 'oneshot' | 'pm2';
-  pm2Name?: string;
-  /** Tailable log source name (e.g. `orch-<slug>`) — set only for mode 'pm2'. */
-  logName?: string;
-  startedAt: string;
-}
-
-// ─── Skills & Categories Types ─────────────────────────────────────────────
-
-export interface SkillCategory {
-  id: string;
-  name: string;
-  description: string;
-  icon?: string;
-  color?: string;
-  custom?: boolean;
-  isTemplate?: boolean;
-  skills?: string[];
-}
-
-export interface SkillParameter {
-  name: string;
-  type: 'string' | 'number' | 'boolean' | 'array';
-  description?: string;
-  required?: boolean;
-  default?: unknown;
-}
-
-export interface SkillSupportingFile {
-  name: string;
-  relativePath: string;
-  content?: string;
 }
 
 /** A skill that did not load, or loaded with something to fix. Mirrors the server's SkillDiagnostic. */
@@ -443,56 +128,6 @@ export interface SkillDiagnosticItem {
   /** 'error': failed to load or project. 'warning': loaded, but something is off. Absent means 'error'. */
   level?: 'error' | 'warning';
   code?: 'unexpected-root-entry';
-}
-
-export interface SkillItem {
-  id: string;
-  name: string;
-  title?: string;
-  category: string;
-  description: string;
-  tags?: string[];
-  allowedTools?: string[];
-  parameters?: SkillParameter[];
-  content: string;
-  /** The SKILL.md file exactly as written, frontmatter included. */
-  rawFile?: string;
-  custom: boolean;
-  sourcePath?: string;
-  references?: SkillSupportingFile[];
-  scripts?: SkillSupportingFile[];
-  scope?: 'workspace' | 'global';
-  /** Every workspace gets this skill unless it leaves it out. */
-  alwaysOn?: boolean;
-  /** Set when a harness (Claude Code, Codex, ...) owns the skill; it is read-only here. */
-  source?: { harness: string; label: string; root: string };
-  organization?: string;
-  domain?: string;
-}
-
-export interface CodexAgentItem {
-  id: string;
-  name: string;
-  category: string;
-  description: string;
-  model?: string;
-  modelReasoningEffort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra';
-  sandboxMode?: 'read-only' | 'workspace-write';
-  developerInstructions: string;
-  custom: boolean;
-  sourcePath?: string;
-}
-
-export interface WorkspaceSkillsConfig {
-  schemaVersion?: 1 | 2;
-  revision?: number;
-  /** Skills picked one by one. */
-  enabledSkills: string[];
-  /** Skills switched off inside a category that is on. */
-  disabledSkills?: string[];
-  enabledAgents?: string[];
-  /** Categories the workspace subscribes to. Only meaningful in a version 2 file: a version 1 file listed every category. */
-  enabledCategories?: string[];
 }
 
 /** What the server says about one workspace's skills: the saved choice, what it turns on, and what the tools can read now. */
@@ -687,80 +322,6 @@ export interface WorkspaceStreamResponse {
   ledgerPath?: string;
 }
 
-export type LifecycleStepStatus =
-  | 'pending'
-  | 'in_progress'
-  | 'verified'
-  | 'completed'
-  | 'blocked';
-
-export interface LifecycleStep {
-  requiresVerification?: boolean;
-  id: string;
-  title: string;
-  description?: string;
-  branch?: string;
-  repo?: string;
-  workItem?: string;
-  unblockCondition?: string;
-  owner?: string;
-  status: LifecycleStepStatus;
-  dependsOn?: string[];
-  verificationCommand?: string;
-  /** Gate time limit in seconds; gates default to 30 minutes. */
-  verificationTimeoutSeconds?: number;
-  lastVerificationSha?: string;
-  lastVerificationStatus?: string;
-  completedAt?: string;
-}
-
-export interface BranchFleetMember {
-  branch: string;
-  repoName: string;
-  owner?: string;
-  isCurrent: boolean;
-  headSha?: string;
-  ahead: number;
-  behind: number;
-  lastCommitMessage?: string;
-  lastCommitAuthor?: string;
-  lastCommitDate?: string;
-  remoteTracked: boolean;
-}
-
-export interface WorkspaceLifecycle {
-  revision?: number;
-  workspaceId: string;
-  flowType: 'quick' | 'feature' | 'epic';
-  /** The milestone being worked on, by the plan's one rule. */
-  currentStepId?: string;
-  /** The milestone to start next, by the same rule; it may still wait for something. */
-  nextStepId?: string;
-  steps: LifecycleStep[];
-  fleet?: BranchFleetMember[];
-  updatedAt: string;
-}
-
-
-/** Verification output returned with the workspace lifecycle and by the verify action. */
-export interface WorkspaceVerificationReport {
-  overallStatus: 'pass' | 'pass_dirty' | 'fail' | 'timeout' | 'no-tests' | 'skipped';
-  canProgress: boolean;
-  durationMs: number;
-  repos: Array<{
-    repoName: string;
-    status: WorkspaceVerificationReport['overallStatus'];
-    command: string;
-    dirtyFiles?: string[];
-    deletedFiles?: string[];
-    verifiedAt?: string;
-    exitCode: number | null;
-    stdout?: string;
-    stderr?: string;
-    error?: string;
-  }>;
-}
-
 export type WorkspaceRepoVerification = WorkspaceVerificationReport['repos'][number] & {
   freshness: 'fresh' | 'stale' | 'unknown';
   freshnessReason?: 'commits' | 'files' | 'undone' | 'head';
@@ -890,13 +451,6 @@ export interface FinishRepoReport {
   wouldPush?: boolean;
 }
 
-export interface VerificationOverrideRecord {
-  at: string;
-  operation: 'finish';
-  reason: string;
-  blockers: string[];
-}
-
 export interface FinishReport {
   policy: ProgressionDecision;
   blocked: boolean;
@@ -904,16 +458,6 @@ export interface FinishReport {
   override?: VerificationOverrideRecord;
   resumedFrom?: 'running' | 'partial';
   repos: FinishRepoReport[];
-  safeToCleanup: boolean;
-}
-
-/** Durable record of the latest finish run (GET /api/workspace/:id/finish/last). */
-export interface FinishRecord {
-  startedAt: string;
-  completedAt?: string;
-  status: 'running' | 'completed' | 'partial' | 'blocked';
-  repos: Array<Pick<FinishRepoReport, 'name' | 'committed' | 'commitHash' | 'pushed' | 'prUrl' | 'compareUrl' | 'skipped' | 'error'>>;
-  override?: VerificationOverrideRecord;
   safeToCleanup: boolean;
 }
 

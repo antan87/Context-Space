@@ -26,7 +26,6 @@ import type {
   Feature,
   ContextSpaceConfig,
   DomainPack,
-  ResolvedCategoryRules,
   OrchestrationDetection,
   Project,
   RepoInfo,
@@ -39,6 +38,7 @@ import type {
   SkillDiagnosticItem,
   SkillItem,
   CodexAgentItem,
+  WorkspaceCategoryRules,
   WorkspaceSkillsConfig,
   WorkspaceSkillsState,
   WorkspaceMode,
@@ -139,7 +139,7 @@ export function useDomainPacks() {
 export function useWorkspaceDomainRules(wsId: string) {
   return useQuery({
     queryKey: ['workspace-domain-packs', wsId],
-    queryFn: ({ signal }) => apiFetch<ResolvedCategoryRules>(`/api/workspace/${encodeURIComponent(wsId)}/domain-packs`, { signal }),
+    queryFn: ({ signal }) => apiFetch<WorkspaceCategoryRules>(`/api/workspace/${encodeURIComponent(wsId)}/domain-packs`, { signal }),
     retry: false,
   });
 }
