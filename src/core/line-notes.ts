@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { z } from 'zod';
+import type { LineNote } from '../shared/board.js';
 import { acquireLock } from '../utils/locks.js';
 import { assertNoLinkedPathComponents, atomicWriteFile } from '../utils/fs-safety.js';
 import { assertWorkspaceActive } from './archive-guard.js';
@@ -17,8 +18,8 @@ const schema = z.object({
   text: z.string().min(1).max(500), tag: z.enum(['question', 'risk', 'todo']),
   harness: z.string().min(1).max(40), createdAt: z.iso.datetime(), doneAt: z.iso.datetime().optional(),
   anchor: z.string().max(4096), anchorCut: z.boolean(),
-}).refine(n => n.endLine >= n.line);
-export type LineNote = z.infer<typeof schema>;
+}).refine(n => n.endLine >= n.line) satisfies z.ZodType<LineNote>;
+export type { LineNote };
 export type NewLineNote = Omit<LineNote, 'id' | 'createdAt' | 'doneAt'>;
 const storeSchema = z.object({ version: z.literal(1), notes: z.array(schema).max(LINE_NOTES_CAP) });
 const fileOf = (root: string) => path.join(root, '.contextspace/line-notes.json');

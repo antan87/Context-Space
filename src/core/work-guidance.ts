@@ -3,6 +3,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import type { WorkDocument, WorkGuidance } from '../shared/documents.js';
 import { acquireLock, createMutationQueue } from '../utils/locks.js';
 import { loadConfig } from './config.js';
 import { loadFeatureConfig, listWorkspaces } from './workspace.js';
@@ -38,7 +39,7 @@ const documentSchema = metadataSchema.extend({
   id: z.string().uuid(), filename: z.string().regex(/^contextspace-document-[a-f0-9-]+\.md$/).optional(),
   url: z.string().url().refine((url) => ['http:', 'https:'].includes(new URL(url).protocol)).optional(),
   createdAt: z.string(), updatedAt: z.string(),
-}).refine((doc) => Boolean(doc.filename) !== Boolean(doc.url), 'A source must have exactly one stored document or link.');
+}).refine((doc) => Boolean(doc.filename) !== Boolean(doc.url), 'A source must have exactly one stored document or link.') satisfies z.ZodType<WorkDocument>;
 const assignmentSchema = z.object({
   stage: z.enum(workStages).default('investigate'),
   objective: z.string().trim().max(4000).default(''),
@@ -51,9 +52,8 @@ const guidanceSchema = z.object({
   workType: z.enum(workTypes), size: z.enum(workSizes),
   assignment: assignmentSchema,
   documents: z.array(documentSchema).max(100),
-});
-export type WorkDocument = z.infer<typeof documentSchema>;
-export type WorkGuidance = z.infer<typeof guidanceSchema>;
+}) satisfies z.ZodType<WorkGuidance>;
+export type { WorkDocument, WorkGuidance };
 export const guidanceUpdateSchema = guidanceSchema.pick({ revision: true, workType: true, size: true, assignment: true });
 export const documentInputSchema = metadataSchema.extend({
   // Text is saved intact. Links are references, never automatically fetched.

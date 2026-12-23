@@ -16,6 +16,7 @@
 import { randomUUID } from 'node:crypto';
 import { PLAN_FILE, PlanFileError, parsePlanFile, planItems, workableSteps, type PlanFile, type PlanStep } from './plan-file.js';
 import { planViewOf, type PlanFileAppChange } from './plan-file-app.js';
+import type { PlanFileView } from '../shared/plan.js';
 import type { PlanFileChange, PlanItemKind, PlanNow } from './plan-file-store.js';
 import { readAppDb, writeAppDb } from './workspace-db-app.js';
 import { publishExports } from './workspace-db-exports.js';
@@ -159,7 +160,7 @@ function withRevs<T extends { key: string }>(item: T, revs: Map<string, number>)
 }
 
 /** Everything the Plan tab shows, from the database: the shape of `planFileForApp`, plus ids, revs and the poll token. */
-export function readPlanView(view: WorkspaceDb) {
+export function readPlanView(view: WorkspaceDb): PlanFileView {
   const read = readPlanDb(view);
   const base = planViewOf({ text: read.text, plan: read.plan, source: 'file' }, checksOf(view, read.plan), planChangesOf(view, 15), nowOf(view, read.plan));
   return {

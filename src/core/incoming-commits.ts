@@ -18,8 +18,8 @@ import { getWorkspaceRepoPaths } from '../utils/multi-git.js';
 import { buildCommitUrl, extractRemoteHost, forgeKind, formatRemoteRepo, parseRemoteUrl, resolvePreferredRemoteUrl, type ForgeKind, type ParsedRemote } from '../utils/pr.js';
 import { DETAILED_COMMIT_FORMAT, parseDetailedCommitLog } from './commit-log-format.js';
 import { clearBranchPullRequestCache } from './merge-detection.js';
-import type { IncomingHost, IncomingState } from '../shared/plan.js';
-export type { IncomingHost, IncomingState } from '../shared/plan.js';
+import type { IncomingCommit, IncomingCommitsReport, IncomingHost, IncomingRepo, IncomingState } from '../shared/plan.js';
+export type { IncomingCommit, IncomingCommitsReport, IncomingHost, IncomingRepo, IncomingState } from '../shared/plan.js';
 
 export const INCOMING_COMMITS_LIMIT = 50;
 export const STALE_FETCH_MS = 5 * 60_000;
@@ -32,38 +32,6 @@ const FORCE_KILL_DELAY_MS = 500;
 const HARD_DEADLINE_DELAY_MS = 2_000;
 const REPO_STATE_TTL_MS = 24 * 60 * 60_000;
 const MAX_REPO_STATES = 200;
-
-export interface IncomingCommit {
-  sha: string;
-  author: string;
-  subject: string;
-  at: string;
-  firstBodyLine?: string;
-  fileCount?: number;
-  incoming: true;
-  webUrl?: string;
-}
-
-export interface IncomingRepo {
-  repo: string;
-  remote: string | null;
-  ref?: string | null;
-  remoteRepo?: string | null;
-  branch: string | null;
-  host: IncomingHost | null;
-  lastFetchAt: string | null;
-  fetching: boolean;
-  state: IncomingState;
-  message: string | null;
-  behind: number;
-  commits: IncomingCommit[];
-  more: number;
-}
-
-export interface IncomingCommitsReport {
-  at: string;
-  repos: IncomingRepo[];
-}
 
 export type IncomingClock = Date | (() => Date | number);
 
@@ -258,7 +226,6 @@ export function classifyGitFetchError(
 function isMissingRemoteRefError(stderr: string): boolean {
   return /couldn't find remote ref\b/i.test(stderr);
 }
-
 
 async function runReadGit(
   cwd: string,

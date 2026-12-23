@@ -35,6 +35,7 @@ import { Textarea } from '../components/ui/textarea.js';
 import { HandoffStream, type WorkroomTool } from '../features/workrooms/HandoffStream.js';
 import { apiFetch, ApiError } from '../lib/api/client.js';
 import { safeCopyToClipboard } from '../lib/clipboard.js';
+import type { WorkroomPreview } from '../../../src/shared/workrooms.js';
 import {
   BRAND_NAME,
   LEGACY_BRAND_NAME,
@@ -59,15 +60,6 @@ import type {
 interface WorkroomsPageProps {
   workspaces: Feature[];
   showToast: (message: string, type?: 'success' | 'error' | 'info', duration?: number) => void;
-}
-
-interface Preview {
-  workspaceId: string;
-  bundle: WorkroomSnapshot['bundle'];
-  bundleDigest: string;
-  bundleWarnings: string[];
-  documents: Record<WorkroomDocumentName, string>;
-  warnings: Record<WorkroomDocumentName, string[]>;
 }
 
 interface ResourceReview {
@@ -156,7 +148,7 @@ export function WorkroomsPage({ workspaces, showToast }: WorkroomsPageProps) {
   const [interfaces, setInterfaces] = useState<NetworkInterface[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [workspaceId, setWorkspaceId] = useState('');
-  const [preview, setPreview] = useState<Preview | null>(null);
+  const [preview, setPreview] = useState<WorkroomPreview | null>(null);
   const [sharedDocuments, setSharedDocuments] = useState<Record<WorkroomDocumentName, string>>({ plan: '', decisions: '', handoff: '' });
   const [includedDocuments, setIncludedDocuments] = useState<Record<WorkroomDocumentName, boolean>>({ plan: false, decisions: false, handoff: false });
   const [contextConfirmed, setContextConfirmed] = useState(false);
@@ -252,7 +244,7 @@ export function WorkroomsPage({ workspaces, showToast }: WorkroomsPageProps) {
       setPreview(null);
       return;
     }
-    void apiFetch<{ preview: Preview }>(`/api/workrooms/preview/${encodeURIComponent(workspaceId)}`)
+    void apiFetch<{ preview: WorkroomPreview }>(`/api/workrooms/preview/${encodeURIComponent(workspaceId)}`)
       .then(({ preview: next }) => {
         setPreview(next);
         setSharedDocuments(next.documents);
@@ -757,7 +749,7 @@ export function WorkroomsPage({ workspaces, showToast }: WorkroomsPageProps) {
               const review = downloaded[resource.digest];
               const compatibility = [
                 resource.compatibility?.platforms?.length ? `platforms: ${resource.compatibility.platforms.join(', ')}` : undefined,
-                resource.compatibility?.contextspace ? `${BRAND_NAME} ${resource.compatibility.contextspace}` : resource.compatibility?.nexusflow ? `${LEGACY_BRAND_NAME} ${resource.compatibility.nexusflow}` : undefined,
+                resource.compatibility?.nexusflow ? `${LEGACY_BRAND_NAME} ${resource.compatibility.nexusflow}` : undefined,
               ].filter(Boolean).join(' · ');
               return <Card key={resource.digest} className={resource.quarantinedAt ? 'opacity-60' : ''}><CardContent className="space-y-3 p-4"><div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between"><div><div className="flex items-center gap-2"><Badge variant="secondary">{resource.kind}</Badge><span className="text-sm font-semibold">{resource.id}@{resource.version}</span>{resource.quarantinedAt && <Badge variant="error">Quarantined</Badge>}</div><p className="mt-1 font-mono text-[10px] text-muted-foreground">SHA-256 {resource.digest}</p>{compatibility && <p className="mt-1 text-[10px] text-muted-foreground">Compatibility · {compatibility}</p>}</div>{!resource.quarantinedAt ? <div className="flex flex-wrap gap-2">{review ? <Button onClick={() => applyResource(resource.digest)} disabled={busy !== null}><PackageCheck /> Approve exact digest &amp; apply</Button> : <Button variant="outline" onClick={() => downloadResource(resource.digest)} disabled={busy !== null}><Download /> Download for review</Button>}{isHost && <Button variant="ghost" onClick={() => quarantineResource(resource.digest)} disabled={busy !== null}>Quarantine</Button>}</div> : isHost && <Button variant="destructive-outline" onClick={() => purgeResource(resource.digest)} disabled={busy !== null}>{busy === `purge-${resource.digest}` ? <Spinner /> : <Trash2 />} Purge permanently</Button>}</div>{review && <div className="space-y-3 rounded border border-border bg-muted/30 p-3"><div><p className="text-xs font-semibold">Exact package review · {review.action === 'update' ? 'updates an existing local resource' : 'creates a new local resource'}</p><p className="text-[10px] text-muted-foreground">Applying installs the incoming definition shown below and is bound to SHA-256 {resource.digest}.</p></div>{review.existingDefinition && <details><summary className="cursor-pointer text-xs font-semibold">Current local definition</summary><pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded bg-background p-2 text-[10px]">{review.existingDefinition}</pre></details>}<details open><summary className="cursor-pointer text-xs font-semibold">Incoming applied definition</summary><pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded bg-background p-2 text-[10px]">{review.incomingDefinition}</pre></details><div className="space-y-2">{review.files.map((file) => <details key={file.path}><summary className="cursor-pointer font-mono text-[10px]">{file.path} · {file.bytes.toLocaleString()} bytes · {file.encoding}{file.executable ? ' · executable' : ''}</summary><pre className="mt-1 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded bg-background p-2 text-[10px]">{file.content}</pre></details>)}</div></div>}</CardContent></Card>;
             })}

@@ -7,6 +7,7 @@ import { readWorkspaceFile } from '../core/storage.js';
 import { PRIMARY_HANDOFF_FILE } from '../utils/constants.js';
 import { PLAN_FILE } from '../core/plan-file.js';
 import { loadFeatureConfig, resolveRepoInfos } from '../core/workspace.js';
+import type { WorkroomPreview } from '../shared/workrooms.js';
 import type { Feature } from '../types.js';
 import { resolveFeatureRepoPath } from '../utils/feature.js';
 import { slugify } from '../utils/slug.js';
@@ -124,13 +125,8 @@ export function scanPortableContextWarnings(content: string): string[] {
   return warnings;
 }
 
-export interface PortableWorkroomPreview {
-  readonly workspaceId: string;
+export interface PortableWorkroomPreview extends WorkroomPreview {
   readonly bundle: PortableFeatureBundleV1;
-  readonly bundleDigest: string;
-  readonly bundleWarnings: string[];
-  readonly documents: Record<WorkroomDocumentName, string>;
-  readonly warnings: Record<WorkroomDocumentName, string[]>;
 }
 
 export async function buildPortableWorkroomPreview(workspacePath: string): Promise<PortableWorkroomPreview> {

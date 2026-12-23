@@ -3,14 +3,9 @@
  * be dropped once the file moves on. These are the same fields the workspace
  * code panel compares to decide when to refetch.
  */
-export interface VersionedFile {
-  file: string;
-  type?: string;
-  additions?: number;
-  deletions?: number;
-  size?: number;
-  mtimeMs?: number;
-}
+import type { ChangedFile } from '../../../../../src/shared/commits.js';
+
+export type VersionedFile = Pick<ChangedFile, 'file'> & Partial<Pick<ChangedFile, 'type' | 'additions' | 'deletions' | 'size' | 'mtimeMs'>>;
 
 export interface VersionedRepo {
   repoName: string;

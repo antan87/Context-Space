@@ -254,3 +254,30 @@ export interface FinishReport {
   /** True when, after finishing, every editable repo is clean and pushed. */
   safeToCleanup: boolean;
 }
+
+/** What archiving a workspace will do, or did, as the archive dialog reads it. */
+/** Mirrors ArchiveReport in src/workspaces/archive.ts (the fields this dialog shows). */
+export interface ArchivePreview {
+  workspaceId: string;
+  alreadyArchived: boolean;
+  ready: boolean;
+  blockers: string[];
+  repos: Array<{
+    name: string;
+    action: 'remove-worktree' | 'already-removed' | 'untouched' | 'blocked';
+    reason: string;
+    branchState: string;
+    headSha: string | null;
+  }>;
+  kept: string[];
+  notes: string[];
+  errors: string[];
+  archived: boolean;
+  branches: Array<{
+    repo: string;
+    branch: string;
+    local: 'delete' | 'keep' | 'absent';
+    remote: 'delete' | 'keep' | 'absent' | 'not-requested' | 'not-checked';
+    reason: string;
+  }>;
+}

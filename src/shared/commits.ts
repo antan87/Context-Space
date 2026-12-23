@@ -78,3 +78,15 @@ export interface CommitFileDiff {
   contentOmitted?: OmittedReason;
   diffOmitted?: true;
 }
+
+/** One changed file of a repository, as Git lists it. */
+export interface ChangedFile {
+  file: string;
+  type: string;
+  rawStatus: string;
+  additions: number;
+  deletions: number;
+  /** Size and mtime of a changed file on disk, so a viewer can tell when its diff changed. */
+  size?: number;
+  mtimeMs?: number;
+}
