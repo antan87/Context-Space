@@ -273,6 +273,40 @@ test('quick switch lists Recent first, returns there on Enter, and searches all 
   await expect(page).toHaveURL(/#\/workspaces\/delta\/board$/);
 });
 
+test('a Board that gets its data after you went elsewhere does not take you back', async ({ page }) => {
+  await openAlphaArea(page);
+  await openAllWork(page);
+  await row(page, 'alpha').click();
+  await expect(area(page)).toBeVisible();
+  await openAllWork(page);
+  await dock(page).getByRole('button', { name: 'Resume chat for Billing assistant' }).press('Enter');
+  await openAllWork(page);
+  const backToArea = (await row(page, 'alpha').getAttribute('href'))!;
+  expect(backToArea).toContain('?');
+
+  // Open Alpha afresh at that Area, with its plan still on the way, and leave for a page whose code is on its way too.
+  let sendPlan!: () => void;
+  const planAsked = new Promise<void>((resolve) => { sendPlan = resolve; });
+  await page.route('**/api/workspace/alpha/plan', async (route) => { await planAsked; await route.fallback(); });
+  let sendPage!: () => void;
+  const pageAsked = new Promise<void>((resolve) => { sendPage = resolve; });
+  await page.route(/\/SettingsPage[^/]*\.(js|tsx)/, async (route) => { await pageAsked; await route.fallback(); });
+  await page.goto('about:blank');
+  await page.goto('/' + backToArea);
+  await expect(page.getByRole('region', { name: 'Board', exact: true })).toBeVisible();
+  await page.keyboard.press('Control+k');
+  await dialog(page).getByRole('combobox').fill('Make this space yours');
+  await dialog(page).getByRole('combobox').press('Enter');
+  await expect(page).toHaveURL(/#\/settings$/);
+
+  sendPlan();
+  await expect(area(page)).toBeVisible();
+  await expect(page).toHaveURL(/#\/settings$/);
+  sendPage();
+  await expect(area(page)).toBeHidden();
+  await expect(page).toHaveURL(/#\/settings$/);
+});
+
 test('the full sidebar shows one status per workspace and sorts the remaining cards by visits', async ({ page }) => {
   await page.route('**/api/terminals/running', (route) => route.fulfill({ json: {
     sessions: ['alpha', 'beta'].map((workspace) => ({
