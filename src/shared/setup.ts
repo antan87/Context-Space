@@ -126,3 +126,76 @@ export interface WorkspaceBackupStatus {
   /** The summary plus the commands that fix it, for places that print text. Null when nothing is at risk. */
   message: string | null;
 }
+
+/**
+ * Checks the two folders a first run asks for. The schema only proves a path
+ * is absolute; this proves it is usable, so setup can explain a bad path
+ * before saving instead of failing later when a workspace is created.
+ */
+export type FolderStatus = 'ok' | 'missing' | 'not-directory' | 'not-readable' | 'not-writable' | 'invalid';
+
+export interface FolderCheck {
+  /** Absolute, `~`-expanded path that would be saved. */
+  path: string;
+  status: FolderStatus;
+  message: string;
+  /** A missing folder whose nearest existing parent is writable. */
+  canCreate?: boolean;
+  /** Git repositories found in the code folder (code folder only). */
+  repoCount?: number;
+}
+
+export interface ConfigPathsReport {
+  ok: boolean;
+  devDir?: FolderCheck;
+  workspacesDir?: FolderCheck;
+}
+
+/** Shared factual inventory for the local guide and support-report exclusions. */
+export interface DataClass {
+  id: string;
+  title: string;
+  owner: string;
+  storage: string;
+  network: string;
+  retention: string;
+  controls: string;
+  recovery: string;
+}
+
+export interface ResourcePreviewItem {
+  kind: 'skill' | 'agent';
+  id: string;
+  title: string;
+  description: string;
+  /** Workspace-relative files this resource adds. */
+  files: string[];
+  /** Why a selected skill adds no files when its package is skipped. */
+  skippedMessage?: string;
+}
+
+export interface QuarantineEntry {
+  id: string;
+  harness: string;
+  label: string;
+  /** Skills folder the skill came from, which the restore must stay inside. */
+  root: string;
+  /** Where the skill folder was before it was quarantined. */
+  originalPath: string;
+  quarantinedAt: string;
+  /** Folder that holds the moved skill and its manifest. */
+  entryDir: string;
+}
+
+export interface WorkflowTemplate {
+  id: string;
+  name: string;
+  description: string;
+  content: string;
+  custom: boolean;
+}
+
+export interface TerminalInfo { id: string; workspace: string; target: string; label: string; cwd: string; sessionId?: string; startedAt: string; state: 'running' | 'exited'; exitCode?: number; exitedAt?: string }
+
+/** A running terminal as the app-wide list shows it: where it is, whether a window shows it, when it last printed and, with no window, when it stops. */
+export interface RunningTerminal extends TerminalInfo { attached: boolean; lastOutputAt?: string; stopsAt?: string }

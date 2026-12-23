@@ -509,16 +509,13 @@ export function CodeSection(props: CodeSectionProps) {
       ? (openCommitItem.ref ?? incomingRepo?.ref ?? incomingRepo?.branch ?? undefined)
       // A branch is claimed only with evidence: the list put this commit under it (so `branch` is set on the item).
       // A commit under "Other commits" has none, and the repository's current branch must not stand in for it.
-      : (openCommitItem?.branch !== undefined
-        ? openCommitItem.branch
-        : commitDetail.data?.branch);
+      : openCommitItem?.branch;
     const pr = openCommitItem?.pr
-      ?? commitDetail.data?.pr
       ?? (openCommitItem?.prNumber !== undefined
         ? recentRepo?.pullRequests?.find((candidate) => candidate.number === openCommitItem.prNumber) ?? null
         : null);
     return branch !== undefined || pr !== null ? { branch, pr } : null;
-  }, [commitDetail.data, commits.commit, incomingReport?.repos, openCommitItem, recent?.commits]);
+  }, [commits.commit, incomingReport?.repos, openCommitItem, recent?.commits]);
   const currentCommitIndex = useMemo(
     () => (commits.commit ? allListCommits.findIndex((entry) => sameCommit(entry, commits.commit)) : -1),
     [allListCommits, commits.commit],

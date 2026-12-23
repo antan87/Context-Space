@@ -18,6 +18,8 @@ import { getWorkspaceRepoPaths } from '../utils/multi-git.js';
 import { buildCommitUrl, extractRemoteHost, forgeKind, formatRemoteRepo, parseRemoteUrl, resolvePreferredRemoteUrl, type ForgeKind, type ParsedRemote } from '../utils/pr.js';
 import { DETAILED_COMMIT_FORMAT, parseDetailedCommitLog } from './commit-log-format.js';
 import { clearBranchPullRequestCache } from './merge-detection.js';
+import type { IncomingHost, IncomingState } from '../shared/plan.js';
+export type { IncomingHost, IncomingState } from '../shared/plan.js';
 
 export const INCOMING_COMMITS_LIMIT = 50;
 export const STALE_FETCH_MS = 5 * 60_000;
@@ -30,21 +32,6 @@ const FORCE_KILL_DELAY_MS = 500;
 const HARD_DEADLINE_DELAY_MS = 2_000;
 const REPO_STATE_TTL_MS = 24 * 60 * 60_000;
 const MAX_REPO_STATES = 200;
-
-export type IncomingState =
-  | 'ok'
-  | 'checking'
-  | 'sign-in'
-  | 'offline'
-  | 'busy'
-  | 'no-remote'
-  | 'no-upstream'
-  | 'error';
-
-export interface IncomingHost {
-  kind: ForgeKind;
-  name: string;
-}
 
 export interface IncomingCommit {
   sha: string;

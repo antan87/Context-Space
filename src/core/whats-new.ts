@@ -43,6 +43,12 @@ import { readLineNotes, type LineNote } from './line-notes.js';
 import { listCommitNotes, queryCommitNotes } from './commit-notes.js';
 import { readQuestions, type QuestionAnswer } from './questions.js';
 import { loadFeatureConfig } from './workspace.js';
+import type {
+  NewsCommit, NewsDocument, NewsIncomingGroup, NewsKnowledge, NewsPullRequest, NewsRepo, NewsSection,
+} from '../shared/plan.js';
+export type {
+  NewsCommit, NewsDocument, NewsIncomingGroup, NewsKnowledge, NewsPullRequest, NewsRepo, NewsSection,
+} from '../shared/plan.js';
 
 export { DETAILED_COMMIT_FORMAT, parseDetailedCommitLog, type ParsedDetailedCommit };
 
@@ -94,85 +100,7 @@ export class NewsChangedError extends Error {
 
 export type NewsPlanChange = PlanFileChange;
 
-export interface NewsDocument {
-  name: string;
-  kind: 'html' | 'markdown' | 'text' | 'pdf' | 'image' | 'download';
-  /** `added` when the reader's record does not list it; `changed` when it does or when that cannot be told. */
-  change: 'added' | 'changed';
-  at: string;
-}
-
-export interface NewsKnowledge {
-  id: string;
-  title: string;
-  date: string | null;
-  type: KnowledgeEntryType | null;
-}
-
 export type { PullRequestState };
-
-export interface NewsPullRequest {
-  number: number;
-  title: string;
-  state: PullRequestState;
-  url: string;
-}
-
-export interface NewsCommit {
-  sha: string;
-  author: string;
-  subject: string;
-  at: string;
-  firstBodyLine?: string;
-  /** Ids of the plan items the commit names with `Plan-Step:` trailers. */
-  steps?: string[];
-  fileCount?: number;
-  pushed?: boolean;
-  prNumber?: number;
-  onBase?: true;
-}
-
-/** One repository's commits, or why they could not be read. */
-export interface NewsRepo {
-  repo: string;
-  /** `owner/repo` from the repository's remote URL, when parsed (only set by `recentCommits`). */
-  remoteRepo?: string | null;
-  /** Exact count off the base and outside all remote refs. Null when the base cannot be resolved. */
-  unpushedBranchCommits?: number | null;
-  /** Current branch name, or `null` when detached (only set by `recentCommits`). */
-  branch?: string | null;
-  /** Distinct target/base branch when known and different from {@link branch} (only set by `recentCommits`). */
-  base?: string | null;
-  /** Pull requests whose head branch matches {@link branch} (only set by `recentCommits` when non-empty). */
-  pullRequests?: NewsPullRequest[];
-  /** True when `gh` PR lookup exceeded the bounded wait and continues resolving asynchronously. */
-  prsPending?: true;
-  /** True when the last `gh` PR refresh failed and the PRs shown are the last good ones. */
-  prsStale?: true;
-  /** Full SHA of each commit that is not in HEAD yet (already fetched) but lies in an open PR's range, to that PR's number. */
-  incomingPrs?: Record<string, number>;
-  /** Newest first. */
-  commits: NewsCommit[];
-  /** How many more there are than listed; with `moreAtLeast`, at least that many. */
-  more: number;
-  moreAtLeast?: true;
-  /** One line saying why the repository could not be read. */
-  problem?: string;
-}
-
-export interface NewsSection<T> {
-  items: T[];
-  /** How many more there are than listed. */
-  more: number;
-}
-
-export interface NewsIncomingGroup {
-  author: string;
-  count: number;
-  newestSha: string;
-  newestAt: string;
-  subject: string;
-}
 
 export interface NewsIncomingRepo {
   repo: string;

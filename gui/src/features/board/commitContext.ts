@@ -1,55 +1,12 @@
-import type { NewsPullRequest } from '../plan/whatsNew.js';
 import type { PlanFileStep, PlanFileView } from '../plan/planFile.js';
-import type { RawAstSymbol } from '../changes/utils/changesetSymbolIndex.js';
 import { parseCommitNodeId } from './boardActions.js';
 import { cleanCardPath, type BoardCard, type BoardView } from './boardData.js';
 import { fileTitle } from './boardDock.js';
 import { fileTypeOf } from './boardLayout.js';
-
-export type ForgeKind = 'github' | 'gitlab' | 'azure' | 'bitbucket' | 'unknown';
-export type CommitFileStatus = 'added' | 'modified' | 'deleted' | 'renamed' | 'copied' | 'other';
-
-export interface CommitDetailFile {
-  path: string;
-  oldPath?: string;
-  status: CommitFileStatus;
-  additions: number | null;
-  deletions: number | null;
-}
-
-export interface CommitDetail {
-  repo: string;
-  sha: string;
-  shortSha: string;
-  author: string;
-  at: string;
-  subject: string;
-  body: string;
-  parents: string[];
-  files: CommitDetailFile[];
-  moreFiles: number;
-  additions: number;
-  deletions: number;
-  pushed: boolean;
-  forge: ForgeKind | null;
-  webUrl: string | null;
-  branch?: string | null;
-  pr?: NewsPullRequest | null;
-}
-
-export interface CommitFileDiff {
-  repo: string;
-  repoPath?: string;
-  sha: string;
-  file: string;
-  oldFile?: string;
-  diff: string;
-  fileContent: string;
-  originalContent: string;
-  symbols: RawAstSymbol[];
-  contentOmitted?: 'binary' | 'too-large';
-  diffOmitted?: boolean;
-}
+import type { ForgeKind } from '../../../../src/shared/commits.js';
+export type {
+  CommitDetail, CommitDetailFile, CommitFileDiff, CommitFileStatus, ForgeKind,
+} from '../../../../src/shared/commits.js';
 
 export interface CommitStepLink {
   key: string;

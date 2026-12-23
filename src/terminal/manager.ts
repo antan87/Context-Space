@@ -3,13 +3,12 @@ import { execFileSync } from 'node:child_process';
 import type { IPty } from 'node-pty';
 import type { LaunchSpec } from './targets.js';
 import { nodePtyInstalled, preparePtyHelper } from './native.js';
+import type { RunningTerminal, TerminalInfo } from '../shared/setup.js';
+export type { RunningTerminal, TerminalInfo } from '../shared/setup.js';
 
 export type PtyProcess = Pick<IPty, 'pid' | 'write' | 'resize' | 'pause' | 'resume' | 'kill' | 'onData' | 'onExit'>;
 export type PtyFactory = (launch: LaunchSpec, cwd: string, cols: number, rows: number) => Promise<PtyProcess>;
 export interface TerminalClient { send(data: string): void; close(): void }
-export interface TerminalInfo { id: string; workspace: string; target: string; label: string; cwd: string; sessionId?: string; startedAt: string; state: 'running' | 'exited'; exitCode?: number; exitedAt?: string }
-/** A running terminal as the app-wide list shows it: where it is, whether a window shows it, when it last printed and, with no window, when it stops. */
-export interface RunningTerminal extends TerminalInfo { attached: boolean; lastOutputAt?: string; stopsAt?: string }
 interface Session extends TerminalInfo {
   owner: string; launchId: string; pty: PtyProcess; chunks: string[]; length: number; truncated: boolean; typed: boolean;
   client?: TerminalClient; unacked: number; paused: boolean; timer?: NodeJS.Timeout; stall?: NodeJS.Timeout;

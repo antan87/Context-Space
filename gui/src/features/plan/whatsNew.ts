@@ -10,57 +10,14 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tansta
 import { ApiError, apiFetch } from '../../lib/api/client.js';
 import { changeLine, type PlanFileChange } from './planFile.js';
 import { whenText } from './planView.js';
-
-export interface NewsSection<T> { items: T[]; more: number }
-
-export interface NewsDocument { name: string; kind: string; change: 'added' | 'changed'; at: string }
-export interface NewsKnowledge { id: string; title: string; date: string | null; type: string | null }
-export type PullRequestState = 'OPEN' | 'MERGED' | 'CLOSED';
-
-export interface NewsPullRequest {
-  number: number;
-  title: string;
-  state: PullRequestState;
-  url: string;
-}
-
-export interface NewsCommit {
-  sha: string;
-  author: string;
-  subject: string;
-  at: string;
-  firstBodyLine?: string;
-  /** Ids of the plan items the commit names with `Plan-Step:` trailers. */
-  steps?: string[];
-  fileCount?: number;
-  pushed?: boolean;
-  prNumber?: number;
-  onBase?: true;
-}
-export interface NewsRepo {
-  repo: string;
-  remoteRepo?: string | null;
-  unpushedBranchCommits?: number | null;
-  branch?: string | null;
-  base?: string | null;
-  pullRequests?: NewsPullRequest[];
-  prsPending?: true;
-  /** The last PR refresh failed; the PRs shown are the last good ones. */
-  prsStale?: true;
-  /** Full SHA of each fetched commit not yet in HEAD that lies in an open PR's range, to that PR's number. */
-  incomingPrs?: Record<string, number>;
-  commits: NewsCommit[];
-  more: number;
-  moreAtLeast?: true;
-  problem?: string;
-}
-
-export type IncomingState = 'ok' | 'checking' | 'sign-in' | 'offline' | 'busy' | 'no-remote' | 'no-upstream' | 'error';
-
-export interface IncomingHost {
-  kind: 'github' | 'gitlab' | 'bitbucket' | 'azure' | 'local' | 'other';
-  name: string;
-}
+import type {
+  IncomingHost, IncomingState, NewsDocument, NewsIncomingGroup as NewsIncomingGroupView, NewsKnowledge, NewsRepo,
+  NewsSection,
+} from '../../../../src/shared/plan.js';
+export type {
+  IncomingHost, IncomingState, NewsCommit, NewsDocument, NewsIncomingGroup as NewsIncomingGroupView, NewsKnowledge,
+  NewsPullRequest, NewsRepo, NewsSection, PullRequestState,
+} from '../../../../src/shared/plan.js';
 
 export interface IncomingCommitView {
   sha: string;
@@ -93,14 +50,6 @@ export interface IncomingRepoView {
 export interface IncomingCommitsReport {
   at: string;
   repos: IncomingRepoView[];
-}
-
-export interface NewsIncomingGroupView {
-  author: string;
-  count: number;
-  newestSha: string;
-  newestAt: string;
-  subject: string;
 }
 
 export interface NewsIncomingRepoView {

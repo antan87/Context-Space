@@ -253,12 +253,6 @@ export function useRepos() {
   });
 }
 
-/** Local and origin branches of a repository (mirrors utils/git.ts). */
-export interface RepoBranches {
-  local: string[];
-  remote: string[];
-}
-
 /** Branches of one repo, for existing-branch suggestions. Lazy via `enabled`. */
 export function useRepoBranches(repoPath: string, enabled: boolean) {
   return useQuery({
@@ -424,14 +418,6 @@ export function useWorkspaceRecentSessions(workspaceId: string, enabled: boolean
 
 // ─── Workflow strategy templates ──────────────────────────────────────────────
 
-export interface WorkflowTemplate {
-  id: string;
-  name: string;
-  description: string;
-  content: string;
-  custom: boolean;
-}
-
 export function useWorkflowTemplates() {
   return useQuery({
     queryKey: ['workflow-templates'],
@@ -508,6 +494,10 @@ export function useOrchestratorAction(wsId: string) {
 // ─── Skills & Categories ──────────────────────────────────────────────────
 
 export type { SkillCategory, SkillItem, CodexAgentItem, WorkspaceSkillsConfig, WorkspaceSkillsState } from '../../types.js';
+import type { RepoBranches } from '../../../../src/shared/commits.js';
+import type { QuarantineEntry as QuarantineEntryItem, WorkflowTemplate } from '../../../../src/shared/setup.js';
+export type { RepoBranches } from '../../../../src/shared/commits.js';
+export type { QuarantineEntry as QuarantineEntryItem, WorkflowTemplate } from '../../../../src/shared/setup.js';
 
 export function useSkillCategories() {
   return useQuery({
@@ -578,15 +568,6 @@ export function useSaveSkill() {
       queryClient.invalidateQueries({ queryKey: ['workspace-skills'] });
     },
   });
-}
-
-export interface QuarantineEntryItem {
-  id: string;
-  harness: string;
-  label: string;
-  root: string;
-  originalPath: string;
-  quarantinedAt: string;
 }
 
 export function useQuarantinedHarnessSkills() {

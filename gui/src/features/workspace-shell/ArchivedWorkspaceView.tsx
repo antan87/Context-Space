@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import { Archive } from 'lucide-react';
 import { Button } from '../../components/ui/button.js';
 import type { Feature } from '../../types.js';
+import type { ArchiveRecord } from '../../../../src/types.js';
 
 interface ArchivedNoticeProps {
   workspace: Feature;
@@ -38,8 +39,6 @@ const STATE_LABEL: Record<string, string> = {
   parked: 'Parked (pushed, not merged)',
   reference: 'Reference, never edited here',
 };
-
-type ArchiveRecord = NonNullable<Feature['archive']>;
 
 function RecordTable({ record, caption }: { record: ArchiveRecord; caption: string }) {
   if (record.repos.length === 0) return <p className="mt-3 text-xs text-muted-foreground">No repository record was kept for this archive.</p>;

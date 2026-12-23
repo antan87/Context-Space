@@ -18,6 +18,8 @@ import {
 } from './artifact-authors.js';
 import { acquireLock, createMutationQueue } from '../utils/locks.js';
 import { WorkspaceMovedError, readSwitch } from './workspace-db-switch.js';
+import type { DocumentConflictCode } from '../shared/documents.js';
+export type { DocumentConflictCode } from '../shared/documents.js';
 
 const textExtensions = new Set(['.md', '.markdown', '.mdx', '.txt', '.rst', '.adoc', '.csv', '.tsv', '.log', '.mmd']);
 /**
@@ -130,8 +132,6 @@ function refuseStoreFile(root: string, name: string): void {
 function sha256Hex(bytes: Uint8Array): string {
   return createHash('sha256').update(bytes).digest('hex');
 }
-
-export type DocumentConflictCode = 'CONFLICT' | 'ALREADY_EXISTS';
 
 export class DocumentConflictError extends Error {
   readonly code: DocumentConflictCode;

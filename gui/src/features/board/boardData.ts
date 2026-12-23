@@ -9,53 +9,17 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from '../../lib/api/client.js';
 import { recentRepositoryDocumentsKey } from '../documents/repositoryDocuments.js';
 import { isNoteConflict } from './noteConflict.js';
+import type { BoardFile, BoardLink, BoardNote, BoardPoint, WorkspaceFileEntry } from '../../../../src/shared/board.js';
+export type { BoardLink, BoardPoint, WorkspaceFileEntry } from '../../../../src/shared/board.js';
 
 /** The same limits as the backend, so a reply cannot make the board draw more than the board allows. */
 export const BOARD_DATA_LIMITS = { cards: 500, links: 1000, positions: 2000, title: 200, text: 4000, label: 200, path: 1000, coordinate: 1_000_000 } as const;
 
-interface CardBase {
-  /** A uuid. It is also the card's node id. */
-  id: string;
-  title: string;
-  pinned: boolean;
-  archived: boolean;
-  /** `user`, or the name of the AI tool. */
-  by: string;
-  at: string;
-  updatedBy: string;
-  updatedAt: string;
-  /** The board area (`checkpoint:<plan key>` or `plan:own`) the card belongs to. */
-  area?: string;
-  /** The key of the plan step (in PLAN.md) the card is about. */
-  step?: string;
-  /** The commit node id (`commit:<repo>:<sha>`) this note is attached to, keeping it off Areas. */
-  about?: string;
-  /** One line on why a person should look at the card, and when it was set. Not shown yet. */
-  look?: string;
-  lookAt?: string;
-  /** The card's revision, from a workspace moved to its database: an edit sends the one it started from. */
-  rev?: number;
-}
-export interface BoardNoteCard extends CardBase { kind: 'note'; body: string }
-export interface BoardFileCard extends CardBase {
-  kind: 'file';
-  /** A file in the workspace that the documents panel can open, relative to the workspace folder. */
-  path: string;
-  description: string;
-}
+/** The card's revision, from a workspace moved to its database: an edit sends the one it started from. */
+interface Revised { rev?: number }
+export type BoardNoteCard = BoardNote & Revised;
+export type BoardFileCard = BoardFile & Revised;
 export type BoardCard = BoardNoteCard | BoardFileCard;
-
-export interface BoardLink {
-  id: string;
-  /** Node ids: a card, or a checkpoint, document or commit of the board. */
-  from: string;
-  to: string;
-  label?: string;
-  by: string;
-  at: string;
-}
-
-export interface BoardPoint { x: number; y: number }
 
 export interface BoardView {
   revision: number;
@@ -209,12 +173,6 @@ export const workspaceFilesKey = (workspace: string | null) => ['workspace-files
 
 /** Refresh interval for the workspace file listing: once every few minutes when active, never on every 30 s Board poll. */
 export const WORKSPACE_FILES_REFETCH_MS = 3 * 60_000;
-
-export interface WorkspaceFileEntry {
-  path: string;
-  modifiedAt?: string;
-  size?: number;
-}
 
 export interface WorkspaceFilesListing {
   files: WorkspaceFileEntry[];

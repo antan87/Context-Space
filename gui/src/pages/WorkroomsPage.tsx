@@ -51,17 +51,14 @@ import type {
   WorkroomSnapshot,
   WorkroomStatus,
 } from '../types.js';
+import type {
+  LocalShareableResource as LocalResource, PausedWorkroom, QuarantinedWorkroom,
+  WorkroomNetworkInterface as NetworkInterface,
+} from '../../../src/shared/workrooms.js';
 
 interface WorkroomsPageProps {
   workspaces: Feature[];
   showToast: (message: string, type?: 'success' | 'error' | 'info', duration?: number) => void;
-}
-
-interface NetworkInterface {
-  name: string;
-  address: string;
-  family: 'IPv4' | 'IPv6';
-  internal: boolean;
 }
 
 interface Preview {
@@ -79,31 +76,6 @@ interface ResourceReview {
   incomingDefinition: string;
   existingDefinition?: string;
   files: Array<{ path: string; bytes: number; executable: boolean; encoding: 'utf8' | 'base64'; content: string }>;
-}
-
-interface LocalResource {
-  kind: 'skill' | 'agent' | 'workflow';
-  id: string;
-  name: string;
-  description: string;
-  custom: boolean;
-}
-
-interface PausedWorkroom {
-  roomId: string;
-  name: string;
-  workspaceId: string;
-  address: string;
-  port: number;
-  createdAt: string;
-}
-
-interface QuarantinedWorkroom {
-  roomId: string;
-  status: 'failed' | 'in-progress';
-  name?: string;
-  workspaceId?: string;
-  recordedAt?: string;
 }
 
 const documentLabels: Record<WorkroomDocumentName, string> = {

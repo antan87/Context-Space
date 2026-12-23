@@ -8,18 +8,8 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { apiFetch } from '../../lib/api/client.js';
 import { useChatAttention } from '../chat/useChatAttention.js';
 import type { PlanObservation } from '../plan/planFile.js';
-
-export interface WorkspaceNeeds {
-  workspaceId: string;
-  chatQuestion?: { message: string; timestamp: string; harness: string; options?: string[] };
-  /** `holdsUp` is the open work only; `detail` says why it is asked, with its suggested answers; `waiting`: the AI waits in the chat. */
-  questions: Array<PlanObservation & { id: string; title: string; holdsUp: string[]; detail?: string; askedBy?: string; at: string; waiting?: true }>;
-  proposals: Array<{ id: string; title: string; action: string; by: string; at: string }>;
-  failedChecks: Array<{ id: string; title: string; at?: string }>;
-  closedByAi: Array<{ id: string; title: string; action: string; by: string; at: string; note?: string }>;
-  current?: { id: string; title: string };
-  next?: { id: string; title: string; waitsFor: string[] };
-}
+import type { WorkspaceNeeds } from '../../../../src/shared/plan.js';
+export type { WorkspaceNeeds } from '../../../../src/shared/plan.js';
 
 /** One thing that waits for the developer, wherever it is. */
 export type NeedItem =

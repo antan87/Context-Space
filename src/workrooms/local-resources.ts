@@ -17,14 +17,8 @@ import {
   type WorkroomResourcePackageV1,
 } from './contracts.js';
 import { digestResourcePackage, makeResourceFile, parseResourceDefinition, validateResourcePackage } from './resource-package.js';
-
-export interface LocalShareableResource {
-  readonly kind: 'skill' | 'agent' | 'workflow';
-  readonly id: string;
-  readonly name: string;
-  readonly description: string;
-  readonly custom: boolean;
-}
+import type { LocalShareableResource } from '../shared/workrooms.js';
+export type { LocalShareableResource } from '../shared/workrooms.js';
 
 type SemverTuple = readonly [number, number, number];
 

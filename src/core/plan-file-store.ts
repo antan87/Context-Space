@@ -24,6 +24,8 @@ import { loadWorkspaceState, mutateWorkspaceState } from './workspace-state.js';
 import { stripExport } from './workspace-db/index.js';
 import { movedMessage, readSwitch } from './workspace-db-switch.js';
 import type { PlanEvidence } from '../types.js';
+import type { PlanFileChange, PlanItemKind, PlanNow } from '../shared/plan.js';
+export type { PlanFileChange, PlanItemKind, PlanNow } from '../shared/plan.js';
 
 /** Where the older store is kept once the plan moved to PLAN.md, and the files ContextSpace keeps beside it. */
 const ARCHIVE_DIR = '.contextspace/archive';
@@ -34,20 +36,6 @@ const SEEN_FILE = '.contextspace/plan-seen.json';
 const NOW_FILE = PLAN_NOW_FILE;
 /** How many changes the log keeps. */
 export const CHANGES_KEPT = 300;
-
-export type PlanItemKind = 'checkpoint' | 'step' | 'decision';
-
-/** One thing that changed in the plan, as the log keeps it. */
-export interface PlanFileChange {
-  at: string;
-  /** `user`, an AI tool's name, `contextspace`, or `file` when someone edited PLAN.md itself. */
-  by: string;
-  action: 'added' | 'removed' | 'ticked' | 'unticked' | 'answered';
-  kind: PlanItemKind;
-  key: string;
-  text: string;
-  note?: string;
-}
 
 export interface PlanFileRead {
   text: string;
@@ -273,9 +261,6 @@ async function appendChanges(location: Location, changes: PlanFileChange[]): Pro
   const lines = [...old.split('\n').filter(Boolean), ...changes.map((change) => JSON.stringify(change))].slice(-CHANGES_KEPT);
   await writeWorkspaceFile(location.root, location.featureId, CHANGES_FILE, `${lines.join('\n')}\n`);
 }
-
-/** Who said which step is being worked on, and when. */
-export interface PlanNow { key: string; by: string; at: string }
 
 async function readNowRecord(location: Location): Promise<PlanNow | null> {
   const text = await readOptional(location, NOW_FILE).catch(() => null);
