@@ -1,12 +1,13 @@
-import type { ComponentProps } from 'react';
+import { useState } from 'react';
 import { MessagesSquare } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { Button } from '../../design/index.js';
 import { apiFetch } from '../../lib/api/client.js';
 import { markWorkspaceData } from '../../lib/api/workspaceDataMark.js';
-import type { AISession } from '../../types.js';
+import type { AISession, Feature } from '../../types.js';
 import { savedSessionsKey } from './savedSessionsKey.js';
 import { SessionHistory } from './SessionHistory.js';
+import { TranscriptDialog } from './TranscriptDialog.js';
 
 const NONE: AISession[] = [];
 
@@ -25,11 +26,16 @@ function useSavedSessions(workspace: string) {
   });
 }
 
-type SavedSessionsProps = Omit<ComponentProps<typeof SessionHistory>, 'sessions' | 'sessionsLoading'> & { onOpenChat: () => void };
+interface SavedSessionsProps {
+  ws: Feature;
+  showToast?: (message: string, type?: 'success' | 'error' | 'info', duration?: number) => void;
+  onOpenChat: () => void;
+}
 
 /** The Sessions section of a workspace: its recorded AI sessions, read only while this is on screen. */
-export function SavedSessions({ onOpenChat, ...history }: SavedSessionsProps) {
-  const { data = NONE, isFetching } = useSavedSessions(history.ws.branchName);
+export function SavedSessions({ ws, showToast, onOpenChat }: SavedSessionsProps) {
+  const { data = NONE, isFetching } = useSavedSessions(ws.branchName);
+  const [opened, setOpened] = useState<AISession | null>(null);
   return (
     <section aria-labelledby="session-history-heading" className="space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl border border-border bg-card shadow-xs">
@@ -52,7 +58,8 @@ export function SavedSessions({ onOpenChat, ...history }: SavedSessionsProps) {
           <span>Open CLI Chat</span>
         </Button>
       </div>
-      <SessionHistory {...history} sessions={data} sessionsLoading={isFetching} />
+      <SessionHistory ws={ws} showToast={showToast} onOpenTranscript={setOpened} sessions={data} sessionsLoading={isFetching} />
+      {opened && <TranscriptDialog activeSession={opened} ws={ws} onClose={() => setOpened(null)} showToast={(...toast) => showToast?.(...toast)} />}
     </section>
   );
 }

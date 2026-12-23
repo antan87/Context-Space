@@ -20,7 +20,8 @@ import { AntigravityIcon } from '../../components/icons/AntigravityIcon.js';
 import { HarnessIcon, harnessName } from '../../components/icons/HarnessIcon.js';
 import { ResumeChatIcon } from '../../components/icons/ResumeChatIcon.js';
 
-import type { AIAssistant, AISession, Feature, TranscriptMessage } from '../../types.js';
+import type { AIAssistant, AISession, Feature } from '../../types.js';
+import { openDesktopSession } from './openDesktopSession.js';
 import { Button } from '../../components/ui/button.js';
 import { Card } from '../../components/ui/card.js';
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from '../../components/ui/menu.js';
@@ -51,10 +52,8 @@ interface SessionHistoryProps {
   ws: Feature;
   sessions: AISession[];
   sessionsLoading: boolean;
-  setActiveSession: (val: AISession | null) => void;
-  setTranscript: (val: TranscriptMessage[]) => void;
-  fetchSessionTranscript: (assistant: string, sessionId: string) => Promise<void>;
-  handleOpenDesktopSession: (ws: Feature, sessionId: string, assistant: string) => Promise<boolean>;
+  /** Shows what was said in a session. */
+  onOpenTranscript: (session: AISession) => void;
   showToast?: (message: string, type?: 'success' | 'error' | 'info', duration?: number) => void;
   initialSearch?: string;
   initialViewMode?: SessionViewMode;
@@ -150,10 +149,7 @@ export const SessionHistory: React.FC<SessionHistoryProps> = ({
   ws,
   sessions: allSessions,
   sessionsLoading,
-  setActiveSession,
-  setTranscript,
-  fetchSessionTranscript,
-  handleOpenDesktopSession,
+  onOpenTranscript,
   showToast,
   initialSearch = '',
   initialViewMode = 'harness',
@@ -276,7 +272,7 @@ export const SessionHistory: React.FC<SessionHistoryProps> = ({
     openingDesktopRef.current = sessionId;
     setOpeningDesktopId(sessionId);
     try {
-      await handleOpenDesktopSession(ws, sessionId, 'codex');
+      await openDesktopSession(ws, sessionId, 'codex', (...toast) => showToast?.(...toast));
     } finally {
       openingDesktopRef.current = null;
       setOpeningDesktopId(null);
@@ -736,11 +732,7 @@ export const SessionHistory: React.FC<SessionHistoryProps> = ({
                     <Button
                       size="xs"
                       variant="outline"
-                      onClick={() => {
-                        setActiveSession(sess);
-                        setTranscript([]);
-                        fetchSessionTranscript(sess.assistant, sess.id);
-                      }}
+                      onClick={() => onOpenTranscript(sess)}
                       title="Inspect transcript log"
                     >
                       <MessageSquare size={12} />
@@ -949,11 +941,7 @@ export const SessionHistory: React.FC<SessionHistoryProps> = ({
                             <Button
                               size="xs"
                               variant="outline"
-                              onClick={() => {
-                                setActiveSession(sess);
-                                setTranscript([]);
-                                fetchSessionTranscript(sess.assistant, sess.id);
-                              }}
+                              onClick={() => onOpenTranscript(sess)}
                               title="Inspect transcript log"
                             >
                               <MessageSquare size={12} />
