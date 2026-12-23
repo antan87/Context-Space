@@ -8,6 +8,7 @@ import { floatingChatStore } from '../../features/chat/floatingChatStore.js';
 import { keepPreviousData, useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 
 import { apiFetch } from './client.js';
+import { readWhileShown } from './hiddenQuery.js';
 import { planFileKey } from '../../features/plan/planFile.js';
 import { newsKey, recentCommitsKey } from '../../features/plan/whatsNew.js';
 import { workingIn } from '../../features/chat/liveSessions.js';
@@ -25,6 +26,7 @@ import type {
   Feature,
   ContextSpaceConfig,
   DomainPack,
+  ResolvedCategoryRules,
   OrchestrationDetection,
   Project,
   RepoInfo,
@@ -131,6 +133,15 @@ export function useDomainPacks() {
       const res = await apiFetch<{ domainPacks: DomainPack[] }>('/api/enterprise/domain-packs', { signal });
       return res?.domainPacks ?? [];
     },
+  });
+}
+
+/** The rules a workspace follows: its organization's, and those of the categories assigned to it. */
+export function useWorkspaceDomainRules(wsId: string) {
+  return useQuery({
+    queryKey: ['workspace-domain-packs', wsId],
+    queryFn: ({ signal }) => apiFetch<ResolvedCategoryRules>(`/api/workspace/${encodeURIComponent(wsId)}/domain-packs`, { signal }),
+    retry: false,
   });
 }
 
@@ -908,6 +919,7 @@ export function useProgressFacts(wsId: string | null, active: boolean) {
     queryKey: progressFactsKey(wsId),
     queryFn: ({ signal }) => fetchProgressFacts(wsId!, signal),
     enabled: Boolean(wsId) && active,
+    ...readWhileShown(active),
     // Each read runs git status on every repository, slow on a big repository and on Windows, so it waits longer while
     // no AI in the workspace is working. The list of running terminals is already polled, and reading it costs nothing.
     refetchInterval: () => workingIn(queryClient.getQueryData<RunningTerminal[]>(RUNNING_TERMINALS_KEY), wsId ?? '', Date.now())
@@ -959,6 +971,7 @@ export function useWorkspaceChanges(wsId: string | null, enabled: boolean) {
     queryKey: ['workspace-changes-list', wsId],
     queryFn: async ({ signal }) => (await apiFetch<{ changes: RepoChangeListing[] }>(`/api/workspace/${encodeURIComponent(wsId!)}/changes`, { signal })).changes,
     enabled: Boolean(wsId) && enabled,
+    ...readWhileShown(enabled),
     staleTime: 5000,
   });
 }

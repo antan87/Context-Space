@@ -3,7 +3,7 @@ import { isAllWorkPath } from '../../app/allWorkPath.js';
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { goToWorkspace, parseWorkspacePath } from '../chat/chatRoute.js';
 import { oldAddressToday } from '../workspace-shell/destinations.js';
-import { acceptCodeWindowRequest, invalidateReferenceIntent, referenceRequestIsCurrent, openCodeWindow, useCodeWindowRequest, useCodeWindowReopens } from '../workspace-shell/openRequests.js';
+import { acceptCodeWindowRequest, codeRequests, invalidateReferenceIntent, referenceRequestIsCurrent, openCodeWindow, useCodeWindowRequest, useCodeWindowReopens } from '../workspace-shell/openRequests.js';
 import {
   buildReviewHistoryState,
   createReviewToken,
@@ -321,6 +321,20 @@ export function CodeWindowSlot({ ws, cover, sectionProps, showToast, askAI, askI
         return;
       }
 
+      // The address is already another workspace's while this one is still on screen: Review was pressed during the
+      // switch. It belongs to the workspace being opened, so ask for it there and leave no entry of this one behind.
+      const addressed = parseWorkspacePath(live.target.split(/[?#]/)[0] ?? '')?.workspace;
+      if (addressed && addressed !== workspace) {
+        const asked = shown.accepted?.request;
+        // A request for a file or commit of this workspace means nothing in the other one.
+        const forFile = asked?.intent !== undefined && codeRequests.get(workspace)?.request.intent === asked.intent;
+        if (asked && !forFile && !asked.workspaceFile && !asked.commit && !asked.area && live.key) {
+          openCodeWindow(addressed, { opener: null, locationKey: live.key });
+        }
+        setShown((current) => (current.open ? { ...current, open: false } : current));
+        return;
+      }
+
       // If a navigation to another route is in flight via transition before Review pushed, do not push over it.
       if (live.key && live.key !== locationKey) {
         return;
@@ -381,7 +395,7 @@ export function CodeWindowSlot({ ws, cover, sectionProps, showToast, askAI, askI
         { replace: true, state: stripReviewHistoryState(live.usr) },
       );
     }
-  }, [oldLink, shown.open, shown.id, backSettledTick, workspace, locationKey, pathname, search, navigationType, navigate, clearBackTimer, startBack]);
+  }, [oldLink, shown.open, shown.id, shown.accepted, backSettledTick, workspace, locationKey, pathname, search, navigationType, navigate, clearBackTimer, startBack]);
 
   /** `keepEntry`: Review is only making way for the chat, so its history entry stays alive and Browser Back from the chat opens it again. */
   const close = useCallback((options?: { keepEntry?: boolean }) => {

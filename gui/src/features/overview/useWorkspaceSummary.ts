@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from '../../lib/api/client.js';
 import type { AISession, OpenQuestion, WorkspaceVerificationReport } from '../../types.js';
-import { progressFactsKey } from '../../lib/api/queries.js';
+import { progressFactsKey, useSkills, useWorkspaceSkills } from '../../lib/api/queries.js';
+import { summarySource, type SummarySource } from './workspaceSummaryModel.js';
 
 export const waitingQuestionsKey = (workspace: string) => ['workspace-waiting-questions', workspace] as const;
 
@@ -46,5 +47,16 @@ export function useRerunWorkspaceTests(workspace: string) {
         client.invalidateQueries({ queryKey: progressFactsKey(workspace) }),
       ]);
     },
+  });
+}
+
+/** The skills the tools can read in the workspace now, whether they came by category or one by one. */
+export function useActiveSkillNames(workspace: string): SummarySource<string[]> {
+  const installed = useWorkspaceSkills(workspace);
+  const catalog = useSkills(workspace);
+  return summarySource({
+    isError: installed.isError || catalog.isError,
+    isPending: installed.isPending || catalog.isPending,
+    data: (catalog.data ?? []).filter((skill) => installed.data?.installedSkills.includes(skill.id)).map((skill) => skill.title || skill.name),
   });
 }
