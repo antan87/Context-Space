@@ -32,13 +32,13 @@ something from a later part, move the piece you need to an earlier one, or let t
 | start | `src/index.ts` `src/desktop-server.ts` | Where the command line and the desktop app start | shared utils core server commands |
 | screens | `gui/src` | Everything you see. It asks the server for the rest | shared |
 
-## What is not in order yet
+## When the check fails
 
-[`scripts/boundaries-known.json`](../scripts/boundaries-known.json) lists the imports that broke these rules when the check
-was added, and the files that import each other in a loop. The list may only get shorter:
+Move the piece you need to an earlier part, or let the later part pass it in. Two files that import each other usually need
+a third one that holds what they share.
 
-- A new import that breaks a rule fails, and so does a new file in a loop.
-- When one of the listed imports is gone, run `npm run check:boundaries -- --update` to take it off the list.
+[`scripts/boundaries-known.json`](../scripts/boundaries-known.json) can list exceptions. It held 58 imports and 32 files in
+loops when the check was added, and is empty now. It may only get shorter, so the check does not accept new entries.
 
 A loop counts only imports that run (not `import type`, and not `import()` inside a function), because those decide in which
 order files start. The table counts every import, types too: a part that knows the shape of something in a later one has to

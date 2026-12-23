@@ -1,7 +1,5 @@
 {
   "about": "Imports that broke docs/parts.md when the check was added, and files that import each other in a loop. This list may only get shorter: see docs/parts.md.",
-  "uses": [
-    "src/storage/db.ts -> src/core/config.ts"
-  ],
+  "uses": [],
   "loops": []
 }
