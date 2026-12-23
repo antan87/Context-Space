@@ -64,6 +64,11 @@ const MAX_REMINDED = 10;
 const MAX_QUEUED = 10;
 const SHORT_CONTEXT_ENTRY_COUNT = 5;
 const ROOM_RECORD_VERSION = 1;
+/**
+ * How long new words of an answer may wait to be saved. Closing the desktop app ends its server at once, so an answer
+ * that is only saved at its end would be lost with the question.
+ */
+const SAVE_ANSWER_EVERY_MS = 5_000;
 const DEFAULT_A2A_HOP_LIMIT = 3;
 const MAX_A2A_DEDUPE_ENTRIES = 500;
 const MAX_A2A_MESSAGE_LENGTH = 100_000;
@@ -205,6 +210,7 @@ interface ConversationRoom {
   queueHold: string | null;
   limitResume?: ConversationLimitResume;
   limitResumeTimer?: ReturnType<typeof setTimeout>;
+  saveTimer?: ReturnType<typeof setTimeout>;
   /** When this chat last continued by itself, so a wrong reset time cannot make it try again and again. */
   limitResumedAt?: number;
   /** Snapshotted targets for queued messages whose caller omitted explicit targetParticipantIds. */
@@ -364,6 +370,23 @@ function isValidPersistedEntry(entry: unknown): entry is ConversationEntry {
     return typeof candidate.requestId === 'string' && typeof candidate.status === 'string';
   }
   return false;
+}
+
+/** Whatever was still open when the chat was saved ended with the app: nothing runs in a saved chat. */
+function endedEntry(entry: ConversationEntry): ConversationEntry {
+  switch (entry.kind) {
+    case 'sign-in': {
+      const { url: _url, ...rest } = entry;
+      return entry.status === 'waiting' || entry.status === 'opened' ? { ...rest, status: 'stopped' } : rest;
+    }
+    case 'activity':
+      return entry.status === 'pending' || entry.status === 'in_progress' ? { ...entry, status: 'stopped' } : entry;
+    case 'permission':
+    case 'question':
+      return entry.status === 'waiting' ? { ...entry, status: 'stopped' } : entry;
+    default:
+      return entry;
+  }
 }
 
 function isValidPersistedMeta(meta: unknown): meta is RoomEntryMeta {
@@ -1214,13 +1237,7 @@ export class Conversations {
             && Array.isArray(rawMeta) && rawMeta.every(isValidPersistedMeta)
             && rawEntries.length === rawMeta.length;
           if (validEntries) {
-            const entries = rawEntries.map((entry) => {
-              if (entry.kind === 'sign-in' && 'url' in entry) {
-                const { url: _url, ...safe } = entry;
-                return safe;
-              }
-              return entry;
-            });
+            const entries = rawEntries.map(endedEntry);
             const entryMeta = rawMeta;
             const focusedId = typeof parsed.focusedParticipantId === 'string' && participants.some((p) => p.id === parsed.focusedParticipantId)
               ? parsed.focusedParticipantId
@@ -1351,7 +1368,10 @@ export class Conversations {
 
   private publish(cwd: string): void {
     const room = this.rooms.get(cwd);
-    if (room) this.syncSnapshot(room);
+    if (room) {
+      this.syncSnapshot(room);
+      if (this.isAnswering(room)) this.saveSoon(cwd, room);
+    }
     for (const listener of this.listeners.get(cwd) ?? []) listener();
   }
 
@@ -1374,6 +1394,22 @@ export class Conversations {
       }
     }
     return false;
+  }
+
+  private isAnswering(room: ConversationRoom): boolean {
+    return [...room.participants.values()].some(({ status }) => status === 'working' || status === 'stopping');
+  }
+
+  private saveSoon(cwd: string, room: ConversationRoom): void {
+    room.saveTimer ??= setTimeout(() => {
+      room.saveTimer = undefined;
+      if (this.rooms.get(cwd) !== room || !this.isAnswering(room)) return;
+      try {
+        this.writeRoomRecord(cwd, room);
+      } catch {
+        // The end of the answer saves again, and tells the person when that fails too.
+      }
+    }, SAVE_ANSWER_EVERY_MS).unref();
   }
 
   private hydrateRoomFromRecord(cwd: string, roomId: string): ConversationRoom | null {
@@ -1427,13 +1463,7 @@ export class Conversations {
         || rawEntries.length !== rawMeta.length) {
         return null;
       }
-      const entries = rawEntries.map((entry) => {
-        if (entry.kind === 'sign-in' && 'url' in entry) {
-          const { url: _url, ...safe } = entry;
-          return safe;
-        }
-        return entry;
-      });
+      const entries = rawEntries.map(endedEntry);
       const entryMeta = rawMeta;
       const focusedParticipantId = typeof parsed.focusedParticipantId === 'string' && participants.has(parsed.focusedParticipantId)
         ? parsed.focusedParticipantId
@@ -2291,11 +2321,13 @@ export class Conversations {
         ...(this.participantModelLabel(participant) ? { authorModelLabel: this.participantModelLabel(participant) } : {}),
         authorRole: participant.role,
       });
-      /** The reply this agent is writing, if it is still the last thing in the chat. */
+      /** The reply this agent is writing: its newest entry of this turn. Others may write at the same time, so it need not be the last one in the chat. */
       const openReply = () => {
-        const last = room.entries.at(-1);
-        const lastMeta = room.entryMeta.at(-1);
-        return last?.kind === 'agent' && lastMeta?.participantId === participant.id && lastMeta.turnModeLabel !== 'agent-to-agent' ? last : undefined;
+        const start = participant.inFlightTurn?.replyStart ?? room.entries.length - 1;
+        let index = room.entries.length - 1;
+        while (index >= start && room.entryMeta[index]?.participantId !== participant.id) index--;
+        const entry = index >= start ? room.entries[index] : undefined;
+        return entry?.kind === 'agent' && room.entryMeta[index]?.turnModeLabel !== 'agent-to-agent' ? entry : undefined;
       };
       const savePictures = (pictures: readonly string[]): ConversationFile[] => pictures.flatMap((data) => {
         try {
@@ -2689,6 +2721,7 @@ export class Conversations {
         : null;
       this.startParticipantTurn(cwd, room, first!, text, userMeta.entryId, sequenceId, undefined, files);
     }
+    this.tryWriteRoomRecord(cwd, room);
     this.publish(cwd);
   }
 
@@ -3867,8 +3900,8 @@ export class Conversations {
   async dispose(): Promise<void> {
     this.disposed = true;
     for (const [cwd, room] of this.rooms) {
-      if (!room.limitResume) continue;
-      this.dropLimitResume(room, 'the app was closed');
+      if (room.limitResume) this.dropLimitResume(room, 'the app was closed');
+      else if (!this.isAnswering(room)) continue;
       this.tryWriteRoomRecord(cwd, room);
     }
     await Promise.allSettled([
