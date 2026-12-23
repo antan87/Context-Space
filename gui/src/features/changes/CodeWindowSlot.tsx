@@ -1,4 +1,5 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from 'react';
+import { loadWhenShown } from '../../lib/loadWhenShown.js';
 import { isAllWorkPath } from '../../app/allWorkPath.js';
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { goToWorkspace, parseWorkspacePath } from '../chat/chatRoute.js';
@@ -15,7 +16,7 @@ import {
 } from './reviewHistory.js';
 import type { Feature } from '../../types.js';
 
-const CodeWindow = lazy(() => import('./CodeWindow.js'));
+const CodeWindow = loadWhenShown(() => import('./CodeWindow.js').then((module) => module.default));
 
 type WindowProps = ComponentProps<typeof CodeWindow>;
 
@@ -429,26 +430,24 @@ export function CodeWindowSlot({ ws, cover, showToast, askAI, askInCLI, returnTo
   const accepted = shown.accepted;
   if (!shown.everOpened || !accepted) return null;
   return (
-    <Suspense fallback={null}>
-      <CodeWindow
-        workspaceFile={accepted.request.workspaceFile}
-        commitOpen={accepted.request.commit}
-        fileRequestId={accepted.id}
-        area={accepted.request.area}
-        ws={ws}
-        open={shown.open}
-        opener={accepted.request.opener}
-        openerTarget={accepted.request.openerTarget}
-        cover={cover}
-        showToast={showToast}
-        askInCLI={askInCLI}
-        askAI={askAI}
-        returnTo={returnTo}
-        onOpenStep={onOpenStep}
-        chatPlacement={chatPlacement}
-        onShowChat={onShowChat}
-        onClose={close}
-      />
-    </Suspense>
+    <CodeWindow
+      workspaceFile={accepted.request.workspaceFile}
+      commitOpen={accepted.request.commit}
+      fileRequestId={accepted.id}
+      area={accepted.request.area}
+      ws={ws}
+      open={shown.open}
+      opener={accepted.request.opener}
+      openerTarget={accepted.request.openerTarget}
+      cover={cover}
+      showToast={showToast}
+      askInCLI={askInCLI}
+      askAI={askAI}
+      returnTo={returnTo}
+      onOpenStep={onOpenStep}
+      chatPlacement={chatPlacement}
+      onShowChat={onShowChat}
+      onClose={close}
+    />
   );
 }

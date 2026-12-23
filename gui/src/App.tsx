@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect } from 'react';
+import { Suspense, useEffect, type ComponentType } from 'react';
 import { HashRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { ALL_WORK_PATH, isAllWorkPath } from './app/allWorkPath.js';
 import { AppSidebar } from './app/AppSidebar.js';
@@ -29,31 +29,40 @@ import { useWorkspacePlaces } from './features/workspace-shell/useWorkspacePlace
 import { useWorkspaceShortcuts } from './features/workspace-shell/useWorkspaceShortcuts.js';
 import { useWorktreeNavigationState } from './features/worktrees/worktreeStore.js';
 import { apiFetch } from './lib/api/client.js';
+import { loadWhenShown } from './lib/loadWhenShown.js';
 import { perfMarkOnce } from './lib/perfMarks.js';
 import { cn } from './lib/utils.js';
+
+const pageSpinner = (
+  <div className="flex justify-center py-20">
+    <Spinner className="size-6" />
+  </div>
+);
+/** Set once the app is on screen. From then on the page you leave stays until the next one has arrived. */
+let appShown = false;
+const page = <P extends object>(load: () => Promise<ComponentType<P>>) => loadWhenShown(load, { loading: pageSpinner, keepScreen: () => appShown });
 
 // Route-level code splitting: each page (and its dependency subtree, e.g. the
 // markdown pipeline under WorkspacesPage) loads on first navigation instead of
 // inflating the initial bundle.
-const DashboardPage = lazy(() => import('./pages/DashboardPage.js').then((m) => ({ default: m.DashboardPage })));
-const ProjectsPage = lazy(() => import('./pages/ProjectsPage.js').then((m) => ({ default: m.ProjectsPage })));
-const SettingsPage = lazy(() => import('./pages/SettingsPage.js').then((m) => ({ default: m.SettingsPage })));
-const SkillsPage = lazy(() => import('./pages/SkillsPage.js').then((m) => ({ default: m.SkillsPage })));
-const AgentsPage = lazy(() => import('./pages/AgentsPage.js').then((m) => ({ default: m.AgentsPage })));
-const WorkroomsPage = lazy(() => import('./pages/WorkroomsPage.js').then((m) => ({ default: m.WorkroomsPage })));
-const StartWorkPage = lazy(() => import('./pages/StartWorkPage.js').then((m) => ({ default: m.StartWorkPage })));
+const DashboardPage = page(() => import('./pages/DashboardPage.js').then((m) => m.DashboardPage));
+const ProjectsPage = page(() => import('./pages/ProjectsPage.js').then((m) => m.ProjectsPage));
+const SettingsPage = page(() => import('./pages/SettingsPage.js').then((m) => m.SettingsPage));
+const SkillsPage = page(() => import('./pages/SkillsPage.js').then((m) => m.SkillsPage));
+const AgentsPage = page(() => import('./pages/AgentsPage.js').then((m) => m.AgentsPage));
+const WorkroomsPage = page(() => import('./pages/WorkroomsPage.js').then((m) => m.WorkroomsPage));
+const StartWorkPage = page(() => import('./pages/StartWorkPage.js').then((m) => m.StartWorkPage));
 // The design page: every piece and card in each state. Hidden: nothing links to it.
-const DesignPage = lazy(() => import('./pages/DesignPage.js').then((m) => ({ default: m.DesignPage })));
+const DesignPage = page(() => import('./pages/DesignPage.js').then((m) => m.DesignPage));
 
-const StrategiesPage = lazy(() => import('./pages/StrategiesPage.js').then((m) => ({ default: m.StrategiesPage })));
-const WorkspacesPage = lazy(() => import('./pages/WorkspacesPage.js').then((m) => ({ default: m.WorkspacesPage })));
-const GettingStartedPage = lazy(() =>
-  import('./features/guide/GettingStartedPage.js').then((m) => ({ default: m.GettingStartedPage })),
-);
+const StrategiesPage = page(() => import('./pages/StrategiesPage.js').then((m) => m.StrategiesPage));
+const WorkspacesPage = page(() => import('./pages/WorkspacesPage.js').then((m) => m.WorkspacesPage));
+const GettingStartedPage = page(() => import('./features/guide/GettingStartedPage.js').then((m) => m.GettingStartedPage));
 
 const isVsCode = new URLSearchParams(window.location.search).get('env') === 'vscode';
 
 function AppInner() {
+  useEffect(() => { appShown = true; }, []);
   const navigate = useNavigate();
   const location = useLocation();
   const onAllWorkRoute = isAllWorkPath(location.pathname);
@@ -249,13 +258,7 @@ function AppInner() {
             </button>
           </div>
         )}
-        <Suspense
-          fallback={
-            <div className="flex justify-center py-20">
-              <Spinner className="size-6" />
-            </div>
-          }
-        >
+        <Suspense fallback={pageSpinner}>
           <Routes>
             <Route path="/" element={<ChatHome workspaces={activeWorkspaces} loading={workspacesLoading} ready={Boolean(config)} fallback={dashboardPage} />} />
             <Route path={ALL_WORK_PATH} element={allWorkPage} />

@@ -4001,6 +4001,7 @@ test.describe('DC4 local document recovery', () => {
     try {
       await otherWindow.route('**/api/config', (route) => route.fulfill({ json: configData }));
       await otherWindow.route('**/api/workspaces', (route) => route.fulfill({ json: [DEMO] }));
+      await otherWindow.route('**/api/repos', (route) => route.fulfill({ json: [] }));
       await store.install(otherWindow);
       await otherWindow.goto(address);
       await editPlan(otherWindow);

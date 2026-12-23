@@ -125,7 +125,12 @@ export async function chatAlone(page: Page) {
   // Any address but the chat's has a destination open: wait for its Close rather than race it while it draws
   if (!/#\/workspaces\/[^/?#]+\/chat(?:$|[/?#])/.test(page.url())) {
     await expect(close).toBeVisible();
-    await close.click();
+    // The address changes a moment before the page does. A click keeps the button it found first, and that of the page
+    // just left stays in the document, hidden: so look for it again instead of waiting for that one.
+    await expect(async () => {
+      if (await close.isVisible()) await close.click({ timeout: 1_000 });
+      await expect(close).toHaveCount(0, { timeout: 1_000 });
+    }).toPass();
   } else if (await close.isVisible()) await close.click();
   await expect(close).toHaveCount(0);
 }
