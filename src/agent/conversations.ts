@@ -1,66 +1,57 @@
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import type { AvailableCommand, SessionConfigOption } from '@agentclientprotocol/sdk/unstable';
+import { randomUUID } from 'node:crypto';
+import { readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { prepareConversationAdapter } from './AcpCliAdapter.js';
-import type {
-  AcpCliAdapter, AcpActivity, AcpApprovalRequest, AcpHistoryEntry, AcpMcpStatus, AcpQuestionRequest, AcpSignInRequest,
-  AcpSubagentSnapshot,
-} from './AcpCliAdapter.js';
-import { summarizeConversation, type ConversationSummary } from './conversation-summary.js';
-import { describeQuestion, formatQuestionAnswer, validateQuestionAnswer } from './describe-question.js';
+import type { AcpCliAdapter } from './AcpCliAdapter.js';
+import { summarizeConversation } from './conversation-summary.js';
+import type { ConversationSummary } from './conversation-summary.js';
+import { formatQuestionAnswer, validateQuestionAnswer } from './describe-question.js';
+import { conversationFilesNote, readPromptPictures, resolveConversationFiles } from './conversation-files.js';
+import { readWorkspaceSkillDescriptions } from './conversation-commands.js';
 import {
-  ConversationFileError, conversationFilesNote, filesFromNote, readPromptPictures, resolveConversationFiles,
-  saveAgentPicture,
-} from './conversation-files.js';
-import { classifyConversationCommands, readWorkspaceSkillDescriptions } from './conversation-commands.js';
-import {
-  NOTE_END, NOTE_START, askingModeId, bucketPercent, buildRoomDeltaNote, buildRoomRosterNote, coarsenLimits,
-  editingModeId, formatAuthorLabel, parseMentionTargets, recipientLimitNote, stripContextSpaceEnvelopes,
+  NOTE_END, NOTE_START, askingModeId, buildRoomDeltaNote, buildRoomRosterNote, editingModeId,
 } from './conversation-room-relay.js';
-import { accessRank, agentAccess, joinFiles, waitingPrompts } from './conversation-types.js';
+import { accessRank, agentAccess, waitingPrompts } from './conversation-types.js';
 import type {
-  AgentMessageDispatchResult, ConversationEntry, ConversationFile, ConversationLimitResume, ConversationLimits,
-  ConversationMcpProblem, ConversationModel, ConversationPermission, ConversationQuestion, ConversationSignIn,
-  ConversationSnapshot, RoomAgentRole, RoomAgentsListing, RoomAgentTalkMode, RoomEntryMeta, RoomTurnMode,
+  AgentMessageDispatchResult, ConversationFile, ConversationModel, ConversationPermission, ConversationQuestion,
+  ConversationSignIn, ConversationSnapshot, RoomAgentRole, RoomAgentTalkMode, RoomAgentsListing, RoomEntryMeta,
+  RoomTurnMode,
 } from './conversation-types.js';
-import { CONTINUE_MESSAGE, resumeStep, RESUME_MISSED_MS } from './limit-resume.js';
-import { limitAttention, newestLimits } from './usage-limits.js';
-import { CHAT_HARNESSES, reportsLimits, type ConversationAgent } from './acp/catalogue.js';
-import { isContextSpaceSessionServer } from './acp-mcp-config.js';
+import { CHAT_HARNESSES, reportsLimits } from './acp/catalogue.js';
+import type { ConversationAgent } from './acp/catalogue.js';
 import { MCP_ROOM_TOKEN_FILE_ENV, MCP_ROOM_URL_ENV } from '../utils/constants.js';
 import {
-  ConversationError, prunePendingHops, isMultiAgentRoom, seedDeliveredIds, appendEntry, spliceEntry,
-  participantModelLabel, normalizedTurnOrder, buildRoomSnapshot, focusedParticipant, syncSnapshot, isRoomBusy,
-  isAnswering, createParticipant, resumedMode, pauseQueueUnderLooserMode, noteChangedFiles, queuedItem,
-  clearLimitResume, dropLimitResume, findOwnedEntry, resolveSendTargets, stopPermissions, finishSubagents,
-  finishEntries, applyInitialConfig,
+  ConversationError, appendEntry, applyInitialConfig, buildRoomSnapshot, clearLimitResume, createParticipant,
+  dropLimitResume, findOwnedEntry, finishEntries, finishSubagents, isAnswering, isMultiAgentRoom, isRoomBusy,
+  normalizedTurnOrder, prunePendingHops, resolveSendTargets, resumedMode, seedDeliveredIds, spliceEntry,
+  stopPermissions, syncSnapshot,
 } from './conversation-room.js';
 import type {
-  ConversationResume, JoinParticipantOptions, SendMessageOptions, ParticipantSession, PendingA2aDelivery,
-  ConversationRoom,
+  ConversationResume, ConversationRoom, JoinParticipantOptions, ParticipantSession, PendingA2aDelivery,
+  SendMessageOptions,
 } from './conversation-room.js';
 import { ConversationRecords } from './conversation-record.js';
+import type { ChatHost } from './chat-host.js';
+import { listenToAgent, noticeAbout } from './agent-events.js';
+import { AgentMessages, cancelMessagesOf, listRoomAgents } from './agent-messages.js';
+import { ConversationQueue, MAX_QUEUED } from './conversation-queue.js';
+import { LimitResumes } from './conversation-limits.js';
+import { AgentSettings } from './agent-settings.js';
+import { RoomTokens } from './room-tokens.js';
 
 export { ConversationError } from './conversation-room.js';
+export { withoutNotes } from './agent-events.js';
+export { ModelChangeError } from './agent-settings.js';
 export type { ConversationResume, JoinParticipantOptions, SendMessageOptions } from './conversation-room.js';
 
 const CANCEL_TIMEOUT = 5_000;
 const NOTE_WAIT_MS = 500;
 const MAX_REMINDED = 10;
-const MAX_QUEUED = 10;
 /**
  * How long new words of an answer may wait to be saved. Closing the desktop app ends its server at once, so an answer
  * that is only saved at its end would be lost with the question.
  */
 const SAVE_ANSWER_EVERY_MS = 5_000;
 const DEFAULT_A2A_HOP_LIMIT = 3;
-const MAX_A2A_DEDUPE_ENTRIES = 500;
-const MAX_A2A_MESSAGE_LENGTH = 100_000;
-const MAX_WAITING_HOPS = 20;
-const FILE_CHANGE_TOOLS: ReadonlySet<string> = new Set(['edit', 'delete', 'move']);
-const MESSAGE_ID_PATTERN = /^[\w-]{1,128}$/;
 
 /** An open plan question the agent is reminded of, so an answer given in the chat is recorded in the plan. */
 export interface OpenQuestion {
@@ -85,48 +76,24 @@ export function openQuestionsNote(questions: readonly OpenQuestion[]): string {
   ].join('\n');
 }
 
-function filesOf(entry: ConversationEntry | undefined): ConversationFile[] | undefined {
-  return entry?.kind === 'activity' ? entry.files : undefined;
-}
-
-/**
- * A replayed message shows as the person wrote it. Every note in the app's own envelope is cut, also one still
- * arriving at the end, and also when the agent replays two turns as one; a bare tag the person typed stays.
- */
-export function withoutNotes(text: string): string {
-  return stripContextSpaceEnvelopes(text);
-}
-
-export class ModelChangeError extends Error {
-  readonly status = 502;
-}
-
-/** The words of an MCP status message, without the quote and bold marks the bridge wraps them in. */
-export function mcpDetail(text: string): string {
-  return text.split(/\r?\n/).map((line) => line.replace(/^\s*>\s?/, '')).join(' ')
-    .replace(/\*\*/g, '').replace(/\s+/g, ' ').trim().slice(0, 300);
-}
-
 export class Conversations {
   private readonly rooms = new Map<string, ConversationRoom>();
-  private readonly roomTokens = new Map<string, { cwd: string; roomId: string; participantId: string; sessionGeneration: number }>();
   private readonly records: ConversationRecords;
+  private readonly tokens: RoomTokens;
+  private readonly queue: ConversationQueue;
+  private readonly agentMessages: AgentMessages;
+  private readonly limits: LimitResumes;
+  private readonly settings: AgentSettings;
   private readonly listeners = new Map<string, Set<() => void>>();
   /** The last summary read from a saved chat, with the size and time of the files it came from. */
   private readonly savedSummaries = new Map<string, { files: string; summary: ConversationSummary | null }>();
   private readonly closing = new Map<Promise<void>, string>();
   private readonly ending = new Set<string>();
-  private readonly knownAgentConfig = new Map<ConversationAgent, { model?: ConversationModel; effort?: ConversationModel }>();
   private roomBrokerUrl: string | null = null;
   private disposed = false;
 
   getKnownAgentConfig(agent: ConversationAgent): { model?: ConversationModel; effort?: ConversationModel } | undefined {
-    const cached = this.knownAgentConfig.get(agent);
-    if (!cached) return undefined;
-    return {
-      ...(cached.model ? { model: { current: cached.model.current, options: cached.model.options.map((option) => ({ ...option })) } } : {}),
-      ...(cached.effort ? { effort: { current: cached.effort.current, options: cached.effort.options.map((option) => ({ ...option })) } } : {}),
-    };
+    return this.settings.known(agent);
   }
 
   setRoomBrokerUrl(url: string | null): void {
@@ -134,514 +101,56 @@ export class Conversations {
   }
 
   private issueParticipantToken(cwd: string, room: ConversationRoom, participant: ParticipantSession): string {
-    this.revokeParticipantToken(participant);
-    participant.sessionGeneration += 1;
-    const token = randomBytes(32).toString('hex');
-    const tokenDir = this.recordsDir
-      ? join(this.recordsDir(), 'tokens')
-      : join(tmpdir(), 'ctxspace-room-tokens');
-    mkdirSync(tokenDir, { recursive: true, mode: 0o700 });
-    const tokenFile = join(tokenDir, `${randomUUID()}.tok`);
-    writeFileSync(tokenFile, token, { mode: 0o600 });
-    participant.activeToken = token;
-    participant.activeTokenFile = tokenFile;
-    this.roomTokens.set(token, {
-      cwd,
-      roomId: room.id,
-      participantId: participant.id,
-      sessionGeneration: participant.sessionGeneration,
-    });
-    return tokenFile;
-  }
-
-  private revokeParticipantToken(participant: ParticipantSession): void {
-    if (participant.activeToken) {
-      this.roomTokens.delete(participant.activeToken);
-      participant.activeToken = undefined;
-    }
-    if (participant.activeTokenFile) {
-      rmSync(participant.activeTokenFile, { force: true });
-      participant.activeTokenFile = undefined;
-    }
-  }
-
-  private authenticateRoomToken(token: string): { cwd: string; room: ConversationRoom; participant: ParticipantSession } {
-    const binding = this.roomTokens.get(token);
-    if (!binding) throw new ConversationError('Invalid or expired room token.', 401);
-    const room = this.rooms.get(binding.cwd);
-    if (!room || room.id !== binding.roomId || this.ending.has(binding.cwd)) {
-      throw new ConversationError('Invalid or expired room token.', 401);
-    }
-    const participant = room.participants.get(binding.participantId);
-    if (!participant || participant.removing || participant.status === 'ended' || participant.sessionGeneration !== binding.sessionGeneration) {
-      throw new ConversationError('Invalid or expired room token.', 401);
-    }
-    return { cwd: binding.cwd, room, participant };
-  }
-
-  private recordA2aDedupe(room: ConversationRoom, key: string, fingerprint: string, result: AgentMessageDispatchResult): void {
-    room.processedA2aMessages.set(key, { fingerprint, result });
-    if (room.processedA2aMessages.size > MAX_A2A_DEDUPE_ENTRIES) {
-      const oldest = room.processedA2aMessages.keys().next().value;
-      if (oldest !== undefined) room.processedA2aMessages.delete(oldest);
-    }
+    return this.tokens.issue(cwd, room, participant);
   }
 
   listRoomAgentsForToken(token: string): RoomAgentsListing {
-    const { room, participant: caller } = this.authenticateRoomToken(token);
-    return {
-      roomId: room.id,
-      agentTalkMode: room.agentTalkMode,
-      turnMode: room.turnMode,
-      callerParticipantId: caller.id,
-      callerMayChange: agentAccess(caller.mode) !== 'read-only',
-      activeExchange: room.activeExchange ? { ...room.activeExchange } : null,
-      agents: [...room.participants.values()].map((participant) => {
-        const memoryTokens = (participant.memoryTokens !== null && participant.memorySize && participant.memorySize > 0)
-          ? Math.round(((bucketPercent((participant.memoryTokens / participant.memorySize) * 100) ?? 0) / 100) * participant.memorySize)
-          : null;
-        return {
-          id: participant.id,
-          alias: participant.alias,
-          agent: participant.agent,
-          agentName: participant.agentName,
-          status: participant.status,
-          role: participant.role,
-          contextScope: participant.contextScope,
-          model: participant.model?.current ?? null,
-          effort: participant.effort?.current ?? null,
-          access: agentAccess(participant.mode),
-          memoryTokens,
-          memorySize: participant.memorySize,
-          limitsReported: participant.limitsReported,
-          limits: participant.limitsReported ? coarsenLimits(participant.limits) : null,
-        };
-      }),
-      leftAgents: [...room.leftParticipants],
-    };
+    const { room, participant } = this.tokens.authenticate(token);
+    return listRoomAgents(room, participant);
   }
 
   dispatchAgentMessageForToken(
     token: string,
     input: { to: string; message: string; messageId: string },
   ): AgentMessageDispatchResult {
-    const { cwd, room, participant: caller } = this.authenticateRoomToken(token);
-    const to = typeof input.to === 'string' ? input.to.trim() : '';
-    const message = typeof input.message === 'string' ? input.message.trim() : '';
-    const messageId = typeof input.messageId === 'string' ? input.messageId : '';
-
-    if (!to) throw new ConversationError('Specify a recipient agent alias, ID, or "all".', 400);
-    if (!message || message.length > MAX_A2A_MESSAGE_LENGTH) {
-      throw new ConversationError('Message must be non-empty and within length limits.', 400);
-    }
-    if (!MESSAGE_ID_PATTERN.test(messageId)) {
-      throw new ConversationError('messageId must be 1–128 alphanumeric, underscore, or hyphen characters.', 400);
-    }
-
-    const normalizedTo = to.startsWith('@') ? to.slice(1).trim() : to;
-    if (!normalizedTo) throw new ConversationError('Specify a recipient agent alias, ID, or "all".', 400);
-
-    const fingerprint = createHash('sha256')
-      .update(JSON.stringify({ to: normalizedTo.toLowerCase(), message }))
-      .digest('hex');
-    const dedupeKey = `${caller.id}:${messageId}`;
-    const cached = room.processedA2aMessages.get(dedupeKey);
-    if (cached) {
-      if (cached.fingerprint !== fingerprint) {
-        throw new ConversationError('messageId was already used with different parameters.', 409);
-      }
-      return cached.result;
-    }
-
-    if (caller.turnExchangeId && room.activeExchange && caller.turnExchangeId !== room.activeExchange.exchangeId) {
-      return { status: 'blocked', reason: 'A new user message started a fresh exchange; previous turn can no longer dispatch agent messages.' };
-    }
-    if (room.agentTalkMode === 'off') {
-      return { status: 'blocked', reason: 'Agent-to-agent messaging is turned off in this room.' };
-    }
-
-    const recipients: ParticipantSession[] = [];
-    if (normalizedTo.toLowerCase() === 'all') {
-      for (const candidate of room.participants.values()) {
-        if (candidate.id !== caller.id && !candidate.removing && candidate.status !== 'ended') {
-          recipients.push(candidate);
-        }
-      }
-      if (!recipients.length) {
-        throw new ConversationError('No other active agents are available to receive this message.', 409);
-      }
-    } else {
-      const target = [...room.participants.values()].find((candidate) =>
-        candidate.id === normalizedTo || candidate.alias.toLowerCase() === normalizedTo.toLowerCase());
-      if (!target || target.removing || target.status === 'ended') {
-        throw new ConversationError(`Recipient "${to}" is not active in this room.`, 409);
-      }
-      if (target.id === caller.id) {
-        throw new ConversationError('Agents cannot send agent-to-agent messages to themselves.', 400);
-      }
-      recipients.push(target);
-    }
-
-    const prevExchange = room.activeExchange ? { ...room.activeExchange } : null;
-    const prevPendingHops = [...room.pendingHops];
-    const prevQueue = [...room.pendingA2aQueue];
-    const prevEntriesLen = room.entries.length;
-    const rollback = () => {
-      room.activeExchange = prevExchange;
-      room.pendingHops = prevPendingHops;
-      room.pendingA2aQueue = prevQueue;
-      room.entries.length = prevEntriesLen;
-      room.entryMeta.length = prevEntriesLen;
-      room.processedA2aMessages.delete(dedupeKey);
-    };
-
-    const exchange = room.activeExchange ??= {
-      exchangeId: randomUUID(),
-      hopsUsed: 0,
-      hopLimit: DEFAULT_A2A_HOP_LIMIT,
-      paused: false,
-    };
-    const fromLabel = formatAuthorLabel(caller.alias, caller.role);
-    const recipientNote = recipientLimitNote(recipients, [...room.participants.values()]);
-    const limitNote = recipientNote ? { limitNote: recipientNote } : {};
-    const waitingCount = room.pendingHops.filter((hop) => hop.status === 'waiting').length;
-
-    if (room.agentTalkMode === 'ask') {
-      if (waitingCount + recipients.length > MAX_WAITING_HOPS) {
-        rollback();
-        throw new ConversationError('Too many pending agent-to-agent messages waiting. Resolve them first.', 409);
-      }
-      const hopIds: string[] = [];
-      for (const recipient of recipients) {
-        const hopId = randomUUID();
-        hopIds.push(hopId);
-        room.pendingHops.push({
-          hopId,
-          exchangeId: exchange.exchangeId,
-          fromParticipantId: caller.id,
-          fromLabel,
-          toParticipantId: recipient.id,
-          toLabel: recipient.alias,
-          message,
-          reason: 'ask',
-          status: 'waiting',
-        });
-      }
-      prunePendingHops(room);
-      const result: AgentMessageDispatchResult = {
-        status: 'awaiting_approval',
-        exchangeId: exchange.exchangeId,
-        hop: exchange.hopsUsed,
-        hopsRemaining: Math.max(0, exchange.hopLimit - exchange.hopsUsed),
-        recipients: recipients.map((recipient) => ({ id: recipient.id, alias: recipient.alias })),
-        hopIds,
-        ...limitNote,
-      };
-      this.recordA2aDedupe(room, dedupeKey, fingerprint, result);
-      try {
-        this.writeRoomRecord(cwd, room);
-      } catch (error) {
-        rollback();
-        throw error;
-      }
-      this.publish(cwd);
-      return result;
-    }
-
-    const cost = recipients.length;
-    if (exchange.paused || exchange.hopsUsed + cost > exchange.hopLimit) {
-      if (waitingCount + recipients.length > MAX_WAITING_HOPS) {
-        rollback();
-        throw new ConversationError('Too many pending agent-to-agent messages waiting. Resolve them first.', 409);
-      }
-      const wasPaused = exchange.paused;
-      exchange.paused = true;
-      const hopIds: string[] = [];
-      for (const recipient of recipients) {
-        const hopId = randomUUID();
-        hopIds.push(hopId);
-        room.pendingHops.push({
-          hopId,
-          exchangeId: exchange.exchangeId,
-          fromParticipantId: caller.id,
-          fromLabel,
-          toParticipantId: recipient.id,
-          toLabel: recipient.alias,
-          message,
-          reason: 'hop-limit',
-          status: 'waiting',
-        });
-      }
-      prunePendingHops(room);
-      if (!wasPaused) {
-        appendEntry(
-          room,
-          { kind: 'notice', text: `Agent-to-agent limit reached (${exchange.hopsUsed}/${exchange.hopLimit} hops). Continue (+3) to allow more.` },
-          { authorLabel: 'ContextSpace' },
-        );
-      }
-      const result: AgentMessageDispatchResult = {
-        status: 'paused',
-        exchangeId: exchange.exchangeId,
-        hop: exchange.hopsUsed,
-        hopsRemaining: 0,
-        recipients: recipients.map((recipient) => ({ id: recipient.id, alias: recipient.alias })),
-        hopIds,
-        ...limitNote,
-      };
-      this.recordA2aDedupe(room, dedupeKey, fingerprint, result);
-      try {
-        this.writeRoomRecord(cwd, room);
-      } catch (error) {
-        rollback();
-        throw error;
-      }
-      this.publish(cwd);
-      return result;
-    }
-
-    exchange.hopsUsed += cost;
-    for (const recipient of recipients) {
-      room.pendingA2aQueue.push({
-        exchangeId: exchange.exchangeId,
-        fromParticipantId: caller.id,
-        fromLabel,
-        fromHarness: caller.agent,
-        fromRole: caller.role,
-        toParticipantId: recipient.id,
-        toLabel: recipient.alias,
-        message,
-        approvedByUser: false,
-      });
-    }
-    const result: AgentMessageDispatchResult = {
-      status: 'queued',
-      exchangeId: exchange.exchangeId,
-      hop: exchange.hopsUsed,
-      hopsRemaining: Math.max(0, exchange.hopLimit - exchange.hopsUsed),
-      recipients: recipients.map((recipient) => ({ id: recipient.id, alias: recipient.alias })),
-      ...limitNote,
-    };
-    this.recordA2aDedupe(room, dedupeKey, fingerprint, result);
-    try {
-      this.writeRoomRecord(cwd, room);
-    } catch (error) {
-      rollback();
-      throw error;
-    }
-    this.publish(cwd);
-    setImmediate(() => this.pumpA2aQueue(cwd, room));
-    return result;
-  }
-
-  private pumpA2aQueue(cwd: string, room: ConversationRoom): void {
-    if (this.rooms.get(cwd) !== room || this.ending.has(cwd) || !room.pendingA2aQueue.length) return;
-    if (room.agentTalkMode === 'off') {
-      room.pendingA2aQueue = [];
-      return;
-    }
-    const activeExchangeId = room.activeExchange?.exchangeId;
-    const reserved = new Set(room.pendingSequence?.remainingParticipantIds ?? []);
-    const remaining: PendingA2aDelivery[] = [];
-    let dispatched = false;
-    let deliveredHopUpdated = false;
-
-    for (const delivery of room.pendingA2aQueue) {
-      if (!activeExchangeId || delivery.exchangeId !== activeExchangeId) continue;
-      if (room.agentTalkMode === 'ask' && !delivery.approvedByUser) {
-        remaining.push(delivery);
-        continue;
-      }
-      const sender = room.participants.get(delivery.fromParticipantId);
-      const recipient = room.participants.get(delivery.toParticipantId);
-      if (!sender || sender.removing || sender.status === 'ended') continue;
-      if (!recipient || recipient.removing || recipient.status === 'ended') continue;
-      if (recipient.status === 'ready' && recipient.adapter && !reserved.has(recipient.id)) {
-        // Append the transcript entry only on delivery, so cancelled/dropped queued messages never leak through
-        // Context Relay deltas.
-        const sourceMeta = appendEntry(
-          room,
-          { kind: 'agent', text: delivery.message },
-          {
-            participantId: delivery.fromParticipantId,
-            authorLabel: delivery.fromLabel,
-            authorHarness: delivery.fromHarness,
-            authorRole: delivery.fromRole,
-            targetLabel: delivery.toLabel,
-            turnModeLabel: 'agent-to-agent',
-          },
-        );
-        if (delivery.hopId) {
-          const hop = room.pendingHops.find((candidate) => candidate.hopId === delivery.hopId);
-          if (hop && !hop.delivered) {
-            hop.delivered = true;
-            deliveredHopUpdated = true;
-          }
-        }
-        const prompt = `[Message from @${delivery.fromLabel}]: ${delivery.message}`;
-        this.startParticipantTurn(cwd, room, recipient, prompt, sourceMeta.entryId, undefined);
-        dispatched = true;
-      } else {
-        remaining.push(delivery);
-      }
-    }
-
-    room.pendingA2aQueue = remaining;
-    if (deliveredHopUpdated) this.tryWriteRoomRecord(cwd, room);
-    if (dispatched) this.publish(cwd);
+    const { cwd, room, participant } = this.tokens.authenticate(token);
+    return this.agentMessages.dispatch(cwd, room, participant, input);
   }
 
   answerAgentHop(cwd: string, roomId: string, hopId: string, decision: 'allow' | 'deny'): void {
-    const room = this.requireRoom(cwd, roomId);
-    const hop = room.pendingHops.find((candidate) => candidate.hopId === hopId);
-    if (!hop || hop.status !== 'waiting' || room.agentTalkMode === 'off'
-      || !room.activeExchange || hop.exchangeId !== room.activeExchange.exchangeId) {
-      throw new ConversationError('This agent-to-agent message is no longer waiting for approval.', 409);
-    }
-    const sender = room.participants.get(hop.fromParticipantId);
-    const recipient = room.participants.get(hop.toParticipantId);
-    if (!sender || sender.removing || sender.status === 'ended') {
-      hop.status = 'cancelled';
-      prunePendingHops(room);
-      this.writeRoomRecord(cwd, room);
-      this.publish(cwd);
-      throw new ConversationError('The sending agent is no longer active in this room.', 409);
-    }
-    if (!recipient || recipient.removing || recipient.status === 'ended') {
-      hop.status = 'cancelled';
-      prunePendingHops(room);
-      this.writeRoomRecord(cwd, room);
-      this.publish(cwd);
-      throw new ConversationError('The target agent is no longer active in this room.', 409);
-    }
-    if (decision === 'deny') {
-      hop.status = 'denied';
-      prunePendingHops(room);
-      this.writeRoomRecord(cwd, room);
-      this.publish(cwd);
-      return;
-    }
-    const exchange = room.activeExchange;
-    if (exchange.hopsUsed + 1 > exchange.hopLimit) {
-      exchange.paused = true;
-      hop.reason = 'hop-limit';
-      try {
-        this.writeRoomRecord(cwd, room);
-      } catch {
-        // Keep paused state in memory so Continue (+3) can unblock Ask mode cleanly.
-      }
-      this.publish(cwd);
-      throw new ConversationError('Hop limit reached. Continue (+3) before allowing another agent-to-agent message.', 409);
-    }
-    const prevStatus = hop.status;
-    const prevHopsUsed = exchange.hopsUsed;
-    const prevQueue = [...room.pendingA2aQueue];
-    hop.status = 'allowed';
-    exchange.hopsUsed += 1;
-    room.pendingA2aQueue.push({
-      exchangeId: exchange.exchangeId,
-      fromParticipantId: hop.fromParticipantId,
-      fromLabel: hop.fromLabel,
-      fromHarness: sender.agent,
-      fromRole: sender.role,
-      toParticipantId: hop.toParticipantId,
-      toLabel: hop.toLabel,
-      message: hop.message,
-      approvedByUser: true,
-      hopId: hop.hopId,
-    });
-    const prevPendingHops = [...room.pendingHops];
-    prunePendingHops(room);
-    try {
-      this.writeRoomRecord(cwd, room);
-    } catch (error) {
-      hop.status = prevStatus;
-      exchange.hopsUsed = prevHopsUsed;
-      room.pendingA2aQueue = prevQueue;
-      room.pendingHops = prevPendingHops;
-      throw error;
-    }
-    this.publish(cwd);
-    setImmediate(() => this.pumpA2aQueue(cwd, room));
+    this.agentMessages.answer(cwd, this.requireRoom(cwd, roomId), hopId, decision);
   }
 
-  continueAgentTalk(cwd: string, roomId: string, extraHops = DEFAULT_A2A_HOP_LIMIT): void {
-    const room = this.requireRoom(cwd, roomId);
-    const exchange = room.activeExchange;
-    if (!exchange || !exchange.paused) {
-      throw new ConversationError('There is no paused agent-to-agent exchange to continue.', 409);
-    }
-    const clamped = Math.max(1, Math.min(10, Math.trunc(extraHops)));
-    const prevExchange = { ...exchange };
-    const prevPendingHops = room.pendingHops.map((hop) => ({ ...hop }));
-    const prevQueue = [...room.pendingA2aQueue];
-
-    exchange.hopLimit += clamped;
-    exchange.paused = false;
-
-    let promoted = false;
-    let remainingPaused = false;
-    if (room.agentTalkMode === 'ask') {
-      // Switching to Ask requires explicit human approval rather than auto-promoting paused hops.
-      for (const hop of room.pendingHops) {
-        if (hop.status === 'waiting' && hop.reason === 'hop-limit' && hop.exchangeId === exchange.exchangeId) {
-          hop.reason = 'ask';
-        }
-      }
-    } else if (room.agentTalkMode === 'auto') {
-      for (const hop of room.pendingHops) {
-        if (hop.status !== 'waiting' || hop.reason !== 'hop-limit' || hop.exchangeId !== exchange.exchangeId) continue;
-        const sender = room.participants.get(hop.fromParticipantId);
-        const recipient = room.participants.get(hop.toParticipantId);
-        if (!sender || sender.removing || sender.status === 'ended' || !recipient || recipient.removing || recipient.status === 'ended') {
-          hop.status = 'cancelled';
-          continue;
-        }
-        if (exchange.hopsUsed + 1 > exchange.hopLimit) {
-          remainingPaused = true;
-          break;
-        }
-        hop.status = 'allowed';
-        exchange.hopsUsed += 1;
-        room.pendingA2aQueue.push({
-          exchangeId: exchange.exchangeId,
-          hopId: hop.hopId,
-          approvedByUser: true,
-          fromParticipantId: hop.fromParticipantId,
-          fromLabel: hop.fromLabel,
-          fromHarness: sender.agent,
-          fromRole: sender.role,
-          toParticipantId: hop.toParticipantId,
-          toLabel: hop.toLabel,
-          message: hop.message,
-        });
-        promoted = true;
-      }
-      if (remainingPaused) exchange.paused = true;
-    }
-
-    prunePendingHops(room);
-    try {
-      this.writeRoomRecord(cwd, room);
-    } catch (error) {
-      room.activeExchange = prevExchange;
-      room.pendingHops = prevPendingHops;
-      room.pendingA2aQueue = prevQueue;
-      throw error;
-    }
-    this.publish(cwd);
-    if (promoted) setImmediate(() => this.pumpA2aQueue(cwd, room));
+  continueAgentTalk(cwd: string, roomId: string, extraHops?: number): void {
+    this.agentMessages.continue(cwd, this.requireRoom(cwd, roomId), extraHops);
   }
 
   constructor(
     private readonly makeAdapter: (agent: ConversationAgent) => AcpCliAdapter | Promise<AcpCliAdapter> = prepareConversationAdapter,
     private readonly cancelTimeout = CANCEL_TIMEOUT,
-    private readonly recordsDir?: () => string,
+    recordsDir?: () => string,
     private readonly openQuestions?: (cwd: string) => Promise<readonly OpenQuestion[]>,
     /** The person's "Always continue" setting, read when a limit stops an agent. */
-    private readonly alwaysContinue?: () => Promise<boolean>,
+    alwaysContinue?: () => Promise<boolean>,
   ) {
     this.records = new ConversationRecords(recordsDir);
+    this.tokens = new RoomTokens((cwd) => this.ending.has(cwd) ? undefined : this.rooms.get(cwd), recordsDir);
+    const chat: ChatHost = {
+      isOpen: (cwd, room) => this.rooms.get(cwd) === room,
+      isEnding: (cwd) => this.ending.has(cwd),
+      isDisposed: () => this.disposed,
+      save: (cwd, room) => this.writeRoomRecord(cwd, room),
+      trySave: (cwd, room) => this.tryWriteRoomRecord(cwd, room),
+      changed: (cwd) => this.publish(cwd),
+      goOn: (cwd, room) => this.goOn(cwd, room),
+      send: (cwd, id, text, options) => this.send(cwd, id, text, options),
+      startTurn: (...turn) => this.startParticipantTurn(...turn),
+      stopTurn: (cwd, id, turnId, participantId) => this.stopTurn(cwd, id, turnId, participantId),
+    };
+    this.queue = new ConversationQueue(chat);
+    this.agentMessages = new AgentMessages(chat);
+    this.limits = new LimitResumes(chat, this.queue, alwaysContinue);
+    this.settings = new AgentSettings(chat);
   }
 
   private async questionNote(cwd: string, participant: ParticipantSession): Promise<{ notes: string[]; ids: string[] }> {
@@ -655,21 +164,6 @@ export class Conversations {
     const fresh = questions.filter(({ id }) => !reminded.has(id)).slice(0, MAX_REMINDED);
     if (!fresh.length) return { notes: [], ids: [] };
     return { notes: [openQuestionsNote(fresh)], ids: fresh.map(({ id }) => id) };
-  }
-
-  private cacheAgentConfig(
-    agent: ConversationAgent,
-    model: ConversationModel | null,
-    effort: ConversationModel | null,
-  ): void {
-    if (!model && !effort) {
-      this.knownAgentConfig.delete(agent);
-      return;
-    }
-    this.knownAgentConfig.set(agent, {
-      ...(model ? { model: { current: model.current, options: model.options.map((option) => ({ ...option })) } } : {}),
-      ...(effort ? { effort: { current: effort.current, options: effort.options.map((option) => ({ ...option })) } } : {}),
-    });
   }
 
   /** Only live rooms can have actionable prompts. Never hydrate history for a menu poll. */
@@ -1013,8 +507,8 @@ export class Conversations {
       if (!room.pendingSequence.remainingParticipantIds.length) room.pendingSequence = null;
     }
 
-    this.cancelPendingA2aForParticipant(room, participantId);
-    this.revokeParticipantToken(participant);
+    cancelMessagesOf(room, participantId);
+    this.tokens.revoke(participant);
 
     if (room.focusedParticipantId === participantId) {
       room.focusedParticipantId = room.participants.keys().next().value ?? null;
@@ -1022,7 +516,7 @@ export class Conversations {
 
     this.writeRoomRecord(cwd, room);
     this.publish(cwd);
-    this.advanceQueue(cwd, room);
+    this.queue.advance(cwd, room);
   }
 
   focusParticipant(cwd: string, roomId: string, participantId: string): void {
@@ -1217,19 +711,7 @@ export class Conversations {
       && this.rooms.get(cwd) === room
       && room.participants.get(participant.id) === participant;
     const notify = () => this.publish(cwd);
-    const notice = (text: string) => {
-      appendEntry(room, { kind: 'notice', text }, { authorLabel: participant.alias, participantId: participant.id, authorHarness: participant.agent });
-      notify();
-    };
-    const ownedEntry = <T extends ConversationEntry>(
-      predicate: (entry: ConversationEntry, index: number) => entry is T,
-    ): T | undefined => {
-      for (let i = 0; i < room.entries.length; i += 1) {
-        const entry = room.entries[i]!;
-        if (room.entryMeta[i]?.participantId === participant.id && predicate(entry, i)) return entry;
-      }
-      return undefined;
-    };
+    const notice = (text: string) => noticeAbout({ room, participant, changed: notify }, text);
 
     try {
       if (oldRoom) await this.closeRoom(cwd, oldRoom);
@@ -1259,357 +741,11 @@ export class Conversations {
         }
         notify();
         if (activeSeqId) this.completeSequenceStep(cwd, room, activeSeqId, participant.id, disconnectedTurnId);
-        this.advanceQueue(cwd, room);
+        this.queue.advance(cwd, room);
       });
-      adapter.on('error', (error: Error) => {
-        if (participant.inFlightTurn) {
-          const start = Math.max(0, participant.inFlightTurn.replyStart);
-          const ownedIndices: number[] = [];
-          for (let idx = start; idx < room.entries.length; idx += 1) {
-            const candidate = room.entries[idx];
-            const candidateMeta = room.entryMeta[idx];
-            if (
-              candidate?.kind === 'agent'
-              && candidateMeta?.participantId === participant.id
-              && candidateMeta.turnModeLabel !== 'agent-to-agent'
-            ) {
-              ownedIndices.push(idx);
-            }
-          }
-          const matchesError = (text: string) =>
-            Boolean(text) && (error.message === text || error.message.endsWith(`failed: ${text}`));
-          if (ownedIndices.length > 0) {
-            const combined = ownedIndices.map((idx) => (room.entries[idx] as { text: string }).text).join('').trim();
-            if (matchesError(combined)) {
-              const targetIdx = ownedIndices.pop()!;
-              room.entries[targetIdx] = { kind: 'notice', text: error.message };
-              for (const extraIdx of ownedIndices.reverse()) spliceEntry(room, extraIdx);
-              notify();
-              return;
-            }
-            const lastIdx = ownedIndices.at(-1)!;
-            const lastTrimmed = (room.entries[lastIdx] as { text: string }).text.trim();
-            if (matchesError(lastTrimmed)) {
-              room.entries[lastIdx] = { kind: 'notice', text: error.message };
-              notify();
-              return;
-            }
-          }
-        }
-        notice(error.message);
-      });
-      adapter.on('system', (text: string, context?: { approvalRequestId: string }) => {
-        if (!context?.approvalRequestId) notice(text);
-      });
-      adapter.on('approval_request', ({ requestId, card, childSessionId }: AcpApprovalRequest) => {
-        const allowChildReady = Boolean(childSessionId) && participant.status === 'ready';
-        if (!participant.canReceive || (participant.status !== 'working' && !allowChildReady)) {
-          adapter.respondToApproval(requestId, 'deny');
-          return;
-        }
-        appendEntry(
-          room,
-          { kind: 'permission', requestId, status: 'waiting', ...card, ...(childSessionId ? { childSessionId } : {}) },
-          { participantId: participant.id, authorLabel: formatAuthorLabel(participant.alias, participant.role), authorHarness: participant.agent, authorRole: participant.role },
-        );
-        notify();
-      });
-      adapter.on('approval_withdrawn', (requestId: string) => {
-        if (!participant.canReceive) return;
-        const entry = ownedEntry((candidate): candidate is ConversationPermission =>
-          candidate.kind === 'permission' && candidate.requestId === requestId && candidate.status === 'waiting');
-        if (!entry) return;
-        entry.status = 'stopped';
-        notify();
-      });
-      adapter.on('question_request', ({ requestId, request, childSessionId }: AcpQuestionRequest) => {
-        const allowChildReady = Boolean(childSessionId) && participant.status === 'ready';
-        if (!participant.canReceive || (participant.status !== 'working' && !allowChildReady)) {
-          adapter.respondToQuestion(requestId, { action: 'decline' });
-          return;
-        }
-        appendEntry(
-          room,
-          { kind: 'question', requestId, status: 'waiting', ...describeQuestion(request), ...(childSessionId ? { childSessionId } : {}) },
-          { participantId: participant.id, authorLabel: formatAuthorLabel(participant.alias, participant.role), authorHarness: participant.agent, authorRole: participant.role },
-        );
-        notify();
-      });
-      adapter.on('question_withdrawn', (requestId: string) => {
-        if (!participant.canReceive) return;
-        const entry = ownedEntry((candidate): candidate is ConversationQuestion =>
-          candidate.kind === 'question' && candidate.requestId === requestId && candidate.status === 'waiting');
-        if (!entry) return;
-        entry.status = 'withdrawn';
-        notify();
-      });
-      // A page to open is not tied to a turn: Claude asks after its `/mcp reconnect` reply, and at the start.
-      adapter.on('sign_in_request', ({ requestId, message, url, host }: AcpSignInRequest) => {
-        if (!participant.canReceive) {
-          adapter.respondToSignIn(requestId, 'decline');
-          return;
-        }
-        appendEntry(
-          room,
-          { kind: 'sign-in', requestId, message, host, url, status: 'waiting' },
-          { participantId: participant.id, authorLabel: formatAuthorLabel(participant.alias, participant.role), authorHarness: participant.agent, authorRole: participant.role },
-        );
-        notify();
-      });
-      const signIn = (requestId: string) => ownedEntry((candidate): candidate is ConversationSignIn =>
-        candidate.kind === 'sign-in' && candidate.requestId === requestId);
-      adapter.on('sign_in_withdrawn', (requestId: string) => {
-        const entry = signIn(requestId);
-        if (!participant.canReceive || !entry || (entry.status !== 'waiting' && entry.status !== 'opened')) return;
-        entry.status = entry.status === 'waiting' ? 'withdrawn' : 'stopped';
-        delete entry.url;
-        notify();
-      });
-      adapter.on('sign_in_complete', (requestId: string) => {
-        const entry = signIn(requestId);
-        if (!participant.canReceive || !entry || (entry.status !== 'waiting' && entry.status !== 'opened')) return;
-        entry.status = 'finished';
-        delete entry.url;
-        notify();
-      });
-      adapter.on('mcp_status', ({ servers, status, text }: AcpMcpStatus) => {
-        if (!participant.canReceive) return;
-        const detail = mcpDetail(text);
-        const kind: ConversationMcpProblem['status'] = status === 'failed' || status === 'needs-auth' ? status : 'other';
-        const reported = servers.map((server): ConversationMcpProblem => ({
-          server, contextSpace: isContextSpaceSessionServer(server), status: kind, ...(detail ? { detail } : {}),
-        }));
-        participant.mcpProblems = [...(participant.mcpProblems ?? []).filter(({ server }) => !servers.includes(server)), ...reported];
-        notify();
-      });
-      adapter.on('commands', (commands: AvailableCommand[]) => {
-        if (!participant.canReceive) return;
-        participant.commands = classifyConversationCommands(commands, participant.agent, skills);
-        notify();
-      });
-      adapter.on('config', (options: SessionConfigOption[], lateModelValue?: string) => {
-        if (!participant.canReceive) return;
-        const config = options.find((option) => option.type === 'select' && (option.category === 'model' || option.id === 'model'));
-        if (config?.type !== 'select') return;
-        const choices = (option: Extract<SessionConfigOption, { type: 'select' }>) => ({
-          current: option.currentValue,
-          options: option.options.flatMap((item) => 'options' in item ? item.options : [item])
-            .map(({ value, name }) => ({ value, label: name })),
-        });
-        const model = choices(config);
-        const effortConfig = options.find((option) => option.type === 'select' && option.category === 'thought_level');
-        const effort = effortConfig?.type === 'select' ? choices(effortConfig) : null;
-        if (participant.status === 'changing-model' && lateModelValue === undefined) {
-          participant.pendingModel = { configId: config.id, model, effortConfigId: effortConfig?.id, effort };
-          return;
-        }
-        participant.modelConfigId = config.id;
-        participant.effortConfigId = effortConfig?.id;
-        participant.model = model;
-        participant.effort = effort;
-        this.cacheAgentConfig(participant.agent, participant.model, participant.effort);
-        if (lateModelValue !== undefined) {
-          const failure = participant.failedModelChanges.get(lateModelValue);
-          if (failure && model.current !== failure.previous) {
-            const label = model.options.find((option) => option.value === model.current)?.label ?? model.current;
-            failure.notice.text = `Switched to ${label} after all.`;
-          }
-          participant.failedModelChanges.delete(lateModelValue);
-        }
-        notify();
-      });
-      adapter.on('memory', (used: number | null) => {
-        if (!participant.canReceive) return;
-        participant.memoryTokens = used;
-        participant.memorySize = null;
-        notify();
-      });
-      adapter.on('quota', (quota: { contextWindow?: { usedTokens?: number; maxTokens?: number } }) => {
-        if (!participant.canReceive) return;
-        const size = quota.contextWindow?.maxTokens;
-        participant.memorySize = typeof size === 'number' && Number.isFinite(size) && size > 0 ? size : null;
-        notify();
-      });
-      adapter.on('limits', (limits: ConversationLimits) => {
-        if (!participant.canReceive) return;
-        participant.limits = { ...limits, reportedAt: Date.now() };
-        notify();
-      });
-      adapter.on('modes', (choices: ConversationModel | null) => {
-        if (participant.canReceive) participant.mode = choices;
-      });
-      adapter.on('mode', (name: string | null) => {
-        if (!participant.canReceive) return;
-        participant.modeName = name;
-        notify();
-      });
-      const agentMeta = () => ({
-        participantId: participant.id,
-        authorLabel: formatAuthorLabel(participant.alias, participant.role),
-        authorHarness: participant.agent,
-        ...(participantModelLabel(participant) ? { authorModelLabel: participantModelLabel(participant) } : {}),
-        authorRole: participant.role,
-      });
-      /** The reply this agent is writing: its newest entry of this turn. Others may write at the same time, so it need not be the last one in the chat. */
-      const openReply = () => {
-        const start = participant.inFlightTurn?.replyStart ?? room.entries.length - 1;
-        let index = room.entries.length - 1;
-        while (index >= start && room.entryMeta[index]?.participantId !== participant.id) index--;
-        const entry = index >= start ? room.entries[index] : undefined;
-        return entry?.kind === 'agent' && room.entryMeta[index]?.turnModeLabel !== 'agent-to-agent' ? entry : undefined;
-      };
-      const savePictures = (pictures: readonly string[]): ConversationFile[] => pictures.flatMap((data) => {
-        try {
-          return [saveAgentPicture(cwd, data)];
-        } catch (error) {
-          notice(`Could not show a picture from ${participant.alias}: ${error instanceof Error ? error.message : String(error)}`);
-          return [];
-        }
-      });
-      adapter.on('message', (text: string) => {
-        if (!participant.canReceive || participant.status !== 'working') return;
-        const reply = openReply();
-        // Pictures are drawn after an entry's words, so words that follow one start a new entry and the order stays.
-        if (reply && !reply.files) reply.text += text;
-        else if (!reply || text.trim()) appendEntry(room, { kind: 'agent', text }, agentMeta());
-        notify();
-      });
-      adapter.on('picture', (data: string) => {
-        if (!participant.canReceive || participant.status !== 'working') return;
-        const files = savePictures([data]);
-        if (!files.length) return;
-        const reply = openReply();
-        if (reply) reply.files = joinFiles(reply.files, files);
-        else appendEntry(room, { kind: 'agent', text: '', files }, agentMeta());
-        notify();
-      });
-      const activities = new Map<string, string>();
-      adapter.on('activity', ({ title, id, status, paths, kind, pictures = [] }: AcpActivity) => {
-        if (!participant.canReceive || participant.status !== 'working') return;
-        const saved = savePictures(pictures);
-        const trackedEntryId = activities.get(id);
-        const existingIndex = trackedEntryId
-          ? room.entryMeta.findIndex((meta) => meta.entryId === trackedEntryId)
-          : -1;
-        const files = joinFiles(filesOf(room.entries[existingIndex]), saved);
-        const entry: ConversationEntry = { kind: 'activity', id, title, status, paths, tool: kind, ...(files.length ? { files } : {}) };
-        if (existingIndex >= 0) {
-          room.entries[existingIndex] = entry;
-        } else {
-          const meta = appendEntry(
-            room,
-            entry,
-            {
-              participantId: participant.id,
-              authorLabel: formatAuthorLabel(participant.alias, participant.role),
-              authorHarness: participant.agent,
-              authorRole: participant.role,
-            },
-          );
-          activities.set(id, meta.entryId);
-        }
-        if (status === 'completed' && FILE_CHANGE_TOOLS.has(kind)) noteChangedFiles(cwd, room, participant, paths);
-        notify();
-      });
-      adapter.on('subagent_update', (update: AcpSubagentSnapshot) => {
-        if (!participant.canReceive || (ignoreReplayedHistory && update.replayed)) return;
-        const existing = participant.subagents.get(update.sessionId);
-        const anchorEntryIndex = existing?.anchorEntryIndex ?? Math.max(0, room.entries.length - 1);
-        const { replayed: _replayed, ...fields } = update;
-        participant.subagents.set(update.sessionId, {
-          ...fields,
-          participantId: participant.id,
-          participantLabel: participant.alias,
-          participantHarness: participant.agent,
-          anchorEntryIndex,
-          trace: fields.trace.map((entry) => entry.kind === 'activity' ? { ...entry, paths: [...entry.paths] } : { ...entry }),
-        });
-        notify();
-      });
-      adapter.on('subagent_removed', (sessionId: string) => {
-        if (!participant.canReceive) return;
-        if (participant.subagents.delete(sessionId)) notify();
-      });
-      adapter.on('idle', () => activities.clear());
-      const replayed = new Map<string, string>();
-      const replayedUser = new Map<string, string>();
-      adapter.on('history', (entry: AcpHistoryEntry) => {
-        if (ignoreReplayedHistory || !participant.canReceive || participant.status !== 'starting' || entry.role === 'thought') return;
-        if (entry.role === 'activity') {
-          const { title, id, status, paths, kind, pictures = [] } = entry.activity;
-          const saved = savePictures(pictures);
-          const trackedEntryId = replayed.get(id);
-          const existingIndex = trackedEntryId
-            ? room.entryMeta.findIndex((meta) => meta.entryId === trackedEntryId)
-            : -1;
-          const files = joinFiles(filesOf(room.entries[existingIndex]), saved);
-          const nextEntry: ConversationEntry = { kind: 'activity', id, title, status, paths, tool: kind, ...(files.length ? { files } : {}) };
-          if (existingIndex >= 0) {
-            room.entries[existingIndex] = nextEntry;
-          } else {
-            const meta = appendEntry(
-              room,
-              nextEntry,
-              {
-                participantId: participant.id,
-                authorLabel: formatAuthorLabel(participant.alias, participant.role),
-                authorHarness: participant.agent,
-                authorRole: participant.role,
-              },
-            );
-            replayed.set(id, meta.entryId);
-          }
-        } else {
-          const text = 'text' in entry ? entry.text : '';
-          const pictures = 'picture' in entry ? savePictures([entry.picture]) : [];
-          if ('picture' in entry && !pictures.length) {
-            notify();
-            return;
-          }
-          const last = room.entries.at(-1);
-          const lastMeta = room.entryMeta.at(-1);
-          const canMerge = last?.kind === entry.role && lastMeta?.participantId === participant.id
-            && !(entry.role === 'agent' && last.files && text);
-          let targetMeta: RoomEntryMeta;
-          if (canMerge && lastMeta) {
-            last.text += text;
-            targetMeta = lastMeta;
-          } else {
-            targetMeta = appendEntry(
-              room,
-              { kind: entry.role, text },
-              {
-                participantId: participant.id,
-                authorLabel: entry.role === 'user' ? 'You' : formatAuthorLabel(participant.alias, participant.role),
-                ...(entry.role === 'agent'
-                  ? {
-                    authorHarness: participant.agent,
-                    ...(participantModelLabel(participant) ? { authorModelLabel: participantModelLabel(participant) } : {}),
-                    authorRole: participant.role,
-                  }
-                  : {}),
-              },
-            );
-          }
-          const current = room.entries.at(-1);
-          if (entry.role === 'user' && current?.kind === 'user') {
-            const raw = (canMerge ? replayedUser.get(targetMeta.entryId) ?? '' : '') + text;
-            replayedUser.set(targetMeta.entryId, raw);
-            current.text = withoutNotes(raw);
-            // The note names every attached file; the pictures also come back as blocks and are found by the same id.
-            // The note comes first: only it knows which name the person gave a picture that was saved under two.
-            const files = joinFiles(filesFromNote(cwd, raw), joinFiles(current.files, pictures));
-            if (files.length) current.files = files;
-          } else if (pictures.length && current?.kind === 'agent') {
-            current.files = joinFiles(current.files, pictures);
-          }
-        }
-        notify();
-      });
-      adapter.on('history_end', () => {
-        if (ignoreReplayedHistory || !participant.canReceive) return;
-        finishEntries(room, participant.id);
-        notify();
+      listenToAgent({
+        cwd, room, participant, adapter, skills, ignoreReplayedHistory, changed: notify,
+        learnedConfig: () => this.settings.learn(participant.agent, participant.model, participant.effort),
       });
       adapter.on('session', (sessionId: string) => {
         if (!participant.canReceive || this.rooms.get(cwd) !== room || room.participants.get(participant.id) !== participant) return;
@@ -1678,9 +814,7 @@ export class Conversations {
       this.tryWriteRoomRecord(cwd, room);
       notify();
       this.dispatchPendingFirstMessage(cwd, room, participant);
-      this.advanceSequence(cwd, room);
-      this.pumpA2aQueue(cwd, room);
-      this.advanceQueue(cwd, room);
+      this.goOn(cwd, room);
     } catch (error) {
       if (!isStarting()) return;
       this.markParticipantEnded(room, participant);
@@ -1722,15 +856,6 @@ export class Conversations {
       throw new ConversationError('This conversation is no longer running.', 409);
     }
     return room;
-  }
-
-  private requireReadyParticipant(cwd: string, id: string, participantId?: string): { room: ConversationRoom; participant: ParticipantSession } {
-    const room = this.requireRoom(cwd, id);
-    const participant = participantId ? room.participants.get(participantId) : focusedParticipant(room);
-    if (!participant || participant.removing || participant.status !== 'ready') {
-      throw new ConversationError('The conversation is not ready. Try again when it is ready.', 409);
-    }
-    return { room, participant };
   }
 
   send(cwd: string, id: string, text: string, options?: SendMessageOptions): void {
@@ -1978,38 +1103,25 @@ export class Conversations {
           );
         }
         this.publish(cwd);
-        this.takeNextMode(cwd, room, participant);
+        this.settings.takeNextMode(cwd, room, participant);
 
         if (sequenceId) {
           this.completeSequenceStep(cwd, room, sequenceId, participant.id, turnId);
         }
-        this.pumpA2aQueue(cwd, room);
-        this.advanceQueue(cwd, room);
-        if (failed) void this.planAlwaysContinue(cwd, room, participant, turnId);
+        this.agentMessages.deliver(cwd, room);
+        this.queue.advance(cwd, room);
+        if (failed) void this.limits.planAlways(cwd, room, participant, turnId);
       } else if (sequenceId && participant.status !== 'stopping') {
         this.completeSequenceStep(cwd, room, sequenceId, participant.id, turnId);
       }
     });
   }
 
-  /** Applies a mode chosen while the agent worked. Whatever waits for this agent goes on once the change is done. */
-  private takeNextMode(cwd: string, room: ConversationRoom, participant: ParticipantSession): void {
-    const mode = participant.nextMode;
-    if (!mode || participant.status !== 'ready') return;
-    if (!participant.mode?.options.some((option) => option.value === mode)) {
-      participant.nextMode = undefined;
-      pauseQueueUnderLooserMode(room, participant, mode);
-      appendEntry(
-        room,
-        { kind: 'notice', text: `${participant.agentName} no longer offers the mode chosen for its next answer. It is still in the mode ${participant.modeName ?? participant.mode?.current ?? 'unknown'}.` },
-        { authorLabel: participant.alias, participantId: participant.id, authorHarness: participant.agent },
-      );
-      this.tryWriteRoomRecord(cwd, room);
-      this.publish(cwd);
-      return;
-    }
-    // A failed change already left its notice in the chat.
-    void this.changeMode(cwd, room.id, mode, participant.id, true).catch(() => undefined);
+  /** An agent is free again. What waits goes on in this order: the turn order, then messages between agents, then the queue. */
+  private goOn(cwd: string, room: ConversationRoom): void {
+    this.advanceSequence(cwd, room);
+    this.agentMessages.deliver(cwd, room);
+    this.queue.advance(cwd, room);
   }
 
   private completeSequenceStep(
@@ -2065,82 +1177,6 @@ export class Conversations {
     this.publish(cwd);
   }
 
-  private advanceQueue(cwd: string, room: ConversationRoom): void {
-    if (this.rooms.get(cwd) !== room || this.ending.has(cwd) || room.queuePaused || room.queueHold || !room.queue.length) return;
-    if (isRoomBusy(room)) return;
-    const next = room.queue[0]!;
-    const effectiveTargetIds = next.targetParticipantIds?.length
-      ? next.targetParticipantIds
-      : room.queueTargets.get(next.id);
-    let resolvedTargets: ParticipantSession[];
-    if (effectiveTargetIds?.length) {
-      const present = effectiveTargetIds.map((id) => ({ id, participant: room.participants.get(id) }));
-      const removed = present.filter(({ participant }) => !participant || participant.removing);
-      const disconnected = present.filter(({ participant }) => participant && !participant.removing && participant.status === 'ended');
-      if (disconnected.length > 0) {
-        room.queuePaused = true;
-        room.queueAfterStopTurnIds.clear();
-        appendEntry(
-          room,
-          { kind: 'notice', text: `Paused the queue because ${disconnected[0]!.participant!.alias} is disconnected.` },
-          { authorLabel: 'ContextSpace' },
-        );
-        this.tryWriteRoomRecord(cwd, room);
-        this.publish(cwd);
-        return;
-      }
-      if (removed.length > 0) {
-        if (removed.length === effectiveTargetIds.length) {
-          room.queue.shift();
-          room.queueTargets.delete(next.id);
-          room.settledQueueIds.add(next.id);
-          appendEntry(room, { kind: 'notice', text: 'Dropped a queued message because its target agent left the chat.' }, { authorLabel: 'ContextSpace' });
-          this.tryWriteRoomRecord(cwd, room);
-          this.publish(cwd);
-          this.advanceQueue(cwd, room);
-          return;
-        }
-        room.queuePaused = true;
-        room.queueAfterStopTurnIds.clear();
-        appendEntry(room, { kind: 'notice', text: 'Paused the queue because one of the target agents left the chat.' }, { authorLabel: 'ContextSpace' });
-        this.tryWriteRoomRecord(cwd, room);
-        this.publish(cwd);
-        return;
-      }
-      resolvedTargets = present.map(({ participant }) => participant!);
-    } else {
-      try {
-        resolvedTargets = resolveSendTargets(room, next.text).targets;
-      } catch {
-        room.queuePaused = true;
-        room.queueAfterStopTurnIds.clear();
-        this.tryWriteRoomRecord(cwd, room);
-        this.publish(cwd);
-        return;
-      }
-    }
-    if (resolvedTargets.some((participant) => participant.removing || participant.status !== 'ready' || !participant.adapter)) return;
-    const dispatchOptions: SendMessageOptions = {
-      ...(effectiveTargetIds?.length ? { targetParticipantIds: effectiveTargetIds } : {}),
-      ...(next.turnMode ? { turnMode: next.turnMode } : {}),
-      ...(next.files ? { files: next.files } : {}),
-    };
-    room.queueAfterStopTurnIds.clear();
-    try {
-      this.send(cwd, room.id, next.text, dispatchOptions);
-      room.queue.shift();
-      room.queueTargets.delete(next.id);
-      room.settledQueueIds.add(next.id);
-    } catch (error) {
-      room.queuePaused = true;
-      if (error instanceof ConversationFileError) {
-        appendEntry(room, { kind: 'notice', text: `Paused the queue: ${error.message}` }, { authorLabel: 'ContextSpace' });
-      }
-    }
-    this.tryWriteRoomRecord(cwd, room);
-    this.publish(cwd);
-  }
-
   private queueOf(cwd: string, id: string, live = true): ConversationRoom {
     let room = this.rooms.get(cwd);
     if (!room && !live) {
@@ -2160,159 +1196,27 @@ export class Conversations {
   }
 
   enqueue(cwd: string, id: string, queuedId: string, text: string, options?: SendMessageOptions): void {
-    const room = this.queueOf(cwd, id);
-    if (room.settledQueueIds.has(queuedId) || room.queue.some((entry) => entry.id === queuedId)) return;
-    if (room.queue.length >= MAX_QUEUED) {
-      throw new ConversationError(`Up to ${MAX_QUEUED} messages can wait. Send or remove one first.`, 409);
-    }
-    const files = options?.files?.length ? resolveConversationFiles(cwd, options.files) : undefined;
-    let snapshotTargets: string[] | undefined;
-    let insertedTarget = false;
-    if (!options?.targetParticipantIds?.length) {
-      const candidates = normalizedTurnOrder(room)
-        .map((participantId) => room.participants.get(participantId))
-        .filter((participant): participant is ParticipantSession => Boolean(participant && !participant.removing));
-      const mentioned = parseMentionTargets(text, candidates);
-      if (mentioned.participantIds.length) {
-        snapshotTargets = mentioned.participantIds;
-      } else {
-        const focused = focusedParticipant(room);
-        if (focused && !focused.removing) snapshotTargets = [focused.id];
-      }
-      if (snapshotTargets?.length) {
-        room.queueTargets.set(queuedId, snapshotTargets);
-        insertedTarget = true;
-      }
-    }
-    room.queue.push({
-      id: queuedId,
-      text,
-      ...(files ? { files } : {}),
-      ...(options?.targetParticipantIds?.length ? { targetParticipantIds: options.targetParticipantIds } : {}),
-      ...(options?.turnMode ? { turnMode: options.turnMode } : {}),
-    });
-    try {
-      this.writeRoomRecord(cwd, room);
-    } catch (error) {
-      const pushedIndex = room.queue.findIndex((entry) => entry.id === queuedId);
-      if (pushedIndex !== -1) room.queue.splice(pushedIndex, 1);
-      if (insertedTarget) room.queueTargets.delete(queuedId);
-      throw error;
-    }
-    this.publish(cwd);
-    this.advanceQueue(cwd, room);
+    this.queue.add(cwd, this.queueOf(cwd, id), queuedId, text, options);
   }
 
   editQueued(cwd: string, id: string, queuedId: string, text: string): void {
-    const room = this.queueOf(cwd, id);
-    const item = queuedItem(room, queuedId);
-    if (!text.trim() && !item.files) throw new ConversationError('Write a message first.', 400);
-    const prevText = item.text;
-    const prevHold = room.queueHold;
-    const prevItemTargets = item.targetParticipantIds ? [...item.targetParticipantIds] : undefined;
-    const prevTargets = room.queueTargets.get(queuedId);
-    item.text = text;
-    const candidates = normalizedTurnOrder(room)
-      .map((participantId) => room.participants.get(participantId))
-      .filter((participant): participant is ParticipantSession => Boolean(participant && !participant.removing));
-    const mentioned = parseMentionTargets(text, candidates);
-    if (mentioned.explicitAll) {
-      delete item.targetParticipantIds;
-      const liveIds = candidates.filter((participant) => participant.status !== 'ended').map((participant) => participant.id);
-      if (liveIds.length) room.queueTargets.set(queuedId, liveIds);
-      else room.queueTargets.delete(queuedId);
-    } else if (mentioned.participantIds.length) {
-      delete item.targetParticipantIds;
-      room.queueTargets.set(queuedId, mentioned.participantIds);
-    } else if (!item.targetParticipantIds?.length) {
-      const focused = focusedParticipant(room);
-      if (focused && !focused.removing) room.queueTargets.set(queuedId, [focused.id]);
-      else room.queueTargets.delete(queuedId);
-    }
-    if (room.queueHold === queuedId) room.queueHold = null;
-    try {
-      this.writeRoomRecord(cwd, room);
-    } catch (error) {
-      item.text = prevText;
-      room.queueHold = prevHold;
-      if (prevItemTargets !== undefined) item.targetParticipantIds = prevItemTargets;
-      else delete item.targetParticipantIds;
-      if (prevTargets !== undefined) room.queueTargets.set(queuedId, prevTargets);
-      else room.queueTargets.delete(queuedId);
-      throw error;
-    }
-    this.publish(cwd);
-    this.advanceQueue(cwd, room);
+    this.queue.edit(cwd, this.queueOf(cwd, id), queuedId, text);
   }
 
   removeQueued(cwd: string, id: string, queuedId: string): void {
-    const room = this.queueOf(cwd, id, false);
-    room.queue.splice(room.queue.indexOf(queuedItem(room, queuedId)), 1);
-    room.queueTargets.delete(queuedId);
-    room.settledQueueIds.add(queuedId);
-    if (room.queueHold === queuedId) room.queueHold = null;
-    if (!room.queue.length) room.queuePaused = false;
-    this.writeRoomRecord(cwd, room);
-    this.publish(cwd);
-    this.advanceQueue(cwd, room);
+    this.queue.remove(cwd, this.queueOf(cwd, id, false), queuedId);
   }
 
   holdQueue(cwd: string, id: string, queuedId: string | null): void {
-    const room = this.queueOf(cwd, id);
-    if (queuedId !== null) queuedItem(room, queuedId);
-    room.queueHold = queuedId;
-    this.writeRoomRecord(cwd, room);
-    this.publish(cwd);
-    this.advanceQueue(cwd, room);
+    this.queue.hold(cwd, this.queueOf(cwd, id), queuedId);
   }
 
   resumeQueue(cwd: string, id: string): void {
-    const room = this.queueOf(cwd, id);
-    clearLimitResume(room);
-    room.queuePaused = false;
-    this.writeRoomRecord(cwd, room);
-    this.publish(cwd);
-    this.advanceQueue(cwd, room);
+    this.queue.resume(cwd, this.queueOf(cwd, id));
   }
 
-  /**
-   * After a limit stopped an agent: continue by itself when that limit resets, or only say that it has. Decided for this
-   * chat and this reset; if the limit is reached again, the person is asked again.
-   */
   planLimitResume(cwd: string, id: string, participantId: string, action: 'continue' | 'notify'): void {
-    const room = this.requireRoom(cwd, id);
-    const participant = room.participants.get(participantId);
-    if (!participant || participant.removing || participant.status !== 'ready' || !participant.adapter) {
-      throw new ConversationError('The agent is not ready. Try again when it is.', 409);
-    }
-    const attention = limitAttention(newestLimits(room.participants.values(), participant.agent));
-    if (!attention?.reached) throw new ConversationError('The limit is not reached any more. You can write to the agent.', 409);
-    if (attention.resetsAt === null) throw new ConversationError(`${participant.alias} did not say when this limit resets.`, 409);
-    clearLimitResume(room);
-    room.limitResume = {
-      participantId, action, state: 'waiting', limit: attention.window?.label ?? null, resetsAt: attention.resetsAt,
-    };
-    // What is queued waits for the reset too, instead of being spent on a limit that refuses it.
-    if (action === 'continue' && room.queue.length) room.queuePaused = true;
-    this.tryWriteRoomRecord(cwd, room);
-    this.publish(cwd);
-    this.stepLimitResume(cwd, room, room.limitResume);
-  }
-
-  /** With "Always continue" on, a turn a limit stopped is planned as if the person had pressed "Continue at reset". */
-  private async planAlwaysContinue(cwd: string, room: ConversationRoom, participant: ParticipantSession, turnId: string): Promise<void> {
-    if (!this.alwaysContinue || !await this.alwaysContinue().catch(() => false)) return;
-    await participant.adapter?.refreshQuota?.();
-    // Since then the person wrote, chose something themselves, or left the chat.
-    if (this.disposed || this.rooms.get(cwd) !== room || room.limitResume || participant.turnId !== turnId || participant.status !== 'ready') return;
-    const attention = limitAttention(newestLimits(room.participants.values(), participant.agent));
-    if (!attention?.reached || attention.resetsAt === null) return;
-    if (room.limitResumedAt !== undefined && attention.resetsAt < room.limitResumedAt + RESUME_MISSED_MS) return;
-    try {
-      this.planLimitResume(cwd, room.id, participant.id, 'continue');
-    } catch {
-      // Not possible after all: the chat offers it as usual.
-    }
+    this.limits.plan(cwd, this.requireRoom(cwd, id), participantId, action);
   }
 
   cancelLimitResume(cwd: string, id: string): void {
@@ -2320,111 +1224,12 @@ export class Conversations {
     this.publish(cwd);
   }
 
-  /** The person's own click, after a missed reset or after being told of it. */
   async continueAfterLimit(cwd: string, id: string): Promise<void> {
-    const room = this.requireRoom(cwd, id);
-    const plan = room.limitResume;
-    if (!plan || plan.state === 'waiting') throw new ConversationError('There is nothing to continue now.', 409);
-    if (isRoomBusy(room) || room.participants.get(plan.participantId)?.status !== 'ready') {
-      throw new ConversationError('The conversation is not ready. Try again when it is ready.', 409);
-    }
-    await this.runLimitResume(cwd, room, plan);
-  }
-
-  private stepLimitResume(cwd: string, room: ConversationRoom, plan: ConversationLimitResume): void {
-    if (this.disposed || this.rooms.get(cwd) !== room || room.limitResume !== plan || plan.state !== 'waiting') return;
-    const again = (ms: number) => {
-      room.limitResumeTimer = setTimeout(() => this.stepLimitResume(cwd, room, plan), ms);
-      room.limitResumeTimer.unref?.();
-    };
-    const step = resumeStep(plan.resetsAt, Date.now());
-    if (step.do === 'wait') return again(step.ms);
-    if (plan.action === 'notify' || step.do === 'missed') {
-      plan.state = plan.action === 'notify' ? 'reset' : 'missed';
-      this.publish(cwd);
-      return;
-    }
-    // Another agent is at work, or the workspace is closing: look again shortly, until it counts as missed.
-    if (this.ending.has(cwd) || room.queueHold || isRoomBusy(room) || room.participants.get(plan.participantId)?.status !== 'ready') return again(5_000);
-    void this.runLimitResume(cwd, room, plan);
-  }
-
-  private async runLimitResume(cwd: string, room: ConversationRoom, plan: ConversationLimitResume): Promise<void> {
-    const participant = room.participants.get(plan.participantId)!;
-    // An agent that can be asked says whether the limit is really free; for the others the reset time has to do.
-    await participant.adapter?.refreshQuota?.();
-    if (this.disposed || this.rooms.get(cwd) !== room || room.limitResume !== plan) return;
-    const attention = limitAttention(newestLimits(room.participants.values(), participant.agent));
-    if (attention?.reached) {
-      clearLimitResume(room);
-      const name = attention.window ? attention.window.label.toLowerCase() : 'usage limit';
-      appendEntry(room, { kind: 'notice', text: `Did not continue: ${participant.alias}'s ${name} is still reached.` }, { authorLabel: 'ContextSpace' });
-      this.tryWriteRoomRecord(cwd, room);
-      this.publish(cwd);
-      return;
-    }
-    // Something else began while the limit was read: wait for it like before.
-    if (isRoomBusy(room) || participant.status !== 'ready') return this.stepLimitResume(cwd, room, plan);
-    clearLimitResume(room);
-    room.limitResumedAt = Date.now();
-    const time = new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
-    appendEntry(room, { kind: 'notice', text: `Continued at ${time}, after the ${plan.limit?.toLowerCase() ?? 'usage limit'} reset.` }, { authorLabel: 'ContextSpace' });
-    if (room.queue.length) {
-      room.queuePaused = false;
-      this.advanceQueue(cwd, room);
-    } else {
-      try {
-        this.send(cwd, room.id, CONTINUE_MESSAGE, { targetParticipantIds: [participant.id] });
-      } catch (error) {
-        appendEntry(room, { kind: 'notice', text: `Could not continue: ${error instanceof Error ? error.message : String(error)}` }, { authorLabel: 'ContextSpace' });
-      }
-    }
-    this.tryWriteRoomRecord(cwd, room);
-    this.publish(cwd);
+    await this.limits.continueNow(cwd, this.requireRoom(cwd, id));
   }
 
   async sendQueuedNow(cwd: string, id: string, queuedId: string): Promise<void> {
-    const room = this.queueOf(cwd, id);
-    const item = queuedItem(room, queuedId);
-    // Before the running work is stopped for it.
-    if (item.files) resolveConversationFiles(cwd, item.files);
-    const prevQueue = [...room.queue];
-    const prevPaused = room.queuePaused;
-    const prevHold = room.queueHold;
-    const prevPendingSequence = room.pendingSequence;
-    room.queue.splice(room.queue.indexOf(item), 1);
-    room.queue.unshift(item);
-    room.queuePaused = false;
-    room.queueHold = null;
-    room.pendingSequence = null;
-    clearLimitResume(room);
-    try {
-      this.writeRoomRecord(cwd, room);
-    } catch (error) {
-      room.queue.splice(0, room.queue.length, ...prevQueue);
-      room.queuePaused = prevPaused;
-      room.queueHold = prevHold;
-      room.pendingSequence = prevPendingSequence;
-      throw error;
-    }
-    this.publish(cwd);
-    const workingStops = [...room.participants.values()]
-      .filter((participant) => participant.status === 'working' && participant.turnId)
-      .map((participant) => ({ participantId: participant.id, turnId: participant.turnId! }));
-    const stoppingTurnIds = [...room.participants.values()]
-      .filter((participant) => participant.status === 'stopping' && participant.turnId)
-      .map((participant) => participant.turnId!);
-    for (const { turnId } of workingStops) room.queueAfterStopTurnIds.add(turnId);
-    for (const turnId of stoppingTurnIds) room.queueAfterStopTurnIds.add(turnId);
-    if (workingStops.length) {
-      await Promise.all(workingStops.map(({ participantId, turnId }) => this.stopTurn(cwd, id, turnId, participantId)));
-      if (this.rooms.get(cwd) === room) {
-        for (const { turnId } of workingStops) room.queueAfterStopTurnIds.delete(turnId);
-        this.advanceQueue(cwd, room);
-      }
-    } else if (!stoppingTurnIds.length) {
-      this.advanceQueue(cwd, room);
-    }
+    await this.queue.sendNow(cwd, this.queueOf(cwd, id), queuedId);
   }
 
   /** With `letEdit`, allowing this edit also lets the agent edit without asking from its next answer on: both happen, or neither. */
@@ -2510,155 +1315,15 @@ export class Conversations {
   }
 
   async changeModel(cwd: string, id: string, value: string, participantId?: string): Promise<void> {
-    const { room, participant } = this.requireReadyParticipant(cwd, id, participantId);
-    const previous = participant.model;
-    const choice = previous?.options.find((option) => option.value === value);
-    if (!participant.modelConfigId || !previous || !choice) {
-      throw new ConversationError('Choose a model reported by the agent.', 400);
-    }
-    const adapter = participant.adapter!;
-    const changeGeneration = participant.sessionGeneration;
-    const isSameSession = () => this.rooms.get(cwd) === room
-      && participant.adapter === adapter
-      && participant.sessionGeneration === changeGeneration;
-    participant.status = 'changing-model';
-    this.publish(cwd);
-    try {
-      await adapter.setConfigOption(participant.modelConfigId, value);
-      if (!isSameSession()) return;
-      participant.failedModelChanges.clear();
-      if (participant.status === 'changing-model' && participant.pendingModel) this.applyPendingConfig(participant);
-    } catch (cause) {
-      const current = participant.model ?? previous;
-      const currentLabel = current.options.find((option) => option.value === current.current)?.label ?? current.current;
-      if (current.current === value && current.current !== previous.current) {
-        throw new ModelChangeError(`Couldn't confirm the retry. Still using ${currentLabel}.`, { cause });
-      }
-      const text = `Couldn't switch to ${choice.label}; still using ${currentLabel}.`;
-      if (isSameSession()) {
-        const failure = participant.failedModelChanges.get(value);
-        if (failure && room.entries.at(-1) === failure.notice) {
-          failure.previous = current.current;
-          failure.notice.text = text;
-        } else {
-          const notice = { kind: 'notice', text } as const;
-          participant.failedModelChanges.set(value, { previous: current.current, notice });
-          appendEntry(room, notice, { authorLabel: participant.alias, participantId: participant.id, authorHarness: participant.agent });
-        }
-      }
-      throw new ModelChangeError(text, { cause });
-    } finally {
-      if (!isSameSession()) return;
-      delete participant.pendingModel;
-      if (participant.status === 'changing-model') participant.status = 'ready';
-      this.tryWriteRoomRecord(cwd, room);
-      this.publish(cwd);
-      this.advanceSequence(cwd, room);
-      this.pumpA2aQueue(cwd, room);
-      this.advanceQueue(cwd, room);
-    }
+    await this.settings.changeModel(cwd, this.requireRoom(cwd, id), value, participantId);
   }
 
   async changeEffort(cwd: string, id: string, value: string, participantId?: string): Promise<void> {
-    const { room, participant } = this.requireReadyParticipant(cwd, id, participantId);
-    const previous = participant.effort;
-    const choice = previous?.options.find((option) => option.value === value);
-    if (!participant.effortConfigId || !previous || !choice) {
-      throw new ConversationError('Choose an effort the agent offers.', 400);
-    }
-    const adapter = participant.adapter!;
-    const changeGeneration = participant.sessionGeneration;
-    const isSameSession = () => this.rooms.get(cwd) === room
-      && participant.adapter === adapter
-      && participant.sessionGeneration === changeGeneration;
-    participant.status = 'changing-model';
-    this.publish(cwd);
-    try {
-      await adapter.setConfigOption(participant.effortConfigId, value);
-      if (!isSameSession()) return;
-      if (participant.status === 'changing-model' && participant.pendingModel) this.applyPendingConfig(participant);
-    } catch (cause) {
-      const current = participant.effort ?? previous;
-      const label = (option: ConversationModel, currentValue: string) => option.options.find((item) => item.value === currentValue)?.label ?? currentValue;
-      const text = cause instanceof Error && /timed out/.test(cause.message)
-        ? `Couldn't confirm effort ${choice.label} yet; the menu shows the effort ${participant.agentName} reports.`
-        : `Couldn't set effort to ${choice.label}; still ${label(current, current.current)}.`;
-      if (isSameSession()) {
-        appendEntry(room, { kind: 'notice', text }, { authorLabel: participant.alias, participantId: participant.id, authorHarness: participant.agent });
-      }
-      throw new ModelChangeError(text, { cause });
-    } finally {
-      if (!isSameSession()) return;
-      delete participant.pendingModel;
-      if (participant.status === 'changing-model') participant.status = 'ready';
-      this.tryWriteRoomRecord(cwd, room);
-      this.publish(cwd);
-      this.advanceSequence(cwd, room);
-      this.pumpA2aQueue(cwd, room);
-      this.advanceQueue(cwd, room);
-    }
+    await this.settings.changeEffort(cwd, this.requireRoom(cwd, id), value, participantId);
   }
 
-  /** Every agent has its own mode. One chosen while the agent works waits until its answer ends, and is then set with `chosenEarlier`. */
-  async changeMode(cwd: string, id: string, value: string, participantId?: string, chosenEarlier = false): Promise<void> {
-    const liveRoom = this.requireRoom(cwd, id);
-    const working = participantId ? liveRoom.participants.get(participantId) : focusedParticipant(liveRoom);
-    if (working && !working.removing && (working.status === 'working' || working.status === 'stopping')) {
-      if (!working.mode?.options.some((option) => option.value === value)) {
-        throw new ConversationError('Choose a mode the agent offers.', 400);
-      }
-      working.nextMode = value === working.mode.current ? undefined : value;
-      this.tryWriteRoomRecord(cwd, liveRoom);
-      this.publish(cwd);
-      return;
-    }
-    const { room, participant } = this.requireReadyParticipant(cwd, id, participantId);
-    const previous = participant.mode;
-    const choice = previous?.options.find((option) => option.value === value);
-    if (!previous || !choice) throw new ConversationError('Choose a mode the agent offers.', 400);
-    const adapter = participant.adapter!;
-    const changeGeneration = participant.sessionGeneration;
-    const isSameSession = () => this.rooms.get(cwd) === room
-      && participant.adapter === adapter
-      && participant.sessionGeneration === changeGeneration;
-    participant.status = 'changing-model';
-    this.publish(cwd);
-    try {
-      await adapter.setMode(value);
-    } catch (cause) {
-      const timedOut = cause instanceof Error && /timed out/i.test(cause.message);
-      const current = participant.mode ?? previous;
-      const label = current.options.find((option) => option.value === current.current)?.label ?? current.current;
-      const text = timedOut
-        ? `Couldn't confirm the switch to ${choice.label} yet; the menu shows the mode ${participant.agentName} reports.`
-        : `Couldn't switch to ${choice.label}; still ${label}.`;
-      if (isSameSession()) {
-        if (chosenEarlier) pauseQueueUnderLooserMode(room, participant, value);
-        appendEntry(room, { kind: 'notice', text }, { authorLabel: participant.alias, participantId: participant.id, authorHarness: participant.agent });
-      }
-      throw new ModelChangeError(text, { cause });
-    } finally {
-      if (!isSameSession()) return;
-      if (participant.status === 'changing-model') {
-        participant.status = 'ready';
-        // Only now: an agent that disconnected meanwhile gets the mode when it is back.
-        if (chosenEarlier) participant.nextMode = undefined;
-      }
-      this.tryWriteRoomRecord(cwd, room);
-      this.publish(cwd);
-      this.advanceSequence(cwd, room);
-      this.pumpA2aQueue(cwd, room);
-      this.advanceQueue(cwd, room);
-    }
-  }
-
-  private applyPendingConfig(participant: ParticipantSession): void {
-    const pending = participant.pendingModel!;
-    participant.modelConfigId = pending.configId;
-    participant.model = pending.model;
-    participant.effortConfigId = pending.effortConfigId;
-    participant.effort = pending.effort;
-    this.cacheAgentConfig(participant.agent, participant.model, participant.effort);
+  async changeMode(cwd: string, id: string, value: string, participantId?: string): Promise<void> {
+    await this.settings.changeMode(cwd, this.requireRoom(cwd, id), value, participantId);
   }
 
   async stopTurn(cwd: string, id: string, turnId: string, participantId?: string, preserveSequence = false): Promise<void> {
@@ -2731,41 +1396,15 @@ export class Conversations {
       room.queueAfterStopTurnIds.delete(turnId);
       if (isSameSession()) {
         finishEntries(room, participant.id);
-        this.takeNextMode(cwd, room, participant);
+        this.settings.takeNextMode(cwd, room, participant);
       }
       if (preservedSeqId) {
         this.completeSequenceStep(cwd, room, preservedSeqId, participant.id, turnId);
       }
       this.tryWriteRoomRecord(cwd, room);
       this.publish(cwd);
-      this.advanceQueue(cwd, room);
+      this.queue.advance(cwd, room);
     }
-  }
-
-  private cancelPendingA2aForParticipant(room: ConversationRoom, participantId: string): void {
-    for (const hop of room.pendingHops) {
-      if (hop.fromParticipantId !== participantId && hop.toParticipantId !== participantId) continue;
-      if (hop.status === 'waiting') {
-        hop.status = 'cancelled';
-      } else if (hop.status === 'allowed' && !hop.delivered) {
-        hop.status = 'cancelled';
-        if (room.activeExchange && hop.exchangeId === room.activeExchange.exchangeId) {
-          room.activeExchange.hopsUsed = Math.max(0, room.activeExchange.hopsUsed - 1);
-        }
-      }
-    }
-    const kept: PendingA2aDelivery[] = [];
-    for (const delivery of room.pendingA2aQueue) {
-      if (delivery.toParticipantId !== participantId && delivery.fromParticipantId !== participantId) {
-        kept.push(delivery);
-        continue;
-      }
-      if (!delivery.hopId && room.activeExchange && delivery.exchangeId === room.activeExchange.exchangeId) {
-        room.activeExchange.hopsUsed = Math.max(0, room.activeExchange.hopsUsed - 1);
-      }
-    }
-    room.pendingA2aQueue = kept;
-    prunePendingHops(room);
   }
 
   private markParticipantEnded(room: ConversationRoom, participant: ParticipantSession): void {
@@ -2774,8 +1413,8 @@ export class Conversations {
     participant.turnId = undefined;
     participant.status = 'ended';
     finishSubagents(participant);
-    this.revokeParticipantToken(participant);
-    this.cancelPendingA2aForParticipant(room, participant.id);
+    this.tokens.revoke(participant);
+    cancelMessagesOf(room, participant.id);
     finishEntries(room, participant.id, true);
     if (room.limitResume?.participantId === participant.id) dropLimitResume(room, `${participant.alias} disconnected`);
     for (let i = 0; i < room.entries.length; i += 1) {
@@ -2815,7 +1454,7 @@ export class Conversations {
     } finally {
       this.ending.delete(cwd);
       const room = this.rooms.get(cwd);
-      if (room) this.advanceQueue(cwd, room);
+      if (room) this.queue.advance(cwd, room);
     }
   }
 
@@ -2827,7 +1466,7 @@ export class Conversations {
       this.closing.set(close, cwd);
       return close.finally(() => this.closing.delete(close));
     }
-    this.revokeParticipantToken(participant);
+    this.tokens.revoke(participant);
     const room = this.rooms.get(cwd);
     if (room && room.participants.get(participant.id) === participant && participant.status !== 'ended') {
       this.markParticipantEnded(room, participant);
