@@ -6,7 +6,7 @@
  * pure and unit-tested; `listPullRequests` and `readPullRequest` shell out to `gh` and `git`.
  */
 
-import { azureClient, readAzureList } from './forges/azure-devops.js';
+import { azureClient, readAzureList, type AzureMergeStrategy } from './forges/azure-devops.js';
 import { execa } from 'execa';
 import { getWorkspaceRepoPaths } from '../utils/multi-git.js';
 import { detectGh } from '../utils/pr.js';
@@ -27,6 +27,7 @@ import {
   type CheckState,
   type PullRequestView,
   type MergeMethod,
+  type MergeTarget,
   type GqlRepositorySettings,
 } from './pull-request-shape.js';
 
@@ -255,7 +256,7 @@ export async function readPullRequest(workspacePath: string, repoName: string, n
       const latest = await loadWorkspaceManifest(workspacePath).catch(() => null);
       return Boolean(latest) && !latest!.archivedAt && !referenceRepoNames(latest!, workspacePath).includes(repoName);
     };
-    return azureClient.detail(ctx.parsedRemote, repoName, repoPath, number, now ?? new Date(), ctx.remoteName ?? 'origin', mayFetch);
+    return azureClient.detail(ctx.parsedRemote, repoName, repoPath, number, now ?? new Date(), ctx.remoteName ?? 'origin', mayFetch, editable);
   }
   const [owner, name] = hostRepo.split('/');
   // The detail's time is when GitHub is asked, so it compares fairly with a list's (see listPullRequests' `seen`).
@@ -312,8 +313,6 @@ async function githubRepo(workspacePath: string, repoName: string, allowAzure = 
  * a push in between makes GitHub refuse, so nothing unseen is merged. GitHub's own rules (required checks and reviews)
  * still apply, and its refusal is passed on.
  */
-/** What the person saw and confirmed: a merge goes ahead only while GitHub still says the same. */
-export interface MergeTarget { hostRepo: string; base: string; headSha: string }
 
 /** The facts GitHub gives just before a merge. */
 export interface GqlMergeFacts {
@@ -356,19 +355,10 @@ async function mergeFacts(repoPath: string, hostRepo: string, number: number, ba
 }
 
 /**
- * Merges the pull request the person confirmed. GitHub is asked again just before, so a push, a new base or another
- * remote since the view was read stops it; `--match-head-commit` keeps a push in the last moment out too. Afterwards
- * GitHub is asked once more, so "merged" is only said when it is.
+ * Re-checks the workspace's own manifest and repo paths right before merging: refuses if archived, restored as a
+ * reference, moved, or unreadable. Shared by GitHub and Azure DevOps merges.
  */
-export async function mergePullRequest(workspacePath: string, repoName: string, number: number, shown: MergeTarget, method: MergeMethod): Promise<{ merged: true }> {
-  const { path: repoPath, hostRepo, branch, feature, archived, editable } = await githubRepo(workspacePath, repoName);
-  if (archived) throw new PullRequestViewError('This work is archived, so nothing is merged from it.');
-  if (!editable) throw new PullRequestViewError(`Nothing is merged from here: ${referenceRepoMessage(repoName)}`);
-  const branches = [...(branch ? [branch] : []), ...await earlierBranches(workspacePath, { name: repoName, path: repoPath }, feature, branch)];
-  const refusal = mergeRefusal(number, branches, hostRepo, shown, await mergeFacts(repoPath, hostRepo, number, shown.base));
-  if (refusal) throw new PullRequestViewError(refusal);
-  // Archived, restored as a reference or moved while GitHub was being asked: nothing is merged from it. Only this
-  // work's own manifest counts here (no older copy elsewhere), and one that cannot be read stops it too.
+async function recheckWorkspaceBeforeMerge(workspacePath: string, repoName: string, repoPath: string): Promise<void> {
   const [latest, latestRepos] = await Promise.all([
     loadWorkspaceManifest(workspacePath).catch(() => null),
     getWorkspaceRepoPaths(workspacePath).catch(() => null),
@@ -381,6 +371,27 @@ export async function mergePullRequest(workspacePath: string, repoName: string, 
   if (latestRepos.find((r) => r.name === repoName)?.path !== repoPath) {
     throw new PullRequestViewError(`${repoName} moved to another folder just now, so nothing was merged. Try again.`);
   }
+}
+
+/**
+ * Merges the pull request the person confirmed. The host is asked again just before, so a push, a new base or another
+ * remote since the view was read stops it; head-commit binding keeps a push in the last moment out too. Afterwards
+ * the host is asked once more, so "merged" is only said when it is.
+ */
+export async function mergePullRequest(workspacePath: string, repoName: string, number: number, shown: MergeTarget, method: MergeMethod, azureStrategy?: AzureMergeStrategy): Promise<{ merged: true }> {
+  const { ctx, path: repoPath, hostRepo, branch, feature, archived, editable } = await githubRepo(workspacePath, repoName, true);
+  if (archived) throw new PullRequestViewError('This work is archived, so nothing is merged from it.');
+  if (!editable) throw new PullRequestViewError(`Nothing is merged from here: ${referenceRepoMessage(repoName)}`);
+  const branches = [...(branch ? [branch] : []), ...await earlierBranches(workspacePath, { name: repoName, path: repoPath }, feature, branch)];
+  const recheck = () => recheckWorkspaceBeforeMerge(workspacePath, repoName, repoPath);
+  if (ctx.parsedRemote?.kind === 'azure') {
+    return azureClient.merge(ctx.parsedRemote, repoPath, number, branches, hostRepo, shown, recheck, method, azureStrategy);
+  }
+  const refusal = mergeRefusal(number, branches, hostRepo, shown, await mergeFacts(repoPath, hostRepo, number, shown.base));
+  if (refusal) throw new PullRequestViewError(refusal);
+  // Archived, restored as a reference or moved while GitHub was being asked: nothing is merged from it. Only this
+  // work's own manifest counts here (no older copy elsewhere), and one that cannot be read stops it too.
+  await recheck();
   // A failed or timed-out merge may still have reached GitHub, so GitHub is asked afterwards either way.
   const mergeError = await gh(['pr', 'merge', String(number), '--repo', hostRepo, `--${method}`, '--match-head-commit', shown.headSha], repoPath, 'GitHub did not merge it')
     .then(() => null, (error: unknown) => error);
