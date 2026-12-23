@@ -38,22 +38,23 @@ export function turnWork(entries: ConversationEntry[], meta?: readonly RoomEntry
   const turns: TurnWork[] = [];
   const open = new Map<string, TurnWork & { from?: number; to: number; timed: boolean }>();
   const messages: { at?: number; to?: string[] }[] = [];
-  // With several agents, a message goes to the ones it names; the others go on with the turn they are in.
-  const isFor = (to: string[] | undefined, label: string | undefined) => !to || !label || to.some((alias) => label === alias || label.startsWith(`${alias} (`));
+  // With several agents, a message starts a turn of the ones it is for; the others go on with the turn they are in.
+  const isFor = (to: string[] | undefined, who: string | undefined) => !to || !who || to.includes(who);
   const close = (latest: boolean, to?: string[]) => {
     for (const [who, { from: began, to: ended, timed, ...turn }] of [...open]) {
-      if (!isFor(to, turn.agentLabel)) continue;
+      if (!isFor(to, who)) continue;
       open.delete(who);
       turns.push({ ...turn, latest, ...(timed && began !== undefined ? { seconds: Math.max(1, Math.round((ended - began) / 1000)) } : {}) });
     }
   };
   entries.forEach((entry, index) => {
     const about = meta?.[index];
-    if (entry.kind === 'user') {
-      const to = about?.targetLabel?.split(', ');
+    const to = about?.targetParticipantIds;
+    if (entry.kind === 'user' || to) {
       close(false, to);
       messages.push({ at: about?.createdAt, to });
-      return;
+      // A message from one agent to another is also among the sender's own words.
+      if (entry.kind === 'user') return;
     }
     const who = about?.participantId ?? '';
     let turn = open.get(who);
@@ -63,7 +64,7 @@ export function turnWork(entries: ConversationEntry[], meta?: readonly RoomEntry
           key: about?.entryId ?? entry.id, steps: [], lastIndex: index, latest: false, timed: false,
           ...(about?.participantId ? { participantId: about.participantId } : {}),
           ...(about?.authorLabel ? { agentLabel: about.authorLabel } : {}),
-          from: messages.findLast((message) => isFor(message.to, about?.authorLabel))?.at ?? entry.startedAt, to: about?.createdAt ?? 0,
+          from: messages.findLast((message) => isFor(message.to, about?.participantId))?.at ?? entry.startedAt, to: about?.createdAt ?? 0,
         };
         open.set(who, turn);
       }

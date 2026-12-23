@@ -388,7 +388,12 @@ function endedEntry(entry: ConversationEntry): ConversationEntry {
       return entry.status === 'waiting' || entry.status === 'opened' ? { ...rest, status: 'stopped' } : rest;
     }
     case 'activity':
-      return entry.status === 'pending' || entry.status === 'in_progress' ? { ...entry, status: 'stopped' } : entry;
+      // As when it is stopped live: a step that never got its turn has no time.
+      if (entry.status === 'pending') {
+        const { startedAt: _startedAt, ...rest } = entry;
+        return { ...rest, status: 'stopped' };
+      }
+      return entry.status === 'in_progress' ? { ...entry, status: 'stopped' } : entry;
     case 'permission':
     case 'question':
       return entry.status === 'waiting' ? { ...entry, status: 'stopped' } : entry;
@@ -770,6 +775,7 @@ export class Conversations {
             authorHarness: delivery.fromHarness,
             authorRole: delivery.fromRole,
             targetLabel: delivery.toLabel,
+            targetParticipantIds: [recipient.id],
             turnModeLabel: 'agent-to-agent',
           },
         );
@@ -1008,6 +1014,7 @@ export class Conversations {
       ...(meta.authorModelLabel ? { authorModelLabel: meta.authorModelLabel } : {}),
       ...(meta.authorRole ? { authorRole: meta.authorRole } : {}),
       ...(meta.targetLabel ? { targetLabel: meta.targetLabel } : {}),
+      ...(meta.targetParticipantIds ? { targetParticipantIds: meta.targetParticipantIds } : {}),
       ...(meta.turnModeLabel ? { turnModeLabel: meta.turnModeLabel } : {}),
     };
     room.entries.push(entry);
@@ -2713,7 +2720,7 @@ export class Conversations {
       { kind: 'user', text, ...(files ? { files } : {}) },
       {
         authorLabel: 'You',
-        ...(this.isMultiAgentRoom(room) || targets.length > 1 ? { targetLabel, turnModeLabel } : {}),
+        ...(this.isMultiAgentRoom(room) || targets.length > 1 ? { targetLabel, targetParticipantIds: targets.map((target) => target.id), turnModeLabel } : {}),
       },
     );
 

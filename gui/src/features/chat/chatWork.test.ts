@@ -101,9 +101,18 @@ describe('turnWork', () => {
   it('leaves an agent in its turn when a message goes to another one', () => {
     const turns = turnWork(
       [{ kind: 'user', text: 'Both' }, step('a', 'read'), { kind: 'user', text: 'You too' }, step('b', 'read'), step('c', 'execute')],
-      [{ ...by(undefined, 0), targetLabel: 'claude' }, { ...by('claude', 1), authorLabel: 'claude (Builder)' }, { ...by(undefined, 2), targetLabel: 'codex' }, by('codex', 3), { ...by('claude', 4), authorLabel: 'claude (Builder)' }],
+      [{ ...by(undefined, 0), targetParticipantIds: ['claude'] }, by('claude', 1), { ...by(undefined, 2), targetParticipantIds: ['codex'] }, by('codex', 3), by('claude', 4)],
     );
     expect(turns.map((turn) => [turn.participantId, turn.steps.length, turn.latest])).toEqual([['claude', 2, true], ['codex', 1, true]]);
+  });
+
+  it('starts a new turn when another agent sends a message', () => {
+    const handoff = (at: number) => ({ ...by('claude', at), targetParticipantIds: ['codex'], turnModeLabel: 'agent-to-agent' as const });
+    const turns = turnWork(
+      [{ kind: 'user', text: 'Go' }, step('a', 'read'), { kind: 'agent', text: 'Check it' }, step('b', 'read'), { kind: 'agent', text: 'Again' }, step('c', 'read'), step('d', 'edit')],
+      [{ ...by(undefined, 0), targetParticipantIds: ['claude'] }, by('claude', 1), handoff(2), by('codex', 3), handoff(4), by('codex', 5), by('claude', 6)],
+    );
+    expect(turns.map((turn) => [turn.participantId, turn.steps.length, turn.latest])).toEqual([['claude', 2, true], ['codex', 1, false], ['codex', 1, true]]);
   });
 
   it('tells two turns apart whose first steps have the same id', () => {

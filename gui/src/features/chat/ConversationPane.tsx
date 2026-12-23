@@ -36,7 +36,7 @@ import { AgentPills } from './AgentPills.js';
 import { AgentSign } from './AgentSign.js';
 import { agentLook, canChooseMode, chosenMode, modeLabel } from './agentLook.js';
 import { MessageHandoffIcons, PendingHopsBar } from './AgentMessageHandoffs.js';
-import { closeCodeWindow, invalidateReferenceIntent, isCodeWindowOpen, pullRequestRequests, reopenParkedCodeWindow, type PullRequestOpenRequest } from '../workspace-shell/openRequests.js';
+import { closeCodeWindow, invalidateReferenceIntent, isCodeWindowOpen, pullRequestRequests, reopenCodeWindow, type PullRequestOpenRequest } from '../workspace-shell/openRequests.js';
 import { isArchivedWorkspace } from '../../app/workspaceList.js';
 import { browserPath, goToSteps, goToWorkspace, parseWorkspacePath, stepsReturnSection, stepsReturnToReview } from './chatRoute.js';
 import { usePullRequests } from '../pulls/pullRequests.js';
@@ -436,7 +436,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
     invalidateReferenceIntent();
     if (turn.key === openTurnKey) {
       goToWorkspace(navigate, workspace.branchName, stepsReturnSection(location.state));
-      if (stepsReturnToReview(location.state)) reopenParkedCodeWindow(workspace.branchName);
+      if (stepsReturnToReview(location.state)) reopenCodeWindow(workspace.branchName);
       return;
     }
     // Review can lie over the steps: then what was there before them is still what to go back to.

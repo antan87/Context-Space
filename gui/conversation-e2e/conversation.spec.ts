@@ -1587,6 +1587,15 @@ test('steps opened over Review give Review back when they close, from the line a
     await expect(review).toBeVisible();
     await expect(steps).toHaveCount(0);
   }
+  // Also after another workspace was looked at meanwhile, when Review's own window is gone.
+  await line.click();
+  await expect(steps).toBeVisible();
+  await page.evaluate(() => { location.hash = '#/workspaces/beta/chat'; });
+  await expect(steps).toHaveCount(0);
+  await page.goBack();
+  await expect(steps).toBeVisible();
+  await page.getByRole('button', { name: 'Close the steps', exact: true }).click();
+  await expect(review).toBeVisible();
 });
 
 test('Free up memory runs the agent\'s own compact command and keeps the draft', async ({ page }) => {

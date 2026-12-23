@@ -103,7 +103,7 @@ import { summaryRepositories, summarySource } from '../features/overview/workspa
 import { useRepoChanges } from '../features/changes/useRepoChanges.js';
 import { workspaceTitle } from '../features/overview/workspaceTitle.js';
 import type { WorktreeTitleOverride } from '../features/worktrees/worktreeStore.js';
-import { boardOverviewRequests, openBoardStep, openCodeWindow, reopenParkedCodeWindow, showBoardOverview, useCodeWindowFile, useCodeWindowOpen, useCodeWindowParked } from '../features/workspace-shell/openRequests.js';
+import { boardOverviewRequests, openBoardStep, openCodeWindow, reopenCodeWindow, reopenParkedCodeWindow, showBoardOverview, useCodeWindowFile, useCodeWindowOpen, useCodeWindowParked } from '../features/workspace-shell/openRequests.js';
 import type { CommitStepLink } from '../features/board/commitContext.js';
 
 type SubTab = WorkspaceSection;
@@ -498,7 +498,7 @@ export function WorkspacesPage(props: WorkspacesPageProps) {
         />
       )}
       {/* The keyboard goes to the chat's composer: the menu item that opened this may be folded away */}
-      {subTab === 'steps' ? <IconButton size="sm" label="Close the steps" icon={<X />} onClick={() => { onSelectTab(selected.branchName, stepsReturn); if (stepsReturnToReview(routeState)) reopenParkedCodeWindow(selected.branchName); focusWorkspaceChat(selected.branchName); }} />
+      {subTab === 'steps' ? <IconButton size="sm" label="Close the steps" icon={<X />} onClick={() => { onSelectTab(selected.branchName, stepsReturn); if (stepsReturnToReview(routeState)) reopenCodeWindow(selected.branchName); focusWorkspaceChat(selected.branchName); }} />
         : !archived && <IconButton size="sm" label="Close this panel and give the chat the whole screen" icon={<X />} onClick={() => { onSelectTab(selected.branchName, 'chat'); focusWorkspaceChat(selected.branchName); }} />}
     </>;
 
