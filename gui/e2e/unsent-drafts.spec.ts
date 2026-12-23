@@ -303,3 +303,33 @@ test('a same-hunk edit during a failed read keeps the earlier note available for
   await expect(dialog.getByText(noteText, { exact: true })).toHaveCount(0);
   await expect(note(page)).toHaveValue(edit);
 });
+
+test('Review pressed while another workspace is still loading opens for that workspace, and Back closes it', async ({ page }) => {
+  await mockDraftWorkspace(page);
+  await page.goto('/#/workspaces/billing/board');
+  await expect(page.getByRole('heading', { name: 'Billing totals', level: 1 })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Review, 1 file changed' })).toBeVisible();
+  await page.keyboard.press('Control+k');
+  const dialog = page.getByRole('dialog', { name: 'Jump to a workspace or page' });
+  await dialog.getByRole('combobox').fill('Reports export');
+  const target = dialog.getByRole('option').filter({ hasText: 'Reports export' });
+  await expect(target).toHaveCount(1);
+  // Both presses in one task: the address is already the new workspace's, the Board on screen still the old one's.
+  const pressed = await target.evaluate((option: HTMLElement) => {
+    option.click();
+    const before = { address: location.hash, title: document.querySelector('h1')?.textContent };
+    document.querySelector<HTMLElement>('[data-testid="board-code-button"]')!.click();
+    return before;
+  });
+  expect(pressed).toEqual({ address: '#/workspaces/reports/board', title: 'Billing totals' });
+
+  await expect(page.getByRole('heading', { name: 'Reports export', level: 1 })).toBeVisible();
+  await expect(review(page).locator('[data-open-file="src/calc.ts"][data-visible="true"]')).toBeVisible();
+  expect(await page.evaluate(() => history.state?.usr?.__review?.workspace)).toBe('reports');
+  await page.goBack();
+  await expect(review(page)).toBeHidden();
+  await expect(page).toHaveURL(/#\/workspaces\/reports\/board$/);
+  await page.goBack();
+  await expect(page.getByRole('heading', { name: 'Billing totals', level: 1 })).toBeVisible();
+  await expect(review(page)).toBeHidden();
+});
