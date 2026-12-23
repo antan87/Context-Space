@@ -2,7 +2,7 @@
 /**
  * Says whether a pull request gets its answer in time and whether `main` stays green, from GitHub's own run history.
  *
- *   npm run check:ci-health            the last 20 runs of each
+ *   npm run check:ci-health            the last 20 commits of each
  *   npm run check:ci-health -- --runs 40
  *
  * Exits with 1 when a target is missed. Needs the GitHub command line tool (`gh`), signed in.
@@ -13,6 +13,8 @@ import { promisify } from 'node:util';
 
 export const TARGET_MINUTES = 15;
 export const TARGET_FAILING = 0.05;
+/** The checks a commit gets. `ci.yml` runs for every one; the others run for some pull requests or only on `main`. */
+const WORKFLOWS = ['ci.yml', 'desktop.yml', 'browser-windows.yml'];
 const run = promisify(execFile);
 
 /** GitHub never found a machine for this job: it ended without a single step, which says nothing about the code. */
@@ -43,14 +45,22 @@ export function median(values) {
 
 const minutesOf = (item) => (Date.parse(item.updated_at) - Date.parse(item.run_started_at)) / 60_000;
 
-/** The two answers, and whether each is within its target. */
-export function healthOf(mainRuns, pullRequestRuns) {
-  const failing = mainRuns.filter((item) => item.verdict === 'failed').length;
-  const minutes = pullRequestRuns.map(minutesOf);
+/** Puts the runs of one commit together, newest commit first. */
+export function byCommit(runs) {
+  const commits = Map.groupBy(runs, (item) => item.head_sha);
+  const startOf = (list) => Math.max(...list.map((item) => Date.parse(item.run_started_at)));
+  return [...commits.values()].sort((a, b) => startOf(b) - startOf(a));
+}
+
+/** The two answers, and whether each is within its target. Each commit is the list of its runs. */
+export function healthOf(mainCommits, pullRequestCommits) {
+  const failing = mainCommits.filter((runs) => runs.some((item) => item.verdict === 'failed')).length;
+  // The runs of a commit start together, so its answer is there when the longest one ends.
+  const minutes = pullRequestCommits.map((runs) => Math.max(...runs.map(minutesOf)));
   const typical = minutes.length ? median(minutes) : null;
   return {
-    main: { runs: mainRuns.length, failing, ok: mainRuns.length > 0 && failing / mainRuns.length < TARGET_FAILING },
-    pullRequests: { runs: minutes.length, typical, slowest: minutes.length ? Math.max(...minutes) : null, ok: typical !== null && typical <= TARGET_MINUTES },
+    main: { commits: mainCommits.length, failing, ok: mainCommits.length > 0 && failing / mainCommits.length < TARGET_FAILING },
+    pullRequests: { commits: minutes.length, typical, slowest: minutes.length ? Math.max(...minutes) : null, ok: typical !== null && typical <= TARGET_MINUTES },
   };
 }
 
@@ -60,10 +70,10 @@ async function api(path) {
 }
 
 /** The newest finished runs. One that a newer push or a person cancelled gave no answer, so it does not count. */
-async function finishedRuns(query, count) {
+async function finishedRuns(workflow, query, count) {
   const found = [];
   for (let page = 1; found.length < count && page <= 5; page++) {
-    const { workflow_runs: runs } = await api(`repos/{owner}/{repo}/actions/workflows/ci.yml/runs?status=completed&per_page=100&page=${page}&${query}`);
+    const { workflow_runs: runs } = await api(`repos/{owner}/{repo}/actions/workflows/${workflow}/runs?status=completed&per_page=100&page=${page}&${query}`);
     found.push(...runs.filter((item) => ['success', 'failure', 'timed_out'].includes(item.conclusion)));
     if (runs.length < 100) break;
   }
@@ -86,18 +96,23 @@ async function main() {
   const at = process.argv.indexOf('--runs');
   const count = at > 0 ? Number(process.argv[at + 1]) : 20;
   if (!Number.isInteger(count) || count < 1) throw new Error('--runs needs a number.');
-  const [mainRuns, pullRequestRuns] = await Promise.all([
-    finishedRuns('branch=main&event=push', count).then((runs) => Promise.all(runs.map(judge))),
-    finishedRuns('event=pull_request', count),
+  const commitsOf = async (query) => {
+    const perWorkflow = await Promise.all(WORKFLOWS.map((workflow) => finishedRuns(workflow, query, count)));
+    return byCommit(perWorkflow.flatMap((runs, at) => runs.map((item) => ({ ...item, workflow: WORKFLOWS[at] })))).slice(0, count);
+  };
+  const [mainCommits, pullRequestCommits] = await Promise.all([
+    commitsOf('branch=main&event=push').then((commits) => Promise.all(commits.map((runs) => Promise.all(runs.map(judge))))),
+    // Without `ci.yml` the answer is not complete: a newer push stopped it.
+    commitsOf('event=pull_request').then((commits) => commits.filter((runs) => runs.some((item) => item.workflow === 'ci.yml'))),
   ]);
-  const health = healthOf(mainRuns, pullRequestRuns);
-  for (const item of mainRuns.filter((entry) => entry.verdict !== 'passed')) {
+  const health = healthOf(mainCommits, pullRequestCommits);
+  for (const item of mainCommits.flat().filter((entry) => entry.verdict !== 'passed')) {
     const again = item.run_attempt > item.attempt && item.conclusion === 'success' ? ', passed when started again' : '';
     console.log(`${item.verdict === 'failed' ? 'FAILED    ' : 'no machine'} ${item.run_started_at.slice(0, 10)} ${item.head_sha.slice(0, 8)} ${item.jobs.join(', ')}${again}`);
   }
   const word = (ok) => (ok ? 'PASS' : 'FAIL');
-  console.log(`${word(health.main.ok)}  main: ${health.main.failing} of the last ${health.main.runs} runs failed (target: under ${TARGET_FAILING * 100}%)`);
-  console.log(`${word(health.pullRequests.ok)}  pull requests: ${health.pullRequests.typical?.toFixed(0) ?? '-'} minutes typical, ${health.pullRequests.slowest?.toFixed(0) ?? '-'} at most, last ${health.pullRequests.runs} runs (target: ${TARGET_MINUTES} minutes)`);
+  console.log(`${word(health.main.ok)}  main: ${health.main.failing} of the last ${health.main.commits} commits failed (target: under ${TARGET_FAILING * 100}%)`);
+  console.log(`${word(health.pullRequests.ok)}  pull requests: ${health.pullRequests.typical?.toFixed(0) ?? '-'} minutes typical, ${health.pullRequests.slowest?.toFixed(0) ?? '-'} at most, last ${health.pullRequests.commits} commits (target: ${TARGET_MINUTES} minutes)`);
   if (!health.main.ok || !health.pullRequests.ok) process.exitCode = 1;
 }
 

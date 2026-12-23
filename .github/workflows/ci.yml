@@ -46,7 +46,9 @@ jobs:
       - name: Build Project
         run: npm run build
 
+      # The rules read only the text of the files, so every system gives the same answer.
       - name: Lint GUI
+        if: runner.os == 'Linux'
         run: npm run lint --prefix gui
 
       - name: Check for dynamic any types
@@ -161,6 +163,8 @@ jobs:
         env:
           E2E_DIST: ${{ runner.temp }}/e2e-gui
           PLAYWRIGHT_WORKERS: '2'
+          # How much of the tests each part gets, so that the parts take about equally long: one number per part above.
+          PWTEST_SHARD_WEIGHTS: '14:18:19:20:29'
         run: npx playwright test --grep-invert @dev-server --shard=${{ matrix.shard }}
 
   # A short run for what Windows does differently: files and paths, the database, the terminal and the keyboard. The list
