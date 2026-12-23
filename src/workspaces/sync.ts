@@ -163,8 +163,8 @@ export async function syncWorkspace(workspacePath: string): Promise<SyncReport> 
       const resolved = feature.repos.map((r) => resolveFeatureRepoPath(feature, workspacePath, r));
       const allRepos = await resolveRepoInfos(resolved);
 
-      const { analysis } = await analyzeAllReposCached(allRepos, workspacePath);
-      const ctx: WorkspaceContext = { feature, repos: allRepos, analysis };
+      const { analysis, states } = await analyzeAllReposCached(allRepos, workspacePath);
+      const ctx: WorkspaceContext = { feature, repos: allRepos, analysis, repoStates: states };
       await generateContextFiles(ctx, feature.assistants, workspacePath);
       contextRefreshed = true;
     } catch {

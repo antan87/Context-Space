@@ -224,6 +224,39 @@ export function parsePorcelainZ(stdout: string): RepoStatusFile[] {
   return entries;
 }
 
+/** Arguments that make one `git status` answer both which commit is checked out and which files are changed. */
+export const HEAD_AND_STATUS_ARGS = ['status', '--porcelain=v2', '--branch', '--no-ahead-behind', '-z', '-uall'] as const;
+
+/** How many space-separated fields come before the path, by the record's first letter. */
+const V2_FIELDS_BEFORE_PATH: Record<string, number> = { '1': 8, '2': 9, u: 10 };
+
+/**
+ * Parses the output of `HEAD_AND_STATUS_ARGS`.
+ *
+ * @returns The checked-out commit (null before the first commit) and the files, in the form `parsePorcelainZ` gives.
+ */
+export function parseHeadAndStatus(stdout: string): { sha: string | null; files: RepoStatusFile[] } {
+  let sha: string | null = null;
+  const files: RepoStatusFile[] = [];
+  const parts = stdout.split('\0');
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i]!;
+    const kind = part[0];
+    if (kind === '#') {
+      const oid = /^# branch\.oid ([0-9a-f]+)$/.exec(part)?.[1];
+      if (oid) sha = oid;
+    } else if (kind === '?') {
+      files.push({ code: '??', path: part.slice(2) });
+    } else if (kind && V2_FIELDS_BEFORE_PATH[kind]) {
+      const fields = part.split(' ');
+      files.push({ code: fields[1]!.replaceAll('.', ' '), path: fields.slice(V2_FIELDS_BEFORE_PATH[kind]).join(' ') });
+      // A renamed or copied file is followed by the path it came from.
+      if (kind === '2') i++;
+    }
+  }
+  return { sha, files };
+}
+
 const SENSITIVE_FILE_PATTERNS = [
   /^\.env/i,
   /.*\.pem$/i,

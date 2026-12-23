@@ -112,11 +112,32 @@ async function resolveLinkedWorktreeGitDir(repoPath: string): Promise<string | n
   return backRoot && norm(backRoot) === norm(realRepo) ? realGitDir : null;
 }
 
-async function hasTrackedConflict(repoPath: string, relPosix: string): Promise<boolean> {
+/** What Git tracks under a top folder such as `.agents`, separated by NUL, or null when Git cannot say. */
+type TrackedPaths = (topFolder: string) => Promise<string | null>;
+
+const askTrackedPaths = (repoPath: string): TrackedPaths => async (topFolder) => {
+  const { exitCode, stdout } = await runGit(repoPath, ['ls-files', '-z', '--', `:(literal,icase)${topFolder}`]);
+  return exitCode === 0 ? stdout : null;
+};
+
+/**
+ * Asks Git once per top folder. The answer may be a moment old, so use it only to decide what to leave alone:
+ * `verifyBackupUnchanged` asks Git again for every copy that is about to be replaced or removed.
+ */
+function rememberTrackedPaths(ask: TrackedPaths): TrackedPaths {
+  const answers = new Map<string, Promise<string | null>>();
+  return (topFolder) => {
+    const answer = answers.get(topFolder) ?? ask(topFolder);
+    answers.set(topFolder, answer);
+    return answer;
+  };
+}
+
+async function hasTrackedConflict(tracked: TrackedPaths, relPosix: string): Promise<boolean> {
   const segments = relPosix.split('/').filter(Boolean);
   if (segments.length === 0) return true;
-  const { exitCode, stdout } = await runGit(repoPath, ['ls-files', '-z', '--', `:(literal,icase)${segments[0]}`]);
-  if (exitCode !== 0) return true;
+  const stdout = await tracked(segments[0]!);
+  if (stdout === null) return true;
   if (!stdout) return false;
 
   const targetLower = relPosix.toLowerCase();
@@ -222,7 +243,7 @@ async function readMarker(copyDir: string): Promise<WorktreeSkillCopyMarker | 'm
 
 async function inspectOwnership(
   copyDir: string,
-  repoPath: string,
+  tracked: TrackedPaths,
   relPosix: string,
   skillName: string,
   variants: readonly string[],
@@ -235,7 +256,7 @@ async function inspectOwnership(
   if (!source || !hash || !path.isAbsolute(source) || !sameName(path.basename(source), skillName) || !variants.some(isChildOfVariant)) {
     return { kind: 'unowned', reason: 'marker does not belong to this workspace skill' };
   }
-  if (await hasTrackedConflict(repoPath, relPosix)) return { kind: 'unowned', reason: 'folder or parent path is tracked by Git' };
+  if (await hasTrackedConflict(tracked, relPosix)) return { kind: 'unowned', reason: 'folder or parent path is tracked by Git' };
   if ((await hashTree(copyDir, false)) !== hash) return { kind: 'unowned', reason: 'contents do not match marker hash' };
   return { kind: 'owned', marker };
 }
@@ -288,7 +309,7 @@ async function verifyBackupUnchanged(
 ): Promise<boolean> {
   const marker = await readMarker(backupDir);
   if (typeof marker === 'string' || marker.source !== expectedMarker.source || marker.hash !== expectedMarker.hash) return false;
-  if (await hasTrackedConflict(repoPath, relPosix)) return false;
+  if (await hasTrackedConflict(askTrackedPaths(repoPath), relPosix)) return false;
   return (await hashTree(backupDir, false)) === expectedMarker.hash;
 }
 
@@ -396,6 +417,8 @@ export async function syncWorktreeSkills(
     timeoutMessage: `Timed out waiting to sync worktree skills for ${absRepo}`,
   });
 
+  const askNow = askTrackedPaths(absRepo);
+  const tracked = rememberTrackedPaths(askNow);
   try {
     for (const folder of workspaceSkillFolders()) {
       const segments = folder.split('/');
@@ -415,7 +438,7 @@ export async function syncWorktreeSkills(
       if (await isRealDir(stagingParent)) {
         const stagingStat = await fs.lstat(stagingRoot).catch((e) => ((e as NodeJS.ErrnoException).code === 'ENOENT' ? null : Promise.reject(e)));
         if (stagingStat) {
-          if (!stagingStat.isDirectory() || await hasTrackedConflict(absRepo, stagingRelPosix)) {
+          if (!stagingStat.isDirectory() || await hasTrackedConflict(askNow, stagingRelPosix)) {
             stagingBlocked = true;
           } else {
             const kept = await clearOwnStaging(stagingRoot);
@@ -423,7 +446,7 @@ export async function syncWorktreeSkills(
           }
         }
       }
-      if (!stagingBlocked && await hasTrackedConflict(absRepo, stagingRelPosix)) stagingBlocked = true;
+      if (!stagingBlocked && await hasTrackedConflict(tracked, stagingRelPosix)) stagingBlocked = true;
 
       try {
         const sourceEntries = await fs.readdir(sourceFolder, { withFileTypes: true }).catch(() => []);
@@ -443,7 +466,7 @@ export async function syncWorktreeSkills(
             if (!(await isRealDir(entryPath))) continue;
             const relPosix = `${folder}/${entry.name}`;
             try {
-              const own = await inspectOwnership(entryPath, absRepo, relPosix, entry.name, variants);
+              const own = await inspectOwnership(entryPath, tracked, relPosix, entry.name, variants);
               if (own.kind === 'owned') {
                 if (stagingBlocked) { result.warnings.push(`Left "${relPosix}" untouched (staging path is blocked or tracked by Git).`); continue; }
                 const outcome = await removeSkillCopy(entryPath, stagingRoot, absRepo, relPosix, entry.name, own.marker, renameFn);
@@ -468,7 +491,7 @@ export async function syncWorktreeSkills(
             const stat = await fs.lstat(targetPath).catch((e) => ((e as NodeJS.ErrnoException).code === 'ENOENT' ? null : Promise.reject(e)));
 
             if (!stat) {
-              if (await hasTrackedConflict(absRepo, relPosix)) {
+              if (await hasTrackedConflict(askNow, relPosix)) {
                 result.warnings.push(`Left "${relPosix}" untouched (path or parent is tracked by Git).`);
                 result.skipped.push(relPosix);
                 continue;
@@ -484,7 +507,7 @@ export async function syncWorktreeSkills(
               continue;
             }
             if (stat.isDirectory()) {
-              const own = await inspectOwnership(targetPath, absRepo, relPosix, skillName, variants);
+              const own = await inspectOwnership(targetPath, tracked, relPosix, skillName, variants);
               if (own.kind === 'owned') {
                 if (own.marker.hash === (await hashTree(sourceSkill, true)) && norm(own.marker.source) === norm(desiredSource)) {
                   result.unchanged.push(relPosix);

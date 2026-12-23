@@ -12,14 +12,14 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { execa } from 'execa';
 
-import { getGeneratorVersion, getRepoFingerprint } from '../../analyzers/analysis-cache.js';
+import { getGeneratorVersion, readRepoState } from '../../analyzers/analysis-cache.js';
 import { loadFeatureConfig, resolveRepoInfos } from './workspace.js';
 import { readWorkspaceFile, writeWorkspaceFile } from './storage.js';
 import { resolveFeatureRepoPath } from '../../utils/feature.js';
 import { getAllSkills, getWorkspaceSkillsConfig } from '../../resources/skills-catalog.js';
 import { resolveWorkspaceSkills } from '../../resources/selection.js';
 import { workspaceSkillFolders } from '../../harnesses/registry.js';
-import type { RepoInfo } from '../../types.js';
+import type { RepoInfo, RepoState } from '../../types.js';
 
 import {
   PRIMARY_LOCK_FILE,
@@ -144,16 +144,13 @@ async function readOutput(
 
 /**
  * Freshness fingerprints uncommitted files by their size and timestamps when the platform cannot open a
- * file without following links (Windows), instead of giving up on them; see `getRepoFingerprint`. So a
+ * file without following links (Windows), instead of giving up on them; see `readRepoState`. So a
  * repo only ends up "unverified" when git itself could not report on it, or when the lock was written by
  * an older version that did give up. Both the banner and the drift message read from this text, so they
  * cannot disagree. A refresh re-records the repo, which is why it is the way out.
  */
 const UNREADABLE_DIRTY_FILES = 'they could not be fingerprinted';
 const UNVERIFIED_WAY_OUT = `run \`${CLI_NAME} refresh\`. If this keeps coming back, make sure git can read the repository (run \`git status\` in it).`;
-
-/** Freshness only needs to notice a change, so it takes the metadata fingerprint where hashing the bytes is unsafe. */
-const FRESHNESS_FINGERPRINT = { unsafeRead: 'metadata' } as const;
 
 export function renderFreshnessBanner(
   snapshot: GenerationSnapshot,
@@ -183,17 +180,20 @@ export function renderFreshnessBanner(
   return [BANNER_START, ...lines, BANNER_END].join('\n');
 }
 
-export async function captureGenerationSnapshot(repos: RepoInfo[]): Promise<GenerationSnapshot> {
+/**
+ * Records what each repo looks like as context is generated from it.
+ *
+ * @param analyzed - The state each repo was analyzed in, by path. The context describes that state, so a file changed
+ *                   since then counts as a change; a repo that is not in it is read now.
+ */
+export async function captureGenerationSnapshot(repos: RepoInfo[], analyzed?: ReadonlyMap<string, RepoState>): Promise<GenerationSnapshot> {
   const states = await Promise.all(repos.map(async (repo) => {
-    const [{ stdout }, fingerprint] = await Promise.all([
-      execa('git', ['rev-parse', 'HEAD'], { cwd: repo.path }),
-      getRepoFingerprint(repo.path, FRESHNESS_FINGERPRINT),
-    ]);
+    const { sha, fingerprint } = analyzed?.get(repo.path) ?? await readRepoState(repo.path);
     // A null fingerprint means cache reuse is unsafe, not that generation is
     // impossible. Preserve the generated output with an explicit unverifiable
     // snapshot that always trips the next freshness check.
-    const recordedFingerprint = fingerprint ?? `${UNCACHEABLE_FINGERPRINT_PREFIX}${stdout.trim()}`;
-    return [repo.name, { sha: stdout.trim(), fingerprint: recordedFingerprint }] as const;
+    const recordedFingerprint = fingerprint ?? `${UNCACHEABLE_FINGERPRINT_PREFIX}${sha}`;
+    return [repo.name, { sha, fingerprint: recordedFingerprint }] as const;
   }));
 
   return {
@@ -376,18 +376,14 @@ export async function checkGenerationLock(
   const repos = await currentWorkspaceRepos(workspacePath);
   const repoDrift = await Promise.all(repos.map(async (repo): Promise<GenerationDrift | null> => {
     const recorded = lock.repos[repo.name];
-    const current = await getRepoFingerprint(repo.path, FRESHNESS_FINGERPRINT);
+    const state = await readRepoState(repo.path).catch(() => null);
+    const current = state?.fingerprint ?? null;
     if (!recorded || !current || recorded.fingerprint !== current) {
-      const sha = await execa('git', ['rev-parse', 'HEAD'], { cwd: repo.path })
-        .then((result) => result.stdout.trim())
-        .catch(() => 'unavailable');
+      const sha = state?.sha ?? 'unavailable';
       const wasUncacheable = recorded?.fingerprint.startsWith(UNCACHEABLE_FINGERPRINT_PREFIX);
       // Even without safe dirty-file hashing, Git can prove that a formerly
       // clean snapshot now has changes. Reserve 'unverified' for actual uncertainty.
-      const newlyDirty = !current && recorded && !wasUncacheable && !recorded.fingerprint.includes('+')
-        ? await execa('git', ['status', '--porcelain=v1', '-z', '-uall'], { cwd: repo.path })
-            .then((result) => Boolean(result.stdout)).catch(() => false)
-        : false;
+      const newlyDirty = Boolean(!current && recorded && !wasUncacheable && !recorded.fingerprint.includes('+') && state?.dirty);
       const uncertain = Boolean(recorded && sha === recorded.sha && (!current || wasUncacheable) && !newlyDirty);
       return {
         kind: uncertain ? 'unverified' : 'repo',

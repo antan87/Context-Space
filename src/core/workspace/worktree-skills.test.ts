@@ -9,6 +9,7 @@ import {
   syncWorktreeSkills,
   syncWorkspaceWorktreeSkills,
 } from './worktree-skills.js';
+import { gitCallsDuring } from '../../test-support/git-calls.js';
 import { saveFeatureConfig } from './workspace.js';
 import { createWorkspace, addRepoToWorkspace } from '../../workspaces/create.js';
 import { refreshWorkspace } from '../../workspaces/refresh.js';
@@ -481,6 +482,46 @@ describe('worktree skill copying', { timeout: 30_000 }, () => {
     // Unisolated reference repo and isolated source checkout are untouched
     await expect(fs.lstat(path.join(unisolatedSource, '.agents'))).rejects.toThrow();
     await expect(fs.lstat(path.join(isolatedSource, '.agents'))).rejects.toThrow();
+  });
+
+  it('asks Git once per skill folder when every copy is up to date, however many skills there are', async () => {
+    for (const name of ['one', 'two', 'three', 'four']) {
+      await addSkillDir(workspaceDir, '.agents/skills', name);
+      await addSkillDir(workspaceDir, '.claude/skills', name);
+    }
+    await syncWorktreeSkills(workspaceDir, worktreeRepo);
+
+    const calls = await gitCallsDuring(async () => {
+      expect((await syncWorktreeSkills(workspaceDir, worktreeRepo)).unchanged).toHaveLength(8);
+    });
+
+    expect(calls).toEqual(['rev-parse', 'ls-files', 'ls-files']);
+  });
+
+  it('asks Git again before it replaces or removes a copy, so a copy added to Git meanwhile stays', async () => {
+    const source = await addSkillDir(workspaceDir, '.agents/skills', 'changed');
+    const gone = await addSkillDir(workspaceDir, '.agents/skills', 'removed');
+    await syncWorktreeSkills(workspaceDir, worktreeRepo);
+    await fs.writeFile(path.join(source, 'SKILL.md'), '# Newer\n');
+    await fs.rm(gone, { recursive: true });
+    const copies = ['changed', 'removed'].map((name) => path.join(worktreeRepo, '.agents', 'skills', name, 'SKILL.md'));
+    const before = await Promise.all(copies.map((copy) => fs.readFile(copy, 'utf8')));
+
+    // The first move of either copy happens after the sync looked at all of them; Git tracks both from then on.
+    let added = false;
+    const result = await syncWorktreeSkills(workspaceDir, worktreeRepo, {
+      rename: async (from, to) => {
+        if (!added) {
+          added = true;
+          await git(worktreeRepo, 'add', '-f', '.agents/skills/changed', '.agents/skills/removed');
+        }
+        await fs.rename(from, to);
+      },
+    });
+
+    expect(result.updated).toEqual([]);
+    expect(result.removed).toEqual([]);
+    expect(await Promise.all(copies.map((copy) => fs.readFile(copy, 'utf8')))).toEqual(before);
   });
 
   it('running twice changes nothing on disk', async () => {

@@ -116,7 +116,7 @@ export async function generateContextFiles(
   options: { commitArtifacts?: boolean; quiet?: boolean; instructionsOnly?: boolean } = {},
 ): Promise<void> {
   const log = options.quiet ? () => undefined : console.log;
-  const generation = await captureGenerationSnapshot(ctx.repos);
+  const generation = await captureGenerationSnapshot(ctx.repos, ctx.repoStates);
   const lessons = ctx.lessons ?? await readLessonsQuietly(workspacePath);
   const renderCtx: WorkspaceContext = { ...ctx, generation, lessons };
   const generatedOutputs: Array<{
