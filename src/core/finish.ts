@@ -28,6 +28,8 @@ import { loadFeatureConfig } from './workspace.js';
 import { pushRepo } from '../utils/multi-git.js';
 import { detectGh, createPrWithGh, parseRemoteUrl, buildCompareUrl } from '../utils/pr.js';
 import type { FinishRecord, VerificationOverrideRecord } from '../types.js';
+import type { FinishReport, RepoFinishReport } from '../shared/delivery.js';
+export type { FinishReport, RepoFinishReport } from '../shared/delivery.js';
 
 /** Options for {@link finishWorkspace}. */
 export interface FinishOptions {
@@ -46,54 +48,6 @@ export interface FinishOptions {
   override?: VerificationOverride;
   /** Report what would happen, including remote effects, without changing anything. */
   dryRun?: boolean;
-}
-
-/** Per-repo finish outcome. */
-export interface RepoFinishReport {
-  name: string;
-  committed: boolean;
-  commitHash?: string;
-  pushed: boolean;
-  /** Branch the repo is expected to finish on. */
-  branch: string;
-  remoteUrl: string | null;
-  /** PR URL created via `gh`, when available. */
-  prUrl?: string;
-  /** Compare/create-PR URL to open in a browser (fallback and default path). */
-  compareUrl?: string;
-  /** Set when the repo was intentionally skipped (reference, wrong branch, no remote, …). */
-  skipped?: string;
-  /** Set when an operation failed for this repo. */
-  error?: string;
-  /** Dry run: whether the remaining changes would be committed. */
-  wouldCommit?: boolean;
-  /** Dry run: whether the branch would be pushed. */
-  wouldPush?: boolean;
-}
-
-/** Aggregate finish report. */
-export interface FinishReport {
-  workspacePath: string;
-  branchName: string;
-  preflight: WorkspaceStatusReport;
-  /** The verification policy decision this run was checked against. */
-  policy: ProgressionDecision;
-  /**
-   * True when the policy refused the finish and nothing was changed. Supply a
-   * reasoned override, or verify again, to proceed.
-   */
-  blocked: boolean;
-  /** The override this run proceeded under, if any. */
-  override?: VerificationOverrideRecord;
-  /** True when this was a dry run; nothing was changed. */
-  dryRun: boolean;
-  /** Status of the previous finish run when it had not completed. */
-  resumedFrom?: FinishRecord['status'];
-  repos: RepoFinishReport[];
-  /** True when `gh` was used to create PRs. */
-  ghUsed: boolean;
-  /** True when, after finishing, every editable repo is clean and pushed. */
-  safeToCleanup: boolean;
 }
 
 /** Whether the branch still has commits the remote does not. */

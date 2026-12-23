@@ -15,31 +15,14 @@ import { detectDefaultBranch, isValidBranchName } from '../utils/git.js';
 import { isInPlace } from '../utils/feature.js';
 import type { Feature, IsolatedRepoInfo } from '../types.js';
 import { assertWorkspaceActive } from '../core/archive-guard.js';
+import type { IsolateRepoResult, IsolationPlan } from '../shared/delivery.js';
+export type { IsolateRepoResult, IsolationPlan } from '../shared/delivery.js';
 
 export interface IsolateRepoOptions {
   /** Target feature branch name to create/checkout in the worktree. */
   branchName?: string;
   /** Base branch to branch off (defaults to repo's default branch). */
   baseBranch?: string;
-}
-
-export interface IsolateRepoResult {
-  repoName: string;
-  sourcePath: string;
-  worktreePath: string;
-  branchName: string;
-  baseBranch: string;
-  alreadyIsolated: boolean;
-}
-
-/** What {@link isolateWorkspaceRepo} would do, computed without changing anything. */
-export interface IsolationPlan extends IsolateRepoResult {
-  /**
-   * Reasons isolation cannot proceed (path or branch collisions, a missing
-   * base). Isolation refuses to start while any are present, so a collision
-   * never leaves a half-created worktree or touches the source checkout.
-   */
-  conflicts: string[];
 }
 
 /** Raised when an isolation plan has conflicts; nothing was changed. */

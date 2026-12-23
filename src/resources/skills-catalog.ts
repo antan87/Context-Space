@@ -57,6 +57,8 @@ import type {
   SkillParameter,
   WorkspaceSkillsConfig,
 } from '../types.js';
+import type { SkillDiagnostic } from '../shared/setup.js';
+export type { SkillDiagnostic } from '../shared/setup.js';
 
 export type {
   SaveSkillOptions,
@@ -492,21 +494,6 @@ async function loadSkillFromDir(
     license: parsedMetadata.data.license,
     compatibility: parsedMetadata.data.compatibility,
   };
-}
-
-/**
- * Retrieves all available skills (built-in templates + user directory + optional workspace directory).
- */
-export interface SkillDiagnostic {
-  id: string;
-  scope: 'global' | 'workspace';
-  message: string;
-  /** 'error': the skill failed to load or cannot be projected. 'warning': it is usable but needs review. Absent means 'error'. */
-  level?: 'error' | 'warning';
-  /** The skill loaded but has a root entry that prevents workspace projection. */
-  code?: 'unexpected-root-entry';
-  /** Harness id when the skill belongs to a harness's own folder, which the user does not maintain here. */
-  source?: string;
 }
 
 async function loadShippedSkill(id: string): Promise<SkillItem | null> {

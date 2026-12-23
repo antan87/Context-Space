@@ -18,56 +18,8 @@ import { loadFeatureConfig } from './workspace.js';
 import { describeEditBoundaries } from './edit-policy.js';
 import { loadWorkspaceState, mutateWorkspaceState } from './workspace-state.js';
 import { captureRepositorySnapshot } from './verify.js';
-
-/** The standing of one repository's verification evidence. */
-export type EvidenceState =
-  | 'passed'
-  /** Passed on uncommitted content that is still exactly what was tested. */
-  | 'passed-dirty'
-  /** No test command was found for content that is unchanged since. */
-  | 'no-tests'
-  | 'missing'
-  | 'failed'
-  | 'timed-out'
-  /** The content changed after it was verified (edits, commits, branch switch). */
-  | 'stale'
-  /** The current repository state could not be read. */
-  | 'unreadable';
-
-/** Evidence for one repository. */
-export interface RepoEvidence {
-  name: string;
-  state: EvidenceState;
-  ready: boolean;
-  /** One sentence a person can act on. */
-  detail: string;
-  verifiedAt?: string;
-  command?: string;
-}
-
-/** Something in PLAN.md named in the decision. */
-export interface PlanFinishItem {
-  /** Its key in PLAN.md. */
-  id: string;
-  /** Its words: "Reports export to CSV". */
-  label: string;
-  status: string;
-  /** Kept for older readers: nothing in PLAN.md waits by name. */
-  heldUpBy: string[];
-}
-
-/** The policy decision for a workspace. */
-export interface ProgressionDecision {
-  /** True when every editable repository has fresh, acceptable evidence and every checkpoint is ticked. */
-  ready: boolean;
-  repos: RepoEvidence[];
-  /** What the plan still has open: what stops finishing, and what only warns. */
-  plan: { blocking: PlanFinishItem[]; open: PlanFinishItem[] };
-  /** Human-readable reasons the decision is not ready; empty when ready. */
-  blockers: string[];
-  /** Open plan items that do not stop finishing, in words. */
-  warnings: string[];
-}
+import type { PlanFinishItem, ProgressionDecision, RepoEvidence } from '../shared/delivery.js';
+export type { EvidenceState, PlanFinishItem, ProgressionDecision, RepoEvidence } from '../shared/delivery.js';
 
 /** An explicit override supplied by a caller. */
 export interface VerificationOverride {

@@ -9,7 +9,7 @@ something from a later part, move the piece you need to an earlier one, or let t
 
 | Part | Where | What it does | May use |
 |---|---|---|---|
-| shared | `src/types.ts` `src/agent/conversation-types.ts` `src/agent/conversation-summary.ts` `src/agent/conversation-changes.ts` `src/agent/conversation-mentions.ts` `src/agent/usage-limits.ts` | Describes the data that the server and the screens exchange. Runs in both | nothing |
+| shared | `src/types.ts` `src/shared` `src/agent/conversation-types.ts` `src/agent/conversation-summary.ts` `src/agent/conversation-changes.ts` `src/agent/conversation-mentions.ts` `src/agent/usage-limits.ts` | Describes the data that the server and the screens exchange. Runs in both | nothing |
 | utils | `src/utils` | Small helpers that know nothing about a workspace: processes, paths, Git, files | shared |
 | harnesses | `src/harnesses` | What the app knows about each AI assistant, such as Claude Code and Codex | shared utils |
 | backup | `src/backup` | The file format of a workspace backup | shared utils |

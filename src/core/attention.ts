@@ -12,6 +12,8 @@ import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import { resolveWorkspaceChatLedger } from '../utils/constants.js';
 import { readLedgerTail } from './ledger-tail.js';
+import type { InputRequest } from '../shared/screen.js';
+export type { InputRequest } from '../shared/screen.js';
 
 /** Longest request message handed to the app, whatever the ledger holds. */
 export const INPUT_REQUEST_DISPLAY_LIMIT = 500;
@@ -32,15 +34,6 @@ const TAIL_STEPS = [64 * 1024, 512 * 1024];
 export const INPUT_REQUEST_OPTIONS_MAX = 6;
 /** Longest answer option, in characters. */
 export const INPUT_REQUEST_OPTION_LIMIT = 80;
-
-export interface InputRequest {
-  id: string;
-  timestamp: string;
-  harness: string;
-  message: string;
-  /** Short answers the agent suggests. A button fills the prompt with one; the user still presses Enter. */
-  options?: string[];
-}
 
 /**
  * Text from an agent or a ledger made safe to show: control characters, which can

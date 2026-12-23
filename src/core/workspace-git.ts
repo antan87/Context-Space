@@ -16,6 +16,8 @@ import { readExportBytes } from './workspace-db-draft-files.js';
 import { runGitDraftWithWriteLockHeld } from './workspace-db-write.js';
 import { committedCheckoutText, committedDataExport, committedPlanExport, DATA_EXPORT, gitCommitId, latestExport, PLAN_EXPORT } from './workspace-db/export-records.js';
 import { readImportRecord, WorkspaceDbError } from './workspace-db/index.js';
+import type { WorkspaceRemote } from '../shared/setup.js';
+export type { WorkspaceRemote } from '../shared/setup.js';
 
 const CORE_ARTIFACTS = [
   '.gitignore',
@@ -242,11 +244,6 @@ export async function addWorkspaceRemote(workspacePath: string, url: string): Pr
   if (existing.exitCode === 0) throw new Error(`Workspace remote "origin" already exists (${existing.stdout.trim()}).`);
   await execa('git', ['remote', 'add', 'origin', url], { cwd: workspacePath });
 }
-
-/** Whether the workspace artifact repository has a remote, and where. `url` is safe to display. */
-export type WorkspaceRemote =
-  | { state: 'configured'; name: string; url: string }
-  | { state: 'none' };
 
 /** A remote URL that is safe to show: a `user:token@` part is replaced, since a URL can embed a credential. */
 export function redactRemoteUrl(url: string): string {
