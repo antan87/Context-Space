@@ -7,7 +7,6 @@
 
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import * as os from 'node:os';
 import { execa } from 'execa';
 
 import type { Feature, RepoSelection, WorkspaceContext } from '../types.js';

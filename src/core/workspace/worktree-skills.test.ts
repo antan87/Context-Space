@@ -16,6 +16,7 @@ import { isolateWorkspaceRepo } from '../../workspaces/isolate.js';
 import { closeAppDb } from '../database/workspace-db-app.js';
 import { generateContextFiles } from '../../generators/index.js';
 import { saveSkill, saveWorkspaceSkillsConfig } from '../../resources/skills-catalog.js';
+import { readRegularFile } from '../../utils/fs-safety.js';
 import type { Feature, RepoSelection } from '../../types.js';
 
 interface CopyMarker {
@@ -73,14 +74,10 @@ async function assertManagedCopy(copyPath: string, expectedSourcePath: string): 
   expect(stat.isSymbolicLink()).toBe(false);
   expect(stat.isDirectory()).toBe(true);
 
-  const gitignorePath = path.join(copyPath, '.gitignore');
-  expect((await fs.lstat(gitignorePath)).isFile()).toBe(true);
-  expect((await fs.readFile(gitignorePath, 'utf8')).trim()).toBe('*');
+  const plainText = async (name: string) => (await readRegularFile(path.join(copyPath, name)))?.bytes.toString('utf8') ?? '';
+  expect((await plainText('.gitignore')).trim()).toBe('*');
 
-  const markerPath = path.join(copyPath, WORKTREE_SKILL_COPY_MARKER);
-  expect((await fs.lstat(markerPath)).isFile()).toBe(true);
-
-  const marker = JSON.parse(await fs.readFile(markerPath, 'utf8')) as CopyMarker;
+  const marker = JSON.parse(await plainText(WORKTREE_SKILL_COPY_MARKER)) as CopyMarker;
   expect(typeof marker.source).toBe('string');
   expect(typeof marker.hash).toBe('string');
   expect(marker.hash.length).toBeGreaterThan(0);

@@ -3,7 +3,6 @@
  * Writes the handoff bundle: one file that tells the next assistant where a workspace stands.
  */
 
-import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
 import { execa } from 'execa';
 

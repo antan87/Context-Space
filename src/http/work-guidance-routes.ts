@@ -13,7 +13,6 @@ import {
   moveRootDocument,
   openRootDocumentForStream,
   previewRootDocument,
-  readRootDocument,
   uploadRootDocument,
   writeRootDocument,
 } from '../core/documents/root-documents.js';

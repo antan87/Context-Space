@@ -10,7 +10,7 @@ import { findInterRepoDependencies } from '../analyzers/detect-deps.js';
 import { isInPlace } from '../utils/feature.js';
 import { resolveTestCommand, workspaceTestCommand } from '../core/workspace/test-command.js';
 import { renderFreshnessBanner } from '../core/workspace/generation-lock.js';
-import { PRIMARY_KNOWLEDGE_FILE, PRIMARY_PLAN_FILE, CLI_NAME } from '../utils/constants.js';
+import { PRIMARY_KNOWLEDGE_FILE, CLI_NAME } from '../utils/constants.js';
 import { resolveActiveDomainRules } from '../core/workspace/domain-packs.js';
 import { readSwitch } from '../core/workspace-db-switch.js';
 import { renderPlanFileInstructions } from '../core/plan/plan-file-text.js';

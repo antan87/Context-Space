@@ -12,6 +12,7 @@ import { execa } from 'execa';
 
 import { workspaceSkillFolders } from '../../harnesses/registry.js';
 import { getIsolatedRepo, isInPlace, resolveFeatureRepoPath } from '../../utils/feature.js';
+import { readRegularFile } from '../../utils/fs-safety.js';
 import { acquireLock } from '../../utils/locks.js';
 import type { Feature } from '../../types.js';
 
@@ -166,13 +167,15 @@ async function walkTree(root: string, followSafeSymlinks: boolean, onEntry: (e: 
       if (entry.isDirectory()) {
         await visitDir(full, rel, await tryRealpath(full));
       } else if (entry.isFile()) {
-        const [bytes, stat] = await Promise.all([fs.readFile(full), fs.lstat(full)]);
-        await onEntry({ kind: 'file', rel, bytes, mode: stat.mode & 0o777 });
+        const file = await readRegularFile(full);
+        if (!file) throw new Error(`"${full}" changed while it was read.`);
+        await onEntry({ kind: 'file', rel, bytes: file.bytes, mode: file.mode & 0o777 });
       } else if (followSafeSymlinks && entry.isSymbolicLink()) {
         const [stat, real] = await Promise.all([fs.stat(full).catch(() => null), tryRealpath(full)]);
         if (!stat || !rootReal || !real || !isWithin(rootReal, real)) continue;
-        if (stat.isDirectory()) await visitDir(full, rel, real);
-        else if (stat.isFile()) await onEntry({ kind: 'file', rel, bytes: await fs.readFile(full), mode: stat.mode & 0o777 });
+        if (stat.isDirectory()) { await visitDir(full, rel, real); continue; }
+        const file = await readRegularFile(real);
+        if (file) await onEntry({ kind: 'file', rel, bytes: file.bytes, mode: file.mode & 0o777 });
       } else if (!followSafeSymlinks) {
         await onEntry({ kind: 'other', rel });
       }
@@ -195,11 +198,26 @@ async function hashTree(root: string, isSource: boolean): Promise<string> {
   await walkTree(root, isSource, (e) => feedHash(hash, e));
   if (isSource) return hash.update(`G\0${GITIGNORE_CONTENT}\0`).digest('hex');
 
-  const ignorePath = path.join(root, GITIGNORE_FILE);
-  const stat = await fs.lstat(ignorePath).catch(() => null);
-  if (stat?.isFile()) hash.update('G\0').update(await fs.readFile(ignorePath)).update('\0');
+  const ignore = await readRegularFile(path.join(root, GITIGNORE_FILE));
+  if (ignore) hash.update('G\0').update(ignore.bytes).update('\0');
   else hash.update('G_MISSING\0');
   return hash.digest('hex');
+}
+
+/** What the marker of a copy says, or why it says nothing. */
+async function readMarker(copyDir: string): Promise<WorktreeSkillCopyMarker | 'missing' | 'not a regular file' | 'invalid JSON'> {
+  const markerPath = path.join(copyDir, WORKTREE_SKILL_COPY_MARKER);
+  try {
+    const file = await readRegularFile(markerPath);
+    if (!file) return (await fs.lstat(markerPath).catch(() => null)) ? 'not a regular file' : 'missing';
+    const parsed = JSON.parse(file.bytes.toString('utf8')) as { source?: unknown; hash?: unknown } | null;
+    return {
+      source: typeof parsed?.source === 'string' ? parsed.source.trim() : '',
+      hash: typeof parsed?.hash === 'string' ? parsed.hash.trim() : '',
+    };
+  } catch {
+    return 'invalid JSON';
+  }
 }
 
 async function inspectOwnership(
@@ -209,24 +227,17 @@ async function inspectOwnership(
   skillName: string,
   variants: readonly string[],
 ): Promise<Ownership> {
-  const markerPath = path.join(copyDir, WORKTREE_SKILL_COPY_MARKER);
-  const stat = await fs.lstat(markerPath).catch(() => null);
-  if (!stat) return { kind: 'none' };
-  if (!stat.isFile()) return { kind: 'unowned', reason: 'marker is not a regular file' };
-
-  let parsed: { source?: unknown; hash?: unknown } | null = null;
-  try { parsed = JSON.parse(await fs.readFile(markerPath, 'utf8')); }
-  catch { return { kind: 'unowned', reason: 'marker is invalid JSON' }; }
-
-  const source = typeof parsed?.source === 'string' ? parsed.source.trim() : '';
-  const hash = typeof parsed?.hash === 'string' ? parsed.hash.trim() : '';
+  const marker = await readMarker(copyDir);
+  if (marker === 'missing') return { kind: 'none' };
+  if (typeof marker === 'string') return { kind: 'unowned', reason: `marker is ${marker}` };
+  const { source, hash } = marker;
   const isChildOfVariant = (v: string): boolean => isWithin(v, source) && !path.relative(norm(v), norm(source)).includes(path.sep);
   if (!source || !hash || !path.isAbsolute(source) || !sameName(path.basename(source), skillName) || !variants.some(isChildOfVariant)) {
     return { kind: 'unowned', reason: 'marker does not belong to this workspace skill' };
   }
   if (await hasTrackedConflict(repoPath, relPosix)) return { kind: 'unowned', reason: 'folder or parent path is tracked by Git' };
   if ((await hashTree(copyDir, false)) !== hash) return { kind: 'unowned', reason: 'contents do not match marker hash' };
-  return { kind: 'owned', marker: { source, hash } };
+  return { kind: 'owned', marker };
 }
 
 type SwapOutcome = { status: 'done' } | { status: 'skipped'; reason: string };
@@ -240,8 +251,7 @@ const OWN_NEW_COPY = /^new-.+-[0-9a-f]{8}$/;
 
 /** The staging .gitignore counts as ours only when it is a plain file holding exactly what a sync writes. */
 async function isOwnIgnore(ignorePath: string): Promise<boolean> {
-  const stat = await fs.lstat(ignorePath).catch(() => null);
-  return !!stat?.isFile() && (await fs.readFile(ignorePath, 'utf8').catch(() => null)) === GITIGNORE_CONTENT;
+  return (await readRegularFile(ignorePath).catch(() => null))?.bytes.toString('utf8') === GITIGNORE_CONTENT;
 }
 
 async function clearOwnStaging(stagingRoot: string): Promise<string[]> {
@@ -261,12 +271,12 @@ async function clearOwnStaging(stagingRoot: string): Promise<string[]> {
 async function ensureStagingDir(stagingRoot: string): Promise<void> {
   await fs.mkdir(stagingRoot, { recursive: true });
   const ignorePath = path.join(stagingRoot, GITIGNORE_FILE);
-  const stat = await fs.lstat(ignorePath).catch(() => null);
-  if (!stat) {
-    // 'wx' never follows or replaces something that appeared meanwhile.
+  try {
+    // 'wx' never follows or replaces something that is there.
     await fs.writeFile(ignorePath, GITIGNORE_CONTENT, { encoding: 'utf8', flag: 'wx' });
-  } else if (!stat.isFile() || (await fs.readFile(ignorePath, 'utf8')) !== GITIGNORE_CONTENT) {
-    throw new Error(`"${ignorePath}" is not the staging .gitignore a sync writes; left it alone.`);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    if (!(await isOwnIgnore(ignorePath))) throw new Error(`"${ignorePath}" is not the staging .gitignore a sync writes; left it alone.`);
   }
 }
 
@@ -276,17 +286,8 @@ async function verifyBackupUnchanged(
   relPosix: string,
   expectedMarker: WorktreeSkillCopyMarker,
 ): Promise<boolean> {
-  const markerPath = path.join(backupDir, WORKTREE_SKILL_COPY_MARKER);
-  const stat = await fs.lstat(markerPath).catch(() => null);
-  if (!stat?.isFile()) return false;
-
-  let parsed: { source?: unknown; hash?: unknown } | null = null;
-  try { parsed = JSON.parse(await fs.readFile(markerPath, 'utf8')); }
-  catch { return false; }
-
-  const source = typeof parsed?.source === 'string' ? parsed.source.trim() : '';
-  const hash = typeof parsed?.hash === 'string' ? parsed.hash.trim() : '';
-  if (source !== expectedMarker.source || hash !== expectedMarker.hash) return false;
+  const marker = await readMarker(backupDir);
+  if (typeof marker === 'string' || marker.source !== expectedMarker.source || marker.hash !== expectedMarker.hash) return false;
   if (await hasTrackedConflict(repoPath, relPosix)) return false;
   return (await hashTree(backupDir, false)) === expectedMarker.hash;
 }
@@ -306,7 +307,6 @@ async function installSkillCopy(
   const stagedDir = path.join(stagingRoot, `new-${skillName}-${token}`);
   const backupDir = expectedMarker ? path.join(stagingRoot, `old-${skillName}-${token}`) : null;
   let movedOld = false;
-  let movedNew = false;
 
   try {
     await ensureStagingDir(stagingRoot);
@@ -335,10 +335,9 @@ async function installSkillCopy(
     }
 
     await renameWithRetry(stagedDir, targetPath, renameFn);
-    movedNew = true;
   } catch (error) {
-    if (movedOld && !movedNew && backupDir) await renameWithRetry(backupDir, targetPath, renameFn).catch(() => {});
-    if (!movedNew) await fs.rm(stagedDir, { recursive: true, force: true }).catch(() => {});
+    if (movedOld && backupDir) await renameWithRetry(backupDir, targetPath, renameFn).catch(() => {});
+    await fs.rm(stagedDir, { recursive: true, force: true }).catch(() => {});
     throw error;
   }
   if (backupDir) await fs.rm(backupDir, { recursive: true, force: true }).catch(() => {});
@@ -364,7 +363,6 @@ async function removeSkillCopy(
     movedOld = true;
     if (!(await verifyBackupUnchanged(backupDir, repoPath, relPosix, expectedMarker))) {
       await renameWithRetry(backupDir, targetPath, renameFn);
-      movedOld = false;
       return { status: 'skipped', reason: 'contents changed during sync' };
     }
     await fs.rm(backupDir, { recursive: true, force: true });

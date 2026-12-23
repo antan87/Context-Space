@@ -10,7 +10,6 @@ import {
   ESCAPE_MESSAGE,
   FIT_SCRIPT,
   createHtmlRelayStream,
-  findInsertOffset,
   formatContentDisposition,
 } from './view-routes.js';
 import { ViewTokenStore } from '../core/documents/workspace-file-stream.js';
@@ -53,7 +52,7 @@ describe('view-routes', () => {
         body: JSON.stringify({ name: fileName }),
       });
       expect(linkRes.status).toBe(200);
-      const { token, url } = await linkRes.json();
+      const { url } = await linkRes.json();
 
       // Trigger garbage collection if available
       if (global.gc) global.gc();

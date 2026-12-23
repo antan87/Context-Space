@@ -6,7 +6,7 @@ import { execa } from 'execa';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { assertFileHandleMatchesPath, assertNoLinkedPathComponents, assertPathWithin, atomicWriteFile, readFileHandleAtMost } from './fs-safety.js';
+import { assertFileHandleMatchesPath, assertNoLinkedPathComponents, assertPathWithin, atomicWriteFile, readFileHandleAtMost, readRegularFile } from './fs-safety.js';
 
 vi.mock('node:fs/promises', async (original) => ({ ...await original<typeof import('node:fs/promises')>() }));
 
@@ -131,6 +131,26 @@ describe('filesystem safety', () => {
     } finally {
       await handle.close();
     }
+  });
+
+  it('reads a plain file, and nothing else', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'nexusflow-regular-'));
+    cleanupPaths.push(root);
+    const at = (name: string) => path.join(root, name);
+    await fs.writeFile(at('file'), 'hello');
+    await fs.mkdir(at('folder'));
+    expect((await readRegularFile(at('file')))?.bytes.toString()).toBe('hello');
+    expect(await readRegularFile(at('missing'))).toBeNull();
+    expect(await readRegularFile(at('folder'))).toBeNull();
+    expect(await readRegularFile(at('file/below'))).toBeNull();
+    if (process.platform === 'win32') return; // links and pipes need rights there that a test may not have
+    await fs.chmod(at('file'), 0o755);
+    expect((await readRegularFile(at('file')))!.mode & 0o777).toBe(0o755);
+    await fs.symlink(at('file'), at('link'));
+    expect(await readRegularFile(at('link'))).toBeNull();
+    // A pipe nobody writes to would hold up an ordinary read for ever.
+    await execa('mkfifo', [at('pipe')]);
+    expect(await readRegularFile(at('pipe'))).toBeNull();
   });
 
   it('atomically creates and replaces files via atomicWriteFile', async () => {

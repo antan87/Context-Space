@@ -188,7 +188,7 @@ describe('working on the board', () => {
     const short = await ok('board_add_card', { kind: 'note', title: 'Short', body: 'Fits.' });
     const note = await ok('board_add_card', { kind: 'note', title: 'Long note', body: long });
     const file = await ok('board_add_card', { kind: 'file', path: 'docs/long.pdf', description: long });
-    const emoji = await ok('board_add_card', { kind: 'note', title: 'Emoji', body: `${'a'.repeat(299)}😀 and more` });
+    await ok('board_add_card', { kind: 'note', title: 'Emoji', body: `${'a'.repeat(299)}😀 and more` });
     await ok('board_link', { from: note.card.id, to: 'checkpoint:a' });
     await ok('board_move', { nodes: [{ id: note.card.id, x: 4, y: 5 }] });
 
