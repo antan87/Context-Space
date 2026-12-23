@@ -26,8 +26,8 @@ something from a later part, move the piece you need to an earlier one, or let t
 | agent | `src/agent` | The chat: starts assistants, and carries messages, questions and permissions | shared utils harnesses resources core |
 | terminal | `src/terminal` | Terminals in the app | shared utils harnesses core workspaces agent |
 | mcp | `src/mcp` | The tools an assistant can use while it works in a workspace | shared utils harnesses resources core generators workspaces agent workrooms |
-| http | `src/http` | Turns a request from the screens into a call to one of the parts | shared utils harnesses resources services core generators orchestration workspaces diagnostics workrooms agent terminal |
-| server | `src/server.ts` | Starts and stops the server, and connects the routes | shared utils harnesses analyzers resources services core generators orchestration workspaces diagnostics workrooms agent terminal mcp http |
+| http | `src/http` | Turns a request from the screens into a call to one of the parts | shared utils harnesses analyzers resources services core generators orchestration workspaces diagnostics workrooms agent terminal |
+| server | `src/server.ts` | Starts and stops the server, and connects the routes | shared utils core workspaces diagnostics workrooms agent terminal http |
 | commands | `src/commands` | The `ctxspace` commands | shared utils harnesses analyzers resources services core generators orchestration workspaces diagnostics workrooms agent mcp server |
 | start | `src/index.ts` `src/desktop-server.ts` | Where the command line and the desktop app start | shared utils core server commands |
 | screens | `gui/src` | Everything you see. It asks the server for the rest | shared |
