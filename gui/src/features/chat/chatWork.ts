@@ -30,21 +30,21 @@ export interface TurnWork {
   lastIndex: number;
   /** No message came after it, so an agent at work is still on it. */
   latest: boolean;
-  /** How long the turn took, when its steps were timed. */
+  /** How long the turn took, when its steps were timed and none was cut off at an unknown moment. */
   seconds?: number;
 }
 
 export function turnWork(entries: ConversationEntry[], meta?: readonly RoomEntryMeta[]): TurnWork[] {
   const turns: TurnWork[] = [];
-  const open = new Map<string, TurnWork & { from?: number; to: number; timed: boolean }>();
-  const messages: { at?: number; to?: string[] }[] = [];
+  const open = new Map<string, TurnWork & { from?: number; to: number; timed: boolean; cutOff?: boolean }>();
+  const messages: { at?: number; to?: string[]; inTurns: boolean }[] = [];
   // With several agents, a message starts a turn of the ones it is for; the others go on with the turn they are in.
   const isFor = (to: string[] | undefined, who: string | undefined) => !to || !who || to.includes(who);
   const close = (latest: boolean, to?: string[]) => {
-    for (const [who, { from: began, to: ended, timed, ...turn }] of [...open]) {
+    for (const [who, { from: began, to: ended, timed, cutOff, ...turn }] of [...open]) {
       if (!isFor(to, who)) continue;
       open.delete(who);
-      turns.push({ ...turn, latest, ...(timed && began !== undefined ? { seconds: Math.max(1, Math.round((ended - began) / 1000)) } : {}) });
+      turns.push({ ...turn, latest, ...(timed && !cutOff && began !== undefined ? { seconds: Math.max(1, Math.round((ended - began) / 1000)) } : {}) });
     }
   };
   entries.forEach((entry, index) => {
@@ -52,7 +52,7 @@ export function turnWork(entries: ConversationEntry[], meta?: readonly RoomEntry
     const to = about?.targetParticipantIds;
     if (entry.kind === 'user' || to) {
       close(false, to);
-      messages.push({ at: about?.createdAt, to });
+      messages.push({ at: about?.createdAt, to, inTurns: about?.turnModeLabel === 'turns' });
       // A message from one agent to another is also among the sender's own words.
       if (entry.kind === 'user') return;
     }
@@ -60,11 +60,14 @@ export function turnWork(entries: ConversationEntry[], meta?: readonly RoomEntry
     let turn = open.get(who);
     if (entry.kind === 'activity') {
       if (!turn) {
+        const message = messages.findLast((candidate) => isFor(candidate.to, about?.participantId));
+        // Agents that answer in turns share one message, and only the first starts when it is sent.
+        const waited = message?.inTurns && message.to?.[0] !== about?.participantId;
         turn = {
           key: about?.entryId ?? entry.id, steps: [], lastIndex: index, latest: false, timed: false,
           ...(about?.participantId ? { participantId: about.participantId } : {}),
           ...(about?.authorLabel ? { agentLabel: about.authorLabel } : {}),
-          from: messages.findLast((message) => isFor(message.to, about?.participantId))?.at ?? entry.startedAt, to: about?.createdAt ?? 0,
+          from: (waited ? undefined : message?.at) ?? entry.startedAt, to: about?.createdAt ?? 0,
         };
         open.set(who, turn);
       }
@@ -72,10 +75,12 @@ export function turnWork(entries: ConversationEntry[], meta?: readonly RoomEntry
       if (entry.startedAt !== undefined) {
         turn.timed = true;
         turn.to = Math.max(turn.to, entry.endedAt ?? entry.startedAt);
+        if (entry.status === 'stopped' && entry.endedAt === undefined) turn.cutOff = true;
       }
     } else if (!turn || entry.kind !== 'agent') return;
     turn.lastIndex = index;
-    turn.to = Math.max(turn.to, about?.updatedAt ?? about?.createdAt ?? 0);
+    // A message to another agent is dated when that agent took it, which can be long after.
+    if (!to) turn.to = Math.max(turn.to, about?.updatedAt ?? about?.createdAt ?? 0);
   });
   close(true);
   // In the order they began: the newest is the last.

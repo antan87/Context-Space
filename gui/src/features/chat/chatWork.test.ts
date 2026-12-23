@@ -137,6 +137,34 @@ describe('turnWork', () => {
   });
 });
 
+describe('turnWork times', () => {
+  const by = (participantId: string | undefined, createdAt: number, more: Partial<RoomEntryMeta> = {}): RoomEntryMeta =>
+    ({ entryId: `e${createdAt}`, authorLabel: participantId ?? 'You', createdAt, ...(participantId ? { participantId } : {}), ...more });
+  const timed = (id: string, startedAt: number, endedAt?: number, status: ConversationActivity['status'] = 'completed') =>
+    ({ ...step(id, 'execute', [], status), startedAt, ...(endedAt === undefined ? {} : { endedAt }) });
+
+  it('does not count the agents before it when agents answer in turns', () => {
+    const turns = turnWork(
+      [{ kind: 'user', text: 'Both' }, timed('a', 2_000, 60_000), timed('b', 61_000, 66_000)],
+      [by(undefined, 1_000, { targetParticipantIds: ['claude', 'codex'], turnModeLabel: 'turns' }), by('claude', 2_000), by('codex', 61_000)],
+    );
+    expect(turns.map((turn) => turn.seconds)).toEqual([59, 5]);
+  });
+
+  it('does not count how long a message waited for a busy agent', () => {
+    const turns = turnWork(
+      [{ kind: 'user', text: 'Go' }, timed('a', 2_000, 11_000), { kind: 'agent', text: 'Check it' }],
+      [by(undefined, 1_000, { targetParticipantIds: ['claude'] }), by('claude', 2_000), by('claude', 300_000, { targetParticipantIds: ['codex'], turnModeLabel: 'agent-to-agent' })],
+    );
+    expect(turns[0]).toMatchObject({ seconds: 10, lastIndex: 2 });
+  });
+
+  it('gives no time when the app closed during a step', () => {
+    const turns = turnWork([{ kind: 'user', text: 'Go' }, timed('a', 2_000, 3_000), timed('b', 4_000, undefined, 'stopped')], [by(undefined, 1_000), by('claude', 2_000), by('claude', 4_000)]);
+    expect(turns[0]).not.toHaveProperty('seconds');
+  });
+});
+
 describe('stepLabel', () => {
   const command = (title: string, description?: string) => stepLabel({ ...step('x', 'execute'), title, ...(description ? { description } : {}) });
 
