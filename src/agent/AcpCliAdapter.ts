@@ -54,6 +54,8 @@ export interface AcpCliAdapterOptions {
   /** Switch supported asking modes to workspace editing for this session. */
   acceptWorkspaceEdits?: boolean;
   modelSelectionTimeoutMs?: number;
+  /** How long the agent may take to answer its first message. */
+  startTimeoutMs?: number;
   loginCommand?: string;
   validateSessionId?: (id: string) => boolean;
   transportFactory?: AcpTransportFactory;
@@ -299,7 +301,7 @@ export class AcpCliAdapter extends EventEmitter {
       protocolVersion: acp.PROTOCOL_VERSION,
       clientCapabilities,
       clientInfo: { name: BRAND_NAME, version: '2.0.0' },
-    }), 10_000, `${this.options.label} ACP initialization`);
+    }), this.options.startTimeoutMs ?? 10_000, `${this.options.label} ACP initialization`);
     if (replaced()) return;
     if (initialized.protocolVersion !== acp.PROTOCOL_VERSION) {
       throw new Error(

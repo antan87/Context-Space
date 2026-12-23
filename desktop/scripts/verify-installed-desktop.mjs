@@ -47,10 +47,22 @@ const app = await electron.launch({
   },
   timeout: 60000,
 });
+
+/** Asks the app. Electron can lose the answer when it cleans its memory at that moment; every question here can be asked again. */
+async function ask(question, argument) {
+  for (let tries = 1; ; tries++) {
+    try {
+      return await app.evaluate(question, argument);
+    } catch (error) {
+      if (tries === 3 || !String(error).includes('garbage collected')) throw error;
+    }
+  }
+}
+
 try {
   const window = await app.firstWindow();
   await window.waitForURL(/http:\/\/localhost:\d+/, { timeout: 60000 });
-  const identity = await app.evaluate(({ app }) => ({ version: app.getVersion(), userData: app.getPath('userData') }));
+  const identity = await ask(({ app }) => ({ version: app.getVersion(), userData: app.getPath('userData') }));
   assert.equal(identity.version, expectedVersion);
   console.log(`Checking installed ${identity.version} (${phase}), profile ${identity.userData}`);
   const workspaces = await window.evaluate(async () => {
@@ -63,7 +75,7 @@ try {
   const markerPath = path.join(identity.userData, 'upgrade-acceptance.json');
   if (phase === 'before') {
     await writeFile(markerPath, JSON.stringify({ retained: true }));
-    await app.evaluate(async ({ session }, url) => {
+    await ask(async ({ session }, url) => {
       await session.defaultSession.cookies.set({ url, name: 'upgrade_acceptance', value: 'retained', expirationDate: Date.now() / 1000 + 86400 });
       await session.defaultSession.cookies.flushStore();
     }, window.url());
@@ -72,7 +84,7 @@ try {
     const before = JSON.parse(await readFile(statePath, 'utf8'));
     assert.equal(identity.userData, before.userData, 'Upgrade must reuse the actual previous Electron profile');
     assert.deepEqual(JSON.parse(await readFile(markerPath, 'utf8')), { retained: true });
-    const cookies = await app.evaluate(({ session }) => session.defaultSession.cookies.get({ name: 'upgrade_acceptance' }));
+    const cookies = await ask(({ session }) => session.defaultSession.cookies.get({ name: 'upgrade_acceptance' }));
     assert.ok(cookies.some((cookie) => cookie.value === 'retained'), 'Persistent browser data must survive the upgrade');
   }
   console.log(`Installed ${identity.version} booted successfully with retained workspace at ${workspacePath}`);

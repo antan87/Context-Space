@@ -965,6 +965,8 @@ describe('DB3b fix round 1: data-safety regressions', () => {
       holder.sqlite.exec('PRAGMA busy_timeout = 0');
       holder.sqlite.exec('BEGIN IMMEDIATE');
       restoreP = restoreBackupForApp(root, backup);
+      // The restore holds new reads back as soon as it has its last lock.
+      await vi.waitFor(() => fs.access(path.join(root, '.contextspace', 'seen.lock')), { timeout: 5_000, interval: 5 });
       await new Promise((r) => setTimeout(r, 30));
       releasePending(); // retire(old) completes while restoreP still holds entry.gate
       await new Promise((r) => setTimeout(r, 100));

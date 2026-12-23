@@ -102,6 +102,9 @@ async function refusedAndUnchanged(act: () => Promise<unknown>, type: new (...ar
   expect(await treeHash()).toEqual(before);
 }
 
+/** The database, past the app. It waits: a first write starts the day's backup, which reads the file from a process of its own. */
+const openRaw = () => new DatabaseSync(dbFilePath(root), { timeout: 5_000 });
+
 beforeEach(async () => {
   setActiveStorageProvider(getStorageProvider('local'));
   root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'switch-ws-')));
@@ -293,7 +296,7 @@ describe('moved CLI and MCP entry points', () => {
   it('explains when the receipt for an unchanged retry belongs to a restored database', async () => {
     const input = { kind: 'note', title: 'Already saved', requestId: 'restored-receipt' };
     const { dbId } = await json('board_add_card', input);
-    const replacement = new DatabaseSync(dbFilePath(root));
+    const replacement = openRaw();
     try {
       replacement.prepare("UPDATE meta SET value = ? WHERE key = 'db_id'").run('another-generation');
       replacement.prepare("INSERT INTO meta (key, value) VALUES ('former_db_ids', ?)").run(JSON.stringify([dbId]));
@@ -361,7 +364,7 @@ describe('moved CLI and MCP entry points', () => {
   it('round 3 refuses an Add step from an earlier database generation', async () => {
     const { dbId } = (await planDbParts(root)).read;
     const post = routes();
-    const replacement = new DatabaseSync(dbFilePath(root));
+    const replacement = openRaw();
     try { replacement.prepare("UPDATE meta SET value = ? WHERE key = 'db_id'").run('replacement'); }
     finally { replacement.close(); }
     const retry = await post('/plan', { requestId: 'old-generation', store: 'database', dbId, change: { type: 'add', step: 'Do not add' } });
@@ -656,7 +659,7 @@ describe('moved CLI and MCP entry points', () => {
   it('requires the observed database generation with workspace or row revisions', async () => {
     const { card } = await json('board_add_card', { kind: 'note', title: 'New generation', body: 'Keep me' });
     const board = await boardDbForApp(root);
-    const replacement = new DatabaseSync(dbFilePath(root));
+    const replacement = openRaw();
     try { replacement.prepare("UPDATE meta SET value = ? WHERE key = 'db_id'").run('another-generation'); }
     finally { replacement.close(); }
     for (const input of [
@@ -927,7 +930,7 @@ describe('moved CLI and MCP entry points', () => {
   it('returns busy on a held SQLite lock and a held plan lock without writing', async () => {
     const original = await planDbParts(root);
     const id = original.read.plan.checkpoints[0]!.steps[1]!.key;
-    const holder = new DatabaseSync(dbFilePath(root));
+    const holder = openRaw();
     const lockPath = '.contextspace/plan-file.lock';
     const before = await treeHash();
     try {

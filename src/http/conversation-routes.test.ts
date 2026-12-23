@@ -35,7 +35,7 @@ beforeEach(async () => {
   sessionHeaders = { cookie: `contextspace_terminal_owner=${owner}`, 'x-contextspace-terminal': token, 'sec-fetch-site': 'same-origin' };
   conversations = new Conversations((agent) => new AcpCliAdapter({
     executable: process.execPath, args: [fixture, '--profile', join(dirname(fixture), 'acp-profiles', agent + '.json')],
-    label: agent, harness: agent, formElicitation: true, urlElicitation: true,
+    label: agent, harness: agent, formElicitation: true, urlElicitation: true, modelSelectionTimeoutMs: 2_000,
   }), undefined, () => cwd);
   app = new Hono();
   registerConversationRoutes(app, async (id) => id === 'demo' ? cwd : null, conversations, access);
@@ -348,7 +348,7 @@ describe('workspace conversation API', () => {
     expect(snapshot).toMatchObject({ status: 'ready', model: { current: 'default' } });
     expect(snapshot.entries.filter((entry: { kind: string }) => entry.kind === 'notice'))
       .toEqual([{ kind: 'notice', text: message }]);
-  }, 16_000);
+  });
 
   it('validates, answers and rejects stale permission requests', async () => {
     const id = await start('claude');
