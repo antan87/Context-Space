@@ -11,13 +11,22 @@ test.use({
   reposData: [{ data: [{ name: 'tools', path: '/example/shared/tools' }] }, { option: true }],
 });
 
-/** Counts what the page asks about a workspace, by the last part of the address. */
+const READS = /\/api\/workspace\/[^/]+\/(changes|sessions|migration-status)(\?.*)?$/;
+
+/**
+ * Counts what the page is told about a workspace, by the last part of the address. A request it lets go of does not count:
+ * in development, React opens every page twice, and the first time ends at once.
+ */
 async function serve(page: Page) {
   const asked: string[] = [];
-  await page.route(/\/api\/workspace\/[^/]+\/(changes|sessions|migration-status)(\?.*)?$/, (route) => {
-    const url = new URL(route.request().url());
+  page.on('requestfinished', (request) => {
+    if (!READS.test(request.url())) return;
+    const url = new URL(request.url());
     const [, , , workspace, what] = url.pathname.split('/');
     asked.push(`${workspace} ${what}${url.searchParams.has('newest') ? ' newest' : ''}`);
+  });
+  await page.route(READS, (route) => {
+    const [, , , workspace, what] = new URL(route.request().url()).pathname.split('/');
     if (what === 'migration-status') return route.fulfill({ json: { isLegacy: workspace === 'billing' } });
     if (what === 'changes') return route.fulfill({ json: { token: `${workspace}-1`, changes: [{ repoName: 'app', repoPath: '/example/shared/app', files: [{ file: 'src/a.ts', type: 'modified', additions: 1, deletions: 0 }] }] } });
     return route.fulfill({ json: { sessions: [{ id: `${workspace}-1`, assistant: 'claude', title: `Fix ${workspace} rounding`, messageCount: 4, updatedAt: '2026-10-07T08:00:00Z', createdAt: '2026-10-07T07:00:00Z' }] } });
@@ -37,8 +46,8 @@ test('the Overview reads the changes once and only the newest saved session', as
   await expect(title(page, 'Billing totals')).toBeVisible();
   await expect(page.getByText(/^Claude chat · 4 messages/)).toBeVisible();
   await expect(page.getByText('1 file to review')).toBeVisible();
-  expect(count('billing changes')).toBe(1);
-  expect(count('billing sessions newest')).toBe(1);
+  await expect.poll(() => count('billing changes')).toBe(1);
+  await expect.poll(() => count('billing sessions newest')).toBe(1);
   expect(asked.filter((entry) => entry.endsWith(' sessions'))).toEqual([]);
 });
 
@@ -61,7 +70,7 @@ test('Sessions shows each workspace its own list, and the last one at once on re
   await expect(history.getByText('Fix reports rounding')).toBeVisible();
   answer();
   await expect(history.getByText('Newer rounding work')).toBeVisible();
-  expect(count('billing sessions')).toBe(1);
+  await expect.poll(() => count('billing sessions')).toBe(1);
 });
 
 test('a legacy workspace says so on each visit, is asked about once, and stops saying so when upgraded', async ({ page }) => {
@@ -75,7 +84,7 @@ test('a legacy workspace says so on each visit, is asked about once, and stops s
   await expect(notice).toBeHidden();
   await go(page, 'billing/sessions');
   await expect(notice).toBeVisible();
-  expect(count('billing migration-status')).toBe(1);
+  await expect.poll(() => count('billing migration-status')).toBe(1);
   await page.getByRole('button', { name: /^Migrate to/ }).click();
   await expect(notice).toBeHidden();
   await go(page, 'reports/sessions');
