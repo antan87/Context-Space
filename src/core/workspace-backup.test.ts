@@ -11,7 +11,7 @@ import { PLANNING_NOTES_FILE, PLANNING_NOTES_TEMPLATE } from './planning-notes.j
 import { changePlan } from './plan.js';
 import { LocalStorageAdapter } from './adapters/local-storage.js';
 import { setActiveStorageProvider } from './adapters/registry.js';
-import { PRIMARY_KNOWLEDGE_FILE } from './constants.js';
+import { PRIMARY_KNOWLEDGE_FILE } from '../utils/constants.js';
 
 const knowledgeWithTwoEntries = [
   '# Workspace Knowledge — backup-test',

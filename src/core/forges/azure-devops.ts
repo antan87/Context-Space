@@ -1,6 +1,6 @@
 import { execa } from 'execa';
 import type { ParsedRemote } from '../../utils/pr.js';
-import { parseUnifiedDiff, plainCommentBody, PullRequestViewError, type PullRequestListItem, type PullRequestView, type CheckState, type PullRequestFile } from '../pull-request-view.js';
+import { parseUnifiedDiff, plainCommentBody, PullRequestViewError, type PullRequestListItem, type PullRequestView, type CheckState, type PullRequestFile } from '../pull-request-shape.js';
 
 const signIn = 'Sign in to Azure DevOps to see its pull requests: run az login, or set AZURE_DEVOPS_EXT_PAT.';
 const refused = 'Azure DevOps refused the sign-in. ' + signIn;

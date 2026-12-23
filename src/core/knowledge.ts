@@ -29,17 +29,19 @@ import {
   baseFileExists,
   resolveBaseFileUrl,
 } from './storage.js';
-import { buildBaseKnowledgeContent } from '../generators/index.js';
 import { slugify } from '../utils/slug.js';
 import { commitExactWorkspaceArtifacts } from './workspace-git.js';
 import * as fs from 'node:fs/promises';
 import { getActiveStorageProvider } from './adapters/registry.js';
-import { acquireLock } from './locks.js';
+import { acquireLock } from '../utils/locks.js';
 import { runHoldingStoreLock } from './base-knowledge-store.js';
-import { PRIMARY_KNOWLEDGE_FILE, LEGACY_KNOWLEDGE_FILE, BRAND_NAME, CLI_NAME, resolveWorkspaceConfigDir } from './constants.js';
+import { PRIMARY_KNOWLEDGE_FILE, LEGACY_KNOWLEDGE_FILE, BRAND_NAME, CLI_NAME, resolveWorkspaceConfigDir } from '../utils/constants.js';
 import { refreshAgentsLessons } from './agents-lessons.js';
 import { MAX_ENTRY_CHARS, MAX_TITLE_CHARS } from './knowledge-limits.js';
 import { debugLog } from '../utils/debug.js';
+import type { KnowledgeEntryType, KnowledgeLesson } from '../types.js';
+
+export type { KnowledgeEntryType, KnowledgeLesson };
 
 export { MAX_ENTRY_CHARS, MAX_TITLE_CHARS } from './knowledge-limits.js';
 
@@ -62,14 +64,6 @@ async function getBaseKnowledgeFilename(workspacePath: string, repoName: string)
   }
   return PRIMARY_KNOWLEDGE_FILE;
 }
-
-/** Categories of learning that can be captured. */
-export type KnowledgeEntryType =
-  | 'decision'
-  | 'gotcha'
-  | 'progress'
-  | 'assumption'
-  | 'question';
 
 /** A learning to record. */
 export interface KnowledgeEntry {
@@ -464,14 +458,6 @@ export function describeKnowledgeEntry(entry: ParsedKnowledgeEntry): KnowledgeEn
   return { title: knowledgeTitleWords(heading[2]!), date: heading[1] ?? null, body: rest.join('\n').trim() };
 }
 
-/** One entry as AGENTS.md lists it: enough to know it exists. Its text is one search away. */
-export interface KnowledgeLesson {
-  title: string;
-  type: KnowledgeEntryType;
-  /** The repo whose base knowledge holds the entry; none for the workspace's own. */
-  repo?: string;
-}
-
 interface DatedLesson {
   lesson: KnowledgeLesson;
   date: string;
@@ -771,6 +757,32 @@ async function withBaseStoreLock<T>(workspacePath: string, repoName: string, fil
   } finally {
     await release();
   }
+}
+
+/** What a repository's knowledge file says before anything is recorded. */
+function buildBaseKnowledgeContent(repoName: string): string {
+  return `# Base Codebase Knowledge — ${repoName}
+
+> **This is a persistent cross-session memory file for ${repoName}.**
+> AI assistants should read this at the start of each session, and append new architectural learnings, conventions, decisions, and gotchas at the end.
+> This file persists across all features and tasks for this repository.
+
+## Architecture & Domain Concepts
+<!-- Document major design patterns, domain layers, and system concepts here. -->
+- None recorded yet.
+
+## Coding Conventions & Invariants
+<!-- Document coding styles, library rules, and invariants that must not be broken. -->
+- None recorded yet.
+
+## Discovered Gotchas & Watch-outs
+<!-- Document weird behaviors, workarounds, or bugs to avoid repeating them. -->
+- None recorded yet.
+
+## Architecture Decisions
+<!-- Document key architectural decisions made for this repository over time. -->
+- None recorded yet.
+`;
 }
 
 async function insertIntoBaseUnlocked(

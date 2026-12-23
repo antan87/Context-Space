@@ -16,7 +16,7 @@ import { ensureConfigDir, getConfigDir } from './config.js';
 import { detectDefaultBranch, isGitRepo } from '../utils/git.js';
 import { slugify } from '../utils/slug.js';
 import { debugLog } from '../utils/debug.js';
-import { STORE_PROJECTS_FILE } from './constants.js';
+import { STORE_PROJECTS_FILE } from '../utils/constants.js';
 
 /** Name of the registry file inside global config dir. */
 const PROJECTS_FILE_NAME = STORE_PROJECTS_FILE;
@@ -42,7 +42,7 @@ export function slugifyProjectName(name: string): string {
 }
 
 import * as os from 'node:os';
-import { LEGACY_CONFIG_DIR_NAME } from './constants.js';
+import { LEGACY_CONFIG_DIR_NAME } from '../utils/constants.js';
 
 /**
  * Loads all registered projects. A missing registry file means no projects

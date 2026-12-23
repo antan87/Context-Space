@@ -4,15 +4,15 @@ import { EventEmitter } from 'node:events';
 import { Readable, Writable } from 'node:stream';
 
 import { killTree } from './acp/kill-tree.js';
-import type { AgentExecutionProfile, AgentSession } from './session.js';
-import type { AgentRole } from '../mcp/tools.js';
+import type { AgentExecutionProfile, AgentSession } from '../harnesses/session.js';
+import type { AgentRole } from './mcp-roles.js';
 import { applyAcpMcpProcessEnv, getAcpMcpServer } from './acp-mcp-config.js';
 import { CHAT_HARNESSES, getAdapterHooks, type ConversationAgent } from './acp/catalogue.js';
 import { planPermission, preparePermission, type PermissionPlan } from './acp/requests.js';
 import type { ChatRole, LookupContext } from './acp/types.js';
 import type { NormalizedUsage, NormalizedRemainingQuota } from '../types.js';
 import type { ConversationSubagent, ConversationSubagentStatus, ConversationSubagentTraceEntry } from './conversation-types.js';
-import { BRAND_NAME, MCP_ROOM_URL_ENV } from '../core/constants.js';
+import { BRAND_NAME, MCP_ROOM_URL_ENV } from '../utils/constants.js';
 
 export type AcpSubagentSnapshot = Omit<
   ConversationSubagent,

@@ -7,7 +7,7 @@ import { generateClaudeConfig } from './claude.js';
 import { readWorkspaceFile } from '../core/storage.js';
 import * as storage from '../core/storage.js';
 import { GENERATED_VIEW_HEADER } from '../core/generation-lock.js';
-import { CLI_NAME } from '../core/constants.js';
+import { CLI_NAME } from '../utils/constants.js';
 import type { WorkspaceContext } from '../types.js';
 
 describe('generateClaudeConfig', () => {

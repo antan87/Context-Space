@@ -2,14 +2,14 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import * as skillsCatalog from '../utils/skills-catalog.js';
-import * as resolveUtil from '../utils/resolve-workspace.js';
-import * as refreshCore from '../core/refresh.js';
+import * as skillsCatalog from '../resources/skills-catalog.js';
+import * as resolveUtil from '../core/resolve-workspace.js';
+import * as refreshCore from '../workspaces/refresh.js';
 import { skillListCommand, skillLintCommand, skillCreateCommand, skillDeleteCommand, skillShowCommand } from './skill.js';
 
-vi.mock('../utils/skills-catalog.js');
-vi.mock('../utils/resolve-workspace.js');
-vi.mock('../core/refresh.js');
+vi.mock('../resources/skills-catalog.js');
+vi.mock('../core/resolve-workspace.js');
+vi.mock('../workspaces/refresh.js');
 
 describe('skill CLI commands', () => {
   const mockWsPath = '/workspaces/test-workspace';
@@ -126,7 +126,7 @@ describe('skill CLI commands', () => {
       const home = await fs.mkdtemp(path.join(os.tmpdir(), 'skill-lint-'));
       vi.stubEnv('CONTEXTSPACE_HOME', home);
       try {
-        const catalog = await vi.importActual<typeof skillsCatalog>('../utils/skills-catalog.js');
+        const catalog = await vi.importActual<typeof skillsCatalog>('../resources/skills-catalog.js');
         vi.mocked(skillsCatalog.getAllSkills).mockImplementation(catalog.getAllSkills);
         for (const [name, entry] of [['broken', 'README.md'], ['licensed', 'LICENSE.md']]) {
           const skill = await catalog.saveSkill({ name, description: 'Test skill.', content: '# Test' });

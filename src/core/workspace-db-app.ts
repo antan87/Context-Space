@@ -23,7 +23,7 @@ import { realpathSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
-import { acquireLock } from './locks.js';
+import { acquireLock } from '../utils/locks.js';
 import {
   SERVER_BUSY_MS, WorkspaceDbError, openWorkspaceDbAsync, readDbId, readWithRetry, restoreBackupAsync, withSnapshot,
   type RestoreResult, type WorkspaceDb,

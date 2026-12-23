@@ -1,10 +1,10 @@
 import type { McpServer } from '@agentclientprotocol/sdk/unstable';
-import { customHomeEnv } from '../core/brand-config.js';
+import { customHomeEnv } from '../utils/brand-config.js';
 import {
   MCP_ADAPTER_SERVER_NAME, LEGACY_MCP_ADAPTER_SERVER_NAME, MCP_SERVER_NAME, LEGACY_MCP_SERVER_NAME,
   MCP_ROLE_CEILING_ENV,
-} from '../core/constants.js';
-import type { AgentRole } from '../mcp/tools.js';
+} from '../utils/constants.js';
+import type { AgentRole } from './mcp-roles.js';
 import { getLocalMcpServerConfig } from './mcp-config.js';
 
 // Keep the session server under a separate name. Codex ACP can drop a server

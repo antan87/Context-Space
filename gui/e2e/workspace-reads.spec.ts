@@ -31,7 +31,14 @@ async function serve(page: Page) {
     if (what === 'changes') return route.fulfill({ json: { token: `${workspace}-1`, changes: [{ repoName: 'app', repoPath: '/example/shared/app', files: [{ file: 'src/a.ts', type: 'modified', additions: 1, deletions: 0 }] }] } });
     return route.fulfill({ json: { sessions: [{ id: `${workspace}-1`, assistant: 'claude', title: `Fix ${workspace} rounding`, messageCount: 4, updatedAt: '2026-10-07T08:00:00Z', createdAt: '2026-10-07T07:00:00Z' }] } });
   });
-  return { asked, count: (what: string) => asked.filter((entry) => entry === what).length };
+  const count = (what: string) => asked.filter((entry) => entry === what).length;
+  /** How often it was read once no more answers come in: a read that has started may still be on its way. */
+  const settled = async (what: string) => {
+    let last = -1;
+    await expect.poll(() => { const same = count(what) === last; last = count(what); return same; }, { intervals: [500] }).toBe(true);
+    return last;
+  };
+  return { asked, count, settled };
 }
 
 const go = (page: Page, address: string) => page.evaluate((hash) => { location.hash = hash; }, `#/workspaces/${address}`);
@@ -95,16 +102,16 @@ test('a legacy workspace says so on each visit, is asked about once, and stops s
 });
 
 test('closing Review reads the changes again, once for everything that shows them', async ({ page }) => {
-  const { count } = await serve(page);
+  const { count, settled } = await serve(page);
   await page.goto('/#/workspaces/reports/board');
   await page.getByRole('button', { name: 'Review, 1 file changed' }).click();
   const review = page.getByRole('region', { name: 'Review', exact: true });
   await expect(review).toBeVisible();
   await expect.poll(() => count('reports changes')).toBeGreaterThan(1);
-  const before = count('reports changes');
+  const before = await settled('reports changes');
   await review.getByRole('button', { name: /^Back to the / }).click();
   await expect(review).toBeHidden();
-  await expect.poll(() => count('reports changes')).toBe(before + 1);
+  await expect.poll(() => count('reports changes')).toBeGreaterThan(before);
   await expect(page.getByRole('button', { name: 'Review, 1 file changed' })).toBeVisible();
-  expect(count('reports changes')).toBe(before + 1);
+  expect(await settled('reports changes')).toBe(before + 1);
 });

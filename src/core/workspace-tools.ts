@@ -4,9 +4,9 @@ import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse, stringify, type TomlTable } from 'smol-toml';
 import type { AIAssistant } from '../types.js';
-import { BRAND_CONFIG } from './constants.js';
-import { customHomeEnv } from './brand-config.js';
-import { assertNoLinkedPathComponents, atomicWriteFile } from '../resources/fs-safety.js';
+import { BRAND_CONFIG } from '../utils/constants.js';
+import { customHomeEnv } from '../utils/brand-config.js';
+import { assertNoLinkedPathComponents, atomicWriteFile } from '../utils/fs-safety.js';
 import { isVersionAfter } from './versions.js';
 import { installedLastingRuntime, isTemporaryRuntimePath, startedLastingRuntime } from './lasting-runtime.js';
 

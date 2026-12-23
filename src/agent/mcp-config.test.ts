@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { getLocalCliEntry, getLocalMcpServerConfig } from './mcp-config.js';
 import { applyAcpMcpProcessEnv } from './acp-mcp-config.js';
 import { CHAT_HARNESSES } from './acp/catalogue.js';
-import { MCP_ROLE_CEILING_ENV } from '../core/constants.js';
+import { MCP_ROLE_CEILING_ENV } from '../utils/constants.js';
 
 describe('Local MCP Server Config Helper', () => {
   it('resolves the local CLI entry path', () => {

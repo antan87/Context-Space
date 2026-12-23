@@ -30,7 +30,7 @@ import { parsePlanFile } from './plan-file.js';
 import { ArchivedWorkspaceError } from './archive-guard.js';
 import { LocalStorageAdapter } from './adapters/local-storage.js';
 import { setActiveStorageProvider } from './adapters/registry.js';
-import { acquireLock } from './locks.js';
+import { acquireLock } from '../utils/locks.js';
 import { BOARD_EVENTS_FILE, listBoardEvents, listScreenEvents } from './screen-events.js';
 
 let root: string;

@@ -5,7 +5,7 @@
  */
 
 import type { AIAssistant, WorkspaceContext, ProjectAnalysis, SkillItem } from '../types.js';
-import { getAllSkills, getWorkspaceSkillsConfig } from '../utils/skills-catalog.js';
+import { getAllSkills, getWorkspaceSkillsConfig } from '../resources/skills-catalog.js';
 import { getAllAgents } from '../resources/agents-catalog.js';
 import { reconcileWorkspaceResources, type ResourceReconcileResult } from '../resources/materializer.js';
 import { isDefaultSkillsConfig, resolveWorkspaceSkills, workspaceOnlySkillIds } from '../resources/selection.js';

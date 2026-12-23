@@ -11,7 +11,7 @@ import { loadConfig } from '../core/config.js';
 import { listWorkspaces, loadFeatureConfig } from '../core/workspace.js';
 import { getWorkspaceRepos, getRepoBranch, getRepoStatus, getDiffSummary, commitAndPush, type RepoStatusFile } from '../utils/multi-git.js';
 import { referenceRepoMessage, referenceRepoNames } from '../core/edit-policy.js';
-import { BRAND_NAME, PRIMARY_MANIFEST_FILE } from '../core/constants.js';
+import { BRAND_NAME, PRIMARY_MANIFEST_FILE } from '../utils/constants.js';
 import { getOrganization } from '../core/domain-packs.js';
 import { assertWorkspaceActive } from '../core/archive-guard.js';
 

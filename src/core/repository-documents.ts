@@ -3,7 +3,7 @@ import * as path from 'node:path';
 import { execa } from 'execa';
 import { resolveFeatureRepoPath } from '../utils/feature.js';
 import { parsePorcelainZ } from '../utils/multi-git.js';
-import { assertNoLinkedPathComponents } from '../resources/fs-safety.js';
+import { assertNoLinkedPathComponents } from '../utils/fs-safety.js';
 import {
   artifactPathKey,
   authorSearchTokens,

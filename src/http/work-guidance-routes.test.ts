@@ -4,9 +4,9 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { registerWorkGuidanceRoutes } from './work-guidance-routes.js';
-import * as fsSafety from '../resources/fs-safety.js';
+import * as fsSafety from '../utils/fs-safety.js';
 
-vi.mock('../core/refresh.js', () => ({
+vi.mock('../workspaces/refresh.js', () => ({
   refreshWorkspace: vi.fn().mockResolvedValue({ workspacePath: '/tmp/test', analyzedRepos: [], reusedRepos: [], refreshedHandoff: false }),
 }));
 vi.mock('../core/lifecycle.js', async (importOriginal) => {

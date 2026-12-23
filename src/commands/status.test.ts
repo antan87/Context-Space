@@ -5,7 +5,7 @@ import * as orchestration from '../orchestration/index.js';
 import * as repositoryStatus from '../core/status.js';
 import * as generationLock from '../core/generation-lock.js';
 import * as workspaceState from '../core/workspace-state.js';
-import * as sessionFinder from '../utils/session-finder.js';
+import * as sessionFinder from '../core/session-finder.js';
 
 vi.mock('../core/config.js');
 vi.mock('../core/workspace.js');
@@ -13,7 +13,7 @@ vi.mock('../orchestration/index.js');
 vi.mock('../core/status.js');
 vi.mock('../core/generation-lock.js');
 vi.mock('../core/workspace-state.js');
-vi.mock('../utils/session-finder.js');
+vi.mock('../core/session-finder.js');
 
 describe('statusCommand', () => {
   beforeEach(() => {

@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { getToolsStatus } from './update-check.js';
-import { GITHUB_RELEASE_API_URL } from '../core/constants.js';
+import { getToolsStatus } from '../core/update-check.js';
+import { GITHUB_RELEASE_API_URL } from './constants.js';
 
 vi.mock('execa', () => ({ execa: vi.fn(async () => ({ exitCode: 0, stdout: '1.0.0' })) }));
 vi.mock('../core/config.js', () => ({ loadConfig: vi.fn(async () => ({})), saveConfig: vi.fn(async () => {}) }));

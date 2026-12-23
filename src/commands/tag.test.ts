@@ -1,14 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import * as workspace from '../core/workspace.js';
-import * as refreshCore from '../core/refresh.js';
-import * as resolveUtil from '../utils/resolve-workspace.js';
+import * as refreshCore from '../workspaces/refresh.js';
+import * as resolveUtil from '../core/resolve-workspace.js';
 import { tagListCommand, tagAddCommand, tagRemoveCommand, tagShowCommand } from './tag.js';
 import { verifyCommand } from './verify.js';
 import * as verifyCore from '../core/verify.js';
 
 vi.mock('../core/workspace.js');
-vi.mock('../core/refresh.js');
-vi.mock('../utils/resolve-workspace.js');
+vi.mock('../workspaces/refresh.js');
+vi.mock('../core/resolve-workspace.js');
 vi.mock('../core/verify.js');
 
 describe('tag CLI commands', () => {

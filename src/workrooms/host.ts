@@ -12,7 +12,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { streamSSE } from 'hono/streaming';
 import { generate } from 'selfsigned';
 
-import { assertFileHandleMatchesPath, readFileHandleAtMost } from '../resources/fs-safety.js';
+import { assertFileHandleMatchesPath, readFileHandleAtMost } from '../utils/fs-safety.js';
 import { getErrorCode } from '../utils/errors.js';
 
 import {

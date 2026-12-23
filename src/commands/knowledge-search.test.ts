@@ -7,10 +7,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { knowledgeSearchCommand, knowledgeShowCommand } from './knowledge.js';
 import { addBaseKnowledge, addWorkspaceKnowledge } from '../core/knowledge.js';
 import { getStorageProvider, setActiveStorageProvider } from '../core/adapters/registry.js';
-import { PRIMARY_KNOWLEDGE_FILE, PRIMARY_MANIFEST_FILE } from '../core/constants.js';
-import * as resolve from '../utils/resolve-workspace.js';
+import { PRIMARY_KNOWLEDGE_FILE, PRIMARY_MANIFEST_FILE } from '../utils/constants.js';
+import * as resolve from '../core/resolve-workspace.js';
 
-vi.mock('../utils/resolve-workspace.js');
+vi.mock('../core/resolve-workspace.js');
 
 const KNOWLEDGE = [
   '# Workspace Knowledge — search-test',

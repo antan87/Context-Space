@@ -7,8 +7,8 @@ import chalk from 'chalk';
 
 import { loadFeatureConfig } from '../core/workspace.js';
 import { runDoctor, type DoctorCheck, type DoctorCheckStatus } from '../core/doctor.js';
-import { resolveWorkspaceInteractive } from '../utils/resolve-workspace.js';
-import { BRAND_NAME, PRIMARY_MANIFEST_FILE } from '../core/constants.js';
+import { resolveWorkspaceInteractive } from '../core/resolve-workspace.js';
+import { BRAND_NAME, PRIMARY_MANIFEST_FILE } from '../utils/constants.js';
 
 /** Category display order + emoji, matching the previous doctor layout. */
 const CATEGORY_LABELS: Record<string, string> = {

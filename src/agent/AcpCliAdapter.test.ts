@@ -25,7 +25,7 @@ import {
 } from './AcpCliAdapter.js';
 import type { NormalizedUsage, NormalizedRemainingQuota } from '../types.js';
 import { getLocalMcpServerConfig } from './mcp-config.js';
-import { MCP_ROLE_CEILING_CAPABILITY, MCP_ROLE_CEILING_ENV } from '../core/constants.js';
+import { MCP_ROLE_CEILING_CAPABILITY, MCP_ROLE_CEILING_ENV } from '../utils/constants.js';
 
 vi.mock('execa', { spy: true });
 vi.mock('node:child_process', { spy: true });
@@ -42,6 +42,12 @@ class FakeChild extends EventEmitter {
   killed = false;
   exitCode: number | null = null;
   pid: number | undefined;
+
+  /** Ends when its input closes, as a real agent does. Without this, stop() waits its full five seconds. */
+  endsWithItsInput() {
+    this.stdin.end.mockImplementation(() => { this.exitCode = 0; this.emit('exit', 0); });
+    return this;
+  }
 }
 
 function makeConnection(overrides: Partial<AcpConnection> = {}): AcpConnection {
@@ -88,7 +94,8 @@ describe('mode switch after its timeout', () => {
       } }),
       setSessionMode: () => response.promise,
     });
-    const { harness } = makeHarness(connection, { modelSelectionTimeoutMs: 100 });
+    const { harness, child } = makeHarness(connection, { modelSelectionTimeoutMs: 100 });
+    child.endsWithItsInput();
     const modes = vi.fn();
     harness.on('modes', modes);
     await harness.start('/workspace');
@@ -497,7 +504,7 @@ describe('Antigravity ACP', () => {
     writeRegistration(true);
     const connection = makeConnection();
     const { harness, error } = makeAntigravity(() => ({
-      process: new FakeChild() as unknown as ChildProcess, connection,
+      process: new FakeChild().endsWithItsInput() as unknown as ChildProcess, connection,
     }));
     try {
       await harness.start(home);
@@ -542,7 +549,7 @@ describe('Antigravity ACP', () => {
     writeRegistration(false);
     const connection = makeConnection();
     const { harness, error } = makeAntigravity(() => ({
-      process: new FakeChild() as unknown as ChildProcess, connection,
+      process: new FakeChild().endsWithItsInput() as unknown as ChildProcess, connection,
     }));
     try {
       await harness.start(home, undefined, 'workspace-write');
@@ -2442,6 +2449,7 @@ describe('AcpCliAdapter stop() lifecycle', () => {
   it('advertises form elicitation on initialize only when formElicitation is enabled', async () => {
     const defaultConn = makeConnection();
     const defaultFixture = makeHarness(defaultConn);
+    defaultFixture.child.endsWithItsInput();
     await defaultFixture.harness.start('C:\\workspace');
     expect(defaultConn.initialize).toHaveBeenCalledWith(expect.objectContaining({
       clientCapabilities: {},
@@ -2458,7 +2466,7 @@ describe('AcpCliAdapter stop() lifecycle', () => {
       validateSessionId: (id) => id === SESSION_ID,
       transportFactory: (options) => {
         client = options.client;
-        return { process: new FakeChild() as unknown as ChildProcess, connection: formConn };
+        return { process: new FakeChild().endsWithItsInput() as unknown as ChildProcess, connection: formConn };
       },
     });
     await formHarness.start('C:\\workspace');
@@ -2520,7 +2528,7 @@ describe('AcpCliAdapter stop() lifecycle', () => {
       validateSessionId: (id) => id === SESSION_ID,
       transportFactory: (options) => {
         client = options.client;
-        return { process: new FakeChild() as unknown as ChildProcess, connection };
+        return { process: new FakeChild().endsWithItsInput() as unknown as ChildProcess, connection };
       },
     });
     await harness.start('C:\\workspace');
@@ -2591,7 +2599,7 @@ describe('AcpCliAdapter stop() lifecycle', () => {
       validateSessionId: (id) => id === SESSION_ID,
       transportFactory: (options) => {
         client = options.client;
-        return { process: new FakeChild() as unknown as ChildProcess, connection };
+        return { process: new FakeChild().endsWithItsInput() as unknown as ChildProcess, connection };
       },
     });
     await harness.start('C:\\workspace');
@@ -2673,7 +2681,7 @@ describe('AcpCliAdapter stop() lifecycle', () => {
       validateSessionId: (id) => id === SESSION_ID,
       transportFactory: (options) => {
         clients.push(options.client);
-        return { process: new FakeChild() as unknown as ChildProcess, connection: makeConn() };
+        return { process: new FakeChild().endsWithItsInput() as unknown as ChildProcess, connection: makeConn() };
       },
     });
     const received: string[] = [];
@@ -2726,7 +2734,7 @@ describe('AcpCliAdapter stop() lifecycle', () => {
       validateSessionId: (id) => id === SESSION_ID,
       transportFactory: (options) => {
         client = options.client;
-        return { process: new FakeChild() as unknown as ChildProcess, connection };
+        return { process: new FakeChild().endsWithItsInput() as unknown as ChildProcess, connection };
       },
     });
     await harness.start('C:\\workspace');

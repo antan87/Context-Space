@@ -1003,6 +1003,15 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
         await reply(client, outcome.optionId === allow.optionId ? 'It ran.' : 'It did not run.');
         return { stopReason: 'end_turn' };
       }
+      // A long answer in many small pieces. Each word is different, so a lost, doubled or misplaced piece shows.
+      const count = /^Count (\w+) to (\d+)$/.exec(prompt ?? '');
+      if (count) {
+        for (let n = 1; n <= Number(count[2]) && !cancelled; n++) {
+          await reply(client, `${n > 1 ? ' ' : ''}${count[1]}${n}`);
+          await wait(15);
+        }
+        return { stopReason: cancelled ? 'cancelled' : 'end_turn' };
+      }
       if (prompt === 'Say nothing') {
         while (!cancelled) await wait(25);
         return { stopReason: 'cancelled' };

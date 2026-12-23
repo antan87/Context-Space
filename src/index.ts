@@ -16,7 +16,7 @@ import chalk from 'chalk';
 import { registerExplainCommand } from './commands/explain-cli.js';
 import { registerNoteCommand } from './commands/note-cli.js';
 import { registerPlanCommand } from './commands/plan-cli.js';
-import { BRAND_NAME, BRAND_TAGLINE, CLI_NAME, CLI_ALIASES } from './core/constants.js';
+import { BRAND_NAME, BRAND_TAGLINE, CLI_NAME, CLI_ALIASES } from './utils/constants.js';
 import { MAX_ENTRY_CHARS, MAX_TITLE_CHARS } from './core/knowledge-limits.js';
 import { runsInsideAiTool } from './utils/ai-tool.js';
 import { resolveCliOptions } from './utils/cli-options.js';
@@ -1022,7 +1022,7 @@ program.hook('postAction', async (thisCommand, actionCommand) => {
   }
 
   try {
-    const { checkForUpdates, printUpdateBanner } = await import('./utils/update-check.js');
+    const { checkForUpdates, printUpdateBanner } = await import('./core/update-check.js');
     const status = await checkForUpdates();
     if (status) {
       printUpdateBanner(status);

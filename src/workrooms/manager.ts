@@ -3,7 +3,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
 import { getConfigDir } from '../core/config.js';
-import { acquireLock } from '../core/locks.js';
+import { acquireLock } from '../utils/locks.js';
 import { getErrorCode } from '../utils/errors.js';
 import { loadFeatureConfig } from '../core/workspace.js';
 import {

@@ -8,9 +8,9 @@ import { loadFeatureConfig } from './workspace.js';
 import { getActiveStorageProvider, isBuiltInLocalStorageProvider } from './adapters/registry.js';
 import { workspaceFileExists } from './storage.js';
 import { resolveFeatureRepoPath } from '../utils/feature.js';
-import { PRIMARY_KNOWLEDGE_FILE } from './constants.js';
+import { PRIMARY_KNOWLEDGE_FILE } from '../utils/constants.js';
 import { PLAN_FILE } from './plan-file.js';
-import { assertNoLinkedPathComponents, assertFileHandleMatchesPath, readFileHandleAtMost } from '../resources/fs-safety.js';
+import { assertNoLinkedPathComponents, assertFileHandleMatchesPath, readFileHandleAtMost } from '../utils/fs-safety.js';
 import { DIAGNOSTIC_EXCLUSIONS } from './data-inventory.js';
 
 export const DIAGNOSTIC_SECTIONS = ['runtime', 'workspace', 'checks'] as const;

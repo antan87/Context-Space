@@ -9,8 +9,8 @@ import * as path from 'node:path';
 
 import { loadConfig } from '../core/config.js';
 import { listWorkspaces, loadFeatureConfig } from '../core/workspace.js';
-import { syncWorkspace, type RepoSyncReport } from '../core/sync.js';
-import { BRAND_NAME, CLI_NAME, PRIMARY_MANIFEST_FILE } from '../core/constants.js';
+import { syncWorkspace, type RepoSyncReport } from '../workspaces/sync.js';
+import { BRAND_NAME, CLI_NAME, PRIMARY_MANIFEST_FILE } from '../utils/constants.js';
 
 /**
  * Executes the sync command.

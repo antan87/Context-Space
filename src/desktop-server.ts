@@ -11,7 +11,7 @@
  */
 
 import { startServer } from './server.js';
-import { getDesktopReadyTokens, BRAND_CONFIG, resolveFirstEnv } from './core/constants.js';
+import { getDesktopReadyTokens, BRAND_CONFIG, resolveFirstEnv } from './utils/constants.js';
 import { startLastingRuntime } from './core/lasting-runtime.js';
 import { currentCliRuntime } from './core/workspace-tools.js';
 

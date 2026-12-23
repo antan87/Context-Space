@@ -3,10 +3,11 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { execa } from 'execa';
-import { createWorkspace, deleteWorkspace, addRepoToWorkspace, listWorkspaces } from './workspace.js';
+import { listWorkspaces } from './workspace.js';
+import { createWorkspace, deleteWorkspace, addRepoToWorkspace } from '../workspaces/create.js';
 import * as worktree from './worktree.js';
 import type { Feature, RepoInfo, RepoSelection } from '../types.js';
-import { PRIMARY_MANIFEST_FILE } from './constants.js';
+import { PRIMARY_MANIFEST_FILE } from '../utils/constants.js';
 
 vi.mock('execa');
 vi.mock('./worktree.js');

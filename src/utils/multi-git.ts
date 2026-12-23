@@ -150,7 +150,7 @@ function parseStatCounts(statOutput: string): [number, number] {
  * @returns Array of repo metadata objects.
  * @throws If `nexusflow.json` cannot be read or parsed.
  */
-import { PRIMARY_MANIFEST_FILE, LEGACY_MANIFEST_FILE } from '../core/constants.js';
+import { PRIMARY_MANIFEST_FILE, LEGACY_MANIFEST_FILE } from './constants.js';
 
 export async function getWorkspaceRepos(
   workspacePath: string,

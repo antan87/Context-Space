@@ -10,7 +10,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, constants, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import { readFileHandleAtMost } from '../resources/fs-safety.js';
+import { readFileHandleAtMost } from '../utils/fs-safety.js';
 import { MAX_CHAT_FILE_BYTES, type ConversationFile } from './conversation-types.js';
 
 /** The agents' APIs refuse pictures over about 5 MB once encoded. A larger one goes as a path only, and the agent opens it itself. */

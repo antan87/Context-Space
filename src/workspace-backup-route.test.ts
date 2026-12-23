@@ -6,7 +6,7 @@ import { execa } from 'execa';
 
 import { app } from './server.js';
 import * as configModule from './core/config.js';
-import { PRIMARY_KNOWLEDGE_FILE, PRIMARY_MANIFEST_FILE } from './core/constants.js';
+import { PRIMARY_KNOWLEDGE_FILE, PRIMARY_MANIFEST_FILE } from './utils/constants.js';
 import { ensureWorkspaceGitRepository } from './core/workspace-git.js';
 import { LocalStorageAdapter } from './core/adapters/local-storage.js';
 import { setActiveStorageProvider } from './core/adapters/registry.js';

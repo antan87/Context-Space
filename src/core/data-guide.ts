@@ -1,6 +1,6 @@
 import * as path from 'node:path';
 import { DATA_INVENTORY } from './data-inventory.js';
-import { resolveBrandHomeDir, resolveUserStorePath, resolveWorkspaceFilePathSync } from './constants.js';
+import { resolveBrandHomeDir, resolveUserStorePath, resolveWorkspaceFilePathSync } from '../utils/constants.js';
 import { backupsDir, dbFilePath } from './workspace-db/index.js';
 
 export function getDataGuide(workspacePath?: string) {

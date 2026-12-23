@@ -2,14 +2,14 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { getWorkflowTemplates, saveWorkflowTemplate, deleteWorkflowTemplate } from './workflows.js';
-import { acquireLock } from '../core/locks.js';
-import { resolveBrandHomeDir } from '../core/constants.js';
+import { acquireLock } from './locks.js';
+import { resolveBrandHomeDir } from './constants.js';
 
 vi.mock('node:fs/promises');
 vi.mock('node:os', () => ({
   homedir: () => '/mock/home'
 }));
-vi.mock('../core/locks.js', () => ({
+vi.mock('./locks.js', () => ({
   acquireLock: vi.fn(async () => async () => {}),
   createMutationQueue: () => <T>(operation: () => Promise<T>) => operation(),
 }));

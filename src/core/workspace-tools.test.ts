@@ -4,7 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { execa } from 'execa';
 import { parse, stringify } from 'smol-toml';
-import { BRAND_CONFIG } from './constants.js';
+import { BRAND_CONFIG } from '../utils/constants.js';
 import { generateWorkspaceTools, workspaceToolsNeedRepair, CLI_LAUNCHER, CLI_ALIAS_LAUNCHER, CLAUDE_CLI_PERMISSIONS } from './workspace-tools.js';
 let root: string;
 beforeEach(async () => { root = await fs.mkdtemp(path.join(os.tmpdir(), 'workspace-tools-')); });
