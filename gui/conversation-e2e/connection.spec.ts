@@ -173,6 +173,8 @@ async function freePort() {
 // The desktop app ends its server by force when it is closed, so there every close is a crash.
 for (const [how, signal] of [['closes', 'SIGTERM'], ['crashes', 'SIGKILL']] as const) {
   test(`when the app ${how} in the middle of an answer, the chat comes back by itself and goes on`, async ({ page }) => {
+    // Two servers and an answer of several seconds: more than a busy machine does in the usual time.
+    test.slow();
     const root = await mkdtemp(join(process.env.CONVERSATION_TEST_SCRATCH ?? tmpdir(), 'conversation-restart-'));
     const port = await freePort();
     let server = await startServer(root, port);
