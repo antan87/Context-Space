@@ -10,7 +10,8 @@ import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
 
 import { loadConfig } from '../core/config.js';
-import { listWorkspaces, deleteWorkspace } from '../core/workspace.js';
+import { listWorkspaces } from '../core/workspace.js';
+import { deleteWorkspace } from '../workspaces/create.js';
 import { BRAND_NAME, CLI_NAME } from '../utils/constants.js';
 
 /**

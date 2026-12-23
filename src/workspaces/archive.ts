@@ -1,5 +1,5 @@
 /**
- * @module core/archive
+ * @module workspaces/archive
  * Archive completes a workspace without losing its record. It returns the
  * worktrees the workspace created and keeps the workspace directory: manifest,
  * lifecycle and verification state, milestones, planning notes, knowledge,
@@ -24,22 +24,17 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { execa } from 'execa';
 
-import { ArchivedWorkspaceError, assertWorkspaceActive, isArchived } from './archive-guard.js';
-import { describeEditBoundaries, type RepoAccess, type RepoEditBoundary } from './edit-policy.js';
-import { checkMerged, fetchDefaultBranch, type MergeEvidence } from './merge-detection.js';
-import { loadFeatureConfig, saveFeatureConfig } from './workspace.js';
-import { loadWorkspaceState, mutateWorkspaceState } from './workspace-state.js';
-import { removeWorktree } from './worktree.js';
+import { ArchivedWorkspaceError, assertWorkspaceActive, isArchived } from '../core/archive-guard.js';
+import { describeEditBoundaries, type RepoAccess, type RepoEditBoundary } from '../core/edit-policy.js';
+import { checkMerged, fetchDefaultBranch, type MergeEvidence } from '../core/merge-detection.js';
+import { loadFeatureConfig, saveFeatureConfig } from '../core/workspace.js';
+import { loadWorkspaceState, mutateWorkspaceState } from '../core/workspace-state.js';
+import { removeWorktree } from '../core/worktree.js';
 import { detectDefaultBranch } from '../utils/git.js';
 import { getAheadBehind, getRemoteUrl } from '../utils/multi-git.js';
 import type { ArchiveRecord, ArchiveRun, ArchiveRunRepo, ArchivedRepoRecord, Feature } from '../types.js';
 
 export { ArchivedWorkspaceError, assertWorkspaceActive, isArchived };
-
-/** Loads the manifest and applies {@link assertWorkspaceActive}. A missing manifest is left to the caller. */
-export async function assertWorkspacePathActive(workspacePath: string, operation: string): Promise<void> {
-  assertWorkspaceActive(await loadFeatureConfig(workspacePath), operation);
-}
 
 /** What archive will do with one repository. */
 export type ArchiveRepoAction =

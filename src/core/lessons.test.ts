@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
 
-import { buildContextContent } from './base.js';
+import { buildContextContent } from '../generators/base.js';
 import { LESSONS_HEADING, LESSONS_MAX, renderLessonsSection, withLessonsSection } from './lessons.js';
-import type { KnowledgeLesson } from '../core/knowledge.js';
+import type { KnowledgeLesson } from './knowledge.js';
 import type { WorkspaceContext } from '../types.js';
 
 const lesson = (title: string, type: KnowledgeLesson['type'] = 'gotcha'): KnowledgeLesson => ({ title, type });

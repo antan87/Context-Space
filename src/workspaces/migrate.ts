@@ -1,5 +1,5 @@
 /**
- * @module core/migrate
+ * @module workspaces/migrate
  * Systematic migration of legacy NexusFlow workspaces and global configurations to ContextSpace.
  */
 
@@ -8,7 +8,7 @@ import { existsSync } from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
 import { BRAND_CONFIG } from '../utils/brand-config.js';
-import { loadFeatureConfig } from './workspace.js';
+import { loadFeatureConfig } from '../core/workspace.js';
 import { refreshWorkspace } from './refresh.js';
 import { toErrorMessage, getErrorCode } from '../utils/errors.js';
 

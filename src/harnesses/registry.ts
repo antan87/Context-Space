@@ -9,6 +9,7 @@
  * Registry order is display order, and precedence when two harnesses ship a skill with the same id.
  */
 
+import type { HarnessId } from '../types.js';
 import { PRIMARY_CURSOR_RULE_FILE } from '../utils/constants.js';
 
 /**
@@ -158,9 +159,9 @@ export const HARNESSES = {
     mcp: true,
     defaultForNewWorkspaces: false,
   },
-} as const satisfies Record<string, HarnessDefinition>;
+} as const satisfies Record<HarnessId, HarnessDefinition>;
 
-export type HarnessId = keyof typeof HARNESSES;
+export type { HarnessId };
 /** Every harness id, in registry order. Typed as a tuple so it can feed `z.enum`. */
 export const HARNESS_IDS = Object.keys(HARNESSES) as [HarnessId, ...HarnessId[]];
 

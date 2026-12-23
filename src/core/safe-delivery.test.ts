@@ -11,7 +11,7 @@ import { execa } from 'execa';
 
 import { commitWorkspace, pushWorkspace } from './commit.js';
 import { ReferenceRepoError, describeEditBoundaries } from './edit-policy.js';
-import { IsolationConflictError, isolateWorkspaceRepo, planRepoIsolation } from './isolate.js';
+import { IsolationConflictError, isolateWorkspaceRepo, planRepoIsolation } from '../workspaces/isolate.js';
 import { evaluateProgression } from './progression-policy.js';
 import { verifyWorkspace } from './verify.js';
 import { loadFeatureConfig, saveFeatureConfig } from './workspace.js';

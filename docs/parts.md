@@ -17,17 +17,18 @@ something from a later part, move the piece you need to an earlier one, or let t
 | analyzers | `src/analyzers` | Reads what a project is made of | shared utils |
 | resources | `src/resources` | The skills and agents that come with the app, and putting them in a workspace | shared utils harnesses |
 | services | `src/services` | Reads one file for the screens: what may be shown, and the symbols in it | shared utils resources |
-| core | `src/core` | Workspaces, the plan, the Board, knowledge, and Git across repositories | shared utils harnesses backup storage analyzers resources services |
+| core | `src/core` | What is in a workspace: the plan, the Board, knowledge, and Git across repositories | shared utils harnesses backup storage analyzers resources services |
 | generators | `src/generators` | Writes the instruction files each assistant reads | shared utils harnesses analyzers resources core |
 | orchestration | `src/orchestration` | Finds, starts and stops a project's own services | shared utils core |
+| workspaces | `src/workspaces` | Makes, refreshes, updates, archives and removes workspaces | shared utils harnesses analyzers resources core generators orchestration |
 | diagnostics | `src/diagnostics` | The data guide and the problem report | shared utils core |
 | workrooms | `src/workrooms` | Rooms that people on different computers share | shared utils storage resources core |
 | agent | `src/agent` | The chat: starts assistants, and carries messages, questions and permissions | shared utils harnesses resources core |
-| terminal | `src/terminal` | Terminals in the app | shared utils harnesses core agent |
-| mcp | `src/mcp` | The tools an assistant can use while it works in a workspace | shared utils harnesses resources core generators agent workrooms |
-| http | `src/http` | Turns a request from the screens into a call to one of the parts | shared utils harnesses resources services core generators orchestration diagnostics workrooms agent terminal |
-| server | `src/server.ts` | Starts and stops the server, and connects the routes | shared utils harnesses analyzers resources services core generators orchestration diagnostics workrooms agent terminal mcp http |
-| commands | `src/commands` | The `ctxspace` commands | shared utils harnesses analyzers resources services core generators orchestration diagnostics workrooms agent mcp server |
+| terminal | `src/terminal` | Terminals in the app | shared utils harnesses core workspaces agent |
+| mcp | `src/mcp` | The tools an assistant can use while it works in a workspace | shared utils harnesses resources core generators workspaces agent workrooms |
+| http | `src/http` | Turns a request from the screens into a call to one of the parts | shared utils harnesses resources services core generators orchestration workspaces diagnostics workrooms agent terminal |
+| server | `src/server.ts` | Starts and stops the server, and connects the routes | shared utils harnesses analyzers resources services core generators orchestration workspaces diagnostics workrooms agent terminal mcp http |
+| commands | `src/commands` | The `ctxspace` commands | shared utils harnesses analyzers resources services core generators orchestration workspaces diagnostics workrooms agent mcp server |
 | start | `src/index.ts` `src/desktop-server.ts` | Where the command line and the desktop app start | shared utils core server commands |
 | screens | `gui/src` | Everything you see. It asks the server for the rest | shared |
 

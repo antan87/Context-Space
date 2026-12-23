@@ -8,7 +8,7 @@ import path from 'node:path';
 import { BRAND_NAME } from '../utils/constants.js';
 import { loadConfig } from '../core/config.js';
 import { listWorkspaces, findWorkspaceRoot } from '../core/workspace.js';
-import { migrateWorkspace, migrateGlobalConfig, isLegacyWorkspace } from '../core/migrate.js';
+import { migrateWorkspace, migrateGlobalConfig, isLegacyWorkspace } from '../workspaces/migrate.js';
 
 export interface MigrateCommandOptions {
   all?: boolean;

@@ -23,7 +23,7 @@ import {
   runJob,
   setScheduleEnabled,
   type ScheduleTask,
-} from '../core/scheduler.js';
+} from '../workspaces/scheduler.js';
 import { BRAND_NAME, CLI_NAME, PRIMARY_MANIFEST_FILE } from '../utils/constants.js';
 import { findActiveServerPort } from './ui.js';
 

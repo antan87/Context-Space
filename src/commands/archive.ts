@@ -7,7 +7,7 @@
 import chalk from 'chalk';
 import { confirm } from '@inquirer/prompts';
 
-import { archiveWorkspace, planArchive, unarchiveWorkspace, type ArchiveReport } from '../core/archive.js';
+import { archiveWorkspace, planArchive, unarchiveWorkspace, type ArchiveReport } from '../workspaces/archive.js';
 import { CLI_NAME } from '../utils/constants.js';
 import { resolveWorkspaceInteractive, resolveWorkspaceQuiet } from '../core/resolve-workspace.js';
 

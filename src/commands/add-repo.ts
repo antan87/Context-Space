@@ -10,7 +10,8 @@ import * as path from 'node:path';
 
 import { loadConfig } from '../core/config.js';
 import { scanForRepos } from '../core/scanner.js';
-import { listWorkspaces, loadFeatureConfig, addRepoToWorkspace } from '../core/workspace.js';
+import { listWorkspaces, loadFeatureConfig } from '../core/workspace.js';
+import { addRepoToWorkspace } from '../workspaces/create.js';
 import { BRAND_NAME, CLI_NAME, PRIMARY_MANIFEST_FILE } from '../utils/constants.js';
 import { isInPlace } from '../utils/feature.js';
 import { assertInteractiveTty, type TtyStreams } from '../utils/interactive-tty.js';

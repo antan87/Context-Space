@@ -9,7 +9,7 @@ import { verifyCommand } from '../commands/verify.js';
 import { resolveTestCommand, workspaceTestCommand } from './test-command.js';
 import { PRIMARY_HANDOFF_FILE } from '../utils/constants.js';
 import { runDoctor } from './doctor.js';
-import { refreshWorkspace } from './refresh.js';
+import { refreshWorkspace } from '../workspaces/refresh.js';
 import { listRepositoryChanges } from './repository-changes.js';
 import { verifyRepo, verifyWorkspace } from './verify.js';
 import { loadFeatureConfig, saveFeatureConfig } from './workspace.js';

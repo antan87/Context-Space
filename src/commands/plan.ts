@@ -436,7 +436,7 @@ export async function planRestore(context: PlanCommandContext, archive: string):
 
 async function regeneratePlanInstructions(root: string): Promise<string | undefined> {
   try {
-    const { refreshWorkspace } = await import('../core/refresh.js');
+    const { refreshWorkspace } = await import('../workspaces/refresh.js');
     await refreshWorkspace(root, { planCutover: true });
   } catch (error) {
     return `Could not refresh the assistant instructions and skills (${error instanceof Error ? error.message : String(error)}). Run \`ctxspace refresh\`.`;

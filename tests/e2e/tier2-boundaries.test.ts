@@ -40,7 +40,7 @@ import {
 } from '../../src/resources/materializer.js';
 import { enabledTools, findTool } from '../../src/mcp/tools.js';
 import { resourceIdSchema } from '../../src/resources/contracts.js';
-import { refreshWorkspace } from '../../src/core/refresh.js';
+import { refreshWorkspace } from '../../src/workspaces/refresh.js';
 
 describe('Tier 2: Boundary Value Analysis & Edge Cases', () => {
   let ws: TestWorkspace;

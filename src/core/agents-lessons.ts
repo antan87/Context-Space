@@ -12,7 +12,7 @@ import { acquireLock } from '../utils/locks.js';
 import { readGenerationLock, updateGeneratedViews } from './generation-lock.js';
 import { BRAND_NAME, resolveWorkspaceConfigDir } from '../utils/constants.js';
 import type { KnowledgeLesson } from './knowledge.js';
-import { withLessonsSection } from '../generators/lessons.js';
+import { withLessonsSection } from './lessons.js';
 
 /** The canonical context file, and the source the views copied from it name in the generation lock. */
 const AGENTS_FILE = 'AGENTS.md';
@@ -33,7 +33,7 @@ export async function refreshAgentsLessons(
 ): Promise<string[]> {
   // Nothing was generated here, so there is nothing to keep true, and no reason to make a lock file.
   if (!(await readGenerationLock(workspacePath))) return [];
-  // The same lock a refresh holds (core/refresh.ts), so the two never rewrite AGENTS.md at once.
+  // The same lock a refresh holds (workspaces/refresh.ts), so the two never rewrite AGENTS.md at once.
   const release = await acquireLock(path.join(resolveWorkspaceConfigDir(workspacePath).path, 'generation.lock'), {
     staleMs: 5 * 60_000,
     timeoutMs: WAIT_FOR_REFRESH_MS,

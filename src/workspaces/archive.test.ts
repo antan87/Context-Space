@@ -10,21 +10,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { execa } from 'execa';
 
 import { ArchivedWorkspaceError, archiveWorkspace, planArchive, unarchiveWorkspace } from './archive.js';
-import { commitWorkspace } from './commit.js';
-import { finishWorkspace } from './finish.js';
+import { commitWorkspace } from '../core/commit.js';
+import { finishWorkspace } from '../core/finish.js';
 import { isolateWorkspaceRepo } from './isolate.js';
 import { syncWorkspace } from './sync.js';
-import { verifyWorkspace } from './verify.js';
-import { listWorkspaces, loadFeatureConfig, saveFeatureConfig } from './workspace.js';
-import { loadWorkspaceState } from './workspace-state.js';
+import { verifyWorkspace } from '../core/verify.js';
+import { listWorkspaces, loadFeatureConfig, saveFeatureConfig } from '../core/workspace.js';
+import { loadWorkspaceState } from '../core/workspace-state.js';
 import type { Feature } from '../types.js';
 
 const git = async (cwd: string, ...args: string[]) => (await execa('git', args, { cwd })).stdout.trim();
 
 /** Runs inside archive's planning fetch, to change the workspace mid-archive. */
 const hooks: { duringFetch?: () => Promise<void> } = {};
-vi.mock('./merge-detection.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./merge-detection.js')>();
+vi.mock('../core/merge-detection.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../core/merge-detection.js')>();
   return {
     ...actual,
     fetchDefaultBranch: async (repoPath: string, defaultBranch: string) => {

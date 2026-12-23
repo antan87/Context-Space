@@ -4,7 +4,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { z } from 'zod';
 import { assertFileHandleMatchesPath, assertNoLinkedPathComponents, atomicWriteFile, readFileHandleAtMost } from '../utils/fs-safety.js';
-import { assertWorkspacePathActive } from './archive.js';
+import { assertWorkspacePathActive } from './workspace.js';
 import { getConfigDir } from './config.js';
 import { acquireLock, getErrorCode } from '../utils/locks.js';
 import { documentEditability, openableDocumentName } from './root-documents.js';

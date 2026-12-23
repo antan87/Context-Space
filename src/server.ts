@@ -81,7 +81,9 @@ import {
   checkReposFreshness,
   fastForwardRepos,
 } from './utils/repo-freshness.js';
-import { assertSafeWorkspaceTarget, createWorkspace, listWorkspaces, loadFeatureConfig, saveFeatureConfig, loadWorkspaceManifest, deleteWorkspace, addRepoToWorkspace, isolateWorkspaceRepo } from './core/workspace.js';
+import { listWorkspaces, loadFeatureConfig, saveFeatureConfig, loadWorkspaceManifest } from './core/workspace.js';
+import { assertSafeWorkspaceTarget, createWorkspace, deleteWorkspace, addRepoToWorkspace } from './workspaces/create.js';
+import { isolateWorkspaceRepo } from './workspaces/isolate.js';
 import { loadWorkspaceState } from './core/workspace-state.js';
 import { acknowledgeInputRequests, latestInputRequest, type InputRequest } from './core/attention.js';
 import { answerChatQuestionsInPlan } from './core/plan-questions.js';
@@ -128,16 +130,16 @@ import {
 import { isClaudeCliUsableForDesktopTransfer } from './agent/claude-desktop-availability.js';
 import { isValidSessionId, isValidSessionUuid } from './harnesses/session.js';
 import { getRepoStatus, getWorkspaceRepoPaths } from './utils/multi-git.js';
-import { syncWorkspace } from './core/sync.js';
+import { syncWorkspace } from './workspaces/sync.js';
 import { commitWorkspace, pushWorkspace } from './core/commit.js';
 import { finishWorkspace } from './core/finish.js';
-import { IsolationConflictError, planRepoIsolation } from './core/isolate.js';
+import { IsolationConflictError, planRepoIsolation } from './workspaces/isolate.js';
 import { ReferenceRepoError, describeEditBoundaries, referenceRepoMessage } from './core/edit-policy.js';
 import { ArchivedWorkspaceError, assertWorkspaceActive } from './core/archive-guard.js';
-import { archiveWorkspace, unarchiveWorkspace } from './core/archive.js';
+import { archiveWorkspace, unarchiveWorkspace } from './workspaces/archive.js';
 import { evaluateProgression } from './core/progression-policy.js';
 import { getWorkspaceStatusReport } from './core/status.js';
-import { refreshWorkspace, upgradeWorkspaceToRunningVersion } from './core/refresh.js';
+import { refreshWorkspace, upgradeWorkspaceToRunningVersion } from './workspaces/refresh.js';
 import { checkGenerationLock } from './core/generation-lock.js';
 import { writeWorkspaceFile } from './core/storage.js';
 import { drainDbWrites } from './core/workspace-db-write.js';
@@ -157,7 +159,7 @@ import {
   runJob,
   setScheduleEnabled,
   startScheduler,
-} from './core/scheduler.js';
+} from './workspaces/scheduler.js';
 import {
   detectAllServices,
   suggestProcfiles,
@@ -3212,7 +3214,7 @@ app.get('/api/workspace/:id/migration-status', async (c) => {
     const id = c.req.param('id');
     const config = await loadConfig();
     const workspacePath = resolveWorkspacePath(config.workspacesDir, id);
-    const { isLegacyWorkspace } = await import('./core/migrate.js');
+    const { isLegacyWorkspace } = await import('./workspaces/migrate.js');
     const isLegacy = await isLegacyWorkspace(workspacePath);
     return c.json({ isLegacy });
   } catch (error) {
@@ -3226,7 +3228,7 @@ app.post('/api/workspace/:id/migrate', async (c) => {
     const id = c.req.param('id');
     const config = await loadConfig();
     const workspacePath = resolveWorkspacePath(config.workspacesDir, id);
-    const { migrateWorkspace } = await import('./core/migrate.js');
+    const { migrateWorkspace } = await import('./workspaces/migrate.js');
     const report = await migrateWorkspace(workspacePath, { dryRun: false, refresh: true });
     return c.json(report);
   } catch (error) {

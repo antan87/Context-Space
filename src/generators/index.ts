@@ -87,37 +87,6 @@ export function removeGeneratedProgressChecklist(content: string, repoNames: str
   return [...lines.slice(0, heading + 1), ...body, ...lines.slice(end)].join(eol);
 }
 
-/**
- * Builds the base codebase knowledge starter content.
- *
- * Exported so the knowledge engine (`core/knowledge.ts`) can bootstrap a
- * missing base-knowledge file with the same section layout the generators use.
- */
-export function buildBaseKnowledgeContent(repoName: string): string {
-  return `# Base Codebase Knowledge — ${repoName}
-
-> **This is a persistent cross-session memory file for ${repoName}.**
-> AI assistants should read this at the start of each session, and append new architectural learnings, conventions, decisions, and gotchas at the end.
-> This file persists across all features and tasks for this repository.
-
-## Architecture & Domain Concepts
-<!-- Document major design patterns, domain layers, and system concepts here. -->
-- None recorded yet.
-
-## Coding Conventions & Invariants
-<!-- Document coding styles, library rules, and invariants that must not be broken. -->
-- None recorded yet.
-
-## Discovered Gotchas & Watch-outs
-<!-- Document weird behaviors, workarounds, or bugs to avoid repeating them. -->
-- None recorded yet.
-
-## Architecture Decisions
-<!-- Document key architectural decisions made for this repository over time. -->
-- None recorded yet.
-`;
-}
-
 /** The lessons AGENTS.md lists. A knowledge file that cannot be read leaves the list out; it must not stop generation. */
 async function readLessonsQuietly(workspacePath: string): Promise<KnowledgeLesson[]> {
   try {

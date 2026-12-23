@@ -5,7 +5,7 @@ import * as path from 'node:path';
 
 import { buildContextContent } from './base.js';
 import { renderPlanFileInstructions } from '../core/plan-file-text.js';
-import { LESSONS_MAX, renderLessonsSection } from './lessons.js';
+import { LESSONS_MAX, renderLessonsSection } from '../core/lessons.js';
 import type { KnowledgeLesson } from '../core/knowledge.js';
 import type { Feature, ProjectAnalysis, WorkspaceContext } from '../types.js';
 

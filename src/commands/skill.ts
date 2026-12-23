@@ -11,7 +11,7 @@ import fse from 'fs-extra';
 import { quarantineHarnessSkill, restoreHarnessSkill, listQuarantinedHarnessSkills } from '../resources/harness-skill-quarantine.js';
 import { getAllSkills, saveSkill, deleteSkill, type SkillDiagnostic, type SkillItem } from '../resources/skills-catalog.js';
 import { resolveWorkspaceInteractive, resolveWorkspaceQuiet } from '../core/resolve-workspace.js';
-import { refreshWorkspace } from '../core/refresh.js';
+import { refreshWorkspace } from '../workspaces/refresh.js';
 import { BRAND_NAME } from '../utils/constants.js';
 import { toErrorMessage } from '../utils/errors.js';
 import { LOCAL_SKILLS_FOLDER } from '../harnesses/registry.js';

@@ -339,7 +339,7 @@ describe('ctxspace create', () => {
     });
 
     it('omits the rollback message when creation fails on a pre-claim target conflict', async () => {
-      const { WorkspaceTargetConflictError } = await import('../core/workspace.js');
+      const { WorkspaceTargetConflictError } = await import('../workspaces/create.js');
       created.createWorkspaceError = new WorkspaceTargetConflictError('Workspace directory already exists and is not empty');
       const lines: string[] = [];
       vi.spyOn(console, 'log').mockImplementation((...a: unknown[]) => { lines.push(a.join(' ')); });

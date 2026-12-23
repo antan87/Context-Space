@@ -2,12 +2,13 @@
 
 A harness is an AI coding tool the app can start, resume, offer for a workspace, and read skills from
 (Claude Code, Codex, Antigravity, Copilot, Cursor, Pi). Everything the app needs to know about one is a
-single entry in `HARNESSES` in `src/harnesses/registry.ts`. The assistant ids, the terminal targets, detection,
+single entry in `HARNESSES` in `src/harnesses/registry.ts`, under an id listed as `HarnessId` in `src/types.ts`. The terminal targets, detection,
 skill folders, instruction files, the config enum and `GET /api/harnesses` all derive from it.
 
 ## 1. The registry entry (required)
 
-Add one entry under a new id (lowercase, it is also the value stored in `defaultAssistant` and in workspaces).
+Add a new id to `HarnessId` in `src/types.ts` (lowercase, it is also the value stored in `defaultAssistant` and in
+workspaces), and one entry under it. An id without an entry, or the reverse, is a compile error.
 The object must satisfy `HarnessDefinition`, so a missing field is a compile error.
 
 | Field | Meaning |

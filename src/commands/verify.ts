@@ -8,7 +8,7 @@ import chalk from 'chalk';
 
 import { verifyWorkspace, type VerifyWorkspaceOptions } from '../core/verify.js';
 import { resolveWorkspaceInteractive } from '../core/resolve-workspace.js';
-import { refreshWorkspace } from '../core/refresh.js';
+import { refreshWorkspace } from '../workspaces/refresh.js';
 import { BRAND_NAME } from '../utils/constants.js';
 import { loadFeatureConfig } from '../core/workspace.js';
 import { workspaceTestCommand } from '../core/test-command.js';

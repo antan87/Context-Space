@@ -2,7 +2,7 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import { deleteWorkspace } from './workspace.js';
+import { deleteWorkspace } from '../workspaces/create.js';
 import { collectDiagnostics } from './diagnostics.js';
 import { getDataGuide } from './data-guide.js';
 import { DATA_INVENTORY } from './data-inventory.js';

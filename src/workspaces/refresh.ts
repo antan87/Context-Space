@@ -1,5 +1,5 @@
 /**
- * @module core/refresh
+ * @module workspaces/refresh
  * Headless workspace refresh — regenerates the workspace context files using the
  * analysis cache, so only repos whose content changed are re-analyzed. Backs the
  * CLI command, the HTTP API, and the scheduler alike.
@@ -11,18 +11,19 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
-import { loadFeatureConfig, resolveRepoInfos, saveFeatureConfig } from './workspace.js';
+import { loadFeatureConfig, resolveRepoInfos, saveFeatureConfig } from '../core/workspace.js';
 import { resolveFeatureRepoPath } from '../utils/feature.js';
 import { analyzeAllReposCached } from '../analyzers/index.js';
 import { generateContextFiles } from '../generators/index.js';
+import { writeHandoff } from './handoff.js';
 import type { WorkspaceContext } from '../types.js';
-import { checkGenerationLock, readGenerationLock, type GenerationCheck } from './generation-lock.js';
+import { checkGenerationLock, readGenerationLock, type GenerationCheck } from '../core/generation-lock.js';
 import { getGeneratorVersion } from '../analyzers/analysis-cache.js';
-import { assertWorkspaceActive, isArchived } from './archive-guard.js';
-import { parseVerificationCommands } from './test-command.js';
+import { assertWorkspaceActive, isArchived } from '../core/archive-guard.js';
+import { parseVerificationCommands } from '../core/test-command.js';
 import { toErrorMessage } from '../utils/errors.js';
-import { isVersionAfter } from './versions.js';
-import { workspaceToolsNeedRepair } from './workspace-tools.js';
+import { isVersionAfter } from '../core/versions.js';
+import { workspaceToolsNeedRepair } from '../core/workspace-tools.js';
 import { acquireLock } from '../utils/locks.js';
 import { BRAND_NAME, BRAND_CONFIG, resolveWorkspaceConfigDir, resolveWorkspaceFilePath } from '../utils/constants.js';
 
@@ -205,8 +206,7 @@ async function refreshWorkspaceUnlocked(
   {
     try {
       await fs.access(handoffPath);
-      const { handoffCommand } = await import('../commands/handoff.js');
-      await handoffCommand(workspacePath);
+      await writeHandoff(workspacePath, feature);
       refreshedHandoff = true;
     } catch {
       // No handoff file, or refresh failed — non-fatal either way.

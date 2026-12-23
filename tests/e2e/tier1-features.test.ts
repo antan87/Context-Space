@@ -42,7 +42,7 @@ import { loadWorkspaceLifecycle } from '../../src/core/lifecycle.js';
 import { reconcileWorkspaceResources } from '../../src/resources/materializer.js';
 import { enabledTools } from '../../src/mcp/tools.js';
 import { resourceIdSchema } from '../../src/resources/contracts.js';
-import { refreshWorkspace } from '../../src/core/refresh.js';
+import { refreshWorkspace } from '../../src/workspaces/refresh.js';
 
 describe('Tier 1: Feature Coverage (Opaque-Box)', () => {
   let ws: TestWorkspace;

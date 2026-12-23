@@ -14,12 +14,8 @@ import { confirm, input, select } from '@inquirer/prompts';
 
 import { loadConfig } from '../core/config.js';
 import { scanForRepos } from '../core/scanner.js';
-import {
-  assertSafeWorkspaceTarget,
-  createWorkspace,
-  resolveRepoInfos,
-  WorkspaceTargetConflictError,
-} from '../core/workspace.js';
+import { resolveRepoInfos } from '../core/workspace.js';
+import { assertSafeWorkspaceTarget, createWorkspace, WorkspaceTargetConflictError } from '../workspaces/create.js';
 import { generateContextFiles } from '../generators/index.js';
 import { analyzeAllRepos } from '../analyzers/index.js';
 import { detectAIAssistants } from '../harnesses/detect-ai.js';

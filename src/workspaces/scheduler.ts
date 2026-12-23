@@ -1,5 +1,5 @@
 /**
- * @module core/scheduler
+ * @module workspaces/scheduler
  * Recurring workspace jobs — periodic `sync` and `refresh` runs per workspace.
  *
  * Job definitions are persisted at `~/.nexusflow/schedules.json` and executed
@@ -13,7 +13,7 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
-import { ensureConfigDir } from './config.js';
+import { ensureConfigDir } from '../core/config.js';
 import { acquireLock, createMutationQueue } from '../utils/locks.js';
 import { syncWorkspace } from './sync.js';
 import { refreshWorkspace } from './refresh.js';

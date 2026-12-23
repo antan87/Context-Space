@@ -7,7 +7,7 @@
  * the promise queue keeps two concurrent calls *within* one process from
  * interleaving a read-modify-write.
  *
- * Consumed by `core/scheduler.ts`. It lives in its own module rather than inside
+ * Consumed by `workspaces/scheduler.ts`. It lives in its own module rather than inside
  * the scheduler because the mutation-queue shape is subtle — the next operation
  * must run whether the previous one resolved or rejected — and that is worth
  * stating once, with tests, rather than re-deriving.

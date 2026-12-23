@@ -14,7 +14,7 @@ import {
   resolveActiveDomainRules,
   getOrganization,
 } from '../core/domain-packs.js';
-import { refreshWorkspace } from '../core/refresh.js';
+import { refreshWorkspace } from '../workspaces/refresh.js';
 import { BRAND_NAME } from '../utils/constants.js';
 import type { DomainPack } from '../types.js';
 

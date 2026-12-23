@@ -2,22 +2,22 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import * as fs from 'node:fs/promises';
 import { refreshWorkspace, upgradeWorkspaceToRunningVersion } from './refresh.js';
 import { getGeneratorVersion } from '../analyzers/analysis-cache.js';
-import * as workspace from './workspace.js';
+import * as workspace from '../core/workspace.js';
 import * as analyzers from '../analyzers/index.js';
 import * as generators from '../generators/index.js';
-import * as handoff from '../commands/handoff.js';
-import * as generationLock from './generation-lock.js';
+import * as handoff from './handoff.js';
+import * as generationLock from '../core/generation-lock.js';
 import * as locks from '../utils/locks.js';
-import * as workspaceTools from './workspace-tools.js';
+import * as workspaceTools from '../core/workspace-tools.js';
 
 vi.mock('node:fs/promises');
-vi.mock('./workspace.js');
+vi.mock('../core/workspace.js');
 vi.mock('../analyzers/index.js');
 vi.mock('../generators/index.js');
-vi.mock('../commands/handoff.js');
-vi.mock('./generation-lock.js');
+vi.mock('./handoff.js');
+vi.mock('../core/generation-lock.js');
 vi.mock('../utils/locks.js');
-vi.mock('./workspace-tools.js');
+vi.mock('../core/workspace-tools.js');
 
 const feature = {
   id: 'feat',
@@ -39,7 +39,7 @@ describe('refreshWorkspace', () => {
     ]);
     vi.mocked(analyzers.analyzeAllReposCached).mockResolvedValue({ analysis: new Map(), analyzed: ['a'], reused: ['b'] } as any);
     vi.mocked(generators.generateContextFiles).mockResolvedValue(undefined);
-    vi.mocked(handoff.handoffCommand).mockResolvedValue(undefined);
+    vi.mocked(handoff.writeHandoff).mockResolvedValue('/ws/contextspace-handoff.md');
     vi.mocked(generationLock.checkGenerationLock).mockResolvedValue({ fresh: true, lock: null, drift: [] });
     vi.mocked(locks.acquireLock).mockResolvedValue(vi.fn().mockResolvedValue(undefined));
     // No handoff bundle by default.
@@ -103,7 +103,7 @@ describe('refreshWorkspace', () => {
 
     const report = await refreshWorkspace('/ws');
 
-    expect(handoff.handoffCommand).toHaveBeenCalledWith('/ws');
+    expect(handoff.writeHandoff).toHaveBeenCalledWith('/ws', expect.objectContaining({ repos: expect.any(Array) }));
     expect(report.refreshedHandoff).toBe(true);
   });
 

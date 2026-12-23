@@ -10,12 +10,12 @@ import { SCREEN_EVENTS_FILE } from '../core/screen-events.js';
 import { setScreenSharing, saveScreenContext } from '../core/screen-context.js';
 import type { NexusFlowConfig } from '../types.js';
 
-vi.mock('../core/planning-refresh.js', () => ({ refreshPlanningContext: vi.fn(async () => ({ contextRefreshed: true })) }));
+vi.mock('../workspaces/planning-refresh.js', () => ({ refreshPlanningContext: vi.fn(async () => ({ contextRefreshed: true })) }));
 vi.mock('../utils/multi-git.js', () => ({ getWorkspaceRepoPaths: vi.fn(async () => []) }));
 vi.mock('../core/pull-request-view.js', () => ({
   listPullRequests: vi.fn(async () => ({ pullRequests: [], notes: [], pending: false, seen: [] })),
 }));
-import { refreshPlanningContext } from '../core/planning-refresh.js';
+import { refreshPlanningContext } from '../workspaces/planning-refresh.js';
 import { getWorkspaceRepoPaths } from '../utils/multi-git.js';
 import { listPullRequests } from '../core/pull-request-view.js';
 

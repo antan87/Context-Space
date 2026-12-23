@@ -4,14 +4,14 @@ import * as path from 'node:path';
 import * as os from 'node:os';
 import { existsSync } from 'node:fs';
 import { isLegacyWorkspace, migrateWorkspace, migrateGlobalConfig } from './migrate.js';
-import { loadWorkspaceState, saveWorkspaceState } from './workspace-state.js';
+import { loadWorkspaceState, saveWorkspaceState } from '../core/workspace-state.js';
 import { loadAnalysisCache, saveAnalysisCache } from '../analyzers/analysis-cache.js';
 import { loadSchedules } from './scheduler.js';
 import { getSkillCategories, getAllSkills } from '../resources/skills-catalog.js';
 import { getDaemonState } from '../commands/ui.js';
 import { reconcileWorkspaceResources } from '../resources/materializer.js';
-import { addWorkspaceKnowledge } from './knowledge.js';
-import { commitWorkspaceArtifacts } from './workspace-git.js';
+import { addWorkspaceKnowledge } from '../core/knowledge.js';
+import { commitWorkspaceArtifacts } from '../core/workspace-git.js';
 import { execa } from 'execa';
 import type { SkillItem, CodexAgentItem, WorkspaceState } from '../types.js';
 import type { AnalysisCache } from '../analyzers/analysis-cache.js';
@@ -36,7 +36,7 @@ const testAgent: CodexAgentItem = {
   custom: true,
 };
 
-describe('core/migrate', () => {
+describe('workspaces/migrate', () => {
   let tempDir: string;
   let originalEnv: NodeJS.ProcessEnv;
 

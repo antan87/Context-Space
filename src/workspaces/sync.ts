@@ -1,5 +1,5 @@
 /**
- * @module core/sync
+ * @module workspaces/sync
  * Headless workspace sync — rebases every repo in a workspace onto its base
  * branch, records the per-repo outcome to workspace state, and regenerates
  * context files. Produces no console output, so it can back the CLI, the HTTP
@@ -8,16 +8,16 @@
 
 import * as path from 'node:path';
 
-import { loadFeatureConfig, resolveRepoInfos } from './workspace.js';
+import { loadFeatureConfig, resolveRepoInfos } from '../core/workspace.js';
 import { isInPlace, resolveFeatureRepoPath } from '../utils/feature.js';
-import { recordRepoSync } from './workspace-state.js';
+import { recordRepoSync } from '../core/workspace-state.js';
 import { getWorkspaceRepos, rebaseRepo } from '../utils/multi-git.js';
 import { analyzeAllReposCached } from '../analyzers/index.js';
 import { generateContextFiles } from '../generators/index.js';
 import type { SyncStatus, WorkspaceContext } from '../types.js';
-import { checkGenerationLock } from './generation-lock.js';
+import { checkGenerationLock } from '../core/generation-lock.js';
 import { refreshWorkspace } from './refresh.js';
-import { assertWorkspaceActive } from './archive-guard.js';
+import { assertWorkspaceActive } from '../core/archive-guard.js';
 
 /** Sync outcome for a single repo. */
 export interface RepoSyncReport {

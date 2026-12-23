@@ -20,7 +20,8 @@ import { addBaseKnowledge, insertUnderHeading, readBaseKnowledge, searchKnowledg
 import { runHoldingStoreLock } from './base-knowledge-store.js';
 import { resetMigrationPasses } from './adapters/local-storage.js';
 import { acquireLock } from '../utils/locks.js';
-import { deleteWorkspace, saveFeatureConfig } from './workspace.js';
+import { saveFeatureConfig } from './workspace.js';
+import { deleteWorkspace } from '../workspaces/create.js';
 import { PRIMARY_KNOWLEDGE_FILE } from '../utils/constants.js';
 import type { Feature } from '../types.js';
 
@@ -231,7 +232,7 @@ describe('user-level base knowledge (real git)', { timeout: 60_000 }, () => {
     const late = await workspace('ws-late', [api], { api: legacy('### 2026-09-05 — from-late\n**Gotcha:** only the late workspace knew') });
     resetMigrationPasses();
 
-    const { deleteWorkspace: remove } = await import('./workspace.js');
+    const { deleteWorkspace: remove } = await import('../workspaces/create.js');
     await remove(late);
 
     resetMigrationPasses();

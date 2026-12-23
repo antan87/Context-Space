@@ -5,10 +5,11 @@ import { describe, expect, it, beforeEach, afterEach } from 'vitest';
 import { execa } from 'execa';
 
 import { isolateWorkspaceRepo } from './isolate.js';
-import { saveFeatureConfig, loadFeatureConfig, deleteWorkspace } from './workspace.js';
+import { saveFeatureConfig, loadFeatureConfig } from '../core/workspace.js';
+import { deleteWorkspace } from './create.js';
 import { resolveFeatureRepoPath, isRepoIsolated } from '../utils/feature.js';
 import { syncWorkspace } from './sync.js';
-import { runDoctor } from './doctor.js';
+import { runDoctor } from '../core/doctor.js';
 import type { Feature } from '../types.js';
 
 async function initGitRepo(dir: string): Promise<void> {

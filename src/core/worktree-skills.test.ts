@@ -9,9 +9,10 @@ import {
   syncWorktreeSkills,
   syncWorkspaceWorktreeSkills,
 } from './worktree-skills.js';
-import { createWorkspace, addRepoToWorkspace, saveFeatureConfig } from './workspace.js';
-import { refreshWorkspace } from './refresh.js';
-import { isolateWorkspaceRepo } from './isolate.js';
+import { saveFeatureConfig } from './workspace.js';
+import { createWorkspace, addRepoToWorkspace } from '../workspaces/create.js';
+import { refreshWorkspace } from '../workspaces/refresh.js';
+import { isolateWorkspaceRepo } from '../workspaces/isolate.js';
 import { closeAppDb } from './workspace-db-app.js';
 import { generateContextFiles } from '../generators/index.js';
 import { saveSkill, saveWorkspaceSkillsConfig } from '../resources/skills-catalog.js';

@@ -1,9 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { isolateCommand } from './isolate.js';
 import * as workspace from '../core/workspace.js';
+import * as isolation from '../workspaces/isolate.js';
 import * as resolveWs from '../core/resolve-workspace.js';
 
 vi.mock('../core/workspace.js');
+vi.mock('../workspaces/isolate.js');
 vi.mock('../core/resolve-workspace.js');
 vi.mock('@inquirer/prompts');
 
@@ -32,7 +34,7 @@ describe('isolateCommand', () => {
     });
 
     await isolateCommand('repo1');
-    expect(workspace.isolateWorkspaceRepo).not.toHaveBeenCalled();
+    expect(isolation.isolateWorkspaceRepo).not.toHaveBeenCalled();
   });
 
   it('isolates a repo successfully in an in-place workspace', async () => {
@@ -48,7 +50,7 @@ describe('isolateCommand', () => {
       createdAt: '2026-08-22T00:00:00Z',
     });
 
-    vi.mocked(workspace.isolateWorkspaceRepo).mockResolvedValue({
+    vi.mocked(isolation.isolateWorkspaceRepo).mockResolvedValue({
       repoName: 'repo1',
       sourcePath: '/dev/repo1',
       worktreePath: '/ws/repo1',
@@ -59,7 +61,7 @@ describe('isolateCommand', () => {
 
     await isolateCommand('repo1', 'feat/repo1-ws');
 
-    expect(workspace.isolateWorkspaceRepo).toHaveBeenCalledWith('/ws', 'repo1', {
+    expect(isolation.isolateWorkspaceRepo).toHaveBeenCalledWith('/ws', 'repo1', {
       branchName: 'feat/repo1-ws',
       baseBranch: undefined,
     });

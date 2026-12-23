@@ -5,7 +5,7 @@ import { Readable, Writable } from 'node:stream';
 
 import { killTree } from './acp/kill-tree.js';
 import type { AgentExecutionProfile, AgentSession } from '../harnesses/session.js';
-import type { AgentRole } from '../mcp/tools.js';
+import type { AgentRole } from './mcp-roles.js';
 import { applyAcpMcpProcessEnv, getAcpMcpServer } from './acp-mcp-config.js';
 import { CHAT_HARNESSES, getAdapterHooks, type ConversationAgent } from './acp/catalogue.js';
 import { planPermission, preparePermission, type PermissionPlan } from './acp/requests.js';

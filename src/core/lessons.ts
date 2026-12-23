@@ -1,12 +1,12 @@
 /**
- * @module generators/lessons
+ * @module core/lessons
  * The "Lessons from earlier sessions" section of AGENTS.md: the title of each recorded knowledge entry, newest first, the
  * workspace's own and then those its repos carry in their base knowledge, so every session starts knowing what was
  * learned, and still knows after its context is compacted. A title is a pointer; the entry itself is one
  * `knowledge search` away.
  */
 
-import type { KnowledgeLesson } from '../core/knowledge.js';
+import type { KnowledgeLesson } from './knowledge.js';
 import { CLI_NAME } from '../utils/constants.js';
 
 /** The heading AGENTS.md carries the lessons under. */

@@ -1,7 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { AgentRole } from '../mcp/tools.js';
+import type { AgentRole } from './mcp-roles.js';
 
 export interface LocalMcpServerConfig {
   command: string;

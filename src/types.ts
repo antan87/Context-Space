@@ -3,9 +3,6 @@
  * Shared interfaces and types for NexusFlow.
  */
 
-import type { KnowledgeLesson } from './core/knowledge.js';
-import type { HarnessId } from './harnesses/registry.js';
-
 export interface QuotaWindow {
   /** Unit of measurement for the quota window. */
   unit: 'tokens' | 'requests' | 'percent';
@@ -71,7 +68,8 @@ export type NormalizedUsage = {
   remainingQuota?: NormalizedRemainingQuota;
 };
 
-/** Supported AI assistant identifiers: the keys of the harness registry. */
+/** The AI assistants the app knows. Each has an entry in `HARNESSES` (`src/harnesses/registry.ts`). */
+export type HarnessId = 'claude' | 'antigravity' | 'codex' | 'copilot' | 'cursor' | 'pi';
 export type AIAssistant = HarnessId;
 /** Kept for callers that predate Pi becoming a full assistant. */
 export type SessionAssistant = AIAssistant;
@@ -449,6 +447,22 @@ export interface ArchiveRun {
   status: 'running' | 'completed' | 'partial';
   parked: boolean;
   repos: ArchiveRunRepo[];
+}
+
+/** Categories of learning that can be captured. */
+export type KnowledgeEntryType =
+  | 'decision'
+  | 'gotcha'
+  | 'progress'
+  | 'assumption'
+  | 'question';
+
+/** One entry as AGENTS.md lists it: enough to know it exists. Its text is one search away. */
+export interface KnowledgeLesson {
+  title: string;
+  type: KnowledgeEntryType;
+  /** The repo whose base knowledge holds the entry; none for the workspace's own. */
+  repo?: string;
 }
 
 /** Runtime context for an active workspace — now includes analysis data. */

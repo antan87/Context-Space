@@ -3,7 +3,7 @@ import { constants } from 'node:fs';
 import * as crypto from 'node:crypto';
 import * as path from 'node:path';
 import { assertFileHandleMatchesPath, assertNoLinkedPathComponents } from '../utils/fs-safety.js';
-import { loadFeatureConfig } from '../core/workspace.js';
+import { loadFeatureConfig } from './workspace.js';
 import { resolveFeatureRepoPath } from '../utils/feature.js';
 
 /**

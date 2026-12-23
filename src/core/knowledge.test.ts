@@ -22,7 +22,6 @@ import {
 import { PRIMARY_KNOWLEDGE_FILE } from '../utils/constants.js';
 import * as storage from './storage.js';
 import * as workspace from './workspace.js';
-import * as generators from '../generators/index.js';
 import * as fs from 'node:fs/promises';
 import * as workspaceGit from './workspace-git.js';
 import * as locks from '../utils/locks.js';
@@ -31,7 +30,6 @@ import { refreshAgentsLessons } from './agents-lessons.js';
 vi.mock('./storage.js');
 vi.mock('./agents-lessons.js');
 vi.mock('./workspace.js');
-vi.mock('../generators/index.js');
 vi.mock('./workspace-git.js');
 vi.mock('../utils/locks.js');
 vi.mock('node:fs/promises', async (importOriginal) => {
@@ -138,7 +136,6 @@ describe('entry length cap', () => {
     vi.mocked(storage.baseFileExists).mockResolvedValue(false);
     vi.mocked(storage.writeWorkspaceFile).mockResolvedValue(undefined as never);
     vi.mocked(storage.writeBaseFile).mockResolvedValue(undefined as never);
-    vi.mocked(generators.buildBaseKnowledgeContent).mockReturnValue('# Base\n');
     vi.mocked(workspaceGit.commitExactWorkspaceArtifacts).mockResolvedValue({ committed: false });
     vi.mocked(locks.acquireLock).mockResolvedValue(vi.fn().mockResolvedValue(undefined));
     vi.mocked(fs.access).mockRejectedValue(missingGitRepository());
@@ -447,10 +444,6 @@ describe('knowledge I/O', () => {
     vi.mocked(fs.access).mockRejectedValue(missingGitRepository());
 
     vi.mocked(workspace.loadFeatureConfig).mockResolvedValue({ id: 'feat', repos: ['/repos/api'] } as any);
-    vi.mocked(generators.buildBaseKnowledgeContent).mockImplementation(
-      (repo: string) =>
-        `# Base Codebase Knowledge — ${repo}\n\n## Discovered Gotchas & Watch-outs\n- None recorded yet.\n\n## Architecture Decisions\n- None recorded yet.\n`,
-    );
 
     vi.mocked(storage.workspaceFileExists).mockImplementation(async (_w, fid, fn) => ws.has(`${fid}/${fn}`));
     vi.mocked(storage.readWorkspaceFile).mockImplementation(async (_w, fid, fn) => ws.get(`${fid}/${fn}`)!);

@@ -8,7 +8,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
 import { assertWorkspaceActive } from '../core/archive-guard.js';
 import { checkGenerationLock } from '../core/generation-lock.js';
-import { upgradeWorkspaceToRunningVersion } from '../core/refresh.js';
+import { upgradeWorkspaceToRunningVersion } from '../workspaces/refresh.js';
 import { loadWorkspaceManifest } from '../core/workspace.js';
 import { canOpenCodexSessionInWorkspace, canTransferClaudeSessionInWorkspace, findSessions } from '../core/session-finder.js';
 import { TerminalManager, TerminalNotFoundError, nativePtyAvailable, type TerminalClient } from './manager.js';
