@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { Hono } from 'hono';
 import { registerTerminalRoutes } from './routes.js';
-import { getClaudeProjectFolderName, findSessions, codexThreadIdentity } from '../core/session-finder.js';
+import { getClaudeProjectFolderName, findSessions, codexThreadIdentity } from '../core/sessions/session-finder.js';
 import { TerminalManager as RealTerminalManager, type TerminalManager } from './manager.js';
 
 const testHome = vi.hoisted(() => ({ path: '' }));

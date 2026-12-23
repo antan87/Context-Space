@@ -7,9 +7,9 @@ import type { Hono } from 'hono';
 import * as fs from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 
-import { loadConfig } from '../core/config.js';
+import { loadConfig } from '../core/workspace/config.js';
 import { resolveWorkspaceChatLedger, readWorkspaceChatMessages } from '../utils/constants.js';
-import { latestInputRequest, type InputRequest } from '../core/attention.js';
+import { latestInputRequest, type InputRequest } from '../core/questions/attention.js';
 import { type WorkroomSnapshotV1 } from '../workrooms/contracts.js';
 import { loadPinnedWorkroomClientForWorkspace } from '../workrooms/active-credential.js';
 import { workroomManager } from '../workrooms/manager.js';

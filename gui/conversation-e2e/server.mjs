@@ -10,7 +10,7 @@ import { serveStatic } from '@hono/node-server/serve-static';
 import { prepareConversationAdapter } from '../../dist/agent/AcpCliAdapter.js';
 import { cacheChatAgents, inspectChatAgents } from '../../dist/agent/acp/installation.js';
 import { Conversations } from '../../dist/agent/conversations.js';
-import { loadConfig } from '../../dist/core/config.js';
+import { loadConfig } from '../../dist/core/workspace/config.js';
 import { registerTerminalRoutes } from '../../dist/terminal/routes.js';
 import { registerConversationRoutes } from '../../dist/http/conversation-routes.js';
 

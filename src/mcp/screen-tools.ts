@@ -8,21 +8,21 @@
 
 import * as fs from 'node:fs/promises';
 import { z } from 'zod';
-import { addLineNote, lineAnchor } from '../core/line-notes.js';
+import { addLineNote, lineAnchor } from '../core/commits/line-notes.js';
 
-import { readScreenContext } from '../core/screen-context.js';
+import { readScreenContext } from '../core/board/screen-context.js';
 import {
   SCREEN_COMMENT_LIMIT, SCREEN_NOTE_LIMIT, SCREEN_REASON_LIMIT, SCREEN_TEXT_LIMIT, SCREEN_TITLE_LIMIT,
   appendScreenEvent,
-} from '../core/screen-events.js';
-import { listPullRequests, type PullRequestListItem } from '../core/pull-request-view.js';
-import { cleanRelativePath } from '../core/screen-clean.js';
-import { PLAN_LINE_MAX, findPlanItem } from '../core/plan-file.js';
-import { changePlanDbForApp, planDbParts } from '../core/plan-db-app.js';
-import { storeOf } from '../core/workspace-db-app.js';
-import { clearPlanNow, readPlanFile, setPlanNow } from '../core/plan-file-store.js';
-import { resolveScreenRepo, resolveScreenTarget, SCREEN_PATH_MAX_LENGTH } from '../core/screen-paths.js';
-import { findWorkspaceRoot, loadFeatureConfig } from '../core/workspace.js';
+} from '../core/board/screen-events.js';
+import { listPullRequests, type PullRequestListItem } from '../core/commits/pull-request-view.js';
+import { cleanRelativePath } from '../core/board/screen-clean.js';
+import { PLAN_LINE_MAX, findPlanItem } from '../core/plan/plan-file.js';
+import { changePlanDbForApp, planDbParts } from '../core/plan/plan-db-app.js';
+import { storeOf } from '../core/database/workspace-db-app.js';
+import { clearPlanNow, readPlanFile, setPlanNow } from '../core/plan/plan-file-store.js';
+import { resolveScreenRepo, resolveScreenTarget, SCREEN_PATH_MAX_LENGTH } from '../core/board/screen-paths.js';
+import { findWorkspaceRoot, loadFeatureConfig } from '../core/workspace/workspace.js';
 import type { NexusFlowTool } from './tools.js';
 
 const harness = z.string().max(40).optional().describe('Optional name of the assistant calling this, for example "claude" or "codex".');

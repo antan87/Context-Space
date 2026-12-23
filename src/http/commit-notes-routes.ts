@@ -1,7 +1,7 @@
 import type { Hono } from 'hono';
 
-import { BoardConflictError, BoardFileError, BoardWorkspaceError } from '../core/board.js';
-import { CommitNoteInputError, queryCommitNotes } from '../core/commit-notes.js';
+import { BoardConflictError, BoardFileError, BoardWorkspaceError } from '../core/board/board.js';
+import { CommitNoteInputError, queryCommitNotes } from '../core/board/commit-notes.js';
 import { WorkspaceMovedError } from '../core/workspace-db-switch.js';
 import { WorkspaceDbError } from '../core/workspace-db/index.js';
 import { planErrorAnswer } from './plan-file-routes.js';

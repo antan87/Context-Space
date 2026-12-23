@@ -24,7 +24,7 @@ let generatorVersion: string | undefined;
 /**
  * This package's version, used as part of every repo fingerprint.
  *
- * Read locally rather than via `core/update-check`, which drags config loading
+ * Read locally rather than via `core/app/update-check`, which drags config loading
  * and the network update check into `core/`.
  */
 export function getGeneratorVersion(): string {

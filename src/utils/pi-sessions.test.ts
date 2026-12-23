@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { findActiveAssistants, findSessions, getSessionTranscript } from '../core/session-finder.js';
+import { findActiveAssistants, findSessions, getSessionTranscript } from '../core/sessions/session-finder.js';
 
 describe('Pi saved conversations', () => {
   let root: string, workspace: string, repo: string, agentDir: string;

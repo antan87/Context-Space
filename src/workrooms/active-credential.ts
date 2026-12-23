@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
-import { getConfigDir } from '../core/config.js';
+import { getConfigDir } from '../core/workspace/config.js';
 import { PinnedWorkroomClient } from './client.js';
 import { WorkroomValidationError } from './contracts.js';
 

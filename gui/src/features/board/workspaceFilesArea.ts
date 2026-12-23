@@ -66,7 +66,7 @@ export function artifactNodeId(file: GroupedWorkspaceFile): string {
 }
 
 /**
- * Excludes generated and ContextSpace control files using the same rule as `src/core/whats-new.ts`
+ * Excludes generated and ContextSpace control files using the same rule as `src/core/board/whats-new.ts`
  * (`AGENTS.md`, `CLAUDE.md`, `WORKSPACE.md`, `contextspace-*`, `nexusflow-*`, `.agents/`, `.claude/`,
  * `.contextspace/`, and `.github/` instructions), while explicitly keeping `PLAN.md` in.
  */

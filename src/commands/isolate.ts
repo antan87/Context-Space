@@ -8,11 +8,11 @@ import ora from 'ora';
 import { input, select } from '@inquirer/prompts';
 import * as path from 'node:path';
 
-import { loadFeatureConfig } from '../core/workspace.js';
+import { loadFeatureConfig } from '../core/workspace/workspace.js';
 import { isolateWorkspaceRepo } from '../workspaces/isolate.js';
 import { planRepoIsolation } from '../workspaces/isolate.js';
 import { isInPlace, isRepoIsolated } from '../utils/feature.js';
-import { resolveWorkspaceInteractive } from '../core/resolve-workspace.js';
+import { resolveWorkspaceInteractive } from '../core/workspace/resolve-workspace.js';
 import { BRAND_NAME } from '../utils/constants.js';
 
 interface IsolateCommandOptions {

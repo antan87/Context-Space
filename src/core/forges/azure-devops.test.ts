@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import * as azure from './azure-devops.js';
 import { AzureClient, azureUrls, mapList, mapDetail, azureClient, readAzureList, AZURE_DEVOPS_RESOURCE } from './azure-devops.js';
-import { PullRequestViewError } from '../pull-request-view.js';
+import { PullRequestViewError } from '../commits/pull-request-view.js';
 import { parseRemoteUrl } from '../../utils/pr.js';
 
 const fixture = (name: string) => JSON.parse(readFileSync(new URL('./__fixtures__/azure/' + name + '.json', import.meta.url), 'utf8'));

@@ -8,7 +8,7 @@ import chalk from 'chalk';
 
 import type { AIAssistant, DetectedAI, DetectedEditor, RepoInfo, SkillItem } from '../types.js';
 import { isValidBranchName, listBranches } from '../utils/git.js';
-import { isValidProjectName } from '../core/new-repo.js';
+import { isValidProjectName } from '../core/workspace/new-repo.js';
 import type { WorkflowTemplate } from '../utils/workflows.js';
 
 /**

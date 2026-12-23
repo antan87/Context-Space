@@ -16,7 +16,7 @@ const step = (text: string, done = false) => ({ key: slug(text), text, done });
 const decision = (question: string, fields: Partial<PlanFileDecision> = {}): PlanFileDecision => ({ key: slug(question), question, done: false, suggested: [], ...fields });
 const checkpoint = (title: string, fields: Partial<PlanFileCheckpoint> = {}): PlanFileCheckpoint => ({ key: slug(title), title, done: false, steps: [], decisions: [], ...fields });
 
-/** A plan as the app reads it; the decisions that wait are worked out the way core/plan-file does. */
+/** A plan as the app reads it; the decisions that wait are worked out the way core/plan/plan-file does. */
 const plan = (checkpoints: PlanFileCheckpoint[], fields: Partial<PlanFileView> = {}): PlanFileView => ({
   file: 'PLAN.md', source: 'file', title: 'Plan', intro: '', sections: [], steps: [], decisions: [], changes: [], checkpoints,
   waiting: [...checkpoints.filter((entry) => !entry.done).flatMap((entry) => entry.decisions), ...(fields.decisions ?? [])].filter((entry) => !entry.done).map((entry) => entry.key),

@@ -9,12 +9,12 @@ import {
   accumulateUsage,
   clearSessionFinderCache,
   getClaudeProjectFolderName,
-} from '../core/session-finder.js';
+} from '../core/sessions/session-finder.js';
 import { statusCommand } from '../commands/status.js';
 import * as orchestration from '../orchestration/index.js';
-import * as repositoryStatus from '../core/status.js';
-import * as generationLock from '../core/generation-lock.js';
-import * as workspaceState from '../core/workspace-state.js';
+import * as repositoryStatus from '../core/commits/status.js';
+import * as generationLock from '../core/workspace/generation-lock.js';
+import * as workspaceState from '../core/workspace/workspace-state.js';
 
 describe('Empirical Stress Tests: session-finder and statusCommand', () => {
   let tempBaseDir: string;

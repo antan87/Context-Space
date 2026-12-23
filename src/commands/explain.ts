@@ -7,12 +7,12 @@
 
 import chalk from 'chalk';
 
-import { readQuestions, summarizeAnswers, type AnswerSummary } from '../core/questions.js';
-import { planDbParts } from '../core/plan-db-app.js';
-import { storeOf } from '../core/workspace-db-app.js';
-import { readPlanFile } from '../core/plan-file-store.js';
+import { readQuestions, summarizeAnswers, type AnswerSummary } from '../core/questions/questions.js';
+import { planDbParts } from '../core/plan/plan-db-app.js';
+import { storeOf } from '../core/database/workspace-db-app.js';
+import { readPlanFile } from '../core/plan/plan-file-store.js';
 import { areasOf } from '../mcp/board-tools.js';
-import { resolveWorkspaceQuiet } from '../core/resolve-workspace.js';
+import { resolveWorkspaceQuiet } from '../core/workspace/resolve-workspace.js';
 
 export interface ExplainOptions {
   workspace?: string;

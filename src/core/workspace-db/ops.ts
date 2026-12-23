@@ -31,7 +31,7 @@ export class OpError extends Error {
 }
 const bad = (message: string, extra?: Record<string, unknown>) => new OpError('invalid', message, extra);
 
-/** The limits the Board file keeps (`core/board.ts` BOARD_LIMITS), so the same cards fit. */
+/** The limits the Board file keeps (`core/board/board.ts` BOARD_LIMITS), so the same cards fit. */
 export const LIMITS = {
   cards: 500, links: 1000, positions: 2000, ops: 100,
   title: 200, body: 4000, description: 4000, label: 200, path: 1000, look: 140,

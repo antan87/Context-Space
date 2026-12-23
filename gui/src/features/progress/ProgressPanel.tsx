@@ -12,7 +12,7 @@ import type { PlanQuestion as PlanQuestionItem } from './stripPlan.js';
 
 /** A reopened plan step: the reason is written as "Reopened: <reason>" on one plan line of at most 2000 characters. */
 export const PLAN_REOPEN_REASON_MAX = 1990;
-/** A reopened lifecycle milestone: the backend keeps at most 500 characters (REOPEN_REASON_MAX_LENGTH in core/lifecycle.ts). */
+/** A reopened lifecycle milestone: the backend keeps at most 500 characters (REOPEN_REASON_MAX_LENGTH in core/plan/lifecycle.ts). */
 export const LIFECYCLE_REOPEN_REASON_MAX = 500;
 /** Most changed files listed before the rest are summed up. */
 const TOUCHED_LIST_MAX = 25;

@@ -1,5 +1,5 @@
 /**
- * What needs the developer across workspaces, as GET /api/needs-you sends it (core/needs-you), and how the
+ * What needs the developer across workspaces, as GET /api/needs-you sends it (core/questions/needs-you), and how the
  * Overview orders it. Pure apart from the query, so the order is tested on its own.
  */
 

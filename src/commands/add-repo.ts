@@ -8,14 +8,14 @@ import ora from 'ora';
 import { search } from '@inquirer/prompts';
 import * as path from 'node:path';
 
-import { loadConfig } from '../core/config.js';
-import { scanForRepos } from '../core/scanner.js';
-import { listWorkspaces, loadFeatureConfig } from '../core/workspace.js';
+import { loadConfig } from '../core/workspace/config.js';
+import { scanForRepos } from '../core/workspace/scanner.js';
+import { listWorkspaces, loadFeatureConfig } from '../core/workspace/workspace.js';
 import { addRepoToWorkspace } from '../workspaces/create.js';
 import { BRAND_NAME, CLI_NAME, PRIMARY_MANIFEST_FILE } from '../utils/constants.js';
 import { isInPlace } from '../utils/feature.js';
 import { assertInteractiveTty, type TtyStreams } from '../utils/interactive-tty.js';
-import { filterEligibleRepos, resolveRepoSpec } from '../core/repo-resolver.js';
+import { filterEligibleRepos, resolveRepoSpec } from '../core/workspace/repo-resolver.js';
 import type { Feature, RepoInfo } from '../types.js';
 
 const ADD_REPO_NON_INTERACTIVE_HINT = `${CLI_NAME} add-repo <repo-name-or-path> [workspace]`;

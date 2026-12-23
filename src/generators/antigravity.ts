@@ -7,7 +7,7 @@ import path from 'node:path';
 import fse from 'fs-extra';
 import type { WorkspaceContext } from '../types.js';
 import { buildContextContent } from './base.js';
-import { GENERATED_SNAPSHOT_HEADER } from '../core/generation-lock.js';
+import { GENERATED_SNAPSHOT_HEADER } from '../core/workspace/generation-lock.js';
 
 /**
  * Generates an `AGENTS.md` file at the workspace root.

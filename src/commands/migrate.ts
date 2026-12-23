@@ -6,8 +6,8 @@
 import chalk from 'chalk';
 import path from 'node:path';
 import { BRAND_NAME } from '../utils/constants.js';
-import { loadConfig } from '../core/config.js';
-import { listWorkspaces, findWorkspaceRoot } from '../core/workspace.js';
+import { loadConfig } from '../core/workspace/config.js';
+import { listWorkspaces, findWorkspaceRoot } from '../core/workspace/workspace.js';
 import { migrateWorkspace, migrateGlobalConfig, isLegacyWorkspace } from '../workspaces/migrate.js';
 
 export interface MigrateCommandOptions {

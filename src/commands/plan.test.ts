@@ -5,17 +5,17 @@ import * as path from 'node:path';
 import { Command } from 'commander';
 import { LocalStorageAdapter } from '../core/adapters/local-storage.js';
 import { getStorageProvider, setActiveStorageProvider } from '../core/adapters/registry.js';
-import { changePlan } from '../core/plan.js';
-import { parsePlanFile } from '../core/plan-file.js';
-import { readPlanChanges, readPlanNow } from '../core/plan-file-store.js';
-import { closeAppDb, writeAppDb } from '../core/workspace-db-app.js';
+import { changePlan } from '../core/plan/plan.js';
+import { parsePlanFile } from '../core/plan/plan-file.js';
+import { readPlanChanges, readPlanNow } from '../core/plan/plan-file-store.js';
+import { closeAppDb, writeAppDb } from '../core/database/workspace-db-app.js';
 
 const PASSED = { overallStatus: 'pass', canProgress: true, repos: [{ headSha: 'abc1234def5678' }] };
 const FAILED = { overallStatus: 'fail', canProgress: false, repos: [{ headSha: 'abc1234def5678' }] };
 const check = vi.hoisted(() => ({ result: undefined as unknown, during: undefined as undefined | (() => Promise<void>) }));
-vi.mock('../core/verify.js', () => ({ verifyWorkspace: async () => { await check.during?.(); return check.result; } }));
+vi.mock('../core/workspace/verify.js', () => ({ verifyWorkspace: async () => { await check.during?.(); return check.result; } }));
 // The move looks for older ContextSpace processes on this machine; a test sees none (the check has its own tests).
-vi.mock('../core/older-writers.js', async (original) => ({ ...await original<typeof import('../core/older-writers.js')>(), findOlderWriters: async () => [] }));
+vi.mock('../core/database/older-writers.js', async (original) => ({ ...await original<typeof import('../core/database/older-writers.js')>(), findOlderWriters: async () => [] }));
 import { findByWords, planNow as planNowCommand, planAdd, planAnswer, planChangeBy, planCheck, planDone, planLog, planMigrate, planShow, type PlanCommandContext } from './plan.js';
 import { registerPlanCommand } from './plan-cli.js';
 import { readSwitch } from '../core/workspace-db-switch.js';

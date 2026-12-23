@@ -2,8 +2,8 @@ import chalk from 'chalk';
 import { select } from '@inquirer/prompts';
 import * as path from 'node:path';
 
-import { loadConfig } from '../core/config.js';
-import { listWorkspaces, loadFeatureConfig } from '../core/workspace.js';
+import { loadConfig } from '../core/workspace/config.js';
+import { listWorkspaces, loadFeatureConfig } from '../core/workspace/workspace.js';
 import { writeHandoff } from '../workspaces/handoff.js';
 import { BRAND_NAME, PRIMARY_MANIFEST_FILE } from '../utils/constants.js';
 

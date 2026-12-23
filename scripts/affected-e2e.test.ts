@@ -213,7 +213,7 @@ describe('affected e2e specs', () => {
     expect(getAffectedSpecs(['src/design/x.tsx'])).toEqual(['e2e']);
     expect(getAffectedSpecs(['gui/src/design/FuturePiece.tsx'])).toEqual(['e2e']);
     expect(getAffectedSpecs(['src/features/chat/ChatPanel.tsx'])).toEqual(['e2e']);
-    expect(getAffectedSpecs(['src/core/workspace.ts'])).toEqual(['e2e']);
+    expect(getAffectedSpecs(['src/core/workspace/workspace.ts'])).toEqual(['e2e']);
   });
 
   it('runs no browser spec for the design guide, guard test and baseline (DS2a)', () => {
@@ -342,7 +342,7 @@ describe('affected e2e specs', () => {
       'gui/src/types.ts',
       'src/types.ts',
       'gui/src/features/changes/types.ts',
-      'src/core/plan.ts',
+      'src/core/plan/plan.ts',
       'gui/src/features/plan/planView.ts',
       'gui/src/features/other/BoardSection.tsx',
       'gui/src/features/board/cards/types.ts',
@@ -354,7 +354,7 @@ describe('affected e2e specs', () => {
     }
     expect(getAffectedSpecs(['gui/src/types.ts'])).toEqual(['e2e']);
     expect(getAffectedSpecs(['gui/src/features/changes/types.ts'])).toEqual(['e2e']);
-    expect(getAffectedSpecs(['src/core/plan.ts'])).toEqual(['e2e']);
+    expect(getAffectedSpecs(['src/core/plan/plan.ts'])).toEqual(['e2e']);
     expect(getAffectedSpecs(['gui/src/features/other/BoardSection.tsx'])).toEqual(['e2e']);
   });
 

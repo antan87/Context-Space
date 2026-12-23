@@ -7,7 +7,7 @@ import type { Hono } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import * as os from 'node:os';
 
-import { loadConfig } from '../core/config.js';
+import { loadConfig } from '../core/workspace/config.js';
 import { WORKROOM_BOOTSTRAP_HEADERS, WORKROOM_BOOTSTRAP_COOKIES } from '../utils/constants.js';
 import { documentNameSchema, workflowStepSchema } from '../workrooms/contracts.js';
 import { listWorkroomNetworkInterfaces } from '../workrooms/host.js';

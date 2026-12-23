@@ -7,14 +7,14 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { execa } from 'execa';
 
-import { createWorktree, removeWorktree } from '../core/worktree.js';
-import { loadFeatureConfig, saveFeatureConfig } from '../core/workspace.js';
+import { createWorktree, removeWorktree } from '../core/workspace/worktree.js';
+import { loadFeatureConfig, saveFeatureConfig } from '../core/workspace/workspace.js';
 import { refreshWorkspace } from './refresh.js';
 import { acquireLock, type ReleaseLock } from '../utils/locks.js';
 import { detectDefaultBranch, isValidBranchName } from '../utils/git.js';
 import { isInPlace } from '../utils/feature.js';
 import type { Feature, IsolatedRepoInfo } from '../types.js';
-import { assertWorkspaceActive } from '../core/archive-guard.js';
+import { assertWorkspaceActive } from '../core/workspace/archive-guard.js';
 import type { IsolateRepoResult, IsolationPlan } from '../shared/delivery.js';
 export type { IsolateRepoResult, IsolationPlan } from '../shared/delivery.js';
 

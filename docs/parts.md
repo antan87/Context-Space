@@ -17,7 +17,7 @@ something from a later part, move the piece you need to an earlier one, or let t
 | analyzers | `src/analyzers` | Reads what a project is made of | shared utils |
 | resources | `src/resources` | The skills and agents that come with the app, and putting them in a workspace | shared utils harnesses |
 | services | `src/services` | Reads one file for the screens: what may be shown, and the symbols in it | shared utils resources |
-| core | `src/core` | What is in a workspace: the plan, the Board, knowledge, and Git across repositories | shared utils harnesses backup storage analyzers resources services |
+| core | `src/core/workspace` `src/core/workspace-db` `src/core/workspace-db-switch.ts` `src/core/database` `src/core/plan` `src/core/questions` `src/core/board` `src/core/commits` `src/core/documents` `src/core/knowledge` `src/core/sessions` `src/core/app` `src/core/health` `src/core/forges` `src/core/ports` `src/core/adapters` `src/core/plugins` | What is in a workspace: the plan, the Board, knowledge, and Git across repositories | shared utils harnesses backup storage analyzers resources services |
 | generators | `src/generators` | Writes the instruction files each assistant reads | shared utils harnesses analyzers resources core |
 | orchestration | `src/orchestration` | Finds, starts and stops a project's own services | shared utils core |
 | workspaces | `src/workspaces` | Makes, refreshes, updates, archives and removes workspaces | shared utils harnesses analyzers resources core generators orchestration |
@@ -31,6 +31,28 @@ something from a later part, move the piece you need to an earlier one, or let t
 | commands | `src/commands` | The `ctxspace` commands | shared utils harnesses analyzers resources services core generators orchestration workspaces diagnostics workrooms agent mcp server |
 | start | `src/index.ts` `src/desktop-server.ts` | Where the command line and the desktop app start | shared utils core server commands |
 | screens | `gui/src` | Everything you see. It asks the server for the rest | shared |
+
+## Inside the core
+
+| Folder in `src/core` | What it holds |
+|---|---|
+| `workspace` | The workspace itself: its settings, state, repositories and copies of them, what may be edited, and running its tests |
+| `workspace-db` | The workspace database. Other code imports only its `index.ts` |
+| `database` | How the app uses that database: reading, writing, the files it exports, and moving an older workspace into it |
+| `plan` | The plan and `PLAN.md`: reading, changing and importing it, its steps, and what comes next |
+| `questions` | What waits for the person: questions, permissions, and which chat wants attention |
+| `board` | The Board: cards, what is new, progress, and notes on commits |
+| `commits` | Commits, pull requests, what others pushed, merging and finishing |
+| `documents` | Files a person can read: finding, listing and following links to them, drafts, and who wrote them |
+| `knowledge` | Lessons and decisions that are kept for the next session |
+| `sessions` | Earlier AI sessions on this computer |
+| `app` | The installed app: updates, the desktop app, the tools it puts in a workspace, and its measurements |
+| `health` | `ctxspace doctor`, the problem report, the list of what is stored where, and backups |
+| `forges` | Azure DevOps |
+| `ports` `adapters` `plugins` | Where files are kept, and plugins that change that |
+
+A new file belongs in one of these folders; `npm run check:boundaries` fails for one beside them. Only
+`workspace-db-switch.ts` lies there, because versions that are already installed look for it at that path.
 
 ## Inside the chat
 

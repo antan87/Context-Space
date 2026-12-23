@@ -1,8 +1,8 @@
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
-import { getDataGuide } from '../core/data-guide.js';
-import { collectDiagnostics, previewDiagnostics, reviewedDiagnostics, MAX_DIAGNOSTIC_BYTES } from '../core/diagnostics.js';
+import { getDataGuide } from '../core/health/data-guide.js';
+import { collectDiagnostics, previewDiagnostics, reviewedDiagnostics, MAX_DIAGNOSTIC_BYTES } from '../core/health/diagnostics.js';
 
 /** Mounted behind the main server's host/origin guards. No server-side file-write route. */
 export function dataRoutes(resolveWorkspace: (id: string) => Promise<string>) {

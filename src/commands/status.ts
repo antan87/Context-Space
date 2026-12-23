@@ -6,14 +6,14 @@
 import chalk from 'chalk';
 import { select } from '@inquirer/prompts';
 
-import { loadConfig } from '../core/config.js';
-import { listWorkspaces, loadFeatureConfig } from '../core/workspace.js';
+import { loadConfig } from '../core/workspace/config.js';
+import { listWorkspaces, loadFeatureConfig } from '../core/workspace/workspace.js';
 import { getServiceStatus, loadRunningState } from '../orchestration/index.js';
-import { getWorkspaceStatusReport } from '../core/status.js';
-import { checkGenerationLock } from '../core/generation-lock.js';
-import { getLastVerificationReport } from '../core/workspace-state.js';
+import { getWorkspaceStatusReport } from '../core/commits/status.js';
+import { checkGenerationLock } from '../core/workspace/generation-lock.js';
+import { getLastVerificationReport } from '../core/workspace/workspace-state.js';
 import { BRAND_NAME } from '../utils/constants.js';
-import { findSessions } from '../core/session-finder.js';
+import { findSessions } from '../core/sessions/session-finder.js';
 
 /**
  * Shows status of running services for a workspace.

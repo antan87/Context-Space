@@ -6,7 +6,7 @@
 
 import { Command, Option } from 'commander';
 import type { PlanCommandContext, PlanCommonOptions } from './plan.js';
-import { PLAN_FILE, PlanFileError } from '../core/plan-file.js';
+import { PLAN_FILE, PlanFileError } from '../core/plan/plan-file.js';
 import { OP_FIELDS, REF_KEYS } from '../core/workspace-db/ops.js';
 import { lazy } from '../utils/lazy.js';
 

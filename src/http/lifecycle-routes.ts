@@ -5,10 +5,10 @@
 
 import type { Hono } from 'hono';
 
-import { loadConfig } from '../core/config.js';
-import { loadWorkspaceState } from '../core/workspace-state.js';
-import { acknowledgeInputRequests } from '../core/attention.js';
-import { answerChatQuestionsInPlan } from '../core/plan-questions.js';
+import { loadConfig } from '../core/workspace/config.js';
+import { loadWorkspaceState } from '../core/workspace/workspace-state.js';
+import { acknowledgeInputRequests } from '../core/questions/attention.js';
+import { answerChatQuestionsInPlan } from '../core/plan/plan-questions.js';
 import { getWorkspaceRepoPaths } from '../utils/multi-git.js';
 import { errorResponse, resolveWorkspacePath } from './request.js';
 
@@ -20,7 +20,7 @@ export function registerLifecycleRoutes(app: Hono): void {
       const id = c.req.param('id');
       const config = await loadConfig();
       const workspacePath = resolveWorkspacePath(config.workspacesDir, id);
-      const { loadWorkspaceLifecycle, renderLifecyclePlan } = await import('../core/lifecycle.js');
+      const { loadWorkspaceLifecycle, renderLifecyclePlan } = await import('../core/plan/lifecycle.js');
       // ?fleet=1 adds the other branches of this work. They cost several git processes per repository, and only the
       // Plan tab's checks show them, so the page that reads the steps on every switch leaves them out.
       const lifecycle = await loadWorkspaceLifecycle(workspacePath, { includeFleet: c.req.query('fleet') === '1' });
@@ -31,7 +31,7 @@ export function registerLifecycleRoutes(app: Hono): void {
       for (const repo of Object.values(state?.repos ?? {})) {
         if (repo?.lastVerification) perRepo.set(repo.repoName, repo.lastVerification);
       }
-      const { describeRepoVerification } = await import('../core/progress-facts.js');
+      const { describeRepoVerification } = await import('../core/board/progress-facts.js');
       const repos = perRepo.size ? await getWorkspaceRepoPaths(workspacePath).catch(() => []) : [];
       const repoPaths = new Map(repos.map(repo => [repo.name, repo.path]));
       const repoVerifications = await Promise.all([...perRepo.values()].map(async proof => {
@@ -58,7 +58,7 @@ export function registerLifecycleRoutes(app: Hono): void {
       if (!body.stepId || !body.action) {
         return c.json({ error: 'stepId and action (start|verify|complete) are required.' }, 400);
       }
-      const { advanceLifecycleStep } = await import('../core/lifecycle.js');
+      const { advanceLifecycleStep } = await import('../core/plan/lifecycle.js');
       const lifecycle = await advanceLifecycleStep(workspacePath, body.stepId, body.action, { by: 'user' });
       return c.json({ lifecycle });
     } catch (error) {
@@ -75,7 +75,7 @@ export function registerLifecycleRoutes(app: Hono): void {
       const id = c.req.param('id');
       const config = await loadConfig();
       const workspacePath = resolveWorkspacePath(config.workspacesDir, id);
-      const { describeWorkspaceBackup } = await import('../core/workspace-backup.js');
+      const { describeWorkspaceBackup } = await import('../core/health/workspace-backup.js');
       return c.json({ backup: await describeWorkspaceBackup(workspacePath) });
     } catch (error) {
       return errorResponse(c, error);
@@ -89,7 +89,7 @@ export function registerLifecycleRoutes(app: Hono): void {
       const id = c.req.param('id');
       const config = await loadConfig();
       const workspacePath = resolveWorkspacePath(config.workspacesDir, id);
-      const { getProgressFacts } = await import('../core/progress-facts.js');
+      const { getProgressFacts } = await import('../core/board/progress-facts.js');
       return c.json({ facts: await getProgressFacts(workspacePath) });
     } catch (error) {
       return errorResponse(c, error);
@@ -107,7 +107,7 @@ export function registerLifecycleRoutes(app: Hono): void {
       if (typeof body.stepId !== 'string' || !body.stepId || typeof body.reason !== 'string') {
         return c.json({ error: 'stepId and reason are required.' }, 400);
       }
-      const { reopenLifecycleStep, LifecycleStepError } = await import('../core/lifecycle.js');
+      const { reopenLifecycleStep, LifecycleStepError } = await import('../core/plan/lifecycle.js');
       try {
         const lifecycle = await reopenLifecycleStep(workspacePath, body.stepId, { reason: body.reason, by: 'user' });
         return c.json({ lifecycle });
@@ -155,7 +155,7 @@ export function registerLifecycleRoutes(app: Hono): void {
         command?: string;
         allowDirty?: boolean;
       };
-      const { verifyWorkspace } = await import('../core/verify.js');
+      const { verifyWorkspace } = await import('../core/workspace/verify.js');
       const report = await verifyWorkspace(workspacePath, {
         repoName: body.repoName,
         filter: body.filter,

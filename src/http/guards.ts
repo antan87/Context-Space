@@ -7,10 +7,10 @@
 import type { Hono } from 'hono';
 import { cors } from 'hono/cors';
 
-import { loadConfig } from '../core/config.js';
-import { countRequest, installPerfCounters, resetPerfCounters, snapshotPerfCounters } from '../core/perf-counters.js';
-import { loadFeatureConfig } from '../core/workspace.js';
-import { ArchivedWorkspaceError, assertWorkspaceActive } from '../core/archive-guard.js';
+import { loadConfig } from '../core/workspace/config.js';
+import { countRequest, installPerfCounters, resetPerfCounters, snapshotPerfCounters } from '../core/app/perf-counters.js';
+import { loadFeatureConfig } from '../core/workspace/workspace.js';
+import { ArchivedWorkspaceError, assertWorkspaceActive } from '../core/workspace/archive-guard.js';
 import { errorResponse, hasExactDashboardOrigin, hasTrustedLocalOrigin, resolveWorkspacePath } from './request.js';
 
 // --- host guard: DNS rebinding protection ---

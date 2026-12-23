@@ -8,8 +8,8 @@ import chalk from 'chalk';
 import { checkbox, select } from '@inquirer/prompts';
 
 import { getWorkspaceRepos } from '../utils/multi-git.js';
-import { resolveWorkspaceInteractive, resolveWorkspaceQuiet } from '../core/resolve-workspace.js';
-import { loadFeatureConfig } from '../core/workspace.js';
+import { resolveWorkspaceInteractive, resolveWorkspaceQuiet } from '../core/workspace/resolve-workspace.js';
+import { loadFeatureConfig } from '../core/workspace/workspace.js';
 import {
   addWorkspaceKnowledge,
   addBaseKnowledge,
@@ -23,8 +23,8 @@ import {
   type KnowledgeEntryType,
   type KnowledgeSearchResult,
   type ParsedKnowledgeEntry,
-} from '../core/knowledge.js';
-import { MAX_ENTRY_CHARS } from '../core/knowledge-limits.js';
+} from '../core/knowledge/knowledge.js';
+import { MAX_ENTRY_CHARS } from '../core/knowledge/knowledge-limits.js';
 import { BRAND_NAME } from '../utils/constants.js';
 
 const VALID_TYPES: KnowledgeEntryType[] = ['decision', 'gotcha', 'assumption', 'question'];
@@ -105,7 +105,7 @@ function parseType(type: string): KnowledgeEntryType | null {
 /**
  * Rejects an over-long entry, explaining how to shorten it.
  *
- * The rule itself lives in `core/knowledge.ts` so every write path shares it;
+ * The rule itself lives in `core/knowledge/knowledge.ts` so every write path shares it;
  * this only front-runs it to fail before the workspace prompt and to print the
  * advice across several dim lines instead of one long error.
  *

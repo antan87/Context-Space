@@ -46,13 +46,13 @@ vi.mock('@inquirer/prompts', () => ({
   input: async () => { created.promptsCalled.push('input'); return 'note ws'; },
   select: async () => { created.promptsCalled.push('select'); return ''; },
 }));
-vi.mock('../core/config.js', () => ({ loadConfig: async () => ({ devDir: path.resolve('/dev'), workspacesDir: path.resolve('/ws'), scanDepth: 1, defaultAssistant: 'claude' }) }));
-vi.mock('../core/projects.js', () => ({
+vi.mock('../core/workspace/config.js', () => ({ loadConfig: async () => ({ devDir: path.resolve('/dev'), workspacesDir: path.resolve('/ws'), scanDepth: 1, defaultAssistant: 'claude' }) }));
+vi.mock('../core/workspace/projects.js', () => ({
   loadProjects: async () => created.projects,
   slugifyProjectName: (s: string) => s.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''),
 }));
-vi.mock('../core/scanner.js', () => ({ scanForRepos: async () => created.scannedRepos }));
-vi.mock('../core/repo-resolver.js', () => ({
+vi.mock('../core/workspace/scanner.js', () => ({ scanForRepos: async () => created.scannedRepos }));
+vi.mock('../core/workspace/repo-resolver.js', () => ({
   resolveRepoSpec: async (spec: string) => {
     if (created.resolveSpecImpl) return created.resolveSpecImpl(spec);
     return { path: path.join(path.resolve('/dev'), spec) };
@@ -74,7 +74,7 @@ vi.mock('../core/repo-resolver.js', () => ({
   },
   validateAndDedupeRepoPaths: async (paths: string[]) => paths.map((p) => path.resolve(p)),
 }));
-vi.mock('../core/workspace.js', () => ({
+vi.mock('../core/workspace/workspace.js', () => ({
   resolveRepoInfos: async (paths: string[]) =>
     created.resolvedRepos.length > 0
       ? created.resolvedRepos

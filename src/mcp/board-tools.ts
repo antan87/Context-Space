@@ -2,23 +2,23 @@
  * @module mcp/board-tools
  * Tools that let the AI work on the workspace board: put notes and the files it made on it, move things, and draw
  * lines between them. The user sees the board in the app and reviews it; the AI is expected to keep it in order itself.
- * The rules, limits and the file are core/board, which the app's board routes use as well.
+ * The rules, limits and the file are core/board/board, which the app's board routes use as well.
  */
 
 import { z } from 'zod';
 
-import { planKey, type PlanFile } from '../core/plan-file.js';
-import { boardDbForApp, boardRequestId, changeBoardDb, DB_CARD_ID, replayBoardAdd } from '../core/board-db-app.js';
-import { PlanDbChangeError, planDbParts } from '../core/plan-db-app.js';
-import { storeOf } from '../core/workspace-db-app.js';
-import { readPlanFile } from '../core/plan-file-store.js';
+import { planKey, type PlanFile } from '../core/plan/plan-file.js';
+import { boardDbForApp, boardRequestId, changeBoardDb, DB_CARD_ID, replayBoardAdd } from '../core/board/board-db-app.js';
+import { PlanDbChangeError, planDbParts } from '../core/plan/plan-db-app.js';
+import { storeOf } from '../core/database/workspace-db-app.js';
+import { readPlanFile } from '../core/plan/plan-file-store.js';
 import {
   BOARD_LIMITS, BOARD_NODE_ID_FORMATS, boardActorName, boardFields, changeBoard, isBoardId, isBoardNodeId, isBoardStepKey, readBoard,
   type Board, type BoardCard, type BoardChange,
-} from '../core/board.js';
-import { readQuestions, summarizeAnswers } from '../core/questions.js';
-import { loadWorkGuidance } from '../core/work-guidance.js';
-import { findWorkspaceRoot, loadFeatureConfig } from '../core/workspace.js';
+} from '../core/board/board.js';
+import { readQuestions, summarizeAnswers } from '../core/questions/questions.js';
+import { loadWorkGuidance } from '../core/plan/work-guidance.js';
+import { findWorkspaceRoot, loadFeatureConfig } from '../core/workspace/workspace.js';
 import type { NexusFlowTool } from './tools.js';
 
 const harness = z.string().max(40).optional().describe('Optional name of the assistant calling this, for example "claude" or "codex". The board shows it as the one who made the change.');

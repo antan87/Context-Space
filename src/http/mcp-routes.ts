@@ -11,7 +11,7 @@ import {
   inspectAgentMcp,
   registerAgentMcp,
   type AgentMcpOptions,
-} from '../core/agent-mcp.js';
+} from '../core/app/agent-mcp.js';
 
 export type McpRoutesOptions = Omit<AgentMcpOptions, 'dryRun' | 'only'>;
 

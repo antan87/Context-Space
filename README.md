@@ -258,7 +258,7 @@ ContextSpace is built around a single loop:
 2. **Work** — your AI assistant edits code across repos. As it goes, it records learnings:
    ```bash
    ctxspace knowledge add -t decision --title "worktree isolation" -m "Chose worktrees over submodules for isolation"
-   ctxspace knowledge add -t gotcha --title "windows ebusy" --scope "path:src/core/workspace.ts" -m "fs.rm needs maxRetries on Windows (EBUSY)"
+   ctxspace knowledge add -t gotcha --title "windows ebusy" --scope "path:src/core/workspace/workspace.ts" -m "fs.rm needs maxRetries on Windows (EBUSY)"
    ctxspace knowledge search "windows"    # prints the matching entries in full
    ctxspace progress
    ```
@@ -786,7 +786,7 @@ npm run test:watch
 2. Add detection logic in [detect-ai.ts](src/harnesses/detect-ai.ts)
 3. Create a new generator in `src/generators/` (follow the pattern in [claude.ts](src/generators/claude.ts))
 4. Register it in the [generator index](src/generators/index.ts)
-5. Add session discovery logic in [session-finder.ts](src/core/session-finder.ts)
+5. Add session discovery logic in [session-finder.ts](src/core/sessions/session-finder.ts)
 
 ### Adding a New Analyzer
 

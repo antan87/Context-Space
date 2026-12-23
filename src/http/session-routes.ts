@@ -5,8 +5,8 @@
 
 import type { Hono } from 'hono';
 
-import { loadConfig } from '../core/config.js';
-import { loadFeatureConfig, loadWorkspaceManifest } from '../core/workspace.js';
+import { loadConfig } from '../core/workspace/config.js';
+import { loadFeatureConfig, loadWorkspaceManifest } from '../core/workspace/workspace.js';
 import { SUPPORTED_ASSISTANTS } from '../harnesses/terminal-launch.js';
 import { resolveInstalledAgent } from '../harnesses/cliAvailability.js';
 import {
@@ -16,7 +16,7 @@ import {
   isResumableSession,
   getSessionTranscript,
   SESSION_SOURCES,
-} from '../core/session-finder.js';
+} from '../core/sessions/session-finder.js';
 import { isClaudeCliUsableForDesktopTransfer } from '../agent/claude-desktop-availability.js';
 import { isValidSessionUuid } from '../harnesses/session.js';
 import { PathAccessError, errorResponse, resolveExactLaunchWorkspace, resolveWorkspacePath } from './request.js';

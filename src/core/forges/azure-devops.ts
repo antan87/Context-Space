@@ -10,7 +10,7 @@ import {
   type PullRequestFile,
   type PullRequestListItem,
   type PullRequestView,
-} from '../pull-request-shape.js';
+} from '../commits/pull-request-shape.js';
 
 const signIn = 'Sign in to Azure DevOps to see its pull requests: run az login, or set AZURE_DEVOPS_EXT_PAT.';
 const refused = 'Azure DevOps refused the sign-in. ' + signIn;

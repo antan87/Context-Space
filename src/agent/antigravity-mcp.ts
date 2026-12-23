@@ -5,7 +5,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { execa } from 'execa';
 import { ENGINE_NPM_PACKAGE, LEGACY_ENGINE_NPM_PACKAGE, MCP_ROLE_CEILING_CAPABILITY, MCP_ROLE_CEILING_ENV } from '../utils/constants.js';
-import { runtimeVersion } from '../core/workspace-tools.js';
+import { runtimeVersion } from '../core/app/workspace-tools.js';
 import { getErrorCode } from '../utils/errors.js';
 import { REGISTERED_SERVER_NAMES } from './acp-mcp-config.js';
 

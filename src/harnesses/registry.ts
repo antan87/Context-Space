@@ -30,7 +30,7 @@ export interface HarnessDefinition {
   continueArgs: readonly string[];
   /** Arguments that start an interactive session with a first message. Absent when the tool cannot. */
   promptArgs?: (text: string) => string[];
-  /** Whether saved sessions can be listed. True needs a reader in core/session-readers.ts or session-finder.ts. */
+  /** Whether saved sessions can be listed. True needs a reader in core/sessions/session-readers.ts or session-finder.ts. */
   history: boolean;
   skills: {
     /** The folder inside a workspace this tool reads skills from. */
@@ -45,7 +45,7 @@ export interface HarnessDefinition {
   };
   /** The file this tool needs for its own instructions, or null when it reads AGENTS.md. */
   instructions: { outputFile: string } | null;
-  /** Whether core/agent-mcp.ts registers the ContextSpace MCP server with this tool at user level. */
+  /** Whether core/app/agent-mcp.ts registers the ContextSpace MCP server with this tool at user level. */
   mcp: boolean;
   /** Whether workspaces created without an explicit choice (the MCP create tool) include this tool. */
   defaultForNewWorkspaces: boolean;
@@ -179,7 +179,7 @@ export const SESSION_SOURCES: SessionSource[] = [
   'workspace',
 ];
 
-/** Ids of the harnesses `core/agent-mcp.ts` registers the MCP server with (`mcp: true`). Each needs a target there. */
+/** Ids of the harnesses `core/app/agent-mcp.ts` registers the MCP server with (`mcp: true`). Each needs a target there. */
 export type McpHarnessId = { [K in HarnessId]: typeof HARNESSES[K]['mcp'] extends true ? K : never }[HarnessId];
 
 /** Ids of the harnesses whose own instruction file ContextSpace writes, which are the ones that need a generator. */

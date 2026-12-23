@@ -9,7 +9,7 @@ import { getAllSkills, getWorkspaceSkillsConfig } from '../resources/skills-cata
 import { getAllAgents } from '../resources/agents-catalog.js';
 import { reconcileWorkspaceResources, type ResourceReconcileResult } from '../resources/materializer.js';
 import { isDefaultSkillsConfig, resolveWorkspaceSkills, workspaceOnlySkillIds } from '../resources/selection.js';
-import { resolveActiveDomainRules } from '../core/domain-packs.js';
+import { resolveActiveDomainRules } from '../core/workspace/domain-packs.js';
 
 /**
  * Checks if the workspace has cross-repo package dependencies.

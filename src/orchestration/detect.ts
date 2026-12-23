@@ -389,7 +389,7 @@ export async function detectAllServices(
   // Prefer the manifest: it knows where the repos actually live (worktree
   // subdirectories, or the source repositories for in-place features, which
   // have no subdirectories to scan). Parsed directly — not via
-  // core/workspace.js — to keep this module free of import cycles.
+  // core/workspace/workspace.js — to keep this module free of import cycles.
   let feature: Feature | null = null;
   try {
     const raw = await fs.readFile(path.join(workspacePath, PRIMARY_MANIFEST_FILE), 'utf-8');
