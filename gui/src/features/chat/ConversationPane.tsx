@@ -69,6 +69,7 @@ import { resumeCandidate } from './chatLimits.js';
 import { LimitResume } from './LimitResume.js';
 import { QueuedMessages } from './QueuedMessages.js';
 import { groupWork } from './chatWork.js';
+import { useNewestFirst } from './useNewestFirst.js';
 import { WorkRun } from './WorkRun.js';
 import { AgentWorking } from './AgentWorking.js';
 
@@ -528,6 +529,8 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
     fileUrl: (file) => documentFileUrl(workspace.branchName, file),
     onOpenFile: (file, line) => { void openFile({ path: file, line }); },
   }), [workspace.workspacePath, workspace.branchName, openFile]);
+  const chatItems = useMemo(() => groupWork(snapshot?.entries ?? []), [snapshot?.entries]);
+  const drawFrom = useNewestFirst(messages, snapshot?.id ?? null, chatItems.length, active);
   const filesMade = useMemo(() => madeFiles(snapshot?.entries ?? [], workspace.workspacePath), [snapshot?.entries, workspace.workspacePath]);
 
   const renderPrCards = useCallback((hrefs: string[]) => {
@@ -1214,7 +1217,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                   onOpenTrace={(sessionId) => setOpenSubagentState({ id: snapshotId, sessionId })}
                 />
               )}
-              {snapshot && groupWork(snapshot.entries).map((item) => {
+              {snapshot && chatItems.slice(drawFrom).map((item) => {
                 const startIndex = item.index;
                 const endIndex = item.type === 'work' ? item.index + item.steps.length - 1 : item.index;
                 const anchoredHelpers = [];
