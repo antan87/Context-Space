@@ -131,14 +131,15 @@ describe('askGitState', () => {
     await ask('remote');
     await ask('config', '--get', 'remote.origin.url');
     const trace = path.join(dir, 'trace.log');
+    const started = async () => (await fs.readFile(trace, 'utf8').catch(() => '')).match(/built-in: git \S+/g) ?? [];
     process.env.GIT_TRACE = trace;
     try {
       await ask('remote');
       await ask('config', '--get', 'remote.origin.url');
-      await expect(fs.access(trace)).rejects.toThrow();
+      expect(await started()).toEqual([]);
       // A command git refuses is not an answer: it is asked again.
       for (let n = 0; n < 2; n++) expect(await ask('rev-parse', '--verify', 'no-such-ref')).toMatchObject({ ok: false, quiet: false });
-      expect((await fs.readFile(trace, 'utf8')).match(/built-in: git rev-parse/g)).toHaveLength(2);
+      expect(await started()).toEqual(['built-in: git rev-parse', 'built-in: git rev-parse']);
     } finally {
       delete process.env.GIT_TRACE;
     }
