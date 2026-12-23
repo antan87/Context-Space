@@ -71,7 +71,6 @@ export interface CodeSectionProps {
   syncLoading: boolean;
   syncResults: { repoName: string; success: boolean; message: string }[] | null;
   setSyncResults: (value: null) => void;
-  fetchGitChanges: (wsId: string) => Promise<void>;
   handleSyncAll: (wsId: string) => Promise<void>;
   showToast?: (message: string, type?: 'success' | 'error' | 'info') => void;
   /** The panel's own controls (give the chat its room back, close), shown at the end of the toolbar. */
@@ -680,10 +679,7 @@ export function CodeSection(props: CodeSectionProps) {
   };
 
   // ─── Commit, finish, sync ──────────────────────────────────────────────────
-  const gitChanged = () => {
-    void props.fetchGitChanges(workspace);
-    setRevision((value) => value + 1);
-  };
+  const gitChanged = () => setRevision((value) => value + 1);
   const changedFiles = listedMode === 'changes' ? totalFiles : undefined;
 
   // ─── Sidebar ───────────────────────────────────────────────────────────────
