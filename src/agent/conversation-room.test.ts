@@ -34,6 +34,12 @@ interface MockAgentHandle {
   setModeImpl?: (modeId: string) => Promise<void>;
 }
 
+/** Agents then start in the order they joined. While each reads its skills from disk first, a later one can overtake. */
+vi.mock('./conversation-commands.js', async (original) => ({
+  ...await original<typeof import('./conversation-commands.js')>(),
+  readWorkspaceSkillDescriptions: async () => new Map<string, string[]>(),
+}));
+
 function makeMockHandle(agent: ConversationAgent): MockAgentHandle {
   const adapter = new AcpCliAdapter({ executable: '', args: [], label: agent, contextSpaceMcp: false });
   const handle: MockAgentHandle = {

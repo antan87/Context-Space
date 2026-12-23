@@ -21,7 +21,7 @@ export interface ChatHost {
   /** An agent is free again, so whatever waits may go on. */
   goOn(cwd: string, room: ConversationRoom): void;
   /** Sends a message as the person. */
-  send(cwd: string, id: string, text: string, options?: SendMessageOptions): void;
+  send(cwd: string, room: ConversationRoom, text: string, options?: SendMessageOptions): void;
   /** Gives one agent something to answer. */
   startTurn(
     cwd: string,
@@ -33,6 +33,6 @@ export interface ChatHost {
     exchangeId?: string,
     files?: ConversationFile[],
   ): void;
-  /** Stops what one agent is doing. */
-  stopTurn(cwd: string, id: string, turnId: string, participantId?: string): Promise<void>;
+  /** Stops what one agent is doing. With `preserveSequence` the agents that wait for their turn still get it. */
+  stopTurn(cwd: string, id: string, turnId: string, participantId?: string, preserveSequence?: boolean): Promise<void>;
 }

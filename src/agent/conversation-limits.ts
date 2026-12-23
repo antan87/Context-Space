@@ -107,7 +107,7 @@ export class LimitResumes {
       this.queue.advance(cwd, room);
     } else {
       try {
-        this.chat.send(cwd, room.id, CONTINUE_MESSAGE, { targetParticipantIds: [participant.id] });
+        this.chat.send(cwd, room, CONTINUE_MESSAGE, { targetParticipantIds: [participant.id] });
       } catch (error) {
         appendEntry(room, { kind: 'notice', text: `Could not continue: ${error instanceof Error ? error.message : String(error)}` }, { authorLabel: 'ContextSpace' });
       }

@@ -4,12 +4,15 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { bucketPercent, coarsenLimits, formatAuthorLabel, recipientLimitNote } from './conversation-room-relay.js';
 import { agentAccess } from './conversation-types.js';
-import type { AgentMessageDispatchResult, RoomAgentsListing } from './conversation-types.js';
+import type {
+  AgentMessageDispatchResult, RoomAgentTalkMode, RoomAgentsListing, RoomTurnMode,
+} from './conversation-types.js';
 import { ConversationError, appendEntry, prunePendingHops } from './conversation-room.js';
 import type { ConversationRoom, ParticipantSession, PendingA2aDelivery } from './conversation-room.js';
 import type { ChatHost } from './chat-host.js';
 
-const DEFAULT_HOP_LIMIT = 3;
+/** How many messages agents may send each other before the person is asked. */
+export const DEFAULT_HOP_LIMIT = 3;
 const MAX_REMEMBERED_RESULTS = 500;
 const MAX_MESSAGE_LENGTH = 100_000;
 const MAX_WAITING_HOPS = 20;
@@ -499,5 +502,64 @@ export class AgentMessages {
     }
     this.chat.changed(cwd);
     if (promoted) setImmediate(() => this.deliver(cwd, room));
+  }
+
+  /** Whether agents may write to each other, and whether several answer together or in turn. */
+  changeSettings(
+    cwd: string,
+    room: ConversationRoom,
+    settings: { agentTalkMode?: RoomAgentTalkMode; turnMode?: RoomTurnMode },
+  ): void {
+    const prevTalkMode = room.agentTalkMode;
+    const prevTurnMode = room.turnMode;
+    const prevPendingHops = room.pendingHops.map((hop) => ({ ...hop }));
+    const prevQueue = [...room.pendingA2aQueue];
+    const prevActiveExchange = room.activeExchange ? { ...room.activeExchange } : null;
+    if (settings.agentTalkMode !== undefined) {
+      room.agentTalkMode = settings.agentTalkMode;
+      if (settings.agentTalkMode === 'off') {
+        for (const hop of room.pendingHops) {
+          if (hop.status === 'waiting') hop.status = 'cancelled';
+        }
+        room.pendingA2aQueue = [];
+        prunePendingHops(room);
+      } else if (settings.agentTalkMode === 'ask') {
+        const keptQueue: PendingA2aDelivery[] = [];
+        for (const delivery of room.pendingA2aQueue) {
+          if (delivery.approvedByUser) {
+            keptQueue.push(delivery);
+            continue;
+          }
+          if (room.activeExchange && delivery.exchangeId === room.activeExchange.exchangeId) {
+            room.activeExchange.hopsUsed = Math.max(0, room.activeExchange.hopsUsed - 1);
+            room.pendingHops.push({
+              hopId: randomUUID(),
+              exchangeId: delivery.exchangeId,
+              fromParticipantId: delivery.fromParticipantId,
+              fromLabel: delivery.fromLabel,
+              toParticipantId: delivery.toParticipantId,
+              toLabel: delivery.toLabel,
+              message: delivery.message,
+              reason: 'ask',
+              status: 'waiting',
+            });
+          }
+        }
+        room.pendingA2aQueue = keptQueue;
+        prunePendingHops(room);
+      }
+    }
+    if (settings.turnMode !== undefined) room.turnMode = settings.turnMode;
+    try {
+      this.chat.save(cwd, room);
+    } catch (error) {
+      room.agentTalkMode = prevTalkMode;
+      room.turnMode = prevTurnMode;
+      room.pendingHops = prevPendingHops;
+      room.pendingA2aQueue = prevQueue;
+      room.activeExchange = prevActiveExchange;
+      throw error;
+    }
+    this.chat.changed(cwd);
   }
 }

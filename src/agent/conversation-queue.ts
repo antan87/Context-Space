@@ -76,7 +76,7 @@ export class ConversationQueue {
     };
     room.queueAfterStopTurnIds.clear();
     try {
-      this.chat.send(cwd, room.id, next.text, dispatchOptions);
+      this.chat.send(cwd, room, next.text, dispatchOptions);
       room.queue.shift();
       room.queueTargets.delete(next.id);
       room.settledQueueIds.add(next.id);

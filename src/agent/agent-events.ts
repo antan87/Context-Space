@@ -11,7 +11,7 @@ import type {
 } from './AcpCliAdapter.js';
 import { describeQuestion } from './describe-question.js';
 import { filesFromNote, saveAgentPicture } from './conversation-files.js';
-import { classifyConversationCommands, readWorkspaceSkillDescriptions } from './conversation-commands.js';
+import { classifyConversationCommands } from './conversation-commands.js';
 import { formatAuthorLabel, stripContextSpaceEnvelopes } from './conversation-room-relay.js';
 import { joinFiles } from './conversation-types.js';
 import type {
@@ -32,7 +32,8 @@ export interface AgentInRoom {
   room: ConversationRoom;
   participant: ParticipantSession;
   adapter: AcpCliAdapter;
-  skills: Awaited<ReturnType<typeof readWorkspaceSkillDescriptions>>;
+  /** The workspace's own skills with their descriptions, to tell them from the agent's commands. */
+  skills: Map<string, string[]>;
   /** The agent replays a chat that is already on the screen, so what it replays is not added again. */
   ignoreReplayedHistory: boolean;
   /** Tells everyone who watches this chat that it changed. */
