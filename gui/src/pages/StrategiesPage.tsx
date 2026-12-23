@@ -1,4 +1,3 @@
-import React from 'react';
 import { CheckCircle, Cpu, FolderOpen, PlusCircle, Trash2 } from 'lucide-react';
 
 import { Badge } from '../components/ui/badge.js';
@@ -12,70 +11,25 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from '../
 import { Spinner } from '../components/ui/spinner.js';
 import { Textarea } from '../components/ui/textarea.js';
 import { cn } from '../lib/utils.js';
-import type { DetectedAI } from '../types.js';
-import type { WorkflowTemplate } from '../../../src/shared/setup.js';
+import { useStrategyEditor } from '../features/strategies/useStrategyEditor.js';
+import { useWorkflowTemplates } from '../lib/api/strategies.js';
+import { useAiDetect } from '../lib/api/tools.js';
 
 interface StrategiesPageProps {
-  workflowTemplates: WorkflowTemplate[];
-  isEditingTemplate: boolean;
-  setIsEditingTemplate: React.Dispatch<React.SetStateAction<boolean>>;
-  mgtTemplateName: string;
-  setMgtTemplateName: React.Dispatch<React.SetStateAction<string>>;
-  mgtTemplateContent: string;
-  setMgtTemplateContent: React.Dispatch<React.SetStateAction<string>>;
-  selectedMgtTemplateId: string | null;
-  setSelectedMgtTemplateId: React.Dispatch<React.SetStateAction<string | null>>;
-  analysisResult: string | null;
-  setAnalysisResult: React.Dispatch<React.SetStateAction<string | null>>;
   showToast: (msg: string, type?: 'success' | 'error' | 'info', dur?: number) => void;
-  handleAnalyzeTemplate: (id: string, content: string, harness: string) => Promise<void>;
-  handleSaveTemplate: () => Promise<void>;
-  handleDeleteTemplate: (id: string) => Promise<void>;
-  aiAssistants: DetectedAI[];
-  analyzingTemplate: boolean;
-  mgtAnalysisComment: string;
-  setMgtAnalysisComment: React.Dispatch<React.SetStateAction<string>>;
-  suggestedImprovement: string | null;
-  setSuggestedImprovement: React.Dispatch<React.SetStateAction<string | null>>;
-  savingTemplate: boolean;
-  deletingTemplate: boolean;
-  selectedInspectAssistant: string;
-  setSelectedInspectAssistant: React.Dispatch<React.SetStateAction<string>>;
 }
 
-export function StrategiesPage(props: StrategiesPageProps) {
-  const {
-    workflowTemplates,
-    isEditingTemplate,
-    setIsEditingTemplate,
-    mgtTemplateName,
-    setMgtTemplateName,
-    mgtTemplateContent,
-    setMgtTemplateContent,
-    selectedMgtTemplateId,
-    setSelectedMgtTemplateId,
-    analysisResult,
-    setAnalysisResult,
-    showToast,
-    handleAnalyzeTemplate,
-    handleSaveTemplate,
-    handleDeleteTemplate,
-    aiAssistants,
-    analyzingTemplate,
-    mgtAnalysisComment,
-    setMgtAnalysisComment,
-    suggestedImprovement,
-    setSuggestedImprovement,
-    savingTemplate,
-    deletingTemplate,
-    selectedInspectAssistant,
-    setSelectedInspectAssistant,
-  } = props;
+export function StrategiesPage({ showToast }: StrategiesPageProps) {
+  const { data: workflowTemplates = [] } = useWorkflowTemplates();
+  const { data: aiAssistants = [] } = useAiDetect();
+  const editor = useStrategyEditor(showToast);
+  const { selectedId, editing, name, content, comment, analysis, suggestion, analyzing, saving, deleting, change } = editor;
 
-  const selectedTemplate = workflowTemplates.find((template) => template.id === selectedMgtTemplateId);
+  const selectedTemplate = workflowTemplates.find((template) => template.id === selectedId);
   const detectedHarnesses = aiAssistants.filter((ai) => ai.detected && ai.command);
+  const assistant = editor.assistant ?? detectedHarnesses[0]?.name ?? 'antigravity';
   const selectedHarnessLabel =
-    detectedHarnesses.find((ai) => ai.name === selectedInspectAssistant)?.displayName ?? 'No Harness Found';
+    detectedHarnesses.find((ai) => ai.name === assistant)?.displayName ?? 'No Harness Found';
 
   return (
     <div className="mx-auto max-w-6xl animate-fade-in">
@@ -94,11 +48,13 @@ export function StrategiesPage(props: StrategiesPageProps) {
               <Button
                 size="sm"
                 onClick={() => {
-                  setIsEditingTemplate(true);
-                  setMgtTemplateName('New Strategy');
-                  setMgtTemplateContent('# New Strategy\n\nWrite custom teamwork rules here for subagent orchestration...');
-                  setSelectedMgtTemplateId(null);
-                  setAnalysisResult(null);
+                  change({
+                    editing: true,
+                    name: 'New Strategy',
+                    content: '# New Strategy\n\nWrite custom teamwork rules here for subagent orchestration...',
+                    selectedId: null,
+                    analysis: null,
+                  });
                 }}
               >
                 <PlusCircle size={12} /> Add New
@@ -108,7 +64,7 @@ export function StrategiesPage(props: StrategiesPageProps) {
             <ScrollArea className="mt-4 max-h-[480px]">
               <div className="flex flex-col gap-2 pr-1">
                 {workflowTemplates.map((template) => {
-                  const isSelected = selectedMgtTemplateId === template.id;
+                  const isSelected = selectedId === template.id;
                   return (
                     <div
                       key={template.id}
@@ -119,11 +75,7 @@ export function StrategiesPage(props: StrategiesPageProps) {
                           : 'border-border bg-card hover:border-foreground/15 hover:bg-muted/40',
                       )}
                       onClick={() => {
-                        setSelectedMgtTemplateId(template.id);
-                        setIsEditingTemplate(false);
-                        setMgtTemplateName(template.name);
-                        setMgtTemplateContent(template.content);
-                        setAnalysisResult(null);
+                        change({ selectedId: template.id, editing: false, name: template.name, content: template.content, analysis: null });
                       }}
                     >
                       <div className="flex items-center justify-between gap-2">
@@ -146,24 +98,24 @@ export function StrategiesPage(props: StrategiesPageProps) {
         </div>
 
         <div className="flex flex-col gap-6 lg:col-span-8">
-          {selectedMgtTemplateId || isEditingTemplate ? (
+          {selectedId || editing ? (
             <Card className="flex flex-col gap-5 rounded-xl p-6 shadow-sm">
               <div className="flex items-start justify-between gap-4">
                 <div className="flex-1">
-                  {isEditingTemplate ? (
+                  {editing ? (
                     <div className="flex flex-col gap-2">
                       <Label className="text-sm">Strategy Name</Label>
                       <Input
                         type="text"
-                        value={mgtTemplateName}
-                        onChange={(e) => setMgtTemplateName(e.target.value)}
+                        value={name}
+                        onChange={(e) => change({ name: e.target.value })}
                         placeholder="e.g. Test-Driven Development"
                       />
                     </div>
                   ) : (
                     <div>
                       <h2 className="flex items-center gap-2 text-lg font-semibold text-foreground">
-                        {mgtTemplateName}
+                        {name}
                         {selectedTemplate?.custom && (
                           <Badge variant="info" className="font-mono uppercase">
                             Custom Template
@@ -178,48 +130,45 @@ export function StrategiesPage(props: StrategiesPageProps) {
                 </div>
 
                 <div className="flex gap-2">
-                  {isEditingTemplate ? (
+                  {editing ? (
                     <>
                       <Button
                         variant="outline"
                         size="sm"
                         onClick={() => {
-                          if (selectedMgtTemplateId) {
-                            const original = workflowTemplates.find((template) => template.id === selectedMgtTemplateId);
+                          if (selectedId) {
+                            const original = workflowTemplates.find((template) => template.id === selectedId);
                             if (original) {
-                              setMgtTemplateName(original.name);
-                              setMgtTemplateContent(original.content);
+                              change({ name: original.name, content: original.content });
                             }
-                            setIsEditingTemplate(false);
+                            change({ editing: false });
                           } else {
-                            setIsEditingTemplate(false);
+                            change({ editing: false });
                             if (workflowTemplates.length > 0) {
                               const first = workflowTemplates[0];
-                              setSelectedMgtTemplateId(first.id);
-                              setMgtTemplateName(first.name);
-                              setMgtTemplateContent(first.content);
+                              change({ selectedId: first.id, name: first.name, content: first.content });
                             }
                           }
                         }}
                       >
                         Cancel
                       </Button>
-                      <Button size="sm" onClick={handleSaveTemplate} disabled={savingTemplate}>
-                        {savingTemplate ? 'Saving...' : 'Save Strategy'}
+                      <Button size="sm" onClick={editor.save} disabled={saving}>
+                        {saving ? 'Saving...' : 'Save Strategy'}
                       </Button>
                     </>
                   ) : (
                     <>
                       {selectedTemplate?.custom && (
                         <>
-                          <Button variant="outline" size="sm" onClick={() => setIsEditingTemplate(true)}>
+                          <Button variant="outline" size="sm" onClick={() => change({ editing: true })}>
                             Edit
                           </Button>
                           <Button
                             variant="destructive"
                             size="sm"
-                            onClick={() => handleDeleteTemplate(selectedMgtTemplateId!)}
-                            disabled={deletingTemplate}
+                            onClick={() => void editor.remove(selectedId!)}
+                            disabled={deleting}
                           >
                             <Trash2 size={12} /> Delete
                           </Button>
@@ -230,11 +179,7 @@ export function StrategiesPage(props: StrategiesPageProps) {
                           variant="outline"
                           size="sm"
                           onClick={() => {
-                            setIsEditingTemplate(true);
-                            setMgtTemplateName(`${mgtTemplateName} Copy`);
-                            setMgtTemplateContent(mgtTemplateContent);
-                            setSelectedMgtTemplateId(null);
-                            setAnalysisResult(null);
+                            change({ editing: true, name: `${name} Copy`, selectedId: null, analysis: null });
                           }}
                         >
                           Duplicate & Customize
@@ -249,14 +194,14 @@ export function StrategiesPage(props: StrategiesPageProps) {
                 <Label className="text-sm">Guidelines Markdown</Label>
                 <Textarea
                   className="min-h-[250px] font-mono text-xs leading-relaxed"
-                  value={mgtTemplateContent}
-                  onChange={(e) => setMgtTemplateContent(e.target.value)}
-                  disabled={!isEditingTemplate}
+                  value={content}
+                  onChange={(e) => change({ content: e.target.value })}
+                  disabled={!editing}
                   placeholder="Write cooperation guidelines in Markdown..."
                 />
               </div>
 
-              {!isEditingTemplate && selectedMgtTemplateId && (
+              {!editing && selectedId && (
                 <div className="flex flex-col gap-4 border-t border-border pt-5">
                   <div className="flex flex-col gap-4">
                     <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
@@ -275,10 +220,10 @@ export function StrategiesPage(props: StrategiesPageProps) {
                             Harness:
                           </span>
                           <Select
-                            value={selectedInspectAssistant}
+                            value={assistant}
                             disabled={detectedHarnesses.length === 0}
                             onValueChange={(value) =>
-                              typeof value === 'string' && setSelectedInspectAssistant(value)
+                              typeof value === 'string' && change({ assistant: value })
                             }
                           >
                             <SelectTrigger size="sm" className="w-44" aria-label="Harness">
@@ -300,10 +245,10 @@ export function StrategiesPage(props: StrategiesPageProps) {
 
                         <Button
                           size="sm"
-                          onClick={() => handleAnalyzeTemplate(selectedMgtTemplateId, mgtTemplateContent, selectedInspectAssistant)}
-                          disabled={analyzingTemplate || detectedHarnesses.length === 0}
+                          onClick={() => void editor.analyze(selectedId, assistant)}
+                          disabled={analyzing || detectedHarnesses.length === 0}
                         >
-                          {analyzingTemplate ? (
+                          {analyzing ? (
                             <>
                               <Spinner className="size-3" /> Inspecting...
                             </>
@@ -322,30 +267,27 @@ export function StrategiesPage(props: StrategiesPageProps) {
                       </Label>
                       <Textarea
                         className="min-h-[60px] text-xs leading-relaxed"
-                        value={mgtAnalysisComment}
-                        onChange={(e) => setMgtAnalysisComment(e.target.value)}
+                        value={comment}
+                        onChange={(e) => change({ comment: e.target.value })}
                         placeholder="e.g. Focus on checking if timeouts are handled well, check subagent roles coordination..."
-                        disabled={analyzingTemplate}
+                        disabled={analyzing}
                       />
                     </div>
                   </div>
 
-                  {analysisResult && (
+                  {analysis && (
                     <div className="flex flex-col gap-4">
                       <ScrollArea className="max-h-[300px] rounded-xl border border-border bg-muted/40 p-5">
                         <div className="select-text whitespace-pre-wrap text-left text-xs leading-relaxed text-foreground">
-                          {analysisResult}
+                          {analysis}
                         </div>
                       </ScrollArea>
-                      {suggestedImprovement && (
+                      {suggestion && (
                         <div className="flex justify-end">
                           <Button
                             size="sm"
                             onClick={() => {
-                              setMgtTemplateContent(suggestedImprovement);
-                              setIsEditingTemplate(true);
-                              setSuggestedImprovement(null);
-                              setAnalysisResult(null);
+                              change({ content: suggestion, editing: true, suggestion: null, analysis: null });
                               showToast('Suggested improvements applied! Click Save to persist changes.', 'success');
                             }}
                           >

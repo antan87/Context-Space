@@ -12,6 +12,7 @@ import { apiFetch } from '../../lib/api/client.js';
 import { cn } from '../../lib/utils.js';
 import { useElementWidth } from '../../lib/useElementWidth.js';
 import { usePageVisible } from '../../lib/usePageVisible.js';
+import { useSyncWorkspace } from './useSyncWorkspace.js';
 import { useConfig } from '../../lib/api/config.js';
 import { useWorkspaceRepositories } from './deliveryRequests.js';
 import type { Feature } from '../../types.js';
@@ -69,10 +70,6 @@ export interface CodeSectionProps {
   ws: Feature;
   /** False while another section is shown: the listing stops refreshing and the hotkeys stand down. */
   active: boolean;
-  syncLoading: boolean;
-  syncResults: { repoName: string; success: boolean; message: string }[] | null;
-  setSyncResults: (value: null) => void;
-  handleSyncAll: (wsId: string) => Promise<void>;
   showToast?: (message: string, type?: 'success' | 'error' | 'info') => void;
   /** The panel's own controls (give the chat its room back, close), shown at the end of the toolbar. */
   panelActions?: ReactNode;
@@ -132,6 +129,7 @@ function readTreeWidth(): number {
 export function CodeSection(props: CodeSectionProps) {
   const { ws, active, showToast } = props;
   const workspace = ws.branchName;
+  const { syncing, syncResults, sync, dismissSync } = useSyncWorkspace(workspace, showToast);
   const { current: draftWorkspace, legacy: legacyDraftWorkspace } = workspaceDraftKeys(ws);
   const navigate = useNavigate();
   const { pathname } = useLocation();
@@ -1062,7 +1060,7 @@ export function CodeSection(props: CodeSectionProps) {
               {ws.mode !== 'in-place' && (
                 <>
                   <MenuSeparator />
-                  <MenuItem disabled={props.syncLoading} onClick={() => void props.handleSyncAll(workspace)}><ArrowDownUp />Sync with the base branches</MenuItem>
+                  <MenuItem disabled={syncing} onClick={() => void sync()}><ArrowDownUp />Sync with the base branches</MenuItem>
                 </>
               )}
             </MenuPopup>
@@ -1116,9 +1114,9 @@ export function CodeSection(props: CodeSectionProps) {
         {!(narrow && !treeAsDrawer) && (
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
           {noticeEl}
-          {props.syncResults && ws.mode !== 'in-place' && (
-            <ResultBanner title="Sync results" onDismiss={() => props.setSyncResults(null)}
-              rows={props.syncResults.map((result) => ({ key: result.repoName, ok: result.success, text: result.success ? `Synced (${result.message})` : `Conflict: ${result.message}` }))} />
+          {syncResults && ws.mode !== 'in-place' && (
+            <ResultBanner title="Sync results" onDismiss={() => dismissSync()}
+              rows={syncResults.map((result) => ({ key: result.repoName, ok: result.success, text: result.success ? `Synced (${result.message})` : `Conflict: ${result.message}` }))} />
           )}
           {commit.results && (
             <ResultBanner title="Commit results" onDismiss={() => patchCommit({ results: null })}

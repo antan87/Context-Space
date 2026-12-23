@@ -1,7 +1,7 @@
 import { isChatToggleKey } from '../../app/chatToggleKey.js';
 import { reviewOriginLabels, type ReviewOrigin } from './reviewHistory.js';
 import type { LineRange } from '../board/lineNotes.js';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { BellRing, MessageSquare, Maximize2 } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { cn } from '../../lib/utils.js';
@@ -20,7 +20,6 @@ import { CodeSection } from './CodeSection.js';
 import { indexInSequence, sameCommit, type CommitOpen, type CommitRef } from './commitsMode.js';
 import { parseCommitNodeId } from '../board/boardActions.js';
 
-type SectionProps = Omit<ComponentProps<typeof CodeSection>, 'ws' | 'active' | 'showToast' | 'panelActions' | 'autoSelect' | 'onAskAI' | 'requestId' | 'commitOpen' | 'onShownCommit' | 'backAction' | 'breadcrumb' | 'area' | 'returnTo' | 'onOpenStep'>;
 
 export interface CodeWindowProps {
   workspaceFile?: WorkspaceFile;
@@ -40,7 +39,6 @@ export interface CodeWindowProps {
   openerTarget?: OpenerTarget | null;
   /** The workspace content the window covers: both panes in Split. */
   cover: HTMLElement | null;
-  sectionProps: SectionProps;
   showToast?: (message: string, type?: 'success' | 'error' | 'info') => void;
   /** Types a line into the AI session; true when one took it. */
   askAI: (message: string, onSaved?: () => void) => Promise<boolean>;
@@ -75,7 +73,7 @@ const OWNS_ESCAPE = '[data-slot="menu-popup"], [data-slot="select-popup"], [data
  * The Review page over the workspace content (full-frame below WorkspaceHeader in Board, Split and phone widths).
  * It stays mounted once opened (hidden and inert while closed), so the chosen file and its scroll survive a close.
  */
-export default function CodeWindow({ workspaceFile, commitOpen, fileRequestId, area, returnTo = 'board', onOpenStep, ws, open, opener, openerTarget, cover, sectionProps, showToast, askAI, askInCLI, chatPlacement, onShowChat, onClose }: CodeWindowProps) {
+export default function CodeWindow({ workspaceFile, commitOpen, fileRequestId, area, returnTo = 'board', onOpenStep, ws, open, opener, openerTarget, cover, showToast, askAI, askInCLI, chatPlacement, onShowChat, onClose }: CodeWindowProps) {
   const rect = useDockRect(cover);
   const panel = useRef<HTMLDivElement>(null);
   const skipFocusReturn = useRef(false);
@@ -318,7 +316,6 @@ export default function CodeWindow({ workspaceFile, commitOpen, fileRequestId, a
         {workspaceFile && open && <WorkspaceFileView file={workspaceFile} requestId={fileRequestId} backAction={backAction} breadcrumb={breadcrumb} onAskInCLI={askInCLI ? askLines : undefined} />}
         <div style={{ display: workspaceFile ? 'none' : 'contents' }} hidden={!!workspaceFile} inert={workspaceFile ? true : undefined}>
         <CodeSection
-          {...sectionProps}
           ws={ws}
           active={open && !workspaceFile}
           autoSelect
