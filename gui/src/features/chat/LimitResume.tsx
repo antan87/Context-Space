@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ConversationLimitResume, RoomParticipantSnapshot } from '../../../../src/agent/conversation-types.js';
 import { Button, Checkbox, IconButton } from '../../design/index.js';
 import { apiFetch } from '../../lib/api/client.js';
-import { useConfig } from '../../lib/api/queries.js';
+import { useConfig } from '../../lib/api/config.js';
 import { useClockTick } from '../../lib/useClockTick.js';
 import { formatIn, formatReset, resumeCandidate, usageNow } from './chatLimits.js';
 

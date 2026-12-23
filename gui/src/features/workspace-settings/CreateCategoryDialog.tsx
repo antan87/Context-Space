@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Check, Tag } from 'lucide-react';
 import { Button, Dialog, DialogDescription, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle, Input, Spinner } from '../../design/index.js';
-import { useCreateDomainPack } from '../../lib/api/queries.js';
+import { useCreateDomainPack } from './domainRequests.js';
 import { toErrorMessage } from '../../lib/errors.js';
 import type { DomainPack } from '../../types.js';
 import { lines, type ShowToast } from './shared.js';

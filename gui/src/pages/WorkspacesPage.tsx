@@ -71,14 +71,10 @@ import {
   Spinner,
 } from '../design/index.js';
 import { AddRepoPicker } from '../components/AddRepoPicker.js';
-import {
-  useConfig,
-  useWorkspaceLaunchTargets,
-  useWorkspaceLifecycle,
-  useWorkspaceRepositories,
-  useIsLegacyWorkspace,
-  legacyWorkspaceKey,
-} from '../lib/api/queries.js';
+import { useConfig } from '../lib/api/config.js';
+import { useWorkspaceLaunchTargets } from '../features/workspace-launch/launchRequests.js';
+import { legacyWorkspaceKey, useIsLegacyWorkspace, useWorkspaceLifecycle } from '../lib/api/workspaces.js';
+import { useWorkspaceRepositories } from '../features/changes/deliveryRequests.js';
 import { repoName } from '../lib/status.js';
 import { apiFetch } from '../lib/api/client.js';
 import { cn } from '../lib/utils.js';

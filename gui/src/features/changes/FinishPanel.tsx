@@ -16,7 +16,7 @@ import { Spinner } from '../../components/ui/spinner.js';
 import { StatusBadge } from '../../components/ui/status-badge.js';
 import { Textarea } from '../../components/ui/textarea.js';
 import { apiFetch } from '../../lib/api/client.js';
-import { invalidateDeliveryState, useLastFinish, useProgression, useWorkspaceRepositories } from '../../lib/api/queries.js';
+import { invalidateDeliveryState, useLastFinish, useProgression, useWorkspaceRepositories } from './deliveryRequests.js';
 import { remoteLabel, submitFinish } from './deliveryApi.js';
 import { PlanFinishList } from '../plan/PlanFinishList.js';
 import { useFinishDraft } from './finishDraftStore.js';

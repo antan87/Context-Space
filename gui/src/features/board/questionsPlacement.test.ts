@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildBoardAreas, foldLabel, keepAnswersWithTheirArea, overviewPlan, partitionOverviewTiers } from './boardAreas.js';
+import { buildBoardAreas } from './areas/build.js';
+import { foldLabel } from './areas/words.js';
+import { keepAnswersWithTheirArea, partitionOverviewTiers } from './overview/tiers.js';
+import { overviewPlan } from './overview/plan.js';
 import { areaCountItems, fitNewsItems, newsButtonFit, resolveCountTarget } from './boardCountNav.js';
 import { buildBoardNav } from './boardNav.js';
 import { cleanAnswers, placeQuestionAreas, questionWords, buildQuestionAreas, type QuestionAnswerDto } from './questionsArea.js';

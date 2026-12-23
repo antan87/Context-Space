@@ -13,7 +13,7 @@ import { ChatMarkdown, type MarkdownDocumentLinks } from '../../components/ChatM
 import { Button, Dialog, DialogClose, DialogDescription, DialogFooter, DialogHeader, DialogPanel, DialogPopup, DialogTitle, IconButton } from '../../design/index.js';
 import { cn } from '../../lib/utils.js';
 import { BoardActionsContext, cardLinks, pictureSrc } from './boardActions.js';
-import { CompareCode, codeTarget } from './BoardNodes.js';
+import { CompareCode, codeTarget } from './cards/AnswerCard.js';
 import { DiagramFixContext } from '../../components/diagramFixContext.js';
 import { AnchorsContext } from './cards/cardParts.js';
 import { codeHeadParts, codeStatus, freshnessLine, partFreshness, type AnswerCardDef, type AnswerCardData, type AnswerPartView, type AnswerView } from './questionsArea.js';

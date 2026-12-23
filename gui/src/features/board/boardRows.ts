@@ -24,7 +24,9 @@ import {
 } from './workspaceFilesArea.js';
 import { ANSWER_CARD_HEIGHT, checkSummary, codeHead, readableText, type AnswerCardData } from './questionsArea.js';
 import { filesChangedText, plusMinusText, type RepoChangeSummary } from '../changes/changeSummary.js';
-import { extractFreshSets, textEm, type BoardArea, type Size, type Viewport } from './boardAreas.js';
+import { extractFreshSets } from './areas/build.js';
+import { textEm } from './areas/words.js';
+import type { BoardArea, Size, Viewport } from './areas/types.js';
 import {
   BOARD_SIZE,
   cardPlan,

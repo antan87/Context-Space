@@ -23,7 +23,8 @@ import {
   Popover, PopoverPopup, PopoverTrigger, Select, SelectItem, SelectPopup, SelectTrigger, SelectValue,
   needsSurface,
 } from '../../design/index.js';
-import { useLaunchTerminal, useWorkspaceRepositories } from '../../lib/api/queries.js';
+import { useLaunchTerminal } from './launchTerminal.js';
+import { useWorkspaceRepositories } from '../changes/deliveryRequests.js';
 import { DRAFT_LENGTH_MESSAGE, isDraftRecovery, MAX_DRAFT_LENGTH, withoutDraft, workspaceDraftKeys } from '../../lib/draftStorage.js';
 import { repoName } from '../../lib/status.js';
 import type { Feature } from '../../types.js';

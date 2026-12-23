@@ -6,7 +6,7 @@ import { Button } from '../../components/ui/button.js';
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from '../../components/ui/select.js';
 import { Spinner } from '../../components/ui/spinner.js';
 import { RepoChecklist } from '../../components/RepoChecklist.js';
-import { useRepos } from '../../lib/api/queries.js';
+import { useRepos } from '../../lib/api/repos.js';
 import { StartupAura } from '../../design/index.js';
 import { BRAND_NAME } from '../../brand.js';
 import type { ContextSpaceConfig, StorageAdapterMeta } from '../../types.js';

@@ -17,7 +17,8 @@ import {
 import { Spinner } from '../../components/ui/spinner.js';
 import { StatusBadge } from '../../components/ui/status-badge.js';
 import { findWorkspaceForSession } from '../../lib/status.js';
-import { useWorkspaceLaunchTargets, useLaunchTerminal } from '../../lib/api/queries.js';
+import { useWorkspaceLaunchTargets } from '../workspace-launch/launchRequests.js';
+import { useLaunchTerminal } from '../chat/launchTerminal.js';
 import { safeCopyToClipboard } from '../../lib/clipboard.js';
 import type { AISession, Feature, TranscriptMessage } from '../../types.js';
 import { floatingChatStore } from '../chat/floatingChatStore.js';

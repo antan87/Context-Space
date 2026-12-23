@@ -5,7 +5,7 @@ import { focusOf } from '../plan/focus.js';
 import type { WhatsNewView } from '../plan/whatsNew.js';
 import { parseKnowledge } from '../knowledge/knowledgeEntries.js';
 import { entryKey } from '../knowledge/knowledgeIndex.js';
-import { buildBoardAreas } from './boardAreas.js';
+import { buildBoardAreas } from './areas/build.js';
 import type { BoardView } from './boardData.js';
 import { firstWaiting, newsButtonLabel, newsLines, nowLineParts, nowLineTarget } from './nowLine.js';
 

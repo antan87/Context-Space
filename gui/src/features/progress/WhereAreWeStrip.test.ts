@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { focusOf } from '../plan/focus.js';
 import { nowLineParts } from '../board/nowLine.js';
-import { progressFactsKey } from '../../lib/api/queries.js';
+import { progressFactsKey } from './progressRequests.js';
 import { planFileKey, usePlanFile, usePlanReadFailed, type PlanFileCheckpoint } from '../plan/planFile.js';
 import type { MilestoneFact, ProgressFacts, ScreenEvent, WorkGuidance } from '../../types';
 import { ProgressPanel, ReopenForm, type ProgressPanelProps } from './ProgressPanel';

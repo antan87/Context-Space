@@ -13,7 +13,7 @@ import { Spinner } from '../components/ui/spinner.js';
 import { Textarea } from '../components/ui/textarea.js';
 import { cn } from '../lib/utils.js';
 import type { DetectedAI } from '../types.js';
-import type { WorkflowTemplate } from '../lib/api/queries.js';
+import type { WorkflowTemplate } from '../../../src/shared/setup.js';
 
 interface StrategiesPageProps {
   workflowTemplates: WorkflowTemplate[];

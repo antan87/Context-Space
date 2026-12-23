@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { PlanFileView } from '../plan/planFile.js';
-import { buildBoardAreas } from './boardAreas.js';
+import { buildBoardAreas } from './areas/build.js';
 import { areaStory } from './areaStory.js';
 import type { BoardCard } from './boardData.js';
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { areaCountItems, resolveCountTarget } from './boardCountNav.js';
-import { cardFooterHeight, type AreaData, type BoardArea } from './boardAreas.js';
+import { cardFooterHeight } from './overview/sizes.js';
+import type { AreaData, BoardArea } from './areas/types.js';
 import { areaPlace } from './boardRows.js';
 import type { BoardCard } from './boardData.js';
 

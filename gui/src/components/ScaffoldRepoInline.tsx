@@ -4,7 +4,7 @@ import { FolderPlus } from 'lucide-react';
 import { Button } from './ui/button.js';
 import { Input } from './ui/input.js';
 import { Spinner } from './ui/spinner.js';
-import { useCreateRepo } from '../lib/api/queries.js';
+import { useCreateRepo } from '../lib/api/repos.js';
 import type { RepoInfo } from '../types.js';
 
 /**

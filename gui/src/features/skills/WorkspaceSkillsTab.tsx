@@ -20,15 +20,15 @@ import { Spinner } from '../../components/ui/spinner.js';
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '../../components/ui/empty.js';
 import { cn } from '../../lib/utils.js';
 import {
-  useSkillCategories,
-  useSkills,
-  useSkillDiagnostics,
-  useAgents,
-  useHarnesses,
-  useWorkspaceSkills,
   useAssignWorkspaceSkills,
-  useRefreshWorkspace,
-} from '../../lib/api/queries.js';
+  useSkillCategories,
+  useSkillDiagnostics,
+  useSkills,
+  useWorkspaceSkills,
+} from './skillRequests.js';
+import { useAgents } from './agentRequests.js';
+import { useHarnesses } from '../../lib/api/tools.js';
+import { useRefreshWorkspace } from '../../lib/api/workspaces.js';
 import { CONFIG_DIR } from '../../brand.js';
 import { repoName } from '../../lib/status.js';
 import type { Feature, SkillItem } from '../../types.js';

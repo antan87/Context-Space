@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Play, X } from 'lucide-react';
 import type { Feature } from '../types.js';
-import { useServiceAction, useWorkspaceServices } from '../lib/api/queries.js';
+import { useServiceAction, useWorkspaceServices } from '../features/services/serviceRequests.js';
 import { useServiceLogStream } from '../features/services/useServiceLogStream.js';
 
 interface VsCodeShellProps {

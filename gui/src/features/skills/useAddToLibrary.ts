@@ -1,5 +1,5 @@
 import { ApiError } from '../../lib/api/client.js';
-import { useImportHarnessSkill } from '../../lib/api/queries.js';
+import { useImportHarnessSkill } from './skillRequests.js';
 import type { SkillItem } from '../../types.js';
 
 export type ShowToast = (message: string, type?: 'success' | 'error' | 'info', duration?: number) => void;

@@ -32,22 +32,14 @@ import { RepoChecklist } from '../components/RepoChecklist.js';
 import { cn } from '../lib/utils.js';
 import { repoName } from '../lib/status.js';
 import { apiFetch } from '../lib/api/client.js';
-import {
-  useAiDetect,
-  useCreateWorkspace,
-  useDomainPacks,
-  useCreateDomainPack,
-  useProjects,
-  useRepoBranches,
-  useRepos,
-  useWorkflowTemplates,
-  useSkills,
-  useSkillCategories,
-  useAgents,
-  useReposFreshness,
-  usePullRepos,
-  type CreateWorkspacePayload,
-} from '../lib/api/queries.js';
+import { useAiDetect } from '../lib/api/tools.js';
+import { type CreateWorkspacePayload, useCreateWorkspace } from '../lib/api/workspaces.js';
+import { useCreateDomainPack, useDomainPacks } from '../features/workspace-settings/domainRequests.js';
+import { useProjects } from '../lib/api/projects.js';
+import { usePullRepos, useRepoBranches, useRepos, useReposFreshness } from '../lib/api/repos.js';
+import { useWorkflowTemplates } from '../lib/api/strategies.js';
+import { useSkillCategories, useSkills } from '../features/skills/skillRequests.js';
+import { useAgents } from '../features/skills/agentRequests.js';
 import { ScaffoldRepoInline } from '../components/ScaffoldRepoInline.js';
 import { useCreationStream, watchWorkspaceCreationCompletion, type CreationStep } from '../lib/api/useCreationStream.js';
 import type { RepoInfo, RepoFreshness, WorkspaceMode, WorkGuidance } from '../types.js';

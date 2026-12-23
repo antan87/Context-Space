@@ -3,7 +3,7 @@ import { Building2, Check, ChevronDown, Edit3, FolderGit2, Plus, ShieldCheck, Sl
 import { ChatMarkdown } from '../../components/ChatMarkdown.js';
 import { Button, Spinner } from '../../design/index.js';
 import { apiFetch } from '../../lib/api/client.js';
-import { useDomainPacks, useWorkspaceDomainRules } from '../../lib/api/queries.js';
+import { useDomainPacks, useWorkspaceDomainRules } from './domainRequests.js';
 import { workspaceDraftKeys } from '../../lib/draftStorage.js';
 import { cn } from '../../lib/utils.js';
 import type { DomainPack, Feature } from '../../types.js';
