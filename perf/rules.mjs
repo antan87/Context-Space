@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { REPO_ROOT, startBackend } from './lib/backend.mjs';
 import { ensureFixture, stopFixtureDaemons } from './lib/fixtures.mjs';
 import { pageNow, readMarks, waitForMark } from './lib/marks.mjs';
-import { changedFiles, openBoard } from './lib/workspace.mjs';
+import { changedFiles, openBoard, seedChatTabs, verifyChatTabs } from './lib/workspace.mjs';
 import { loadPlaywright } from './lib/playwright.mjs';
 
 const WS = ['perf-ws-000', 'perf-ws-001', 'perf-ws-002'];
@@ -31,6 +31,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function openOverview(ctx, page) {
   await page.goto(`${ctx.backend.base}/#/overview`);
   await waitForMark(page, 'cs:overview-status-complete', { timeout: 60_000 });
+  await verifyChatTabs(page, ctx.fixture);
 }
 
 async function openWorkspace(ctx, page, id, tab = '') {
@@ -154,7 +155,8 @@ const RULES = {
           window.pendingReplies = 0;
           window.fetch = async (...args) => {
             const url = args[0] instanceof Request ? args[0].url : String(args[0]);
-            const match = url.match(/\/api\/workspace\/([^/]+)\/(changes|sessions)$/);
+            // The Overview may ask for /sessions?newest=1 instead of the full history.
+            const match = new URL(url, location.origin).pathname.match(/^\/api\/workspace\/([^/]+)\/(changes|sessions)$/);
             if (!match || !ids.includes(match[1])) return fetch(...args);
             // The page and shell can issue identical requests. Wait for every
             // body, otherwise navigation can cancel the one recording the mark.
@@ -363,7 +365,7 @@ export async function runRules(options = {}) {
     throw new Error(`--only requires rule IDs from ${Object.keys(RULES).join(', ')}`);
   }
   if (!Number.isFinite(args.idleSeconds) || args.idleSeconds <= 0) throw new Error('Invalid idle duration');
-  const fixture = await ensureFixture({ tier: args.tier, seed: args.seed, faults: false, log: console.error });
+  const fixture = await ensureFixture({ tier: args.tier, seed: args.seed, faults: args.tier === 'XL', log: console.error });
   const backend = await startBackend({ home: fixture.home });
   const { chromium } = loadPlaywright();
   const browser = await chromium.launch();
@@ -377,6 +379,7 @@ export async function runRules(options = {}) {
       // A fresh context per rule: the app keeps UI state (open chat, layout) in localStorage.
       ctx.context = await browser.newContext({ viewport: { width: 1450, height: 950 } });
       try {
+        await seedChatTabs(ctx.context, fixture);
         result = await rule.run(ctx);
       } catch (error) {
         result = { verdict: 'error', reason: String(error?.stack ?? error).split('\n').slice(0, 3).join(' | ') };

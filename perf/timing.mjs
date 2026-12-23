@@ -25,7 +25,7 @@ import { fileURLToPath } from 'node:url';
 import { REPO_ROOT } from './lib/backend.mjs';
 import { launchDesktop } from './lib/desktop.mjs';
 import { ensureFixture, fixtureDir, stopFixtureDaemons } from './lib/fixtures.mjs';
-import { changedFiles, openBoard } from './lib/workspace.mjs';
+import { changedFiles, openBoard, verifyChatTabs } from './lib/workspace.mjs';
 import { pageNow, readMarks, waitForMark } from './lib/marks.mjs';
 import { compareBudgets, summarize } from './lib/stats.mjs';
 import { describeMachine, sampleProcess } from './lib/system.mjs';
@@ -78,6 +78,7 @@ async function measureRun(d) {
 
   await attempt('S1', async () => {
     const complete = await waitForMark(page, 'cs:overview-status-complete', { timeout: 180_000 });
+    await verifyChatTabs(page, d.fixture);
     const origin = await page.evaluate(() => performance.timeOrigin);
     const marks = await readMarks(page);
     const at = (name) => { const m = marks.find((x) => x.name === name); return m ? sinceLaunch(d, origin, m) : null; };
@@ -130,6 +131,13 @@ async function measureRun(d) {
   });
 
   await attempt('S5', async () => {
+    // Review owns a history entry. Leave it before changing the same
+    // workspace's tab, or its pending navigation can restore the Board.
+    const review = page.getByRole('region', { name: 'Review', exact: true });
+    if (await review.isVisible()) {
+      await review.getByRole('button', { name: /^Back to the / }).click({ timeout: 15_000 });
+      await review.waitFor({ state: 'hidden', timeout: 15_000 });
+    }
     const start = await pageNow(page);
     await page.evaluate((id) => { location.hash = `#/workspaces/${id}/sessions`; }, TARGETS.sessions);
     await waitForMark(page, 'cs:ws-header', { match: { id: TARGETS.sessions, tab: 'sessions' }, since: start });
@@ -172,6 +180,7 @@ async function settle(d, quietMs = 10_000, maxMs = 90_000) {
 async function measureIdle(d, minutes) {
   const page = d.window;
   await waitForMark(page, 'cs:overview-status-complete', { timeout: 180_000 });
+  await verifyChatTabs(page, d.fixture);
   const phases = {};
   for (const [label, open] of [
     ['overview', async () => {}],
@@ -286,7 +295,7 @@ function buildReport(args, state) {
     complete: Boolean(state.finishedAt) && !state.idle?.error && state.runs.every((r) => !Object.keys(r.errors).length),
     options: { runs: args.runs, warmup: args.warmup, idleMinutes: args.idleMinutes, packaged: args.packaged, display: args.headless ? 'headless' : 'real display' },
     machine: state.machine, versions: state.versions,
-    fixture: { treeDigest: f.treeDigest, workspaces: f.workspaces, repos: f.repos, codex: f.codex, claude: f.claude, faults: f.faults },
+    fixture: { treeDigest: f.treeDigest, workspaces: f.workspaces, repos: f.repos, codex: f.codex, claude: f.claude, faults: f.faults, chats: f.chats, sqlite: f.sqlite },
     apps: args.apps.length ? args.apps : null,
     workspaceReady: 'clickable-board-checkpoint', targets: TARGETS, summaries, byApp, idle: state.idle, budgets, runs: state.runs,
   };

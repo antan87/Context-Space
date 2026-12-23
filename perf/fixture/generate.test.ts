@@ -3,7 +3,8 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { generateFixture, removeFixture } from './generate.mjs';
+import { Conversations } from '../../src/agent/conversations.js';
+import { generateFixture, removeFixture, TIERS } from './generate.mjs';
 
 // Small enough to build twice well within the test timeout on Windows runners.
 const TINY = {
@@ -42,6 +43,28 @@ describe('perf fixture generator', () => {
     expect(first.workspaces).toBe(2);
     expect(first.codex.bytes).toBeGreaterThan(150 * 1024);
   }, 90_000);
+
+  it('loads all eight XL histories through the app and counts the missing path within the 100 workspaces', async () => {
+    // Exercise the real chat and Board sizes without building the large Git and CLI histories in CI.
+    const spec = { ...TINY, repos: [{ files: 60, isolateIn: 1 }], workspaces: TIERS.XL.workspaces,
+      chats: TIERS.XL.chats, checkpoints: TIERS.XL.checkpoints };
+    const f = await generateFixture({ tier: 'XL', spec, out: await outDir() });
+    const root = path.join(f.home, 'dev', 'workspaces');
+    expect(await fs.readdir(root)).toHaveLength(100);
+    const last = JSON.parse(await fs.readFile(path.join(root, 'perf-ws-099', 'contextspace.json'), 'utf8'));
+    await expect(fs.stat(last.repos.at(-1))).rejects.toMatchObject({ code: 'ENOENT' });
+    const rooms = new Conversations(undefined, undefined, () => path.join(f.home, '.contextspace', 'conversations'));
+    expect(new Set(f.chats.openTabs).size).toBe(8);
+    for (const id of f.chats.openTabs) {
+      const room = rooms.get(path.join(root, id));
+      expect(room?.status).toBe('ended');
+      expect(room?.entries).toHaveLength(1_000);
+      expect(room?.entries.at(-1)).toMatchObject({ kind: 'user', text: expect.stringContaining(id) });
+      expect(room?.room?.entryMeta.slice(0, 3).map((entry) => entry.authorLabel)).toEqual(['You', 'Claude', 'Codex']);
+      const plan = await fs.readFile(path.join(root, id, 'PLAN.md'), 'utf8');
+      expect(plan.match(/^- \[ \]/gm)).toHaveLength(12);
+    }
+  });
 
   it('changes the data when the seed changes', async () => {
     const first = await generateFixture({ tier: 'S', spec: TINY, seed: 1, out: await outDir() });

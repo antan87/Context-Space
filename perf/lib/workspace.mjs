@@ -1,5 +1,31 @@
 import { waitForMark } from './marks.mjs';
 
+/** Set the saved layout before the GUI reads localStorage on first paint.
+ * A fresh desktop process uses a new origin, even for the same fixture. */
+export async function seedChatTabs(context, fixture) {
+  if (!fixture.chats) return;
+  await context.addInitScript((openTabs) => {
+    if (location.hostname !== 'localhost' || window !== window.top) return;
+    // With saved tabs, the default route redirects to the last conversation.
+    // S1 explicitly measures the overview, just as the browser sweep does.
+    if (!location.hash) history.replaceState(null, '', '#/overview');
+    localStorage.setItem('contextspace_floating_chat_state_v1', JSON.stringify({
+      openTabs, activeTab: openTabs.at(-1), terminalChoices: [],
+    }));
+  }, fixture.chats.openTabs);
+}
+
+/** Check what the app actually loaded. A storage key alone does not prove
+ * the chat dock picked it up. Its attention request names every open tab. */
+export async function verifyChatTabs(page, fixture) {
+  if (!fixture.chats) return;
+  await waitForMark(page, 'cs:overview-usable', { match: { workspaces: fixture.workspaces }, timeout: 10_000 });
+  await page.waitForFunction((ids) => performance.getEntriesByType('resource').some(({ name }) => {
+    const url = new URL(name);
+    return url.pathname === '/api/attention' && url.searchParams.get('workspaces') === ids.join(',');
+  }), [...fixture.chats.openTabs].sort(), { timeout: 15_000 });
+}
+
 /** Time the navigation and the first usable frame on the same renderer clock. */
 export async function openBoard(page, id) {
   const since = await page.evaluate((id) => {

@@ -19,6 +19,7 @@ import * as path from 'node:path';
 import { REPO_ROOT, startBackend } from './lib/backend.mjs';
 import { ensureFixture, stopFixtureDaemons } from './lib/fixtures.mjs';
 import { pageNow, waitForMark } from './lib/marks.mjs';
+import { seedChatTabs, verifyChatTabs } from './lib/workspace.mjs';
 import { loadPlaywright } from './lib/playwright.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -45,7 +46,7 @@ function parseArgs(argv) {
 
 const args = parseArgs(process.argv.slice(2));
 const idleMs = args.idleSeconds * 1000;
-const fixture = await ensureFixture({ tier: args.tier, seed: args.seed, faults: false, log: console.error });
+const fixture = await ensureFixture({ tier: args.tier, seed: args.seed, faults: args.tier === 'XL', log: console.error });
 const backend = await startBackend({ home: fixture.home });
 const { chromium } = loadPlaywright();
 const browser = await chromium.launch();
@@ -56,6 +57,7 @@ try {
   const ids = (await backend.json('/api/workspaces')).map((w) => w.branchName).filter((id) => id.startsWith('perf-ws-')).sort().slice(0, 5);
   const ws = (n) => ids.at(n % ids.length);
   const context = await browser.newContext({ viewport: { width: 1450, height: 950 } });
+  await seedChatTabs(context, fixture);
   const page = await context.newPage();
   page.on('requestfinished', (request) => {
     if (!request.url().includes('/api/')) return;
@@ -108,6 +110,7 @@ try {
   await phase('startup to a usable overview', async () => {
     await page.goto(`${backend.base}/#/overview`);
     await waitForMark(page, 'cs:overview-usable', { timeout: 120_000 });
+    await verifyChatTabs(page, fixture);
     await sleep(10_000);
   });
   await phase('overview idle', () => sleep(idleMs));

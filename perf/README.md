@@ -13,7 +13,7 @@ packaged desktop app: `npm install --prefix desktop && npm run setup --prefix de
 
 ## Fixtures
 
-`npm run perf:fixture -- --tier S|M|L --out <dir> [--seed N]` writes a
+`npm run perf:fixture -- --tier S|M|L|XL --out <dir> [--seed N]` writes a
 self-contained home directory with a ContextSpace config, Git repositories,
 in-place workspaces with isolated worktrees, a distinct Board checkpoint per
 workspace, and Claude/Codex history.
@@ -23,6 +23,20 @@ workspace, and Claude/Codex history.
 | S | 3 | 1 × 1k files | 10 Codex rollouts, 5 Claude transcripts |
 | M | 31 | 20k / 5k / 1k files | 75 Codex (257 MB, max 29 MB), 5 Claude (15 MB) — the reference laptop on 2026-09-28 |
 | L | 50 × 3 repos | 100k / 20k / 20k / 5k / 1k files | 500 Codex (1.2 GB, five ≥ 50 MB), 200 Claude (200 MB) |
+| XL | 100 sharing two source repositories | 20k and 5k files, 12 isolated worktrees | 8 open chats × 1,000 entries, 500 Codex rollouts and 200 Claude transcripts |
+
+XL exercises workspace and chat scale. L remains the large-repository test.
+The XL fixture includes one missing path within its 100 workspaces. Each Board
+has 12 checkpoints and 111 steps. The built CLI migrates workspaces 002, 004
+and 006 to SQLite, so the timed switches cross both plan stores. The digest
+covers the logical inputs before migration, excluding random database IDs.
+
+The eight saved conversations alternate messages from two synthetic participants
+and the user. No agents run. Each fresh launch restores the tabs before the
+app loads. The startup scenario opens Home explicitly because the default route
+would otherwise return to the last conversation. The harness checks the workspace
+count and the app's requests for the eight tabs. Run `npm run perf -- --tier XL`
+to collect baseline data before adding XL limits to `perf/budgets.json`.
 
 M and L also include a workspace whose repository path does not exist and a
 worktree the app cannot read. The same tier and seed always produce the same

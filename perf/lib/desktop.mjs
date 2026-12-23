@@ -12,6 +12,7 @@ import * as path from 'node:path';
 import { REPO_ROOT } from './backend.mjs';
 import { fixtureEnv } from './env.mjs';
 import { assertFixtureHome } from './fixtures.mjs';
+import { seedChatTabs } from './workspace.mjs';
 import { loadPlaywright } from './playwright.mjs';
 import { findDescendant } from './system.mjs';
 
@@ -41,7 +42,7 @@ export function readDesktopLog(file) {
  * real display, which the report records.
  */
 export async function launchDesktop({ home, packaged = true, headless = true, logDir, executable: executableOverride = null }) {
-  assertFixtureHome(home);
+  const fixture = assertFixtureHome(home);
   const { _electron: electron } = loadPlaywright('desktop');
   await fs.mkdir(logDir, { recursive: true });
   const logFile = path.join(logDir, `desktop-${Date.now()}.log`);
@@ -63,6 +64,7 @@ export async function launchDesktop({ home, packaged = true, headless = true, lo
     ? await electron.launch({ executablePath: executable, args: flags, env })
     : await electron.launch({ args: [...flags, '.'], cwd: DESKTOP_DIR, env });
   const window = await app.firstWindow();
+  await seedChatTabs(window, fixture);
   // Ozone headless can start with a 1 × 1 display, hiding the whole Board.
   if (headless) await window.setViewportSize({ width: 1450, height: 950 });
   await window.waitForURL(/localhost:\d+/, { timeout: 90_000 });
@@ -77,7 +79,7 @@ export async function launchDesktop({ home, packaged = true, headless = true, lo
   };
 
   return {
-    app, window, base, launchedAt, logFile, electronPid, backendPid, json,
+    app, window, base, fixture, launchedAt, logFile, electronPid, backendPid, json,
     counters: (reset = false) => json(`/api/perf/counters${reset ? '?reset=1' : ''}`),
     log: () => readDesktopLog(logFile),
     versions: () => app.evaluate(() => ({ electron: process.versions.electron, chrome: process.versions.chrome, node: process.versions.node })),
