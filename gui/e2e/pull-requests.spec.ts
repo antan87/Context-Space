@@ -547,11 +547,7 @@ test.describe('Azure DevOps pull requests', () => {
     await page.goto('/#/workspaces/alpha/pulls');
     const status = page.getByTestId('pull-request-status');
     const choose = page.getByRole('combobox', { name: 'Pull request' });
-    // Both are read first, so changing between them keeps the same view.
-    await expect(status.getByRole('button', { name: /^Merge #562/ })).toBeVisible();
-    await choose.selectOption({ index: 1 });
-    await expect(status.getByRole('button', { name: /^Merge #563/ })).toBeVisible();
-    await choose.selectOption({ index: 0 });
+    // #563 is not read before it is chosen, so the view of #562 goes away meanwhile.
     await status.getByRole('button', { name: /^Merge #562/ }).click();
     await status.getByRole('button', { name: /^Yes, merge #562/ }).click();
     await expect(status).toContainText('Merging #562');
@@ -562,6 +558,8 @@ test.describe('Azure DevOps pull requests', () => {
     finish();
     await expect(status.getByRole('button', { name: /^Merge #563/ })).toBeVisible();
     await expect(status.getByRole('alert')).toHaveCount(0);
+    await choose.selectOption({ index: 0 });
+    await expect(status.getByRole('alert')).toContainText('did not merge #562');
   });
 
   test('offers no Azure Merge now when its merge rules were not read', async ({ page }) => {

@@ -98,6 +98,9 @@ export function PullRequestsView({
   }, [current, view.data, view.isError, list.isError, onShownPrChange]);
   useEffect(() => () => { onShownPrChange?.(null); }, [onShownPrChange]);
 
+  // Here, above the pull request shown: it stays while another one is chosen and read, so a refusal is not lost.
+  const merge = useMergePullRequest(workspaceId);
+
   // An explicit Read again asks GitHub, past the server's few minutes of cache.
   const refresh = () => readPullRequestsAgain(queryClient, workspaceId);
 
@@ -139,7 +142,7 @@ export function PullRequestsView({
       {list.data.notes.filter(n => n.note.includes('Azure DevOps')).map(n => <p key={n.repo} className="text-xs text-muted-foreground"><b className="font-medium text-foreground">{n.repo}</b> · {n.note}</p>)}
       {view.isPending ? <Loading text={`Reading #${current.number} from ${hostLabel(current.host)}`} />
         : view.isError ? <Problem text={view.error.message} onRetry={() => void view.refetch()} />
-          : <PullRequest workspaceId={workspaceId} pr={view.data} refreshing={view.isFetching} onRefresh={() => { refresh(); void view.refetch(); }} readAt={view.dataUpdatedAt} readAgain={view.refetch} onAsk={onAsk} canMerge={canMerge} onOpenGoToFile={onOpenGoToFile} onShownPrChange={onShownPrChange} jump={jump} prRequest={prRequest} />}
+          : <PullRequest workspaceId={workspaceId} merge={merge} pr={view.data} refreshing={view.isFetching} onRefresh={() => { refresh(); void view.refetch(); }} readAt={view.dataUpdatedAt} readAgain={view.refetch} onAsk={onAsk} canMerge={canMerge} onOpenGoToFile={onOpenGoToFile} onShownPrChange={onShownPrChange} jump={jump} prRequest={prRequest} />}
     </div>
   );
 }
@@ -161,8 +164,9 @@ function Problem({ text, onRetry }: { text: string; onRetry: () => void }) {
   );
 }
 
-function PullRequest({ workspaceId, pr, readAt, refreshing, onRefresh, readAgain, onAsk, canMerge, onOpenGoToFile, onShownPrChange, jump, prRequest }: {
+function PullRequest({ workspaceId, merge, pr, readAt, refreshing, onRefresh, readAgain, onAsk, canMerge, onOpenGoToFile, onShownPrChange, jump, prRequest }: {
   workspaceId: string;
+  merge: ReturnType<typeof useMergePullRequest>;
   pr: PullRequestView;
   /** When the shown `pr` was read. */
   readAt: number;
@@ -294,7 +298,7 @@ function PullRequest({ workspaceId, pr, readAt, refreshing, onRefresh, readAgain
         </p>
       </header>
 
-      <Status workspaceId={workspaceId} pr={pr} counts={counts} open={open} canMerge={canMerge} />
+      <Status merge={merge} pr={pr} counts={counts} open={open} canMerge={canMerge} />
 
       <div role="tablist" aria-label="Pull request" className="flex gap-1 border-b border-border">
         {tabs.map(([id, label]) => (
@@ -317,11 +321,10 @@ function Count({ icon, n, words }: { icon: ReactNode; n: number; words: string }
   return <span className="inline-flex items-center gap-1" title={`${n} ${words}`}>{icon}<span>{n}</span><span className="sr-only"> {words}</span></span>;
 }
 
-function Status({ workspaceId, pr, counts, open, canMerge }: { workspaceId: string; pr: PullRequestView; counts: ReturnType<typeof countChecks>; open: number; canMerge: boolean }) {
+function Status({ merge, pr, counts, open, canMerge }: { merge: ReturnType<typeof useMergePullRequest>; pr: PullRequestView; counts: ReturnType<typeof countChecks>; open: number; canMerge: boolean }) {
   const box = 'flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1 rounded-md bg-muted/60 px-3 py-1 text-sm';
   // Here, not in Merge now: a merge that GitHub made from other commits (or into another branch) says so in its
   // answer, and that must still show once the pull request reads as merged and Merge now is gone.
-  const merge = useMergePullRequest(workspaceId);
   const mergeProblem = mergeStateFor(merge, pr).problem;
   if (pr.state === 'MERGED') {
     return (

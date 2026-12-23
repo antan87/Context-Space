@@ -347,6 +347,9 @@ export class AzureClient {
     // Refused, yet Azure is still working on the pull request (someone else's completion, say): both are said.
     const refusedButRunning = () => new PullRequestViewError(`${(mergeError as Error).message} Azure DevOps is still working on #${number}, so it may merge yet. Look on Azure DevOps.`, 502);
 
+    // Whether the last read still had the merge queued.
+    let queued = false;
+
     try {
       const deadline = this.now() + this.pollTimeoutMs;
       while (true) {
@@ -359,7 +362,7 @@ export class AzureClient {
         }
         const after = await this.get<AzurePr>(endpoint, header, '7.1', Math.min(timeout, left)).catch(() => null);
         if (!after) {
-          if (mergeError && refusedForSure) throw mergeError;
+          if (mergeError && refusedForSure) throw queued ? refusedButRunning() : mergeError;
           if (mergeError) throw unconfirmed();
           throw new PullRequestViewError(`Azure DevOps took the merge of #${number}, but did not answer whether it is merged. Look on Azure DevOps.`, 502);
         }
@@ -368,7 +371,8 @@ export class AzureClient {
           if (outcome.kind === 'merged') return { merged: true };
           if (outcome.kind === 'failed') throw new PullRequestViewError(outcome.reason, 502);
         }
-        if (mergeError && refusedForSure && after.mergeStatus !== 'queued') throw mergeError;
+        queued = after.mergeStatus === 'queued';
+        if (mergeError && refusedForSure && !queued) throw mergeError;
         if (outcome.kind === 'failed') {
           const reason = containsSecret(outcome.reason, header)
             ? `Azure DevOps did not merge #${number}: the merge failed.`
