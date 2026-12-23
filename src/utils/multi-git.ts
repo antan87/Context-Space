@@ -13,6 +13,7 @@ import { execa } from 'execa';
 import type { Feature, SyncStatus } from '../types.js';
 import { detectDefaultBranch } from './git.js';
 import { isInPlace, normalizeFeature, resolveFeatureRepoPath } from './feature.js';
+import { readWorktreeStatus } from './worktree-status.js';
 
 export type { SyncStatus };
 
@@ -280,12 +281,7 @@ export async function getRepoStatus(repoPath: string, options: { readOnly?: bool
   try {
     // readOnly: background checks must not rewrite the index or take
     // index.lock while the user runs git.
-    const args = [...(options.readOnly ? ['--no-optional-locks'] : []), 'status', '--porcelain', '-z', '-uall'];
-    const { stdout } = await execa('git', args, {
-      cwd: repoPath,
-    });
-
-    const files = parsePorcelainZ(stdout);
+    const files = parsePorcelainZ(await readWorktreeStatus(repoPath, options));
     const changedFiles = files.map((f) => f.path);
 
     return {

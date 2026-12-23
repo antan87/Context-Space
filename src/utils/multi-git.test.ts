@@ -372,8 +372,8 @@ describe('commitAndPush secret filtering', () => {
     expect(result.withheldFiles).toEqual(['config/.env', 'config/credentials.json']);
 
     const calls = gitCalls();
-    // Verify git status received -uall flag
-    expect(calls).toContainEqual(['status', '--porcelain', '-z', '-uall']);
+    // Verify git status lists files inside untracked folders one by one
+    expect(calls).toContainEqual(['status', '--porcelain=v1', '-z', '--untracked-files=all']);
     // Verify only safe file config/app.json was staged
     expect(calls).toContainEqual(['add', '--', 'config/app.json']);
     // Verify config/.env and config/credentials.json were NOT staged
