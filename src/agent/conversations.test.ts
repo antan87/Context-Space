@@ -45,6 +45,9 @@ afterEach(async () => {
   await rm(cwd, { force: true, recursive: true });
 });
 
+/** For tests with a real agent process: starting one takes over a second, the usual wait, when the computer is busy. */
+const AGENT_ANSWERS = { timeout: 10_000 };
+
 describe('conversation models and memory', () => {
   const config = (currentValue: string) => [{
     id: 'agent-model', category: 'model', type: 'select', name: 'Model', currentValue,
@@ -132,11 +135,11 @@ describe('conversation models and memory', () => {
     const live = new Conversations((agent) => fakeAgent(agent, ...(agent === 'claude' ? [] : ['--no-modes'])));
     try {
       const liveId = live.start(cwd, 'claude', null);
-      await vi.waitFor(() => expect(live.get(cwd)).toMatchObject({ status: 'ready', modeName: 'Ask before edits' }));
+      await vi.waitFor(() => expect(live.get(cwd)).toMatchObject({ status: 'ready', modeName: 'Ask before edits' }), AGENT_ANSWERS);
       live.send(cwd, liveId, 'Report Auto mode');
-      await vi.waitFor(() => expect(live.get(cwd)).toMatchObject({ status: 'ready', modeName: 'Auto' }));
+      await vi.waitFor(() => expect(live.get(cwd)).toMatchObject({ status: 'ready', modeName: 'Auto' }), AGENT_ANSWERS);
       live.start(cwd, 'codex', liveId);
-      await vi.waitFor(() => expect(live.get(cwd)).toMatchObject({ status: 'ready', modeName: null }));
+      await vi.waitFor(() => expect(live.get(cwd)).toMatchObject({ status: 'ready', modeName: null }), AGENT_ANSWERS);
     } finally {
       await live.dispose();
     }
@@ -166,13 +169,13 @@ describe('conversation permissions', () => {
     const live = new Conversations(() => harness);
     try {
       const liveId = live.start(cwd, 'codex', null);
-      await vi.waitFor(() => expect(live.get(cwd)?.status).toBe('ready'));
+      await vi.waitFor(() => expect(live.get(cwd)?.status).toBe('ready'), AGENT_ANSWERS);
       live.send(cwd, liveId, 'Withdraw permission');
       const findCard = () => live.get(cwd)?.entries.find((entry) => entry.kind === 'permission');
-      await vi.waitFor(() => expect(findCard()?.status).toBe('waiting'));
+      await vi.waitFor(() => expect(findCard()?.status).toBe('waiting'), AGENT_ANSWERS);
       await vi.waitFor(() => expect(live.get(cwd)?.entries).toContainEqual({
         kind: 'agent', text: 'Continuing without permission.',
-      }));
+      }), AGENT_ANSWERS);
       const card = findCard()!;
       expect(live.get(cwd)?.status).toBe('working');
       expect(() => live.answerPermission(cwd, liveId, card.requestId, 'allow'))
