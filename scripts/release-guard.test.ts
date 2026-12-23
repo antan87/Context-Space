@@ -333,6 +333,17 @@ describe('CI workflow wiring', () => {
     expect(step('browser-windows.yml', 'gui-e2e').if).toBe("matrix.shard == '1/6'");
   });
 
+  it('keeps the Mac steps the same as on the other systems', () => {
+    type Step = { name?: string; run?: string; uses?: string };
+    const others = new Map((jobs['build-and-test'].steps as Step[]).map((step) => [step.name, step]));
+    for (const step of readYaml('.github/workflows/mac.yml').jobs['build-and-test'].steps as Step[]) {
+      const other = others.get(step.name);
+      expect(other, step.name).toBeDefined();
+      // The other systems need different options for the browser.
+      if (step.name !== 'Install Playwright Browsers') expect({ run: step.run, uses: step.uses }).toEqual({ run: other!.run, uses: other!.uses });
+    }
+  });
+
   it('names only browser test files that exist in the short Windows list', () => {
     const { scripts } = JSON.parse(readFileSync(path.join(ROOT, 'gui/package.json'), 'utf8'));
     const names = scripts['test:e2e:windows-short'].split(' --')[0].split(' ').slice(2);
@@ -342,7 +353,7 @@ describe('CI workflow wiring', () => {
 
   it('verifies the VSIX on Ubuntu with the single-axis build matrix', () => {
     const job = jobs['build-and-test'];
-    expect(job.strategy.matrix).toEqual({ os: ['ubuntu-latest', 'windows-latest', 'macos-latest'] });
+    expect(job.strategy.matrix).toEqual({ os: ['ubuntu-latest', 'windows-latest'] });
     const steps: { name?: string; if?: string }[] = job.steps;
     const verify = steps.find((step) => step.name === 'Verify VS Code release package');
     expect(verify?.if).toBe("matrix.os == 'ubuntu-latest'");
@@ -350,7 +361,7 @@ describe('CI workflow wiring', () => {
 });
 
 describe('Node runtime baseline', () => {
-  it.each(['ci', 'browser-windows', 'desktop', 'security', 'release', 'nightly-release'])('uses only Node 24 setup steps in %s.yml', (name) => {
+  it.each(['ci', 'browser-windows', 'mac', 'desktop', 'security', 'release', 'nightly-release'])('uses only Node 24 setup steps in %s.yml', (name) => {
     type SetupStep = { uses?: string; with?: { 'node-version'?: string | number } };
     const jobs: Record<string, { steps?: SetupStep[] }> = readYaml(`.github/workflows/${name}.yml`).jobs;
     const setups = Object.values(jobs)

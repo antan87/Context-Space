@@ -11,12 +11,13 @@ on:
     branches: [main]
 
 jobs:
+  # mac.yml does the same on a Mac: a step that can differ there belongs in both.
   build-and-test:
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -109,9 +110,8 @@ jobs:
           npm run build -- --outDir "$GUI_DIST"
           npx playwright test --config playwright.conversation.config.ts --workers=1 --output "${RUNNER_TEMP}/conversation-results"
 
-  # Every browser test, on Linux. browser-windows.yml runs them all on Windows after each merge to main, and a release
-  # needs both. macOS runs unit tests, real PTY smoke, and real terminal E2E in build-and-test, plus packaged Electron PTY
-  # in desktop.yml, to ease hosted macOS runner capacity pressure.
+  # Every browser test, on Linux. browser-windows.yml runs them all on Windows after each merge to main, and mac.yml the
+  # unit tests, the real terminal and the packaged app on a Mac. A release needs all of them.
   gui-e2e:
     runs-on: ${{ matrix.os }}
     strategy:
