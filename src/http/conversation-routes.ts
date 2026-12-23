@@ -7,7 +7,8 @@ import { loadWorkspaceManifest } from '../core/workspace.js';
 import { containedTerminalCwd, dashboardSessionAccess, hasDashboardSession, trustedDashboardRequest } from '../terminal/routes.js';
 import { ConversationError, Conversations, ModelChangeError, type ConversationResume } from '../agent/conversations.js';
 import { ConversationFileError, readConversationFile, saveConversationFile } from '../agent/conversation-files.js';
-import { MAX_CHAT_FILES, MAX_CHAT_FILE_BYTES, type ConversationFile } from '../agent/conversation-types.js';
+import { applyChanges, CHAT_CHANGES, changesBetween } from '../agent/conversation-changes.js';
+import { MAX_CHAT_FILES, MAX_CHAT_FILE_BYTES, type ConversationFile, type ConversationSnapshot } from '../agent/conversation-types.js';
 import { isConversationAgent, type ConversationAgent } from '../agent/acp/catalogue.js';
 import { cacheChatAgents } from '../agent/acp/installation.js';
 import { isValidSessionId } from '../harnesses/session.js';
@@ -89,6 +90,24 @@ export function registerConversationRoutes(
     if (!cwd) return c.json({ error: 'Workspace unavailable.' }, 404);
 
     const initial = conversations.get(cwd);
+    // A page that asks for changes gets the whole chat first and then only what is new in it. Any other reader, such as
+    // a page from before an update, gets the whole chat every time.
+    const changesOnly = c.req.header('Accept')?.includes(CHAT_CHANGES) ?? false;
+    let sent: ConversationSnapshot | null = null;
+    const nextMessage = (now: ConversationSnapshot | null): string | null => {
+      if (!changesOnly) return JSON.stringify(now);
+      // The live chat is edited in place, so what was sent is kept as the page has it: read back from the same text.
+      if (!now || sent?.id !== now.id) {
+        const whole = JSON.stringify(now);
+        sent = JSON.parse(whole) as ConversationSnapshot | null;
+        return whole;
+      }
+      const changes = changesBetween(sent, now);
+      if (!changes.length) return null;
+      const message = JSON.stringify(changes);
+      sent = applyChanges(sent, JSON.parse(message) as typeof changes);
+      return message;
+    };
     return streamSSE(c, async (stream) => {
       let dirty = true;
       let snapshot = initial;
@@ -104,7 +123,8 @@ export function registerConversationRoutes(
         while (!stream.aborted) {
           if (dirty) {
             dirty = false;
-            await stream.writeSSE({ data: JSON.stringify(snapshot) });
+            const data = nextMessage(snapshot);
+            if (data) await stream.writeSSE({ data });
             await stream.sleep(40);
           } else {
             await new Promise<void>((resolve) => {
