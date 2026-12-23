@@ -333,6 +333,13 @@ describe('CI workflow wiring', () => {
     expect(step('browser-windows.yml', 'gui-e2e').if).toBe("matrix.shard == '1/6'");
   });
 
+  it('tests the app with its animations on Windows, because pull requests leave them out', () => {
+    const steps: { run?: string; env?: Record<string, string> }[] = readYaml('.github/workflows/browser-windows.yml').jobs['gui-e2e'].steps;
+    const tests = steps.filter((step) => step.run?.startsWith('npx playwright test'));
+    expect(tests.map((step) => step.env?.E2E_MOTION)).toEqual(['full', 'full']);
+    expect(readFileSync('gui/playwright.config.ts', 'utf8')).toContain("process.env.E2E_MOTION === 'full'");
+  });
+
   it('keeps the Mac steps the same as on the other systems', () => {
     type Step = { name?: string; run?: string; uses?: string };
     const others = new Map((jobs['build-and-test'].steps as Step[]).map((step) => [step.name, step]));

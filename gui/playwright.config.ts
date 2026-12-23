@@ -44,6 +44,12 @@ export default defineConfig({
 
     /* Collect trace when retrying the failed test. See https://playwright.dev/docs/trace-viewer */
     trace: 'on-first-retry',
+
+    /* The app as it looks for someone who asked their computer for less motion: it draws every change at once. Tests
+     * spent a third of their time watching the Board come to rest. E2E_MOTION=full shows the animations; the complete
+     * Windows run after each merge does (browser-windows.yml), and a release needs that run. A test about an animation
+     * asks for it itself: page.emulateMedia({ reducedMotion: 'no-preference' }). */
+    contextOptions: { reducedMotion: process.env.E2E_MOTION === 'full' ? 'no-preference' : 'reduce' },
   },
 
   /* Configure projects for major browsers */
