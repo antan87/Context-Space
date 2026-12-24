@@ -937,6 +937,29 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
       }
       const sandbox = prompt?.includes('more access');
       const mcpTool = profile.mcpToolPrompt && prompt?.includes('use the tool');
+      if (prompt === 'Run the slow tests') {
+        // Each part waits for an answer, so a test sees the command before, between and after its output.
+        const goOn = () => client.request(acp.methods.client.session.requestPermission, {
+          sessionId: activeSession,
+          toolCall: { toolCallId: 'go-on', kind: 'execute', rawInput: { command: 'go on' } },
+          options: [{ kind: 'allow_once', optionId: 'allow', name: 'Allow' }, { kind: 'reject_once', optionId: 'deny', name: 'No' }],
+        });
+        const write = async (from, to) => {
+          for (let i = from; i <= to; i += 1) {
+            await update(client, { sessionUpdate: 'tool_call_update', toolCallId: 'slow-test', _meta: { terminal_output_delta: { terminal_id: 'slow-test', data: `✓ test ${i}\n` } } });
+          }
+        };
+        await update(client, { sessionUpdate: 'tool_call', toolCallId: 'slow-test', kind: 'execute', title: 'npm test', status: 'in_progress', rawInput: { command: 'npm test', description: 'Run the slow tests' } });
+        await goOn();
+        await write(1, 40);
+        await goOn();
+        await write(41, 60);
+        await goOn();
+        await write(61, 80);
+        await update(client, { sessionUpdate: 'tool_call_update', toolCallId: 'slow-test', status: 'completed' });
+        await reply(client, 'All 80 tests pass.');
+        return { stopReason: 'end_turn' };
+      }
       if (prompt === 'Look around') {
         const steps = [
           { toolCallId: 'look-read', kind: 'read', title: 'Read the draft code', locations: [{ path: 'src/chat/draft.ts' }, { path: 'src/chat/store.ts' }] },
@@ -947,6 +970,9 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
         ];
         for (const { status = 'completed', ...step } of steps) {
           await update(client, { sessionUpdate: 'tool_call', ...step, status: 'in_progress' });
+          if (step.toolCallId === 'look-test') {
+            await update(client, { sessionUpdate: 'tool_call_update', toolCallId: step.toolCallId, _meta: { terminal_output_delta: { terminal_id: step.toolCallId, data: '\u001b[31m✗\u001b[39m keeps the draft\nTests  1 failed | 11 passed (12)\n' } } });
+          }
           await update(client, { sessionUpdate: 'tool_call_update', toolCallId: step.toolCallId, status });
         }
         await reply(client, 'The draft is saved in the store. One test fails.');
