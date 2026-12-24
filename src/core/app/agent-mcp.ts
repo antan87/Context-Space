@@ -20,7 +20,7 @@ import * as path from 'node:path';
 import { execa } from 'execa';
 import { parse as parseToml } from 'smol-toml';
 
-import { hasExplicitPathEnv, resolveInstalledAgent } from '../../harnesses/cliAvailability.js';
+import { hasExplicitPathEnv, isInstalledAgent, resolveInstalledAgent } from '../../harnesses/cliAvailability.js';
 import { BRAND_CONFIG, CLI_NAME, ENGINE_NPM_PACKAGE } from '../../utils/constants.js';
 import { lastingLauncherPath } from './lasting-runtime.js';
 import { HARNESSES, type McpHarnessId } from '../../harnesses/registry.js';
@@ -126,7 +126,7 @@ function contextOf(options: AgentMcpOptions): Context {
     platform,
     run: options.run ?? defaultRunner,
     find(target) {
-      if (!options.findBinary && (target.id === 'claude' || target.id === 'codex')) {
+      if (!options.findBinary && isInstalledAgent(target.id)) {
         const { launch, path } = resolveInstalledAgent(target.id, { env, home, platform, augmentPath });
         if (!launch) return null;
         const launchEnv = { ...env, PATH: path, ...(platform === 'win32' ? { Path: path } : {}) };

@@ -3,6 +3,8 @@
  * What this computer has: storage, assistants and their tools, and the state of skills and services.
  */
 
+import type { MCP_HARNESS_IDS } from './harness-ids.js';
+
 /** Describes a single configurable field for an adapter. */
 export interface AdapterConfigField {
   /** Machine-readable key, stored in config.json. */
@@ -31,8 +33,8 @@ export interface StorageAdapterMeta {
   configFields: AdapterConfigField[];
 }
 
-/** The harnesses with `mcp: true` in the registry. TARGETS below has exactly one target for each. */
-export type McpAgentId = 'claude' | 'antigravity' | 'codex' | 'pi';
+/** A harness ContextSpace registers its MCP server with. TARGETS in core/app/agent-mcp.ts has exactly one target for each. */
+export type McpAgentId = typeof MCP_HARNESS_IDS[number];
 
 export type AgentMcpState =
   | { state: 'not-installed' }

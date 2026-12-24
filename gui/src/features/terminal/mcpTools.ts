@@ -1,13 +1,11 @@
 import { harnessName } from '../../components/icons/HarnessIcon.js';
+import { MCP_HARNESS_IDS } from '../../../../src/shared/harness-ids.js';
 import type { AgentMcpResult, AgentMcpStatus, McpAgentId } from '../../types.js';
-
-/** Harnesses with `mcp: true` in `src/harnesses/registry.ts`. */
-export const MCP_AGENT_IDS: readonly McpAgentId[] = ['claude', 'antigravity', 'codex', 'pi'];
 
 /** Maps a terminal tool / target id to its MCP agent id, or null when it does not use ContextSpace's MCP config. */
 export function toMcpAgentId(toolId: string): McpAgentId | null {
   const id = toolId.trim().toLowerCase();
-  return (MCP_AGENT_IDS as readonly string[]).includes(id) ? (id as McpAgentId) : null;
+  return (MCP_HARNESS_IDS as readonly string[]).includes(id) ? (id as McpAgentId) : null;
 }
 
 export function formatAgentList(names: readonly string[]): string {

@@ -10,6 +10,7 @@ import { loadFeatureConfig, loadWorkspaceManifest } from '../core/workspace/work
 import { SUPPORTED_ASSISTANTS } from '../harnesses/terminal-launch.js';
 import { resolveInstalledAgent } from '../harnesses/cliAvailability.js';
 import { SESSION_SOURCES } from '../harnesses/cli-harnesses.js';
+import { harnessDefinition, isHarnessId } from '../harnesses/registry.js';
 import { findSessions, getSessionTranscript, passesOwnershipCheck } from '../core/sessions/session-finder.js';
 import { isResumableSession } from '../core/sessions/session-reader.js';
 import { isClaudeCliUsableForDesktopTransfer } from '../agent/claude-desktop-availability.js';
@@ -17,6 +18,11 @@ import { isValidSessionUuid } from '../harnesses/session.js';
 import { PathAccessError, errorResponse, resolveExactLaunchWorkspace, resolveWorkspacePath } from './request.js';
 
 const DESKTOP_HANDOFF_SCAN_LIMIT = 20;
+
+/** The desktop app that belongs to the tool of a saved session, when it has one. */
+function desktopAppOf(assistant: string) {
+  return isHarnessId(assistant) ? harnessDefinition(assistant).desktopApp : undefined;
+}
 
 /**
  * Claude's documented `/desktop` transfer is narrower than its URI handler:
@@ -121,14 +127,16 @@ export function registerSessionRoutes(app: Hono): void {
 
       const requestedCount = limit ?? 3;
       const candidates = discoveredSessions
-        .filter((session) => session.threadKind !== 'subagent' && (session.assistant === 'codex' || session.assistant === 'claude'))
+        .filter((session) => session.threadKind !== 'subagent' && desktopAppOf(session.assistant))
         .slice(0, DESKTOP_HANDOFF_SCAN_LIMIT);
       const sessions = [];
-      const claudeTransferAvailable = candidates.some((session) => session.assistant === 'claude')
+      // Moving a session to the app by hand works only under Claude's own conditions for it.
+      const transferAvailable = candidates.some((session) => !desktopAppOf(session.assistant)?.opensSessions)
         && canOfferClaudeDesktopTransfer();
       for (const session of candidates) {
-        const desktopHandoff = session.assistant === 'codex' ? { targetId: 'codex-desktop' as const, method: 'direct' as const }
-          : claudeTransferAvailable ? { targetId: 'claude-desktop' as const, method: 'guided' as const } : null;
+        const app = desktopAppOf(session.assistant);
+        const desktopHandoff = app && (app.opensSessions || transferAvailable)
+          ? { targetId: app.targetId, method: app.opensSessions ? 'direct' as const : 'guided' as const } : null;
         if (desktopHandoff && await passesOwnershipCheck(session.assistant, workspacePath, feature.repos, session.id)) {
           sessions.push({ ...session, desktopHandoff });
         }

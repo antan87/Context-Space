@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * Keeps new tangles out: a part of the app may use only the parts that docs/parts.md lists for it, and no new file may join
- * an import loop. What was wrong when the check was added is in scripts/boundaries-known.json, a list that may only shrink.
+ * an import loop. An agent's id ("claude", "codex") may be written only where that agent's own facts live; other code asks the
+ * registry or the catalogue. What was wrong when the check was added is in scripts/boundaries-known.json, a list that may only shrink.
  *
  *   npm run check:boundaries                checks
  *   npm run check:boundaries -- --update    takes what is gone off the list
@@ -15,6 +16,10 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PAGE = 'docs/parts.md';
 const KNOWN = 'scripts/boundaries-known.json';
 const SOURCES = ['src', 'gui/src'];
+const AGENT_IDS = 'src/shared/harness-ids.ts';
+/** Where each agent has its own entry or file. docs/adding-a-harness.md describes them. */
+const AGENT_HOMES = [AGENT_IDS, 'src/harnesses', 'src/agent/acp/harnesses', 'src/agent/acp/catalogue.ts', 'src/agent/antigravity-mcp.ts',
+  'src/core/sessions/readers', 'src/core/app/agent-mcp.ts', 'src/generators', 'gui/src/harnesses'];
 /** Tests may use anything. */
 const isTest = (file) => /\.test\.tsx?$|^src\/test-setup\.ts$|^src\/test-support\//.test(file);
 
@@ -68,6 +73,45 @@ export function importsOf(file, text) {
   };
   visit(ts.createSourceFile(file, text, ts.ScriptTarget.Latest, false, file.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS));
   return found;
+}
+
+/** The agents' ids, read from the file that lists them. */
+export function readAgentIds(text) {
+  const list = /HARNESS_IDS = \[([^\]]*)\]/.exec(text)?.[1] ?? '';
+  const ids = [...list.matchAll(/'([^']+)'/g)].map((match) => match[1]);
+  if (!ids.length) throw new Error(`${AGENT_IDS} lists no agents.`);
+  return ids;
+}
+
+/** How often a file writes an agent's id as a text or a type. Comments, imports and property names do not count. */
+export function agentNamesIn(file, text, ids) {
+  let count = 0;
+  const visit = (node) => {
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return;
+    if (ts.isStringLiteralLike(node) && ids.includes(node.text)) count += 1;
+    ts.forEachChild(node, visit);
+  };
+  visit(ts.createSourceFile(file, text, ts.ScriptTarget.Latest, false, file.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS));
+  return count;
+}
+
+/** Every file outside the agents' own places that writes an agent's id, with how often. */
+export function findAgentNames(files, ids) {
+  const found = {};
+  for (const [file, text] of [...files].sort(([a], [b]) => a.localeCompare(b))) {
+    if (AGENT_HOMES.some((home) => file === home || file.startsWith(`${home}/`))) continue;
+    const count = agentNamesIn(file, text, ids);
+    if (count) found[file] = count;
+  }
+  return found;
+}
+
+/** Files that write an agent's id more often than the list allows, and files that need less than it allows. */
+export function compareNames(found, known) {
+  return {
+    moreNames: Object.keys(found).filter((file) => found[file] > (known[file] ?? 0)),
+    fewerNames: Object.keys(known).filter((file) => (found[file] ?? 0) < known[file]),
+  };
 }
 
 /** Groups of files that import each other in a loop, each sorted by name. */
@@ -140,10 +184,13 @@ function readSources() {
 
 function main() {
   const parts = readParts(fs.readFileSync(path.join(ROOT, PAGE), 'utf8'));
-  const found = inspect(readSources(), parts);
+  const sources = readSources();
+  const found = inspect(sources, parts);
+  const names = findAgentNames(sources, readAgentIds(sources.get(AGENT_IDS) ?? ''));
   const knownFile = path.join(ROOT, KNOWN);
   const known = JSON.parse(fs.readFileSync(knownFile, 'utf8'));
   const { newUses, goneUses, newLoops, goneFromLoops } = compare(found, known);
+  const { moreNames, fewerNames } = compareNames(names, known.agentNames);
   const say = (title, lines) => { if (lines.length) console.error(`${title}\n${lines.map((line) => `  ${line}`).join('\n')}\n`); };
   say(`These files belong to no part. Add their folder to ${PAGE}:`, found.homeless);
   say(`These imports are not allowed. ${PAGE} says which part may use which:`, newUses.map((use) => {
@@ -155,16 +202,18 @@ function main() {
     const joined = loop.filter((file) => !loopOf.has(file));
     return joined.length && joined.length < loop.length ? `${joined.join(', ')} joined a loop of ${loop.length} files` : loop.join(', ');
   }));
-  if (found.homeless.length || newUses.length || newLoops.length) { process.exitCode = 1; return; }
-  if (goneUses.length || goneFromLoops.length) {
+  say('These files name an agent in shared code. Give the agent a field in src/harnesses/registry.ts (or gui/src/harnesses/catalogue.ts) and ask for that:',
+    moreNames.map((file) => `${file}   (${names[file]} times, ${known.agentNames[file] ?? 0} allowed)`));
+  if (found.homeless.length || newUses.length || newLoops.length || moreNames.length) { process.exitCode = 1; return; }
+  if (goneUses.length || goneFromLoops.length || fewerNames.length) {
     if (!process.argv.includes('--update')) {
-      say(`Good news: these are gone. Take them off the list with "npm run check:boundaries -- --update":`, [...goneUses, ...goneFromLoops.map((file) => `${file} (no longer in a loop)`)]);
+      say(`Good news: these are gone. Take them off the list with "npm run check:boundaries -- --update":`, [...goneUses, ...goneFromLoops.map((file) => `${file} (no longer in a loop)`), ...fewerNames.map((file) => `${file} (names agents less often)`)]);
       process.exitCode = 1;
       return;
     }
-    fs.writeFileSync(knownFile, `${JSON.stringify({ about: known.about, uses: found.uses, loops: found.loops }, null, 2)}\n`);
+    fs.writeFileSync(knownFile, `${JSON.stringify({ about: known.about, uses: found.uses, loops: found.loops, agentNames: names }, null, 2)}\n`);
   }
-  console.log(`PASS  No new tangles. Still to untangle: ${found.uses.length} imports, and ${found.loops.flat().length} files in ${found.loops.length} loops.`);
+  console.log(`PASS  No new tangles. Still to untangle: ${found.uses.length} imports, and ${found.loops.flat().length} files in ${found.loops.length} loops, and agent names in ${Object.keys(names).length} shared files.`);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) main();

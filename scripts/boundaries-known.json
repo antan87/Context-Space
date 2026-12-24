@@ -1,5 +1,22 @@
 {
-  "about": "Imports that broke docs/parts.md when the check was added, and files that import each other in a loop. This list may only get shorter: see docs/parts.md.",
+  "about": "Imports that broke docs/parts.md when the check was added, files that import each other in a loop, and shared files that still write an agent's id (some of these are editors, or the word \"cursor\" in another sense), with how often. This list may only get shorter: see docs/parts.md and docs/adding-a-harness.md.",
   "uses": [],
-  "loops": []
+  "loops": [],
+  "agentNames": {
+    "gui/src/components/ui/sidebar.tsx": 2,
+    "gui/src/features/board/cards/cardFixtures.ts": 8,
+    "gui/src/features/changes/adapters/ExternalDiffLauncher.ts": 10,
+    "gui/src/features/workspace-launch/WorkspaceLauncher.tsx": 2,
+    "gui/src/pages/AgentsPage.tsx": 1,
+    "gui/src/pages/workspace/OpenInEditor.tsx": 2,
+    "src/analyzers/detect-existing.ts": 7,
+    "src/core/app/workspace-tools.ts": 3,
+    "src/core/documents/artifact-authors.ts": 4,
+    "src/http/launch-routes.ts": 2,
+    "src/http/session-routes.ts": 1,
+    "src/resources/materializer.ts": 1,
+    "src/types.ts": 4,
+    "src/utils/detect-editors.ts": 2,
+    "src/workrooms/host.ts": 1
+  }
 }

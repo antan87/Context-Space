@@ -5,7 +5,7 @@
 
 import { probeCommand } from '../utils/probe.js';
 import { HARNESSES, HARNESS_IDS, type HarnessDefinition } from './registry.js';
-import { resolveInstalledAgent, withCleanPathEnv } from './cliAvailability.js';
+import { isInstalledAgent, resolveInstalledAgent, withCleanPathEnv } from './cliAvailability.js';
 
 import type { DetectedAI } from '../types.js';
 
@@ -44,7 +44,7 @@ export async function detectAIAssistants(): Promise<DetectedAssistant[]> {
   // Run all probes concurrently.
   return Promise.all(HARNESS_IDS.map(async (name) => {
     const harness: HarnessDefinition = HARNESSES[name];
-    if (name === 'claude' || name === 'codex') {
+    if (isInstalledAgent(name)) {
       const { launch, path } = resolveInstalledAgent(name);
       if (launch && !launch.shell) {
         const { command, args } = launch;

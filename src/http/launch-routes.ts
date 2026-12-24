@@ -23,6 +23,7 @@ import {
   launchWorkspaceTerminal,
   SUPPORTED_ASSISTANTS,
 } from '../harnesses/terminal-launch.js';
+import { DEFAULT_HARNESS, HARNESSES, HARNESS_IDS, harnessDefinition } from '../harnesses/registry.js';
 import { openInEditor } from '../harnesses/open-editor.js';
 import { findSessions, passesOwnershipCheck } from '../core/sessions/session-finder.js';
 import { isValidSessionId, isValidSessionUuid } from '../harnesses/session.js';
@@ -93,15 +94,16 @@ export function registerLaunchRoutes(app: Hono): void {
       }
 
       if (action === 'resume') {
-        if (targetId !== 'codex-desktop') {
+        const owner = HARNESS_IDS.find((id) => harnessDefinition(id).desktopApp?.targetId === targetId);
+        if (!owner || !harnessDefinition(owner).desktopApp?.opensSessions) {
           return c.json({ error: 'This app cannot open an existing coding session.' }, 400);
         }
         if (typeof sessionId !== 'string' || !isValidSessionUuid(sessionId)) {
-          return c.json({ error: 'A valid Codex session id is required.' }, 400);
+          return c.json({ error: `A valid ${HARNESSES[owner].name} session id is required.` }, 400);
         }
-        const ownsSession = await passesOwnershipCheck('codex', workspacePath, feature.repos, sessionId);
+        const ownsSession = await passesOwnershipCheck(owner, workspacePath, feature.repos, sessionId);
         if (!ownsSession) {
-          return c.json({ error: 'Codex session not found in this workspace.' }, 404);
+          return c.json({ error: `${HARNESSES[owner].name} session not found in this workspace.` }, 404);
         }
         await launchWorkspaceTarget(targetId, workspacePath, { kind: 'resume-session', sessionId });
         return c.json({ success: true, targetId, action, sessionId });
@@ -335,7 +337,7 @@ export function registerLaunchRoutes(app: Hono): void {
 
       // Find the session to resume
       let resumeCommand = '';
-      let selectedAssistant = targetAssistant || feature.assistants[0] || 'antigravity';
+      let selectedAssistant = targetAssistant || feature.assistants[0] || DEFAULT_HARNESS;
       let selectedSessionId = targetSessionId;
 
       if (!selectedSessionId) {
@@ -350,7 +352,7 @@ export function registerLaunchRoutes(app: Hono): void {
       if (selectedSessionId) {
         if (SUPPORTED_ASSISTANTS.has(selectedAssistant)) resumeCommand = buildHarnessCliCommand(selectedAssistant, selectedSessionId);
       } else {
-        resumeCommand = buildHarnessContinueCommand(SUPPORTED_ASSISTANTS.has(selectedAssistant) ? selectedAssistant : 'antigravity');
+        resumeCommand = buildHarnessContinueCommand(SUPPORTED_ASSISTANTS.has(selectedAssistant) ? selectedAssistant : DEFAULT_HARNESS);
       }
 
       // Open in editor if command is provided

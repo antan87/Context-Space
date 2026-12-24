@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse, stringify, type TomlTable } from 'smol-toml';
 import type { AIAssistant } from '../../types.js';
+import { HARNESS_IDS, harnessDefinition } from '../../harnesses/registry.js';
 import { BRAND_CONFIG } from '../../utils/constants.js';
 import { customHomeEnv } from '../../utils/brand-config.js';
 import { assertNoLinkedPathComponents, atomicWriteFile } from '../../utils/fs-safety.js';
@@ -178,11 +179,9 @@ export async function generateWorkspaceTools(root: string, assistants: AIAssista
   const env = { ...(runtime.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}), ...customHomeEnv() };
   const server = { command: runtime.command, args: [runtime.entry, 'mcp', 'run', root, '--role', 'interactive'],
     ...(Object.keys(env).length ? { env } : {}) };
-  const configs: Array<[string, string]> = [];
-  if (assistants.includes('claude') || assistants.includes('copilot')) configs.push(['.mcp.json', 'mcpServers']);
-  if (assistants.includes('cursor')) configs.push(['.cursor/mcp.json', 'mcpServers']);
-  if (assistants.includes('copilot')) configs.push(['.vscode/mcp.json', 'servers']);
-  // Antigravity uses a user-level MCP configuration. Do not write its global config on refresh.
+  // Two tools may read the same file. A tool without one here uses a user-level configuration, which a refresh never writes.
+  const configs = new Map(HARNESS_IDS.filter((id) => assistants.includes(id))
+    .flatMap((id) => (harnessDefinition(id).workspaceMcp ?? []).map(({ file, key }) => [file, key] as const)));
   for (const [relative, key] of configs) {
     await assertNoLinkedPathComponents(root, path.join(root, relative));
     let config: Record<string, unknown> = {};

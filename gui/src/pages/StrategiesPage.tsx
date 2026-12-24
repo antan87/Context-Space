@@ -14,6 +14,7 @@ import { cn } from '../lib/utils.js';
 import { useStrategyEditor } from '../features/strategies/useStrategyEditor.js';
 import { useWorkflowTemplates } from '../lib/api/strategies.js';
 import { useAiDetect } from '../lib/api/tools.js';
+import { DEFAULT_HARNESS } from '../../../src/shared/harness-ids.js';
 
 interface StrategiesPageProps {
   showToast: (msg: string, type?: 'success' | 'error' | 'info', dur?: number) => void;
@@ -27,7 +28,7 @@ export function StrategiesPage({ showToast }: StrategiesPageProps) {
 
   const selectedTemplate = workflowTemplates.find((template) => template.id === selectedId);
   const detectedHarnesses = aiAssistants.filter((ai) => ai.detected && ai.command);
-  const assistant = editor.assistant ?? detectedHarnesses[0]?.name ?? 'antigravity';
+  const assistant = editor.assistant ?? detectedHarnesses[0]?.name ?? DEFAULT_HARNESS;
   const selectedHarnessLabel =
     detectedHarnesses.find((ai) => ai.name === assistant)?.displayName ?? 'No Harness Found';
 

@@ -3,6 +3,7 @@ import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
 import chalk from 'chalk';
 import { startMcpServer, type McpServerOptions } from '../mcp/server.js';
+import { harnessDefinition } from '../harnesses/registry.js';
 import { BRAND_NAME, BRAND_CONFIG, CLI_NAME } from '../utils/constants.js';
 import { registerAgentMcp, unboundMcpServer, type AgentMcpResult } from '../core/app/agent-mcp.js';
 import { toErrorMessage, getErrorCode } from '../utils/errors.js';
@@ -137,8 +138,10 @@ export function windowsVerificationHint(agents: AgentMcpResult[], platform: Node
   const added = agents.filter((agent) => agent.outcome.result === 'added');
   if (added.length === 0) return [];
   const listing = added
-    .filter((agent) => agent.id === 'claude' || agent.id === 'codex')
-    .map((agent) => `\`${agent.id} mcp list\``);
+    .flatMap(({ id }) => {
+      const { binary, mcpListArgs } = harnessDefinition(id);
+      return mcpListArgs ? [`\`${[binary, ...mcpListArgs].join(' ')}\``] : [];
+    });
   return [
     'On Windows the server starts through `cmd /c npx`. To confirm it connected:',
     `  1. Restart the agent${listing.length ? `, then run ${listing.join(' or ')} to see it listed` : ''}.`,

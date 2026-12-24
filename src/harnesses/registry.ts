@@ -11,10 +11,11 @@
  */
 
 import { PRIMARY_CURSOR_RULE_FILE } from '../utils/constants.js';
+import type { AISession } from '../types.js';
 import type { HarnessSummary, WorkspaceSkillFolder } from '../shared/setup.js';
-import { HARNESS_IDS, isHarnessId, type HarnessId } from '../shared/harness-ids.js';
+import { DEFAULT_HARNESS, HARNESS_IDS, isHarnessId, type HarnessId } from '../shared/harness-ids.js';
 export type { HarnessSummary, WorkspaceSkillFolder } from '../shared/setup.js';
-export { HARNESS_IDS, isHarnessId, type HarnessId };
+export { DEFAULT_HARNESS, HARNESS_IDS, isHarnessId, type HarnessId };
 
 export interface HarnessDefinition {
   /** Name shown wherever the tool is named: "Built into Claude Code", terminal messages. */
@@ -51,7 +52,25 @@ export interface HarnessDefinition {
   mcp: boolean;
   /** Whether workspaces created without an explicit choice (the MCP create tool) include this tool. */
   defaultForNewWorkspaces: boolean;
+  /** Other names people and tools write for it, in lower case. Who wrote a document is read with these. */
+  aliases: readonly string[];
+  /** Folders in the home directory the tool keeps its own files in. Used to count what the app reads there. */
+  homeFolders: readonly string[];
+  /** JSON files inside a workspace the tool reads MCP servers from, and the key they are under. */
+  workspaceMcp?: readonly { file: string; key: 'mcpServers' | 'servers' }[];
+  /** The variable the tool sets for the commands it runs, so that `ctxspace` knows who called it. */
+  callerVariable?: string;
+  /** Arguments that answer one prompt and end. `input` goes to standard input. Without it the prompt is the only argument. */
+  answerOnce?: (prompt: string) => { args: string[]; input?: string };
+  /** Arguments that list the tool's MCP servers. */
+  mcpListArgs?: readonly string[];
+  /** The command that brings the tool up to date, and the npm package that tells its newest version. */
+  update?: { name: string; command: string; args: readonly string[]; npmPackage?: string };
+  /** The tool's own desktop app, and whether it can open a saved session by itself or the user has to move it there. */
+  desktopApp?: { targetId: DesktopTargetId; opensSessions: boolean };
 }
+
+export type DesktopTargetId = NonNullable<AISession['desktopHandoff']>['targetId'];
 
 export const HARNESSES = {
   claude: {
@@ -71,6 +90,14 @@ export const HARNESSES = {
     instructions: { outputFile: 'CLAUDE.md' },
     mcp: true,
     defaultForNewWorkspaces: true,
+    aliases: ['claude code', 'claude-code', 'anthropic claude'],
+    homeFolders: ['.claude'],
+    workspaceMcp: [{ file: '.mcp.json', key: 'mcpServers' }],
+    callerVariable: 'CLAUDECODE',
+    answerOnce: (prompt: string) => ({ args: ['-p', prompt] }),
+    mcpListArgs: ['mcp', 'list'],
+    update: { name: 'Claude Code CLI', command: 'npm', args: ['install', '-g', '@anthropic-ai/claude-code'], npmPackage: '@anthropic-ai/claude-code' },
+    desktopApp: { targetId: 'claude-desktop', opensSessions: false },
   },
   antigravity: {
     name: 'Antigravity (agy)',
@@ -93,6 +120,10 @@ export const HARNESSES = {
     instructions: null,
     mcp: true,
     defaultForNewWorkspaces: true,
+    // It reads MCP servers from the user's own configuration only, which a workspace never writes.
+    aliases: ['agy'],
+    homeFolders: ['.gemini', '.antigravity'],
+    update: { name: 'Antigravity CLI', command: 'agy', args: ['update'] },
   },
   codex: {
     name: 'Codex',
@@ -110,6 +141,12 @@ export const HARNESSES = {
     instructions: null,
     mcp: true,
     defaultForNewWorkspaces: true,
+    aliases: ['openai codex', 'codex cli', 'codex-cli'],
+    homeFolders: ['.codex'],
+    // Captured output cannot host the interactive screen. `codex exec` is the supported way without one and uses the same sign-in.
+    answerOnce: (prompt: string) => ({ args: ['exec', '--color', 'never', '-'], input: prompt }),
+    mcpListArgs: ['mcp', 'list'],
+    desktopApp: { targetId: 'codex-desktop', opensSessions: true },
   },
   copilot: {
     name: 'GitHub Copilot',
@@ -123,6 +160,9 @@ export const HARNESSES = {
     instructions: { outputFile: '.github/copilot-instructions.md' },
     mcp: false,
     defaultForNewWorkspaces: false,
+    aliases: ['github copilot', 'copilot cli'],
+    homeFolders: ['.copilot'],
+    workspaceMcp: [{ file: '.mcp.json', key: 'mcpServers' }, { file: '.vscode/mcp.json', key: 'servers' }],
   },
   cursor: {
     name: 'Cursor Agent',
@@ -139,6 +179,9 @@ export const HARNESSES = {
     instructions: { outputFile: PRIMARY_CURSOR_RULE_FILE },
     mcp: false,
     defaultForNewWorkspaces: false,
+    aliases: [],
+    homeFolders: [],
+    workspaceMcp: [{ file: '.cursor/mcp.json', key: 'mcpServers' }],
   },
   pi: {
     name: 'Pi',
@@ -156,11 +199,25 @@ export const HARNESSES = {
     instructions: null,
     mcp: true,
     defaultForNewWorkspaces: false,
+    aliases: [],
+    homeFolders: [],
   },
 } as const satisfies Record<HarnessId, HarnessDefinition>;
 
 type Registry = Readonly<Record<string, HarnessDefinition>>;
 
+/** One entry with its optional fields, for code that asks what a harness has instead of which one it is. */
+export function harnessDefinition(id: HarnessId): HarnessDefinition {
+  return HARNESSES[id];
+}
+
+/** The harness whose tool runs this command, told by the variable it sets, or undefined. */
+export function callingHarness(env: NodeJS.ProcessEnv): HarnessId | undefined {
+  return HARNESS_IDS.find((id) => {
+    const variable = harnessDefinition(id).callerVariable;
+    return Boolean(variable && env[variable]);
+  });
+}
 
 /** How a tool starts an interactive session with a first message, or null when it cannot. */
 export function harnessPromptArgs(id: HarnessId, text: string): string[] | null {

@@ -13,6 +13,7 @@ import * as path from 'node:path';
 import { execa } from 'execa';
 import { CORE_SCHEMA, load as yamlLoad } from 'js-yaml';
 import { z } from 'zod';
+import { HARNESSES, HARNESS_IDS } from '../../harnesses/registry.js';
 import { assertFileHandleMatchesPath, assertNoLinkedPathComponents, atomicWriteFile, readFileHandleAtMost } from '../../utils/fs-safety.js';
 import { getClaudeProjectFolderName } from '../sessions/readers/claude.js';
 import { parsePorcelainZ } from '../../utils/multi-git.js';
@@ -49,28 +50,14 @@ const CANONICAL_ACTORS = new Map<string, string>([
   ['me', 'user'],
   ['human', 'user'],
   ['owner', 'user'],
-  ['claude', 'claude'],
-  ['claude code', 'claude'],
-  ['claude-code', 'claude'],
-  ['anthropic claude', 'claude'],
-  ['codex', 'codex'],
-  ['openai codex', 'codex'],
-  ['codex cli', 'codex'],
-  ['codex-cli', 'codex'],
+  ...HARNESS_IDS.flatMap((id) => [id, ...HARNESSES[id].aliases].map((name): [string, string] => [name, id])),
   ['contextspace', 'contextspace'],
   ['context space', 'contextspace'],
   ['nexusflow', 'contextspace'],
-  ['antigravity', 'antigravity'],
-  ['agy', 'antigravity'],
-  ['copilot', 'copilot'],
-  ['github copilot', 'copilot'],
-  ['copilot cli', 'copilot'],
-  ['cursor', 'cursor'],
   ['gemini', 'gemini'],
   ['gemini cli', 'gemini'],
   ['gemini-cli', 'gemini'],
   ['opencode', 'opencode'],
-  ['pi', 'pi'],
   ['aider', 'aider'],
   ['cline', 'cline'],
   ['windsurf', 'windsurf'],
@@ -81,20 +68,7 @@ const CANONICAL_ACTORS = new Map<string, string>([
 ]);
 
 /** Explicit allowlist of assistant harness ids MCP callers may claim (never `'user'` or arbitrary human names). */
-const MCP_ALLOWED_ACTORS = new Set([
-  'claude',
-  'codex',
-  'antigravity',
-  'copilot',
-  'cursor',
-  'gemini',
-  'opencode',
-  'pi',
-  'aider',
-  'cline',
-  'windsurf',
-  'agent',
-]);
+const MCP_ALLOWED_ACTORS = new Set<string>([...HARNESS_IDS, 'gemini', 'opencode', 'aider', 'cline', 'windsurf', 'agent']);
 
 /**
  * Normalizes an author value into a safe, bounded string (<= 40 chars).
