@@ -82,7 +82,7 @@ const PAGE = /\.html?$/i;
 const MARKDOWN = /\.(?:md|markdown)$/i;
 /** Fenced and inline code: a picture written there is shown as code. */
 const CODE = /^ {0,3}(`{3,}|~{3,})[\s\S]*?(?:^ {0,3}\1|$(?![\s\S]))|(`+)(?!`)[^\n]*?[^`\n]\2(?!`)/gm;
-const LINKED = /(!?)\[[^\]]*\]\((?:<([^<>\n]+)>|([^)>\s]+))/g;
+const LINKED = /(!?)\[[^\]]*\]\((?:<([^<>\n]+)>|((?:[^()<>\s]|\([^()\s]*\))+))/g;
 const SHOWN = /\.(?:png|jpe?g|gif|webp|svg|html?|pdf|csv|docx|xlsx|pptx)$/i;
 
 export interface MadeFile {
@@ -112,7 +112,7 @@ export function madeFiles(entries: readonly ConversationEntry[], workspaceRoot: 
     return rest.length > 0 && repoNames.has(first) ? first : undefined;
   };
   const isShown = (path: string) => SHOWN.test(path)
-    || (MARKDOWN.test(path) && !repoOf(path) && !path.startsWith('.') && !isAiArtifact(path));
+    || (MARKDOWN.test(path) && !repoOf(path) && !/(?:^|\/)\./.test(path) && !isAiArtifact(path));
   const byEntry = new Map<number, MadeFile[]>();
   const newestPage = new Map<string, MadeFile>();
   let turn = new Map<string, { entry: number; named?: true }>();
@@ -138,7 +138,11 @@ export function madeFiles(entries: readonly ConversationEntry[], workspaceRoot: 
         const target = classifyMarkdownLink((bracketed ?? plain)!, { workspaceRoot });
         if (target.kind !== 'workspace-file') continue;
         if (shows) embedded.add(target.path);
-        else if ((PICTURE.test(target.path) || PAGE.test(target.path)) && !turn.has(target.path)) turn.set(target.path, { entry: index, named: true });
+        else if (PICTURE.test(target.path) || PAGE.test(target.path)) {
+          // The newest reply that links to it, unless this turn wrote it.
+          const known = turn.get(target.path);
+          if (!known || known.named) turn.set(target.path, { entry: index, named: true });
+        }
       }
     }
     if (entry.kind !== 'activity' || entry.status !== 'completed') return;

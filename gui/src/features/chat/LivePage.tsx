@@ -18,6 +18,9 @@ export function lockedFrame(url: string): string {
     + `<iframe sandbox="allow-scripts" referrerpolicy="no-referrer" tabindex="-1" src="${safe(url)}"></iframe>`;
 }
 
+/** The server keeps a link for 24 hours. */
+const LINK_AGE = 23 * 60 * 60_000;
+
 /** The server's answer about this file, as opposed to a request that did not get through. */
 const isRefused = (error: unknown) => error instanceof ApiError && (error.status === 400 || error.status === 404);
 
@@ -39,13 +42,13 @@ export function LivePage({ workspaceId, file, onOpen, onRefused }: {
     return () => observer.disconnect();
   }, []);
   const link = useQuery({
-    queryKey: ['chat-page-link', workspaceId, path],
+    queryKey: ['chat-page-link', workspaceId, path, file.entry],
     queryFn: ({ signal }) => requestDocumentViewLink(workspaceId, repo ? path.slice(repo.length + 1) : path, signal, repo, true),
     enabled: near,
     // After these tries, the next time the card comes on screen asks again.
     retry: (failures, error) => failures < 3 && !isRefused(error),
-    // The server keeps a link for 24 hours.
-    staleTime: 23 * 60 * 60_000,
+    staleTime: LINK_AGE,
+    refetchInterval: LINK_AGE,
     gcTime: 60_000,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,

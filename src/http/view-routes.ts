@@ -261,7 +261,8 @@ export function registerViewRoutes(
   const bounded = bodyLimit({ maxSize: 16_000 });
   const viewLinkBodySchema = z
     .object({
-      name: z.string().trim().min(1).max(1024),
+      // As it is: a file name can begin or end with a space, and without it another file could open.
+      name: z.string().min(1).max(1024),
       repo: z.string().optional(),
       locked: z.boolean().optional(),
     })

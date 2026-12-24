@@ -38,7 +38,7 @@ it('keeps the card of a picture the reply only writes as code', () => {
 });
 
 it('shows a document written for the person, and not Markdown in a repository or for the AI', () => {
-  const entries = [step('a', ['/ws/explain/sign-in.md', '/ws/app/README.md', '/ws/app/design/page.html', '/ws/AGENTS.md', '/ws/PLAN.md', '/ws/.claude/skills/x/SKILL.md'])];
+  const entries = [step('a', ['/ws/explain/sign-in.md', '/ws/docs/.draft.md', '/ws/app/README.md', '/ws/app/design/page.html', '/ws/AGENTS.md', '/ws/PLAN.md', '/ws/.claude/skills/x/SKILL.md'])];
   expect(madeFiles(entries, '/ws', ['/home/me/code/app']).get(0)).toEqual([
     { path: 'explain/sign-in.md', name: 'sign-in.md', kind: 'document', entry: 0 },
     { path: 'app/design/page.html', name: 'page.html', kind: 'page', repo: 'app', entry: 0, live: true },
@@ -58,13 +58,14 @@ it('shows a picture or page the reply links to, under the reply', () => {
 
 it('gives a page that replies only link to one card, at the newest of them', () => {
   const link: ConversationEntry = { kind: 'agent', text: 'See [the report](report.html).' };
+  expect([...madeFiles([user, link, step('a', [], 'execute'), link], '/ws').keys()]).toEqual([3]);
   expect([...madeFiles([user, link, user, link], '/ws')]).toEqual([
     [3, [{ path: 'report.html', name: 'report.html', kind: 'page', entry: 3, live: true, named: true }]],
   ]);
 });
 
 it('reads every way a reply writes the address of a file', () => {
-  for (const [address, path] of [['<report (1).html>', 'report (1).html'], ['<report.html>', 'report.html'], ['my%20report.html', 'my report.html']]) {
+  for (const [address, path] of [['<report (1).html>', 'report (1).html'], ['<report.html>', 'report.html'], ['my%20report.html', 'my report.html'], ['report(1).html', 'report(1).html']]) {
     expect(madeFiles([{ kind: 'agent', text: `See [the report](${address}).` }], '/ws').get(0)?.[0]?.path).toBe(path);
   }
 });

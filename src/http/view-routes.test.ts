@@ -58,6 +58,16 @@ describe('view-routes', () => {
     expect(new Set((await policies()).served)).toEqual(new Set(['sandbox allow-scripts allow-forms allow-modals allow-popups']));
   });
 
+  it('opens the file of exactly that name', async () => {
+    await fs.writeFile(path.join(tmpDir, 'page.html'), 'without a space');
+    const ask = async (name: string) => (await app.request('/api/workspace/test-ws/documents/view-link', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }),
+    })).status;
+    expect(await ask('page.html')).toBe(200);
+    expect(await ask(' page.html')).toBe(404);
+    expect(await ask(' ')).toBe(400);
+  });
+
   it('does not run a page of a repository elsewhere for a workspace folder of the same name', async () => {
     const elsewhere = await fs.mkdtemp(path.join(os.tmpdir(), 'view-routes-repo-'));
     const repo = path.join(elsewhere, 'app');
