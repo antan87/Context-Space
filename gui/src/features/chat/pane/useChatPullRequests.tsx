@@ -30,6 +30,7 @@ export function useChatPullRequests(workspaceId: string, active: boolean, archiv
     return <>{[...named].map(([url, link]) => <ChatPullRequestCard key={url} workspaceId={workspaceId} link={link} canMerge={!archived} onShow={show} />)}</>;
   }, [all, workspaceId, archived, show]);
   return {
+    all,
     /** The one the person may want to ask about. */
     openOne: useMemo(() => (archived ? null : all.find(({ state }) => state === 'OPEN') ?? null), [archived, all]),
     show, cardsFor,
