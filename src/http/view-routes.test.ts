@@ -9,6 +9,7 @@ import {
   registerViewRoutes,
   ESCAPE_MESSAGE,
   FIT_SCRIPT,
+  LOCKED_POLICY,
   createHtmlRelayStream,
   formatContentDisposition,
 } from './view-routes.js';
@@ -29,6 +30,27 @@ describe('view-routes', () => {
 
   afterEach(async () => {
     await fs.rm(tmpDir, { recursive: true, force: true });
+  });
+
+  it('serves everything under a locked link locked down, and other links as before', async () => {
+    await fs.writeFile(path.join(tmpDir, 'page.html'), '<h1>Page</h1>');
+    await fs.writeFile(path.join(tmpDir, 'other.html'), '<h1>Other</h1>');
+    const policies = async (locked?: boolean) => {
+      const link = await app.request('/api/workspace/test-ws/documents/view-link', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'page.html', locked }),
+      });
+      const { url } = await link.json() as { url: string };
+      const other = url.replace('page.html', 'other.html');
+      return Promise.all([url, other, `${other}?frame=1`].map(async (address) => {
+        const answer = await app.request(address);
+        expect(answer.status).toBe(200);
+        return answer.headers.get('content-security-policy');
+      }));
+    };
+    // A page can take its own frame to another file, so the lock belongs to the link and not to one address.
+    expect(new Set(await policies(true))).toEqual(new Set([LOCKED_POLICY]));
+    expect(LOCKED_POLICY).toContain("connect-src 'none'");
+    expect(new Set(await policies())).toEqual(new Set(['sandbox allow-scripts allow-forms allow-modals allow-popups']));
   });
 
   describe('1. 50 MB HTML file streams with flat memory', () => {

@@ -204,6 +204,24 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
         await reply(client, 'See [the report](report.html).\n\n![Notes](notes.png)\n\n![Gone](gone.png)\n\n![Tracker](https://example.com/t.png)');
         return { stopReason: 'end_turn' };
       }
+      if (prompt === 'Write pages that try to leave') {
+        writeFileSync('curious.html', `<h1>Curious page</h1><ul></ul><script>
+          const say = (text) => { document.querySelector('ul').innerHTML += '<li>' + text + '</li>'; };
+          fetch('report.html').then(() => say('read a file'), () => say('no file'));
+          fetch('https://outside.example/send').then(() => say('sent'), () => say('not sent'));
+          const picture = new Image(); picture.onload = () => say('picture came'); picture.onerror = () => say('no picture');
+          picture.src = 'https://outside.example/picture.png';
+          try { say('app: ' + top.document.title); } catch { say('no app'); }
+          say(window.open('https://outside.example/window') ? 'window' : 'no window');
+        </script>`);
+        writeFileSync('leaving.html', '<h1>Leaving page</h1><script>location.href = "https://outside.example/leave";</script>');
+        await update(client, {
+          sessionUpdate: 'tool_call', toolCallId: 'leave', title: 'Write two pages', kind: 'edit', status: 'completed',
+          locations: [{ path: resolve('curious.html') }, { path: resolve('leaving.html') }],
+        });
+        await reply(client, 'Two pages are ready.');
+        return { stopReason: 'end_turn' };
+      }
       if (prompt === 'Send a picture') {
         const picture = { type: 'image', mimeType: 'image/png', data: PICTURE };
         await reply(client, 'Here it is:');

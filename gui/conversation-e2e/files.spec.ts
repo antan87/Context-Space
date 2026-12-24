@@ -120,7 +120,37 @@ test('pictures and files from the agent show in the chat and open beside it', as
   await expect(conversation(page).getByText('[image: Gone]')).toBeVisible();
   await expect(conversation(page).getByText('[image: Tracker]')).toBeVisible();
   await expect(conversation(page).getByRole('button', { name: 'Open build.ts' })).toHaveCount(0);
-  await conversation(page).getByRole('button', { name: 'Open report.html' }).click();
+  const live = conversation(page).locator('[data-live-page]').last().frameLocator('iframe').frameLocator('iframe');
+  await expect(live.getByRole('heading', { name: 'Quarterly report' })).toBeVisible();
+  await conversation(page).getByRole('button', { name: 'Open report.html' }).last().click();
   await expect(page.getByTitle('Preview of report.html')).toBeVisible();
   await expect(conversation(page).getByRole('link', { name: 'the report' })).toBeVisible();
+});
+
+test('a page an agent made runs in the chat, and nothing gets out of it', async ({ page, context }) => {
+  const outside: string[] = [];
+  await context.route('https://outside.example/**', (request) => {
+    outside.push(request.request().url());
+    return request.fulfill({ body: 'outside', headers: { 'Access-Control-Allow-Origin': '*' } });
+  });
+  await message(page).fill('Write pages that try to leave');
+  await sendButton(page).click();
+  await expect(conversation(page).getByText('Two pages are ready.')).toBeVisible();
+
+  const card = (name: string) => conversation(page).getByRole('button', { name: `Open ${name}` }).last();
+  const curious = card('curious.html').frameLocator('iframe').frameLocator('iframe');
+  for (const tried of ['no file', 'not sent', 'no picture', 'no app', 'no window']) {
+    await expect(curious.getByText(tried, { exact: true })).toBeVisible();
+  }
+  await expect(curious.getByRole('listitem')).toHaveCount(5);
+
+  // The page took its own frame away, and the frame around it did not let it arrive anywhere.
+  await expect(card('leaving.html').locator('iframe')).toBeVisible();
+  await expect.poll(() => page.frames().map((frame) => frame.url()).filter((url) => url.includes('leaving.html') || url.includes('outside'))).toEqual([]);
+  expect(outside).toEqual([]);
+  expect(context.pages()).toHaveLength(1);
+
+  await page.setViewportSize({ width: 960, height: 700 });
+  await expect(curious.getByRole('heading', { name: 'Curious page' })).toBeVisible();
+  if (process.env.CONVERSATION_TEST_SCRATCH) await page.screenshot({ path: `${process.env.CONVERSATION_TEST_SCRATCH}/live-pages-960.png` });
 });

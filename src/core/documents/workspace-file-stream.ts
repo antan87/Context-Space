@@ -65,6 +65,8 @@ export interface ViewTokenEntry {
   workspaceRoot: string;
   scopeFolder: string;
   excludedFolders: string[];
+  /** For a page that runs before anyone chose to open it: it cannot send or load anything beyond its own files. */
+  locked?: boolean;
   createdAt: number;
 }
 
@@ -141,6 +143,8 @@ export interface IssueWorkspaceViewLinkOptions {
   /** Trusted serving root resolved from workspace configuration; never a caller-supplied path. */
   documentRoot?: string;
   name: string;
+  /** Everything under this link is served locked down, whatever page it goes to. */
+  locked?: boolean;
   store?: ViewTokenStore;
 }
 
@@ -220,6 +224,7 @@ export async function issueWorkspaceViewLink(options: IssueWorkspaceViewLinkOpti
     workspaceRoot: resolvedRoot,
     scopeFolder,
     excludedFolders,
+    ...(options.locked ? { locked: true } : {}),
   });
 
   const url = `/view/${token}/${segments.map(encodeURIComponent).join('/')}`;

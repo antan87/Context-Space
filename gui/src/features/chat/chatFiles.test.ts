@@ -9,14 +9,15 @@ const user: ConversationEntry = { kind: 'user', text: 'Next' };
 it('shows pages and pictures once, under the last step of the turn that wrote them', () => {
   const entries = [
     user,
-    step('a', ['/ws/report.html', '/ws/src/app.ts', '/ws/README.md']),
+    step('a', ['/ws/report.html', '/ws/src/app.ts', '/ws/AGENTS.md']),
     step('b', ['/ws/out/chart.PNG', '/ws/report.html']),
     user,
     step('c', ['report.html']),
   ];
   expect([...madeFiles(entries, '/ws')]).toEqual([
-    [2, [{ path: 'report.html', name: 'report.html', picture: false }, { path: 'out/chart.PNG', name: 'chart.PNG', picture: true }]],
-    [4, [{ path: 'report.html', name: 'report.html', picture: false }]],
+    [2, [{ path: 'report.html', name: 'report.html', kind: 'page', entry: 2 }, { path: 'out/chart.PNG', name: 'chart.PNG', kind: 'picture', entry: 2 }]],
+    // The file holds only its newest version, so only the newest card runs it.
+    [4, [{ path: 'report.html', name: 'report.html', kind: 'page', entry: 4, live: true }]],
   ]);
 });
 
@@ -34,6 +35,25 @@ it('keeps the card of a picture the reply only writes as code', () => {
   }
   const shown = '```\ncode\n```\n\nUse `code`: ![Chart](chart.png) and `more`';
   expect(madeFiles([step('a', ['/ws/chart.png']), { kind: 'agent', text: shown }], '/ws').size).toBe(0);
+});
+
+it('shows a document written for the person, and not Markdown in a repository or for the AI', () => {
+  const entries = [step('a', ['/ws/explain/sign-in.md', '/ws/app/README.md', '/ws/app/design/page.html', '/ws/AGENTS.md', '/ws/PLAN.md', '/ws/.claude/skills/x/SKILL.md'])];
+  expect(madeFiles(entries, '/ws', ['/home/me/code/app']).get(0)).toEqual([
+    { path: 'explain/sign-in.md', name: 'sign-in.md', kind: 'document', entry: 0 },
+    { path: 'app/design/page.html', name: 'page.html', kind: 'page', repo: 'app', entry: 0, live: true },
+  ]);
+});
+
+it('shows a picture or page the reply links to, under the reply', () => {
+  const entries: ConversationEntry[] = [
+    step('a', ['/ws/report.html']),
+    { kind: 'agent', text: 'See [the shot](shots/after.png), [the report](report.html), [the code](src/app.ts), [a site](https://example.com/a.png) and `[no](no.png)`.' },
+  ];
+  expect([...madeFiles(entries, '/ws')]).toEqual([
+    [0, [{ path: 'report.html', name: 'report.html', kind: 'page', entry: 0, live: true }]],
+    [1, [{ path: 'shots/after.png', name: 'after.png', kind: 'picture', entry: 1, named: true }]],
+  ]);
 });
 
 it('leaves out files that were read, failed, deleted again or are outside the workspace', () => {

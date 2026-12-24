@@ -31,6 +31,15 @@ export const ESCAPE_MESSAGE = 'contextspace:escape';
 export const FIT_SCRIPT = `(function(){var frame=0,seen=new WeakSet(),watcher=window.ResizeObserver?new ResizeObserver(later):null;function watch(el){if(watcher&&!seen.has(el)){seen.add(el);watcher.observe(el)}}function fit(){var body=document.body,root=document.documentElement;if(!body)return;watch(root);watch(body);for(var i=0;i<body.children.length&&i<40;i++)watch(body.children[i]);body.style.zoom='';var room=root.clientWidth,wide=Math.max(root.scrollWidth,body.scrollWidth);if(room>0&&wide>room+1)body.style.zoom=String(Math.max(0.5,room/wide))}function later(){cancelAnimationFrame(frame);frame=requestAnimationFrame(fit)}addEventListener('resize',later);addEventListener('load',later,true);document.addEventListener('DOMContentLoaded',later);if(document.fonts&&document.fonts.ready)document.fonts.ready.then(later);[150,600,1800].forEach(function(ms){setTimeout(later,ms)});addEventListener('keydown',function(event){if(event.key==='Escape'&&!event.defaultPrevented)parent.postMessage('${ESCAPE_MESSAGE}','*')})})()`;
 
 /**
+ * For a page that runs in the chat as soon as an agent wrote it. It may use its own files, and nothing on the internet: no
+ * request leaves it, and it opens no window. The app's frame around it keeps it from going to another address (PageFrame).
+ */
+export const LOCKED_POLICY = [
+  'sandbox allow-scripts', "default-src 'none'", "script-src 'self' 'unsafe-inline' 'unsafe-eval'", "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:", "font-src 'self' data:", "media-src 'self' data: blob:", "connect-src 'none'", "form-action 'none'", "base-uri 'none'",
+].join('; ');
+
+/**
  * Finds the byte offset where FIT_SCRIPT should be injected.
  * Preferring, in order:
  * 1. end of `<head ...>` tag
@@ -246,6 +255,7 @@ export function registerViewRoutes(
     .object({
       name: z.string().trim().min(1).max(1024),
       repo: z.string().optional(),
+      locked: z.boolean().optional(),
     })
     .strict();
 
@@ -282,6 +292,7 @@ export function registerViewRoutes(
         workspaceRoot: root,
         documentRoot: await resolveDocumentRoot(root, parsedBody.repo),
         name: parsedBody.name,
+        locked: parsedBody.locked,
         store,
       });
       return c.json(result, 200);
@@ -352,7 +363,7 @@ export function registerViewRoutes(
       const etag = computeFileEtag(opened.size, opened.mtimeNs);
       const isHtml = mime.startsWith('text/html');
       const commonHeaders: Record<string, string> = {
-        'Content-Security-Policy': 'sandbox allow-scripts allow-forms allow-modals allow-popups',
+        'Content-Security-Policy': entry.locked ? LOCKED_POLICY : 'sandbox allow-scripts allow-forms allow-modals allow-popups',
         'X-Content-Type-Options': 'nosniff',
         'Referrer-Policy': 'no-referrer',
         'Cache-Control': 'no-cache',

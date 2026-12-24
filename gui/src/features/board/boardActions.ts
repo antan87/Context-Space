@@ -154,12 +154,13 @@ export async function requestDocumentViewLink(
   name: string,
   signal?: AbortSignal,
   repo?: string,
+  locked?: boolean,
 ): Promise<DocumentViewLinkResult> {
   return apiFetch<DocumentViewLinkResult>(
     `/api/workspace/${encodeURIComponent(workspaceId)}/documents/view-link`,
     {
       method: 'POST',
-      body: JSON.stringify({ name, ...(repo ? { repo } : {}) }),
+      body: JSON.stringify({ name, ...(repo ? { repo } : {}), ...(locked ? { locked } : {}) }),
       signal,
     },
   );

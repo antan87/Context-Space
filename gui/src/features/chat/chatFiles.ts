@@ -5,6 +5,7 @@ import {
 import { API_BASE } from '../../lib/apiBase.js';
 import { dashboardSessionFetch } from '../terminal/client.js';
 import { classifyMarkdownLink, toWorkspaceRelative } from '../../components/markdownLinks.js';
+import { isAiArtifact } from '../documents/artifactFiles.js';
 import { conversationPath } from './useConversationView.js';
 
 export function chatFileUrl(workspaceId: string, file: Pick<ConversationFile, 'id' | 'name'>): string {
@@ -77,36 +78,67 @@ export function useFileUploads(workspaceId: string, onSaved: (draftKey: string, 
 }
 
 const PICTURE = /\.(?:png|jpe?g|gif|webp|svg)$/i;
+const PAGE = /\.html?$/i;
+const MARKDOWN = /\.(?:md|markdown)$/i;
 /** Fenced and inline code: a picture written there is shown as code. */
 const CODE = /^ {0,3}(`{3,}|~{3,})[\s\S]*?(?:^ {0,3}\1|$(?![\s\S]))|(`+)(?!`)[^\n]*?[^`\n]\2(?!`)/gm;
-const EMBEDDED = /!\[[^\]]*\]\(<?([^)>\s]+)/g;
+const LINKED = /(!?)\[[^\]]*\]\(<?([^)>\s]+)/g;
 const SHOWN = /\.(?:png|jpe?g|gif|webp|svg|html?|pdf|csv|docx|xlsx|pptx)$/i;
 
-export interface MadeFile { path: string; name: string; picture: boolean }
+export interface MadeFile {
+  path: string;
+  name: string;
+  kind: 'picture' | 'page' | 'document';
+  /** The repository of the workspace it is in. */
+  repo?: string;
+  /** The entry that wrote or named it last, so a page that is written again is loaded again. */
+  entry: number;
+  /** The newest place in the chat with this page: only that one runs it, since the file holds only its newest version. */
+  live?: true;
+  /** The reply only links to it, so it may not exist. */
+  named?: true;
+}
 
 /**
- * The pages, pictures and documents an agent wrote, under the last step of the turn that touched them. Code and Markdown
- * stay in the step list: a coding turn writes many. Files outside the workspace cannot be opened, so they are left out,
- * and so is a picture the reply shows itself.
+ * The pages, pictures and documents an agent wrote, under the last step of the turn that touched them. Code stays in the
+ * step list, and so does Markdown in a repository or for the AI: a coding turn writes many. A picture or page that the reply
+ * only links to (a screenshot a command saved) goes under the reply. Files outside the workspace cannot be opened, so they
+ * are left out, and so is a picture the reply shows itself.
  */
-export function madeFiles(entries: readonly ConversationEntry[], workspaceRoot: string): Map<number, MadeFile[]> {
-  const byStep = new Map<number, MadeFile[]>();
-  let turn = new Map<string, number>();
+export function madeFiles(entries: readonly ConversationEntry[], workspaceRoot: string, repos: readonly string[] = []): Map<number, MadeFile[]> {
+  const repoNames = new Set(repos.map((repo) => repo.split(/[\\/]/).filter(Boolean).at(-1)));
+  const repoOf = (path: string) => {
+    const [first, ...rest] = path.split('/');
+    return rest.length > 0 && repoNames.has(first) ? first : undefined;
+  };
+  const isShown = (path: string) => SHOWN.test(path)
+    || (MARKDOWN.test(path) && !repoOf(path) && !path.startsWith('.') && !isAiArtifact(path));
+  const byEntry = new Map<number, MadeFile[]>();
+  const newestPage = new Map<string, MadeFile>();
+  let turn = new Map<string, { entry: number; named?: true }>();
   let embedded = new Set<string>();
   const finish = () => {
-    for (const [path, index] of turn) {
+    for (const [path, { entry, named }] of turn) {
       if (embedded.has(path)) continue;
-      byStep.set(index, [...(byStep.get(index) ?? []), { path, name: path.split('/').pop()!, picture: PICTURE.test(path) }]);
+      const repo = repoOf(path);
+      const file: MadeFile = {
+        path, name: path.split('/').pop()!, kind: PICTURE.test(path) ? 'picture' : PAGE.test(path) ? 'page' : 'document',
+        entry, ...(repo ? { repo } : {}), ...(named ? { named } : {}),
+      };
+      byEntry.set(entry, [...(byEntry.get(entry) ?? []), file]);
+      if (file.kind === 'page') newestPage.set(path, file);
     }
     turn = new Map();
     embedded = new Set();
   };
   entries.forEach((entry, index) => {
     if (entry.kind === 'user') finish();
-    if (entry.kind === 'agent' && entry.text.includes('![')) {
-      for (const [, source] of entry.text.replace(CODE, '').matchAll(EMBEDDED)) {
-        const target = classifyMarkdownLink(source, { workspaceRoot });
-        if (target.kind === 'workspace-file') embedded.add(target.path);
+    if (entry.kind === 'agent' && entry.text.includes('](')) {
+      for (const [, shows, source] of entry.text.replace(CODE, '').matchAll(LINKED)) {
+        const target = classifyMarkdownLink(source!, { workspaceRoot });
+        if (target.kind !== 'workspace-file') continue;
+        if (shows) embedded.add(target.path);
+        else if ((PICTURE.test(target.path) || PAGE.test(target.path)) && !turn.has(target.path)) turn.set(target.path, { entry: index, named: true });
       }
     }
     if (entry.kind !== 'activity' || entry.status !== 'completed') return;
@@ -114,11 +146,12 @@ export function madeFiles(entries: readonly ConversationEntry[], workspaceRoot: 
       for (const path of entry.paths) turn.delete(toWorkspaceRelative(path, workspaceRoot) ?? '');
     } else if (entry.tool === 'edit') {
       for (const path of entry.paths) {
-        const relative = SHOWN.test(path) ? toWorkspaceRelative(path, workspaceRoot) : null;
-        if (relative) turn.set(relative, index);
+        const relative = toWorkspaceRelative(path, workspaceRoot);
+        if (relative && isShown(relative)) turn.set(relative, { entry: index });
       }
     }
   });
   finish();
-  return byStep;
+  for (const file of newestPage.values()) file.live = true;
+  return byEntry;
 }
