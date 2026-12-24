@@ -3,7 +3,7 @@
  * Everything the app knows about an AI harness (Claude Code, Codex, Pi, ...), in one entry each.
  * The assistant ids, terminal targets, detection, skill folders and instruction files all derive from `HARNESSES`.
  *
- * To add a harness: add its id to ./ids.ts and one entry below (and the GUI's look in gui/src/harnesses/catalogue.ts).
+ * To add a harness: add its id to ../shared/harness-ids.ts and one entry below (and the GUI's look in gui/src/harnesses/catalogue.ts).
  * A missing entry or field is a compile error.
  * See docs/adding-a-harness.md for what each field means and the optional extras.
  *
