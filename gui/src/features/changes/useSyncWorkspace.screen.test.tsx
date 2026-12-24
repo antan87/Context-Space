@@ -29,12 +29,12 @@ it('shows the outcome in its own workspace only, and again when Review is opened
   vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ results: [{ repoName: 'app', success: true, message: 'up to date' }] }), { headers: { 'content-type': 'application/json' } }));
   show('one', 'two');
   await page.getByRole('button', { name: 'Sync one' }).click();
-  await expect.element(page.getByLabelText('one', { exact: true })).toHaveTextContent('app');
-  await expect.element(page.getByLabelText('two', { exact: true })).toHaveTextContent('nothing');
+  await expect.element(page.getByLabelText('one', { exact: true })).toMatchTextContent('app');
+  await expect.element(page.getByLabelText('two', { exact: true })).toMatchTextContent('nothing');
   show('one');
-  await expect.element(page.getByLabelText('one', { exact: true })).toHaveTextContent('app');
+  await expect.element(page.getByLabelText('one', { exact: true })).toMatchTextContent('app');
   await page.getByRole('button', { name: 'Dismiss one' }).click();
-  await expect.element(page.getByLabelText('one', { exact: true })).toHaveTextContent('nothing');
+  await expect.element(page.getByLabelText('one', { exact: true })).toMatchTextContent('nothing');
 });
 
 it('says so when the server refuses', async () => {
@@ -42,5 +42,5 @@ it('says so when the server refuses', async () => {
   show('three');
   await page.getByRole('button', { name: 'Sync three' }).click();
   await vi.waitFor(() => expect(showToast).toHaveBeenCalledWith('Could not sync: Another sync is running.', 'error'));
-  await expect.element(page.getByLabelText('three', { exact: true })).toHaveTextContent('nothing');
+  await expect.element(page.getByLabelText('three', { exact: true })).toMatchTextContent('nothing');
 });

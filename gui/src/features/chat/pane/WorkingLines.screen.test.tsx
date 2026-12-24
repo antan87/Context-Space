@@ -40,11 +40,11 @@ afterEach(() => { root.unmount(); vi.useRealTimers(); });
 it('gives each agent at work its own time, from when its turn was first seen', async () => {
   show(['Claude']);
   pass(30);
-  await expect.element(line('Claude')).toHaveTextContent('30s');
+  await expect.element(line('Claude')).toMatchTextContent('30s');
   show(['Claude', 'Codex']);
   pass(10);
-  await expect.element(line('Claude')).toHaveTextContent('40s');
-  await expect.element(line('Codex')).toHaveTextContent('10s');
+  await expect.element(line('Claude')).toMatchTextContent('40s');
+  await expect.element(line('Codex')).toMatchTextContent('10s');
 });
 
 it('offers a way out only for the agent that shows nothing for a minute', async () => {
@@ -59,8 +59,8 @@ it('offers a way out only for the agent that shows nothing for a minute', async 
 
 it('says which agent waits for the person, and goes on for the other', async () => {
   show(['Claude', 'Codex'], [{ by: 'Codex', kind: 'permission' }]);
-  await expect.element(line('Codex')).toHaveTextContent('Codex is waiting for your answer above.');
-  await expect.element(line('Claude')).toHaveTextContent('Claude is working');
+  await expect.element(line('Codex')).toMatchTextContent('Codex is waiting for your answer above.');
+  await expect.element(line('Claude')).toMatchTextContent('Claude is working');
   show(['Claude'], [{ by: 'Claude', kind: 'permission' }]);
-  await expect.element(page.getByRole('status')).toHaveTextContent('Claude is waiting for your answer above.');
+  await expect.element(page.getByRole('status')).toMatchTextContent('Claude is waiting for your answer above.');
 });

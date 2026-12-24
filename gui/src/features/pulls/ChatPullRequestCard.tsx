@@ -14,7 +14,8 @@ import {
   PanelRightOpen,
 } from 'lucide-react';
 import { useContext } from 'react';
-import { IconButton } from '../../design/index.js';
+import { IconButton, Tooltip, TooltipPopup, TooltipTrigger } from '../../design/index.js';
+import { cn } from '../../lib/utils.js';
 import { whenText } from '../plan/planView.js';
 import {
   hostLabel, countChecks,
@@ -34,6 +35,31 @@ import { MergeNow } from './PullRequestsView.js';
 import { PullRequestCardsActive } from './pullRequestCardsActive.js';
 
 const fileName = (path: string) => path.split('/').pop() ?? path;
+
+const CHECK_SIGNS = [
+  { state: 'failed', Icon: CircleX, tone: 'text-destructive' },
+  { state: 'running', Icon: CircleDashed, tone: undefined },
+  { state: 'passed', Icon: CircleCheck, tone: 'text-success-foreground' },
+] as const;
+
+/** How many checks are in each state, as signs and numbers. The words are for screen readers and in one tooltip, by pointer or keyboard. */
+function Checks({ counts }: { counts: ReturnType<typeof countChecks> }) {
+  const shown = CHECK_SIGNS.filter(({ state }) => counts[state] > 0);
+  if (!shown.length) return null;
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<span role="group" aria-label="Checks" tabIndex={0}
+        className="inline-flex items-center gap-x-2.5 rounded-sm tabular-nums focus-visible:outline-2 focus-visible:outline-ring" />}>
+        {shown.map(({ state, Icon, tone }) => (
+          <span key={state} role="img" aria-label={`${counts[state]} ${state}`} className={cn('inline-flex items-center gap-1', tone)}>
+            <Icon className="size-3.5 shrink-0" aria-hidden="true" />{counts[state]}
+          </span>
+        ))}
+      </TooltipTrigger>
+      <TooltipPopup>{`Checks: ${shown.map(({ state }) => `${counts[state]} ${state}`).join(', ')}`}</TooltipPopup>
+    </Tooltip>
+  );
+}
 
 export interface ChatPullRequestCardProps {
   workspaceId: string;
@@ -104,24 +130,7 @@ export function ChatPullRequestCard({
             </>
           ) : (
             <>
-              {counts.failed > 0 && (
-                <span className="inline-flex items-center gap-1 text-destructive">
-                  <CircleX className="size-3.5 shrink-0" aria-hidden="true" />
-                  {counts.failed} failed
-                </span>
-              )}
-              {counts.running > 0 && (
-                <span className="inline-flex items-center gap-1">
-                  <CircleDashed className="size-3.5 shrink-0" aria-hidden="true" />
-                  {counts.running} running
-                </span>
-              )}
-              {counts.passed > 0 && (
-                <span className="inline-flex items-center gap-1 text-success-foreground">
-                  <CircleCheck className="size-3.5 shrink-0" aria-hidden="true" />
-                  {counts.passed} passed
-                </span>
-              )}
+              <Checks counts={counts} />
               {threads > 0 && (
                 open > 0 ? (
                   <span className="inline-flex items-center gap-1 text-warning-foreground">

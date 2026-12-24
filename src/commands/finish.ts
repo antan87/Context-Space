@@ -247,7 +247,7 @@ function printDryRun(preview: FinishReport): void {
     }
     const effects: string[] = [];
     if (r.wouldCommit) effects.push(`commit on ${r.branch}`);
-    if (r.wouldPush) effects.push(`push ${r.branch} → ${r.remoteUrl ?? 'no remote'}`);
+    if (r.wouldPush) effects.push(`push ${r.branch} → ${r.pushUrls?.join(' and ') ?? r.remoteUrl ?? 'no remote'}`);
     if (r.compareUrl) effects.push(`PR link ${r.compareUrl}`);
     if (r.error) effects.push(chalk.red(r.error));
     console.log(`  ${chalk.bold(r.name)}: ${effects.join('; ') || 'nothing to do'}`);
@@ -258,6 +258,7 @@ function printDryRun(preview: FinishReport): void {
 /** One-line description of a repo's finish outcome. */
 function describeRepo(r: RepoFinishReport): string {
   if (r.error) return chalk.red(`✖ ${r.error}`);
+  if (r.prError) return chalk.yellow(`pushed, but no pull request (${r.prError}). Run finish again to retry it.`);
   if (r.skipped) return chalk.yellow(`skipped (${r.skipped})`);
   const parts: string[] = [];
   if (r.committed) parts.push(`committed ${r.commitHash ?? ''}`.trim());
