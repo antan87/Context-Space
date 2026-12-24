@@ -42,6 +42,7 @@ import { apiFetch } from '../lib/api/client.js';
 import { useClockTick } from '../lib/useClockTick.js';
 import { cn } from '../lib/utils.js';
 import { WaitingMenu } from './WaitingMenu.js';
+import { UsageMenu } from './UsageMenu.js';
 import { SettingsMenu, type AppDefaults } from './SettingsMenu.js';
 import { waitingWork, useWaitingPrompts } from './waitingWork.js';
 import type { ConversationSnapshot } from '../../../src/agent/conversation-types.js';
@@ -349,6 +350,7 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
         reveal(id);
         navigate(chatPath(id));
       }} />
+    <UsageMenu />
     <SettingsMenu branch={archived ? undefined : branch} title={title} defaults={props.defaults}
       onNavigate={global => {
         setSheet(false);

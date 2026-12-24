@@ -41,6 +41,12 @@ export interface ChatHarness {
 
   find(ctx: LookupContext, checkSignIn: boolean): Promise<Found>;
 
+  /**
+   * How the account's limits are read without a chat. `needsSession`: the agent has nothing to answer from until a
+   * session exists, so an empty one is opened; no message is sent.
+   */
+  accountQuota?: { needsSession?: boolean; read(quota: QuotaStatusResponse): ConversationLimits | undefined };
+
   editMode?: { from: string; to: string };
   skillPrefix: '/' | '$';
   turnLongAllowIds?: readonly string[];

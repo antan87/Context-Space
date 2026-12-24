@@ -38,12 +38,14 @@ function Bar({ share, tone }: { share: number; tone: 'normal' | 'warning' | 'dan
   );
 }
 
-function LimitRow({ window, now }: { window: ConversationLimitWindow; now: number }) {
+export function LimitRow({ window, now, resetNote = 'New numbers come with the next reply.' }: {
+  window: ConversationLimitWindow; now: number; resetNote?: string;
+}) {
   if (hasReset(window, now)) {
     return (
       <div className="text-xs">
         <p className="font-medium">{window.label}</p>
-        <p className="text-muted-foreground">Has reset. New numbers come with the next reply.</p>
+        <p className="text-muted-foreground">Has reset. {resetNote}</p>
       </div>
     );
   }

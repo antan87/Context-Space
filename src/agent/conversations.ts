@@ -1293,6 +1293,12 @@ export class Conversations {
     return null;
   }
 
+  /** Every limit report the open chats hold, for the usage shown without a chat. */
+  reportedLimits(): { agent: string; limits: ConversationLimits }[] {
+    return [...this.rooms.values()].flatMap((room) => [...room.participants.values()]
+      .flatMap(({ agent, limits }) => (limits ? [{ agent, limits }] : [])));
+  }
+
   /** Only live rooms can have actionable prompts. Never hydrate history for a menu poll. */
   waitingRooms() {
     const waiting = new Map<string, ReturnType<typeof waitingPrompts>>();

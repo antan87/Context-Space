@@ -15,6 +15,7 @@ export const codex: ChatHarness = {
   skillPrefix: '$',
   subagentsReported: true,
   readQuota: readCodexQuota,
+  accountQuota: { read: readCodexQuota },
   turnLongAllowIds: ['allow_permissions_turn', 'allow_permissions_turn_strict_auto_review'],
   find: (ctx, checkSignIn) => findBridged('codex', 'CODEX_PATH', () => require.resolve('@agentclientprotocol/codex-acp'), ctx,
     checkSignIn ? async (launch, probe) => detectCodexCliStatus({

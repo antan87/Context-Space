@@ -19,6 +19,8 @@ import { registerNeedsYouRoute } from './http/needs-you-routes.js';
 import { workspaceNeeds } from './core/needs-you.js';
 import { registerMcpRoutes } from './http/mcp-routes.js';
 import { registerConversationRoutes } from './http/conversation-routes.js';
+import { AccountUsageReader } from './agent/account-usage.js';
+import { registerUsageRoutes } from './http/usage-routes.js';
 import { Conversations } from './agent/conversations.js';
 import { extractAstSymbols, type ExtractedSymbol } from './services/symbolService.js';
 import { looksBinary, MAX_VIEWABLE_FILE_BYTES, readRepositoryFileForView, RepositoryFileAccessError, resolveRepositoryFileForLaunch, type OmittedReason } from './services/repository-file.js';
@@ -2964,6 +2966,10 @@ registerConversationRoutes(app, async (id) => {
     throw error;
   });
 }, conversations);
+registerUsageRoutes(app, new AccountUsageReader({
+  cwd: () => path.join(getConfigDir(), 'usage'),
+  chatReports: () => conversations.reportedLimits(),
+}));
 
 // 13c-1. Get active workspace lifecycle and sister branch fleet
 app.get('/api/workspace/:id/lifecycle', async (c) => {

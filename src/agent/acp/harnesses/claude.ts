@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module';
+import type { QuotaStatusResponse } from '@agentclientprotocol/sdk/unstable';
 import { dirname, join } from 'node:path';
 import { REGISTERED_SERVER_NAMES } from '../../acp-mcp-config.js';
 import { classifyInstalledAgentError, detectClaudeCliStatus, hasClaudeAuthEnv } from '../../cliAvailability.js';
@@ -30,6 +31,8 @@ export const claude: ChatHarness = {
   },
   explainError: (error) => classifyInstalledAgentError('claude', error),
   readLimits: (meta) => readClaudeLimits(meta['_claude/rateLimit']),
+  // A chat keeps to what its turns report (`readLimits`), which also carries Claude's own warnings.
+  accountQuota: { needsSession: true, read: (quota) => readClaudeQuota(quota) },
   readMcpStatus: (meta) => readClaudeMcpStatus(meta.claudeCode),
 };
 
@@ -90,4 +93,35 @@ export function readClaudeLimits(raw: unknown): ConversationLimits | undefined {
     });
   }
   return { status, resetsAt: seconds(info.resetsAt), windows };
+}
+
+const METER_WINDOWS: Record<string, string> = { PT5H: 'Five-hour', P7D: 'Weekly' };
+const METER_STATUS: Record<string, ConversationLimitStatus> = { warning: 'warning', exceeded: 'reached' };
+
+/**
+ * Claude's `quota/status` answer: a `plan` pool, one pool for each model with its own weekly window ("Opus weekly"),
+ * and extra usage, which carries on after a full plan. The same labels as a chat's reports, so the two merge.
+ */
+export function readClaudeQuota(quota: QuotaStatusResponse): ConversationLimits | undefined {
+  if (!Array.isArray(quota?.pools) || !quota.pools.length) return undefined;
+  const windows: ConversationLimitWindow[] = [];
+  for (const pool of quota.pools) {
+    if (pool.poolId === 'extra_usage') continue;
+    const model = pool.poolId === 'plan' ? null : (pool.label ?? pool.poolId).replace(/ weekly$/i, '');
+    for (const meter of pool.meters ?? []) {
+      const name = METER_WINDOWS[meter.window ?? ''] ?? meter.label?.replace(/ limit$/i, '') ?? 'Usage';
+      const used = finite(meter.usedPercent);
+      const at = meter.resetsAt ? Date.parse(meter.resetsAt) : NaN;
+      windows.push({
+        label: model ? `${name} ${model} limit` : `${name} limit`,
+        usedPercent: used === undefined ? null : Math.min(100, Math.max(0, Math.round(used))),
+        resetsAt: Number.isFinite(at) ? at : null,
+        status: own(METER_STATUS, meter.status) ?? 'ok',
+      });
+    }
+  }
+  const extra = quota.pools.some((pool) => pool.poolId === 'extra_usage' && pool.state === 'available');
+  const status = !extra && windows.some((window) => window.status === 'reached') ? 'reached'
+    : windows.some((window) => window.status === 'warning') ? 'warning' : 'ok';
+  return { status, resetsAt: null, windows };
 }
