@@ -224,6 +224,22 @@ export interface RepoFinishReport {
   skipped?: string;
   /** Set when an operation failed for this repo. */
   error?: string;
+  /** The push gave no answer and the remote could not be asked: it may have arrived. Finishing again finds out. */
+  pushUnknown?: boolean;
+  /** The branch is on the remote, but its pull request could not be opened. Finishing again tries only that. */
+  prError?: string;
+  /** Dry run: the exact state that was looked at. Finish takes it back, and refuses when the repository is another one by then. */
+  reviewed?: string;
+  /** Dry run: the commit the branch is on. */
+  headSha?: string;
+  /** Dry run: how many files have uncommitted changes. */
+  changedFiles?: number;
+  /** Dry run: the branch the work goes to. */
+  baseBranch?: string;
+  /** Dry run: what the base branch got that this branch does not have, and which of the files changed here it touched. */
+  baseMoved?: { commits: number; files: string[] };
+  /** Dry run: whether a pull request would be opened. An open one is in `prUrl`. */
+  wouldOpenPr?: boolean;
   /** Dry run: whether the remaining changes would be committed. */
   wouldCommit?: boolean;
   /** Dry run: whether the branch would be pushed. */
@@ -242,6 +258,8 @@ export interface FinishReport {
    * reasoned override, or verify again, to proceed.
    */
   blocked: boolean;
+  /** The repositories that changed after they were looked at. Nothing was done in any of them. */
+  changedSince?: string[];
   /** The override this run proceeded under, if any. */
   override?: VerificationOverrideRecord;
   /** True when this was a dry run; nothing was changed. */

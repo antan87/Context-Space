@@ -454,6 +454,43 @@ export async function pushRepo(
   }
 }
 
+/** The commit a branch is on at origin, asked there and not read from the last fetch. Null when it has no such branch; throws when origin gives no answer. */
+export async function remoteBranchHead(repoPath: string, branchName: string): Promise<string | null> {
+  const { stdout } = await execa('git', ['ls-remote', 'origin', `refs/heads/${branchName}`], {
+    cwd: repoPath, timeout: 20_000, env: { GIT_TERMINAL_PROMPT: '0' },
+  });
+  return stdout.split(/\s/)[0] || null;
+}
+
+/** Whether HEAD is the commit that was looked at, or the one commit just made on top of it. */
+export async function isHeadAt(repoPath: string, headSha: string, committed: boolean): Promise<boolean> {
+  const { stdout } = await execa('git', ['rev-parse', committed ? 'HEAD^' : 'HEAD'], { cwd: repoPath, reject: false });
+  return stdout.trim() === headSha;
+}
+
+/**
+ * How far a branch and its base branch at origin are apart, as of the last fetch. `files` are those that both sides changed.
+ * Null when origin's base branch is not known here.
+ */
+export async function compareWithBase(repoPath: string, baseBranch: string, uncommitted: readonly string[] = []): Promise<{
+  headSha: string; baseSha: string; ahead: number; behind: number; files: string[];
+} | null> {
+  const base = `refs/remotes/origin/${baseBranch}`;
+  const run = async (...args: string[]) => (await execa('git', args, { cwd: repoPath })).stdout;
+  try {
+    const [shas, counts] = await Promise.all([run('rev-parse', 'HEAD', base), run('rev-list', '--left-right', '--count', `HEAD...${base}`)]);
+    const [ahead = 0, behind = 0] = counts.trim().split(/\s+/).map(Number);
+    const [headSha = '', baseSha = ''] = shas.trim().split(/\s+/);
+    if (!behind) return { headSha, baseSha, ahead, behind, files: [] };
+    const names = (text: string) => text.split('\0').filter(Boolean);
+    const [here, there] = await Promise.all([run('diff', '--name-only', '-z', `${base}...HEAD`), run('diff', '--name-only', '-z', `HEAD...${base}`)]);
+    const mine = new Set([...names(here), ...uncommitted]);
+    return { headSha, baseSha, ahead, behind, files: names(there).filter((file) => mine.has(file)) };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Extracts the stderr (falling back to the message) from a thrown execa error.
  */

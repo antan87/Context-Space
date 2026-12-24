@@ -249,6 +249,25 @@ export async function createPrWithGh(
 }
 
 /**
+ * The pull request a branch already has: an open one, or one that ended with exactly this commit (its work is done, so a
+ * second one would only repeat it). An `error` means GitHub gave no answer, not that there is none.
+ */
+export async function findPrWithGh(repoPath: string, branch: string, headSha: string | null | undefined): Promise<{ url: string | null; error?: string }> {
+  try {
+    const { stdout } = await execa('gh', [
+      'pr', 'list', '--head', branch, '--state', 'all', '--limit', '30', '--json', 'url,state,headRefOid,isCrossRepository',
+    ], { cwd: repoPath, stdin: 'ignore', timeout: 20_000, env: ghExecEnv() });
+    const all = (JSON.parse(stdout) as { url: string; state: string; headRefOid: string; isCrossRepository: boolean }[])
+      .filter((pr) => !pr.isCrossRepository);
+    const found = all.find((pr) => pr.state === 'OPEN') ?? all.find((pr) => Boolean(headSha) && pr.headRefOid === headSha);
+    return { url: found?.url ?? null };
+  } catch (error) {
+    const stderr = error instanceof Error && 'stderr' in error ? String(error.stderr).trim() : '';
+    return { url: null, error: (stderr || (error instanceof Error ? error.message : String(error))).split('\n')[0] };
+  }
+}
+
+/**
  * Resolves the preferred git remote URL for forge detection and commit links.
  * Keeps the raw config URL when it already identifies a known forge (so local
  * mirror `insteadOf` rewrites preserve the upstream host), and falls back to

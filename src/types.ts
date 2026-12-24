@@ -995,6 +995,8 @@ export interface FinishRepoRecord {
   compareUrl?: string;
   skipped?: string;
   error?: string;
+  pushUnknown?: boolean;
+  prError?: string;
 }
 
 /** Durable record of a finish run. Git effects are not atomic across repos. */

@@ -176,12 +176,19 @@ test('a path collision is shown and cannot be confirmed', async ({ page }) => {
   await expect(dialog.getByRole('button', { name: 'Prepare for editing' })).toBeDisabled();
 });
 
+/** What a preview says about two repositories, with what Finish has to give back. */
+const planned = [
+  { name: 'api', committed: false, pushed: false, branch: 'feat/deliver', baseBranch: 'main', remoteUrl: 'git@github.com:o/api.git', headSha: 'abc1234def', reviewed: 'seen-api', changedFiles: 2, wouldCommit: true, wouldPush: true, wouldOpenPr: true },
+  { name: 'web', committed: false, pushed: false, branch: 'feat/deliver', baseBranch: 'main', remoteUrl: 'git@github.com:o/web.git', headSha: 'def5678abc', reviewed: 'seen-web', changedFiles: 1, wouldCommit: true, wouldPush: true, prUrl: 'https://github.com/o/web/pull/2', baseMoved: { commits: 3, files: ['page.tsx'] } },
+];
+
 test.describe('finish', () => {
   test('stale evidence blocks finish until an explicit, reasoned override', async ({ page }) => {
     await mockWorkspace(page, { progression: stale });
     let body: any;
     await page.route('**/api/workspace/deliver/finish', async route => {
       body = route.request().postDataJSON();
+      if (body.dryRun) return route.fulfill({ json: { blocked: false, dryRun: true, safeToCleanup: false, policy: stale, repos: planned } });
       await route.fulfill({ json: {
         blocked: false, dryRun: false, safeToCleanup: false, policy: stale,
         override: { at: 'now', operation: 'finish', reason: body.overrideReason, blockers: stale.blockers },
@@ -203,12 +210,53 @@ test.describe('finish', () => {
     await panel.getByLabel(/This reason is recorded/).fill('short');
     await expect(panel.getByRole('button', { name: 'Finish', exact: true })).toBeDisabled();
     await panel.getByLabel(/This reason is recorded/).fill('Hotfix approved by the owner');
+    await expect(panel.getByRole('button', { name: 'Finish', exact: true })).toBeDisabled();
+    await panel.getByRole('button', { name: 'Preview' }).click();
+    const preview = panel.getByTestId('finish-preview');
+    await expect(preview).toContainText('api at abc1234: commit 2 files on feat/deliver; push feat/deliver → github.com/o/api; open a pull request into main');
+    await expect(preview).toContainText('main has 3 commits that are not in this branch, and changed page.tsx too');
     await panel.getByRole('button', { name: 'Finish', exact: true }).click();
 
     await expect(panel.getByTestId('finish-result')).toContainText('Recorded reason: Hotfix approved by the owner');
     await expect(panel.getByTestId('finish-result')).toContainText('web: committed bbb2222, failed — remote rejected');
     await expect(panel.getByTestId('finish-result')).toContainText('Cleanup is unavailable');
-    expect(body).toMatchObject({ message: 'feat: deliver', createPrs: true, overrideReason: 'Hotfix approved by the owner', dryRun: false });
+    expect(body).toMatchObject({ message: 'feat: deliver', createPrs: true, overrideReason: 'Hotfix approved by the owner', dryRun: false, reviewed: { api: 'seen-api', web: 'seen-web' } });
+  });
+
+  test('a repository that changed after the preview is named, and has to be looked at again', async ({ page }) => {
+    await mockWorkspace(page);
+    let looks = 0;
+    await page.route('**/api/workspace/deliver/finish', route => {
+      if (route.request().postDataJSON().dryRun) {
+        looks += 1;
+        return route.fulfill({ json: { blocked: false, dryRun: true, safeToCleanup: false, policy: ready, repos: planned } });
+      }
+      return route.fulfill(looks === 1
+        ? { status: 409, json: { blocked: true, changedSince: ['web'], dryRun: false, safeToCleanup: false, policy: ready, repos: [] } }
+        : { json: { blocked: false, dryRun: false, safeToCleanup: false, policy: ready, repos: [
+          { name: 'api', committed: true, commitHash: 'aaa1111', pushed: true, branch: 'feat/deliver', remoteUrl: null, prUrl: 'https://github.com/o/api/pull/1' },
+          { name: 'web', committed: true, commitHash: 'bbb2222', pushed: true, branch: 'feat/deliver', remoteUrl: null, prError: 'GitHub is down' },
+        ] } });
+    });
+    await page.goto('/#/workspaces/deliver/changes');
+    await page.getByRole('button', { name: 'Finish…' }).click();
+    const panel = page.getByRole('region', { name: 'Finish work' });
+    const finish = panel.getByRole('button', { name: 'Finish', exact: true });
+    await panel.getByLabel('Commit message for remaining changes').fill('feat: deliver');
+    await panel.getByRole('button', { name: 'Preview' }).click();
+    await finish.click();
+    await expect(panel.getByRole('alert')).toContainText('web changed after you looked, so nothing was committed or pushed anywhere.');
+    await expect(finish).toBeDisabled();
+    await expect(panel.getByLabel('Commit message for remaining changes')).toHaveValue('feat: deliver');
+
+    await panel.getByRole('button', { name: 'Preview' }).click();
+    // Without pull requests Finish would do something else than was shown.
+    await panel.getByRole('checkbox', { name: 'Create pull requests' }).click();
+    await expect(finish).toBeDisabled();
+    await panel.getByRole('checkbox', { name: 'Create pull requests' }).click();
+    await finish.click();
+    await expect(panel.getByTestId('finish-result')).toContainText('web: committed bbb2222, pushed, no pull request — GitHub is down');
+    await expect(panel.getByTestId('finish-result')).toContainText('Finish again to retry the pull request.');
   });
 
   test('after a restart the partial finish is shown and resumed', async ({ page }) => {
