@@ -40,7 +40,11 @@ const ghEnv = () => ({ ...process.env, GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PRO
 
 /* The answer of the one GraphQL query, as far as this module reads it. */
 interface GqlActor { login?: string | null }
-interface GqlComment { author?: GqlActor | null; viewerDidAuthor?: boolean; body?: string; createdAt?: string; url?: string }
+interface GqlComment { author?: GqlActor | null; viewerDidAuthor?: boolean; body?: string; createdAt?: string; url?: string; pullRequestReview?: { url?: string } | null }
+interface GqlThread {
+  id?: string; isResolved?: boolean; isOutdated?: boolean; path: string; line?: number | null; diffSide?: string | null;
+  comments?: { nodes?: GqlComment[] }; latest?: { nodes?: GqlComment[] };
+}
 interface GqlContext {
   __typename?: string;
   name?: string; status?: string; conclusion?: string | null; detailsUrl?: string | null;
@@ -54,19 +58,23 @@ export interface GqlPullRequest {
   additions: number; deletions: number; mergedAt?: string | null;
   commits?: { totalCount?: number };
   files?: { totalCount?: number; nodes?: Array<{ path: string; additions: number; deletions: number; changeType?: string }> };
-  reviewThreads?: { totalCount?: number; nodes?: Array<{ isResolved?: boolean; isOutdated?: boolean; path: string; line?: number | null; diffSide?: string | null; comments?: { nodes?: GqlComment[] }; latest?: { nodes?: GqlComment[] } }> };
+  reviewThreads?: { totalCount?: number; nodes?: GqlThread[] };
+  newestThreads?: { nodes?: GqlThread[] };
   reviews?: { nodes?: Array<GqlComment & { state?: string; submittedAt?: string }> };
   comments?: { nodes?: GqlComment[] };
   last?: { nodes?: Array<{ commit?: { statusCheckRollup?: { contexts?: { totalCount?: number; nodes?: GqlContext[] } } | null } }> };
 }
 
+const THREAD_COMMENT = '{nodes{author{login} viewerDidAuthor body createdAt url pullRequestReview{url}}}';
+const THREAD = `id isResolved isOutdated path line diffSide comments(first:50)${THREAD_COMMENT} latest:comments(last:50)${THREAD_COMMENT}`;
 const PR_QUERY = `query($owner:String!,$repo:String!,$n:Int!){repository(owner:$owner,name:$repo){
 viewerDefaultMergeMethod mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed
 pullRequest(number:$n){
 number title url state isDraft mergeable mergeStateStatus reviewDecision headRefName baseRefName headRefOid additions deletions mergedAt
 commits{totalCount}
 files(first:100){totalCount nodes{path additions deletions changeType}}
-reviewThreads(first:100){totalCount nodes{isResolved isOutdated path line diffSide comments(first:50){nodes{author{login} viewerDidAuthor body createdAt url}} latest:comments(last:50){nodes{author{login} viewerDidAuthor body createdAt url}}}}
+reviewThreads(first:100){totalCount nodes{${THREAD}}}
+newestThreads:reviewThreads(last:50){nodes{${THREAD}}}
 reviews(last:30){nodes{author{login} viewerDidAuthor state body submittedAt url}}
 comments(last:30){nodes{author{login} viewerDidAuthor body createdAt url}}
 last:commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){totalCount nodes{__typename
@@ -92,6 +100,10 @@ function checkState(c: GqlContext): CheckState {
 const mine = (c: GqlComment) => (c.viewerDidAuthor ? { mine: true } : {});
 const login = (a?: GqlActor | null) => (a?.login ?? 'ghost').replace(/\[bot\]$/, '');
 
+/** The first ones and the newest ones of a list, each once. */
+const bothEnds = <T extends { id?: string; url?: string }>(first?: { nodes?: T[] }, newest?: { nodes?: T[] }): T[] =>
+  [...new Map([...(first?.nodes ?? []), ...(newest?.nodes ?? [])].map((one) => [one.id ?? one.url ?? one, one])).values()];
+
 /** Shapes GitHub's answer and the diff into the view the app draws. */
 export function toPullRequestView(repo: string, hostRepo: string, pr: GqlPullRequest, diff: DiffFile[], at: Date, settings?: GqlRepositorySettings | null): PullRequestView {
   const byPath = new Map(diff.map((f) => [f.path, f]));
@@ -102,14 +114,16 @@ export function toPullRequestView(repo: string, hostRepo: string, pr: GqlPullReq
     change: (f.changeType ?? 'MODIFIED').toLowerCase(),
     ...(byPath.has(f.path) ? { diff: byPath.get(f.path) } : {}),
   }));
-  const threads = (pr.reviewThreads?.nodes ?? []).map((t) => ({
+  const threads = bothEnds(pr.reviewThreads, pr.newestThreads).map((t) => ({
     path: t.path,
     line: t.line ?? null,
     side: t.diffSide === 'LEFT' ? 'LEFT' as const : 'RIGHT' as const,
     resolved: t.isResolved === true,
     outdated: t.isOutdated === true,
-    // The first and the newest ones: a long conversation is still read to its end.
-    comments: [...new Map([...(t.comments?.nodes ?? []), ...(t.latest?.nodes ?? [])].map((c) => [c.url ?? c, c])).values()].map((c) => ({ author: login(c.author), body: plainCommentBody(c.body ?? ''), at: c.createdAt ?? '', url: c.url ?? '', ...mine(c) })),
+    comments: bothEnds(t.comments, t.latest).map((c) => ({
+      author: login(c.author), body: plainCommentBody(c.body ?? ''), at: c.createdAt ?? '', url: c.url ?? '', ...mine(c),
+      ...(c.pullRequestReview?.url ? { review: c.pullRequestReview.url } : {}),
+    })),
   }));
   const reviews = (pr.reviews?.nodes ?? []).flatMap((r) => {
     const body = plainCommentBody(r.body ?? '');

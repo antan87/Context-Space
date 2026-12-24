@@ -7,9 +7,9 @@ import type { PullRequestComment, PullRequestReview, PullRequestThread, PullRequ
 import { reviewerBotDisplayName, type PullRequestOpenTarget } from './pullRequestLinks.js';
 
 export const PULL_REQUEST_NEWS_KEY = 'contextspace.pull-request-news';
-/** How many pull requests, and comments of each, are remembered as seen. */
-export const MAX_REMEMBERED_PULL_REQUESTS = 60;
+/** How many comments of one pull request, and of all together, are remembered as seen (about 300 kB). */
 export const MAX_REMEMBERED_COMMENTS = 500;
+export const MAX_REMEMBERED_IN_ALL = 10_000;
 
 type NewsView = Pick<PullRequestView, 'url' | 'repo' | 'number' | 'state' | 'threads' | 'reviews' | 'issueComments'>;
 
@@ -54,8 +54,8 @@ export function pullRequestNews(view: NewsView, seen: SeenComments): PullRequest
   const isNew = (comment: { url: string }) => !known?.includes(idOf(view, comment.url));
   const inThreads = view.threads.flatMap((thread) => unanswered(thread).filter(isNew).map((comment) => ({ comment, thread })));
   // A review and its comments arrive together: the comments already say it.
-  const spoke = new Set(inThreads.map(({ comment }) => comment.author));
-  const others = known === undefined ? [] : [...(view.issueComments ?? []), ...view.reviews.filter(({ author }) => !spoke.has(author))]
+  const told = new Set(inThreads.map(({ comment }) => comment.review));
+  const others = known === undefined ? [] : [...(view.issueComments ?? []), ...view.reviews.filter(({ url }) => !told.has(url))]
     .filter((comment) => !comment.mine && isNew(comment));
   const all = [...inThreads.map(({ comment }) => comment), ...others];
   if (all.length === 0) return null;
@@ -102,6 +102,17 @@ function joined(stored: SeenComments, session: SeenComments): SeenComments {
   return Object.fromEntries(Object.entries({ ...stored, ...session }).map(([url, ids]) => [url, [...new Set([...(stored[url] ?? []), ...ids])]]));
 }
 
+/** Forgets the pull requests looked at longest ago, and never the last one. Each also counts as one, for its address. */
+function withinLimit(entries: Array<[string, readonly string[]]>): SeenComments {
+  let total = 0;
+  let from = entries.length;
+  while (from > 0 && (from === entries.length || total + entries[from - 1]![1].length + 1 <= MAX_REMEMBERED_IN_ALL)) {
+    from -= 1;
+    total += entries[from]![1].length + 1;
+  }
+  return Object.fromEntries(entries.slice(from));
+}
+
 export function createPullRequestNewsStore(storage: StorageLike | undefined = browserStorage()) {
   let seen: SeenComments = read(storage) ?? {};
   const listeners = new Set<() => void>();
@@ -115,7 +126,7 @@ export function createPullRequestNewsStore(storage: StorageLike | undefined = br
     // The newest are last, and those are the ones kept; never fewer than this read holds, or one of them would be news again.
     const ids = [...(known[view.url] ?? []).filter((id) => !now.has(id)), ...now].slice(-Math.max(MAX_REMEMBERED_COMMENTS, now.size));
     const rest = Object.entries(known).filter(([url]) => url !== view.url);
-    seen = Object.fromEntries([...rest, [view.url, ids] as const].slice(-MAX_REMEMBERED_PULL_REQUESTS));
+    seen = withinLimit([...rest, [view.url, ids]]);
     try {
       storage?.setItem(PULL_REQUEST_NEWS_KEY, JSON.stringify(seen));
     } catch {
@@ -132,7 +143,11 @@ export function createPullRequestNewsStore(storage: StorageLike | undefined = br
     },
     /** The first look at a pull request: its general comments so far are not news later. */
     startFrom: (view: NewsView) => {
-      if (seen[view.url] === undefined) remember(view, general(view));
+      if (seen[view.url] !== undefined) return;
+      // Another window may have had the first look: what came since then is news here too.
+      const stored = read(storage) ?? {};
+      if (stored[view.url] === undefined) remember(view, general(view));
+      else { seen = joined(stored, seen); notify(); }
     },
     /** The person has seen everything this read holds. */
     markSeen: (view: NewsView) => remember(view, everything(view)),

@@ -28,7 +28,7 @@ export function PullRequestNews({ workspaceId, prs, active, onShow }: {
     })),
   }).flatMap(({ data }) => (data ? [data] : []));
 
-  useEffect(() => { for (const view of views) pullRequestNewsSeen.startFrom(view); });
+  useEffect(() => { if (active) for (const view of views) pullRequestNewsSeen.startFrom(view); });
 
   const newest = views
     .flatMap((view) => { const news = pullRequestNews(view, seen); return news ? [{ view, news }] : []; })

@@ -197,10 +197,13 @@ describe('whose comment it is', () => {
         // Longer than one read: its newest comments come apart, and may overlap the first ones.
         { path: 'long.ts', comments: { nodes: [first] }, latest: { nodes: [first, said(true), said(false)] } },
       ] },
+      // More conversations than one read has: the newest come apart too.
+      newestThreads: { nodes: [{ path: 'newest.ts', comments: { nodes: [{ ...said(false), pullRequestReview: { url: 'u#review' } }] } }] },
       comments: { nodes: [said(true), said(false)] },
       reviews: { nodes: [said(true), said(false)] },
     }, [], new Date());
-    expect(view.threads.map((t) => t.comments.map((c) => c.mine))).toEqual([[undefined, true], [undefined, true, undefined]]);
+    expect(view.threads.map((t) => t.comments.map((c) => c.mine))).toEqual([[undefined, true], [undefined, true, undefined], [undefined]]);
+    expect(view.threads[2]!.comments[0]!.review).toBe('u#review');
     expect(view.issueComments!.map((c) => c.mine)).toEqual([true, undefined]);
     expect(view.reviews.map((r) => r.mine)).toEqual([true, undefined]);
   });

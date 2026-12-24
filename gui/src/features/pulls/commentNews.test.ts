@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createPullRequestNewsStore, MAX_REMEMBERED_COMMENTS, pullRequestNews, PULL_REQUEST_NEWS_KEY, type SeenComments } from './commentNews.js';
+import { createPullRequestNewsStore, MAX_REMEMBERED_COMMENTS, MAX_REMEMBERED_IN_ALL, pullRequestNews, PULL_REQUEST_NEWS_KEY, type SeenComments } from './commentNews.js';
 import type { PullRequestComment, PullRequestThread, PullRequestView } from './pullRequests.js';
 
 const URL = 'https://github.com/o/r/pull/7';
@@ -51,7 +51,9 @@ describe('pullRequestNews', () => {
 
   it('does not count a review beside its own comments', () => {
     const review = { ...said('coderabbitai'), state: 'commented' };
-    expect(text(view({ reviews: [review], threads: [thread([said('coderabbitai')])] }))).toBe('CodeRabbit commented on #7 · draft.ts line 40');
+    expect(text(view({ reviews: [review], threads: [thread([said('coderabbitai', { review: review.url })])] }))).toBe('CodeRabbit commented on #7 · draft.ts line 40');
+    // Another review by the same author is another thing said.
+    expect(text(view({ reviews: [review], threads: [thread([said('coderabbitai', { review: `${URL}#older` })])] }))).toBe('CodeRabbit left 2 comments on #7');
     expect(text(view({ reviews: [review] }))).toBe('CodeRabbit commented on #7');
     // A general comment stands on its own, whoever wrote it.
     expect(text(view({ issueComments: [said('dana')], threads: [thread([said('dana')])] }))).toBe('dana left 2 comments on #7');
@@ -85,6 +87,27 @@ describe('what was seen', () => {
     two.markSeen(b);
     one.reload();
     expect([text(a, one.getSeen()), text(b, one.getSeen())]).toEqual([undefined, undefined]);
+  });
+
+  it('takes the first look of another window, so what came after it is news in both', () => {
+    const shared = storage();
+    const [one, two] = [createPullRequestNewsStore(shared), createPullRequestNewsStore(shared)];
+    const before = said('dana');
+    one.startFrom(view({ issueComments: [before] }));
+    const now = view({ issueComments: [before, said('bo')] });
+    two.startFrom(now);
+    expect(text(now, two.getSeen())).toBe('bo commented on #7');
+  });
+
+  it('remembers many pull requests, and forgets the oldest only when all together are too much', () => {
+    const store = createPullRequestNewsStore(storage());
+    const other = (n: number, count: number) => view({ url: `${URL}${n}`, issueComments: Array.from({ length: count }, () => said('a')) });
+    for (let n = 0; n < 300; n += 1) store.startFrom(other(n, 1));
+    expect(Object.keys(store.getSeen())).toHaveLength(300);
+    store.markSeen(other(300, MAX_REMEMBERED_IN_ALL - 200));
+    expect(Object.keys(store.getSeen())).toHaveLength(100);
+    store.markSeen(other(301, MAX_REMEMBERED_IN_ALL + 50));
+    expect(Object.keys(store.getSeen())).toEqual([`${URL}301`]);
   });
 
   it('keeps what was seen when a write fails after an earlier one worked', () => {
