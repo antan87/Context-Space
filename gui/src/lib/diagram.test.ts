@@ -45,10 +45,7 @@ describe('diagram drawing', () => {
   it('locks safety settings and cleans its private measurement container after render failure', async () => {
     const initialize = vi.fn();
     const render = vi.fn(async () => { throw new Error('syntax'); });
-    vi.doMock('mermaid', () => ({ default: {
-      initialize, render,
-      mermaidAPI: { defaultConfig: { securityLevel: 'strict', flowchart: {}, theme: 'default', secure: [] } },
-    } }));
+    vi.doMock('mermaid', () => ({ default: { initialize, render } }));
     const host = { dataset: {}, remove: vi.fn() };
     const append = vi.fn();
     vi.stubGlobal('document', { createElement: vi.fn(() => host), body: { append } });
@@ -57,8 +54,8 @@ describe('diagram drawing', () => {
       await expect(renderFrameDiagram('broken safety test', 'dark', 'contextspace-diagram-1')).rejects.toThrow('syntax');
       expect(initialize).toHaveBeenCalledWith(expect.objectContaining({
         startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true,
-        htmlLabels: false, flowchart: { htmlLabels: false }, theme: 'dark',
-        secure: expect.arrayContaining(['secure', 'securityLevel', 'flowchart', 'theme', 'htmlLabels']),
+        theme: 'dark', themeVariables: { fontSize: '16px' }, sequence: { actorMargin: 25 },
+        secure: expect.arrayContaining(['secure', 'securityLevel', 'flowchart', 'theme', 'themeCSS', 'fontFamily']),
       }));
       expect(append).toHaveBeenCalledWith(host);
       expect(render).toHaveBeenCalledWith(expect.stringMatching(/^contextspace-diagram-/), 'broken safety test', host);
@@ -78,10 +75,32 @@ describe('diagram drawing', () => {
 });
 
 describe('fix1 Mermaid diagnostics and loading recovery', () => {
-  it('keeps the parse line and expected/got tokens without echoing source or its pointer', async () => {
+  // The real library, so a new version that words its mistakes differently fails here.
+  const realMistake = async (source: string) => {
+    const { default: mermaid } = await import('mermaid');
+    mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true });
+    return mermaid.render('contextspace-diagram-1', source).then(() => { throw new Error('This should not draw.'); }, (error: unknown) => error);
+  };
+
+  it("keeps Mermaid's line and reason without echoing the source or its pointer", async () => {
+    const { shortDiagramError, diagramErrorLine } = await import('./diagram.js');
+    const short = shortDiagramError(await realMistake('flowchart LR\n  A[Save (draft)] --> B[Private end]'));
+    expect(short).toMatch(/^Error at line 2, column \d+: Expected .*got `\(`/);
+    expect(short).not.toContain('Private end');
+    expect(diagramErrorLine(short)).toBe(2);
+  });
+
+  it('does not echo the source of an unknown kind of diagram', async () => {
     const { shortDiagramError } = await import('./diagram.js');
-    expect(shortDiagramError(new Error("Parse error on line 2:\n...A[Save (draft)] --> B[End]\n------------^\nExpecting 'SQE', got 'PS'")))
-      .toBe("Parse error on line 2: Expecting 'SQE', got 'PS'");
+    expect(shortDiagramError(await realMistake('private source here\n x'))).toBe('No diagram type detected');
+  });
+
+  it('lets a diagram change none of the settings', async () => {
+    const { default: mermaid } = await import('mermaid');
+    const { KEY_TREE } = await import('@mermaid-js/core/config');
+    mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true, theme: 'default', secure: Object.keys(KEY_TREE) });
+    const { svg } = await mermaid.render('contextspace-diagram-1', '%%{init: {"securityLevel":"loose","themeCSS":"*{fill:red}","fontFamily":"evil"}}%%\nflowchart LR\n A["<img src=x>"]-->B\n click A "javascript:alert(1)"');
+    expect(svg).not.toMatch(/evil|fill:red|javascript:|<img|foreignObject/);
   });
 
   it('reports only the unknown-type diagnostic without echoing untrusted source', async () => {
@@ -90,12 +109,11 @@ describe('fix1 Mermaid diagnostics and loading recovery', () => {
       .toBe('No diagram type detected');
   });
 
-  it('bounds a long diagnostic while keeping the got token', async () => {
+  it('bounds a long diagnostic', async () => {
     const { shortDiagramError } = await import('./diagram.js');
-    const result = shortDiagramError(new Error(`Parse error on line 42:\nsecret excerpt\n---^\nExpecting ${"'TOKEN', ".repeat(100)}got 'PS'`));
-    expect(result.length).toBeLessThanOrEqual(200);
-    expect(result).toMatch(/^Parse error on line 42: Expecting /);
-    expect(result).toMatch(/got 'PS'$/);
+    const result = shortDiagramError(new Error(`Error at line 42, column 1: Expected ${'token, '.repeat(100)}got x\n42 | secret excerpt\n   | ^`));
+    expect(result).toHaveLength(200);
+    expect(result).toMatch(/^Error at line 42, column 1: Expected /);
     expect(result).not.toContain('secret excerpt');
     expect(shortDiagramError(new Error('x'.repeat(1000))).length).toBeLessThanOrEqual(200);
   });
@@ -113,8 +131,8 @@ describe('fix1 Mermaid diagnostics and loading recovery', () => {
     try {
       const { renderFrameDiagram } = await import('../diagram-frame.js');
       expect(await renderFrameDiagram('import-retry', 'light', 'contextspace-diagram-2')).toBeNull();
-      vi.doMock('mermaid', () => ({ default: { mermaidAPI: { defaultConfig: {} }, initialize: () => { throw new Error('Parse error on line 2:'); } } }));
-      await expect(renderFrameDiagram('import-retry', 'light', 'contextspace-diagram-3')).rejects.toThrow('Parse error on line 2:');
+      vi.doMock('mermaid', () => ({ default: { initialize: () => { throw new Error('Error at line 2, column 1: x'); } } }));
+      await expect(renderFrameDiagram('import-retry', 'light', 'contextspace-diagram-3')).rejects.toThrow('Error at line 2, column 1: x');
     } finally { vi.doUnmock('mermaid'); }
   });
 });
@@ -145,18 +163,17 @@ describe('fix2 readable cards and human diagnostics', () => {
   });
   it('names the mistake and shows its exact source line without grammar tokens', async () => {
     const { diagramProblem } = await import('./diagram.js');
-    const error = "Parse error on line 2: Expecting 'SQE', got 'PS'";
+    const error = 'Error at line 2, column 7: Expected label text or `]`, got `(`';
     expect(diagramProblem('flowchart TD\r\nA[Save (draft)] --> B[End]', error)).toEqual({
       message: "Can't draw this diagram: line 2 has a mistake", sourceLine: 'A[Save (draft)] --> B[End]',
     });
-    expect(error).toContain("Expecting 'SQE', got 'PS'");
   });
   it('explains an unknown type and keeps a fallback diagnostic for missing or out-of-range lines', async () => {
     const { diagramProblem } = await import('./diagram.js');
     expect(diagramProblem('what is this?', 'No diagram type detected')).toEqual({
       message: "Can't draw this diagram: Mermaid does not know this kind of diagram",
     });
-    for (const error of ['Parse error on line 99:', 'Unsupported SVG']) {
+    for (const error of ['Error at line 99, column 1: Expected `]`', 'Unsupported SVG']) {
       expect(diagramProblem('flowchart TD\nA-->B', error)).toEqual({ message: "Can't draw this diagram", detail: error });
     }
   });

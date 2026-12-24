@@ -604,18 +604,19 @@ export function createDiagramCache(render: RenderSvg) {
   };
 }
 
-/** Keep Mermaid's useful diagnostic, never the echoed source excerpt or pointer. */
+/** Keep Mermaid's useful diagnostic, never the echoed source excerpt or pointer: those follow on the next lines. */
 export function shortDiagramError(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error ?? 'Unable to draw this diagram');
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  // This one repeats the source on its first line.
   if (/No diagram type detected/i.test(message)) return 'No diagram type detected';
-  const parse = message.match(/Parse error on line \d+:/i)?.[0];
-  const expected = message.split(/\r?\n/).map((line) => line.trim()).find((line) => /^Expecting\b/.test(line));
-  const summary = parse ? [parse, expected].filter(Boolean).join(' ') : message.split(/\r?\n/).find((line) => line.trim())?.trim() || 'Unable to draw this diagram';
-  if (summary.length <= 200) return summary;
-  const got = parse && expected?.match(/,?\s+got\s+.+$/)?.[0];
-  return got && got.length < 100
-    ? `${summary.slice(0, 197 - got.length).trimEnd()}...${got}`
-    : `${summary.slice(0, 197)}...`;
+  const summary = message.split(/\r?\n/).find((line) => line.trim())?.trim() || 'Unable to draw this diagram';
+  return summary.length <= 200 ? summary : `${summary.slice(0, 197)}...`;
+}
+
+/** The line Mermaid says the mistake is on. */
+export function diagramErrorLine(error: string | null | undefined): number | undefined {
+  const line = error?.match(/^Error at line (\d+)\b/)?.[1];
+  return line ? Number(line) : undefined;
 }
 
 /** Card measurements are CSS pixels; zoom converts them to the size a person actually sees. */
@@ -645,9 +646,9 @@ export function diagramReaderLayout(natural: { width: number; height: number }, 
 
 /** The reader explains the mistake to a person; the original diagnostic still goes to the AI. */
 export function diagramProblem(source: string, error: string): { message: string; sourceLine?: string; detail?: string } {
-  const line = Number(error.match(/Parse error on line (\d+):/i)?.[1]);
+  const line = diagramErrorLine(error);
   const lines = source.split(/\r?\n/);
-  if (Number.isSafeInteger(line) && line > 0 && line <= lines.length) {
+  if (line !== undefined && line > 0 && line <= lines.length) {
     return { message: `Can't draw this diagram: line ${line} has a mistake`, sourceLine: lines[line - 1] };
   }
   if (/No diagram type detected/i.test(error)) return { message: "Can't draw this diagram: Mermaid does not know this kind of diagram" };
