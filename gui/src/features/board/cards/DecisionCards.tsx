@@ -15,7 +15,6 @@ import { ANSWER_HOLD_OFF_MS } from '../answerHoldOff.js';
 import { answersThatFit, ROW_SIZE, type AnswersFit } from '../boardRows.js';
 import { BOARD_SIZE, type BoardDecision, type CheckpointData } from '../boardLayout.js';
 import { Button, chipClass, Dialog, DialogClose, DialogDescription, DialogFooter, DialogHeader, DialogPopup, DialogTitle, DialogTrigger, questionSurface } from '../../../design/index.js';
-import { askCard } from '../askText.js';
 import { Anchors } from './cardParts.js';
 import { CheckpointCheckFooter } from './CheckpointCheckFooter.js';
 
@@ -26,7 +25,7 @@ interface WaitingDecisionCardProps {
   width?: number;
   /** Said when the card leaves the board with its dialog open and no answer sent: the question changed in the plan (or was answered elsewhere). */
   onLost?: () => void;
-  /** The checkpoint the question belongs to, when it shows in a frame of one: "Ask in CLI" names it. */
+  /** The checkpoint the question belongs to, when it shows in a frame of one. */
   checkpoint?: string;
 }
 
@@ -248,32 +247,10 @@ function useDecisionAnswer({ decision, onAnswer, onLost }: WaitingDecisionCardPr
 const ANSWER_BUTTON = `${chipClass()} text-[13.5px]`;
 const GHOST_BUTTON = 'nodrag nopan inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded-md px-2 text-[13.5px] text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1';
 
-/** Asks about the question in the CLI; the question without its marks. */
-function AskInCliButton({ question, checkpoint, onAsk }: { question: string; checkpoint?: string; onAsk?: () => void }) {
-  const actions = useContext(BoardActionsContext);
-  if (!actions?.askInCLI || actions.readOnly) return null;
-  const plain = plainText(question) || question;
-  return (
-    <button
-      type="button"
-      onClick={(e) => {
-        e.stopPropagation();
-        onAsk?.();
-        actions.askInCLI?.(askCard({ kind: 'question', question, checkpoint }));
-      }}
-      className="btn-ask-card nodrag nopan inline-flex h-6 min-h-[24px] items-center gap-1 rounded px-2 text-[12px] text-muted-foreground hover:text-foreground hover:bg-background/80 transition-colors cursor-pointer"
-      title={`Ask about "${plain}" in CLI`}
-    >
-      <span>Ask in CLI</span>
-      <span aria-hidden="true">↗</span>
-    </button>
-  );
-}
-
 /**
  * A waiting decision on the Area's frame: a fixed card that never scrolls. The question is up to two lines (all of it in the dialog and the
  * title), then one line: the suggested answers that fit whole, one press answers, and a quiet button that opens the dialog with every answer,
- * the full question, a free answer and "Ask in CLI". A failed answer is said in place of the answers on that line, so the card keeps its height.
+ * the full question and a free answer. A failed answer is said in place of the answers on that line, so the card keeps its height.
  */
 function CompactDecisionCard(props: WaitingDecisionCardProps) {
   const { decision, width = ROW_SIZE.decisionWidth } = props;
@@ -434,7 +411,6 @@ function CompactDecisionCard(props: WaitingDecisionCardProps) {
               {displayError && <p role="alert" title={displayError} className="max-h-24 overflow-y-auto break-words text-sm text-destructive">{displayError}</p>}
             </div>
             <DialogFooter variant="bare" className="shrink-0 pt-3">
-              <AskInCliButton question={decision.question} checkpoint={props.checkpoint} onAsk={() => setOpen(false)} />
               <DialogClose render={<Button type="button" variant="ghost" size="sm" />}>Close</DialogClose>
             </DialogFooter>
           </DialogPopup>
@@ -447,7 +423,7 @@ function CompactDecisionCard(props: WaitingDecisionCardProps) {
 /** The decision in a checkpoint's own frame (not inside an Area): the whole form on the card, in a list that scrolls. */
 function FullDecisionCard(props: WaitingDecisionCardProps) {
   const { decision } = props;
-  const { actions, options, customAnswer, setCustomAnswer, saving, displayError, submitAnswer } = useDecisionAnswer(props);
+  const { options, customAnswer, setCustomAnswer, saving, displayError, submitAnswer } = useDecisionAnswer(props);
 
   return (
     <li
@@ -510,23 +486,6 @@ function FullDecisionCard(props: WaitingDecisionCardProps) {
         <p role="alert" className="pl-5 text-[12.5px] text-destructive">
           {displayError}
         </p>
-      )}
-
-      {actions?.askInCLI && !actions.readOnly && (
-        <div className="flex justify-end pl-5">
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              actions.askInCLI?.(askCard({ kind: 'question', question: decision.question, checkpoint: props.checkpoint }));
-            }}
-            className="btn-ask-card nodrag nopan inline-flex h-6 min-h-[24px] items-center gap-1 rounded px-2 text-[12px] text-muted-foreground hover:text-foreground hover:bg-background/80 transition-colors cursor-pointer"
-            title={`Ask about "${decision.question.replace(/[*_`#]/g, '').trim() || decision.question}" in CLI`}
-          >
-            <span>Ask in CLI</span>
-            <span aria-hidden="true">↗</span>
-          </button>
-        </div>
       )}
     </li>
   );

@@ -10,7 +10,7 @@ import type { usePlanChanges } from './usePlanChanges.js';
 type FromTheBoard = Pick<BoardActions,
   | 'workspaceId' | 'workspacePath' | 'readOnly' | 'activeAreaTitle'
   | 'openInReader' | 'openCode' | 'openArtifacts'
-  | 'toggleRow' | 'setRowPage' | 'setRowTab' | 'selectThread' | 'askInCLI'>;
+  | 'toggleRow' | 'setRowPage' | 'setRowTab' | 'selectThread' | 'askAbout'>;
 
 interface AreaActionsOptions extends FromTheBoard {
   /** The Area is drawn as a page to read, not as a canvas. */
@@ -23,7 +23,7 @@ const nothing = () => {};
 
 export function useAreaActions({
   workspaceId, workspacePath, readOnly, activeAreaTitle, isStory,
-  openInReader, openCode, openArtifacts, toggleRow, setRowPage, setRowTab, selectThread, askInCLI,
+  openInReader, openCode, openArtifacts, toggleRow, setRowPage, setRowTab, selectThread, askAbout,
   planChanges, noteActions,
 }: AreaActionsOptions): BoardActions {
   // Keep the question in view until its answer saves, so a failed save leaves its controls and error in place.
@@ -49,6 +49,6 @@ export function useAreaActions({
     ...planChanges,
     ...(isStory ? { answerDecision: answerInStory } : {}),
     ...noteActions,
-    askInCLI,
-  }), [workspaceId, workspacePath, readOnly, activeAreaTitle, isStory, openInReader, openCode, openArtifacts, toggleRow, setRowPage, setRowTab, selectThread, askInCLI, planChanges, answerInStory, noteActions]);
+    askAbout,
+  }), [workspaceId, workspacePath, readOnly, activeAreaTitle, isStory, openInReader, openCode, openArtifacts, toggleRow, setRowPage, setRowTab, selectThread, askAbout, planChanges, answerInStory, noteActions]);
 }

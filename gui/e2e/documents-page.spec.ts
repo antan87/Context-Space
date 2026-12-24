@@ -390,67 +390,6 @@ test.describe('Documents page', () => {
     await expect(planCard).toBeFocused();
   });
 
-  for (const expanded of [false, true]) {
-    test(`Ask in CLI shows and prefills chat from the ${expanded ? 'expanded editor' : 'inline reader'}`, async ({ page }) => {
-      const sent: string[] = [];
-      const claudeTerm = { ...terminal, target: 'claude', label: 'claude' };
-      await page.addInitScript(() => {
-        localStorage.setItem('contextspace_chat_layout_v1', JSON.stringify({ hidden: true, percent: 48 }));
-      });
-      await page.route('**/api/terminals/bootstrap', (route) => route.fulfill({ json: { token: 'test-token', expiresAt: Date.now() + 300_000 } }));
-      await page.route('**/api/terminals/running', (route) => route.fulfill({ json: { terminals: [claudeTerm] } }));
-      await page.route('**/api/terminals/demo/status', (route) => route.fulfill({
-        json: { available: true, sessions: [claudeTerm], targets: [{ id: 'claude', name: 'Claude', available: true, reason: null }] },
-      }));
-      await page.routeWebSocket('**/ws/terminal', (socket) => {
-        socket.onMessage((msg) => {
-          const parsed = JSON.parse(String(msg));
-          if (parsed.type === 'attach') {
-            socket.send(JSON.stringify({ type: 'ready', terminal: claudeTerm, truncated: false }));
-            socket.send(JSON.stringify({ type: 'replayed' }));
-          } else if (parsed.type === 'input' && typeof parsed.data === 'string') {
-            sent.push(parsed.data);
-          }
-        });
-      });
-      if (expanded) await createMutableDocsStore().install(page);
-      else await mockCatalogAndPreviews(page);
-      await page.goto('/#/workspaces/demo/documents');
-
-      const docs = docsRegion(page);
-      const reader = readerOf(docs);
-      const overlay = page.getByTestId('document-viewer-expanded');
-      const title = expanded ? 'draft-ask.md' : 'PLAN.md';
-      const draft = '# In progress beside chat';
-      if (expanded) {
-        await openNew(page, docs, 'Document');
-        const create = page.getByRole('dialog', { name: 'New document' });
-        await create.getByLabel('File name').fill(title);
-        await create.getByRole('button', { name: 'Create & edit' }).click();
-        await reader.getByRole('button', { name: 'Expand document' }).click();
-        await overlay.getByTestId('document-editor').locator('textarea').fill(draft);
-        await overlay.getByRole('button', { name: 'Ask in CLI' }).click();
-      } else {
-        await (await aiCard(docs)).click();
-        await reader.getByRole('button', { name: 'Ask in CLI' }).click();
-      }
-
-      await expect(page).toHaveURL(/#\/workspaces\/demo\/documents$/);
-      const chat = page.getByRole('region', { name: 'Conversation', exact: true });
-      await expect(chat).toBeVisible();
-      await expect(chat.getByRole('textbox', { name: 'Draft for a new conversation' })).toHaveValue(
-        expanded ? `About "draft ask" (${title}): ` : `About "Plan" (${title}): `,
-      );
-      expect(sent).toEqual([]);
-      await expect(overlay).toHaveCount(0);
-      await expect(reader).toBeVisible();
-      if (expanded) {
-        await expect(reader.getByTestId('document-editor').locator('textarea')).toHaveValue(draft);
-
-      }
-    });
-  }
-
   test('filters pictures by folder and opens the full image in the reader', async ({ page }) => {
     await mockCatalogAndPreviews(page);
     await page.goto('/#/workspaces/demo/documents');
@@ -483,7 +422,6 @@ test.describe('Documents page', () => {
     const reader = readerOf(docs);
     const rail = navRail(docs);
     await expect(reader.getByRole('heading', { name: 'Live preview for PLAN.md', exact: true })).toBeVisible();
-    await expect(reader.getByRole('button', { name: 'Ask in CLI' })).toBeVisible();
     await expect(rail).toBeVisible();
     await expect(navFile(docs, 'PLAN.md')).toHaveAttribute('aria-current', 'page');
     await expect(reader.getByRole('button', { name: 'Open in reader' })).toHaveCount(0);
@@ -995,7 +933,6 @@ test.describe('Documents page', () => {
     const previewPane = readerOf(docs);
     await expect(previewPane).toContainText('Live preview for PLAN.md');
     await expect(previewPane.getByRole('button', { name: 'Edit document' })).toHaveCount(0);
-    await expect(previewPane.getByRole('button', { name: 'Ask in CLI' })).toHaveCount(0);
   });
 });
 
@@ -3030,13 +2967,13 @@ test.describe('DC2 adversarial probes', () => {
     await assertConflictFocus('close-reader 409');
   });
 
-  test.describe('narrow Ask in CLI with the workspace menu folded (900x800)', () => {
+  test.describe('narrow window with the workspace menu folded (900x800)', () => {
     test.use({
       sidebarDocked: false,
       viewport: { width: 900, height: 800 },
     });
 
-    test('probe-F: narrow Ask in CLI preserves the unsaved draft across chat unmount/remount', async ({ page }) => {
+    test('probe-F: going to the chat and back keeps the unsaved draft', async ({ page }) => {
       await page.route('**/api/terminals/bootstrap', (route) =>
         route.fulfill({ json: { token: 'test-token', expiresAt: Date.now() + 300_000 } }),
       );
@@ -3053,13 +2990,13 @@ test.describe('DC2 adversarial probes', () => {
       const docs = docsRegion(page);
       await (await aiCard(docs)).click();
       await readerOf(docs).getByRole('button', { name: 'Edit document' }).click();
-      await readerOf(docs).getByTestId('document-editor').locator('textarea').fill('# NARROW ASK IN CLI DRAFT');
-      await readerOf(docs).getByRole('button', { name: 'Ask in CLI' }).click();
+      await readerOf(docs).getByTestId('document-editor').locator('textarea').fill('# NARROW DRAFT');
+      await openConversationFromMenu(page);
 
       await expect(page).toHaveURL(/#\/workspaces\/demo\/chat$/);
       await expect(docs).toHaveCount(0);
       await openPlace(page, 'Artifacts');
-      await expect(readerOf(docs).getByTestId('document-editor').locator('textarea')).toHaveValue('# NARROW ASK IN CLI DRAFT');
+      await expect(readerOf(docs).getByTestId('document-editor').locator('textarea')).toHaveValue('# NARROW DRAFT');
     });
   });
 

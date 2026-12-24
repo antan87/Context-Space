@@ -4,7 +4,6 @@ import { Spinner } from '../../design/index.js';
 import { useClockTick } from '../../lib/useClockTick.js';
 import { usePageVisible } from '../../lib/usePageVisible.js';
 import { cn } from '../../lib/utils.js';
-import { askCard, type AskLine } from '../board/askText.js';
 import { useFeedConnected } from '../progress/useScreenFeed.js';
 import type { DocumentViewerNavigation } from '../work-guidance/DocumentViewer.js';
 import { artifactTitle, isAiArtifact, isSkillCopy } from './artifactFiles.js';
@@ -48,7 +47,6 @@ export interface DocumentsPageProps {
   active: boolean;
   panelActions?: ReactNode;
   readOnly?: boolean;
-  askInCLI?: (context: string | AskLine) => void;
 }
 
 /** Everything on the page belongs to one workspace in one folder, so another one starts a page of its own. */
@@ -65,7 +63,6 @@ function WorkspaceDocuments({
   active,
   panelActions,
   readOnly = false,
-  askInCLI,
 }: DocumentsPageProps & { workspaceKey: string }) {
   const visible = usePageVisible();
   const listening = Boolean(workspaceId) && active && visible;
@@ -394,9 +391,6 @@ function WorkspaceDocuments({
           navigationRef={navigationRef}
           onBack={handleNavBack}
           onOpenFile={(path, opener) => openReader(path, opener, { repo: readerRepo })}
-          onAskInCLI={!readOnly && askInCLI
-            ? () => askInCLI(askCard({ kind: 'file', title: displayTitle ?? openPath, path: readerRepo ? `${readerRepo}/${openPath}` : openPath }))
-            : undefined}
           onClose={closeReader}
           onSave={(content, options) => handleReaderSave(openPath, content, options)}
           onSaveAsCopy={(content) => handleReaderSaveAsCopy(openPath, content)}

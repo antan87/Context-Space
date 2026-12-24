@@ -4,11 +4,10 @@
  */
 
 import { useCallback, useMemo, useState } from 'react';
-import { workableKeys, type Focus } from '../plan/focus.js';
-import { useAnswerDecision, useRunCheckpointCheck, useSetPlanNow, useTickPlanStep, type AnswerOptions, type PlanFileView } from '../plan/planFile.js';
+import { useAnswerDecision, useRunCheckpointCheck, useTickPlanStep, type AnswerOptions, type PlanFileView } from '../plan/planFile.js';
 import { checkpointErrorText } from '../plan/planLabels.js';
 
-export function usePlanChanges(workspaceId: string, planView: PlanFileView | undefined, focus: Focus | null) {
+export function usePlanChanges(workspaceId: string, planView: PlanFileView | undefined) {
   const [decisionErrors, setDecisionErrors] = useState<Record<string, string>>({});
   const [busyStepKeys, setBusyStepKeys] = useState<Set<string>>(new Set());
   const [stepErrors, setStepErrors] = useState<Record<string, string>>({});
@@ -16,17 +15,6 @@ export function usePlanChanges(workspaceId: string, planView: PlanFileView | und
   const answerMutation = useAnswerDecision(workspaceId);
   const tickStepMutation = useTickPlanStep(workspaceId);
   const runCheckMutation = useRunCheckpointCheck(workspaceId);
-  const setNowMutation = useSetPlanNow(workspaceId);
-  const setNow = useCallback(async (key: string | null) => {
-    try {
-      await setNowMutation.mutateAsync(key);
-      return true;
-    } catch {
-      return false;
-    }
-  }, [setNowMutation]);
-  const nowKeys = useMemo(() => workableKeys(planView), [planView]);
-  const nowKey = focus?.source === 'set' ? focus.step?.key ?? null : null;
 
   const answerDecision = useCallback(async (key: string, answer: string, expected?: string, options?: AnswerOptions) => {
     setDecisionErrors((prev) => {
@@ -100,7 +88,7 @@ export function usePlanChanges(workspaceId: string, planView: PlanFileView | und
   }, [runCheckMutation]);
 
   return useMemo(
-    () => ({ planDbId: planView?.dbId, answerDecision, decisionErrors, toggleStep, setNow, nowKeys, nowKey, runCheck, busyStepKeys, stepErrors }),
-    [planView?.dbId, answerDecision, decisionErrors, toggleStep, setNow, nowKeys, nowKey, runCheck, busyStepKeys, stepErrors],
+    () => ({ planDbId: planView?.dbId, answerDecision, decisionErrors, toggleStep, runCheck, busyStepKeys, stepErrors }),
+    [planView?.dbId, answerDecision, decisionErrors, toggleStep, runCheck, busyStepKeys, stepErrors],
   );
 }

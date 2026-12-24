@@ -1,5 +1,5 @@
 import type { Locator, Page, WebSocketRoute } from "@playwright/test";
-import { expect } from "./fixtures";
+import { chooseTerminal, expect } from "./fixtures";
 import { boardFile, boardNote, checkpoint, decision, planFile, step, whatsNew } from "./planData";
 import type { WorkDocument } from "../src/types.ts";
 import { openPlace } from './workspaceMenu.js';
@@ -377,7 +377,7 @@ export async function liveBoard(page: Page, state: { released: boolean }, events
       });
     });
     await page.goto('/#/workspaces/demo/sessions');
-    await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+    await chooseTerminal(page);
     await expect(page.getByRole('region', { name: 'CLI Chat', exact: true }).getByTestId('terminal-state')).toHaveText('Running');
     await openPlace(page, 'Plan');
   }

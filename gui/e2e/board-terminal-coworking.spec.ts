@@ -1,5 +1,5 @@
 import { test, expect } from './fixtures';
-import { routeWork, showStoryCard, showWaiting } from './boardHelpers';
+import { routeWork, showStoryCard } from './boardHelpers';
 import { boardFile, boardFileCard, boardNote, checkpoint, decision, planFile, step, whatsNew } from './planData';
 
 import { boardWithChat, boardAlone, chatAlone, closeDestination, expectChatBeside, HIDE_CHAT, SHOW_CHAT } from './workspaceMenu';
@@ -137,69 +137,18 @@ test.describe('Board & Terminal Unified Co-Working', () => {
     await expect(slot).toBeVisible();
   });
 
-  test('clicking "Ask in CLI ↗" on a card switches to split view and prefills the prompt', async ({ page }) => {
-    await page.goto('/#/workspaces/demo/board');
-
-    // Step into the area so cards are rendered on the canvas
-    const areaBtn = page.locator('.board-overview-plane button.board-area').first();
-    await expect(areaBtn).toBeVisible();
-    await areaBtn.click();
-    await expect(page.getByRole('button', { name: 'Board ›' })).toBeVisible();
-
-    // The Board alone (chat hidden)
-    await boardAlone(page);
-    await expect(page.getByTestId('chat-dock-slot')).toHaveCount(0);
-
-    // Open the note actions menu on the note card
-    const actionsBtn = page.getByRole('button', { name: /Actions for Architecture note/ });
-    await showStoryCard(page, actionsBtn); // AS1: shown with the entry of the Area's story that holds it
-    await expect(actionsBtn).toBeVisible();
-    await actionsBtn.click();
-
-    // Click "Ask in CLI"
-    const askMenuItem = page.getByRole('menuitem', { name: /Ask in CLI/ });
-    await expect(askMenuItem).toBeVisible();
-    await askMenuItem.click();
-
-    // The chat comes back beside the Board by itself
-    await expectChatBeside(page);
-    await expect(page.getByTestId('chat-dock-slot')).toBeVisible();
-
-    // The draft stays visible beside the Board.
-    await expect.poll(() => page.getByRole('textbox', { name: 'Draft for a new conversation' }).inputValue()).toContain('About the board note "Architecture note": ');
-    expect(typedInputs).toEqual([]);
-
-    // Back to the Board alone, and test "Ask in CLI ↗" on the decision card
-    await boardAlone(page);
-    await expect(page.getByTestId('chat-dock-slot')).toHaveCount(0);
-
-    // "Ask in CLI" is in the dialog that the quiet button at the end of the card's answers opens
-    await showWaiting(page); // AS1: a decision is an entry of the Area's story
-    await page.getByTestId('decision-more-answers').click();
-    const decisionAskBtn = page.getByTestId('decision-dialog').locator('button[title*="Which time zone"]');
-    await expect(decisionAskBtn).toBeVisible();
-    await decisionAskBtn.click();
-
-    await expectChatBeside(page);
-    await expect(page.getByTestId('chat-dock-slot')).toBeVisible();
-    await expect.poll(() => page.getByRole('textbox', { name: 'Draft for a new conversation' }).inputValue()).toContain('About the plan question "Which time zone should export timestamps use?" (Reports export to CSV): ');
-    expect(typedInputs).toEqual([]);
-  });
-
-  test('"Ask in CLI" in the reader of a picture file types a line that names the card and the path, and never presses Enter', async ({ page }) => {
-    // This board has a picture file card on the current step
-    await page.route('**/api/workspace/*/board', (route) => route.fulfill({ json: boardFile({ cards: [boardFileCard(2, 'board-pictures/export.png', { title: 'Export screen' })] }) }));
+  test('"Ask" on a step brings the chat back beside the Board with the line filled in, and sends nothing', async ({ page }) => {
     await page.goto('/#/workspaces/demo/board');
     await page.locator('.board-overview-plane button.board-area').first().click();
     await expect(page.getByRole('button', { name: 'Board ›' })).toBeVisible();
+    await boardAlone(page);
+    await expect(page.getByTestId('chat-dock-slot')).toHaveCount(0);
 
-    // A picture is asked about from its reader (the compact card has its own action: see the next test)
-    await showStoryCard(page, page.getByRole('button', { name: 'Open Export screen' })); // AS1: shown with its entry of the story
-    await page.getByRole('button', { name: 'Open Export screen' }).click();
-    const reader = page.getByRole('region', { name: 'Reader', exact: true });
-    await expect(reader).toBeVisible();
-    await reader.getByRole('button', { name: /Ask in CLI/ }).click();
-    await expect.poll(() => page.getByRole('textbox', { name: 'Draft for a new conversation' }).inputValue()).toContain('About "Export screen" (board-pictures/export.png): ');
+    await page.getByRole('button', { name: /^Ask in chat about "/ }).first().click();
+
+    await expectChatBeside(page);
+    await expect(page.getByTestId('chat-dock-slot')).toBeVisible();
+    await expect.poll(() => page.getByRole('textbox', { name: 'Draft for a new conversation' }).inputValue()).toMatch(/^About the plan step ".+" in Reports export to CSV: $/);
     expect(typedInputs).toEqual([]);
   });
 
@@ -223,44 +172,19 @@ test.describe('Board & Terminal Unified Co-Working', () => {
     await expect(reader).toHaveCount(0);
   });
 
-  test('"Ask in CLI" on a compact picture card types the card\'s line, leaves the press alone, and is reached and used from the keyboard', async ({ page }) => {
+  test('a press on a compact picture card opens the reader', async ({ page }) => {
     await page.route('**/api/workspace/*/board', (route) => route.fulfill({ json: boardFile({ cards: [boardFileCard(2, 'board-pictures/export.png', { title: 'Export screen' })] }) }));
     await page.goto('/#/workspaces/demo/board');
     await page.locator('.board-overview-plane button.board-area').first().click();
     await expect(page.getByRole('button', { name: 'Board ›' })).toBeVisible();
 
     const card = page.locator('#board-area article').filter({ has: page.getByRole('button', { name: 'Open Export screen' }) });
-    const ask = card.getByRole('button', { name: 'Ask in CLI about Export screen' });
     await showStoryCard(page, card); // AS1: shown with its entry of the story
-    await card.hover();
-    await expect(ask).toBeVisible();
-    await expect(ask).toHaveCSS('opacity', '1');
-    const box = (await ask.boundingBox())!;
-    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(24);
-    await ask.click();
-    await expect.poll(() => page.getByRole('textbox', { name: 'Draft for a new conversation' }).inputValue()).toContain('About "Export screen" (board-pictures/export.png): ');
-    expect(typedInputs).toEqual([]);
-    // The action opened nothing: the reader is not there
-    await expect(page.getByRole('region', { name: 'Reader', exact: true })).toHaveCount(0);
-
-    // Back on the Board only, the keyboard: Tab from the card's own button reaches the action, and Enter asks
-    await boardAlone(page);
-    typedInputs.length = 0;
-    await page.getByRole('button', { name: 'Open Export screen' }).focus();
-    await page.keyboard.press('Tab');
-    await expect(ask).toBeFocused();
-    await expect(ask).toHaveCSS('opacity', '1');
-    await page.keyboard.press('Enter');
-    await expect.poll(() => page.getByRole('textbox', { name: 'Draft for a new conversation' }).inputValue()).toContain('About "Export screen" (board-pictures/export.png): ');
-    expect(typedInputs).toEqual([]);
-
-    // A press on the card (not on the action) still opens the reader
-    await boardAlone(page);
     await card.click({ position: { x: 20, y: 20 } });
     await expect(page.getByRole('region', { name: 'Reader', exact: true })).toBeVisible();
   });
 
-  test('"Ask in CLI" on a compact commit card types the commit\'s line, and a press on the card still opens the commit', async ({ page }) => {
+  test('a press on a compact commit card opens the commit', async ({ page }) => {
     await page.route('**/api/workspace/*/news', (route) => route.fulfill({
       json: whatsNew({ empty: false, commits: [{ repo: 'NexusFlow', more: 0, commits: [{ sha: 'a11111111111', author: 'Dev', subject: 'feat: add CSV writer', at: new Date(Date.now() - 600_000).toISOString() }] }] }),
     }));
@@ -269,51 +193,13 @@ test.describe('Board & Terminal Unified Co-Working', () => {
     await expect(page.getByRole('button', { name: 'Board ›' })).toBeVisible();
 
     const card = page.locator('#board-area article').filter({ has: page.getByRole('button', { name: 'Open feat: add CSV writer' }) });
-    const ask = card.getByRole('button', { name: 'Ask in CLI about commit a111111' });
     await showStoryCard(page, card); // AS1: shown with its entry of the story
-    await card.hover();
-    await expect(ask).toBeVisible();
-    const box = (await ask.boundingBox())!;
-    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(24);
-    await ask.click();
-    await expect.poll(() => page.getByRole('textbox', { name: 'Draft for a new conversation' }).inputValue()).toContain('About commit a111111 "feat: add CSV writer" in NexusFlow: ');
-    expect(typedInputs).toEqual([]);
-    await expect(page.getByRole('region', { name: 'Review', exact: true })).toHaveCount(0);
-
-    // Keyboard: Tab from the subject button reaches the action; Enter asks again
-    await boardAlone(page);
-    typedInputs.length = 0;
-    await page.getByRole('button', { name: 'Open feat: add CSV writer' }).focus();
-    await page.keyboard.press('Tab');
-    await expect(ask).toBeFocused();
-    await page.keyboard.press('Enter');
-    await expect.poll(() => page.getByRole('textbox', { name: 'Draft for a new conversation' }).inputValue()).toContain('About commit a111111 "feat: add CSV writer" in NexusFlow: ');
-
-    // A press on the card opens the commit in Review, as before
-    await boardAlone(page);
     await card.click({ position: { x: 30, y: 8 } });
     await expect(page.getByRole('region', { name: 'Review', exact: true })).toBeVisible();
     await expect(page.getByRole('treeitem', { name: /feat: add CSV writer/ })).toBeVisible();
   });
 
-  test('Ask in CLI on a repository artifact names the repository and path', async ({ page }) => {
-    const modifiedAt = new Date().toISOString();
-    await page.route('**/api/workspace/demo/files', route => route.fulfill({
-      json: { files: [{ path: 'docs/MIGRATION.md', modifiedAt, size: 120 }], errors: [] },
-    }));
-    await page.route('**/api/workspace/demo/documents/repo-recent', route => route.fulfill({
-      json: { items: [{ path: 'docs/MIGRATION.md', title: 'Repository migration guide', kind: 'markdown', modifiedAt, repo: 'ledger-sdk', repoPath: '/tmp/demo/ledger-sdk' }] },
-    }));
-    await page.goto('/#/workspaces/demo/board');
-    await page.locator('.board-overview-plane button.board-area').filter({ hasText: /Artifacts/ }).click();
-    const card = page.getByRole('article', { name: 'Repository migration guide' });
-    await showStoryCard(page, card);
-    await card.hover();
-    await card.getByRole('button', { name: 'Ask in CLI about Repository migration guide' }).click();
-    await expect.poll(() => page.getByRole('textbox', { name: 'Draft for a new conversation' }).inputValue()).toContain('About "Repository migration guide" (ledger-sdk/docs/MIGRATION.md): ');
-  });
-
-  test('"Ask in CLI" on the compact document row and picture card of the Artifacts Area types the path (no board card id), and a press still opens the reader', async ({ page }) => {
+  test('a press on a document row and on a picture of the Artifacts Area opens the reader', async ({ page }) => {
     const ago = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
     await page.route('**/api/workspace/*/files', (route) => route.fulfill({
       json: { files: [{ path: 'PLAN.md', modifiedAt: ago(1), size: 120 }, { path: 'brief.md', modifiedAt: ago(1), size: 120 }, { path: 'shots/pic.png', modifiedAt: ago(2), size: 128 }], truncated: false, errors: [] },
@@ -324,37 +210,15 @@ test.describe('Board & Terminal Unified Co-Working', () => {
     // PLAN.md is for the AI: the Artifacts Area leaves it out.
     await expect(page.locator('#board-area [data-id="wsfile:PLAN.md"]')).toHaveCount(0);
 
-    for (const [id, label, line] of [
-      ['wsfile:brief.md', 'Ask in CLI about brief.md', 'About brief.md: '],
-      ['wsfile:shots/pic.png', 'Ask in CLI about pic', 'About "pic" (shots/pic.png): '],
-    ] as const) {
-      await boardAlone(page);
-      typedInputs.length = 0;
+    await boardAlone(page);
+    const reader = page.getByRole('region', { name: 'Reader', exact: true });
+    for (const id of ['wsfile:brief.md', 'wsfile:shots/pic.png']) {
       const card = page.locator(`#board-area :is(.react-flow__node, [data-board-node])[data-id="${id}"] article`);
-      const ask = card.getByRole('button', { name: label });
       await showStoryCard(page, card); // AS1: shown with its entry of the story
-    await card.hover();
-      await expect(ask).toBeVisible();
-      await expect(ask).toHaveCSS('opacity', '1');
-      await expect(ask).toHaveCSS('pointer-events', 'auto');
-      const box = (await ask.boundingBox())!;
-      expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(24);
-      await ask.click();
-      await expect.poll(() => page.getByRole('textbox', { name: 'Draft for a new conversation' }).inputValue()).toContain(line);
-      expect(typedInputs).toEqual([]);
-      await expect(page.getByRole('region', { name: 'Reader', exact: true })).toHaveCount(0);
-
-      // A press on the card (not on the action) still opens the reader
-      await boardAlone(page);
       await card.click({ position: { x: 20, y: 20 } });
-      await expect(page.getByRole('region', { name: 'Reader', exact: true })).toBeVisible();
-      // Ask from the reader: no board card id either
-      typedInputs.length = 0;
-      await page.getByRole('region', { name: 'Reader', exact: true }).getByRole('button', { name: /Ask in CLI/ }).click();
-      await expect.poll(() => page.getByRole('textbox', { name: 'Draft for a new conversation' }).inputValue()).toContain(line);
-      await boardAlone(page);
-      await page.getByRole('region', { name: 'Reader', exact: true }).getByRole('button', { name: 'Close', exact: true }).click();
-      await expect(page.getByRole('region', { name: 'Reader', exact: true })).toHaveCount(0);
+      await expect(reader).toBeVisible();
+      await reader.getByRole('button', { name: 'Close', exact: true }).click();
+      await expect(reader).toHaveCount(0);
     }
   });
 });

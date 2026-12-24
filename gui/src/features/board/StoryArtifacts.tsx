@@ -6,12 +6,11 @@ import { Button, CARD_FOCUS, chipClass, foldSurface, FreshDot, KIND_ICON } from 
 import { apiFetch } from '../../lib/api/client.js';
 import { cn } from '../../lib/utils.js';
 import type { DocumentPreviewData } from '../work-guidance/DocumentPreview.js';
-import { boardCardId } from './askText.js';
 import { BoardActionsContext, BoardReadingContext, bylineText, pictureSrc, type ReaderTarget } from './boardActions.js';
 import type { WorkspaceFileEntry } from './boardData.js';
 import type { FileCardData } from './boardLayout.js';
 import { CommitNoteMarker } from './cards/CommitCards.js';
-import { AskCompact, hasDragSelection } from './cards/cardParts.js';
+import { hasDragSelection } from './cards/cardParts.js';
 import type { StoryEntry } from './areaStory.js';
 import { FINE_TUNING, madeInStep, pictureCounts, type MadeRow, type PictureTile } from './areaStoryArtifacts.js';
 import { readStoryEvidence, type EvidenceRecord } from './areaStoryEvidence.js';
@@ -57,7 +56,6 @@ function Moment({ tile, selected, onChoose }: { tile: PictureTile; selected?: st
             className={cn(chipClass({ selected: choice === variant }), 'text-xs')} onClick={() => onChoose(choice.path)}>{choice.label}</button>)}
         </div> : variant.label && <span className="mt-1.5 inline-block rounded-chip border border-dashed border-border px-2.5 py-1 text-xs text-muted-foreground">{variant.label}</span>}
       </div>
-      <AskCompact card={{ kind: 'file', id: boardCardId(variant.item.id), title: data.title, path: data.path }} label={data.title || data.path} className="right-1.5 top-1.5" />
     </article>
   </div>;
 }
@@ -119,9 +117,6 @@ function MadeThing({ row }: { row: MadeRow }) {
             onError={(event) => { event.currentTarget.style.display = 'none'; }} />
         </button>)}
       </div>}
-      <AskCompact card={commit ? { kind: 'commit', sha: commit.sha.slice(0, 7), subject: target.title, repo: commit.repo }
-        : { kind: 'file', id: boardCardId(id), title: target.title, path: target.path }}
-        label={commit ? `commit ${commit.sha.slice(0, 7)}` : row.name} className="right-1.5 top-1.5" />
     </article>
   </div>;
 }

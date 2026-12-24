@@ -20,7 +20,7 @@ export interface MonacoFileViewerProps {
   notesWorkspaceId?: string;
   active?: boolean;
   openNoteId?: string;
-  onAskInCLI?: (path: string, range: LineRange) => void | Promise<unknown>;
+  onAskAbout?: (path: string, range: LineRange) => void | Promise<unknown>;
   repoName?: string;
   /** Workspace model identity; never registers repository cross-file navigation. */
   workspaceId?: string;
@@ -32,7 +32,7 @@ export interface MonacoFileViewerProps {
   onOpenFile?: (repoName: string, filePath: string, line?: number) => void;
 }
 
-export function MonacoFileViewer({ filePath, repoName, repoPath, workspaceId, content, targetLine, jumpKey, onOpenFile, notesWorkspaceId, active = true, openNoteId, onAskInCLI }: MonacoFileViewerProps) {
+export function MonacoFileViewer({ filePath, repoName, repoPath, workspaceId, content, targetLine, jumpKey, onOpenFile, notesWorkspaceId, active = true, openNoteId, onAskAbout }: MonacoFileViewerProps) {
   const [editorInstance, setEditorInstance] = useState<monaco.editor.IStandaloneCodeEditor | null>(null);
   const [jumpNote, setJumpNote] = useState<LineNote | undefined>();
   const receiveJumpNote = useCallback((note: LineNote | undefined) => {
@@ -106,6 +106,6 @@ export function MonacoFileViewer({ filePath, repoName, repoPath, workspaceId, co
   const notesWorkspace = notesWorkspaceId ?? workspaceId;
   return <div className="flex h-full min-h-0 w-full flex-col" data-code-file-path={filePath}>
     <div ref={containerRef} data-testid="code-file-viewer" className="min-h-0 w-full flex-1" />
-    {editorInstance && notesWorkspace && <CodeFileLineNotes editor={editorInstance} workspace={notesWorkspace} path={filePath} repo={repoName} content={content} active={active} openNoteId={openNoteId} request={jumpKey} onJumpNote={receiveJumpNote} onAskInCLI={onAskInCLI} />}
+    {editorInstance && notesWorkspace && <CodeFileLineNotes editor={editorInstance} workspace={notesWorkspace} path={filePath} repo={repoName} content={content} active={active} openNoteId={openNoteId} request={jumpKey} onJumpNote={receiveJumpNote} onAskAbout={onAskAbout} />}
   </div>;
 }

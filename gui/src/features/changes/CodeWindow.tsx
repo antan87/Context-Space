@@ -42,7 +42,7 @@ export interface CodeWindowProps {
   showToast?: (message: string, type?: 'success' | 'error' | 'info') => void;
   /** Types a line into the AI session; true when one took it. */
   askAI: (message: string, onSaved?: () => void) => Promise<boolean>;
-  askInCLI?: (path: string, range: LineRange) => void | Promise<unknown>;
+  askAbout?: (path: string, range: LineRange) => void | Promise<unknown>;
   /** How Review and the chat share the screen: side by side, Review alone by choice, or one at a time where they do not fit. */
   chatPlacement: ReviewChatPlacement;
   /** Brings the chat back and puts the keyboard in its terminal. Where the two do not fit, Review closes after it (its file and place are kept). */
@@ -73,7 +73,7 @@ const OWNS_ESCAPE = '[data-slot="menu-popup"], [data-slot="select-popup"], [data
  * The Review page over the workspace content (full-frame below WorkspaceHeader in Board, Split and phone widths).
  * It stays mounted once opened (hidden and inert while closed), so the chosen file and its scroll survive a close.
  */
-export default function CodeWindow({ workspaceFile, commitOpen, fileRequestId, area, returnTo = 'board', onOpenStep, ws, open, opener, openerTarget, cover, showToast, askAI, askInCLI, chatPlacement, onShowChat, onClose }: CodeWindowProps) {
+export default function CodeWindow({ workspaceFile, commitOpen, fileRequestId, area, returnTo = 'board', onOpenStep, ws, open, opener, openerTarget, cover, showToast, askAI, askAbout, chatPlacement, onShowChat, onClose }: CodeWindowProps) {
   const rect = useDockRect(cover);
   const panel = useRef<HTMLDivElement>(null);
   const skipFocusReturn = useRef(false);
@@ -217,11 +217,11 @@ export default function CodeWindow({ workspaceFile, commitOpen, fileRequestId, a
 
   const askLines = useCallback(async (path: string, range: LineRange) => {
     skipFocusReturn.current = true;
-    const drafted = Boolean(await askInCLI?.(path, range));
+    const drafted = Boolean(await askAbout?.(path, range));
     if (drafted) onClose();
     else skipFocusReturn.current = false;
     return drafted;
-  }, [askInCLI, onClose]);
+  }, [askAbout, onClose]);
 
   const openStep = useCallback((step: CommitStepLink) => {
     skipFocusReturn.current = true;
@@ -313,7 +313,7 @@ export default function CodeWindow({ workspaceFile, commitOpen, fileRequestId, a
             <Button type="button" size="sm" variant="outline" className="shrink-0" onClick={showChat}>Show chat</Button>
           </div>
         )}
-        {workspaceFile && open && <WorkspaceFileView file={workspaceFile} requestId={fileRequestId} backAction={backAction} breadcrumb={breadcrumb} onAskInCLI={askInCLI ? askLines : undefined} />}
+        {workspaceFile && open && <WorkspaceFileView file={workspaceFile} requestId={fileRequestId} backAction={backAction} breadcrumb={breadcrumb} onAskAbout={askAbout ? askLines : undefined} />}
         <div style={{ display: workspaceFile ? 'none' : 'contents' }} hidden={!!workspaceFile} inert={workspaceFile ? true : undefined}>
         <CodeSection
           ws={ws}
@@ -330,7 +330,7 @@ export default function CodeWindow({ workspaceFile, commitOpen, fileRequestId, a
           onBackToChange={setBacksToChange}
           breadcrumb={breadcrumb}
           showToast={showToast}
-          onAskInCLI={askInCLI ? askLines : undefined}
+          onAskAbout={askAbout ? askLines : undefined}
           onAskAI={ask}
           panelActions={chatButton}
         />

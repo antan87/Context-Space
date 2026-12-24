@@ -1,4 +1,4 @@
-import { test, expect } from './fixtures';
+import { chooseTerminal, test, expect } from './fixtures';
 
 const workspace = { id: 'feature-x', branchName: 'feature-x', description: 'Inspect work', repos: ['C:/repo'], assistants: ['codex'], workspacePath: 'C:/ws/feature-x', createdAt: '2026-09-20T00:00:00Z' };
 const terminal = { id: '0199a213-81c0-7800-8aa1-bbab2a035a50', workspace: 'feature-x', target: 'shell', label: 'bash', cwd: workspace.workspacePath, state: 'running' };
@@ -68,7 +68,7 @@ test('opens Review from the workspace menu with changed and repository files, th
   await page.route('**/api/workspace/feature-x/changes/diff?*', route => route.fulfill({ json: { diff: '', fileContent: 'export const changed = 1;\n', originalContent: 'export const changed = 0;\n' } }));
   await chatBesidePanels(page, 40);
   await page.goto('/#/workspaces/feature-x/sessions');
-  await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+  await chooseTerminal(page);
   const chat = page.getByRole('region', { name: 'CLI Chat', exact: true });
   await openReview(page);
   await expect(page).toHaveURL(/\/workspaces\/feature-x\/board$/);
@@ -148,7 +148,7 @@ test('exposes a disconnected session in the docked CLI with a reconnect action',
   });
   await chatBesidePanels(page);
   await page.goto('/#/workspaces/feature-x/sessions');
-  await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+  await chooseTerminal(page);
   const chat = page.getByRole('region', { name: 'CLI Chat', exact: true });
   const pane = chat.getByTestId('terminal-pane');
   await expect(pane.getByTestId('terminal-state')).toHaveText('Running');
@@ -187,7 +187,7 @@ test('uses ordinary terminal copy and paste shortcuts', async ({ page, context, 
     });
   });
   await page.goto('/#/workspaces/feature-x/sessions');
-  await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+  await chooseTerminal(page);
   const pane = page.getByTestId('terminal-pane');
   await expect(pane.getByTestId('terminal-state')).toHaveText('Running');
   const screen = pane.locator('.xterm-screen');
@@ -255,7 +255,7 @@ test('Shift+Enter sends a new line to the CLI while Enter still submits', async 
     });
   });
   await page.goto('/#/workspaces/feature-x/sessions');
-  await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+  await chooseTerminal(page);
   const pane = page.getByTestId('terminal-pane');
   await expect(pane.getByTestId('terminal-state')).toHaveText('Running');
   await expect.poll(() => page.evaluate(() => document.activeElement?.classList.contains('xterm-helper-textarea'))).toBe(true);
@@ -290,7 +290,7 @@ test('opens paths printed in the terminal in Code, says when one is not there, a
   });
   await chatBesidePanels(page);
   await page.goto('/#/workspaces/feature-x/sessions');
-  await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+  await chooseTerminal(page);
   const chat = page.getByRole('region', { name: 'CLI Chat', exact: true });
   const pane = chat.getByTestId('terminal-pane');
   await expect(pane.getByTestId('terminal-state')).toHaveText('Running');
@@ -356,7 +356,7 @@ test('a path printed in a tool-call line, in bold or in a diff header opens that
   });
   await chatBesidePanels(page);
   await page.goto('/#/workspaces/feature-x/sessions');
-  await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+  await chooseTerminal(page);
   const pane = page.getByRole('region', { name: 'CLI Chat', exact: true }).getByTestId('terminal-pane');
   await expect(pane.getByTestId('terminal-state')).toHaveText('Running');
   await pane.locator('.xterm-helper-textarea').focus();
@@ -420,7 +420,7 @@ test('a file made moments ago is looked for among the changes before Code moves 
   });
   await chatBesidePanels(page, 40);
   await page.goto('/#/workspaces/feature-x/sessions');
-  await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+  await chooseTerminal(page);
   const pane = page.getByRole('region', { name: 'CLI Chat', exact: true }).getByTestId('terminal-pane');
   await expect(pane.getByTestId('terminal-state')).toHaveText('Running');
   // Code is open and has listed the changes, so that listing is what is on screen when the path is clicked.
@@ -465,7 +465,7 @@ test('opens a path even when the terminal beside Code wraps it across rows', asy
   // The chat keeps the smallest share it can, so the terminal is narrow once Code opens beside it.
   await chatBesidePanels(page, 40);
   await page.goto('/#/workspaces/feature-x/sessions');
-  await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+  await chooseTerminal(page);
   const chat = page.getByRole('region', { name: 'CLI Chat', exact: true });
   const pane = chat.getByTestId('terminal-pane');
   await expect(pane.getByTestId('terminal-state')).toHaveText('Running');
@@ -535,7 +535,7 @@ test('opens Review by keyboard from the terminal and steps files with Alt+Arrow'
   await page.route('**/api/workspace/feature-x/documents', route => route.fulfill({ json: { documents: [{ name: 'AGENTS.md', kind: 'markdown', modifiedAt: '', size: 1 }, { name: 'NOTES.md', kind: 'markdown', modifiedAt: '', size: 1 }] } }));
   await chatBesidePanels(page);
   await page.goto('/#/workspaces/feature-x/sessions');
-  await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+  await chooseTerminal(page);
   const chat = page.getByRole('region', { name: 'CLI Chat', exact: true });
   const pane = chat.getByTestId('terminal-pane');
   await expect(pane.locator('.xterm-helper-textarea')).toHaveCount(1);
@@ -636,7 +636,7 @@ test('moves between the changes in a file from one slim toolbar', async ({ page 
 test('Review fills both panes and returns to the same terminal share', async ({ page }) => {
   await chatBesidePanels(page);
   await page.goto('/#/workspaces/feature-x/sessions');
-  await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+  await chooseTerminal(page);
   const chat = page.getByRole('region', { name: 'CLI Chat', exact: true });
   const before = (await chat.boundingBox())!;
   await openReview(page);
@@ -694,7 +694,7 @@ test.describe('assistant terminal lifecycle', () => {
       });
     });
     await page.goto('/#/workspaces/feature-x/sessions');
-    await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+    await chooseTerminal(page);
     const pane = page.getByRole('region', { name: 'CLI Chat', exact: true }).getByTestId('terminal-pane');
     await expect(pane.getByTestId('terminal-state')).toHaveText('Running');
     // The backend restarts: the process is gone, not merely disconnected.
@@ -724,7 +724,7 @@ test.describe('assistant terminal lifecycle', () => {
       });
     });
     await page.goto('/#/workspaces/feature-x/sessions');
-    await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+    await chooseTerminal(page);
     const pane = page.getByRole('region', { name: 'CLI Chat', exact: true }).getByTestId('terminal-pane');
     await expect(pane.getByTestId('terminal-state')).toHaveText('Exited (1)');
     await expect(pane.getByTestId('terminal-state-help')).toContainText('stopped right after starting');
@@ -771,7 +771,7 @@ test.describe('documents in folders of the workspace root', () => {
     });
     await chatBesidePanels(page);
     await page.goto('/#/workspaces/feature-x/sessions');
-    await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+    await chooseTerminal(page);
     const chat = page.getByRole('region', { name: 'CLI Chat', exact: true });
     const pane = chat.getByTestId('terminal-pane');
     await expect(pane.getByTestId('terminal-state')).toHaveText('Running');
@@ -842,7 +842,7 @@ test('a file git ignores that the AI names gets a row in the Files tree, only wh
   });
   await chatBesidePanels(page, 40);
   await page.goto('/#/workspaces/feature-x/sessions');
-  await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+  await chooseTerminal(page);
   const pane = page.getByRole('region', { name: 'CLI Chat', exact: true }).getByTestId('terminal-pane');
   await expect(pane.getByTestId('terminal-state')).toHaveText('Running');
   await pane.locator('.xterm-helper-textarea').focus();

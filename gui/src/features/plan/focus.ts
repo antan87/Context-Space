@@ -1,7 +1,7 @@
 /**
  * The shared choice of the focused checkpoint and step. The Board also uses it to place work in progress.
  *
- * Someone says which step they work on (`ctxspace plan now`, the app's "Work on this now"): that is `source: 'set'`, and only
+ * Someone says which step they work on (`ctxspace plan now`): that is `source: 'set'`, and only
  * that is called Now. Without it, or when it is older than a day, the app checks where work last happened in `plan.changes`
  * (newest first: `ticked`, `unticked`, `added`, `answered` on a step or decision in a checkpoint that is still open now): that is
  * `source: 'recent'`, called Last worked on, with that checkpoint's first open workable step. Otherwise the plan's order is a guess:
@@ -45,17 +45,6 @@ export const firstWorkable = (steps: ReadonlyArray<PlanFileStep>): PlanFileStep 
   const headings = headingKeysOf(steps);
   return steps.find((step) => !step.done && !headings.has(step.key));
 };
-
-/** The open steps of the plan someone can work on (not headings), by key. */
-export function workableKeys(plan: Pick<PlanFileView, 'checkpoints' | 'steps'> | undefined): Set<string> {
-  const keys = new Set<string>();
-  if (!plan) return keys;
-  for (const steps of [...plan.checkpoints.map((checkpoint) => checkpoint.steps), plan.steps]) {
-    const headings = headingKeysOf(steps);
-    for (const step of steps) if (!step.done && !headings.has(step.key)) keys.add(step.key);
-  }
-  return keys;
-}
 
 const RECENT_ACTIONS = new Set<PlanFileChange['action']>(['ticked', 'unticked', 'added', 'answered']);
 

@@ -251,7 +251,7 @@ test.describe('workspace session selection', () => {
 
 test('resumes every indexed harness in the chat window using its recorded identity', async ({ page }, testInfo) => {
   await page.goto('/#/workspaces/feature-x/sessions');
-  await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+  await chooseTerminal(page);
   const chat = page.getByRole('region', { name: 'CLI Chat', exact: true });
   // Every installed tool is one click away; nothing starts until one is chosen.
   await expect(chat.getByRole('group', { name: 'CLI tools' }).getByRole('button')).toHaveCount(6);
@@ -296,7 +296,7 @@ test('a tool that is not installed is not offered, the last one used is said to 
     ],
   } }));
   await page.goto('/#/workspaces/feature-x/sessions');
-  await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+  await chooseTerminal(page);
   const chat = page.getByRole('region', { name: 'CLI Chat', exact: true });
   const tools = chat.getByRole('group', { name: 'CLI tools' });
   await expect(tools.getByRole('button', { name: 'Start Claude Code' })).toBeVisible();
@@ -308,7 +308,7 @@ test('a tool that is not installed is not offered, the last one used is said to 
   await expect(chat.getByRole('alert')).toContainText('Test launch intercepted');
   await page.goto('/#/workspaces/feature-x/sessions');
   await expect(chat).toBeHidden();
-  await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+  await chooseTerminal(page);
   // Claude Code is now the tool used last here: first, and nothing is said to be missing.
   await expect(tools.getByRole('button').first()).toHaveAccessibleName('Start Claude Code');
   await expect(tools.getByRole('button').first()).toHaveAttribute('title', /used last here/);

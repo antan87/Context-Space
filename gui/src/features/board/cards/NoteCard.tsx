@@ -1,12 +1,11 @@
 import { useContext, useEffect, useId, useRef, useState } from 'react';
 import { type NodeProps } from '@xyflow/react';
-import { Archive, Copy, MoreHorizontal, Pencil, Pin, Terminal } from 'lucide-react';
+import { Archive, Copy, MoreHorizontal, Pencil, Pin } from 'lucide-react';
 
 import { Button, CardFrame, KindLabel, Menu, MenuItem, MenuPopup, MenuTrigger } from '../../../design/index.js';
 import { safeCopyToClipboard } from '../../../lib/clipboard.js';
 import { cn } from '../../../lib/utils.js';
 import { NoteDialog } from '../NoteDialog.js';
-import { askCard } from '../askText.js';
 import { BoardActionsContext, firstControl } from '../boardActions.js';
 import type { NoteNode } from '../boardLayout.js';
 import { Anchors, brickPress, Byline, CardMark, CardText, ReadAll, useCut } from './cardParts.js';
@@ -122,17 +121,6 @@ export function BoardNote({ id, data }: NodeProps<NoteNode>) {
             <Copy className="size-3.5" aria-hidden="true" />
             <span>Copy text</span>
           </MenuItem>
-          {actions.askInCLI && (
-            <MenuItem
-              onClick={() => {
-                actions.askInCLI?.(askCard({ kind: 'note', id, title: data.title, text: data.text }));
-              }}
-              className="flex items-center gap-2 text-[12.5px]"
-            >
-              <Terminal className="size-3.5" aria-hidden="true" />
-              <span>Ask in CLI</span>
-            </MenuItem>
-          )}
         </MenuPopup>
       </Menu>
       <span role="status" aria-live="polite" className="sr-only">
@@ -227,20 +215,6 @@ export function BoardNote({ id, data }: NodeProps<NoteNode>) {
         <div className="mt-auto" />
         <div className="flex items-center justify-between gap-1 pt-1.5 border-t border-border/40">
           <Byline data={data}>{(titleCut || bodyCut) && <ReadAll data={data} />}</Byline>
-          {actions?.askInCLI && !actions.readOnly && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                actions.askInCLI?.(askCard({ kind: 'note', id, title: data.title, text: data.text }));
-              }}
-              className="btn-ask-card nodrag nopan inline-flex h-6 min-h-[24px] shrink-0 items-center gap-1 rounded border border-border/80 px-2 text-[11.5px] font-medium text-primary hover:border-primary/50 hover:bg-primary/10 transition-colors cursor-pointer"
-              title={`Ask about "${data.title || 'note'}" in CLI`}
-            >
-              <span>Ask in CLI</span>
-              <span aria-hidden="true">↗</span>
-            </button>
-          )}
         </div>
       </CardFrame>
       {fallbackDialog}

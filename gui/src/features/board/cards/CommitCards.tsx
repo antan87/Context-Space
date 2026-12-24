@@ -12,8 +12,7 @@ import { BoardActionsContext, BoardReadingContext, firstControl, parseCommitNode
 import type { CommitNode, PlaceholderNode, UncommittedNode } from '../boardLayout.js';
 import { openCodeWindow } from '../../workspace-shell/openRequests.js';
 import { CARD_BRICK as BRICK, CARD_FOCUS, FreshDot } from '../../../design/index.js';
-import { askCard } from '../askText.js';
-import { Anchors, AskCompact, brickPress, hasDragSelection } from './cardParts.js';
+import { Anchors, brickPress, hasDragSelection } from './cardParts.js';
 
 /**
  * "1 note" on a commit card: the notes an AI left on that commit. Its own button (the card is not one), it opens Review on the commit with
@@ -134,7 +133,6 @@ export function BoardCommit({ id, data }: NodeProps<CommitNode>) {
           </span>
         </div>
       )}
-      <AskCompact card={{ kind: 'commit', sha: data.sha, subject: data.subject, repo: commit?.repo }} label={`commit ${data.sha}`} className="bottom-1 right-1" />
     </article>;
   }
   return <article
@@ -206,22 +204,6 @@ export function BoardCommit({ id, data }: NodeProps<CommitNode>) {
         <span className="truncate text-xs text-muted-foreground">
           {data.pictures.length} {data.pictures.length === 1 ? 'picture' : 'pictures'}
         </span>
-      </div>
-    )}
-    {actions?.askInCLI && !actions.readOnly && (
-      <div className="flex justify-end pt-1 border-t border-border/40">
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            actions.askInCLI?.(askCard({ kind: 'commit', sha: data.sha, subject: data.subject, repo: commit?.repo }));
-          }}
-          className="btn-ask-card nodrag nopan inline-flex h-6 min-h-[24px] items-center gap-1 rounded border border-border/80 px-2 text-[11.5px] font-medium text-primary hover:border-primary/50 hover:bg-primary/10 transition-colors cursor-pointer"
-          title={`Ask about commit ${data.sha} in CLI`}
-        >
-          <span>Ask in CLI</span>
-          <span aria-hidden="true">↗</span>
-        </button>
       </div>
     )}
   </article>;

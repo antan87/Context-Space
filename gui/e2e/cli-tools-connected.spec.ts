@@ -81,7 +81,7 @@ test('all connected shows one quiet line with no Connect button and ignores hidd
   }));
 
   await page.goto('/#/workspaces/feature-x/sessions');
-  await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+  await chooseTerminal(page);
   const start = page.getByRole('region', { name: 'Start a CLI session' });
   const mcpStatus = start.getByTestId('mcp-tools-status');
   await expect(mcpStatus).toContainText('Claude Code, Codex and Antigravity can read the plan and change the Board.');
@@ -140,7 +140,7 @@ test('missing tool connects with one press, shows Connecting…, updates line, k
 
   try {
     await page.goto('/#/workspaces/feature-x/sessions');
-    await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+    await chooseTerminal(page);
     const start = page.getByRole('region', { name: 'Start a CLI session' });
     const mcpStatus = start.getByTestId('mcp-tools-status');
     await expect(mcpStatus).toContainText("Codex can't read the plan or change the Board yet.");
@@ -188,7 +188,7 @@ test('Connect failure shows the reason in alert style and keeps focus on Connect
   }));
 
   await page.goto('/#/workspaces/feature-x/sessions');
-  await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+  await chooseTerminal(page);
   const start = page.getByRole('region', { name: 'Start a CLI session' });
   const connectBtn = start.getByRole('button', { name: 'Connect' });
   await connectBtn.click();
@@ -235,7 +235,7 @@ test('Start on a missing tool connects only that tool first, then starts', async
   });
 
   await page.goto('/#/workspaces/feature-x/sessions');
-  await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+  await chooseTerminal(page);
   const chat = page.getByRole('region', { name: 'CLI Chat', exact: true });
   await expect(chat.getByTestId('mcp-tools-status')).toContainText("Claude Code and Codex can't read the plan or change the Board yet.");
 
@@ -289,7 +289,7 @@ test('Start on a missing tool still starts when registration fails, and Start on
   await mockTerminalSocket(page, sessions);
 
   await page.goto('/#/workspaces/feature-x/sessions');
-  await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+  await chooseTerminal(page);
   const chat = page.getByRole('region', { name: 'CLI Chat', exact: true });
 
   for (const label of ['Start Claude Code', 'Start Pi', 'Start GitHub Copilot']) {
@@ -349,7 +349,7 @@ test('unsupported, unreadable, and stale show plain status without a Connect but
   });
 
   await page.goto('/#/workspaces/feature-x/sessions');
-  await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+  await chooseTerminal(page);
   const start = page.getByRole('region', { name: 'Start a CLI session' });
   const mcpStatus = start.getByTestId('mcp-tools-status');
 
@@ -411,7 +411,7 @@ test('Start another CLI from SessionDeck + menu connects missing tool even befor
   await mockTerminalSocket(page, [runningClaude]);
 
   await page.goto('/#/workspaces/feature-x/sessions');
-  await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+  await chooseTerminal(page);
   const chat = page.getByRole('region', { name: 'CLI Chat', exact: true });
   await expect(chat.getByRole('tab', { name: /Claude Code/ })).toBeVisible();
 
@@ -463,7 +463,7 @@ test('slow in-flight poll cannot revert Connect success, and Connect never steal
 
   try {
     await page.goto('/#/workspaces/feature-x/sessions');
-    await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+    await chooseTerminal(page);
     const start = page.getByRole('region', { name: 'Start a CLI session' });
     const connectBtn = start.getByRole('button', { name: 'Connect' });
     await expect(connectBtn).toBeVisible();
@@ -547,7 +547,7 @@ test('failed Connect on Codex does not leak error banner onto a started Claude s
   await mockTerminalSocket(page, sessions);
 
   await page.goto('/#/workspaces/feature-x/sessions');
-  await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+  await chooseTerminal(page);
   const chat = page.getByRole('region', { name: 'CLI Chat', exact: true });
   const mcpStatus = chat.getByTestId('mcp-tools-status');
 
@@ -599,7 +599,7 @@ test('hidden pane finishing Connect does not steal focus when reopened later', a
 
   try {
     await page.goto('/#/workspaces/feature-x/sessions');
-    await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+    await chooseTerminal(page);
     const chat = page.getByRole('region', { name: 'CLI Chat', exact: true });
     await chat.getByRole('button', { name: 'Connect' }).click();
     await expect(chat.getByRole('button', { name: 'Connecting…' })).toBeVisible();
@@ -665,7 +665,7 @@ test('Start on a missing tool after cache goes stale refreshes status, connects 
   });
 
   await page.goto('/#/workspaces/feature-x/sessions');
-  await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+  await chooseTerminal(page);
   const chat = page.getByRole('region', { name: 'CLI Chat', exact: true });
   await expect(chat.getByRole('tab', { name: /Claude Code/ })).toBeVisible();
 
@@ -718,7 +718,7 @@ test('external fix clears obsolete Codex connect error even when Pi is unsupport
   }));
 
   await page.goto('/#/workspaces/feature-x/sessions');
-  await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+  await chooseTerminal(page);
   const start = page.getByRole('region', { name: 'Start a CLI session' });
   const mcpStatus = start.getByTestId('mcp-tools-status');
 
@@ -770,7 +770,7 @@ test('double click and double Enter on Connect send one request, and Start and C
 
   try {
     await page.goto('/#/workspaces/feature-x/sessions');
-    await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+    await chooseTerminal(page);
     const start = page.getByRole('region', { name: 'Start a CLI session' });
     const mcpStatus = start.getByTestId('mcp-tools-status');
     const connectBtn = start.getByRole('button', { name: 'Connect' });
@@ -911,7 +911,7 @@ test('while Connecting…, Start, Retry launch, and saved-conversation Continue 
 
   try {
     await page.goto('/#/workspaces/feature-x/sessions');
-    await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+    await chooseTerminal(page);
     const chat = page.getByRole('region', { name: 'CLI Chat', exact: true });
     const start = chat.getByRole('region', { name: 'Start a CLI session' });
     const continueBtns = start.getByRole('button', { name: 'Continue', exact: true });
@@ -1014,7 +1014,7 @@ test('late Connect settling after external launch starts a terminal leaves no no
   try {
     // Part 1: late failure does not stamp an alert onto the running terminal.
     await page.goto('/#/workspaces/feature-x/sessions');
-    await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+    await chooseTerminal(page);
     const chat = page.getByRole('region', { name: 'CLI Chat', exact: true });
     await chat.getByRole('button', { name: 'Connect' }).click();
     await expect(chat.getByRole('button', { name: 'Connecting…' })).toBeVisible();
@@ -1071,7 +1071,7 @@ test('with GET /api/mcp/agents returning 500, Start creates the terminal within 
   });
 
   await page.goto('/#/workspaces/feature-x/sessions');
-  await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+  await chooseTerminal(page);
   const chat = page.getByRole('region', { name: 'CLI Chat', exact: true });
   const startBtn = chat.getByRole('button', { name: 'Start Codex' });
   await expect(startBtn).toBeVisible();
@@ -1127,7 +1127,7 @@ test('same-tick Start then Connect sends one request, and Refresh mid-Connect st
 
   try {
     await page.goto('/#/workspaces/feature-x/sessions');
-    await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+    await chooseTerminal(page);
     const chat = page.getByRole('region', { name: 'CLI Chat', exact: true });
     const start = chat.getByRole('region', { name: 'Start a CLI session' });
 
@@ -1259,7 +1259,7 @@ test('external launch of a missing tool during Connect awaits matching connect o
   try {
     // Part 1: External launch for the SAME missing tool (codex) awaits in-flight Connect instead of sending a second request.
     await page.goto('/#/workspaces/feature-x/sessions');
-    await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+    await chooseTerminal(page);
     const chat = page.getByRole('region', { name: 'CLI Chat', exact: true });
     await chat.getByRole('button', { name: 'Connect' }).click();
     await expect(chat.getByRole('button', { name: 'Connecting…' })).toBeVisible();

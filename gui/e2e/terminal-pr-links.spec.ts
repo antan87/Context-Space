@@ -1,4 +1,4 @@
-import { test, expect } from './fixtures';
+import { chooseTerminal, test, expect } from './fixtures';
 
 const workspace = { id: 'feature-x', branchName: 'feature-x', description: 'Inspect work', repos: ['/home/dev/workspaces/feature-x/repo'], assistants: ['codex'], workspacePath: '/home/dev/workspaces/feature-x', createdAt: '2026-09-20T00:00:00Z' };
 const terminal = { id: '0199a213-81c0-7800-8aa1-bbab2a035a50', workspace: 'feature-x', target: 'shell', label: 'bash', cwd: workspace.workspacePath, state: 'running' };
@@ -38,7 +38,7 @@ test('a pull request link opens the browser and never the Code tree, also when t
   });
 
   await page.goto('/#/workspaces/feature-x/sessions');
-  await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+  await chooseTerminal(page);
   const pane = page.getByRole('region', { name: 'CLI Chat', exact: true }).getByTestId('terminal-pane');
   await expect(pane.getByTestId('terminal-state')).toHaveText('Running');
   await pane.locator('.xterm-helper-textarea').focus();

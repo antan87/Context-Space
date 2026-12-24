@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { focusOf, focusSignature, focusWord, NOW_MAX_AGE_MS, stableNow, workableKeys } from './focus.js';
+import { focusOf, focusSignature, focusWord, NOW_MAX_AGE_MS, stableNow } from './focus.js';
 import type { PlanFileChange, PlanFileCheckpoint, PlanFileDecision, PlanFileStep, PlanFileView } from './planFile.js';
 
 const step = (key: string, done = false, parent?: string): PlanFileStep => ({ key, text: `Step ${key}`, done, ...(parent ? { parent } : {}) });
@@ -167,12 +167,6 @@ describe('focusOf', () => {
       expect(expiredFocus).toMatchObject({ source: 'recent', checkpoint: { key: 'c3' }, step: { key: 's3-open' } });
       expect(focusWord(expiredFocus)).toBe('Last worked on');
     });
-  });
-});
-
-describe('workableKeys', () => {
-  it('lists open steps that are not headings', () => {
-    expect([...workableKeys(plan(P.checkpoints, [step('l')]))].sort()).toEqual(['a', 'b', 'c', 'l', 'later']);
   });
 });
 

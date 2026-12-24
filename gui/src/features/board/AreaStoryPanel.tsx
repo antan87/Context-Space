@@ -151,13 +151,11 @@ function StoryStep({ area, entry, width, peeking, back, stepSectionRef, files, c
   const key = entry.stepKey;
   const busy = Boolean(key && actions?.busyStepKeys?.has(key));
   const stepError = key ? actions?.stepErrors?.[key] : undefined;
-  const canSetNow = Boolean(key && actions?.setNow && !actions.readOnly && !entry.done && actions.nowKeys?.has(key));
-  const isNow = Boolean(key && actions?.nowKey === key);
   const askLabel = `Ask in chat about "${entry.headline ?? entry.title}"`;
   const ask = () => {
-    if (!actions?.askInCLI) return;
-    if (entry.kind === 'decision' && entry.decision) actions.askInCLI(askCard({ kind: 'question', question: entry.decision.question, checkpoint: area.data.title }));
-    else actions.askInCLI(askCard({ kind: 'step', title: entry.kind === 'step' ? `${entry.label ? `${entry.label}: ` : ''}${entry.title}` : `${entry.title} (${area.data.title})`, ...(key ? { id: key } : {}), checkpoint: area.data.title }));
+    if (!actions?.askAbout) return;
+    if (entry.kind === 'decision' && entry.decision) actions.askAbout(askCard({ kind: 'question', question: entry.decision.question, checkpoint: area.data.title }));
+    else actions.askAbout(askCard({ kind: 'step', title: entry.kind === 'step' ? `${entry.label ? `${entry.label}: ` : ''}${entry.title}` : `${entry.title} (${area.data.title})`, ...(key ? { id: key } : {}), checkpoint: area.data.title }));
   };
   const meta = [
     entry.heading ? `under ${entry.heading}` : '',
@@ -193,8 +191,7 @@ function StoryStep({ area, entry, width, peeking, back, stepSectionRef, files, c
       </h2>
       <div className={cn('flex flex-wrap items-center gap-2', hasCheck ? 'col-start-2 @[44rem]:col-start-3 @[44rem]:row-start-1' : '@[44rem]:col-start-2 @[44rem]:row-start-1')}>
         <Badge variant={pill.variant}>{pill.text}</Badge>
-        {canSetNow && <Button size="sm" variant="outline" className="text-[12.5px]" data-testid="story-step-now" onClick={() => { void actions?.setNow?.(isNow ? null : key!); }}>{isNow ? 'Stop working on this' : 'Work on this now'}</Button>}
-        {actions?.askInCLI && !actions.readOnly && entry.kind !== 'loose' && <Button size="sm" variant="ghost" className="gap-1.5 px-2 text-[12.5px]" aria-label={askLabel} title={askLabel} onClick={ask}><MessageSquare aria-hidden="true" className="size-3.5" />Ask</Button>}
+        {actions?.askAbout && !actions.readOnly && entry.kind !== 'loose' && <Button size="sm" variant="ghost" className="gap-1.5 px-2 text-[12.5px]" aria-label={askLabel} title={askLabel} onClick={ask}><MessageSquare aria-hidden="true" className="size-3.5" />Ask</Button>}
       </div>
     </header>
     {stepError && <p role="alert" className="mt-1 text-[12.5px] text-destructive">{stepError}</p>}

@@ -1,5 +1,5 @@
 import type { Page, WebSocketRoute } from '@playwright/test';
-import { test, expect } from './fixtures';
+import { chooseTerminal, test, expect } from './fixtures';
 import { checkpoint, decision, planFile, step } from './planData';
 
 import { boardWithChat } from './workspaceMenu';
@@ -69,7 +69,7 @@ async function openChat(page: Page, options: { facts?: ReturnType<typeof factsBo
     });
   });
   await page.goto('/#/workspaces/feature-x/sessions');
-  await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+  await chooseTerminal(page);
   await expect(page.getByRole('region', { name: 'CLI Chat', exact: true }).getByTestId('terminal-state')).toHaveText('Running');
   releaseEvents();
   return chat;
@@ -336,7 +336,7 @@ test('says so when the facts cannot be loaded, and offers another try', async ({
   await page.route('**/api/workspace/feature-x/progress-facts', (route) => (fail ? route.fulfill({ status: 500, json: { error: 'backend down' } }) : route.fulfill({ json: factsBody() })));
   await page.routeWebSocket('**/ws/terminal', () => undefined);
   await page.goto('/#/workspaces/feature-x/sessions');
-  await page.getByRole('button', { name: 'Open CLI Chat', exact: true }).click();
+  await chooseTerminal(page);
   await expect(strip(page)).toContainText('Progress is unavailable');
   fail = false;
   await strip(page).getByRole('button', { name: 'Try again' }).click();

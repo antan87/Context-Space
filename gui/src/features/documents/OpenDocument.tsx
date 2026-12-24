@@ -15,7 +15,7 @@ import type { ReaderPreview } from './useReaderPreview.js';
 export function OpenDocument({
   workspaceId, workspacePath, openPath, readerRepo, title, byline, now, reading, access, raw, onToggleRaw, initialEditing, draft,
   draftStorageError, externalModifiedAt, navigation, showNavRail, toggleNavRail, overlayRef, navigationRef,
-  onBack, onOpenFile, onAskInCLI, onClose, onSave, onSaveAsCopy, onMove, onDraftStateChange,
+  onBack, onOpenFile, onClose, onSave, onSaveAsCopy, onMove, onDraftStateChange,
 }: {
   workspaceId: string;
   workspacePath?: string;
@@ -39,7 +39,6 @@ export function OpenDocument({
   navigationRef: RefObject<DocumentViewerNavigation | null>;
   onBack: () => void;
   onOpenFile: (path: string, opener: HTMLElement | null) => void;
-  onAskInCLI?: () => void;
   onClose: () => void;
   onSave: DocumentViewerProps['onSave'];
   onSaveAsCopy: DocumentViewerProps['onSaveAsCopy'];
@@ -84,7 +83,6 @@ export function OpenDocument({
             onShowRail={() => toggleNavRail(true)}
           />
         )}
-        onAskInCLI={onAskInCLI}
         title={openPath}
         displayTitle={title}
         displayModifiedAt={byline.modifiedAt}

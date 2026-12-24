@@ -2,7 +2,6 @@ import type { CSSProperties, ReactNode, Ref } from 'react';
 import { useLocation } from 'react-router-dom';
 import { Spinner } from '../../design/index.js';
 import { StepsView } from '../../features/chat/StepsView.js';
-import { floatingChatStore } from '../../features/chat/floatingChatStore.js';
 import { PullRequestsView } from '../../features/pulls/PullRequestsView.js';
 import { SavedSessions } from '../../features/sessions/SavedSessions.js';
 import { WorkspaceSkillsTab } from '../../features/skills/WorkspaceSkillsTab.js';
@@ -62,7 +61,7 @@ export function WorkspacePanel({ ref, style, workspace, section, actions, overvi
   const fills = section === 'board' || section === 'documents';
   const filling = {
     workspaceId: id, workspacePath: workspace.workspacePath, workspaceName: workspace.name,
-    panelActions: actions, readOnly: archived, askInCLI: archived ? undefined : ask.askAbout,
+    panelActions: actions, readOnly: archived, askAbout: archived ? undefined : ask.askAbout,
   };
   return (
     <div ref={ref} className="relative flex min-w-0 flex-1 flex-col" style={style}>
@@ -96,7 +95,7 @@ export function WorkspacePanel({ ref, style, workspace, section, actions, overvi
           {section !== 'overview' && migration}
           <div role="region" aria-label={label} className="pb-6">
             {section === 'overview' && (archived ? <ArchivedWorkspaceView workspace={workspace} /> : overview)}
-            {section === 'sessions' && <SavedSessions ws={workspace} showToast={showToast} onOpenChat={() => floatingChatStore.openCli(id)} />}
+            {section === 'sessions' && <SavedSessions ws={workspace} showToast={showToast} />}
             {section === 'skills' && <WorkspaceSkillsTab ws={workspace} showToast={showToast} />}
             {section === 'steps' && <StepsView key={id} workspaceId={id} turnKey={new URLSearchParams(search).get('turn')} />}
             {section === 'pulls' && (
