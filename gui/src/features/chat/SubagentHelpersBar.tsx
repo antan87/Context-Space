@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useState } from 'react';
+import { Fragment, useEffect, useId, useState, type ReactNode } from 'react';
 import {
   AlertCircle,
   Check,
@@ -25,6 +25,7 @@ import {
   IconButton,
 } from '../../design/index.js';
 import { formatElapsed } from './chatWork.js';
+import { RunningSign } from './RunningSign.js';
 
 function helperLabel(helper: ConversationSubagent): string {
   return helper.title.trim() || helper.description?.trim().split('\n')[0]?.slice(0, 80) || 'Helper task';
@@ -84,7 +85,7 @@ function TraceActivityIcon({ status }: { status: ConversationActivity['status'] 
   return <span role="img" aria-label={label} title={label} className="inline-flex shrink-0 items-center">{icon}</span>;
 }
 
-function summaryText(helpers: readonly ConversationSubagent[]): string {
+function summaryText(helpers: readonly ConversationSubagent[]): ReactNode {
   const count = `${helpers.length} ${helpers.length === 1 ? 'helper' : 'helpers'}`;
   const needsInput = helpers.filter((h) => h.status === 'needs-input').length;
   const failed = helpers.filter((h) => h.status === 'failed').length;
@@ -94,13 +95,13 @@ function summaryText(helpers: readonly ConversationSubagent[]): string {
   const parts: string[] = [];
   if (needsInput > 0) parts.push(`${needsInput} needs input`);
   if (failed > 0) parts.push(`${failed} failed`);
-  if (running > 0) parts.push(`${running} running`);
-  if (parts.length === 0) {
+  if (parts.length === 0 && running === 0) {
     if (done === helpers.length) parts.push('done');
     else if (done > 0) parts.push(`${done} done`);
     else if (stopped > 0) parts.push(`${stopped} stopped`);
   }
-  return parts.length ? `${count} · ${parts.join(' · ')}` : count;
+  const words = [count, ...parts].join(' · ');
+  return running > 0 ? <>{words} · <RunningSign count={running} /></> : words;
 }
 
 function useLiveNow(active: boolean): number {
@@ -151,7 +152,7 @@ export function SubagentHelpersBar({
         <ul id={listId} className="mt-1 space-y-1 border-l border-border pl-3">
           {helpers.map((helper) => {
             const label = helperLabel(helper);
-            const detail = helper.finding || helper.latestAction || helperStatusText(helper.status);
+            const detail = helper.finding || helper.latestAction || (helper.status === 'running' ? '' : helperStatusText(helper.status));
             const elapsed = formatElapsed(elapsedSeconds(helper, now));
             return (
               <li key={helper.sessionId} className="flex items-center gap-2 rounded-sm py-0.5">
@@ -204,7 +205,7 @@ export function SubagentTraceDialog({
               <p className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                 <AgentSign agent={helper.participantHarness} />
                 <span>{helper.participantLabel}</span>
-                <span>· {helperStatusText(helper.status)}</span>
+                {helper.status !== 'running' && <span>· {helperStatusText(helper.status)}</span>}
                 <span className="tabular-nums">· {formatElapsed(elapsedSeconds(helper, now))}</span>
               </p>
               <p className="text-xs text-muted-foreground">

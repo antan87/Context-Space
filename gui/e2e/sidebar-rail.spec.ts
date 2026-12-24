@@ -236,7 +236,9 @@ test('All work is addressable and shows one row per workspace with conversation,
   const betaRow = work.getByRole('listitem').filter({ hasText: beta.name });
   await expect(betaRow.getByText('Command request', { exact: true })).toBeVisible();
   await expect(betaRow.locator('svg.lucide-message-square')).toBeVisible();
-  await expect(work.getByRole('listitem').filter({ hasText: running.name }).getByText('Running', { exact: true })).toBeVisible();
+  await expect(work.getByRole('listitem').filter({ hasText: running.name }).getByRole('img', { name: 'Running', exact: true })).toBeVisible();
+  await work.getByRole('link', { name: running.name }).hover();
+  await expect(page.locator('[data-slot="tooltip-popup"]')).toContainText('· Running');
   const draftRow = work.getByRole('listitem').filter({ hasText: draft.name });
   await expect(draftRow.getByText('Unsent', { exact: true })).toBeVisible();
   await expect(draftRow.getByText('Write the first draft', { exact: true })).toBeVisible();
@@ -260,7 +262,7 @@ test('the menu and All work say what other chats are about without loading their
     if (chat) loaded.push(chat[1]!);
   });
   await page.goto('/#/workspaces/alpha/overview');
-  await expect((await openWorkspaceMenu(page)).getByRole('link', { name: beta.name })).toContainText('Running');
+  await expect((await openWorkspaceMenu(page)).getByRole('link', { name: beta.name }).getByRole('img', { name: 'Running', exact: true })).toBeVisible();
   await page.goto('/#/all-work');
   await expect(allWork(page).getByRole('listitem').filter({ hasText: beta.name }).getByText('Rename the first step', { exact: true })).toBeVisible();
   expect(new Set(loaded)).toEqual(new Set(['alpha']));

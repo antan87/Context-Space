@@ -5,6 +5,7 @@ import { ArrowLeft, Cable, FileDiff, FolderOpen, GitPullRequest, House, ListChec
 import { Button, ContextRing, Dialog, DialogClose, DialogPopup, DialogTitle, IconButton, Sheet, SheetClose, SheetPopup, SheetTitle, useMediaQuery } from '../design/index.js';
 import { ContextSpaceIcon } from '../components/icons/ContextSpaceIcon.js';
 import { BRAND_NAME } from '../brand.js';
+import { ChatStatus } from '../features/chat/RunningSign.js';
 import { conversationSummaryQuery, useConversationMenuState } from './useConversationMenuState.js';
 import { AllWork } from './AllWork.js';
 import { ConversationList } from './ConversationList.js';
@@ -88,7 +89,7 @@ function OtherWorkLink({ workspace, chat, title, to, fallback, waiting, tab, act
   return <Link to={to} onClick={onSelect} data-sidebar-session={tab} aria-description={activity || undefined} aria-label={title} className={cn(ROW, 'block py-2')}>
     <span className="block truncate font-medium" title={title}>{title}</span>
     <span className={cn('block truncate', waiting || conversation.waiting ? 'text-xs text-warning-foreground' : META)}>
-      {waiting ? 'Waiting for you' : conversation.status ?? fallback}
+      {waiting ? 'Waiting for you' : <ChatStatus status={conversation.status ?? fallback} />}
     </span>
   </Link>;
 }
