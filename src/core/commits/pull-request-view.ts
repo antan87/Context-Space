@@ -54,7 +54,7 @@ export interface GqlPullRequest {
   additions: number; deletions: number; mergedAt?: string | null;
   commits?: { totalCount?: number };
   files?: { totalCount?: number; nodes?: Array<{ path: string; additions: number; deletions: number; changeType?: string }> };
-  reviewThreads?: { totalCount?: number; nodes?: Array<{ isResolved?: boolean; isOutdated?: boolean; path: string; line?: number | null; diffSide?: string | null; comments?: { nodes?: GqlComment[] }; latest?: { nodes?: Array<{ viewerDidAuthor?: boolean }> } }> };
+  reviewThreads?: { totalCount?: number; nodes?: Array<{ isResolved?: boolean; isOutdated?: boolean; path: string; line?: number | null; diffSide?: string | null; comments?: { nodes?: GqlComment[] }; latest?: { nodes?: GqlComment[] } }> };
   reviews?: { nodes?: Array<GqlComment & { state?: string; submittedAt?: string }> };
   comments?: { nodes?: GqlComment[] };
   last?: { nodes?: Array<{ commit?: { statusCheckRollup?: { contexts?: { totalCount?: number; nodes?: GqlContext[] } } | null } }> };
@@ -66,7 +66,7 @@ pullRequest(number:$n){
 number title url state isDraft mergeable mergeStateStatus reviewDecision headRefName baseRefName headRefOid additions deletions mergedAt
 commits{totalCount}
 files(first:100){totalCount nodes{path additions deletions changeType}}
-reviewThreads(first:100){totalCount nodes{isResolved isOutdated path line diffSide comments(first:50){nodes{author{login} viewerDidAuthor body createdAt url}} latest:comments(last:1){nodes{viewerDidAuthor}}}}
+reviewThreads(first:100){totalCount nodes{isResolved isOutdated path line diffSide comments(first:50){nodes{author{login} viewerDidAuthor body createdAt url}} latest:comments(last:50){nodes{author{login} viewerDidAuthor body createdAt url}}}}
 reviews(last:30){nodes{author{login} viewerDidAuthor state body submittedAt url}}
 comments(last:30){nodes{author{login} viewerDidAuthor body createdAt url}}
 last:commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){totalCount nodes{__typename
@@ -108,8 +108,8 @@ export function toPullRequestView(repo: string, hostRepo: string, pr: GqlPullReq
     side: t.diffSide === 'LEFT' ? 'LEFT' as const : 'RIGHT' as const,
     resolved: t.isResolved === true,
     outdated: t.isOutdated === true,
-    ...(t.latest?.nodes?.[0]?.viewerDidAuthor ? { answered: true } : {}),
-    comments: (t.comments?.nodes ?? []).map((c) => ({ author: login(c.author), body: plainCommentBody(c.body ?? ''), at: c.createdAt ?? '', url: c.url ?? '', ...mine(c) })),
+    // The first and the newest ones: a long conversation is still read to its end.
+    comments: [...new Map([...(t.comments?.nodes ?? []), ...(t.latest?.nodes ?? [])].map((c) => [c.url ?? c, c])).values()].map((c) => ({ author: login(c.author), body: plainCommentBody(c.body ?? ''), at: c.createdAt ?? '', url: c.url ?? '', ...mine(c) })),
   }));
   const reviews = (pr.reviews?.nodes ?? []).flatMap((r) => {
     const body = plainCommentBody(r.body ?? '');

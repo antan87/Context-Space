@@ -89,8 +89,6 @@ export interface PullRequestThread {
   resolution?: string;
   outdated: boolean;
   comments: PullRequestComment[];
-  /** The last word in it is ours, in a conversation too long for `comments` to show that. */
-  answered?: boolean;
 }
 
 export type CheckState = 'success' | 'failure' | 'pending' | 'skipped' | 'neutral' | 'cancelled';

@@ -34,7 +34,7 @@ const everything = (view: NewsView) => [...view.threads.flatMap(({ comments }) =
 
 /** What was said in a conversation after our own last words there; nothing once it is resolved. */
 function unanswered(thread: PullRequestThread): PullRequestComment[] {
-  if (thread.resolved || thread.answered) return [];
+  if (thread.resolved) return [];
   return thread.comments.slice(thread.comments.findLastIndex((comment) => comment.mine) + 1);
 }
 
@@ -97,6 +97,11 @@ function read(storage: StorageLike | undefined): SeenComments | null {
   }
 }
 
+/** What either of them knows; of one pull request, the newest ids last. */
+function joined(stored: SeenComments, session: SeenComments): SeenComments {
+  return Object.fromEntries(Object.entries({ ...stored, ...session }).map(([url, ids]) => [url, [...new Set([...(stored[url] ?? []), ...ids])]]));
+}
+
 export function createPullRequestNewsStore(storage: StorageLike | undefined = browserStorage()) {
   let seen: SeenComments = read(storage) ?? {};
   const listeners = new Set<() => void>();
@@ -104,13 +109,12 @@ export function createPullRequestNewsStore(storage: StorageLike | undefined = br
 
   function remember(view: NewsView, comments: ReadonlyArray<{ url: string }>) {
     // Another window may have written since, and a write of this one may have failed: what either knows stays seen.
-    const stored = read(storage) ?? {};
-    const before = new Set([...(stored[view.url] ?? []), ...(seen[view.url] ?? [])]);
+    const known = joined(read(storage) ?? {}, seen);
     const now = new Set(comments.map(({ url }) => idOf(view, url)));
     if (seen[view.url] && [...now].every((id) => seen[view.url]!.includes(id))) return;
     // The newest are last, and those are the ones kept; never fewer than this read holds, or one of them would be news again.
-    const ids = [...[...before].filter((id) => !now.has(id)), ...now].slice(-Math.max(MAX_REMEMBERED_COMMENTS, now.size));
-    const rest = Object.entries({ ...stored, ...seen }).filter(([url]) => url !== view.url);
+    const ids = [...(known[view.url] ?? []).filter((id) => !now.has(id)), ...now].slice(-Math.max(MAX_REMEMBERED_COMMENTS, now.size));
+    const rest = Object.entries(known).filter(([url]) => url !== view.url);
     seen = Object.fromEntries([...rest, [view.url, ids] as const].slice(-MAX_REMEMBERED_PULL_REQUESTS));
     try {
       storage?.setItem(PULL_REQUEST_NEWS_KEY, JSON.stringify(seen));
@@ -132,9 +136,9 @@ export function createPullRequestNewsStore(storage: StorageLike | undefined = br
     },
     /** The person has seen everything this read holds. */
     markSeen: (view: NewsView) => remember(view, everything(view)),
-    /** Re-reads storage after another window changed it. */
+    /** Takes in what another window has seen. What this one could not save stays seen too. */
     reload: () => {
-      seen = read(storage) ?? {};
+      seen = joined(read(storage) ?? {}, seen);
       notify();
     },
   };

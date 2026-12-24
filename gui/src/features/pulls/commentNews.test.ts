@@ -38,8 +38,6 @@ describe('pullRequestNews', () => {
     expect(text(view({ issueComments: [said('me', { mine: true })] }))).toBeUndefined();
     expect(text(view({ threads: [thread([said('dana', { url: `${URL}#x` })])] }), { [URL]: ['#x'] })).toBeUndefined();
     expect(text(view({ state: 'MERGED', threads: [thread([said('dana')])] }))).toBeUndefined();
-    // Our answer came after the comments a long conversation shows.
-    expect(text(view({ threads: [thread([said('dana')], { answered: true })] }))).toBeUndefined();
     // An answer to our answer is news again, and only that one.
     expect(text(view({ threads: [thread([said('dana'), said('me', { mine: true }), said('dana')])] }))).toBe('dana commented on #7 · draft.ts line 40');
   });
@@ -98,6 +96,9 @@ describe('what was seen', () => {
     full = true;
     store.markSeen(view({ threads: [first] }));
     store.markSeen(view({ threads: [second] }));
+    // Another window saves something of its own meanwhile.
+    createPullRequestNewsStore(shared).markSeen(view({ threads: [thread([said('c')])] }));
+    store.reload();
     expect(text(view({ threads: [first, second] }), store.getSeen())).toBeUndefined();
   });
 
