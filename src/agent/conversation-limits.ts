@@ -40,7 +40,20 @@ export class LimitResumes {
 
   /** With "Always continue" on, a turn a limit stopped is planned as if the person had pressed "Continue at reset". */
   async planAlways(cwd: string, room: ConversationRoom, participant: ParticipantSession, turnId: string): Promise<void> {
-    if (!this.alwaysContinue || !await this.alwaysContinue().catch(() => false)) return;
+    if (!this.alwaysContinue) return;
+    room.planningResumes = (room.planningResumes ?? 0) + 1;
+    try {
+      await this.planIfAlways(cwd, room, participant, turnId, this.alwaysContinue);
+    } finally {
+      room.planningResumes -= 1;
+      this.chat.changed(cwd, room);
+    }
+  }
+
+  private async planIfAlways(
+    cwd: string, room: ConversationRoom, participant: ParticipantSession, turnId: string, alwaysContinue: () => Promise<boolean>,
+  ): Promise<void> {
+    if (!await alwaysContinue().catch(() => false)) return;
     await participant.adapter?.refreshQuota?.();
     // Since then the person wrote, chose something themselves, or left the chat.
     if (this.chat.isDisposed() || this.chat.isEnding(cwd) || !this.chat.isOpen(cwd, room) || room.limitResume || participant.turnId !== turnId || participant.status !== 'ready') return;

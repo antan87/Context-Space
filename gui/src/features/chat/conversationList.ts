@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useLayoutEffect, useRef } from 'react';
+import { useLayoutEffect } from 'react';
 import { waitingKey } from '../../app/waitingWork.js';
 import { dashboardSessionFetch } from '../terminal/client.js';
 import { postConversationAction } from './conversationAction.js';
@@ -20,27 +20,31 @@ export const conversationListQuery = (branchName: string) => ({
   retry: false,
 });
 
+/** The last choice in each workspace that is not answered yet. Kept here, because a chat can be closed and opened meanwhile. */
+const choices = new Map<string, { choice: object; answered: Promise<void> }>();
+
 /**
  * Asks the server to show another conversation of the workspace. One request at a time, so the one chosen last is the
  * one that shows, also when the person goes back to the first before the second is there.
  */
 export function useShowConversation(branchName: string, onError: (message: string) => void): (id: string) => void {
   const client = useQueryClient();
-  const last = useRef<string>(undefined);
-  const underWay = useRef(Promise.resolve());
   return (id) => {
-    last.current = id;
-    underWay.current = underWay.current.then(async () => {
-      if (last.current !== id) return;
+    const choice = {};
+    const isLast = () => choices.get(branchName)?.choice === choice;
+    const answered = (choices.get(branchName)?.answered ?? Promise.resolve()).then(async () => {
+      if (!isLast()) return;
       try {
         await postConversationAction(conversationPath(branchName), id, { action: 'show' });
       } catch (reason) {
-        if (last.current === id) onError(reason instanceof Error ? reason.message : 'Could not open this conversation.');
+        if (isLast()) onError(reason instanceof Error ? reason.message : 'Could not open this conversation.');
       }
+      if (isLast()) choices.delete(branchName);
       void client.invalidateQueries({ queryKey: conversationListQuery(branchName).queryKey });
       // What the one left behind waits for comes from this read from now on.
       void client.invalidateQueries({ queryKey: waitingKey });
     });
+    choices.set(branchName, { choice, answered });
   };
 }
 

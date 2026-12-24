@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page, type Route } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { boardFile, checkpoint, planFile, step, whatsNew } from '../e2e/planData';
@@ -515,7 +515,33 @@ test('two conversations go on side by side, each with its own unsent text, and t
   await page.reload();
   await row('Wait here').click();
   await expect(messageFor(page)).toHaveValue('For the first one');
-  await conversation.getByRole('button', { name: 'Stop', exact: true }).click();
+
+  // An action that fails after another one is shown says nothing there: it was not about that one.
+  let release!: () => void;
+  let held = new Promise<void>(resolve => { release = resolve; });
+  const failStop = async (route: Route) => {
+    if (route.request().method() !== 'POST' || route.request().postDataJSON().action !== 'stop') return route.fallback();
+    await held;
+    return route.fulfill({ status: 502, json: { error: 'Could not stop.' } });
+  };
+  await page.route('**/api/workspace/several/conversation', failStop);
+  const stop = conversation.getByRole('button', { name: 'Stop', exact: true });
+  await stop.click();
+  await row('Please ask me').click();
+  await expect(messageFor(page)).toHaveValue('For the second one');
+  const failed = page.waitForResponse(response => response.status() === 502);
+  release();
+  await (await failed).finished();
+  // Time to draw what the page made of it.
+  await page.evaluate(() => new Promise(done => { setTimeout(done, 250); }));
+  await expect(conversation.getByText('Could not stop.')).toHaveCount(0);
+  await row('Wait here').click();
+  await expect(messageFor(page)).toHaveValue('For the first one');
+  held = Promise.resolve();
+  await stop.click();
+  await expect(conversation.getByText('Could not stop.')).toBeVisible();
+  await page.unroute('**/api/workspace/several/conversation', failStop);
+  await stop.click();
   await expect(row('Wait here')).toContainText('Unsent');
 });
 

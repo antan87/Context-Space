@@ -1,5 +1,5 @@
 import { useCallback, useDeferredValue, useId, useMemo, useRef, useState } from 'react';
-import { isUnusedConversation, isWaitingForPerson, type ConversationSnapshot } from '../../../../src/agent/conversation-types.js';
+import { isWaitingForPerson, type ConversationSnapshot } from '../../../../src/agent/conversation-types.js';
 import { isArchivedWorkspace } from '../../app/workspaceList.js';
 import type { MarkdownDocumentLinks } from '../../components/ChatMarkdown.js';
 import { Button } from '../../design/index.js';
@@ -312,7 +312,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
             if (typeof result?.id === 'string') {
               // Any other chat stays in the menu, and keeps its own unsent text.
               draft.moveTo(result.id, { agentId: agent.id, recipient: agent.name },
-                snapshot && (picker.bringDraft || isUnusedConversation(snapshot)) ? snapshot.id : undefined);
+                snapshot && picker.bringDraft ? snapshot.id : typeof result.replacedId === 'string' ? result.replacedId : undefined);
             }
             picker.close();
             follow();

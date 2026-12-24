@@ -359,42 +359,44 @@ export class ConversationRecords {
     this.settled.add(cwd);
   }
 
-  /** Moves the shown chat to a file of its own, and gives back how to undo that. */
-  private putAside(cwd: string): () => void {
+  /** Moves the shown chat to a file of its own, and says which; undefined when there is none to keep. */
+  private putAside(cwd: string): string | undefined {
     const shown = this.roomRecordPath(cwd)!;
     const id = this.savedId(shown);
     const aside = id === undefined ? undefined : this.otherRoomPath(cwd, id);
-    if (!aside) return () => undefined;
+    if (!aside) return undefined;
     mkdirSync(dirname(aside), { recursive: true, mode: 0o700 });
     renameSync(shown, aside);
-    return () => renameSync(aside, shown);
+    return aside;
   }
 
-  /** Names a new chat as the shown one and saves it. When that fails, everything is as it was. */
+  /**
+   * Saves a new chat and names it as the shown one; with `replace`, it takes the place of the one before. The name comes
+   * last and is written in one step, so until then the one before is still the shown one. When it fails, nothing changed.
+   */
   startRoom(cwd: string, room: ConversationRoom, agent: ConversationAgent, sessionId: string | undefined, replace: boolean): void {
-    const record = this.recordPath(cwd);
-    if (!record) return;
+    const shown = this.roomRecordPath(cwd);
+    if (!shown) return;
     this.settle(cwd);
-    const named = existsSync(record) ? readFileSync(record) : null;
-    const undo = replace ? () => undefined : this.putAside(cwd);
+    const aside = this.putAside(cwd);
     try {
-      this.writeRecord(cwd, room.id, agent, sessionId);
       this.writeRoomRecord(cwd, room);
+      this.writeRecord(cwd, room.id, agent, sessionId);
     } catch (error) {
-      // Each by itself: a pointer that cannot be written does not keep the chat out of its place.
-      const steps = [() => {
-        if (named) replaceFileSynced(`${record}.restore.${randomUUID()}`, record, named.toString('utf8'));
-        else rmSync(record, { force: true });
-      }, undo];
-      for (const step of steps) {
-        try {
-          step();
-        } catch {
-          // The next save puts the files right.
-          this.settled.delete(cwd);
-        }
+      try {
+        if (aside) renameSync(aside, shown);
+        else rmSync(shown, { force: true });
+      } catch {
+        // The next save puts the files right.
+        this.settled.delete(cwd);
       }
       throw error;
+    }
+    if (!replace || !aside) return;
+    try {
+      rmSync(aside, { force: true });
+    } catch {
+      // It stays in the list, with nothing in it.
     }
   }
 
@@ -404,7 +406,7 @@ export class ConversationRecords {
     const other = this.otherRoomPath(cwd, id);
     if (!shown || !other) return;
     this.settle(cwd);
-    const undo = this.putAside(cwd);
+    const aside = this.putAside(cwd);
     let moved = false;
     try {
       if (existsSync(other)) {
@@ -415,7 +417,7 @@ export class ConversationRecords {
     } catch (error) {
       try {
         if (moved) renameSync(shown, other);
-        undo();
+        if (aside) renameSync(aside, shown);
       } catch {
         this.settled.delete(cwd);
       }

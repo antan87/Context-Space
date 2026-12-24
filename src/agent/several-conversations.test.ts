@@ -6,24 +6,25 @@ import { join } from 'node:path';
 import { AcpCliAdapter } from './AcpCliAdapter.js';
 import { Conversations } from './conversations.js';
 
-interface Agent { adapter: AcpCliAdapter; finish: () => void; stopped: () => boolean }
+interface Agent { adapter: AcpCliAdapter; finish: () => void; fail: (error: Error) => void; stopped: () => boolean }
 
 let cwd: string;
 let records: string;
 let agents: Agent[];
 let conversations: Conversations;
 
-const open = () => new Conversations(() => {
+const open = (alwaysContinue?: () => Promise<boolean>) => new Conversations(() => {
   const adapter = new AcpCliAdapter({ executable: '', args: [], label: 'Fake', contextSpaceMcp: false });
   let finish = () => {};
+  let fail = (_error: Error) => {};
   let stopped = false;
   vi.spyOn(adapter, 'start').mockResolvedValue(undefined);
-  vi.spyOn(adapter, 'send').mockImplementation(() => new Promise<void>((resolve) => { finish = resolve; }));
+  vi.spyOn(adapter, 'send').mockImplementation(() => new Promise<void>((resolve, reject) => { finish = resolve; fail = reject; }));
   vi.spyOn(adapter, 'cancelTurn').mockImplementation(async () => finish());
   vi.spyOn(adapter, 'stop').mockImplementation(async () => { stopped = true; finish(); });
-  agents.push({ adapter, finish: () => finish(), stopped: () => stopped });
+  agents.push({ adapter, finish: () => finish(), fail: (error) => fail(error), stopped: () => stopped });
   return adapter;
-}, 1_000, () => records);
+}, 1_000, () => records, undefined, alwaysContinue);
 
 /** Where the shown chat is saved, and where another one is. */
 function saved() {
@@ -200,6 +201,49 @@ describe('several conversations in one workspace', () => {
     expect(titles().sort()).toEqual(['Check on Linux', 'Keep the draft']);
   });
 
+  // Windows and root write in a folder without the permission to.
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('loses none when putting the files right fails halfway', async () => {
+    const first = await talk('Keep the draft');
+    const second = await talk('Check on Linux');
+    await finished(first, agents[0]!);
+    await finished(second, agents[1]!);
+    await conversations.dispose();
+    const files = saved();
+    renameSync(files.shown, files.of(second));
+    conversations = open();
+    const others = join(files.of(first), '..');
+    chmodSync(others, 0o500);
+    try {
+      expect(() => conversations.start(cwd, 'claude', second)).toThrow(/EACCES/);
+    } finally {
+      chmodSync(others, 0o700);
+    }
+    expect(shown()).toBe(second);
+    await talk('Read the report');
+    expect(titles().sort()).toEqual(['Check on Linux', 'Keep the draft', 'Read the report']);
+  });
+
+  it('loses none when the app was closed before a new one was named', async () => {
+    const first = await talk('Keep the draft');
+    await finished(first, agents[0]!);
+    vi.spyOn((conversations as unknown as { records: { writeRecord: () => void } }).records, 'writeRecord')
+      .mockImplementationOnce(() => { throw new Error('closed'); });
+    const files = () => readFileSync(saved().shown, 'utf8');
+    const before = files();
+    expect(() => conversations.start(cwd, 'claude', first)).toThrow('closed');
+    expect(files()).toBe(before);
+    // The same, without the time to put anything back.
+    await conversations.dispose();
+    writeFileSync(saved().of(first), files());
+    writeFileSync(saved().shown, files().replaceAll(first, 'never-named'));
+    conversations = open();
+    expect(shown()).toBe(first);
+    await goOnWith(first);
+    await restart();
+    expect(shown()).toBe(first);
+    expect(conversations.list(cwd).map(({ id }) => id).sort()).toEqual([first, 'never-named'].sort());
+  });
+
   it('loses none when the app was closed during a switch and a new one takes the place of an unused one', async () => {
     const first = await talk('Keep the draft');
     await finished(first, agents[0]!);
@@ -219,7 +263,7 @@ describe('several conversations in one workspace', () => {
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('puts the shown one back also when its pointer cannot be written', async () => {
     const first = await talk('Keep the draft');
     await finished(first, agents[0]!);
-    // Made before, so only the pointer cannot be written.
+    // Made before, so only the pointer cannot be written, after the new one was saved.
     mkdirSync(join(saved().of(first), '..'), { recursive: true });
     chmodSync(records, 0o500);
     try {
@@ -247,6 +291,24 @@ describe('several conversations in one workspace', () => {
     const [one, two, three] = agents;
     for (const [index, agent] of [one!, two!, three!].entries()) await finished(ids[index]!, agent);
     await vi.waitFor(() => expect(ids.map(status)).toEqual(['ended', 'ready', 'ready', 'working']), 5_000);
+  });
+
+  it('keeps an agent while it is found out whether it goes on after its limit', async () => {
+    let answer!: (always: boolean) => void;
+    const always = new Promise<boolean>((resolve) => { answer = resolve; });
+    await conversations.dispose();
+    conversations = open(() => always);
+    const ids: string[] = [];
+    for (const text of ['One', 'Two', 'Three']) ids.push(await talk(text));
+    const own = agents.slice(-3);
+    own[0]!.fail(new Error('The limit is reached.'));
+    await vi.waitFor(() => expect(status(ids[0]!)).toBe('ready'));
+    await finished(ids[1]!, own[1]!);
+    await finished(ids[2]!, own[2]!);
+    await talk('Four');
+    expect(ids.map(status)).toEqual(['ready', 'ready', 'ready']);
+    answer(false);
+    await vi.waitFor(() => expect(ids.map(status)).toEqual(['ended', 'ready', 'ready']), 5_000);
   });
 
   it('keeps an agent while the person signs in for it in the browser', async () => {

@@ -56,7 +56,7 @@ const SAVE_ANSWER_EVERY_MS = 5_000;
 function isIdle(room: ConversationRoom): boolean {
   const agents = [...room.participants.values()];
   return agents.some(({ status }) => status === 'ready') && agents.every(({ status }) => status === 'ready' || status === 'ended')
-    && !room.queue.length && !room.limitResume && !room.pendingSequence && !room.pendingA2aQueue.length
+    && !room.queue.length && !room.limitResume && !room.planningResumes && !room.pendingSequence && !room.pendingA2aQueue.length
     // A sign-in goes on in the browser after it was opened.
     && !waitingPrompts(room.snapshot).length && !room.entries.some((entry) => entry.kind === 'sign-in' && entry.status === 'opened')
     && !room.pendingHops.some(({ status }) => status === 'waiting');

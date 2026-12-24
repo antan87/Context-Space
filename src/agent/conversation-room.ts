@@ -152,6 +152,8 @@ export interface ConversationRoom {
   queueHold: string | null;
   limitResume?: ConversationLimitResume;
   limitResumeTimer?: ReturnType<typeof setTimeout>;
+  /** How many times it is being found out whether an agent goes on by itself after its limit. */
+  planningResumes?: number;
   saveTimer?: ReturnType<typeof setTimeout>;
   /** When this chat last continued by itself, so a wrong reset time cannot make it try again and again. */
   limitResumedAt?: number;

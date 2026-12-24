@@ -222,7 +222,10 @@ export function registerConversationRoutes(
           assertWorkspaceActive(await loadWorkspaceManifest(cwd), 'start assistant sessions');
           resume = { sessionId, cwd: found.cwd };
         }
-        return c.json({ id: conversations.start(cwd, body.agent, body.id, resume) }, 202);
+        const id = conversations.start(cwd, body.agent, body.id, resume);
+        // Whether the new one took the place of the one before is decided here: another window may just have written in it.
+        const replaced = typeof body.id === 'string' && !conversations.get(cwd, body.id);
+        return c.json({ id, ...(replaced ? { replacedId: body.id } : {}) }, 202);
       }
       if (typeof body?.id !== 'string') return c.json({ error: 'Choose a conversation.' }, 400);
       if (body.action === 'show') {

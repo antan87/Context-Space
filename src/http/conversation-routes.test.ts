@@ -121,6 +121,15 @@ describe('the chat stream', () => {
     }
   });
 
+  it('says which conversation a new one took the place of, so its unsent text can come along', async () => {
+    const unused = await start('claude');
+    const next = await (await post({ action: 'start', agent: 'claude', id: unused })).json();
+    expect(next).toEqual({ id: expect.any(String), replacedId: unused });
+    await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'), { timeout: 5_000 });
+    expect((await post({ action: 'send', id: next.id, text: 'Rename the first step' })).status).toBe(202);
+    expect(await (await post({ action: 'start', agent: 'claude', id: next.id })).json()).toEqual({ id: expect.any(String) });
+  });
+
   it('leaves a page with the chat the server has, through approvals, two agents, helpers, Stop and a new conversation', async () => {
     const stream = await app.request(route, { headers: { ...sessionHeaders, Accept: `text/event-stream; ${CHAT_CHANGES}` } });
     const reader = stream.body!.pipeThrough(new TextDecoderStream()).getReader();
