@@ -1,0 +1,97 @@
+import { describe, expect, it } from 'vitest';
+import { createPullRequestNewsStore, pullRequestNews, PULL_REQUEST_NEWS_KEY, type SeenComments } from './pullRequestNews.js';
+import type { PullRequestComment, PullRequestThread, PullRequestView } from './pullRequests.js';
+
+const URL = 'https://github.com/o/r/pull/7';
+let next = 0;
+const said = (author: string, more: Partial<PullRequestComment> = {}): PullRequestComment =>
+  ({ author, body: 'Text', at: '2026-12-23T10:00:00Z', url: `${URL}#discussion_r${++next}`, ...more });
+const thread = (comments: PullRequestComment[], more: Partial<PullRequestThread> = {}): PullRequestThread =>
+  ({ path: 'src/draft.ts', line: 40, side: 'RIGHT', resolved: false, outdated: false, comments, ...more });
+type View = Pick<PullRequestView, 'url' | 'repo' | 'number' | 'state' | 'threads' | 'reviews' | 'issueComments'>;
+const view = (more: Partial<View> = {}): View => ({ url: URL, repo: 'app', number: 7, state: 'OPEN', threads: [], reviews: [], ...more });
+const LOOKED: SeenComments = { [URL]: [] };
+const text = (v: View, seen: SeenComments = LOOKED) => pullRequestNews(v, seen)?.text;
+
+describe('pullRequestNews', () => {
+  it('says who commented, on what and where, and opens it at its line', () => {
+    const comment = said('coderabbitai');
+    expect(pullRequestNews(view({ threads: [thread([comment])] }), LOOKED)).toEqual({
+      text: 'CodeRabbit commented on #7 · draft.ts line 40',
+      target: { repo: 'app', number: 7, comment: comment.url },
+      at: Date.parse('2026-12-23T10:00:00Z'),
+    });
+    expect(text(view({ threads: [thread([said('dana')], { side: 'LEFT' })] }))).toBe('dana commented on #7 · draft.ts old line 40');
+    expect(text(view({ threads: [thread([said('dana')], { line: null, outdated: true })] }))).toBe('dana commented on #7 · draft.ts');
+  });
+
+  it('counts several, names their file only when it is one, and opens the list', () => {
+    const same = view({ threads: [thread([said('dana')]), thread([said('dana')], { line: 9 })] });
+    expect(pullRequestNews(same, LOOKED)).toMatchObject({ text: 'dana left 2 comments on #7 · draft.ts', target: { tab: 'comments' } });
+    const spread = view({ threads: [thread([said('a')]), thread([said('b')], { path: 'x.ts' }), thread([said('c')])] });
+    expect(text(spread)).toBe('a and 2 others left 3 comments on #7');
+  });
+
+  it('is quiet about what is resolved, answered by us, our own, seen, or on a closed pull request', () => {
+    expect(text(view({ threads: [thread([said('dana')], { resolved: true })] }))).toBeUndefined();
+    expect(text(view({ threads: [thread([said('dana'), said('me', { mine: true })])] }))).toBeUndefined();
+    expect(text(view({ issueComments: [said('me', { mine: true })] }))).toBeUndefined();
+    expect(text(view({ threads: [thread([said('dana', { url: `${URL}#x` })])] }), { [URL]: ['#x'] })).toBeUndefined();
+    expect(text(view({ state: 'MERGED', threads: [thread([said('dana')])] }))).toBeUndefined();
+    // An answer to our answer is news again, and only that one.
+    expect(text(view({ threads: [thread([said('dana'), said('me', { mine: true }), said('dana')])] }))).toBe('dana commented on #7 · draft.ts line 40');
+  });
+
+  it('on the first look, only open conversations are news', () => {
+    const general = [said('dana')];
+    expect(text(view({ issueComments: general }), {})).toBeUndefined();
+    expect(text(view({ issueComments: general }))).toBe('dana commented on #7');
+    expect(text(view({ issueComments: general, threads: [thread([said('bo')])] }), {})).toBe('bo commented on #7 · draft.ts line 40');
+  });
+
+  it('does not count a review beside its own comments', () => {
+    const review = { ...said('coderabbitai'), state: 'commented' };
+    expect(text(view({ reviews: [review], threads: [thread([said('coderabbitai')])] }))).toBe('CodeRabbit commented on #7 · draft.ts line 40');
+    expect(text(view({ reviews: [review] }))).toBe('CodeRabbit commented on #7');
+  });
+});
+
+describe('what was seen', () => {
+  const storage = () => {
+    const data = new Map<string, string>();
+    return { getItem: (key: string) => data.get(key) ?? null, setItem: (key: string, value: string) => { data.set(key, value); } };
+  };
+
+  it('starts from the general comments there already, and keeps open conversations as news until seen', () => {
+    const store = createPullRequestNewsStore(storage());
+    const v = view({ issueComments: [said('dana')], threads: [thread([said('bo')])] });
+    store.startFrom(v);
+    expect(text(v, store.getSeen())).toBe('bo commented on #7 · draft.ts line 40');
+    store.markSeen(v);
+    expect(text(v, store.getSeen())).toBeUndefined();
+    const later = view({ ...v, issueComments: [...v.issueComments!, said('dana')] });
+    // A second look starts nothing over.
+    store.startFrom(later);
+    expect(text(later, store.getSeen())).toBe('dana commented on #7');
+  });
+
+  it('adds to what another window saw instead of writing over it', () => {
+    const shared = storage();
+    const [one, two] = [createPullRequestNewsStore(shared), createPullRequestNewsStore(shared)];
+    const [a, b] = [view({ threads: [thread([said('a')])] }), view({ threads: [thread([said('b')])] })];
+    one.markSeen(a);
+    two.markSeen(b);
+    one.reload();
+    expect([text(a, one.getSeen()), text(b, one.getSeen())]).toEqual([undefined, undefined]);
+  });
+
+  it('works without storage, and with damaged storage', () => {
+    const v = view({ threads: [thread([said('a')])] });
+    const damaged = storage();
+    damaged.setItem(PULL_REQUEST_NEWS_KEY, '{"x":');
+    for (const store of [createPullRequestNewsStore(damaged), createPullRequestNewsStore({ getItem: () => { throw new Error('no'); }, setItem: () => { throw new Error('no'); } })]) {
+      store.markSeen(v);
+      expect(text(v, store.getSeen())).toBeUndefined();
+    }
+  });
+});

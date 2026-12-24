@@ -50,6 +50,7 @@ import {
 import { ChatPullRequestCard } from '../pulls/ChatPullRequestCard.js';
 import { PullRequestCardsActive } from '../pulls/pullRequestCardsActive.js';
 import { PullRequestSuggestions } from '../pulls/PullRequestSuggestions.js';
+import { PullRequestNews } from '../pulls/PullRequestNews.js';
 import { ConversationPermissionCard } from './ConversationPermissionCard.js';
 import { ModeOption } from './ModeOption.js';
 import { ConversationQuestionCard, type QuestionAnswerContent, type QuestionAnswerResult } from './ConversationQuestionCard.js';
@@ -1567,6 +1568,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft:
                     ))}
                   </div>
                 )}
+                {!archived && <PullRequestNews workspaceId={workspace.branchName} prs={workspacePrs} active={active} onShow={openPullRequest} />}
                 {!archived && !waitingForAnswer && !isEmptyParticipants && openPr && (
                   <PullRequestSuggestions
                     workspaceId={workspace.branchName}

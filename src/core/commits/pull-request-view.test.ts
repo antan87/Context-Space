@@ -185,6 +185,21 @@ describe('toPullRequestView', () => {
   });
 });
 
+describe('whose comment it is', () => {
+  it('marks what this account wrote, in conversations, general comments and reviews', () => {
+    const said = (viewerDidAuthor: boolean) => ({ author: { login: 'a' }, body: 'Text', url: 'u', viewerDidAuthor });
+    const view = toPullRequestView('r', 'o/r', {
+      number: 1, title: 't', url: 'u', state: 'OPEN', isDraft: false, headRefName: 'h', baseRefName: 'main', headRefOid: 'a', additions: 0, deletions: 0,
+      reviewThreads: { nodes: [{ path: 'a.ts', comments: { nodes: [said(false), said(true)] } }] },
+      comments: { nodes: [said(true), said(false)] },
+      reviews: { nodes: [said(true), said(false)] },
+    }, [], new Date());
+    expect(view.threads[0]!.comments.map((c) => c.mine)).toEqual([undefined, true]);
+    expect(view.issueComments!.map((c) => c.mine)).toEqual([true, undefined]);
+    expect(view.reviews.map((r) => r.mine)).toEqual([true, undefined]);
+  });
+});
+
 describe('chooseMergeMethod', () => {
   it('takes the repository default when it is allowed, else the first allowed way', () => {
     expect(chooseMergeMethod({ viewerDefaultMergeMethod: 'SQUASH', mergeCommitAllowed: true, squashMergeAllowed: true })).toBe('squash');

@@ -483,6 +483,55 @@ test.describe('The chat shows the pull request', () => {
     await expect(prPanel(page).getByRole('tab', { name: /Checks/ })).toHaveAttribute('aria-selected', 'true');
   });
 
+  test('a comment on GitHub is one quiet line in the chat; Show opens it at its line, and it does not come back', async ({ page }) => {
+    await page.clock.install();
+    const state = makeState();
+    await mockApp(page, state);
+    await page.goto('/#/workspaces/alpha/chat');
+
+    // The answered conversation and the general comments from before the first look are not news.
+    const news = convo(page).getByTestId('pr-news');
+    await expect(news).toHaveText('CodeRabbit commented on #562 · a.ts line 11');
+    if (process.env.PR_NEWS_PICTURES) await page.screenshot({ path: `${process.env.PR_NEWS_PICTURES}/news-github.png` });
+    await news.getByRole('button', { name: 'Show the comments on #562' }).click();
+    await expect(prPanel(page).getByRole('tab', { name: /Code/ })).toHaveAttribute('aria-selected', 'true');
+    await expect(prPanel(page).locator('tr[data-new-line="11"]')).toHaveClass(/outline-primary/);
+    await expect(news).toHaveCount(0);
+
+    // A later read brings a general comment by someone else; our own answer is not news.
+    state.prDetail = { ...basePrView, issueComments: [...basePrView.issueComments,
+      { author: 'dana', body: 'Looks good to me.', at: '2026-12-20T09:00:00Z', url: `${PR_URL}#issuecomment-304` },
+      { author: 'antan87', body: 'Thanks!', at: '2026-12-20T09:05:00Z', url: `${PR_URL}#issuecomment-305`, mine: true }] };
+    await page.clock.fastForward(121_000);
+    await expect(news).toHaveText('dana commented on #562');
+    await news.getByRole('button', { name: 'Dismiss' }).click();
+    await expect(news).toHaveCount(0);
+
+    await page.reload();
+    await expect(convo(page).getByTestId('pr-suggestion-chips')).toBeVisible();
+    await expect(news).toHaveCount(0);
+  });
+
+  test('several comments on Azure DevOps are one line too, and Show opens the list of comments', async ({ page }) => {
+    const url = 'https://dev.azure.com/org/My%20Project/_git/repo/pullrequest/562';
+    const thread = (id: number, author: string) => ({ path: 'src/a.ts', line: 10 + id, side: 'RIGHT', resolved: false, outdated: false,
+      comments: [{ author, body: `Comment ${id}`, at: '2026-12-19T08:00:00Z', url: `${url}?discussionId=${id}#comment-1` }] });
+    const state = makeState({
+      prList: { pullRequests: [{ host: 'azure', repo: 'NexusFlow', number: 562, title: 'Read an answer as a page', state: 'OPEN', url }], notes: [], pending: false },
+      prDetail: { ...basePrView, host: 'azure', hostRepo: 'org/My Project/repo', url, threads: [thread(1, 'Alice'), thread(2, 'Bo')], reviews: [], issueComments: [] },
+    });
+    await mockApp(page, state);
+    await page.goto('/#/workspaces/alpha/chat');
+
+    const news = convo(page).getByTestId('pr-news');
+    await expect(news).toHaveText('Alice and Bo left 2 comments on #562 · a.ts');
+    if (process.env.PR_NEWS_PICTURES) await page.screenshot({ path: `${process.env.PR_NEWS_PICTURES}/news-azure.png` });
+    await news.getByRole('button', { name: 'Show the comments on #562' }).click();
+    await expect(prPanel(page).getByRole('tab', { name: /Comments/ })).toHaveAttribute('aria-selected', 'true');
+    await expect(prPanel(page)).toContainText('Comment 2');
+    await expect(news).toHaveCount(0);
+  });
+
   test('links in a tight list get their cards', async ({ page }) => {
     const state = makeState({ entries: [{ kind: 'agent', text: `Two things:\n\n- The pull request: ${PR_URL}\n- The open comment: ${COMMENT_2_URL}` }] });
     await mockApp(page, state);

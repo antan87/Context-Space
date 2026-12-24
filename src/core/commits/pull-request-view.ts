@@ -40,7 +40,7 @@ const ghEnv = () => ({ ...process.env, GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PRO
 
 /* The answer of the one GraphQL query, as far as this module reads it. */
 interface GqlActor { login?: string | null }
-interface GqlComment { author?: GqlActor | null; body?: string; createdAt?: string; url?: string }
+interface GqlComment { author?: GqlActor | null; viewerDidAuthor?: boolean; body?: string; createdAt?: string; url?: string }
 interface GqlContext {
   __typename?: string;
   name?: string; status?: string; conclusion?: string | null; detailsUrl?: string | null;
@@ -66,9 +66,9 @@ pullRequest(number:$n){
 number title url state isDraft mergeable mergeStateStatus reviewDecision headRefName baseRefName headRefOid additions deletions mergedAt
 commits{totalCount}
 files(first:100){totalCount nodes{path additions deletions changeType}}
-reviewThreads(first:100){totalCount nodes{isResolved isOutdated path line diffSide comments(first:50){nodes{author{login} body createdAt url}}}}
-reviews(last:30){nodes{author{login} state body submittedAt url}}
-comments(last:30){nodes{author{login} body createdAt url}}
+reviewThreads(first:100){totalCount nodes{isResolved isOutdated path line diffSide comments(first:50){nodes{author{login} viewerDidAuthor body createdAt url}}}}
+reviews(last:30){nodes{author{login} viewerDidAuthor state body submittedAt url}}
+comments(last:30){nodes{author{login} viewerDidAuthor body createdAt url}}
 last:commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){totalCount nodes{__typename
 ... on CheckRun{name status conclusion detailsUrl checkSuite{workflowRun{workflow{name}}}}
 ... on StatusContext{context state targetUrl}}}}}}}
@@ -89,6 +89,7 @@ function checkState(c: GqlContext): CheckState {
   }
 }
 
+const mine = (c: GqlComment) => (c.viewerDidAuthor ? { mine: true } : {});
 const login = (a?: GqlActor | null) => (a?.login ?? 'ghost').replace(/\[bot\]$/, '');
 
 /** Shapes GitHub's answer and the diff into the view the app draws. */
@@ -107,15 +108,15 @@ export function toPullRequestView(repo: string, hostRepo: string, pr: GqlPullReq
     side: t.diffSide === 'LEFT' ? 'LEFT' as const : 'RIGHT' as const,
     resolved: t.isResolved === true,
     outdated: t.isOutdated === true,
-    comments: (t.comments?.nodes ?? []).map((c) => ({ author: login(c.author), body: plainCommentBody(c.body ?? ''), at: c.createdAt ?? '', url: c.url ?? '' })),
+    comments: (t.comments?.nodes ?? []).map((c) => ({ author: login(c.author), body: plainCommentBody(c.body ?? ''), at: c.createdAt ?? '', url: c.url ?? '', ...mine(c) })),
   }));
   const reviews = (pr.reviews?.nodes ?? []).flatMap((r) => {
     const body = plainCommentBody(r.body ?? '');
-    return body ? [{ author: login(r.author), state: (r.state ?? '').toLowerCase(), body, at: r.submittedAt ?? '', url: r.url ?? '' }] : [];
+    return body ? [{ author: login(r.author), state: (r.state ?? '').toLowerCase(), body, at: r.submittedAt ?? '', url: r.url ?? '', ...mine(r) }] : [];
   });
   const issueComments = (pr.comments?.nodes ?? []).flatMap((c) => {
     const body = plainCommentBody(c.body ?? '');
-    return body ? [{ author: login(c.author), body, at: c.createdAt ?? '', url: c.url ?? '' }] : [];
+    return body ? [{ author: login(c.author), body, at: c.createdAt ?? '', url: c.url ?? '', ...mine(c) }] : [];
   });
   const contexts = pr.last?.nodes?.[0]?.commit?.statusCheckRollup?.contexts;
   const checks = (contexts?.nodes ?? []).map((c) => ({
