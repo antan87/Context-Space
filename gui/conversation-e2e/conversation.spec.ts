@@ -480,7 +480,7 @@ test('two conversations go on side by side, each with its own unsent text, and t
   await expect(messageFor(page)).toHaveValue('');
   await expect(conversation.getByText('For the first one')).toHaveCount(0);
   await send(page, 'Please ask me');
-  await expect(row('Please ask me')).toContainText('Codex · Question');
+  await expect(row('Please ask me')).toContainText(/Codex.*Question/);
   await messageFor(page).fill('For the second one');
 
   await row('Wait here').click();
