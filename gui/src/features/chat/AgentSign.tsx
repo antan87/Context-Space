@@ -1,6 +1,6 @@
 import { HarnessIcon } from '../../components/icons/HarnessIcon.js';
 import { cn } from '../../lib/utils.js';
-import { agentLook } from './agentLook.js';
+import { harnessLook, PLAIN_SIGN } from '../../harnesses/catalogue.js';
 
 const SIZES = {
   sm: { tile: 'size-4 rounded-sm', mark: 'size-3' },
@@ -15,7 +15,7 @@ const SIZES = {
 export function AgentSign({ agent, size = 'sm', className }: { agent: string; size?: keyof typeof SIZES; className?: string }) {
   const { tile, mark } = SIZES[size];
   return (
-    <span aria-hidden="true" data-agent-sign={agent} className={cn('inline-flex shrink-0 items-center justify-center', tile, agentLook(agent).tile, className)}>
+    <span aria-hidden="true" data-agent-sign={agent} className={cn('inline-flex shrink-0 items-center justify-center', tile, (harnessLook(agent) ?? PLAIN_SIGN).sign, className)}>
       <HarnessIcon harness={agent} className={mark} />
     </span>
   );

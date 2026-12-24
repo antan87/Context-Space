@@ -20,6 +20,7 @@ import {
   SelectValue,
 } from '../../design/index.js';
 import { cn } from '../../lib/utils.js';
+import { harnessLook } from '../../harnesses/catalogue.js';
 import { accessLook, canChooseMode, chosenMode, modeLabel } from './agentLook.js';
 import { AgentSign } from './AgentSign.js';
 import { memoryShare } from './chatLimits.js';
@@ -177,7 +178,7 @@ export function AgentPills({
               }
             >
               <span data-testid="conversation-agent" className="flex min-w-0 items-center gap-1.5 font-semibold text-foreground">
-                <span className={status === 'working' ? 'agent-working-sign' : 'inline-flex'} data-agent={agent}><AgentSign agent={agent} size="md" /></span>
+                <span className={status === 'working' ? 'agent-working-sign' : 'inline-flex'} data-motion={harnessLook(agent)?.working ?? 'breathe'}><AgentSign agent={agent} size="md" /></span>
                 <span className="truncate">{alias}</span>
               </span>
               {Icon && <Icon className="size-3.5 shrink-0" aria-hidden="true" />}

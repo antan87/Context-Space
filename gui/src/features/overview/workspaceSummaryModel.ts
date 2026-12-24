@@ -1,4 +1,4 @@
-import { harnessName } from '../../components/icons/harnessNames.js';
+import { harnessLook } from '../../harnesses/catalogue.js';
 import { repoName } from '../../lib/status.js';
 import type { AISession, OpenQuestion, RepoChangeListing, WorkspaceRepoVerification, WorkspaceVerificationReport } from '../../types.js';
 import type { LiveSessions } from '../chat/liveSessions.js';
@@ -178,7 +178,7 @@ export function deriveWorkspaceSummary(input: SummaryInput) {
     const started = summaryTime(session.createdAt, true);
     activity.push({
       kind: 'chat', session, at,
-      title: [`${session.assistant === 'claude' ? 'Claude' : harnessName(session.assistant)} chat`,
+      title: [`${harnessLook(session.assistant)?.name ?? session.assistant} chat`,
         waiting ? 'waiting for your answer' : `${count} ${count === 1 ? 'message' : 'messages'}`,
         waiting ? `asked ${summaryTime(at, true)}` : summaryTime(at)].filter(Boolean).join(' · '),
       detail: started ? `Started ${started}` : undefined,

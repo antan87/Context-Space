@@ -3,17 +3,14 @@
  * (Artifacts cards, Artifacts Reader, Board Artifacts card, Board Reader, Jump to).
  */
 import { agoText } from '../plan/whatsNew.js';
+import { HARNESSES_IN_ORDER } from '../../harnesses/catalogue.js';
 
 const CANONICAL_DISPLAY = new Map<string, string>([
   ['user', 'you'],
   ['agent', 'the AI'],
   ['ai', 'the AI'],
-  ['claude', 'Claude'],
-  ['codex', 'Codex'],
+  ...HARNESSES_IN_ORDER.map(({ id, name }) => [id, name] as [string, string]),
   ['contextspace', 'ContextSpace'],
-  ['antigravity', 'Antigravity'],
-  ['copilot', 'Copilot'],
-  ['cursor', 'Cursor'],
   ['gemini', 'Gemini'],
 ]);
 
