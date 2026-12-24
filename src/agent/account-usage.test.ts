@@ -1,0 +1,132 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, it, vi } from 'vitest';
+import { AccountUsageReader, mergeLimits, type AccountUsageDeps } from './account-usage.js';
+import { readClaudeQuota } from './acp/harnesses/claude.js';
+import type { ChatHarness } from './acp/types.js';
+import type { ConversationLimits } from './conversation-types.js';
+
+const root = mkdtempSync(join(tmpdir(), 'account-usage-'));
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+const window = (label: string, usedPercent: number) => ({ label, usedPercent, resetsAt: 5_000, status: 'ok' as const });
+const limits = (reportedAt: number, ...windows: ReturnType<typeof window>[]): ConversationLimits =>
+  ({ status: 'ok', resetsAt: null, windows, reportedAt });
+
+function setup(options: { found?: Awaited<ReturnType<ChatHarness['find']>>; needsSession?: boolean; answer?: () => Promise<unknown> } = {}) {
+  const newSession = vi.fn(async () => ({ sessionId: 's' }));
+  const prompt = vi.fn();
+  const end = vi.fn();
+  const answer = vi.fn(options.answer ?? (async () => ({ pools: [] })));
+  const harness = {
+    name: 'Claude',
+    find: async () => options.found ?? { ok: true, launch: { command: 'agent', args: [], shell: false, env: {} } },
+    accountQuota: { needsSession: options.needsSession, read: () => ({ status: 'ok', resetsAt: null, windows: [window('Weekly limit', 40)] }) },
+  } as unknown as ChatHarness;
+  const transport = vi.fn(() => ({
+    process: { stdin: { end }, exitCode: 0 },
+    connection: {
+      initialize: async () => ({ agentCapabilities: { quota: {} } }),
+      newSession, prompt, quotaStatus: answer,
+      closed: new Promise<void>(() => {}),
+    },
+  })) as unknown as NonNullable<AccountUsageDeps['transport']>;
+  const reports: { agent: string; limits: ConversationLimits }[] = [];
+  const reader = new AccountUsageReader({
+    cwd: () => join(root, 'usage'), chatReports: () => reports, harnesses: { claude: harness }, transport, timeoutMs: 50, now: () => 1_000,
+  });
+  return { reader, reports, transport, newSession, prompt, end, answer };
+}
+
+describe('AccountUsageReader', () => {
+  it('starts nothing for a look, and asks without sending a message when checked', async () => {
+    const { reader, transport, newSession, prompt, end } = setup({ needsSession: true });
+    expect(reader.snapshot()).toEqual([]);
+    expect(transport).not.toHaveBeenCalled();
+
+    const [claude] = await reader.refresh();
+    expect(claude).toEqual({ agent: 'claude', name: 'Claude', reported: true, limits: limits(1_000, window('Weekly limit', 40)) });
+    expect(newSession).toHaveBeenCalledWith({ cwd: join(root, 'usage'), mcpServers: [] });
+    expect(prompt).not.toHaveBeenCalled();
+    expect(end).toHaveBeenCalled();
+  });
+
+  it('opens no session for an agent that answers without one, and shares a check already running', async () => {
+    const { reader, transport, newSession } = setup();
+    await Promise.all([reader.refresh(), reader.refresh()]);
+    expect(newSession).not.toHaveBeenCalled();
+    expect(transport).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the last numbers beside the reason when a later check gets no answer', async () => {
+    let fail = false;
+    const { reader, end } = setup({ answer: () => (fail ? new Promise(() => {}) : Promise.resolve({ pools: [] })) });
+    await reader.refresh();
+    fail = true;
+    const [claude] = await reader.refresh();
+    expect(claude!.problem).toBe("Could not read Claude's usage. Check again in a moment.");
+    expect(claude!.limits?.windows).toEqual([window('Weekly limit', 40)]);
+    expect(end).toHaveBeenCalledTimes(2);
+  });
+
+  it('says why a signed-out agent cannot be read, and leaves out one that is not installed', async () => {
+    const signedOut = setup({ found: { ok: false, failure: { issue: 'signed-out', message: 'Claude is not signed in.' } } });
+    expect((await signedOut.reader.refresh())[0]).toMatchObject({ problem: 'Claude is not signed in.', limits: null });
+    const missing = setup({ found: { ok: false, failure: { issue: 'missing-cli', message: 'No Claude.' } } });
+    expect(await missing.reader.refresh()).toEqual([]);
+    expect(missing.transport).not.toHaveBeenCalled();
+  });
+
+  it('shows what an open chat reported before any check, and lets a newer report replace a window', async () => {
+    const { reader, reports } = setup();
+    reports.push({ agent: 'claude', limits: limits(500, window('Five-hour limit', 91)) });
+    expect(reader.snapshot()[0]!.limits?.windows).toEqual([window('Five-hour limit', 91)]);
+    await reader.refresh();
+    reports[0] = { agent: 'claude', limits: limits(2_000, window('Five-hour limit', 95)) };
+    expect(reader.snapshot()[0]!.limits?.windows.map((each) => [each.label, each.usedPercent]))
+      .toEqual([['Five-hour limit', 95], ['Weekly limit', 40]]);
+  });
+
+  it('keeps the rows of the full report in place when a chat names only one', () => {
+    const full = limits(1, window('Five-hour limit', 10), window('Weekly limit', 20));
+    expect(mergeLimits([limits(2, window('Weekly limit', 30)), full])?.windows.map((each) => [each.label, each.usedPercent]))
+      .toEqual([['Five-hour limit', 10], ['Weekly limit', 30]]);
+    expect(mergeLimits([])).toBeNull();
+  });
+});
+
+describe('AccountUsageReader with a real process', () => {
+  it('reports an agent program that cannot start, without ending the app', async () => {
+    const harness = {
+      name: 'Claude',
+      find: async () => ({ ok: true, launch: { command: join(root, 'no-such-program'), args: [], shell: false, env: {} } }),
+      accountQuota: { read: () => undefined },
+    } as unknown as ChatHarness;
+    const reader = new AccountUsageReader({ cwd: () => join(root, 'usage'), harnesses: { claude: harness }, timeoutMs: 2_000 });
+    expect((await reader.refresh())[0]!.problem).toBe("Could not read Claude's usage. Check again in a moment.");
+  });
+});
+
+describe('readClaudeQuota', () => {
+  const meter = (label: string, windowName: string, usedPercent: number, status?: string) =>
+    ({ meterId: label, label, window: windowName, usedPercent, resetsAt: '2026-12-24T12:00:00.000Z', ...(status ? { status } : {}) });
+  const read = (pools: unknown[]) => readClaudeQuota({ pools } as never);
+
+  it('names the windows as a chat does, with one model’s own week', () => {
+    const got = read([
+      { poolId: 'plan', label: 'Plan usage', meters: [meter('5-hour limit', 'PT5H', 29.4), meter('Weekly limit', 'P7D', 11)] },
+      { poolId: 'seven_day_opus', label: 'Opus weekly', meters: [meter('Weekly limit', 'P7D', 100, 'exceeded')] },
+      { poolId: 'extra_usage', label: 'Extra usage', state: 'unavailable', meters: [] },
+    ]);
+    expect(got?.windows.map((each) => [each.label, each.usedPercent, each.status]))
+      .toEqual([['Five-hour limit', 29, 'ok'], ['Weekly limit', 11, 'ok'], ['Weekly Opus limit', 100, 'reached']]);
+    expect(got?.status).toBe('reached');
+  });
+
+  it('is not reached while extra usage carries on, and has nothing to say without pools', () => {
+    const full = { poolId: 'plan', meters: [meter('Weekly limit', 'P7D', 100, 'exceeded')] };
+    expect(read([full, { poolId: 'extra_usage', state: 'available' }])?.status).toBe('ok');
+    expect(read([])).toBeUndefined();
+  });
+});

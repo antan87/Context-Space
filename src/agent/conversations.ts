@@ -8,7 +8,7 @@ import { readWorkspaceSkillDescriptions } from './conversation-commands.js';
 import { askingModeId } from './conversation-room-relay.js';
 import { accessRank, agentAccess, waitingPrompts } from './conversation-types.js';
 import type {
-  AgentMessageDispatchResult, ConversationModel, ConversationSnapshot, RoomAgentRole, RoomAgentTalkMode,
+  AgentMessageDispatchResult, ConversationLimits, ConversationModel, ConversationSnapshot, RoomAgentRole, RoomAgentTalkMode,
   RoomAgentsListing, RoomTurnMode,
 } from './conversation-types.js';
 import type { ConversationAgent } from './acp/catalogue.js';
@@ -126,6 +126,12 @@ export class Conversations {
     this.turns = new ConversationTurns(chat, {
       settings: this.settings, agentMessages: this.agentMessages, queue: this.queue, limits: this.limits,
     }, openQuestions);
+  }
+
+  /** Every limit report the open chats hold, for the usage shown without a chat. */
+  reportedLimits(): { agent: string; limits: ConversationLimits }[] {
+    return [...this.rooms.values()].flatMap((room) => [...room.participants.values()]
+      .flatMap(({ agent, limits }) => (limits ? [{ agent, limits }] : [])));
   }
 
   /** Only live rooms can have actionable prompts. Never hydrate history for a menu poll. */

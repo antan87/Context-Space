@@ -13,6 +13,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { AccountUsageReader } from './agent/account-usage.js';
 import { Conversations } from './agent/conversations.js';
 import { loadConfig, getConfigDir } from './core/workspace/config.js';
 import { workspaceNeeds } from './core/questions/needs-you.js';
@@ -53,6 +54,7 @@ import { registerServiceRoutes } from './http/service-routes.js';
 import { registerSessionRoutes } from './http/session-routes.js';
 import { registerStreamRoutes } from './http/stream-routes.js';
 import { registerUpdateRoutes } from './http/update-routes.js';
+import { registerUsageRoutes } from './http/usage-routes.js';
 import { registerViewRoutes } from './http/view-routes.js';
 import { registerWorkGuidanceRoutes } from './http/work-guidance-routes.js';
 import { registerWorkflowTemplateRoutes } from './http/workflow-template-routes.js';
@@ -126,6 +128,10 @@ registerConversationRoutes(app, (id) => workspaceById(id).catch((error) => {
   if (error instanceof PathAccessError) return null;
   throw error;
 }), conversations);
+registerUsageRoutes(app, new AccountUsageReader({
+  cwd: () => path.join(getConfigDir(), 'usage'),
+  chatReports: () => conversations.reportedLimits(),
+}));
 registerLifecycleRoutes(app);
 registerScreenRoutes(app);
 registerStreamRoutes(app);
