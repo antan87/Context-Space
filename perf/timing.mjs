@@ -70,6 +70,13 @@ export function missingTimings(sample) {
   });
 }
 
+/** Two repositories may both have a modified file at the same relative path. */
+export function nextDiff(files, selected) {
+  const file = files.find((f) => f.repo !== selected.repo || f.file !== selected.file);
+  if (!file) throw new Error('fixture needs a modified file other than the automatic selection');
+  return file;
+}
+
 async function measureRun(d) {
   const page = d.window;
   const sample = {};
@@ -120,9 +127,13 @@ async function measureRun(d) {
     const trees = await changedFiles(page);
     // Code opens the first change automatically. Time a distinct file and
     // require its full path and repository, even when basenames repeat.
-    const selected = await trees.locator('[aria-selected="true"][data-file-path]').first().getAttribute('data-file-path');
-    const file = files.find((f) => f.file !== selected);
-    if (!file) throw new Error('fixture needs a modified file other than the automatic selection');
+    const selected = await trees.locator('[aria-selected="true"][data-file-path]').first().evaluate((el) => {
+      const label = el.closest('[role="tree"]')?.getAttribute('aria-label');
+      const suffix = ' changed files';
+      if (!label?.endsWith(suffix)) throw new Error('Cannot identify the selected repository');
+      return { repo: label.slice(0, -suffix.length), file: el.dataset.filePath };
+    });
+    const file = nextDiff(files, selected);
     const tree = page.getByRole('tree', { name: `${file.repo} changed files`, exact: true });
     const row = tree.locator(`[data-file-path=${JSON.stringify(file.file)}][aria-selected="false"]`);
     const since = await timedClick(row);

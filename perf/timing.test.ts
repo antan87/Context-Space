@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { runRules } from './rules.mjs';
 import { fixtureEnv } from './lib/env.mjs';
-import { missingTimings, runTiming } from './timing.mjs';
+import { missingTimings, nextDiff, runTiming } from './timing.mjs';
 
 const sample = {
   'S1.backendReady': 100, 'S1.shell': 200, 'S1.usable': 300, 'S1.statusFirst': 350, 'S1.statusComplete': 400,
@@ -10,6 +10,13 @@ const sample = {
 };
 
 describe('desktop performance checks', () => {
+  it('excludes only the automatic diff, even when two repos change the same path', () => {
+    const selected = { repo: 'one', file: 'src/index.ts' };
+    const other = { repo: 'two', file: 'src/index.ts' };
+    expect(nextDiff([selected, other], selected)).toEqual(other);
+    expect(() => nextDiff([selected], selected)).toThrow('automatic selection');
+  });
+
   it('requires all five switches and every action, independently of budgets or optional diagnostics', () => {
     expect(missingTimings(sample)).toEqual([]);
     expect(missingTimings({

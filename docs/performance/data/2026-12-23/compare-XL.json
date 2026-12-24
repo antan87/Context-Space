@@ -1,0 +1,2244 @@
+{
+  "tier": "XL",
+  "seed": 1,
+  "startedAt": "2026-12-23T01:42:15.176Z",
+  "finishedAt": "2026-12-23T02:35:50.885Z",
+  "complete": true,
+  "options": {
+    "runs": 20,
+    "warmup": 2,
+    "idleMinutes": 5,
+    "packaged": true,
+    "display": "real display"
+  },
+  "machine": {
+    "cpu": "11th Gen Intel(R) Core(TM) i7-1165G7 @ 2.80GHz",
+    "logicalCpus": 8,
+    "memoryGiB": 14.9,
+    "os": "Linux 7.0.0-48-generic",
+    "node": "v24.20.0",
+    "governor": "powersave",
+    "onAcPower": true,
+    "loadAverage1m": 2.25,
+    "fixtureFilesystem": "ext4",
+    "commit": "7038b9fee55b6fec94c86621a1b682c36da77f0a",
+    "uncommittedChanges": 0
+  },
+  "versions": {
+    "electron": "43.8.3",
+    "chrome": "150.0.7871.250",
+    "node": "24.22.0"
+  },
+  "fixture": {
+    "treeDigest": "2d19a847b3025c3e2b977f1546c42bf56a83982ac32af3f0844f567ce027535b",
+    "workspaces": 100,
+    "repos": [
+      {
+        "name": "fixture-repo-0",
+        "files": 20000,
+        "commit": "5bfc4a4991b9dd648a0d638e7e92ded77ecdf06e"
+      },
+      {
+        "name": "fixture-repo-1",
+        "files": 5000,
+        "commit": "9b641391db72f870015dda82bbadd950542576f0"
+      }
+    ],
+    "codex": {
+      "rollouts": 500,
+      "matching": 120,
+      "bytes": 1259013838
+    },
+    "claude": {
+      "transcripts": 200,
+      "bytes": 210044746
+    },
+    "faults": [
+      "missing-repo"
+    ],
+    "chats": {
+      "openTabs": [
+        "perf-ws-000",
+        "perf-ws-001",
+        "perf-ws-002",
+        "perf-ws-003",
+        "perf-ws-004",
+        "perf-ws-005",
+        "perf-ws-006",
+        "perf-ws-007"
+      ],
+      "entriesPerChat": 1000
+    },
+    "sqlite": [
+      "perf-ws-002",
+      "perf-ws-004",
+      "perf-ws-006"
+    ]
+  },
+  "apps": [
+    {
+      "name": "released",
+      "version": "2.67.1"
+    },
+    {
+      "name": "candidate",
+      "tree": "86c82c97aaed809871ceed3591dca4c68c912fe4",
+      "revisions": [
+        "cafe615c",
+        "ff32c78a",
+        "09a79ec4"
+      ]
+    }
+  ],
+  "workspaceReady": "clickable-board-checkpoint",
+  "targets": {
+    "dirty": "perf-ws-000",
+    "a": "perf-ws-001",
+    "b": "perf-ws-002",
+    "sessions": "perf-ws-000"
+  },
+  "summaries": {
+    "S1.backendReady": {
+      "n": 40,
+      "p50": 956,
+      "p95": 1115,
+      "max": 1175,
+      "min": 898
+    },
+    "S1.shell": {
+      "n": 40,
+      "p50": 1208,
+      "p95": 1407,
+      "max": 1506,
+      "min": 1144
+    },
+    "S1.usable": {
+      "n": 40,
+      "p50": 1282,
+      "p95": 1492,
+      "max": 1608,
+      "min": 1223
+    },
+    "S1.statusFirst": {
+      "n": 40,
+      "p50": 1416,
+      "p95": 1677,
+      "max": 1780,
+      "min": 1292
+    },
+    "S1.statusComplete": {
+      "n": 40,
+      "p50": 2003,
+      "p95": 2409,
+      "max": 3544,
+      "min": 1852
+    },
+    "S1.longTaskCount": {
+      "n": 40,
+      "p50": 1,
+      "p95": 2,
+      "max": 2,
+      "min": 0
+    },
+    "S1.longTaskMs": {
+      "n": 40,
+      "p50": 56,
+      "p95": 123,
+      "max": 128,
+      "min": 0
+    },
+    "S1.backendRssMiB": {
+      "n": 40,
+      "p50": 205.2,
+      "p95": 210.4,
+      "max": 211.4,
+      "min": 202.7
+    },
+    "S1.rendererHeapMiB": {
+      "n": 40,
+      "p50": 18.2,
+      "p95": 19.9,
+      "max": 19.9,
+      "min": 13.1
+    },
+    "S2.header": {
+      "n": 40,
+      "p50": 109,
+      "p95": 121,
+      "max": 131,
+      "min": 98
+    },
+    "S2.ready": {
+      "n": 40,
+      "p50": 337,
+      "p95": 403,
+      "max": 433,
+      "min": 280
+    },
+    "S3.header": {
+      "n": 200,
+      "p50": 1103,
+      "p95": 1619,
+      "max": 1865,
+      "min": 623
+    },
+    "S3.ready": {
+      "n": 200,
+      "p50": 1454,
+      "p95": 1973,
+      "max": 2348,
+      "min": 951
+    },
+    "S4.diff": {
+      "n": 40,
+      "p50": 319,
+      "p95": 389,
+      "max": 429,
+      "min": 42
+    },
+    "S5.first": {
+      "n": 40,
+      "p50": 1682,
+      "p95": 2027,
+      "max": 2057,
+      "min": 1204
+    },
+    "S5.settled": {
+      "n": 40,
+      "p50": 1716,
+      "p95": 2069,
+      "max": 2109,
+      "min": 1241
+    }
+  },
+  "byApp": {
+    "released": {
+      "S1.backendReady": {
+        "n": 20,
+        "p50": 957,
+        "p95": 1093,
+        "max": 1133,
+        "min": 898
+      },
+      "S1.shell": {
+        "n": 20,
+        "p50": 1208,
+        "p95": 1387,
+        "max": 1407,
+        "min": 1144
+      },
+      "S1.usable": {
+        "n": 20,
+        "p50": 1284,
+        "p95": 1482,
+        "max": 1517,
+        "min": 1223
+      },
+      "S1.statusFirst": {
+        "n": 20,
+        "p50": 1399,
+        "p95": 1634,
+        "max": 1717,
+        "min": 1292
+      },
+      "S1.statusComplete": {
+        "n": 20,
+        "p50": 1965,
+        "p95": 2364,
+        "max": 2395,
+        "min": 1852
+      },
+      "S1.longTaskCount": {
+        "n": 20,
+        "p50": 1,
+        "p95": 2,
+        "max": 2,
+        "min": 0
+      },
+      "S1.longTaskMs": {
+        "n": 20,
+        "p50": 56,
+        "p95": 123,
+        "max": 124,
+        "min": 0
+      },
+      "S1.backendRssMiB": {
+        "n": 20,
+        "p50": 204.2,
+        "p95": 205.7,
+        "max": 208.5,
+        "min": 202.7
+      },
+      "S1.rendererHeapMiB": {
+        "n": 20,
+        "p50": 17.6,
+        "p95": 19.9,
+        "max": 19.9,
+        "min": 15
+      },
+      "S2.header": {
+        "n": 20,
+        "p50": 109,
+        "p95": 121,
+        "max": 131,
+        "min": 101
+      },
+      "S2.ready": {
+        "n": 20,
+        "p50": 346,
+        "p95": 408,
+        "max": 433,
+        "min": 326
+      },
+      "S3.header": {
+        "n": 100,
+        "p50": 1112,
+        "p95": 1586,
+        "max": 1711,
+        "min": 626
+      },
+      "S3.ready": {
+        "n": 100,
+        "p50": 1494,
+        "p95": 1965,
+        "max": 2308,
+        "min": 966
+      },
+      "S4.diff": {
+        "n": 20,
+        "p50": 324,
+        "p95": 389,
+        "max": 411,
+        "min": 43
+      },
+      "S5.first": {
+        "n": 20,
+        "p50": 1779,
+        "p95": 2057,
+        "max": 2057,
+        "min": 1423
+      },
+      "S5.settled": {
+        "n": 20,
+        "p50": 1825,
+        "p95": 2095,
+        "max": 2109,
+        "min": 1468
+      }
+    },
+    "candidate": {
+      "S1.backendReady": {
+        "n": 20,
+        "p50": 944,
+        "p95": 1115,
+        "max": 1175,
+        "min": 920
+      },
+      "S1.shell": {
+        "n": 20,
+        "p50": 1201,
+        "p95": 1409,
+        "max": 1506,
+        "min": 1162
+      },
+      "S1.usable": {
+        "n": 20,
+        "p50": 1281,
+        "p95": 1492,
+        "max": 1608,
+        "min": 1231
+      },
+      "S1.statusFirst": {
+        "n": 20,
+        "p50": 1419,
+        "p95": 1677,
+        "max": 1780,
+        "min": 1374
+      },
+      "S1.statusComplete": {
+        "n": 20,
+        "p50": 2013,
+        "p95": 2487,
+        "max": 3544,
+        "min": 1937
+      },
+      "S1.longTaskCount": {
+        "n": 20,
+        "p50": 1,
+        "p95": 2,
+        "max": 2,
+        "min": 0
+      },
+      "S1.longTaskMs": {
+        "n": 20,
+        "p50": 56,
+        "p95": 117,
+        "max": 128,
+        "min": 0
+      },
+      "S1.backendRssMiB": {
+        "n": 20,
+        "p50": 206.2,
+        "p95": 210.5,
+        "max": 211.4,
+        "min": 203.8
+      },
+      "S1.rendererHeapMiB": {
+        "n": 20,
+        "p50": 19.7,
+        "p95": 19.9,
+        "max": 19.9,
+        "min": 13.1
+      },
+      "S2.header": {
+        "n": 20,
+        "p50": 106,
+        "p95": 119,
+        "max": 126,
+        "min": 98
+      },
+      "S2.ready": {
+        "n": 20,
+        "p50": 319,
+        "p95": 366,
+        "max": 388,
+        "min": 280
+      },
+      "S3.header": {
+        "n": 100,
+        "p50": 1050,
+        "p95": 1661,
+        "max": 1865,
+        "min": 623
+      },
+      "S3.ready": {
+        "n": 100,
+        "p50": 1412,
+        "p95": 2001,
+        "max": 2348,
+        "min": 951
+      },
+      "S4.diff": {
+        "n": 20,
+        "p50": 306,
+        "p95": 372,
+        "max": 429,
+        "min": 42
+      },
+      "S5.first": {
+        "n": 20,
+        "p50": 1596,
+        "p95": 1877,
+        "max": 1886,
+        "min": 1204
+      },
+      "S5.settled": {
+        "n": 20,
+        "p50": 1635,
+        "p95": 1925,
+        "max": 1927,
+        "min": 1241
+      }
+    }
+  },
+  "idle": {
+    "overview": {
+      "minutes": 5,
+      "settledMs": 5046,
+      "requestsPerMin": 56.8,
+      "gitPerMin": 0,
+      "backendCpuPct": 0.6,
+      "backendRssDriftMiB": -36.5,
+      "heapDriftMiB": -1.4,
+      "requestsByRoute": {
+        "GET /api/attention": 75,
+        "POST /api/terminals/running": 75,
+        "GET /api/conversations/waiting": 60,
+        "GET /api/workspace/perf-ws-099/plan": 10,
+        "GET /api/workspace/perf-ws-098/plan": 10,
+        "GET /api/workspace/perf-ws-097/plan": 10,
+        "GET /api/workspace/perf-ws-096/plan": 10,
+        "GET /api/workspace/perf-ws-095/plan": 10,
+        "GET /api/needs-you": 10,
+        "GET /api/workspace/perf-ws-094/plan": 10,
+        "POST /api/terminals/bootstrap": 4
+      }
+    },
+    "workspace": {
+      "minutes": 5,
+      "settledMs": 30140,
+      "requestsPerMin": 68.6,
+      "gitPerMin": 9.4,
+      "backendCpuPct": 1,
+      "backendRssDriftMiB": -63.6,
+      "heapDriftMiB": 16.4,
+      "requestsByRoute": {
+        "GET /api/workspace/perf-ws-000/changes": 30,
+        "GET /api/attention": 75,
+        "GET /api/conversations/waiting": 60,
+        "GET /api/needs-you": 10,
+        "POST /api/terminals/running": 75,
+        "GET /api/workspace/perf-ws-098/conversation": 14,
+        "GET /api/workspace/perf-ws-096/conversation": 14,
+        "GET /api/workspace/perf-ws-000/plan": 10,
+        "GET /api/workspace/perf-ws-000/pull-requests": 5,
+        "GET /api/workspace/perf-ws-099/conversation": 14,
+        "GET /api/workspace/perf-ws-097/conversation": 14,
+        "GET /api/workspace/perf-ws-000/progress-facts": 10,
+        "GET /api/workspace/perf-ws-000/repositories": 2,
+        "GET /api/workspace/perf-ws-000/files": 1,
+        "GET /api/workspace/perf-ws-000/questions": 1,
+        "GET /api/workspace/perf-ws-000/documents/repo-recent": 1,
+        "POST /api/terminals/bootstrap": 7
+      }
+    }
+  },
+  "budgets": [
+    {
+      "metric": "S1.usable",
+      "stat": "p95",
+      "budget": 1500,
+      "limit": 1650,
+      "observed": 1492,
+      "verdict": "pass"
+    },
+    {
+      "metric": "S1.statusComplete",
+      "stat": "p95",
+      "budget": 2400,
+      "limit": 2640,
+      "observed": 2487,
+      "verdict": "pass"
+    },
+    {
+      "metric": "S2.ready",
+      "stat": "p95",
+      "budget": 450,
+      "limit": 495,
+      "observed": 366,
+      "verdict": "pass"
+    },
+    {
+      "metric": "S3.ready",
+      "stat": "p95",
+      "budget": 2000,
+      "limit": 2200,
+      "observed": 2001,
+      "verdict": "pass"
+    },
+    {
+      "metric": "S4.diff",
+      "stat": "p95",
+      "budget": 400,
+      "limit": 440,
+      "observed": 372,
+      "verdict": "pass"
+    },
+    {
+      "metric": "S5.settled",
+      "stat": "p95",
+      "budget": 2100,
+      "limit": 2310,
+      "observed": 1925,
+      "verdict": "pass"
+    }
+  ],
+  "runs": [
+    {
+      "run": 0,
+      "app": "candidate",
+      "warmup": true,
+      "sample": {
+        "S1.backendReady": 928,
+        "S1.shell": 1204,
+        "S1.usable": 1286,
+        "S1.statusFirst": 1418,
+        "S1.statusComplete": 1992,
+        "S1.longTaskCount": 0,
+        "S1.longTaskMs": 0,
+        "S1.backendRssMiB": 204.6,
+        "S1.rendererHeapMiB": 19.8,
+        "S2.header": 97,
+        "S2.ready": 284,
+        "S3.header": [
+          1309,
+          697,
+          1280,
+          832,
+          798
+        ],
+        "S3.ready": [
+          1679,
+          1064,
+          1652,
+          1151,
+          1065
+        ],
+        "S4.diff": 293,
+        "S5.first": 1302,
+        "S5.settled": 1336
+      },
+      "errors": {}
+    },
+    {
+      "run": 0,
+      "app": "released",
+      "warmup": true,
+      "sample": {
+        "S1.backendReady": 984,
+        "S1.shell": 1245,
+        "S1.usable": 1325,
+        "S1.statusFirst": 1443,
+        "S1.statusComplete": 2031,
+        "S1.longTaskCount": 1,
+        "S1.longTaskMs": 52,
+        "S1.backendRssMiB": 204.5,
+        "S1.rendererHeapMiB": 19.9,
+        "S2.header": 104,
+        "S2.ready": 335,
+        "S3.header": [
+          1348,
+          721,
+          1746,
+          1125,
+          1205
+        ],
+        "S3.ready": [
+          1738,
+          1102,
+          2147,
+          1540,
+          1556
+        ],
+        "S4.diff": 364,
+        "S5.first": 1534,
+        "S5.settled": 1572
+      },
+      "errors": {}
+    },
+    {
+      "run": 1,
+      "app": "released",
+      "warmup": true,
+      "sample": {
+        "S1.backendReady": 1015,
+        "S1.shell": 1266,
+        "S1.usable": 1330,
+        "S1.statusFirst": 1395,
+        "S1.statusComplete": 2008,
+        "S1.longTaskCount": 1,
+        "S1.longTaskMs": 50,
+        "S1.backendRssMiB": 204.2,
+        "S1.rendererHeapMiB": 15.2,
+        "S2.header": 107,
+        "S2.ready": 372,
+        "S3.header": [
+          1414,
+          628,
+          1223,
+          865,
+          1660
+        ],
+        "S3.ready": [
+          1729,
+          967,
+          1615,
+          1238,
+          2021
+        ],
+        "S4.diff": 344,
+        "S5.first": 1807,
+        "S5.settled": 1840
+      },
+      "errors": {}
+    },
+    {
+      "run": 1,
+      "app": "candidate",
+      "warmup": true,
+      "sample": {
+        "S1.backendReady": 986,
+        "S1.shell": 1235,
+        "S1.usable": 1318,
+        "S1.statusFirst": 1471,
+        "S1.statusComplete": 2064,
+        "S1.longTaskCount": 1,
+        "S1.longTaskMs": 56,
+        "S1.backendRssMiB": 208.9,
+        "S1.rendererHeapMiB": 19.9,
+        "S2.header": 102,
+        "S2.ready": 283,
+        "S3.header": [
+          1797,
+          697,
+          1135,
+          982,
+          1169
+        ],
+        "S3.ready": [
+          2112,
+          1062,
+          1515,
+          1334,
+          1470
+        ],
+        "S4.diff": 370,
+        "S5.first": 1646,
+        "S5.settled": 1686
+      },
+      "errors": {}
+    },
+    {
+      "run": 2,
+      "app": "candidate",
+      "warmup": false,
+      "sample": {
+        "S1.backendReady": 926,
+        "S1.shell": 1177,
+        "S1.usable": 1281,
+        "S1.statusFirst": 1435,
+        "S1.statusComplete": 2023,
+        "S1.longTaskCount": 1,
+        "S1.longTaskMs": 54,
+        "S1.backendRssMiB": 206.2,
+        "S1.rendererHeapMiB": 19.8,
+        "S2.header": 108,
+        "S2.ready": 297,
+        "S3.header": [
+          1222,
+          694,
+          1686,
+          824,
+          1619
+        ],
+        "S3.ready": [
+          1576,
+          995,
+          2006,
+          1175,
+          1900
+        ],
+        "S4.diff": 42,
+        "S5.first": 1566,
+        "S5.settled": 1611
+      },
+      "errors": {}
+    },
+    {
+      "run": 2,
+      "app": "released",
+      "warmup": false,
+      "sample": {
+        "S1.backendReady": 1074,
+        "S1.shell": 1371,
+        "S1.usable": 1449,
+        "S1.statusFirst": 1634,
+        "S1.statusComplete": 2364,
+        "S1.longTaskCount": 2,
+        "S1.longTaskMs": 124,
+        "S1.backendRssMiB": 205.3,
+        "S1.rendererHeapMiB": 17.6,
+        "S2.header": 121,
+        "S2.ready": 403,
+        "S3.header": [
+          1013,
+          896,
+          1270,
+          834,
+          1010
+        ],
+        "S3.ready": [
+          1406,
+          1346,
+          1703,
+          1289,
+          1398
+        ],
+        "S4.diff": 366,
+        "S5.first": 2027,
+        "S5.settled": 2069
+      },
+      "errors": {}
+    },
+    {
+      "run": 3,
+      "app": "released",
+      "warmup": false,
+      "sample": {
+        "S1.backendReady": 947,
+        "S1.shell": 1208,
+        "S1.usable": 1284,
+        "S1.statusFirst": 1370,
+        "S1.statusComplete": 1991,
+        "S1.longTaskCount": 2,
+        "S1.longTaskMs": 121,
+        "S1.backendRssMiB": 204.4,
+        "S1.rendererHeapMiB": 15.3,
+        "S2.header": 107,
+        "S2.ready": 341,
+        "S3.header": [
+          1406,
+          669,
+          809,
+          1328,
+          931
+        ],
+        "S3.ready": [
+          1760,
+          1022,
+          1122,
+          1689,
+          1333
+        ],
+        "S4.diff": 324,
+        "S5.first": 1505,
+        "S5.settled": 1554
+      },
+      "errors": {}
+    },
+    {
+      "run": 3,
+      "app": "candidate",
+      "warmup": false,
+      "sample": {
+        "S1.backendReady": 1080,
+        "S1.shell": 1383,
+        "S1.usable": 1480,
+        "S1.statusFirst": 1638,
+        "S1.statusComplete": 2313,
+        "S1.longTaskCount": 1,
+        "S1.longTaskMs": 65,
+        "S1.backendRssMiB": 210.5,
+        "S1.rendererHeapMiB": 19.8,
+        "S2.header": 118,
+        "S2.ready": 366,
+        "S3.header": [
+          1676,
+          717,
+          1695,
+          1242,
+          1172
+        ],
+        "S3.ready": [
+          2012,
+          1108,
+          2020,
+          1586,
+          1473
+        ],
+        "S4.diff": 324,
+        "S5.first": 1596,
+        "S5.settled": 1635
+      },
+      "errors": {}
+    },
+    {
+      "run": 4,
+      "app": "candidate",
+      "warmup": false,
+      "sample": {
+        "S1.backendReady": 937,
+        "S1.shell": 1195,
+        "S1.usable": 1255,
+        "S1.statusFirst": 1416,
+        "S1.statusComplete": 3544,
+        "S1.longTaskCount": 1,
+        "S1.longTaskMs": 61,
+        "S1.backendRssMiB": 203.8,
+        "S1.rendererHeapMiB": 13.1,
+        "S2.header": 103,
+        "S2.ready": 301,
+        "S3.header": [
+          832,
+          938,
+          980,
+          1383,
+          986
+        ],
+        "S3.ready": [
+          1135,
+          1306,
+          1280,
+          1681,
+          1276
+        ],
+        "S4.diff": 345,
+        "S5.first": 1204,
+        "S5.settled": 1241
+      },
+      "errors": {}
+    },
+    {
+      "run": 4,
+      "app": "released",
+      "warmup": false,
+      "sample": {
+        "S1.backendReady": 945,
+        "S1.shell": 1200,
+        "S1.usable": 1282,
+        "S1.statusFirst": 1399,
+        "S1.statusComplete": 1965,
+        "S1.longTaskCount": 1,
+        "S1.longTaskMs": 51,
+        "S1.backendRssMiB": 202.7,
+        "S1.rendererHeapMiB": 19.8,
+        "S2.header": 108,
+        "S2.ready": 326,
+        "S3.header": [
+          1440,
+          661,
+          1103,
+          891,
+          1438
+        ],
+        "S3.ready": [
+          1819,
+          1024,
+          1456,
+          1284,
+          1810
+        ],
+        "S4.diff": 50,
+        "S5.first": 1536,
+        "S5.settled": 1563
+      },
+      "errors": {}
+    },
+    {
+      "run": 5,
+      "app": "released",
+      "warmup": false,
+      "sample": {
+        "S1.backendReady": 919,
+        "S1.shell": 1176,
+        "S1.usable": 1240,
+        "S1.statusFirst": 1292,
+        "S1.statusComplete": 1883,
+        "S1.longTaskCount": 0,
+        "S1.longTaskMs": 0,
+        "S1.backendRssMiB": 205.2,
+        "S1.rendererHeapMiB": 15.3,
+        "S2.header": 111,
+        "S2.ready": 328,
+        "S3.header": [
+          1365,
+          696,
+          1140,
+          841,
+          784
+        ],
+        "S3.ready": [
+          1676,
+          1015,
+          1547,
+          1172,
+          1069
+        ],
+        "S4.diff": 332,
+        "S5.first": 2057,
+        "S5.settled": 2095
+      },
+      "errors": {}
+    },
+    {
+      "run": 5,
+      "app": "candidate",
+      "warmup": false,
+      "sample": {
+        "S1.backendReady": 1081,
+        "S1.shell": 1365,
+        "S1.usable": 1440,
+        "S1.statusFirst": 1611,
+        "S1.statusComplete": 2304,
+        "S1.longTaskCount": 2,
+        "S1.longTaskMs": 117,
+        "S1.backendRssMiB": 205.3,
+        "S1.rendererHeapMiB": 18.1,
+        "S2.header": 119,
+        "S2.ready": 355,
+        "S3.header": [
+          996,
+          785,
+          1865,
+          798,
+          1191
+        ],
+        "S3.ready": [
+          1320,
+          1188,
+          2348,
+          1188,
+          1536
+        ],
+        "S4.diff": 429,
+        "S5.first": 1431,
+        "S5.settled": 1469
+      },
+      "errors": {}
+    },
+    {
+      "run": 6,
+      "app": "candidate",
+      "warmup": false,
+      "sample": {
+        "S1.backendReady": 963,
+        "S1.shell": 1212,
+        "S1.usable": 1293,
+        "S1.statusFirst": 1433,
+        "S1.statusComplete": 2006,
+        "S1.longTaskCount": 0,
+        "S1.longTaskMs": 0,
+        "S1.backendRssMiB": 210.4,
+        "S1.rendererHeapMiB": 19.7,
+        "S2.header": 103,
+        "S2.ready": 311,
+        "S3.header": [
+          917,
+          638,
+          1246,
+          1050,
+          1484
+        ],
+        "S3.ready": [
+          1225,
+          975,
+          1599,
+          1354,
+          1807
+        ],
+        "S4.diff": 45,
+        "S5.first": 1682,
+        "S5.settled": 1699
+      },
+      "errors": {}
+    },
+    {
+      "run": 6,
+      "app": "released",
+      "warmup": false,
+      "sample": {
+        "S1.backendReady": 1093,
+        "S1.shell": 1384,
+        "S1.usable": 1480,
+        "S1.statusFirst": 1615,
+        "S1.statusComplete": 2307,
+        "S1.longTaskCount": 1,
+        "S1.longTaskMs": 58,
+        "S1.backendRssMiB": 204.2,
+        "S1.rendererHeapMiB": 19.8,
+        "S2.header": 131,
+        "S2.ready": 433,
+        "S3.header": [
+          1662,
+          867,
+          1476,
+          738,
+          1144
+        ],
+        "S3.ready": [
+          2116,
+          1377,
+          1856,
+          1143,
+          1494
+        ],
+        "S4.diff": 61,
+        "S5.first": 1489,
+        "S5.settled": 1532
+      },
+      "errors": {}
+    },
+    {
+      "run": 7,
+      "app": "released",
+      "warmup": false,
+      "sample": {
+        "S1.backendReady": 924,
+        "S1.shell": 1175,
+        "S1.usable": 1261,
+        "S1.statusFirst": 1309,
+        "S1.statusComplete": 1906,
+        "S1.longTaskCount": 1,
+        "S1.longTaskMs": 56,
+        "S1.backendRssMiB": 204,
+        "S1.rendererHeapMiB": 15.4,
+        "S2.header": 109,
+        "S2.ready": 337,
+        "S3.header": [
+          1422,
+          765,
+          1204,
+          822,
+          1320
+        ],
+        "S3.ready": [
+          1762,
+          1253,
+          1642,
+          1273,
+          1666
+        ],
+        "S4.diff": 346,
+        "S5.first": 1805,
+        "S5.settled": 1845
+      },
+      "errors": {}
+    },
+    {
+      "run": 7,
+      "app": "candidate",
+      "warmup": false,
+      "sample": {
+        "S1.backendReady": 1088,
+        "S1.shell": 1387,
+        "S1.usable": 1484,
+        "S1.statusFirst": 1637,
+        "S1.statusComplete": 2351,
+        "S1.longTaskCount": 1,
+        "S1.longTaskMs": 56,
+        "S1.backendRssMiB": 206,
+        "S1.rendererHeapMiB": 19.9,
+        "S2.header": 110,
+        "S2.ready": 338,
+        "S3.header": [
+          1031,
+          792,
+          1303,
+          1014,
+          1405
+        ],
+        "S3.ready": [
+          1390,
+          1179,
+          1640,
+          1365,
+          1760
+        ],
+        "S4.diff": 319,
+        "S5.first": 1886,
+        "S5.settled": 1927
+      },
+      "errors": {}
+    },
+    {
+      "run": 8,
+      "app": "candidate",
+      "warmup": false,
+      "sample": {
+        "S1.backendReady": 932,
+        "S1.shell": 1181,
+        "S1.usable": 1245,
+        "S1.statusFirst": 1403,
+        "S1.statusComplete": 1983,
+        "S1.longTaskCount": 1,
+        "S1.longTaskMs": 52,
+        "S1.backendRssMiB": 203.9,
+        "S1.rendererHeapMiB": 18.2,
+        "S2.header": 98,
+        "S2.ready": 301,
+        "S3.header": [
+          1295,
+          655,
+          1327,
+          674,
+          1146
+        ],
+        "S3.ready": [
+          1670,
+          952,
+          1684,
+          1000,
+          1412
+        ],
+        "S4.diff": 306,
+        "S5.first": 1730,
+        "S5.settled": 1767
+      },
+      "errors": {}
+    },
+    {
+      "run": 8,
+      "app": "released",
+      "warmup": false,
+      "sample": {
+        "S1.backendReady": 959,
+        "S1.shell": 1235,
+        "S1.usable": 1314,
+        "S1.statusFirst": 1434,
+        "S1.statusComplete": 1971,
+        "S1.longTaskCount": 1,
+        "S1.longTaskMs": 64,
+        "S1.backendRssMiB": 208.5,
+        "S1.rendererHeapMiB": 15,
+        "S2.header": 103,
+        "S2.ready": 339,
+        "S3.header": [
+          1300,
+          819,
+          1147,
+          764,
+          1292
+        ],
+        "S3.ready": [
+          1665,
+          1251,
+          1504,
+          1133,
+          1613
+        ],
+        "S4.diff": 389,
+        "S5.first": 2057,
+        "S5.settled": 2109
+      },
+      "errors": {}
+    },
+    {
+      "run": 9,
+      "app": "released",
+      "warmup": false,
+      "sample": {
+        "S1.backendReady": 964,
+        "S1.shell": 1222,
+        "S1.usable": 1301,
+        "S1.statusFirst": 1414,
+        "S1.statusComplete": 1965,
+        "S1.longTaskCount": 1,
+        "S1.longTaskMs": 50,
+        "S1.backendRssMiB": 204,
+        "S1.rendererHeapMiB": 19.8,
+        "S2.header": 101,
+        "S2.ready": 337,
+        "S3.header": [
+          1475,
+          700,
+          1711,
+          760,
+          1242
+        ],
+        "S3.ready": [
+          1866,
+          1136,
+          2308,
+          1271,
+          1585
+        ],
+        "S4.diff": 335,
+        "S5.first": 1423,
+        "S5.settled": 1468
+      },
+      "errors": {}
+    },
+    {
+      "run": 9,
+      "app": "candidate",
+      "warmup": false,
+      "sample": {
+        "S1.backendReady": 1084,
+        "S1.shell": 1395,
+        "S1.usable": 1492,
+        "S1.statusFirst": 1663,
+        "S1.statusComplete": 2345,
+        "S1.longTaskCount": 1,
+        "S1.longTaskMs": 68,
+        "S1.backendRssMiB": 210.1,
+        "S1.rendererHeapMiB": 19.7,
+        "S2.header": 113,
+        "S2.ready": 335,
+        "S3.header": [
+          1000,
+          767,
+          1604,
+          900,
+          1535
+        ],
+        "S3.ready": [
+          1321,
+          1135,
+          1909,
+          1252,
+          1846
+        ],
+        "S4.diff": 334,
+        "S5.first": 1877,
+        "S5.settled": 1925
+      },
+      "errors": {}
+    },
+    {
+      "run": 10,
+      "app": "candidate",
+      "warmup": false,
+      "sample": {
+        "S1.backendReady": 941,
+        "S1.shell": 1201,
+        "S1.usable": 1282,
+        "S1.statusFirst": 1419,
+        "S1.statusComplete": 2003,
+        "S1.longTaskCount": 1,
+        "S1.longTaskMs": 52,
+        "S1.backendRssMiB": 211.4,
+        "S1.rendererHeapMiB": 19.8,
+        "S2.header": 98,
+        "S2.ready": 293,
+        "S3.header": [
+          1265,
+          742,
+          1193,
+          701,
+          1358
+        ],
+        "S3.ready": [
+          1668,
+          1106,
+          1615,
+          1070,
+          1669
+        ],
+        "S4.diff": 318,
+        "S5.first": 1735,
+        "S5.settled": 1747
+      },
+      "errors": {}
+    },
+    {
+      "run": 10,
+      "app": "released",
+      "warmup": false,
+      "sample": {
+        "S1.backendReady": 1133,
+        "S1.shell": 1407,
+        "S1.usable": 1517,
+        "S1.statusFirst": 1717,
+        "S1.statusComplete": 2395,
+        "S1.longTaskCount": 1,
+        "S1.longTaskMs": 59,
+        "S1.backendRssMiB": 202.8,
+        "S1.rendererHeapMiB": 19.9,
+        "S2.header": 119,
+        "S2.ready": 397,
+        "S3.header": [
+          1049,
+          736,
+          1359,
+          750,
+          1602
+        ],
+        "S3.ready": [
+          1411,
+          1146,
+          1751,
+          1144,
+          1942
+        ],
+        "S4.diff": 43,
+        "S5.first": 1738,
+        "S5.settled": 1781
+      },
+      "errors": {}
+    },
+    {
+      "run": 11,
+      "app": "released",
+      "warmup": false,
+      "sample": {
+        "S1.backendReady": 915,
+        "S1.shell": 1177,
+        "S1.usable": 1249,
+        "S1.statusFirst": 1408,
+        "S1.statusComplete": 1961,
+        "S1.longTaskCount": 2,
+        "S1.longTaskMs": 105,
+        "S1.backendRssMiB": 205.7,
+        "S1.rendererHeapMiB": 18.1,
+        "S2.header": 106,
+        "S2.ready": 336,
+        "S3.header": [
+          1412,
+          627,
+          1399,
+          960,
+          1302
+        ],
+        "S3.ready": [
+          1725,
+          973,
+          1749,
+          1297,
+          1664
+        ],
+        "S4.diff": 344,
+        "S5.first": 1562,
+        "S5.settled": 1606
+      },
+      "errors": {}
+    },
+    {
+      "run": 11,
+      "app": "candidate",
+      "warmup": false,
+      "sample": {
+        "S1.backendReady": 1175,
+        "S1.shell": 1506,
+        "S1.usable": 1608,
+        "S1.statusFirst": 1780,
+        "S1.statusComplete": 2487,
+        "S1.longTaskCount": 1,
+        "S1.longTaskMs": 78,
+        "S1.backendRssMiB": 210.2,
+        "S1.rendererHeapMiB": 19.9,
+        "S2.header": 109,
+        "S2.ready": 341,
+        "S3.header": [
+          1113,
+          734,
+          1321,
+          789,
+          1661
+        ],
+        "S3.ready": [
+          1463,
+          1098,
+          1636,
+          1154,
+          1964
+        ],
+        "S4.diff": 43,
+        "S5.first": 1791,
+        "S5.settled": 1813
+      },
+      "errors": {}
+    },
+    {
+      "run": 12,
+      "app": "candidate",
+      "warmup": false,
+      "sample": {
+        "S1.backendReady": 928,
+        "S1.shell": 1179,
+        "S1.usable": 1241,
+        "S1.statusFirst": 1392,
+        "S1.statusComplete": 1959,
+        "S1.longTaskCount": 1,
+        "S1.longTaskMs": 59,
+        "S1.backendRssMiB": 205.5,
+        "S1.rendererHeapMiB": 15,
+        "S2.header": 100,
+        "S2.ready": 288,
+        "S3.header": [
+          1220,
+          623,
+          1211,
+          922,
+          909
+        ],
+        "S3.ready": [
+          1595,
+          963,
+          1573,
+          1212,
+          1168
+        ],
+        "S4.diff": 303,
+        "S5.first": 1308,
+        "S5.settled": 1355
+      },
+      "errors": {}
+    },
+    {
+      "run": 12,
+      "app": "released",
+      "warmup": false,
+      "sample": {
+        "S1.backendReady": 1043,
+        "S1.shell": 1319,
+        "S1.usable": 1416,
+        "S1.statusFirst": 1537,
+        "S1.statusComplete": 2144,
+        "S1.longTaskCount": 1,
+        "S1.longTaskMs": 56,
+        "S1.backendRssMiB": 204.1,
+        "S1.rendererHeapMiB": 15,
+        "S2.header": 109,
+        "S2.ready": 388,
+        "S3.header": [
+          946,
+          768,
+          1434,
+          706,
+          1536
+        ],
+        "S3.ready": [
+          1311,
+          1176,
+          1784,
+          1095,
+          1862
+        ],
+        "S4.diff": 43,
+        "S5.first": 1779,
+        "S5.settled": 1825
+      },
+      "errors": {}
+    },
+    {
+      "run": 13,
+      "app": "released",
+      "warmup": false,
+      "sample": {
+        "S1.backendReady": 958,
+        "S1.shell": 1209,
+        "S1.usable": 1286,
+        "S1.statusFirst": 1395,
+        "S1.statusComplete": 1922,
+        "S1.longTaskCount": 0,
+        "S1.longTaskMs": 0,
+        "S1.backendRssMiB": 204.3,
+        "S1.rendererHeapMiB": 19.8,
+        "S2.header": 108,
+        "S2.ready": 332,
+        "S3.header": [
+          1377,
+          626,
+          1343,
+          926,
+          1586
+        ],
+        "S3.ready": [
+          1721,
+          966,
+          1677,
+          1316,
+          1907
+        ],
+        "S4.diff": 304,
+        "S5.first": 1791,
+        "S5.settled": 1825
+      },
+      "errors": {}
+    },
+    {
+      "run": 13,
+      "app": "candidate",
+      "warmup": false,
+      "sample": {
+        "S1.backendReady": 938,
+        "S1.shell": 1180,
+        "S1.usable": 1256,
+        "S1.statusFirst": 1407,
+        "S1.statusComplete": 2003,
+        "S1.longTaskCount": 0,
+        "S1.longTaskMs": 0,
+        "S1.backendRssMiB": 210,
+        "S1.rendererHeapMiB": 19.8,
+        "S2.header": 106,
+        "S2.ready": 319,
+        "S3.header": [
+          1489,
+          705,
+          1311,
+          1006,
+          1043
+        ],
+        "S3.ready": [
+          1795,
+          1076,
+          1686,
+          1424,
+          1349
+        ],
+        "S4.diff": 42,
+        "S5.first": 1332,
+        "S5.settled": 1376
+      },
+      "errors": {}
+    },
+    {
+      "run": 14,
+      "app": "candidate",
+      "warmup": false,
+      "sample": {
+        "S1.backendReady": 944,
+        "S1.shell": 1203,
+        "S1.usable": 1280,
+        "S1.statusFirst": 1416,
+        "S1.statusComplete": 1981,
+        "S1.longTaskCount": 1,
+        "S1.longTaskMs": 51,
+        "S1.backendRssMiB": 208.4,
+        "S1.rendererHeapMiB": 19.8,
+        "S2.header": 119,
+        "S2.ready": 341,
+        "S3.header": [
+          1360,
+          656,
+          1607,
+          928,
+          1474
+        ],
+        "S3.ready": [
+          1667,
+          989,
+          1886,
+          1233,
+          1735
+        ],
+        "S4.diff": 298,
+        "S5.first": 1826,
+        "S5.settled": 1858
+      },
+      "errors": {}
+    },
+    {
+      "run": 14,
+      "app": "released",
+      "warmup": false,
+      "sample": {
+        "S1.backendReady": 930,
+        "S1.shell": 1169,
+        "S1.usable": 1247,
+        "S1.statusFirst": 1352,
+        "S1.statusComplete": 1939,
+        "S1.longTaskCount": 1,
+        "S1.longTaskMs": 51,
+        "S1.backendRssMiB": 203.4,
+        "S1.rendererHeapMiB": 15,
+        "S2.header": 121,
+        "S2.ready": 403,
+        "S3.header": [
+          1581,
+          707,
+          1191,
+          761,
+          1339
+        ],
+        "S3.ready": [
+          1965,
+          1238,
+          1586,
+          1195,
+          1684
+        ],
+        "S4.diff": 345,
+        "S5.first": 1678,
+        "S5.settled": 1716
+      },
+      "errors": {}
+    },
+    {
+      "run": 15,
+      "app": "released",
+      "warmup": false,
+      "sample": {
+        "S1.backendReady": 925,
+        "S1.shell": 1175,
+        "S1.usable": 1254,
+        "S1.statusFirst": 1361,
+        "S1.statusComplete": 1900,
+        "S1.longTaskCount": 0,
+        "S1.longTaskMs": 0,
+        "S1.backendRssMiB": 204.8,
+        "S1.rendererHeapMiB": 15,
+        "S2.header": 108,
+        "S2.ready": 346,
+        "S3.header": [
+          1290,
+          694,
+          1112,
+          871,
+          1619
+        ],
+        "S3.ready": [
+          1612,
+          1041,
+          1466,
+          1252,
+          1984
+        ],
+        "S4.diff": 48,
+        "S5.first": 1549,
+        "S5.settled": 1585
+      },
+      "errors": {}
+    },
+    {
+      "run": 15,
+      "app": "candidate",
+      "warmup": false,
+      "sample": {
+        "S1.backendReady": 1115,
+        "S1.shell": 1409,
+        "S1.usable": 1489,
+        "S1.statusFirst": 1677,
+        "S1.statusComplete": 2364,
+        "S1.longTaskCount": 2,
+        "S1.longTaskMs": 128,
+        "S1.backendRssMiB": 205.6,
+        "S1.rendererHeapMiB": 17.6,
+        "S2.header": 117,
+        "S2.ready": 344,
+        "S3.header": [
+          942,
+          737,
+          1021,
+          1125,
+          1136
+        ],
+        "S3.ready": [
+          1260,
+          1105,
+          1330,
+          1482,
+          1454
+        ],
+        "S4.diff": 338,
+        "S5.first": 1349,
+        "S5.settled": 1384
+      },
+      "errors": {}
+    },
+    {
+      "run": 16,
+      "app": "candidate",
+      "warmup": false,
+      "sample": {
+        "S1.backendReady": 920,
+        "S1.shell": 1182,
+        "S1.usable": 1244,
+        "S1.statusFirst": 1400,
+        "S1.statusComplete": 2002,
+        "S1.longTaskCount": 1,
+        "S1.longTaskMs": 56,
+        "S1.backendRssMiB": 204.8,
+        "S1.rendererHeapMiB": 18.1,
+        "S2.header": 99,
+        "S2.ready": 326,
+        "S3.header": [
+          1340,
+          636,
+          1396,
+          938,
+          942
+        ],
+        "S3.ready": [
+          1644,
+          951,
+          1671,
+          1301,
+          1202
+        ],
+        "S4.diff": 372,
+        "S5.first": 1789,
+        "S5.settled": 1828
+      },
+      "errors": {}
+    },
+    {
+      "run": 16,
+      "app": "released",
+      "warmup": false,
+      "sample": {
+        "S1.backendReady": 1072,
+        "S1.shell": 1372,
+        "S1.usable": 1482,
+        "S1.statusFirst": 1626,
+        "S1.statusComplete": 2297,
+        "S1.longTaskCount": 1,
+        "S1.longTaskMs": 60,
+        "S1.backendRssMiB": 204.1,
+        "S1.rendererHeapMiB": 19.8,
+        "S2.header": 118,
+        "S2.ready": 398,
+        "S3.header": [
+          1183,
+          736,
+          1244,
+          888,
+          1387
+        ],
+        "S3.ready": [
+          1544,
+          1130,
+          1638,
+          1283,
+          1719
+        ],
+        "S4.diff": 324,
+        "S5.first": 1806,
+        "S5.settled": 1845
+      },
+      "errors": {}
+    },
+    {
+      "run": 17,
+      "app": "released",
+      "warmup": false,
+      "sample": {
+        "S1.backendReady": 898,
+        "S1.shell": 1144,
+        "S1.usable": 1223,
+        "S1.statusFirst": 1337,
+        "S1.statusComplete": 1852,
+        "S1.longTaskCount": 0,
+        "S1.longTaskMs": 0,
+        "S1.backendRssMiB": 203.3,
+        "S1.rendererHeapMiB": 19.7,
+        "S2.header": 104,
+        "S2.ready": 330,
+        "S3.header": [
+          1347,
+          726,
+          1313,
+          1107,
+          1465
+        ],
+        "S3.ready": [
+          1686,
+          1093,
+          1676,
+          1514,
+          1848
+        ],
+        "S4.diff": 411,
+        "S5.first": 1822,
+        "S5.settled": 1867
+      },
+      "errors": {}
+    },
+    {
+      "run": 17,
+      "app": "candidate",
+      "warmup": false,
+      "sample": {
+        "S1.backendReady": 1087,
+        "S1.shell": 1377,
+        "S1.usable": 1471,
+        "S1.statusFirst": 1637,
+        "S1.statusComplete": 2409,
+        "S1.longTaskCount": 1,
+        "S1.longTaskMs": 63,
+        "S1.backendRssMiB": 209.2,
+        "S1.rendererHeapMiB": 15.1,
+        "S2.header": 126,
+        "S2.ready": 388,
+        "S3.header": [
+          982,
+          717,
+          1290,
+          873,
+          1411
+        ],
+        "S3.ready": [
+          1345,
+          1099,
+          1582,
+          1258,
+          1736
+        ],
+        "S4.diff": 348,
+        "S5.first": 1622,
+        "S5.settled": 1653
+      },
+      "errors": {}
+    },
+    {
+      "run": 18,
+      "app": "candidate",
+      "warmup": false,
+      "sample": {
+        "S1.backendReady": 921,
+        "S1.shell": 1162,
+        "S1.usable": 1231,
+        "S1.statusFirst": 1374,
+        "S1.statusComplete": 1937,
+        "S1.longTaskCount": 1,
+        "S1.longTaskMs": 54,
+        "S1.backendRssMiB": 205.5,
+        "S1.rendererHeapMiB": 18.1,
+        "S2.header": 100,
+        "S2.ready": 298,
+        "S3.header": [
+          1388,
+          739,
+          1505,
+          1031,
+          1373
+        ],
+        "S3.ready": [
+          1750,
+          1096,
+          1841,
+          1454,
+          1731
+        ],
+        "S4.diff": 48,
+        "S5.first": 1299,
+        "S5.settled": 1333
+      },
+      "errors": {}
+    },
+    {
+      "run": 18,
+      "app": "released",
+      "warmup": false,
+      "sample": {
+        "S1.backendReady": 1074,
+        "S1.shell": 1366,
+        "S1.usable": 1442,
+        "S1.statusFirst": 1515,
+        "S1.statusComplete": 2240,
+        "S1.longTaskCount": 2,
+        "S1.longTaskMs": 123,
+        "S1.backendRssMiB": 205.4,
+        "S1.rendererHeapMiB": 15.3,
+        "S2.header": 116,
+        "S2.ready": 390,
+        "S3.header": [
+          1292,
+          698,
+          1160,
+          738,
+          1289
+        ],
+        "S3.ready": [
+          1702,
+          1118,
+          1506,
+          1140,
+          1612
+        ],
+        "S4.diff": 347,
+        "S5.first": 1944,
+        "S5.settled": 1973
+      },
+      "errors": {}
+    },
+    {
+      "run": 19,
+      "app": "released",
+      "warmup": false,
+      "sample": {
+        "S1.backendReady": 957,
+        "S1.shell": 1208,
+        "S1.usable": 1280,
+        "S1.statusFirst": 1340,
+        "S1.statusComplete": 1973,
+        "S1.longTaskCount": 1,
+        "S1.longTaskMs": 61,
+        "S1.backendRssMiB": 204.2,
+        "S1.rendererHeapMiB": 15.3,
+        "S2.header": 109,
+        "S2.ready": 400,
+        "S3.header": [
+          1554,
+          711,
+          1002,
+          785,
+          1298
+        ],
+        "S3.ready": [
+          2052,
+          1135,
+          1346,
+          1236,
+          1661
+        ],
+        "S4.diff": 335,
+        "S5.first": 1874,
+        "S5.settled": 1910
+      },
+      "errors": {}
+    },
+    {
+      "run": 19,
+      "app": "candidate",
+      "warmup": false,
+      "sample": {
+        "S1.backendReady": 1092,
+        "S1.shell": 1371,
+        "S1.usable": 1465,
+        "S1.statusFirst": 1632,
+        "S1.statusComplete": 2335,
+        "S1.longTaskCount": 1,
+        "S1.longTaskMs": 57,
+        "S1.backendRssMiB": 210.2,
+        "S1.rendererHeapMiB": 19.9,
+        "S2.header": 114,
+        "S2.ready": 337,
+        "S3.header": [
+          924,
+          782,
+          1100,
+          1074,
+          1554
+        ],
+        "S3.ready": [
+          1264,
+          1163,
+          1408,
+          1455,
+          1875
+        ],
+        "S4.diff": 73,
+        "S5.first": 1716,
+        "S5.settled": 1740
+      },
+      "errors": {}
+    },
+    {
+      "run": 20,
+      "app": "candidate",
+      "warmup": false,
+      "sample": {
+        "S1.backendReady": 944,
+        "S1.shell": 1194,
+        "S1.usable": 1259,
+        "S1.statusFirst": 1398,
+        "S1.statusComplete": 1972,
+        "S1.longTaskCount": 1,
+        "S1.longTaskMs": 52,
+        "S1.backendRssMiB": 205.1,
+        "S1.rendererHeapMiB": 17.6,
+        "S2.header": 98,
+        "S2.ready": 280,
+        "S3.header": [
+          1575,
+          758,
+          1218,
+          710,
+          1609
+        ],
+        "S3.ready": [
+          2001,
+          1175,
+          1538,
+          1059,
+          1912
+        ],
+        "S4.diff": 323,
+        "S5.first": 1292,
+        "S5.settled": 1329
+      },
+      "errors": {}
+    },
+    {
+      "run": 20,
+      "app": "released",
+      "warmup": false,
+      "sample": {
+        "S1.backendReady": 1086,
+        "S1.shell": 1387,
+        "S1.usable": 1482,
+        "S1.statusFirst": 1631,
+        "S1.statusComplete": 2331,
+        "S1.longTaskCount": 1,
+        "S1.longTaskMs": 61,
+        "S1.backendRssMiB": 204.3,
+        "S1.rendererHeapMiB": 19.8,
+        "S2.header": 119,
+        "S2.ready": 408,
+        "S3.header": [
+          949,
+          746,
+          1046,
+          1135,
+          1222
+        ],
+        "S3.ready": [
+          1301,
+          1231,
+          1377,
+          1547,
+          1549
+        ],
+        "S4.diff": 43,
+        "S5.first": 1427,
+        "S5.settled": 1470
+      },
+      "errors": {}
+    },
+    {
+      "run": 21,
+      "app": "released",
+      "warmup": false,
+      "sample": {
+        "S1.backendReady": 930,
+        "S1.shell": 1191,
+        "S1.usable": 1267,
+        "S1.statusFirst": 1386,
+        "S1.statusComplete": 1893,
+        "S1.longTaskCount": 0,
+        "S1.longTaskMs": 0,
+        "S1.backendRssMiB": 203.4,
+        "S1.rendererHeapMiB": 19.9,
+        "S2.header": 112,
+        "S2.ready": 355,
+        "S3.header": [
+          1346,
+          645,
+          1656,
+          705,
+          1506
+        ],
+        "S3.ready": [
+          1706,
+          971,
+          1973,
+          1047,
+          1798
+        ],
+        "S4.diff": 298,
+        "S5.first": 1792,
+        "S5.settled": 1834
+      },
+      "errors": {}
+    },
+    {
+      "run": 21,
+      "app": "candidate",
+      "warmup": false,
+      "sample": {
+        "S1.backendReady": 956,
+        "S1.shell": 1200,
+        "S1.usable": 1275,
+        "S1.statusFirst": 1408,
+        "S1.statusComplete": 2013,
+        "S1.longTaskCount": 1,
+        "S1.longTaskMs": 52,
+        "S1.backendRssMiB": 209.1,
+        "S1.rendererHeapMiB": 19.7,
+        "S2.header": 104,
+        "S2.ready": 297,
+        "S3.header": [
+          1486,
+          675,
+          1727,
+          995,
+          1406
+        ],
+        "S3.ready": [
+          1845,
+          1021,
+          2071,
+          1384,
+          1704
+        ],
+        "S4.diff": 43,
+        "S5.first": 1553,
+        "S5.settled": 1590
+      },
+      "errors": {}
+    }
+  ],
+  "rounds": [
+    {
+      "startedAt": "2026-12-23T01:42:15.176Z",
+      "finishedAt": "2026-12-23T01:43:07.841Z",
+      "loadAverage1m": 2.25
+    },
+    {
+      "startedAt": "2026-12-23T01:55:26.447Z",
+      "finishedAt": "2026-12-23T01:56:18.857Z",
+      "loadAverage1m": 2.34
+    },
+    {
+      "startedAt": "2026-12-23T01:57:31.062Z",
+      "finishedAt": "2026-12-23T01:58:26.314Z",
+      "loadAverage1m": 2.2
+    },
+    {
+      "startedAt": "2026-12-23T01:59:12.433Z",
+      "finishedAt": "2026-12-23T02:00:05.732Z",
+      "loadAverage1m": 2.27
+    },
+    {
+      "startedAt": "2026-12-23T02:01:21.972Z",
+      "finishedAt": "2026-12-23T02:02:14.506Z",
+      "loadAverage1m": 2.24
+    },
+    {
+      "startedAt": "2026-12-23T02:02:50.606Z",
+      "finishedAt": "2026-12-23T02:03:44.377Z",
+      "loadAverage1m": 2.18
+    },
+    {
+      "startedAt": "2026-12-23T02:04:10.458Z",
+      "finishedAt": "2026-12-23T02:05:07.298Z",
+      "loadAverage1m": 2.11
+    },
+    {
+      "startedAt": "2026-12-23T02:05:23.348Z",
+      "finishedAt": "2026-12-23T02:06:18.291Z",
+      "loadAverage1m": 2.17
+    },
+    {
+      "startedAt": "2026-12-23T02:07:24.476Z",
+      "finishedAt": "2026-12-23T02:08:16.302Z",
+      "loadAverage1m": 2.12
+    },
+    {
+      "startedAt": "2026-12-23T02:08:32.365Z",
+      "finishedAt": "2026-12-23T02:09:27.593Z",
+      "loadAverage1m": 2.15
+    },
+    {
+      "startedAt": "2026-12-23T02:09:43.646Z",
+      "finishedAt": "2026-12-23T02:10:38.014Z",
+      "loadAverage1m": 2.29
+    },
+    {
+      "startedAt": "2026-12-23T02:11:14.110Z",
+      "finishedAt": "2026-12-23T02:12:10.136Z",
+      "loadAverage1m": 2.32
+    },
+    {
+      "startedAt": "2026-12-23T02:12:46.238Z",
+      "finishedAt": "2026-12-23T02:13:36.631Z",
+      "loadAverage1m": 2.16
+    },
+    {
+      "startedAt": "2026-12-23T02:14:12.728Z",
+      "finishedAt": "2026-12-23T02:15:04.960Z",
+      "loadAverage1m": 2.19
+    },
+    {
+      "startedAt": "2026-12-23T02:15:41.060Z",
+      "finishedAt": "2026-12-23T02:16:32.837Z",
+      "loadAverage1m": 2.06
+    },
+    {
+      "startedAt": "2026-12-23T02:16:48.888Z",
+      "finishedAt": "2026-12-23T02:17:42.455Z",
+      "loadAverage1m": 2.13
+    },
+    {
+      "startedAt": "2026-12-23T02:18:08.531Z",
+      "finishedAt": "2026-12-23T02:19:01.241Z",
+      "loadAverage1m": 2.25
+    },
+    {
+      "startedAt": "2026-12-23T02:19:17.294Z",
+      "finishedAt": "2026-12-23T02:20:13.439Z",
+      "loadAverage1m": 2.02
+    },
+    {
+      "startedAt": "2026-12-23T02:20:19.475Z",
+      "finishedAt": "2026-12-23T02:21:13.669Z",
+      "loadAverage1m": 2.02
+    },
+    {
+      "startedAt": "2026-12-23T02:21:19.711Z",
+      "finishedAt": "2026-12-23T02:22:14.455Z",
+      "loadAverage1m": 2.07
+    },
+    {
+      "startedAt": "2026-12-23T02:22:20.486Z",
+      "finishedAt": "2026-12-23T02:23:13.994Z",
+      "loadAverage1m": 1.99
+    },
+    {
+      "startedAt": "2026-12-23T02:24:00.129Z",
+      "finishedAt": "2026-12-23T02:35:50.885Z",
+      "loadAverage1m": 2.16
+    }
+  ]
+}

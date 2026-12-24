@@ -35,8 +35,9 @@ The eight saved conversations alternate messages from two synthetic participants
 and the user. No agents run. Each fresh launch restores the tabs before the
 app loads. The startup scenario opens Home explicitly because the default route
 would otherwise return to the last conversation. The harness checks the workspace
-count and the app's requests for the eight tabs. Run `npm run perf -- --tier XL`
-to collect baseline data before adding XL limits to `perf/budgets.json`.
+count and the app's requests for the eight tabs. Compare a packaged build with
+the [XL baseline](../docs/performance/baseline-2026-12-23.md) on the reference laptop
+using `npm run perf -- --tier XL --budgets perf/budgets.json --check`.
 
 M and L also include a workspace whose repository path does not exist and a
 worktree the app cannot read. The same tier and seed always produce the same
