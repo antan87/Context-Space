@@ -33,8 +33,6 @@ export interface RepoRelations {
   dependsOn: string[];
   /** Workspace repos that depend on this one. */
   consumedBy: string[];
-  /** The branch this repo is on. */
-  branch?: string;
 }
 
 /**
@@ -46,7 +44,7 @@ export interface RepoRelations {
  */
 function computeRepoRelations(ctx: WorkspaceContext): Map<string, RepoRelations> {
   const relations = new Map<string, RepoRelations>();
-  const { repos, analysis, feature } = ctx;
+  const { repos, analysis } = ctx;
   if (!analysis) return relations;
 
   const repoNames = new Map<string, string>();
@@ -66,7 +64,6 @@ function computeRepoRelations(ctx: WorkspaceContext): Map<string, RepoRelations>
     relations.set(repo.name, {
       dependsOn: dependsOn.get(repo.name) ?? [],
       consumedBy: consumedBy.get(repo.name) ?? [],
-      branch: feature.repoBranches?.[repo.name] ?? repo.defaultBranch,
     });
   }
 
@@ -155,17 +152,14 @@ export async function buildContextContent(ctx: WorkspaceContext, workspacePath =
     const test = await resolveTestCommand(repo.path, workspaceTestCommand(feature, repo.name));
     const verify = test ? tableCode(test.command) : 'no test command found';
 
-    // In-place repos can each sit on a different branch, which is worth stating.
-    // Repos dynamically isolated into dedicated worktrees show their worktree path.
-    // In worktree mode they are all on the feature branch named just below, so
-    // repeating it per row would be noise.
+    // An isolated repo shows its worktree path. A branch is not stated: the one known here was recorded when the workspace
+    // was made, and someone may have switched since. `git status` in the repo says it live.
     const isIsolated = inPlace && Boolean(feature.isolatedRepos?.[repo.name] ?? feature.isolatedRepos?.[repo.path]);
     const isolated = feature.isolatedRepos?.[repo.name] ?? feature.isolatedRepos?.[repo.path];
-    const branch = rel?.branch ?? (isolated ? isolated.branchName : undefined);
     const location = inPlace
       ? (isIsolated
-          ? `\`${isolated!.worktreePath}\` *(on ${branch ?? 'feature branch'} [isolated worktree])*`
-          : `\`${repo.path}\`${branch ? ` (on ${branch})` : ''} *(read-only reference)*`)
+          ? `\`${isolated!.worktreePath}\` *[isolated worktree]*`
+          : `\`${repo.path}\` *(read-only reference)*`)
       : `\`${repo.name}\``;
 
     const ties: string[] = [];

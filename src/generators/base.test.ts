@@ -488,14 +488,14 @@ describe('buildContextContent', () => {
   });
 
   describe('in-place mode', () => {
-    it('gives absolute paths and each repo branch, which vary per repo', async () => {
+    it('gives absolute paths, and no branch, which may be another one by the time it is read', async () => {
       const ctx = ctxFor({ mode: 'in-place' });
       ctx.feature.repoBranches = { 'my-web': 'existing-feature' };
 
       const content = await buildContextContent(ctx);
 
       expect(content).toContain(nodeRepo);
-      expect(content).toContain('(on existing-feature)');
+      expect(content).not.toContain('existing-feature');
       expect(content).toContain('READ-ONLY reference mode');
       expect(content).not.toContain('Do not edit the original repositories');
     });
