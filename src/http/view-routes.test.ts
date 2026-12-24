@@ -336,7 +336,8 @@ describe('view-routes', () => {
 
         // Traversal, encoded slashes, encoded NUL, and backslashes over real TCP
         expect(await requestRaw(`/view/${rootToken}/../index.html`)).toBe(404);
-        expect(await requestRaw(`/view/${rootToken}/%2e%2e/index.html`)).toBe(404);
+        // An encoded `..` never reaches the route either: @hono/node-server refuses it as a bad request.
+        expect(await requestRaw(`/view/${rootToken}/%2e%2e/index.html`)).toBe(400);
         expect(await requestRaw(`/view/${rootToken}/design%2fplan.html`)).toBe(404);
         expect(await requestRaw(`/view/${rootToken}/design%2Fplan.html`)).toBe(404);
         // A raw backslash never reaches the route: @hono/node-server 2.1.8 refuses it as a bad request (GHSA-jpvv-r467-5p4w).
