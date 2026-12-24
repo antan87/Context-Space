@@ -208,7 +208,7 @@ export function registerConversationRoutes(
   });
 
   app.post(route, bodyLimit({ maxSize: 650_000 }), async (c) => {
-    const body = await c.req.json().catch(() => null);
+    const body = await c.req.json<Record<string, unknown>>().catch(() => null);
     const cwd = await resolveWorkspace(c.req.param('id'));
     if (body?.action === 'stop' && typeof body.id === 'string') {
       if (body.participantId !== undefined && (typeof body.participantId !== 'string' || !body.participantId.trim())) {
@@ -230,7 +230,7 @@ export function registerConversationRoutes(
         }
         let resume: ConversationResume | undefined;
         if (body.resume !== undefined) {
-          const sessionId: unknown = body.resume?.sessionId;
+          const sessionId = (body.resume as { sessionId?: unknown } | null)?.sessionId;
           if (!isValidSessionId(sessionId)) return c.json({ error: 'Invalid session ID.' }, 400);
           const found = await findSession(cwd, body.agent, sessionId);
           if (!found) return c.json({ error: 'This session is not one of this workspace\'s sessions for that agent.' }, 400);
@@ -298,7 +298,7 @@ export function registerConversationRoutes(
         }
         let resume: ConversationResume | undefined;
         if (body.resume !== undefined) {
-          const sessionId: unknown = body.resume?.sessionId;
+          const sessionId = (body.resume as { sessionId?: unknown } | null)?.sessionId;
           if (!isValidSessionId(sessionId)) return c.json({ error: 'Invalid session ID.' }, 400);
           const found = await findSession(cwd, body.agent, sessionId);
           if (!found) return c.json({ error: 'This session is not one of this workspace\'s sessions for that agent.' }, 400);
@@ -387,7 +387,7 @@ export function registerConversationRoutes(
         });
         return c.json({});
       }
-      if (body.action === 'send' && validMessage) {
+      if (body.action === 'send' && validMessage && typeof body.text === 'string') {
         if (body.targetParticipantIds !== undefined && !validTargetIds(body.targetParticipantIds)) {
           return c.json({ error: 'Invalid target participants.' }, 400);
         }
@@ -416,7 +416,7 @@ export function registerConversationRoutes(
       if (typeof body.action === 'string' && body.action.startsWith('queue')) {
         const queuedId = body.queuedId;
         const validId = typeof queuedId === 'string' && /^[\w-]{1,64}$/.test(queuedId);
-        if (body.action === 'queue' && validId && validMessage) {
+        if (body.action === 'queue' && validId && validMessage && typeof body.text === 'string') {
           if (body.targetParticipantIds !== undefined && !validTargetIds(body.targetParticipantIds)) {
             return c.json({ error: 'Invalid target participants.' }, 400);
           }
@@ -539,7 +539,7 @@ export function registerConversationRoutes(
     c.header('Cache-Control', 'no-store');
     const token = extractBearerToken(c.req.header('authorization'));
     if (!token) return c.json({ error: 'Missing room bearer token.' }, 401);
-    const body = await c.req.json().catch(() => null);
+    const body = await c.req.json<Record<string, unknown>>().catch(() => null);
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       return c.json({ error: 'Invalid JSON request body.' }, 400);
     }

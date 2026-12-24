@@ -161,8 +161,7 @@ export function registerTerminalRoutes(app: Hono, upgrade: UpgradeWebSocket, res
     } catch (error) { return c.json({ error: (error as Error).message }, 400); }
   });
   app.get('/ws/terminal', async (c, next) => {
-    // node-ws synthesizes c.req.url against http://localhost, losing the real
-    // port. The browser's Host header retains the exact upgrade destination.
+    // The browser's Host header is the exact address it asked to upgrade.
     const upgradeUrl = `http://${c.req.header('host') ?? new URL(c.req.url).host}/ws/terminal`;
     if (!trustedTerminalOrigin(c.req.header('origin'), upgradeUrl)) return c.text('Forbidden', 403);
     const owner = getCookie(c, COOKIE);
