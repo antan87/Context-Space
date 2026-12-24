@@ -24,7 +24,7 @@ import {
   SUPPORTED_ASSISTANTS,
 } from '../harnesses/terminal-launch.js';
 import { openInEditor } from '../harnesses/open-editor.js';
-import { canOpenCodexSessionInWorkspace, findSessions } from '../core/sessions/session-finder.js';
+import { findSessions, passesOwnershipCheck } from '../core/sessions/session-finder.js';
 import { isValidSessionId, isValidSessionUuid } from '../harnesses/session.js';
 import { upgradeWorkspaceToRunningVersion } from '../workspaces/refresh.js';
 import { checkGenerationLock } from '../core/workspace/generation-lock.js';
@@ -99,11 +99,7 @@ export function registerLaunchRoutes(app: Hono): void {
         if (typeof sessionId !== 'string' || !isValidSessionUuid(sessionId)) {
           return c.json({ error: 'A valid Codex session id is required.' }, 400);
         }
-        const ownsSession = await canOpenCodexSessionInWorkspace(
-          workspacePath,
-          feature.repos,
-          sessionId,
-        );
+        const ownsSession = await passesOwnershipCheck('codex', workspacePath, feature.repos, sessionId);
         if (!ownsSession) {
           return c.json({ error: 'Codex session not found in this workspace.' }, 404);
         }

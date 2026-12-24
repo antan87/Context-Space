@@ -10,7 +10,7 @@ import { assertWorkspaceActive } from '../core/workspace/archive-guard.js';
 import { checkGenerationLock } from '../core/workspace/generation-lock.js';
 import { upgradeWorkspaceToRunningVersion } from '../workspaces/refresh.js';
 import { loadWorkspaceManifest } from '../core/workspace/workspace.js';
-import { canOpenCodexSessionInWorkspace, canTransferClaudeSessionInWorkspace, findSessions } from '../core/sessions/session-finder.js';
+import { findSessions, passesOwnershipCheck } from '../core/sessions/session-finder.js';
 import { TerminalManager, TerminalNotFoundError, nativePtyAvailable, type TerminalClient } from './manager.js';
 import { listTerminalTargets, resolveLaunch, withWorkspaceCli } from './targets.js';
 import { isCliHarnessId } from '../harnesses/cli-harnesses.js';
@@ -135,8 +135,7 @@ export function registerTerminalRoutes(app: Hono, upgrade: UpgradeWebSocket, res
       if (input.sessionId) {
         const manifest = await loadWorkspaceManifest(root);
         const repos = (await Promise.all((manifest?.repos ?? []).map(repo => containedTerminalCwd(root, path.basename(repo)).catch(() => null)))).filter((repo): repo is string => !!repo);
-        const checker = input.target === 'codex' ? canOpenCodexSessionInWorkspace : input.target === 'claude' ? canTransferClaudeSessionInWorkspace : null;
-        if (checker && !await checker(root, repos, input.sessionId)) throw new Error('Saved session ownership could not be verified for this workspace and harness.');
+        if (!await passesOwnershipCheck(input.target, root, repos, input.sessionId)) throw new Error('Saved session ownership could not be verified for this workspace and harness.');
         const sessions = await findSessions(root, repos);
         const found = sessions.find(s => s.assistant === input.target && s.id === input.sessionId);
         if (!found?.recordedCwd) throw new Error('Saved session ownership could not be verified. Open the harness and use its own session picker.');

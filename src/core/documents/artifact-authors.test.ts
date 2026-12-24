@@ -19,7 +19,7 @@ import {
 import { buildDocumentCatalog, clearDocumentCatalogCache, extractDocumentMetadata } from './document-catalog.js';
 import { searchRepositoryDocuments } from './repository-documents.js';
 import { addWorkDocument } from '../plan/work-guidance.js';
-import { getClaudeProjectFolderName } from '../sessions/session-finder.js';
+import { getClaudeProjectFolderName } from '../sessions/readers/claude.js';
 import { registerWorkGuidanceRoutes } from '../../http/work-guidance-routes.js';
 
 async function replaceWithNewInode(filePath: string, content: string): Promise<void> {

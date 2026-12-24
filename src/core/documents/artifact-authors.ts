@@ -14,7 +14,7 @@ import { execa } from 'execa';
 import { CORE_SCHEMA, load as yamlLoad } from 'js-yaml';
 import { z } from 'zod';
 import { assertFileHandleMatchesPath, assertNoLinkedPathComponents, atomicWriteFile, readFileHandleAtMost } from '../../utils/fs-safety.js';
-import { getClaudeProjectFolderName } from '../sessions/session-finder.js';
+import { getClaudeProjectFolderName } from '../sessions/readers/claude.js';
 import { parsePorcelainZ } from '../../utils/multi-git.js';
 import { assertWorkspaceActive } from '../workspace/archive-guard.js';
 import { ensureContextSpaceGitignoreEntries } from '../workspace/contextspace-gitignore.js';

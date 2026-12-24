@@ -2,19 +2,14 @@ import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import {
-  findSessions,
-  getSessionTranscript,
-  extractRecordUsage,
-  accumulateUsage,
-  clearSessionFinderCache,
-  getClaudeProjectFolderName,
-} from '../core/sessions/session-finder.js';
-import { statusCommand } from '../commands/status.js';
-import * as orchestration from '../orchestration/index.js';
-import * as repositoryStatus from '../core/commits/status.js';
-import * as generationLock from '../core/workspace/generation-lock.js';
-import * as workspaceState from '../core/workspace/workspace-state.js';
+import { getClaudeProjectFolderName } from './readers/claude.js';
+import { findSessions, getSessionTranscript, clearSessionFinderCache } from './session-finder.js';
+import { extractRecordUsage, accumulateUsage } from './session-records.js';
+import { statusCommand } from '../../commands/status.js';
+import * as orchestration from '../../orchestration/index.js';
+import * as repositoryStatus from '../commits/status.js';
+import * as generationLock from '../workspace/generation-lock.js';
+import * as workspaceState from '../workspace/workspace-state.js';
 
 describe('Empirical Stress Tests: session-finder and statusCommand', () => {
   let tempBaseDir: string;
@@ -447,7 +442,7 @@ describe('Empirical Stress Tests: session-finder and statusCommand', () => {
 
     it('enforces UUID session IDs and rejects invalid formats', async () => {
       await expect(getSessionTranscript('codex', 'invalid-id')).rejects.toThrow(/Invalid Codex session id/);
-      await expect(getSessionTranscript('claude', 'not-a-uuid')).rejects.toThrow(/Invalid claude session id/);
+      await expect(getSessionTranscript('claude', 'not-a-uuid')).rejects.toThrow(/Invalid Claude Code session id/);
     });
 
     it('handles non-existent transcripts with expected error rejection', async () => {

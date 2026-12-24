@@ -32,7 +32,7 @@ export interface HarnessDefinition {
   continueArgs: readonly string[];
   /** Arguments that start an interactive session with a first message. Absent when the tool cannot. */
   promptArgs?: (text: string) => string[];
-  /** Whether saved sessions can be listed. True needs a reader in core/sessions/session-readers.ts or session-finder.ts. */
+  /** Whether saved sessions can be listed. True needs a reader in core/sessions/session-readers.ts. */
   history: boolean;
   skills: {
     /** The folder inside a workspace this tool reads skills from. */

@@ -648,7 +648,7 @@ describe('resuming a past session from the start route', () => {
     const find = vi.spyOn(sessionFinder, 'findSessions').mockResolvedValue([
       listed(mainId, cwd), listed(subagentId, cwd, 'subagent'), listed(outsideId, outside),
     ] as never);
-    const owns = vi.spyOn(sessionFinder, 'canTransferClaudeSessionInWorkspace').mockResolvedValue(true);
+    const owns = vi.spyOn(sessionFinder, 'passesOwnershipCheck').mockResolvedValue(true);
     try {
       const app = new Hono();
       registerConversationRoutes(app, async (id) => id === 'demo' ? cwd : null, conversations, access);
