@@ -16,6 +16,8 @@ export interface ConversationSummary {
   waitingFor?: 'permission' | 'question' | 'sign-in';
   /** When its first message was written (ms); none before there is one. */
   startedAt?: number;
+  /** When anything was last said in it (ms), so a list can say since when it is still. */
+  lastAt?: number;
   /** Another conversation of the same workspace is at work, for a list with one line per workspace. */
   otherRunning?: true;
 }
@@ -31,6 +33,8 @@ export function summarizeConversation(snapshot: ConversationSnapshot): Conversat
   const first = snapshot.entries.find((entry) => entry.kind === 'user');
   const waiting = snapshot.entries.find(isWaitingForPerson);
   const startedAt = first && snapshot.room?.entryMeta[snapshot.entries.indexOf(first)]?.createdAt;
+  const last = snapshot.room?.entryMeta.filter((meta) => meta?.createdAt).at(-1);
+  const lastAt = last && (last.updatedAt ?? last.createdAt);
   return {
     id: snapshot.id,
     title: first ? conversationTitle(messageTopic(first), agent) : agent,
@@ -38,6 +42,7 @@ export function summarizeConversation(snapshot: ConversationSnapshot): Conversat
     status: snapshot.status,
     ...(waiting ? { waitingFor: waiting.kind } : {}),
     ...(startedAt ? { startedAt } : {}),
+    ...(lastAt ? { lastAt } : {}),
   };
 }
 

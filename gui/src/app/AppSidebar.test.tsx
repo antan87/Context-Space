@@ -129,6 +129,38 @@ describe('workspace menu', () => {
     for (const label of ['New conversation', 'Connections', 'Pull requests']) expect(html).not.toContain(label);
   });
 
+  it('offers a new workspace, also from an archived one', () => {
+    expect(renderSidebar()).toMatch(/<a[^>]*href="\/new"[^>]*>.*?New workspace/);
+    expect(renderSidebar({ workspaces: [{ ...mockWorkspaces[0]!, archivedAt: '2026-10-10' }] })).toMatch(/href="\/new"/);
+  });
+
+  it('draws the first 30 other workspaces and offers the rest', () => {
+    const many = Array.from({ length: 95 }, (_, index) => ({ ...mockWorkspaces[1]!, id: `ws-${index}`, branchName: `feat/${index}`, name: `Work ${index}` }));
+    const html = renderSidebar({ workspaces: [mockWorkspaces[0]!, ...many] });
+    expect(html).toContain('Other workspaces · 95');
+    expect(html.match(/aria-label="Work \d+"/g)).toHaveLength(30);
+    expect(html).toContain('Show 30 more');
+  });
+
+  it('holds no list in Find while it is closed, since it is on every page', () => {
+    const html = renderSidebar();
+    expect(html).toContain('Jump to a workspace or page');
+    expect(html).not.toContain('role="option"');
+  });
+
+  it('says in one line that another workspace runs, with an icon that keeps its word', () => {
+    expect(renderSidebar()).not.toContain('data-state-icon');
+    expect(renderSidebar()).toMatch(/aria-description="No recent visit"/);
+    const now = new Date().toISOString();
+    const html = renderSidebar({}, undefined, [{ id: 't', target: 'claude', workspace: 'feat/beta', state: 'running', attached: true, startedAt: now, lastOutputAt: now } as unknown as RunningTerminal]);
+    expect(html).toContain('aria-label="Working: 1"');
+    expect(html).not.toContain('aria-label="Stopped');
+    expect(html).toMatch(/title="Running"[^>]*>.*?menu-ring-turn.*?data-state-icon="Running".*?<span class="sr-only">Running<\/span>/);
+    // The counter is a legend: it stands still.
+    expect(html.match(/menu-ring-turn/g)).toHaveLength(1);
+    expect(html).toContain('aria-description="Running"');
+  });
+
   it('starts folded under 1040 px with the window bar, content and a route to All work', () => {
     matchesQuery = () => false;
     const html = renderSidebar();

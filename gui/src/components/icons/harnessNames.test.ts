@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { harnessName } from './harnessNames.js';
+import { harnessId, harnessName } from './harnessNames.js';
 import { harnessName as fromIcon } from './HarnessIcon.js';
 
 describe('harnessName', () => {
@@ -28,5 +28,13 @@ describe('harnessName', () => {
     // The shared map still wins for the tools it knows.
     expect(harnessName('claude', [{ id: 'claude', name: 'Something else' }])).toBe('Claude Code');
     expect(harnessName('other', known)).toBe('other');
+  });
+});
+
+describe('harnessId', () => {
+  it('finds the logo of a tool from its id or the name a chat shows, and leaves an unknown one as it is', () => {
+    for (const [name, id] of [['Claude', 'claude'], ['claude', 'claude'], ['Codex', 'codex'], ['GitHub Copilot', 'copilot'], ['Antigravity', 'antigravity'], ['Goose', 'Goose']] as const) {
+      expect(harnessId(name)).toBe(id);
+    }
   });
 });

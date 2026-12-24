@@ -1,11 +1,10 @@
-import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
-import { useQueries, useQuery } from '@tanstack/react-query';
-import { ArrowLeft, Cable, FileDiff, FolderOpen, GitPullRequest, House, ListChecks, MessageSquare, PanelLeft, Search, X, Zap } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import { ArrowLeft, ArrowLeftRight, Cable, FileDiff, FolderOpen, GitPullRequest, House, LayoutGrid, ListChecks, MessageSquare, PanelLeft, Plus, Search, X, Zap } from 'lucide-react';
 import { Button, ContextRing, Dialog, DialogClose, DialogPopup, DialogTitle, IconButton, Sheet, SheetClose, SheetPopup, SheetTitle, useMediaQuery } from '../design/index.js';
 import { ContextSpaceIcon } from '../components/icons/ContextSpaceIcon.js';
 import { BRAND_NAME } from '../brand.js';
-import { conversationSummaryQuery, useConversationMenuState } from './useConversationMenuState.js';
 import { AllWork } from './AllWork.js';
 import { ConversationList } from './ConversationList.js';
 import { ALL_WORK_PATH, isAllWorkPath } from './allWorkPath.js';
@@ -20,7 +19,6 @@ import { useNeedsYou, useWorkspaceQuestionStatus } from '../features/overview/ne
 import { useChatAttention, useWindowAttentive } from '../features/chat/useChatAttention.js';
 import { useLiveSessions } from '../features/chat/useLiveSessions.js';
 import { useFloatingChat } from '../features/chat/floatingChatStore.js';
-import { activityNotes, useSessionActivity } from '../features/chat/sessionActivity.js';
 import { chatPath, dockNavigationState, markChatEntryUnpinned, parseWorkspacePath } from '../features/chat/chatRoute.js';
 import { conversationPath, useConversationView } from '../features/chat/useConversationView.js';
 import { useConversationAgents } from '../features/chat/useConversationAgents.js';
@@ -42,18 +40,20 @@ import { useWorkspaceRepositories } from '../features/changes/deliveryRequests.j
 import { apiFetch } from '../lib/api/client.js';
 import { useClockTick } from '../lib/useClockTick.js';
 import { cn } from '../lib/utils.js';
+import { MENU_ROW } from './menuRow.js';
+import { OtherWorkspaces } from './OtherWorkspaces.js';
 import { WaitingMenu } from './WaitingMenu.js';
 import { UsageMenu } from './UsageMenu.js';
 import { SettingsMenu, type AppDefaults } from './SettingsMenu.js';
 import { waitingWork, useWaitingPrompts } from './waitingWork.js';
-import { summarizeConversation, type ConversationSummary } from '../../../src/agent/conversation-summary.js';
+import { summarizeConversation } from '../../../src/agent/conversation-summary.js';
 import type { Feature, WorkspaceStatus } from '../types.js';
 
 const NO_PLACES: WorkspacePlaces = new Map();
 const NO_WORKSPACES: Feature[] = [];
 // The workspace sheet stays mounted for its exit animation after All work takes focus.
 const OPEN_MODAL = 'dialog[open], [data-slot$="dialog-popup"], [data-slot="sheet-popup"]:not([data-closed]), [data-slot="menu-popup"], [data-slot="popover-popup"]';
-const ROW = 'flex min-h-8 w-full items-center gap-2 rounded-md px-2 py-1 text-left text-[length:var(--type-ui-size)] hover:bg-accent aria-[current=page]:bg-primary/10 aria-[current=page]:font-semibold aria-[current=page]:text-primary';
+const ROW = `${MENU_ROW} aria-[current=page]:bg-primary/10 aria-[current=page]:font-semibold aria-[current=page]:text-primary`;
 const META = 'text-xs text-muted-foreground';
 
 export interface AppSidebarProps {
@@ -81,18 +81,6 @@ function isVisible(element: HTMLElement) {
   return element.isConnected && element.getClientRects().length > 0 && !element.closest('[inert]');
 }
 
-function OtherWorkLink({ workspace, chat, title, to, fallback, waiting, tab, activity, onSelect }: {
-  workspace: Feature; chat?: ConversationSummary | null; title: string; to: string; fallback: string; waiting: boolean; tab?: string; activity: string; onSelect: () => void;
-}) {
-  const conversation = useConversationMenuState(workspace, chat);
-  return <Link to={to} onClick={onSelect} data-sidebar-session={tab} aria-description={activity || undefined} aria-label={title} className={cn(ROW, 'block py-2')}>
-    <span className="block truncate font-medium" title={title}>{title}</span>
-    <span className={cn('block truncate', waiting || conversation.waiting ? 'text-xs text-warning-foreground' : META)}>
-      {waiting ? 'Waiting for you' : conversation.status ?? fallback}
-    </span>
-  </Link>;
-}
-
 /** The window chrome owns navigation. The workspace content stays mounted as the menu opens or folds. */
 export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((allWorkPage: ReactNode) => ReactNode) }) {
   const { children, workspaces = NO_WORKSPACES, workspaceStatuses, places = NO_PLACES, customTitles } = props;
@@ -110,7 +98,6 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
   const titleOf = (entry: Feature) => workspaceTitle(entry, customTitles?.[entry.branchName]?.title);
   const title = workspace && titleOf(workspace);
   const { openTabs, modes, setMode, reveal } = useFloatingChat();
-  const activity = useSessionActivity();
   const attentive = useWindowAttentive();
   const { open: questions } = useChatAttention();
   const activeIds = useMemo(() => workspaces.filter(entry => !entry.archivedAt).map(entry => entry.branchName), [workspaces]);
@@ -129,6 +116,7 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
   });
   const docked = Boolean(workspace && wide && !foldedByUser);
   const [sheet, setSheet] = useState(false);
+  const closeSheet = useCallback(() => setSheet(false), [setSheet]);
   const [connections, setConnections] = useState(false);
   const menuButton = useRef<HTMLButtonElement>(null);
   const findButton = useRef<HTMLButtonElement>(null);
@@ -232,11 +220,8 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
   const prompts = useWaitingPrompts(activeIds, attentive);
   const waiting = waitingWork(workspaces, needs.data?.workspaces ?? [], questions, prompts.data ?? [],
     branch && view.known ? { branch, snapshot: view.snapshot } : undefined);
-  const waitingBranches = new Set(waiting.map(item => item.branch));
-  const ordered = [...new Set([...recentWorkspaces(other, places, other.length), ...other])];
-  const shortList = ordered.slice(0, 4);
-  // Only the open workspace has a live stream, which would occupy one of the browser's few connections for each chat.
-  const otherChats = useQueries({ queries: (workspace ? shortList : []).map(entry => conversationSummaryQuery(entry.branchName)) });
+  // As text, so that a word in the open chat does not draw the list of the other workspaces again.
+  const waitsElsewhere = waiting.filter(item => item.branch !== branch).map(item => `${item.at} ${item.branch}`).join('\n');
   const askedHere = Boolean(workspace && !archived && questionStatus(workspace.branchName, workspace.id).count > 0);
 
   function switchBack() {
@@ -351,10 +336,16 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
   </>;
 
   const menu = workspace && <nav aria-label="This work" className="flex h-full w-full min-h-0 min-w-0 flex-col overflow-hidden border-r border-[var(--divider)] bg-card">
+    <div className="shrink-0 px-3 pt-2">
+      <Button variant="outline" className="w-full" render={<Link to="/new" onClick={() => { setSheet(false); leaveForGlobalDestination(); }} />}>
+        <Plus size={14} /> New workspace
+      </Button>
+    </div>
     <div className="max-h-[68%] shrink-0 overflow-y-auto overscroll-contain px-3 py-2">
       <div className="flex min-h-8 items-center justify-between gap-2 px-2">
         <span className={cn(META, 'font-medium')}>Workspace</span>
-        <button ref={menuFirst} type="button" data-workspace-navigation-opener="" className="min-h-6 rounded text-xs text-primary underline-offset-4 hover:underline" onClick={showAllWork}>All work</button>
+        {/* Focus starts here when the sheet opens. A tooltip would open with it and take the first Escape. */}
+        <Button ref={menuFirst} variant="ghost" size="icon-xs" aria-label="All work" title="All work" data-workspace-navigation-opener="" onClick={showAllWork}><LayoutGrid /></Button>
       </div>
       <Link to={workspaceMenuPath(workspace.branchName, 'overview')} onClick={() => setSheet(false)} className={cn(ROW, 'mb-1 font-semibold')}>
         <ContextRing size={30} aria-hidden="true" className="shrink-0" milestones={milestones} currentIndex={focus?.checkpoint ? plan?.checkpoints.indexOf(focus.checkpoint) : undefined} />
@@ -379,17 +370,11 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
     </div>
     <div className="flex min-h-0 flex-1 flex-col border-t border-[var(--divider)] bg-muted/30">
       <div className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-x-1 px-4">
-        <span className={META}>Other workspaces · {ordered.length}</span>
-        <button type="button" className="min-h-6 rounded text-xs text-muted-foreground hover:text-foreground disabled:opacity-50"
-          aria-keyshortcuts="Alt+J" disabled={!previous} onClick={switchBack} title={previous && titleOf(previous)}>Switch back <kbd className="sr-only">Alt J</kbd></button>
+        <span className={META}>Other workspaces · {other.length}</span>
+        <IconButton label="Switch back" shortcut="Alt J" icon={<ArrowLeftRight />} aria-keyshortcuts="Alt+J" disabled={!previous} onClick={switchBack} />
       </div>
-      <div role="region" aria-label="Other workspaces" tabIndex={0} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-2">
-        {!ordered.length && <p className={cn(META, 'px-2')}>No other active workspaces</p>}
-        {ordered.map((entry, index) => <OtherWorkLink key={entry.id} workspace={entry} chat={otherChats[index]?.data} title={titleOf(entry)}
-          waiting={waitingBranches.has(entry.branchName)} to={workspaceSwitchPath(entry, pathname, places)} fallback={statusOf(entry.branchName, entry.id)}
-          tab={openTabs.find(tab => tab === entry.branchName || tab === entry.id)} onSelect={() => setSheet(false)}
-          activity={activityNotes(activity[entry.branchName]).join(', ')} />)}
-      </div>
+      <OtherWorkspaces workspaces={workspaces} current={workspace} activeIds={activeIds} places={places} customTitles={customTitles} pathname={pathname}
+        waits={waitsElsewhere} openTabs={openTabs} attentive={attentive} now={now} onSelect={closeSheet} />
     </div>
     <div className="shrink-0 border-t border-[var(--divider)] px-3 py-1">
       {!archived && <button type="button" className={ROW} onClick={showConnections}>

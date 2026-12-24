@@ -211,7 +211,21 @@ describe('workspace conversation API', () => {
     expect((await post({ action: 'send', id, text: `Rename the first step\n${later}` })).status).toBe(202);
     await vi.waitFor(() => expect(conversations.get(cwd)?.status).toBe('ready'), { timeout: 5_000 });
     expect(JSON.stringify(conversations.get(cwd))).toContain(later);
-    expect(JSON.parse(await read())).toEqual({ id, title: 'Rename the first step', agent: 'Claude', status: 'ready', startedAt: expect.any(Number) });
+    expect(JSON.parse(await read())).toEqual({ id, title: 'Rename the first step', agent: 'Claude', status: 'ready', startedAt: expect.any(Number), lastAt: expect.any(Number) });
+  });
+
+  it('sums up the chats of many workspaces in one answer, and leaves out the ones without a chat', async () => {
+    const api = new Hono();
+    registerConversationRoutes(api, async (id) => {
+      if (id === 'broken') throw new Error('Unreadable');
+      return id === 'demo' ? cwd : id === 'empty' ? `${cwd}-empty` : null;
+    }, conversations, access);
+    const url = '/api/conversations/summaries?' + ['demo', 'demo', 'empty', 'missing', 'broken'].map((id) => 'workspace=' + id).join('&');
+    expect((await api.request(url)).status).toBe(403);
+    const id = await start('claude');
+    const response = await api.request(url, { headers: sessionHeaders });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ demo: { id, title: 'Claude', agent: 'Claude', status: 'ready' } });
   });
 
   it('guards catalogue reads with both the local dashboard origin and a session', async () => {

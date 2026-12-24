@@ -64,6 +64,16 @@ export function registerConversationRoutes(
     return c.json(found.flat());
   });
 
+  // One answer for a whole list of workspaces, where a request for each would take the browser's few connections.
+  app.get('/api/conversations/summaries', requireDashboard, async (c) => {
+    const ids = [...new Set(c.req.queries('workspace') ?? [])].slice(0, 100);
+    const found = await Promise.all(ids.map(async (id) => {
+      const cwd = await resolveWorkspace(id).catch(() => null);
+      return [id, cwd ? conversations.summary(cwd) : null] as const;
+    }));
+    return c.json(Object.fromEntries(found.filter(([, summary]) => summary)));
+  });
+
   app.get(`${route}/agents`, requireDashboard, async (c) => {
     if (!await resolveWorkspace(c.req.param('id'))) {
       return c.json({ error: 'Workspace unavailable.' }, 404);

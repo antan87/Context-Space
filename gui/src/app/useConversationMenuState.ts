@@ -6,7 +6,8 @@ import { workspaceDraftKeys } from '../lib/draftStorage.js';
 import type { ConversationSummary } from '../../../src/agent/conversation-summary.js';
 import type { Feature } from '../types.js';
 
-const WAITING = { permission: 'Command request', 'sign-in': 'Sign-in', question: 'Question' };
+const WAITING = { permission: 'Command request', 'sign-in': 'Sign-in', question: 'Question' } as const;
+export type ConversationState = typeof WAITING[keyof typeof WAITING] | 'Running' | 'Unsent';
 
 /** The chat of a workspace that is not open, as a list shows it: no stream is held and none of its messages are sent. */
 export const conversationSummaryQuery = (branchName: string) => ({
@@ -31,7 +32,7 @@ export const useUnsentDrafts = (draftKey: string) => useSyncExternalStore(subscr
 
 /** The one thing to say about a conversation: what it waits for, that it runs, or that a message was not sent. */
 export function conversationStatus(chat: Pick<ConversationSummary, 'status' | 'waitingFor' | 'otherRunning'> | null | undefined, unsent: boolean) {
-  const status = chat?.waitingFor ? WAITING[chat.waitingFor]
+  const status: ConversationState | undefined = chat?.waitingFor ? WAITING[chat.waitingFor]
     : chat?.otherRunning || chat?.status === 'working' || chat?.status === 'starting' || chat?.status === 'stopping' ? 'Running'
       : unsent ? 'Unsent' : undefined;
   return { status, waiting: Boolean(chat?.waitingFor) };

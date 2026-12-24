@@ -18,6 +18,7 @@ const alpha = workspace('alpha', 'Sessions stop by themselves');
 const beta = { ...workspace('beta', 'A calmer first start'), description: 'Choose the copy' };
 const old = workspace('old', 'Documents lose text', '2026-10-01T00:00:00Z');
 
+const summariesOn = new WeakMap<Page, Record<string, unknown>>();
 /** A chat as the server gives it: its messages to the workspace that is open, a summary to the lists. */
 async function chatIn(page: Page, branch: string, snapshot: object) {
   await page.route(`**/api/workspace/${branch}/conversation`, route => route.fulfill({
@@ -26,6 +27,10 @@ async function chatIn(page: Page, branch: string, snapshot: object) {
   await page.route(`**/api/workspace/${branch}/conversation/summary`, route => route.fulfill({
     json: summarizeConversation(snapshot as ConversationSnapshot),
   }));
+  const summaries = summariesOn.get(page) ?? {};
+  summaries[branch] = summarizeConversation(snapshot as ConversationSnapshot);
+  summariesOn.set(page, summaries);
+  await page.route('**/api/conversations/summaries?*', route => route.fulfill({ json: summaries }));
 }
 
 test.use({ workspacesData: [[alpha, beta, old], { option: true }], viewport: { width: 1440, height: 900 } });
@@ -143,7 +148,7 @@ test('the menu lists the newest conversations and any older one that waits, and 
   const menu = await openWorkspaceMenu(page);
   const rows = menu.getByRole('list', { name: 'Conversations' }).getByRole('button');
   // The one shown is live and comes first while the list does not have it.
-  await expect(rows).toHaveText([/^Keep the half-written messageClaude · Question/, /^Topic 0/, /^Topic 1/, /^Topic 2/, /^Topic 3/, /^An older oneCodex · Command request/]);
+  await expect(rows).toHaveText([/^ClaudeKeep the half-written messageQuestion/, /^CodexTopic 0$/, /^CodexTopic 1$/, /^CodexTopic 2$/, /^CodexTopic 3$/, /^CodexAn older oneCommand request/]);
   await expect(rows.first()).toHaveAttribute('aria-current', 'true');
   await menu.getByRole('button', { name: 'Show all 8' }).click();
   await expect(rows).toHaveCount(8);
@@ -248,6 +253,45 @@ test('All work is addressable and shows one row per workspace with conversation,
   ]);
   await alphaRow.getByRole('link', { name: alpha.name }).click();
   await expect(page).toHaveURL(/#\/workspaces\/alpha\/board\?area=/);
+});
+
+test('the menu shows which other workspaces wait, work or have stopped, and can show only those', async ({ page }) => {
+  const now = Date.now();
+  const names = ['Waits', 'Works', 'Stopped long ago', 'Never started'];
+  await page.route('**/api/workspaces', route => route.fulfill({ json: [alpha, ...names.map((name, index) => workspace(`w${index}`, name))] }));
+  const chat = { id: 'c', title: 'c', agent: 'Claude' };
+  await page.route('**/api/conversations/summaries?*', route => route.fulfill({ json: {
+    w0: { ...chat, status: 'working', waitingFor: 'question', lastAt: now - 5 * 60_000 },
+    w1: { ...chat, status: 'working', lastAt: now },
+    w2: { ...chat, status: 'ended', lastAt: now - 3 * 3_600_000 },
+  } }));
+  await page.goto('/#/workspaces/alpha/overview');
+  const others = (await openWorkspaceMenu(page)).getByRole('region', { name: 'Other workspaces' });
+  await expect(others.getByRole('link', { name: 'Waits' })).toHaveText(/5 minWaiting for you, 5 minutes ago$/);
+  await expect(others.getByRole('link', { name: 'Works' })).toHaveText(/Running$/);
+  await expect(others.getByRole('link', { name: 'Stopped long ago' })).toHaveText(/3 hStopped, 3 hours ago$/);
+  await expect(others.getByRole('link', { name: 'Never started' })).toHaveText('Never started');
+
+  const only = page.getByRole('group', { name: 'Show only' });
+  await expect(only.getByRole('button')).toHaveText(['Active', /1$/, /1$/, /1$/]);
+  await only.getByRole('button', { name: 'Stopped: 1' }).click();
+  await expect(others.getByRole('link')).toHaveCount(1);
+  await only.getByRole('button', { name: 'Stopped: 1' }).click();
+  await expect(others.getByRole('link')).toHaveCount(4);
+
+  // Active is what waits and what works, and it is still chosen after a reload.
+  await only.getByRole('button', { name: 'Active' }).click();
+  await expect(others.getByRole('link')).toHaveCount(2);
+  await page.reload();
+  await expect(only.getByRole('button', { name: 'Active' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(others.getByRole('link')).toHaveCount(2);
+
+  // With nothing active the choice stays, and says how to see the rest.
+  await page.route('**/api/conversations/summaries?*', route => route.fulfill({ json: {} }));
+  await page.reload();
+  await expect(others).toContainText('Nothing waits for you or works now');
+  await others.getByRole('button', { name: 'Show all 4' }).click();
+  await expect(others.getByRole('link')).toHaveCount(4);
 });
 
 test('the menu and All work say what other chats are about without loading their messages', async ({ page }) => {
