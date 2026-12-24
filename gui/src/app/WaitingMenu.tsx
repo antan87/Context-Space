@@ -29,9 +29,10 @@ function PlanReply({ item }: { item: WaitingItem & { kind: 'plan' } }) {
 function ChatReply({ item }: { item: WaitingItem & { kind: 'conversation' } }) {
   const client = useQueryClient();
   const path = conversationPath(item.branch);
-  const { snapshot, connection, known } = useConversationView(path);
   const [error, setError] = useState('');
   const { prompt } = item;
+  // Followed by its id, while its reply is open: the workspace can show another one before the answer is written.
+  const { snapshot, connection, known } = useConversationView(`${path}?conversation=${encodeURIComponent(prompt.conversationId)}`);
   if (!known) return <p role="status">{connection === 'offline' ? 'Reconnecting…' : 'Loading question…'}</p>;
   const entry = snapshot?.entries.find(entry => entry.kind === 'question' && entry.requestId === prompt.requestId);
   if (snapshot?.id !== prompt.conversationId || entry?.kind !== 'question' || entry.status !== 'waiting') {
@@ -58,7 +59,7 @@ function ChatReply({ item }: { item: WaitingItem & { kind: 'conversation' } }) {
 
 export function WaitingMenu({ items, title, loading, failed, openChat }: {
   items: WaitingItem[]; title: (branch: string) => string; loading: boolean; failed: boolean;
-  openChat: (branch: string, cli: boolean) => void;
+  openChat: (branch: string, cli: boolean, conversationId?: string) => void;
 }) {
   const headingRef = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState<string>();
@@ -102,7 +103,8 @@ export function WaitingMenu({ items, title, loading, failed, openChat }: {
               {canAnswer && <Button size="sm" variant="outline" aria-expanded={active}
                 onClick={() => setExpanded(active ? undefined : item.key)}>{active ? 'Close reply' : 'Review & reply'}</Button>}
               {(item.kind !== 'plan' || item.question.waiting) &&
-                <SheetClose render={<Button variant="ghost" size="sm" />} onClick={() => openChat(item.branch, cli || item.kind === 'plan')}>
+                <SheetClose render={<Button variant="ghost" size="sm" />} 
+                  onClick={() => openChat(item.branch, cli || item.kind === 'plan', item.kind === 'conversation' ? item.prompt.conversationId : undefined)}>
                   {cli || item.kind === 'plan' ? 'Open terminal' : 'Open conversation'}
                 </SheetClose>}
             </div>

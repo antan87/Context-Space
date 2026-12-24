@@ -14,8 +14,11 @@ export function useAgentPicker({ workspaceId, active, known, open, snapshot }: {
   open: boolean;
   snapshot: ConversationSnapshot | null;
 }) {
-  const [asked, setAsked] = useState<{ previous: string }>();
-  const choosing = asked !== undefined && asked.previous === snapshot?.id;
+  const id = snapshot?.id;
+  const [asked, setAsked] = useState<{ previous: string; bringDraft: boolean }>();
+  // Another chat is shown now, so the choice is over, also when the person comes back to this one.
+  if (asked && asked.previous !== id) setAsked(undefined);
+  const choosing = asked !== undefined && asked.previous === id;
 
   const location = useLocation();
   const replaceAddress = useReplaceAddress();
@@ -23,40 +26,61 @@ export function useAgentPicker({ workspaceId, active, known, open, snapshot }: {
   useEffect(() => {
     if (!active || !open || !known || location.state?.newConversation !== workspaceId || handled.current === location.key) return;
     handled.current = location.key;
-    if (snapshot && (snapshot.status === 'ready' || snapshot.status === 'ended')) setAsked({ previous: snapshot.id });
+    if (id) setAsked({ previous: id, bringDraft: false });
     // The request is used once. Take it off the history entry, so Back to it after this pane was
     // unmounted shows the conversation rather than the picker again. Other state on the entry stays.
     replaceAddress({ pathname: location.pathname, search: location.search, hash: location.hash },
       { ...location.state, newConversation: undefined });
-  }, [active, open, known, location.key, location.pathname, location.search, location.hash, location.state, snapshot, workspaceId, replaceAddress]);
+  }, [active, open, known, location.key, location.pathname, location.search, location.hash, location.state, id, workspaceId, replaceAddress]);
 
   return {
     /** The person can go back to the chat they have. */
     choosing,
     selecting: (!snapshot && known) || choosing,
-    /** The chat the new one takes the place of. */
+    /** The chat the person was in. */
     previousId: asked?.previous ?? null,
-    ask: () => { if (snapshot) setAsked({ previous: snapshot.id }); },
+    /** Its unsent text comes along, because the person starts over from it. */
+    bringDraft: asked?.bringDraft ?? false,
+    ask: (bringDraft: boolean) => { if (id) setAsked({ previous: id, bringDraft }); },
     close: () => setAsked(undefined),
+    /** Only when it is still open for this chat: the person may have asked for another one meanwhile. */
+    closeFor: (previous: string | null) => setAsked((now) => now?.previous === previous ? undefined : now),
   };
 }
 
-/** Resume in chat from a past session's transcript: opens it here once, unless a turn is still running. */
-export function useResumeRequest({ workspaceId, active, known, open, pending, snapshot, onBusy, onResume }: {
+/** One of the chats was chosen in a menu: `onShow` gets it once. */
+export function useShowRequest({ workspaceId, active, onShow }: {
+  workspaceId: string;
+  active: boolean;
+  onShow: (id: string) => void;
+}) {
+  const location = useLocation();
+  const replaceAddress = useReplaceAddress();
+  const handled = useRef<string>(undefined);
+  const show = useSteadyCallback(onShow);
+  useEffect(() => {
+    const asked = (location.state as { showConversation?: { workspace?: unknown; id?: unknown } } | null)?.showConversation;
+    if (!active || asked?.workspace !== workspaceId || typeof asked.id !== 'string' || handled.current === location.key) return;
+    handled.current = location.key;
+    replaceAddress({ pathname: location.pathname, search: location.search, hash: location.hash },
+      { ...location.state, showConversation: undefined });
+    show(asked.id);
+  }, [active, location.key, location.pathname, location.search, location.hash, location.state, workspaceId, replaceAddress, show]);
+}
+
+/** Resume in chat from a past session's transcript: opens it here once, beside the chat that is there. */
+export function useResumeRequest({ workspaceId, active, known, open, pending, onResume }: {
   workspaceId: string;
   active: boolean;
   known: boolean;
   open: boolean;
   /** Another request is on its way, and would swallow the start. */
   pending: boolean;
-  snapshot: ConversationSnapshot | null;
-  onBusy: () => void;
   onResume: (agent: string, sessionId: string) => void;
 }) {
   const location = useLocation();
   const replaceAddress = useReplaceAddress();
   const handled = useRef<string>(undefined);
-  const busy = useSteadyCallback(onBusy);
   const resume = useSteadyCallback(onResume);
   useEffect(() => {
     const asked = (location.state as { resumeSession?: { workspace?: unknown; agent?: unknown; sessionId?: unknown } } | null)?.resumeSession;
@@ -65,7 +89,6 @@ export function useResumeRequest({ workspaceId, active, known, open, pending, sn
     handled.current = location.key;
     replaceAddress({ pathname: location.pathname, search: location.search, hash: location.hash },
       { ...location.state, resumeSession: undefined });
-    if (snapshot && snapshot.status !== 'ready' && snapshot.status !== 'ended') busy();
-    else resume(asked.agent, asked.sessionId);
-  }, [active, open, known, pending, location.key, location.pathname, location.search, location.hash, location.state, snapshot, workspaceId, replaceAddress, busy, resume]);
+    resume(asked.agent, asked.sessionId);
+  }, [active, open, known, pending, location.key, location.pathname, location.search, location.hash, location.state, workspaceId, replaceAddress, resume]);
 }

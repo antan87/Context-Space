@@ -10,8 +10,8 @@ describe('summarizeConversation', () => {
 
   it('names a chat by its first message, and by its agent until there is one', () => {
     expect(summarizeConversation(chat([{ kind: 'user', text: 'Keep the draft\nafter a restart' }, { kind: 'user', text: 'And the files' }])))
-      .toEqual({ title: 'Keep the draft', agent: 'Codex', status: 'ready' });
-    expect(summarizeConversation(chat([{ kind: 'notice', text: 'Connected' }], 'starting'))).toEqual({ title: 'Codex', agent: 'Codex', status: 'starting' });
+      .toEqual({ id: 'one', title: 'Keep the draft', agent: 'Codex', status: 'ready' });
+    expect(summarizeConversation(chat([{ kind: 'notice', text: 'Connected' }], 'starting'))).toEqual({ id: 'one', title: 'Codex', agent: 'Codex', status: 'starting' });
   });
 
   it('says what waits for the person, and not what was answered', () => {

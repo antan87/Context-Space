@@ -21,13 +21,23 @@ export const conversationSummaryQuery = (branchName: string) => ({
   retry: false,
 });
 
+/**
+ * The conversations with a message that was not sent, a line for each id. Only which ones, as text: the menu must not be
+ * drawn again for each letter that is typed.
+ */
+export const useUnsentDrafts = (draftKey: string) => useSyncExternalStore(subscribeToDrafts,
+  () => Object.entries(conversationDraftState(draftKey).drafts).filter(([, draft]) => draft.text.trim() || draft.files?.length)
+    .map(([id]) => id).join('\n'), () => '');
+
+/** The one thing to say about a conversation: what it waits for, that it runs, or that a message was not sent. */
+export function conversationStatus(chat: Pick<ConversationSummary, 'status' | 'waitingFor' | 'otherRunning'> | null | undefined, unsent: boolean) {
+  const status = chat?.waitingFor ? WAITING[chat.waitingFor]
+    : chat?.otherRunning || chat?.status === 'working' || chat?.status === 'starting' || chat?.status === 'stopping' ? 'Running'
+      : unsent ? 'Unsent' : undefined;
+  return { status, waiting: Boolean(chat?.waitingFor) };
+}
+
 export function useConversationMenuState(workspace: Feature | undefined, chat: ConversationSummary | null | undefined) {
   const draftKey = workspace ? workspaceDraftKeys(workspace).current : '';
-  // Only whether there is one: the menu lists every workspace, and must not be drawn again for each letter that is typed.
-  const unsent = useSyncExternalStore(subscribeToDrafts,
-    () => Object.values(conversationDraftState(draftKey).drafts).some(draft => draft.text.trim() || draft.files?.length), () => false);
-  const status = chat?.waitingFor ? WAITING[chat.waitingFor]
-    : chat?.status === 'working' || chat?.status === 'starting' || chat?.status === 'stopping' ? 'Running'
-      : unsent ? 'Unsent' : undefined;
-  return { agent: chat?.agent, status, waiting: Boolean(chat?.waitingFor), title: chat?.title };
+  return { ...conversationStatus(chat, useUnsentDrafts(draftKey) !== ''), title: chat?.title };
 }

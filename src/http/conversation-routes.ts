@@ -8,7 +8,7 @@ import { containedTerminalCwd, dashboardSessionAccess, hasDashboardSession, trus
 import { ConversationError, Conversations, ModelChangeError, type ConversationResume } from '../agent/conversations.js';
 import { ConversationFileError, readConversationFile, saveConversationFile } from '../agent/conversation-files.js';
 import { applyChanges, CHAT_CHANGES, changesBetween } from '../agent/conversation-changes.js';
-import { MAX_CHAT_FILES, MAX_CHAT_FILE_BYTES, type ConversationFile, type ConversationSnapshot } from '../agent/conversation-types.js';
+import { isUnusedConversation, MAX_CHAT_FILES, MAX_CHAT_FILE_BYTES, type ConversationFile, type ConversationSnapshot } from '../agent/conversation-types.js';
 import { isConversationAgent, type ConversationAgent } from '../agent/acp/catalogue.js';
 import { cacheChatAgents } from '../agent/acp/installation.js';
 import { isValidSessionId } from '../harnesses/session.js';
@@ -89,7 +89,9 @@ export function registerConversationRoutes(
     const cwd = await resolveWorkspace(c.req.param('id'));
     if (!cwd) return c.json({ error: 'Workspace unavailable.' }, 404);
 
-    const initial = conversations.get(cwd);
+    // The one the workspace shows, unless the reader asks for another.
+    const followed = c.req.query('conversation');
+    const initial = conversations.get(cwd, followed);
     // A page that asks for changes gets the whole chat first and then only what is new in it. Any other reader, such as
     // a page from before an update, gets the whole chat every time.
     const changesOnly = c.req.header('Accept')?.includes(CHAT_CHANGES) ?? false;
@@ -114,9 +116,9 @@ export function registerConversationRoutes(
       let wake: (() => void) | undefined;
       const unsubscribe = conversations.subscribe(cwd, () => {
         dirty = true;
-        snapshot = conversations.get(cwd);
+        snapshot = conversations.get(cwd, followed);
         wake?.();
-      });
+      }, followed);
       stream.onAbort(() => wake?.());
       // Coalesce bursts of token updates. Reconnects always start with a complete snapshot.
       try {
@@ -150,6 +152,11 @@ export function registerConversationRoutes(
   app.get(`${route}/summary`, requireDashboard, async (c) => {
     const cwd = await resolveWorkspace(c.req.param('id'));
     return cwd ? c.json(conversations.summary(cwd)) : c.json({ error: 'Workspace unavailable.' }, 404);
+  });
+
+  app.get(`${route}/list`, requireDashboard, async (c) => {
+    const cwd = await resolveWorkspace(c.req.param('id'));
+    return cwd ? c.json(conversations.list(cwd)) : c.json({ error: 'Workspace unavailable.' }, 404);
   });
 
   app.post(`${route}/files`, requireDashboard, bodyLimit({
@@ -215,9 +222,16 @@ export function registerConversationRoutes(
           assertWorkspaceActive(await loadWorkspaceManifest(cwd), 'start assistant sessions');
           resume = { sessionId, cwd: found.cwd };
         }
-        return c.json({ id: conversations.start(cwd, body.agent, body.id, resume) }, 202);
+        // Read right before the start: another window may just have written in the one before, and then it is kept.
+        const before = conversations.get(cwd);
+        const id = conversations.start(cwd, body.agent, body.id, resume);
+        return c.json({ id, ...(before && isUnusedConversation(before) ? { replacedId: before.id } : {}) }, 202);
       }
       if (typeof body?.id !== 'string') return c.json({ error: 'Choose a conversation.' }, 400);
+      if (body.action === 'show') {
+        conversations.show(cwd, body.id);
+        return c.json({});
+      }
       const validRole = (value: unknown): value is 'ordinary' | 'builder' | 'reviewer' | 'architect' =>
         value === 'ordinary' || value === 'builder' || value === 'reviewer' || value === 'architect';
       const validContextScope = (value: unknown): value is 'short' | 'all' | 'fresh' =>

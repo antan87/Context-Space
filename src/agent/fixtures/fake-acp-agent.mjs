@@ -4,7 +4,8 @@ import { resolve } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { setTimeout as wait } from 'node:timers/promises';
 
-const SESSION_ID = '123e4567-e89b-12d3-a456-426614174000';
+// Several conversations at once need a session each, as real agents give them.
+const SESSION_ID = process.argv.includes('--own-session') ? globalThis.crypto.randomUUID() : '123e4567-e89b-12d3-a456-426614174000';
 /** Past sessions the fake can load: one replays a short history, the others fail the way real agents do. */
 export const PAST_SESSION = '5e55a0e0-0000-4000-8000-000000000001';
 const BROKEN_SESSION = '5e55a0e0-0000-4000-8000-000000000002';

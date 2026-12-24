@@ -7,23 +7,37 @@
 import { isWaitingForPerson, type ConversationEntry, type ConversationSnapshot } from './conversation-types.js';
 
 export interface ConversationSummary {
+  id: string;
   /** What the first message is about in a few words, or the agent's name before there is one. */
   title: string;
   agent: string;
   status: ConversationSnapshot['status'];
   /** The first thing that waits for the person. */
   waitingFor?: 'permission' | 'question' | 'sign-in';
+  /** When its first message was written (ms); none before there is one. */
+  startedAt?: number;
+  /** Another conversation of the same workspace is at work, for a list with one line per workspace. */
+  otherRunning?: true;
+}
+
+/** One of the conversations of a workspace, for its menu. */
+export interface ConversationListItem extends ConversationSummary {
+  /** The one the workspace shows now. */
+  shown?: boolean;
 }
 
 export function summarizeConversation(snapshot: ConversationSnapshot): ConversationSummary {
   const agent = snapshot.agentName ?? snapshot.agent;
   const first = snapshot.entries.find((entry) => entry.kind === 'user');
   const waiting = snapshot.entries.find(isWaitingForPerson);
+  const startedAt = first && snapshot.room?.entryMeta[snapshot.entries.indexOf(first)]?.createdAt;
   return {
+    id: snapshot.id,
     title: first ? conversationTitle(messageTopic(first), agent) : agent,
     agent,
     status: snapshot.status,
     ...(waiting ? { waitingFor: waiting.kind } : {}),
+    ...(startedAt ? { startedAt } : {}),
   };
 }
 

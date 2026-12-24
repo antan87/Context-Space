@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { useSteadyCallback } from '../../../lib/useSteadyCallback.js';
 import { ConversationActionError, postConversationAction } from '../conversationAction.js';
 import type { QuestionAnswerContent, QuestionAnswerResult } from '../ConversationQuestionCard.js';
 
@@ -32,9 +33,15 @@ export function useConversationActions({ path, conversationId, open, setError, f
 
   const post = (body: Body) => postConversationAction(path, conversationId, body);
 
+  const errorIn = useSteadyCallback((askedIn: string | null, message: string) => {
+    if (askedIn === conversationId) setError(message);
+  });
+  /** An answer can come when another chat shows already, and is not about that one. */
+  const showError = (message: string) => errorIn(conversationId, message);
+
   // The stream keeps the latest state even if the request lost its connection.
   function showUnlessReported(reason: unknown) {
-    if (!isReported(reason)) setError(messageOf(reason));
+    if (!isReported(reason)) showError(messageOf(reason));
   }
 
   async function act(body: Body, after?: (result: Result) => void): Promise<boolean> {
@@ -91,7 +98,7 @@ export function useConversationActions({ path, conversationId, open, setError, f
       focusMessageBox();
       return true;
     } catch (reason) {
-      setError(messageOf(reason));
+      showError(messageOf(reason));
       return false;
     } finally {
       if (letEditId) endChange(letEditId);
@@ -109,7 +116,7 @@ export function useConversationActions({ path, conversationId, open, setError, f
     } catch (reason) {
       const error = messageOf(reason);
       const field = reason instanceof ConversationActionError ? reason.field : undefined;
-      if (!field) setError(error);
+      if (!field) showError(error);
       return { ok: false, error, field };
     }
   }
@@ -120,7 +127,7 @@ export function useConversationActions({ path, conversationId, open, setError, f
       await post({ action: 'sign-in', requestId, decision });
       return true;
     } catch (reason) {
-      setError(messageOf(reason));
+      showError(messageOf(reason));
       return false;
     }
   }

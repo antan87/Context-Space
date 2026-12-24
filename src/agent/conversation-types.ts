@@ -195,6 +195,13 @@ export function isWaitingForPerson(entry: ConversationEntry): entry is (Conversa
   return (entry.kind === 'permission' || entry.kind === 'question' || entry.kind === 'sign-in') && entry.status === 'waiting';
 }
 
+/** Nobody said anything in it, and nothing waits to be said: a new conversation takes its place. */
+export function isUnusedConversation(chat: ConversationSnapshot): boolean {
+  return !chat.queue?.length
+    && !chat.entries.some(({ kind }) => kind === 'user' || kind === 'agent')
+    && !chat.room?.participants.some(({ pendingFirstMessage }) => pendingFirstMessage);
+}
+
 /** The menu needs no transcript, form fields, commands or sign-in links. */
 export function waitingPrompts(snapshot: ConversationSnapshot) {
   return snapshot.entries.flatMap((entry, index) => {

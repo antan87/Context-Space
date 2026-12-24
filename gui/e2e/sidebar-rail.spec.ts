@@ -126,29 +126,52 @@ test('an abandoned Review request while loading does not reopen on Back', { tag:
   await expect(page).toHaveURL(/#\/overview$/);
 });
 
-test('Connections disables Choose an agent and explains why while the conversation is working', async ({ page }) => {
+test('Connections offers an agent for a new conversation, also while one is working', async ({ page }) => {
+  await page.goto('/#/workspaces/alpha/overview');
+  await (await openWorkspaceMenu(page)).getByRole('button', { name: 'Connections 2' }).click();
+  await page.getByRole('dialog', { name: 'Connections' }).getByRole('button', { name: 'Choose an agent', exact: true }).click();
+  await expect(page).toHaveURL(/\/alpha\/chat$/);
+  await expect(page.getByRole('button', { name: 'Start Claude conversation' })).toBeVisible();
+});
+
+test('the menu lists the newest conversations and any older one that waits, and says when one cannot be shown', async ({ page }) => {
+  await page.route('**/api/workspace/alpha/conversation/list', route => route.fulfill({ json: [
+    ...Array.from({ length: 6 }, (_, index) => ({ id: `c${index}`, title: `Topic ${index}`, agent: 'Codex', status: 'ended' })),
+    { id: 'waits', title: 'An older one', agent: 'Codex', status: 'working', waitingFor: 'permission' },
+  ] }));
   await page.goto('/#/workspaces/alpha/overview');
   const menu = await openWorkspaceMenu(page);
-  await menu.getByRole('button', { name: 'Connections 2' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Connections' });
-  const choose = dialog.getByRole('button', { name: 'Choose an agent', exact: true });
-  await expect(choose).toBeDisabled();
-  await expect(dialog).toContainText(/Finish or stop/i);
-  await page.keyboard.press('Escape');
+  const rows = menu.getByRole('list', { name: 'Conversations' }).getByRole('button');
+  // The one shown is live and comes first while the list does not have it.
+  await expect(rows).toHaveText([/^Keep the half-written messageClaude · Question/, /^Topic 0/, /^Topic 1/, /^Topic 2/, /^Topic 3/, /^An older oneCodex · Command request/]);
+  await expect(rows.first()).toHaveAttribute('aria-current', 'true');
+  await menu.getByRole('button', { name: 'Show all 8' }).click();
+  await expect(rows).toHaveCount(8);
 
-  await page.route('**/api/workspace/beta/conversation', route => route.fulfill({
-    contentType: 'text/event-stream',
-    body: `data: ${JSON.stringify({
-      id: 'beta-chat', agent: 'claude', agentName: 'Claude', status: 'ready', commands: null, model: null, memoryTokens: null, entries: [],
-    })}\n\n`,
-  }));
-  await page.goto('/#/workspaces/beta/overview');
-  await (await openWorkspaceMenu(page)).getByRole('button', { name: 'Connections 2' }).click();
-  const readyChoose = page.getByRole('dialog', { name: 'Connections' }).getByRole('button', { name: 'Choose an agent', exact: true });
-  await expect(readyChoose).toBeEnabled();
-  await readyChoose.click();
-  await expect(page).toHaveURL(/\/beta\/chat$/);
-  await expect(page.getByRole('button', { name: 'Start Claude conversation' })).toBeVisible();
+  const asked: unknown[] = [];
+  let answer!: () => void;
+  const answered = new Promise<void>(resolve => { answer = resolve; });
+  await page.route('**/api/workspace/alpha/conversation', async route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    asked.push(route.request().postDataJSON());
+    if (asked.length === 2) await answered;
+    return route.fulfill({ status: 409, json: { error: 'This conversation is no longer in this workspace.' } });
+  });
+  await rows.filter({ hasText: 'Topic 5' }).click();
+  const problem = page.getByRole('region', { name: 'Conversation', exact: true }).getByRole('alert');
+  await expect(problem).toHaveText('This conversation is no longer in this workspace.');
+  expect(asked).toEqual([{ id: 'c5', action: 'show' }]);
+  await expect(page).toHaveURL(/\/alpha\/chat$/);
+
+  // Another one is chosen, and before it is there the one that shows: that one is asked for last.
+  await rows.filter({ hasText: 'Topic 4' }).click();
+  await expect(problem).toHaveCount(0);
+  await expect.poll(() => asked).toHaveLength(2);
+  await rows.filter({ hasText: 'Topic 3' }).click();
+  await rows.filter({ hasText: 'Keep the half-written message' }).click();
+  answer();
+  // The one between is passed over, unless the last choice had not reached the chat yet.
+  await expect.poll(() => asked.at(-1)).toEqual({ id: 'alpha-chat', action: 'show' });
 });
 
 test('All work supports search, restoring an archived workspace, Start and Settings', async ({ page }) => {
@@ -579,7 +602,8 @@ test('reply to a live agent in another workspace without switching conversations
   await page.addInitScript(prompt => {
     const originalFetch = window.fetch.bind(window);
     window.fetch = (input, init) => {
-      if (input === '/api/workspace/beta/conversation' && !init?.method) {
+      // By its id, so the answer stays when that workspace shows another conversation meanwhile.
+      if (input === '/api/workspace/beta/conversation?conversation=beta-chat' && !init?.method) {
         const snapshot = { id: prompt.conversationId, agent: 'codex', agentName: prompt.by, status: 'working',
           entries: [{ kind: 'question', requestId: prompt.requestId, message: prompt.text, status: 'waiting', answerable: true,
             fields: [{ key: 'location', kind: 'choice', required: true, choices: [{ value: 'local', label: 'On this device' }] }] }] };

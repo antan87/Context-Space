@@ -60,7 +60,7 @@ export class AgentSettings {
       && participant.adapter === adapter
       && participant.sessionGeneration === changeGeneration;
     participant.status = 'changing-model';
-    this.chat.changed(cwd);
+    this.chat.changed(cwd, room);
     try {
       await adapter.setConfigOption(participant.modelConfigId, value);
       if (!isSameSession()) return;
@@ -90,7 +90,7 @@ export class AgentSettings {
       delete participant.pendingModel;
       if (participant.status === 'changing-model') participant.status = 'ready';
       this.chat.trySave(cwd, room);
-      this.chat.changed(cwd);
+      this.chat.changed(cwd, room);
       this.chat.goOn(cwd, room);
     }
   }
@@ -108,7 +108,7 @@ export class AgentSettings {
       && participant.adapter === adapter
       && participant.sessionGeneration === changeGeneration;
     participant.status = 'changing-model';
-    this.chat.changed(cwd);
+    this.chat.changed(cwd, room);
     try {
       await adapter.setConfigOption(participant.effortConfigId, value);
       if (!isSameSession()) return;
@@ -128,7 +128,7 @@ export class AgentSettings {
       delete participant.pendingModel;
       if (participant.status === 'changing-model') participant.status = 'ready';
       this.chat.trySave(cwd, room);
-      this.chat.changed(cwd);
+      this.chat.changed(cwd, room);
       this.chat.goOn(cwd, room);
     }
   }
@@ -142,7 +142,7 @@ export class AgentSettings {
       }
       working.nextMode = value === working.mode.current ? undefined : value;
       this.chat.trySave(cwd, room);
-      this.chat.changed(cwd);
+      this.chat.changed(cwd, room);
       return;
     }
     const participant = readyParticipant(room, participantId);
@@ -155,7 +155,7 @@ export class AgentSettings {
       && participant.adapter === adapter
       && participant.sessionGeneration === changeGeneration;
     participant.status = 'changing-model';
-    this.chat.changed(cwd);
+    this.chat.changed(cwd, room);
     try {
       await adapter.setMode(value);
     } catch (cause) {
@@ -178,7 +178,7 @@ export class AgentSettings {
         if (chosenEarlier) participant.nextMode = undefined;
       }
       this.chat.trySave(cwd, room);
-      this.chat.changed(cwd);
+      this.chat.changed(cwd, room);
       this.chat.goOn(cwd, room);
     }
   }
@@ -197,7 +197,7 @@ export class AgentSettings {
         { authorLabel: participant.alias, participantId: participant.id, authorHarness: participant.agent },
       );
       this.chat.trySave(cwd, room);
-      this.chat.changed(cwd);
+      this.chat.changed(cwd, room);
       return;
     }
     if (this.chat.isEnding(cwd)) return;

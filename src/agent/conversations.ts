@@ -1,17 +1,18 @@
 import { randomUUID } from 'node:crypto';
-import { readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { statSync } from 'node:fs';
 import { prepareConversationAdapter } from './AcpCliAdapter.js';
 import type { AcpCliAdapter } from './AcpCliAdapter.js';
 import { summarizeConversation } from './conversation-summary.js';
-import type { ConversationSummary } from './conversation-summary.js';
+import type { ConversationListItem, ConversationSummary } from './conversation-summary.js';
 import { readWorkspaceSkillDescriptions } from './conversation-commands.js';
 import { askingModeId } from './conversation-room-relay.js';
-import { accessRank, agentAccess, waitingPrompts } from './conversation-types.js';
+import { CHAT_HARNESSES } from './acp/catalogue.js';
+import { accessRank, agentAccess, isUnusedConversation, waitingPrompts } from './conversation-types.js';
 import type {
   AgentMessageDispatchResult, ConversationLimits, ConversationModel, ConversationSnapshot, RoomAgentRole, RoomAgentTalkMode,
   RoomAgentsListing, RoomTurnMode,
 } from './conversation-types.js';
-import type { ConversationAgent } from './acp/catalogue.js';
+import { isConversationAgent, type ConversationAgent } from './acp/catalogue.js';
 import { MCP_ROOM_TOKEN_FILE_ENV, MCP_ROOM_URL_ENV } from '../utils/constants.js';
 import {
   ConversationError, appendEntry, applyInitialConfig, clearLimitResume, createParticipant, dropLimitResume,
@@ -22,6 +23,7 @@ import type {
   ConversationResume, ConversationRoom, JoinParticipantOptions, ParticipantSession, SendMessageOptions,
 } from './conversation-room.js';
 import { ConversationRecords } from './conversation-record.js';
+import { OpenRooms } from './open-rooms.js';
 import { ConversationTurns } from './conversation-turns.js';
 import type { OpenQuestion } from './conversation-turns.js';
 import { answerPermission, answerQuestion, answerSignIn } from './conversation-answers.js';
@@ -41,14 +43,28 @@ export type { ConversationResume, JoinParticipantOptions, SendMessageOptions } f
 export type { OpenQuestion } from './conversation-turns.js';
 
 const CANCEL_TIMEOUT = 5_000;
+/** How many conversations in the background keep their agents running with nothing to do. */
+const MAX_IDLE_IN_BACKGROUND = 2;
+/** What follows an answer (the queue, a message between agents, going on after a limit) gets this long to begin. */
+const CLOSE_IDLE_AFTER_MS = 1_000;
 /**
  * How long new words of an answer may wait to be saved. Closing the desktop app ends its server at once, so an answer
  * that is only saved at its end would be lost with the question.
  */
 const SAVE_ANSWER_EVERY_MS = 5_000;
 
+/** Its agents run, and none of them has anything to do or to ask. */
+function isIdle(room: ConversationRoom): boolean {
+  const agents = [...room.participants.values()];
+  return agents.some(({ status }) => status === 'ready') && agents.every(({ status }) => status === 'ready' || status === 'ended')
+    && !room.queue.length && !room.limitResume && !room.planningResumes && !room.pendingSequence && !room.pendingA2aQueue.length
+    // A sign-in goes on in the browser after it was opened.
+    && !waitingPrompts(room.snapshot).length && !room.entries.some((entry) => entry.kind === 'sign-in' && entry.status === 'opened')
+    && !room.pendingHops.some(({ status }) => status === 'waiting');
+}
+
 export class Conversations {
-  private readonly rooms = new Map<string, ConversationRoom>();
+  private readonly rooms = new OpenRooms();
   private readonly records: ConversationRecords;
   private readonly tokens: RoomTokens;
   private readonly queue: ConversationQueue;
@@ -56,11 +72,15 @@ export class Conversations {
   private readonly limits: LimitResumes;
   private readonly settings: AgentSettings;
   private readonly turns: ConversationTurns;
-  private readonly listeners = new Map<string, Set<() => void>>();
+  /** Who follows a workspace, each with the conversation it follows; without one, the conversation shown. */
+  private readonly listeners = new Map<string, Map<() => void, string | undefined>>();
   /** The last summary read from a saved chat, with the size and time of the files it came from. */
   private readonly savedSummaries = new Map<string, { files: string; summary: ConversationSummary | null }>();
-  private readonly closing = new Map<Promise<void>, string>();
+  /** The agents that are being stopped, with their workspace and session. */
+  private readonly closing = new Map<Promise<void>, { cwd: string; session?: string }>();
   private readonly ending = new Set<string>();
+  /** The workspaces that are about to be looked through for idle conversations. */
+  private readonly closingIdle = new Set<string>();
   private roomBrokerUrl: string | null = null;
   private disposed = false;
 
@@ -106,14 +126,14 @@ export class Conversations {
     alwaysContinue?: () => Promise<boolean>,
   ) {
     this.records = new ConversationRecords(recordsDir);
-    this.tokens = new RoomTokens((cwd) => this.ending.has(cwd) ? undefined : this.rooms.get(cwd), recordsDir);
+    this.tokens = new RoomTokens((cwd, id) => this.ending.has(cwd) ? undefined : this.rooms.find(cwd, id), recordsDir);
     const chat: ChatHost = {
-      isOpen: (cwd, room) => this.rooms.get(cwd) === room,
+      isOpen: (cwd, room) => this.rooms.has(cwd, room),
       isEnding: (cwd) => this.ending.has(cwd),
       isDisposed: () => this.disposed,
       save: (cwd, room) => this.writeRoomRecord(cwd, room),
       trySave: (cwd, room) => this.tryWriteRoomRecord(cwd, room),
-      changed: (cwd) => this.publish(cwd),
+      changed: (cwd, room) => this.publish(cwd, room),
       goOn: (cwd, room) => this.goOn(cwd, room),
       send: (cwd, room, text, options) => this.send(cwd, room.id, text, options),
       startTurn: (...turn) => this.turns.start(...turn),
@@ -130,70 +150,148 @@ export class Conversations {
 
   /** Every limit report the open chats hold, for the usage shown without a chat. */
   reportedLimits(): { agent: string; limits: ConversationLimits }[] {
-    return [...this.rooms.values()].flatMap((room) => [...room.participants.values()]
+    return this.rooms.all().flatMap(([, room]) => [...room.participants.values()]
       .flatMap(({ agent, limits }) => (limits ? [{ agent, limits }] : [])));
   }
 
   /** Only live rooms can have actionable prompts. Never hydrate history for a menu poll. */
   waitingRooms() {
     const waiting = new Map<string, ReturnType<typeof waitingPrompts>>();
-    for (const [cwd, room] of this.rooms) {
+    for (const [cwd, room] of this.rooms.all()) {
       const prompts = waitingPrompts(room.snapshot);
-      if (prompts.length) waiting.set(cwd, prompts);
+      if (prompts.length) waiting.set(cwd, [...waiting.get(cwd) ?? [], ...prompts]);
     }
     return waiting;
   }
 
-  get(cwd: string): ConversationSnapshot | null {
+  /** The conversation the workspace shows, or the one with this id. */
+  get(cwd: string, id?: string): ConversationSnapshot | null {
+    const live = id === undefined ? this.rooms.get(cwd) : this.rooms.find(cwd, id);
+    return live?.snapshot ?? this.records.getRoomSnapshotFromRecord(cwd, id);
+  }
+
+  /** What a list says about the conversation the workspace shows. */
+  summary(cwd: string): ConversationSummary | null {
     const live = this.rooms.get(cwd);
-    if (live) return live.snapshot;
-    return this.records.getRoomSnapshotFromRecord(cwd);
+    const summary = live ? summarizeConversation(live.snapshot)
+      : this.savedSummary(cwd, [this.records.roomRecordPath(cwd), this.records.recordPath(cwd)], () => this.records.getRoomSnapshotFromRecord(cwd));
+    const otherRunning = this.rooms.of(cwd).some((room) => room !== live && isRoomBusy(room));
+    return summary && otherRunning ? { ...summary, otherRunning } : summary;
+  }
+
+  /** Every conversation of the workspace, open or saved, the one started last first. */
+  list(cwd: string): ConversationListItem[] {
+    const items = new Map<string, ConversationListItem>();
+    for (const file of this.records.savedRoomFiles(cwd)) {
+      const saved = this.savedSummary(file, [file], () => this.records.snapshotIn(file));
+      if (saved && !items.has(saved.id)) items.set(saved.id, saved);
+    }
+    const shown = this.summary(cwd);
+    if (shown) items.set(shown.id, { ...shown, otherRunning: undefined });
+    for (const room of this.rooms.of(cwd)) items.set(room.id, summarizeConversation(room.snapshot));
+    return [...items.values()]
+      .map((item) => ({ ...item, shown: item.id === shown?.id }))
+      .sort((a, b) => (b.startedAt ?? Infinity) - (a.startedAt ?? Infinity) || 0);
   }
 
   /**
-   * What a list says about the workspace's chat. A chat that is not live is read from its record once, and again only
-   * when the record's files change: a list asks for every workspace in it, every few seconds.
+   * A chat that is not live is read from its files once, and again only when they change: a list asks for every
+   * workspace in it, every few seconds.
    */
-  summary(cwd: string): ConversationSummary | null {
-    const live = this.rooms.get(cwd);
-    if (live) return summarizeConversation(live.snapshot);
-    const files = [this.records.roomRecordPath(cwd), this.records.recordPath(cwd)].map((file) => {
+  private savedSummary(key: string, from: Array<string | undefined>, read: () => ConversationSnapshot | null): ConversationSummary | null {
+    const files = from.map((file) => {
       const stat = file && statSync(file, { throwIfNoEntry: false });
       return stat ? `${stat.size}:${stat.mtimeMs}` : '-';
     }).join('|');
-    const known = this.savedSummaries.get(cwd);
+    const known = this.savedSummaries.get(key);
     if (known?.files === files) return known.summary;
-    const saved = this.records.getRoomSnapshotFromRecord(cwd);
+    const saved = read();
     const summary = saved && summarizeConversation(saved);
-    this.savedSummaries.set(cwd, { files, summary });
+    this.savedSummaries.set(key, { files, summary });
     return summary;
   }
 
-  subscribe(cwd: string, listener: () => void): () => void {
-    const listeners = this.listeners.get(cwd) ?? new Set();
+  /** Shows another conversation of the workspace. The one shown until now stays open, and its agents go on. */
+  show(cwd: string, id: string): void {
+    this.assertOpenFor(cwd);
+    if (this.get(cwd)?.id === id) return;
+    const live = this.rooms.find(cwd, id);
+    const wanted = this.get(cwd, id);
+    if (!wanted || !isConversationAgent(wanted.agent)) throw new ConversationError('This conversation is no longer in this workspace.', 409);
+    this.records.showRoom(cwd, id, wanted.agent, live && this.primarySession(live));
+    this.rooms.show(cwd, id);
+    this.closeIdle(cwd);
+    this.notify(cwd);
+  }
+
+  private primarySession(room: ConversationRoom): string | undefined {
+    return room.participants.size === 1 ? room.participants.get(room.primaryParticipantId ?? '')?.sessionId : undefined;
+  }
+
+  private assertOpenFor(cwd: string): void {
+    if (this.disposed) throw new ConversationError('The app is shutting down.', 409);
+    if (this.ending.has(cwd)) throw new ConversationError('The workspace is closing.', 409);
+  }
+
+  /**
+   * Each open agent is a program that holds memory. Of the conversations in the background that have nothing left to
+   * do, only the ones looked at last keep theirs; the others can be continued like any ended conversation.
+   */
+  private closeIdle(cwd: string): void {
+    const shown = this.rooms.get(cwd);
+    const idle = this.rooms.of(cwd).filter((room) => room !== shown && isIdle(room));
+    for (const room of idle.slice(0, Math.max(0, idle.length - MAX_IDLE_IN_BACKGROUND))) {
+      void this.closeRoom(cwd, room).catch(() => undefined);
+      this.tryWriteRoomRecord(cwd, room);
+    }
+  }
+
+  /** One in the background is done, perhaps. */
+  private closeIdleSoon(cwd: string): void {
+    if (this.closingIdle.has(cwd)) return;
+    this.closingIdle.add(cwd);
+    setTimeout(() => {
+      this.closingIdle.delete(cwd);
+      if (!this.disposed && !this.ending.has(cwd)) this.closeIdle(cwd);
+    }, CLOSE_IDLE_AFTER_MS).unref();
+  }
+
+  subscribe(cwd: string, listener: () => void, id?: string): () => void {
+    const listeners = this.listeners.get(cwd) ?? new Map<() => void, string | undefined>();
     this.listeners.set(cwd, listeners);
-    listeners.add(listener);
+    listeners.set(listener, id);
     return () => {
       listeners.delete(listener);
       if (!listeners.size) this.listeners.delete(cwd);
     };
   }
 
-  private publish(cwd: string): void {
-    const room = this.rooms.get(cwd);
-    if (room) {
-      syncSnapshot(room);
-      if (isAnswering(room)) this.saveSoon(cwd, room);
-    }
-    for (const listener of this.listeners.get(cwd) ?? []) listener();
+  private publish(cwd: string, room: ConversationRoom): void {
+    if (!this.rooms.has(cwd, room)) return;
+    syncSnapshot(room);
+    if (isAnswering(room)) this.saveSoon(cwd, room);
+    if (room !== this.rooms.get(cwd) && isIdle(room)) this.closeIdleSoon(cwd);
+    this.notify(cwd, room.id);
   }
 
-  private assertCodexSessionNotOpen(agent: ConversationAgent, sessionId?: string): void {
-    if (agent !== 'codex' || !sessionId) return;
-    for (const room of this.rooms.values()) {
+  /** Tells who follows this conversation, or without one everybody. */
+  private notify(cwd: string, id?: string): void {
+    const shown = this.rooms.shownId(cwd);
+    for (const [listener, followed = shown] of this.listeners.get(cwd) ?? []) {
+      if (id === undefined || followed === id) listener();
+    }
+  }
+
+  /** Two programs on one session of an agent would write over each other. */
+  private assertSessionNotOpen(agent: ConversationAgent, sessionId?: string): void {
+    if (!sessionId) return;
+    if ([...this.closing.values()].some(({ session }) => session === `${agent}:${sessionId}`)) {
+      throw new ConversationError(`This ${CHAT_HARNESSES[agent].name} session is still closing in the chat. Try again in a moment.`, 409);
+    }
+    for (const [, room] of this.rooms.all()) {
       for (const participant of room.participants.values()) {
-        if (participant.status !== 'ended' && participant.agent === 'codex' && participant.sessionId === sessionId) {
-          throw new ConversationError('This Codex session is already open in the chat.', 409);
+        if (participant.status !== 'ended' && participant.agent === agent && participant.sessionId === sessionId) {
+          throw new ConversationError(`This ${participant.agentName} session is already open in the chat.`, 409);
         }
       }
     }
@@ -202,7 +300,7 @@ export class Conversations {
   private saveSoon(cwd: string, room: ConversationRoom): void {
     room.saveTimer ??= setTimeout(() => {
       room.saveTimer = undefined;
-      if (this.rooms.get(cwd) !== room || !isAnswering(room)) return;
+      if (!this.rooms.has(cwd, room) || !isAnswering(room)) return;
       try {
         this.writeRoomRecord(cwd, room);
       } catch {
@@ -212,21 +310,16 @@ export class Conversations {
   }
 
   start(cwd: string, agent: ConversationAgent, previous: string | null, resume?: ConversationResume): string {
-    if (this.disposed) throw new ConversationError('The app is shutting down.', 409);
-    if (this.ending.has(cwd)) throw new ConversationError('The workspace is closing.', 409);
-    const oldRoom = this.rooms.get(cwd);
+    this.assertOpenFor(cwd);
     const current = this.get(cwd);
-    if ((current?.id ?? null) !== previous || (current && !['ready', 'ended'].includes(current.status))) {
-      throw new ConversationError('The conversation changed. Wait for it to be ready and try again.', 409);
+    // Also what keeps a second click from starting a second one.
+    if ((current?.id ?? null) !== previous) {
+      throw new ConversationError('Another conversation was opened meanwhile. Try again.', 409);
     }
-    if (current?.room && current.room.participants.some((participant) => !['ready', 'ended'].includes(participant.status))) {
-      throw new ConversationError('The conversation changed. Wait for it to be ready and try again.', 409);
-    }
-    // Waiting messages stay until sent, kept or removed, also after the agent disconnected.
-    if (current?.queue?.length) {
-      throw new ConversationError('Send or remove the waiting messages before starting another conversation.', 409);
-    }
-    this.assertCodexSessionNotOpen(agent, resume?.sessionId);
+    // One that never got a message has nothing to come back to, so the new one takes its place.
+    const unused = current && isUnusedConversation(current);
+    const replaced = unused ? this.rooms.get(cwd) : undefined;
+    this.assertSessionNotOpen(agent, resume?.sessionId);
 
     const room: ConversationRoom = {
       id: randomUUID(),
@@ -260,52 +353,20 @@ export class Conversations {
     room.primaryParticipantId = participant.id;
     room.focusedParticipantId = participant.id;
     syncSnapshot(room);
-    const legacyPath = this.records.recordPath(cwd);
-    let prevLegacy: Buffer | null = null;
-    if (legacyPath) {
-      try {
-        prevLegacy = readFileSync(legacyPath);
-      } catch {
-        prevLegacy = null;
-      }
-    }
-    this.records.writeRecord(cwd, room.id, agent, resume?.sessionId);
-    try {
-      this.writeRoomRecord(cwd, room);
-    } catch (error) {
-      if (legacyPath) {
-        try {
-          if (prevLegacy !== null) {
-            const tempRestore = `${legacyPath}.restore.${randomUUID()}`;
-            writeFileSync(tempRestore, prevLegacy, { mode: 0o600 });
-            renameSync(tempRestore, legacyPath);
-          } else {
-            unlinkSync(legacyPath);
-          }
-        } catch {
-          // Best-effort rollback of the legacy pointer when room creation failed.
-        }
-      }
-      throw error;
-    }
-    this.rooms.set(cwd, room);
-    this.publish(cwd);
-    void this.connectParticipant(cwd, room, participant, 'workspace-write', oldRoom, resume);
+    this.records.startRoom(cwd, room, agent, resume?.sessionId, Boolean(unused));
+    if (replaced) this.rooms.remove(cwd, replaced);
+    this.rooms.add(cwd, room);
+    this.rooms.show(cwd, room.id);
+    this.publish(cwd, room);
+    this.closeIdle(cwd);
+    void this.connectParticipant(cwd, room, participant, 'workspace-write', replaced, resume);
     return room.id;
   }
 
   joinParticipant(cwd: string, roomId: string, options: JoinParticipantOptions): string {
-    if (this.disposed) throw new ConversationError('The app is shutting down.', 409);
-    if (this.ending.has(cwd)) throw new ConversationError('The workspace is closing.', 409);
-    let room = this.rooms.get(cwd);
+    this.assertOpenFor(cwd);
+    const room = this.openOrSaved(cwd, roomId);
     if (!room) {
-      const hydrated = this.records.hydrateRoomFromRecord(cwd, roomId);
-      if (hydrated) {
-        this.rooms.set(cwd, hydrated);
-        room = hydrated;
-      }
-    }
-    if (!room || room.id !== roomId) {
       throw new ConversationError('This conversation is no longer running.', 409);
     }
 
@@ -323,7 +384,7 @@ export class Conversations {
       if (existing.agent !== options.agent) {
         throw new ConversationError('Reconnect agent does not match the saved participant.', 400);
       }
-      this.assertCodexSessionNotOpen(options.agent, options.resume?.sessionId ?? existing.sessionId);
+      this.assertSessionNotOpen(options.agent, options.resume?.sessionId);
       const prevSnapshot = {
         status: existing.status,
         sessionGeneration: existing.sessionGeneration,
@@ -365,6 +426,9 @@ export class Conversations {
       } else {
         // Without a resumed harness session the adapter starts empty, so reset delivery state to its contextScope
         // and include its own earlier replies (up to the reconnect boundary) when relaying history.
+        // The session it had is free for another conversation.
+        existing.resume = undefined;
+        existing.sessionId = undefined;
         existing.deliveredIds = seedDeliveredIds(room, existing.contextScope);
         existing.lastRosterDigest = null;
         existing.selfHistoryRelayBeforeIndex = room.entries.length > 0 ? room.entries.length : undefined;
@@ -399,7 +463,7 @@ export class Conversations {
         room.queuePaused = prevSnapshot.queuePaused;
         throw error;
       }
-      this.publish(cwd);
+      this.publish(cwd, room);
       void this.connectParticipant(
         cwd,
         room,
@@ -412,7 +476,7 @@ export class Conversations {
       return existing.id;
     }
 
-    this.assertCodexSessionNotOpen(options.agent, options.resume?.sessionId);
+    this.assertSessionNotOpen(options.agent, options.resume?.sessionId);
     const participant = createParticipant(room, options.agent, options);
     participant.nextMode = resumedMode(options);
     const prevTurnOrder = [...room.turnOrder];
@@ -428,7 +492,7 @@ export class Conversations {
       room.focusedParticipantId = prevFocused;
       throw error;
     }
-    this.publish(cwd);
+    this.publish(cwd, room);
     void this.connectParticipant(
       cwd,
       room,
@@ -483,7 +547,7 @@ export class Conversations {
     }
 
     this.writeRoomRecord(cwd, room);
-    this.publish(cwd);
+    this.publish(cwd, room);
     this.queue.advance(cwd, room);
   }
 
@@ -494,7 +558,7 @@ export class Conversations {
     }
     room.focusedParticipantId = participantId;
     this.writeRoomRecord(cwd, room);
-    this.publish(cwd);
+    this.publish(cwd, room);
   }
 
   setParticipantRole(cwd: string, roomId: string, participantId: string, role: RoomAgentRole): void {
@@ -503,7 +567,7 @@ export class Conversations {
     if (!participant) throw new ConversationError('This agent is not in the chat.', 409);
     participant.role = role;
     this.writeRoomRecord(cwd, room);
-    this.publish(cwd);
+    this.publish(cwd, room);
   }
 
   setRoomSettings(
@@ -528,7 +592,7 @@ export class Conversations {
   }
 
   private writeRoomRecord(cwd: string, room: ConversationRoom): void {
-    this.records.writeRoomRecord(cwd, room);
+    this.records.writeRoomRecord(cwd, room, this.rooms.shownId(cwd) === room.id);
   }
 
   private tryWriteRoomRecord(cwd: string, room: ConversationRoom): void {
@@ -554,9 +618,9 @@ export class Conversations {
   ): Promise<void> {
     const isStarting = () => !this.disposed
       && participant.status === 'starting'
-      && this.rooms.get(cwd) === room
+      && this.rooms.has(cwd, room)
       && room.participants.get(participant.id) === participant;
-    const notify = () => this.publish(cwd);
+    const notify = () => this.publish(cwd, room);
     const notice = (text: string) => noticeAbout({ room, participant, changed: notify }, text);
 
     try {
@@ -569,7 +633,7 @@ export class Conversations {
       participant.canReceive = true;
 
       adapter.on('connection_error', () => {
-        if (participant.adapter !== adapter || this.rooms.get(cwd) !== room) return;
+        if (participant.adapter !== adapter || !this.rooms.has(cwd, room)) return;
         const disconnectedTurnId = participant.turnId;
         if (disconnectedTurnId) room.queueAfterStopTurnIds.delete(disconnectedTurnId);
         const activeSeqId = room.pendingSequence?.activeParticipantId === participant.id
@@ -594,9 +658,9 @@ export class Conversations {
         learnedConfig: () => this.settings.learn(participant.agent, participant.model, participant.effort),
       });
       adapter.on('session', (sessionId: string) => {
-        if (!participant.canReceive || this.rooms.get(cwd) !== room || room.participants.get(participant.id) !== participant) return;
+        if (!participant.canReceive || !this.rooms.has(cwd, room) || room.participants.get(participant.id) !== participant) return;
         participant.sessionId = sessionId;
-        if (room.primaryParticipantId === participant.id && room.participants.size === 1) {
+        if (this.rooms.get(cwd) === room && room.primaryParticipantId === participant.id && room.participants.size === 1) {
           this.records.writeRecord(cwd, room.id, participant.agent, sessionId);
         }
         this.writeRoomRecord(cwd, room);
@@ -673,7 +737,7 @@ export class Conversations {
     const text = participant.pendingFirstMessage;
     if (!text) return;
     participant.pendingFirstMessage = undefined;
-    if (this.ending.has(cwd) || this.rooms.get(cwd) !== room || participant.status !== 'ready') return;
+    if (this.ending.has(cwd) || !this.rooms.has(cwd, room) || participant.status !== 'ready') return;
     if (isRoomBusy(room)) {
       if (room.queue.length < MAX_QUEUED) {
         room.queue.push({ id: randomUUID(), text, targetParticipantIds: [participant.id], turnMode: 'turns' });
@@ -686,10 +750,10 @@ export class Conversations {
             { authorLabel: 'ContextSpace' },
           );
         }
-        this.publish(cwd);
+        this.publish(cwd, room);
       } else {
         appendEntry(room, { kind: 'notice', text: `Queue is full; ${participant.alias}'s opening message could not be queued.` }, { authorLabel: participant.alias, participantId: participant.id });
-        this.publish(cwd);
+        this.publish(cwd, room);
       }
       return;
     }
@@ -697,8 +761,7 @@ export class Conversations {
   }
 
   private openRoom(cwd: string, id: string): ConversationRoom | undefined {
-    const room = this.rooms.get(cwd);
-    return this.ending.has(cwd) || room?.id !== id ? undefined : room;
+    return this.ending.has(cwd) ? undefined : this.rooms.find(cwd, id);
   }
 
   private requireRoom(cwd: string, id: string): ConversationRoom {
@@ -720,16 +783,21 @@ export class Conversations {
     this.queue.advance(cwd, room);
   }
 
+  /** A saved conversation is opened from its record, without agents. */
+  private openOrSaved(cwd: string, id: string): ConversationRoom | undefined {
+    const open = this.rooms.find(cwd, id);
+    if (open) return open;
+    const shown = this.get(cwd)?.id === id;
+    const saved = this.records.hydrateRoomFromRecord(cwd, id);
+    if (!saved) return undefined;
+    this.rooms.add(cwd, saved);
+    if (shown) this.rooms.show(cwd, id);
+    return saved;
+  }
+
   private queueOf(cwd: string, id: string, live = true): ConversationRoom {
-    let room = this.rooms.get(cwd);
-    if (!room && !live) {
-      const hydrated = this.records.hydrateRoomFromRecord(cwd, id);
-      if (hydrated) {
-        this.rooms.set(cwd, hydrated);
-        room = hydrated;
-      }
-    }
-    if (!room || room.id !== id || (live && (this.ending.has(cwd) || (!room.participants.size && room.snapshot.status === 'ended')))) {
+    const room = live ? this.rooms.find(cwd, id) : this.openOrSaved(cwd, id);
+    if (!room || (live && (this.ending.has(cwd) || (!room.participants.size && room.snapshot.status === 'ended')))) {
       throw new ConversationError('This conversation is no longer running.', 409);
     }
     if (live && room.participants.size > 0 && [...room.participants.values()].every((participant) => participant.status === 'ended')) {
@@ -763,8 +831,9 @@ export class Conversations {
   }
 
   cancelLimitResume(cwd: string, id: string): void {
-    clearLimitResume(this.requireRoom(cwd, id));
-    this.publish(cwd);
+    const room = this.requireRoom(cwd, id);
+    clearLimitResume(room);
+    this.publish(cwd, room);
   }
 
   async continueAfterLimit(cwd: string, id: string): Promise<void> {
@@ -776,8 +845,9 @@ export class Conversations {
   }
 
   answerPermission(cwd: string, id: string, requestId: string, decision: 'allow' | 'deny', letEdit = false): void {
-    answerPermission(cwd, this.openRoom(cwd, id), requestId, decision, letEdit, this.settings);
-    this.publish(cwd);
+    const room = this.openRoom(cwd, id);
+    answerPermission(cwd, room, requestId, decision, letEdit, this.settings);
+    if (room) this.publish(cwd, room);
   }
 
   answerQuestion(
@@ -787,13 +857,15 @@ export class Conversations {
     decision: 'accept' | 'decline',
     content?: unknown,
   ): void {
-    answerQuestion(this.openRoom(cwd, id), requestId, decision, content);
-    this.publish(cwd);
+    const room = this.openRoom(cwd, id);
+    answerQuestion(room, requestId, decision, content);
+    if (room) this.publish(cwd, room);
   }
 
   answerSignIn(cwd: string, id: string, requestId: string, decision: 'accept' | 'decline'): void {
-    answerSignIn(this.openRoom(cwd, id), requestId, decision);
-    this.publish(cwd);
+    const room = this.openRoom(cwd, id);
+    answerSignIn(room, requestId, decision);
+    if (room) this.publish(cwd, room);
   }
 
   async changeModel(cwd: string, id: string, value: string, participantId?: string): Promise<void> {
@@ -809,8 +881,8 @@ export class Conversations {
   }
 
   async stopTurn(cwd: string, id: string, turnId: string, participantId?: string, preserveSequence = false): Promise<void> {
-    const room = this.rooms.get(cwd);
-    if (!room || room.id !== id) return;
+    const room = this.rooms.find(cwd, id);
+    if (!room) return;
     const participant = participantId
       ? room.participants.get(participantId)
       : [...room.participants.values()].find((candidate) => candidate.turnId === turnId);
@@ -827,7 +899,7 @@ export class Conversations {
       room.pendingSequence = null;
       if (!room.queueAfterStopTurnIds.has(turnId) && room.queue.length) room.queuePaused = true;
       this.tryWriteRoomRecord(cwd, room);
-      this.publish(cwd);
+      this.publish(cwd, room);
     }
     if (!participant || participant.status !== 'working' || participant.turnId !== turnId) return;
     const adapter = participant.adapter!;
@@ -844,7 +916,7 @@ export class Conversations {
     room.pendingA2aQueue = room.pendingA2aQueue.filter((delivery) => delivery.toParticipantId !== participant.id);
     stopPermissions(room, participant.id);
     if (pauseBeforeCancel) this.tryWriteRoomRecord(cwd, room);
-    this.publish(cwd);
+    this.publish(cwd, room);
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       await Promise.race([
@@ -853,28 +925,28 @@ export class Conversations {
           timer = setTimeout(() => reject(new Error('The agent did not finish stopping.')), this.cancelTimeout);
         }),
       ]);
-      if (this.rooms.get(cwd) === room && isSameSession() && participant.status === 'stopping') {
+      if (this.rooms.has(cwd, room) && isSameSession() && participant.status === 'stopping') {
         participant.status = 'ready';
       }
     } catch {
-      if (this.rooms.get(cwd) === room && isSameSession()) {
+      if (this.rooms.has(cwd, room) && isSameSession()) {
         try {
           await this.closeParticipant(cwd, participant, adapter);
-          if (this.rooms.get(cwd) === room) {
+          if (this.rooms.has(cwd, room)) {
             appendEntry(room, { kind: 'notice', text: 'The agent did not finish stopping.' }, { authorLabel: participant.alias, participantId: participant.id, authorHarness: participant.agent });
           }
         } catch {
-          if (this.rooms.get(cwd) === room) {
+          if (this.rooms.has(cwd, room)) {
             appendEntry(room, { kind: 'notice', text: 'The app could not confirm that the agent stopped. Check the agent process before starting again.' }, { authorLabel: participant.alias, participantId: participant.id, authorHarness: participant.agent });
           }
         }
-        if (this.rooms.get(cwd) === room && isSameSession()) this.markParticipantEnded(room, participant);
+        if (this.rooms.has(cwd, room) && isSameSession()) this.markParticipantEnded(room, participant);
       } else {
         await Promise.resolve().then(() => adapter.stop()).catch(() => undefined);
       }
     } finally {
       clearTimeout(timer);
-      if (this.rooms.get(cwd) !== room) return;
+      if (!this.rooms.has(cwd, room)) return;
       room.queueAfterStopTurnIds.delete(turnId);
       if (isSameSession()) {
         finishEntries(room, participant.id);
@@ -884,7 +956,7 @@ export class Conversations {
         this.turns.finishStep(cwd, room, preservedSeqId, participant.id, turnId);
       }
       this.tryWriteRoomRecord(cwd, room);
-      this.publish(cwd);
+      this.publish(cwd, room);
       this.queue.advance(cwd, room);
     }
   }
@@ -910,21 +982,17 @@ export class Conversations {
   }
 
   async endWorkspace(cwd: string, forget = false): Promise<void> {
-    const room = this.rooms.get(cwd);
-    if (room) {
+    for (const room of this.rooms.of(cwd)) {
       room.pendingSequence = null;
       for (const participant of room.participants.values()) this.markParticipantEnded(room, participant);
-      this.publish(cwd);
+      this.publish(cwd, room);
       void this.closeRoom(cwd, room).catch(() => undefined);
     }
-    await Promise.all([...this.closing].filter(([, workspace]) => workspace === cwd).map(([close]) => close));
+    await Promise.all([...this.closing].filter(([, closing]) => closing.cwd === cwd).map(([close]) => close));
     if (forget) {
-      const record = this.records.recordPath(cwd);
-      const roomRecord = this.records.roomRecordPath(cwd);
-      if (record) rmSync(record, { force: true });
-      if (roomRecord) rmSync(roomRecord, { force: true });
-      this.rooms.delete(cwd);
-      this.publish(cwd);
+      this.records.forget(cwd);
+      this.rooms.forget(cwd);
+      this.notify(cwd);
     }
   }
 
@@ -935,8 +1003,7 @@ export class Conversations {
       return await operation();
     } finally {
       this.ending.delete(cwd);
-      const room = this.rooms.get(cwd);
-      if (room) this.queue.advance(cwd, room);
+      for (const room of this.rooms.of(cwd)) this.queue.advance(cwd, room);
     }
   }
 
@@ -945,18 +1012,18 @@ export class Conversations {
     const matchesParticipant = !expectedAdapter || participant.adapter === expectedAdapter;
     if (!matchesParticipant) {
       const close = Promise.resolve().then(() => adapterToStop?.stop());
-      this.closing.set(close, cwd);
+      this.closing.set(close, { cwd, session: participant.sessionId && `${participant.agent}:${participant.sessionId}` });
       return close.finally(() => this.closing.delete(close));
     }
     this.tokens.revoke(participant);
-    const room = this.rooms.get(cwd);
-    if (room && room.participants.get(participant.id) === participant && participant.status !== 'ended') {
+    const room = this.rooms.of(cwd).find((each) => each.participants.get(participant.id) === participant);
+    if (room && participant.status !== 'ended') {
       this.markParticipantEnded(room, participant);
-      this.publish(cwd);
+      this.publish(cwd, room);
     }
     if (!participant.close) {
       const close = Promise.resolve().then(() => adapterToStop?.stop());
-      this.closing.set(close, cwd);
+      this.closing.set(close, { cwd, session: participant.sessionId && `${participant.agent}:${participant.sessionId}` });
       participant.close = close.finally(() => this.closing.delete(close));
     }
     return participant.close;
@@ -969,13 +1036,13 @@ export class Conversations {
 
   async dispose(): Promise<void> {
     this.disposed = true;
-    for (const [cwd, room] of this.rooms) {
+    for (const [cwd, room] of this.rooms.all()) {
       if (room.limitResume) dropLimitResume(room, 'the app was closed');
       else if (!isAnswering(room)) continue;
       this.tryWriteRoomRecord(cwd, room);
     }
     await Promise.allSettled([
-      ...[...this.rooms].map(([cwd, room]) => this.closeRoom(cwd, room)),
+      ...this.rooms.all().map(([cwd, room]) => this.closeRoom(cwd, room)),
       ...this.closing.keys(),
     ]);
   }

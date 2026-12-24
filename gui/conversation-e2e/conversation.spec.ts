@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page, type Route } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { boardFile, checkpoint, planFile, step, whatsNew } from '../e2e/planData';
@@ -15,6 +15,7 @@ async function installMocks(page: Page) {
       || pathname === '/api/workspace/beta/conversation'
       || pathname === '/api/workspace/gamma/conversation'
       || pathname === '/api/workspace/picker-draft/conversation'
+      || pathname === '/api/workspace/several/conversation'
       || pathname === '/api/terminals/bootstrap'
       ? request.fallback() : request.fulfill({ status: 403 });
   });
@@ -442,7 +443,7 @@ test('an opened New conversation picker does not reopen on Back after switching 
   await expect(conversation.getByRole('button', { name: 'Start Claude conversation' })).toHaveCount(0);
 });
 
-test('Connections guards Choose an agent while working', async ({ page }) => {
+test('Connections lets the person choose an agent for a new conversation while one is working', async ({ page }) => {
   await startConversation(page);
   await send(page, 'Wait here');
   const conversation = conversationFor(page);
@@ -451,12 +452,97 @@ test('Connections guards Choose an agent while working', async ({ page }) => {
   await page.getByRole('button', { name: 'Menu', exact: true }).click();
   await page.getByRole('button', { name: /^Connections/ }).click();
   const dialog = page.getByRole('dialog', { name: 'Connections' });
-  await expect(dialog.getByRole('button', { name: 'Choose an agent', exact: true })).toBeDisabled();
-  await expect(dialog).toContainText(/Finish or stop/i);
-  await page.keyboard.press('Escape');
+  await dialog.getByRole('button', { name: 'Choose an agent', exact: true }).click();
+  await expect(conversation.getByRole('button', { name: 'Start Codex conversation' })).toBeVisible();
+  await conversation.getByRole('button', { name: 'Back', exact: true }).click();
   // The fake agent is shared by the suite: end the turn so the next test starts with a ready conversation.
   await conversation.getByRole('button', { name: 'Stop', exact: true }).click();
   await expect(conversation.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0);
+});
+
+test('two conversations go on side by side, each with its own unsent text, and the menu says what each waits for', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.addInitScript(() => localStorage.setItem('ctxspace_sidebar_docked_v1', 'true'));
+  await page.goto('/#/workspaces/several/chat');
+  const conversation = conversationFor(page);
+  await conversation.getByRole('button', { name: 'Start Claude conversation' }).click();
+  await expect(modelFor(page)).toHaveText('Opus 5.5');
+  await send(page, 'Wait here');
+  await expect(conversation.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
+  await messageFor(page).fill('For the first one');
+
+  const list = page.getByRole('list', { name: 'Conversations' });
+  const row = (name: string) => list.getByRole('button', { name });
+  await expect(row('Wait here')).toContainText('Running');
+  await page.getByTestId('menu-new-conversation').click();
+  await conversation.getByRole('button', { name: 'Start Codex conversation' }).click();
+  await expect(modelFor(page)).toHaveText('GPT-6.2 Sol');
+  await expect(messageFor(page)).toHaveValue('');
+  await expect(conversation.getByText('For the first one')).toHaveCount(0);
+  await send(page, 'Please ask me');
+  await expect(row('Please ask me')).toContainText('Codex · Question');
+  await messageFor(page).fill('For the second one');
+
+  await row('Wait here').click();
+  await expect(messageFor(page)).toHaveValue('For the first one');
+  await expect(conversation.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
+  await expect(row('Wait here')).toHaveAttribute('aria-current', 'true');
+  await expect(row('Please ask me')).toContainText('Question');
+  if (process.env.CONVERSATION_TEST_SCRATCH) await page.screenshot({ path: join(process.env.CONVERSATION_TEST_SCRATCH, 'two-conversations.png') });
+
+  // The waiting list has the question of the conversation in the background, and opens that one.
+  const waiting = page.getByRole('dialog', { name: 'Waiting for you' });
+  await page.getByRole('button', { name: /^Waiting for you/ }).click();
+  await waiting.getByRole('button', { name: 'Open conversation' }).click();
+  await expect(messageFor(page)).toHaveValue('For the second one');
+  await expect(row('Please ask me')).toHaveAttribute('aria-current', 'true');
+  // It can also be answered there, without leaving the first one.
+  await row('Wait here').click();
+  await expect(messageFor(page)).toHaveValue('For the first one');
+  await page.getByRole('button', { name: /^Waiting for you/ }).click();
+  await waiting.getByRole('button', { name: 'Review & reply' }).click();
+  await waiting.getByRole('button', { name: 'PostgreSQL' }).click();
+  await expect(waiting.getByText('No requests waiting')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(row('Please ask me')).toContainText('Unsent');
+  await expect(messageFor(page)).toHaveValue('For the first one');
+
+  // Choosing an agent for a third one ends when an open conversation is picked instead.
+  await page.getByTestId('menu-new-conversation').click();
+  await expect(conversation.getByRole('button', { name: 'Start Claude conversation' })).toBeVisible();
+  await row('Please ask me').click();
+  await expect(messageFor(page)).toHaveValue('For the second one');
+  await page.reload();
+  await row('Wait here').click();
+  await expect(messageFor(page)).toHaveValue('For the first one');
+
+  // An action that fails after another one is shown says nothing there: it was not about that one.
+  let release!: () => void;
+  let held = new Promise<void>(resolve => { release = resolve; });
+  const failStop = async (route: Route) => {
+    if (route.request().method() !== 'POST' || route.request().postDataJSON().action !== 'stop') return route.fallback();
+    await held;
+    return route.fulfill({ status: 502, json: { error: 'Could not stop.' } });
+  };
+  await page.route('**/api/workspace/several/conversation', failStop);
+  const stop = conversation.getByRole('button', { name: 'Stop', exact: true });
+  await stop.click();
+  await row('Please ask me').click();
+  await expect(messageFor(page)).toHaveValue('For the second one');
+  const failed = page.waitForResponse(response => response.status() === 502);
+  release();
+  await (await failed).finished();
+  // Time to draw what the page made of it.
+  await page.evaluate(() => new Promise(done => { setTimeout(done, 250); }));
+  await expect(conversation.getByText('Could not stop.')).toHaveCount(0);
+  await row('Wait here').click();
+  await expect(messageFor(page)).toHaveValue('For the first one');
+  held = Promise.resolve();
+  await stop.click();
+  await expect(conversation.getByText('Could not stop.')).toBeVisible();
+  await page.unroute('**/api/workspace/several/conversation', failStop);
+  await stop.click();
+  await expect(row('Wait here')).toContainText('Unsent');
 });
 
 test('a stale picker closes and drafts require explicit recovery for the new agent', async ({ page, context }) => {

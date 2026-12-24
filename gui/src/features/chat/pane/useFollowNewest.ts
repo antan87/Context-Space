@@ -13,6 +13,10 @@ export function useFollowNewest(list: RefObject<HTMLElement | null>, snapshot: C
     lastTop.current = box.scrollTop;
   }, []);
 
+  // Another chat opens at its newest line.
+  const id = snapshot?.id;
+  useLayoutEffect(() => { following.current = true; }, [id]);
+
   useLayoutEffect(() => {
     if (active && list.current && following.current) showNewest(list.current);
   }, [list, active, snapshot, showNewest]);

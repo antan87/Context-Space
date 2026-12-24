@@ -6,7 +6,7 @@ import type { ConversationRoom, ParticipantSession, SendMessageOptions } from '.
 import type { ConversationFile } from './conversation-types.js';
 
 export interface ChatHost {
-  /** Whether this is still the chat of its workspace, and not one that was closed or replaced meanwhile. */
+  /** Whether this chat is still open in its workspace, shown or not, and was not closed or replaced meanwhile. */
   isOpen(cwd: string, room: ConversationRoom): boolean;
   /** Whether the workspace is being closed: nothing new may start in it. */
   isEnding(cwd: string): boolean;
@@ -16,8 +16,8 @@ export interface ChatHost {
   save(cwd: string, room: ConversationRoom): void;
   /** Saves the chat, and tells in the chat when that fails. */
   trySave(cwd: string, room: ConversationRoom): void;
-  /** Tells everyone who watches the workspace's chat that it changed. */
-  changed(cwd: string): void;
+  /** Tells everyone who watches this chat that it changed. */
+  changed(cwd: string, room: ConversationRoom): void;
   /** An agent is free again, so whatever waits may go on. */
   goOn(cwd: string, room: ConversationRoom): void;
   /** Sends a message as the person. Throws when the workspace is closing or an agent it is for is not ready. */

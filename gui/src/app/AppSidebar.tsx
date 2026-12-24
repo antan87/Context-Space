@@ -1,12 +1,13 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { useQueries, useQuery } from '@tanstack/react-query';
-import { ArrowLeft, Cable, FileDiff, FolderOpen, GitPullRequest, House, ListChecks, MessageSquare, PanelLeft, Plus, Search, X, Zap } from 'lucide-react';
+import { ArrowLeft, Cable, FileDiff, FolderOpen, GitPullRequest, House, ListChecks, MessageSquare, PanelLeft, Search, X, Zap } from 'lucide-react';
 import { Button, ContextRing, Dialog, DialogClose, DialogPopup, DialogTitle, IconButton, Sheet, SheetClose, SheetPopup, SheetTitle, useMediaQuery } from '../design/index.js';
 import { ContextSpaceIcon } from '../components/icons/ContextSpaceIcon.js';
 import { BRAND_NAME } from '../brand.js';
 import { conversationSummaryQuery, useConversationMenuState } from './useConversationMenuState.js';
 import { AllWork } from './AllWork.js';
+import { ConversationList } from './ConversationList.js';
 import { ALL_WORK_PATH, isAllWorkPath } from './allWorkPath.js';
 import { isActiveReviewEntry, readReviewMarker, retireReviewToken } from '../features/changes/reviewHistory.js';
 import { QuickSwitch } from './QuickSwitch.js';
@@ -202,9 +203,7 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
   useEffect(() => { if (docked) setSheet(false); }, [docked]);
 
   const view = useConversationView(branch && !archived ? conversationPath(branch) : null);
-  // A new conversation replaces the current one, so it waits until the agent is ready or has ended.
-  const conversationBusy = Boolean(view.snapshot && !['ready', 'ended'].includes(view.snapshot.status));
-  const conversation = useConversationMenuState(workspace, view.snapshot && summarizeConversation(view.snapshot));
+  const conversation = view.snapshot && summarizeConversation(view.snapshot);
   const agents = useConversationAgents(conversationPath(branch ?? ''), Boolean(branch && !archived));
   const connected = agents.data?.filter(agent => agent.installed).length;
   const plan = usePlanFile(branch ?? null).data;
@@ -238,7 +237,7 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
   const shortList = ordered.slice(0, 4);
   // Only the open workspace has a live stream, which would occupy one of the browser's few connections for each chat.
   const otherChats = useQueries({ queries: (workspace ? shortList : []).map(entry => conversationSummaryQuery(entry.branchName)) });
-  const waitingHere = workspace && !archived && (conversation.waiting || questionStatus(workspace.branchName, workspace.id).count > 0);
+  const askedHere = Boolean(workspace && !archived && questionStatus(workspace.branchName, workspace.id).count > 0);
 
   function switchBack() {
     if (!previous) return;
@@ -298,12 +297,13 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
     return () => window.removeEventListener('keydown', listener, true);
   }, [allWorkFrom]);
 
-  function openConversation(id: string, fresh = false) {
+  /** `conversationId` is the one to come to. The chat itself asks for it, and says so when that fails. */
+  function openConversation(id: string, fresh = false, conversationId?: string) {
     setSheet(false);
     if (codeOpen && branch === id) closeCodeWindow(id, null);
     setMode(id, 'chat');
     reveal(id);
-    navigate(chatPath(id), { state: { newConversation: fresh ? id : undefined } });
+    navigate(chatPath(id), { state: { newConversation: fresh ? id : undefined, showConversation: conversationId && { workspace: id, id: conversationId } } });
   }
 
   const find = (inOverlay = false) => {
@@ -331,8 +331,11 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
       return entry ? titleOf(entry) : id;
     }} loading={activeIds.length > 0 && (needs.isPending || prompts.isPending)}
       failed={needs.isError || prompts.isError}
-      openChat={(id, cli) => {
-        if (!cli) return openConversation(id);
+      openChat={(id, cli, conversationId) => {
+        if (!cli) {
+          openConversation(id, false, conversationId);
+          return;
+        }
         setSheet(false);
         if (codeOpen && branch === id) closeCodeWindow(id, null);
         setMode(id, 'cli');
@@ -363,19 +366,8 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
           onClick={() => openConversation(workspace.branchName)}>
           <MessageSquare size={15} /> <span>Conversation</span>
         </button>
-        <div className="mb-1 pl-4">
-          {(conversation.title || conversation.status || waitingHere) && <button type="button" className={cn(ROW, 'block')}
-            onClick={() => openConversation(workspace.branchName)}>
-            <span className="block truncate font-medium" title={conversation.title}>{conversation.title || 'Current conversation'}</span>
-            <span className={cn('block', META)}>
-              {conversation.agent && conversation.agent !== conversation.title && <>{conversation.agent}{(conversation.status || waitingHere) && ' · '}</>}
-              <span className={waitingHere ? 'text-warning-foreground' : undefined}>{conversation.status ?? (waitingHere ? 'Question' : undefined)}</span>
-            </span>
-          </button>}
-          <button type="button" className={cn(ROW, 'text-muted-foreground')} data-testid="menu-new-conversation"
-            disabled={conversationBusy}
-            onClick={() => openConversation(workspace.branchName, true)}><Plus size={14} /> New conversation</button>
-        </div>
+        <ConversationList key={workspace.branchName} workspace={workspace} shown={conversation} asked={askedHere}
+          onOpen={id => openConversation(workspace.branchName, false, id)} onNew={() => openConversation(workspace.branchName, true)} />
       </>}
       {link('plan', 'Plan', <ListChecks size={15} />, section !== 'board' && !!progress?.total && `${progress.done} of ${progress.total}`)}
       {link('documents', ARTIFACTS_LABEL, <FolderOpen size={15} />, catalog.data?.items.length || undefined)}
@@ -488,9 +480,8 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
               : <ul className="space-y-2 text-sm">{agents.data.map(agent => <li key={agent.id} className="flex items-center justify-between gap-3">
                 <span>{agent.name}</span><span className={META}>{agent.installed ? 'Connected' : agent.problem || 'Unavailable'}</span>
               </li>)}</ul>}
-          {branch && conversationBusy && <p id="connections-busy" className={META}>Finish or stop the current turn to choose another agent.</p>}
           <div className="flex flex-wrap gap-2">
-            {branch && <Button size="sm" variant="outline" disabled={conversationBusy} aria-describedby={conversationBusy ? 'connections-busy' : undefined}
+            {branch && <Button size="sm" variant="outline"
               onClick={() => { setConnections(false); openConversation(branch, true); }}>Choose an agent</Button>}
             <Button size="sm" variant="ghost" render={<Link to="/settings" />}>Settings</Button>
             <DialogClose render={<Button size="sm" variant="ghost" />} className="sr-only">Close connections</DialogClose>
