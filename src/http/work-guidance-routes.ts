@@ -334,7 +334,7 @@ export function registerWorkGuidanceRoutes(app: Hono, resolveWorkspace: (id: str
     return { ...(await getWorkContext(root)), ...(await refreshPlanningContext(root)) };
   }));
   app.post('/api/workspace/:id/work/documents', bounded, handle(async (root, c) => {
-    const { revision, ...input } = await c.req.json();
+    const { revision, ...input } = await c.req.json<Record<string, unknown>>();
     let authorWarning: string | undefined;
     await addWorkDocument(root, z.number().int().nonnegative().parse(revision), input, {
       actor: 'user',
@@ -347,7 +347,7 @@ export function registerWorkGuidanceRoutes(app: Hono, resolveWorkspace: (id: str
     };
   }));
   app.patch('/api/workspace/:id/work/documents/:documentId', bounded, handle(async (root, c) => {
-    const { revision, ...input } = await c.req.json();
+    const { revision, ...input } = await c.req.json<Record<string, unknown>>();
     await updateWorkDocument(root, z.string().uuid().parse(c.req.param('documentId')), z.number().int().nonnegative().parse(revision), input);
     return { ...(await getWorkContext(root)), ...(await refreshPlanningContext(root)) };
   }));

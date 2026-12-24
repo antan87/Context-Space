@@ -5,13 +5,14 @@
  */
 
 import { Hono } from 'hono';
-import { serve } from '@hono/node-server';
+import { serve, upgradeWebSocket } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
-import { createNodeWebSocket } from '@hono/node-ws';
 import type * as http from 'node:http';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { WebSocketServer } from 'ws';
 
 import { AccountUsageReader } from './agent/account-usage.js';
 import { Conversations } from './agent/conversations.js';
@@ -75,7 +76,6 @@ const guiPath = path.join(__dirname, 'gui');
 
 export const app = new Hono();
 
-const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app });
 // The chat reminds the agent of the plan's open questions, so an answer given in the chat closes them.
 const conversations = new Conversations(undefined, undefined, () => path.join(getConfigDir(), 'conversations'),
   // Only a plan in the workspace database takes the answer op; a workspace still on PLAN.md is not reminded.
@@ -176,7 +176,7 @@ export function startServer(
   opts: { strictPort?: boolean } = {},
 ): Promise<{ port: number; server: http.Server }> {
   return new Promise((resolve, reject) => {
-    const server = serve({ fetch: app.fetch, port, hostname: '127.0.0.1' }, (info) => {
+    const server = serve({ fetch: app.fetch, port, hostname: '127.0.0.1', websocket: { server: new WebSocketServer({ noServer: true }) } }, (info) => {
       conversations.setRoomBrokerUrl(`http://127.0.0.1:${info.port}/api/internal/conversation-room`);
       // The dashboard server doubles as the host for recurring workspace
       // jobs (nexusflow schedule ...); jobs are re-read from disk each tick.
@@ -184,7 +184,6 @@ export function startServer(
       resolve({ port: info.port, server });
     }) as http.Server;
 
-    injectWebSocket(server);
     const stopSessions = () => {
       terminalManager.dispose();
       void Promise.allSettled([conversations.dispose(), drainDbWrites()]).then(() => process.exit(0));
