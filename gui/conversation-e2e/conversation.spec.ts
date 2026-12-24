@@ -883,7 +883,7 @@ test('while the agent works, the status line explains queuing and Enter queues t
   // The agent's sign moves and a clock counts the turn; the sentence stays for screen readers.
   await expect(workingStatus).toHaveText(/^Read the draft storeClaude is working\d+s\. Write your next message now: Queue sends it after this turn\. Press Stop to interrupt\.$/);
   // The logo turns inside its tile; the tile itself stays still.
-  const sign = workingStatus.locator('.agent-working-sign[data-agent="claude"] svg');
+  const sign = workingStatus.locator('.agent-working-sign[data-motion="turn"] svg');
   await expect(sign).toHaveCSS('animation-name', 'agent-turn');
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect(sign).toHaveCSS('animation-name', 'none');

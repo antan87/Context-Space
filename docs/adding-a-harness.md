@@ -2,12 +2,12 @@
 
 A harness is an AI coding tool the app can start, resume, offer for a workspace, and read skills from
 (Claude Code, Codex, Antigravity, Copilot, Cursor, Pi). Everything the app needs to know about one is a
-single entry in `HARNESSES` in `src/harnesses/registry.ts`, under an id listed as `HarnessId` in `src/types.ts`. The terminal targets, detection,
+single entry in `HARNESSES` in `src/harnesses/registry.ts`, under an id listed in `src/shared/harness-ids.ts`. The terminal targets, detection,
 skill folders, instruction files, the config enum and `GET /api/harnesses` all derive from it.
 
 ## 1. The registry entry (required)
 
-Add a new id to `HarnessId` in `src/types.ts` (lowercase, it is also the value stored in `defaultAssistant` and in
+Add a new id to `HARNESS_IDS` in `src/shared/harness-ids.ts` (lowercase, it is also the value stored in `defaultAssistant` and in
 workspaces), and one entry under it. An id without an entry, or the reverse, is a compile error.
 The object must satisfy `HarnessDefinition`, so a missing field is a compile error.
 
@@ -29,7 +29,7 @@ The object must satisfy `HarnessDefinition`, so a missing field is a compile err
 | `mcp` | `true` if `core/app/agent-mcp.ts` registers the ContextSpace MCP server with the tool (step 3). |
 | `defaultForNewWorkspaces` | `true` to include the tool in workspaces the MCP create tool makes without an explicit choice. |
 
-The registry order is the order tools are listed, and the order that decides which "Built into" copy is shown
+The order of `HARNESS_IDS` (keep the registry entries in the same order) is the order tools are listed, and the order that decides which "Built into" copy is shown
 when two tools ship a skill with the same id.
 
 What this alone gives you:
@@ -65,14 +65,15 @@ Write the generator in `src/generators/<id>.ts` and add it to `GENERATORS` in `s
 typed from the registry, so an instruction file without a generator, or the reverse, does not compile. The file it
 writes is the `outputFile` you declared. Tools that read `AGENTS.md` need nothing.
 
-## 5. Icon (optional)
+## 5. How it looks in the app (required)
 
-Add the logo to `gui/src/components/icons/HarnessIcon.tsx`; without one the tool gets the generic terminal icon.
-In the chat the logo stands on a tile (`gui/src/features/chat/AgentSign.tsx`), which is plain unless you give it a colour. Do that for
-a tool with a one-colour logo, so that two tools never look alike: add its id to `LOOKS` in `gui/src/features/chat/agentLook.ts`,
-and the `--agent-<id>` and `--agent-<id>-mark` colours it uses to `gui/src/design/tokens.css` (light, dark, and as `--color-agent-*`).
-A short display name goes in `gui/src/components/icons/harnessNames.ts`; without one the GUI uses the registry
-name (minus a trailing "(binary)") wherever the component has the `/api/harnesses` data.
+Add one entry to `HARNESS_LOOK` in `gui/src/harnesses/catalogue.ts`: names, search words, icon, colours, resume command and
+its own app, if any. An id without an entry does not compile, and `catalogue.test.ts` fails when an entry disagrees with
+the registry. Screens ask the catalogue; they never compare against an agent's id.
+
+In the chat the logo stands on a tile, plain with `...PLAIN_SIGN`. Give a tool with a one-colour logo its own `sign` and
+`stripe`, so that two tools never look alike, and add the `--agent-<id>` and `--agent-<id>-mark` colours they use to
+`gui/src/design/tokens.css` (light, dark, and as `--color-agent-*`).
 
 ## 6. Tests
 
@@ -96,4 +97,4 @@ These still name harnesses directly. Check them when the new tool should appear 
 - `src/core/sessions/session-finder.ts`: the legacy session readers and how a session's tool is told apart.
 - `src/analyzers/detect-existing.ts`: existing instruction files found in a repo.
 - `src/harnesses/workspace-launch.ts`, `src/http/update-routes.ts` (update commands), `src/http/session-routes.ts` (desktop transfer checks), `src/core/app/update-check.ts`, `src/core/app/perf-counters.ts`, `src/agent/`: desktop apps, updates, usage accounting and the in-app agent providers.
-- GUI: per-tool pickers and labels in `SessionHistory.tsx`, `TranscriptDialog.tsx`, `SettingsPage.tsx`, `WorkspaceLauncher.tsx`, `WorkspaceWorkroomTab.tsx`, `progressView.ts`, `ExternalDiffLauncher.ts`, and the `AIAssistant` union in `gui/src/types.ts`.
+- GUI: `WorkspaceLauncher.tsx` and `ExternalDiffLauncher.ts` name desktop apps and editors, some of which share a harness's name.

@@ -18,3 +18,8 @@ export function AntigravityIcon({ className, size, alt = 'Google Antigravity', .
     />
   );
 }
+
+/** The Antigravity logo as a decorative mark beside its name, like the other harness icons. */
+export function AntigravityMark({ className }: { className?: string }) {
+  return <AntigravityIcon className={className} alt="" aria-hidden="true" />;
+}

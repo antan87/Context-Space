@@ -1,9 +1,9 @@
 import { Label, Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from '../../design/index.js';
+import { HARNESSES_IN_ORDER } from '../../harnesses/catalogue.js';
 import type { AIAssistant, ContextSpaceConfig, DetectedEditor } from '../../types.js';
 
 const assistants = new Map<AIAssistant | '', string>([
-  ['', 'None (Prompt me)'], ['claude', 'Claude Code'], ['antigravity', 'Antigravity'],
-  ['codex', 'Codex'], ['copilot', 'GitHub Copilot'], ['cursor', 'Cursor'], ['pi', 'Pi'],
+  ['', 'None (Prompt me)'], ...HARNESSES_IN_ORDER.map(({ id, product }) => [id, product] as const),
 ]);
 
 export function DefaultFields({ config, setConfig, editors, compact = false }: {
