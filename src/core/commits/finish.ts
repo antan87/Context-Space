@@ -17,6 +17,7 @@ import { createHash } from 'node:crypto';
 
 import { getWorkspaceStatusReport, type RepoStatusReport, type WorkspaceStatusReport } from './status.js';
 import { commitWorkspace } from './commit.js';
+import { redactRemoteUrl } from './workspace-git.js';
 import { fetchDefaultBranch } from './merge-detection.js';
 import { referenceRepoMessage } from '../workspace/edit-policy.js';
 import {
@@ -72,7 +73,7 @@ function needsPush(repo: RepoStatusReport, committed: boolean): boolean {
 async function lookAt(repo: RepoStatusReport) {
   const baseRead = !repo.remoteUrl || await fetchDefaultBranch(repo.path, repo.defaultBranch) === null;
   const [snapshot, base, destinations] = await Promise.all([
-    captureRepositorySnapshot(repo.path),
+    captureRepositorySnapshot(repo.path, { asCommitted: true }),
     compareWithBase(repo.path, repo.defaultBranch, repo.changedFiles.map((file) => file.path)),
     pushDestinations(repo.path),
   ]);
@@ -92,9 +93,9 @@ function seenIn(reviewed: string): { headSha: string; contentTree: string } {
  * asked. When all have it, pushing again sends nothing and lets this side know.
  */
 async function pushAndCheck(repo: RepoStatusReport, commit?: string): Promise<Pick<RepoFinishReport, 'pushed' | 'error' | 'pushUnknown'>> {
+  const wanted = commit ?? await headCommit(repo.path);
   const result = await pushRepo(repo.path, repo.expectedBranch, commit);
   if (result.success) return { pushed: true };
-  const wanted = commit ?? await headCommit(repo.path);
   const addresses = await pushDestinations(repo.path) ?? ['origin'];
   const there = await Promise.all(addresses.map(async (address) => {
     const head = await remoteBranchHead(repo.path, repo.expectedBranch, address).catch(() => undefined);
@@ -110,11 +111,28 @@ async function pushAndCheck(repo: RepoStatusReport, commit?: string): Promise<Pi
   return { pushed: true };
 }
 
+/**
+ * Why no pull request can be opened for a branch this run did not push, or null when it can. GitHub opens it for whatever the
+ * branch holds there by now, which may be more than what is here.
+ */
+async function prBlocked(repo: RepoStatusReport, headSha: string | null | undefined): Promise<string | null> {
+  try {
+    return headSha && await remoteBranchHead(repo.path, repo.expectedBranch) === headSha ? null
+      : 'the branch at the remote is not on the commit you have here. Bring them together, then finish again';
+  } catch {
+    return 'the remote gives no answer about the branch';
+  }
+}
+
 /** Finds the branch's pull request, or opens one. After a failure it looks again: only the answer may have been lost. */
-async function openPr(repo: RepoStatusReport, headSha: string | null | undefined, title: string, body: string): Promise<Pick<RepoFinishReport, 'prUrl' | 'prError'>> {
+async function openPr(
+  repo: RepoStatusReport, headSha: string | null | undefined, pushed: boolean, title: string, body: string,
+): Promise<Pick<RepoFinishReport, 'prUrl' | 'prError'>> {
   const known = await findPrWithGh(repo.path, repo.expectedBranch, repo.defaultBranch, headSha);
   if (known?.url) return { prUrl: known.url };
   if (known?.error) return { prError: known.error };
+  const blocked = pushed ? null : await prBlocked(repo, headSha);
+  if (blocked) return { prError: blocked };
   const made = await createPrWithGh(repo.path, { base: repo.defaultBranch, head: repo.expectedBranch, title, body });
   if (made.url) return { prUrl: made.url };
   const after = await findPrWithGh(repo.path, repo.expectedBranch, repo.defaultBranch, headSha);
@@ -182,7 +200,7 @@ export async function finishWorkspace(
       committed: false,
       pushed: false,
       branch: repo.expectedBranch,
-      remoteUrl: repo.remoteUrl,
+      remoteUrl: repo.remoteUrl && redactRemoteUrl(repo.remoteUrl),
     });
   }
 
@@ -222,7 +240,7 @@ export async function finishWorkspace(
 
   // ── Dry run: preview every effect, change nothing ────────────────────────
   if (options.dryRun) {
-    const canOpenPrs = await ghIsReady(options.createPrs);
+    const canOpenPrs = !options.skipPush && await ghIsReady(options.createPrs);
     await Promise.all(actionable.map(async (repo) => {
       const rep = reports.get(repo.name)!;
       rep.wouldCommit = repo.dirty && Boolean(options.message?.trim());
@@ -236,15 +254,19 @@ export async function finishWorkspace(
       try {
         const { headSha, base: target, baseRead, destinations, reviewed } = await lookAt(repo);
         Object.assign(rep, { headSha, reviewed, baseBranch: repo.defaultBranch, changedFiles: repo.changedFiles.length });
-        if (destinations) rep.remoteUrl = destinations[0]!;
-        if (destinations && destinations.length > 1) rep.pushUrls = destinations;
+        if (destinations) rep.remoteUrl = redactRemoteUrl(destinations[0]!);
+        if (destinations && destinations.length > 1) rep.pushUrls = destinations.map(redactRemoteUrl);
         if (!baseRead) rep.baseUnread = true;
         if (target?.behind) rep.baseMoved = { commits: target.behind, files: target.files };
         if (canOpenPrs && takesPr(repo) && !rep.error && (rep.wouldPush || isOnRemote(repo)) && (rep.wouldCommit || target?.ahead !== 0)) {
           const known = await findPrWithGh(repo.path, repo.expectedBranch, repo.defaultBranch, rep.wouldCommit ? null : headSha);
           if (known.url) rep.prUrl = known.url;
           else if (known.error) rep.prError = known.error;
-          else rep.wouldOpenPr = true;
+          else {
+            const blocked = rep.wouldPush ? null : await prBlocked(repo, headSha);
+            if (blocked) rep.prError = blocked;
+            else rep.wouldOpenPr = true;
+          }
         }
       } catch (error) {
         rep.error ??= `its state cannot be read: ${error instanceof Error ? error.message : String(error)}`;
@@ -347,7 +369,8 @@ export async function finishWorkspace(
   }
 
   // ── PR links ────────────────────────────────────────────────────────────
-  const ghUsed = await ghIsReady(options.createPrs);
+  // Without a push there is nothing new to open one for.
+  const ghUsed = !options.skipPush && await ghIsReady(options.createPrs);
 
   for (const repo of actionable) {
     const rep = reports.get(repo.name)!;
@@ -363,7 +386,7 @@ export async function finishWorkspace(
     if (!ghUsed || rep.skipped || !(rep.pushed || (!rep.committed && isOnRemote(repo)))) continue;
     const target = await compareWithBase(repo.path, repo.defaultBranch);
     if (target?.ahead === 0) continue;
-    Object.assign(rep, await openPr(repo, target?.headSha, options.prTitle?.trim() || repo.expectedBranch, options.prBody ?? ''));
+    Object.assign(rep, await openPr(repo, target?.headSha, rep.pushed, options.prTitle?.trim() || repo.expectedBranch, options.prBody ?? ''));
     await persist('running');
   }
 
