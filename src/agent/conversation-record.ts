@@ -430,9 +430,10 @@ export class ConversationRecords {
     const record = this.recordPath(cwd);
     if (!record) return;
     this.settled.delete(cwd);
-    rmSync(record, { force: true });
-    rmSync(this.roomRecordPath(cwd)!, { force: true });
+    // The pointer last: when this is cut short, what is left is still known to belong here.
     rmSync(this.otherRoomsDir(cwd), { recursive: true, force: true });
+    rmSync(this.roomRecordPath(cwd)!, { force: true });
+    rmSync(record, { force: true });
   }
 
   hydrateRoomFromRecord(cwd: string, roomId: string): ConversationRoom | null {

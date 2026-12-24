@@ -8,7 +8,7 @@ import { containedTerminalCwd, dashboardSessionAccess, hasDashboardSession, trus
 import { ConversationError, Conversations, ModelChangeError, type ConversationResume } from '../agent/conversations.js';
 import { ConversationFileError, readConversationFile, saveConversationFile } from '../agent/conversation-files.js';
 import { applyChanges, CHAT_CHANGES, changesBetween } from '../agent/conversation-changes.js';
-import { MAX_CHAT_FILES, MAX_CHAT_FILE_BYTES, type ConversationFile, type ConversationSnapshot } from '../agent/conversation-types.js';
+import { isUnusedConversation, MAX_CHAT_FILES, MAX_CHAT_FILE_BYTES, type ConversationFile, type ConversationSnapshot } from '../agent/conversation-types.js';
 import { isConversationAgent, type ConversationAgent } from '../agent/acp/catalogue.js';
 import { cacheChatAgents } from '../agent/acp/installation.js';
 import { isValidSessionId } from '../harnesses/session.js';
@@ -222,10 +222,10 @@ export function registerConversationRoutes(
           assertWorkspaceActive(await loadWorkspaceManifest(cwd), 'start assistant sessions');
           resume = { sessionId, cwd: found.cwd };
         }
+        // Read right before the start: another window may just have written in the one before, and then it is kept.
+        const before = conversations.get(cwd);
         const id = conversations.start(cwd, body.agent, body.id, resume);
-        // Whether the new one took the place of the one before is decided here: another window may just have written in it.
-        const replaced = typeof body.id === 'string' && !conversations.get(cwd, body.id);
-        return c.json({ id, ...(replaced ? { replacedId: body.id } : {}) }, 202);
+        return c.json({ id, ...(before && isUnusedConversation(before) ? { replacedId: before.id } : {}) }, 202);
       }
       if (typeof body?.id !== 'string') return c.json({ error: 'Choose a conversation.' }, 400);
       if (body.action === 'show') {

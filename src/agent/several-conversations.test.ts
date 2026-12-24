@@ -336,6 +336,20 @@ describe('several conversations in one workspace', () => {
     expect(status(second)).toBe('ready');
   });
 
+  it('waits for an agent to be closed before another conversation gets its session', async () => {
+    const first = await talk('Keep the draft');
+    agents[0]!.adapter.emit('session', 'session-1');
+    await finished(first, agents[0]!);
+    let closed!: () => void;
+    vi.mocked(agents[0]!.adapter.stop).mockImplementation(() => new Promise<void>((resolve) => { closed = resolve; }));
+    for (const text of ['Two', 'Three', 'Four']) await finished(await talk(text), agents.at(-1)!);
+    expect(status(first)).toBe('ended');
+    const resume = () => conversations.start(cwd, 'claude', shown()!, { sessionId: 'session-1', cwd });
+    expect(resume).toThrow(/still closing/);
+    closed();
+    await vi.waitFor(resume);
+  });
+
   it('does not open one session of an agent in two conversations', async () => {
     const first = await talk('Keep the draft');
     agents[0]!.adapter.emit('session', 'session-1');

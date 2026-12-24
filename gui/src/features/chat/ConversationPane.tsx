@@ -314,7 +314,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
               draft.moveTo(result.id, { agentId: agent.id, recipient: agent.name },
                 snapshot && picker.bringDraft ? snapshot.id : typeof result.replacedId === 'string' ? result.replacedId : undefined);
             }
-            picker.close();
+            picker.closeFor(picker.previousId);
             follow();
           })}
           onCheckAgain={() => {

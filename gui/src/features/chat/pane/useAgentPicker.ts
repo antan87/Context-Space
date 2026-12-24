@@ -43,6 +43,8 @@ export function useAgentPicker({ workspaceId, active, known, open, snapshot }: {
     bringDraft: asked?.bringDraft ?? false,
     ask: (bringDraft: boolean) => { if (id) setAsked({ previous: id, bringDraft }); },
     close: () => setAsked(undefined),
+    /** Only when it is still open for this chat: the person may have asked for another one meanwhile. */
+    closeFor: (previous: string | null) => setAsked((now) => now?.previous === previous ? undefined : now),
   };
 }
 

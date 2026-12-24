@@ -6,6 +6,7 @@ import { summarizeConversation } from './conversation-summary.js';
 import type { ConversationListItem, ConversationSummary } from './conversation-summary.js';
 import { readWorkspaceSkillDescriptions } from './conversation-commands.js';
 import { askingModeId } from './conversation-room-relay.js';
+import { CHAT_HARNESSES } from './acp/catalogue.js';
 import { accessRank, agentAccess, isUnusedConversation, waitingPrompts } from './conversation-types.js';
 import type {
   AgentMessageDispatchResult, ConversationLimits, ConversationModel, ConversationSnapshot, RoomAgentRole, RoomAgentTalkMode,
@@ -75,7 +76,8 @@ export class Conversations {
   private readonly listeners = new Map<string, Map<() => void, string | undefined>>();
   /** The last summary read from a saved chat, with the size and time of the files it came from. */
   private readonly savedSummaries = new Map<string, { files: string; summary: ConversationSummary | null }>();
-  private readonly closing = new Map<Promise<void>, string>();
+  /** The agents that are being stopped, with their workspace and session. */
+  private readonly closing = new Map<Promise<void>, { cwd: string; session?: string }>();
   private readonly ending = new Set<string>();
   /** The workspaces that are about to be looked through for idle conversations. */
   private readonly closingIdle = new Set<string>();
@@ -283,6 +285,9 @@ export class Conversations {
   /** Two programs on one session of an agent would write over each other. */
   private assertSessionNotOpen(agent: ConversationAgent, sessionId?: string): void {
     if (!sessionId) return;
+    if ([...this.closing.values()].some(({ session }) => session === `${agent}:${sessionId}`)) {
+      throw new ConversationError(`This ${CHAT_HARNESSES[agent].name} session is still closing in the chat. Try again in a moment.`, 409);
+    }
     for (const [, room] of this.rooms.all()) {
       for (const participant of room.participants.values()) {
         if (participant.status !== 'ended' && participant.agent === agent && participant.sessionId === sessionId) {
@@ -983,7 +988,7 @@ export class Conversations {
       this.publish(cwd, room);
       void this.closeRoom(cwd, room).catch(() => undefined);
     }
-    await Promise.all([...this.closing].filter(([, workspace]) => workspace === cwd).map(([close]) => close));
+    await Promise.all([...this.closing].filter(([, closing]) => closing.cwd === cwd).map(([close]) => close));
     if (forget) {
       this.records.forget(cwd);
       this.rooms.forget(cwd);
@@ -1007,7 +1012,7 @@ export class Conversations {
     const matchesParticipant = !expectedAdapter || participant.adapter === expectedAdapter;
     if (!matchesParticipant) {
       const close = Promise.resolve().then(() => adapterToStop?.stop());
-      this.closing.set(close, cwd);
+      this.closing.set(close, { cwd, session: participant.sessionId && `${participant.agent}:${participant.sessionId}` });
       return close.finally(() => this.closing.delete(close));
     }
     this.tokens.revoke(participant);
@@ -1018,7 +1023,7 @@ export class Conversations {
     }
     if (!participant.close) {
       const close = Promise.resolve().then(() => adapterToStop?.stop());
-      this.closing.set(close, cwd);
+      this.closing.set(close, { cwd, session: participant.sessionId && `${participant.agent}:${participant.sessionId}` });
       participant.close = close.finally(() => this.closing.delete(close));
     }
     return participant.close;
