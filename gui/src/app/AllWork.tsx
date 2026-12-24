@@ -131,7 +131,7 @@ function WorkspaceRow({ workspace, title, selected, to, tab, shortcut, place, te
         </span>
         </TooltipTrigger>
         <TooltipPopup side="right" className="max-w-64 wrap-anywhere">
-          {[branchName, ...repos, shortcut].filter(Boolean).join(' · ')}
+          {[branchName, ...repos, activity, shortcut].filter(Boolean).join(' · ')}
         </TooltipPopup>
       </Tooltip>
       <div className="flex shrink-0 flex-col items-end gap-1 py-2 text-xs">
