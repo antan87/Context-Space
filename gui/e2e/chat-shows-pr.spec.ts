@@ -361,7 +361,7 @@ test.describe('The chat shows the pull request', () => {
     await expect(prCard).toBeVisible();
     await expect(prCard).toContainText('#562');
     await expect(prCard).toContainText('Read an answer as a page');
-    await expect(prCard).toContainText('2 passed');
+    await expect(prCard.getByRole('img', { name: '2 passed', exact: true })).toBeVisible();
     await expect(prCard).toContainText('1 of 2 open');
     // Same Merge now icon with confirm.
     await expect(prCard.getByRole('button', { name: 'Merge #562 into main' })).toBeVisible();
@@ -696,7 +696,7 @@ test.describe('The chat shows the pull request', () => {
     await expect(prCard).toBeVisible();
     await expect(prCard).toContainText('#562');
     await expect(prCard).toContainText('Read an answer as a page');
-    await expect(prCard).toContainText('1 passed');
+    await expect(prCard.getByRole('img', { name: '1 passed', exact: true })).toBeVisible();
     await expect(prCard).toContainText('1 of 1 open');
     await expect(prCard.getByRole('button', { name: 'Merge #562 into main by merge commit' })).toBeVisible();
 

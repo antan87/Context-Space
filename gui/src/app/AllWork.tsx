@@ -26,6 +26,7 @@ import { workspaceSwitchPath, type WorkspacePlace } from '../features/workspace-
 import type { Feature } from '../types.js';
 import { COLOR_THEMES, useTheme } from './ThemeProvider.js';
 import { sortWorkspaces, workspacesForList, type WorkspaceSortOption } from './workspaceList.js';
+import { ChatStatus } from '../features/chat/RunningSign.js';
 import { conversationSummaryQuery, useConversationMenuState } from './useConversationMenuState.js';
 import type { AppSidebarProps } from './AppSidebar.js';
 
@@ -122,7 +123,7 @@ function WorkspaceRow({ workspace, title, selected, to, tab, shortcut, place, te
             <span className="block truncate text-[length:var(--type-ui-size)]" title={summary}>{summary.split(/\r?\n/, 1)[0]}</span>
             <span className="block truncate text-xs text-muted-foreground" title={repoLabel || undefined}>
               {repoLabel || 'No repo selected'}
-              {activity && <> · <span className={waiting ? 'text-warning-foreground' : undefined}>{activity}</span></>}
+              {activity && <> · <span className={waiting ? 'text-warning-foreground' : undefined}><ChatStatus status={activity} /></span></>}
               {showStatus && <> · <span title={question && status}>{status.split(/\r?\n/, 1)[0]}</span></>}
               {changed > 0 && !archivedAt && <> · <span>{changed} {changed === 1 ? 'file' : 'files'} to review</span></>}
             </span>

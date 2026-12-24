@@ -13,8 +13,9 @@ import {
   MessageSquareDot,
   PanelRightOpen,
 } from 'lucide-react';
-import { useContext } from 'react';
+import { useContext, type ReactNode } from 'react';
 import { IconButton } from '../../design/index.js';
+import { cn } from '../../lib/utils.js';
 import { whenText } from '../plan/planView.js';
 import {
   hostLabel, countChecks,
@@ -34,6 +35,11 @@ import { MergeNow } from './PullRequestsView.js';
 import { PullRequestCardsActive } from './pullRequestCardsActive.js';
 
 const fileName = (path: string) => path.split('/').pop() ?? path;
+
+/** How many checks are in one state, as a sign and a number; the words are in the tooltip and for screen readers. */
+function Checks({ words, className, children }: { words: string; className?: string; children: ReactNode }) {
+  return <span role="img" aria-label={words} title={words} className={cn('inline-flex items-center gap-1 tabular-nums', className)}>{children}</span>;
+}
 
 export interface ChatPullRequestCardProps {
   workspaceId: string;
@@ -105,22 +111,19 @@ export function ChatPullRequestCard({
           ) : (
             <>
               {counts.failed > 0 && (
-                <span className="inline-flex items-center gap-1 text-destructive">
-                  <CircleX className="size-3.5 shrink-0" aria-hidden="true" />
-                  {counts.failed} failed
-                </span>
+                <Checks words={`${counts.failed} failed`} className="text-destructive">
+                  <CircleX className="size-3.5 shrink-0" aria-hidden="true" />{counts.failed}
+                </Checks>
               )}
               {counts.running > 0 && (
-                <span className="inline-flex items-center gap-1">
-                  <CircleDashed className="size-3.5 shrink-0" aria-hidden="true" />
-                  {counts.running} running
-                </span>
+                <Checks words={`${counts.running} running`}>
+                  <CircleDashed className="size-3.5 shrink-0" aria-hidden="true" />{counts.running}
+                </Checks>
               )}
               {counts.passed > 0 && (
-                <span className="inline-flex items-center gap-1 text-success-foreground">
-                  <CircleCheck className="size-3.5 shrink-0" aria-hidden="true" />
-                  {counts.passed} passed
-                </span>
+                <Checks words={`${counts.passed} passed`} className="text-success-foreground">
+                  <CircleCheck className="size-3.5 shrink-0" aria-hidden="true" />{counts.passed}
+                </Checks>
               )}
               {threads > 0 && (
                 open > 0 ? (

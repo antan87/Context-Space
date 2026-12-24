@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
 import { conversationListQuery } from '../features/chat/conversationList.js';
+import { ChatStatus } from '../features/chat/RunningSign.js';
 import { workspaceDraftKeys } from '../lib/draftStorage.js';
 import { cn } from '../lib/utils.js';
 import { conversationStatus, useUnsentDrafts } from './useConversationMenuState.js';
@@ -40,7 +41,7 @@ export function ConversationList({ workspace, shown, asked, onOpen, onNew }: {
             <span className="block truncate font-medium" title={title}>{title}</span>
             <span className="block text-xs text-muted-foreground">
               {agent !== title && <>{agent}{state && ' · '}</>}
-              <span className={waiting || (current && asked) ? 'text-warning-foreground' : undefined}>{state}</span>
+              <span className={waiting || (current && asked) ? 'text-warning-foreground' : undefined}><ChatStatus status={state} /></span>
             </span>
           </button>
         </li>;
