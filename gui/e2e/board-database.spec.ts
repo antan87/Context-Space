@@ -119,10 +119,10 @@ const pageForwards = new WeakMap<Page, {
 }>();
 
 /** The page talks to the mocked API, except for this workspace's plan, board and news, which go to the real server. */
-async function forward(page: Page, id: string) {
+async function forward(page: Page, id: string, parts = 'plan|board|news|recent-commits') {
   const state = pageForwards.get(page) ?? { closing: false, inFlight: new Set<Promise<void>>() };
   pageForwards.set(page, state);
-  await page.route(new RegExp(`/api/workspace/${id}/(plan|board|news|recent-commits)(/|\\?|$)`), async (route) => {
+  await page.route(new RegExp(`/api/workspace/${id}/(${parts})(/|\\?|$)`), async (route) => {
     const pending = (async () => {
       try {
         const ready = state.backendReady ? await state.backendReady : true;
@@ -1571,4 +1571,42 @@ test.describe('the Board on a workspace moved to its database (real backend)', (
     const after = (await api(id, 'board')).cards.find((c: any) => c.id === note.id);
     expect(after).toMatchObject({ body: 'Draft hitting conflict', rev: 3, updatedBy: 'user' });
   });
+});
+
+test('the roads: an agent leaves the plan, the user puts it back, and from then on is asked first', async ({ page }) => {
+  const { id, root } = movedWorkspace();
+  const steps = async () => (await api(id, 'plan')).checkpoints.flatMap((cp: any) => cp.steps).map((step: any) => step.text);
+  const queue = 'Background job queue for large exports';
+  const drop = async (why: string) => {
+    const step = (await api(id, 'plan')).checkpoints.flatMap((cp: any) => cp.steps).find((one: any) => one.text === queue);
+    return { op: 'remove', id: step.key, rev: step.rev, why };
+  };
+  aiApplies(root, [await drop('The export is fast enough without it.')]);
+  expect(await steps()).not.toContain(queue);
+
+  // The other tests of this file are about the cards, so only this one lets the roads through
+  await openBoard(page, id, root);
+  await forward(page, id, 'roads');
+  await page.reload();
+  const roads = page.getByTestId('roads');
+  const headline = roads.getByRole('heading', { level: 2 });
+  await expect(headline).toContainText('1 surprise');
+  await expect(roads).toContainText('The export is fast enough without it.');
+  await roads.getByRole('switch', { name: 'Ask me before steps are dropped' }).click();
+  await expect(roads.getByRole('switch', { name: 'Ask me before steps are dropped' })).toBeChecked();
+  await roads.getByRole('button', { name: 'Put it back' }).click();
+  await expect(headline).toHaveText('Nothing new finished');
+  expect(await steps()).toContain(queue);
+
+  // The same change again: the app keeps it as a question, and the plan stays as it is
+  const again = await drop('Really not needed.');
+  expect(() => aiApplies(root, [again])).toThrow(/ask_first/);
+  expect(await steps()).toContain(queue);
+  await page.reload();
+  await expect(headline).toContainText('1 question for you');
+  await expect(roads).toContainText('Really not needed.');
+  await roads.getByRole('button', { name: 'Yes, drop it' }).click();
+  await expect(headline).not.toContainText('question');
+  await expect.poll(steps).not.toContain(queue);
+  await expect(headline).not.toContainText('1 surprise');
 });

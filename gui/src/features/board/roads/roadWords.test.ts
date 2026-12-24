@@ -11,6 +11,7 @@ const roads = (goals: RoadGoal[], surprises: RoadSurprise[] = []): RoadsView => 
 describe('the words of the roads', () => {
   it('leads with what is finished and what left the plan, the big ones first', () => {
     expect(headline(roads([goal()]))).toBe('Nothing finished yet');
+    expect(headline(roads([goal({ finishedBefore: 2 })]))).toBe('Nothing new finished');
     expect(headline({ ...roads([]), quiet: { open: 0, done: 7 } })).toBe('All 7 goals are finished');
     expect(headline({ ...roads([]), quiet: { open: 2, done: 7 } })).toBe('Nothing new');
     expect(headline(roads([goal({ finished: [step('plan')] })]))).toBe('1 step finished, no surprises');

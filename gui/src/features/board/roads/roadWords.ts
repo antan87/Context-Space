@@ -40,7 +40,8 @@ export function headline(roads: RoadsView): string {
   const small = smallOf(roads.surprises).length;
   const left = big ? `${plural(big, 'surprise', 'surprises')}` : small ? `${plural(small, 'small surprise', 'small surprises')}` : 'no surprises';
   if (asked) return [asked, finished && `${plural(finished, 'step', 'steps')} finished`, (finished || big || small) && left].filter(Boolean).join(', ');
-  if (!finished) return big || small ? `${left[0]!.toUpperCase()}${left.slice(1)}` : 'Nothing finished yet';
+  if (!finished && (big || small)) return `${left[0]!.toUpperCase()}${left.slice(1)}`;
+  if (!finished) return roads.quiet.done || roads.goals.some((g) => g.finishedBefore) ? 'Nothing new finished' : 'Nothing finished yet';
   return `${plural(finished, 'step', 'steps')} finished, ${left}`;
 }
 
