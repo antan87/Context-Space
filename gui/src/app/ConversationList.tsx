@@ -1,13 +1,12 @@
-import { useState, useSyncExternalStore } from 'react';
+import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
-import { conversationDraftState, hasDraft, subscribeToDrafts } from '../features/chat/conversationDrafts.js';
 import { postConversationAction } from '../features/chat/conversationAction.js';
 import { conversationListQuery } from '../features/chat/conversationList.js';
 import { conversationPath } from '../features/chat/useConversationView.js';
 import { workspaceDraftKeys } from '../lib/draftStorage.js';
 import { cn } from '../lib/utils.js';
-import { conversationStatus, EMPTY_DRAFTS } from './useConversationMenuState.js';
+import { conversationStatus, useUnsentDrafts } from './useConversationMenuState.js';
 import { waitingKey } from './waitingWork.js';
 import { listedConversations, shortConversationList } from './conversationRows.js';
 import type { ConversationSummary } from '../../../src/agent/conversation-summary.js';
@@ -28,12 +27,11 @@ export function ConversationList({ workspace, shown, asked, onOpen, onNew }: {
   const client = useQueryClient();
   const branch = workspace.branchName;
   const list = useQuery(conversationListQuery(branch));
-  const draftKey = workspaceDraftKeys(workspace).current;
-  const { drafts } = useSyncExternalStore(subscribeToDrafts, () => conversationDraftState(draftKey), () => EMPTY_DRAFTS);
+  const unsent = useUnsentDrafts(workspaceDraftKeys(workspace).current).split('\n');
   const [all, setAll] = useState(false);
   const [error, setError] = useState('');
   const rows = listedConversations(list.data ?? [], shown)
-    .map((item) => ({ ...item, ...conversationStatus(item, hasDraft(drafts[item.id])) }));
+    .map((item) => ({ ...item, ...conversationStatus(item, unsent.includes(item.id)) }));
   const visible = all ? rows : shortConversationList(rows, shown?.id);
 
   function open(id: string) {
@@ -74,7 +72,7 @@ export function ConversationList({ workspace, shown, asked, onOpen, onNew }: {
       aria-expanded={all} onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${rows.length}`}</button>}
     {error && <p role="alert" className="px-2 py-1 text-xs text-destructive">{error}</p>}
     <button type="button" className={cn(ROW, 'text-muted-foreground')} data-testid="menu-new-conversation" onClick={onNew}>
-      <Plus size={14} /> New conversation{hasDraft(drafts.unassigned) && <span className="ml-auto text-xs">Unsent</span>}
+      <Plus size={14} /> New conversation{unsent.includes('unassigned') && <span className="ml-auto text-xs">Unsent</span>}
     </button>
   </div>;
 }

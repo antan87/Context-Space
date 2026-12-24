@@ -9,8 +9,10 @@ export const conversationListQuery = (branchName: string) => ({
   queryKey: ['workspace-conversations', branchName],
   queryFn: async ({ signal }: { signal: AbortSignal }): Promise<ConversationListItem[]> => {
     const response = await dashboardSessionFetch(`${conversationPath(branchName)}/list`, { signal });
-    if (!response.ok) throw new Error('Conversations unavailable.');
-    return response.json();
+    const list: unknown = response.ok ? await response.json() : null;
+    // The left menu draws this on every page, so an answer that is no list must not take the page down.
+    if (!Array.isArray(list)) throw new Error('Conversations unavailable.');
+    return list;
   },
   refetchInterval: 5_000,
   retry: false,

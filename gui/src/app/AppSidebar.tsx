@@ -261,14 +261,18 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
 
   const onShortcut = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || event.repeat || event.isComposing || event.ctrlKey || event.metaKey) return;
-    const modal = document.querySelector(OPEN_MODAL);
-    if (event.altKey && !event.shiftKey && event.key.toLowerCase() === 'j' && previous && (!modal || sheet && modal.matches('[data-slot="sheet-popup"]'))) {
+    // Asked only for a shortcut: it searches the whole page, and every letter that is typed comes by here.
+    const isCovered = () => {
+      const modal = document.querySelector(OPEN_MODAL);
+      return modal !== null && !(sheet && modal.matches('[data-slot="sheet-popup"]'));
+    };
+    if (event.altKey && !event.shiftKey && event.key.toLowerCase() === 'j' && previous && !isCovered()) {
       event.preventDefault();
       switchBack();
     }
     if (!event.altKey && !isTypingTarget(event.target) && (event.key.toLowerCase() === 'z' || event.key === '[')) {
       if (event.key === '[' && (document.querySelector('[data-board-reader]') || isCodeWindowOpen())) return;
-      if (modal && !(sheet && modal.matches('[data-slot="sheet-popup"]'))) return;
+      if (isCovered()) return;
       event.preventDefault();
       toggleMenu();
     }

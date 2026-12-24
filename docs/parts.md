@@ -99,6 +99,19 @@ The chat's screen is `gui/src/features/chat/ConversationPane.tsx`. It only bring
 | `useTurnSteps.ts` `useTurnClock.ts` `WorkingLines.tsx` | What each agent is doing now, and for how long |
 | `MessageForm.tsx` and the files it uses | Everything below the messages: recipients, settings, the message box and the queue |
 
+A workspace's screen is `gui/src/pages/WorkspacesPage.tsx`, which picks the workspace and the section. These files do the rest:
+
+| File in `gui/src/pages/workspace` | What it does |
+|---|---|
+| `WorkspaceView.tsx` | One workspace: its header, the chat, and the open part beside it |
+| `arrangePanes.ts` | Which of the chat, the open part and Review are on screen |
+| `usePanes.ts` `PaneDivider.tsx` | How the chat and the open part share the width |
+| `WorkspacePanel.tsx` | The open part: the Board, the Artifacts, or a page that scrolls |
+| `OverviewSection.tsx` | The Overview, with adding a repository and the workspace's settings |
+| `ReviewSlot.tsx` `useGoToFile.ts` | Review and Go to file, and where each leads |
+| `useWorkspaceChecks.ts` `headerCheck.ts` | What is known about the changes and the tests |
+| `useAsk.ts` | Puts a question about something on screen in the chat |
+
 ## When the check fails
 
 Move the piece you need to an earlier part, or let the later part pass it in. Two files that import each other usually need
