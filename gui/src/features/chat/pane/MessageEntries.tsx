@@ -28,7 +28,7 @@ export interface MessageEntriesProps {
   from: number;
   /** Entries from here on came while the person was looking: they rise into place. */
   arrivedFrom: number;
-  /** Pages, pictures and documents, by the step that made them. */
+  /** Pages, pictures and documents, by the step that made them or the reply that named them. */
   filesMade: ReadonlyMap<number, MadeFile[]>;
   helpers: Helpers['byEntry'];
   openHelpers: Helpers['open'];
@@ -93,6 +93,7 @@ export const MessageEntries = memo(function MessageEntries(props: MessageEntries
     return (
       <Fragment key={asks ? entry.requestId : index}>
         <Entry {...props} item={item} />
+        {filesMade.has(index) && <MadeFiles workspaceId={workspaceId} files={filesMade.get(index)!} onOpen={props.onOpenFile} />}
         {helpersAt(index, index, `${snapshot.id}/helpers/${index}`)}
         {(entry.kind === 'user' || entry.kind === 'agent') && turnLines(index)}
       </Fragment>

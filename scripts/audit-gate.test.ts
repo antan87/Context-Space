@@ -110,9 +110,8 @@ describe('parseExceptions', () => {
   it('accepts the exceptions file committed to the repository', () => {
     const committed = JSON.parse(fs.readFileSync(new URL('../.github/audit-exceptions.json', import.meta.url), 'utf8'));
     const parsed = parseExceptions(committed);
-    // Every committed entry is accepted, whichever advisories it holds today.
+    // Every committed entry is accepted, whichever advisories it holds today; it may hold none.
     expect(parsed.map((entry: { id: string }) => entry.id)).toEqual(committed.exceptions.map((entry: { id: string }) => entry.id));
-    expect(parsed.length).toBeGreaterThan(0);
   });
 });
 

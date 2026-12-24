@@ -3,6 +3,7 @@ import { Download, File, FileImage, FileText, Paperclip, X } from 'lucide-react'
 import type { ConversationFile } from '../../../../src/agent/conversation-types.js';
 import { Dialog, DialogHeader, DialogPopup, DialogTitle, IconButton, Spinner } from '../../design/index.js';
 import { documentFileUrl } from '../board/boardActions.js';
+import { LivePage } from './LivePage.js';
 import { chatFileUrl, fileSizeText, type FileUpload, type MadeFile } from './chatFiles.js';
 
 const CARD = 'inline-flex min-h-9 min-w-0 max-w-full items-center gap-2 rounded-card border border-border bg-card px-2.5 py-1.5 text-left text-xs text-foreground hover:border-border-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
@@ -58,22 +59,33 @@ export function MessageFiles({ workspaceId, files }: { workspaceId: string; file
   );
 }
 
-/** Pages, pictures and documents an agent wrote in the workspace: they open in the reader beside the chat. */
+/** Pages, pictures and documents an agent made in the workspace: they open in the reader beside the chat. */
 export function MadeFiles({ workspaceId, files, onOpen }: { workspaceId: string; files: readonly MadeFile[]; onOpen: (path: string) => void }) {
+  // By the entry that wrote it too: a file that is written again gets a new try.
   const [broken, setBroken] = useState<ReadonlySet<string>>(new Set());
   return (
     <div className="mt-2 flex flex-wrap items-start gap-2" data-made-files="">
-      {files.map(({ path, name, picture }) => picture && !broken.has(path) ? (
-        <button key={path} type="button" aria-label={`Open ${name}`} title={path} className={PICTURE_FRAME} onClick={() => onOpen(path)}>
-          <img src={documentFileUrl(workspaceId, path)} alt={name} className="max-h-60 min-h-6 min-w-6 max-w-full object-contain"
-            onError={() => setBroken((current) => new Set(current).add(path))} />
-        </button>
-      ) : (
-        <button key={path} type="button" aria-label={`Open ${name}`} title={path} className={CARD} onClick={() => onOpen(path)}>
-          <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-          <span className="min-w-0 truncate font-medium">{name}</span>
-        </button>
-      ))}
+      {files.map((file) => {
+        const { path, name, kind, repo } = file;
+        const version = `${file.entry} ${path}`;
+        const isBroken = broken.has(version);
+        const breaks = () => setBroken((current) => new Set(current).add(version));
+        if (isBroken && file.named) return null;
+        if (kind === 'picture' && !isBroken) return (
+          <button key={path} type="button" aria-label={`Open ${name}`} title={path} className={PICTURE_FRAME} onClick={() => onOpen(path)}>
+            <img src={documentFileUrl(workspaceId, path)} alt={name} className="max-h-60 min-h-6 min-w-6 max-w-full object-contain"
+              onError={breaks} />
+          </button>
+        );
+        if (file.live && !isBroken) return <LivePage key={path} workspaceId={workspaceId} file={file} onOpen={onOpen} onRefused={breaks} />;
+        return (
+          <button key={path} type="button" aria-label={`Open ${name}`} title={path} className={CARD} onClick={() => onOpen(path)}>
+            <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+            <span className="min-w-0 truncate font-medium">{name}</span>
+            {repo && <span className="min-w-0 truncate text-muted-foreground">{repo}</span>}
+          </button>
+        );
+      })}
     </div>
   );
 }

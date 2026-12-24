@@ -127,7 +127,7 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
   const helpers = useHelpers(snapshot);
   const entries = snapshot?.entries ?? NO_ENTRIES;
   const items = useMemo(() => groupWork(entries), [entries]);
-  const filesMade = useMemo(() => madeFiles(entries, workspace.workspacePath), [entries, workspace.workspacePath]);
+  const filesMade = useMemo(() => madeFiles(entries, workspace.workspacePath, workspace.repos), [entries, workspace.workspacePath, workspace.repos]);
   const strip = useWhereAreWe({
     workspace: id,
     active,
