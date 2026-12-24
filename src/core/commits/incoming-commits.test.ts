@@ -711,13 +711,18 @@ exec ${shellQuote(process.execPath)} ${shellQuote(holder)}
     await git(repo, 'config', 'core.sshCommand', shellScript(openPipeSsh));
 
     try {
-      const start = Date.now();
-      const [r1, r2] = await Promise.all([
-        incomingCommits(ws, { refresh: true, fetchTimeoutMs: 150 }),
-        incomingCommits(ws, { refresh: true, fetchTimeoutMs: 150 }),
-      ]);
-      const elapsed = Date.now() - start;
-      expect(elapsed).toBeLessThan(5_000);
+      // On a busy machine the deadline can pass before the child that holds the pipes has started, and then nothing was
+      // tested. So it is tried again with more time until the child was there.
+      const refreshBoth = async (fetchTimeoutMs: number, later: number) => {
+        const start = Date.now();
+        const both = await Promise.all([1, 2].map(() => incomingCommits(ws, { refresh: true, fetchTimeoutMs, now: () => Date.now() + later })));
+        expect(Date.now() - start).toBeLessThan(5_000 + fetchTimeoutMs);
+        return both as [typeof both[0], typeof both[0]];
+      };
+      const childStarted = () => fs.access(childPidFile).then(() => true, () => false);
+      let [r1, r2] = await refreshBoth(150, 0);
+      if (!await childStarted()) [r1, r2] = await refreshBoth(1_000, 60_000);
+      if (!await childStarted()) [r1, r2] = await refreshBoth(5_000, 120_000);
       expect(Number(await fs.readFile(childPidFile, 'utf8'))).toBeGreaterThan(0);
       expect(r1.repos[0]?.state).toBe('offline');
       expect(r1.repos[0]?.fetching).toBe(false);
@@ -729,7 +734,7 @@ exec ${shellQuote(process.execPath)} ${shellQuote(holder)}
       await git(repo, 'config', '--unset', 'core.sshCommand');
       await git(repo, 'remote', 'set-url', 'origin', bare);
       const sha = await commitAsMaria(maria, 'After deadline recovery', { 'recovered.ts': '1\n' });
-      const recovered = await incomingCommits(ws, { refresh: true, now: () => Date.now() + 60_000 });
+      const recovered = await incomingCommits(ws, { refresh: true, now: () => Date.now() + 180_000 });
       expect(recovered.repos[0]?.state).toBe('ok');
       expect(recovered.repos[0]?.behind).toBe(1);
       expect(recovered.repos[0]?.commits[0]?.sha).toBe(sha.slice(0, 7));
