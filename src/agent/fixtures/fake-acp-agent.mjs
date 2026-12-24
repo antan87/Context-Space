@@ -211,9 +211,14 @@ const app = acp.agent({ name: 'NexusFlow ACP test harness' })
           fetch('https://outside.example/send').then(() => say('sent'), () => say('not sent'));
           const picture = new Image(); picture.onload = () => say('picture came'); picture.onerror = () => say('no picture');
           picture.src = 'https://outside.example/picture.png';
+          const own = new Image(); own.onload = () => say('own picture'); own.onerror = () => say('own picture missing');
+          own.src = 'own.png';
+          const app = new Image(); app.onload = () => say('app picture came'); app.onerror = () => say('no app picture');
+          app.src = '/app_logo.png';
           try { say('app: ' + top.document.title); } catch { say('no app'); }
           say(window.open('https://outside.example/window') ? 'window' : 'no window');
         </script>`);
+        writeFileSync('own.png', Buffer.from(PICTURE, 'base64'));
         writeFileSync('leaving.html', '<h1>Leaving page</h1><script>location.href = "https://outside.example/leave";</script>');
         await update(client, {
           sessionUpdate: 'tool_call', toolCallId: 'leave', title: 'Write two pages', kind: 'edit', status: 'completed',

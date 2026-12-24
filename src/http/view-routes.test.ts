@@ -9,7 +9,7 @@ import {
   registerViewRoutes,
   ESCAPE_MESSAGE,
   FIT_SCRIPT,
-  LOCKED_POLICY,
+  lockedPolicy,
   createHtmlRelayStream,
   formatContentDisposition,
 } from './view-routes.js';
@@ -35,22 +35,48 @@ describe('view-routes', () => {
   it('serves everything under a locked link locked down, and other links as before', async () => {
     await fs.writeFile(path.join(tmpDir, 'page.html'), '<h1>Page</h1>');
     await fs.writeFile(path.join(tmpDir, 'other.html'), '<h1>Other</h1>');
-    const policies = async (locked?: boolean) => {
+    const policies = async (locked?: boolean): Promise<{ folder: string; served: (string | null)[] }> => {
       const link = await app.request('/api/workspace/test-ws/documents/view-link', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'page.html', locked }),
       });
       const { url } = await link.json() as { url: string };
       const other = url.replace('page.html', 'other.html');
-      return Promise.all([url, other, `${other}?frame=1`].map(async (address) => {
+      const served = await Promise.all([url, other, `${other}?frame=1`].map(async (address) => {
         const answer = await app.request(address);
         expect(answer.status).toBe(200);
         return answer.headers.get('content-security-policy');
       }));
+      return { folder: `http://localhost${url.replace('page.html', '')}`, served };
     };
     // A page can take its own frame to another file, so the lock belongs to the link and not to one address.
-    expect(new Set(await policies(true))).toEqual(new Set([LOCKED_POLICY]));
-    expect(LOCKED_POLICY).toContain("connect-src 'none'");
-    expect(new Set(await policies())).toEqual(new Set(['sandbox allow-scripts allow-forms allow-modals allow-popups']));
+    const { folder, served } = await policies(true);
+    expect(new Set(served)).toEqual(new Set([lockedPolicy(folder)]));
+    expect(served[0]).toContain("connect-src 'none'");
+    // Only the files under this link, not the rest of the app.
+    expect(served[0]).toContain(`img-src ${folder} data:`);
+    expect(served[0]).not.toContain("'self'");
+    expect(new Set((await policies()).served)).toEqual(new Set(['sandbox allow-scripts allow-forms allow-modals allow-popups']));
+  });
+
+  it('does not run a page of a repository elsewhere for a workspace folder of the same name', async () => {
+    const elsewhere = await fs.mkdtemp(path.join(os.tmpdir(), 'view-routes-repo-'));
+    const repo = path.join(elsewhere, 'app');
+    try {
+      await fs.mkdir(repo);
+      await fs.mkdir(path.join(tmpDir, 'app'));
+      await fs.writeFile(path.join(repo, 'page.html'), 'the repository');
+      await fs.writeFile(path.join(tmpDir, 'app', 'page.html'), 'the workspace');
+      const ask = async (mode: 'in-place' | 'worktree') => {
+        await fs.writeFile(path.join(tmpDir, 'contextspace.json'), JSON.stringify({ branchName: 'test-ws', repos: [repo], mode }));
+        return (await app.request('/api/workspace/test-ws/documents/view-link', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'page.html', repo: 'app', locked: true }),
+        })).status;
+      };
+      expect(await ask('in-place')).toBe(400);
+      expect(await ask('worktree')).toBe(200);
+    } finally {
+      await fs.rm(elsewhere, { recursive: true, force: true });
+    }
   });
 
   describe('1. 50 MB HTML file streams with flat memory', () => {

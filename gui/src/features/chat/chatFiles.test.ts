@@ -56,6 +56,19 @@ it('shows a picture or page the reply links to, under the reply', () => {
   ]);
 });
 
+it('gives a page that replies only link to one card, at the newest of them', () => {
+  const link: ConversationEntry = { kind: 'agent', text: 'See [the report](report.html).' };
+  expect([...madeFiles([user, link, user, link], '/ws')]).toEqual([
+    [3, [{ path: 'report.html', name: 'report.html', kind: 'page', entry: 3, live: true, named: true }]],
+  ]);
+});
+
+it('reads every way a reply writes the address of a file', () => {
+  for (const [address, path] of [['<report (1).html>', 'report (1).html'], ['<report.html>', 'report.html'], ['my%20report.html', 'my report.html']]) {
+    expect(madeFiles([{ kind: 'agent', text: `See [the report](${address}).` }], '/ws').get(0)?.[0]?.path).toBe(path);
+  }
+});
+
 it('leaves out files that were read, failed, deleted again or are outside the workspace', () => {
   const entries = [step('a', ['/ws/a.html'], 'read'), step('b', ['/ws/b.html'], 'edit', 'failed'), step('c', ['/other/c.html', '/ws/../d.html']),
     step('d', ['/ws/e.html']), step('e', ['/ws/e.html'], 'delete')];

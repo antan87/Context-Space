@@ -82,7 +82,7 @@ const PAGE = /\.html?$/i;
 const MARKDOWN = /\.(?:md|markdown)$/i;
 /** Fenced and inline code: a picture written there is shown as code. */
 const CODE = /^ {0,3}(`{3,}|~{3,})[\s\S]*?(?:^ {0,3}\1|$(?![\s\S]))|(`+)(?!`)[^\n]*?[^`\n]\2(?!`)/gm;
-const LINKED = /(!?)\[[^\]]*\]\(<?([^)>\s]+)/g;
+const LINKED = /(!?)\[[^\]]*\]\((?:<([^<>\n]+)>|([^)>\s]+))/g;
 const SHOWN = /\.(?:png|jpe?g|gif|webp|svg|html?|pdf|csv|docx|xlsx|pptx)$/i;
 
 export interface MadeFile {
@@ -134,8 +134,8 @@ export function madeFiles(entries: readonly ConversationEntry[], workspaceRoot: 
   entries.forEach((entry, index) => {
     if (entry.kind === 'user') finish();
     if (entry.kind === 'agent' && entry.text.includes('](')) {
-      for (const [, shows, source] of entry.text.replace(CODE, '').matchAll(LINKED)) {
-        const target = classifyMarkdownLink(source!, { workspaceRoot });
+      for (const [, shows, bracketed, plain] of entry.text.replace(CODE, '').matchAll(LINKED)) {
+        const target = classifyMarkdownLink((bracketed ?? plain)!, { workspaceRoot });
         if (target.kind !== 'workspace-file') continue;
         if (shows) embedded.add(target.path);
         else if ((PICTURE.test(target.path) || PAGE.test(target.path)) && !turn.has(target.path)) turn.set(target.path, { entry: index, named: true });
@@ -153,5 +153,11 @@ export function madeFiles(entries: readonly ConversationEntry[], workspaceRoot: 
   });
   finish();
   for (const file of newestPage.values()) file.live = true;
+  // An earlier reply that only links to a page needs no card: its link opens the page, and the newest card shows it.
+  for (const [entry, files] of byEntry) {
+    const kept = files.filter((file) => file.kind !== 'page' || file.live || !file.named);
+    if (kept.length) byEntry.set(entry, kept);
+    else byEntry.delete(entry);
+  }
   return byEntry;
 }

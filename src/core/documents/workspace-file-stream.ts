@@ -82,7 +82,8 @@ export class ViewTokenStore {
 
   issue(entry: Omit<ViewTokenEntry, 'createdAt'>): string {
     while (this.tokens.size >= this.maxTokens) {
-      const oldestKey = this.tokens.keys().next().value;
+      // Links the chat made by itself go first: a page the person opened keeps working.
+      const oldestKey = [...this.tokens].find(([, held]) => held.locked)?.[0] ?? this.tokens.keys().next().value;
       if (oldestKey !== undefined) {
         this.tokens.delete(oldestKey);
       } else {

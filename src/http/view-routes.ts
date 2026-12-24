@@ -1,3 +1,5 @@
+import * as fs from 'node:fs/promises';
+import * as path from 'node:path';
 import type { Hono, Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
@@ -31,12 +33,13 @@ export const ESCAPE_MESSAGE = 'contextspace:escape';
 export const FIT_SCRIPT = `(function(){var frame=0,seen=new WeakSet(),watcher=window.ResizeObserver?new ResizeObserver(later):null;function watch(el){if(watcher&&!seen.has(el)){seen.add(el);watcher.observe(el)}}function fit(){var body=document.body,root=document.documentElement;if(!body)return;watch(root);watch(body);for(var i=0;i<body.children.length&&i<40;i++)watch(body.children[i]);body.style.zoom='';var room=root.clientWidth,wide=Math.max(root.scrollWidth,body.scrollWidth);if(room>0&&wide>room+1)body.style.zoom=String(Math.max(0.5,room/wide))}function later(){cancelAnimationFrame(frame);frame=requestAnimationFrame(fit)}addEventListener('resize',later);addEventListener('load',later,true);document.addEventListener('DOMContentLoaded',later);if(document.fonts&&document.fonts.ready)document.fonts.ready.then(later);[150,600,1800].forEach(function(ms){setTimeout(later,ms)});addEventListener('keydown',function(event){if(event.key==='Escape'&&!event.defaultPrevented)parent.postMessage('${ESCAPE_MESSAGE}','*')})})()`;
 
 /**
- * For a page that runs in the chat as soon as an agent wrote it. It may use its own files, and nothing on the internet: no
- * request leaves it, and it opens no window. The app's frame around it keeps it from going to another address (PageFrame).
+ * For a page that runs in the chat as soon as an agent wrote it. It may use the files under its own link (`files`, an address
+ * that ends in /), and nothing else of the app or the internet: no request leaves it, and it opens no window. The app's frame
+ * around it keeps it from going to another address (lockedFrame in LivePage.tsx).
  */
-export const LOCKED_POLICY = [
-  'sandbox allow-scripts', "default-src 'none'", "script-src 'self' 'unsafe-inline' 'unsafe-eval'", "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:", "font-src 'self' data:", "media-src 'self' data: blob:", "connect-src 'none'", "form-action 'none'", "base-uri 'none'",
+export const lockedPolicy = (files: string): string => [
+  'sandbox allow-scripts', "default-src 'none'", `script-src ${files} 'unsafe-inline' 'unsafe-eval'`, `style-src ${files} 'unsafe-inline'`,
+  `img-src ${files} data: blob:`, `font-src ${files} data:`, `media-src ${files} data: blob:`, "connect-src 'none'", "form-action 'none'", "base-uri 'none'",
 ].join('; ');
 
 /**
@@ -232,6 +235,11 @@ export function isTrustedSameOriginPost(c: Context): boolean {
   return true;
 }
 
+async function isSameFolder(one: string, other: string): Promise<boolean> {
+  const [first, second] = await Promise.all([one, other].map((folder) => fs.realpath(folder).catch(() => null)));
+  return first !== null && first === second;
+}
+
 const notFoundResponse = () =>
   new Response('Not Found', {
     status: 404,
@@ -287,10 +295,16 @@ export function registerViewRoutes(
     }
 
     try {
+      const documentRoot = await resolveDocumentRoot(root, parsedBody.repo);
+      // The chat takes the repository from the first folder of a path in the workspace. A folder can have the name of a
+      // repository that is somewhere else, and then this would run another file than the one the agent wrote.
+      if (parsedBody.locked && parsedBody.repo && !await isSameFolder(path.join(root, parsedBody.repo), documentRoot)) {
+        return c.json({ error: 'This folder is not the repository of that name.' }, 400);
+      }
       const result = await issueWorkspaceViewLink({
         workspaceId: id,
         workspaceRoot: root,
-        documentRoot: await resolveDocumentRoot(root, parsedBody.repo),
+        documentRoot,
         name: parsedBody.name,
         locked: parsedBody.locked,
         store,
@@ -363,7 +377,7 @@ export function registerViewRoutes(
       const etag = computeFileEtag(opened.size, opened.mtimeNs);
       const isHtml = mime.startsWith('text/html');
       const commonHeaders: Record<string, string> = {
-        'Content-Security-Policy': entry.locked ? LOCKED_POLICY : 'sandbox allow-scripts allow-forms allow-modals allow-popups',
+        'Content-Security-Policy': entry.locked ? lockedPolicy(new URL(`/view/${parsed.token}/`, c.req.url).href) : 'sandbox allow-scripts allow-forms allow-modals allow-popups',
         'X-Content-Type-Options': 'nosniff',
         'Referrer-Policy': 'no-referrer',
         'Cache-Control': 'no-cache',

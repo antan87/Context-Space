@@ -61,20 +61,23 @@ export function MessageFiles({ workspaceId, files }: { workspaceId: string; file
 
 /** Pages, pictures and documents an agent made in the workspace: they open in the reader beside the chat. */
 export function MadeFiles({ workspaceId, files, onOpen }: { workspaceId: string; files: readonly MadeFile[]; onOpen: (path: string) => void }) {
+  // By the entry that wrote it too: a file that is written again gets a new try.
   const [broken, setBroken] = useState<ReadonlySet<string>>(new Set());
-  const breaks = (path: string) => setBroken((current) => new Set(current).add(path));
   return (
     <div className="mt-2 flex flex-wrap items-start gap-2" data-made-files="">
       {files.map((file) => {
         const { path, name, kind, repo } = file;
-        if (broken.has(path) && file.named) return null;
-        if (kind === 'picture' && !broken.has(path)) return (
+        const version = `${file.entry} ${path}`;
+        const isBroken = broken.has(version);
+        const breaks = () => setBroken((current) => new Set(current).add(version));
+        if (isBroken && file.named) return null;
+        if (kind === 'picture' && !isBroken) return (
           <button key={path} type="button" aria-label={`Open ${name}`} title={path} className={PICTURE_FRAME} onClick={() => onOpen(path)}>
             <img src={documentFileUrl(workspaceId, path)} alt={name} className="max-h-60 min-h-6 min-w-6 max-w-full object-contain"
-              onError={() => breaks(path)} />
+              onError={breaks} />
           </button>
         );
-        if (file.live && !broken.has(path)) return <LivePage key={path} workspaceId={workspaceId} file={file} onOpen={onOpen} onMissing={() => breaks(path)} />;
+        if (file.live && !isBroken) return <LivePage key={path} workspaceId={workspaceId} file={file} onOpen={onOpen} onRefused={breaks} />;
         return (
           <button key={path} type="button" aria-label={`Open ${name}`} title={path} className={CARD} onClick={() => onOpen(path)}>
             <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden />

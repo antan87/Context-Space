@@ -133,19 +133,25 @@ test('a page an agent made runs in the chat, and nothing gets out of it', async 
     outside.push(request.request().url());
     return request.fulfill({ body: 'outside', headers: { 'Access-Control-Allow-Origin': '*' } });
   });
+  // The browser says so when it stops a frame from going somewhere.
+  const stopped: string[] = [];
+  page.on('console', (line) => { if (line.text().includes("Framing 'https://outside.example/'")) stopped.push(line.text()); });
   await message(page).fill('Write pages that try to leave');
   await sendButton(page).click();
   await expect(conversation(page).getByText('Two pages are ready.')).toBeVisible();
 
   const card = (name: string) => conversation(page).getByRole('button', { name: `Open ${name}` }).last();
   const curious = card('curious.html').frameLocator('iframe').frameLocator('iframe');
-  for (const tried of ['no file', 'not sent', 'no picture', 'no app', 'no window']) {
+  for (const tried of ['no file', 'not sent', 'no picture', 'own picture', 'no app picture', 'no app', 'no window']) {
     await expect(curious.getByText(tried, { exact: true })).toBeVisible();
   }
-  await expect(curious.getByRole('listitem')).toHaveCount(5);
+  await expect(curious.getByRole('listitem')).toHaveCount(7);
+  // That picture is there for the app itself.
+  expect((await page.request.get('/app_logo.png')).headers()['content-type']).toContain('image/png');
 
   // The page took its own frame away, and the frame around it did not let it arrive anywhere.
   await expect(card('leaving.html').locator('iframe')).toBeVisible();
+  await expect.poll(() => stopped.length + outside.length).toBeGreaterThan(0);
   await expect.poll(() => page.frames().map((frame) => frame.url()).filter((url) => url.includes('leaving.html') || url.includes('outside'))).toEqual([]);
   expect(outside).toEqual([]);
   expect(context.pages()).toHaveLength(1);

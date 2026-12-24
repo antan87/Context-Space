@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Maximize2 } from 'lucide-react';
+import { ApiError } from '../../lib/api/client.js';
 import { API_BASE } from '../../lib/apiBase.js';
 import { requestDocumentViewLink } from '../board/boardActions.js';
 import type { MadeFile } from './chatFiles.js';
@@ -17,12 +18,16 @@ export function lockedFrame(url: string): string {
     + `<iframe sandbox="allow-scripts" referrerpolicy="no-referrer" tabindex="-1" src="${safe(url)}"></iframe>`;
 }
 
+/** The server's answer about this file, as opposed to a request that did not get through. */
+const isRefused = (error: unknown) => error instanceof ApiError && (error.status === 400 || error.status === 404);
+
 /** A page an agent made, running small inside the message; a click opens it large beside the chat. */
-export function LivePage({ workspaceId, file, onOpen, onMissing }: {
+export function LivePage({ workspaceId, file, onOpen, onRefused }: {
   workspaceId: string;
   file: MadeFile;
   onOpen: (path: string) => void;
-  onMissing: () => void;
+  /** The page is gone or cannot be shown. */
+  onRefused: () => void;
 }) {
   const { path, name, repo } = file;
   const card = useRef<HTMLButtonElement>(null);
@@ -37,15 +42,17 @@ export function LivePage({ workspaceId, file, onOpen, onMissing }: {
     queryKey: ['chat-page-link', workspaceId, path],
     queryFn: ({ signal }) => requestDocumentViewLink(workspaceId, repo ? path.slice(repo.length + 1) : path, signal, repo, true),
     enabled: near,
-    retry: false,
-    staleTime: Infinity,
+    // After these tries, the next time the card comes on screen asks again.
+    retry: (failures, error) => failures < 3 && !isRefused(error),
+    // The server keeps a link for 24 hours.
+    staleTime: 23 * 60 * 60_000,
     gcTime: 60_000,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
-  const missing = useRef(onMissing);
-  useEffect(() => { missing.current = onMissing; });
-  useEffect(() => { if (link.isError) missing.current(); }, [link.isError]);
+  const refused = useRef(onRefused);
+  useEffect(() => { refused.current = onRefused; });
+  useEffect(() => { if (isRefused(link.error)) refused.current(); }, [link.error]);
   const url = link.data && new URL(`${API_BASE}${link.data.url}?frame=1&entry=${file.entry}`, window.location.href).href;
   return (
     <button ref={card} type="button" aria-label={`Open ${name}`} title={path} data-live-page="" onClick={() => onOpen(path)}

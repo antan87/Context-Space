@@ -113,6 +113,16 @@ describe('workspace-file-stream', () => {
       expect(store.size()).toBe(0);
     });
 
+    it('gives up links the chat made by itself before one a person opened', () => {
+      const store = new ViewTokenStore({ maxTokens: 2, ttlMs: 60_000 });
+      const entry = { workspaceId: 'ws-1', workspaceRoot: '/1', scopeFolder: '', excludedFolders: [] };
+      const opened = store.issue(entry);
+      const preview = store.issue({ ...entry, locked: true });
+      store.issue(entry);
+      expect(store.get(opened)).not.toBeNull();
+      expect(store.get(preview)).toBeNull();
+    });
+
     it('evicts oldest tokens on bounded capacity overflow', () => {
       const store = new ViewTokenStore({ maxTokens: 3, ttlMs: 60_000 });
       const t1 = store.issue({ workspaceId: 'ws-1', workspaceRoot: '/1', scopeFolder: '', excludedFolders: [] });
