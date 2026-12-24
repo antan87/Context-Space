@@ -13,7 +13,7 @@ import type { DatabaseSync } from 'node:sqlite';
 
 import { newId, markUsed } from './ids.js';
 import {
-  indentOf, isItemKind, itemName, parseDetail, fieldLines, wordsOf, HEADING,
+  indentOf, isItemKind, itemName, parseDetail, MARK_FIELDS, fieldLines, wordsOf, HEADING,
   type BlockKind, type ItemKind,
 } from './plan-text.js';
 import type { Doc, DocBlock, Recorder } from './store.js';
@@ -35,18 +35,18 @@ const bad = (message: string, extra?: Record<string, unknown>) => new OpError('i
 export const LIMITS = {
   cards: 500, links: 1000, positions: 2000, ops: 100,
   title: 200, body: 4000, description: 4000, label: 200, path: 1000, look: 140,
-  coordinate: 1_000_000, line: 2000, textBlock: 100_000, detail: 100_000,
+  coordinate: 1_000_000, line: 2000, textBlock: 100_000, detail: 100_000, mark: 400,
 } as const;
 
 export const OP_FIELDS: Record<string, readonly string[]> = {
-  add: ['kind', 'text', 'under', 'after', 'before', 'in', 'first', 'detail', 'suggested', 'ifNoAnswer', 'check', 'as', 'done', 'level'],
-  reword: ['id', 'text', 'rev'],
-  edit: ['id', 'find', 'replace', 'in', 'rev'],
+  add: ['kind', 'text', 'under', 'after', 'before', 'in', 'first', 'detail', 'suggested', 'ifNoAnswer', 'check', 'as', 'done', 'level', 'askedFor', 'chose', 'notTried'],
+  reword: ['id', 'text', 'rev', 'why'],
+  edit: ['id', 'find', 'replace', 'in', 'rev', 'why'],
   detail: ['id', 'text', 'rev'],
-  move: ['id', 'under', 'after', 'before', 'in', 'first', 'rev'],
-  tick: ['id', 'rev'],
+  move: ['id', 'under', 'after', 'before', 'in', 'first', 'rev', 'why'],
+  tick: ['id', 'rev', 'chose', 'notTried'],
   untick: ['id', 'rev'],
-  remove: ['id', 'rev', 'cascade'],
+  remove: ['id', 'rev', 'cascade', 'why'],
   answer: ['id', 'text', 'answer', 'rev'],
   'block.set': ['id', 'text', 'rev'],
   'section.set': ['id', 'text', 'rev'],
@@ -58,9 +58,12 @@ export const OP_FIELDS: Record<string, readonly string[]> = {
   place: ['node', 'x', 'y'],
   now: ['id'],
 };
+/** What the optional fields that explain a change are for, for the op reference. AGENTS.md, which every session pays for, only names them. */
+export const MARKS_HELP = 'The user’s Board shows where the work left the plan they know, so say it in the op: `why` when you remove, reword, edit or move an item; `askedFor` (their words) on a step they asked for; and on a tick `chose` (a choice you made for them) and `notTried` (what you could not try for real).';
 const FIELD_HINTS: Record<string, string> = {
   title: 'text', name: 'text', question: 'text', parent: 'under', parentId: 'under', checkpoint: 'under', position: 'after',
   answers: 'suggested', suggestedAnswers: 'suggested', step_id: 'step', cardId: 'id', block: 'id', itemId: 'id', blockId: 'id',
+  reason: 'why', asked: 'askedFor', choice: 'chose', untested: 'notTried',
 };
 /** The fields that name a row or node, where `$name` stands for something added earlier in the same batch. */
 export const REF_KEYS = ['id', 'under', 'after', 'before', 'in', 'step', 'area', 'from', 'to', 'node'] as const;
@@ -310,6 +313,28 @@ function itemLines(kind: ItemKind, text: string, indent: number, extras: { sugge
 
 const trimBlank = (text: string): string => text.replace(/^(?:[ \t]*\n)+/, '').replace(/(?:\n[ \t]*)+$/, '');
 
+/** Puts what an agent says about a step under it, one line each, replacing a line it said before. */
+function putMarks(b: DocBlock, op: Op): void {
+  for (const key of Object.keys(MARK_FIELDS) as Array<keyof typeof MARK_FIELDS>) {
+    if (op[key] === undefined) continue;
+    if (b.kind !== 'step') throw bad(`"${key}" is for a step (${b.id} is a ${b.kind}).`);
+    const line = `${' '.repeat(indentOf(b.text) + 2)}${MARK_FIELDS[key]}: ${oneLine(op[key], key, LIMITS.mark)}`;
+    const lines = b.detail ? b.detail.split('\n') : [];
+    const at = fieldLines(b.detail).find((f) => f.name === MARK_FIELDS[key].toLowerCase())?.index;
+    if (at === undefined) lines.push(line);
+    else lines[at] = line;
+    b.detail = lines.join('\n');
+    if (!b._new) dirty(b);
+  }
+}
+
+/** Keeps the reason beside the changed row, for whoever knew the item as it was. */
+function explain(ctx: OpContext, op: Op, ids: string[]): void {
+  if (op.why === undefined) return;
+  const why = oneLine(op.why, 'why', LIMITS.mark);
+  for (const id of ids) ctx.rec.explain('blocks', id, why);
+}
+
 // ─── The ops ────────────────────────────────────────────────────────────────
 
 function sub(ctx: OpContext, value: string): string {
@@ -378,6 +403,7 @@ function tickOp(ctx: OpContext, op: Op, done: boolean): void {
     ctx.log.push(`reopen ${b.id} "${clip(b.name ?? '', 50)}"`);
     return;
   }
+  putMarks(b, op);
   if (b.done === done) {
     ctx.log.push(`${done ? 'tick' : 'untick'} ${b.id} (already ${done ? 'done' : 'open'})`);
     // A step ticked before ticking cleared Now can still carry it: ticking it again clears it.
@@ -421,6 +447,7 @@ export const OPS: Record<string, OpFn> = {
       const probe = spot(ctx.doc.blocks, where, kind);
       const { line, detail } = itemLines(kind, op.text as string, probe.indent, { suggested: op.suggested, ifNoAnswer: op.ifNoAnswer, check: op.check, detail: op.detail, done: op.done === true });
       b = { ...base, id, kind, text: line, name: itemName(kind, line), detail, done: op.done === true };
+      putMarks(b, op);
     }
     const t = placeRange(ctx, [b], where, kind);
     if (isItemKind(kind)) b.parent_id = t.parentId;
@@ -459,6 +486,7 @@ export const OPS: Record<string, OpFn> = {
       b.name = itemName(b.kind as ItemKind, b.text);
     }
     dirty(b);
+    explain(ctx, op, [b.id]);
     ctx.log.push(`reword ${b.id} -> "${clip(b.name ?? '', 130)}"`);
   },
 
@@ -494,6 +522,7 @@ export const OPS: Record<string, OpFn> = {
       }
     }
     dirty(b);
+    explain(ctx, op, [b.id]);
     ctx.log.push(`edit ${b.id}: "${clip(op.find, 40)}" -> "${clip(op.replace, 40)}"`);
   },
 
@@ -525,6 +554,7 @@ export const OPS: Record<string, OpFn> = {
     for (const x of range) { dirty(x); x._moved = true; }
     touchParent(ctx, oldParent);
     touchParent(ctx, t.parentId);
+    explain(ctx, op, range.map((x) => x.id));
     ctx.log.push(`move ${b.id}${range.length > 1 ? ` (+${range.length - 1} nested)` : ''} ${t.parentId ? `under ${t.parentId}` : 'to the top level'}`);
   },
 
@@ -577,6 +607,7 @@ export const OPS: Record<string, OpFn> = {
       ctx.log.push(`detach card ${card.id} from ${item}`);
     }
     if (clearsNow) ctx.log.push(`clear Now for ${now}`);
+    explain(ctx, op, range.map((x) => x.id));
     ctx.doc.removed.push(...range.filter((x) => !x._new));
     ctx.doc.blocks.splice(0, blocks.length, ...blocks.filter((x) => !range.includes(x)));
     touchParent(ctx, b.parent_id);

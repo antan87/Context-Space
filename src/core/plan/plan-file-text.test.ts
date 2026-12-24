@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { renderPlanFileInstructions } from './plan-file-text.js';
+import { OP_FIELDS } from '../workspace-db/index.js';
 
 describe('renderPlanFileInstructions Plan-Step line', () => {
   it('tells AIs on the database to add the trailer', () => {
@@ -10,6 +11,19 @@ describe('renderPlanFileInstructions Plan-Step line', () => {
 
   it('leaves the text for workspaces still on files alone', () => {
     expect(renderPlanFileInstructions()).not.toContain('Plan-Step');
+  });
+});
+
+describe('renderPlanFileInstructions marks line', () => {
+  it('tells AIs on the database, in one line, which fields explain a change, and each is a field that exists', () => {
+    const line = renderPlanFileInstructions(true).split('\n').filter((l) => l.includes('Say it for the Board'));
+    expect(line).toHaveLength(1);
+    const named = [...line[0]!.matchAll(/`(\w+)`/g)].map((m) => m[1]!);
+    expect(named).toEqual(['why', 'askedFor', 'chose', 'notTried']);
+    const has = (op: string, field: string) => OP_FIELDS[op]!.includes(field);
+    for (const op of ['remove', 'reword', 'move']) expect(has(op, 'why')).toBe(true);
+    expect(has('add', 'askedFor') && has('tick', 'chose') && has('tick', 'notTried')).toBe(true);
+    expect(renderPlanFileInstructions()).not.toContain('askedFor');
   });
 });
 

@@ -1,0 +1,145 @@
+/**
+ * @module core/plan/roads-app
+ * The roads for the app: read from the workspace database, and answered by the person.
+ *
+ * Each workspace keeps its {@link RoadLog} in memory with the last change it has read, so a read after a change parses that change and
+ * not the history again. The log holds nothing the database does not: it is dropped when another database takes its place.
+ */
+
+import { beginImmediate, commitTransaction, getRevision, readDbId, WorkspaceDbError, type ChangedRow, type Op, type WorkspaceDb } from '../workspace-db/index.js';
+import { readAppDb } from '../database/workspace-db-app.js';
+import { runDbWrite } from '../database/workspace-db-write.js';
+import { PlanDbChangeError } from './plan-db-app.js';
+import { ROADS_READER, emptyLog, foldChanges, roadsView, type LoggedChange, type RoadBlock, type RoadLog, type RoadsRecord } from './roads.js';
+import type { RoadSurprise, RoadsView } from '../../shared/roads.js';
+
+const DAY = 86_400_000;
+/** A little more than the history keeps in full, so an answer is never forgotten while its change is still there. */
+const KNOWN_DAYS = 60;
+const LOGS_KEPT = 12;
+
+const logs = new Map<string, { dbId: string; log: RoadLog }>();
+
+function logOf(root: string, dbId: string): RoadLog {
+  const held = logs.get(root);
+  const entry = held?.dbId === dbId ? held : { dbId, log: emptyLog() };
+  logs.delete(root);
+  logs.set(root, entry);
+  if (logs.size > LOGS_KEPT) logs.delete(logs.keys().next().value!);
+  return entry.log;
+}
+
+function readRecord(view: WorkspaceDb): RoadsRecord {
+  const row = view.sqlite.prepare('SELECT seen FROM seen WHERE reader = ?').get(ROADS_READER) as { seen: string } | undefined;
+  if (!row) return {};
+  try {
+    const value = JSON.parse(row.seen) as unknown;
+    return value && typeof value === 'object' && !Array.isArray(value) ? value as RoadsRecord : {};
+  } catch { return {}; }
+}
+
+interface Read { dbId: string; revision: number; record: RoadsRecord; blocks: RoadBlock[]; changes: LoggedChange[] }
+
+function read(view: WorkspaceDb, root: string): Read {
+  const { dbId, revision } = getRevision(view);
+  const held = logs.get(root);
+  const after = held?.dbId === dbId ? held.log.seq : 0;
+  // Only changes that touched the plan's items or Now are parsed; moving cards around the Board leaves no road.
+  const changes = view.sqlite.prepare(`SELECT seq, at, by, kind, rows FROM changes
+    WHERE seq > ? AND kind IN ('batch', 'undo') AND (instr(rows, '"table":"blocks"') > 0 OR instr(rows, '"table":"now"') > 0) ORDER BY seq`)
+    .all(after) as unknown as LoggedChange[];
+  const blocks = view.sqlite.prepare(`SELECT id, kind, parent_id AS parentId, checkpoint_id AS goal, name, detail, done, created_at AS createdAt,
+    created_by AS createdBy, updated_at AS updatedAt FROM blocks WHERE kind IN ('checkpoint', 'step', 'decision') ORDER BY ord, id`)
+    .all() as unknown as Array<Omit<RoadBlock, 'done' | 'name'> & { done: number; name: string | null }>;
+  return { dbId, revision, record: readRecord(view), changes, blocks: blocks.map((b) => ({ ...b, name: b.name ?? '', done: b.done === 1 })) };
+}
+
+async function viewOf(root: string, now: number): Promise<{ view: RoadsView; read: Read; log: RoadLog }> {
+  const got = await readAppDb(root, (view) => read(view, root));
+  // Folded after the read has ended: a read that has to start over must not leave half a change in the log.
+  const log = foldChanges(logOf(root, got.dbId), got.changes);
+  return { view: roadsView({ ...got, log, now }), read: got, log };
+}
+
+export const roadsForApp = async (root: string, now = Date.now()): Promise<RoadsView> => (await viewOf(root, now)).view;
+
+export interface RoadsChange { dbId: string; at: string; since: string; known: string[]; level: boolean }
+
+/** Saves what the person said, in one transaction. It does not advance the plan's revision: the plan has not changed. */
+export function writeRoadsInDb(db: WorkspaceDb, change: RoadsChange): Promise<void> {
+  return db.serialize(async () => {
+    await beginImmediate(db);
+    try {
+      if (change.dbId !== readDbId(db.sqlite)) throw new WorkspaceDbError('replaced', 'The plan was replaced since you read it. Look at the Board again.');
+      const record = readRecord(db);
+      const cutoff = Date.parse(change.at) - KNOWN_DAYS * DAY;
+      const known = Object.fromEntries(Object.entries(record.known ?? {}).filter(([, at]) => Date.parse(at) >= cutoff));
+      for (const id of change.known) known[id] = change.at;
+      const next: RoadsRecord = { since: record.since ?? change.since, known, ...(change.level ? { levelAt: change.at } : record.levelAt ? { levelAt: record.levelAt } : {}) };
+      db.sqlite.prepare(`INSERT INTO seen(reader, at, seen, pending) VALUES (?, ?, ?, '[]')
+        ON CONFLICT(reader) DO UPDATE SET at = excluded.at, seen = excluded.seen`).run(ROADS_READER, change.at, JSON.stringify(next));
+      await commitTransaction(db);
+    } catch (error) {
+      try { db.sqlite.exec('ROLLBACK'); } catch { /* already ended */ }
+      throw error;
+    }
+  });
+}
+
+async function saveKnown(root: string, view: RoadsView, ids: string[], now: number): Promise<RoadsView> {
+  const left = view.surprises.filter((s) => !ids.includes(s.id));
+  await runDbWrite(root, { type: 'roads', change: { dbId: view.dbId, at: new Date(now).toISOString(), since: view.from, known: ids, level: left.length === 0 } });
+  return roadsForApp(root, now);
+}
+
+const changedMeanwhile = (what: string) => new PlanDbChangeError(what, 409, 'db_changed');
+
+/** "Fine by me": the person knows these now. An id that is not there any more is passed over, so a double press is harmless. */
+export async function knowSurprises(root: string, input: { dbId: string; ids: string[] }, now = Date.now()): Promise<RoadsView> {
+  const { view } = await viewOf(root, now);
+  if (view.dbId !== input.dbId) throw changedMeanwhile('The plan was replaced since you read it. Look at the Board again.');
+  const open = new Set(view.surprises.map((s) => s.id));
+  const ids = input.ids.filter((id) => open.has(id));
+  return ids.length ? saveKnown(root, view, ids, now) : view;
+}
+
+/** Puts back what an agent changed, as the person: dropped steps return, a rewritten step gets its words again, moved steps go home. */
+export async function putBack(root: string, input: { dbId: string; id: string }, now = Date.now()): Promise<RoadsView> {
+  const { view, read: got } = await viewOf(root, now);
+  if (view.dbId !== input.dbId) throw changedMeanwhile('The plan was replaced since you read it. Look at the Board again.');
+  const surprise = view.surprises.find((s) => s.id === input.id);
+  if (!surprise) throw changedMeanwhile('This was already answered, or the plan moved on. The roads show what is there now.');
+  const ops = await backOps(root, surprise, got.blocks);
+  if (!ops.length) throw changedMeanwhile('There is nothing to put back: the plan moved on.');
+  const result = await runDbWrite(root, { type: 'batch', ops, options: { by: 'user', ifRevision: got.revision, dbId: got.dbId, requestId: `roads-back:${surprise.id}`.slice(0, 100) } });
+  if (!result.ok) throw changedMeanwhile(result.errors[0]?.message ?? 'The plan moved on. Look at the Board again.');
+  return saveKnown(root, (await viewOf(root, now)).view, [surprise.id], now);
+}
+
+async function backOps(root: string, surprise: RoadSurprise, blocks: readonly RoadBlock[]): Promise<Op[]> {
+  const here = new Set(blocks.map((b) => b.id));
+  if (surprise.back === 'reword') return [{ op: 'reword', id: surprise.items[0]!.id, text: surprise.before!, rev: await revOf(root, surprise.items[0]!.id) }];
+  if (surprise.back === 'move') return surprise.items.filter((item) => here.has(item.id)).map((item) => ({ op: 'move', id: item.id, under: surprise.goal }));
+  if (surprise.back !== 'restore') return [];
+  const seq = Number(surprise.id.split(':')[0]);
+  const rows = await readAppDb(root, (view) => (view.sqlite.prepare('SELECT rows FROM changes WHERE seq = ?').get(seq) as { rows: string } | undefined)?.rows);
+  if (!rows) return [];
+  const gone = (JSON.parse(rows) as ChangedRow[]).filter((r) => r.table === 'blocks' && r.before && !r.after && surprise.items.some((item) => item.id === r.id));
+  const back = new Set(gone.map((r) => String(r.id)));
+  // The items come back in their order, inside each other as they were, as new items: an id is never used twice.
+  return gone.sort((a, b) => Number(a.before!.ord) - Number(b.before!.ord)).map(({ id, before }) => {
+    const parent = String(before!.parent_id);
+    return {
+      op: 'add', kind: before!.kind, text: String(before!.name), as: `back_${String(id)}`, under: back.has(parent) ? `$back_${parent}` : here.has(parent) ? parent : surprise.goal,
+      ...(before!.detail ? { detail: dedent(String(before!.detail)) } : {}),
+    };
+  });
+}
+
+const revOf = (root: string, id: string) => readAppDb(root, (view) => Number((view.sqlite.prepare('SELECT rev FROM blocks WHERE id = ?').get(id) as { rev: number } | undefined)?.rev ?? 0));
+
+function dedent(text: string): string {
+  const lines = text.split('\n');
+  const common = Math.min(...lines.filter((l) => l.trim()).map((l) => /^\s*/.exec(l)![0].length));
+  return lines.map((l) => l.slice(common)).join('\n');
+}
