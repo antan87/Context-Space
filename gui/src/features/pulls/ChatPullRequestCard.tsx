@@ -13,8 +13,8 @@ import {
   MessageSquareDot,
   PanelRightOpen,
 } from 'lucide-react';
-import { useContext, type ReactNode } from 'react';
-import { IconButton } from '../../design/index.js';
+import { useContext } from 'react';
+import { IconButton, Tooltip, TooltipPopup, TooltipTrigger } from '../../design/index.js';
 import { cn } from '../../lib/utils.js';
 import { whenText } from '../plan/planView.js';
 import {
@@ -36,9 +36,29 @@ import { PullRequestCardsActive } from './pullRequestCardsActive.js';
 
 const fileName = (path: string) => path.split('/').pop() ?? path;
 
-/** How many checks are in one state, as a sign and a number; the words are in the tooltip and for screen readers. */
-function Checks({ words, className, children }: { words: string; className?: string; children: ReactNode }) {
-  return <span role="img" aria-label={words} title={words} className={cn('inline-flex items-center gap-1 tabular-nums', className)}>{children}</span>;
+const CHECK_SIGNS = [
+  { state: 'failed', Icon: CircleX, tone: 'text-destructive' },
+  { state: 'running', Icon: CircleDashed, tone: undefined },
+  { state: 'passed', Icon: CircleCheck, tone: 'text-success-foreground' },
+] as const;
+
+/** How many checks are in each state, as signs and numbers. The words are for screen readers and in one tooltip, by pointer or keyboard. */
+function Checks({ counts }: { counts: ReturnType<typeof countChecks> }) {
+  const shown = CHECK_SIGNS.filter(({ state }) => counts[state] > 0);
+  if (!shown.length) return null;
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<span role="group" aria-label="Checks" tabIndex={0}
+        className="inline-flex items-center gap-x-2.5 rounded-sm tabular-nums focus-visible:outline-2 focus-visible:outline-ring" />}>
+        {shown.map(({ state, Icon, tone }) => (
+          <span key={state} role="img" aria-label={`${counts[state]} ${state}`} className={cn('inline-flex items-center gap-1', tone)}>
+            <Icon className="size-3.5 shrink-0" aria-hidden="true" />{counts[state]}
+          </span>
+        ))}
+      </TooltipTrigger>
+      <TooltipPopup>{`Checks: ${shown.map(({ state }) => `${counts[state]} ${state}`).join(', ')}`}</TooltipPopup>
+    </Tooltip>
+  );
 }
 
 export interface ChatPullRequestCardProps {
@@ -110,21 +130,7 @@ export function ChatPullRequestCard({
             </>
           ) : (
             <>
-              {counts.failed > 0 && (
-                <Checks words={`${counts.failed} failed`} className="text-destructive">
-                  <CircleX className="size-3.5 shrink-0" aria-hidden="true" />{counts.failed}
-                </Checks>
-              )}
-              {counts.running > 0 && (
-                <Checks words={`${counts.running} running`}>
-                  <CircleDashed className="size-3.5 shrink-0" aria-hidden="true" />{counts.running}
-                </Checks>
-              )}
-              {counts.passed > 0 && (
-                <Checks words={`${counts.passed} passed`} className="text-success-foreground">
-                  <CircleCheck className="size-3.5 shrink-0" aria-hidden="true" />{counts.passed}
-                </Checks>
-              )}
+              <Checks counts={counts} />
               {threads > 0 && (
                 open > 0 ? (
                   <span className="inline-flex items-center gap-1 text-warning-foreground">

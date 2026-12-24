@@ -362,6 +362,11 @@ test.describe('The chat shows the pull request', () => {
     await expect(prCard).toContainText('#562');
     await expect(prCard).toContainText('Read an answer as a page');
     await expect(prCard.getByRole('img', { name: '2 passed', exact: true })).toBeVisible();
+    // The words behind the sign also come by keyboard.
+    await prCard.getByRole('group', { name: 'Checks' }).focus();
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Tab');
+    await expect(page.getByText('Checks: 2 passed', { exact: true })).toBeVisible();
     await expect(prCard).toContainText('1 of 2 open');
     // Same Merge now icon with confirm.
     await expect(prCard.getByRole('button', { name: 'Merge #562 into main' })).toBeVisible();
