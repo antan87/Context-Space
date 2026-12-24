@@ -84,6 +84,20 @@ the rest to these files. They reach back only through `chat-host.ts`, so none of
 | `content.ts` | Reads words, pictures, steps and token counts |
 | `harnesses/` | What is different for each assistant |
 
+The chat's screen is `gui/src/features/chat/ConversationPane.tsx`. It only brings these files together:
+
+| File in `gui/src/features/chat/pane` | What it does |
+|---|---|
+| `roomView.ts` | Who is in the chat, who is in focus, whose turn it is and what Stop stops, all read from the last snapshot |
+| `messageTargets.ts` | Who a message is for, and whether it can be sent now or has to wait |
+| `useConversationActions.ts` | Everything the person can ask of the chat, and what is still on its way |
+| `useMessageDraft.ts` | The message being written, its files, and unsent messages from before |
+| `useSendMessage.ts` | Sends the message or puts it in the queue, and never twice |
+| `useAgentPicker.ts` `AgentPicker.tsx` | Choosing an agent for a new chat, and resuming a past session |
+| `MessageEntries.tsx` | The messages and the cards that ask something. Drawn again only when one of them changed |
+| `useTurnSteps.ts` `useTurnClock.ts` `WorkingLines.tsx` | What each agent is doing now, and for how long |
+| `MessageForm.tsx` and the files it uses | Everything below the messages: recipients, settings, the message box and the queue |
+
 ## When the check fails
 
 Move the piece you need to an earlier part, or let the later part pass it in. Two files that import each other usually need

@@ -7,7 +7,7 @@ import { HarnessPopout, type JoinOptions } from './HarnessPopout.js';
 
 export const HARNESS_DRAG_TYPE = 'application/x-contextspace-harness';
 
-interface AddAgentProps {
+export interface AddAgentProps {
   agents: readonly ChatAgentInfo[];
   entryCount: number;
   /** The agent whose form is open, also when it was dropped on the chat. */

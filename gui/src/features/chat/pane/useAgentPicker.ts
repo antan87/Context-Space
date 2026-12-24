@@ -1,0 +1,71 @@
+import { useEffect, useRef, useState } from 'react';
+import { useLocation } from 'react-router-dom';
+import type { ConversationSnapshot } from '../../../../../src/agent/conversation-types.js';
+import { useReplaceAddress } from '../../../lib/useReplaceAddress.js';
+import { useSteadyCallback } from '../../../lib/useSteadyCallback.js';
+
+/** Whether the person is choosing an agent for a new chat: there is no chat yet, or they asked for another one. */
+export function useAgentPicker({ workspaceId, active, known, open, snapshot }: {
+  workspaceId: string;
+  active: boolean;
+  /** The server has said which chat this workspace has. */
+  known: boolean;
+  /** The chat is connected. */
+  open: boolean;
+  snapshot: ConversationSnapshot | null;
+}) {
+  const [asked, setAsked] = useState<{ previous: string }>();
+  const choosing = asked !== undefined && asked.previous === snapshot?.id;
+
+  const location = useLocation();
+  const replaceAddress = useReplaceAddress();
+  const handled = useRef<string>(undefined);
+  useEffect(() => {
+    if (!active || !open || !known || location.state?.newConversation !== workspaceId || handled.current === location.key) return;
+    handled.current = location.key;
+    if (snapshot && (snapshot.status === 'ready' || snapshot.status === 'ended')) setAsked({ previous: snapshot.id });
+    // The request is used once. Take it off the history entry, so Back to it after this pane was
+    // unmounted shows the conversation rather than the picker again. Other state on the entry stays.
+    replaceAddress({ pathname: location.pathname, search: location.search, hash: location.hash },
+      { ...location.state, newConversation: undefined });
+  }, [active, open, known, location.key, location.pathname, location.search, location.hash, location.state, snapshot, workspaceId, replaceAddress]);
+
+  return {
+    /** The person can go back to the chat they have. */
+    choosing,
+    selecting: (!snapshot && known) || choosing,
+    /** The chat the new one takes the place of. */
+    previousId: asked?.previous ?? null,
+    ask: () => { if (snapshot) setAsked({ previous: snapshot.id }); },
+    close: () => setAsked(undefined),
+  };
+}
+
+/** Resume in chat from a past session's transcript: opens it here once, unless a turn is still running. */
+export function useResumeRequest({ workspaceId, active, known, open, pending, snapshot, onBusy, onResume }: {
+  workspaceId: string;
+  active: boolean;
+  known: boolean;
+  open: boolean;
+  /** Another request is on its way, and would swallow the start. */
+  pending: boolean;
+  snapshot: ConversationSnapshot | null;
+  onBusy: () => void;
+  onResume: (agent: string, sessionId: string) => void;
+}) {
+  const location = useLocation();
+  const replaceAddress = useReplaceAddress();
+  const handled = useRef<string>(undefined);
+  const busy = useSteadyCallback(onBusy);
+  const resume = useSteadyCallback(onResume);
+  useEffect(() => {
+    const asked = (location.state as { resumeSession?: { workspace?: unknown; agent?: unknown; sessionId?: unknown } } | null)?.resumeSession;
+    if (!active || !open || !known || pending || asked?.workspace !== workspaceId
+        || typeof asked.agent !== 'string' || typeof asked.sessionId !== 'string' || handled.current === location.key) return;
+    handled.current = location.key;
+    replaceAddress({ pathname: location.pathname, search: location.search, hash: location.hash },
+      { ...location.state, resumeSession: undefined });
+    if (snapshot && snapshot.status !== 'ready' && snapshot.status !== 'ended') busy();
+    else resume(asked.agent, asked.sessionId);
+  }, [active, open, known, pending, location.key, location.pathname, location.search, location.hash, location.state, snapshot, workspaceId, replaceAddress, busy, resume]);
+}

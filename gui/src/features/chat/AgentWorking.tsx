@@ -11,7 +11,9 @@ const QUIET_SECONDS = 60;
  * has shown nothing for a minute may be frozen, so the way out is said then.
  */
 export function AgentWorking({ id, agent, name, since, detail, step, showName = false, silent = false, children }: {
-  id: string; agent: string; name: string; since: number; detail: string;
+  id: string; agent: string; name: string; detail: string;
+  /** When it began. Unknown for a moment when it has just begun. */
+  since: number | undefined;
   /** The step running now, in a few words. */
   step?: string;
   /** With several agents in the chat, each line says whose it is. */
@@ -22,7 +24,7 @@ export function AgentWorking({ id, agent, name, since, detail, step, showName = 
   children?: ReactNode;
 }) {
   const now = useNow();
-  const seconds = Math.max(0, Math.floor((now - since) / 1000));
+  const seconds = since === undefined ? 0 : Math.max(0, Math.floor((now - since) / 1000));
   return (
     <div className="relative flex items-center gap-3 text-xs text-muted-foreground" data-agent-working="">
       <p id={id} role="status" className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2">
