@@ -176,12 +176,10 @@ function AppInner() {
       customTitles={customTitles}
       workspaces={workspaces}
       workspaceStatuses={workspaceStatuses}
-      workspacesLoading={workspacesLoading}
       fetchWorkspaces={refresh}
       selectedId={activeWsId}
       rememberBoardPlace={rememberBoardPlace}
       subTab={subTab}
-      onSelect={(id) => navigate(`/workspaces/${encodeURIComponent(id)}`)}
       onSelectTab={(id, tab) => navigate(`/workspaces/${encodeURIComponent(id)}/${tab}`)}
       handleDeleteWorkspace={removal.askToDelete}
       handleArchiveWorkspace={removal.askToArchive}
