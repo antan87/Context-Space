@@ -45,7 +45,6 @@ import { useWorkspaceLaunchTargets, useWorkspaceRecentSessions } from './launchR
 import { useConfig } from '../../lib/api/config.js';
 import { safeCopyToClipboard } from '../../lib/clipboard.js';
 import { cn } from '../../lib/utils.js';
-import { EXTENSION_NAME } from '../../brand.js';
 import type { AISession, WorkspaceLaunchIcon, WorkspaceLaunchTarget } from '../../types.js';
 
 const SESSION_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -193,13 +192,9 @@ function RecentSessionButton({
 
 export function WorkspaceLauncher({
   workspaceId,
-  workspacePath,
-  isVsCode = false,
   className,
 }: {
   workspaceId: string;
-  workspacePath: string;
-  isVsCode?: boolean;
   className?: string;
 }) {
   const [open, setOpen] = useState(false);
@@ -232,7 +227,7 @@ export function WorkspaceLauncher({
   const availableTargetIds = new Set(availableTargets.map((target) => target.id));
   const resumableSessions = (recentSessions.data ?? []).filter((session) =>
     session.desktopHandoff && availableTargetIds.has(session.desktopHandoff.targetId));
-  const hasLaunchOptions = isVsCode || availableTargets.length > 0;
+  const hasLaunchOptions = availableTargets.length > 0;
 
   const launch = async (target: WorkspaceLaunchTarget) => {
     if (launchInFlight.current) return;
@@ -284,11 +279,6 @@ export function WorkspaceLauncher({
       setLaunchingId(null);
       launchInFlight.current = false;
     }
-  };
-
-  const openCurrentVsCode = () => {
-    window.parent.postMessage({ type: 'openWorkspaceFolder', workspacePath }, '*');
-    setOpen(false);
   };
 
   const recheck = () => Promise.all([targets.refetch(), recentSessions.refetch()]);
@@ -350,26 +340,6 @@ export function WorkspaceLauncher({
             ) : recentSessions.isError ? (
               <p className="text-xs text-muted-foreground">Recent sessions could not be checked. Starting new work is still available.</p>
             ) : null}
-
-            {isVsCode && (
-              <section aria-labelledby="current-editor-heading">
-                <h3 id="current-editor-heading" className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                  Current window
-                </h3>
-                <button
-                  type="button"
-                  disabled={launchingId !== null}
-                  onClick={openCurrentVsCode}
-                  className="flex min-h-20 w-full cursor-pointer items-center gap-3 rounded-xl border border-primary/30 bg-primary/5 p-3 text-left outline-none transition-colors hover:bg-primary/10 focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-65"
-                >
-                  <LauncherIcon icon="vscode" />
-                  <span>
-                    <span className="block font-medium">Current VS Code window</span>
-                    <span className="mt-0.5 block text-xs text-muted-foreground">Open through the installed {EXTENSION_NAME} extension.</span>
-                  </span>
-                </button>
-              </section>
-            )}
 
             {targets.isLoading ? (
               <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground" aria-live="polite">

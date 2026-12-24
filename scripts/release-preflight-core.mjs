@@ -38,7 +38,7 @@ export function evaluatePreflight({ version, mainVersion, tipSha, tags, runs, re
       problems.push(`v${version} is already tagged at ${tagged.sha}, not at ${tipSha}; a release tag is never moved. Bump the version to release newer commits.`);
     } else if (tagged && releaseExists && !rerun) {
       problems.push(
-        `v${version} is already released from this commit. Use --rerun only to finish a partial release, such as a Marketplace retry.`,
+        `v${version} is already released from this commit. Use --rerun only to finish a partial release, such as an npm retry.`,
       );
     } else if (tagged && releaseExists) {
       notes.push(`v${version} is already released; --rerun was given, so this only completes a partial release.`);

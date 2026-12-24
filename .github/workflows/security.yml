@@ -57,5 +57,5 @@ jobs:
       # in .github/audit-exceptions.json, each with a reason and an expiry date (see
       # scripts/audit-gate.mjs). All four packages are checked in one run so a failure in the first
       # cannot hide one in the rest.
-      - name: Audit dependencies (root, gui, desktop, extension)
-        run: node scripts/audit-gate.mjs . gui desktop extension
+      - name: Audit dependencies (root, gui, desktop)
+        run: node scripts/audit-gate.mjs . gui desktop

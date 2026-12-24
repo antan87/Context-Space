@@ -9,34 +9,28 @@ import { PLAN_FILE, openDecisions, type PlanCheckpoint, type PlanDecision, type 
 import type { PlanFileChange, PlanFileRead } from './plan-file-store.js';
 import type { PlanEvidence } from '../../types.js';
 
+/** The common changes to a plan as an AI writes them. `ctxspace plan apply --help` prints them. `rev` is the item's, from `ctxspace plan <id>`. */
+export const PLAN_OP_SHAPES = [
+  '{"op":"tick","id":"<id>"}',
+  '{"op":"detail","id":"<id>","rev":<rev>,"text":"<ALL the detail lines under the item: it replaces them, so start with the old lines you read>"}',
+  '{"op":"edit","id":"<id>","find":"<old words>","replace":"<new words>"}',
+  '{"op":"add","kind":"step","text":"<words>","under":"<id>"}',
+  '{"op":"add","kind":"decision","text":"<question>","under":"<id>","suggested":["<a>","<b>"],"ifNoAnswer":"<a>"}',
+  '{"op":"answer","id":"<decision id>","answer":"<their words>","rev":<rev>}',
+  '{"op":"now","id":"<step id>"}',
+  '{"op":"card.add","path":"<path>","step":"<id>"}',
+] as const;
+
 /** The Plan section of the generated AGENTS.md: the file, how to keep it true, and the one command it needs. */
 export function renderPlanFileInstructions(moved = false): string {
   if (moved) return [
     '## Plan', '',
-    'Read the plan with `ctxspace plan` before you start. Run `ctxspace plan <id>` for an item and its rev, or `ctxspace plan --all` for the full plan.',
+    'Read it with `ctxspace plan` before you start, and one item with `ctxspace plan <id>`. Change the plan and the Board with `ctxspace plan apply` (MCP `change_plan`); `ctxspace plan apply --help` shows how to write each change. `PLAN.md` is an export: do not edit it.',
     '',
-    'Change the plan and Board with `ctxspace plan apply` (MCP: `change_plan`). Include the dbId with a revision or row rev. Use a unique requestId for an add and reuse it when retrying. If a change is refused, read again and keep the other person’s edits. `PLAN.md` is an export.',
-    '',
-    'Use the revision, dbId and ids you read:',
-    '',
-    '```sh',
-    `ctxspace plan apply '{"ifRevision":12,"dbId":"a1b2c3d4e5f60718","ops":[{"op":"tick","id":"s7k2qv"}]}'`,
-    '```',
-    '',
-    'Common ops (`ctxspace plan apply --help` lists every op and field; `rev` is the item’s rev from `ctxspace plan <id>`):',
-    '- `{"op":"tick","id":"<id>"}`',
-    '- `{"op":"detail","id":"<id>","rev":<rev>,"text":"<ALL the detail lines under the item: it replaces them, so start with the old lines you read>"}`',
-    '- `{"op":"edit","id":"<id>","find":"<old words>","replace":"<new words>"}`',
-    '- `{"op":"add","kind":"step","text":"<words>","under":"<id>"}`',
-    '- `{"op":"add","kind":"decision","text":"<question>","under":"<id>","suggested":["<a>","<b>"],"ifNoAnswer":"<a>"}`',
-    '- `{"op":"answer","id":"<decision id>","answer":"<their words>","rev":<rev>}`',
-    '- `{"op":"now","id":"<step id>"}`',
-    '',
-    '- Say it for the Board when true: `why`, `agreed` (their yes) on remove, reword, move; `askedFor` on add; `chose`, `notTried` on tick.',
-    '- When you commit work for a plan item, add `Plan-Step: <id>` with that item’s id (`ctxspace plan` marks Now) as a trailer line next to the others at the end of the message, such as `Co-Authored-By`.',
-    '- When you make a picture, mock or document for a plan item, link it to that item with the op `{"op":"card.add","path":"<path>","step":"<id>"}` in a `ctxspace plan apply` batch instead of writing its path into the item’s text.',
-    '- Use `ctxspace plan now <id>` when you start a step. Run `ctxspace plan done <id>` for a checkpoint with a check.',
-    '- Put decisions under what they hold up. Give suggestions and what to do without an answer. Carry on with what you can, and only record the user’s answer.',
+    '- When you start a step, run `ctxspace plan now <id>`. When it is done, run `ctxspace plan done <id>`: a checkpoint with a check is ticked only once it passes.',
+    '- The Board shows the user where the work left their plan. Say it in the change: `why` you drop, reword or move something, and on a tick what you `chose` for them or did not try (`notTried`).',
+    '- Add `Plan-Step: <id>` to the trailer lines of a commit for that item.',
+    '- A question only the user can answer is a decision under what it holds up, with suggestions and what you do without an answer. Carry on with the rest. Never answer it yourself.',
   ].join('\n');
   return [
     '## Plan',

@@ -209,7 +209,7 @@ export function startServer(
 
     server.on('error', (e: unknown) => {
       if (getErrorCode(e) === 'EADDRINUSE') {
-        // Callers that own their backend (desktop/extension) pass strictPort so
+        // Callers that own their backend pass strictPort so
         // they can rely on the port they requested instead of chasing a silent
         // increment they'd never find.
         if (opts.strictPort) {

@@ -1,7 +1,7 @@
 name: Release
 
-# One deliberate, coordinated release for every channel (npm + VS Code extension
-# + desktop installer), dispatched against protected default-branch workflow code:
+# One deliberate, coordinated release for every channel (npm + desktop
+# installers), dispatched against protected default-branch workflow code:
 #
 #   npm version minor --no-git-tag-version  # bump + sync in a reviewed PR
 #   gh api repos/OWNER/REPO/dispatches \
@@ -15,9 +15,8 @@ name: Release
 # (fail closed), and only then creates the tag. Jobs that hold publish credentials
 # run in the protected `release` environment. See RELEASING.md "Publish gate".
 #
-# Prerelease versions (e.g. 1.2.0-rc.1) publish npm under the "next" dist-tag, mark
-# the GitHub Release as a prerelease, and skip the Marketplace (which does not
-# support semver prerelease suffixes).
+# Prerelease versions (e.g. 1.2.0-rc.1) publish npm under the "next" dist-tag and mark
+# the GitHub Release as a prerelease.
 
 on:
   repository_dispatch:
@@ -220,98 +219,6 @@ jobs:
           fi
           echo "status=$status" >> "$GITHUB_OUTPUT"
 
-  # ── VS Code Marketplace ───────────────────────────────────────────────────────
-  # Stable releases always include a VSIX. Marketplace publishing alone is gated
-  # behind a repo variable until Azure OIDC is configured.
-  # To re-enable: set the repo/environment variable VSCODE_PUBLISHING_ENABLED=true.
-  # A Marketplace failure does not block the other channels; it is recorded as a
-  # failed channel and turns the release run red after the GitHub Release exists.
-  vscode:
-    needs: guard
-    if: needs.guard.outputs.prerelease == 'false'
-    runs-on: ubuntu-latest
-    environment: release
-    outputs:
-      marketplace: ${{ steps.marketplace-status.outputs.status }}
-    permissions:
-      id-token: write   # Azure OIDC
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.guard.outputs.sha }}
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-
-      - run: npm ci --prefix extension
-
-      - name: Package installable VSIX
-        working-directory: extension
-        run: npx vsce package --no-dependencies --out ../ContextSpace.vsix
-
-      - name: Upload VSIX artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: contextspace-vscode
-          path: ContextSpace.vsix
-          if-no-files-found: error
-
-      - name: Azure Login (OIDC — no stored PAT)
-        if: vars.VSCODE_PUBLISHING_ENABLED == 'true'
-        id: azure-login
-        continue-on-error: true
-        uses: azure/login@v3
-        with:
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          allow-no-subscriptions: true
-
-      - name: Publish to VS Code Marketplace
-        id: marketplace-publish
-        if: steps.azure-login.outcome == 'success'
-        continue-on-error: true
-        working-directory: extension
-        env:
-          VERSION: ${{ needs.guard.outputs.version }}
-        run: |
-          PUBLISHED=$(npx vsce show contextspace.contextspace-vscode --json 2>/dev/null \
-            | node -e "
-                const d=require('fs').readFileSync(0,'utf8');
-                try { process.exit(JSON.parse(d).versions?.['$VERSION'] ? 0 : 1); }
-                catch { process.exit(1); }
-              " && echo "true" || echo "false")
-          if [ "$PUBLISHED" = "true" ]; then
-            echo "Marketplace already has $VERSION — skipping (idempotent re-run)."
-            echo "status=already published" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          npx vsce publish --no-dependencies --azure-credential
-          echo "status=published" >> "$GITHUB_OUTPUT"
-
-      - name: Record Marketplace channel status
-        id: marketplace-status
-        if: always()
-        env:
-          ENABLED: ${{ vars.VSCODE_PUBLISHING_ENABLED }}
-          LOGIN: ${{ steps.azure-login.outcome }}
-          PUBLISH: ${{ steps.marketplace-publish.outcome }}
-          RESULT: ${{ steps.marketplace-publish.outputs.status }}
-        run: |
-          if [ "$ENABLED" != "true" ]; then
-            status="disabled"
-          elif [ "$LOGIN" != "success" ]; then
-            status="failed"
-            echo "::error::Azure OIDC login failed or is not configured; the VS Code Marketplace was not updated."
-          elif [ "$PUBLISH" != "success" ]; then
-            status="failed"
-            echo "::error::VS Code Marketplace publish failed; the other channels continue."
-          else
-            status="${RESULT:-published}"
-          fi
-          echo "status=$status" >> "$GITHUB_OUTPUT"
-
   # ── Desktop installers (Windows NSIS + Linux AppImage) ────────────────────────
   desktop:
     needs: guard
@@ -399,9 +306,9 @@ jobs:
 
   # ── One GitHub Release for the tag, with every artifact attached ───────────────
   github-release:
-    needs: [guard, npm, vscode, desktop]
-    # Run even if npm was skipped or failed, and even if the Marketplace job was skipped (prereleases).
-    if: always() && needs.guard.result == 'success' && needs.desktop.result == 'success' && (needs.vscode.result == 'success' || needs.vscode.result == 'skipped')
+    needs: [guard, npm, desktop]
+    # Run even if npm was skipped or failed.
+    if: always() && needs.guard.result == 'success' && needs.desktop.result == 'success'
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -412,13 +319,6 @@ jobs:
         with:
           pattern: contextspace-desktop-*
           merge-multiple: true
-          path: dist
-
-      - name: Download VSIX artifact
-        if: needs.vscode.result == 'success'
-        uses: actions/download-artifact@v4
-        with:
-          name: contextspace-vscode
           path: dist
 
       - name: Create GitHub Release
@@ -432,8 +332,6 @@ jobs:
             dist/*
 
       # Every channel is listed so a skipped or failed one cannot go unnoticed.
-      # A failed Marketplace publish turns the run red after the other channels
-      # shipped; re-running the whole workflow is idempotent for them.
       - name: Report channel status
         id: channel-status
         env:
@@ -441,14 +339,7 @@ jobs:
           SHA: ${{ needs.guard.outputs.sha }}
           NPM_JOB: ${{ needs.npm.result }}
           NPM: ${{ needs.npm.outputs.status }}
-          VSCODE_JOB: ${{ needs.vscode.result }}
-          MARKETPLACE: ${{ needs.vscode.outputs.marketplace }}
         run: |
-          if [ "$VSCODE_JOB" = "skipped" ]; then
-            vsix="not built (prerelease)"; marketplace="skipped (prerelease)"
-          else
-            vsix="attached"; marketplace="${MARKETPLACE:-unknown}"
-          fi
           if [ "$NPM_JOB" = "skipped" ]; then
             npm_status="disabled"
           elif [ "$NPM_JOB" = "failure" ] || [ "$NPM" = "failed" ]; then
@@ -467,11 +358,5 @@ jobs:
             echo "| --- | --- |"
             echo "| npm | $npm_status |"
             echo "| Desktop installers | attached |"
-            echo "| VSIX | $vsix |"
-            echo "| VS Code Marketplace | $marketplace |"
             echo "| GitHub Release | published |"
           } >> "$GITHUB_STEP_SUMMARY"
-          if [ "$marketplace" = "failed" ] || [ "$marketplace" = "unknown" ]; then
-            echo "::error::VS Code Marketplace channel status is $marketplace for $TAG. Other channels shipped; re-run the workflow after fixing Marketplace credentials."
-            exit 1
-          fi

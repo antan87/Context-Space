@@ -7,7 +7,6 @@ import { generateClaudeConfig } from './claude.js';
 import { readWorkspaceFile } from '../core/workspace/storage.js';
 import * as storage from '../core/workspace/storage.js';
 import { GENERATED_VIEW_HEADER } from '../core/workspace/generation-lock.js';
-import { CLI_NAME } from '../utils/constants.js';
 import type { WorkspaceContext } from '../types.js';
 
 describe('generateClaudeConfig', () => {
@@ -58,14 +57,13 @@ describe('generateClaudeConfig', () => {
     expect(content).not.toContain('Claude Code does not read it');
   });
 
-  it('includes the canonical generated view header and CLI knowledge command', async () => {
+  it('is the canonical generated view header, the import and one line of its own', async () => {
     const ctx = dummyContext();
     await generateClaudeConfig(ctx, tempDir);
 
     const content = await readWorkspaceFile(tempDir, ctx.feature.id, 'CLAUDE.md');
 
     expect(content.startsWith(GENERATED_VIEW_HEADER)).toBe(true);
-    expect(content).toContain(`${CLI_NAME} knowledge add`);
     expect(content).toBe(`${GENERATED_VIEW_HEADER}
 
 @AGENTS.md
@@ -73,7 +71,6 @@ describe('generateClaudeConfig', () => {
 ## Claude Code
 
 - Prefer \`/plan\` before a change that spans more than one repository in this workspace.
-- Record durable findings with \`${CLI_NAME} knowledge add\` rather than in chat, so the next session inherits them.
 `);
   });
 

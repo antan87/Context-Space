@@ -16,8 +16,6 @@ export const VERSION_FILES = [
   'package-lock.json',
   'desktop/package.json',
   'desktop/package-lock.json',
-  'extension/package.json',
-  'extension/package-lock.json',
   'gui/package.json',
   'gui/package-lock.json',
 ];

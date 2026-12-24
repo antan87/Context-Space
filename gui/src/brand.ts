@@ -55,10 +55,6 @@ export const BRAND_CONFIG = {
     workroomHuman: 'contextspace_workroom_human',
     legacyWorkroomHuman: 'nexusflow_workroom_human',
   },
-  extension: {
-    name: 'ContextSpace',
-    legacyName: 'NexusFlow',
-  },
   resources: {
     catalogName: 'ContextSpace',
     legacyCatalogName: 'NexusFlow',
@@ -108,8 +104,6 @@ export const LEGACY_GITHUB_RELEASE_API_URL = BRAND_CONFIG.github.legacyReleaseAp
 
 export const WORKROOM_BOOTSTRAP_HEADER = BRAND_CONFIG.headers.workroomBootstrap;
 export const LEGACY_WORKROOM_BOOTSTRAP_HEADER = BRAND_CONFIG.headers.legacyWorkroomBootstrap;
-export const EXTENSION_NAME = BRAND_CONFIG.extension.name;
-export const LEGACY_EXTENSION_NAME = BRAND_CONFIG.extension.legacyName;
 export const CATALOG_NAME = BRAND_CONFIG.resources.catalogName;
 export const LEGACY_CATALOG_NAME = BRAND_CONFIG.resources.legacyCatalogName;
 export const WORKROOM_ROOM_EXTENSION = BRAND_CONFIG.workrooms.roomExportExtension;

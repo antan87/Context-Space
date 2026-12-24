@@ -17,7 +17,6 @@ on:
       - '!*.md'
       - '!docs/**'
       - '!perf/**'
-      - '!extension/**'
       - '!**/*.test.ts'
       - '!**/*.test.tsx'
       - '!src/test-support/**'

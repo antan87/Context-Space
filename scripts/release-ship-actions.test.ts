@@ -611,7 +611,7 @@ describe('gatherFacts and verifyRelease', () => {
   it('lists the assets a stable release must carry', () => {
     expect(expectedAssets('2.32.0')).toEqual([
       'ContextSpace-2.32.0.AppImage', 'ContextSpace-2.32.0.AppImage.sha256', 'ContextSpaceSetup.exe', 'ContextSpaceSetup.exe.sha256',
-      'ContextSpace.vsix', 'latest.yml', 'latest-linux.yml',
+      'latest.yml', 'latest-linux.yml',
     ]);
   });
 });
