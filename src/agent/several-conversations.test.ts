@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -24,6 +24,23 @@ const open = () => new Conversations(() => {
   agents.push({ adapter, finish: () => finish(), stopped: () => stopped });
   return adapter;
 }, 1_000, () => records);
+
+/** Where the shown chat is saved, and where another one is. */
+function saved() {
+  const rooms = join(records, 'rooms');
+  const place = readdirSync(rooms).map((name) => name.replace('.json', ''))[0]!;
+  return { shown: join(rooms, `${place}.json`), of: (id: string) => join(rooms, place, `${id}.json`) };
+}
+async function restart(): Promise<void> {
+  await conversations.dispose();
+  conversations = open();
+}
+/** Goes on with a saved conversation, as its Continue button does. */
+async function goOnWith(id: string): Promise<void> {
+  const [participant] = conversations.get(cwd, id)!.room!.participants;
+  conversations.joinParticipant(cwd, id, { agent: 'claude', reconnectParticipantId: participant!.id });
+  await vi.waitFor(() => expect(status(id)).toBe('ready'));
+}
 
 const shown = () => conversations.get(cwd)?.id;
 const status = (id: string) => conversations.get(cwd, id)?.status;
@@ -159,6 +176,60 @@ describe('several conversations in one workspace', () => {
     expect(titles()).toEqual(['Keep the draft']);
   });
 
+  it.each([
+    ['before the chosen one took its place', false],
+    ['before it was named as the shown one', true],
+  ])('loses none when the app was closed during a switch, %s', async (_when, moved) => {
+    const first = await talk('Keep the draft');
+    const second = await talk('Check on Linux');
+    await finished(first, agents[0]!);
+    await finished(second, agents[1]!);
+    await conversations.dispose();
+    // As far as showing the first one came.
+    const files = saved();
+    renameSync(files.shown, files.of(second));
+    if (moved) renameSync(files.of(first), files.shown);
+    conversations = open();
+    expect(shown()).toBe(second);
+    await goOnWith(second);
+    await restart();
+    expect(shown()).toBe(second);
+    expect(titles().sort()).toEqual(['Check on Linux', 'Keep the draft']);
+    await goOnWith(first);
+    await restart();
+    expect(titles().sort()).toEqual(['Check on Linux', 'Keep the draft']);
+  });
+
+  it('loses none when the app was closed during a switch and a new one takes the place of an unused one', async () => {
+    const first = await talk('Keep the draft');
+    await finished(first, agents[0]!);
+    const unused = conversations.start(cwd, 'claude', first);
+    await vi.waitFor(() => expect(status(unused)).toBe('ready'));
+    await conversations.dispose();
+    const files = saved();
+    renameSync(files.shown, files.of(unused));
+    renameSync(files.of(first), files.shown);
+    conversations = open();
+    expect(shown()).toBe(unused);
+    await talk('Check on Linux');
+    expect(titles().sort()).toEqual(['Check on Linux', 'Keep the draft']);
+  });
+
+  // Windows and root write in a folder without the permission to.
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('puts the shown one back also when its pointer cannot be written', async () => {
+    const first = await talk('Keep the draft');
+    await finished(first, agents[0]!);
+    // Made before, so only the pointer cannot be written.
+    mkdirSync(join(saved().of(first), '..'), { recursive: true });
+    chmodSync(records, 0o500);
+    try {
+      expect(() => conversations.start(cwd, 'claude', first)).toThrow(/EACCES/);
+      expect(JSON.parse(readFileSync(saved().shown, 'utf8'))).toMatchObject({ id: first });
+    } finally {
+      chmodSync(records, 0o700);
+    }
+  });
+
   it('refuses a name that is no conversation of this workspace, also one that is a path', async () => {
     const first = await talk('Keep the draft');
     await talk('Check on Linux');
@@ -168,6 +239,39 @@ describe('several conversations in one workspace', () => {
       expect(conversations.get(cwd, id)).toBeNull();
     }
     expect(() => conversations.show(`${cwd}-other`, first)).toThrow(/no longer in this workspace/);
+  });
+
+  it('closes the agents of idle conversations also when they get done in the background', async () => {
+    const ids: string[] = [];
+    for (const text of ['One', 'Two', 'Three', 'Four']) ids.push(await talk(text));
+    const [one, two, three] = agents;
+    for (const [index, agent] of [one!, two!, three!].entries()) await finished(ids[index]!, agent);
+    await vi.waitFor(() => expect(ids.map(status)).toEqual(['ended', 'ready', 'ready', 'working']), 5_000);
+  });
+
+  it('keeps an agent while the person signs in for it in the browser', async () => {
+    const ids: string[] = [];
+    for (const text of ['One', 'Two', 'Three']) {
+      ids.push(await talk(text));
+      await finished(ids.at(-1)!, agents.at(-1)!);
+    }
+    vi.spyOn(agents[0]!.adapter, 'respondToSignIn').mockReturnValue(true);
+    agents[0]!.adapter.emit('sign_in_request', { requestId: 'sign', message: 'Sign in', url: 'https://example.com/sign-in', host: 'example.com' });
+    conversations.answerSignIn(cwd, ids[0]!, 'sign', 'accept');
+    await finished(await talk('Four'), agents[3]!);
+    await talk('Five');
+    expect(ids.map(status)).toEqual(['ready', 'ended', 'ready']);
+  });
+
+  it('starts an ended agent afresh while another conversation has the session it had', async () => {
+    const first = await talk('Keep the draft');
+    agents[0]!.adapter.emit('session', 'session-1');
+    await finished(first, agents[0]!);
+    await restart();
+    const second = conversations.start(cwd, 'claude', first, { sessionId: 'session-1', cwd });
+    await vi.waitFor(() => expect(status(second)).toBe('ready'));
+    await goOnWith(first);
+    expect(status(second)).toBe('ready');
   });
 
   it('does not open one session of an agent in two conversations', async () => {

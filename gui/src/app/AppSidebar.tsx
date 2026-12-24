@@ -23,7 +23,6 @@ import { useFloatingChat } from '../features/chat/floatingChatStore.js';
 import { activityNotes, useSessionActivity } from '../features/chat/sessionActivity.js';
 import { chatPath, dockNavigationState, markChatEntryUnpinned, parseWorkspacePath } from '../features/chat/chatRoute.js';
 import { conversationPath, useConversationView } from '../features/chat/useConversationView.js';
-import { postConversationAction } from '../features/chat/conversationAction.js';
 import { useConversationAgents } from '../features/chat/useConversationAgents.js';
 import { workspacePlaceStatus, workspaceSwitchPath, type WorkspacePlaces } from '../features/workspace-shell/workspacePlaces.js';
 import { ARTIFACTS_LABEL, shownSection, workspaceMenuPath } from '../features/workspace-shell/destinations.js';
@@ -298,13 +297,13 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
     return () => window.removeEventListener('keydown', listener, true);
   }, [allWorkFrom]);
 
-  /** `conversationId` is the one to come to: a picker for a new conversation that is open there closes. */
+  /** `conversationId` is the one to come to. The chat itself asks for it, and says so when that fails. */
   function openConversation(id: string, fresh = false, conversationId?: string) {
     setSheet(false);
     if (codeOpen && branch === id) closeCodeWindow(id, null);
     setMode(id, 'chat');
     reveal(id);
-    navigate(chatPath(id), { state: { newConversation: fresh ? id : undefined, showConversation: conversationId } });
+    navigate(chatPath(id), { state: { newConversation: fresh ? id : undefined, showConversation: conversationId && { workspace: id, id: conversationId } } });
   }
 
   const find = (inOverlay = false) => {
@@ -335,8 +334,6 @@ export function AppSidebar(props: AppSidebarProps & { children: ReactNode | ((al
       openChat={(id, cli, conversationId) => {
         if (!cli) {
           openConversation(id, false, conversationId);
-          // It may have ended meanwhile; the workspace then shows the conversation it had.
-          if (conversationId) void postConversationAction(conversationPath(id), conversationId, { action: 'show' }).catch(() => undefined);
           return;
         }
         setSheet(false);

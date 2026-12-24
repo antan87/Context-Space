@@ -44,6 +44,8 @@ export type { OpenQuestion } from './conversation-turns.js';
 const CANCEL_TIMEOUT = 5_000;
 /** How many conversations in the background keep their agents running with nothing to do. */
 const MAX_IDLE_IN_BACKGROUND = 2;
+/** What follows an answer (the queue, a message between agents, going on after a limit) gets this long to begin. */
+const CLOSE_IDLE_AFTER_MS = 1_000;
 /**
  * How long new words of an answer may wait to be saved. Closing the desktop app ends its server at once, so an answer
  * that is only saved at its end would be lost with the question.
@@ -55,7 +57,9 @@ function isIdle(room: ConversationRoom): boolean {
   const agents = [...room.participants.values()];
   return agents.some(({ status }) => status === 'ready') && agents.every(({ status }) => status === 'ready' || status === 'ended')
     && !room.queue.length && !room.limitResume && !room.pendingSequence && !room.pendingA2aQueue.length
-    && !waitingPrompts(room.snapshot).length && !room.pendingHops.some(({ status }) => status === 'waiting');
+    // A sign-in goes on in the browser after it was opened.
+    && !waitingPrompts(room.snapshot).length && !room.entries.some((entry) => entry.kind === 'sign-in' && entry.status === 'opened')
+    && !room.pendingHops.some(({ status }) => status === 'waiting');
 }
 
 export class Conversations {
@@ -73,6 +77,8 @@ export class Conversations {
   private readonly savedSummaries = new Map<string, { files: string; summary: ConversationSummary | null }>();
   private readonly closing = new Map<Promise<void>, string>();
   private readonly ending = new Set<string>();
+  /** The workspaces that are about to be looked through for idle conversations. */
+  private readonly closingIdle = new Set<string>();
   private roomBrokerUrl: string | null = null;
   private disposed = false;
 
@@ -238,6 +244,16 @@ export class Conversations {
     }
   }
 
+  /** One in the background is done, perhaps. */
+  private closeIdleSoon(cwd: string): void {
+    if (this.closingIdle.has(cwd)) return;
+    this.closingIdle.add(cwd);
+    setTimeout(() => {
+      this.closingIdle.delete(cwd);
+      if (!this.disposed && !this.ending.has(cwd)) this.closeIdle(cwd);
+    }, CLOSE_IDLE_AFTER_MS).unref();
+  }
+
   subscribe(cwd: string, listener: () => void, id?: string): () => void {
     const listeners = this.listeners.get(cwd) ?? new Map<() => void, string | undefined>();
     this.listeners.set(cwd, listeners);
@@ -252,6 +268,7 @@ export class Conversations {
     if (!this.rooms.has(cwd, room)) return;
     syncSnapshot(room);
     if (isAnswering(room)) this.saveSoon(cwd, room);
+    if (room !== this.rooms.get(cwd) && isIdle(room)) this.closeIdleSoon(cwd);
     this.notify(cwd, room.id);
   }
 
@@ -362,7 +379,7 @@ export class Conversations {
       if (existing.agent !== options.agent) {
         throw new ConversationError('Reconnect agent does not match the saved participant.', 400);
       }
-      this.assertSessionNotOpen(options.agent, options.resume?.sessionId ?? existing.sessionId);
+      this.assertSessionNotOpen(options.agent, options.resume?.sessionId);
       const prevSnapshot = {
         status: existing.status,
         sessionGeneration: existing.sessionGeneration,
@@ -404,6 +421,9 @@ export class Conversations {
       } else {
         // Without a resumed harness session the adapter starts empty, so reset delivery state to its contextScope
         // and include its own earlier replies (up to the reconnect boundary) when relaying history.
+        // The session it had is free for another conversation.
+        existing.resume = undefined;
+        existing.sessionId = undefined;
         existing.deliveredIds = seedDeliveredIds(room, existing.contextScope);
         existing.lastRosterDigest = null;
         existing.selfHistoryRelayBeforeIndex = room.entries.length > 0 ? room.entries.length : undefined;

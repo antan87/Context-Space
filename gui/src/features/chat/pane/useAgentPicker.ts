@@ -33,14 +33,6 @@ export function useAgentPicker({ workspaceId, active, known, open, snapshot }: {
       { ...location.state, newConversation: undefined });
   }, [active, open, known, location.key, location.pathname, location.search, location.hash, location.state, id, workspaceId, replaceAddress]);
 
-  // The menu was asked for one of the chats, so that one shows and not the choice of an agent.
-  useEffect(() => {
-    if (!active || location.state?.showConversation === undefined) return;
-    setAsked(undefined);
-    replaceAddress({ pathname: location.pathname, search: location.search, hash: location.hash },
-      { ...location.state, showConversation: undefined });
-  }, [active, location.pathname, location.search, location.hash, location.state, replaceAddress]);
-
   return {
     /** The person can go back to the chat they have. */
     choosing,
@@ -52,6 +44,26 @@ export function useAgentPicker({ workspaceId, active, known, open, snapshot }: {
     ask: (bringDraft: boolean) => { if (id) setAsked({ previous: id, bringDraft }); },
     close: () => setAsked(undefined),
   };
+}
+
+/** One of the chats was chosen in a menu: `onShow` gets it once. */
+export function useShowRequest({ workspaceId, active, onShow }: {
+  workspaceId: string;
+  active: boolean;
+  onShow: (id: string) => void;
+}) {
+  const location = useLocation();
+  const replaceAddress = useReplaceAddress();
+  const handled = useRef<string>(undefined);
+  const show = useSteadyCallback(onShow);
+  useEffect(() => {
+    const asked = (location.state as { showConversation?: { workspace?: unknown; id?: unknown } } | null)?.showConversation;
+    if (!active || asked?.workspace !== workspaceId || typeof asked.id !== 'string' || handled.current === location.key) return;
+    handled.current = location.key;
+    replaceAddress({ pathname: location.pathname, search: location.search, hash: location.hash },
+      { ...location.state, showConversation: undefined });
+    show(asked.id);
+  }, [active, location.key, location.pathname, location.search, location.hash, location.state, workspaceId, replaceAddress, show]);
 }
 
 /** Resume in chat from a past session's transcript: opens it here once, beside the chat that is there. */

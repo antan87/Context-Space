@@ -148,16 +148,30 @@ test('the menu lists the newest conversations and any older one that waits, and 
   await menu.getByRole('button', { name: 'Show all 8' }).click();
   await expect(rows).toHaveCount(8);
 
-  let asked: unknown;
-  await page.route('**/api/workspace/alpha/conversation', route => {
+  const asked: unknown[] = [];
+  let answer!: () => void;
+  const answered = new Promise<void>(resolve => { answer = resolve; });
+  await page.route('**/api/workspace/alpha/conversation', async route => {
     if (route.request().method() !== 'POST') return route.fallback();
-    asked = route.request().postDataJSON();
+    asked.push(route.request().postDataJSON());
+    if (asked.length === 2) await answered;
     return route.fulfill({ status: 409, json: { error: 'This conversation is no longer in this workspace.' } });
   });
   await rows.filter({ hasText: 'Topic 5' }).click();
-  await expect(menu.getByRole('alert')).toHaveText('This conversation is no longer in this workspace.');
-  expect(asked).toEqual({ id: 'c5', action: 'show' });
+  const problem = page.getByRole('region', { name: 'Conversation', exact: true }).getByRole('alert');
+  await expect(problem).toHaveText('This conversation is no longer in this workspace.');
+  expect(asked).toEqual([{ id: 'c5', action: 'show' }]);
   await expect(page).toHaveURL(/\/alpha\/chat$/);
+
+  // Another one is chosen, and before it is there the one that shows: that one is asked for last.
+  await rows.filter({ hasText: 'Topic 4' }).click();
+  await expect(problem).toHaveCount(0);
+  await expect.poll(() => asked).toHaveLength(2);
+  await rows.filter({ hasText: 'Topic 3' }).click();
+  await rows.filter({ hasText: 'Keep the half-written message' }).click();
+  answer();
+  await expect.poll(() => asked).toHaveLength(3);
+  expect(asked.slice(1)).toEqual([{ id: 'c4', action: 'show' }, { id: 'alpha-chat', action: 'show' }]);
 });
 
 test('All work supports search, restoring an archived workspace, Start and Settings', async ({ page }) => {
@@ -588,7 +602,8 @@ test('reply to a live agent in another workspace without switching conversations
   await page.addInitScript(prompt => {
     const originalFetch = window.fetch.bind(window);
     window.fetch = (input, init) => {
-      if (input === '/api/workspace/beta/conversation' && !init?.method) {
+      // By its id, so the answer stays when that workspace shows another conversation meanwhile.
+      if (input === '/api/workspace/beta/conversation?conversation=beta-chat' && !init?.method) {
         const snapshot = { id: prompt.conversationId, agent: 'codex', agentName: prompt.by, status: 'working',
           entries: [{ kind: 'question', requestId: prompt.requestId, message: prompt.text, status: 'waiting', answerable: true,
             fields: [{ key: 'location', kind: 'choice', required: true, choices: [{ value: 'local', label: 'On this device' }] }] }] };

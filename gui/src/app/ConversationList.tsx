@@ -1,13 +1,10 @@
 import { useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
-import { postConversationAction } from '../features/chat/conversationAction.js';
 import { conversationListQuery } from '../features/chat/conversationList.js';
-import { conversationPath } from '../features/chat/useConversationView.js';
 import { workspaceDraftKeys } from '../lib/draftStorage.js';
 import { cn } from '../lib/utils.js';
 import { conversationStatus, useUnsentDrafts } from './useConversationMenuState.js';
-import { waitingKey } from './waitingWork.js';
 import { listedConversations, shortConversationList } from './conversationRows.js';
 import type { ConversationSummary } from '../../../src/agent/conversation-summary.js';
 import type { Feature } from '../types.js';
@@ -24,28 +21,13 @@ export function ConversationList({ workspace, shown, asked, onOpen, onNew }: {
   onOpen: (conversationId?: string) => void;
   onNew: () => void;
 }) {
-  const client = useQueryClient();
   const branch = workspace.branchName;
   const list = useQuery(conversationListQuery(branch));
   const unsent = useUnsentDrafts(workspaceDraftKeys(workspace).current).split('\n');
   const [all, setAll] = useState(false);
-  const [error, setError] = useState('');
   const rows = listedConversations(list.data ?? [], shown)
     .map((item) => ({ ...item, ...conversationStatus(item, unsent.includes(item.id)) }));
   const visible = all ? rows : shortConversationList(rows, shown?.id);
-
-  function open(id: string) {
-    setError('');
-    onOpen(id);
-    if (id === shown?.id) return;
-    postConversationAction(conversationPath(branch), id, { action: 'show' })
-      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : 'Could not open this conversation.'))
-      .finally(() => {
-        void client.invalidateQueries({ queryKey: conversationListQuery(branch).queryKey });
-        // What the one left behind waits for comes from this read from now on.
-        void client.invalidateQueries({ queryKey: waitingKey });
-      });
-  }
 
   return <div className="mb-1 pl-4">
     {rows.length > 0 && <ul aria-label="Conversations">
@@ -53,7 +35,7 @@ export function ConversationList({ workspace, shown, asked, onOpen, onNew }: {
         const current = id === shown?.id;
         const state = status ?? (current && asked ? 'Question' : undefined);
         return <li key={id}>
-          <button type="button" aria-current={current && rows.length > 1 ? 'true' : undefined} onClick={() => open(id)}
+          <button type="button" aria-current={current && rows.length > 1 ? 'true' : undefined} onClick={() => onOpen(id)}
             className={cn(ROW, 'block', current && rows.length > 1 && 'bg-accent/60')}>
             <span className="block truncate font-medium" title={title}>{title}</span>
             <span className="block text-xs text-muted-foreground">
@@ -70,7 +52,6 @@ export function ConversationList({ workspace, shown, asked, onOpen, onNew }: {
     </button>}
     {(all || visible.length < rows.length) && <button type="button" className={cn(ROW, 'text-xs text-muted-foreground')}
       aria-expanded={all} onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${rows.length}`}</button>}
-    {error && <p role="alert" className="px-2 py-1 text-xs text-destructive">{error}</p>}
     <button type="button" className={cn(ROW, 'text-muted-foreground')} data-testid="menu-new-conversation" onClick={onNew}>
       <Plus size={14} /> New conversation{unsent.includes('unassigned') && <span className="ml-auto text-xs">Unsent</span>}
     </button>

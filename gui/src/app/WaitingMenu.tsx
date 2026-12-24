@@ -31,11 +31,8 @@ function ChatReply({ item }: { item: WaitingItem & { kind: 'conversation' } }) {
   const path = conversationPath(item.branch);
   const [error, setError] = useState('');
   const { prompt } = item;
-  const shown = useConversationView(path);
-  // Any other conversation of the workspace is followed by its id, only while its reply is open.
-  const elsewhere = shown.known && shown.snapshot?.id !== prompt.conversationId;
-  const other = useConversationView(elsewhere ? `${path}?conversation=${encodeURIComponent(prompt.conversationId)}` : null);
-  const { snapshot, connection, known } = elsewhere ? other : shown;
+  // Followed by its id, while its reply is open: the workspace can show another one before the answer is written.
+  const { snapshot, connection, known } = useConversationView(`${path}?conversation=${encodeURIComponent(prompt.conversationId)}`);
   if (!known) return <p role="status">{connection === 'offline' ? 'Reconnecting…' : 'Loading question…'}</p>;
   const entry = snapshot?.entries.find(entry => entry.kind === 'question' && entry.requestId === prompt.requestId);
   if (snapshot?.id !== prompt.conversationId || entry?.kind !== 'question' || entry.status !== 'waiting') {

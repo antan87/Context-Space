@@ -137,6 +137,9 @@ function isValidPersistedMeta(meta: unknown): meta is RoomEntryMeta {
 
 /** Reads and writes the saved chats. Without a folder, nothing is saved. */
 export class ConversationRecords {
+  /** The workspaces whose shown file is known to hold the chat that the pointer names. */
+  private readonly settled = new Set<string>();
+
   constructor(private readonly recordsDir?: () => string) {}
 
   private readLegacyRecordId(cwd: string): string | null | undefined {
@@ -329,17 +332,38 @@ export class ConversationRecords {
     return [shown, ...others];
   }
 
+  /** Which chat a file holds; undefined when there is none, or a damaged one. */
+  private savedId(file: string): string | undefined {
+    try {
+      const id = (JSON.parse(readFileSync(file, 'utf8')) as { id?: unknown })?.id;
+      return typeof id === 'string' ? id : undefined;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
+      return undefined;
+    }
+  }
+
+  /**
+   * The app may have been closed between moving a file and naming it. The shown file then holds another chat than the
+   * pointer names, and the first save would write over the only copy of it. So the files are put right before that.
+   */
+  private settle(cwd: string): void {
+    const shown = this.roomRecordPath(cwd);
+    if (!shown || this.settled.has(cwd)) return;
+    const named = this.readLegacyRecordId(cwd);
+    if (named && this.savedId(shown) !== named) {
+      this.putAside(cwd);
+      const own = this.otherRoomPath(cwd, named);
+      if (own && existsSync(own)) renameSync(own, shown);
+    }
+    this.settled.add(cwd);
+  }
+
   /** Moves the shown chat to a file of its own, and gives back how to undo that. */
   private putAside(cwd: string): () => void {
     const shown = this.roomRecordPath(cwd)!;
-    let id: unknown;
-    try {
-      id = (JSON.parse(readFileSync(shown, 'utf8')) as { id?: unknown })?.id;
-    } catch (error) {
-      // None there, or a damaged one: nothing to keep.
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
-    }
-    const aside = typeof id === 'string' ? this.otherRoomPath(cwd, id) : undefined;
+    const id = this.savedId(shown);
+    const aside = id === undefined ? undefined : this.otherRoomPath(cwd, id);
     if (!aside) return () => undefined;
     mkdirSync(dirname(aside), { recursive: true, mode: 0o700 });
     renameSync(shown, aside);
@@ -350,18 +374,25 @@ export class ConversationRecords {
   startRoom(cwd: string, room: ConversationRoom, agent: ConversationAgent, sessionId: string | undefined, replace: boolean): void {
     const record = this.recordPath(cwd);
     if (!record) return;
+    this.settle(cwd);
     const named = existsSync(record) ? readFileSync(record) : null;
     const undo = replace ? () => undefined : this.putAside(cwd);
     try {
       this.writeRecord(cwd, room.id, agent, sessionId);
       this.writeRoomRecord(cwd, room);
     } catch (error) {
-      try {
+      // Each by itself: a pointer that cannot be written does not keep the chat out of its place.
+      const steps = [() => {
         if (named) replaceFileSynced(`${record}.restore.${randomUUID()}`, record, named.toString('utf8'));
         else rmSync(record, { force: true });
-        undo();
-      } catch {
-        // Best effort: a chat is also found by its id in either place.
+      }, undo];
+      for (const step of steps) {
+        try {
+          step();
+        } catch {
+          // The next save puts the files right.
+          this.settled.delete(cwd);
+        }
       }
       throw error;
     }
@@ -372,6 +403,7 @@ export class ConversationRecords {
     const shown = this.roomRecordPath(cwd);
     const other = this.otherRoomPath(cwd, id);
     if (!shown || !other) return;
+    this.settle(cwd);
     const undo = this.putAside(cwd);
     let moved = false;
     try {
@@ -385,7 +417,7 @@ export class ConversationRecords {
         if (moved) renameSync(shown, other);
         undo();
       } catch {
-        // As above.
+        this.settled.delete(cwd);
       }
       throw error;
     }
@@ -395,6 +427,7 @@ export class ConversationRecords {
   forget(cwd: string): void {
     const record = this.recordPath(cwd);
     if (!record) return;
+    this.settled.delete(cwd);
     rmSync(record, { force: true });
     rmSync(this.roomRecordPath(cwd)!, { force: true });
     rmSync(this.otherRoomsDir(cwd), { recursive: true, force: true });
@@ -513,6 +546,7 @@ export class ConversationRecords {
   writeRoomRecord(cwd: string, room: ConversationRoom, shown = true): void {
     const record = shown ? this.roomRecordPath(cwd) : this.otherRoomPath(cwd, room.id);
     if (!record) return;
+    this.settle(cwd);
     mkdirSync(dirname(record), { recursive: true, mode: 0o700 });
     const safeEntries = room.entries.map((entry) => {
       if (entry.kind === 'sign-in' && 'url' in entry) {

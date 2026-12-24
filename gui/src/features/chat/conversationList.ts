@@ -1,6 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useLayoutEffect } from 'react';
+import { useLayoutEffect, useRef } from 'react';
+import { waitingKey } from '../../app/waitingWork.js';
 import { dashboardSessionFetch } from '../terminal/client.js';
+import { postConversationAction } from './conversationAction.js';
 import { conversationPath } from './useConversationView.js';
 import type { ConversationListItem } from '../../../../src/agent/conversation-summary.js';
 
@@ -17,6 +19,30 @@ export const conversationListQuery = (branchName: string) => ({
   refetchInterval: 5_000,
   retry: false,
 });
+
+/**
+ * Asks the server to show another conversation of the workspace. One request at a time, so the one chosen last is the
+ * one that shows, also when the person goes back to the first before the second is there.
+ */
+export function useShowConversation(branchName: string, onError: (message: string) => void): (id: string) => void {
+  const client = useQueryClient();
+  const last = useRef<string>(undefined);
+  const underWay = useRef(Promise.resolve());
+  return (id) => {
+    last.current = id;
+    underWay.current = underWay.current.then(async () => {
+      if (last.current !== id) return;
+      try {
+        await postConversationAction(conversationPath(branchName), id, { action: 'show' });
+      } catch (reason) {
+        if (last.current === id) onError(reason instanceof Error ? reason.message : 'Could not open this conversation.');
+      }
+      void client.invalidateQueries({ queryKey: conversationListQuery(branchName).queryKey });
+      // What the one left behind waits for comes from this read from now on.
+      void client.invalidateQueries({ queryKey: waitingKey });
+    });
+  };
+}
 
 /** Whether a conversation is in the menu. The list is read again when another one is shown: it may have taken the place of an unused one. */
 export function useIsListed(branchName: string, active: boolean, shownId: string | null): (id: string) => boolean {

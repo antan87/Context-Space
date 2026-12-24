@@ -18,7 +18,7 @@ import { EmptyRoomLauncher, HARNESS_DRAG_TYPE } from './AddAgent.js';
 import { AgentPills } from './AgentPills.js';
 import { droppedFiles, madeFiles } from './chatFiles.js';
 import { groupWork } from './chatWork.js';
-import { useIsListed } from './conversationList.js';
+import { useIsListed, useShowConversation } from './conversationList.js';
 import { conversationAvailability } from './conversationViewState.js';
 import type { JoinOptions } from './HarnessPopout.js';
 import { AgentPicker } from './pane/AgentPicker.js';
@@ -29,7 +29,7 @@ import { MessageForm } from './pane/MessageForm.js';
 import { draftTargets, messageAvailability } from './pane/messageTargets.js';
 import { EarlierDrafts, OtherDrafts } from './pane/OtherDrafts.js';
 import { knownConfig } from './pane/roomView.js';
-import { useAgentPicker, useResumeRequest } from './pane/useAgentPicker.js';
+import { useAgentPicker, useResumeRequest, useShowRequest } from './pane/useAgentPicker.js';
 import { useAskedSuggestions } from './pane/useAskedSuggestions.js';
 import { useChatPullRequests } from './pane/useChatPullRequests.js';
 import { useConversationActions } from './pane/useConversationActions.js';
@@ -159,6 +159,15 @@ export function ConversationPane({ workspace, active, onTerminal, incomingDraft,
     onResume: (agent, sessionId) => {
       picker.close();
       void act({ action: 'start', agent, id: snapshot?.id ?? null, resume: { sessionId } });
+    },
+  });
+  const showConversation = useShowConversation(id, setError);
+  useShowRequest({
+    workspaceId: id, active,
+    onShow: (chosen) => {
+      picker.close();
+      setError('');
+      showConversation(chosen);
     },
   });
   useMessageBoxFocus({ pane, composer, active, selecting, canSend: chatIsReady, agents, connection, pending, showQuestion });
