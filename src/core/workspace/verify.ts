@@ -131,7 +131,8 @@ export async function captureRepositorySnapshot(repoPath: string): Promise<Repos
   try {
     const { stdout: indexPath } = await execa('git', ['rev-parse', '--path-format=absolute', '--git-path', 'index'], { cwd: repoPath });
     try {
-      await fs.copyFile(indexPath.trim(), index);
+      // Git tells an edit made in the same second as the index by the index's own time, so the copy has to keep it.
+      await fs.cp(indexPath.trim(), index, { preserveTimestamps: true });
     } catch {
       await execa('git', ['read-tree', 'HEAD'], { cwd: repoPath, env });
     }
